@@ -17,8 +17,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_server.config_utils import get_current_epoch
 from memory_server.models.conversation_search import (
+    BRANCHES_SUFFIX,
     ConversationPage,
     ConversationRow,
+    base_session_id,
     conversation_ref,
 )
 from memory_server.utils.legacy_time import to_epoch_ms
@@ -51,11 +53,14 @@ _MESSAGE_INSERT_ONLY = """
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO NOTHING
 """
-# 歸檔後讀回這批 id 存著的內容：一句固定 SQL，只綁一個 JSON 陣列參數（禁令 24）
+# 歸檔前後讀這批 id 存著的內容：一句固定 SQL，只綁一個 JSON 陣列參數（禁令 24）。
+# metadata 讀原始位元組：照文字讀的話，有一列不是 UTF-8 就整批丟例外
 _MESSAGES_BY_IDS = """
-    SELECT id, session_id, role, content FROM messages
+    SELECT id, session_id, role, content, CAST(metadata AS BLOB) FROM messages
     WHERE id IN (SELECT value FROM json_each(?))
 """
+# 補成整則只換這一欄；不可以用 REPLACE：列會排到最後面，對話的先後就亂了
+_MESSAGE_FILL = "UPDATE messages SET metadata = ? WHERE id = ?"
 _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
@@ -169,10 +174,49 @@ def _version_row(row: tuple[Any, ...]) -> tuple[Any, ...]:
     )
 
 
-def _stored(conn: sqlite3.Connection, ids: list[Any]) -> dict[Any, tuple[Any, Any, Any]]:
-    """這批 id 目前存著的 (session, 角色, 內容)."""
-    rows = conn.execute(_MESSAGES_BY_IDS, (json.dumps(ids, ensure_ascii=False),))
-    return {msg_id: (session_id, role, content) for msg_id, session_id, role, content in rows}
+def _stored(conn: sqlite3.Connection, rows: list[tuple[Any, ...]]) -> dict[Any, tuple[Any, ...]]:
+    """這批列的 id 目前存著的 (session, 角色, 內容, metadata)."""
+    ids = json.dumps([row[0] for row in rows], ensure_ascii=False)
+    return {msg_id: tuple(held) for msg_id, *held in conn.execute(_MESSAGES_BY_IDS, (ids,))}
+
+
+def _filled(held: bytes | None, row: tuple[Any, ...]) -> str | None:
+    """同一則已存著的 metadata 補成整則之後的樣子；不用補回 None（ADR-0264 修訂）.
+
+    存著的已經是整則：只補它沒有的欄位，存過的值不動。上次歸檔了卻沒剪成、之後才多出來的欄位，
+    這次剪掉就只剩這裡有。存著的讀不懂時當成空的：丟例外的話，這段對話就永遠剪不了。
+    """
+    new = json.loads(row[6])
+    try:
+        old = json.loads(held or b"{}")
+    except (ValueError, RecursionError):
+        old = {}
+    old = old if isinstance(old, dict) else {}
+    merged = {**new, **old} if old.get("archived_whole") else {**old, **new}
+    return None if merged == old else json.dumps(merged, ensure_ascii=False)
+
+
+def _put(
+    conn: sqlite3.Connection, rows: list[tuple[Any, ...]], *, fill: bool
+) -> tuple[list[tuple[Any, ...]], dict[Any, tuple[Any, ...]]]:
+    """只新增這批列，``fill`` 時把已存著的同一則補成整則；回實際的列與讀回的內容.
+
+    沒走的分支若已經在原對話底下（例如換家先存過整棵樹），就當成那一列，不另存一份。反過來不合併：
+    原對話底下少了它，主線會缺一則。
+    """
+    held = _stored(conn, rows)
+    rows = [
+        (row[0], base_session_id(row[1]), *row[2:])
+        if held.get(row[0], ())[:3] == (base_session_id(row[1]), row[3], row[4])
+        else row
+        for row in rows
+    ]
+    conn.executemany(_MESSAGE_INSERT_ONLY, rows)
+    for row in rows if fill else ():
+        was = held.get(row[0], ())
+        if was[:3] == _row_key(row) and (metadata := _filled(was[3], row)) is not None:
+            conn.execute(_MESSAGE_FILL, (metadata, row[0]))
+    return rows, _stored(conn, rows)
 
 
 class LegacyStore:
@@ -293,7 +337,8 @@ class LegacyStore:
     ) -> ArchiveOutcome:
         """歸檔：一個交易寫完 sessions、訊息與已處理紀錄；任一列失敗整筆 rollback 並往上拋.
 
-        sessions 的標題等中繼資料照 upsert；訊息只新增，已歸檔的不被覆寫。同一個交易裡讀回比對：
+        sessions 的標題等中繼資料照 upsert；訊息只新增，已歸檔的文字不被覆寫；系統歸檔時，以前只存了
+        文字的同一則補成整則（``_put``，ADR-0264 修訂）。同一個交易裡讀回比對：
         同 id 已存著同樣的 session、角色與內容算確認在庫；不同的另存成這則訊息的版本列（重跑不
         重複存），也讀回確認；讀回對不上丟 ``LegacyArchiveMismatchError``（舊審查報告乙-1）。
         ``source`` 是同步來源 ``(檔名, 內容 SHA-256)``；剪裁與匯出端點沒有來源檔，傳 None。
@@ -307,15 +352,15 @@ class LegacyStore:
         self._init_db()
         with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.executemany(_SESSION_UPSERT, session_rows)
-            conn.executemany(_MESSAGE_INSERT_ONLY, message_rows)
-            stored = _stored(conn, [row[0] for row in message_rows])
+            message_rows, stored = _put(conn, message_rows, fill=source is None)
             version_rows = [
-                _version_row(row) for row in message_rows if stored.get(row[0]) != _row_key(row)
+                _version_row(row)
+                for row in message_rows
+                if stored.get(row[0], ())[:3] != _row_key(row)
             ]
             if version_rows:
-                conn.executemany(_MESSAGE_INSERT_ONLY, version_rows)
-                stored = _stored(conn, [row[0] for row in version_rows])
-                if any(stored.get(row[0]) != _row_key(row) for row in version_rows):
+                version_rows, stored = _put(conn, version_rows, fill=source is None)
+                if any(stored.get(row[0], ())[:3] != _row_key(row) for row in version_rows):
                     raise LegacyArchiveMismatchError
             if source is not None:
                 conn.execute(_PROCESSED_INSERT, (*source, int(get_current_epoch() * 1000)))
@@ -400,20 +445,22 @@ class LegacyStore:
     def get_random_messages(self, limit: int = 3) -> list[dict[str, Any]]:
         """隨機挑選訊息 (用於代理人的自發回想機制)；資料庫不存在回空清單，讀取失敗往上拋.
 
+        沒走的分支不抽：不主動拿使用者沒選的版本出來說；靈魂自己去查照樣找得到。
+
         Args:
             limit (int): 挑選筆數。
 
         Returns:
             list[dict[str, Any]]: 隨機訊息列表。
         """
-        sql = "SELECT * FROM messages ORDER BY RANDOM() LIMIT ?"
+        sql = "SELECT * FROM messages WHERE session_id NOT LIKE ? ORDER BY RANDOM() LIMIT ?"
         results = []
         if not self._db_exists():
             return results
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            cursor.execute(sql, (limit,))
+            cursor.execute(sql, (f"%{BRANCHES_SUFFIX}", limit))
             for row in cursor.fetchall():
                 item = dict(row)
                 meta_raw = item.get("metadata")

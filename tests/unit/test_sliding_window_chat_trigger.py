@@ -37,6 +37,7 @@ from src.utils.async_db import (
 from src.utils.soul_prelude_db import list_live_segments
 
 from tests.helpers.bare_request import bare_request
+from tests.support.whole_messages import stored_count
 
 _SOUL = "Hanatou"
 _SS = "src.services.dispatcher.session_service"
@@ -161,14 +162,14 @@ async def test_chat_trim_archive_goes_to_the_soul(
     soul, human = home_trim["soul"], home_trim["human"]
     manager = MagicMock()
     archive = manager.get_legacy_sync_service.return_value.archive_payload
-    archive.return_value = 4
+    archive.side_effect = stored_count
     monkeypatch.setattr(sliding, "get_manager", lambda: manager)
 
     await _maybe_trim_after_chat(home_trim["sid"])
 
     identity, payload, _label = archive.call_args.args
     assert identity.agent_id == soul.agent_id and not identity.is_human
-    assert payload[0]["agent_id"] == soul.agent_id
+    assert [item["id"] for item in payload] == [home_trim["sid"]]
     assert home_trim["summarize"].await_args.args[0].agent_id == soul.agent_id  # 摘要記帳歸靈魂
     assert not Path(resource_manager.get_vault_path("legacy", human)).exists()
     trimmed = await session_service.get_session_by_id(home_trim["sid"])
@@ -351,7 +352,7 @@ async def test_chat_trim_checks_again_before_the_summary_and_the_commit(
     sid, human = home_trim["sid"], home_trim["human"]
     manager = MagicMock()
     archive = manager.get_legacy_sync_service.return_value.archive_payload
-    archive.return_value = 4
+    archive.side_effect = stored_count
     monkeypatch.setattr(sliding, "get_manager", lambda: manager)
     pending = contextlib.ExitStack()
 
@@ -360,7 +361,7 @@ async def test_chat_trim_checks_again_before_the_summary_and_the_commit(
         return result
 
     if stage == "summary":
-        archive.side_effect = lambda *_a: arrive(4)
+        archive.side_effect = lambda *a: arrive(stored_count(*a))
     else:
         home_trim["summarize"].side_effect = lambda *_a, **_k: arrive("summary")
     task = await _waiting_turn(home_trim)
@@ -375,7 +376,7 @@ def _fake_archive(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """記錄歸檔呼叫（不真的寫舊對話庫）。"""
     manager = MagicMock()
     archive = manager.get_legacy_sync_service.return_value.archive_payload
-    archive.return_value = 4
+    archive.side_effect = stored_count
     monkeypatch.setattr(sliding, "get_manager", lambda: manager)
     return archive
 

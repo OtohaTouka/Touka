@@ -6,7 +6,7 @@ Handles tree-based and linear dialogue histories, including sanitization of hall
 import logging
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from .time_utils import get_current_epoch
 from .tool_record_marks import split_record_segments
@@ -22,11 +22,18 @@ class FixedNodeConflict(ValueError):
         super().__init__("Fixed conversation node conflicts with its base")
 
 
-def archived_node(node: dict[str, Any]) -> dict[str, Any]:
-    """一則訊息存進舊對話庫的樣子：整則去掉 childrenIds，加上整則的記號（ADR-0264 修訂）。"""
-    kept = {key: value for key, value in node.items() if key != "childrenIds"}
+def archived_node(
+    node: dict[str, Any], how: Literal["trim", "split"] | None = None
+) -> dict[str, Any]:
+    """一則訊息存進舊對話庫的樣子：整則去掉 childrenIds，加上整則的記號（ADR-0264 修訂）。
+
+    ``how``：這一則是剪裁或切分搬走的，記在 ``archived_cut``；換家存的是複本，不給。
+    節點收得下任意欄位，它自己帶來的記號不算數。
+    """
+    kept = {k: v for k, v in node.items() if k not in {"childrenIds", "archived_cut"}}
     text = node.get("content")
-    return {**kept, "content": "" if text is None else text, "archived_whole": True}
+    whole = {**kept, "content": "" if text is None else text, "archived_whole": True}
+    return {**whole, "archived_cut": how} if how else whole
 
 
 class TreeMessageManager:

@@ -171,17 +171,28 @@ export function addReviewGrant(grant: { id: string; projectId: string; sessionId
   }
 }
 
-/** 這個靈魂的舊對話庫，每一列還原成一則（訊息編號 → 那一則）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
-export function archivedMessages(soulId: string): Record<string, Record<string, unknown>> {
+/** 這個靈魂的舊對話庫：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+function legacyRows(soulId: string, sql: string) {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   const db = new DatabaseSync(path.join(root, "legacy", soulId, "legacy_history.db"), { readOnly: true, timeout: 5_000 });
   try {
-    const rows = db.prepare("SELECT id, parent_id AS parentId, role, content, timestamp, metadata FROM messages").all();
-    return Object.fromEntries(rows.map(({ metadata, ...row }) => [String(row.id), { ...row, ...JSON.parse(String(metadata)) }]));
+    return db.prepare(sql).all();
   } finally {
     db.close();
   }
+}
+
+/** 舊對話庫的每一列還原成一則（訊息編號 → 那一則）。 */
+export function archivedMessages(soulId: string): Record<string, Record<string, unknown>> {
+  const rows = legacyRows(soulId, "SELECT id, parent_id AS parentId, role, content, timestamp, metadata FROM messages");
+  return Object.fromEntries(rows.map(({ metadata, ...row }) => [String(row.id), { ...row, ...JSON.parse(String(metadata)) }]));
+}
+
+/** 舊對話庫裡每一則放在哪段對話底下：沒走的版本在 `<對話編號>~branches`（ADR-0264）。 */
+export function archivedUnder(soulId: string): Record<string, string> {
+  const rows = legacyRows(soulId, "SELECT id, session_id FROM messages");
+  return Object.fromEntries(rows.map((row) => [String(row.id), String(row.session_id)]));
 }
 
 export async function resetRecorders(): Promise<void> {

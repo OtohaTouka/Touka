@@ -54,6 +54,14 @@ def _rows(db: Path, sql: str) -> list[tuple]:
         return conn.execute(sql).fetchall()
 
 
+def _stored(directory: Path) -> list[tuple[Any, ...]]:
+    """每一列除了 metadata 以外的欄位，照存進去的先後."""
+    return _rows(
+        directory / "legacy_history.db",
+        "SELECT id, session_id, parent_id, role, content, timestamp FROM messages ORDER BY rowid",
+    )
+
+
 def _messages(directory: Path) -> dict[str, str]:
     return dict(_rows(directory / "legacy_history.db", "SELECT id, content FROM messages"))
 
@@ -275,6 +283,178 @@ def test_processed_keys_is_read_only(tmp_path: Path, state: str) -> None:
     else:
         tables = {name for (name,) in _rows(db, "SELECT name FROM sqlite_master")}
         assert "processed_files" not in tables
+
+
+# ── 補成整則、沒走的版本不重複存（ADR-0264 修訂）─────────────────────────────
+
+
+_WHOLE = {"archived_whole": True}
+_TRIMMED = {**_WHOLE, "archived_cut": "trim"}
+_BRANCHES = "s~branches"
+
+
+def _node(message_id: str, content: str, **fields: Any) -> dict[str, Any]:
+    return {"id": message_id, "session_id": "s", "role": "assistant", "content": content,
+            "timestamp": 1_778_601_600_000, **fields}
+
+
+def _metadata(directory: Path) -> dict[str, dict[str, Any]]:
+    return {msg_id: meta for msg_id, _content, meta in _with_meta(directory)}
+
+
+def _archive(directory: Path, *messages: dict[str, Any], **kwargs: Any) -> tuple[int, int]:
+    store = LegacyStore(str(directory / "legacy_history.db"))
+    sessions = [{**_SESSION, "id": sid} for sid in {m["session_id"]: 1 for m in messages}]
+    return tuple(store.archive(IDENTITY, sessions, list(messages), **kwargs))
+
+
+def test_a_message_kept_as_text_is_filled_in(tmp_path: Path) -> None:
+    """只補附註：文字、上一則、時間與列的先後都不變；只有舊的才有的欄位留著；再跑一次不變."""
+    _archive(tmp_path, _node("a", "x"), _node("b", "y", old=1, model="was"), _node("c", "z"))
+    before = _stored(tmp_path)
+    whole = _node("b", "y", parentId="a", timestamp=5_000_000_000_000, model="is",
+                  steps=[{"id": "1"}], **_TRIMMED)
+    for _ in range(2):
+        assert _archive(tmp_path, whole) == (1, 0)
+        assert _stored(tmp_path) == before
+        assert _metadata(tmp_path) == {
+            "a": {}, "b": {"old": 1, "model": "is", "steps": [{"id": "1"}], **_TRIMMED}, "c": {},
+        }
+
+
+def test_a_whole_message_only_gets_what_it_lacks(tmp_path: Path) -> None:
+    """已經是整則：之後每次歸檔只補缺的欄位與記號，存過的值與記號不動；沒有缺的就不寫."""
+    _archive(tmp_path, _node("b", "y", steps=["kept"], **_WHOLE))
+    _archive(tmp_path, _node("b", "y", steps=["later"], extra=2, **_TRIMMED))
+    expected = {"steps": ["kept"], "extra": 2, **_TRIMMED}
+    assert _metadata(tmp_path) == {"b": expected}
+
+    # 上次歸檔了卻沒剪成，那一則之後才多出來的欄位：這次剪掉就只剩這裡有
+    _archive(tmp_path, _node("b", "y", steps=["again"], more=3, archived_whole=True,
+                             archived_cut="split"))
+    assert _metadata(tmp_path) == {"b": {**expected, "more": 3}}
+    _archive(tmp_path, _node("b", "y", steps=["home"], late=4, **_WHOLE))
+    assert _metadata(tmp_path) == {"b": {**expected, "more": 3, "late": 4}}
+
+    with sqlite3.connect(tmp_path / "legacy_history.db") as conn:
+        conn.execute("CREATE TRIGGER no_update BEFORE UPDATE ON messages"
+                     " BEGIN SELECT RAISE(ABORT, 'written again'); END")
+    _archive(tmp_path, _node("b", "y", steps=["again"], more=5, **_TRIMMED))
+
+
+@pytest.mark.parametrize(
+    "change", [{"session_id": "other"}, {"role": "user"}, {"content": "changed"}],
+    ids=["conversation", "role", "text"],
+)
+def test_only_the_very_same_message_is_filled_in(tmp_path: Path, change: dict[str, str]) -> None:
+    """編號一樣但對話、角色或文字不同：那一列一字不動，新的另存版本，版本自己是整則."""
+    _archive(tmp_path, _node("m", "x", mine=1))
+    before = _stored(tmp_path)
+
+    assert _archive(tmp_path, {**_node("m", "x", steps=[1], **_TRIMMED), **change}) == (1, 1)
+
+    assert _stored(tmp_path)[:1] == before
+    metadata = _metadata(tmp_path)
+    assert metadata.pop("m") == {"mine": 1}
+    assert list(metadata.values()) == [{"steps": [1], "version_of": "m", **_TRIMMED}]
+
+
+def test_a_version_is_filled_in_as_well(tmp_path: Path) -> None:
+    _archive(tmp_path, _node("a", "1"))
+    _archive(tmp_path, _node("a", "2"))
+    before = _stored(tmp_path)
+
+    assert _archive(tmp_path, _node("a", "2", steps=[1], **_TRIMMED)) == (1, 1)
+
+    assert _stored(tmp_path) == before
+    original, version = _metadata(tmp_path).values()
+    assert (original, version) == ({}, {"steps": [1], "version_of": "a", **_TRIMMED})
+
+
+def test_a_branch_already_kept_in_its_conversation_is_not_kept_twice(tmp_path: Path) -> None:
+    """換家先存了整棵樹，之後它當分支剪掉：認得是同一則，不另存一份，只補上記號."""
+    _archive(tmp_path, _node("b", "y", steps=[9], **_WHOLE))
+    before = _stored(tmp_path)
+    for _ in range(2):
+        branch = _node("b", "y", session_id=_BRANCHES, steps=[1], **_TRIMMED)
+        assert _archive(tmp_path, branch) == (1, 0)
+        assert _stored(tmp_path) == before
+        assert _metadata(tmp_path) == {"b": {"steps": [9], **_TRIMMED}}
+
+
+@pytest.mark.parametrize("change", [{"content": "other"}, {"role": "user"}])
+def test_a_branch_that_differs_is_kept_on_its_own(tmp_path: Path, change: dict[str, str]) -> None:
+    _archive(tmp_path, _node("b", "y"))
+    branch = {**_node("b", "y", session_id=_BRANCHES, **_TRIMMED), **change}
+    assert _archive(tmp_path, branch) == (1, 1)
+    assert [row[1] for row in _stored(tmp_path)] == ["s", _BRANCHES]
+    assert _metadata(tmp_path)["b"] == {}
+
+
+def test_a_branch_that_became_the_main_line_is_in_both(tmp_path: Path) -> None:
+    """反過來不合併：原編號底下少了它，往上滑看的主線會缺一則；再跑幾次都只有這兩份."""
+    _archive(tmp_path, _node("b", "y", session_id=_BRANCHES, **_TRIMMED))
+    for _ in range(2):
+        assert _archive(tmp_path, _node("b", "y", **_TRIMMED)) == (1, 1)
+    branch, trunk = _stored(tmp_path)
+    assert branch[:2] == ("b", _BRANCHES)
+    assert trunk[1] == "s" and trunk[0].startswith("b~v")
+    assert _metadata(tmp_path)[trunk[0]] == {"version_of": "b", **_TRIMMED}
+
+
+_DEEP = 100_000
+
+
+@pytest.mark.parametrize(
+    "broken",
+    ["{broken", "[1]", "null", "", None, b'{"a": "\xff"}', "[" * _DEEP,
+     '{"a": ' + "[" * _DEEP + "]" * _DEEP + "}"],
+    ids=["broken", "list", "null", "empty", "none", "not-utf8", "deep-broken", "deep"],
+)
+def test_unreadable_extra_fields_do_not_stop_the_archive(
+    tmp_path: Path, broken: str | bytes | None
+) -> None:
+    """附註壞掉的那一列當成沒有附註：丟例外的話，這段對話就永遠剪不了."""
+    _archive(tmp_path, _node("a", "x"))
+    with sqlite3.connect(tmp_path / "legacy_history.db") as conn:
+        conn.execute("UPDATE messages SET metadata = CAST(? AS TEXT)", (broken,))
+    assert _archive(tmp_path, _node("a", "x", steps=[1], **_TRIMMED)) == (1, 0)
+    assert _metadata(tmp_path) == {"a": {"steps": [1], **_TRIMMED}}
+
+
+def test_a_failed_fill_rolls_everything_back(tmp_path: Path) -> None:
+    db = tmp_path / "legacy_history.db"
+    _archive(tmp_path, _node("a", "x"))
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TRIGGER no_update BEFORE UPDATE ON messages"
+                     " BEGIN SELECT RAISE(ABORT, 'disk'); END")
+    before = (_stored(tmp_path), _counts(db))
+    with pytest.raises(sqlite3.IntegrityError):
+        _archive(tmp_path, _node("new", "z"), _node("a", "x", **_TRIMMED))
+    assert (_stored(tmp_path), _counts(db)) == before
+    assert _metadata(tmp_path) == {"a": {}}
+
+
+def test_a_file_can_neither_claim_nor_fill_in(tmp_path: Path) -> None:
+    """使用者放的檔：帶來的記號去掉，也不拿它補已經存著的（那是系統自己搬走時才做的）."""
+    _archive(tmp_path, _node("m1", "hello", session_id="session-a"))
+    marked = [{**m, "archived_whole": True, "archived_cut": "trim", "kept": 1}
+              for m in ({"id": "m1", "role": "assistant", "content": "hello"}, _HI)]
+    _write(tmp_path, _payload(*marked))
+
+    result = _service(tmp_path).sync_all_json_to_db(IDENTITY)
+
+    assert (result["synced"], result["conflicts"]) == (1, 0)
+    assert _metadata(tmp_path) == {"m1": {}, "m2": {"kept": 1}}
+
+
+def test_a_random_memory_is_never_a_version_that_was_not_taken(tmp_path: Path) -> None:
+    """隨機回想不抽他沒選的版本；主動查才找得到，標題說得出是哪一種."""
+    _archive(tmp_path, _node("a", "taken"), _node("b", "not taken", session_id=_BRANCHES))
+    store = LegacyStore(str(tmp_path / "legacy_history.db"))
+    assert [row["id"] for row in store.get_random_messages(limit=10)] == ["a"]
+    found = store.query_messages("not taken")
+    assert [(row.message_id, row.session_id) for row in found.rows] == [("b", _BRANCHES)]
 
 
 # ── 同步：不搬檔、記已處理、冪等 ────────────────────────────────────────────

@@ -1,6 +1,6 @@
 """Unit tests for SlidingWindowService (TDD — RED before implementation).
 
-Tests cover pure functions (count_rounds, should_trim, compute_split) and
+Tests cover pure functions (count_rounds, should_trim) and
 the async check_and_trim method with full mocking for ACID safety scenarios.
 
 All tests use DebugAgent as identity; no real session/file I/O is performed.
@@ -15,6 +15,7 @@ import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -22,6 +23,7 @@ from memory_server.services import legacy_store as legacy_store_module
 from memory_server.services.legacy_store import LegacyStore
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.manager import MemoryManager
+from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import SavedResult, UnknownResult
 from src.models.sliding_window import SlidingWindowConfig
@@ -29,13 +31,15 @@ from src.services import sliding_window_service as sliding
 from src.services import soul_prelude_service
 from src.services.sliding_window_service import SlidingWindowService
 from src.utils.async_db import SessionSnapshot
-from src.utils.history_manager import TreeMessageManager
+from src.utils.history_manager import TreeMessageManager, archived_node
 from src.utils.tool_record_marks import TOOL_RECORD_HEADER
+from src.utils.tree_cut import cut_tree, trunk_places
 
 from tests.support.whole_messages import (
     UNSEEN,
     archived,
     expected_whole,
+    stored_count,
     whole_messages,
 )
 
@@ -71,7 +75,7 @@ def _make_tree(linear: list[dict]) -> dict:
 def _make_session(linear: list[dict]) -> dict:
     """Build a minimal session dict (mirrors async_db.get_session_by_id output)."""
     return {
-        "id": "test-session",
+        "id": "sess-1",
         "title": "Test",
         "messages": _make_tree(linear),
         "is_home": 1,  # 只剪家對話
@@ -83,7 +87,7 @@ def archive(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """剪下的對話直接歸檔進舊對話庫：換成假的並記錄呼叫（不寫沙盒的舊對話庫）。"""
     manager = MagicMock()
     payload = manager.get_legacy_sync_service.return_value.archive_payload
-    payload.return_value = 2
+    payload.side_effect = stored_count
     monkeypatch.setattr(sliding, "get_manager", lambda: manager)
     return payload
 
@@ -142,53 +146,6 @@ def test_should_trim_disabled():
     svc = SlidingWindowService()
     cfg = SlidingWindowConfig(enabled=False, trigger_pct=90, target_floor_pct=50)
     assert svc.should_trim(100.0, cfg) is False
-
-
-# ── compute_split ──────────────────────────────────────────────────────────
-
-
-def test_compute_split_correct_partition():
-    """len(legacy) + len(kept) == len(original)."""
-    svc = SlidingWindowService()
-    # 3 complete rounds (6 messages)
-    msgs = _msgs("user", "assistant", "user", "assistant", "user", "assistant")
-    legacy, kept = svc.compute_split(msgs, keep_rounds=2)
-    assert len(legacy) + len(kept) == len(msgs)
-
-
-def test_compute_split_keeps_requested_rounds():
-    svc = SlidingWindowService()
-    # 3 rounds → keep 2 → legacy has 1 round (2 msgs), kept has 2 rounds (4 msgs)
-    msgs = _msgs("user", "assistant", "user", "assistant", "user", "assistant")
-    legacy, kept = svc.compute_split(msgs, keep_rounds=2)
-    assert svc.count_rounds(kept) == 2
-    assert svc.count_rounds(legacy) == 1
-
-
-def test_compute_split_no_partial_rounds():
-    """Split point must be on a complete pair boundary, never mid-pair."""
-    svc = SlidingWindowService()
-    msgs = _msgs("user", "assistant", "user", "assistant", "user", "assistant")
-    legacy, kept = svc.compute_split(msgs, keep_rounds=2)
-    # First message of 'kept' must be a user message (start of a round)
-    assert kept[0]["role"] == "user"
-
-
-def test_compute_split_kept_messages_anchored():
-    """First message of the kept segment must have parentId = None."""
-    svc = SlidingWindowService()
-    msgs = _msgs("user", "assistant", "user", "assistant", "user", "assistant")
-    _, kept = svc.compute_split(msgs, keep_rounds=2)
-    assert kept[0]["parentId"] is None
-
-
-def test_compute_split_nothing_to_trim():
-    """If rounds ≤ keep_rounds, legacy is empty and kept is full."""
-    svc = SlidingWindowService()
-    msgs = _msgs("user", "assistant", "user", "assistant")
-    legacy, kept = svc.compute_split(msgs, keep_rounds=5)
-    assert legacy == []
-    assert len(kept) == len(msgs)
 
 
 # ── check_and_trim (async, ACID safety) ────────────────────────────────────
@@ -262,7 +219,7 @@ async def test_check_and_trim_above_limit_writes_legacy_then_updates_session(
         mock_ss.conditional_save_session = AsyncMock(
             return_value=SavedResult(status="saved", representation="full", revision="after")
         )
-        archive.side_effect = lambda *a, **k: call_order.append("legacy") or 2
+        archive.side_effect = lambda *a: call_order.append("legacy") or stored_count(*a)
         mock_ss.conditional_save_session.side_effect = lambda *a, **k: (
             call_order.append("session")
             or SavedResult(status="saved", representation="full", revision="after")
@@ -599,8 +556,7 @@ async def test_check_and_trim_no_summary_when_budget_zero():
     assert segment.content == soul_prelude_service.trim_note(4)
 
 
-# ── helper methods: _resolve_model / _current_total_tokens / _rebuild_tree /
-#    _format_legacy_export (token-usage + tree + legacy-export helpers) ────────
+# ── helper methods: _resolve_model / _current_total_tokens / archive_cut ────────
 
 
 def test_resolve_model_returns_most_recent_nonempty_model():
@@ -676,58 +632,92 @@ def test_current_total_tokens_falls_back_to_estimate():
     mock_est.assert_called_once_with(linear, "claude")
 
 
-def test_rebuild_tree_empty_returns_empty_tree():
-    """Empty messages → empty tree dict (matches create_empty_tree)."""
-    assert SlidingWindowService._rebuild_tree([]) == {
-        "messages": {},
-        "currentId": None,
-    }
+def _with_branches() -> dict:
+    """六輪的主線 m0～m11，剪掉段與留下段各有一則沒走的版本，另有第二個起點、孤兒與心跳接的."""
+    tree = _make_tree(_msgs(*(["user", "assistant"] * 6)))
+    nodes = tree["messages"]
+    for key, parent in (("old-version", "m0"), ("new-version", "m10"), ("root2", None),
+                        ("orphan", "gone")):
+        nodes[key] = {"id": key, "role": "assistant", "content": f"text {key}", "parentId": parent}
+    TreeMessageManager.append_node(tree, "assistant", "beat", parent_id="m2")
+    tree["currentId"] = "m11"
+    return {**_make_session([]), "messages": tree}
 
 
-def test_rebuild_tree_chains_parents_children_and_current_id():
-    """Non-empty → keyed by id; parentId chain (first None, then previous id),
-    childrenIds = [next id] except last = [], currentId = last id."""
-    msgs = _msgs("user", "assistant", "user")  # ids m0, m1, m2
-    tree = SlidingWindowService._rebuild_tree(msgs)
+@pytest.mark.parametrize(
+    ("title", "branches"), [("My Title", "（沒走的版本）My Title"), (None, "（沒走的版本）")]
+)
+def test_archive_cut_puts_the_branches_under_their_own_id(
+    archive: MagicMock, title: str | None, branches: str
+) -> None:
+    """主線照舊在原編號；沒走的那些在 ``~branches``，標題說得出來。每則是整則、記著怎麼搬的."""
+    asked, reply = whole_messages()
+    other = {**reply, "id": "other", "content": "it is a dog"}
+    last = {"id": "last", "role": "user", "content": "thanks", "parentId": "reply"}
+    tree = {"messages": {n["id"]: n for n in (asked, reply, other, last)}, "currentId": "last"}
+    session = {"id": "sess-xyz", "title": title, "messages": tree}
+    before = copy.deepcopy(session)
 
-    assert set(tree.keys()) == {"messages", "currentId"}
-    assert tree["currentId"] == "m2"
-    assert set(tree["messages"].keys()) == {"m0", "m1", "m2"}
+    count, size = sliding.archive_cut(
+        DEBUG_IDENTITY, session, cut_tree(tree, 2), how="trim", label="label.json"
+    )
 
-    # parentId chain: first None, each subsequent = previous id
-    assert tree["messages"]["m0"]["parentId"] is None
-    assert tree["messages"]["m1"]["parentId"] == "m0"
-    assert tree["messages"]["m2"]["parentId"] == "m1"
+    archive.assert_called_once()
+    identity, payload, label = archive.call_args.args
+    assert (identity, label, count) == (DEBUG_IDENTITY, "label.json", 3)
+    assert payload == [
+        {"id": "sess-xyz", "title": title, "messages": [
+            expected_whole(node, archived_cut="trim") for node in (asked, reply)
+        ]},
+        {"id": "sess-xyz~branches", "title": branches,
+         "messages": [expected_whole(other, archived_cut="trim")]},
+    ]
+    assert size == len(json.dumps(payload, ensure_ascii=False).encode())
+    assert session == before  # 剪裁之後還要用這幾則寫摘要：不能就地改
 
-    # childrenIds: [next id] except last = []
-    assert tree["messages"]["m0"]["childrenIds"] == ["m1"]
-    assert tree["messages"]["m1"]["childrenIds"] == ["m2"]
-    assert tree["messages"]["m2"]["childrenIds"] == []
+
+def test_archive_cut_without_branches_sends_one_conversation(archive: MagicMock) -> None:
+    tree = _make_tree(_msgs("user", "assistant", "user"))
+    session = {"id": "s", "title": "t", "messages": tree}
+    sliding.archive_cut(DEBUG_IDENTITY, session, cut_tree(tree, 2), how="trim", label="x")
+    assert [item["id"] for item in archive.call_args.args[1]] == ["s"]
 
 
-def test_format_legacy_export_structure():
-    """外層 id／title／agent_id 照舊；每則是整則去掉 childrenIds、加整則的記號（ADR-0264 修訂）."""
-    msgs = whole_messages()
-    before = copy.deepcopy(msgs)
-    out = SlidingWindowService._format_legacy_export("sess-xyz", "My Title", msgs, DEBUG_IDENTITY)
+@pytest.mark.parametrize("off_by", [-1, 1])
+def test_archive_cut_refuses_a_count_that_does_not_match_the_tree(
+    archive: MagicMock, off_by: int
+) -> None:
+    """該有幾則從樹算，不從送去的那批算：送的時候就漏了，或存的時候少了，都不能當成存好."""
+    session = _with_branches()
+    archive.side_effect = lambda *a: stored_count(*a) + off_by
+    cut = cut_tree(session["messages"], 6)
+    with pytest.raises(ToukaException) as caught:
+        sliding.archive_cut(DEBUG_IDENTITY, session, cut, how="trim", label="x")
+    assert caught.value.code == ErrorCode.SYSTEM_ERROR
 
-    assert isinstance(out, list)
-    assert len(out) == 1
-    wrapper = out[0]
-    assert wrapper["id"] == "sess-xyz"
-    assert wrapper["title"] == "My Title"
-    assert wrapper["agent_id"] == DEBUG_IDENTITY.agent_id  # "DebugAgent"
-    assert isinstance(wrapper["exported_at"], int)  # time-based: type only
-    assert wrapper["messages"] == [expected_whole(m) for m in before]
-    assert msgs == before  # 剪裁之後還要用這幾則寫摘要：不能就地改
+    archive.side_effect = stored_count
+    short = cut._replace(branches=cut.branches[1:])  # 切的人漏了一則
+    with pytest.raises(ToukaException):
+        sliding.archive_cut(DEBUG_IDENTITY, session, short, how="trim", label="x")
 
 
 @pytest.mark.parametrize("node", [{"content": None}, {}], ids=["none", "missing"])
 def test_a_message_without_text_is_exported_with_empty_text(node: dict) -> None:
     """只有圖片或步驟的那則：內容是空字串，不能因為沒有字就整則不存。"""
     message = {"id": "m0", "role": "assistant", "parentId": None, **node}
-    (wrapper,) = SlidingWindowService._format_legacy_export("s", "t", [message], DEBUG_IDENTITY)
-    assert wrapper["messages"] == [expected_whole(message, content="")]
+    assert archived_node(message) == expected_whole(message, content="")
+
+
+@pytest.mark.parametrize("how", [None, "trim", "split"])
+def test_marks_a_message_brought_along_do_not_count(how: Any) -> None:
+    """節點收得下任意欄位：它自己帶的記號一律去掉，只有搬它的人寫的才算."""
+    message = {"id": "m0", "role": "user", "content": "x", "parentId": None,
+               "archived_cut": "forged", "archived_whole": "forged", "childrenIds": ["m1"]}
+    plain = {"id": "m0", "role": "user", "content": "x", "parentId": None}
+    assert archived_node(message, how) == expected_whole(
+        plain, **({"archived_cut": how} if how else {})
+    )
+    assert message["archived_cut"] == "forged"
 
 
 # ── 批⑤-D E49（ADR-0092）：per-session 鎖真併發序列化（禁令 57） ────────────────
@@ -746,18 +736,6 @@ def _concurrency_probe(svc: SlidingWindowService) -> dict:
 
     svc._check_and_trim_inner = _slow_inner  # 實例層 shadow；鎖與入口皆走真實碼
     return state
-
-
-def test_the_shared_trim_fixture_is_what_the_backend_makes() -> None:
-    """畫面判斷「是不是剪裁造成的」用這份範例（ADR-0302）：它必須就是剪裁真的產生的樣子。"""
-    fixture = json.loads(
-        (Path(__file__).parents[1] / "fixtures" / "sliding_window_trim.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    linear = TreeMessageManager.get_linear_path(fixture["before"])
-    kept = linear[fixture["kept_from"] :]
-    assert SlidingWindowService._rebuild_tree(kept) == fixture["after"]
 
 
 @pytest.mark.asyncio
@@ -798,11 +776,13 @@ _UNKNOWN = UnknownResult(status="unknown", error_code=1302)
 @pytest.mark.parametrize(
     ("archive_result", "save_result", "trimmed", "saved"),
     [
-        (2, _SAVED, True, True),  # 歸檔成功 → 剪
-        (2, _UNKNOWN, False, True),  # 存 session 結果不明 → 回 False；歸檔已在
+        (stored_count, _SAVED, True, True),  # 歸檔成功 → 剪
+        (stored_count, _UNKNOWN, False, True),  # 存 session 結果不明 → 回 False；歸檔已在
         (OSError("database is locked"), _SAVED, False, False),  # 歸檔失敗 → 不剪、不摘要
-        (0, _SAVED, False, False),  # 什麼都沒歸檔到 → 不剪（剪了會遺失）
+        (lambda *_a: 0, _SAVED, False, False),  # 什麼都沒歸檔到 → 不剪（剪了會遺失）
+        (lambda *a: stored_count(*a) - 1, _SAVED, False, False),  # 少一則也一樣
     ],
+    ids=["stored", "save-unknown", "archive-error", "nothing", "one-short"],
 )
 @pytest.mark.asyncio
 async def test_trim_archives_into_legacy_store_before_cutting(
@@ -811,11 +791,8 @@ async def test_trim_archives_into_legacy_store_before_cutting(
     svc = SlidingWindowService()
     cfg = SlidingWindowConfig(enabled=True, trigger_pct=90, target_floor_pct=50,
                               summary_budget_pct=10)
-    session = _make_session(_msgs(*(["user", "assistant"] * 4)))
-    if isinstance(archive_result, Exception):
-        archive.side_effect = archive_result
-    else:
-        archive.return_value = archive_result
+    session = _with_branches()
+    archive.side_effect = archive_result
     with (
         patch.object(svc, "load_config", return_value=cfg),
         patch("src.services.sliding_window_service.session_service") as mock_ss,
@@ -831,7 +808,7 @@ async def test_trim_archives_into_legacy_store_before_cutting(
 
     identity, payload, label = archive.call_args.args
     assert identity is DEBUG_IDENTITY
-    assert payload[0]["id"] == "sess-1" and payload[0]["agent_id"] == "DebugAgent"
+    assert [item["id"] for item in payload] == ["sess-1", "sess-1~branches"]
     assert label.startswith("DebugAgent_sw_") and label.endswith(".json")
     assert mock_ss.conditional_save_session.await_count == (1 if saved else 0)
     assert mock_sum.await_count == (1 if saved else 0)
@@ -858,7 +835,10 @@ def _legacy_rows(directory) -> list[tuple[str, str, dict]]:
     return [(msg_id, content, json.loads(meta or "{}")) for msg_id, content, meta in rows]
 
 
-async def _trim(svc: SlidingWindowService, session: dict, *results) -> list[bool]:
+async def _trim(
+    svc: SlidingWindowService, session: dict, *results, saved: list[dict] | None = None
+) -> list[bool]:
+    """每個 ``results`` 剪一次；存回的樹依序放進 ``saved``."""
     cfg = SlidingWindowConfig(enabled=True, keep_rounds=2, upper_limit_rounds=3)
     outcomes = []
     with (
@@ -872,6 +852,9 @@ async def _trim(svc: SlidingWindowService, session: dict, *results) -> list[bool
         mock_ss.conditional_save_session = AsyncMock(side_effect=list(results))
         for _ in results:
             outcomes.append(await svc.check_and_trim(DEBUG_IDENTITY, "sess-1"))
+        if saved is not None:
+            calls = mock_ss.conditional_save_session.await_args_list
+            saved.extend(call.args[2].messages for call in calls)
     return outcomes
 
 
@@ -931,8 +914,8 @@ async def test_a_trimmed_message_keeps_everything_it_carried(real_archive) -> No
     assert await _trim(SlidingWindowService(), _whole_session(asked, reply), _SAVED) == [True]
 
     rows = _archived(real_archive)
-    assert rows["ask"] == expected_whole(asked)
-    assert rows["reply"] == expected_whole(reply)
+    assert rows["ask"] == expected_whole(asked, archived_cut="trim")
+    assert rows["reply"] == expected_whole(reply, archived_cut="trim")
     assert rows["reply"]["content"] == "it is a cat"
     assert rows["reply"]["steps"][0]["args"]["header"] == "Authorization: [REDACTED]"
 
@@ -954,10 +937,10 @@ async def test_trimming_the_same_part_again_adds_nothing(real_archive) -> None:
     "how", ["trimmed as text", "synced from an exported file", "whole, before its steps came"]
 )
 @pytest.mark.asyncio
-async def test_a_message_kept_before_with_the_same_text_is_left_as_it_was(
+async def test_a_message_kept_before_with_the_same_text_is_filled_in(
     real_archive, how: str
 ) -> None:
-    """庫裡已有文字相同的同一則：不會補成整則、不會更新，也不會多一份（已知限制）."""
+    """庫裡已有文字相同的同一則：補成整則，不多一份；只有它有的欄位、它的上一則與時間照舊."""
     asked, reply = whole_messages()
     text = {key: reply[key] for key in ("id", "role", "content", "timestamp")}
     exported = {**text, "parentId": "ask", "childrenIds": ["next"], "models": ["m"]}
@@ -977,8 +960,9 @@ async def test_a_message_kept_before_with_the_same_text_is_left_as_it_was(
     assert await _trim(svc, session, _UNKNOWN, _UNKNOWN, _SAVED) == [False, False, True]
 
     rows = _archived(real_archive)
-    assert rows["reply"] == before
-    assert rows["ask"] == expected_whole(asked)
+    whole = expected_whole(reply, archived_cut="trim")
+    assert rows["reply"] == {**before, **whole, "parentId": before["parentId"]}
+    assert rows["ask"] == expected_whole(asked, archived_cut="trim")
     assert not [row_id for row_id in rows if "~v" in row_id]
 
 
@@ -994,9 +978,11 @@ async def test_a_message_changed_between_two_trims_is_kept_once_more(real_archiv
     assert await _trim(svc, session, _UNKNOWN, _UNKNOWN, _SAVED) == [False, False, True]
 
     rows = _archived(real_archive)
-    assert rows["reply"] == expected_whole(reply)
+    assert rows["reply"] == expected_whole(reply, archived_cut="trim")
     (version,) = [row_id for row_id in rows if row_id.startswith("reply~v")]
-    assert rows[version] == expected_whole(changed, id=version, version_of="reply")
+    assert rows[version] == expected_whole(
+        changed, id=version, version_of="reply", archived_cut="trim"
+    )
 
 
 _CLASHING = {
@@ -1015,7 +1001,7 @@ async def test_fields_named_like_columns_are_kept_and_do_not_change_the_columns(
 
     assert await _trim(SlidingWindowService(), _whole_session(asked, clashing), _SAVED) == [True]
 
-    assert _archived(real_archive)["reply"] == expected_whole(clashing)
+    assert _archived(real_archive)["reply"] == expected_whole(clashing, archived_cut="trim")
     with contextlib.closing(_sqlite3.connect(real_archive / "legacy_history.db")) as conn:
         sessions = conn.execute("SELECT id, agent_id, title FROM sessions").fetchall()
     assert sessions == [("sess-1", "DebugAgent", "Test")]
@@ -1029,7 +1015,7 @@ async def test_several_large_images_do_not_stop_the_trim(real_archive) -> None:
 
     assert await _trim(SlidingWindowService(), _whole_session(asked, reply), _SAVED) == [True]
 
-    assert _archived(real_archive)["ask"] == expected_whole(asked)
+    assert _archived(real_archive)["ask"] == expected_whole(asked, archived_cut="trim")
 
 
 @pytest.mark.asyncio
@@ -1042,7 +1028,9 @@ async def test_values_json_cannot_hold_are_kept_as_text(real_archive) -> None:
     assert await _trim(SlidingWindowService(), _whole_session(asked, reply), _SAVED) == [True]
 
     kept = {"when": str(when), "raw": str(b"\x00\xff"), "path": "a"}
-    assert _archived(real_archive)["reply"] == expected_whole(reply, odd=kept)
+    assert _archived(real_archive)["reply"] == expected_whole(
+        reply, odd=kept, archived_cut="trim"
+    )
 
 
 @pytest.mark.asyncio
@@ -1064,6 +1052,114 @@ async def test_the_log_has_the_size_and_none_of_the_content(real_archive, caplog
     assert UNSEEN not in caplog.text
     assert "it is a cat" not in caplog.text
     assert "想" not in caplog.text
+
+
+# ── 沒走的版本也留著（ADR-0264 修訂）：剪完「存檔裡的＋舊對話庫裡的」等於剪之前的全部 ────
+
+
+def _conversations(directory: Path) -> dict[str, list[str]]:
+    """舊對話庫裡每段對話有哪些訊息（照存進去的先後）."""
+    with contextlib.closing(_sqlite3.connect(directory / "legacy_history.db")) as conn:
+        rows = conn.execute("SELECT session_id, id FROM messages ORDER BY rowid").fetchall()
+    out: dict[str, list[str]] = {}
+    for session_id, message_id in rows:
+        out.setdefault(session_id, []).append(message_id)
+    return out
+
+
+@pytest.mark.asyncio
+async def test_after_a_trim_every_message_is_still_somewhere(real_archive) -> None:
+    session = _with_branches()
+    before = copy.deepcopy(session["messages"])
+    (beat,) = [key for key, node in before["messages"].items() if node["content"] == "beat"]
+    saved: list[dict] = []
+
+    assert await _trim(SlidingWindowService(), session, _SAVED, saved=saved) == [True]
+
+    (kept,) = saved
+    stored = _conversations(real_archive)
+    trunk = [f"m{index}" for index in range(8)]
+    assert stored == {
+        "sess-1": trunk, "sess-1~branches": ["old-version", "root2", "orphan", beat]
+    }
+    assert set(kept["messages"]) == {"m8", "m9", "m10", "m11", "new-version"}
+    everything = [*kept["messages"], *(mid for ids in stored.values() for mid in ids)]
+    assert sorted(everything) == sorted(before["messages"])
+    assert kept["messages"]["m10"]["childrenIds"] == ["m11", "new-version"]
+    assert kept["currentId"] == "m11"
+    with contextlib.closing(_sqlite3.connect(real_archive / "legacy_history.db")) as conn:
+        titles = dict(conn.execute("SELECT id, title FROM sessions").fetchall())
+    assert titles == {"sess-1": "Test", "sess-1~branches": "（沒走的版本）Test"}
+    assert _archived(real_archive)["old-version"] == expected_whole(
+        before["messages"]["old-version"], archived_cut="trim",
+        timestamp=_archived(real_archive)["old-version"]["timestamp"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_save_then_another_trim_adds_no_row(real_archive) -> None:
+    session, svc = _with_branches(), SlidingWindowService()
+    assert await _trim(svc, session, _UNKNOWN) == [False]
+    first = _archived(real_archive)
+    assert await _trim(svc, session, _UNKNOWN, _SAVED) == [False, True]
+    assert _archived(real_archive) == first
+
+
+@pytest.mark.asyncio
+async def test_what_a_message_gained_after_an_unsaved_trim_is_kept_too(real_archive) -> None:
+    """歸檔好了、對話沒存回，那兩則後來多了步驟與附件再剪：這時樹裡沒有了，庫裡要有."""
+    session, svc = _with_branches(), SlidingWindowService()
+    assert await _trim(svc, session, _UNKNOWN) == [False]
+    first = _archived(real_archive)
+    nodes = session["messages"]["messages"]
+    nodes["m1"]["steps"] = [{"id": "late"}]
+    nodes["old-version"]["attachment"] = {"type": "image", "url": "data:image/png;base64,AA"}
+
+    assert await _trim(svc, session, _SAVED) == [True]
+
+    after = _archived(real_archive)
+    assert after.pop("m1") == {**first.pop("m1"), "steps": [{"id": "late"}]}
+    assert after.pop("old-version") == {
+        **first.pop("old-version"), "attachment": nodes["old-version"]["attachment"]
+    }
+    assert after == first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["m1", "old-version"])
+@pytest.mark.parametrize("time", [{"timestamp": 10**19}, {"createdAt": 1e300}], ids=str)
+async def test_a_time_sqlite_cannot_store_does_not_stop_the_trim(
+    real_archive, key: str, time: dict
+) -> None:
+    """時間大到存不進資料庫的一則（主線或分支）：照樣剪，存最大的那個數，不能整段一直剪不了."""
+    session = _with_branches()
+    session["messages"]["messages"][key].update(time)
+    assert await _trim(SlidingWindowService(), session, _SAVED) == [True]
+    assert _archived(real_archive)[key]["timestamp"] == 2**63 - 1
+
+
+@pytest.mark.asyncio
+async def test_two_trims_with_the_heartbeat_between_them_lose_nothing(real_archive) -> None:
+    """剪完、心跳接上兩輪、再剪一次：主線、目前位置、留下的分支都對，每一則都還在."""
+    session, svc, saved = _with_branches(), SlidingWindowService(), []
+    assert await _trim(svc, session, _SAVED, saved=saved) == [True]
+    tree = saved[-1]
+    for role in ("user", "assistant", "user", "assistant"):
+        TreeMessageManager.append_node(tree, role, f"beat {role}")
+    everything = {*session["messages"]["messages"], *tree["messages"]}
+    trunk = trunk_places(tree)[0]
+    assert trunk[:4] == ["m8", "m9", "m10", "m11"]
+
+    assert await _trim(svc, {**session, "messages": tree}, _SAVED, saved=saved) == [True]
+
+    kept = saved[-1]
+    assert trunk_places(kept)[0] == trunk[4:]
+    assert set(kept["messages"]) == set(trunk[4:])
+    assert kept["currentId"] == tree["currentId"]
+    stored = _conversations(real_archive)
+    assert stored["sess-1"] == [f"m{index}" for index in range(12)]
+    assert stored["sess-1~branches"][-1] == "new-version"
+    assert everything == {*kept["messages"], *stored["sess-1"], *stored["sess-1~branches"]}
 
 
 def test_split_by_tokens_costs_what_is_sent(monkeypatch):

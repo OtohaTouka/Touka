@@ -80,6 +80,11 @@ def expected_whole(node: dict[str, Any], **changes: Any) -> dict[str, Any]:
     return {**kept, "archived_whole": True, **changes}
 
 
+def stored_count(_identity: Any, payload: list[dict[str, Any]], _label: str) -> int:
+    """假的歸檔照真的那樣回：這批有幾則就確認幾則（剪裁拿它和樹核對，對不上就不剪）."""
+    return sum(len(item["messages"]) for item in payload)
+
+
 def archived(database: Path) -> dict[str, dict[str, Any]]:
     """舊對話庫裡的每一列還原成一則（列編號 → 那一則）；直接讀檔，不經要測的程式."""
     with contextlib.closing(legacy_store.sqlite3.connect(database)) as conn:

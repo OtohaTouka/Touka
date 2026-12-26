@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from memory_server.models.conversation_search import base_session_id
 from memory_server.models.source_ref import (
     SourceKind,
     SourceRef,
@@ -80,7 +81,8 @@ class MemorySourceResolver:
                 .get_store(identity)
                 .get_message(source.message_id)
             )
-            node = archived if archived and archived["session_id"] == source.session_id else None
+            same = archived and base_session_id(archived["session_id"]) == source.session_id
+            node = archived if same else None
         if node is None:
             return SourceStatus.MISSING
         if content_fingerprint(node.get("content")) == source.content_sha256:

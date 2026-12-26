@@ -8,6 +8,8 @@ from typing import Literal
 
 # 舊對話庫版本列的編號字尾（``legacy_store._version_row``）：接在原編號後面，不是另一則
 _VERSION_SUFFIX = re.compile(r"~v[0-9a-f]{16}\Z")
+# 剪裁時沒走的分支放在「原對話編號＋這個」底下，不混進主線（ADR-0264 修訂）
+BRANCHES_SUFFIX = "~branches"
 
 
 class ConversationSearchError(Exception):
@@ -52,6 +54,11 @@ class ConversationPage:
     matched_keys: frozenset[str] = frozenset()
 
 
+def base_session_id(session_id: str) -> str:
+    """沒走的分支屬於哪一段對話：去掉一次 ``BRANCHES_SUFFIX``；其他編號原樣。"""
+    return session_id.removesuffix(BRANCHES_SUFFIX)
+
+
 def conversation_key(session_id: str, message_id: str) -> str:
     """同一則訊息的比對鍵：所屬對話＋訊息編號（舊對話庫歸檔時兩者都沿用聊天對話的）。"""
     return f"{session_id}\x1f{message_id}"
@@ -60,11 +67,12 @@ def conversation_key(session_id: str, message_id: str) -> str:
 def conversation_ref(session_id: str, message_id: str, role: str, content: str) -> str:
     """一則訊息的短編號：對話、訊息編號、角色與全文的雜湊；只用來指是哪一則，不是憑證。
 
-    兩個來源裡的同一則編號相同（歸檔後照樣讀得到，另存成版本列的也一樣）；別段對話的同編號訊息
-    與文字不同的版本各有自己的編號。文字改過編號就跟著變，分段讀不會前後接到不同版本。
+    兩個來源裡的同一則編號相同（歸檔後照樣讀得到，另存成版本列的、當成沒走的分支搬走的也一樣）；
+    別段對話的同編號訊息與文字不同的版本各有自己的編號。文字改過編號就跟著變，分段讀不會前後接到
+    不同版本。
     """
     original_id = _VERSION_SUFFIX.sub("", message_id)
-    text = json.dumps([session_id, original_id, role]) + content
+    text = json.dumps([base_session_id(session_id), original_id, role]) + content
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 

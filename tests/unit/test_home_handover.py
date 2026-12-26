@@ -907,6 +907,7 @@ async def test_the_real_archive_keeps_the_whole_message_and_says_so(monkeypatch)
     monkeypatch.setattr(home_handover, "_archive", REAL_ARCHIVE)
     asked, reply = whole_messages()
     reply["childrenIds"] = []
+    asked["archived_cut"] = "trim"  # 節點自己帶的記號不算：這是換家的複本，不是搬走的
     await seed("A", tree={"messages": {"ask": asked, "reply": reply}, "currentId": "reply"})
     await legacy_home("A")
     assert await service.set_home("A", A, False)
@@ -916,6 +917,7 @@ async def test_the_real_archive_keeps_the_whole_message_and_says_so(monkeypatch)
     assert (await records())[0][2] == "done"
     store = get_manager().get_legacy_sync_service().get_store(A)
     rows = archived(store.db_path)
+    del asked["archived_cut"]
     assert rows["ask"] == expected_whole(asked)
     assert "UNSEENWAIT" in rows["reply"]["content"]
     assert rows["reply"] == expected_whole(reply, content=rows["reply"]["content"])
