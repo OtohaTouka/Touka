@@ -2254,7 +2254,7 @@
       "upload_file": "Upload file (image or text)",
       "upload_too_large": "File is too large to upload.",
       "upload_unsupported": "This file type isn't supported.",
-      "upload_failed": "File upload failed, please try again.",
+      "upload_incognito": "Incognito chats don't store files, so files that must be stored to be read (PDFs, Office files, text files over 64 KB) can't be used here. Send the file in a regular chat; if it is already attached, remove it first.",
       "pasted_text_filename": "pasted.txt",
       "pasted_as_file": "Long text was attached as a file.",
       "screenshot": "Screenshot",
@@ -2821,7 +2821,7 @@
       "edit_mode_badge": "Edit Mode",
       "stepup_password_placeholder": "Admin password",
       "delete_confirm_title": "Delete soul \"{{id}}\"",
-      "delete_confirm_body": "This clears the soul's persona, config, brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). The same ID can be recreated afterwards. Enter the admin password to confirm.",
+      "delete_confirm_body": "This clears the soul's persona, config, the files in its own space (including the ones you sent it), brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). The same ID can be recreated afterwards. Enter the admin password to confirm.",
       "confirm_delete": "Confirm delete",
       "save_confirm_title": "Save soul changes",
       "save_confirm_body": "Editing soul data requires admin password re-confirmation.",
@@ -3635,6 +3635,11 @@
     },
     "request": {
       "too_large": "Request body exceeds the maximum allowed size"
+    },
+    "upload": {
+      "too_large": "The file is too large, or the space for uploads is full, so it was not stored. Remove the attachment before sending.",
+      "unsupported_type": "This kind of file isn't accepted, or the text file isn't UTF-8, so it was not stored. Remove the attachment before sending; a text file can be saved as a UTF-8 .txt and attached again.",
+      "failed": "The file was not stored. Please try again; if it keeps failing, remove the attachment and choose the file again."
     },
     "avatar": {
       "invalid_format": "Unsupported image format (use JPEG, PNG, or WebP)",

@@ -86,7 +86,7 @@ export function ChatArea({
     history,
     inputValue, setInputValue,
     attachment, setAttachment,
-    isSending,
+    isSending, isUploading,
     handleSend, handleStopGeneration,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue,
     handleEditMessage, activeSessionId
@@ -146,6 +146,8 @@ export function ChatArea({
         }
       };
       reader.readAsText(file);
+    } else if (kind === "document" && currentSession?.incognito) {
+      toast.warning(t('chat.chat_area.upload_incognito')); // 無痕不存檔（ADR-0086）
     } else if (kind === "document") {
       // 二進位/大文件：先拿著，送出時才存進要回答的靈魂的空間（那時才確定是誰，見 storeAttachment）
       setAttachment({ type: "file_ref", url: "", name: file.name, size: file.size, mime: file.type, file });
@@ -155,7 +157,7 @@ export function ChatArea({
         : t('chat.chat_area.upload_unsupported'));
     }
     e.target.value = ""; // 重設以便同一檔可再次選取
-  }, [setAttachment, t]);
+  }, [setAttachment, currentSession?.incognito, t]);
 
   // 貼上：剪貼簿圖片→圖片附件；超長文字→收成文字附件（不灌進輸入框）。
   // 註：模型離線時 textarea 為 disabled、不會觸發 paste，故無需另 guard isModelOffline。
@@ -464,7 +466,7 @@ export function ChatArea({
                         <div className="text-xs text-muted-foreground">{formatBytes(attachment.size)}</div>
                       )}
                     </div>
-                    <button onClick={() => setAttachment(null)} aria-label={t('chat.chat_area.remove_attachment')} className="ml-1 p-1.5 text-muted-foreground hover:text-status-error rounded-full"><X size={12} /></button>
+                    <button onClick={() => setAttachment(null)} disabled={isUploading} aria-label={t('chat.chat_area.remove_attachment')} className="ml-1 p-1.5 text-muted-foreground hover:text-status-error rounded-full disabled:opacity-50"><X size={12} /></button>
                   </div>
                 )}
               </div>
@@ -590,7 +592,7 @@ export function ChatArea({
                 )}
                 <Button 
                   onClick={() => (isSending ? composer.queueInput() : handleSend())} 
-                  disabled={isModelOffline || (isSending ? !inputValue.trim() : !inputValue.trim() && !attachment)}
+                  disabled={isModelOffline || isUploading || (isSending ? !inputValue.trim() : !inputValue.trim() && !attachment)}
                   size="sm" 
                   className={cn(
                     "rounded-xl font-bold transition-all active:scale-95", 

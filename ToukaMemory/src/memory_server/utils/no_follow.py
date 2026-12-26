@@ -357,7 +357,7 @@ def kind_no_follow(path: Path | str) -> str:
 def write_bytes_no_follow(path: Path | str, data: bytes, *, new_only: bool = False) -> None:
     """就地寫入二進位（需要時建上層資料夾）；路上有連結就拒絕，不截斷任何別的檔案。
 
-    ``new_only``：只建新檔；這個名稱已經有東西時丟 ``FileExistsError``，不動它。
+    ``new_only``：只建新檔；已經有同名的檔時丟 ``FileExistsError``，不動它。
     """
     flags = os.O_WRONLY | os.O_CREAT | _NONBLOCK | (os.O_EXCL if new_only else 0)
     fd = open_no_follow(path, flags, make_parents=True)

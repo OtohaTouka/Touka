@@ -25884,11 +25884,6 @@
             "type": "string",
             "title": "Session Id",
             "default": ""
-          },
-          "model": {
-            "type": "string",
-            "title": "Model",
-            "default": ""
           }
         },
         "type": "object",
@@ -25907,11 +25902,6 @@
           "session_id": {
             "type": "string",
             "title": "Session Id",
-            "default": ""
-          },
-          "model": {
-            "type": "string",
-            "title": "Model",
             "default": ""
           }
         },

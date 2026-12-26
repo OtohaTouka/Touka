@@ -33,6 +33,7 @@ interface ChatContextType {
   history: TreeHistory;
   setHistory: React.Dispatch<React.SetStateAction<TreeHistory>>;
   isSending: boolean;
+  isUploading: boolean;
   isWaiting: boolean;
   inputValue: string;
   setInputValue: (val: string) => void;
@@ -174,7 +175,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const incognitoIdsRef = useRef<Set<string>>(new Set());
   const isIncognitoSession = useCallback((id: string) => incognitoIdsRef.current.has(id), []);
 
-  const { handleSendStream, handleStopGeneration } = useChatStream({
+  const { handleSendStream, handleStopGeneration, isUploading } = useChatStream({
     staticHistory, activeSessionId, setActiveSessionId, enqueueInstall, enqueueAsk,
     isIncognitoSession,
   });
@@ -549,7 +550,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const continueHere = isIncognito ? undefined : handleContinue;
   const value = React.useMemo(() => ({
     activeSessionId, setActiveSessionId, history, setHistory, 
-    isSending, isWaiting, inputValue, setInputValue, attachment, setAttachment,
+    isSending, isUploading, isWaiting, inputValue, setInputValue, attachment, setAttachment,
     handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue: continueHere, handleEditMessage,
@@ -558,7 +559,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
     streamingSessionIds,
   }), [
-    activeSessionId, history, isSending, isWaiting, inputValue, attachment, setInputValue, setHistory,
+    activeSessionId, history, isSending, isUploading, isWaiting, inputValue, attachment, setInputValue, setHistory,
     setAttachment, handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, continueHere, handleEditMessage,

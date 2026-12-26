@@ -581,7 +581,7 @@ tests/
 | `test_soul_switch_authority_security.py` ⭐ | **ADR-0377・靈魂不是管理員（禁令 20 的對應檔）**：一般帳號切成自己的靈魂，管全系統的端點一個一個打，都要被拒絕、錯誤碼對、沒有任何變動，端點的數量也釘住；被指派成 Debugger 的靈魂照 Owner 算；共有的靈魂只碰得到「每一位主人都擁有」的靈魂（主人都有最近的上線時間，免得假綠）；上一次真正送出的內容只給管理員與 Debugger；留在函式裡的檢查與只給管理員的依賴用程式結構釘住；管理員、代打、首次安裝的本機卡照舊 |
 | `test_system_tools_ownership_security.py` ⭐ | **ADR-0377 決定 14・全系統的技能與 MCP（禁令 20 的對應檔）**：五個會寫進全系統設定的對話工具經真的執行器跑，主人裡有一般帳號、沒有主人、讀不到主人都拒絕，三種模式都不跳卡、不送審、不改檔；要求建置完直接部署的一開始就擋；工具自己再擋一次，等視窗之後也再看一次；主人全是管理員的照舊；外部同名的 MCP 工具不受影響；新工具寫進這些設定要加進名單 |
 | `test_chat_session_access_security.py` ⭐ | **ADR-0377・對話可以共用，專案不行（禁令 20 的對應檔）**：真的聊天入口、沙盒資料庫、真的工具：對話編號的每一種帶法、無痕、兩個聊天入口，別人的對話在模型開始前就拒絕，讀不到是誰的也拒絕；共用對話裡別人的專案看不到也動不了，三種模式都不跳卡、不送審；檔案與 git 說原因；中途才建立或綁上、換了主人（包括讀到一半換）也擋；有驗證指令的互審不審；子代理與群聊帶同一個核對；專案的審查規則誰開口都照樣檢查；等核准卡時換主人就作廢；專案主人、管理員、沒有主人的專案照舊 |
-| `test_upload_follows_the_soul.py` ⭐ | ADR-0154（2026-12-26 修訂）：經真的上傳端點存檔、真的聊天入口換身分，再用那個身分照提示的路徑讀；主人、共同擁有者、管理員、切成靈魂都讀得到；對話綁的靈魂優先於瀏覽器給的，無痕看模型；一般模型、群聊、沒綁的照舊存登入者；不能用的對話與靈魂 403、讀不到歸屬不放行，都沒寫檔；同名接序號、八個同時存都留著 |
+| `test_upload_follows_the_soul.py` ⭐ | ADR-0154（2026-12-26 修訂）：經真的上傳端點存檔、真的聊天入口換身分，再用那個身分照提示的路徑讀；主人、共同擁有者、管理員、切成靈魂都讀得到；只照對話綁的靈魂，請求另外指的不看；後端沒有的對話（無痕）不進任何靈魂的空間；一般模型、群聊、沒綁的照舊存登入者；不能用的對話與靈魂 403、讀不到歸屬不放行，都沒寫檔；同名接序號、八個同時存都留著 |
 | `test_session_binding_attack_security.py` ⭐ | **ADR-0245 修補・綁定改寫**：Owner 代理對沒有人類擁有者的別人一般模型 session，`can_access_session` 不放行、`_persist_assistant_turn`（預設開啟存取檢查）不寫回、不建 buffer（attack_a／attack_c）；`connect_mcp_server`／`activate_skill` 對綁定非本人的 session 拒絕、不改綁定（attack_b），自己的 session 照舊成功；`set_home` 把別人 session 設成自己 agent 的家 → 403，自己的照舊（attack_d）；被 403 的靈魂請求不清中斷旗標、擁有者放行後有清；set_home 綁定對照表（7 呼叫者×5 session 狀態×2 家對話狀態，寫死 200／403，被拒且已有家對話時另驗原家對話不被動）＋兩個非正式標籤（前綴／ToukaGroup）探針 403；正向回歸：靈魂/心跳寫自己 session、心跳家對話工具寫入過守衛、`GET /v1/ui/sessions` 對擁有者人類／admin／admin 代打／X-Agent-ID 代打成自己的靈魂各回完全相等的 id 集合、明細自己 200 別人 403；還沒建立的心跳／SNS 頻道編號不能被一般模型的舊串流佔住（ADR-0372） |
 | `test_interjection_endpoint_security.py` ⭐ | **ADR-0249 第 4a 段・插話端點**：三端點登記在 `/v1` 與根路徑；請求只有 text、urgent，多送核准／模式／工具／角色欄位 422；越權（非發起者、admin 非發起者、失去對話擁有權 → 403）；代理身分（非 admin 的 X-Agent-ID 代打、靈魂 token、DebugAgent 即使是自己的串流也 403，admin 與 admin 代打可以）；跨 stream（舊 stream_id 三方法都 404、新串流看不到舊插話、別的對話的 id 404、已結束的串流不能再加入、缺 stream_id 422）；超量（第 11 則 429、收回後可再加、4,001 字 422）；已交給模型的收回 409；無痕只在記憶體、不碰 DB、串流結束清空；ADR-0292：UserPromptSubmit hook 擋下的不進佇列、事件內容標明是否無痕、hook 的補充說明不改插話、hook 服務出錯照常進佇列、沒權限的請求不送 hook、hook 執行期間串流換代就不加入、擋下理由最多 4,000 字 |
 | `test_interjection_queue.py` ⭐ | **ADR-0249 第 4a 段・插話佇列**：Protocol 成員完整、上限常數（10 則／4,000 字／600 秒）；drain 原子改 pending(step) 且不重複取出、狀態只能照 queued→pending→delivered／undelivered 走、只能收回 queued；每串流上限（已送達也算）與長度、空白；(session, stream) 鍵隔離；clear 一個串流或整個對話；TTL 過期改未送達、閒置清掉但保留 pending；串流完成／錯誤／停止／換代／退休／逾時收割都清空該串流，開新串流清掉同對話殘留，被拒的取代不清擁有者的佇列，預設單例接線 |
@@ -1762,8 +1762,8 @@ python scripts/guard_all.py
 | `e2e-real/effort.spec.ts` ⭐ | ADR-0363 PR 7 實際驗證：模型不收就沒有選單；選了之後請求帶著它，重新整理後還在，別的對話不受影響 |
 | `src/lib/__tests__/effort.test.ts`、`src/components/chat/__tests__/EffortSelector.test.tsx` | ADR-0363 PR 7：每段對話各記各的、太多時忘掉最舊的；選過的等級這個模型沒有就顯示預設 |
 | `e2e-real/mention-file.spec.ts` ⭐ | ADR-0363 PR 6 實際驗證：輸入 `@` 列得出專案的檔，送出後模型收到內容（接在原文後面），畫面上仍是原文 |
-| `e2e-real/upload-file.spec.ts` ⭐ | ADR-0154（2026-12-26 修訂）實際驗證：新對話先夾檔再選靈魂，靈魂照提示的路徑讀得到；同名再傳一個變成 `-2`，兩個檔各自的內容都在 |
-| `src/lib/chat/__tests__/uploadFile.test.ts` | 選好的文件送出時才存：帶對話編號與模型，回來的附件沒有 `File`；圖片與以前存過的不重傳；後端不收就丟錯 |
+| `e2e-real/upload-file.spec.ts` ⭐ | ADR-0154（2026-12-26 修訂）實際驗證：新對話先夾檔再選靈魂，靈魂照提示的路徑讀得到、看得到原本的中文檔名；同名再傳一個變成 `-2`，兩個檔各自的內容都在；後端不收的檔會說原因、拿掉附件就送得出去；無痕對話當場說不收 |
+| `src/lib/chat/__tests__/uploadFile.test.ts` | 選好的文件送出時才存：帶對話編號，回來的附件沒有 `File`、檔名是原本的；圖片與以前存過的不重傳；後端不收就丟帶錯誤碼的錯 |
 | `e2e-real/model-switch.spec.ts` ⭐ | 實際驗證：和靈魂聊過的對話換成一般模型，下一則就不帶靈魂的人設；家對話選別的模型只跳說明，照樣能聊 |
 | `src/lib/__tests__/mentions.test.ts`、`src/components/ui/__tests__/MentionInput.test.tsx` | ADR-0363 PR 6：`@檔案` 的寫法、個數、附不了時怎麼說；選單什麼時候去讀清單、沒有符合的項目時 Enter 照常送出 |
 | `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |

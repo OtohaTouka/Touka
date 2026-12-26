@@ -27,18 +27,14 @@ router = APIRouter(prefix="/chat", tags=["chat-upload"])
 _require_authenticated = require_authenticated
 
 
-async def _whose_space(identity: AgentIdentity, session_id: str, model: str) -> AgentIdentity:
-    """存給對話綁的靈魂；後端沒有這段對話、或它還沒綁（例如無痕）才看 ``model``，檢查都和聊天一樣.
+async def _whose_space(identity: AgentIdentity, session_id: str) -> AgentIdentity:
+    """存給對話綁的靈魂，檢查和聊天一樣；後端沒有的對話（無痕）不進任何靈魂的空間（ADR-0086）.
 
     一般模型、自訂模型與群聊照舊存呼叫者自己的空間；代打中的也是，換成靈魂只發生在人類身上
     （``MonitorLayer``）。
     """
     bound = await usable_binding(identity, session_id) if session_id else None
-    passport = (
-        agent_service.identify_agent(bound.agent_id)
-        if bound and bound.agent_id
-        else agent_service.identify_model_target(model)
-    )
+    passport = agent_service.identify_agent(bound.agent_id or "") if bound else None
     if not passport or not passport["is_toukasoul"]:
         return identity
     soul = AgentIdentity(agent_id=passport["agent_id"])
@@ -50,7 +46,6 @@ async def _whose_space(identity: AgentIdentity, session_id: str, model: str) -> 
 async def upload_chat_file(
     file: UploadFile = File(...),  # noqa: B008
     session_id: str = Form(""),  # noqa: B008
-    model: str = Form(""),  # noqa: B008
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
     """上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
@@ -63,7 +58,7 @@ async def upload_chat_file(
     """
     if not (identity.is_human or identity.is_privileged()):
         raise ToukaException(ErrorCode.AUTH_UNAUTHORIZED_ACCESS)
-    target = await _whose_space(identity, session_id, model)
+    target = await _whose_space(identity, session_id)
     # 有界讀取：只取到上限+1，避免 chunked/無 Content-Length 請求繞過 10MiB 中介層後把整個
     # body 灌進記憶體（複審 DoS）。超過上限即拒、不再續讀。
     data = await file.read(UPLOAD_MAX_BYTES + 1)

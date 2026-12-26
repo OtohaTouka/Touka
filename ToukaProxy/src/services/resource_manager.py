@@ -984,7 +984,7 @@ class ResourceManager:
     def zone_write_binary(self, zp: ZonePath, content: bytes, *, new_only: bool = False) -> None:
         """就地寫入二進位（需要時建上層資料夾）；連結就拒絕，不截斷任何別的檔案.
 
-        ``new_only``：已經有同名的就丟 ``FileExistsError``，不蓋掉。
+        ``new_only``：已經有同名的檔就丟 ``FileExistsError``，不蓋掉。
         """
         target = self._zone_target(zp, "zone_write_binary", create=True)
         with zone_errors(zp.display()):

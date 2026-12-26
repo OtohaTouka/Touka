@@ -10656,11 +10656,6 @@ export interface components {
              * @default
              */
             session_id: string;
-            /**
-             * Model
-             * @default
-             */
-            model: string;
         };
         /** Body_upload_chat_file_v1_chat_upload_post */
         Body_upload_chat_file_v1_chat_upload_post: {
@@ -10671,11 +10666,6 @@ export interface components {
              * @default
              */
             session_id: string;
-            /**
-             * Model
-             * @default
-             */
-            model: string;
         };
         /**
          * BotConfigItem

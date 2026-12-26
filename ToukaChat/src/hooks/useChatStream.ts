@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
@@ -15,7 +15,7 @@ import { useSessionList } from '../lib/providers/SessionListProvider';
 import { useDebug } from '../lib/providers/DebugProvider';
 import { useStreamRegistry, type TurnSource } from '../lib/providers/StreamRegistryProvider';
 import { isSaved } from '../lib/session_persistence';
-import { errorMsg, logSSOTError } from '../lib/error_handler';
+import { errorMsg, getErrorCode, logSSOTError } from '../lib/error_handler';
 
 interface UseChatStreamOptions {
   /** 當前顯示樹（建節點基底）；無進行中串流時等同 staticHistory。 */
@@ -54,6 +54,7 @@ export function useChatStream({
   }, [activeSessionId, stopStream]);
 
   const readingFor = useRef(new Set<string>()); // 這些對話正在讀 `@檔案`，還沒開始送
+  const [isUploading, setIsUploading] = useState(false); // 正在存選好的文件：傳送鈕與移除附件先停用
 
   const handleSendStream = useCallback(async (
     textToSend: string,
@@ -117,16 +118,27 @@ export function useChatStream({
     const protocol = (conn?.protocol as BackendProtocol) || 'openai';
     // 只有你寫的字才去讀檔：點成品框送出的、複製靈魂的話重送的都不算
     const yours = !turnSource.origin && (turnSource.typed || turnSource.editedFrom || turnSource.reuseUserId);
+    // HAX G17：無痕旗標出口＝清單 ∪ 誕生登記（⑤a：清單被 refreshSessions 整批覆蓋
+    // 洗掉無痕 session 時，登記兜底確保旗標不遺失、後端零殘留閘門不失守）。
+    const incognito = (getSession(sessionId)?.incognito || isIncognitoSession?.(sessionId)) || undefined;
+    if (incognito && attachment?.file) { // 無痕不存檔（ADR-0086）；在別的對話夾好再切過來的也算
+      toast.warning(t('chat.chat_area.upload_incognito'));
+      return;
+    }
     const readingId = sessionId;
     if (readingFor.current.has(readingId)) return; // 前一則還在讀檔：這次不送，字留在輸入框
     readingFor.current.add(readingId);
+    setIsUploading(!!attachment?.file);
     const [mentions, attached] = await Promise.all([
       resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null),
-      storeAttachment(attachment, sessionId, model).catch(e => logSSOTError(e, "useChatStream:storeAttachment")),
-    ]).finally(() => readingFor.current.delete(readingId));
+      storeAttachment(attachment, sessionId).catch(e => {
+        logSSOTError(e, "useChatStream:storeAttachment");
+        return getErrorCode(e) ?? 'UPLOAD_FAILED';
+      }),
+    ]).finally(() => { readingFor.current.delete(readingId); setIsUploading(false); });
     if (!isRequestScopeCurrent(scope)) return;
-    if (attached === undefined) { // 沒存成就不送，字和檔都留著
-      toast.error(t('chat.chat_area.upload_failed'));
+    if (typeof attached === 'string') { // 沒存成就不送，說原因；字和檔都留著
+      toast.error(errorMsg(attached));
       return;
     }
     if (mentions.notAttached.length) {
@@ -139,9 +151,6 @@ export function useChatStream({
     const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
     const authLevel = currentSess?.auth_level || "Manual";
     const activeSkills = currentSess?.active_skills ?? [];
-    // HAX G17：無痕旗標出口＝清單 ∪ 誕生登記（⑤a：清單被 refreshSessions 整批覆蓋
-    // 洗掉無痕 session 時，登記兜底確保旗標不遺失、後端零殘留閘門不失守）。
-    const incognito = (currentSess?.incognito || isIncognitoSession?.(sessionId)) || undefined;
     const deepResearch = currentSess?.deepResearch; // ADR-0087：深入研究旗標出口
     const mcpDispatcher = currentSess?.mcpDispatcher; // ADR-0161：MCP 動態掛載旗標出口
 
@@ -173,5 +182,5 @@ export function useChatStream({
     setLastRequestPayload, setIsSimulationMode, startStream, isIncognitoSession, t,
   ]);
 
-  return { handleSendStream, handleStopGeneration };
+  return { handleSendStream, handleStopGeneration, isUploading };
 }

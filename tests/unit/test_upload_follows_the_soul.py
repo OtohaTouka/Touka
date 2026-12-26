@@ -39,6 +39,9 @@ GUEST = AgentIdentity.for_role(
     "other-human", "normal", is_human=True, owned_agents=[C.agent_id, A.agent_id]
 )
 ADMIN = AgentIdentity.for_role("scope-admin", "admin", is_human=True)
+FORMER = AgentIdentity.for_role(  # 甲，已經不是 ScopeB 的擁有者；對話還是他的
+    HUMAN.agent_id, "normal", is_human=True, owned_agents=[A.agent_id]
+)
 ADMIN_AS_A = AgentIdentity(agent_id=A.agent_id, human_role="admin")  # 管理員用 X-Agent-ID 代打
 CHAT = "chat-of-a"  # 甲和 ScopeA 的對話
 PRIVATE = "chat-of-b"  # 甲和 ScopeB 的對話：乙沒有 ScopeB
@@ -125,8 +128,8 @@ async def test_the_soul_reads_what_was_uploaded(web, who):
     assert WORDS in await read_as(ctx, saved.json()["relpath"])
 
 
-async def test_the_conversation_decides_not_the_browser(web):
-    """瀏覽器說的靈魂和對話綁的不一樣：照對話."""
+async def test_the_conversation_decides_not_the_request(web):
+    """請求裡另外指了別的靈魂：不看，照對話."""
     assert (await web.upload(HUMAN, session_id=CHAT, model=B.agent_id)).status_code == 200
     assert web.kept() == ["personal_drive/ScopeA/outputs/uploads/chat-of-a/report.md"]
 
@@ -140,22 +143,18 @@ async def test_the_old_spelling_of_a_soul_is_the_same_soul(web, who):
     assert web.kept() == ["personal_drive/ScopeA/outputs/uploads/chat-of-a/report.md"]
 
 
-async def test_a_conversation_the_server_does_not_have_goes_by_the_model(web):
-    """無痕不存檔：後端查不到這段對話，看這一輪用哪個靈魂."""
+async def test_a_conversation_the_server_does_not_have_reaches_no_soul(web):
+    """無痕後端沒有存：就算請求指了靈魂，檔案也不進它的空間，之後它看不到（ADR-0086）."""
     saved = await web.upload(HUMAN, session_id="incognito", model=B.agent_id)
     assert saved.status_code == 200, saved.text
-    ctx = await web.turn(HUMAN, B.agent_id, "incognito")
-    assert ctx["identity"].agent_id == B.agent_id
-    assert WORDS in await read_as(ctx, saved.json()["relpath"])
+    assert web.kept() == ["custom/scope-human/drive/outputs/uploads/incognito/report.md"]
 
 
 @pytest.mark.parametrize("model", ["some-model", "ToukaGroup", ""])
-@pytest.mark.parametrize("bound", [True, False], ids=["bound", "not-saved"])
-async def test_without_a_soul_it_stays_with_the_person(web, model, bound):
+async def test_without_a_soul_it_stays_with_the_person(web, model):
     """一般模型、群聊、沒綁的照舊存登入者的空間；一般模型那一輪讀得到."""
-    if bound:
-        await seed("plain", AgentIdentity(agent_id=model))
-    saved = await web.upload(HUMAN, session_id="plain", model=model)
+    await seed("plain", AgentIdentity(agent_id=model))
+    saved = await web.upload(HUMAN, session_id="plain")
     assert web.kept() == ["custom/scope-human/drive/outputs/uploads/plain/report.md"]
     if model == "some-model":
         ctx = await web.turn(HUMAN, model, "plain")
@@ -175,28 +174,20 @@ async def test_someone_who_is_not_a_person_does_not_change_places(web):
 
 # ── 不能用的對話與靈魂 ───────────────────────────────────────────────────────
 @pytest.mark.parametrize(
-    ("who", "data"),
-    [
-        (GUEST, {"session_id": PRIVATE}),
-        (GUEST, {"session_id": PRIVATE, "model": A.agent_id}),
-        (A, {"session_id": PRIVATE}),
-        (GUEST, {"session_id": "plain", "model": A.agent_id}),
-        (GUEST, {"session_id": "not-saved", "model": B.agent_id}),
-        (GUEST, {"model": f"ToukaSoul{B.agent_id}"}),
-        (A, {"model": B.agent_id}),
-    ],
-    ids=["chat", "own-soul", "soul-in-chat", "plain", "soul", "old-spelling", "soul-as-soul"],
+    ("who", "session_id"),
+    [(GUEST, PRIVATE), (A, PRIVATE), (GUEST, "plain"), (FORMER, PRIVATE)],
+    ids=["chat", "soul-in-chat", "plain", "lost-the-soul"],
 )
-async def test_what_one_cannot_use_is_refused(web, who, data):
+async def test_what_one_cannot_use_is_refused(web, who, session_id):
     await seed("plain", AgentIdentity(agent_id="some-model"))  # 甲的一般模型對話
-    assert _code(await web.upload(who, **data)) == DENIED
+    assert _code(await web.upload(who, session_id=session_id)) == DENIED
     assert web.kept() == []
 
 
 async def test_an_unreadable_conversation_is_not_let_through(web, monkeypatch):
     broken = AsyncMock(side_effect=async_db.SessionPersistenceError)
     monkeypatch.setattr(async_db.session_service, "session_binding", broken)
-    response = await web.upload(HUMAN, session_id=CHAT, model=A.agent_id)
+    response = await web.upload(HUMAN, session_id=CHAT)
     assert response.json()["detail"]["code"] == ErrorCode.SESSION_SAVE_FAILED.value
     assert web.kept() == []
 
