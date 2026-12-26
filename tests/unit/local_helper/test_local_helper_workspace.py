@@ -627,6 +627,14 @@ def test_the_window_closes_in_the_same_breath_as_the_pairing_changes(desk: Desk)
     assert (True, "fp") not in let_go
 
 
+def test_only_another_port_keeps_the_window(desk: Desk) -> None:
+    """權杖和鑰匙都沒變：還是同一個 Touka 問的。"""
+    desk.ask(PLAIN)
+    desk.service.replace_client(Client("fp"))
+    assert desk.request.path == NOTES
+    assert desk.service.open_paused_until is None
+
+
 def test_another_pairing_is_not_told(desk: Desk) -> None:
     desk.ask(PROGRAMS)
     desk.approve()
