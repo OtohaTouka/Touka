@@ -302,8 +302,10 @@ class GrantBook:
     def _closed(self, path: str) -> bool:
         """有「關掉上網」的記號（ADR-0382）：名單沒存進去、壞掉、換回舊的，都還是關著。
 
-        看不出來也算關著。
+        看不出來、還沒補回去的也算關著。
         """
+        if any(same_path(path, waiting) for waiting in self._put_back):
+            return True
         records = self._exec_records
         return records is not None and records.network_closed(path) is not False
 
@@ -474,11 +476,14 @@ class GrantBook:
     def _commit_online(self, path: str, grants: list[Grant], cages: list[Cage]) -> None:
         """存一份讓 ``path`` 可以上網的名單。存好之前，每一步失敗或當機，重開後都還是關著的。
 
-        「關掉上網」的記號壓過名單檔，所以先拿掉記號才存；拿掉之前，名單檔要已經寫著不能上網。
+        「關掉上網」的記號壓過名單檔，所以先拿掉記號才存；拿掉之前，名單檔要已經寫著不能上網，或者
+        還沒有這一筆（那時當機，記號會不見，但也沒有開放）。看不出有沒有記號就不動它。
         """
         records = self._exec_records
         if self._list_unsaved:
             self._save(self._grants, self._cages)
+        if records is not None and records.network_closed(path) is None:
+            raise Refused("io_error")
         marked = self._closed(path)
         try:
             if records is not None:
@@ -980,10 +985,13 @@ class GrantBook:
         payload: dict[str, object] = {"v": _FORMAT, "grants": [_entry(grant) for grant in grants]}
         if cages:
             payload["cages"] = [cage_entry(cage) for cage in cages]
+        closed = _closed_paths(grants)
+        # 存到一半失敗時，磁碟上可能是舊的也可能是新的：兩份都寫著關的才算
+        self._closed_on_disk = [path for path in self._closed_on_disk if path in closed]
         # ensure_ascii：沒整理到的名稱是籠子取的，可以有寫不成 UTF-8 的字元
         durable_replace_text(self._file, json.dumps(payload, ensure_ascii=True, indent=2))
         self._list_unsaved = False
-        self._closed_on_disk = _closed_paths(grants)
+        self._closed_on_disk = closed
 
     def _unique_name(self, base: str) -> str:
         taken = {grant.name.casefold() for grant in self._grants}
