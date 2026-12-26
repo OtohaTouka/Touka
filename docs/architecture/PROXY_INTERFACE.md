@@ -1423,7 +1423,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
   - 前端 `useLegacySync` 只在 HTTP 成功且 `status == "success"` 時顯示「同步成功」，失敗顯示錯誤並重抓統計；統計失敗也顯示錯誤。
   - 已知限制：檔案都已寫入、但最後讀統計失敗時，整次仍回 `SYNC_FAILED`。
 - **同步不搬檔（ADR-0264）**：`legacy/` 受保護，以前搬到 `backup/` 一律被擋（每次都回 `SYNC_FAILED`）。現在檔案留在原地，以（檔名, 內容 SHA-256）記為已處理，重跑跳過；`GET` 的 `archived_files` 改成已處理紀錄數、`pending_files` 是還沒處理的 JSON 數。
-- **切分存入舊對話 `POST /v1/ui/sessions/legacy/export`（ADR-0264）**：存取檢查不變（要能存取該 agent）；`json_content` 直接歸檔進該 agent 的舊對話庫，不寫檔；`filename` 只當標籤。回 `{"status": "success", "archived": n}`，不再回實體路徑；沒有可歸檔的訊息回 `VALIDATION_ERROR`，寫入失敗回 `SYSTEM_ERROR`。以前寫檔被保護擋下，一定回 `SYSTEM_ERROR`。
+- **切分存入舊對話 `POST /v1/ui/sessions/legacy/export`（ADR-0264）**：存取檢查不變（要能存取該 agent）；`json_content` 直接歸檔進該 agent 的舊對話庫，不寫檔；`filename` 只當標籤。網頁送 `[{id, title, messages: [整則訊息]}]`，每則去掉 `childrenIds`、加 `archived_whole: true`（2026-12-26 修訂）；以前的 Open WebUI 格式照樣收。回 `{"status": "success", "archived": n}`，不再回實體路徑；沒有可歸檔的訊息回 `VALIDATION_ERROR`，寫入失敗回 `SYSTEM_ERROR`。以前寫檔被保護擋下，一定回 `SYSTEM_ERROR`。
 - **歸檔照實（ADR-0286，2026-10-27）**：匯出端點的 `archived` 與滑動視窗剪裁的判斷，改成確認在庫的筆數：之前就存著同樣內容的訊息也算；同 id 但內容不同的另存成這則訊息的版本、也算在內，不再靜默丟掉新內容。`GET /v1/stats/legacy/{agent_id}` 遇到不是 UTF-8 的 JSON 檔算待處理，不再回 500。節點內容不是字串時改成存文字，不再讓歸檔失敗。錯誤碼不變；回應只有 `POST …/sync` 的 `result` 多一個 `conflicts`（另存成版本的筆數）。
 
 ---
@@ -1437,7 +1437,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
   - `GET /v1/system/sliding_window`：讀取設定（已認證）
   - `POST /v1/system/sliding_window`：更新設定（admin only）
 - **SSOT**：`ToukaProxy/config/sliding_window.json`（預設 `enabled: false`）
-- **ACID 保證**：先歸檔進舊對話庫（`archive_payload`，一個交易）→ 確認成功 → 再更新 Session；任一失敗、或一則都沒歸檔到，安全跳過，下次重試（ADR-0264；以前先寫 legacy JSON，被保護擋下，正式環境從沒剪成）
+- **ACID 保證**：先把剪下的整則歸檔進舊對話庫（`archive_payload`，一個交易；圖片、步驟、思考都留，log 只記則數與位元組數）→ 確認成功 → 再更新 Session；任一失敗、或一則都沒歸檔到，安全跳過，下次重試（ADR-0264；以前先寫 legacy JSON，被保護擋下，正式環境從沒剪成）
 - **聊天側先等畫面的收尾保存（ADR-0302）**：網頁版文字版存好後、送出終態前登記一個等待者；`POST /v1/ui/sessions/{id}` 存好時叫醒它（上限 10 秒，逾時照剪）。心跳在跑、有回覆在跑或在等、存檔最後一則已不是這一輪時不剪（讀到後、寫摘要前、存回前各查一次）。同一段對話只留一個在等，新的取代舊的。
 - **身分**：剪裁、歸檔、摘要記帳都用家對話所屬的靈魂。心跳本來就是靈魂；聊天側（dispatcher 存檔後）從 session 的 `home_for_agent` 解析，解析不到不剪並記 warning，不用 UI 請求者（ADR-0264）
 - **摘要**：第一行是時間範圍；送摘要員的每行帶台北時間（ADR-0264）。剪掉的對話太長時分段摘要，每次請求不超過 8 萬 token，任一段失敗就不寫摘要

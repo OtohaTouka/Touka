@@ -10,6 +10,7 @@ import {
   latestSessionId,
   savedMessages,
   setSlidingWindow,
+  type SavedMessage,
 } from "./lib/api";
 import {
   CANARY_API_KEY,
@@ -30,7 +31,7 @@ import {
   subagentRequest,
   taskRequest,
 } from "./lib/constants";
-import { modelCalls, receivedFor, resetRecorders } from "./lib/control";
+import { archivedMessages, modelCalls, receivedFor, resetRecorders } from "./lib/control";
 import {
   approveButton,
   expectBackgroundHook,
@@ -57,6 +58,8 @@ import {
 } from "./lib/ui";
 
 const PERSON_FORM_ANSWER = "人填的答案";
+const RED_1X1 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 // 未知模型的 context window 是 128000，trigger_pct 2 就是 2560 token；每則訊息要明顯超過。
 const LONG_MESSAGE = "實際驗證剪裁用的長訊息。".repeat(1200);
 const MAX_TRIM_ATTEMPTS = 4;
@@ -344,6 +347,50 @@ test("剪裁（聊天）：PreCompact 卡住時聊天不受影響，剪裁真的
     expect(Date.now() - pre.receivedAt).toBeLessThan(NOT_WAITING_LIMIT_MS);
     await shot(page, info, "chat-after-trim");
     await expectRunRows(page, info, ["e2e-pre-compact"], HUNG_RUN_TIMEOUT_MS);
+  } finally {
+    await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
+  }
+});
+
+test("剪裁（聊天）：剪掉的整則存進舊對話庫，圖片和工具步驟都在；之後送給模型的沒有它們", async ({ page }, info) => {
+  const soul = "KeepsTheWhole";
+  await setSlidingWindow(adminToken, TRIM_AT_ONCE);
+  try {
+    await openHooksTab(page);
+    await enableHooks(page);
+    await addHttpHook(page, "PostCompact", { url: hookUrl("ok"), name: "e2e-keeps-whole", matcher: "auto" });
+    await saveHooks(page);
+
+    await createSoul(adminToken, soul);
+    await openChat(page);
+    await selectSoul(page, soul);
+    // 第一輪帶一張圖、叫一次工具；記下存檔裡的樣子，之後核對剪掉的那兩則一欄不少
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "trimmed-photo.png", mimeType: "image/png", buffer: Buffer.from(RED_1X1, "base64"),
+    });
+    await sendAndFinishTool(page, missionRequest());
+    const sessionId = await latestSessionId(adminToken);
+    await expect.poll(async () => (await savedMessages(adminToken, sessionId)).some((message) => message.steps?.length)).toBe(true);
+    const first = await savedMessages(adminToken, sessionId);
+    expect(first.map((message) => message.role)).toEqual(["user", "assistant"]);
+    expect(JSON.stringify(first[0])).toContain(RED_1X1);
+
+    await chatUntilTrimmed(page);
+    await expectBackgroundHook("PostCompact", soul);
+    const kept = await savedMessages(adminToken, sessionId);
+    const archived = archivedMessages(soul);
+    for (const { childrenIds: _childrenIds, ...message } of first as (SavedMessage & { childrenIds?: string[] })[]) {
+      expect(kept.some((other) => other.id === message.id)).toBe(false);
+      expect(archived[message.id]).toEqual({ ...message, archived_whole: true });
+    }
+
+    const calls = (await modelCalls()).length;
+    await sendAndWaitForModel(page, "剪裁之後的訊息");
+    const after = JSON.stringify((await modelCalls()).slice(calls));
+    expect(after).not.toContain(missionRequest());
+    expect(after).not.toContain(RED_1X1);
+    await expectNoSaveNotice(page);
+    await shot(page, info, "kept-whole");
   } finally {
     await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
   }

@@ -143,7 +143,7 @@ def _message_row(msg: dict[str, Any]) -> tuple[Any, ...]:
         msg["role"],
         _content_text(msg["content"]),
         ts,
-        json.dumps(metadata, ensure_ascii=False),
+        json.dumps(metadata, ensure_ascii=False, default=str),
     )
 
 

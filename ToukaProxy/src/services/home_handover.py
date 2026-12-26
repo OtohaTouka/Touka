@@ -44,7 +44,7 @@ from src.services.soul_prelude_service import (
 )
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service, soul_session_agents
-from src.utils.history_manager import TreeMessageManager
+from src.utils.history_manager import TreeMessageManager, archived_node
 from src.utils.home_handover_db import (
     HANDOVER_MAX_FAILURES,
     STEP_ARCHIVED,
@@ -424,10 +424,7 @@ def _archive(identity: AgentIdentity, payload: list[dict[str, Any]], label: str)
 
 def _export_node(node: dict[str, Any]) -> dict[str, Any]:
     """一個節點進舊對話庫的樣子：插話併進內容，工具步驟等其他欄位留在附註."""
-    exported = {key: value for key, value in annotate_node(node).items() if key != "childrenIds"}
-    if exported.get("content") is None:
-        exported["content"] = ""
-    return exported
+    return archived_node(annotate_node(node))
 
 
 async def _archive_old_home(run: _Pass, work_id: int, source: dict[str, Any]) -> None:

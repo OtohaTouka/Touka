@@ -22,6 +22,13 @@ class FixedNodeConflict(ValueError):
         super().__init__("Fixed conversation node conflicts with its base")
 
 
+def archived_node(node: dict[str, Any]) -> dict[str, Any]:
+    """一則訊息存進舊對話庫的樣子：整則去掉 childrenIds，加上整則的記號（ADR-0264 修訂）。"""
+    kept = {key: value for key, value in node.items() if key != "childrenIds"}
+    text = node.get("content")
+    return {**kept, "content": "" if text is None else text, "archived_whole": True}
+
+
 class TreeMessageManager:
     """專門處理樹狀對話歷史 (Tree History) 的管理類別。
 

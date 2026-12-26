@@ -26,6 +26,8 @@ from src.models.identity import AgentIdentity
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
 
+from tests.support.whole_messages import archived, expected_whole, whole_messages
+
 sqlite3 = legacy_store_module.sqlite3  # 測試只讀寫 tmp_path 的庫（同其他舊對話測試）
 IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Debugger")
 _REPO = Path(__file__).resolve().parents[2]
@@ -400,6 +402,22 @@ def test_export_endpoint_archives_into_the_database(owner_client: Any) -> None:
     legacy_dir = Path(resource_manager.get_vault_path("legacy", agent))
     assert not [p for p in legacy_dir.rglob("*") if p.suffix == ".json"]
     assert _messages(legacy_dir) == {"n1": "hi"}
+
+
+def test_the_split_endpoint_keeps_the_whole_message(owner_client: Any) -> None:
+    """切分送來的整則（圖片、步驟、上一則是誰）存進舊對話庫一欄不少（ADR-0264 修訂）。"""
+    client, agent = owner_client
+    asked, reply = whole_messages()
+    sent = [expected_whole(asked), expected_whole(reply)]
+    body = {"agent_id": agent.agent_id, "filename": f"{agent.agent_id}_2026-12-26.json",
+            "json_content": [{"id": "ui-2", "title": "切分", "messages": sent}]}
+
+    response = client.post("/v1/ui/sessions/legacy/export", json=body)
+
+    assert response.json() == {"status": "success", "archived": 2}
+    database = Path(resource_manager.get_vault_path("legacy", agent)) / "legacy_history.db"
+    assert archived(database) == {"ask": sent[0], "reply": sent[1]}
+    assert _rows(database, "SELECT id, title FROM sessions") == [("ui-2", "切分")]
 
 
 def test_export_with_nothing_to_archive_is_not_success(owner_client: Any) -> None:

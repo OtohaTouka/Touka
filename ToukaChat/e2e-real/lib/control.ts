@@ -171,6 +171,19 @@ export function addReviewGrant(grant: { id: string; projectId: string; sessionId
   }
 }
 
+/** 這個靈魂的舊對話庫，每一列還原成一則（訊息編號 → 那一則）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function archivedMessages(soulId: string): Record<string, Record<string, unknown>> {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const db = new DatabaseSync(path.join(root, "legacy", soulId, "legacy_history.db"), { readOnly: true, timeout: 5_000 });
+  try {
+    const rows = db.prepare("SELECT id, parent_id AS parentId, role, content, timestamp, metadata FROM messages").all();
+    return Object.fromEntries(rows.map(({ metadata, ...row }) => [String(row.id), { ...row, ...JSON.parse(String(metadata)) }]));
+  } finally {
+    db.close();
+  }
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);
