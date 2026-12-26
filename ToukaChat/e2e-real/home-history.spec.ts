@@ -94,7 +94,8 @@ async function comeBack(page: Page): Promise<void> {
   await reread;
 }
 
-const divider = (page: Page): Locator => page.getByRole("separator", { name: /^這裡以前整理過了/ });
+const retryButton = (page: Page): Locator => page.getByRole("button", { name: "較早的訊息沒有拿到。 再試一次" });
+const divider = (page: Page): Locator => page.getByRole("separator", { name: /^這條線以上整理過了/ });
 const messageWith = (page: Page, mark: string): Locator => page.locator("[data-item-index]").filter({ hasText: mark });
 
 /** 這段對話往上拿了哪幾頁（問的是哪一則之前、回什麼）。 */
@@ -153,7 +154,7 @@ test("剪過之後往上滑看得到圖片與工具步驟，只能看；再送�
   await composer(page).waitFor();
   await openHome(page, home.soul);
   await wheelUntil(page, async () => (await divider(page).count()) > 0);
-  await expect(divider(page)).toHaveAccessibleName(`這裡以前整理過了，${home.soul}要細節會自己翻 · 這裡以前只能看`);
+  await expect(divider(page)).toHaveAccessibleName(`這條線以上整理過了，${home.soul}要細節會自己翻 · 線以上只能看`);
   await divider(page).evaluate((element) => element.scrollIntoView({ block: "center" }));
   await shot(page, info, "divider");
   await wheelUntil(page, async () => (await visibleSpots(page)).some(({ mark }) => mark === asked("Whole", 20)));
@@ -310,7 +311,7 @@ test("拿不到較早的：說出來、可以再試；按了之後接上去，�
   await openHome(page, home.soul);
   await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
   await toTheTop(page);
-  const retry = page.getByRole("button", { name: "較早的訊息沒有拿到。 再試一次" });
+  const retry = retryButton(page);
   await expect(retry).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "較早的訊息沒有拿到。" })).toHaveCount(1);
   await shot(page, info, "failed");
@@ -326,7 +327,7 @@ test("拿不到較早的：說出來、可以再試；按了之後接上去，�
   expect(await tracked).toEqual([place.y]);
   await wheelUntil(page, async () => (await visibleSpots(page)).some(({ mark }) => mark === asked("Retry", 1)));
 
-  // 手機寬度放在量位置之後：改過視窗寬度、機器又慢的時候，清單套件補正會晚一格（ADR-0302 修訂的已知限制）
+  // 手機寬度：最上面那則整個露出來，也不擋「跳至底部」
   broken = true;
   await page.reload();
   await composer(page).waitFor();
@@ -337,10 +338,67 @@ test("拿不到較早的：說出來、可以再試；按了之後接上去，�
   await toTheTop(page);
   await expect(retry).toBeInViewport({ ratio: 1 });
   await shot(page, info, "failed-phone");
+  expect(await topSpot(page)).toEqual({ mark: asked("Retry", 27), y: 0 });
+  const [button, first, down] = await Promise.all(
+    [retry, messageWith(page, asked("Retry", 27)), page.getByTitle("跳至底部")].map(async (each) => (await each.boundingBox())!),
+  );
+  expect(button.y).toBeGreaterThanOrEqual(first.y + first.height);
+  expect(button.y + button.height).toBeLessThanOrEqual(down.y);
   broken = false;
   await retry.click();
   await expect(retry).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "已經往上載入 30 則較早的訊息" })).toHaveCount(1);
+});
+
+test("改過視窗寬度、機器很慢：往上多一頁時，正在看的那則也不動", async ({ page }) => {
+  const home = await openLongHome(page, "Resize", 30);
+  await sendAndTrim(page, home, "〔剪一次〕", 5);
+  await page.reload();
+  await composer(page).waitFor();
+  await openHome(page, home.soul);
+  const devtools = await page.context().newCDPSession(page);
+  await devtools.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  let broken = true;
+  await page.route(EARLIER_URL, (route) => (broken ? route.fulfill({ status: 503, body: "{}" }) : route.continue()));
+  for (let round = 0; round < 3; round += 1) {
+    broken = true;
+    await toPhoneWidth(page); // 整頁重新掛上，拿過的那一頁也清掉
+    await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
+    await toTheTop(page);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
+    await toTheTop(page);
+    const place = await topSpot(page);
+    expect(place.mark).toBe(asked("Resize", 27));
+    const tracked = trackSpot(page, place.mark, WATCH_MS);
+    broken = false;
+    await retryButton(page).click();
+    expect(await tracked).toEqual([place.y]);
+    expect(await scrollTop(page)).toBeGreaterThan(0); // 上面真的多了一頁
+  }
+});
+
+test("對剪掉的那則按讚：存得進去，重新整理後往上滑還在", async ({ page }) => {
+  const home = await openLongHome(page, "Like", 30);
+  await sendAndTrim(page, home, "〔剪一次〕", 5);
+  await page.reload();
+  const reply = messageWith(page, answered("Like", 20));
+  const like = reply.getByRole("button", { name: "讚", exact: true });
+  const lookBack = async (): Promise<void> => {
+    await composer(page).waitFor();
+    await openHome(page, home.soul);
+    await wheelUntil(page, async () => (await reply.count()) > 0);
+    await expect(reply.getByTitle("編輯")).toHaveCount(0);
+  };
+  await lookBack();
+  await expect(like).toHaveAttribute("aria-pressed", "false");
+  const saved = page.waitForResponse((response) => response.url().includes("/feedback/submit"));
+  await like.click();
+  expect((await saved).status()).toBe(200);
+
+  await page.reload();
+  await lookBack();
+  await expect(like).toHaveAttribute("aria-pressed", "true");
 });
 
 /** 以前的版本剪的：只有角色與文字，沒有上一則。這版不會再寫出這種資料，所以直接改沙盒的舊對話庫。 */
@@ -383,8 +441,8 @@ test("以前只存文字的：交界寫清楚，只有圖片的那則說明沒�
   expect(marked([...new Set([...seen, ...rest])])).toEqual(["〔剪一次〕", ...marksBack("Text", 24, 1).filter((mark) => mark !== asked("Text", 10))]);
 });
 
-/** 細線在原有的留白裡：不碰到上面的按鈕、不超出這一列、撐滿、字沒有被切到。 */
-async function expectLineFits(page: Page, info: TestInfo, step: string): Promise<void> {
+/** 細線在原有的留白裡：不碰到上面的按鈕圖示、離下一則 `below`、不超出這一列、撐滿、字沒有被切到。 */
+async function expectLineFits(page: Page, info: TestInfo, step: string, below: number): Promise<void> {
   await wheelUntil(page, async () => (await divider(page).count()) > 0);
   await divider(page).evaluate((element) => element.scrollIntoView({ block: "center" }));
   await page.waitForTimeout(300);
@@ -392,9 +450,10 @@ async function expectLineFits(page: Page, info: TestInfo, step: string): Promise
     const item = line.closest("[data-item-index]")!;
     const text = line.querySelector(".truncate")!;
     const [self, whole, words] = [line, item, text].map((element) => element.getBoundingClientRect());
-    const content = [...item.querySelectorAll("button")].at(-1)!.getBoundingClientRect();
+    const icon = [...item.querySelectorAll("button svg")].at(-1)!.getBoundingClientRect(); // 圖示到按鈕邊緣是空白
     return {
-      aboveIsClear: self.top >= content.bottom,
+      aboveIsClear: self.top >= icon.bottom,
+      below: whole.bottom - self.bottom,
       insideItem: self.bottom <= whole.bottom && self.left >= whole.left && self.right <= whole.right,
       spans: self.width / whole.width,
       wordsInside: words.left >= self.left && words.right <= self.right,
@@ -402,7 +461,7 @@ async function expectLineFits(page: Page, info: TestInfo, step: string): Promise
       pageScrollsSideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     };
   });
-  expect(fit).toMatchObject({ aboveIsClear: true, insideItem: true, wordsInside: true, pageScrollsSideways: false });
+  expect(fit).toMatchObject({ aboveIsClear: true, below, insideItem: true, wordsInside: true, pageScrollsSideways: false });
   expect(fit.spans).toBeGreaterThan(0.8);
   expect(fit.lineHeight).toBeGreaterThanOrEqual(4); // 行高和字一樣高的話，g、y 的下半截會被切掉
   await shot(page, info, step);
@@ -411,7 +470,7 @@ async function expectLineFits(page: Page, info: TestInfo, step: string): Promise
 test("細線：名字很長、緊湊版面、手機寬度、深色與淺色都放得下", async ({ page }, info) => {
   const home = await openLongHome(page, "Line", 20, { soul: "AVeryLongSoulNameForThePhoneLine" });
   await sendAndTrim(page, home, "〔剪一次〕", 5);
-  for (const [theme, density] of [["dark", "comfortable"], ["light", "compact"]] as const) {
+  for (const [theme, density, below] of [["dark", "comfortable", 8], ["light", "compact", 4]] as const) {
     await page.evaluate(([mode, spacing]) => {
       window.localStorage.setItem("touka_theme_mode", mode);
       window.localStorage.setItem("touka_ui_density", spacing);
@@ -420,10 +479,10 @@ test("細線：名字很長、緊湊版面、手機寬度、深色與淺色都�
     await composer(page).waitFor();
     await openHome(page, home.soul);
     await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
-    await expectLineFits(page, info, `${theme}-${density}`);
+    await expectLineFits(page, info, `${theme}-${density}`, below);
     await toPhoneWidth(page);
     await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
-    await expectLineFits(page, info, `${theme}-${density}-phone`);
+    await expectLineFits(page, info, `${theme}-${density}-phone`, below);
     await page.setViewportSize({ width: 1280, height: 720 });
   }
 });

@@ -115,18 +115,21 @@ export async function overList(page: Page): Promise<void> {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
 }
 
+/** 瀏覽器有，TypeScript 5.9 的型別還沒有。 */
+declare const scheduler: { postTask(task: () => void, options: { priority: "user-blocking" }): Promise<void> };
+
 /**
  * 每一格畫好之後記一次這一則的位置；連續相同的只留一個，不在畫面上是 null。
  * 記滿 `ms` 毫秒；`untilMoved` 是動了、又停下來 `QUIET_MS` 就結束（機器慢的時候滾輪會晚到）。
+ * 用最優先的工作量，才會緊接在畫完之後：排在別的工作後面的話，機器慢時會量到清單補正到一半、沒有畫出來過的位置。
  */
 export function trackSpot(page: Page, mark: string, ms: number, untilMoved = false): Promise<(number | null)[]> {
   return page.evaluate(({ scroller, mark, ms, quiet }) => new Promise<(number | null)[]>((resolve) => {
     const seen: (number | null)[] = [];
     const started = performance.now();
     let changed = started;
-    const painted = new MessageChannel(); // rAF 裡排的訊息在這一格畫完之後才到
-    const next = () => requestAnimationFrame(() => painted.port2.postMessage(0));
-    painted.port1.onmessage = () => {
+    const next = () => requestAnimationFrame(() => { void scheduler.postTask(measure, { priority: "user-blocking" }); });
+    const measure = () => {
       const item = mark.startsWith("#")
         ? document.querySelector(`[data-item-index="${mark.slice(1)}"]`)
         : [...document.querySelectorAll("[data-item-index]")].find((each) => each.textContent?.includes(mark));

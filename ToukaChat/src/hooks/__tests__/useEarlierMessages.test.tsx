@@ -167,6 +167,17 @@ describe('useEarlierMessages', () => {
     expect(hook.shown()).toEqual(['y1']);
   });
 
+  it('換到的那段家對話第一則剛好同一個編號：上一段的回來也不混進去', async () => {
+    const hook = mount({ sessionId: 's 1', tree: chain(ids(10, 19)) });
+    hook.top(0);
+    hook.to({ sessionId: 's2', tree: chain(ids(10, 12)) });
+    expect(asked()).toEqual([`${PATH}n10`, '/v1/ui/sessions/s2/earlier-messages?before=n10']);
+    await waiting[0].answer(reply(200, page(ids(5, 9), false)));
+    expect(hook.shown()).toEqual(ids(10, 12));
+    await waiting[1].answer(reply(200, page(['s2-old'], false)));
+    expect(hook.shown()).toEqual(['s2-old', ...ids(10, 12)]);
+  });
+
   it('換過帳號才回來的不放進去；畫面上較早的也清掉', async () => {
     const hook = mount({ sessionId: 's 1', tree: chain(ids(10, 19)) });
     hook.top(0);
