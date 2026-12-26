@@ -1,16 +1,18 @@
 """家對話剪掉的部分：從舊對話庫挑出「剪掉的那條主幹」（ADR-0302 修訂）.
 
-資料都由真的剪裁、真的換家寫進 tmp_path 裡真的舊對話庫；正確答案是 ``HomeTalk.cut``，測試自己記的。
+資料都由真的剪裁、切分、換家寫進 tmp_path 裡的舊對話庫；正確答案是 ``HomeTalk.cut``，測試自己記的。
 """
 
 from __future__ import annotations
 
+import json
 import random
 import re
 
 import pytest
 from memory_server.models.conversation_search import BRANCHES_SUFFIX, base_message_id
-from src.services import earlier_messages
+from src.config import MAX_REQUEST_BODY_BYTES
+from src.services import earlier_messages, session_split
 from src.utils.history_manager import TreeMessageManager
 
 from tests.support.home_talk import HOME, INTERJECTED, HomeTalk, real_legacy_service
@@ -348,7 +350,7 @@ async def test_a_reply_not_chosen_may_be_listed_as_well(talk):
 
 
 async def test_a_branch_that_starts_right_after_the_cut_may_be_listed(talk):
-    """沒走的那條從剪到的那一則分出去、又存過：照先後看和之後切分搬走的一樣，多列不漏（已知限制）."""
+    """沒走的那條從剪到的那一則分出去、又存過：照先後看和以前由網頁切的一樣，多列不漏（已知限制）."""
     talk.say(*_n(1, 4), "old5", "old6")
     await talk.hand_over()
     talk.rewrite("old5", "n5")
@@ -370,14 +372,88 @@ async def test_the_line_before_the_first_message_was_rewritten_may_be_listed(tal
     assert _seen(talk) == ["old1", "old2", "n1", "n2"]
 
 
+# --- 切分（ADR-0264 修訂）---
+
+
+async def test_what_a_split_moved_shows_up_and_the_branches_do_not(talk):
+    """切家對話和剪裁一樣：記下切到哪一則，沒走的分支另外放；切完再切、再剪都接得上."""
+    talk.say(*_n(1, 4))
+    talk.rewrite("n3", "e3")
+    talk.say(*(f"e{i}" for i in range(4, 9)))
+    assert await talk.split(2)
+    assert talk.cuts == ["e4"]
+    assert talk.archived(HOME + BRANCHES_SUFFIX) == {"n3", "n4"}
+    assert _seen(talk) == talk.cut == ["n1", "n2", "e3", "e4"]
+    assert await talk.split()
+    talk.say("e9", "e10")
+    assert await talk.trim()
+    assert talk.cuts == ["e8", "e6", "e4"]
+    assert _seen(talk) == talk.cut == ["n1", "n2", *(f"e{i}" for i in range(3, 9))]
+
+
+async def test_going_back_to_the_older_branch_then_splitting(talk):
+    """兩條都存過、又切回較早的那條才切：切分也記了切到哪一則，走過的一則不少、不換成另一條的."""
+    talk.say(*_n(1, 8))
+    talk.rewrite("n3", "e3")
+    talk.say(*(f"e{i}" for i in range(4, 9)))
+    await talk.hand_over()
+    talk.switch("n3")
+    assert await talk.split()
+    assert _seen(talk) == talk.cut == _n(1, 6)
+
+
+async def test_a_split_that_did_not_finish_moved_nothing(talk):
+    """歸檔了、存回去的結果不明：都還在對話裡就不列；之後改寫過再切，只看得到走的那條."""
+    talk.say(*_n(1, 6))
+    assert not await talk.split(saved=False)
+    assert _seen(talk) == talk.cut == []
+    talk.rewrite("n3", "e3")
+    talk.say("e4", "e5", "e6")
+    assert await talk.split()
+    assert _seen(talk) == talk.cut == ["n1", "n2", "e3", "e4"]
+
+
+async def test_a_split_that_moved_only_unused_versions_lists_nothing(talk):
+    """放不下時只搬走沒走的版本：上面沒有多出東西；之後再剪也只看得到走過的."""
+    talk.say(*_n(1, 2))
+    talk.regenerate("n2", "e2")
+    room = len(json.dumps(talk.tree["messages"], ensure_ascii=False).encode()) - 100
+    assert await talk.split(pending=MAX_REQUEST_BODY_BYTES - session_split.OVERHEAD_BYTES - room)
+    assert (talk.cut, talk.cuts) == ([], [])
+    assert talk.archived(HOME + BRANCHES_SUFFIX) == {"n2"}
+    assert _seen(talk) == []
+    talk.say("e3", "e4")
+    assert await talk.trim()
+    assert _seen(talk) == talk.cut == ["n1", "e2"]
+
+
+async def test_split_before_it_became_the_home(talk):
+    """還不是家的時候切的沒有記切到哪一則；沒走的分支另外放，照寫入先後接得上."""
+    talk.is_home = False
+    talk.say(*_n(1, 4))
+    talk.rewrite("n3", "e3")
+    talk.say("e4", "e5", "e6")
+    assert await talk.split()
+    talk.is_home = True
+    assert talk.cuts == []
+    assert _seen(talk) == talk.cut == ["n1", "n2", "e3", "e4"]
+    talk.say(*(f"e{i}" for i in range(7, 11)))
+    assert await talk.trim()
+    assert talk.cuts == ["e8"]
+    assert _seen(talk) == talk.cut == ["n1", "n2", *(f"e{i}" for i in range(3, 9))]
+
+
+# --- 以前由網頁切的 ---
+
+
 @pytest.mark.parametrize("stored_first", [False, True])
-async def test_what_a_split_moved_between_two_trims_is_not_lost(talk, stored_first):
-    """切分沒有記剪到哪一則：接在上一次剪的後面、下一次剪的前面，一則不少."""
+async def test_what_the_page_split_off_between_two_trims_is_not_lost(talk, stored_first):
+    """沒有記切到哪一則：接在上一次剪的後面、下一次剪的前面，一則不少."""
     talk.say(*_n(1, 12))
     if stored_first:
         await talk.hand_over()
     assert await talk.trim(4)
-    assert talk.split(2)
+    assert talk.split_on_the_page(2)
     assert _seen(talk) == talk.cut == _n(1, 8)
     talk.say(*_n(13, 16))
     assert await talk.trim()
@@ -385,8 +461,9 @@ async def test_what_a_split_moved_between_two_trims_is_not_lost(talk, stored_fir
     assert _seen(talk) == talk.cut == _n(1, 14)
 
 
+@pytest.mark.parametrize("on_the_page", [False, True])
 @pytest.mark.parametrize("keep", [3, 2], ids=["cut at the late reply", "cut further down"])
-async def test_a_split_after_a_trim_that_took_a_late_reply(talk, keep):
+async def test_a_split_after_a_trim_that_took_a_late_reply(talk, keep, on_the_page):
     """晚到的回覆比後面那幾則更晚存，它們又都指著它上面那則：剪掉它之後切分搬走的，一則不少."""
     talk.ask("n1")
     talk.ask("n2")
@@ -396,11 +473,12 @@ async def test_a_split_after_a_trim_that_took_a_late_reply(talk, keep):
     talk.say("n6", "n7")
     assert await talk.trim(keep)
     assert talk.cuts == [{3: "late", 2: "n3"}[keep]]
-    assert talk.split()
+    assert talk.split_on_the_page() if on_the_page else await talk.split()
     assert _seen(talk) == talk.cut == ["n1", "late", *_n(2, 5)]
 
 
-async def test_a_split_after_going_back_and_trimming(talk):
+@pytest.mark.parametrize("on_the_page", [False, True])
+async def test_a_split_after_going_back_and_trimming(talk, on_the_page):
     """沒走的分支從剪掉的中間分出去、存得比較晚：不可以因為先看到它就跳過後來切分搬走的."""
     talk.say(*_n(1, 6))
     talk.rewrite("n3", "e3")
@@ -410,7 +488,7 @@ async def test_a_split_after_going_back_and_trimming(talk):
     talk.say("n7", "n8")
     assert await talk.trim(2)
     assert talk.cuts == ["n4"]
-    assert talk.split()
+    assert talk.split_on_the_page() if on_the_page else await talk.split()
     assert _seen(talk) == talk.cut == _n(1, 6)
 
 
@@ -511,15 +589,18 @@ async def test_the_message_above_a_kept_one_is_listed_even_if_it_was_stored_late
 
 
 class _Random:
-    """固定種子產生「聊、改寫、重新產生、插在中間、改內容、切換版本、剪、切分、存了沒剪成、換家再換回來」."""
+    """固定種子產生「聊、改寫、重新產生、插在中間、改內容、切換版本、剪、切分、以前由網頁切、
+
+    存了沒剪成或沒切成、換家再換回來」.
+    """
 
     def __init__(self, seed: int, talk: HomeTalk) -> None:
         self.rng = random.Random(seed)  # noqa: S311
         self.talk, self.count = talk, 0
         kind = seed % 4
-        self.plain = kind == 0  # 每四段有一段不換家、不切分，也沒有沒剪成的：要一模一樣
+        self.plain = kind == 0  # 每四段有一段不換家、網頁沒切過，也沒有沒剪成的：要一模一樣
         self.spares_first = seed % 2 == 0  # 一半的對話不改寫留下的第一則（改了會多出一小段）
-        self.switches, self.splits = kind != 1, kind in {1, 3}
+        self.switches, self.old_page = kind != 1, kind in {1, 3}
 
     def _new(self) -> str:
         self.count += 1
@@ -570,19 +651,20 @@ class _Random:
 
     async def step(self) -> None:
         mixed = 0 if self.plain else 2
-        switch, split = 2 * self.switches, self.splits
         action = self.rng.choices(
-            ["chat", "rewrite", "regenerate", "slip_in", "retouch", "trim", "lost", "home",
-             "switch", "split"],
-            [7, 2, 1, 2, 1, 3, mixed, mixed, switch, split],
+            ["chat", "rewrite", "regenerate", "slip_in", "retouch", "trim", "split", "lost",
+             "home", "switch", "page_split"],
+            [7, 2, 1, 2, 1, 3, 1, mixed, mixed, 2 * self.switches, self.old_page],
         )[0]
         keep = self.rng.randint(1, 3)
         if action == "trim":
             await self.talk.trim(keep)
+        elif action == "split":
+            await self.talk.split(keep)
         elif action == "lost":
             await self.talk.trim(keep, saved=False)
-        elif action == "split":
-            self.talk.split(keep)
+        elif action == "page_split":
+            self.talk.split_on_the_page(keep)
         elif action == "home":
             await self.talk.hand_over()
         else:
@@ -608,7 +690,7 @@ async def test_no_trimmed_message_is_ever_missing(tmp_path, monkeypatch, first):
             assert path == talk.line, "the test's own bookkeeping"
             seen = _seen(talk)
             where = f"seed {seed}, step {step}"
-            # 切分沒有記「剪到哪一則」：只有又切換過版本的，切分搬走的可能換成另一條的（已知限制）
+            # 以前由網頁切的沒有記切到哪一則：又切換過版本的，那幾則可能換成另一條的（已知限制）
             missing, others = set(talk.cut) - set(seen), set(seen) - set(talk.cut)
             assert not missing or (dice.switches and others and missing <= talk.unrecorded), where
             assert _in_order([name for name in talk.cut if name not in missing], seen), where
@@ -622,7 +704,7 @@ async def test_no_trimmed_message_is_ever_missing(tmp_path, monkeypatch, first):
         apart += bool(talk.archived(HOME + BRANCHES_SUFFIX))
     assert exact > 60  # 真的剪過、而且一模一樣的夠多
     assert apart > 10  # 剪的時候真的有沒走的分支
-    assert kept > 30  # 切分過、一則不少的夠多
+    assert kept > 30  # 網頁切過、一則不少的夠多
 
 
 async def test_the_rows_come_in_the_order_they_were_written(talk):

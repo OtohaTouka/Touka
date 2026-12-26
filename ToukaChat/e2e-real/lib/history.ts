@@ -46,16 +46,22 @@ const SHAPES = [
 ];
 
 /**
- * `rounds` 輪一問一答，由 1 編號。`withImage`、`withSteps` 是哪幾輪：那一輪的問題帶一張圖、回答帶工具步驟。
+ * `rounds` 輪一問一答，由 1 編號。`withImage`、`withFile`、`withSteps` 是哪幾輪：那一輪的問題帶一張圖
+ * （`image` 給了就用它）、帶一個上傳的檔、回答帶工具步驟。
  */
 export function longHistory(
-  prefix: string, rounds: number, { withImage = [], withSteps = [] }: { withImage?: number[]; withSteps?: number[] } = {},
+  prefix: string, rounds: number,
+  { withImage = [], withFile = [], withSteps = [], image = () => pngUrl(640, 360, [70, 130, 180]) }:
+    { withImage?: number[]; withFile?: number[]; withSteps?: number[]; image?: () => string } = {},
 ): TreeHistory {
   const nodes: MessageNode[] = Array.from({ length: rounds }, (_, i) => i + 1).flatMap((n): MessageNode[] => [
     {
       id: `${prefix}-q${n}`, parentId: null, childrenIds: [], role: "user", timestamp: SEED_EPOCH_MS + n * 60_000,
       content: `${asked(prefix, n)} 第 ${n} 件事情要怎麼做？`,
-      ...(withImage.includes(n) ? { attachment: { type: "image", url: pngUrl(640, 360, [70, 130, 180]), name: `photo-${n}.png`, mime: "image/png" } } : {}),
+      ...(withImage.includes(n) ? { attachment: { type: "image", url: image(), name: `photo-${n}.png`, mime: "image/png" } } : {}),
+      ...(withFile.includes(n) ? {
+        attachment: { type: "file_ref", url: "", name: `合約 ${n}.pdf`, relpath: "outputs/uploads/chat/__.pdf", size: 2048, mime: "application/pdf" },
+      } : {}),
     },
     {
       id: `${prefix}-a${n}`, parentId: null, childrenIds: [], role: "assistant", timestamp: SEED_EPOCH_MS + n * 60_000 + 9_000,
@@ -96,6 +102,22 @@ export function visibleSpots(page: Page): Promise<Spot[]> {
 /** 正在看的那一則：畫面最上面的。 */
 export async function topSpot(page: Page): Promise<Spot> {
   return (await visibleSpots(page))[0] ?? { mark: "", y: 0 };
+}
+
+/**
+ * 一路滾到最頂端，回傳看過的每一則（索引 → 記號，由舊到新）。索引不會因為上面多載入而變，
+ * 所以連著就是沒有跳號，同一個記號出現在兩個索引就是重複。
+ */
+export async function walkUp(page: Page): Promise<{ index: number; mark: string }[]> {
+  const seen = new Map<number, string>();
+  await wheelUntil(page, async () => {
+    const items = await page.locator("[data-item-index]").evaluateAll((rows) => rows.map((item): [number, string] => [
+      Number(item.getAttribute("data-item-index")), item.textContent?.match(/〔[^〕]+〕/)?.[0] ?? "",
+    ]));
+    for (const [index, mark] of items) seen.set(index, mark);
+    return (await scrollTop(page)) <= 0;
+  });
+  return [...seen].sort(([a], [b]) => a - b).map(([index, mark]) => ({ index, mark }));
 }
 
 export function scrollTop(page: Page): Promise<number> {

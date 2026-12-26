@@ -230,7 +230,7 @@ const EVERYTHING: [string, Extra?][] = [
     notices: [{ kind: 'tool_finished', params: { tool: 'read', call_id: 's1' } }, { kind: 'cost_exhausted', params: {} }, { kind: 'context_compacted', params: {} }],
     interjections: [{ id: 'i1', text: 'also look at B', urgent: false, status: 'delivered', step: 1, created_at: 1 }],
   }],
-  ['u2', { attachment: { type: 'file_ref', url: '', name: 'plan.pdf', size: 2048 } }],
+  ['u2', { attachment: { type: 'file_ref', url: '', name: '合約.pdf', relpath: 'outputs/uploads/s1/__-2.pdf', mime: 'application/pdf', size: 2048 } }],
   ['a2', {
     interrupted: true, generationFailed: true,
     steps: [
@@ -268,6 +268,7 @@ describe('同一則剪掉之前和之後', () => {
     // 這幾則真的把要比的東西都畫出來了，下面的「一樣」才算數
     expect(within(item('u1')).getByRole('img')).toHaveAttribute('data-src', 'data:image/png;base64,AAAA');
     for (const text of ['also look at B', 'READ', 'First I look.']) expect(item('a1').textContent!.toUpperCase()).toContain(text.toUpperCase());
+    for (const text of ['合約.pdf', '2.0 KB']) expect(item('u2')).toHaveTextContent(text);
     expect(item('a2')).toHaveTextContent('Touka 重開，這一輪做到一半');
     expect(item('u3')).toHaveTextContent(/^已按「繼續」$/);
 

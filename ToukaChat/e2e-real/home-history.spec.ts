@@ -118,7 +118,7 @@ const marked = (marks: string[]): string[] => marks.filter((mark) => mark.starts
 const toTheTop = (page: Page) => wheelUntil(page, async () => (await scrollTop(page)) <= 0);
 
 test("剪過之後往上滑看得到圖片與工具步驟，只能看；再送一則不會帶到；重新整理後還在", async ({ page }, info) => {
-  const home = await openLongHome(page, "Whole", 40, { withImage: [20], withSteps: [20] });
+  const home = await openLongHome(page, "Whole", 40, { withImage: [20], withFile: [19], withSteps: [20] });
   const first = await sendAndTrim(page, home, "〔剪一次〕", 5);
   expect(first).toBe(asked("Whole", 37));
   const [before] = (await modelCalls()).filter((call) => call.lastText.includes("〔剪一次〕"));
@@ -135,6 +135,11 @@ test("剪過之後往上滑看得到圖片與工具步驟，只能看；再送�
   for (const title of ["編輯", "重新產生"]) await expect(reply.getByTitle(title, { exact: true })).toHaveCount(0);
   await reply.evaluate((element) => element.scrollIntoView({ block: "end" }));
   await shot(page, info, "picture-and-steps");
+  const withFile = messageWith(page, asked("Whole", 19)); // 上傳的檔：檔名與大小都還在
+  await wheelUntil(page, async () => (await visibleSpots(page)).some(({ mark }) => mark === asked("Whole", 19)));
+  await withFile.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  for (const words of ["合約 19.pdf", "2.0 KB"]) await expect(withFile.getByText(words, { exact: true })).toBeInViewport();
+  await shot(page, info, "uploaded-file");
   const rest = await wheelUntil(page, async () => (await visibleSpots(page)).some(({ mark }) => mark === asked("Whole", 1)));
   expect(marked([...new Set([...upTo20, ...rest])])).toEqual(["〔剪一次〕", ...marksBack("Whole", 40, 1)]);
 

@@ -1,7 +1,7 @@
 """一段家對話的一生：聊、改寫、重新產生、插在中間、切換版本、剪、切分、換家、換回來（ADR-0302）.
 
-樹照畫面與後端接節點的方式長；剪裁與換家跑真的程式，存進 ``directory`` 裡真的舊對話庫。``cut`` 是
-測試自己另外記的「剪掉過的主幹」（由舊到新），不從樹或資料庫推回來：拿它當正確答案。
+樹照畫面與後端接節點的方式長；剪裁、切分與換家跑真的程式，存進 ``directory`` 裡真的舊對話庫。
+``cut`` 是測試自己另外記的「剪掉過的主幹」（由舊到新），不從樹或資料庫推回來：拿它當正確答案。
 """
 
 from __future__ import annotations
@@ -12,24 +12,26 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, create_autospec, patch
 
+import pytest
 from memory_server.models.conversation_search import base_message_id
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.manager import MemoryManager
+from src.core.exceptions import ToukaException
 from src.models.session_persistence import SavedResult, UnknownResult
 from src.models.sliding_window import SlidingWindowConfig
-from src.services import earlier_messages, home_handover
+from src.services import earlier_messages, home_handover, session_split
 from src.services import sliding_window_service as sliding
 from src.services.sliding_window_service import SlidingWindowService
 from src.utils.async_db import SessionSnapshot
 from src.utils.history_manager import TreeMessageManager, archived_node
 from src.utils.tree_cut import cut_tree
 
-from tests.support.session_scope import A
+from tests.support.session_scope import ADMIN, A, passport
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
+    from src.models.soul_prelude import PreludeSegment
     from src.utils.tree_cut import TreeCut
 
 HOME = "home"
@@ -62,7 +64,7 @@ def _old_archive_cut(
 
 
 class _Saved:
-    """剪裁讀與寫的那份對話存檔；``saved`` 是 False 時存回去的結果不明（存了舊對話、沒剪成）."""
+    """剪裁與切分讀寫的那份存檔；``saved`` 是 False 時存回去的結果不明（存了舊對話、沒剪成）."""
 
     def __init__(self, talk: HomeTalk, saved: bool) -> None:
         self._talk, self._saved = talk, saved
@@ -73,12 +75,24 @@ class _Saved:
     def require_scope(self, *_: Any) -> None:
         """這段對話就是這個靈魂的."""
 
+    async def is_old_home(self, _session_id: str) -> bool:
+        return False
+
     async def conditional_save_session(
         self, _sid, _revision, changes, _identity, *, after_write, **_: Any
     ) -> Any:
         if not self._saved:
             return UnknownResult(status="unknown", error_code=1302)
-        self._talk.cuts.insert(0, after_write.keywords["seg"].dedupe_key)
+        notes = self._talk.cuts
+
+        async def write_down(_db: Any, segment: PreludeSegment) -> None:
+            notes.insert(0, segment.dedupe_key)
+
+        with (
+            patch.object(sliding, "insert_segment_tx", write_down),
+            patch.object(session_split, "insert_segment_tx", write_down),
+        ):
+            await after_write(None)
         self._talk.tree = changes.messages
         return SavedResult(status="saved", representation="full", revision="after")
 
@@ -92,8 +106,9 @@ class HomeTalk:
         self.tree = TreeMessageManager.create_empty_tree()
         self.line: list[str] = []
         self.cut: list[str] = []
-        self.cuts: list[str] = []  # 剪裁寫進前情的「剪到哪一則」，由新到舊
-        self.unrecorded: set[str] = set()  # 切分搬走的：沒有記「剪到哪一則」
+        self.cuts: list[str] = []  # 剪裁與切分寫進前情的「剪到哪一則」，由新到舊
+        self.is_home = True
+        self.unrecorded: set[str] = set()  # 以前由網頁切的：沒有記「剪到哪一則」
         self.stored: set[str] = set()  # 曾經存進舊對話庫的
         # 有個地方只能猜，會多出幾則沒走的分支：剪掉的最後一則早就存過、或是晚到與重新產生的回覆；
         # 或是先存過主線，換家才存到重新產生之前的那則（看起來和晚到的一樣）；
@@ -103,8 +118,9 @@ class HomeTalk:
         self._again = False
 
     def session(self) -> dict[str, Any]:
-        return {"id": HOME, "title": "t", "messages": self.tree, "is_home": 1,
-                "home_for_agent": A.agent_id, "agent_id": A.agent_id}
+        return {"id": HOME, "title": "t", "messages": self.tree, "is_home": int(self.is_home),
+                "home_for_agent": A.agent_id if self.is_home else None, "agent_id": A.agent_id,
+                "owner_user_id": ADMIN.agent_id}
 
     # --- 聊 ---
 
@@ -191,17 +207,35 @@ class HomeTalk:
                 stack.enter_context(patch.object(sliding, "cut_tree", line_only))
             known = self.archived()
             trimmed = await service._check_and_trim_inner(A, HOME)
+        self._note_cut(before, known, moved=trimmed)
+        return trimmed
+
+    async def split(self, keep: int = 1, *, saved: bool = True, pending: int = 0) -> bool:
+        """使用者按「切分」：後端真的切，最多留 ``keep`` 輪."""
+        known, before = self.archived(), list(self.line)
+        with (
+            patch.object(session_split.agent_service, "identify_agent", passport),
+            patch.object(session_split, "session_service", _Saved(self, saved)),
+            patch.object(session_split, "KEEP_ROUNDS", keep),
+            contextlib.nullcontext() if saved else pytest.raises(ToukaException),
+        ):
+            said = await session_split.split_session(ADMIN, HOME, pending)
+        moved = saved and said.status == "split"
+        self._note_cut(before, known, moved=moved)
+        return moved
+
+    def _note_cut(self, before: list[str], known: set[str], *, moved: bool) -> None:
+        """剪完或切完記帳：``before`` 是動之前的主線，``known`` 是之前存過的."""
         added = self.archived() - known
         self.stored |= added & set(before)
-        if trimmed:
-            kept = len(TreeMessageManager.get_linear_path(self.tree))
+        kept = len(TreeMessageManager.get_linear_path(self.tree))
+        if moved and kept < len(before):
             self.cut += before[:-kept]
             self.line = before[-kept:]
             self.guessed |= self.cut[-1] not in added or self.cut[-1] in self._second
-        return trimmed
 
-    def split(self, keep: int = 1) -> bool:
-        """「切分並匯出」照網頁的做法：只留最後 ``keep`` 輪，走過的存整則；分支不留，不寫前情."""
+    def split_on_the_page(self, keep: int = 1) -> bool:
+        """以前由網頁切的（ADR-0264 修訂之前）：留 ``keep`` 輪，走過的存整則；分支不留，不寫前情."""
         config = SlidingWindowConfig(enabled=True, target_floor_pct=0, min_keep_pairs=keep)
         path = TreeMessageManager.get_linear_path(self.tree)
         moved, _ = SlidingWindowService().compute_split_by_tokens(path, "", 10, config)
