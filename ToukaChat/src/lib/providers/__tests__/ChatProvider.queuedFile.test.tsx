@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 import type { Session } from '@/lib/types';
 
 const h = vi.hoisted(() => ({
-  sessions: [] as Session[], streams: {} as Record<string, unknown>, startStream: vi.fn(), upload: vi.fn(), pick: vi.fn(), model: 'Fay',
+  sessions: [] as Session[], streams: {} as Record<string, unknown>, startStream: vi.fn(), upload: vi.fn(), pick: vi.fn(), model: 'Fay', sameUser: true,
 }));
 vi.mock('@/hooks/useArtifacts', () => ({
   useArtifacts: Object.assign(() => ({}), { getState: () => ({ setManuallyClosed: vi.fn() }) }),
@@ -31,7 +31,7 @@ vi.mock('../StreamRegistryProvider', () => ({ useStreamRegistry: () => ({
 }) }));
 vi.mock('../../connections', async (original) => ({
   ...(await original<typeof import('../../connections')>()), fetchTouka: h.upload, getActiveProxyUrl: () => 'http://x',
-  captureRequestScope: () => ({}), isRequestScopeCurrent: () => true,
+  captureRequestScope: () => ({}), isRequestScopeCurrent: () => h.sameUser,
 }));
 
 import { ChatProvider, useChat } from '../ChatProvider';
@@ -94,6 +94,7 @@ beforeEach(() => {
   vi.spyOn(toast, 'warning').mockReturnValue('');
   useInterjectionStore.setState({ bySession: {} });
   h.model = 'Fay';
+  h.sameUser = true;
   h.sessions = [session('A'), session('B')];
   h.startStream.mockResolvedValue(true);
   h.upload.mockImplementation(async () => refused());
@@ -267,5 +268,19 @@ describe('一個檔正在存的時候', () => {
     await answer(refused());
     expect(one.chat().isUploading).toBe(false);
     expect(one.chat().attachment).toBe(file);
+  });
+
+  it.each([['存成了', stored], ['沒存成', refused]])('登出或換了帳號之後才%s：不送、不說原因、不放回', async (_name, response) => {
+    const answer = heldUpload();
+    const one = openChat();
+    one.attach();
+    await one.queue('看這份');
+    await one.finish('A');
+    h.sameUser = false;
+    await answer(response());
+    expect(h.startStream).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(one.chat().inputValue).toBe('');
+    expect(one.chat().isUploading).toBe(false);
   });
 });

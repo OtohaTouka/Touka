@@ -238,7 +238,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     
     useArtifacts.getState().setManuallyClosed(false);
 
-    return sendBound(textToSend, isUploading ? null : attachment, parentIdOverride, () => { // 正在存的檔是別段對話那一則的：不帶
+    return sendBound(textToSend, isUploading ? null : attachment, parentIdOverride, () => { // 存檔期間送出的都不帶附件：夾著的可能正是別段對話在存的那個
         resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
         if (!customText) { // 讀檔要一點時間：那時又打的字不清掉；切走了就清那段對話留著的草稿
           if (inputValueRef.current === textToSend) setInputValue("");
