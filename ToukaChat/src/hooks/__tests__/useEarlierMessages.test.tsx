@@ -181,6 +181,30 @@ describe('useEarlierMessages', () => {
     expect(hook.now().failed).toBe(false);
   });
 
+  it('換過帳號才失敗、或才讀完內容的：不算在新的帳號上（兩邊要問的剛好是同一頁）', async () => {
+    const hook = mount({ sessionId: 's 1', tree: chain(ids(10, 19)) });
+    const change = (id: number) => { scope.now = { id }; act(() => scope.listeners.forEach(listener => listener())); };
+    hook.top(0);
+    change(2);
+    await waiting[0].answer(new Error('offline'));
+    expect(hook.now().failed).toBe(false);
+
+    hook.top(0);
+    expect(asked()).toEqual([`${PATH}n10`, `${PATH}n10`]);
+    let finish!: (body: unknown) => void;
+    await waiting[1].answer({ ok: true, json: () => new Promise(done => { finish = done; }) } as Response);
+    change(3);
+    await act(async () => { finish(page(ids(5, 9), true)); });
+    expect(hook.shown()).toEqual(ids(10, 19));
+  });
+
+  it('一般對話切掉前面的：切掉的不留在畫面上', () => {
+    const hook = mount({ sessionId: '', tree: chain(ids(10, 19)) });
+    hook.to({ tree: chain(ids(15, 19)) });
+    expect(hook.shown()).toEqual(ids(15, 19));
+    expect(hook.now().pastAt(hook.now().firstItemIndex)).toBeUndefined();
+  });
+
   it('問到一半剛好被剪：剪掉的移到上面，回來的那一頁照樣接得上，一則不少', async () => {
     const hook = mount({ sessionId: 's 1', tree: chain(ids(10, 19)) });
     hook.top(0);

@@ -71,6 +71,17 @@ describe('刪除確認等待與失敗狀態', () => {
     expect(toast.success).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['家對話：多一句往上滑還看得到', true, '成功切分！已匯出 2 則對話圈數，往上滑還看得到'],
+    ['一般對話：照舊', undefined, '成功切分！已匯出 2 則對話圈數'],
+  ])('切完的提示——%s', async (_label, is_home, said) => {
+    mocks.fetchTouka.mockResolvedValue({ ok: true });
+    mocks.updateMessages.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'r1' });
+    const { result } = renderHook(() => useSessionActions());
+    await act(async () => result.current.handleSplitExport({ ...longSession(), is_home }));
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith(said);
+  });
+
   it('無痕拆分不傳 HTTP、不縮減完整記憶體樹', async () => {
     mocks.fetchTouka.mockResolvedValue({ ok: true });
     mocks.updateMessages.mockResolvedValue({ status: 'skipped', reason: 'incognito' });

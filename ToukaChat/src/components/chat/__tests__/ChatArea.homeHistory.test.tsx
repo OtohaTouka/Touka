@@ -12,6 +12,7 @@ interface ListProps {
   data: MessageNode[];
   firstItemIndex: number;
   itemContent: (index: number, msg: MessageNode) => React.ReactNode;
+  skipAnimationFrameInResizeObserver?: boolean;
   rangeChanged: (range: { startIndex: number; endIndex: number }) => void;
   atBottomStateChange: (atBottom: boolean) => void;
   components: { Header: React.ComponentType };
@@ -158,13 +159,16 @@ describe('誰會往上問', () => {
 
   it.each([
     ['一般對話', {}], ['無痕', { incognito: true }], ['心跳頻道', { id: 'touka.hb.v1.abc' }],
-  ])('%s：滑到頂端也不問，畫面和以前一樣', async (_name, session) => {
-    open(session, history);
+  ])('%s：滑到頂端也不問，畫面和以前一樣；切掉前面的就看不到', async (_name, session) => {
+    const show = open(session, history);
     await scrollTo(0);
     expect(asked()).toEqual([]);
     expect(shown()).toEqual(['u8', 'a8', 'u9', 'a9']);
     expect(screen.queryByRole('separator')).toBeNull();
     expect(item('u8').firstElementChild).not.toHaveClass('relative');
+    show(trimTo(history, 'u9'));
+    expect(shown()).toEqual(['u9', 'a9']);
+    expect(screen.queryByRole('separator')).toBeNull();
   });
 });
 
@@ -202,6 +206,11 @@ describe('對話最上面的橫幅', () => {
     expect(inList().getByText('welcome')).toBeInTheDocument();
     expect(screen.getAllByText('Garden')).toHaveLength(1);
     expect(inList().queryByText('Garden')).toBeNull();
+  });
+
+  it('清單量到高度當下就補正：晚一格的話，往上滑到剛載入的那段會閃（量測在 e2e-real/home-history.spec.ts）', () => {
+    open(HOME, history);
+    expect(list().skipAnimationFrameInResizeObserver).toBe(true);
   });
 
   it('清單頂端那個空的是同一個元件：重畫時不重新掛上', () => {
