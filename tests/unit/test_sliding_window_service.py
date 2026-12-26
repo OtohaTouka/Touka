@@ -950,24 +950,34 @@ async def test_trimming_the_same_part_again_adds_nothing(real_archive) -> None:
     assert {"ask", "reply"} <= set(first)
 
 
+@pytest.mark.parametrize(
+    "how", ["trimmed as text", "synced from an exported file", "whole, before its steps came"]
+)
 @pytest.mark.asyncio
-async def test_a_message_kept_as_text_before_stays_text_and_is_not_kept_twice(
-    real_archive,
+async def test_a_message_kept_before_with_the_same_text_is_left_as_it_was(
+    real_archive, how: str
 ) -> None:
-    """升級前存過文字的同一則：舊對話庫只新增不覆寫，不會補成整則，也不會多一份（已知限制）."""
+    """庫裡已有文字相同的同一則：不會補成整則、不會更新，也不會多一份（已知限制）."""
     asked, reply = whole_messages()
-    text_only = {key: reply[key] for key in ("id", "role", "content", "timestamp")}
-    LegacyStore(str(real_archive / "legacy_history.db")).archive(
-        DEBUG_IDENTITY,
-        [{"id": "sess-1", "filename": "f", "title": "t", "created_at": 1, "updated_at": 1}],
-        [{**text_only, "session_id": "sess-1"}],
-    )
+    text = {key: reply[key] for key in ("id", "role", "content", "timestamp")}
+    exported = {**text, "parentId": "ask", "childrenIds": ["next"], "models": ["m"]}
+    without_steps = {key: value for key, value in expected_whole(reply).items() if key != "steps"}
+    earlier = {
+        "trimmed as text": {"messages": [text]},
+        "synced from an exported file": {"chat": {"history": {"messages": {"reply": exported}}}},
+        "whole, before its steps came": {"messages": [without_steps]},
+    }[how]
+    sync = sliding.get_manager().get_legacy_sync_service()
+    payload = [{"id": "sess-1", "title": "t", **earlier}]
+    assert sync.archive_payload(DEBUG_IDENTITY, payload, "x.json") == 1
+    before = _archived(real_archive)["reply"]
+    assert "steps" not in before
     svc, session = SlidingWindowService(), _whole_session(asked, reply)
 
     assert await _trim(svc, session, _UNKNOWN, _UNKNOWN, _SAVED) == [False, False, True]
 
     rows = _archived(real_archive)
-    assert rows["reply"] == {**text_only, "parentId": None}
+    assert rows["reply"] == before
     assert rows["ask"] == expected_whole(asked)
     assert not [row_id for row_id in rows if "~v" in row_id]
 

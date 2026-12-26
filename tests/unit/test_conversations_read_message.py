@@ -616,7 +616,9 @@ def test_the_model_is_told_when_to_use_it() -> None:
 # --- a message kept whole reads exactly like one kept as text (ADR-0264, amended) ---------
 
 
-_RECALLED = re.compile(r"\([^)]*\) \S+曾說過：\n   「.*?」", re.S)
+def _recalled(answer: str) -> list[str]:
+    """Every line of a random recall; only the order it drew them in is taken out."""
+    return sorted(re.sub(r"^\d+\. ", "", line) for line in answer.splitlines())
 
 
 async def _everything_read(db: ConversationDB, identity: AgentIdentity) -> dict[Any, Any]:
@@ -635,7 +637,7 @@ async def _everything_read(db: ConversationDB, identity: AgentIdentity) -> dict[
     return {
         **found,
         "in full": await _read_all(ref, identity, source="legacy"),
-        "recalled": sorted(_RECALLED.findall(recalled)),
+        "recalled": _recalled(recalled),
         "by id": [store.get_message(message_id) for message_id in ("ask", "reply")],
         "counts": store.get_stats(),
     }
@@ -657,7 +659,9 @@ async def test_a_message_kept_whole_reads_the_same_as_one_kept_as_text(
     before, now = [await _everything_read(conversation_db, who) for who in (A, B)]
 
     assert now == before
-    assert len(now["recalled"]) == 2
+    assert len([line for line in now["recalled"] if "曾說過" in line]) == 2
+    # recall is the one way that loads the other fields as well: none of them may be printed
+    assert not [line for line in now["recalled"] if UNSEEN in line or "archived_whole" in line]
     for source in ("legacy", "all"):
         success(now[source, "cat"][0], 1)  # the words of the message itself are still found
         # words that are only in an image, a step or a thought are not
