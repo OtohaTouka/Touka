@@ -42,6 +42,8 @@ CONVERSATION_FIELDS = {
     "page_size",
     "offset",
     "source",
+    "message_ref",
+    "part",
 }
 # Stripped or injected by the Proxy memory gateway; never public argument fields.
 GATEWAY_TRUSTED = {
@@ -77,6 +79,7 @@ def test_conversations_defaults() -> None:
     assert parsed.page_size == 10
     assert parsed.offset == 0
     assert parsed.source is None  # omitted = every source wired now
+    assert parsed.message_ref is None and parsed.part == 1
 
 
 # --- argument validation ----------------------------------------------------------------

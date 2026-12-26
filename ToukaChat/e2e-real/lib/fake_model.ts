@@ -13,6 +13,7 @@ import {
   FAKE_VISION_MODEL_ID,
   LONG_REPLY,
   LONG_REPLY_REQUEST,
+  MESSAGE_REF_SLOT,
   MODEL_400_REQUEST,
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
@@ -103,7 +104,9 @@ function assistantReply(call: ModelCall): AssistantMessage {
     const done = Math.max(call.toolResults, call.lastCallNumber);
     const step = sequence.steps[done];
     if (step && call.tools.includes(step.tool)) {
-      const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "");
+      const args = step.args
+        .replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "")
+        .replace(MESSAGE_REF_SLOT, call.lastText.match(/message_ref="?([0-9a-f]{16})/)?.[1] ?? "");
       return toolCallReply(step.tool, args, `call_${done + 1}`);
     }
   }

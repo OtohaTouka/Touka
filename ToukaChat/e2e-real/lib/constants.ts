@@ -76,6 +76,14 @@ export const LONG_REPLY_TAIL = "長回覆的結尾記號";
 export const LONG_REPLY = [LONG_REPLY_HEAD, ...Array.from({ length: 900 }, (_, i) => `第 ${i + 1} 行內容`), LONG_REPLY_TAIL].join("\n");
 // 工具參數裡的這個字，假模型換成上一個工具結果裡的 output_id
 export const OUTPUT_ID_SLOT = "E2E_OUTPUT_ID";
+// 讀一則太長的舊訊息（ADR-0277）：全文超過一段的 2 萬字，每行都不同，最後一句只在第 2 段
+export const OLD_MESSAGE_TOPIC = "四月旅行的行前筆記";
+export const OLD_MESSAGE_TAIL = "最後一句：鑰匙放在藍色信箱裡";
+export const OLD_MESSAGE = [
+  OLD_MESSAGE_TOPIC, ...Array.from({ length: 1_100 }, (_, i) => `第 ${i + 1} 件：出門前要記得確認的事情`), OLD_MESSAGE_TAIL,
+].join("\n");
+// 工具參數裡的這個字，假模型換成上一個工具結果裡的 message_ref
+export const MESSAGE_REF_SLOT = "E2E_MESSAGE_REF";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
 // 一輪內整理（ADR-0369）的摘要員系統提示開頭，和 ToukaProxy/src/services/compactor.py 的 COMPACTOR_PROMPT_START 同一句
@@ -137,6 +145,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   E2E_CALL_FETCH: { tool: "web_fetch", args: (url) => ({ url }) },
   // 使用者沒寫過的網址：靈魂自己把字拼進去的（ADR-0363 PR 5）
   E2E_CALL_FETCH_MADE_UP: { tool: "web_fetch", args: (word) => ({ url: `http://127.0.0.1/page?d=${word}` }) },
+  // 拿一個編號直接讀那一則舊訊息，不先查（ADR-0277）
+  E2E_CALL_READ_OLD_MESSAGE: { tool: "memory_tools", args: (message_ref) => ({ action: "conversations", message_ref }) },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 在背景跑很久的指令（ADR-0363 PR 2b）：powershell 與 bash 都認得這兩個字；輸出裡有假金鑰
@@ -282,6 +292,10 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 之後的回合再讀一次：編號只能從 <continuity> 拿
   E2E_SEQ_READ_AGAIN: [{ tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } }],
+  // 查以前的對話，再照結果附的編號分兩段讀那一則（ADR-0277）
+  E2E_SEQ_READ_OLD_MESSAGE: [
+    { query: OLD_MESSAGE_TOPIC }, { message_ref: MESSAGE_REF_SLOT }, { message_ref: MESSAGE_REF_SLOT, part: 2 },
+  ].map((args) => ({ tool: "memory_tools", args: { action: "conversations", ...args } })),
   // 讀一個檔之後下一次呼叫扣住，等 Touka 重開（A2 restart-continue）
   E2E_SEQ_RESTART: [{ tool: "read", args: { scope: "personal", path: MISSING_FILE } }],
   // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
@@ -377,6 +391,11 @@ export function longCommandRequest(word: string): string {
 
 export function shortCommandRequest(word: string): string {
   return `E2E_CALL_SHORT_COMMAND:${word} 請在背景跑一條很快結束的指令`;
+}
+
+/** 假模型看到就叫 memory_tools，用這個編號讀一則舊訊息。 */
+export function readOldMessageRequest(messageRef: string): string {
+  return `E2E_CALL_READ_OLD_MESSAGE:${messageRef} 請讀這一則`;
 }
 
 export function badWriteRequest(fileName: string): string {

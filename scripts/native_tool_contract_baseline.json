@@ -3284,7 +3284,9 @@
           "role",
           "page_size",
           "offset",
-          "source"
+          "source",
+          "message_ref",
+          "part"
         ],
         "kwargs": "kwargs",
         "reads": [],
@@ -3292,9 +3294,36 @@
           "Name(id='parameters', ctx=Load())"
         ]
       },
+      "_format_part": {
+        "parameters": [
+          "pages",
+          "source",
+          "ref",
+          "part"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_scope": {
+        "parameters": [
+          "source"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_format_row": {
         "parameters": [
           "number",
+          "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_row_heading": {
+        "parameters": [
           "row"
         ],
         "kwargs": null,
