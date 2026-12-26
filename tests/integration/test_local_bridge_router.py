@@ -949,43 +949,35 @@ def test_the_owner_sees_the_reported_folders(client: TestClient) -> None:
     offline = client.get(FOLDERS_URL).json()
     assert (offline["state"], offline["sets_workspaces"]) == ("offline", None)
     _poll(client, token)
-    assert (
-        client.get(FOLDERS_URL).json()
-        == {
-            "state": "waiting",
-            "exposed": False,
-            "folders": None,
-            "omitted": 0,
-        }
-        | NOBODY_PICKED
-    )
+    assert client.get(FOLDERS_URL).json() == {
+        "state": "waiting",
+        "exposed": False,
+        "folders": None,
+        "omitted": 0,
+    } | NOBODY_PICKED
     response = _send_report(client, token, _folder_report())
     assert response.status_code == 200
     assert response.json() == {"ok": True}
     listed = client.get(FOLDERS_URL)
     assert listed.headers["cache-control"] == "no-store"
-    assert (
-        listed.json()
-        == {
-            "state": "ok",
-            "exposed": False,
-            "folders": [
-                {
-                    "name": "Notes",
-                    "path": REPORTED_PATH,
-                    "writable": True,
-                    "usable": True,
-                    "executable": False,
-                    "network": None,
-                    "id": folder_key(REPORTED_PATH),
-                    "souls": [],
-                    "projects": [],
-                }
-            ],
-            "omitted": 0,
-        }
-        | NOBODY_PICKED
-    )
+    assert listed.json() == {
+        "state": "ok",
+        "exposed": False,
+        "folders": [
+            {
+                "name": "Notes",
+                "path": REPORTED_PATH,
+                "writable": True,
+                "usable": True,
+                "executable": False,
+                "network": None,
+                "id": folder_key(REPORTED_PATH),
+                "souls": [],
+                "projects": [],
+            }
+        ],
+        "omitted": 0,
+    } | NOBODY_PICKED
 
 
 def test_a_new_pairing_forgets_the_reported_folders(client: TestClient) -> None:
