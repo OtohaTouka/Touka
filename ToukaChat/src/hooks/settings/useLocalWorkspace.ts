@@ -65,11 +65,11 @@ async function ask(wish: LocalWorkspaceWish): Promise<LocalWorkspaceProgress | W
 /** 這一頁送出的那一件：最後看到的樣子，和記下時手上的那一份名單（還沒記是 `undefined`）。 */
 interface Sent {
     last: LocalWorkspaceProgress;
+    /** 送的時候勾了誰。 */
+    ticked: string[];
     before?: LocalHelperFolders | null;
     /** Touka 那裡已經沒有它了；之後讀不到，也不退回之前的說法。 */
     gone?: boolean;
-    /** 知道靈魂沒存成時，名單上已經有的；記一次就不改。 */
-    had?: string[];
 }
 
 /** 這一頁送的現在怎樣；還看得到它的時候，`last` 就是那一頁說的。 */
@@ -93,14 +93,13 @@ export function useLocalWorkspace(folders: LocalHelperFolders | null, onSent: ()
     const unpaired = folders?.kind === 'denied' || (folders?.kind === 'failed' && folders.code === 'LOCAL_HELPER_NOT_PAIRED');
     const fresh = (read !== null || unpaired) && sent?.before !== undefined && folders !== sent.before;
     const gone = sent !== null && !mine && (!!sent.gone || fresh);
-    const soulsOf = (id?: string | null) => read?.folders?.find((folder) => folder.id === id)?.souls;
-    // Touka 忘了它不一定是人重選好了（重開、過期、又收了別件也會）：名單上多了新的靈魂才算
+    // 沒存成的靈魂，後來選好了沒有。Touka 忘了這一件不一定是人重選了（重開、過期、又收了別件也會），要看名單：
+    // 勾的都在了；或有沒勾過的（送出前就先拿掉了，會有就是後來選的）
+    const souls = read?.folders?.find((folder) => folder.id === sent?.last.id)?.souls ?? [];
     const chosen = gone && sent.last.souls_saved === false
-        && !!soulsOf(sent.last.id)?.some((soul) => sent.had && !sent.had.includes(soul));
+        && (sent.ticked.every((soul) => souls.includes(soul)) || souls.some((soul) => !sent.ticked.includes(soul)));
     if (sent && sent.before === undefined) setSent({ ...sent, before: folders });
-    else if (sent && mine && page !== sent.last) {
-        setSent({ ...sent, last: page, gone: false, had: sent.had ?? (page.souls_saved === false ? soulsOf(page.id) : undefined) });
-    }
+    else if (sent && mine && page !== sent.last) setSent({ ...sent, last: page, gone: false });
     else if (sent && chosen) setSent({ ...sent, last: { ...sent.last, souls_saved: null } });
     else if (sent && gone && !sent.gone) setSent({ ...sent, gone });
 
@@ -122,7 +121,7 @@ export function useLocalWorkspace(folders: LocalHelperFolders | null, onSent: ()
         setSending(true);
         const answer = await ask(wish);
         setSending(false);
-        if (!('kind' in answer)) setSent({ last: answer });
+        if (!('kind' in answer)) setSent({ last: answer, ticked: wish.souls });
         onSent(); // 沒收到回覆的也可能已經登記了
         return 'kind' in answer ? answer : null;
     }, [onSent]);

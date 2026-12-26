@@ -197,25 +197,25 @@ describe('現在顯示哪一件', () => {
 
     describe('勾的靈魂沒有存好', () => {
         const LOST = { ...MINE, state: 'done', souls_saved: false } as const;
-        const saved = (souls: string[], workspace: LocalWorkspaceProgress | null) => page(workspace, { folders: [{ ...LISTED, souls }] });
-        /** `had`：知道沒存成時，名單上已經有的靈魂；`null` 是那時看不到名單。 */
-        async function lost(had: string[] | null = []) {
+        const saved = (souls: string[], workspace: LocalWorkspaceProgress | null, more: Partial<LocalFolderPage> = {}) =>
+            page(workspace, { folders: [{ ...LISTED, souls }], ...more });
+        async function lost(...souls: string[]) {
             answers(MINE);
             const view = open();
-            await view.sent();
+            await view.sent({ ...WISH, souls });
             view.read(page({ ...MINE, state: 'done' })); // 還在存
-            view.read(had ? saved(had, LOST) : page(LOST, { folders: null }));
+            view.read(page(LOST));
             return view;
         }
 
         it('做好之後才知道的也記得：別的分頁又送了，還是要說', async () => {
-            const { now, read } = await lost();
+            const { now, read } = await lost('Hana');
             read(page(OTHER));
             expect(now().own).toMatchObject({ state: 'done', souls_saved: false });
         });
 
-        it('後來在設定頁選好了（Touka 忘了這一件、名單上有靈魂）：不再叫人重選，讀不到也不會又冒出來', async () => {
-            const { now, read } = await lost();
+        it('後來在設定頁選好了，Touka 才忘了這一件：不再叫人重選，讀不到也不會又冒出來', async () => {
+            const { now, read } = await lost('Hana');
             read(saved([], null));
             expect(now().own?.souls_saved).toBe(false);
             read(saved(['Hana'], null));
@@ -226,40 +226,29 @@ describe('現在顯示哪一件', () => {
 
         it.each<[string, LocalWorkspaceProgress | null]>([
             ['又收了別件', OTHER], ['重開或過期', null],
-        ])('Touka %s才忘了它：名單上原本就有的不算選好了，多了新的才算', async (_, next) => {
-            const { now, read } = await lost(['Hana']);
-            read(page(LOST, { folders: null })); // 小幫手斷線一下，原本有誰還是記得
-            read(saved(['Hana', 'Rin'], LOST)); // 剛存好、Touka 還沒忘的那一刻：不把新的當成原本就有
+        ])('Touka %s才忘了它：以前就記得一個，不算都選好了', async (_, next) => {
+            const { now, read } = await lost('Hana', 'Rin');
+            read(saved([], next, { souls_unreadable: true })); // 名單檔讀不到，都是空的
             read(saved(['Hana'], next));
             expect(now().own?.souls_saved).toBe(false);
             read(saved(['Hana', 'Rin'], next));
             expect(now().own?.souls_saved).toBeNull();
         });
 
-        it('等的時候名單上有、沒存成時已經不在的：重選回來就算選好了', async () => {
-            answers(MINE);
-            const { sent, now, read } = open();
-            await sent();
-            read(saved(['Rin'], { ...LOST, souls_saved: null }));
-            read(saved([], LOST));
-            read(saved(['Rin'], null));
+        it('改選別的靈魂也算選好了：沒勾的在送出前就拿掉了，會有就是後來選的', async () => {
+            const { now, read } = await lost('Hana', 'Rin');
+            read(saved(['Kai'], null));
             expect(now().own?.souls_saved).toBeNull();
         });
 
-        it('別的資料夾多了靈魂：和這一件無關，照樣提醒', async () => {
-            const { now, read } = await lost();
-            read(page(null, { folders: [{ ...LISTED, id: 'k2', souls: ['Rin'] }, { ...LISTED, souls: [] }] }));
+        it('別的資料夾有了勾的靈魂：和這一件無關，照樣提醒', async () => {
+            const { now, read } = await lost('Hana');
+            read(page(null, { folders: [{ ...LISTED, id: 'k2', souls: ['Hana'] }, { ...LISTED, souls: [] }] }));
             expect(now().own?.souls_saved).toBe(false);
         });
 
-        it('一直沒看到名單上原本有誰：分不出來，照樣提醒', async () => {
-            const { now, read } = await lost(null);
-            read(saved(['Hana'], null));
-            expect(now().own?.souls_saved).toBe(false);
-        });
-
-        it('以前就記得的靈魂不算選好了：Touka 還說沒存成就照樣提醒', async () => {
-            const { now, read } = await lost();
+        it('Touka 還說沒存成：名單上有也照樣提醒', async () => {
+            const { now, read } = await lost('Hana');
             read(saved(['Hana'], LOST));
             expect(now().own?.souls_saved).toBe(false);
             expect(now().progress?.souls_saved).toBe(false);
