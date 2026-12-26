@@ -185,8 +185,9 @@ describe('graftOntoTrim（ADR-0302）', () => {
 
   it('更新前剪過的存檔（只留主幹）：照樣接，沒有的分支不寫回去', () => {
     const stored = trimmed(messages => { delete messages.messages.b5; messages.messages.n4.childrenIds = ['n5']; });
-    expect(Object.keys(graftOntoTrim(stored, base(), withNext('n7'))!.messages.messages).sort())
-      .toEqual(['n4', 'n5', 'n6', 'n7', 'u8']);
+    const { messages } = graftOntoTrim(stored, base(), withNext('n7'))!.messages;
+    expect(Object.keys(messages).sort()).toEqual(['n4', 'n5', 'n6', 'n7', 'u8']);
+    expect(messages.n4.childrenIds).toEqual(['n5']); // 不留切不過去的箭頭
   });
 
   it.each([

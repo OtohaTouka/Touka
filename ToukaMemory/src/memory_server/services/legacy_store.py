@@ -53,9 +53,10 @@ _MESSAGE_INSERT_ONLY = """
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO NOTHING
 """
-# 歸檔前後讀這批 id 存著的內容：一句固定 SQL，只綁一個 JSON 陣列參數（禁令 24）
+# 歸檔前後讀這批 id 存著的內容：一句固定 SQL，只綁一個 JSON 陣列參數（禁令 24）。
+# metadata 讀原始位元組：照文字讀的話，有一列不是 UTF-8 就整批丟例外
 _MESSAGES_BY_IDS = """
-    SELECT id, session_id, role, content, metadata FROM messages
+    SELECT id, session_id, role, content, CAST(metadata AS BLOB) FROM messages
     WHERE id IN (SELECT value FROM json_each(?))
 """
 # 補成整則只換這一欄；不可以用 REPLACE：列會排到最後面，對話的先後就亂了
@@ -179,24 +180,20 @@ def _stored(conn: sqlite3.Connection, rows: list[tuple[Any, ...]]) -> dict[Any, 
     return {msg_id: tuple(held) for msg_id, *held in conn.execute(_MESSAGES_BY_IDS, (ids,))}
 
 
-def _filled(held: str | None, row: tuple[Any, ...]) -> str | None:
+def _filled(held: bytes | None, row: tuple[Any, ...]) -> str | None:
     """同一則已存著的 metadata 補成整則之後的樣子；不用補回 None（ADR-0264 修訂）.
 
-    存著的壞掉時當成空的：丟例外的話，這段對話就永遠剪不了。
+    存著的已經是整則：只補它沒有的欄位，存過的值不動。上次歸檔了卻沒剪成、之後才多出來的欄位，
+    這次剪掉就只剩這裡有。存著的讀不懂時當成空的：丟例外的話，這段對話就永遠剪不了。
     """
     new = json.loads(row[6])
     try:
-        old = json.loads(held or "{}")
-    except ValueError:
+        old = json.loads(held or b"{}")
+    except (ValueError, RecursionError):
         old = {}
     old = old if isinstance(old, dict) else {}
-    if not old.get("archived_whole"):
-        merged = {**old, **new}
-    elif new.get("archived_cut") and not old.get("archived_cut"):
-        merged = {**new, **old}
-    else:
-        return None
-    return json.dumps(merged, ensure_ascii=False)
+    merged = {**new, **old} if old.get("archived_whole") else {**old, **new}
+    return None if merged == old else json.dumps(merged, ensure_ascii=False)
 
 
 def _put(

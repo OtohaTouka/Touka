@@ -644,13 +644,18 @@ def _with_branches() -> dict:
     return {**_make_session([]), "messages": tree}
 
 
-def test_archive_cut_puts_the_branches_under_their_own_id(archive: MagicMock) -> None:
+@pytest.mark.parametrize(
+    ("title", "branches"), [("My Title", "（沒走的版本）My Title"), (None, "（沒走的版本）")]
+)
+def test_archive_cut_puts_the_branches_under_their_own_id(
+    archive: MagicMock, title: str | None, branches: str
+) -> None:
     """主線照舊在原編號；沒走的那些在 ``~branches``，標題說得出來。每則是整則、記著怎麼搬的."""
     asked, reply = whole_messages()
     other = {**reply, "id": "other", "content": "it is a dog"}
     last = {"id": "last", "role": "user", "content": "thanks", "parentId": "reply"}
     tree = {"messages": {n["id"]: n for n in (asked, reply, other, last)}, "currentId": "last"}
-    session = {"id": "sess-xyz", "title": "My Title", "messages": tree}
+    session = {"id": "sess-xyz", "title": title, "messages": tree}
     before = copy.deepcopy(session)
 
     count, size = sliding.archive_cut(
@@ -661,10 +666,10 @@ def test_archive_cut_puts_the_branches_under_their_own_id(archive: MagicMock) ->
     identity, payload, label = archive.call_args.args
     assert (identity, label, count) == (DEBUG_IDENTITY, "label.json", 3)
     assert payload == [
-        {"id": "sess-xyz", "title": "My Title", "messages": [
+        {"id": "sess-xyz", "title": title, "messages": [
             expected_whole(node, archived_cut="trim") for node in (asked, reply)
         ]},
-        {"id": "sess-xyz~branches", "title": "My Title（沒走的版本）",
+        {"id": "sess-xyz~branches", "title": branches,
          "messages": [expected_whole(other, archived_cut="trim")]},
     ]
     assert size == len(json.dumps(payload, ensure_ascii=False).encode())
@@ -1084,7 +1089,7 @@ async def test_after_a_trim_every_message_is_still_somewhere(real_archive) -> No
     assert kept["currentId"] == "m11"
     with contextlib.closing(_sqlite3.connect(real_archive / "legacy_history.db")) as conn:
         titles = dict(conn.execute("SELECT id, title FROM sessions").fetchall())
-    assert titles == {"sess-1": "Test", "sess-1~branches": "Test（沒走的版本）"}
+    assert titles == {"sess-1": "Test", "sess-1~branches": "（沒走的版本）Test"}
     assert _archived(real_archive)["old-version"] == expected_whole(
         before["messages"]["old-version"], archived_cut="trim",
         timestamp=_archived(real_archive)["old-version"]["timestamp"],
@@ -1098,6 +1103,39 @@ async def test_an_unknown_save_then_another_trim_adds_no_row(real_archive) -> No
     first = _archived(real_archive)
     assert await _trim(svc, session, _UNKNOWN, _SAVED) == [False, True]
     assert _archived(real_archive) == first
+
+
+@pytest.mark.asyncio
+async def test_what_a_message_gained_after_an_unsaved_trim_is_kept_too(real_archive) -> None:
+    """歸檔好了、對話沒存回，那兩則後來多了步驟與附件再剪：這時樹裡沒有了，庫裡要有."""
+    session, svc = _with_branches(), SlidingWindowService()
+    assert await _trim(svc, session, _UNKNOWN) == [False]
+    first = _archived(real_archive)
+    nodes = session["messages"]["messages"]
+    nodes["m1"]["steps"] = [{"id": "late"}]
+    nodes["old-version"]["attachment"] = {"type": "image", "url": "data:image/png;base64,AA"}
+
+    assert await _trim(svc, session, _SAVED) == [True]
+
+    after = _archived(real_archive)
+    assert after.pop("m1") == {**first.pop("m1"), "steps": [{"id": "late"}]}
+    assert after.pop("old-version") == {
+        **first.pop("old-version"), "attachment": nodes["old-version"]["attachment"]
+    }
+    assert after == first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["m1", "old-version"])
+@pytest.mark.parametrize("time", [{"timestamp": 10**19}, {"createdAt": 1e300}], ids=str)
+async def test_a_time_sqlite_cannot_store_does_not_stop_the_trim(
+    real_archive, key: str, time: dict
+) -> None:
+    """時間大到存不進資料庫的一則（主線或分支）：照樣剪，存最大的那個數，不能整段一直剪不了."""
+    session = _with_branches()
+    session["messages"]["messages"][key].update(time)
+    assert await _trim(SlidingWindowService(), session, _SAVED) == [True]
+    assert _archived(real_archive)[key]["timestamp"] == 2**63 - 1
 
 
 @pytest.mark.asyncio

@@ -321,12 +321,13 @@ async def test_ref_survives_moving_out_as_a_version_that_was_not_taken(
     message = {"id": "m0", "role": "user", "content": LONG, "timestamp": DAY,
                "archived_whole": True, "archived_cut": "trim"}
     service = conversation_db.manager.get_legacy_sync_service()
-    branches = {"id": "chat~branches", "title": "標題（沒走的版本）", "messages": [message]}
+    title = "（沒走的版本）" + "很長的標題" * 20  # 列表只顯示前 80 字，記號放前面才不會被截掉
+    branches = {"id": "chat~branches", "title": title, "messages": [message]}
     assert service.archive_payload(A, [branches], "x.json") == 1
 
     listing = await search(query="secret")
     success(listing, 1)
-    assert "對話「標題（沒走的版本）」" in listing and "archived_cut" not in listing
+    assert "對話「（沒走的版本）很長的標題" in listing and "archived_cut" not in listing
     assert _shown_ref(listing) == ref
     assert _text(await search(message_ref=ref)) == LONG
 

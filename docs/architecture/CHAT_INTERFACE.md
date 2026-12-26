@@ -315,7 +315,7 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - `SystemStatusContext` 把 `/v1/memory` 的 `memory_notices` 當選填欄位解析成 `memoryNotices`：不是陣列、項目格式不對就略過，看不懂的等級當資訊級，`count` 不合法就丟掉。不改變上一節的 hybrid／standalone／degraded 判斷，降級時提示照留。型別 `MemoryNotice` 在前端自己宣告（端點沒有 openapi 回應模型）。
 - `MemoryNoticeBar`（右側欄降級橫幅下方）依代碼查翻譯 key，看不懂的代碼不顯示；`info` 平靜顯示（`role="status"`），`warning` 和降級橫幅同色（`role="alert"`）。有警告級提示時，左側 `SidebarIdentity` 顯示帶 `aria-label` 與 tooltip 的警告標記，讓右側欄收起時也看得到；判斷只在 `lib/memoryNotices.ts` 的 `hasMemoryWarning()`。
 - 設定頁舊對話同步（`useLegacySync`）只在 HTTP 成功且 `status == "success"` 時顯示同步成功；失敗顯示錯誤並重抓統計，讀統計失敗也顯示錯誤。統計的 Arch 是已處理紀錄數、Pending 是還沒處理的 JSON 數（ADR-0264：同步不搬檔）。
-- 「切分存入舊對話」（`useSessionActions.handleSplitExport`）：送整則訊息（只去掉 `childrenIds`、加記號 `archived_whole: true`，圖片與工具步驟都在），端點直接歸檔進該靈魂的舊對話庫，回應不含路徑；成功才把前段剪掉（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
+- 「切分存入舊對話」（`useSessionActions.handleSplitExport`）：送整則訊息（只去掉 `childrenIds`、加記號 `archived_whole: true` 與 `archived_cut: 'split'`，圖片與工具步驟都在），端點直接歸檔進該靈魂的舊對話庫，回應不含路徑；成功才把前段剪掉（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
 - 端點行為見 [PROXY_INTERFACE](PROXY_INTERFACE.md) §1.10b 與「Legacy 統計端點」一節。
 
 ## 首次設定警告（ADR-0053，2026-10-23 補記）

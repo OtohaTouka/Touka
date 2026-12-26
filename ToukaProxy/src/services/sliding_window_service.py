@@ -78,7 +78,7 @@ def archive_cut(
     title = session.get("title", "sliding_window_export")
     parts = (
         (session["id"], title, cut.trunk),
-        (session["id"] + BRANCHES_SUFFIX, f"{title or ''}（沒走的版本）", cut.branches),
+        (session["id"] + BRANCHES_SUFFIX, f"（沒走的版本）{title or ''}", cut.branches),
     )
     payload = [
         {"id": part_id, "title": name, "messages": [archived_node(node, how) for node in nodes]}

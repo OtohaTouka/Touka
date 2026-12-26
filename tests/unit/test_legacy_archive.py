@@ -323,16 +323,23 @@ def test_a_message_kept_as_text_is_filled_in(tmp_path: Path) -> None:
 
 
 def test_a_whole_message_only_gets_what_it_lacks(tmp_path: Path) -> None:
-    """換家先存過整則：之後剪裁只補缺的欄位與記號，存過的值不動；已有記號的整列不動."""
+    """已經是整則：之後每次歸檔只補缺的欄位與記號，存過的值與記號不動；沒有缺的就不寫."""
     _archive(tmp_path, _node("b", "y", steps=["kept"], **_WHOLE))
     _archive(tmp_path, _node("b", "y", steps=["later"], extra=2, **_TRIMMED))
     expected = {"steps": ["kept"], "extra": 2, **_TRIMMED}
     assert _metadata(tmp_path) == {"b": expected}
 
+    # 上次歸檔了卻沒剪成，那一則之後才多出來的欄位：這次剪掉就只剩這裡有
     _archive(tmp_path, _node("b", "y", steps=["again"], more=3, archived_whole=True,
                              archived_cut="split"))
-    _archive(tmp_path, _node("b", "y", steps=["home"], more=3, **_WHOLE))
-    assert _metadata(tmp_path) == {"b": expected}
+    assert _metadata(tmp_path) == {"b": {**expected, "more": 3}}
+    _archive(tmp_path, _node("b", "y", steps=["home"], late=4, **_WHOLE))
+    assert _metadata(tmp_path) == {"b": {**expected, "more": 3, "late": 4}}
+
+    with sqlite3.connect(tmp_path / "legacy_history.db") as conn:
+        conn.execute("CREATE TRIGGER no_update BEFORE UPDATE ON messages"
+                     " BEGIN SELECT RAISE(ABORT, 'written again'); END")
+    _archive(tmp_path, _node("b", "y", steps=["again"], more=5, **_TRIMMED))
 
 
 @pytest.mark.parametrize(
@@ -395,14 +402,22 @@ def test_a_branch_that_became_the_main_line_is_in_both(tmp_path: Path) -> None:
     assert _metadata(tmp_path)[trunk[0]] == {"version_of": "b", **_TRIMMED}
 
 
-@pytest.mark.parametrize("broken", ["{broken", "[1]", "null", "", None])
+_DEEP = 100_000
+
+
+@pytest.mark.parametrize(
+    "broken",
+    ["{broken", "[1]", "null", "", None, b'{"a": "\xff"}', "[" * _DEEP,
+     '{"a": ' + "[" * _DEEP + "]" * _DEEP + "}"],
+    ids=["broken", "list", "null", "empty", "none", "not-utf8", "deep-broken", "deep"],
+)
 def test_unreadable_extra_fields_do_not_stop_the_archive(
-    tmp_path: Path, broken: str | None
+    tmp_path: Path, broken: str | bytes | None
 ) -> None:
     """附註壞掉的那一列當成沒有附註：丟例外的話，這段對話就永遠剪不了."""
     _archive(tmp_path, _node("a", "x"))
     with sqlite3.connect(tmp_path / "legacy_history.db") as conn:
-        conn.execute("UPDATE messages SET metadata = ?", (broken,))
+        conn.execute("UPDATE messages SET metadata = CAST(? AS TEXT)", (broken,))
     assert _archive(tmp_path, _node("a", "x", steps=[1], **_TRIMMED)) == (1, 0)
     assert _metadata(tmp_path) == {"a": {"steps": [1], **_TRIMMED}}
 
