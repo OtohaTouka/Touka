@@ -1430,7 +1430,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **切分 `POST /v1/ui/sessions/{id}/split`（ADR-0264，2026-12-26 修訂）**：較早的搬進舊對話庫，留下最近幾輪；取代 `POST /v1/ui/sessions/legacy/export`（已移除，舊分頁按切分會說失敗，對話不動）。只限登入的人，代理身分與管理員代打 403。
   - 請求 `{"pending_bytes": n}`：網頁上還沒存進來的有多大，沒有就是 0；多帶欄位回 422。不收版本，也不收靈魂。
   - 回應 `{"status", "moved_rounds", "kept_rounds", "to_soul"}`。`split`：切好了；`not_needed`：不需要切；`too_large`：最近一輪自己就放不下。後兩種什麼都沒搬。`to_soul`＝搬進的是靈魂的舊對話庫（一般模型不會自己查，畫面說法不同）。`moved_rounds` 可以是 0：只搬走沒走的版本。
-  - 錯誤：403 `AUTH_PERMISSION_DENIED`（別人的對話）、404 `SESSION_NOT_FOUND`、409 `SESSION_OLD_HOME_READ_ONLY`／`SESSION_SPLIT_UNAVAILABLE`（沒綁對象、那個對象不是自己能用的、名字不能當資料夾）／`AGENT_RESET_IN_PROGRESS`／`SESSION_TURN_RUNNING`（有回覆、心跳或剪裁在跑，或收尾保存還在等）、500 `SYSTEM_ERROR`（歸檔沒成）、500 `SESSION_SAVE_FAILED`（版本剛變，或結果不明）。除了結果不明，都保證對話沒動。
+  - 錯誤：403 `AUTH_PERMISSION_DENIED`（別人的對話）／`SESSION_SCOPE_MISMATCH`（家的主人和綁的對象對不起來）、404 `SESSION_NOT_FOUND`、409 `SESSION_OLD_HOME_READ_ONLY`／`SESSION_SPLIT_UNAVAILABLE`（沒綁對象、那個對象不是自己能用的、名字不能當資料夾）／`AGENT_RESET_IN_PROGRESS`／`SESSION_TURN_RUNNING`（有回覆、心跳或剪裁在跑，或收尾保存還在等）、500 `SYSTEM_ERROR`（歸檔沒成）、500 `SESSION_SAVE_FAILED`（版本剛變，或結果不明）。除了結果不明，都保證對話沒動。
 - **歸檔照實（ADR-0286，2026-10-27）**：滑動視窗剪裁與切分的判斷，改成確認在庫的筆數：之前就存著同樣內容的訊息也算；同 id 但內容不同的另存成這則訊息的版本、也算在內，不再靜默丟掉新內容。`GET /v1/stats/legacy/{agent_id}` 遇到不是 UTF-8 的 JSON 檔算待處理，不再回 500。節點內容不是字串時改成存文字，不再讓歸檔失敗。錯誤碼不變；回應只有 `POST …/sync` 的 `result` 多一個 `conflicts`（另存成版本的筆數）。
 
 ---

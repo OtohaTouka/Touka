@@ -315,7 +315,7 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - `SystemStatusContext` 把 `/v1/memory` 的 `memory_notices` 當選填欄位解析成 `memoryNotices`：不是陣列、項目格式不對就略過，看不懂的等級當資訊級，`count` 不合法就丟掉。不改變上一節的 hybrid／standalone／degraded 判斷，降級時提示照留。型別 `MemoryNotice` 在前端自己宣告（端點沒有 openapi 回應模型）。
 - `MemoryNoticeBar`（右側欄降級橫幅下方）依代碼查翻譯 key，看不懂的代碼不顯示；`info` 平靜顯示（`role="status"`），`warning` 和降級橫幅同色（`role="alert"`）。有警告級提示時，左側 `SidebarIdentity` 顯示帶 `aria-label` 與 tooltip 的警告標記，讓右側欄收起時也看得到；判斷只在 `lib/memoryNotices.ts` 的 `hasMemoryWarning()`。
 - 設定頁舊對話同步（`useLegacySync`）只在 HTTP 成功且 `status == "success"` 時顯示同步成功；失敗顯示錯誤並重抓統計，讀統計失敗也顯示錯誤。統計的 Arch 是已處理紀錄數、Pending 是還沒處理的 JSON 數（ADR-0264：同步不搬檔）。
-- 「切分（較早的搬進舊對話庫）」（`SessionListProvider.splitSession`；側欄選單、太大的提示與輸入框上方的狀態列共用）：由後端做，網頁只送對話編號與還沒存進去的有多大（`pending_bytes`，見下一節「太大」）；切完接回這一頁，結果自己出提示（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
+- 「切分（較早的搬進舊對話庫）」（`SessionListProvider.splitSession`；側欄選單、太大的提示與聊天區上方的狀態列共用）：由後端做，網頁只送對話編號與還沒存進去的有多大（`pending_bytes`，見下一節「太大」）；切完接回這一頁，結果自己出提示（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
 - 端點行為見 [PROXY_INTERFACE](PROXY_INTERFACE.md) §1.10b 與「Legacy 統計端點」一節。
 
 ## 首次設定警告（ADR-0053，2026-10-23 補記）
@@ -365,10 +365,11 @@ full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對
 匯入時確認視窗算進「會覆蓋」的編號，使用者同意後那一次存檔讀存檔、帶它的版本送出（`syncSession` 的 `overwrite`，只對那一次有效；ADR-0313）。
 **太大（413，ADR-0264 修訂）**：`save()` 先看 HTTP 狀態碼（反向代理擋下的內容不是 JSON），回 `REQUEST_TOO_LARGE`，多帶 `overflow`＝比最後確認的存檔多出多少位元組；判斷用 `isTooLarge`，不當成保存失敗。
 - 送出一則（`updateSession` 的 `backOut`，`startStream` 與送出前的換綁用）：拿掉這一則、畫面退回，不停住整段對話；已經因為太大停住時，這一則也不進清單。`onHookBlocked(sessionId, tooLarge)` 讓 `ChatProvider` 把打的、改過重送的、排隊的字放回輸入框或那段對話的草稿；重新產生、「繼續」不用放。附件不動。
-- 其他修改與收尾保存：照舊停住、內容留在畫面。匯入的新對話還沒存過，沒有 `overflow`，不給「切分」。
-- 提示不會自己消失、帶「切分」；關掉之後狀態列還有同一顆。
+- 其他修改與收尾保存：照舊停住、內容留在畫面。匯入的（新的、或同意整份蓋掉舊的）沒有 `overflow`，不給「切分」：切的會是伺服器上原本那段。
+- 提示（編號 `tooLargeToast(id)`）不會自己消失、帶「切分」，放在畫面上方，右下角會蓋住「傳送」。不再太大、或離開這段對話時由 `SessionPersistenceNotice` 收掉；關掉之後狀態列還有同一顆。
+- 太大是確定沒存進去：按「重新核對」、或切分時斷線，都照舊說太大，「切分」一直按得到；存檔已經換成接不上的內容才改說保存失敗。
 
-切分之後：這一頁沒有還沒存的就 `pullStoredSession`；停住的先 `recheckSession`，存檔是接得上的形狀才 `retrySaveSession` 一次。**不自動 `adoptStoredSession`**。`SESSION_SAVE_FAILED` 與斷線都當成「沒有確認切了沒有」，一樣重新讀過。
+切分進行中說「正在切分」，再按不會多送一次。切分之後：這一頁沒有還沒存的就 `pullStoredSession`；停住的先 `recheckSession`，存檔是接得上的形狀才 `retrySaveSession` 一次。**不自動 `adoptStoredSession`**。`SESSION_SAVE_FAILED` 與斷線都當成「沒有確認切了沒有」，一樣重新讀過。
 恢復成功後同 session 可開下一回合；無痕所有終態只留 memory，不要求持久核對或 retry。
 
 匯入部分失敗不報全部成功。無痕對話不能切分（沒有存檔）。提示具 en／zh-TW 資源，不能由 fallback 假通過。
