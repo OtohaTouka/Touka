@@ -179,7 +179,7 @@
 - EvolutionModal（技能安裝與演化部署的視窗）：事件裡的字串是後端畫好的字（ADR-0347），照原樣顯示；`env_requirements` 是原值（當 `envVars` 的鍵）。演化部署另有 `dependencies`（整份套件清單，折行顯示；空字串顯示「沒有要安裝的套件」，沒有這一欄就不顯示這一段）；按下確認時環境還在重新安裝，提示只說已核准，結果寫在對話裡。不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
 - 聊天送出被 UserPromptSubmit hook 擋下（403 `HOOK_PROMPT_BLOCKED`）：`ToukaApiError` 多 `reason`（取自 `detail.reason`），`useHookBlockNotice` 以專屬通知顯示擋下與理由（理由最多 2,000 字），不再顯示成網路錯誤。
 - 核准卡的結果多「已取消」（`decision: 'cancelled'`）：這一輪被停止或卡片被關，沒有人決定；徽章顯示「已取消，沒有人決定」（ADR-0318）。
-- 被擋下的這一輪：`StreamRegistryProvider` 用 `stream_tree.dropBlockedTurn` 把這則 user 訊息和它的空回覆從樹裡拿掉（上一則訊息的其他分支保留；這則訊息底下還有別的分支、或形狀對不上時不動），再照「後端沒有存文字」的完成流程存回（`completeProducer` 的 `generation: 'completed'`＋`{status: 'skipped', reason: 'no_text'}`，以 revision 比對；後端在送模型前就拒絕，什麼都沒寫）。對話標題若是用被擋文字的前 20 字建的，換回第一則 user 訊息（沒有就「新對話」）。`StartStreamParams.onHookBlocked` 通知 `useChatStream`，`ChatProvider` 在使用者還在這個對話、輸入框還空著時把文字放回去。只有 hook 擋下才拿掉這一輪；模型失敗（`generation: 'error'`＋`saved`，或版本對不上時的 `generation_failed`）時保留這一輪、照同一條路存一次（見上面「回覆失敗」）；其他錯誤照舊不存，按停止見下一條（ADR-0231）。
+- 被擋下的這一輪：`StreamRegistryProvider` 用 `stream_tree.dropBlockedTurn` 把這則 user 訊息和它的空回覆從樹裡拿掉（上一則訊息的其他分支保留；這則訊息底下還有別的分支、或形狀對不上時不動），再照「後端沒有存文字」的完成流程存回（`completeProducer` 的 `generation: 'completed'`＋`{status: 'skipped', reason: 'no_text'}`，以 revision 比對；後端在送模型前就拒絕，什麼都沒寫）。對話標題若是用被擋文字的前 20 字建的，換回第一則 user 訊息（沒有就「新對話」）。`StartStreamParams.onHookBlocked` 通知 `useChatStream`，`ChatProvider` 把文字放回輸入框：打字送出的在輸入框還空著時放回，回合結束自動送出的排隊文字接在現有的字後面；已經切走就放進那段對話的草稿。只有 hook 擋下才拿掉這一輪；模型失敗（`generation: 'error'`＋`saved`，或版本對不上時的 `generation_failed`）時保留這一輪、照同一條路存一次（見上面「回覆失敗」）；其他錯誤照舊不存，按停止見下一條（ADR-0231）。
 - 停止：`StreamRegistryProvider.stopStream` 查 `/stream/state` 沒有進行中的串流時（`state: null`、讀不到（例如無痕還沒有串流時回 403），或只剩上一則已結束的登記；例如 UserPromptSubmit hook 還在跑），改送不帶 `stream_id` 的 `POST /v1/ui/sessions/{id}/stop`，讓後端在 hook 跑完後不送模型（409 `PROMPT_STOPPED`；後端停的是這個人還在等的請求，對話已存在時也停整個對話）。這次停止回 404 表示兩次呼叫之間串流開始了：再讀一次，是這一輪的串流才帶 `stream_id` 停止。有進行中的串流但不是這一輪時什麼都不送。沒有送到、15 秒沒回應、後端沒有答應或不知道該停哪一輪時，跳一則要人關掉的提示（`stop_not_sent`，ADR-0353 PR 7-0），旁邊有「再停一次」（先讀 `/stream/state`：是這一輪而且在跑才帶 `stream_id` 停止，不送不指名的；開始過、現在沒在跑算停好了，無痕讀到沒有權限也算沒有登記）；看得到這一輪已經結束（指名停止回 `STREAM_NOT_FOUND`，或登記是這一輪而且結束了）不說。停好了就由按的這一頁把停下來的那一則（畫面上已收到的字；這時才把還沒做完的步驟標 `resultUnknown` 或 `notRun`）存一次（ADR-0231 決定 6），不跳保存提示，存好（當下存好，或之後核對、換上存檔）就從登記裡拿掉；答應之前或沒送到時步驟不動、核准卡還能按，`getStream` 照樣回那一則、`startStream` 不收下一則（答應之前提示 `still_stopping`；沒送到時由上方的保存提示說明，無痕照收）。「再停一次」停成了，就把登記與還沒存的草稿補標（`lostTrackStep`：沒做完的一律 `resultUnknown`，因為斷線後批准過沒有看不到；登記已拿掉或換了一條就不動，無痕沒有登記、直接標對話），存檔照舊等人核對。`resumeStream` 接回時清掉 `generationStopped`。後端其實已經寫完、存好那一則時不蓋掉：文字和畫面上的一樣就安靜換上存檔，不一樣照舊提示。請求還沒在後端登記成等待中（剛按送出就按停止）時，這個不指名的停止照原本的路停整個對話（對話正在跑的心跳也會停下）；沒有 hook 的使用者也一樣。
 - 別處停止：聊天送出收到 409 `PROMPT_STOPPED`（這一則在開始串流前被另一個分頁或裝置、或重置靈魂停止）時，`usePromptStoppedNotice` 顯示一次「這次回覆在開始前就被停止了」，`StreamRegistryProvider` 當成中止（generation 存成 `cancelled`、訊息留著），不顯示網路錯誤。自己按停止時前端先當成中止，不會走到這裡。
 - 插話被擋：`useInterjectionQueue.enqueue` 收到 403 `HOOK_PROMPT_BLOCKED` 時以 `useHookBlockNotice` 顯示理由並回 `null`（不進佇列）；`useInterjectionComposer` 在還是同一個對話時把文字接回輸入框。
@@ -337,6 +337,16 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - `memory_notices` 另有 5 個警告級的結構提示代碼（升級空間不足、被佔用、記憶庫讀不到、升級沒有完成、全新記憶庫但旁邊有升級前的備份），由後端每次請求即時算；`MemoryNoticeBar` 的代碼對應表與兩語系文字必須涵蓋全部代碼（Vitest 釘住），看不懂的代碼仍不顯示，但左側警告標記照亮。
 - 前端不輪詢 `/v1/memory`：記憶寶庫頁（`VaultDashboard`）讀 `/v1/memory/list` 失敗（不是權限不足）時，顯示錯誤框（`role="alert"`）、記憶筆數顯示「—」、不顯示空狀態，並呼叫 `useSystemStatus().checkStatus()` 讓側欄重抓提示；權限不足時只在錯誤框顯示錯誤原文，不叫側欄重抓。
 
+
+## 上傳的文件送出時才存（2026-12-26，ADR-0154 修訂）
+
+- 選了 PDF、Office 檔或超過 64 KB 的文字檔時，附件只在瀏覽器裡拿著（`ChatAttachment.file`）；按送出、對話綁好這一輪的靈魂之後，`useChatStream` 才經 `storeAttachment`（`lib/chat/uploadFile.ts`）存到後端，附件換成後端給的路徑，檔名留著使用者原本的（存下的名稱會把中文換成底線、同名的接序號）。先夾檔再選靈魂也會存對地方。
+- 沒存成就不送：照後端的錯誤碼說原因（`error.upload.*`；沒有錯誤碼當 `UPLOAD_FAILED`），字和附件都留著。不收的檔與放滿了再按也不會好，訊息裡請人先拿掉附件；放滿了可以請靈魂用 `delete` 刪掉不要的上傳檔。
+- 沒存成、無痕不收時，`useChatStream` 和 hook 擋下走同一條路（`onHookBlocked`）通知 `ChatProvider`：打的字還在輸入框，不動它；生成中排隊、回合結束自動送出的那句（ADR-0249）已經不在輸入框裡，整段接回現有的字後面（一次送出好幾句也是一段），已經切走就放進那段對話的草稿。改自己那則重送的不放回。
+- 存檔期間 `isUploading` 為真：傳送鈕、「移除附件」與 Enter（送出和排隊）都停用，切到別段對話也一樣；Esc 照樣停止。這時別段對話自動送出的那句不帶這個檔，同一個檔不會存兩次。
+- 無痕對話不收要存檔的文件（ADR-0086 的 2026-12-26 修訂）：選檔時就說，不夾上；在別的對話夾好再切過來的，送出時擋下。
+- 存給誰由後端照對話綁的靈魂決定，網頁只送對話編號。圖片、小文字檔與貼上的長文字照舊直接放進訊息，不經上傳。
+- `ChatAttachment.file` 不能進對話紀錄：`storeAttachment` 回的附件沒有它。
 
 ## 對話保存、終態與恢復（可靠性 R2，來源候選）
 

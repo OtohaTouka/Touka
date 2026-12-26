@@ -34,6 +34,7 @@ interface ChatContextType {
   history: TreeHistory;
   setHistory: React.Dispatch<React.SetStateAction<TreeHistory>>;
   isSending: boolean;
+  isUploading: boolean;
   isWaiting: boolean;
   inputValue: string;
   setInputValue: (val: string) => void;
@@ -174,7 +175,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const incognitoIdsRef = useRef<Set<string>>(new Set());
   const isIncognitoSession = useCallback((id: string) => incognitoIdsRef.current.has(id), []);
 
-  const { handleSendStream, handleStopGeneration } = useChatStream({
+  const { handleSendStream, handleStopGeneration, isUploading } = useChatStream({
     staticHistory, activeSessionId, setActiveSessionId, enqueueInstall, enqueueAsk,
     isIncognitoSession,
   });
@@ -232,37 +233,33 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeStream, activeSessionId, isSending, sessions, processStreamChunk, finalizeStream]);
 
-  // 對話太大沒送出（ADR-0264）：字放回那段對話的輸入框；已經切走就放進它的草稿。有別的字就接在後面，已經有了就不動
-  const putBack = useCallback((id: string, text: string, typed: boolean) => {
-    const here = activeIdRef.current === id;
-    const draft = draftsRef.current.get(id);
-    const now = here ? inputValueRef.current : draft?.text ?? '';
-    if (typed ? now.includes(text) : now === text || now.endsWith(`\n\n${text}`)) return;
-    const next = now.trim() ? `${now}\n\n${text}` : text;
-    if (here) setInputValue(next);
-    else draftsRef.current.set(id, { text: next, modelId: draft?.modelId ?? selectedModelRef.current });
-  }, [setInputValue]);
-
   const sendTurn = useCallback(async (source: TurnSource, customText?: string, parentIdOverride?: string | null) => {
     const textToSend = customText ?? inputValueRef.current;
     if ((!textToSend.trim() && !attachment) || isSending) return;
     
     useArtifacts.getState().setManuallyClosed(false);
 
-    return sendBound(textToSend, attachment, parentIdOverride, () => {
+    return sendBound(textToSend, isUploading ? null : attachment, parentIdOverride, () => { // 存檔期間送出的都不帶附件：夾著的可能正是別段對話在存的那個
         resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
         if (!customText) { // 讀檔要一點時間：那時又打的字不清掉；切走了就清那段對話留著的草稿
           if (inputValueRef.current === textToSend) setInputValue("");
           const draft = draftsRef.current.get(activeSessionId);
           if (draft?.text === textToSend) draft.text = "";
         }
-        setAttachment(current => (current === attachment ? null : current));
-    }, (sessionId, tooLarge) => {
-        if (tooLarge && (source.typed || source.editedFrom)) return putBack(sessionId, textToSend, !customText);
-        // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
-        if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);
+        setAttachment(current => (current === attachment && !isUploading ? null : current));
+    }, !source.typed && !source.editedFrom ? undefined : (sessionId, tooLarge) => {
+        if (!source.typed && !tooLarge) return; // 改過的那則：對話太大才放回，其他原因照舊
+        // 沒送出（hook 擋下，ADR-0292；檔案沒存成；對話太大，ADR-0264）：字放回那段對話的輸入框，切走了就放進它的草稿。
+        // 排隊的、改過的接在現有的字後面；打的只放回還空著的，太大時才接上去。已經有了就不動
+        const here = activeIdRef.current === sessionId;
+        const draft = draftsRef.current.get(sessionId);
+        const now = (here ? inputValueRef.current : draft?.text) || '';
+        if (customText ? now === textToSend || now.endsWith(`\n\n${textToSend}`) : tooLarge ? now.includes(textToSend) : now.trim()) return;
+        const text = now.trim() ? `${now}\n\n${textToSend}` : textToSend;
+        if (here) setInputValue(text);
+        else draftsRef.current.set(sessionId, { modelId: selectedModel, ...draft, text });
     }, source);
-  }, [isSending, attachment, activeSessionId, sendBound, setInputValue, putBack]);
+  }, [isSending, isUploading, attachment, activeSessionId, selectedModel, sendBound, setInputValue]);
   const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
     trackSend(() => sendTurn({ typed: true }, customText, parentIdOverride)), [trackSend, sendTurn]);
 
@@ -553,7 +550,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const continueHere = isIncognito ? undefined : handleContinue;
   const value = React.useMemo(() => ({
     activeSessionId, setActiveSessionId, history, setHistory, 
-    isSending, isWaiting, inputValue, setInputValue, attachment, setAttachment,
+    isSending, isUploading, isWaiting, inputValue, setInputValue, attachment, setAttachment,
     handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue: continueHere, handleEditMessage,
@@ -562,7 +559,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
     streamingSessionIds,
   }), [
-    activeSessionId, history, isSending, isWaiting, inputValue, attachment, setInputValue, setHistory,
+    activeSessionId, history, isSending, isUploading, isWaiting, inputValue, attachment, setInputValue, setHistory,
     setAttachment, handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, continueHere, handleEditMessage,

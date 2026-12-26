@@ -2245,7 +2245,7 @@
       "upload_file": "上傳檔案（圖片或文字檔）",
       "upload_too_large": "檔案過大，無法上傳。",
       "upload_unsupported": "目前不支援此檔案類型。",
-      "upload_failed": "檔案上傳失敗，請再試一次。",
+      "upload_incognito": "無痕對話不存檔，所以不收要存起來才能讀的檔案（PDF、Office 檔、超過 64 KB 的文字檔）。請改在一般對話傳；已經夾著的請先拿掉。",
       "pasted_text_filename": "貼上內容.txt",
       "pasted_as_file": "已將大量文字收成附件。",
       "screenshot": "螢幕截圖",
@@ -2833,7 +2833,7 @@
       "edit_mode_badge": "編輯模式",
       "stepup_password_placeholder": "管理員密碼",
       "delete_confirm_title": "刪除靈魂「{{id}}」",
-      "delete_confirm_body": "此操作將清除該靈魂的人格、設定、大腦綁定與註冊（對話與記憶另由重置管理；還有記憶時要先到「代理人資料重置」重置）。清除後同名 ID 可重新建立。需輸入管理員密碼確認。",
+      "delete_confirm_body": "此操作將清除該靈魂的人格、設定、個人空間的檔案（包括你傳給它的）、大腦綁定與註冊（對話與記憶另由重置管理；還有記憶時要先到「代理人資料重置」重置）。清除後同名 ID 可重新建立。需輸入管理員密碼確認。",
       "confirm_delete": "確認刪除",
       "save_confirm_title": "儲存靈魂變更",
       "save_confirm_body": "編輯靈魂資料需管理員密碼二次確認。",
@@ -3643,6 +3643,11 @@
     },
     "request": {
       "too_large": "請求內容超過允許的大小上限"
+    },
+    "upload": {
+      "too_large": "檔案太大，或放上傳檔的空間滿了，沒有存。請先拿掉附件再送。空間滿了的話，可以請正在聊天的靈魂刪掉不要的上傳檔，再傳一次。",
+      "unsupported_type": "這種檔案目前不收，或文字檔不是 UTF-8 編碼，沒有存。請先拿掉附件再送；文字檔可以另存成 UTF-8 的 .txt 再傳。",
+      "failed": "檔案沒有存成，請再試一次。還是不行就拿掉附件，重新選一次檔案。"
     },
     "avatar": {
       "invalid_format": "不支援的圖片格式（請用 JPEG、PNG 或 WebP）",
