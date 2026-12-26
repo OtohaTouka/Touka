@@ -100,9 +100,9 @@ async def bring_up(
     person, said = ctx.get("human_principal_id"), ctx.get("said_just_now")
     if not (person and said and recall_enabled()):
         return
-    began = get_monotonic_ms()
+    began, now = get_monotonic_ms(), str(ctx.get("source_message_id") or "")
     try:
-        text = await _find(request, soul, person, owner, *said)
+        text = await _find(request, soul, person, owner, said, now)
         if text is not None:
             append_to_last_user(request, "\n\n" + wrap_block(RECALLED, text))
     except Exception as exc:
@@ -111,12 +111,13 @@ async def bring_up(
 
 
 async def _find(
-    request: Any, soul: AgentIdentity, person: str, owner: str | None, said: str, before: str
+    request: Any, soul: AgentIdentity, person: str, owner: str | None, said: tuple[str, str],
+    now: str,
 ) -> str | None:
     async with asyncio.timeout(RECALL_SECONDS) as limit:
         viewer = await viewer_of(soul, person)
         index = _index_for(soul, person) if viewer.owns(owner) else None
-        ask = recall_select.plan(said, before)
+        ask = recall_select.plan(*said)
         if index is None or ask is None:
             return None
         view = request_text(request)
@@ -125,7 +126,7 @@ async def _find(
         if ask.asking:
             items.sort(key=lambda item: item.line.at)
         rows = await asyncio.to_thread(_rows, items, whole=ask.asking)
-    often = await _often(index, viewer, found.often, limit.when()) if found.often else None
+    often = await _often(index, viewer, found.often, now, limit.when()) if found.often else None
     if often is not None:
         rows.append(_often_row(often))
     if rows:
@@ -165,12 +166,12 @@ async def _checked(
 
 
 async def _often(
-    index: RecallIndex, viewer: Viewer, word: str, until: float | None
+    index: RecallIndex, viewer: Viewer, word: str, now: str, until: float | None
 ) -> _Often | None:
     """「提過幾次」只算現在還能放給他看的對話；做不完只少這一行，已經核對好的照放."""
     try:
         async with asyncio.timeout_at(until):
-            rows = await index.often(word)
+            rows = await index.often(word, now)
             usable = set(await recallable_sessions(viewer, [row[0] for row in rows]))
     except Exception as exc:
         logger.warning("Recall left out the mention count: %s", type(exc).__name__)

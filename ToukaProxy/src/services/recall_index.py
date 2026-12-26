@@ -56,7 +56,8 @@ _POOL = (
 )
 _OFTEN = (
     "SELECT p.session_id, COUNT(DISTINCT p.node_id), MIN(NULLIF(p.at, 0)), MAX(NULLIF(p.at, 0)) "
-    "FROM words JOIN piece p ON p.id = words.rowid WHERE words MATCH ? GROUP BY p.session_id"
+    "FROM words JOIN piece p ON p.id = words.rowid WHERE words MATCH ? AND p.node_id != ? "
+    "GROUP BY p.session_id"
 )
 
 
@@ -183,6 +184,12 @@ class RecallIndex:
         ]
         return await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
 
-    async def often(self, word: str) -> list[tuple[str, int, int | None, int | None]]:
-        """提到這個詞的每段對話：（對話, 幾則, 最早, 最近）；時間不明的不算進最早最近."""
-        return [tuple(row) for row in await self._db.execute_fetchall(_OFTEN, (f'"{word}"',))]
+    async def often(
+        self, word: str, now: str = ""
+    ) -> list[tuple[str, int, int | None, int | None]]:
+        """提到這個詞的每段對話：（對話, 幾則, 最早, 最近）；時間不明的不算進最早最近.
+
+        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。
+        """
+        rows = await self._db.execute_fetchall(_OFTEN, (f'"{word}"', now))
+        return [tuple(row) for row in rows]
