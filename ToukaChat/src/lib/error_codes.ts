@@ -470,6 +470,12 @@ export const ERRORS = {
     msg: "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
     i18n: "error.project.on_computer"
   },
+  SESSION_SPLIT_UNAVAILABLE: {
+    id: 1240,
+    status: 409,
+    msg: "This conversation cannot be split; start a new conversation instead",
+    i18n: "error.session.split_unavailable"
+  },
   PROJECT_PLACE_CHANGED: {
     id: 1315,
     status: 409,

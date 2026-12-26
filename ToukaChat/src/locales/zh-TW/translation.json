@@ -3573,6 +3573,7 @@
       "prompt_stopped": "這次回覆在開始前就被停止了",
       "turn_running": "這段對話正在回覆，等它做完或按停止之後再試一次",
       "old_home_read_only": "這是以前的家，要繼續這段對話請先把它設為家",
+      "split_unavailable": "這段對話不能切分，請開一段新對話。",
       "old_home_not_deletable": "以前的家要等交接完成才能刪除",
       "interjection_queue_full": "這一則回覆的補充太多了",
       "interjection_too_long": "補充的文字太長",

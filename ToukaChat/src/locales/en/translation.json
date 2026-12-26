@@ -3584,6 +3584,7 @@
       "prompt_stopped": "This reply was stopped before it started",
       "turn_running": "This conversation already has a reply running; wait for it to finish or stop it, then try again",
       "old_home_read_only": "This was a home conversation before; set it as home again to continue it",
+      "split_unavailable": "This conversation cannot be split. Start a new conversation instead.",
       "old_home_not_deletable": "A former home conversation can be deleted once its handover finishes",
       "interjection_queue_full": "Too many messages added to this reply",
       "interjection_too_long": "The message is too long",

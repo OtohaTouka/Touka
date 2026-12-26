@@ -5706,28 +5706,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/ui/sessions/legacy/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Export Legacy
-         * @description 把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-         *
-         *     ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-         */
-        post: operations["export_legacy_v1_ui_sessions_legacy_export_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/ui/projects/list": {
         parameters: {
             query?: never;
@@ -6166,28 +6144,6 @@ export interface paths {
         get: operations["get_session_activity_ui_activity_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ui/sessions/legacy/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Export Legacy
-         * @description 把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-         *
-         *     ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-         */
-        post: operations["export_legacy_ui_sessions_legacy_export_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7225,6 +7181,46 @@ export interface paths {
          * @description 在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.
          */
         post: operations["continue_interrupted_turn_ui_sessions__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Split Session
+         * @description 切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.
+         */
+        post: operations["split_session_v1_ui_sessions__session_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Split Session
+         * @description 切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.
+         */
+        post: operations["split_session_ui_sessions__session_id__split_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12237,19 +12233,6 @@ export interface components {
             avatar_of: string[];
         };
         /**
-         * LegacyExportRequest
-         * @description 舊式對話匯出請求模型。
-         */
-        LegacyExportRequest: {
-            agent_id: components["schemas"]["AgentIdentity"];
-            /** Filename */
-            filename: string;
-            /** Json Content */
-            json_content: {
-                [key: string]: unknown;
-            }[];
-        };
-        /**
          * LocalDecision
          * @description 照模式做的決定和 Touka 蓋的章（ADR-0317），或開放請求的章（ADR-0320）。
          *
@@ -15586,6 +15569,37 @@ export interface components {
             persona?: string | null;
             /** Admin Password */
             admin_password?: string | null;
+        };
+        /**
+         * SplitSessionRequest
+         * @description 按「切分」：只說還沒送出去的有多大；不收版本也不收靈魂，兩樣都由伺服器自己讀.
+         */
+        SplitSessionRequest: {
+            /**
+             * Pending Bytes
+             * @default 0
+             */
+            pending_bytes: number;
+        };
+        /**
+         * SplitSessionResponse
+         * @description 切分的結果；不需要切、放不下時對話完全沒動.
+         */
+        SplitSessionResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "split" | "not_needed" | "too_large";
+            /** Moved Rounds */
+            moved_rounds: number;
+            /** Kept Rounds */
+            kept_rounds: number;
+            /**
+             * To Soul
+             * @default false
+             */
+            to_soul: boolean;
         };
         /**
          * StepUpMethod
@@ -25751,41 +25765,6 @@ export interface operations {
             };
         };
     };
-    export_legacy_v1_ui_sessions_legacy_export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LegacyExportRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_projects_v1_ui_projects_list_get: {
         parameters: {
             query?: never;
@@ -26486,41 +26465,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionActivityResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_legacy_ui_sessions_legacy_export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LegacyExportRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
             /** @description Validation Error */
@@ -28387,6 +28331,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UnknownResult"];
+                };
+            };
+        };
+    };
+    split_session_v1_ui_sessions__session_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_session_ui_sessions__session_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
