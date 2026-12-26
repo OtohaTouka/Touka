@@ -3,6 +3,7 @@ import { render, screen, fireEvent, act } from '@testing-library/react';
 import React from 'react';
 import i18n from '@/lib/i18n';
 import type { SoulsOutcome } from '@/hooks/settings/useLocalFolderSouls';
+import type { LocalWorkspaces, WorkspaceRefusal } from '@/hooks/settings/useLocalWorkspace';
 
 type Folders =
     | { kind: 'loading' }
@@ -15,8 +16,9 @@ type RevokeOutcome =
     | { kind: 'denied'; code: string | null }
     | { kind: 'failed' };
 
-const state: { folders: Folders; onChanged: ReturnType<typeof vi.fn<() => void>> } = {
+const state: { folders: Folders; work: LocalWorkspaces; onChanged: ReturnType<typeof vi.fn<() => void>> } = {
     folders: { kind: 'loading' },
+    work: { available: true, blocked: null, progress: null, own: null, choices: [], sending: false, send: vi.fn(async () => null) },
     onChanged: vi.fn<() => void>(),
 };
 
@@ -44,7 +46,7 @@ const ONLINE = {
 /** 名單由這一頁讀好傳進來（租約那一塊也要用）。 */
 function Shown({ status }: { status: typeof ONLINE }) {
     const folders = state.folders as React.ComponentProps<typeof LocalHelperFolders>['folders'];
-    return <LocalHelperFolders status={status} folders={folders} onChanged={state.onChanged} />;
+    return <LocalHelperFolders status={status} folders={folders} work={state.work} onChanged={state.onChanged} />;
 }
 
 function listed(changes: Record<string, unknown> = {}): Folders {
@@ -75,6 +77,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         state.folders = { kind: 'loading' };
+        state.work = { ...state.work, available: true, own: null, blocked: null };
         revoking.pending = false;
         revoking.outcome = null;
         souls.pending = false;
@@ -390,7 +393,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             [true, false],
             [null, false],
         ])('拿掉時提醒重新開放會變回可以上網：只有關著的才說（%s），照最新的清單', (network, told) => {
-            const reminder = '之後重新開放，會變回可以上網。';
+            const reminder = /之後從小幫手主視窗重新開放，會變回可以上網；從這裡新增的話，要不要上網再選一次。/;
             state.folders = listed({ folders: [{ ...program, network: told }] });
             const { rerender } = render(<Shown status={ONLINE} />);
             fireEvent.click(screen.getByRole('button', { name: '拿掉「Game」' }));
@@ -531,7 +534,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             const asked = screen.getByText(/確定關掉「Game」上網/).textContent ?? '';
             expect(asked).toMatch(/正在跑的程式會停/);
             expect(asked).toMatch(/靈魂自己的上網工具不受影響/);
-            expect(asked).toMatch(/小幫手主視窗/);
+            expect(asked).toMatch(/要再打開，按那一列的「放寬設定」。/);
             expect(revoking.revoke).not.toHaveBeenCalled();
             await act(async () => {
                 fireEvent.click(screen.getByRole('button', { name: '確定' }));
@@ -566,11 +569,109 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         });
     });
 
+    describe('放寬設定（ADR-0383）', () => {
+        const one = { id: 'g1', souls: [], name: 'Game', path: 'D:\\Game', writable: true, executable: false, usable: true, network: null };
+        const program = { ...one, executable: true };
+        const more = () => screen.queryAllByRole('button', { name: /^(放寬|重新開放)/ }).map((button) => button.getAttribute('aria-label'));
+
+        it.each([
+            ['只能看的', { ...one, writable: false }, ['放寬「Game」的設定']],
+            ['可以改的', one, ['放寬「Game」的設定']],
+            ['暫停中的一般資料夾：還能改成可以跑程式', { ...one, usable: false }, ['放寬「Game」的設定']],
+            ['可以跑程式、不能上網', { ...program, network: false }, ['放寬「Game」的設定']],
+            ['已經最寬', { ...program, network: true }, []],
+            ['停用中', { ...program, network: true, usable: false }, ['重新開放「Game」']],
+            ['不知道能不能上網：Touka 一定會請人重看', { ...program, network: null, usable: false }, []],
+        ])('%s：按鈕是 %j', (_, folder, expected) => {
+            state.folders = listed({ folders: [folder] });
+            render(<Shown status={ONLINE} />);
+            expect(more()).toEqual(expected);
+        });
+
+        it.each([false, null])('小幫手還不收（%s）：沒有按鈕', (available) => {
+            state.work = { ...state.work, available };
+            state.folders = listed({ folders: [one] });
+            render(<Shown status={ONLINE} />);
+            expect(more()).toEqual([]);
+        });
+
+        it('小幫手被看見時也不能放寬', () => {
+            state.folders = listed({ folders: [one], exposed: true });
+            render(<Shown status={ONLINE} />);
+            expect(more()).toEqual([]);
+        });
+
+        it('填到一半斷線、被拒絕之後讀不到名單：表單、選好的和原因都還在；關掉後回到清單', async () => {
+            const send = vi.fn(async (): Promise<WorkspaceRefusal | null> => ({ kind: 'not_done', code: 'helper_offline' }));
+            state.work = { ...state.work, send };
+            state.folders = listed({ folders: [{ ...one, writable: false }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '放寬「Game」的設定' }));
+            fireEvent.click(screen.getByRole('radio', { name: /^可以改/ }));
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '送到小幫手' })); });
+            state.folders = { kind: 'failed' };
+            state.work = { ...state.work, blocked: 'offline' };
+            rerender(<Shown status={{ ...ONLINE, online: false }} />);
+            expect(screen.getByRole('alert').textContent).toBe('沒有送出。小幫手沒有開著。');
+            expect(screen.getByRole<HTMLInputElement>('radio', { name: /^可以改/ }).checked).toBe(true);
+            fireEvent.click(screen.getByRole('button', { name: '取消' }));
+            expect(screen.queryByRole('dialog')).toBeNull();
+        });
+
+        const OWN = { ticket: 't1', state: 'done', code: null, id: 'g1', name: 'Game', adding: false, souls_saved: null, mine: true, program: false } as const;
+        it.each([
+            ['同一個改好了', OWN, false],
+            ['還在等電腦上的人', { ...OWN, state: 'asking' } as const, true],
+            ['改好的是別的資料夾', { ...OWN, id: 'x9' }, true],
+        ])('改成只能看之後又放寬，%s：上次的結果才收掉', async (_, own, stays) => {
+            const said = () => screen.queryByText(/已把「Game」改成只能看/) !== null;
+            state.folders = listed({ folders: [one] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            /** 改成只能看，做好了。 */
+            const shrink = async () => {
+                revoking.revoke.mockImplementationOnce(async () => (revoking.outcome = done({ name: 'Game', writable: false })));
+                fireEvent.click(screen.getByRole('button', { name: '把「Game」改成只能看' }));
+                await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            };
+            await shrink();
+            expect(said()).toBe(true);
+            state.work = { ...state.work, own };
+            rerender(<Shown status={ONLINE} />);
+            expect(said()).toBe(stays);
+            await shrink(); // 再縮小一次：上一件放寬是更早的事，照樣要說
+            expect(said()).toBe(true);
+        });
+
+        it.each([
+            [true, /只能看檔案，不能跑程式/],
+            [false, /選了也用不到/],
+        ])('少勾 local_terminal 的靈魂：小幫手看得到裡面（%s）才說還能看', (looks, note) => {
+            state.folders = listed({ folders: [program], choices: [{ id: 'Yuki', missing_tools: ['local_terminal'] }], sets_workspaces: looks });
+            render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '選哪些靈魂可以用「Game」' }));
+            expect(screen.getByRole('checkbox').closest('label')?.textContent).toMatch(note);
+        });
+
+        it('拿掉只能看的靈魂：從專案還看得到，也要說', async () => {
+            const used = { ...program, projects: [{ id: 'p1', name: 'Alpha' }] };
+            const told = { choices: [{ id: 'Yuki', shared: false, missing_tools: ['local_terminal'] }], sets_workspaces: true };
+            state.folders = listed({ folders: [{ ...used, souls: ['Yuki'] }], ...told });
+            souls.target = 'g1';
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '選哪些靈魂可以用「Game」' }));
+            await act(async () => { fireEvent.click(screen.getByRole('checkbox')); });
+            souls.outcome = { kind: 'done', stillStopping: 0, unseen: false };
+            state.folders = listed({ folders: [used], ...told });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getAllByRole('status')[0].textContent).toMatch(/「Yuki」在專案「Alpha」的對話裡還用得到它/);
+        });
+    });
+
     it('按了先確認，取消就不送', () => {
         state.folders = listed();
         render(<Shown status={ONLINE} />);
         fireEvent.click(screen.getByRole('button', { name: '拿掉「Notes」' }));
-        expect(screen.getByText('確定從開放名單拿掉「Notes」？代理人就用不到它了，選過的靈魂也會清掉；要加回請到小幫手主視窗，再重新選靈魂。')).toBeDefined();
+        expect(screen.getByText('確定從開放名單拿掉「Notes」？代理人就用不到它了，選過的靈魂也會清掉；要加回，按「新增工作區」；沒看到這個按鈕，就到小幫手主視窗，再重新選靈魂。')).toBeDefined();
         fireEvent.click(screen.getByRole('button', { name: '取消' }));
         expect(revoking.revoke).not.toHaveBeenCalled();
         expect(screen.queryByText(/確定從開放名單拿掉/)).toBeNull();
@@ -581,7 +682,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         revoking.revoke.mockResolvedValueOnce(done({ name: 'Drafts', writable: false }));
         render(<Shown status={ONLINE} />);
         fireEvent.click(screen.getByRole('button', { name: '把「Drafts」改成只能看' }));
-        expect(screen.getByText('確定把「Drafts」改成只能看？代理人就不能改裡面的東西；要改回可以改，請到小幫手主視窗。')).toBeDefined();
+        expect(screen.getByText('確定把「Drafts」改成只能看？代理人就不能改裡面的東西；要改回可以改，按那一列的「放寬設定」；沒看到這個按鈕，就到小幫手主視窗。')).toBeDefined();
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: '確定' }));
         });

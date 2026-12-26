@@ -2,7 +2,10 @@
 
 import type { RefObject } from 'react';
 import { useTranslation } from "react-i18next";
+import { LocalWorkspaceAdd } from '@/components/settings/tabs/LocalWorkspaceDialog';
+import { LocalWorkspaceStatus } from '@/components/settings/tabs/LocalWorkspaceStatus';
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
+import type { LocalWorkspaces } from '@/hooks/settings/useLocalWorkspace';
 import { MAX_PROJECT_FOLDERS, withFolder, type PlaceDraft, type PlaceEdit } from '@/lib/project_place';
 import type { ProjectFolder } from '@/lib/types';
 import { HelperSettingsLink } from './HelperSettingsLink';
@@ -19,6 +22,10 @@ interface PlaceFieldProps {
     before: ProjectFolder[];
     /** 小幫手的名單；`null` 是不能問（不是管理員）。 */
     read: LocalHelperFolders | null;
+    /** 從這張表單新增工作區（ADR-0383）。 */
+    work: LocalWorkspaces;
+    /** 專案的名稱：小幫手的視窗會寫是哪個專案要用。 */
+    name: string;
     /** 還缺的那一樣要說的話；存的時候才有。 */
     missing: string | null;
     /** 缺的時候焦點要到的地方。 */
@@ -55,7 +62,7 @@ export function ProjectPlaceChoice({ draft, onChange }: Pick<PlaceFieldProps, 'd
 }
 
 /** 勾這個專案用哪些開放的資料夾、哪一個是主要的。 */
-export function ProjectComputerField({ draft, before, read, missing, focusRef, onChange }: PlaceFieldProps) {
+export function ProjectComputerField({ draft, before, read, work, name, missing, focusRef, onChange }: PlaceFieldProps) {
     const { t } = useTranslation();
     const open = openFolders(read);
     const chosen = new Set(draft.folders.map((one) => one.key));
@@ -70,6 +77,9 @@ export function ProjectComputerField({ draft, before, read, missing, focusRef, o
     const full = chosen.size >= MAX_PROJECT_FOLDERS;
     const notice = helperNotice(read);
     const omitted = open && read?.kind === 'loaded' ? read.data.omitted : 0;
+    const own = work.own?.state;
+    const next = own === 'asking' || own === 'checking' ? 'waiting'
+        : own === 'done' || own === 'unsure' ? (chosen.has(work.own?.id ?? '') ? 'ticked' : 'not_ticked') : null;
     const pickMain = draft.folders.length > 1 || (draft.folders.length === 1 && !draft.main);
 
     return (
@@ -97,6 +107,10 @@ export function ProjectComputerField({ draft, before, read, missing, focusRef, o
                 ))}
                 {missing && <p role="alert" className="text-sm text-destructive">{missing}</p>}
                 {full && <p className={NOTE_CLASS}>{t('projects.place.limit', { max: MAX_PROJECT_FOLDERS })}</p>}
+                <LocalWorkspaceAdd work={work} project={name} />
+                <LocalWorkspaceStatus progress={work.own}>
+                    {next && <p>{t(`projects.place.added.${next}`, { max: MAX_PROJECT_FOLDERS })}</p>}
+                </LocalWorkspaceStatus>
                 <p id="project-folders-help" className={`${NOTE_CLASS} whitespace-pre-line`}>{t('projects.place.folders_help')}</p>
                 <HelperSettingsLink />
             </fieldset>

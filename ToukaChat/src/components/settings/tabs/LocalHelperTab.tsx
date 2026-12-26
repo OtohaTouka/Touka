@@ -5,12 +5,15 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useLocalHelper } from "@/hooks/settings/useLocalHelper";
 import { useLocalHelperFolders } from "@/hooks/settings/useLocalHelperFolders";
+import { useLocalWorkspace } from "@/hooks/settings/useLocalWorkspace";
 import { logSSOTError } from "@/lib/error_handler";
 import { useRefreshProjects } from "@/lib/providers/ProjectProvider";
 import { LocalHelperFolders } from "./LocalHelperFolders";
 import { LocalHelperOpenFolder } from "./LocalHelperOpenFolder";
 import { LocalLeasePanel } from "./LocalLeasePanel";
 import { LocalRunsPanel } from "./LocalRunsPanel";
+import { LocalWorkspaceAdd } from "./LocalWorkspaceDialog";
+import { LocalWorkspaceStatus } from "./LocalWorkspaceStatus";
 
 type PendingAction = "rotate" | "revoke" | null;
 
@@ -22,7 +25,8 @@ const VERSION_PROBLEM_MESSAGES = {
 
 /**
  * 本機小幫手的配對（ADR-0312）、租約與在跑的程式（ADR-0353）、開放中的資料夾（ADR-0330），
- * 以及請小幫手開放資料夾（ADR-0320），各由自己的元件負責。核准都在小幫手自己的視窗。
+ * 以及新增工作區（ADR-0383；0.18.0 以前的小幫手是請它開放資料夾，ADR-0320），各由自己的元件負責。
+ * 核准都在小幫手自己的視窗。
  */
 export function LocalHelperTab() {
     const { t } = useTranslation();
@@ -34,6 +38,7 @@ export function LocalHelperTab() {
     const reread = useCallback(() => { setRefresh((value) => value + 1); void refreshProjects?.(); }, [refreshProjects]);
     const connected = status !== null && status.paired && status.online;
     const folders = useLocalHelperFolders(status?.paired === true, refresh);
+    const work = useLocalWorkspace(folders, reread);
     // 「裝好之後」的第二步：開放好、也選了靈魂（或有專案在用）才算做完
     const programFolder =
         connected &&
@@ -141,8 +146,18 @@ export function LocalHelperTab() {
                         {connected && !status.runs_programs && (
                             <p className="text-sm text-muted-foreground">{t("settings.local_helper_tab.cannot_run")}</p>
                         )}
-                        <LocalHelperFolders key={`folders-${code}`} status={status} folders={folders} onChanged={reread} />
-                        <LocalHelperOpenFolder status={status} onOpened={reread} />
+                        <LocalHelperFolders key={`folders-${code}`} status={status} folders={folders} work={work} onChanged={reread} />
+                        {status.paired && (
+                            <div key={`workspace-${code}`} className="space-y-2">
+                                <LocalWorkspaceAdd work={work} />
+                                <LocalWorkspaceStatus progress={work.progress}>
+                                    {(work.progress?.state === "asking" || work.progress?.state === "checking") && (
+                                        <p>{t("settings.local_helper_tab.workspace.leave")}</p>
+                                    )}
+                                </LocalWorkspaceStatus>
+                            </div>
+                        )}
+                        {work.available === false && <LocalHelperOpenFolder status={status} onOpened={reread} />}
                     </div>
                 )
             )}

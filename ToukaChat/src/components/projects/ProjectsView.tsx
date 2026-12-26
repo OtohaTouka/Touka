@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from "react-i18next";
 import { Folder, Plus, Calendar, HardDrive, Pencil, Trash2, AlertCircle, Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -43,7 +43,9 @@ export function ProjectsView() {
     const [unsettled, setUnsettled] = useState<Unsettled | null>(null);
     const mineOnComputer = projects.some(one => one.owned_by === 'you');
     // 用得到才問小幫手：能配對的只有管理員
-    const helper = useLocalHelperFolders(isAdmin && (mineOnComputer || picking));
+    const [again, setAgain] = useState(0);
+    const reread = useCallback(() => setAgain((value) => value + 1), []);
+    const helper = useLocalHelperFolders(isAdmin && (mineOnComputer || picking), again);
     const folders = isAdmin ? helper : null;
     const helperSays = mineOnComputer ? helperNotice(folders) : null;
     const opened = useRef(0);
@@ -181,6 +183,7 @@ export function ProjectsView() {
                         project={openForm.project && (projects.find(one => one.id === openForm.project?.id) ?? openForm.project)}
                         isAdmin={isAdmin}
                         read={folders}
+                        onReread={reread}
                         downloading={downloadingId}
                         onDownload={handleDownload}
                         onComputer={setPicking}

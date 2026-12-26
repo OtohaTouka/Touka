@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import inspect
 import json
 import re
 from pathlib import Path
@@ -75,7 +76,7 @@ from src.services.local_bridge import (
     WORKSPACE_WAIT_SECONDS,
 )
 from src.services.local_runs import MAX_OUTPUT_BYTES, OUTPUT_PART_BYTES, STOPPED_IN_HELPER
-from src.services.local_workspaces import NOTHING_DONE
+from src.services.local_workspaces import NOTHING_DONE, _why_not
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
 from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
@@ -190,6 +191,31 @@ def test_the_settings_page_explains_every_reason() -> None:
     assert ends | {"other"} == set(page["lease"]["end_by"])
     pauses = ("LEASE_EXPOSED", "LEASE_NO_CONTACT", "LEASE_TOUKA_OLD", "LEASE_ACCOUNT_UNREAD")
     assert {lease[name] for name in pauses} <= set(page["lease"]["why"])
+
+
+def test_the_settings_page_explains_every_undone_workspace() -> None:
+    """確定沒有做的工作區設定，每個代碼都有一句話；沒有的畫面只會說「不確定」（ADR-0383）。"""
+    chat = HELPER.parents[1] / "ToukaChat" / "src"
+    words = (chat / "components/settings/tabs/local_workspace_words.ts").read_text(encoding="utf-8")
+    table = words.split("REASONS: Record<string, string> = {", 1)[1].split("};", 1)[0]
+    said = dict(re.findall(r'^    (\w+): "([\w.]+)",$', table, re.M))
+    refuse = ast.parse(inspect.getsource(_why_not))
+    codes = {
+        node.value
+        for part in ast.walk(refuse) if isinstance(part, ast.Return)
+        for node in ast.walk(part) if isinstance(node, ast.Constant) and node.value
+    }  # fmt: skip
+    assert len(codes) >= 4
+    codes |= NOTHING_DONE | {"workspace_busy", "no_change"}
+    assert codes == set(said)
+    for language in ("zh-TW", "en"):
+        texts = (chat / "locales" / language / "translation.json").read_text(encoding="utf-8")
+        page = json.loads(texts)["settings"]["local_helper_tab"]
+        for key in said.values():
+            text = page
+            for part in key.split("."):
+                text = text[part]
+            assert text
 
 
 def test_a_program_near_the_screen_is_not_blamed_on_a_locked_screen() -> None:

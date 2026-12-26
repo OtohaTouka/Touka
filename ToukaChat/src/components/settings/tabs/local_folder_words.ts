@@ -13,9 +13,31 @@ export function quoted(t: TFunction, names: string[]): string {
     return joined(t, names.map((name) => t(`${PREFIX}quoted`, { name })));
 }
 
-/** 靈魂要勾了這個工具，才用得到這個資料夾。 */
-export function toolFor(folder: LocalFolderView): string {
-    return folder.executable ? "local_terminal" : "local_files";
+/** 停用的可以跑程式資料夾：要重新開放。一般的暫停中是別的原因（例如裡面有 .git），再送一次也不會好。 */
+export function isStopped({ executable, usable }: Pick<LocalFolderView, "executable" | "usable">): boolean {
+    return !!executable && !usable;
+}
+
+/**
+ * 從 Touka 還能放寬什麼（ADR-0383）：一般的可以改成可以改、可以跑程式；可以跑程式的打開上網，或重新開放停用的。
+ * 小幫手沒說能不能上網的，Touka 不會送。
+ */
+export function canWiden({ executable, network, usable }: LocalFolderView): boolean {
+    return !executable || (network != null && !(network && usable));
+}
+
+/**
+ * 靈魂的能力少勾了哪個工具、會怎樣：`missing_tool` 是用不到，`only_looks` 是只能看。
+ * ``looks``：小幫手 0.19.0 起，可以跑程式的資料夾用檔案工具也看得到（ADR-0353）。
+ */
+export function lackOf(
+    { executable }: Pick<LocalFolderView, "executable">,
+    missing: string[] = [],
+    looks: boolean,
+): { key: "missing_tool" | "only_looks"; tool: string } | null {
+    const tool = executable ? "local_terminal" : "local_files";
+    if (!missing.includes(tool)) return null;
+    return { key: executable && looks && !missing.includes("local_files") ? "only_looks" : "missing_tool", tool };
 }
 
 interface WhoMayUse {

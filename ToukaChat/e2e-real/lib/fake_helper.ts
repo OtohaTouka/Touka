@@ -54,6 +54,12 @@ export function runStamp(key: Buffer, { id, args, decision }: Pick<HelperJob, "i
   return stamp(key, { act: "run", by: decision.decided_by, digest: sha256(canonical(args)), job: id, nonce: decision.nonce });
 }
 
+/** 工作區設定的章：路徑、每一格設定、視窗上的靈魂都在 `digest` 裡，看到的就是蓋章的（ADR-0383）。 */
+export function workspaceStamp(key: Buffer, { id, args, decision }: Pick<HelperJob, "id" | "args" | "decision">): string {
+  const digest = sha256(canonical(args));
+  return stamp(key, { act: "request_workspace", by: "owner_request", digest, job: id, nonce: decision.nonce, shown: digest });
+}
+
 export interface HelperJob {
   id: string;
   action: string;
@@ -182,7 +188,16 @@ export class FakeHelper {
     });
   }
 
-  async open(folders: object[]): Promise<void> {
+  /**
+   * 開放名單。`seen` 是 0.19.0 起另外回報的：哪些能上網、最後一份有人按了同意的設定還在不在做；
+   * 和小幫手一樣先送它，兩份同一個次數。
+   */
+  async open(folders: { path: string; executable?: boolean }[], seen?: { online?: string[]; workspace?: { job: string; working: boolean } }): Promise<void> {
+    if (seen) {
+      const networks = folders.filter((one) => one.executable).map(({ path }) => ({ path, network: !!seen.online?.includes(path) }));
+      await this.told("network-report", { folders: networks, workspace: seen.workspace ?? null });
+      this.revision -= 1;
+    }
     await this.told("folder-report", { exposed: false, folders, omitted: 0 });
   }
 

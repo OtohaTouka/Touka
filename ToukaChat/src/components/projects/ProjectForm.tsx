@@ -7,10 +7,12 @@ import { Button } from '@/components/ui/button';
 import type { ErrorCode } from '@/lib/error_codes';
 import { projectDownloadFailureText } from '@/lib/project_download';
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
+import { useLocalWorkspace } from '@/hooks/settings/useLocalWorkspace';
 import { useProjects, type Project, type ProjectSaveResult, type ProjectToSave } from '@/hooks/useProjects';
 import {
-    placeDraft, placeMissing, placeNotices, placeToSend, type PlaceEdit, type PlaceRead,
+    MAX_PROJECT_FOLDERS, placeDraft, placeMissing, placeNotices, placeToSend, withFolder, type PlaceEdit, type PlaceRead,
 } from '@/lib/project_place';
+import { openFolders } from './computer_folders';
 import { ProjectComputerField, ProjectPlaceChoice } from './ProjectPlaceField';
 
 export type ProjectFormValues = Omit<ProjectToSave, 'id'>;
@@ -27,12 +29,14 @@ const LABEL_CLASS = "text-xs font-bold uppercase tracking-wider text-muted-foreg
  * 表單在清單上方，從下面的卡片按編輯時要捲上來，不然看起來像沒反應。
  * 資料夾在哪裡（Touka 裡或電腦上，ADR-0378）打開時另外讀：讀到之前不能存；`project` 是清單裡最新的那一份。
  */
-export function ProjectForm({ request, project, isAdmin, read, downloading, onDownload, onComputer, onSave, onStale, onCancel }: {
+export function ProjectForm({ request, project, isAdmin, read, onReread, downloading, onDownload, onComputer, onSave, onStale, onCancel }: {
     request: { project?: Project };
     project?: Project;
     isAdmin: boolean;
     /** 小幫手的名單；`null` 是不能問。 */
     read: LocalHelperFolders | null;
+    /** 馬上再問一次小幫手的名單。 */
+    onReread: () => void;
     /** 正在打包哪個專案（同時只做一個）。 */
     downloading: string | null;
     onDownload: (project: Project) => void;
@@ -74,6 +78,16 @@ export function ProjectForm({ request, project, isAdmin, read, downloading, onDo
         setMissing(null);
         setEdit(current => ({ ...current, ...next }));
     };
+
+    // 從這裡新增的工作區（ADR-0383）：開放好了自動勾一次，人取消了不勾回去；存檔中先不勾，這次存的沒有它
+    const work = useLocalWorkspace(read, onReread);
+    const [handled, setHandled] = useState<string | null>(null);
+    const added = work.own?.state === 'done' ? openFolders(read)?.find((one) => one.id === work.own?.id) : undefined;
+    const ticked = draft.folders.some((one) => one.key === work.own?.id);
+    if (onPc && !isSaving && work.own && added && handled !== work.own.ticket) {
+        setHandled(work.own.ticket);
+        if (!ticked && draft.folders.length < MAX_PROJECT_FOLDERS) change(withFolder(draft, { key: added.id, name: added.name }, true));
+    }
 
     const readPlace = useCallback(async () => {
         if (!projectId) return;
@@ -171,6 +185,8 @@ export function ProjectForm({ request, project, isAdmin, read, downloading, onDo
                     draft={draft}
                     before={place?.folders ?? []}
                     read={read}
+                    work={work}
+                    name={form.name.trim() || t('projects.place.new_name')}
                     missing={lacks('folders')}
                     focusRef={folderRef}
                     onChange={change}

@@ -1,0 +1,241 @@
+/**
+ * ADR-0383：從 Touka 新增、放寬工作區的表單。送出去的要剛好是人看到、選好的那幾樣：
+ * 不能比現在窄，也不能多帶沒問過的（Python、上網）；沒送出去時，填好的不能不見。
+ */
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import '@/lib/i18n';
+import type { LocalWorkspaces, WorkspaceRefusal } from '@/hooks/settings/useLocalWorkspace';
+import type { LocalFolderView, LocalSoulChoice, LocalWorkspaceWish } from '@/lib/types';
+import { LocalWorkspaceAdd, LocalWorkspaceDialog } from '../LocalWorkspaceDialog';
+
+const send = vi.fn<(wish: LocalWorkspaceWish) => Promise<WorkspaceRefusal | null>>();
+const CHOICES: LocalSoulChoice[] = [
+    { id: 'Hana', missing_tools: [], shared: false },
+    { id: 'Looker', missing_tools: ['local_terminal'], shared: false },
+    { id: 'Shared', missing_tools: [], shared: true },
+];
+const WORK: LocalWorkspaces = {
+    available: true, blocked: null, progress: null, own: null, choices: CHOICES, sending: false, send,
+};
+const FOLDER: LocalFolderView = {
+    id: 'k1', name: 'Games', path: 'x/Games', writable: false, executable: false, network: null, usable: true, souls: ['Hana'],
+};
+const PLAIN = { network: false, python: false, adding: false, souls: [] };
+
+interface Shown { work?: Partial<LocalWorkspaces>; folder?: LocalFolderView; project?: string }
+
+/** 新增用自己的按鈕；放寬的按鈕在那一列上，這裡用一個假的。 */
+function Host({ work, folder, project }: Shown) {
+    const [widening, setWidening] = useState(false);
+    const now = { ...WORK, ...work };
+    if (!folder) return <LocalWorkspaceAdd work={now} project={project} />;
+    return (
+        <>
+            <button onClick={() => setWidening(true)}>放寬</button>
+            {widening && <LocalWorkspaceDialog work={now} folder={folder} onClose={() => setWidening(false)} />}
+        </>
+    );
+}
+
+function open(props: Shown, title: string) {
+    const view = render(<Host {...props} />);
+    const button = screen.getByRole('button');
+    button.focus();
+    fireEvent.click(button);
+    expect(screen.getByRole('dialog', { name: title })).toBeInTheDocument();
+    return { again: (now: Shown) => view.rerender(<Host {...props} {...now} />) };
+}
+const add = (props: Shown = {}) => open(props, '新增工作區');
+const widen = (more: Partial<LocalFolderView>, title = '放寬「Games」的設定') => open({ folder: { ...FOLDER, ...more } }, title);
+
+const radio = (name: string) => screen.getByRole<HTMLInputElement>('radio', { name: new RegExp(`^${name}`) });
+const radios = () => screen.queryAllByRole('radio').map((one) => one.closest('label')?.querySelector('span')?.firstChild?.textContent);
+const tick = (name: string) => screen.queryByRole('checkbox', { name: new RegExp(`^${name}`) });
+const type = (path: string) => fireEvent.change(screen.getByLabelText('資料夾路徑'), { target: { value: path } });
+const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: '送到小幫手' });
+const press = () => act(async () => { fireEvent.click(submit()); });
+const sent = () => send.mock.calls.at(-1)?.[0];
+
+beforeEach(() => { send.mockReset(); send.mockResolvedValue(null); });
+
+describe('新增', () => {
+    it('預設只能看、誰都沒勾；沒填路徑不能送；前後的空白與引號去掉', async () => {
+        add();
+        expect(radios()).toEqual(['只能看', '可以改', '可以跑程式']);
+        expect(radio('只能看').checked).toBe(true);
+        expect([tick('可以上網'), tick('放一份 Python')]).toEqual([null, null]);
+        expect(submit().disabled).toBe(true);
+        type('  ');
+        expect(submit().disabled).toBe(true);
+        type(' "x/My Files" ');
+        await press();
+        expect(sent()).toEqual({ ...PLAIN, path: 'x/My Files', writable: false, executable: false, adding: true });
+        expect(screen.queryByRole('dialog')).toBeNull(); // 送出去了就關，進度在頁面上
+    });
+
+    it('可以跑程式：上網要自己打開，Python 預設放；一起挑靈魂', async () => {
+        add();
+        type('x/ComfyUI');
+        fireEvent.click(radio('可以跑程式'));
+        expect(tick('可以上網')).not.toBeChecked();
+        expect(tick('放一份 Python')).toBeChecked();
+        fireEvent.click(tick('Hana')!);
+        await press();
+        expect(sent()).toEqual({ path: 'x/ComfyUI', writable: true, executable: true, network: false, python: true, adding: true, souls: ['Hana'] });
+    });
+
+    it('打開上網、勾了又取消的靈魂：照最後的樣子送', async () => {
+        add();
+        type('x/ComfyUI');
+        fireEvent.click(radio('可以跑程式'));
+        fireEvent.click(tick('可以上網')!);
+        fireEvent.click(screen.getByRole('button', { name: '全部勾選' }));
+        fireEvent.click(tick('Hana')!);
+        await press();
+        expect(sent()).toMatchObject({ network: true, python: true, souls: ['Looker'] });
+    });
+
+    it('打開上網之後又改回可以改：不帶上網，也不放 Python', async () => {
+        add();
+        type('x/ComfyUI');
+        fireEvent.click(radio('可以跑程式'));
+        fireEvent.click(tick('可以上網')!);
+        fireEvent.click(radio('可以改'));
+        await press();
+        expect(sent()).toMatchObject({ writable: true, executable: false, network: false, python: false });
+    });
+
+    it('靈魂少勾能力時照選的權限說；別的擁有者的勾不起來', () => {
+        add();
+        const lack = () => tick('Looker')!.closest('label')!.textContent;
+        expect(lack()).toBe('Looker');
+        fireEvent.click(radio('可以跑程式'));
+        expect(lack()).toMatch(/沒有勾 local_terminal，只能看檔案，不能跑程式/);
+        expect(tick('Shared')).toBeDisabled();
+    });
+
+    it('從專案表單來的：帶專案的名稱，說專案的對話不用勾；太長的截短', async () => {
+        add({ project: '長'.repeat(300) });
+        expect(screen.getByText(/在這個專案的對話裡，你的靈魂都用得到，不用勾/)).toBeInTheDocument();
+        type('x/A');
+        await press();
+        expect(sent()?.project).toBe('長'.repeat(200));
+    });
+});
+
+describe('放寬', () => {
+    it('只能看的：現在的和更寬的都列，沒變不能送；改成可以改不帶別的', async () => {
+        widen({});
+        expect(radios()).toEqual(['只能看（現在）', '可以改', '可以跑程式']);
+        expect(screen.queryByLabelText('資料夾路徑')).toBeNull();
+        expect(tick('Hana')).toBeNull();
+        expect(screen.getByText(/給哪些靈魂用不會變/)).toBeInTheDocument();
+        expect(submit().disabled).toBe(true);
+        fireEvent.click(radio('可以改'));
+        await press();
+        expect(sent()).toEqual({ ...PLAIN, path: 'x/Games', writable: true, executable: false });
+    });
+
+    it('一般的改成可以跑程式：說改不回來，問上網與 Python', async () => {
+        widen({ writable: true });
+        expect(radios()).toEqual(['可以改（現在）', '可以跑程式']);
+        fireEvent.click(radio('可以跑程式'));
+        expect(screen.getByText(/不能直接改回來/)).toBeInTheDocument();
+        fireEvent.click(tick('放一份 Python')!);
+        await press();
+        expect(sent()).toEqual({ ...PLAIN, path: 'x/Games', writable: true, executable: true });
+    });
+
+    it('打開上網：不問權限，也不放 Python；說正在跑的會停', async () => {
+        widen({ writable: true, executable: true, network: false });
+        expect(radios()).toEqual([]);
+        expect(tick('放一份 Python')).toBeNull();
+        expect(submit().disabled).toBe(true);
+        expect(screen.getByText(/正在這個資料夾裡跑的程式會停/)).toBeInTheDocument();
+        fireEvent.click(tick('可以上網')!);
+        await press();
+        expect(sent()).toEqual({ ...PLAIN, path: 'x/Games', writable: true, executable: true, network: true });
+    });
+
+    it.each([true, false])('重新開放停用的（上網 %s）：什麼都不改也能送，原本能上網的關不掉，不放 Python', async (network) => {
+        widen({ writable: true, executable: true, network, usable: false }, '重新開放「Games」');
+        expect(tick('放一份 Python')).toBeNull();
+        if (network) expect(tick('可以上網')).toBeDisabled();
+        await press();
+        expect(sent()).toEqual({ ...PLAIN, path: 'x/Games', writable: true, executable: true, network });
+    });
+
+    it('一般資料夾暫停中：不說重新開放，沒變也不能送（小幫手不會跳視窗）', () => {
+        widen({ writable: true, usable: false });
+        expect(submit().disabled).toBe(true);
+        fireEvent.click(radio('可以跑程式'));
+        expect(submit().disabled).toBe(false);
+    });
+
+    it('開著的時候它變寬了：不會送出比現在窄的', async () => {
+        const { again } = widen({});
+        fireEvent.click(radio('可以改'));
+        again({ folder: { ...FOLDER, writable: true, executable: true, network: true, usable: false } });
+        await press();
+        expect(sent()).toMatchObject({ writable: true, executable: true, network: true });
+    });
+});
+
+describe('送不出去', () => {
+    it.each([['offline', /小幫手沒有連線/], ['busy', /上一件還沒結束/]] as const)('%s：說為什麼，填好的還在，好了就能送', async (blocked, why) => {
+        const { again } = add();
+        type('x/A');
+        again({ work: { blocked } });
+        expect(within(screen.getByRole('dialog')).getByText(why)).toBeInTheDocument();
+        expect(submit().disabled).toBe(true);
+        again({});
+        await press();
+        expect(sent()?.path).toBe('x/A');
+    });
+
+    it('被拒絕：留著，說原因；改了就收掉那一句，關掉再開不會還在', async () => {
+        send.mockResolvedValue({ kind: 'not_done', code: 'workspace_listed' });
+        add();
+        type('x/A');
+        await press();
+        expect(screen.getByRole('alert')).toHaveTextContent('沒有送出。這個資料夾已經在開放的名單上');
+        expect(screen.getByLabelText('資料夾路徑')).toHaveValue('x/A');
+        type('x/B');
+        expect(screen.queryByRole('alert')).toBeNull();
+        await press();
+        fireEvent.click(screen.getByRole('button', { name: '取消' }));
+        fireEvent.click(screen.getByRole('button', { name: '新增工作區' }));
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(screen.getByLabelText('資料夾路徑')).toHaveValue('');
+    });
+
+    it('這次沒讀到靈魂的清單、勾了的靈魂不在了：看得到、取消得了', async () => {
+        const { again } = add();
+        type('x/A');
+        fireEvent.click(tick('Hana')!);
+        again({ work: { choices: CHOICES.slice(1) } });
+        expect(tick('Hana')!.closest('label')).toHaveTextContent('這個靈魂已經不在了');
+        fireEvent.click(tick('Hana')!);
+        expect(tick('Hana')).toBeNull();
+        await press();
+        expect(sent()?.souls).toEqual([]);
+    });
+
+    it('關掉之後，焦點回到按的那個按鈕', async () => {
+        add();
+        fireEvent.click(screen.getByRole('button', { name: '取消' }));
+        await waitFor(() => expect(screen.getByRole('button', { name: '新增工作區' })).toHaveFocus());
+    });
+
+    it('正在送的時候關不掉：關了就看不到沒有送出', () => {
+        const { again } = add();
+        type('x/A');
+        again({ work: { sending: true } });
+        expect(screen.getByRole('button', { name: '正在送出…' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();
+        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import type { ErrorCode } from '@/lib/error_codes';
 import { getResponseErrorCode, logSSOTError } from '@/lib/error_handler';
 import { LOCAL_HELPER_REFRESH_MS } from './useLocalHelper';
@@ -40,7 +40,8 @@ export function useLocalBridgeRead<T>(
 ): LocalBridgeRead<T> {
     const [read, setRead] = useState<LocalBridgeRead<T>>({ kind: 'loading' });
 
-    useEffect(() => {
+    // 換 refresh 的那一次畫面一畫好就丟掉路上的舊回應：之後換的每一份，都是換了之後才問的
+    useLayoutEffect(() => {
         if (!enabled) return undefined;
         let active = true;
         let sent = 0;

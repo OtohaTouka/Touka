@@ -46,6 +46,15 @@ vi.mock('../LocalHelperFolders', () => ({
         return <button onClick={onChanged}>名單變了</button>;
     },
 }));
+const work = { available: false as boolean | null, blocked: null, progress: null as unknown, own: null, choices: [], sending: false, send: vi.fn(async () => null) };
+const asked = { with: [] as unknown[], reread: () => {} };
+vi.mock('@/hooks/settings/useLocalWorkspace', () => ({
+    useLocalWorkspace: (read: unknown, onSent: () => void) => {
+        asked.with.push(read);
+        asked.reread = onSent;
+        return work;
+    },
+}));
 const refreshProjects = vi.fn();
 vi.mock('@/lib/providers/ProjectProvider', () => ({ useRefreshProjects: () => refreshProjects }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -62,6 +71,8 @@ describe('LocalHelperTab（ADR-0312）', () => {
         helper.busy = false;
         folders.value = { kind: 'loading' };
         folders.enabledWith = [];
+        work.available = false;
+        work.progress = null;
         helper.createPairing.mockResolvedValue(true);
         helper.revokePairing.mockResolvedValue(true);
     });
@@ -165,6 +176,58 @@ describe('LocalHelperTab（ADR-0312）', () => {
         helper.status = { paired: true, online: true, helper_version: '0.2.0' };
         rerender(<LocalHelperTab />);
         expect(screen.getByText('請小幫手開放資料夾')).toBeDefined();
+    });
+
+    describe('新增工作區（ADR-0383）', () => {
+        const ways = () => [screen.queryByRole('button', { name: '新增工作區' }) !== null, screen.queryByText('請小幫手開放資料夾') !== null];
+
+        it.each([
+            [true, true, [true, false]],
+            [true, false, [true, false]], // 離線：還能先填，送出的按鈕會說為什麼不能送
+            [false, true, [false, true]],
+            [null, true, [false, false]], // 還沒讀到：不先給舊的，免得一閃就換掉
+        ])('小幫手收不收是 %s、連著是 %s：新舊入口 %j', (available, online, expected) => {
+            helper.status = { paired: true, online, helper_version: online ? '0.19.0' : null };
+            work.available = available;
+            render(<LocalHelperTab />);
+            expect(ways()).toEqual(expected);
+        });
+
+        it('還在等電腦上的人：說離開這一頁沒關係（專案表單不能這樣說）', () => {
+            helper.status = { paired: true, online: true, helper_version: '0.19.0' };
+            work.progress = { ticket: 't', state: 'asking', code: null, id: 'k', name: 'ComfyUI', adding: true, souls_saved: null, mine: true, program: false };
+            render(<LocalHelperTab />);
+            expect(screen.getByText(/離開這一頁沒關係/)).toBeDefined();
+        });
+
+        it('表單開著時小幫手換成舊版：表單和填好的還在', () => {
+            helper.status = { paired: true, online: true, helper_version: '0.19.0' };
+            work.available = true;
+            const { rerender } = render(<LocalHelperTab />);
+            fireEvent.click(screen.getByRole('button', { name: '新增工作區' }));
+            fireEvent.change(screen.getByLabelText('資料夾路徑'), { target: { value: 'x/A' } });
+            work.available = false;
+            rerender(<LocalHelperTab />);
+            expect(screen.getByRole('dialog').querySelector('input')?.value).toBe('x/A');
+        });
+
+        it('沒配對：兩個入口都沒有', () => {
+            work.available = true;
+            render(<LocalHelperTab />);
+            expect(ways()).toEqual([false, false]);
+        });
+
+        it('送出的那一件照這一頁讀到的名單說，不管小幫手在不在線；送出後名單和專案都重讀', () => {
+            helper.status = { paired: true, online: false, helper_version: null };
+            work.progress = { ticket: 't', state: 'unsure', code: null, id: 'k', name: 'ComfyUI', adding: true, souls_saved: null, mine: false, program: false };
+            folders.value = { kind: 'failed' };
+            render(<LocalHelperTab />);
+            expect(asked.with.at(-1)).toBe(folders.value);
+            expect(screen.getByText(/不確定上次送的「ComfyUI」有沒有開好/)).toBeDefined();
+            expect(screen.queryByText(/離開這一頁沒關係/)).toBeNull();
+            React.act(() => asked.reread());
+            expect(refreshProjects).toHaveBeenCalledTimes(1);
+        });
     });
 
     it('配對了就讀開放名單：小幫手沒連上也要看得到還記得給誰用', () => {

@@ -1,6 +1,6 @@
 # ADR-0383：從 Touka 送一整份工作區設定，小幫手跳一個視窗問
 
-- 狀態：🟡 程式已實作（工作區計畫 W3 與 W4a，小幫手 0.19.0，不發布；0.1.7 發布、W2 合併後才合進 `dev`）。Touka 還沒有畫面（W4b），真機還沒測。
+- 狀態：🟡 程式已實作（工作區計畫 W3、W4a、W4b，小幫手 0.19.0，不發布；0.1.7 發布、W2 合併後才合進 `dev`）。真機還沒測。
 - 日期：2026-12-26
 - 決策者：維護者（工作區計畫第 3 版，第 312 項「照建議」；2026-12-26「先寫 W3」）
 - 修訂：[ADR-0353](0353-local-helper-runs-programs.md)（PR 3a 決定 9，PR 3b 決定 1、2、5、8，PR 6b 決定 6）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（Touka 的請求可以開成可以跑程式的那一種，但走新的入口）、[ADR-0330](0330-local-helper-folders-in-settings.md)（設定頁只能縮小：新的入口可以請求放寬）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（新增時一起挑靈魂）、[ADR-0382](0382-internet-access-per-folder.md)（決定 2、4、6）
@@ -37,16 +37,24 @@
 20. **表單只管放寬**（計畫寫同一次可以先窄再寬）：縮小用那一列現成的按鈕，馬上生效。混在一起會多出「窄的做了、寬的被拒絕」。
 21. **視窗上「給誰用」**：新增寫這次勾的；放寬寫名單檔裡現在的；用得到它的專案最多列 3 個，其餘合成一行（小幫手的視窗只列前 10 行，要留給靈魂）；都沒有時寫「還沒選：同意之後，誰都還不能用」。讀不到就不送，或說讀不到，不當成沒有人。
 
-## 給 W4 的規則（後端已照做；第 4 點與最後三點等畫面）
+## 決定：畫面（W4b，2026-12-26）
+
+22. **照小幫手收不收決定有哪個入口**：收得下整份設定（0.19.0 起）才有「新增工作區」「放寬設定」，收不下的照舊用 ADR-0320 的入口；離線時照上次看到的。說明的字兩版都要對，不能叫人按不存在的按鈕。
+23. **表單只能放寬**，沒有變就送不出去（維護者 2026-12-26 確認）；例外是停用的可以跑程式資料夾，照原樣送就是重新開放。一般資料夾暫停中不寫「重新開放」：小幫手比的是能不能改，會直接回 `no_change`、不跳視窗。
+24. **沒有送出、沒有做、不確定分開說**。沒收到 Touka 的回覆時不說「沒有送出」；送出去的那一件不見了（Touka 重開、換配對、別的分頁又送了）也說不確定。結論說的是「上次送的那一份」：之後人在別處開放了同一個，這句話仍然是對的。
+25. **專案表單做好就自動勾一次，按「儲存專案」才算**；存檔中、滿 8 個、人自己取消過的都不勾。等的時候請人先不要儲存、不要關表單：一關就不記得要勾。
+26. **勾靈魂時照實說會怎樣**：可以跑程式的資料夾，只勾了 `local_files` 的靈魂是「只能看」。
+
+## 給 W4 的規則（都照做了）
 
 - 說「做完了」要全部成立：`job` 是同一件、`working` 是 `false`、和開放名單同一次啟動（`instance` 相同）、名單的 `revision` 不小於這份網路回報的。成功還是沒開成，看名單上有沒有照設定改；小幫手不另外回原因，請人看它的視窗。
 - `workspace` 是 `null`、或是別件工作，都是「還不知道」，不是做完了，也不是沒做。
 - `apply_revoke` 會重建網路回報的內容，要一起留著 `workspace`。
 - 沒有對應文字的代碼一律顯示「不確定，請看小幫手的視窗」，不說成沒有改。
 - 靈魂要送現在實際的名單，含專案帶來的；不能送空的。
-- 小幫手的說明已經寫「要打開上網，在 Touka 的設定頁改」：畫面沒做好之前不能發布 0.19.0。
-- 靈魂能直接看可以跑程式的資料夾了（[ADR-0353](0353-local-helper-runs-programs.md) 2026-12-26 修訂），視窗的字已經跟著改。設定頁與專案頁還有幾句說它看不到：`toolFor`（檔案工具還是終端機）、「選了也用不到」、專案右側欄的提醒。**這幾句沒改完，`RELEASABLE` 不能改成 True。**
-- 設定頁「要再打開上網，請拿掉再重新開放」「只能在小幫手主視窗開放」這些字，等有畫面時一起改。
+- 小幫手的說明寫「要打開上網，在 Touka 的設定頁改」，所以 0.19.0 要和畫面一起發布。
+- 靈魂能直接看可以跑程式的資料夾了（[ADR-0353](0353-local-helper-runs-programs.md) 2026-12-26 修訂），視窗的字已經跟著改。設定頁與專案頁說它看不到的那幾句（選靈魂的提醒、專案右側欄）W4b 改了；小幫手比 0.19.0 舊時照舊說用不到。
+- 設定頁「要再打開上網，請拿掉再重新開放」「只能在小幫手主視窗開放」這些字 W4b 改了。
 
 ## 和核准的計畫不同的
 
@@ -71,4 +79,4 @@
 
 ## 測試
 
-小幫手 `tests/unit/local_helper/`：`test_local_helper_workspace.py`（章、比名單、排隊、回報）、`test_local_helper_widen.py`（變寬與打開上網的順序）、`test_local_helper_workspace_text.py`、`test_local_helper_workspace_window.py`（視窗寫什麼、什麼時候按得了、做完才放位置）、`test_local_helper_run_jobs.py`（`offline`）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）。Touka：`tests/integration/test_local_workspace_router_security.py`、`test_local_workspace_progress_security.py`（什麼時候算做好、靈魂什麼時候算數、等的時候變了）、`tests/unit/test_local_bridge_service.py`、`test_local_bridge_signing.py`、`test_local_execution_security.py`、`test_local_protocol_parity.py`。誰能呼叫開放、變寬的函式由 `tests/lint/test_touka_local_boundary.py` 釘住。
+小幫手 `tests/unit/local_helper/`：`test_local_helper_workspace.py`（章、比名單、排隊、回報）、`test_local_helper_widen.py`（變寬與打開上網的順序）、`test_local_helper_workspace_text.py`、`test_local_helper_workspace_window.py`（視窗寫什麼、什麼時候按得了、做完才放位置）、`test_local_helper_run_jobs.py`（`offline`）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）。Touka：`tests/integration/test_local_workspace_router_security.py`、`test_local_workspace_progress_security.py`（什麼時候算做好、靈魂什麼時候算數、等的時候變了）、`tests/unit/test_local_bridge_service.py`、`test_local_bridge_signing.py`、`test_local_execution_security.py`、`test_local_protocol_parity.py`。誰能呼叫開放、變寬的函式由 `tests/lint/test_touka_local_boundary.py` 釘住。畫面：`useLocalWorkspace.test.ts`、`LocalWorkspaceDialog.test.tsx`、`local_workspace_words.test.ts`、`LocalHelperFolders.test.tsx`、`LocalHelperTab.test.tsx`、`ProjectsView.place.test.tsx`；實際驗證 `ToukaChat/e2e-real/workspaces.spec.ts`（假小幫手核對章，同意之後和靈魂說話看它用不用得到）。

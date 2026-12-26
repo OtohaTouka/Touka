@@ -5,12 +5,14 @@ import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
 import { useLocalFolderSouls } from "@/hooks/settings/useLocalFolderSouls";
 import type { LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
+import type { LocalWorkspaces } from "@/hooks/settings/useLocalWorkspace";
 import type { ErrorCode } from "@/lib/error_codes";
 import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
 import { LocalFolderSouls, LocalSoulsNotice } from "./LocalFolderSouls";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
 import { LocalRememberedFolders } from "./LocalRememberedFolders";
-import { quoted, toolFor } from "./local_folder_words";
+import { LocalWorkspaceDialog } from "./LocalWorkspaceDialog";
+import { canWiden, lackOf, quoted } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.";
 const RESULT_PREFIX = `${PREFIX}revoke_result.`;
@@ -82,25 +84,29 @@ function revokeMessages(outcome: RevokeOutcome, sent: Asking | null, t: TFunctio
 interface LocalHelperFoldersProps {
     status: LocalHelperStatus;
     folders: Folders;
+    /** 放寬設定要送到小幫手（ADR-0383）。 */
+    work: LocalWorkspaces;
     /** 改好了，要重讀名單。 */
     onChanged: () => void;
 }
 
 /**
  * 小幫手開放了哪些資料夾（ADR-0330）：完整路徑只給配對的人看，以小幫手主視窗為準。
- * 這裡只能縮小（拿掉、改成只能讀、關掉上網，2b），按了先確認；加回或改回可以改要到主視窗。
+ * 縮小（拿掉、改成只能讀、關掉上網，2b）按了先確認就改；放寬要送到小幫手，人在電腦上按同意才算（ADR-0383）。
  * 配對了就顯示：小幫手沒連上時看不到開放了哪些，但看得到還記得給哪些靈魂用、可以先拿掉（ADR-0376）。
  */
-export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
+export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
     const [asking, setAsking] = useState<Asking | null>(null);
     // 按了確定的那一次，和收到結果時的清單（還在等是 null）；next 是之後的第一份，可能是改之前就在路上的
-    const [sent, setSent] = useState<(Asking & { seen: Folders | null; next?: Folders }) | null>(null);
+    // before：按確定的時候，從這一頁送的工作區設定是哪一件
+    const [sent, setSent] = useState<(Asking & { seen: Folders | null; next?: Folders; before?: string }) | null>(null);
     const [undone, setUndone] = useState<RevokeOutcome | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
     const [outdated, setOutdated] = useState<Folders | null>(null);
     const [taken, setTaken] = useState<string[]>([]); // 最近一次拿掉的靈魂
+    const [widening, setWidening] = useState<LocalFolderView | null>(null);
     const latest = useRef(folders);
     useEffect(() => {
         latest.current = folders;
@@ -121,6 +127,10 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
         if (list && (!now || (now.network && sent.next && sent.next !== folders))) setUndone(outcome);
         else if (!sent.next) setSent({ ...sent, next: folders });
     }
+    // 縮小之後，同一個資料夾又從這一頁放寬或開放好了：上次的結果不再說
+    const own = work.own;
+    const widened = own?.state === "done" && own.id === sent?.folder.id && own.ticket !== sent.before;
+    if (widened && outcome && outcome !== undone) setUndone(outcome);
     const results = outcome && outcome !== undone ? revokeMessages(outcome, sent, t) : [];
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
     const soulsPending = souls.pending || outdated === folders;
@@ -146,9 +156,12 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
         return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
     };
 
+    const looks = list?.sets_workspaces === true;
     /** 剛拿掉的靈魂，從專案還用得到這個資料夾（共有的、不在了的、能力沒勾的，專案的也用不到）。 */
     const stillByProject = (folder: LocalFolderView) => {
-        const able = (list?.choices ?? []).filter((soul) => !soul.shared && !soul.missing_tools?.includes(toolFor(folder)));
+        const able = (list?.choices ?? []).filter(
+            (soul) => !soul.shared && lackOf(folder, soul.missing_tools, looks)?.key !== "missing_tool",
+        );
         const names = taken.filter((id) => able.some((soul) => soul.id === id));
         if (souls.outcome?.kind !== "done" || !names.length || !folder.projects?.length) return "";
         const projects = quoted(t, folder.projects.map((one) => one.name));
@@ -157,9 +170,10 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
 
     const confirm = async (ask: Asking) => {
         setAsking(null);
-        setSent({ ...ask, seen: null });
+        const asked = { ...ask, before: work.own?.ticket };
+        setSent({ ...asked, seen: null });
         const next = await revoke({ name: ask.folder.name, path: ask.folder.path }, ask.change);
-        setSent({ ...ask, seen: latest.current });
+        setSent({ ...asked, seen: latest.current });
         if (next.kind === "result" && next.result.status === "done") onChanged();
     };
 
@@ -187,11 +201,13 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                             folder={folder}
                             canChange={!list.exposed}
                             disabled={pending}
+                            onWiden={work.available && canWiden(folder) ? () => setWidening(folder) : undefined}
                             onAsk={(change) => setAsking({ folder, change })}
                         >
                             <LocalFolderSouls
                                 folder={folder}
                                 choices={list.choices ?? []}
+                                looks={looks}
                                 projectsUnread={list.projects_unread}
                                 soulsUnreadable={list.souls_unreadable}
                                 pending={soulsPending}
@@ -205,6 +221,8 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                     ))}
                 </ul>
             )}
+            {/* 放在清單外面：填到一半清單不見（斷線、沒讀到）也還在 */}
+            {widening && <LocalWorkspaceDialog work={work} folder={latestOf(widening)} onClose={() => setWidening(null)} />}
             {shown.some((folder) => folder.executable) && (
                 <p className="text-xs text-muted-foreground whitespace-pre-line">{t(`${PREFIX}program_folder_rules`)}</p>
             )}

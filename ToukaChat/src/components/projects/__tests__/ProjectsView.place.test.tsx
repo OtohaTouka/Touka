@@ -9,7 +9,7 @@ import i18n from '@/lib/i18n';
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
 import type { ProjectSaveResult } from '@/hooks/useProjects';
 import type { PlaceRead } from '@/lib/project_place';
-import type { LocalFolderPage, LocalFolderView, Project, ProjectPlaceView } from '@/lib/types';
+import type { LocalFolderPage, LocalFolderView, LocalWorkspaceProgress, Project, ProjectPlaceView } from '@/lib/types';
 import { ProjectsView } from '../ProjectsView';
 
 const saveProject = vi.fn();
@@ -22,6 +22,8 @@ const refreshSessions = vi.fn();
 const handleNewSession = vi.fn();
 const confirmToast = vi.fn();
 const asked = vi.fn();
+const askedAgain = vi.fn();
+const fetchTouka = vi.fn();
 let projects: Project[] = [];
 let role = 'admin';
 let read: LocalHelperFolders = { kind: 'loading' };
@@ -29,7 +31,10 @@ let read: LocalHelperFolders = { kind: 'loading' };
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { role } }) }));
 vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
-  useLocalHelperFolders: (enabled: boolean) => { asked(enabled); return read; },
+  useLocalHelperFolders: (enabled: boolean, again: number) => { asked(enabled); askedAgain(again); return read; },
+}));
+vi.mock('@/lib/connections', async (original) => ({
+  ...(await original<object>()), fetchTouka: (...given: unknown[]) => fetchTouka(...given), getActiveProxyUrl: () => 'http://x',
 }));
 vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ handleNewSession }) }));
 vi.mock('@/lib/providers/ModelProvider', () => ({ useModels: () => ({ availableModels: ['m'] }) }));
@@ -161,6 +166,130 @@ describe('新增專案', () => {
     expect(screen.getByText(p('limit', { max: 8 }))).toBeInTheDocument();
     fireEvent.click(box('folder 0'));
     expect(box('folder 8')).toBeEnabled();
+  });
+});
+
+describe('從表單新增工作區（ADR-0383）', () => {
+  const NEW = { key: 'd'.repeat(64), name: 'Train' };
+  const SENT: LocalWorkspaceProgress = { ticket: 't1', state: 'asking', code: null, id: NEW.key, name: NEW.name, adding: true, souls_saved: null };
+  const base = [open(A, { executable: true, writable: true }), open(B, { writable: true })];
+  const helper = (workspace: LocalWorkspaceProgress | null = null, folders = base) => listed(folders, { sets_workspaces: true, workspace });
+  const ready = (more: Partial<LocalWorkspaceProgress> = {}, folders = base) => helper({ ...SENT, state: 'done', ...more }, [...folders, open(NEW)]);
+  const word = (key: string) => i18n.t(`settings.local_helper_tab.workspace.${key}`);
+  const said = (key: string) => screen.queryByText(p(`added.${key}`, { max: 8 }));
+
+  let rerender: () => Promise<void>;
+  /** 小幫手的名單換了一份。 */
+  const now = async (next: LocalHelperFolders) => { read = next; await rerender(); };
+  async function start(name = 'Art', project?: Project) {
+    read = helper();
+    projects = project ? [project] : [];
+    let view: ReturnType<typeof render>;
+    await act(async () => { view = render(<ProjectsView />); });
+    rerender = () => act(async () => { view.rerender(<ProjectsView />); });
+    await (project ? edit() : add());
+    if (!project) fireEvent.click(radio(p('computer')));
+    if (name && !project) nameIt(name);
+  }
+  async function send(answer: LocalWorkspaceProgress = SENT) {
+    fetchTouka.mockResolvedValueOnce(new Response(JSON.stringify(answer)));
+    await press(word('add'));
+    fireEvent.change(screen.getByLabelText(i18n.t('settings.local_helper_tab.open_label')), { target: { value: 'x/Train' } });
+    await press(word('submit'));
+  }
+  const wish = () => JSON.parse(fetchTouka.mock.calls.at(-1)![2].body as string);
+
+  it('送出專案的名稱；等的時候請人別存別關，不說離開沒關係；做好了勾起來，按儲存才算', async () => {
+    await start();
+    await send();
+    expect(wish()).toMatchObject({ path: 'x/Train', adding: true, project: 'Art' });
+    expect(askedAgain).toHaveBeenLastCalledWith(1); // 馬上重讀
+    expect(said('waiting')).toBeInTheDocument();
+    expect(screen.queryByText(word('leave'))).toBeNull();
+    await now(helper({ ...SENT, state: 'checking' }));
+    expect(said('waiting')).toBeInTheDocument();
+    await now(ready());
+    expect(box('Train')).toBeChecked();
+    expect(said('ticked')).toBeInTheDocument();
+    expect(saveProject).not.toHaveBeenCalled();
+    await save();
+    expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({
+      place: { seen: null, to: 'computer', folders: [NEW.key], main: NEW.key },
+    }));
+  });
+
+  it('還沒取名：說是正在新增的專案', async () => {
+    await start('');
+    await send();
+    expect(wish().project).toBe(p('new_name'));
+  });
+
+  it('自己取消勾選：不會又勾回來，也不說已經勾了', async () => {
+    await start();
+    await send();
+    await now(ready());
+    fireEvent.click(box('Train'));
+    await now(ready());
+    expect(box('Train')).not.toBeChecked();
+    expect([said('ticked'), said('not_ticked')].map(Boolean)).toEqual([false, true]);
+  });
+
+  it('滿了八個：不擠掉別的，說要自己勾', async () => {
+    const eight = Array.from({ length: 8 }, (_, i) => open({ key: String(i).repeat(64), name: `folder ${i}` }));
+    await start();
+    await now(helper(null, eight));
+    for (let i = 0; i < 8; i += 1) fireEvent.click(box(`folder ${i}`));
+    await send();
+    await now(ready({}, eight));
+    expect(box('Train')).not.toBeChecked();
+    expect(said('not_ticked')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['沒有開放', { ...SENT, state: 'not_done', code: 'no_decision' } as const, /上次送的「Train」沒有開放/, [false, false]],
+    ['被別的分頁換掉', { ...SENT, ticket: 't2', name: 'Other' } as const, /不確定上次送的「Train」有沒有開好/, [false, true]],
+  ])('%s：說出來，不勾', async (_name, progress, text, notes) => {
+    await start();
+    await send();
+    await now(helper(progress));
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect([said('waiting'), said('not_ticked')].map(Boolean)).toEqual(notes);
+  });
+
+  it('別的分頁送的：不勾，也不在這張表單說', async () => {
+    await start();
+    await now(ready());
+    expect(box('Train')).not.toBeChecked();
+    expect(screen.queryByText(/Train」/)).toBeNull();
+  });
+
+  it('等的時候改去編輯別的專案：不會勾進那一個', async () => {
+    await start();
+    await send();
+    projects = [MINE];
+    await rerender();
+    await edit();
+    await now(ready());
+    expect(box('Train')).not.toBeChecked();
+    expect(said('ticked')).toBeNull();
+  });
+
+  it('正在儲存的時候做好了：先不勾（這次存的沒有它），存不成才勾', async () => {
+    await start('', MINE);
+    await send();
+    let finish: (value: ProjectSaveResult) => void = () => {};
+    saveProject.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await save();
+    await now(ready());
+    expect(box('Train')).not.toBeChecked();
+    await act(async () => { finish({ ok: false }); });
+    expect(box('Train')).toBeChecked();
+  });
+
+  it.each([[false], [undefined]])('小幫手還不收（%s）：沒有按鈕', async (sets_workspaces) => {
+    await start();
+    await now(listed(base, { sets_workspaces }));
+    expect(screen.queryByRole('button', { name: word('add') }) !== null).toBe(sets_workspaces === undefined); // 離線：上次收就留著
   });
 });
 
