@@ -893,6 +893,11 @@ class SSOTGuard(ast.NodeVisitor):
         "test_local_helper_git_files.py",
         # ADR-0382：資料夾能不能上網，同樣以 Windows 路徑為測試資料
         "test_local_helper_network.py",
+        # ADR-0383：一整份工作區設定，同樣以 Windows 路徑為測試資料
+        "test_local_helper_workspace.py",
+        "test_local_helper_widen.py",
+        "test_local_helper_workspace_text.py",
+        "test_local_helper_workspace_window.py",
     }
 
     def __init__(self, filename: str, ignored_lines: dict[int, set[str]] = None) -> None:

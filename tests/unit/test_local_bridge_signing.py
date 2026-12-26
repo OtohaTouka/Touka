@@ -11,6 +11,7 @@ from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
     DECISION_KEY_BYTES,
+    args_digest,
     decision_key_from_hex,
     derive_decided_by,
     key_id,
@@ -21,6 +22,7 @@ from src.utils.local_bridge_signing import (
     sign_open_request,
     sign_poll,
     sign_revoke,
+    sign_workspace,
     text_fingerprint,
 )
 
@@ -227,6 +229,44 @@ def test_a_revoke_stamp_is_not_an_open_stamp() -> None:
     assert sign_open_request(KEY, job_id="job-1", nonce=OPEN_NONCE, path=REVOKE_PATH) != (
         REVOKE_SIGNATURE
     )
+
+
+# 一整份工作區設定的章（ADR-0383）：固定測資另外手算，和小幫手那份相同
+WORKSPACE = {
+    "path": "相片/家 2026", "writable": True, "executable": True, "network": False,
+    "python": True, "souls": ["小明"],
+}  # fmt: skip
+WORKSPACE_DIGEST = "d9337be0f373580e0b46fb850bedef578d80f0cec6c803a1ac64ed6cd50b814a"
+WORKSPACE_SIGNATURE = "9a77aa3ae36b5ce87c48f498a92d995f1d9e6bb003702f9edfa979f1ef57df3c"
+
+
+def test_workspace_signature_matches_the_helper_vector() -> None:
+    assert args_digest(WORKSPACE) == WORKSPACE_DIGEST
+    stamp = sign_workspace(KEY, job_id="job-1", nonce=OPEN_NONCE, digest=WORKSPACE_DIGEST)
+    assert stamp == WORKSPACE_SIGNATURE
+
+
+@pytest.mark.parametrize(
+    "change", [{"job_id": "job-2"}, {"nonce": "B" * 22}, {"digest": "0" * 64}]
+)
+def test_every_workspace_field_is_covered(change: dict[str, str]) -> None:
+    fields = {"job_id": "job-1", "nonce": OPEN_NONCE, "digest": WORKSPACE_DIGEST, **change}
+    assert sign_workspace(KEY, **fields) != WORKSPACE_SIGNATURE
+
+
+@pytest.mark.parametrize("field", sorted(WORKSPACE))
+def test_every_setting_changes_the_fingerprint(field: str) -> None:
+    value = WORKSPACE[field]
+    other = not value if isinstance(value, bool) else value + value[:1]
+    assert args_digest({**WORKSPACE, field: other}) != WORKSPACE_DIGEST
+
+
+def test_a_workspace_stamp_is_not_a_list_stamp() -> None:
+    as_list = sign_decision(
+        KEY, job_id="job-1", nonce=OPEN_NONCE, digest=WORKSPACE_DIGEST, shown=WORKSPACE_DIGEST,
+        decided_by=DECIDED_BY_OPEN_REQUEST,
+    )  # fmt: skip
+    assert as_list != WORKSPACE_SIGNATURE
 
 
 # ── 協議第 5 版：打招呼與 poll 回覆原文的章（通道鑰匙由配對鑰匙推導）──────────────────

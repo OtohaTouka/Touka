@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.errors import Refused
 from touka_local.grants import Seen
-from touka_local.open_request import STATE_CHECKING, STATE_OPENABLE, OpenState, normalized
+from touka_local.open_request import STATE_CHECKING, STATE_OPENABLE, normalized
 from touka_local.paths import MAX_REQUEST_PATH_CHARS
 from touka_local.protocol import (
     MAX_WORKSPACE_SOUL_CHARS,
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from touka_local.executable_scan import ScanResult
     from touka_local.grants import Grant, GrantBook
+    from touka_local.open_request import OpenState
     from touka_local.protocol import Job
 
 # 守則長、要看到最後一行，比開放請求久；Touka 等得比這久（parity 測試核對）

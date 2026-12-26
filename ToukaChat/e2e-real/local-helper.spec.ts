@@ -216,7 +216,7 @@ test("設定頁關掉可以跑程式的資料夾上網：帶章送出，照小�
   const close = page.getByRole("button", { name: `關掉「${name}」上網` });
   await expect(close).toHaveCount(0);
 
-  expect((await tellTouka(request, token, "network-report", { ...head, folders: [{ path, network: true }] })).status()).toBe(200);
+  expect((await tellTouka(request, token, "network-report", { ...head, folders: [{ path, network: true }], workspace: null })).status()).toBe(200);
   expect((await pollAsHelper(request, token)).status()).toBe(200);
   await expect(close).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText(/可以上網$/)).toBeVisible();

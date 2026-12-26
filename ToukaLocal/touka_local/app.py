@@ -65,7 +65,7 @@ from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLo
 from touka_local.run_request import RUN_ASKING, RUN_STARTED
 from touka_local.run_text import run_notice_text
 from touka_local.run_until import RunUntil
-from touka_local.run_window import ReadFirstWindow, RunRequestWindow
+from touka_local.run_window import RunRequestWindow
 from touka_local.runs import Runs, RunTools
 from touka_local.scan_window import ExecScanWindow, FolderOpener, add_plain
 from touka_local.service import (
@@ -179,6 +179,7 @@ if TYPE_CHECKING:
     from touka_local.lease import LeaseBook
     from touka_local.open_request import OpenRequest
     from touka_local.run_until import RunCell
+    from touka_local.run_window import ReadFirstWindow
     from touka_local.touka_folder import Verdict
     from touka_local.tray import TrayView
     from touka_local.view import ApprovalRow

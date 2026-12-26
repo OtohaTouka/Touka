@@ -56,12 +56,15 @@ _ACCOUNT_HELPER_VERSION: Final = (0, 8, 3)
 _RUNNING_HELPER_VERSION: Final = (0, 17, 0)
 # 會回報租約與程式的第一版（ADR-0353 PR 7a）
 _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
+# 看得懂一整份工作區設定的第一版（ADR-0383）
+_WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
 _NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
 
-# request_open、revoke 只從設定頁送（ADR-0320、ADR-0330），模型的工具合約沒有這兩個動作。
+# request_open、request_workspace、revoke 只從設定頁送（ADR-0320、ADR-0383、ADR-0330），
+# 模型的工具合約沒有這三個動作。
 # run 開頭的是跑程式（ADR-0353 PR 6a），只送給 ``helper_runs_commands`` 的小幫手
 LocalAction = Literal[
     "list",
@@ -72,6 +75,7 @@ LocalAction = Literal[
     "preview",
     "request_open",
     "revoke",
+    "request_workspace",
     "run",
     "run_output",
     "run_stop",
@@ -100,6 +104,11 @@ def helper_runs_commands(version: str | None) -> bool:
 def helper_reports_runs(version: str | None) -> bool:
     """這一版小幫手會不會回報租約與程式；離線、看不懂的版本都當成不會。"""
     return version is not None and _at_least(version, _REPORTING_HELPER_VERSION)
+
+
+def helper_sets_workspaces(version: str | None) -> bool:
+    """這一版小幫手看不看得懂一整份工作區設定；離線、看不懂的版本都當成不行。"""
+    return version is not None and _at_least(version, _WORKSPACE_HELPER_VERSION)
 
 
 def _at_least(version: str, wanted: tuple[int, ...]) -> bool:
@@ -354,6 +363,13 @@ class LocalNetworkEntry(_Strict):
         return _displayable(value)
 
 
+class LocalWorkspaceSeen(_Strict):
+    """小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0383）。"""
+
+    job: _JobId
+    working: bool = Field(strict=True)
+
+
 class LocalNetworkReport(_Strict):
     """小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。"""
 
@@ -361,6 +377,8 @@ class LocalNetworkReport(_Strict):
     instance: str = Field(pattern=INSTANCE_PATTERN)
     revision: int = Field(ge=0)
     folders: list[LocalNetworkEntry] = Field(max_length=MAX_REPORTED_FOLDERS)
+    # 只告訴送來的那個配對；這次啟動以來還沒有人按過同意就是 None
+    workspace: LocalWorkspaceSeen | None
 
 
 class LocalFolderSeen(LocalFolderEntry):
@@ -498,6 +516,41 @@ class LocalOpenResult(_Strict):
     writable: bool | None = None
     usable: bool | None = None
     contains: list[str] | None = Field(default=None, max_length=MAX_CONTAINED_NAMES)
+
+
+class LocalWorkspaceRequest(_Strict):
+    """設定頁送的一整份工作區設定（ADR-0383）。每一格都要說，少一格不能當成「否」。
+
+    路徑規則和現在比起來是不是變寬，都由小幫手判斷。
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    path: str = Field(min_length=1, max_length=MAX_OPEN_PATH_CHARS, pattern=_NO_CONTROL_CHARS)
+    writable: bool
+    executable: bool
+    network: bool
+    python: bool
+
+    @model_validator(mode="after")
+    def _makes_sense(self) -> LocalWorkspaceRequest:
+        """可以跑程式的一定可以改；上網和放 Python 只對可以跑程式的有意義。小幫手也這樣擋。"""
+        if (self.executable and not self.writable) or (
+            (self.network or self.python) and not self.executable
+        ):
+            msg = "these settings do not go together"
+            raise ValueError(msg)
+        return self
+
+
+class LocalWorkspaceResult(_Strict):
+    """``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**；``no_change``：本來就是這樣。
+
+    其他只有代碼，前端照代碼顯示。
+    """
+
+    status: Literal["accepted", "no_change", "refused", "error"]
+    code: str | None = Field(default=None, max_length=MAX_RESULT_CODE_CHARS)
 
 
 class LocalRevokeRequest(_Strict):

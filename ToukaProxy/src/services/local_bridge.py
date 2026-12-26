@@ -41,6 +41,8 @@ from src.models.local_bridge import (
     LocalRunEndedView,
     LocalRunList,
     LocalRunView,
+    LocalWorkspaceResult,
+    helper_sets_workspaces,
 )
 from src.services.local_bridge_log import HelperConnectionLog
 from src.utils.command_preview import shown_command
@@ -51,6 +53,7 @@ from src.utils.local_bridge_signing import (
     sign_open_request,
     sign_revoke,
     sign_run,
+    sign_workspace,
     text_fingerprint,
 )
 from src.utils.time_utils import get_monotonic_ms
@@ -99,6 +102,8 @@ CODE_NO_DECISION: Final = "no_decision"
 CODE_TIMED_OUT: Final = "timed_out"
 CODE_RESULT_UNKNOWN: Final = "result_unknown"
 CODE_PAIRING_CHANGED: Final = "pairing_changed"
+# 正在連線的小幫手看不懂這件工作；沒有交給它
+CODE_HELPER_TOO_OLD: Final = "helper_too_old"
 # 等的時候，這個靈魂被拿掉了那個資料夾（ADR-0376）；一定什麼都沒做
 CODE_FOLDER_TAKEN: Final = "folder_taken"
 # 現在查不到還能不能用（資料庫剛好忙，ADR-0378）；一定什麼都沒做，稍後可以再試
@@ -112,21 +117,26 @@ ACTION_NEEDING_CONFIRM: Final = "propose"
 ACTION_PREVIEW: Final = "preview"
 ACTION_REQUEST_OPEN: Final = "request_open"
 ACTION_REVOKE: Final = "revoke"
+ACTION_REQUEST_WORKSPACE: Final = "request_workspace"
 ACTION_RUN: Final = "run"
 ACTION_RUN_OUTPUT: Final = "run_output"
 ACTION_RUN_STOP: Final = "run_stop"
 ACTION_RUN_PRESENCE: Final = "run_presence"
 _NEEDING_CONFIRM: Final = frozenset({ACTION_NEEDING_CONFIRM, ACTION_RUN})
-# 交給小幫手之後就可能已經做了（開放請求是人在小幫手視窗按的、縮小名單驗章就做，都不經
-# confirm；ADR-0320、ADR-0330）
+# 交給小幫手之後就可能已經做了（開放請求、工作區設定是人在小幫手視窗按的，縮小名單驗章就做，
+# 都不經 confirm；ADR-0320、ADR-0383、ADR-0330）
 _MUTATING_WITHOUT_CONFIRM: Final = frozenset(
-    {"create_folder", "create_file", ACTION_REQUEST_OPEN, ACTION_REVOKE}
+    {"create_folder", "create_file", ACTION_REQUEST_OPEN, ACTION_REQUEST_WORKSPACE, ACTION_REVOKE}
 )
 
 # 開放請求（ADR-0320）：小幫手視窗開這麼久（小幫手自己也定同一個值，parity 測試核對），
 # Touka 多等 30 秒給加名單與回報
 OPEN_DECISION_SECONDS: Final = 120.0
 OPEN_WAIT_SECONDS: Final = 150.0
+# 一整份工作區設定（ADR-0383）：使用守則長，要看得到最後才按得下去
+WORKSPACE_DECISION_SECONDS: Final = 300.0
+WORKSPACE_WAIT_SECONDS: Final = 330.0
+WORKSPACE_OK_CODES: Final = frozenset({"accepted", "no_change"})
 CODE_NEEDS_NEW_PAIRING: Final = "needs_new_pairing"
 CODE_BAD_RESULT: Final = "bad_result"
 CODE_UNKNOWN: Final = "unknown"
@@ -185,12 +195,14 @@ _TOUKA_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS,
     ACTION_PREVIEW: PREVIEW_WAIT_SECONDS,
     ACTION_REQUEST_OPEN: OPEN_WAIT_SECONDS,
+    ACTION_REQUEST_WORKSPACE: WORKSPACE_WAIT_SECONDS,
     ACTION_RUN: RUN_WAIT_SECONDS,
 }
 _HELPER_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS - HELPER_DECISION_MARGIN_SECONDS,
     ACTION_PREVIEW: PREVIEW_WAIT_SECONDS,
     ACTION_REQUEST_OPEN: OPEN_DECISION_SECONDS,
+    ACTION_REQUEST_WORKSPACE: WORKSPACE_DECISION_SECONDS,
 }
 
 
@@ -630,6 +642,11 @@ class LocalBridge:
             job = self._queue.popleft()
             if job.id not in self._jobs:
                 continue
+            if job.action == ACTION_REQUEST_WORKSPACE and not helper_sets_workspaces(
+                self._helper_version
+            ):  # 看正在輪詢的這一個：排進來之後可能換回舊的，它收到看不懂的工作會斷線
+                self._fail(job, CODE_HELPER_TOO_OLD)
+                continue
             answer = job.standing()
             if answer is MayUse.YES:
                 job.sent, found = True, job
@@ -771,7 +788,10 @@ class LocalBridge:
         return any(answer is MayUse.UNKNOWN for _job, answer in answers)
 
     def _refuse(self, job: _Job, answer: MayUse) -> None:
-        job.result = _failure(_WHY_NOT[answer])
+        self._fail(job, _WHY_NOT[answer])
+
+    def _fail(self, job: _Job, code: str) -> None:
+        job.result = _failure(code)
         self._abandon(job)
         self._notify()
 
@@ -1002,6 +1022,34 @@ def revoke_signer(key: bytes, name: str, path: str, change: str) -> Callable[[st
         )
 
     return sign
+
+
+def workspace_signer(key: bytes, args: Mapping[str, object]) -> Callable[[str], LocalDecision]:
+    """工作區設定的章（ADR-0383）：路徑、每一格設定、靈魂名單都綁進去，每次一個新的一次性號碼。"""
+    digest = args_digest(args)
+
+    def sign(job_id: str) -> LocalDecision:
+        nonce = secrets.token_urlsafe(16)
+        return LocalDecision(
+            nonce=nonce,
+            digest=digest,
+            shown=digest,
+            decided_by=DECIDED_BY_OPEN_REQUEST,
+            signature=sign_workspace(key, job_id=job_id, nonce=nonce, digest=digest),
+        )
+
+    return sign
+
+
+def workspace_result_from(result: LocalJobResult) -> LocalWorkspaceResult:
+    """小幫手的回報換成設定頁看的結果。不認得的都是不確定，不會說成同意了或沒有改。"""
+    code = result.code or ""
+    if result.data is None:
+        if result.status != "ok" and _RESULT_CODE.fullmatch(code):
+            return LocalWorkspaceResult(status=result.status, code=code)
+        if result.status == "ok" and code in WORKSPACE_OK_CODES:
+            return LocalWorkspaceResult(status=code)
+    return LocalWorkspaceResult(status="error", code=CODE_BAD_RESULT)
 
 
 _BAD_REVOKE_RESULT: Final = LocalRevokeResult(status="error", code=CODE_BAD_RESULT)

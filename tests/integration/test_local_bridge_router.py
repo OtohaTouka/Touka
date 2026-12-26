@@ -1044,6 +1044,7 @@ def _network_report(**changes: Any) -> dict[str, Any]:
         "instance": "a" * 22,
         "revision": 0,
         "folders": [{"path": REPORTED_PATH, "network": True}],
+        "workspace": {"job": "J" * 22, "working": False},
     } | changes
 
 
@@ -1092,6 +1093,11 @@ def test_the_internet_report_needs_the_helper_token(client: TestClient, token: s
         ({"extra": 1}, 422),
         ({"instance": "short"}, 422),
         ({"revision": -1}, 422),
+        ({"workspace": {"job": "J"}}, 422),
+        ({"workspace": {"job": "", "working": True}}, 422),
+        ({"workspace": {"job": "J", "working": 1}}, 422),
+        ({"workspace": {"job": "J", "working": True, "path": "a"}}, 422),
+        ({"workspace": False}, 422),
         ({"folders": [{"path": "Notes/A"}]}, 422),
         ({"folders": [{"path": "Notes/A", "network": 1}]}, 422),
         ({"folders": [{"path": "Notes/A", "network": "yes"}]}, 422),

@@ -185,7 +185,9 @@ def _internet(rig: LocalRig, *, on: bool, revision: int = 1) -> None:
     entry = {"path": place_of(FOLDER), "network": on}
     rig.bridge.accept_network(
         1,
-        LocalNetworkReport(protocol=5, instance="I" * 22, revision=revision, folders=[entry]),
+        LocalNetworkReport(
+            protocol=5, instance="I" * 22, revision=revision, folders=[entry], workspace=None
+        ),
     )
 
 
@@ -213,6 +215,53 @@ async def test_a_folder_that_went_back_online_is_reviewed_again(
     assert rig.helper.answers == [starts]
     assert ('"reason": "network_unclear"' in text) is not starts
     assert ("reviewed again" in text) is not starts
+
+
+@pytest.mark.parametrize(
+    ("mode", "on", "verdict", "told"),
+    [
+        ("Auto", False, "allow", True),
+        ("Auto", True, "allow", False),
+        ("Auto", None, "allow", False),  # 不確定的當成可以上網審的，沒有前提
+        ("Auto", False, "escalate", False),  # 人看著視窗按的
+        ("Manual", False, "allow", False),
+        ("YOLO", False, "allow", False),
+    ],
+)
+async def test_the_helper_is_told_what_the_review_took_for_granted(
+    rig: LocalRig, reviewed: Any, mode: str, on: bool | None, verdict: str, told: bool
+) -> None:
+    """審查員以為不能上網才放行的：蓋進章裡，小幫手自己也要核對（ADR-0383）."""
+    reviewed["verdict"] = verdict
+    if on is not None:
+        _internet(rig, on=on)
+    await rig.run(mode=mode)
+    (job,) = rig.helper.named("run")  # 章蓋的是整份內容，``FakeHelper.run`` 驗過了
+    assert job.args.get("offline") == ("yes" if told else None)
+    assert rig.helper.answers == [True]
+
+
+@pytest.mark.parametrize("asked", [True, False])
+async def test_the_helper_says_the_folder_is_online_again(
+    rig: LocalRig, reviewed: Any, asked: bool
+) -> None:
+    """Touka 還沒聽說、小幫手自己已經打開了上網：靈魂知道要再送一次重審，不算人說了「不」."""
+    _internet(rig, on=False)
+
+    async def refuse(job: LocalJob) -> LocalJobResult:
+        if asked:
+            assert await rig.helper.ask(job)
+        return LocalJobResult(status="refused", code="run_network_open")
+
+    rig.helper.on["run"] = refuse
+    text = await rig.run(mode="Auto")
+    assert '"reason": "network_unclear"' in text
+    assert "reviewed again" in text
+    known = execution_module.get_local_runs()._runs.values()
+    assert [run.finished for run in known] == [True] * asked, "沒有開始的不能留在還在跑的裡面"
+    del rig.helper.on["run"]
+    await rig.run(mode="Auto")
+    assert rig.sent[-1] == ("auto_review", "")
 
 
 async def test_when_the_reviewer_is_not_sure_the_window_asks(rig: LocalRig, reviewed: Any) -> None:

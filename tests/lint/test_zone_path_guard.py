@@ -3683,6 +3683,10 @@ LINT_SSOT_WHITELIST = frozenset(
         "test_local_helper_cage_watch.py",  # ADR-0353 PR 4e
         "test_local_helper_git_files.py",  # ADR-0353 PR 4e
         "test_local_helper_network.py",  # ADR-0382
+        "test_local_helper_workspace.py",  # ADR-0383
+        "test_local_helper_widen.py",  # ADR-0383
+        "test_local_helper_workspace_text.py",  # ADR-0383
+        "test_local_helper_workspace_window.py",  # ADR-0383
         "config.py",
         "bootstrap.py",
         "time_utils.py",
@@ -3816,6 +3820,10 @@ LINT_SSOT_SINGLE_PATHS = frozenset(
         "tests/unit/local_helper/test_local_helper_cage_watch.py",
         "tests/unit/local_helper/test_local_helper_git_files.py",
         "tests/unit/local_helper/test_local_helper_network.py",
+        "tests/unit/local_helper/test_local_helper_workspace.py",
+        "tests/unit/local_helper/test_local_helper_widen.py",
+        "tests/unit/local_helper/test_local_helper_workspace_text.py",
+        "tests/unit/local_helper/test_local_helper_workspace_window.py",
         "ToukaProxy/src/utils/time_utils.py",
         "scripts/update_docs.py",
         "ToukaProxy/src/scripts/export_schema.py",

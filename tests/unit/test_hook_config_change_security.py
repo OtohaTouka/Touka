@@ -105,6 +105,8 @@ _NOT_SETTINGS: dict[str, set[str]] = {
     },
     "請小幫手開放資料夾（人在小幫手視窗核准，改的是小幫手的名單，不是 Touka 設定，ADR-0320）": {
         "local_bridge.request_open",
+        # 一整份工作區設定：同一條路，人在小幫手視窗按了才算（ADR-0383）
+        "local_bridge.request_workspace",
         # 設定頁縮小名單：改的也是小幫手的名單，只能縮小（ADR-0330 2b）
         "local_bridge.revoke_folder",
         # 要小幫手結束租約：只能縮小，狀態在小幫手，不是 Touka 設定（協議第 5 版）

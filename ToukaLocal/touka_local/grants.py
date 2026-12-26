@@ -201,6 +201,12 @@ def _closed_paths(grants: list[Grant]) -> list[str]:
     return [grant.path for grant in grants if grant.executable and not grant.network]
 
 
+def _must_be_gone(records: ExecRecords, path: str) -> None:
+    """「關掉上網」的記號真的沒有了；看不出來也算還在。"""
+    if records.network_closed(path) is not False:
+        raise Refused("io_error")
+
+
 class GrantBook:
     """開放名單。檔案壞掉就當作什麼都沒開放。"""
 
@@ -470,8 +476,7 @@ class GrantBook:
         try:
             if records is not None:
                 records.open_network(path)
-                if records.network_closed(path) is not False:
-                    raise Refused("io_error")
+                _must_be_gone(records, path)
             self._commit(grants, cages)
         except (OSError, Refused):
             # 名單上還關著的，記號補回去

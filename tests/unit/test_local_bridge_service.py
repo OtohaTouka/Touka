@@ -589,6 +589,63 @@ async def test_an_open_request_handed_over_is_unknown_on_timeout(
     assert (result.status, result.code) == ("error", module.CODE_RESULT_UNKNOWN)
 
 
+# --- 一整份工作區設定（ADR-0383） ---
+
+
+async def _poll_as(bridge: LocalBridge, version: str):
+    response = await bridge.poll(GENERATION, version, hold=0)
+    assert response is not None
+    return response
+
+
+@pytest.mark.asyncio
+async def test_settings_handed_over_are_unknown_on_timeout(
+    bridge: LocalBridge, clock: Clock
+) -> None:
+    """人在小幫手的視窗按的：Touka 不等了也不能說沒有改."""
+    await _poll_as(bridge, "0.19.0")
+    task = await _start(bridge, "request_workspace")
+    response = await _poll_as(bridge, "0.19.0")
+    assert response.job is not None
+    assert response.job.decide_within == module.WORKSPACE_DECISION_SECONDS
+    assert not bridge.confirm(response.job.id, GENERATION)
+    await _advance_online(bridge, clock, module.WORKSPACE_DECISION_SECONDS + 1)
+    assert not task.done()
+    rest = module.WORKSPACE_WAIT_SECONDS - module.WORKSPACE_DECISION_SECONDS
+    await _advance_online(bridge, clock, rest)
+    result = await _finish(task)
+    assert (result.status, result.code) == ("error", module.CODE_RESULT_UNKNOWN)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", ["0.18.0", "0.18.99", "1.0", "e2e"])
+async def test_settings_are_not_handed_to_an_older_helper(
+    bridge: LocalBridge, version: str
+) -> None:
+    """看的是正在輪詢的這一個；後面的工作照樣送，也不會叫它撤回一件沒看過的工作."""
+    await _poll_as(bridge, "0.19.0")
+    asked, reading = await _start(bridge, "request_workspace"), await _start(bridge)
+    response = await _poll_as(bridge, version)
+    assert response.job is not None
+    assert response.job.action == "read"
+    result = await _finish(asked)
+    assert (result.status, result.code) == ("error", module.CODE_HELPER_TOO_OLD)
+    assert (await _poll_as(bridge, version)).cancelled == []
+    assert bridge.deliver(response.job.id, GENERATION, OK)
+    await _finish(reading)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", ["0.19.0", "0.20.1", "1.0.0"])
+async def test_settings_reach_a_new_enough_helper(bridge: LocalBridge, version: str) -> None:
+    await _poll_as(bridge, version)
+    task = await _start(bridge, "request_workspace")
+    response = await _poll_as(bridge, version)
+    assert response.job is not None
+    assert bridge.deliver(response.job.id, GENERATION, OK)
+    assert await _finish(task) == OK
+
+
 @pytest.mark.asyncio
 async def test_an_open_request_never_handed_over_times_out_plainly(
     bridge: LocalBridge, clock: Clock

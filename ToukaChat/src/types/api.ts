@@ -7817,6 +7817,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/local-bridge/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Workspace
+         * @description 配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+         *
+         *     ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
+         */
+        post: operations["request_workspace_v1_local_bridge_workspaces_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/local-bridge/hello": {
         parameters: {
             query?: never;
@@ -8184,6 +8206,28 @@ export interface paths {
          * @description 配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。
          */
         post: operations["request_open_local_bridge_open_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Workspace
+         * @description 配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+         *
+         *     ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
+         */
+        post: operations["request_workspace_local_bridge_workspaces_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12485,7 +12529,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "run" | "run_output" | "run_stop" | "run_presence";
+            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "request_workspace" | "run" | "run_output" | "run_stop" | "run_presence";
             /** Args */
             args: {
                 [key: string]: unknown;
@@ -12630,6 +12674,7 @@ export interface components {
             revision: number;
             /** Folders */
             folders: components["schemas"]["LocalNetworkEntry"][];
+            workspace: components["schemas"]["LocalWorkspaceSeen"] | null;
         };
         /**
          * LocalOpenRequest
@@ -12994,6 +13039,49 @@ export interface components {
             shared: boolean;
             /** Missing Tools */
             missing_tools?: string[];
+        };
+        /**
+         * LocalWorkspaceRequest
+         * @description 設定頁送的一整份工作區設定（ADR-0383）。每一格都要說，少一格不能當成「否」。
+         *
+         *     路徑規則和現在比起來是不是變寬，都由小幫手判斷。
+         */
+        LocalWorkspaceRequest: {
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Executable */
+            executable: boolean;
+            /** Network */
+            network: boolean;
+            /** Python */
+            python: boolean;
+        };
+        /**
+         * LocalWorkspaceResult
+         * @description ``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**；``no_change``：本來就是這樣。
+         *
+         *     其他只有代碼，前端照代碼顯示。
+         */
+        LocalWorkspaceResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "accepted" | "no_change" | "refused" | "error";
+            /** Code */
+            code?: string | null;
+        };
+        /**
+         * LocalWorkspaceSeen
+         * @description 小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0383）。
+         */
+        LocalWorkspaceSeen: {
+            /** Job */
+            job: string;
+            /** Working */
+            working: boolean;
         };
         /**
          * LoginRequest
@@ -29462,6 +29550,39 @@ export interface operations {
             };
         };
     };
+    request_workspace_v1_local_bridge_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalWorkspaceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalWorkspaceResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     hello_v1_local_bridge_hello_post: {
         parameters: {
             query?: never;
@@ -30016,6 +30137,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalOpenResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_workspace_local_bridge_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalWorkspaceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalWorkspaceResult"];
                 };
             };
             /** @description Validation Error */

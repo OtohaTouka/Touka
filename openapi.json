@@ -19404,6 +19404,53 @@
         ]
       }
     },
+    "/v1/local-bridge/workspaces": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Request Workspace",
+        "description": "配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。\n\n``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。",
+        "operationId": "request_workspace_v1_local_bridge_workspaces_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalWorkspaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalWorkspaceResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/local-bridge/hello": {
       "post": {
         "tags": [
@@ -20224,6 +20271,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocalOpenResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/workspaces": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Request Workspace",
+        "description": "配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。\n\n``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。",
+        "operationId": "request_workspace_local_bridge_workspaces_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalWorkspaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalWorkspaceResult"
                 }
               }
             }
@@ -29817,6 +29911,7 @@
               "preview",
               "request_open",
               "revoke",
+              "request_workspace",
               "run",
               "run_output",
               "run_stop",
@@ -30200,6 +30295,16 @@
             "type": "array",
             "maxItems": 64,
             "title": "Folders"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalWorkspaceSeen"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -30208,7 +30313,8 @@
           "protocol",
           "instance",
           "revision",
-          "folders"
+          "folders",
+          "workspace"
         ],
         "title": "LocalNetworkReport",
         "description": "小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。"
@@ -31196,6 +31302,98 @@
         ],
         "title": "LocalSoulChoice",
         "description": "可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具."
+      },
+      "LocalWorkspaceRequest": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Path"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "executable": {
+            "type": "boolean",
+            "title": "Executable"
+          },
+          "network": {
+            "type": "boolean",
+            "title": "Network"
+          },
+          "python": {
+            "type": "boolean",
+            "title": "Python"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "writable",
+          "executable",
+          "network",
+          "python"
+        ],
+        "title": "LocalWorkspaceRequest",
+        "description": "設定頁送的一整份工作區設定（ADR-0383）。每一格都要說，少一格不能當成「否」。\n\n路徑規則和現在比起來是不是變寬，都由小幫手判斷。"
+      },
+      "LocalWorkspaceResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "no_change",
+              "refused",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "LocalWorkspaceResult",
+        "description": "``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**；``no_change``：本來就是這樣。\n\n其他只有代碼，前端照代碼顯示。"
+      },
+      "LocalWorkspaceSeen": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Job"
+          },
+          "working": {
+            "type": "boolean",
+            "title": "Working"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "working"
+        ],
+        "title": "LocalWorkspaceSeen",
+        "description": "小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0383）。"
       },
       "LoginRequest": {
         "properties": {

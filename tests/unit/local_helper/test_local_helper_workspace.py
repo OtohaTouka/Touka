@@ -150,6 +150,18 @@ def _job(args: dict[str, Any], *, job_id: str = "w1", decision: Decision | None 
 # --- 驗章 ---
 
 
+def test_the_stamp_matches_the_vector_touka_uses() -> None:
+    """固定測資和 ``test_local_bridge_signing.py`` 那份相同."""
+    args = {
+        "path": "相片/家 2026", "writable": True, "executable": True, "network": False,
+        "python": True, "souls": ["小明"],
+    }  # fmt: skip
+    digest = args_digest(args)
+    assert digest == "d9337be0f373580e0b46fb850bedef578d80f0cec6c803a1ac64ed6cd50b814a"
+    stamp = sign_workspace(bytes(range(32)), job_id="job-1", nonce="A" * 22, digest=digest)
+    assert stamp == "9a77aa3ae36b5ce87c48f498a92d995f1d9e6bb003702f9edfa979f1ef57df3c"
+
+
 @pytest.mark.parametrize("field", sorted(PROGRAMS))
 def test_changing_any_setting_breaks_the_stamp(desk: Desk, field: str) -> None:
     changed = {

@@ -95,6 +95,10 @@ APPROVED_IN_HELPER: Final = "The user pressed approve for this command in the lo
 # 人說了「不」：在視窗按了拒絕，或按了停止全部
 _A_NO: Final = frozenset({"run_rejected", "run_stopped"})
 _NOBODY_ANSWERED: Final = "run_no_answer"
+# 審查員以為不能上網才放行的，多帶這一格；小幫手看到其實可以上網就回這個代碼（ADR-0383）
+OFFLINE_FIELD: Final = "offline"
+OFFLINE_YES: Final = "yes"
+HELPER_SAYS_ONLINE: Final = "run_network_open"
 
 _TALK_FIRST: Final = "Stop sending commands in this turn. Tell the user where things stand."
 
@@ -295,6 +299,8 @@ async def _send(
         "conversation": command.conversation,
         "reasons": command.why,
     }
+    if command.reviewed_as_offline:
+        args[OFFLINE_FIELD] = OFFLINE_YES
     nonce, check = secrets.token_urlsafe(16), StartCheck(command, ctx)
     sign, sent = run_signer(key, args, nonce, command.decided_by), []
 
@@ -370,6 +376,8 @@ async def _did_not_start(
         return _UNKNOWN_START
     if check.run is not None and check.run.said_no:
         return _PRESSED_EARLY
+    if result.code == HELPER_SAYS_ONLINE:
+        return _NOT_STARTED[NETWORK_UNCLEAR]
     answers = answers_of(ctx)
     if result.code == _NOBODY_ANSWERED and answers is not None:
         answers.unanswered = True

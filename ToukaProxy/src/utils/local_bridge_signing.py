@@ -24,6 +24,7 @@ PAIRING_CODE_SEPARATOR: Final = "."
 ACT_PROPOSE: Final = "propose"
 ACT_REQUEST_OPEN: Final = "request_open"
 ACT_REVOKE: Final = "revoke"
+ACT_REQUEST_WORKSPACE: Final = "request_workspace"
 ACT_RUN: Final = "run"
 # 協議第 5 版：小幫手先確認對方是 Touka（打招呼），poll 回覆的原文蓋章。
 # 用配對鑰匙推導出的通道鑰匙蓋：打招呼沒驗證身分、誰都能叫 Touka 蓋任意隨機數，
@@ -140,9 +141,24 @@ def sign_revoke(key: bytes, *, job_id: str, nonce: str, name: str, path: str, ch
     )
 
 
-def args_digest(args: Mapping[str, str]) -> str:
-    """一件 ``run`` 全部內容的指紋（ADR-0353）。"""
+def args_digest(args: Mapping[str, object]) -> str:
+    """一件 ``run`` 或 ``request_workspace`` 全部內容的指紋（ADR-0353、ADR-0383）。"""
     return hashlib.sha256(_canonical(args)).hexdigest()
+
+
+def sign_workspace(key: bytes, *, job_id: str, nonce: str, digest: str) -> str:
+    """工作區設定的章（ADR-0383）：路徑、每一項設定、靈魂名單都在指紋裡。"""
+    return _sign(
+        key,
+        {
+            "act": ACT_REQUEST_WORKSPACE,
+            "by": DECIDED_BY_OPEN_REQUEST,
+            "digest": digest,
+            "job": job_id,
+            "nonce": nonce,
+            "shown": digest,
+        },
+    )
 
 
 def sign_run(key: bytes, *, job_id: str, nonce: str, digest: str, decided_by: str) -> str:

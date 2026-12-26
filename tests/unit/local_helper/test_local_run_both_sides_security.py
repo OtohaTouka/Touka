@@ -16,9 +16,11 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from src.main import app
+from src.models.identity import AgentIdentity
 from src.routers import local_bridge as router_module
 from src.services import local_execution as execution_module
 from src.services.hooks.stopping import stop_baseline
+from src.services.identity_router import get_verified_identity
 from src.services.local_execution import begin_local_turn
 from src.services.local_folder_access import by_name
 from src.services.local_folder_recheck import Taken, look_again
@@ -33,6 +35,7 @@ from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig, run_row
 from tests.support.project_in_use import PROJECT, add_chat, add_project, change, look_it_up
 from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
+from tests.unit.test_local_execution_security import reviewed as reviewed
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -192,6 +195,91 @@ async def test_closing_the_internet_reaches_touka(both: _Both) -> None:
     await until_told(False)
     await both.run(input=CODE)
     assert [one.network for one in both.helper.runs.started] == [True, False]
+
+
+async def test_the_internet_opened_after_the_review(
+    both: _Both, reviewed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """審查員以為不能上網才放行，之後人在小幫手打開了：小幫手自己就不跑，不靠 Touka 聽說了沒有."""
+    grants, bridge = both.helper.grants, both.rig.bridge
+    await asyncio.to_thread(grants.shrink, NAME, ARGS["path"], "no_network")
+    async with asyncio.timeout(5):
+        while by_name(bridge.folder_list().folders or [], NAME).network is not False:
+            await asyncio.sleep(TICK)
+    codes: list[str | None] = []
+    deliver = bridge.deliver
+
+    def noted(job_id: str, generation: int, result: Any) -> bool:
+        codes.append(result.code)
+        return deliver(job_id, generation, result)
+
+    async def opened() -> None:
+        await asyncio.to_thread(lambda: grants.widen(grants.seen(ARGS["path"])))
+
+    monkeypatch.setattr(bridge, "deliver", noted)
+    reviewed["during"] = opened
+    text = await both.run(input=CODE, mode="Auto")
+    assert reviewed["requests"][0].local.offline is True
+    assert both.helper.runs.started == []
+    assert codes == ["run_network_open"]
+    assert '"reason": "network_unclear"' in text
+    reviewed["during"] = None
+    await both.run(input=CODE, mode="Auto")
+    assert [one.network for one in both.helper.runs.started] == [True]
+
+
+async def test_settings_from_the_page_reach_the_window(
+    both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """設定頁送一整份設定：小幫手跳視窗，人按了同意，兩邊都知道是哪一件（ADR-0383）."""
+    service, place = both.helper.service, ARGS["path"].replace("ComfyUI", "Notes")
+    fs.add_dir(place)
+    person = AgentIdentity.for_role(PERSON, "admin", is_human=True)
+    monkeypatch.setitem(app.dependency_overrides, get_verified_identity, lambda: person)
+    seen: list[tuple[str, bool] | None] = []
+    take = both.rig.bridge.accept_network
+
+    def noted(generation: int, report: Any) -> None:
+        about = report.workspace
+        seen.append(None if about is None else (about.job, about.working))
+        take(generation, report)
+
+    monkeypatch.setattr(both.rig.bridge, "accept_network", noted)
+
+    async def until_told(what: tuple[str, bool]) -> None:
+        async with asyncio.timeout(5):
+            while what not in seen:
+                await asyncio.sleep(TICK)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost", follow_redirects=False
+    ) as page:
+
+        async def send(path: str, *, writable: bool) -> dict[str, Any]:
+            body = {"path": path, "writable": writable} | dict.fromkeys(
+                ("executable", "network", "python"), False
+            )
+            answer = await page.post(
+                "/v1/local-bridge/workspaces",
+                json=body,
+                headers={"Origin": "http://localhost:3001"},
+            )
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        asked = asyncio.create_task(send(place, writable=True))
+        async with asyncio.timeout(5):
+            while (now := service._gate.current) is None or not now.plan.openable:
+                await asyncio.sleep(TICK)
+        assert now.plan.path == place
+        both.helper.clock.now += 2
+        await asyncio.to_thread(service.approve_workspace, now.job_id, now.plan.digest)
+        assert await asked == {"status": "accepted", "code": None}
+        await until_told((now.job_id, True))
+        await asyncio.to_thread(lambda: both.helper.grants.add(place, writable=True))
+        service.opening_over(opened=True)
+        await until_told((now.job_id, False))
+        assert await send(place, writable=True) == {"status": "no_change", "code": None}
 
 
 async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:

@@ -83,6 +83,7 @@ _FRESH = _levels(
     "debug.debug_execute_tool", "debug.debug_reset",
     # 小幫手、開發者通道
     "local_bridge.create_pairing", "local_bridge.request_open", "local_bridge.add_folder_souls",
+    "local_bridge.request_workspace",
     "dev_channel.set_switch", "dev_channel.create_credential",
     # 舊的核准通道（只剩無人在場的非同步終端、技能安裝、建立能力）
     "terminal.approve_command",
