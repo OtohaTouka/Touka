@@ -100,6 +100,7 @@ def test_every_folder_that_runs_programs_says_souls_see_the_files(network) -> No
     # 關掉上網擋不住的那一條，兩種都要寫
     assert "靈魂看得到裡面檔案的名稱與內容" in text
     assert "經它自己的工具送出去" in text
+    assert ("關掉也擋不住這一條：" in text) == network
     lines = _about(replace(ASKED, network=network))
     assert "還不能跑程式，但靈魂看得到裡面的檔案" in lines
 

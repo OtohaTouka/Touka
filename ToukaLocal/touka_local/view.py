@@ -402,8 +402,8 @@ _EXEC_SEEN: Final = (
 )
 _EXEC_ONLINE: Final = (
     "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。"
-    f"{EXEC_ALSO_SENT}不需要的話，開放後在 Touka 設定頁關掉；"
-    f"關掉之後，{_EXEC_SEEN}"
+    f"{EXEC_ALSO_SENT}不需要的話，開放後在 Touka 設定頁關掉。"
+    f"關掉也擋不住這一條：{_EXEC_SEEN}"
 )
 _EXEC_OFFLINE: Final = (
     "開放後裡面的程式不能上網。要打開的話，之後在 Touka 的設定頁改，再到小幫手按同意。"

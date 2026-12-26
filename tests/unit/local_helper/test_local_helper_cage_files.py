@@ -697,7 +697,6 @@ def test_the_folder_itself_is_tried_again_too(seen) -> None:
     with seen.look() as view:
         assert view.read(NOTE, 100) == b"inside"
         seen.api.locked.add(_inside("sub\\note.txt"))
-        seen.slept.append = lambda seconds: list.append(seen.slept, seconds)
         for _ in range(6):
             with pytest.raises(InUse):
                 view.read(NOTE, 100)
@@ -712,5 +711,5 @@ def test_the_helper_is_put_together_so_that_souls_can_look() -> None:
         for node in ast.walk(ast.parse(source))
         if isinstance(node, ast.Call) and ast.unparse(node.func) == "Operations"
     ]
-    assert [words["look"] for words in made] == ["partial(look_at, cage_api)"]
-    assert "from functools import partial\n" in source
+    assert [words["look"] for words in made] == ["lambda cage, path: look_at(cage_api, cage, path)"]
+    assert "from touka_local.cage_files import look_at, look_inside\n" in source

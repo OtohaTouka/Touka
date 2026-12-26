@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ctypes
 import os
-import struct
 from contextlib import contextmanager
 from ctypes import wintypes
 from itertools import islice
@@ -145,8 +144,9 @@ def _names_in(block: bytes) -> Iterator[str]:
     """一塊清單裡的名稱，不含自己與上一層。"""
     at = 0
     while True:
-        (following,) = struct.unpack_from("<I", block, at)
-        (length,) = struct.unpack_from("<I", block, at + _NAME_LENGTH_AT)
+        following = int.from_bytes(block[at : at + 4], "little")
+        length_at = at + _NAME_LENGTH_AT
+        length = int.from_bytes(block[length_at : length_at + 4], "little")
         start = at + _NAME_AT
         name = block[start : start + length].decode("utf-16-le", "surrogatepass")
         if name not in {".", ".."}:

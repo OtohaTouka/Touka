@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 import tkinter as tk
-from functools import partial
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
@@ -1874,7 +1873,7 @@ def main() -> int:
         trash=winapi.RecycleBin(),
         clock=time.monotonic,
         journal_dir=helper_dir / "journal",
-        look=partial(look_at, cage_api),
+        look=lambda cage, path: look_at(cage_api, cage, path),
     )
     gate = ApprovalGate(clock=time.monotonic)
     client = _make_client(settings, switches.decision_key())
