@@ -1,4 +1,4 @@
-"""一段家對話的一生：聊、改寫、重新產生、插在中間、剪、換家、換回來（ADR-0302 修訂）.
+"""一段家對話的一生：聊、改寫、重新產生、插在中間、切換版本、剪、切分、換家、換回來（ADR-0302）.
 
 樹照畫面與後端接節點的方式長；剪裁與換家跑真的程式，存進 ``directory`` 裡真的舊對話庫。``cut`` 是
 測試自己另外記的「剪掉過的主幹」（由舊到新），不從樹或資料庫推回來：拿它當正確答案。
@@ -21,7 +21,8 @@ from src.services import earlier_messages, home_handover
 from src.services import sliding_window_service as sliding
 from src.services.sliding_window_service import SlidingWindowService
 from src.utils.async_db import SessionSnapshot
-from src.utils.history_manager import TreeMessageManager
+from src.utils.history_manager import TreeMessageManager, archived_node
+from src.utils.tree_cut import cut_tree
 
 from tests.support.session_scope import A
 
@@ -72,9 +73,12 @@ class _Saved:
     def require_scope(self, *_: Any) -> None:
         """這段對話就是這個靈魂的."""
 
-    async def conditional_save_session(self, _sid, _revision, changes, _identity, **_: Any) -> Any:
+    async def conditional_save_session(
+        self, _sid, _revision, changes, _identity, *, after_write, **_: Any
+    ) -> Any:
         if not self._saved:
             return UnknownResult(status="unknown", error_code=1302)
+        self._talk.cuts.insert(0, after_write.keywords["seg"].dedupe_key)
         self._talk.tree = changes.messages
         return SavedResult(status="saved", representation="full", revision="after")
 
@@ -88,9 +92,12 @@ class HomeTalk:
         self.tree = TreeMessageManager.create_empty_tree()
         self.line: list[str] = []
         self.cut: list[str] = []
+        self.cuts: list[str] = []  # 剪裁寫進前情的「剪到哪一則」，由新到舊
+        self.unrecorded: set[str] = set()  # 切分搬走的：沒有記「剪到哪一則」
         self.stored: set[str] = set()  # 曾經存進舊對話庫的
         # 有個地方只能猜，會多出幾則沒走的分支：剪掉的最後一則早就存過、或是晚到與重新產生的回覆；
-        # 或是先存過主線，換家才存到重新產生之前的那則（看起來和晚到的一樣）
+        # 或是先存過主線，換家才存到重新產生之前的那則（看起來和晚到的一樣）；
+        # 或是存過的晚到的回覆屬於切走的那條，走的這條又接在同一則底下
         self.guessed = False
         self._second: set[str] = set()  # 晚到與重新產生的回覆
         self._again = False
@@ -147,6 +154,10 @@ class HomeTalk:
         while below := nodes[self.line[-1]].get("childrenIds"):
             self.line.append(below[0])
         self.tree["currentId"] = self.line[-1]
+        self._note_stray_replies()
+
+    def _note_stray_replies(self) -> None:
+        self.guessed |= not self._second & self.stored <= {*self.line, *self.cut}
 
     def slip_in(self, name: str, question: str, **fields: Any) -> None:
         """這一則的回覆晚到，後面已經有訊息：照後端的做法插在中間（ADR-0372）."""
@@ -189,12 +200,28 @@ class HomeTalk:
             self.guessed |= self.cut[-1] not in added or self.cut[-1] in self._second
         return trimmed
 
+    def split(self, keep: int = 1) -> bool:
+        """「切分並匯出」照網頁的做法：只留最後 ``keep`` 輪，走過的存整則；分支不留，不寫前情."""
+        config = SlidingWindowConfig(enabled=True, target_floor_pct=0, min_keep_pairs=keep)
+        path = TreeMessageManager.get_linear_path(self.tree)
+        moved, _ = SlidingWindowService().compute_split_by_tokens(path, "", 10, config)
+        if moved:
+            self.import_messages([archived_node(node, "split") for node in moved])
+            self.tree = cut_tree(self.tree, len(moved), keep_branches=False).kept
+            self.unrecorded |= set(self.line[: len(moved)])
+            self.stored |= self.unrecorded
+            self.cut += self.line[: len(moved)]
+            self.line = self.line[len(moved) :]
+            self.guessed = True
+        return bool(moved)
+
     async def hand_over(self) -> None:
         """換家：整棵樹存進舊對話庫（含沒走的分支），對話本身不動."""
         run = SimpleNamespace(identity=A, disturbed=lambda: False)
         await home_handover._archive_old_home(run, 1, self.session())
         self.stored |= set(self.tree["messages"])
         self.guessed |= self._again
+        self._note_stray_replies()
 
     def import_messages(self, messages: list[dict[str, Any]], session_id: str = HOME) -> None:
         """使用者自己匯入的，或別段對話存的."""
@@ -209,5 +236,5 @@ class HomeTalk:
     def trunk(self) -> list[str]:
         """畫面往上滑會看到的列編號，由新到舊."""
         return earlier_messages.trimmed_trunk(
-            self.store.session_links(HOME), list(self.tree["messages"])
+            self.store.session_links(HOME), list(self.tree["messages"]), self.cuts
         )

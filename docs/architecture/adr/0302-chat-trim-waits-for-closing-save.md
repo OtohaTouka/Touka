@@ -6,7 +6,7 @@
 - 修訂：2026-12-26：剪掉的往上滑還看得到，取代「取捨與影響」第一條，見文末。
 - 修訂：ADR-0264（2026-12-26 修訂）：剪裁留下掛在保留範圍底下的分支，決定 3 的形狀與接法跟著改。ADR-0319（2026-11-17，PR 2）：後端文字版存檔帶工具步驟，沒有文字但有步驟的一輪也存（原本略過、回 `no_text`），畫面的收尾保存照舊整個覆蓋。ADR-0313（2026-11-15）：接不上剪裁、存檔又有別人的內容時，「僅重試保存」不再整棵寫回，改給「改用存檔內容」。
 - 相關：ADR-0231（對話保存的版本與恢復，本 ADR 修訂它的第 6、8、10 點）、ADR-0092（滑動視窗剪裁）、ADR-0301（家標記不算進版本）、ADR-0276（換綁靈魂）、ADR-0295（實際驗證）。修訂的部分：ADR-0264（存整則、沒走的分支另外放）、ADR-0305（前情）、ADR-0307（換家存整棵樹）、ADR-0372（晚到的回覆插在中間）。
-- 影響範圍：`ToukaProxy/src/services/chat_trim_wait.py`・`src/services/dispatcher.py`・`src/services/sliding_window_service.py`・`src/services/stream_buffer_service.py`・`src/routers/ui_sessions.py`＋`ToukaChat/src/lib/trim_graft.ts`・`src/lib/providers/SessionListProvider.tsx`＋`tests/fixtures/sliding_window_trim.json`。修訂的部分：`ToukaProxy/src/routers/earlier_messages.py`・`src/services/earlier_messages.py`・`src/models/earlier_messages.py`・`src/utils/interjection_notes.py`・`src/utils/async_db.py`＋`ToukaMemory/src/memory_server/services/legacy_store.py`＋`ToukaChat/src/hooks/useEarlierMessages.ts`・`src/hooks/useMessageNavigation.ts`・`src/lib/chat/earlierMessages.ts`・`src/components/chat/`（`ChatArea.tsx`・`MessageFrame.tsx`・`HistoryDivider.tsx`・`EarlierStatus.tsx`・`ConversationBanners.tsx`・`PastMessageContext.ts`）。
+- 影響範圍：`ToukaProxy/src/services/chat_trim_wait.py`・`src/services/dispatcher.py`・`src/services/sliding_window_service.py`・`src/services/stream_buffer_service.py`・`src/routers/ui_sessions.py`＋`ToukaChat/src/lib/trim_graft.ts`・`src/lib/providers/SessionListProvider.tsx`＋`tests/fixtures/sliding_window_trim.json`。修訂的部分：`ToukaProxy/src/routers/earlier_messages.py`・`src/services/earlier_messages.py`・`src/models/earlier_messages.py`・`src/utils/interjection_notes.py`・`src/utils/soul_prelude_db.py`・`src/utils/async_db.py`＋`ToukaMemory/src/memory_server/services/legacy_store.py`＋`ToukaChat/src/hooks/useEarlierMessages.ts`・`src/hooks/useMessageNavigation.ts`・`src/lib/chat/earlierMessages.ts`・`src/components/chat/`（`ChatArea.tsx`・`MessageFrame.tsx`・`HistoryDivider.tsx`・`EarlierStatus.tsx`・`ConversationBanners.tsx`・`PastMessageContext.ts`）。
 
 ## 背景
 
@@ -70,12 +70,13 @@
 
 1. **只給人看。** 對話存檔仍然只有要送給模型的那一段。較早的只在畫面的狀態裡（`useEarlierMessages`），不進 `history`：不存檔、不送給模型、不算用量與回合數、不進成品區。清單、訊息導覽列、捲動看「已經拿到的較早＋現在」。
 2. **只有家和以前的家會問**，開著不動不多問：離清單頂端 5 則以內才拿一頁（最多 30 則、合計約 2 MB，至少一則；對話很短、不滿一個畫面時一打開就算；前一段對話停在頂端附近（包括很短的）時切過來，也會先拿一頁），一次一頁，沒有了就不再問。其他對話不多一個請求，畫面也不變。
-3. **端點** `GET /v1/ui/sessions/{id}/earlier-messages`：和打開這段對話同一條權限，而且要是真人，靈魂的身分一律拒絕。先讀對話存檔、再讀舊對話庫：剛好在剪的時候最多重複（畫面會略過），不會漏。讀不到（資料庫忙或壞了、正在還原、前情讀不到<!-- TODO-SEAM -->）是可以重試的錯誤，不回空的一頁；空的一頁只代表真的沒有了。
+3. **端點** `GET /v1/ui/sessions/{id}/earlier-messages`：和打開這段對話同一條權限，而且要是真人，靈魂的身分一律拒絕。先讀對話存檔，再讀前情與舊對話庫：剛好在剪的時候最多重複（畫面會略過），不會漏。讀不到（資料庫忙或壞了、正在還原、前情讀不到）是可以重試的錯誤，不回空的一頁；空的一頁只代表真的沒有了。
 4. **挑哪幾則**（`trimmed_trunk`）。舊對話庫只新增，同一段對話在裡面可能有剪了好幾次的、以前只存文字的、存了但那次沒剪成的、換家時整棵樹存過的（含沒走的分支）、內容不同而另存的版本。
    - 剪裁搬走的「沒走的分支」在另一個對話編號（`<對話編號>~branches`，[ADR-0264](0264-conversation-time-and-legacy-archive.md)），這裡只讀原編號，不會混進來。
    - 每一則照它記下的上一則往回走；晚到、插在兩則中間的回覆（[ADR-0372](0372-turn-limits-and-spend-cap.md)）排在那兩則中間。
-   - 每一批剪裁的交界照剪裁自己記的接：剪家時寫進前情（[ADR-0305](0305-soul-prelude-mainline.md)）的那一段，`dedupe_key` 就是剪到的最後一則。<!-- TODO-SEAM：照前情記的地方接，程式補上後拿掉這個標記 -->
-   - 沒有這一筆的（ADR-0305 之前剪的、「切分並匯出」搬走的）照寫入的先後接，跳過沒走的分支。
+   - 每一批剪裁的交界照剪裁自己記的接：剪家時寫進前情（[ADR-0305](0305-soul-prelude-mainline.md)）的那一段，`dedupe_key` 就是剪到的最後一則。這一則和它往上接得到的都確定走過；接在它們中間的是沒走的分支，跳過。
+   - 查剪到哪一則只認對話編號，不看是哪個靈魂、範圍版本，也不看有沒有被合併：還原備份（範圍版本變 0）或前情合併之後，剪到的地方還是同一則。只拿編號，不拿前情的內容；誰看得到在決定 3 已經擋過。
+   - 沒有這一筆的（ADR-0305 之前剪的、網頁的「切分並匯出」搬走的）照寫入的先後接，跳過沒走的分支；直接接在剪到的那一則底下的，可能是之後切分搬走的，留著。
    - 定不下來時寧可多一則，不可漏。
 5. **開著的對話剛好被剪**，比較前後兩份的第一則：舊的第一則還在對話裡，不動；新的第一則本來就在畫面上（看目前顯示的那條線，不看樹裡有沒有：樹裡也有沒走的分支），把它前面那幾則直接從手上這一份留下來，和新內容同一次更新，正在看的位置不動；都不是（分頁放了很久、中間剪了不只一次），清掉重新往上拿，不硬接，硬接會無聲少一段。
 6. **捲動**：清單頂端不能有東西（多一個間隔，往上載入時正在看的那則就會跳開），所以家對話的專案與「模型離線」橫幅移到清單上方。上面多了幾則就把 `firstItemIndex` 減幾則，換對話不歸零。則數和最後一則都換了才捲到最底，剪裁與多一頁都不捲。
@@ -98,7 +99,8 @@
 
 - 這次更新之前剪掉的只有文字，圖片與步驟找不回來。以前換家存的那一批沒有記號，可能多一行「只留下文字」，內容仍然有什麼就顯示什麼。只有還在對話裡、之後又被系統存一次的同一則，才會補成整則（ADR-0264）。
 - 往上只看得到走過的那一條。剪裁時沒走的分支收在 `~branches`，靈魂查得到，畫面上沒有地方看；「切分並匯出」和更新之前剪的，沒走的分支沒有留（ADR-0264）。
-- 沒有「剪到哪一則」可以照的那幾批（ADR-0305 之前剪的、「切分並匯出」搬走的），兩條分支都存過、又切回較早那一條時，可能挑到另一條分支。<!-- TODO-SEAM：補上之前，照前情剪的那幾批也有同樣的情況 -->
+- 沒有「剪到哪一則」可以照的那幾批（ADR-0305 之前剪的、網頁的「切分並匯出」搬走的），兩條分支都存過（例如換過家）、又切回較早那一條時，自己走過的那條可能少掉幾則、換成另一條的：這裡只看編號、上一則與寫入先後，看不出走的是哪一條。2026-12-26 起切分搬走的有 `archived_cut: "split"` 記號（[ADR-0264](0264-conversation-time-and-legacy-archive.md)），這裡沒有拿來判斷。剪裁有記的那幾批分得出來，不受影響。
+- 兩條分支都存過、沒走的那條剛好從剪到的那一則分出去時，可能多列沒走的那幾則：照先後看和之後切分搬走的一樣，寧可多不可漏。
 - 匯出再匯入成另一段對話的，往上那段的先後可能不對，不會少。
 - 剪裁做到一半被打斷、之後又刪掉那一則的，可能再出現在上面。刪掉整段對話、又用同一個編號重建的，會看到以前那段的。兩種都極少見。
 - 開著的頁面不會自己知道剛剛被剪了：下一次存檔，或離開再回到這個分頁時才換上。
@@ -112,6 +114,6 @@
 
 ### 驗證
 
-- pytest：`test_earlier_messages_trunk.py`（真的剪裁、真的換家、真的舊對話庫：剪好幾次、插在中間、沒走的分支、只有文字、存了沒剪成、改寫過、翻頁、隨機操作，含切換版本後再剪、有分支的家被剪）、`test_earlier_messages_security.py`（誰看得到、讀不到不當成沒有、一頁的大小、插話不顯示兩次、送給模型的內容不變）。
+- pytest：`test_earlier_messages_trunk.py`（真的剪裁、真的換家、真的舊對話庫：剪好幾次、插在中間、沒走的分支、只有文字、存了沒剪成、改寫過、翻頁、切回較早的分支再剪、剪了又切分；固定種子的隨機操作，含切換版本、切分、有分支的家被剪）、`test_earlier_messages_security.py`（誰看得到、讀不到不當成沒有、前情被合併或失效後照樣算、一頁的大小、插話不顯示兩次、送給模型的內容不變）。
 - vitest：`earlierMessages.test.ts`、`useEarlierMessages.test.tsx`、`ChatArea.homeHistory.test.tsx`（同一則剪之前與之後畫出來一樣）、`ChatArea.homeSend.test.tsx`（存的與送的都沒有較早的）、`MessageFrame.test.tsx`、`HistoryDivider.test.tsx`、`EarlierStatus.test.tsx`、`ConversationBanners.test.tsx`。
 - 實際驗證 `home-history.spec.ts`：剪過之後往上滑看得到原文、圖片與步驟，再送一則模型沒有收到，重新整理後還在，對剪掉的按的讚也在；剪的那一刻、慢慢往上滑、改過視窗寬度又放慢處理器時，正在看的位置不動。`hooks-lifecycle.spec.ts` 的「剪裁（聊天）」也往上滑看一次。

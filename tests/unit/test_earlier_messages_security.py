@@ -437,9 +437,10 @@ async def test_a_message_that_vanished_between_the_two_reads_is_an_error(trimmed
     _fails(await _get())
 
 
-async def test_an_unreadable_conversation_is_an_error(trimmed):
+@pytest.mark.parametrize("table", ["user_sessions", "soul_prelude_segments"])
+async def test_an_unreadable_conversation_or_prelude_is_an_error(trimmed, table):
     async with async_db.get_async_db() as db:
-        await db.execute("DROP TABLE user_sessions")
+        await db.execute(f"DROP TABLE {table}")
         await db.commit()
     _fails(await _get())
 
@@ -503,6 +504,39 @@ async def test_a_trim_in_the_middle_repeats_at_most(trimmed, monkeypatch):
     assert [*page, *on_screen] == [f"n{i}" for i in range(1, 15)]
     # 換上剪好的對話之後再問：剪掉的都在
     assert _ids(await _get(before="n13")) == [f"n{i}" for i in range(1, 13)]
+
+
+async def test_the_place_a_trim_recorded_decides_the_branch(talk, monkeypatch):
+    """兩條都存過、切回較早的那條再剪：照剪裁寫進前情的那一筆接，不是照哪條後來才存."""
+
+    async def note(*rows: tuple[str, str, str]) -> None:
+        async with async_db.get_async_db() as db:
+            await db.executemany(
+                "INSERT INTO soul_prelude_segments (agent_id, kind, source_session, dedupe_key, "
+                "content, created_at) VALUES ('any-soul', ?, ?, ?, 'x', 1)",
+                rows,
+            )
+            await db.commit()
+
+    await note(("home_trim", HOME, "n2"))  # 更早剪過一次
+    talk.say(*(f"n{i}" for i in range(1, 9)))
+    talk.rewrite("n3", "e3")
+    talk.say(*(f"e{i}" for i in range(4, 9)))
+    await talk.hand_over()
+    talk.switch("n3")
+    talk.say("n9", "n10")
+    await _publish(talk)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _model: 10)
+    assert await _really_trim()
+    walked = [f"n{i}" for i in range(1, 9)]
+    assert _ids(await _get()) == walked
+    async with async_db.get_async_db() as db:
+        # 之後被合併、還原備份後範圍版本變 0：照樣算
+        await db.execute("UPDATE soul_prelude_segments SET scope_version = 0, merged_into = 9")
+        await db.commit()
+    # 別段對話的、別的種類的不算
+    await note(("home_trim", "elsewhere", "e8"), ("home_retired", HOME, "e8"))
+    assert _ids(await _get()) == walked
 
 
 async def test_reading_does_not_hold_up_everything_else(trimmed, monkeypatch):
