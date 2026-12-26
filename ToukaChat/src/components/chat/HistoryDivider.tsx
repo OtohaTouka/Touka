@@ -18,9 +18,9 @@ export function HistoryDivider({ name, hint, className }: HistoryDividerProps) {
   const full = hint ? `${text} · ${hint}` : text;
   return (
     <div role="separator" aria-label={full} title={full}
-      className={cn('flex items-center gap-2 text-xs text-muted-foreground', className)}>
+      className={cn('flex w-full items-center gap-2 text-xs text-muted-foreground', className)}>
       <span className="h-px min-w-4 flex-1 bg-border" />
-      <span className="truncate leading-none">
+      <span className="truncate leading-4">
         {text}{hint && <span className="hidden sm:inline"> · {hint}</span>}
       </span>
       <span className="h-px min-w-4 flex-1 bg-border" />

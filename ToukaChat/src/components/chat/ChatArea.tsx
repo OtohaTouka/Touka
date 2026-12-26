@@ -332,7 +332,7 @@ export function ChatArea({
       <SessionPersistenceNotice key={activeSessionId} sessionId={activeSessionId} />
       <SessionUpdatedNotice key={`updated-${activeSessionId}`} sessionId={activeSessionId} />
       <IncognitoHookNotice key={activeSessionId} sessionId={activeSessionId} recheckKey={isSending} />
-      {keepsPast && (currentProject || isModelOffline) && <div className="flex flex-col gap-4 pt-4">{banners}</div>}
+      {keepsPast && (currentProject || isModelOffline) && <div className="flex flex-col gap-4 py-4">{banners}</div>}
       {/* 訊息捲動區：導覽列以它為定位基準，不會壓到下方輸入區 */}
       <div ref={messageAreaRef} className="relative flex-1 min-h-0">
       <RunningSubagentsScope sessionId={activeSessionId || ''}>

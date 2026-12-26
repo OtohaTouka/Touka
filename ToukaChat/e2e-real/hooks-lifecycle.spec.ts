@@ -38,6 +38,7 @@ import {
   expectCleanPayload,
   lastToolResultForModel,
 } from "./lib/hook_checks";
+import { scrollTop, wheelUntil } from "./lib/history";
 import { HANG_MS, HOOK_FORM_ANSWER, SUBAGENT_CONTEXT, hookUrl } from "./lib/hook_sink";
 import { ensureMcpConnected } from "./lib/mcp";
 import {
@@ -50,6 +51,7 @@ import {
   loginInBrowser,
   openChat,
   openHooksTab,
+  reloadAndSettle,
   saveHooks,
   selectSoul,
   sendMessage,
@@ -158,6 +160,8 @@ async function expectTrimmedAndChatting(page: Page, summariesBefore: number, sou
   await sendAndWaitForModel(page, "剪裁之後的訊息");
   await expectNoSaveNotice(page);
 }
+
+const toTheTop = (page: Page) => wheelUntil(page, async () => (await scrollTop(page)) <= 0);
 
 /** 走到設定頁，看執行紀錄裡有這些 hook。背景事件要等它跑完才有紀錄。 */
 async function expectRunRows(
@@ -342,9 +346,11 @@ test("剪裁（聊天）：PreCompact 卡住時聊天不受影響，剪裁真的
     const pre = await expectBackgroundHook("PreCompact");
     expect(pre.payload.trigger).toBe("auto");
 
-    // PreCompact 還卡著，聊天照常；上方的舊訊息在下一則存好後從畫面消失（Owner 11/06 同意）
+    // PreCompact 還卡著，聊天照常；下一則存好後對話裡只剩留下的，剪掉的往上滑還看得到（ADR-0302 修訂 2026-12-26）
     await expectTrimmedAndChatting(page, summaries);
     expect(Date.now() - pre.receivedAt).toBeLessThan(NOT_WAITING_LIMIT_MS);
+    await toTheTop(page);
+    await expect(page.getByText(LONG_MESSAGE, { exact: true })).toBeVisible();
     await shot(page, info, "chat-after-trim");
     await expectRunRows(page, info, ["e2e-pre-compact"], HUNG_RUN_TIMEOUT_MS);
   } finally {
@@ -385,12 +391,29 @@ test("剪裁（聊天）：剪掉的整則存進舊對話庫，圖片和工具�
     }
 
     const calls = (await modelCalls()).length;
+    const expectModelWithoutThem = async () => {
+      const after = JSON.stringify((await modelCalls()).slice(calls));
+      expect(after).not.toContain(missionRequest());
+      expect(after).not.toContain(RED_1X1);
+    };
     await sendAndWaitForModel(page, "剪裁之後的訊息");
-    const after = JSON.stringify((await modelCalls()).slice(calls));
-    expect(after).not.toContain(missionRequest());
-    expect(after).not.toContain(RED_1X1);
+    await expectModelWithoutThem();
     await expectNoSaveNotice(page);
+
+    // 往上滑還看得到，圖片和工具步驟都在；看過之後再送一則，模型一樣沒有收到；重新整理也還在
+    const expectSeenAbove = async () => {
+      await toTheTop(page);
+      await expect(page.getByAltText("Uploaded")).toBeVisible();
+      await expect(page.getByText(missionRequest(), { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "已調用 1 個工具：mission_tools" })).toBeVisible();
+    };
+    await expectSeenAbove();
     await shot(page, info, "kept-whole");
+    await sendAndWaitForModel(page, "看過以前的之後再送");
+    await expectModelWithoutThem();
+    await expectNoSaveNotice(page);
+    await reloadAndSettle(page);
+    await expectSeenAbove();
   } finally {
     await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
   }

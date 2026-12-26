@@ -112,6 +112,7 @@ tests/
 | `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
+| `ToukaChat/e2e-real/home-history.spec.ts` | 實際驗證（ADR-0302 2026-12-26 修訂）：家對話剪過之後，往上滑看得到剪掉的原文、圖片與工具步驟，只能看，再送一則模型收不到，重新整理後還在；剪的那一刻、往上載入、慢慢滑時正在看的那則不動；分頁放著時剪了好幾次也不漏；拿不到可以再試；以前只存文字的寫清楚；一般對話不往上問；細線在長名字、緊湊版面、手機寬度、深淺色都放得下（量捲動的工具在 `lib/history.ts`） |
 | `ToukaChat/e2e-real/model-list-login.spec.ts` | 實際驗證（ADR-0034 2026-12-26 修訂）：登入頁直接打模型清單看不到靈魂與自訂模型；登入、重新整理、登出換帳號後選單完整、選好的靈魂不變；登入卡失效時自動續期重讀 |
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁；管理員關掉自己註冊後，開著的舊表單送不出去、按「Login」回登入頁和重新整理後都改說找管理員，用鍵盤按開關焦點不會掉（ADR-0381） |
 | `ToukaChat/e2e-real/password-tries.spec.ts` | 實際驗證（ADR-0380）：改密碼連錯 10 次後，畫面說怎麼繼續、人還在設定頁沒有被登出；照它說的登出再登入，馬上能改 |
