@@ -474,10 +474,11 @@ class GrantBook:
         return wider
 
     def _commit_online(self, path: str, grants: list[Grant], cages: list[Cage]) -> None:
-        """存一份讓 ``path`` 可以上網的名單。存好之前，每一步失敗或當機，重開後都還是關著的。
+        """存一份讓 ``path`` 可以上網的名單。存好之前失敗或當機，重開後都還是關著的。
 
         「關掉上網」的記號壓過名單檔，所以先拿掉記號才存；拿掉之前，名單檔要已經寫著不能上網，或者
-        還沒有這一筆（那時當機，記號會不見，但也沒有開放）。看不出有沒有記號就不動它。
+        還沒有這一筆（那時當機，記號會不見，但也沒有開放）。看不出有沒有記號就不動它。名單換到一半、
+        記號又補不回去的例外，寫在 ADR-0383 的限制。
         """
         records = self._exec_records
         if self._list_unsaved:
