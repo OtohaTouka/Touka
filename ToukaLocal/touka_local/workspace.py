@@ -22,6 +22,9 @@ from touka_local.protocol import (
 from touka_local.signing import args_digest, workspace_signature_ok
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from touka_local.executable_scan import ScanResult
     from touka_local.grants import Grant, GrantBook
     from touka_local.protocol import Job
 
@@ -131,6 +134,25 @@ def what_to_do(asked: WorkspaceRequest, grant: Grant | None, *, usable: bool) ->
     if grant.executable:
         return WIDEN if asked.network and not grant.network else NO_CHANGE
     return WIDEN if asked.writable and not grant.writable else NO_CHANGE
+
+
+def without_ours(scan: ScanResult, placed: Callable[..., bool]) -> ScanResult:
+    """拿掉小幫手自己剛放進去的 Python，剩下的才要人看。``placed`` 是 ``Starter.placed``。
+
+    只給人看的少了；開放時照樣拿整份比。
+    """
+    return replace(
+        scan,
+        auto_run=tuple(i for i in scan.auto_run if i.opened or not placed(i.rel, i.sha256)),
+        secrets=tuple(rel for rel in scan.secrets if not placed(rel)),
+        special_acl=tuple(rel for rel in scan.special_acl if not placed(rel)),
+        odd_names=tuple(rel for rel in scan.odd_names if not placed(rel)),
+    )
+
+
+def has_something(scan: ScanResult) -> bool:
+    """四類裡有任何一項：要列給人看、再按一次。"""
+    return any((scan.auto_run, scan.secrets, scan.special_acl, scan.odd_names))
 
 
 def look_at_place(asked: WorkspaceRequest, grants: GrantBook) -> WorkspaceRequest:

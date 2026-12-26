@@ -138,6 +138,14 @@ class Starter:
         self._made[rel] = hashlib.sha256(data).hexdigest()
         self._fs.create_new(str(to / rel), data)
 
+    def placed(self, rel: str, sha256: str = "") -> bool:
+        """檢查結果裡的這一項是不是自己剛放的；``sha256`` 有給就連內容一起比。"""
+        top, _, inside = rel.replace("\\", "/").partition("/")
+        if top != PYTHON_FOLDER or not self._made:
+            return False
+        made = self._made.get(inside) if inside else ""
+        return made is not None and sha256 in ("", made)
+
     def check(self, cancelled: Callable[[], bool]) -> None:
         """設好權限之後再看一次：一個不多、一個不少、內容都一樣。"""
         found: dict[str, str] = {}

@@ -10,6 +10,7 @@ from tkinter import ttk
 from typing import TYPE_CHECKING, Final
 
 from touka_local.folder_text import folder_text
+from touka_local.widgets import WARNING_COLOR
 
 if TYPE_CHECKING:
     import tkinter as tk
@@ -24,7 +25,6 @@ _WORKING_LABEL: Final = "檢查中……"
 _COPIED: Final = (
     "指令複製好了。貼到用系統管理員身分開的 Windows PowerShell，按 Enter，等它跑完再關。"
 )
-_WARNING_COLOR: Final = "#b00020"
 
 
 class FolderPanel:
@@ -65,7 +65,7 @@ class FolderPanel:
         self._show(text is not None)
         if text is None:
             return
-        self.label.configure(text=text, foreground=_WARNING_COLOR if loud else "")
+        self.label.configure(text=text, foreground=WARNING_COLOR if loud else "")
         self.copy.configure(state="normal" if verdict.command is not None else "disabled")
         working = self._watch.working
         self.again.configure(

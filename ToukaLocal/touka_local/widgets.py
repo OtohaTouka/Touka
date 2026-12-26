@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
+from typing import Final
+
+WARNING_COLOR: Final = "#b00020"
 
 
 def scrolled_text(holder: ttk.Frame, *, height: int = 24, text: str = "") -> tk.Text:

@@ -25,7 +25,7 @@ from touka_local.cage_launch_api import WindowsLaunchApi
 from touka_local.cage_sweep import sweep
 from touka_local.cage_sweep_api import WindowsSweepApi
 from touka_local.cage_watch import AwakeClock, CageWatch, DriveWatch
-from touka_local.cages import MAKING, CageKeeper, OpenStopped, cage_is_ready
+from touka_local.cages import MAKING, CageKeeper, cage_is_ready
 from touka_local.connection import ToukaClient, check_port
 from touka_local.display import (
     TREE_ROW_PADDING,
@@ -36,7 +36,6 @@ from touka_local.display import (
 from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations, LocationSources
 from touka_local.exec_records import ExecRecords, RecordsUnreadable
-from touka_local.executable_scan import JOB_RUNNING, ScanJob
 from touka_local.folder_panel import FolderPanel
 from touka_local.fsops import RealFs, is_link
 from touka_local.grants import GrantBook
@@ -66,8 +65,9 @@ from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLo
 from touka_local.run_request import RUN_ASKING, RUN_STARTED
 from touka_local.run_text import run_notice_text
 from touka_local.run_until import RunUntil
-from touka_local.run_window import RunRequestWindow
+from touka_local.run_window import ReadFirstWindow, RunRequestWindow
 from touka_local.runs import Runs, RunTools
+from touka_local.scan_window import ExecScanWindow, FolderOpener, add_plain
 from touka_local.service import (
     CLOSE_BLOCKED,
     CLOSE_NOW,
@@ -99,15 +99,11 @@ from touka_local.view import (
     APPROVAL_COLUMNS,
     APPROVAL_WINDOW_WIDTH,
     EXEC_CLOSE_WARNING,
-    EXEC_CONFIRM_LABEL,
     EXEC_INTERRUPTED,
     EXEC_LEFT_NOTICE,
     EXEC_LEFT_TITLE,
     EXEC_NAME_LABEL,
     EXEC_NAME_TITLE,
-    EXEC_SCAN_TITLE,
-    EXEC_SCAN_TITLE_PLAIN,
-    EXEC_STOPPING,
     LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
     OPEN_ACKNOWLEDGE,
@@ -120,18 +116,21 @@ from touka_local.view import (
     OPEN_TITLE,
     OPEN_WRITABLE,
     OPEN_WRITABLE_WARNING,
+    OPENING_BUSY,
     PAIRING_REMINDER,
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_LEAVING,
+    STARTER_NONE,
+    STARTER_REOPENED,
     STARTER_THERE,
-    STARTER_TIDYING,
     TRAY_TITLE,
     WATCH_LABEL,
     WATCH_NOTHING,
     WATCH_WORDS,
     WINDOW_OPEN,
     WINDOW_RUN,
+    WINDOW_WORKSPACE,
     all_paths_text,
     approval_counts,
     approval_rows,
@@ -144,10 +143,7 @@ from touka_local.view import (
     close_hint_text,
     connection_text,
     display_safe,
-    exec_confirm_rules,
-    exec_progress_text,
     exec_reopen_text,
-    exec_scan_text,
     lease_close_warning,
     lease_event_text,
     lease_revoke_pending_text,
@@ -155,8 +151,6 @@ from touka_local.view import (
     open_outcome_text,
     open_paused_text,
     open_reason_text,
-    open_stopped_text,
-    opening_text,
     pairing_saved_text,
     programs_text,
     refusal_text,
@@ -165,7 +159,6 @@ from touka_local.view import (
     row_values,
     scan_refused_text,
     starter_left_text,
-    starter_progress_text,
     tray_notice,
     tray_tooltip,
     undo_result_text,
@@ -173,7 +166,8 @@ from touka_local.view import (
     window_reason_text,
 )
 from touka_local.watch_panel import WatchPanel
-from touka_local.widgets import put_text, scrolled_text
+from touka_local.widgets import WARNING_COLOR, scrolled_text
+from touka_local.workspace_window import WorkspaceScanWindow, WorkspaceWindow
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -198,7 +192,6 @@ _MAIN_WINDOW_SIZE: Final = (780, 860)
 # 標題列與工作列佔的高度：螢幕放不下時主視窗矮一點
 _SCREEN_MARGIN: Final = 90
 # 走訪視窗多久來看一次背景走訪（ADR-0353 PR 3b）
-_SCAN_POLL_MS: Final = 200
 # 名單表格裡「曾經可以跑程式」那幾列的 iid 開頭（資料夾名稱不會有這個字元）
 _RECORD_ROW: Final = "?"
 # 同上：拿掉之後還沒整理完、或有沒整理到的（ADR-0353 PR 4b）
@@ -226,7 +219,6 @@ _OPEN_WINDOW_SIZE: Final = (640, 380)
 _OPEN_WRAP: Final = 600
 _OPEN_PATH_LINES: Final = 3
 _RESUME_OPEN: Final = "現在恢復"
-_WARNING_COLOR: Final = "#b00020"
 _FOLLOWING_LABEL: Final = "照 Touka 的模式核准清單與靈魂的指令（關掉就每一個都在這裡按）"
 _RESET_TITLE: Final = "重新計算"
 _RESET_TEXT: Final = (
@@ -324,7 +316,7 @@ class ApprovalWindow:
             ttk.Label(
                 frame,
                 text=floor,
-                foreground=_WARNING_COLOR,
+                foreground=WARNING_COLOR,
                 wraplength=display.px(_APPROVAL_WRAP),
             )
             if floor is not None
@@ -341,7 +333,7 @@ class ApprovalWindow:
             ttk.Label(
                 frame,
                 text=f"有 {counts.unusual} 項不尋常，請特別看「注意」欄。",
-                foreground=_WARNING_COLOR,
+                foreground=WARNING_COLOR,
             ).pack(anchor="w", pady=(0, 8))
 
         # 下面的先排，視窗縮小時按鈕才不會被表格擠掉
@@ -455,7 +447,7 @@ class OpenRequestWindow:
             ttk.Label(
                 frame,
                 text=open_reason_text(request.reason, request.contains),
-                foreground=_WARNING_COLOR,
+                foreground=WARNING_COLOR,
                 wraplength=wrap,
             ).pack(anchor="w", pady=(4, 8))
             ttk.Label(frame, text=OPEN_SENT_PATH_LABEL).pack(anchor="w")
@@ -470,7 +462,7 @@ class OpenRequestWindow:
         self.path_box = scrolled_text(holder, height=_OPEN_PATH_LINES, text=text)
 
     def _add_permission(self, frame: ttk.Frame, wrap: int) -> None:
-        self._warning = ttk.Label(frame, text="", foreground=_WARNING_COLOR, wraplength=wrap)
+        self._warning = ttk.Label(frame, text="", foreground=WARNING_COLOR, wraplength=wrap)
         self._warning.pack(side="bottom", anchor="w")
         row = ttk.Frame(frame)
         row.pack(side="bottom", fill="x", pady=(8, 0))
@@ -500,130 +492,6 @@ class OpenRequestWindow:
     def close(self) -> None:
         """關掉視窗。"""
         self._window.destroy()
-
-
-class ExecScanWindow:
-    """開放前的走訪與確認（ADR-0353 PR 3b）。走訪在背景，這裡每隔一下來看；確認鍵延遲才能按。"""
-
-    def __init__(
-        self,
-        parent: tk.Tk,
-        job: ScanJob,
-        *,
-        executable: bool,
-        online: bool,
-        on_confirm: Callable[[ScanResult], str | ScanJob | None],
-        on_opened: Callable[[Grant], None],
-        on_close: Callable[[], None],
-        where: Callable[[], str],
-        copying: Callable[[], bool] = lambda: False,
-        display: DisplayScale,
-    ) -> None:
-        self._job = job
-        self._copying = copying
-        self._on_confirm = on_confirm
-        self._on_opened = on_opened
-        self._on_close = on_close
-        self._where = where
-        self._result: ScanResult | None = None
-        # 確認之後在設權限（ADR-0353 PR 4b）；按了取消要等它停下來，才說得出改了多少
-        self._opening = False
-        self._stopping = False
-        self._closed = False
-        self._window = tk.Toplevel(parent)
-        self._window.title(EXEC_SCAN_TITLE if executable else EXEC_SCAN_TITLE_PLAIN)
-        self._window.geometry(
-            f"{display.px(APPROVAL_WINDOW_WIDTH)}x{display.px(_APPROVAL_WINDOW_HEIGHT)}"
-        )
-        self._window.protocol("WM_DELETE_WINDOW", self.close)
-        frame = ttk.Frame(self._window, padding=display.px(_FRAME_PADDING))
-        frame.pack(fill="both", expand=True)
-        buttons = ttk.Frame(frame)
-        buttons.pack(side="bottom", fill="x")
-        if executable:
-            ttk.Label(
-                frame,
-                text=exec_confirm_rules(online=online),
-                foreground=_WARNING_COLOR,
-                wraplength=display.px(_APPROVAL_WRAP),
-            ).pack(side="bottom", anchor="w", pady=8)
-        self._status = ttk.Label(
-            frame, text=exec_progress_text(0), wraplength=display.px(_APPROVAL_WRAP)
-        )
-        self._status.pack(anchor="w")
-        holder = ttk.Frame(frame)
-        holder.pack(fill="both", expand=True, pady=(8, 0))
-        self._list = scrolled_text(holder)
-        cancel = ttk.Button(buttons, text="取消", command=self.close)
-        cancel.pack(side="right")
-        label = EXEC_CONFIRM_LABEL if executable else "確認開放"
-        self._confirm = ttk.Button(buttons, text=label, command=self._confirmed, state="disabled")
-        self._confirm.pack(side="right", padx=(0, 8))
-        cancel.focus_set()
-        job.start()
-        self._window.after(_SCAN_POLL_MS, self._poll)
-
-    def _poll(self) -> None:
-        if self._closed:
-            return
-        state, seen, result, refused = self._job.state()
-        if state == JOB_RUNNING:
-            looking = starter_progress_text if self._copying() else exec_progress_text
-            text = opening_text(seen, self._where()) if self._opening else looking(seen)
-            self._status.configure(text=EXEC_STOPPING if self._stopping else text)
-            self._window.after(_SCAN_POLL_MS, self._poll)
-        elif refused is not None:
-            self._opening = False
-            changed = refused.changed if isinstance(refused, OpenStopped) else 0
-            self._status.configure(text=open_stopped_text(refused.code, refused.detail, changed))
-        elif self._opening:
-            self._opening = False
-            self.close()
-            self._on_opened(result)
-        elif result is not None:
-            self._result = result
-            self._status.configure(text="檢查完了，請看完清單再確認。")
-            put_text(self._list, exec_scan_text(result))
-            self._window.after(int(APPROVE_DELAY_SECONDS * 1000), self._enable)
-
-    def _enable(self) -> None:
-        if not self._closed:
-            self._confirm.configure(state="normal")
-
-    def _confirmed(self) -> None:
-        if self._result is None:
-            return
-        self._confirm.configure(state="disabled")
-        answer = self._on_confirm(self._result)
-        if answer is None:
-            self.close()
-        elif isinstance(answer, str):
-            self._status.configure(text=answer)
-        else:
-            self._job, self._opening = answer, True
-            answer.start()
-            self._poll()
-
-    def lift(self) -> None:
-        """已經開著時叫到前面。"""
-        self._window.deiconify()
-        self._window.lift()
-
-    def stop(self) -> None:
-        """要走訪或開放停下來，不等它。"""
-        self._job.cancel()
-
-    def close(self) -> None:
-        """取消走訪、關掉視窗。正在設權限時第一下只停下來。"""
-        if self._closed:
-            return
-        self._job.cancel()
-        if self._opening and not self._stopping:
-            self._stopping = True
-            return
-        self._closed = True
-        self._window.destroy()
-        self._on_close()
 
 
 class NameWindow:
@@ -690,6 +558,7 @@ class MainWindow:
         self._watch = watch
         self._pathext = pathext
         self._own_python = own_python
+        # 最後一次放的；收拾完了 ``over``
         self._starter: Starter | None = None
         self._left_behind: list[str] = []
         self._scan_window: ExecScanWindow | None = None
@@ -709,7 +578,7 @@ class MainWindow:
         self._show_requested = show_requested
         self._show_ready = show_ready
         self._tracker = tracker
-        self._approval: ApprovalWindow | OpenRequestWindow | RunRequestWindow | None = None
+        self._approval: ApprovalWindow | OpenRequestWindow | ReadFirstWindow | None = None
         # 視窗畫的是哪一件。編號相同也可能是另一件：留著舊視窗的話，它已經可以按了
         self._shown: PendingApproval | None = None
         self._pause_shown = False
@@ -853,7 +722,7 @@ class MainWindow:
         self._mode_hint = ttk.Label(
             frame,
             text="",
-            foreground=_WARNING_COLOR,
+            foreground=WARNING_COLOR,
             wraplength=self._display.px(_MAIN_WRAP),
         )
         self._mode_hint.pack(anchor="w", pady=(0, 6))
@@ -863,7 +732,7 @@ class MainWindow:
         self._pause_label = ttk.Label(
             self._pause_row,
             text="",
-            foreground=_WARNING_COLOR,
+            foreground=WARNING_COLOR,
             wraplength=self._display.px(_MAIN_WRAP - 120),
         )
         self._pause_label.pack(side="left")
@@ -1101,8 +970,7 @@ class MainWindow:
 
     def _check_then_scan(self, path: str) -> None:
         """位置、紀錄、掛載不行的，走訪之前就說，不白等。"""
-        if self._starter is not None and not self._starter.over and self._scan_window is None:
-            self._say(STARTER_TIDYING)
+        if not self._ready_to_open():
             return
         try:
             checked = self._grants.check_can_add_executable(path)
@@ -1115,16 +983,36 @@ class MainWindow:
         self._scan_then(checked, executable=True, starter=self._ask_starter(checked))
 
     def _ask_starter(self, path: str) -> Starter | None:
-        """要不要順便放一份 Python。已經有的不動；重新開放的裡面可能還有程式，也不放。"""
-        python, there = self._own_python, Path(path, PYTHON_FOLDER)
-        if python is None or self._scan_window is not None or self._grants.cage_at(path):
-            return None
-        if there.exists() or is_link(there):
-            self._say(STARTER_THERE)
+        """要不要順便放一份 Python。"""
+        why = self._why_no_python(path, reopening=self._grants.cage_at(path) is not None)
+        if why == STARTER_THERE:
+            self._say(why)
+        if why or self._own_python is None:
             return None
         with self._dialogs.showing():
             ok = messagebox.askyesno(TRAY_TITLE, STARTER_ASK, parent=self._root)
-        return Starter(python, self._cages.held) if ok else None
+        return Starter(self._own_python, self._cages.held) if ok else None
+
+    def _why_no_python(self, path: str, *, reopening: bool) -> str:
+        """為什麼不放 Python，可以放是空字串。已經有的不動；重新開放的裡面可能還有程式。"""
+        there = Path(path, PYTHON_FOLDER)
+        if self._own_python is None:
+            return STARTER_NONE
+        if reopening:
+            return STARTER_REOPENED
+        return STARTER_THERE if there.exists() or is_link(there) else ""
+
+    def _ready_to_open(self) -> bool:
+        """沒有別的資料夾正在檢查、開放或收拾；上一個只剩結果的視窗關掉。"""
+        if self._scan_window is not None and self._scan_window.over:
+            self._scan_window.close()
+        if not self._service.opening_busy:
+            return True
+        if self._scan_window is not None:
+            self._scan_window.lift()
+        else:
+            self._say(OPENING_BUSY)
+        return False
 
     def _new_exec_folder(self) -> None:
         with self._dialogs.showing():
@@ -1157,65 +1045,70 @@ class MainWindow:
         writable: bool = False,
         starter: Starter | None = None,
     ) -> None:
-        """先走訪、人看過清單再開放。一次只開一個走訪視窗。``starter`` 在走訪之前放進去。"""
-        if self._scan_window is not None:
-            self._scan_window.lift()
+        """先走訪、人看過清單再開放，一次只做一個。``starter`` 在走訪之前放進去。"""
+        if not self._ready_to_open():
             return
-        if self._starter is not None and not self._starter.over:
-            self._say(STARTER_TIDYING)
+        if not self._service.claim_opening():
+            # 剛好有 Touka 送來的設定排進來
+            self._say(OPENING_BUSY)
             return
-        options = {"pathext": self._pathext, "special_acl": winapi.acl_is_special}
-
-        def look(**progress: Any) -> ScanResult:
-            if not executable:
-                return self._grants.scan(path, **options, **progress)
-            if starter is None:
-                return self._cages.scan(path, **options, **progress)
-            with starter.working:
-                return self._cages.scan(path, prepare=starter.put, **options, **progress)
-
+        opener = FolderOpener(self._cages, path, self._scan_options(), starter)
         # 視窗寫的和開出來的要一樣：之後名單變了，也不會比視窗寫的寬（ADR-0382）
         online = self._grants.opens_online(path)
 
-        def make(scan: ScanResult, **progress: Any) -> Grant:
-            if starter is None:
-                return self._cages.open_executable(scan, online=online, **options, **progress)
-            with starter.working:
-                grant = self._cages.open_executable(
-                    scan, online=online, verify=starter.check, **options, **progress
-                )
-                starter.kept = True
-                return grant
-
-        job = ScanJob(look, spawn=_spawn)
-
-        def confirm(scan: ScanResult) -> str | ScanJob | None:
+        def look(**progress: Any) -> ScanResult:
             if executable:
-                return ScanJob(lambda **progress: make(scan, **progress), spawn=_spawn)
-            try:
-                grant = self._grants.add(path, writable=writable, scan=scan)
-            except Refused as exc:
-                return scan_refused_text(exc.code, exc.detail)
-            except OSError:
-                return "這個資料夾讀不到，或名單存不進去，沒有開放。"
-            self._opened(grant)
-            return None
+                return opener.look(**progress)
+            return self._grants.scan(path, **opener.options, **progress)
 
-        self._scan_window = ExecScanWindow(
-            self._root,
-            job,
+        def apply(scan: ScanResult, **progress: Any) -> Grant:
+            if executable:
+                return opener.make(scan, online=online, **progress)
+            return add_plain(self._grants, path, scan, writable=writable)
+
+        self._open_scan_window(
+            ExecScanWindow,
+            starter,
+            lambda _opened: self._service.release_opening(),
+            look=look,
+            apply=apply,
             executable=executable,
             online=online,
-            on_confirm=confirm,
-            on_opened=self._opened,
-            on_close=lambda: self._scan_closed(starter),
-            where=self._cages.working_at,
-            copying=lambda: starter is not None and starter.copying,
-            display=self._display,
         )
-        # 視窗建好、背景開始了才記：建不成的沒有東西要收；不放的不蓋掉還沒收完的
-        if starter is not None:
-            self._starter = starter
+
+    def _scan_options(self) -> dict[str, Any]:
+        return {"pathext": self._pathext, "special_acl": winapi.acl_is_special}
+
+    def _open_scan_window(
+        self,
+        window: Callable[..., ExecScanWindow],
+        starter: Starter | None,
+        release: Callable[[bool], None],
+        **settings: Any,
+    ) -> None:
+        """打開檢查視窗。位置已經佔住了：之後不管怎麼結束，都收拾完 Python 才 ``release``。"""
+        self._starter = starter
+
+        def over(opened: bool) -> None:
+            self._opening_over(starter, release, opened)
+
+        try:
+            self._scan_window = window(
+                self._root,
+                on_opened=self._opened,
+                on_over=over,
+                on_close=self._scan_closed,
+                say=self._say,
+                spawn=_spawn,
+                where=self._cages.working_at,
+                copying=lambda: starter is not None and starter.copying,
+                display=self._display,
+                **settings,
+            )
+        except Exception:
+            logger.exception("could not show the window for opening a folder")
+            self._say(scan_refused_text("open_failed", ""))
+            over(opened=False)
 
     def _opened(self, grant: Grant) -> None:
         self._refresh_grants()
@@ -1248,14 +1141,28 @@ class MainWindow:
                 self._cages_said.add(cage.name)
                 self._say(EXEC_LEFT_NOTICE)
 
-    def _scan_closed(self, starter: Starter | None) -> None:
+    def _scan_closed(self) -> None:
         self._scan_window = None
-        if starter is not None:
-            # 背景的工作可能還沒停：等它停了再拿掉，留下什麼由下一輪說
+
+    def _opening_over(
+        self, starter: Starter | None, release: Callable[[bool], None], opened: bool
+    ) -> None:
+        """背景的工作停了：拿掉沒開成的 Python，收完才放掉位置。留下什麼由下一輪說。"""
+
+        def tidy(wait: float = -1) -> None:
             try:
-                _spawn(lambda: self._left_behind.append(starter.take_away()))
-            except RuntimeError:
-                self._left_behind.append(starter.take_away(_LEAVE_SECONDS))
+                if starter is not None:
+                    self._left_behind.append(starter.take_away(wait))
+            finally:
+                release(opened)
+
+        if starter is None:
+            tidy()
+            return
+        try:
+            _spawn(tidy)
+        except RuntimeError:
+            tidy(_LEAVE_SECONDS)
 
     def _forget_exec_record(self, path: str) -> None:
         with self._dialogs.showing():
@@ -1649,6 +1556,16 @@ class MainWindow:
                     on_reject=lambda: self._service.reject(pending.job_id),
                     display=self._display,
                 )
+            elif kind == WINDOW_WORKSPACE:
+                self._approval = WorkspaceWindow(
+                    self._root,
+                    pending,
+                    lease=self._lease.status(),
+                    following=self._switches.following(),
+                    on_approve=lambda: self._approve_workspace(pending),
+                    on_reject=lambda: self._service.reject(pending.job_id),
+                    display=self._display,
+                )
             elif kind == WINDOW_RUN:
                 self._approval = RunRequestWindow(
                     self._root,
@@ -1681,6 +1598,37 @@ class MainWindow:
             self._say(text)
             if isinstance(self._approval, RunRequestWindow):
                 self._approval.tell(text)
+
+    def _approve_workspace(self, pending: PendingApproval) -> None:
+        """人按了同意：接著檢查、套用。結果只寫在小幫手這邊（ADR-0383）。"""
+        try:
+            request = self._service.approve_workspace(pending.job_id, pending.plan.digest)
+        except Refused as exc:
+            text = refusal_text(exc.code)
+            self._say(text)
+            if isinstance(self._approval, WorkspaceWindow):
+                self._approval.tell(text)
+            return
+        if self._scan_window is not None:
+            # 上一個的結果留到這時候才關
+            self._scan_window.close()
+        note = starter = None
+        if request.python:
+            grant = request.seen.grant
+            reopening = grant is not None and grant.executable
+            note = self._why_no_python(request.folder, reopening=reopening)
+            if not note and self._own_python is not None:
+                starter = Starter(self._own_python, self._cages.held)
+        self._open_scan_window(
+            WorkspaceScanWindow,
+            starter,
+            lambda opened: self._service.opening_over(opened=opened),
+            request=request,
+            grants=self._grants,
+            opener=FolderOpener(self._cages, request.folder, self._scan_options(), starter),
+            note=note or "",
+            notify=self._notify,
+        )
 
     def _approve_open(self, pending: PendingApproval) -> None:
         window = self._approval

@@ -20,6 +20,7 @@ if sys.platform == "win32":
     from touka_local import watch_panel as watch_panel_module
     from touka_local.app import ApprovalWindow, MainWindow, OpenRequestWindow, _setup_display
     from touka_local.run_window import RunRequestWindow
+    from touka_local.workspace_window import WorkspaceWindow
 
 import base64
 import logging
@@ -54,7 +55,14 @@ from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations
 from touka_local.executable_scan import AutoRunItem, scan_folder
 from touka_local.fsops import RealFs
-from touka_local.grants import LIST_BROKEN, LIST_UNREADABLE, Environment, Grant, GrantBook
+from touka_local.grants import (
+    LIST_BROKEN,
+    LIST_UNREADABLE,
+    Environment,
+    Grant,
+    GrantBook,
+    Seen,
+)
 from touka_local.lease import (
     LEASE_ACCOUNT_UNREAD,
     LEASE_FILE,
@@ -102,22 +110,26 @@ from touka_local.view import (
     LEASE_CONFIRM_TITLE,
     LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
+    OPENING_BUSY,
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_LEAVING,
+    STARTER_NONE,
+    STARTER_REOPENED,
     STARTER_THERE,
-    STARTER_TIDYING,
     TRAY_TITLE,
     close_hint_text,
     connection_text,
     exec_confirm_rules,
     lease_close_warning,
     lease_revoke_pending_text,
+    refusal_text,
     starter_left_text,
     starter_progress_text,
     tray_notice,
     tray_tooltip,
 )
+from touka_local.workspace import ADD, EXECUTABLE, WorkspaceRequest
 from touka_local.winapi import (
     acl_is_special,
     acquire_single_instance,
@@ -2137,22 +2149,148 @@ def test_quitting_takes_the_python_away_first(
 def test_the_last_python_is_tidied_up_before_another_folder(
     main_window, monkeypatch, tmp_path
 ) -> None:
-    """每一條開放的路都等上一份收完；不放 Python 的開放也不會忘掉它（一般複查）。"""
+    """每一條開放的路都等上一份收完，位置才放出來（ADR-0383）。"""
     window, _switches, _helper = main_window
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    assert window._service.claim_opening()
     last = Starter(tmp_path / "python", _held)
-    window._starter = last
+    window._opening_over(last, lambda _opened: window._service.release_opening(), False)
     asked: list[str] = []
     monkeypatch.setattr(window._grants, "check_can_add_executable", asked.append)
     window._check_then_scan(str(tmp_path))
-    assert (str(window._notice["text"]), asked) == (STARTER_TIDYING, [])
+    assert (str(window._notice["text"]), asked) == (OPENING_BUSY, [])
     window._say("")
     window._scan_then(str(tmp_path), executable=False)
-    assert (str(window._notice["text"]), window._scan_window) == (STARTER_TIDYING, None)
-    last.take_away()
-    monkeypatch.setattr(app_module, "_spawn", lambda _work: None)
+    assert (str(window._notice["text"]), window._scan_window) == (OPENING_BUSY, None)
+    works.pop()()
+    assert last.over
     window._scan_then(str(tmp_path), executable=False)
     assert window._scan_window is not None
-    assert window._starter is last
+
+
+def test_a_window_that_only_shows_why_it_failed_is_not_in_the_way(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    """失敗後留著的視窗不算忙碌：再開一次就換掉，不必先關。"""
+    window, _switches, _helper = main_window
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    window._scan_then(str(tmp_path / "Missing"), executable=False)
+    failed = window._scan_window
+    # 還在檢查時只叫到前面
+    window._scan_then(str(tmp_path / "Open"), executable=False)
+    assert window._scan_window is failed
+    works.pop(0)()
+    failed._poll()
+    assert str(failed._status["text"]).startswith("沒有開放：")
+    window._scan_then(str(tmp_path / "Open"), executable=False)
+    assert window._scan_window is not failed
+    assert len(works) == 1
+
+
+def test_a_window_that_cannot_be_drawn_lets_go_of_the_place(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    window, _switches, _helper = main_window
+
+    def broken(*_args, **_settings) -> None:
+        raise tkinter.TclError
+
+    monkeypatch.setattr(app_module, "ExecScanWindow", broken)
+    window._scan_then(str(tmp_path / "Open"), executable=False)
+    assert "沒有開放" in str(window._notice["text"])
+    assert not window._service.opening_busy
+
+
+def _workspace(window, folder: Path, **changes) -> WorkspaceRequest:
+    """Touka 送來、檢查過、等人按的設定。"""
+    values = {
+        "path": str(folder),
+        "folder": str(folder),
+        "writable": False,
+        "executable": False,
+        "network": False,
+        "python": False,
+        "souls": (),
+        "digest": "d",
+        "kind": ADD,
+        "seen": window._grants.seen(str(folder)),
+        "state": STATE_OPENABLE,
+    }
+    request = WorkspaceRequest(**{**values, **changes})
+    window._gate.offer("w1", request, 300.0, requester="owner")
+    window._sync_approval()
+    return request
+
+
+def test_agreeing_in_the_window_opens_the_folder(main_window, monkeypatch, tmp_path) -> None:
+    window, _switches, _helper = main_window
+    folder = tmp_path / "Notes"
+    folder.mkdir()
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    _workspace(window, folder)
+    asking = window._approval
+    assert isinstance(asking, WorkspaceWindow)
+    # 太早按：視窗留著，寫為什麼
+    window._approve_workspace(window._gate.current)
+    assert str(asking.hint["text"]) == refusal_text("too_soon")
+    monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+    window._approve_workspace(window._gate.current)
+    window._sync_approval()
+    assert window._approval is None
+    assert window._service.opening_busy
+    shown = window._scan_window
+    works.pop(0)()
+    shown._poll()
+    assert "Notes" in {grant.name for grant in window._grants.grants()}
+    assert not window._service.opening_busy
+    # 上一個的結果留著，下一個被按了同意才關
+    other = tmp_path / "Other"
+    other.mkdir()
+    window._gate._cooldown_until = 0.0
+    _workspace(window, other)
+    monkeypatch.setattr(window._gate, "_clock", lambda: 4.0)
+    assert window._scan_window is shown
+    window._approve_workspace(window._gate.current)
+    assert window._scan_window is not shown
+
+
+@pytest.mark.parametrize(
+    ("own", "there", "reopening", "note"),
+    [
+        (True, False, False, ""),
+        (False, False, False, STARTER_NONE),
+        (True, True, False, STARTER_THERE),
+        (True, False, True, STARTER_REOPENED),
+    ],
+)
+def test_no_python_does_not_stop_the_folder(
+    main_window, monkeypatch, tmp_path, own: bool, there: bool, reopening: bool, note: str
+) -> None:
+    """放不了 Python 的照樣開放，寫為什麼沒有放。"""
+    window, _switches, _helper = main_window
+    folder = tmp_path / "Comfy"
+    folder.mkdir()
+    if there:
+        (folder / PYTHON_FOLDER).mkdir()
+    window._cages.held = _held
+    window._own_python = tmp_path / "python" if own else None
+    monkeypatch.setattr(app_module, "_spawn", lambda _work: None)
+    grant = Grant("Comfy", str(folder), writable=True, executable=True) if reopening else None
+    _workspace(
+        window,
+        folder,
+        writable=True,
+        executable=True,
+        python=True,
+        kind=EXECUTABLE,
+        seen=Seen(grant, None, 0),
+    )
+    monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+    window._approve_workspace(window._gate.current)
+    assert (window._starter is not None, window._scan_window._note) == (not note, note)
 
 
 def test_a_python_is_still_taken_away_without_a_thread(main_window, monkeypatch, tmp_path) -> None:
@@ -2163,8 +2301,9 @@ def test_a_python_is_still_taken_away_without_a_thread(main_window, monkeypatch,
         raise RuntimeError
 
     monkeypatch.setattr(app_module, "_spawn", no_thread)
-    window._scan_closed(starter)
-    assert starter.over is True
+    released: list[bool] = []
+    window._opening_over(starter, released.append, False)
+    assert (starter.over, released) == (True, [False])
 
 
 def test_a_second_close_does_not_wait(opening) -> None:

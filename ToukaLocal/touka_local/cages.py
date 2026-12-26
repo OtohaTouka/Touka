@@ -20,7 +20,6 @@ import logging
 import threading
 import time
 from dataclasses import asdict, dataclass, fields
-from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.cage_folder import (
@@ -218,9 +217,10 @@ class CageKeeper:
         done = Progress(step)
         try:
             options |= {"cancelled": cancelled, "progress": progress}
-            finish = partial(
-                self._grants.finish_executable, cage.name, before, online=online, asked=asked
-            )
+
+            def finish() -> Grant:
+                return self._grants.finish_executable(cage.name, before, online=online, asked=asked)
+
             return self._make(cage, scan, done, verify, finish, **options)
         except Refused as exc:
             raise OpenStopped(exc.code, exc.detail, done.changed) from exc

@@ -443,10 +443,6 @@ def _is_openable(plan: object) -> bool:
     return isinstance(plan, OpenRequest) and plan.openable
 
 
-def _is_workspace(plan: object) -> bool:
-    return isinstance(plan, WorkspaceRequest)
-
-
 def _asks_for_a_folder(plan: object) -> bool:
     """開放請求或工作區設定：停收的規則、沒核准時回的代碼都一樣。"""
     return isinstance(plan, OpenRequest | WorkspaceRequest)
@@ -1457,13 +1453,18 @@ class HelperService:
             else:
                 self._open_pause.missed(self._clock())
 
+    @property
+    def opening_busy(self) -> bool:
+        """有資料夾正在開放，或 Touka 送來的設定在等人按。"""
+        pending = self._gate.current
+        return self._opening_for is not None or (
+            pending is not None and isinstance(pending.plan, WorkspaceRequest)
+        )
+
     def claim_opening(self) -> bool:
-        """主視窗自己要走訪、開放：佔住位置。Touka 送來的設定在等人按或正在做就不行。"""
+        """主視窗自己要走訪、開放：佔住位置。"""
         with self._lock:
-            pending = self._gate.current
-            if self._opening_for is not None or (
-                pending is not None and _is_workspace(pending.plan)
-            ):
+            if self.opening_busy:
                 return False
             self._opening_for = ""
             return True

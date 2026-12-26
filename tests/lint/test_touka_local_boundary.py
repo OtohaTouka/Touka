@@ -1417,7 +1417,15 @@ def _window_classes(source: str) -> list[ast.ClassDef]:
     return [node for node in ast.parse(source).body if isinstance(node, ast.ClassDef)]
 
 
-_WINDOW_FILES = ("app.py", "lease_panel.py", "rollback_panel.py", "update_panel.py")
+_WINDOW_FILES = (
+    "app.py",
+    "lease_panel.py",
+    "rollback_panel.py",
+    "run_window.py",
+    "scan_window.py",
+    "update_panel.py",
+    "workspace_window.py",
+)
 
 
 def test_every_dialog_in_the_windows_is_marked() -> None:
@@ -1517,49 +1525,84 @@ def test_the_dialog_check_catches_an_unmarked_dialog() -> None:
     assert counts == [(1, []), (1, [7])]
 
 
-# --- 可以跑程式的資料夾只能從主視窗設（ADR-0353 PR 3b）---
+# --- 讓靈魂能做更多的每一步，只從人按的那條路走得到（ADR-0353 PR 3b、ADR-0383）---
 
-_MAIN_WINDOW_ONLY = frozenset(
-    {"open_executable", "create_exec_folder", "reset_exec_records", "forget_exec_record"}
-)
+# 名稱 → 唯一准出現的地方（檔案、類別.函式），呼叫、傳出去、匯入都算。兩個入口：主視窗的清單，
+# 與 Touka 送來、人在 WorkspaceWindow 按了「同意」。Touka 的工作（service.py）一個都叫不到。
+_OPENING_STEPS = {
+    "create_exec_folder": {("app.py", "MainWindow._made_exec_folder")},
+    "reset_exec_records": {("app.py", "MainWindow._reset_exec_records")},
+    "forget_exec_record": {("app.py", "MainWindow._forget_exec_record")},
+    "set_writable": {("app.py", "MainWindow._toggle")},
+    # 檢查過、人看過清單才開放
+    "open_executable": {("scan_window.py", "FolderOpener.make")},
+    "FolderOpener": {
+        ("app.py", "<module>"),
+        ("app.py", "MainWindow._approve_workspace"),
+        ("app.py", "MainWindow._scan_then"),
+        ("workspace_window.py", "<module>"),
+        ("workspace_window.py", "WorkspaceScanWindow.__init__"),
+    },
+    "add_plain": {
+        ("app.py", "<module>"),
+        ("app.py", "MainWindow._scan_then.apply"),
+        ("workspace_window.py", "<module>"),
+        ("workspace_window.py", "WorkspaceScanWindow._apply_now"),
+    },
+    # 照 Touka 送來的設定放寬；workspace.py 那個是「放寬」這一類的名稱
+    "widen": {
+        ("workspace.py", "<module>"),
+        ("workspace_window.py", "WorkspaceScanWindow._apply_now"),
+    },
+    # 打開上網：名單存好、記號拿掉的順序只有一份
+    "_commit_online": {
+        ("grants.py", "GrantBook.finish_executable"),
+        ("grants.py", "GrantBook.widen"),
+    },
+    "open_network": {
+        ("grants.py", "GrantBook._commit_online"),
+        ("grants.py", "GrantBook._settle_marks"),
+    },
+    # 人按了「同意」→ 核准 → 檢查與套用的視窗
+    "_approve_workspace": {("app.py", "MainWindow._sync_approval")},
+    "approve_workspace": {("app.py", "MainWindow._approve_workspace")},
+    "WorkspaceScanWindow": {
+        ("app.py", "<module>"),
+        ("app.py", "MainWindow._approve_workspace"),
+    },
+    "_apply_now": {("workspace_window.py", "WorkspaceScanWindow.__init__")},
+}
 
 
-def _main_window_only_calls(path: Path) -> list[str]:
-    """呼叫或傳出去（``self._grants.reset_exec_records`` 當回呼）都算。"""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    return [
-        f"{path.name}:{node.lineno} {node.attr}"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute) and node.attr in _MAIN_WINDOW_ONLY
-    ]
+@pytest.mark.parametrize("name", sorted(_OPENING_STEPS))
+def test_each_step_that_opens_a_folder_has_one_place(name: str) -> None:
+    places = {
+        (path.name, where)
+        for path in _sources()
+        for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
+    }
+    assert places == _OPENING_STEPS[name]
 
 
 def _adds_with_a_scan(path: Path) -> list[str]:
-    """``add(..., scan=...)`` 帶走訪結果開放：跳過「曾經可以跑程式」的重新走訪。"""
+    """``add(..., scan=...)`` 帶走訪結果開放：跳過「曾經可以跑程式」的重新走訪。
+
+    ``add(**settings)`` 看不出帶了沒有，也算。
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"))
     return [
-        f"{path.name}:{node.lineno}"
+        path.name
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "add"
-        and any(keyword.arg == "scan" for keyword in node.keywords)
+        and any(keyword.arg in ("scan", None) for keyword in node.keywords)
     ]
 
 
-def test_only_the_main_window_opens_with_a_scan_result() -> None:
-    """走訪結果在哪裡都建得出來：只有主視窗能拿它開放（pi 審 3b L6）。"""
-    found = {path.name: _adds_with_a_scan(path) for path in _sources()}
-    assert [call for name, calls in found.items() if name != "app.py" for call in calls] == []
-    assert found["app.py"], "主視窗走訪後用 add(..., scan=...) 開放"
-
-
-def test_only_the_main_window_opens_folders_that_run_programs() -> None:
-    """Touka 的工作（service.py）、開放請求、模型都不能呼叫；只有 app.py 的主視窗可以。"""
-    calls = {path.name: _main_window_only_calls(path) for path in _sources()}
-    outside = [call for name, found in calls.items() if name != "app.py" for call in found]
-    assert outside == []
-    assert {call.split(" ")[1] for call in calls["app.py"]} == _MAIN_WINDOW_ONLY
+def test_only_one_function_opens_with_a_scan_result() -> None:
+    """走訪結果在哪裡都建得出來：只有 ``add_plain`` 能拿它開放（pi 審 3b L6）。"""
+    assert [call for path in _sources() for call in _adds_with_a_scan(path)] == ["scan_window.py"]
 
 
 # 建身分、改權限、進名單各只有一處（ADR-0353 PR 4b）：跳過其中一步就不是完整的開放或收回
@@ -1570,7 +1613,7 @@ _CAGE_STEPS = {
     "save_baseline": {("cages.py", "CageKeeper._make"), ("grants.py", "GrantBook.accept_baseline")},
     "start_reopening": {("cages.py", "CageKeeper.open_executable")},
     "begin_executable": {("cages.py", "CageKeeper.open_executable")},
-    "finish_executable": {("cages.py", "CageKeeper._make")},
+    "finish_executable": {("cages.py", "CageKeeper.open_executable.finish")},
     "create_identity": {("cages.py", "CageKeeper._make")},
     "delete_identity": {("cages.py", "CageKeeper._delete_identity")},
     "lock_folder": {

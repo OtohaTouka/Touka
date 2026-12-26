@@ -351,7 +351,11 @@ STARTER_ASK: Final = (
     "放了，靈魂才能在裡面跑 Python、裝套件（放在 touka-python 裡，檔案不少，要等一下）。"
     "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
 )
-STARTER_TIDYING: Final = "上一次放進去的 Python 還在收拾，等幾秒再試。"
+STARTER_NONE: Final = "這個小幫手沒有自己的 Python，所以沒有放。"
+STARTER_REOPENED: Final = "重新開放的資料夾裡可能還有程式，所以沒有放 Python。"
+OPENING_BUSY: Final = (
+    "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定。做完再試，通常等幾秒就好。"
+)
 STARTER_LEAVING: Final = "正在拿掉放進去的 Python，拿掉就結束……"
 STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
@@ -384,7 +388,7 @@ _EXEC_ONLINE: Final = (
     "設定頁關掉。"
 )
 _EXEC_OFFLINE: Final = (
-    "這個資料夾現在是關掉上網的，開放後裡面的程式還是不能上網。要打開的話，開放後先拿掉，再開放一次。"
+    "開放後裡面的程式不能上網。要打開的話，之後在 Touka 的設定頁改，再到小幫手按同意。"
     "重要的檔案還是不要放進去：靈魂看得到程式印出來的內容。"
 )
 
