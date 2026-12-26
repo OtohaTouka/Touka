@@ -291,6 +291,23 @@ def test_the_folder_above_is_swapped_while_we_look(place, outside) -> None:
     sub.rmdir()
 
 
+def test_the_folder_itself_is_moved_and_another_takes_its_name(tmp_path) -> None:
+    """位置一字不差，但不是我們拿著的那一個。"""
+    (tmp_path / "work").mkdir()
+    place = Place(tmp_path / "work")
+    place.put("a.txt", b"inside")
+    path = str(place.root / "a.txt")
+    with _looking(place) as view:
+        place.root.rename(tmp_path / "moved")
+        place.put("a.txt", b"another")
+        for _ in range(2):
+            with pytest.raises(Linked):
+                view.read(path, 100)
+        assert view.lstat(path).is_reparse
+    with _looking(place) as view:
+        assert view.read(path, 100) == b"another"
+
+
 @pytest.mark.parametrize("which", ["empty", ""])
 def test_an_empty_folder_turned_into_a_link_in_place(place, outside, which) -> None:
     """包含根目錄自己：裡面的程式清空之後就變得成。"""
@@ -435,3 +452,7 @@ def test_part_of_the_file_is_locked(place) -> None:
         msvcrt.locking(mine.fileno(), msvcrt.LK_NBLCK, 6)
         with _looking(place) as view, pytest.raises(InUse):
             view.read(str(place.root / "a.txt"), 100)
+        # 定期檢查算雜湊時：看不完，但不是占著（占著的會從頭再讀）
+        with pytest.raises(OSError) as caught:
+            place.files.digest(str(place.root / "a.txt"), 6, lambda: None)
+        assert not isinstance(caught.value, (InUse, FileNotFoundError))

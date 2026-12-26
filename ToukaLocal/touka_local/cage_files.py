@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.cage_folder import (
@@ -89,8 +89,15 @@ class CageFiles:
         return self._reading(path, lambda item: item.read(limit))
 
     def digest(self, path: str, size: int, beat: Callable[[], None]) -> str:
-        """開頭這麼多的 SHA-256。"""
-        return self._reading(path, lambda item: digest_of_parts(item.read, size, beat))
+        """開頭這麼多的 SHA-256。打開了、讀到一半被鎖住的不再試：大檔從頭算會讀好幾遍。"""
+
+        def whole(item: Item) -> str:
+            try:
+                return digest_of_parts(item.read, size, beat)
+            except InUse as exc:
+                raise OSError(*exc.args) from exc
+
+        return self._reading(path, whole)
 
     def opened(self, path: str) -> str:
         """開放給使用者、系統、這個籠子以外的人時，回它的權限；沒有是空的。"""
@@ -122,11 +129,9 @@ class CageView:
     「開放的資料夾＋裡面的」，和一般資料夾的讀法一樣。
     """
 
-    def __init__(
-        self, api: CageApi, path: str, root: Item, *, sleep: Callable[[float], None] = time.sleep
-    ) -> None:
+    def __init__(self, api: CageApi, path: str, root: Item, patiently: _Patience) -> None:
         self._api, self._root, self._above = api, root, len(parts_of(path))
-        self._patiently = _Patience(_VIEW_WAIT_SECONDS, sleep)
+        self._patiently = patiently
 
     def lstat(self, path: str) -> EntryInfo | None:
         """一項的狀態；是連結的只說是連結。"""
@@ -180,9 +185,13 @@ class CageView:
 
 
 @contextmanager
-def look_at(api: CageApi, cage: Cage, path: str, **options: Any) -> Iterator[CageView]:
+def look_at(
+    api: CageApi, cage: Cage, path: str, *, sleep: Callable[[float], None] = time.sleep
+) -> Iterator[CageView]:
     """拿著根目錄，給靈魂看用。已經換成別的資料夾或連結的當作沒有開放。"""
-    with api.open_item(path, READ) as root:
+    patiently = _Patience(_VIEW_WAIT_SECONDS, sleep)
+    with ExitStack() as held:
+        root = patiently(lambda: held.enter_context(api.open_item(path, READ)))
         if root.tag or not root.is_dir or not same_folder(root, cage):
             raise Refused("not_open")
-        yield CageView(api, path, root, **options)
+        yield CageView(api, path, root, patiently)

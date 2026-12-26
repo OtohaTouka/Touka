@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,9 +24,11 @@ from test_local_helper_cage import (
     ME,
     OTHER_TAG,
     FakeApi,
+    FakeItem,
     World,
     _inside,
 )
+from test_local_helper_network import _break
 from touka_local import cage_files as cage_files_module
 from touka_local import service as service_module
 from touka_local.cage_files import MAX_VIEW_NAMES, CageFiles, look_at, look_inside
@@ -122,6 +125,25 @@ def test_a_file_held_for_a_moment_is_tried_again(place) -> None:
     files = CageFiles(place.api, place.table, sleep=let_go)
     assert files.read(BAT, 10) == b"0123456789"
     assert place.slept == [0.2, 0.2]
+
+
+def test_a_part_that_is_locked_does_not_start_the_whole_file_again(place, monkeypatch) -> None:
+    """雜湊算到一半被鎖住：再從頭算的話，一個 8 GB 的檔會讀好幾遍。"""
+    read: list[int] = []
+
+    def stuck(_item: object, count: int) -> bytes:
+        read.append(count)
+        raise InUse(33, "read")
+
+    monkeypatch.setattr(FakeItem, "read", stuck)
+    with pytest.raises(OSError) as caught:
+        place.files.digest(BAT, 10, _beat)
+    assert not isinstance(caught.value, FileNotFoundError)
+    assert (len(read), place.slept) == (1, [])
+    # 只讀開頭的照樣再試
+    with pytest.raises(InUse):
+        place.files.read(BAT, 10)
+    assert len(read) == 5
 
 
 def test_waiting_has_a_limit_for_the_whole_look(place) -> None:
@@ -541,19 +563,50 @@ def test_a_folder_that_cannot_be_used_now_is_not_looked_at(desk, action) -> None
 
 
 @pytest.mark.parametrize("action", ["list", "read"])
-def test_taken_away_while_we_look(desk, action) -> None:
-    """看到一半被拿掉：看到的不交出去。"""
+@pytest.mark.parametrize("what", ["removed", "stopped", "not saved", "offline"])
+def test_taken_away_while_we_look(desk, monkeypatch, action, what) -> None:
+    """看到一半被拿掉、停用：看到的不交出去。只是關掉上網的照給。"""
     path, key = ("ComfyUI", "") if action == "list" else ("ComfyUI/main.py", "main.py")
-    done: list[str] = []
+    book, done = desk.world.book, []
 
-    def remove(how: str, opened: str) -> None:
-        if how == READ and opened == _inside(key) and not done:
-            done.append(opened)
-            desk.world.book.remove("ComfyUI")
+    def change(how: str, opened: str) -> None:
+        if how != READ or opened != _inside(key) or done:
+            return
+        done.append(opened)
+        if what == "removed":
+            book.remove("ComfyUI")
+        elif what == "stopped":
+            assert book.stop_using(book.cage_of(COMFY))
+        elif what == "offline":
+            book.shrink("ComfyUI", COMFY, "no_network")
+        else:
+            # 關不掉上網（什麼都存不進去）的，改成停用
+            with monkeypatch.context() as patch:
+                _break(patch, the_list=True, the_mark=True)
+                with pytest.raises(Refused):
+                    book.shrink("ComfyUI", COMFY, "no_network")
 
-    desk.api.after_open = remove
-    assert desk.code(action, path=path) == "not_open"
+    desk.api.after_open = change
+    if what == "offline":
+        assert getattr(desk.ops, action)({"path": path})
+    else:
+        assert desk.code(action, path=path) == "not_open"
     assert done
+
+
+def _swapping_cages(desk):
+    """看的時候拿掉，又重新開放：同一個資料夾，另一個籠子。"""
+
+    @contextmanager
+    def look(cage: Cage, path: str) -> Iterator[CageView]:
+        with look_at(desk.api, cage, path) as view:
+            yield view
+        if desk.world.book.cage_of(path) == cage:
+            desk.world.book.remove("ComfyUI")
+            desk.world.settle()
+            desk.world.open()
+
+    return look
 
 
 @pytest.mark.parametrize("cage", [None, "another"])
@@ -563,7 +616,7 @@ def test_another_cage_by_the_time_we_look(desk, monkeypatch, cage) -> None:
     if cage is None:
         monkeypatch.setattr(book, "cage_of", lambda _path: None)
     else:
-        monkeypatch.setattr(book, "cage_at", lambda _path: cage)
+        monkeypatch.setattr(desk.ops, "_look", _swapping_cages(desk))
     assert desk.code("read", path="ComfyUI/main.py") == "not_open"
     assert desk.code("list", path="ComfyUI") == "not_open"
 
@@ -634,6 +687,21 @@ def test_why_a_file_could_not_be_read(desk, kind, code) -> None:
 def test_the_folder_taken_by_another_program(desk) -> None:
     desk.api.locked.add(_inside(""))
     assert desk.code("list", path="ComfyUI") == "in_use"
+
+
+def test_the_folder_itself_is_tried_again_too(seen) -> None:
+    """和裡面的東西共用同一份 2 秒。"""
+    root = _inside("")
+    seen.api.locked.add(root)
+    seen.slept = _Release(seen.api, root)
+    with seen.look() as view:
+        assert view.read(NOTE, 100) == b"inside"
+        seen.api.locked.add(_inside("sub\\note.txt"))
+        seen.slept.append = lambda seconds: list.append(seen.slept, seconds)
+        for _ in range(6):
+            with pytest.raises(InUse):
+                view.read(NOTE, 100)
+    assert sum(seen.slept) == pytest.approx(2.0)
 
 
 def test_the_helper_is_put_together_so_that_souls_can_look() -> None:

@@ -166,9 +166,14 @@ def test_only_so_many_names_are_looked_at(fs, ops: Operations, monkeypatch) -> N
             fs.add_file(f"D:\\Open\\{name}\\{number} ")
     result = ops.list({"path": "Open", "depth": 2})
     assert result["truncated"] is True
-    # 3 個資料夾＋第一個裡面的 8 個，之後不再看
-    assert len([e for e in result["entries"] if e["path"].startswith("Open/a/")]) == 4
-    assert not [e for e in result["entries"] if e["path"].startswith("Open/b/")]
+    # 3 個資料夾＋第一個裡面的 2 個，之後不再看
+    found = ["Open/a", "Open/a/.ssh0", "Open/a/.ssh1", "Open/b", "Open/c"]
+    assert [e["path"] for e in result["entries"]] == found
+    # 剛好看完的不算截斷
+    monkeypatch.setattr("touka_local.operations.MAX_TREE_ENTRIES", 27)
+    assert ops.list({"path": "Open", "depth": 2})["truncated"] is False
+    monkeypatch.setattr("touka_local.operations.MAX_TREE_ENTRIES", 26)
+    assert ops.list({"path": "Open", "depth": 2})["truncated"] is True
 
 
 def test_what_is_listed_can_be_read(fs, ops: Operations) -> None:

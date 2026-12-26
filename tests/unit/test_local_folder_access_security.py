@@ -318,6 +318,7 @@ async def test_looking_at_a_program_folder_does_not_mean_changing_it(
     assert extract_error_class(said) == "permission_denied"
     assert "folder_view_only" in said
     assert "local_terminal" in said
+    assert "start a lease" in said  # 沒有租約時，這一輪沒有 local_terminal
     if action == "propose":
         assert "folder_view_only" in str(await _preview(rig, args))
     assert rig.helper.jobs == []

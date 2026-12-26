@@ -63,7 +63,9 @@ VIEW_ONLY: Final = tool_errors.build_tool_error(
     tool_errors.PERMISSION_DENIED,
     "local_files can only list and read that folder, because programs run there. Nothing was "
     "changed.",
-    suggestion="Change files there by running a program with local_terminal.",
+    suggestion="Change files there by running a program with local_terminal. If you do not have "
+    "that tool this turn, do not try another way: tell the user, who can start a lease from the "
+    "local helper's tray icon, or tick local_terminal for this soul.",
     reason="folder_view_only",
 )
 _LEFT_OUT: Final = (

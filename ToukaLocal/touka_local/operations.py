@@ -261,8 +261,8 @@ class Operations:
             else:
                 with self._look(cage, path) as inside:
                     yield replace(target, fs=inside)
-                # 看到一半被拿掉的話，看到的不交出去
-                if self._grants.cage_at(path) != cage.name:
+                # 看到一半被拿掉、停用的話，看到的不交出去
+                if not self._grants.still_watched(cage):
                     raise Refused("not_open")
 
     def _locate_writable(self, raw: object) -> _Target:
@@ -334,7 +334,7 @@ class Operations:
 
     def _entries(self, target: _Target, depth: int, left: _Left) -> Iterator[dict[str, Any]]:
         """一層一層往下，放不下的時候少掉的是深處的，不是排在後面的。"""
-        seen = 0
+        room = MAX_TREE_ENTRIES
         level: list[tuple[str, dict[str, Any]]] = [(target.full, {"path": target.text})]
         for depth_now in range(depth):
             deeper: list[tuple[str, dict[str, Any]]] = []
@@ -347,7 +347,7 @@ class Operations:
                         raise
                     entry["unlisted"] = True
                     continue
-                for name in names:
+                for name in names[:room]:
                     full, text = join(folder, name), f"{entry['path']}/{name}"
                     try:
                         found = self._entry(target, name, full, text)
@@ -359,10 +359,10 @@ class Operations:
                     yield found
                     if found["type"] == "folder":
                         deeper.append((full, found))
-                seen += len(names)
-                if seen > MAX_TREE_ENTRIES:
+                if len(names) > room:
                     left.cut = True
                     return
+                room -= len(names)
             level = deeper
 
     def _entry(self, target: _Target, name: str, full: str, text: str) -> dict[str, Any] | None:

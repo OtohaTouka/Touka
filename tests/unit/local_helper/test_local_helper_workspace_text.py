@@ -97,8 +97,9 @@ def test_every_folder_that_runs_programs_says_souls_see_the_files(network) -> No
     text = _text(workspace_rules(replace(ASKED, network=network)))
     assert "靈魂經小幫手看得到裡面的檔案" in text
     assert "這個資料夾只有你、系統和隔離環境裡的程式能用" not in text
-    if not network:
-        assert "靈魂看得到裡面檔案的名稱與內容" in text
+    # 關掉上網擋不住的那一條，兩種都要寫
+    assert "靈魂看得到裡面檔案的名稱與內容" in text
+    assert "經它自己的工具送出去" in text
     lines = _about(replace(ASKED, network=network))
     assert "還不能跑程式，但靈魂看得到裡面的檔案" in lines
 
