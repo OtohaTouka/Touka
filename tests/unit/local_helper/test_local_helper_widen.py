@@ -158,6 +158,34 @@ def test_a_change_that_did_not_count_does_not_come_back_from_the_disk(
     assert [grant.writable for grant in world.book.grants()] == [False]
 
 
+def test_closing_again_does_not_trust_a_list_that_may_have_changed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """寫著可以上網的名單已經在磁碟上才出錯，記號也補不回去：再按關掉，不能說已經關好。"""
+    seen = _closed(world)
+    save, landed = grants_module.durable_replace_text, []
+
+    def saving(file: Path, text: str) -> None:
+        if not landed:
+            landed.append(text)
+            save(file, text)
+        raise PermissionError(5, "denied")
+
+    def fail(*_args: object) -> None:
+        raise PermissionError(5, "denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(grants_module, "durable_replace_text", saving)
+        patch.setattr(ExecRecords, "close_network", fail)
+        assert _code(lambda: world.book.widen(seen)) == "io_error"
+        assert _saved(world)[0]["network"] is True
+        close = world.book.shrink
+        assert _code(lambda: close("ComfyUI", COMFY, CHANGE_NO_NETWORK)) == "stopped_not_saved"
+        world.restart()
+        # 磁碟上寫著可以上網：要人重新開放才能再用
+        assert not world.book.is_usable(_grant(world))
+
+
 def test_the_mark_goes_only_after_the_list_says_offline(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -304,6 +332,208 @@ def test_a_person_can_open_it_again_with_the_internet(world: World) -> None:
     assert _marks(world) == []
     world.restart()
     assert _grant(world).network
+
+
+def _only_the_mark_is_left(world: World, list_now: str) -> None:
+    """關掉上網之後名單檔壞了，或換回還不能跑程式的時候：只剩記號說它關著。"""
+    _closed(world)
+    writable = {key: EXEC_ENTRY[key] for key in ("name", "path", "writable")}
+    world.write_list("{" if list_now == "broken" else json.dumps({"grants": [writable]}))
+    world.settle()
+    assert len(_marks(world)) == 1
+
+
+def _not_saved_online(patch: pytest.MonkeyPatch) -> None:
+    """寫著可以上網的名單存不進去。"""
+    save = grants_module.durable_replace_text
+
+    def saving(file: Path, text: str) -> None:
+        if '"network": true' in text:
+            raise OSError(28, "disk full")
+        save(file, text)
+
+    patch.setattr(grants_module, "durable_replace_text", saving)
+
+
+@pytest.mark.parametrize("list_now", ["broken", "from before it ran programs"])
+@pytest.mark.parametrize("mark_fails_too", [False, True])
+def test_not_getting_opened_keeps_the_mark(
+    world: World, monkeypatch: pytest.MonkeyPatch, list_now: str, mark_fails_too: bool
+) -> None:
+    """名單上沒有這一筆關著的：沒開放成，記號也要補回去，下次的視窗才說得出以前關過。"""
+    _only_the_mark_is_left(world, list_now)
+    with monkeypatch.context() as patch:
+        _not_saved_online(patch)
+        if mark_fails_too:
+
+            def fail(*_args: object) -> None:
+                raise PermissionError(5, "denied")
+
+            patch.setattr(ExecRecords, "close_network", fail)
+        with pytest.raises(OpenStopped) as caught:
+            _open_asked(world, world.book.seen(COMFY))
+        assert caught.value.code == "io_error"
+        assert (len(_marks(world)), world.book.unsaved) == (int(not mark_fails_too), mark_fails_too)
+    world.settle()
+    assert (len(_marks(world)), world.book.unsaved) == (1, False)
+    assert not world.book.opens_online(COMFY)
+    world.restart()
+    assert not world.book.opens_online(COMFY)
+
+
+@pytest.mark.parametrize("list_now", ["broken", "from before it ran programs"])
+def test_a_list_that_landed_before_it_failed_is_held_back_by_the_mark(
+    world: World, monkeypatch: pytest.MonkeyPatch, list_now: str
+) -> None:
+    """寫著可以上網的名單已經在磁碟上才出錯，之後也都存不進去，就在這裡當機：重開還是關著。"""
+    _only_the_mark_is_left(world, list_now)
+    save, landed = grants_module.durable_replace_text, []
+
+    def saving(file: Path, text: str) -> None:
+        if landed:
+            raise OSError(28, "disk full")
+        save(file, text)
+        if '"network": true' in text:
+            landed.append(text)
+            raise PermissionError(5, "denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(grants_module, "durable_replace_text", saving)
+        with pytest.raises(OpenStopped):
+            _open_asked(world, world.book.seen(COMFY))
+        assert _saved(world)[0]["network"] is True
+        world.restart()
+        assert not _grant(world).network
+
+
+def test_not_getting_opened_leaves_no_mark_that_was_not_there(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """從來沒關過上網的：沒開放成也不能冒出記號，下次才不會說以前關過。"""
+    with monkeypatch.context() as patch:
+        _not_saved_online(patch)
+        with pytest.raises(OpenStopped):
+            _open_asked(world, world.book.seen(COMFY))
+    world.settle()
+    assert (_marks(world), world.book.unsaved) == ([], False)
+    assert world.book.opens_online(COMFY)
+
+
+@pytest.mark.parametrize("stuck", ["the mark", "the list"])
+def test_a_folder_that_was_taken_out_still_starts_over(
+    world: World, monkeypatch: pytest.MonkeyPatch, stuck: str
+) -> None:
+    """拿掉了、記號還沒刪掉，重新開放又沒成：拿掉是新的一次，記號之後照樣刪掉，不會又補回來。"""
+    _closed(world)
+
+    def fail(*_args: object) -> None:
+        raise PermissionError(5, "denied")
+
+    with monkeypatch.context() as patch:
+        if stuck == "the mark":
+            patch.setattr(ExecRecords, "open_network", fail)
+            world.book.remove("ComfyUI")
+        else:
+            patch.setattr(grants_module, "durable_replace_text", fail)
+            assert _code(lambda: world.book.remove("ComfyUI")) == "stopped_not_saved"
+        world.settle()
+    assert (len(_marks(world)), world.book.unsaved) == (1, True)
+    with monkeypatch.context() as patch:
+        if stuck == "the mark":
+            patch.setattr(ExecRecords, "open_network", fail)
+        else:
+            _not_saved_online(patch)
+        with pytest.raises(OpenStopped):
+            _open_asked(world, world.book.seen(COMFY))
+    for _ in range(2):
+        world.settle()
+        world.book.add(NOTES, writable=False)
+        world.book.remove("Notes")
+        assert (_marks(world), world.book.unsaved) == ([], False)
+    assert world.book.opens_online(COMFY)
+
+
+def test_a_mark_still_to_be_put_back_does_not_close_it_later(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """沒開放成、記號也還沒補回去，人又同意了一次：這次開放好了，之後不能又被關掉。"""
+    _only_the_mark_is_left(world, "broken")
+    with monkeypatch.context() as patch:
+        _not_saved_online(patch)
+
+        def fail(*_args: object) -> None:
+            raise PermissionError(5, "denied")
+
+        patch.setattr(ExecRecords, "close_network", fail)
+        with pytest.raises(OpenStopped):
+            _open_asked(world, world.book.seen(COMFY))
+    assert _open_asked(world, world.book.seen(COMFY)).network
+    world.settle()
+    assert (_marks(world), world.book.unsaved) == ([], False)
+    # 之後拿掉也是新的一次，不會冒出一個記號
+    world.book.shrink("ComfyUI", COMFY, CHANGE_REMOVE)
+    world.settle()
+    assert (_marks(world), world.book.unsaved) == ([], False)
+
+
+def test_the_main_window_knows_a_mark_is_still_to_be_put_back(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """記號還補不回去時，主視窗也要說以前關過；從那裡開放還是關著，不能就這樣忘了。"""
+    _only_the_mark_is_left(world, "broken")
+
+    def fail(*_args: object) -> None:
+        raise PermissionError(5, "denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ExecRecords, "close_network", fail)
+        with patch.context() as list_too:
+            _not_saved_online(list_too)
+            with pytest.raises(OpenStopped):
+                _open_asked(world, world.book.seen(COMFY))
+        assert (_marks(world), world.book.opens_online(COMFY)) == ([], False)
+        assert not world.open().network
+    world.settle()
+    assert (len(_marks(world)), world.book.unsaved) == (1, False)
+    world.restart()
+    assert not _grant(world).network
+
+
+@pytest.mark.parametrize("closed_before", [True, False])
+def test_not_being_able_to_tell_changes_no_mark(
+    world: World, monkeypatch: pytest.MonkeyPatch, closed_before: bool
+) -> None:
+    """看不出有沒有記號：這次不開放，原本有的不會不見，沒有的也不會多出來。"""
+    if closed_before:
+        _only_the_mark_is_left(world, "broken")
+    with monkeypatch.context() as patch:
+        patch.setattr(ExecRecords, "network_closed", lambda _self, _path: None)
+        with pytest.raises(OpenStopped) as caught:
+            _open_asked(world, world.book.seen(COMFY))
+        assert caught.value.code == "io_error"
+    world.settle()
+    assert (len(_marks(world)), world.book.unsaved) == (int(closed_before), False)
+    assert world.book.opens_online(COMFY) is not closed_before
+
+
+@pytest.mark.parametrize("looks", [1, 2])
+def test_losing_sight_of_the_disk_midway_adds_no_mark(
+    world: World, monkeypatch: pytest.MonkeyPatch, looks: int
+) -> None:
+    """看得出沒有記號之後才開始讀不到：沒開放成，也不會多出一個本來沒有的記號。"""
+    look, seen = ExecRecords.network_closed, []
+
+    def blinded(records: ExecRecords, path: str) -> bool | None:
+        seen.append(path)
+        return look(records, path) if len(seen) <= looks else None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ExecRecords, "network_closed", blinded)
+        _not_saved_online(patch)
+        with pytest.raises(OpenStopped):
+            _open_asked(world, world.book.seen(COMFY))
+    world.settle()
+    assert (_marks(world), world.book.opens_online(COMFY)) == ([], True)
 
 
 def test_the_main_window_still_keeps_it_closed(world: World) -> None:
