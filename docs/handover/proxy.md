@@ -8,7 +8,6 @@
 
 - **切分改由後端做、太大時說得清楚（2026-12-26，ADR-0264 第三次修訂；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端和前端要一起更新，不用搬資料。
   - 告訴使用者：重新整理開著的分頁；舊分頁按「切分並匯出」會說失敗（那個端點拿掉了），對話不會動。
-  - 等維護者決定：禁令 28 的字面是「不得有第三個觸發點」，沒有說只限自動的。切分只在人按下時做、有回合在跑就拒絕、用同一把 `_get_lock`，建議在那一條最後補一句說清楚。
   - 切多少在 `services/session_split.py` 的三個常數；改留下的樹怎麼存時，那裡算大小的寫法（UTF-8 的 JSON）要跟著改。
   - 給做「往上滑看」的人：兩邊都改 `main.py`、`openapi.json`、`types/api.ts`、語系檔與 `test_step_up_route_levels.py`，後合的重產合約，不要手合。`useSessionActions.ts` 的切分整個搬到 `SessionListProvider.splitSession`，那條線加在成功提示上的「往上滑還看得到」（`split_success_home`）要移到 `chat.split.done` 與 `done_zero` 旁邊，不然那句話會不見。`legacy_store.py` 也會衝突，兩邊的常數與 `base_message_id` 都要留。
   - 還沒解決：最近一輪自己就很大、又要送一張很大的照片時，切分也放不下，等「每則只送一次」那一步。
