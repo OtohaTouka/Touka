@@ -482,9 +482,10 @@ class GrantBook:
         records = self._exec_records
         if self._list_unsaved:
             self._save(self._grants, self._cages)
-        if records is not None and records.network_closed(path) is None:
+        # 只看這一次：再看一次剛好讀不到的話，會補上一個本來沒有的記號
+        marked = records is not None and records.network_closed(path)
+        if marked is None:
             raise Refused("io_error")
-        marked = self._closed(path)
         try:
             if records is not None:
                 records.open_network(path)

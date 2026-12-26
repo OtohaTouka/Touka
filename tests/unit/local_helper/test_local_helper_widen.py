@@ -516,6 +516,26 @@ def test_not_being_able_to_tell_changes_no_mark(
     assert world.book.opens_online(COMFY) is not closed_before
 
 
+@pytest.mark.parametrize("looks", [1, 2])
+def test_losing_sight_of_the_disk_midway_adds_no_mark(
+    world: World, monkeypatch: pytest.MonkeyPatch, looks: int
+) -> None:
+    """看得出沒有記號之後才開始讀不到：沒開放成，也不會多出一個本來沒有的記號。"""
+    look, seen = ExecRecords.network_closed, []
+
+    def blinded(records: ExecRecords, path: str) -> bool | None:
+        seen.append(path)
+        return look(records, path) if len(seen) <= looks else None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ExecRecords, "network_closed", blinded)
+        _not_saved_online(patch)
+        with pytest.raises(OpenStopped):
+            _open_asked(world, world.book.seen(COMFY))
+    world.settle()
+    assert (_marks(world), world.book.opens_online(COMFY)) == ([], True)
+
+
 def test_the_main_window_still_keeps_it_closed(world: World) -> None:
     """主視窗不經過這個視窗：照原本的，記號說了算。"""
     _closed(world)
