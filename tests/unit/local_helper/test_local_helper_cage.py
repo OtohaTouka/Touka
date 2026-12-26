@@ -114,7 +114,8 @@ class FakeItem:
 
     def names(self, limit: int) -> list[str]:
         now = self.where()
-        return [] if now is None else self._api.fs.children(now)[:limit]
+        # 真的 Windows 不保證順序
+        return [] if now is None else self._api.fs.children(now)[::-1][:limit]
 
     def links(self) -> int:
         return 0 if self.where() is None else self._node.links

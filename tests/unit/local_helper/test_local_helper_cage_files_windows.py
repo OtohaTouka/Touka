@@ -260,6 +260,22 @@ def test_links_on_the_way_and_at_the_end(place, outside) -> None:
     link.rmdir()
 
 
+@pytest.mark.parametrize("how", [PEEK, LOOK, READ])
+def test_windows_itself_stops_at_a_link_on_the_way(place, outside, how) -> None:
+    """不靠打開之後再核對：路上有連結的，Windows 當場就不開。"""
+    _winapi.CreateJunction(str(outside), str(place.root / "link"))
+    with place.api.open_item(str(place.root), READ) as root:
+        with pytest.raises(Linked), place.api.open_item("link\\a.txt", how, root):
+            pass
+        # 最後一段是連結的話，打開的是連結自己
+        with place.api.open_item("link", how, root) as item:
+            assert item.tag
+    # 用完整路徑開會走過去
+    with place.api.open_item(str(place.root / "link" / "a.txt"), how) as item:
+        assert item.final == str(outside.resolve() / "a.txt")
+    (place.root / "link").rmdir()
+
+
 def test_the_folder_above_is_swapped_while_we_look(place, outside) -> None:
     place.put("sub/a.txt", b"inside")
     sub = place.root / "sub"
@@ -369,6 +385,14 @@ time.sleep(60)
 """
 
 
+def _handles() -> int:
+    """這支程式現在拿著幾個把手。"""
+    count = ctypes.c_ulong()
+    kernel32 = ctypes.WinDLL("kernel32")
+    assert kernel32.GetProcessHandleCount(ctypes.c_void_p(-1), ctypes.byref(count))
+    return count.value
+
+
 @pytest.mark.parametrize("share", [0, 7])
 @pytest.mark.parametrize("kind", ["rwh", "level1", "batch"])
 def test_a_program_that_never_answers_does_not_keep_us(place, tmp_path, kind, share) -> None:
@@ -394,6 +418,12 @@ def test_a_program_that_never_answers_does_not_keep_us(place, tmp_path, kind, sh
                 place.files.opened(path)
             assert place.files.lstat(path).size == 6
             assert time.monotonic() - started < 5
+            # 沒回應的每一次，Windows 還是給了一個把手，也要關掉
+            before = _handles()
+            for _ in range(50):
+                with pytest.raises(InUse), place.api.open_item(path, READ):
+                    pass
+            assert _handles() - before < 10
             assert holder.poll() is None
         finally:
             holder.kill()

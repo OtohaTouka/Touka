@@ -27,6 +27,7 @@ from test_local_helper_cage import (
     _inside,
 )
 from touka_local import cage_files as cage_files_module
+from touka_local import service as service_module
 from touka_local.cage_files import MAX_VIEW_NAMES, CageFiles, look_at, look_inside
 from touka_local.cage_folder import LOOK, PEEK, READ, new_cage_name, permission_table
 from touka_local.cages import Cage
@@ -253,6 +254,24 @@ def test_checking_a_path_and_opening_it_again_reads_the_outside(seen) -> None:
     assert seen.api.children(SUB) == ["note.txt", "secret.txt"]
 
 
+def test_everything_is_opened_from_the_folder_we_hold(seen, monkeypatch) -> None:
+    """打開之後再核對是第二道；第一道是根本不用完整路徑找。"""
+    real, asked = seen.api.open_item, []
+
+    def noted(path: str, how: str, inside: object = None):
+        asked.append((path, inside is not None))
+        return real(path, how, inside)
+
+    monkeypatch.setattr(seen.api, "open_item", noted)
+    with seen.look() as view:
+        view.lstat(COMFY)
+        view.lstat(NOTE)
+        view.children(SUB)
+        view.read(NOTE, 100)
+    note = "sub\\note.txt"
+    assert asked == [(COMFY, False), ("", True), (note, True), ("sub", True), (note, True)]
+
+
 def test_a_folder_on_the_way_turned_into_a_link(seen, view) -> None:
     assert view.lstat(NOTE) is not None
     seen.replace(SUB)
@@ -386,12 +405,25 @@ def test_a_program_that_will_not_let_go(seen, view) -> None:
     assert sum(seen.slept) == pytest.approx(2.0)
 
 
-def test_let_go_a_moment_later(seen, view) -> None:
-    key = _inside("sub\\note.txt")
+@pytest.mark.parametrize("what", ["read", "children"])
+def test_let_go_a_moment_later(seen, what) -> None:
+    key = _inside("sub\\note.txt" if what == "read" else "sub")
     seen.api.locked.add(key)
     seen.slept = _Release(seen.api, key)
     with seen.look() as files:
-        assert files.read(NOTE, 100) == b"inside"
+        if what == "read":
+            assert files.read(NOTE, 100) == b"inside"
+        else:
+            assert files.children(SUB) == ["note.txt"]
+    assert seen.slept == [0.2]
+
+
+def test_one_file_is_not_waited_for_all_the_time(seen, view) -> None:
+    """只有一個占著的，也不把整件工作的時間都用在它身上。"""
+    seen.api.locked.add(_inside("sub\\note.txt"))
+    with pytest.raises(InUse):
+        view.read(NOTE, 100)
+    assert seen.slept == [0.2, 0.2, 0.2]
 
 
 class _Release(list):
@@ -522,6 +554,34 @@ def test_taken_away_while_we_look(desk, action) -> None:
     desk.api.after_open = remove
     assert desk.code(action, path=path) == "not_open"
     assert done
+
+
+@pytest.mark.parametrize("cage", [None, "another"])
+def test_another_cage_by_the_time_we_look(desk, monkeypatch, cage) -> None:
+    """拿掉又重新開放：是新的籠子，這一次看到的不算；一開始就找不到籠子的不看。"""
+    book = desk.world.book
+    if cage is None:
+        monkeypatch.setattr(book, "cage_of", lambda _path: None)
+    else:
+        monkeypatch.setattr(book, "cage_at", lambda _path: cage)
+    assert desk.code("read", path="ComfyUI/main.py") == "not_open"
+    assert desk.code("list", path="ComfyUI") == "not_open"
+
+
+def test_every_refusal_has_words_for_the_soul() -> None:
+    """看與改會回的每一個原因都說得出來，不只是「小幫手拒絕了」。"""
+    codes = set()
+    for module in ("operations.py", "cage_files.py"):
+        source = Path(cage_files_module.__file__).with_name(module).read_text(encoding="utf-8")
+        codes |= {
+            node.args[0].value
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call)
+            and ast.unparse(node.func) == "Refused"
+            and isinstance(node.args[0], ast.Constant)
+        }
+    assert {"hard_link", "in_use", "link", "not_open"} <= codes
+    assert codes <= set(service_module._MODEL_MESSAGES)
 
 
 def test_swapped_links_never_lead_outside(desk) -> None:
