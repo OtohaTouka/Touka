@@ -317,7 +317,7 @@
 | 系統快照目錄（`.env` 所在資料夾的 `backups`） | `system_backup.backup_dir()` | 快照輸出、`routers/system._get_backup_dir`（清單、統計、下載、刪除、還原）、`backup_scheduler_service.backups_dir`（排程清理）；三個名字指同一個函式 |
 | 交給快照／還原腳本的路徑（資料根、`.env`、設定目錄、輸出目錄） | `system_backup.script_path_args()` | `create_backup`、`routers/system._execute_restore` |
 | Python 子程序環境（PYTHONPATH＝PROXY_ROOT、`ToukaMemory/src`、原本的值，去重保序） | `ToukaProxy/src/utils/child_env.py` `child_python_env()` | `DispatchSupervisor.build_child_env`、`create_backup`、`_execute_restore` |
-| 執行中 SQLite 的一致複本 | `ToukaMemory/src/memory_server/factual.py` `FactualStore.copy_sqlite_snapshot` | `manage_backup.py`（`core_memory.db`、Qdrant 各 `storage.sqlite`） |
+| 執行中 SQLite 的一致複本 | `ToukaMemory/src/memory_server/factual.py` `FactualStore.copy_sqlite_snapshot`（隨時有人存檔的庫加 `live=True`：`LIVE_COPY_STEP_PAGES`、`LIVE_COPY_MAX_SETBACKS`） | `manage_backup.py`（`core_memory.db`、Qdrant 各 `storage.sqlite`；資料根的 `*.db` 與 `legacy`、`retired` 裡的 `*.db` 用 `live=True`） |
 | 刪除靈魂前「還有記憶」的判斷 | `ToukaProxy/src/services/agent_reset/delete_guard.py` `assert_memory_cleared`（`count_agent_memory`＋`VectorStore.has_agent_collection`） | `routers/souls.delete_soul` |
 | 新錯誤碼 | `errors.json.example` `SOUL_MEMORY_NOT_RESET`（1408／409）、`SOUL_MEMORY_CHECK_FAILED`（1409／503）→ `sync_errors.py` | 刪除靈魂端點、ToukaChat SoulStudio toast |
 
@@ -743,7 +743,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/utils/async_db.py` 的 `SessionService.query_ui_conversations` | 普通讀取交易先驗全部家候選再讀內容；`_canonical_session_agent`／`agent_service.identify_agent` 是兩側正式 ID 來源，`session_scope.require_conversation_actor`／`is_searchable_session` 與 `require_scope` 判身分、marker、退休 ID 及綁定（ADR-0277）。 |
 | `ToukaProxy/src/utils/async_db.py` 的 `get_restore_pending_path`／`SessionService` 還原方法 | 持久標記名稱與資料根位置的唯一來源；`mark_restore_pending` 經 ResourceManager 原子寫入，`invalidate_restored_sessions` 降全部列成功後刪標記。UI 搜尋讀列前檢查；startup migration 後經 `recover_pending_restore` 補降，失敗保留標記並記固定碼（ADR-0277）。 |
 | `ToukaProxy/src/services/ui_conversation_reader.py` | 純樹驗證、目前祖先鏈、文字投影、內容／角色／時間篩選與分頁；不持連線（ADR-0277）。 |
-| `ToukaMemory/src/memory_server/models/conversation_search.py`、`tools/legacy_vault.py` | 前者定義 row/page、固定錯誤與共用排序鍵，後者選來源、合併後切頁與包歷史界線；LegacyStore 先正規化異常時間再計數／切頁（ADR-0277）。 |
+| `ToukaMemory/src/memory_server/models/conversation_search.py`、`tools/legacy_vault.py` | 前者定義 row/page、固定錯誤、共用排序鍵與指一則訊息用的編號（`conversation_ref`），後者選來源、合併後切頁、讀一則全文的分段（`FULL_TEXT_PART_CHARS`）與包歷史界線；LegacyStore 先正規化異常時間再計數／切頁（ADR-0277）。 |
 
 `session_scope_version` 舊列預設 0、公開投影不回傳、UPDATE 不提升；聊天搜尋須同時驗精確靈魂歸屬，不能把 marker 當授權或逐則作者證明（ADR-0277）。所有 writer 一起升級；舊共享頻道不搬移、不續寫。
 

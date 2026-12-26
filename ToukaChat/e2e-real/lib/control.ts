@@ -101,7 +101,7 @@ export interface SentRecord {
 
 /** 這段對話的送出紀錄（ADR-0357）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
 export function sentRecords(sessionId: string): SentRecord[] {
-  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {
     return db
       .prepare("SELECT node_id, kind, edit_root_node_id FROM human_sent_messages WHERE session_id = ? ORDER BY seq")
@@ -227,7 +227,7 @@ export async function restartBackend(): Promise<void> {
 
 /** 這段對話存檔點裡的步驟（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
 export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
-  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {
     return db
       .prepare("SELECT node_fields FROM turn_checkpoints WHERE session_id = ?")

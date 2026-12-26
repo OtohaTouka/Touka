@@ -79,10 +79,11 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **同名重建與重置**：`create_soul`／`update_soul` 補建在寫 config 前後各降正式 ID／別名綁定或家引用列 marker，封住期間存檔，第二次失敗回滾；ToukaSoul 前綴的新／轉換 ID 不分大小寫拒絕，失效與搜尋共用正式化。不刪內容，重置只清正式 ID／別名綁定列、不刪僅由家欄引用的外靈魂列。實體世代與同一靈魂工具補建的限制見 ADR-0277。
 - **系統還原**：Proxy 子程序開始前原子寫入當次資料根的持久標記；存在時 ui／all 搜尋在讀列前回固定 `internal_error`。還原成功或失敗都將現存對話庫全部 marker 降為 0，成功才刪持久標記；降標記或刪標記失敗即回報還原失敗。缺庫不建，缺表／欄視為無列可降，交正常啟動 migration（預設 0）。啟動在 migration 後、bots 前補降；失敗記固定碼並保留標記，不阻擋啟動、搜尋仍拒絕。從備份還原的 UI 對話永久不可搜尋，只有還原後新建的能依正常條件搜尋；續寫不提升標記，明示 legacy 搜尋不受影響。只保護 Proxy 當次使用的資料根，不涵蓋還原 `.env` 後改用另一資料根（ADR-0277）。
 - **內容與無痕**：只查已提交樹的目前祖先鏈、user／assistant 字串 content；不查旁支、摘要、buffer 或已刪列。UI assistant 標「助理」並說明歸屬不等於逐則作者驗證。無痕三層阻擋：不廣告、執行拒絕未廣告工具、閘道於取來源前驗可信 `_ctx.incognito`；全部 source 一樣。
-- **篩選**：query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
+- **篩選**：只看訊息文字（`content`）；網頁一次貼上超過 8,000 字收成的附件、夾帶的檔案與 `@檔案` 的內容不在裡面，查不到也讀不到。query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
 - **時間**：沿 `legacy_time` 將秒／毫秒轉為 epoch ms，日期邊界經 `seconds_range_to_ms`；UI 不以 updatedAt 補時間。未知時間無日期時列最後，有日期時排除並列「可見且符合 role／query，但無法按日期判定」數量，legacy 異常時間亦同。呈現標 `Asia/Taipei`，UI 提醒可能是裝置時鐘，legacy 保留原本無時間者記為匯入日的說明。
 - **排序與分頁**：有日期按毫秒、訊息 ID 升冪，無日期兩者降冪；同鍵 legacy 在 ui 前、再按 session ID 升冪，未知時間固定最後。`page_size` 1～20、預設 10，`offset ≥ 0`、預設 0，不叫 limit；all 每來源先取前 `offset + page_size` 筆，再合併切頁，不去重。總數是訊息數；各來源 count/page 在自己的讀取交易內，不保證跨庫或跨頁快照。
-- **呈現**：界線外列實際來源、日期、總數、順序與下一頁 offset；每筆標來源、時間、角色、標題前 80 字及內容前 300 字。歷史資料界線依來源為 `legacy_conversation`／`chat_conversation`／`conversation_search`，資料中的 tag 先中和。刪除 UI 不會刪 legacy 歸檔副本。
+- **呈現**：界線外列實際來源、日期、總數、順序與下一頁 offset；每筆標來源、時間、角色、標題前 80 字及內容前 300 字；截短的另附全文字數與 `message_ref`。歷史資料界線依來源為 `legacy_conversation`／`chat_conversation`／`conversation_search`，資料中的 tag 先中和。刪除 UI 不會刪 legacy 歸檔副本。
+- **讀一則的全文（2026-12-26 修訂）**：`message_ref` 給截短那一列附的編號，`part` 是第幾段（從 1 起，一段最多 `FULL_TEXT_PART_CHARS`＝20,000 字）。走同一個查詢、條件放空，再挑出編號相符的，所以能讀的就是同一個呼叫者查得到的。編號是對話 ID、訊息 ID、角色與全文的雜湊（`conversation_ref`，16 個十六進位字；`~v` 版本列用原本的 ID 算）：搬進舊對話庫後只要文字沒變就照樣有效，文字改過就失效。界線外寫全長、共幾段、第幾段與下一段怎麼讀，第 2 段起提醒可能是附件或引用的內容；超過最後一段只說共有幾段。找不到一律 `resource_not_found` 同一句，不說原因。只能再給 `source`；給了其他條件，或只給 `part`，回 `validation_error`（值等於預設的不算）。
 - **讀取與錯誤**：Memory 只經資源協定委派啟動時綁好的 SessionService；缺庫在連線前判定，成功回空頁。UI 用普通連線、SELECT 與普通讀取交易，搜尋不初始化／migration，legacy 沿 mode=ro；這是正常 runtime，沒有物理零寫入承諾。不合格 UI 身分、歸屬／家矛盾或無痕回 `permission_denied`；未綁 reader、缺表／marker 欄、壞 DB／JSON／目前鏈或讀取失敗回固定 `internal_error`，不帶原始例外或路徑；任一來源失敗不回部分結果。
 
 ## 記憶庫結構版本與升級（記憶系統第一批段 2，ADR-0256）
@@ -122,7 +123,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 ## 系統快照與刪除靈魂（記憶系統第二批段 6，ADR-0262）
 
-- **快照取一致複本**：`FactualStore.copy_sqlite_snapshot(source, target)` 用 SQLite backup API 複製可能正被寫入的資料庫（來源唯讀連線、絕不改動；有寫入交易時等它結束，拿到某個提交點；複本 `integrity_check` 不是 `ok` 就丟例外；來源不存在丟 `FileNotFoundError`）。系統快照用它取 `core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite`。放在 factual.py 是因為 sqlite3 只能在禁令 11 的白名單檔匯入；不經 `get_resource_proxy()`（快照子程序不載入 Proxy）。
+- **快照取一致複本**：`FactualStore.copy_sqlite_snapshot(source, target, *, live=False)` 用 SQLite backup API 複製可能正被寫入的資料庫（來源唯讀連線、絕不改動；有寫入交易時等它結束，拿到某個提交點；複本 `integrity_check` 不是 `ok` 就丟例外；來源不存在丟 `FileNotFoundError`）。系統快照用它取 `core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite`；對話庫與舊對話庫用 `live=True`：分段抄（一段 `LIVE_COPY_STEP_PAGES` 頁，約 4 MB）、段與段之間放開鎖，重來或等不到鎖超過 `LIVE_COPY_MAX_SETBACKS` 次丟 `sqlite3.OperationalError`，由快照腳本警告並照原樣複製（ADR-0262 2026-12-26 補記）。放在 factual.py 是因為 sqlite3 只能在禁令 11 的白名單檔匯入；不經 `get_resource_proxy()`（快照子程序不載入 Proxy）。
 - **Qdrant 本機模式**：快照只收 `meta.json` 列出的 collection，複製前後 `meta.json` 要一樣（不一樣重來，最多 5 次）；`.lock` 與殘留資料夾不收。QdrantLocal 建 collection 時就會建出空的 `storage.sqlite`；列了卻沒有 storage 的 collection 照實不收，還原後自動建空的。
 - **刪除靈魂前**：Proxy 用 `MemoryManager.count_agent_memory`（形狀不變，Guard #45 基準不動）與新的 `VectorStore.has_agent_collection(identity)`（collection 還在就算，空的也算）判斷還有沒有記憶；有就擋下、要求先重置（重置清事實與整個 collection）。
 
