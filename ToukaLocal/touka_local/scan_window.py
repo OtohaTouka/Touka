@@ -27,7 +27,6 @@ from touka_local.view import (
     exec_scan_text,
     open_stopped_text,
     opening_text,
-    scan_refused_text,
     starter_progress_text,
 )
 from touka_local.widgets import WARNING_COLOR, put_text, scrolled_text
@@ -169,7 +168,7 @@ class ExecScanWindow:
             self._job.start()
         except RuntimeError:
             logger.exception("could not start looking through or opening a folder")
-            self._failed(scan_refused_text("open_failed", ""))
+            self._failed(self._why(Refused("open_failed")))
             return False
         return True
 
@@ -182,8 +181,7 @@ class ExecScanWindow:
             # 視窗可能已經關了，從主視窗排
             self._parent.after(_POLL_MS, self._poll)
         elif refused is not None:
-            changed = refused.changed if isinstance(refused, OpenStopped) else 0
-            self._failed(open_stopped_text(refused.code, refused.detail, changed))
+            self._failed(self._why(refused))
         elif self._opening:
             self._opening = False
             self._opened(result)
@@ -192,6 +190,11 @@ class ExecScanWindow:
         elif self._result is None:
             self._result = result
             self._looked(result)
+
+    def _why(self, refused: Refused) -> str:
+        """為什麼沒有開放，已經改了多少。"""
+        changed = refused.changed if isinstance(refused, OpenStopped) else 0
+        return open_stopped_text(refused.code, refused.detail, changed)
 
     def _doing(self, seen: int) -> str:
         if self._stopping:

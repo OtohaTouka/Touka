@@ -2137,7 +2137,8 @@ def test_quitting_takes_the_python_away_first(
     window._close()
     assert gone == [True]
     assert (folder / PYTHON_FOLDER).exists() is left
-    assert said == ([starter_left_text(str(folder / PYTHON_FOLDER))] if left else [])
+    place = str(folder / PYTHON_FOLDER)
+    assert said == ([starter_left_text(place, opened=False)] if left else [])
     assert str(window._notice["text"]) == STARTER_LEAVING
     # 已經收過的不再收、不再說
     said.clear()
@@ -2311,13 +2312,63 @@ def test_trouble_right_after_agreeing_lets_go_of_the_place(
     assert "沒有開放" in window._tray.notices[-1][1]
 
 
-def test_a_python_left_behind_is_notified(main_window) -> None:
-    """主視窗多半收在系統匣。"""
+@pytest.mark.parametrize("quitting", [False, True])
+def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
+    main_window, monkeypatch, tmp_path, quitting: bool
+) -> None:
+    """放不進去、又拿不乾淨，資料夾照樣開了：最後看到的那一句不能說沒有開放。"""
     window, _switches, _helper = main_window
-    window._left_behind.append("D:\\AI\\touka-python")
-    window._refresh_cages()
-    assert "touka-python" in window._tray.notices[-1][1]
-    assert "touka-python" in str(window._notice["text"])
+    source, folder = tmp_path / "python", tmp_path / "Comfy"
+    for made in (source, folder):
+        made.mkdir()
+    (source / "python.exe").write_bytes(b"MZ")
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+
+    def busy(_self, staged: Path, _final: Path) -> None:
+        # 別的程式放了東西進來，也改不了名
+        (staged / "mine.txt").write_bytes(b"mine")
+        raise PermissionError
+
+    def scan(path: str, *, prepare=None, **options):
+        if prepare is not None:
+            prepare(path, cancelled=options["cancelled"], progress=options["progress"])
+        return window._grants.scan(path, **options)
+
+    monkeypatch.setattr(Starter, "_rename", busy)
+    window._cages.held, window._own_python = _held, source
+    window._cages.scan = scan
+    window._cages.open_executable = lambda *_args, **_options: Grant(
+        "Comfy", str(folder), writable=True, executable=True
+    )
+    _workspace(window, folder, writable=True, executable=True, python=True, kind=EXECUTABLE)
+    monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+    window._approve_workspace(window._gate.current)
+    shown = window._scan_window
+    works.pop(0)()
+    shown._poll()
+    if not works:
+        shown._confirmed()
+    works.pop(0)()
+    shown._poll()
+    assert str(shown._status["text"]).startswith("已開放「Comfy」")
+    said: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "showwarning", lambda _title, text, **_options: said.append(text)
+    )
+    if quitting:
+        # 收尾還沒輪到就結束小幫手
+        monkeypatch.setattr(window._root, "destroy", lambda: None)
+        window._leave()
+    else:
+        works.pop(0)()
+        window._refresh_cages()
+        said.append(window._tray.notices[-1][1])
+        assert said[-1] == str(window._notice["text"])
+    assert len(said) == 1
+    assert "touka-python" in said[0]
+    assert "已經開放" in said[0]
+    assert "沒有開放" not in said[0]
 
 
 def test_a_python_is_still_taken_away_without_a_thread(main_window, monkeypatch, tmp_path) -> None:

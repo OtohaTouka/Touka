@@ -561,7 +561,7 @@ class MainWindow:
         self._own_python = own_python
         # 最後一次放的；收拾完了 ``over``
         self._starter: Starter | None = None
-        self._left_behind: list[str] = []
+        self._left_behind: list[tuple[str, bool]] = []
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
         self._exec_records_ok = True
@@ -1136,8 +1136,9 @@ class MainWindow:
         """要收回的開始做、做不成的再試（ADR-0353 PR 4b）；該看的去看；要人知道的各說一次。"""
         self._cages.tick()
         while self._left_behind:
-            if place := self._left_behind.pop():
-                self._tell_anywhere(starter_left_text(place))
+            place, opened = self._left_behind.pop()
+            if place:
+                self._tell_anywhere(starter_left_text(place, opened=opened))
         for text in self._watch_panel.tick(leased=self._lease.status() is not None):
             self._tell_anywhere(text)
             self._refresh_grants_status()
@@ -1157,13 +1158,14 @@ class MainWindow:
         def tidy(wait: float = -1) -> None:
             try:
                 if starter is not None:
-                    self._left_behind.append(starter.take_away(wait))
+                    self._left_behind.append((starter.take_away(wait), opened))
             finally:
                 release(opened)
 
         if starter is None:
             tidy()
             return
+        starter.opened = opened
         try:
             _spawn(tidy)
         except RuntimeError:
@@ -1388,8 +1390,9 @@ class MainWindow:
             self._say(STARTER_LEAVING)
             self._root.update_idletasks()
             if left := starter.take_away(_LEAVE_SECONDS):
+                text = starter_left_text(left, opened=starter.opened)
                 with self._dialogs.showing():
-                    messagebox.showwarning(TRAY_TITLE, starter_left_text(left), parent=self._root)
+                    messagebox.showwarning(TRAY_TITLE, text, parent=self._root)
         self._root.destroy()
 
     def _tick(self) -> None:

@@ -1042,7 +1042,10 @@ def workspace_signer(key: bytes, args: Mapping[str, object]) -> Callable[[str], 
 
 
 def workspace_result_from(result: LocalJobResult) -> LocalWorkspaceResult:
-    """小幫手的回報換成設定頁看的結果。不認得的都是不確定，不會說成同意了或沒有改。"""
+    """小幫手的回報換成設定頁看的結果。看不懂的都是不確定，不會說成同意了或沒有改。
+
+    格式對、只是沒看過的代碼照樣轉出去，由畫面說「不確定」（ADR-0383「給 W4 的規則」）。
+    """
     code = result.code or ""
     if result.data is None:
         if result.status != "ok" and _RESULT_CODE.fullmatch(code):

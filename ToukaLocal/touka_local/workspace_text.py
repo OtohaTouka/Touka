@@ -25,7 +25,8 @@ if TYPE_CHECKING:
 
 AGREE: Final = "同意"
 RESULT_TITLE: Final = "照 Touka 送來的設定開放資料夾"
-TOO_LATE: Final = "太久沒有按，沒有開放。要開放的話，請從 Touka 重新送。"
+SEND_AGAIN: Final = "要做的話，請從 Touka 重新送。"
+TOO_LATE: Final = f"太久沒有按，沒有照做。{SEND_AGAIN}"
 LOOK_AGAIN: Final = "檢查完了。請看完清單，再按一次才會開放（{left} 後自動取消）。"
 LOOK_AGAIN_NOTICE: Final = "資料夾檢查完了，有東西要你看過、再按一次才會開放。"
 _TITLE_NEW: Final = "Touka 想請你開放一個資料夾"
@@ -36,6 +37,12 @@ _SOULS_SHOWN: Final = 10
 _WAS_CLOSED: Final = "這裡之前關掉過上網，這次會打開。"
 _ONCE: Final = (
     "這裡曾經可以跑程式（或紀錄讀不懂）：同意之後會先檢查，你看過清單、再按一次才開放。\n\n"
+)
+_SOULS_NOT_SAID: Final = (
+    "\n這次沒有說。以前在 Touka 選過的靈魂和專案，同意之後就用得到；沒選過的要到 Touka 選"
+)
+_LOOKS: Final = (
+    "同意之後會先檢查整個資料夾：沒有要你看的東西就直接開放，有的話會列出來，請你再按一次。\n\n"
 )
 _ONLINE: Final = (
     "・同意之後，正在這個資料夾裡跑的程式會停，等你按的指令也會收掉。\n"
@@ -58,9 +65,10 @@ def workspace_title(request: WorkspaceRequest) -> str:
     return _TITLE_NEW if request.seen.grant is None else _TITLE_WIDER
 
 
-def workspace_intro(requester: str) -> str:
-    """標題底下：不是自己送的就按拒絕，與誰送的。"""
-    return f"{OPEN_INTRO}\n{requester_text(requester)}" if requester else OPEN_INTRO
+def workspace_intro(request: WorkspaceRequest, requester: str) -> str:
+    """標題底下：不是自己送的就按拒絕（只有「知道了」的不說），與誰送的。"""
+    lines = [OPEN_INTRO] * request.openable + [requester_text(requester)] * bool(requester)
+    return "\n".join(lines)
 
 
 def _change(label: str, before: bool, after: bool) -> Piece:
@@ -100,7 +108,8 @@ def about_workspace(
 
 def _souls(souls: tuple[str, ...]) -> list[Piece]:
     if not souls:
-        return [Piece(PLAIN, "", "\n還沒有選，開放之後要在 Touka 選了才用得到")]
+        # Touka 照位置記著以前選過的（ADR-0376）：不能說成沒有人用得到
+        return [Piece(PLAIN, "", _SOULS_NOT_SAID)]
     found: list[Piece] = []
     for soul in souls[:_SOULS_SHOWN]:
         found += [Piece(PLAIN, "", "\n・"), *pieces(soul)]
@@ -117,7 +126,8 @@ def workspace_rules(request: WorkspaceRequest) -> list[Piece]:
         text = _ONLINE
     else:
         text = OPEN_WRITABLE_WARNING if request.writable else _READ_ONLY
-    return [Piece(PLAIN, "", f"{_ONCE * request.once}{text}")]
+    first = _ONCE if request.once else _LOOKS * request.walks
+    return [Piece(PLAIN, "", f"{first}{text}")]
 
 
 def workspace_reason(request: WorkspaceRequest) -> list[Piece]:

@@ -353,7 +353,10 @@ STARTER_ASK: Final = (
     "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
 )
 STARTER_NONE: Final = "這個小幫手沒有自己的 Python，所以沒有放。"
-STARTER_FAILED: Final = "Python 放不進去，所以沒有放。"
+STARTER_FAILED: Final = (
+    "Python 放不進去，所以沒有放：磁碟滿了、讀不到，或裡面有上次沒放完的暫存資料夾 "
+    "touka-python.new。要再放的話，先拿掉這個資料夾、刪掉那個暫存資料夾，再重新開放。"
+)
 STARTER_REOPENED: Final = "重新開放的資料夾裡可能還有程式，所以沒有放 Python。"
 OPENING_BUSY: Final = (
     "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定。做完再試，通常等幾秒就好。"
@@ -374,8 +377,8 @@ _EXEC_KINDS: Final = (
     ("odd_names", "名稱有看不見或容易看錯的字元的（顯示成 ⍰）"),
 )
 _EXEC_RULES: Final = (
-    "按確認之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
-    "開放之後請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
+    "開放之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
+    "請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
     "・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；"
     "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
     "・不要用 VS Code 的信任模式打開這個資料夾；"
@@ -453,9 +456,9 @@ def _reason(code: str, detail: str) -> str:
     return refusal_text(code) + (f"（第一個遇到的是 {_framed(detail)}）" if detail else "")
 
 
-def scan_refused_text(code: str, detail: str) -> str:
-    """走訪或開放被拒絕。"""
-    return f"沒有開放：{_reason(code, detail)}"
+def scan_refused_text(code: str, detail: str, *, widening: bool = False) -> str:
+    """走訪或開放被拒絕。``widening``：本來就開著，只是沒有變寬。"""
+    return f"沒有{'改' if widening else '開放'}：{_reason(code, detail)}"
 
 
 def starter_progress_text(count: int) -> str:
@@ -463,10 +466,12 @@ def starter_progress_text(count: int) -> str:
     return f"正在放 Python：{count:,} 項。放完就檢查整個資料夾。"
 
 
-def starter_left_text(place: str) -> str:
-    """沒開成，放進去的 Python 卻拿不乾淨。"""
+def starter_left_text(place: str, *, opened: bool) -> str:
+    """放進去的 Python 拿不乾淨：沒開成，或開了但沒有放成（ADR-0383）。"""
+    state = "資料夾已經開放" if opened else "沒有開放"
     return (
-        "沒有開放，但放進去的 Python 沒有拿乾淨，或那個位置被換成了別的東西（可能是連結），"
+        f"{state}，但沒放成的 Python 沒有拿乾淨，"
+        "或那個位置被換成了別的東西（可能是連結），"
         f"小幫手沒有再動它。請先看清楚再處理；是連結的話只刪連結本身：{_framed(place)}"
     )
 

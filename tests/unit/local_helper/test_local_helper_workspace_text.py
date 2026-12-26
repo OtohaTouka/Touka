@@ -97,7 +97,8 @@ def test_souls_are_what_touka_says() -> None:
     assert "Touka 說的" in text
     assert ("靈魂9" in text, "靈魂10" in text, "另外還有 2 個" in text) == (True, False, True)
     assert "另外還有" not in _about(replace(ASKED, souls=tuple("abcdefghij")))
-    assert "還沒有選" in _about(replace(ASKED, souls=()))
+    # 空的不是「沒有人用得到」：Touka 記得以前選過的
+    assert "以前在 Touka 選過的靈魂和專案，同意之後就用得到" in _about(replace(ASKED, souls=()))
 
 
 def test_what_a_lease_means_for_it() -> None:
@@ -118,8 +119,12 @@ def test_python_and_a_closed_internet_are_mentioned_only_when_true() -> None:
 @pytest.mark.parametrize("online", [True, False])
 def test_opening_to_programs_shows_the_same_rules_as_the_main_window(online: bool) -> None:
     text = _text(workspace_rules(replace(ASKED, network=online)))
-    assert text == exec_confirm_rules(online=online)
-    assert "先檢查" in _text(workspace_rules(replace(ASKED, once=True)))
+    assert text.endswith(exec_confirm_rules(online=online))
+    # 沒東西要看的，同意之後不會再問一次
+    assert "沒有要你看的東西就直接開放" in text
+    once = _text(workspace_rules(replace(ASKED, once=True)))
+    assert ("再按一次才開放" in once, "直接開放" in once) == (True, False)
+    assert "檢查" not in _text(workspace_rules(replace(ASKED, kind=WIDEN)))
 
 
 def test_each_kind_says_what_it_does() -> None:
@@ -135,8 +140,12 @@ def test_titles_and_who_sent_it() -> None:
     assert "放寬" in workspace_title(replace(ASKED, kind=WIDEN, seen=Seen(OFFLINE, "c", 0)))
     assert "放寬" not in workspace_title(ASKED)
     assert "不能開放" in workspace_title(replace(ASKED, state=STATE_NOT_OPENABLE))
-    assert "請按拒絕" in workspace_intro("")
-    assert "owner" in workspace_intro("owner")
+    assert "請按拒絕" in workspace_intro(ASKED, "")
+    assert "owner" in workspace_intro(ASKED, "owner")
+    # 只有「知道了」可以按
+    refused = replace(ASKED, state=STATE_NOT_OPENABLE)
+    assert "請按拒絕" not in workspace_intro(refused, "owner")
+    assert "owner" in workspace_intro(refused, "owner")
 
 
 def test_why_it_cannot_be_opened() -> None:

@@ -234,6 +234,9 @@ def test_a_list_that_changed_meanwhile_is_said(screen: Screen, kind: str) -> Non
     while screen.works:
         screen.work()
     assert refusal_text("list_changed") in screen.text
+    assert "請從 Touka 重新送" in screen.text
+    # 本來就開著的，沒有變寬不是沒有開放
+    assert screen.text.startswith("沒有改" if kind == WIDEN else "沒有開放")
     assert (screen.over, book.grants()) == ([False], [])
     assert screen.said[-1] == screen.noticed[-1] == screen.text
 
@@ -349,6 +352,13 @@ def test_a_python_that_does_not_fit_does_not_stop_the_folder(screen: Screen) -> 
     screen.work()
     assert (screen.over, screen.opened, starter.kept) == ([True], ["ComfyUI"], False)
     assert screen.text.endswith(STARTER_FAILED)
+
+
+def test_that_the_python_does_not_fit_is_said_before_the_second_press(screen: Screen) -> None:
+    screen.world.fs.add_file(f"{COMFY}\\.env", b"x")
+    screen.open(_request(screen.world, EXECUTABLE), starter=Placed("python_copy"))
+    screen.work()
+    assert (screen.opened, screen.text.startswith(STARTER_FAILED)) == ([], True)
 
 
 def test_stopping_while_the_python_is_copied_opens_nothing(screen: Screen) -> None:

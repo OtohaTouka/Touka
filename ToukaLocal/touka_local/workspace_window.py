@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Any
 from touka_local.errors import Refused
 from touka_local.run_window import ReadFirstWindow
 from touka_local.scan_window import ExecScanWindow, add_plain
-from touka_local.view import OPEN_ACKNOWLEDGE, STARTER_FAILED
+from touka_local.view import OPEN_ACKNOWLEDGE, STARTER_FAILED, scan_refused_text
 from touka_local.workspace import (
     ADD,
     EXECUTABLE,
+    WIDEN,
     WORKSPACE_DECISION_SECONDS,
     has_something,
     without_ours,
@@ -25,6 +26,7 @@ from touka_local.workspace_text import (
     LOOK_AGAIN,
     LOOK_AGAIN_NOTICE,
     RESULT_TITLE,
+    SEND_AGAIN,
     TOO_LATE,
     about_workspace,
     workspace_done_text,
@@ -68,7 +70,7 @@ class WorkspaceWindow(ReadFirstWindow):
         super().__init__(
             parent,
             title=workspace_title(request),
-            intro=workspace_intro(pending.requester),
+            intro=workspace_intro(request, pending.requester),
             parts=parts,
             labels=(AGREE, "拒絕" if request.openable else OPEN_ACKNOWLEDGE),
             on_approve=on_approve if request.openable else None,
@@ -153,7 +155,8 @@ class WorkspaceScanWindow(ExecScanWindow):
         if left <= 0:
             self._failed(TOO_LATE)
             return
-        self._tell(LOOK_AGAIN.format(left=f"{left // 60}:{left % 60:02d}"))
+        text = LOOK_AGAIN.format(left=f"{left // 60}:{left % 60:02d}")
+        self._tell(f"{self._note}\n{text}" if self._note else text)
         self._window.after(500, self._count_down)
 
     def _come_forward(self, notice: str) -> None:
@@ -171,6 +174,13 @@ class WorkspaceScanWindow(ExecScanWindow):
         if self._closed:
             # 按過取消、來不及停的：人以為沒有開放
             self._notify(text)
+
+    def _why(self, refused: Refused) -> str:
+        if self._request.kind == WIDEN:
+            why = scan_refused_text(refused.code, refused.detail, widening=True)
+        else:
+            why = super()._why(refused)
+        return f"{why}\n{SEND_AGAIN}"
 
     def _failed(self, text: str) -> None:
         super()._failed(text)

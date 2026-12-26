@@ -86,7 +86,7 @@ class Grant:
     name: str
     path: str
     writable: bool
-    # 可以跑程式（ADR-0353 PR 3b）：一定可以改；只能在主視窗開，收回就整筆拿掉
+    # 可以跑程式（ADR-0353 PR 3b）：一定可以改；只能由人在小幫手的視窗開，收回就整筆拿掉
     executable: bool = False
     # 裡面的程式能不能上網（ADR-0382）：只有可以跑程式的才有意義，別的一律是 False
     network: bool = False
