@@ -238,19 +238,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     
     useArtifacts.getState().setManuallyClosed(false);
 
-    return sendBound(textToSend, attachment, parentIdOverride, () => {
+    return sendBound(textToSend, isUploading ? null : attachment, parentIdOverride, () => { // 正在存的檔是別段對話那一則的：不帶
         resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
         if (!customText) { // 讀檔要一點時間：那時又打的字不清掉；切走了就清那段對話留著的草稿
           if (inputValueRef.current === textToSend) setInputValue("");
           const draft = draftsRef.current.get(activeSessionId);
           if (draft?.text === textToSend) draft.text = "";
         }
-        setAttachment(current => (current === attachment ? null : current));
-    }, sessionId => {
-        // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
-        if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);
+        setAttachment(current => (current === attachment && !isUploading ? null : current));
+    }, !source.typed ? undefined : sessionId => {
+        // 沒送出（hook 擋下，ADR-0292；檔案沒存成）：打的放回還空著的輸入框，排隊的接在現有的字後面；切走了就放進那段對話的草稿
+        const here = activeIdRef.current === sessionId;
+        const draft = draftsRef.current.get(sessionId);
+        const now = (here ? inputValueRef.current : draft?.text) || '';
+        const text = now && customText ? `${now}\n\n${customText}` : now || textToSend;
+        if (here) setInputValue(text);
+        else draftsRef.current.set(sessionId, { modelId: selectedModel, ...draft, text });
     }, source);
-  }, [isSending, attachment, activeSessionId, sendBound, setInputValue]);
+  }, [isSending, isUploading, attachment, activeSessionId, selectedModel, sendBound, setInputValue]);
   const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
     trackSend(() => sendTurn({ typed: true }, customText, parentIdOverride)), [trackSend, sendTurn]);
 

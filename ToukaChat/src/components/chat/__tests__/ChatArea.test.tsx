@@ -173,7 +173,7 @@ function linearHistory(userCount: number) {
 }
 
 // 測試順序會打亂（vitest.config 的 shuffle）：每一條都從同一段對話開始
-beforeEach(() => { chat.activeSessionId = 's1'; });
+beforeEach(() => { chat.activeSessionId = 's1'; chat.isSending = false; });
 
 describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
   beforeEach(() => {

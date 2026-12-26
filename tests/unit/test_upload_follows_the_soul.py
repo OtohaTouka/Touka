@@ -223,3 +223,20 @@ async def test_the_numbers_run_out(zone_data_root, monkeypatch):
     with pytest.raises(ToukaException) as refused:
         upload_service.save_upload(A, CHAT, "a.md", b"x")
     assert refused.value.code is ErrorCode.UPLOAD_FAILED
+
+
+# ── 放滿了 ───────────────────────────────────────────────────────────────────
+async def test_the_soul_makes_room_by_deleting_an_upload(web, monkeypatch):
+    """放滿了就請靈魂刪掉不要的上傳檔：``error.upload.too_large`` 這樣教，所以要真的有用."""
+    monkeypatch.setattr(upload_service, "UPLOAD_AGENT_QUOTA_BYTES", 15)
+    old = (await web.upload(HUMAN, "ten bytes.", name="old.md", session_id=CHAT)).json()
+    full = (413, ErrorCode.UPLOAD_TOO_LARGE.value)
+    assert _code(await web.upload(HUMAN, "ten bytes.", name="new.md", session_id=CHAT)) == full
+
+    ctx = await web.turn(HUMAN, A.agent_id, CHAT)
+    who = {"identity": ctx["identity"], "agent_id": ctx["identity"].agent_id, "_ctx": ctx}
+    await file_verbs.verb_delete("personal", old["relpath"], **who)
+
+    saved = await web.upload(HUMAN, "ten bytes.", name="new.md", session_id=CHAT)
+    assert saved.status_code == 200, saved.text
+    assert web.kept() == ["personal_drive/ScopeA/outputs/uploads/chat-of-a/new.md"]

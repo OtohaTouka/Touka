@@ -3637,7 +3637,7 @@
       "too_large": "Request body exceeds the maximum allowed size"
     },
     "upload": {
-      "too_large": "The file is too large, or the space for uploads is full, so it was not stored. Remove the attachment before sending.",
+      "too_large": "The file is too large, or the space for uploads is full, so it was not stored. Remove the attachment before sending. If the space is full, you can ask the soul you are chatting with to delete uploads you no longer need, then attach the file again.",
       "unsupported_type": "This kind of file isn't accepted, or the text file isn't UTF-8, so it was not stored. Remove the attachment before sending; a text file can be saved as a UTF-8 .txt and attached again.",
       "failed": "The file was not stored. Please try again; if it keeps failing, remove the attachment and choose the file again."
     },

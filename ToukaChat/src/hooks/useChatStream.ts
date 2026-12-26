@@ -61,7 +61,7 @@ export function useChatStream({
     attachment: ChatAttachment | null,
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
-    onHookBlocked?: (sessionId: string) => void,
+    onHookBlocked?: (sessionId: string) => void, // 檔案沒存成、無痕不收檔也走這裡：呼叫端把字放回
     // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）；
     // `model`：這一輪用哪個靈魂，沒給就照模型選單（「繼續」用對話綁的，ADR-0367）
     source: TurnSource & { model?: string } = {},
@@ -123,23 +123,23 @@ export function useChatStream({
     const incognito = (getSession(sessionId)?.incognito || isIncognitoSession?.(sessionId)) || undefined;
     if (incognito && attachment?.file) { // 無痕不存檔（ADR-0086）；在別的對話夾好再切過來的也算
       toast.warning(t('chat.chat_area.upload_incognito'));
-      return;
+      return onHookBlocked?.(sessionId);
     }
     const readingId = sessionId;
     if (readingFor.current.has(readingId)) return; // 前一則還在讀檔：這次不送，字留在輸入框
     readingFor.current.add(readingId);
-    setIsUploading(!!attachment?.file);
+    if (attachment?.file) setIsUploading(true); // 別段對話不帶檔的送出不動它
     const [mentions, attached] = await Promise.all([
       resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null),
       storeAttachment(attachment, sessionId).catch(e => {
         logSSOTError(e, "useChatStream:storeAttachment");
         return getErrorCode(e) ?? 'UPLOAD_FAILED';
       }),
-    ]).finally(() => { readingFor.current.delete(readingId); setIsUploading(false); });
+    ]).finally(() => { readingFor.current.delete(readingId); if (attachment?.file) setIsUploading(false); });
     if (!isRequestScopeCurrent(scope)) return;
-    if (typeof attached === 'string') { // 沒存成就不送，說原因；字和檔都留著
+    if (typeof attached === 'string') { // 沒存成就不送，說原因；字和檔都留著（排隊的那句由呼叫端放回）
       toast.error(errorMsg(attached));
-      return;
+      return onHookBlocked?.(sessionId);
     }
     if (mentions.notAttached.length) {
       const files = mentions.notAttached.join(', ');

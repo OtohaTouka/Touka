@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { adminLogin, createSoul, latestSessionId, savedMessages } from "./lib/api";
 import { FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, readRequest } from "./lib/constants";
-import { modelCalls, resetRecorders } from "./lib/control";
+import { holdModelCall, modelCalls, modelHolding, releaseModel, resetRecorders } from "./lib/control";
 import { composer, loginInBrowser, openChat, selectSoul, sendMessage, shot } from "./lib/ui";
 
 // 上傳的檔存進要回答的靈魂的空間：先夾檔再選靈魂也一樣；它照提示的路徑讀得到，同名的不會蓋掉前一個。
@@ -80,4 +80,38 @@ test("存不成的檔：說原因，拿掉附件就送得出去；無痕對話�
   await expect(page.getByText("無痕對話不存檔")).toBeVisible();
   await expect(page.getByRole("button", { name: "移除附件" })).toHaveCount(0);
   await shot(page, info, "incognito");
+});
+
+test("回覆中排隊的一句帶著存不成的檔：沒送出，字回到輸入框", async ({ page }, info) => {
+  await loginInBrowser(page);
+  await openChat(page);
+  await resetRecorders();
+  await page.getByRole("button", { name: "新增對話" }).click();
+  const box = page.locator("textarea"); // 回覆中的提示字和平常不一樣，所以不用提示字找
+
+  await holdModelCall(1);
+  try {
+    await sendMessage(page, "先說一句");
+    await modelHolding();
+    await page.locator('input[type="file"]').setInputFiles(bigText("body {}", "style.scss"));
+    await box.fill("看這個樣式");
+    await box.press("Enter");
+    await expect(page.getByLabel("排隊中的補充")).toContainText("看這個樣式");
+    await expect(box).toHaveValue("");
+    await shot(page, info, "queued");
+  } finally {
+    await releaseModel();
+  }
+
+  // 這一輪答完就自動送出那句；檔案存不成，所以沒送，字和檔都在輸入框
+  await expect(page.getByText("這種檔案目前不收")).toBeVisible();
+  await expect(composer(page)).toHaveValue("看這個樣式");
+  await expect(page.getByRole("button", { name: "移除附件" })).toBeVisible();
+  await shot(page, info, "put-back");
+  expect(await modelCalls()).toHaveLength(1);
+
+  await page.getByRole("button", { name: "移除附件" }).click();
+  await composer(page).press("Enter");
+  await expect.poll(async () => (await modelCalls()).map((call) => call.lastText)).toEqual(["先說一句", "看這個樣式"]);
+  await expect(composer(page)).toHaveValue("");
 });

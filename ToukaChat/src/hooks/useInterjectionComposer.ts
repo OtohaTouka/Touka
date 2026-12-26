@@ -73,7 +73,7 @@ export function useInterjectionComposer(params: ComposerParams) {
     const action = composerKeyAction(e, isSending);
     if (!action) return;
     e.preventDefault();
-    if (disabled) return;
+    if (disabled && action !== 'stop') return; // 別段對話的檔正在存：這段還是停得下來
     if (action === 'send') void send();
     else if (action === 'stop') stopGeneration();
     else queueInput(action === 'queue_urgent');

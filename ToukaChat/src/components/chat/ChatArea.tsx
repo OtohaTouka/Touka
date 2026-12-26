@@ -252,7 +252,7 @@ export function ChatArea({
   const isModelOffline = selectedModelInfo?.status === 'offline';
   // ADR-0249：生成中 Enter＝排隊、Ctrl+Enter＝優先、Esc＝停止；回合結束時未送達的自動送出。
   const composer = useInterjectionComposer({
-    sessionId: activeSessionId, isSending, disabled: isModelOffline, inputValue, setInputValue,
+    sessionId: activeSessionId, isSending, disabled: isModelOffline || isUploading, inputValue, setInputValue,
     send: handleSend, stop: handleStopGeneration, oldHome: !!currentSession?.is_old_home,
     lastMessage,
   });
