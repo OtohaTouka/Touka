@@ -499,6 +499,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 ## 模型溝通層第 2a 段：只留靈魂（ADR-0245）
 
 - 聊天要登入：`/messages`、`/chat/completions`（含 `/v1`）沒有已驗證身分回 401 `AUTH_INVALID_TOKEN`，不進 pipeline；首次安裝前的本機領卡照舊（禁令 60）。`/chat/upload` 只放行人類、admin 代打與 Owner／Debugger，其餘回 403 `AUTH_UNAUTHORIZED_ACCESS`。
+- 上傳的檔存給誰（`POST /chat/upload`，ADR-0154 的 2026-12-26 修訂）：人類上傳時存進 `session_id` 那段對話綁的靈魂的個人空間；後端沒有的對話（無痕）與還沒綁靈魂的，存呼叫者自己的空間，不進任何靈魂的空間（ADR-0086；網頁在無痕對話不上傳）。對話或靈魂不能用回 403 `AUTH_PERMISSION_DENIED`、讀不到歸屬回 `SESSION_SAVE_FAILED`，都不寫檔；檢查和聊天共用（`routers/proxy.usable_binding`、`require_soul_access`）。一般模型、自訂模型、群聊與代打中的照舊存呼叫者自己的空間。同名的接 `-2`、`-3`…（只建新檔，一段對話裡同名最多 1,000 個），`filename`、`relpath` 是實際存下的名稱。容量上限算在存的那個空間。
 - 對話編號要有權（ADR-0377）：請求本文或 `X-Touka-Session-ID`、`X-ToukaChat-Session-ID` 帶的對話已經存在、而請求的人不能用時，回 403 `AUTH_PERMISSION_DENIED`，不進 pipeline，無痕也一樣；讀不到歸屬回 `SESSION_SAVE_FAILED`；不存在的編號照舊當新對話。切成靈魂時只能用那個靈魂自己的對話。
 - 指定靈魂要有權（修補）：`model`、`X-Touka-Soul-ID`、session 連結或身分解析出的目標是靈魂時，人類要擁有它或是 admin，代理只能是靈魂本身或 DebugAgent（admin 經 X-Agent-ID 代打仍算 admin），否則在套人設之前回 403 `AUTH_PERMISSION_DENIED`。群聊每位成員同樣檢查，有一位不行整輪不派發，回串流內錯誤訊息（HTTP 200，和其他群聊錯誤相同）。SNS 內部路徑沒有身分：單一靈魂照上面「SNS 單靈魂偵測」的規則，群聊照機器人綁的靈魂（`sns_soul`）檢查成員；沒有身分也沒有 `sns_soul` 的群聊不派發（ADR-0327）。SoulLayer 注入前對真的要注入的靈魂再驗一次；同名自訂模型不能換掉已授權的靈魂。`POST /ui/custom_models/{id}` 建立新模型與 `POST /ui/custom_models/{id}/rename` 的新 ID：和靈魂撞名回 409 `MODEL_ALREADY_EXISTS`（ADR-0250 起不分大小寫，也擋和其他自訂模型只差大小寫），含 `/`、反斜線或 `..` 回 422 `VALIDATION_ERROR`。`POST /v1/debug/scorecard/run` 的 `model` 解析成靈魂時，呼叫者也要通過同一條規則，否則 403。沒有新增錯誤碼。
 - 代理角色：`Owner`／`Base`／`Subagent`／`Debugger`／`System`（Guest 退役，Subagent 只給 in-process 子代理）。只有靈魂、DebugAgent、DispatchAgent 套用 `identity_map` 的覆寫、類型規則與能力；其他 ID 一律 Base、沒有能力，live 設定的舊值讀取時略過並記 AUDIT 警告、不改檔。舊 `ToukaSoul<靈魂>` 前綴 ID 不算靈魂：token 驗證與 `get_identity` 都解析成 Base、沒有能力。
@@ -610,7 +611,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - **舊對話** `GET /v1/stats/legacy/{agent_id}`、`POST /v1/stats/legacy/{agent_id}/sync`：在擁有權檢查之前先經 `agent_service.check_known_target`（和內容快照共用）。不是單一段回 422；不是查自己時，不在代理人清單裡回 403。這也包括已刪除代理人留下的資料夾。擁有權檢查之後，靈魂身分另外要過 `require_own_soul`（ADR-0377）。
 - **擁有權**（`ResourceManager.is_owner` 的非人類 Owner 角色）：逐字找不到擁有者時，只差大小寫的寫法找到別的擁有者就拒絕；沒有逐字擁有者的目標只放行逐字已知的代理人（`agent_service.is_known_id`）。30 天寬限期只看逐字的擁有者。Owner 角色查不存在的自訂模型，從 404 變成 403。
 - **自訂模型**：建立新模型與改名的新 ID 不能含 `~`，也不能是任何代理人資料夾的別名，否則 422 `VALIDATION_ERROR`（只差 ASCII 大小寫的自我改名不查別名）。
-- **切分存進舊對話庫** `POST /v1/ui/sessions/legacy/export`：ID 不能當資料夾名的對話（一般模型，如 `ollama/llama3:8b`）回 422 `VALIDATION_ERROR`。以前這類對話存進用模型 ID 拼成的巢狀資料夾。
+- **切分** `POST /v1/ui/sessions/{id}/split`：對象的 ID 不能當資料夾名的對話（一般模型，如 `ollama/llama3:8b`）回 409 `SESSION_SPLIT_UNAVAILABLE`，對話不動。以前這類對話存進用模型 ID 拼成的巢狀資料夾。
 - **專案根目錄**：登記時和工作區根的磁碟或分享開頭不同，就不收（解析之前比對；工作區根的字面或解析後的磁碟都算）。Windows 原樣交給系統的內部路徑寫法一律不收；Windows 上必須是絕對路徑。Docker 裡的主機路徑照常可用。
 
 ## Touka 待排小任務：靈魂主要模型、模型名大小寫、沒設模型（ADR-0250）
@@ -1115,7 +1116,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
   - `X-Content-Type-Options: nosniff`
   - `X-Frame-Options: DENY`
   - `Referrer-Policy: strict-origin-when-cross-origin`
-- **RequestSizeLimitMiddleware**（`ToukaProxy/src/middleware/request_size_limit.py`）：讀取 `Content-Length`，超過 `MAX_REQUEST_BODY_BYTES`（預設 10MB，由 `config.py` 定義）回 HTTP 413 `REQUEST_TOO_LARGE`。
+- **RequestSizeLimitMiddleware**（`ToukaProxy/src/middleware/request_size_limit.py`）：讀取 `Content-Length`，超過 `MAX_REQUEST_BODY_BYTES`（預設 10MB，由 `config.py` 定義）回 HTTP 413 `REQUEST_TOO_LARGE`。它在 CORS 的裡層（2026-12-26，ADR-0264 修訂），放行的網頁讀得到這個 413；之前沒有 CORS 標頭，瀏覽器只會說連線失敗。加新的中間件時不要把它換到外層。
 - **CORS 來源正則放行（2026-07-02，E#17 security，ADR-0118）** ⭐（已由下一條 ADR-0337 收窄）：`main.py` 的 CORS 當時以 `allow_origin_regex` 放行 `localhost` / `127.0.0.1` / `[::1]` / 私網 LAN（`10/8`、`172.16-31`、`192.168/16`）任意埠 ＋ `vscode-webview://.*`，同時保留 `allow_origins` 給 `ALLOWED_ORIGINS` 中的公開網域。修正：先前經 `127.0.0.1:PORT` 或 LAN IP（手機／第二裝置）開啟 UI 時所有 API 呼叫被 CORS 阻擋的問題。
 - **只信任 Touka 自己的網頁（2026-11-30，ADR-0337）** ⭐：上一條的「任意埠」讓同一台電腦其他埠的網頁能帶 cookie 續期、讀到登入卡，已收窄。CORS 改用 `middleware/ui_origin_cors.py` 的 `UiOriginCORSMiddleware`，判斷全交給 `utils/ui_origin.py` 的 `is_ui_origin`（和 `csrf_guard` 同一份名單）：本機（`localhost`、`127.0.0.1`、`[::1]`）或私網 IP，而且埠是 `CHAT_PORT`（沒設就是 3001）；加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS` 列的網址。其他一律不放行，包括 3000 埠、`vscode-webview://`、`null`。寫壞的 `CHAT_PORT`、`ALLOWED_ORIGINS` 條目啟動時記一次怎麼修。`login`、`refresh`、`logout`、`logout/all`（含 `/v1`）一開始就 `verify_origin`：其他埠來的 403，不換卡、不用掉續期次數、不登出；沒帶 Origin 的非瀏覽器呼叫照舊。把網頁開在 3001 以外要設 `CHAT_PORT`；網頁與後端同網址的反向代理要把網址寫進 `ALLOWED_ORIGINS`。
 
@@ -1427,8 +1428,11 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
   - 前端 `useLegacySync` 只在 HTTP 成功且 `status == "success"` 時顯示「同步成功」，失敗顯示錯誤並重抓統計；統計失敗也顯示錯誤。
   - 已知限制：檔案都已寫入、但最後讀統計失敗時，整次仍回 `SYNC_FAILED`。
 - **同步不搬檔（ADR-0264）**：`legacy/` 受保護，以前搬到 `backup/` 一律被擋（每次都回 `SYNC_FAILED`）。現在檔案留在原地，以（檔名, 內容 SHA-256）記為已處理，重跑跳過；`GET` 的 `archived_files` 改成已處理紀錄數、`pending_files` 是還沒處理的 JSON 數。
-- **切分存入舊對話 `POST /v1/ui/sessions/legacy/export`（ADR-0264）**：存取檢查不變（要能存取該 agent）；`json_content` 直接歸檔進該 agent 的舊對話庫，不寫檔；`filename` 只當標籤。網頁送 `[{id, title, messages: [整則訊息]}]`，每則去掉 `childrenIds`、加 `archived_whole: true` 與 `archived_cut: "split"`（2026-12-26 修訂）；以前的 Open WebUI 格式照樣收。回 `{"status": "success", "archived": n}`，不再回實體路徑；沒有可歸檔的訊息回 `VALIDATION_ERROR`，寫入失敗回 `SYSTEM_ERROR`。以前寫檔被保護擋下，一定回 `SYSTEM_ERROR`。
-- **歸檔照實（ADR-0286，2026-10-27）**：匯出端點的 `archived` 與滑動視窗剪裁的判斷，改成確認在庫的筆數：之前就存著同樣內容的訊息也算；同 id 但內容不同的另存成這則訊息的版本、也算在內，不再靜默丟掉新內容。`GET /v1/stats/legacy/{agent_id}` 遇到不是 UTF-8 的 JSON 檔算待處理，不再回 500。節點內容不是字串時改成存文字，不再讓歸檔失敗。錯誤碼不變；回應只有 `POST …/sync` 的 `result` 多一個 `conflicts`（另存成版本的筆數）。
+- **切分 `POST /v1/ui/sessions/{id}/split`（ADR-0264，2026-12-26 修訂）**：較早的搬進舊對話庫，留下最近幾輪；取代 `POST /v1/ui/sessions/legacy/export`（已移除，舊分頁按切分會說失敗，對話不動）。只限登入的人，代理身分與管理員代打 403。
+  - 請求 `{"pending_bytes": n}`：網頁上還沒存進來的有多大，沒有就是 0；多帶欄位回 422。不收版本，也不收靈魂。
+  - 回應 `{"status", "moved_rounds", "kept_rounds", "to_soul"}`。`split`：切好了；`not_needed`：不需要切；`too_large`：最近一輪自己就放不下。後兩種什麼都沒搬。`to_soul`＝搬進的是靈魂的舊對話庫（一般模型不會自己查，畫面說法不同）。`moved_rounds` 可以是 0：只搬走沒走的版本。切的是家時，搬走的用下面的 `earlier-messages` 還讀得到（ADR-0302）。
+  - 錯誤：403 `AUTH_PERMISSION_DENIED`（別人的對話）／`SESSION_SCOPE_MISMATCH`（家的主人和綁的對象對不起來）、404 `SESSION_NOT_FOUND`、409 `SESSION_OLD_HOME_READ_ONLY`／`SESSION_SPLIT_UNAVAILABLE`（沒綁對象、那個對象不是自己能用的、名字不能當資料夾）／`AGENT_RESET_IN_PROGRESS`／`SESSION_TURN_RUNNING`（有回覆、心跳或剪裁在跑，或收尾保存還在等）、500 `SYSTEM_ERROR`（歸檔沒成）、500 `SESSION_SAVE_FAILED`（版本剛變，或結果不明）。除了結果不明，都保證對話沒動。
+- **歸檔照實（ADR-0286，2026-10-27）**：滑動視窗剪裁與切分的判斷，改成確認在庫的筆數：之前就存著同樣內容的訊息也算；同 id 但內容不同的另存成這則訊息的版本、也算在內，不再靜默丟掉新內容。`GET /v1/stats/legacy/{agent_id}` 遇到不是 UTF-8 的 JSON 檔算待處理，不再回 500。節點內容不是字串時改成存文字，不再讓歸檔失敗。錯誤碼不變；回應只有 `POST …/sync` 的 `result` 多一個 `conflicts`（另存成版本的筆數）。
 
 ---
 
@@ -1443,11 +1447,11 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **SSOT**：`ToukaProxy/config/sliding_window.json`（預設 `enabled: false`）
 - **ACID 保證**：先把剪下的整則歸檔進舊對話庫（`archive_payload`，一個交易；圖片、步驟、思考都留，log 只記則數與位元組數）→ 確認成功 → 再更新 Session；任一失敗、或一則都沒歸檔到，安全跳過，下次重試（ADR-0264；以前先寫 legacy JSON，被保護擋下，正式環境從沒剪成）
 - **聊天側先等畫面的收尾保存（ADR-0302）**：網頁版文字版存好後、送出終態前登記一個等待者；`POST /v1/ui/sessions/{id}` 存好時叫醒它（上限 10 秒，逾時照剪）。心跳在跑、有回覆在跑或在等、存檔最後一則已不是這一輪時不剪（讀到後、寫摘要前、存回前各查一次）。同一段對話只留一個在等，新的取代舊的。
-- **剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）** `GET /v1/ui/sessions/{session_id}/earlier-messages?before=<訊息編號>&limit=30`：從舊對話庫挑出剪掉的那條主線（沒走的分支在 `~branches`，不列），回 `{"messages": [{"node": {…}, "whole": true}], "more": false}`，由舊到新，帶 `Cache-Control: no-store`。只給畫面看，不寫回對話、不送給模型。
+- **剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）** `GET /v1/ui/sessions/{session_id}/earlier-messages?before=<訊息編號>&limit=30`：從舊對話庫挑出剪裁與切分搬走的那條主線（沒走的分支在 `~branches`，不列），回 `{"messages": [{"node": {…}, "whole": true}], "more": false}`，由舊到新，帶 `Cache-Control: no-store`。只給畫面看，不寫回對話、不送給模型。
   - `before` 是畫面最上面那則的編號，從它的前一則開始拿；省略、還在對話裡、或認不得的，從剪掉的最新一則開始（可能和畫面上的重複，畫面照編號略過）。`limit` 1～30，超出回 422 `VALIDATION_ERROR`。一頁合計約 2 MB 就停、至少一則，所以可能不到 `limit` 則；還有沒有只看 `more`，下一頁的 `before` 帶這一頁第一則的編號。
   - `node` 是對話節點的樣子（`id`、`role`、`content`、`timestamp`，和當時存下的 `steps`、`thinking`、`attachment`、`interjections` 等欄位），**沒有 `parentId`、`childrenIds`**：照清單的先後接；也沒有存檔自己用的記號（`archived_whole`、`archived_cut`、`version_of`）。換家存的內容已經併過插話與「沒做完」記號，這裡拿掉，畫面照欄位顯示一次。`whole` 是 false 的是以前存的，可能只留下文字。
   - 權限和打開這段對話同一條（`can_access_session`），而且要是真人（`require_human_requester`；靈魂、Debugger 403）；本人驗證等級是「看」。不存在（含不存檔的無痕對話）404 `SESSION_NOT_FOUND`。讀不到對話、前情或舊對話庫（忙、壞了）500 `SESSION_SAVE_FAILED`，還原還沒收尾 409 `SYSTEM_RESTORE_IN_PROGRESS`：都可以再試，不會回空的一頁；空的一頁（`more: false`）只代表沒有了，沒綁靈魂、沒剪過的對話也是。
-  - 每一批剪裁的交界照前情記的「剪到哪一則」接（ADR-0305；只認對話編號，不看靈魂、範圍版本與有沒有被合併）。已知的例外都要沒走的那條也存在這段對話底下（例如換過家，整棵樹一起存）：使用者又切回較早的那條，而那一批沒有這一筆（ADR-0305 之前剪的、網頁的「切分並匯出」搬走的）或只存了文字（2026-12-26 之前剪的）時，走過的那條可能少掉幾則、換成另一條的，只存了文字的先後也可能不對；重新產生後又切回原來的回覆、改寫過整段第一則、或沒走的那條剛好從剪到的那一則分出去時，可能多列沒走的幾則，不會少。
+  - 每一批的交界照前情記的「剪到哪一則」接（ADR-0305；只認對話編號，不看靈魂、範圍版本與有沒有被合併）。已知的例外都要沒走的那條也存在這段對話底下（例如換過家，整棵樹一起存）：使用者又切回較早的那條，而那一批沒有這一筆（ADR-0305 之前剪的、以前由網頁切的）或只存了文字（2026-12-26 之前剪的）時，走過的那條可能少掉幾則、換成另一條的，只存了文字的先後也可能不對；重新產生後又切回原來的回覆、改寫過整段第一則、或沒走的那條剛好從剪到的那一則分出去時，可能多列沒走的幾則，不會少。
 - **身分**：剪裁、歸檔、摘要記帳都用家對話所屬的靈魂。心跳本來就是靈魂；聊天側（dispatcher 存檔後）從 session 的 `home_for_agent` 解析，解析不到不剪並記 warning，不用 UI 請求者（ADR-0264）
 - **摘要**：第一行是時間範圍；送摘要員的每行帶台北時間（ADR-0264）。剪掉的對話太長時分段摘要，每次請求不超過 8 萬 token，任一段失敗就不寫摘要
 - **前情（ADR-0305）**：剪掉的部分寫成靈魂前情（`soul_prelude_segments`）的一段，和剪過的樹同一交易；`summary_budget_pct > 0` 時是摘要，否則是一行來源註記。`context_summary` 不再改（畫面不顯示這欄，存檔時原樣送回）。摘要長度不超過 `prelude_max_tokens` 的一半；送摘要員的每則壓成一行。靈魂正在重置或刪除時不剪。前情超過 `prelude_max_tokens` 且 `prelude_summary_enabled` 開著時，剪完之後在背景、對話鎖外合併最舊的幾段（輸出上限跟著前情上限走；失敗冷卻 6 小時）

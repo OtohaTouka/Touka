@@ -360,7 +360,7 @@
           "chat-upload"
         ],
         "summary": "Upload Chat File",
-        "description": "上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者\nagent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與\nOwner／Debugger，其餘一律拒絕（避免無主寫檔）。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
+        "description": "上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定\n（``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、\nadmin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
         "operationId": "upload_chat_file_v1_chat_upload_post",
         "requestBody": {
           "content": {
@@ -409,7 +409,7 @@
           "chat-upload"
         ],
         "summary": "Upload Chat File",
-        "description": "上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者\nagent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與\nOwner／Debugger，其餘一律拒絕（避免無主寫檔）。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
+        "description": "上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定\n（``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、\nadmin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
         "operationId": "upload_chat_file_chat_upload_post",
         "requestBody": {
           "content": {
@@ -13486,55 +13486,6 @@
         }
       }
     },
-    "/v1/ui/sessions/legacy/export": {
-      "post": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Export Legacy",
-        "description": "把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。\n\n``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。",
-        "operationId": "export_legacy_v1_ui_sessions_legacy_export_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegacyExportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Export Legacy V1 Ui Sessions Legacy Export Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/v1/ui/projects/list": {
       "get": {
         "tags": [
@@ -14670,55 +14621,6 @@
             }
           }
         }
-      }
-    },
-    "/ui/sessions/legacy/export": {
-      "post": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Export Legacy",
-        "description": "把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。\n\n``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。",
-        "operationId": "export_legacy_ui_sessions_legacy_export_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegacyExportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Export Legacy Ui Sessions Legacy Export Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
       }
     },
     "/ui/projects/list": {
@@ -17812,6 +17714,122 @@
               }
             },
             "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/split": {
+      "post": {
+        "tags": [
+          "UI Split"
+        ],
+        "summary": "Split Session",
+        "description": "切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.",
+        "operationId": "split_session_v1_ui_sessions__session_id__split_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/split": {
+      "post": {
+        "tags": [
+          "UI Split"
+        ],
+        "summary": "Split Session",
+        "description": "切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.",
+        "operationId": "split_session_ui_sessions__session_id__split_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitSessionResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -29494,33 +29512,6 @@
         "title": "LeavingTouka",
         "description": "改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面."
       },
-      "LegacyExportRequest": {
-        "properties": {
-          "agent_id": {
-            "$ref": "#/components/schemas/AgentIdentity"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          },
-          "json_content": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Json Content"
-          }
-        },
-        "type": "object",
-        "required": [
-          "agent_id",
-          "filename",
-          "json_content"
-        ],
-        "title": "LegacyExportRequest",
-        "description": "舊式對話匯出請求模型。"
-      },
       "LocalDecision": {
         "properties": {
           "nonce": {
@@ -37184,6 +37175,55 @@
         "type": "object",
         "title": "SoulUpdateRequest",
         "description": "更新靈魂核心的請求模型"
+      },
+      "SplitSessionRequest": {
+        "properties": {
+          "pending_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pending Bytes",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SplitSessionRequest",
+        "description": "按「切分」：只說還沒送出去的有多大；不收版本也不收靈魂，兩樣都由伺服器自己讀."
+      },
+      "SplitSessionResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "split",
+              "not_needed",
+              "too_large"
+            ],
+            "title": "Status"
+          },
+          "moved_rounds": {
+            "type": "integer",
+            "title": "Moved Rounds"
+          },
+          "kept_rounds": {
+            "type": "integer",
+            "title": "Kept Rounds"
+          },
+          "to_soul": {
+            "type": "boolean",
+            "title": "To Soul",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "moved_rounds",
+          "kept_rounds"
+        ],
+        "title": "SplitSessionResponse",
+        "description": "切分的結果；不需要切、放不下時對話完全沒動."
       },
       "StepUpMethod": {
         "properties": {

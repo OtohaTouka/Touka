@@ -53,7 +53,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "chat_upload.upload_chat_file", "ui_sessions.set_home_session",
         "ui_sessions.save_session", "ui_sessions.downgrade_session_to_manual",
         "ui_sessions.stop_session_tasks", "ui_sessions.stop_session_command",
-        "ui_sessions.delete_session", "ui_sessions.export_legacy", "ui_sessions.save_project",
+        "ui_sessions.delete_session", "ui_split.split_session", "ui_sessions.save_project",
         "ui_sessions.delete_project", "project_rules.save_reviewer_rules",
         "review_grants.delete_review_grant",
         "avatar.put_avatar_source", "avatar.delete_avatar_source",

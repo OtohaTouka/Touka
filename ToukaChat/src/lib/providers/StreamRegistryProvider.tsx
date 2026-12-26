@@ -43,7 +43,7 @@ import type { ChatAttachment } from "@/lib/chat/attachment";
 import { buildApiHistory } from "@/lib/chat/buildApiMessage";
 import { GROUP_CHAT_ID } from "@/lib/chat/messageNavigation";
 import { renderChecksBefore } from "@/lib/artifacts/renderCheckResults";
-import { isSaved, isOldHomeRefused, unknownSave, parseBufferedStreamState, savedPastTerminal } from '../session_persistence';
+import { isSaved, isOldHomeRefused, isTooLarge, unknownSave, parseBufferedStreamState, savedPastTerminal } from '../session_persistence';
 import { canonicalSoulId } from '../session_tree';
 import { useTranslation } from 'react-i18next';
 
@@ -87,8 +87,8 @@ export interface StartStreamParams {
   onBeforeSend?: (payload: Record<string, unknown>) => Promise<boolean | void>;
   onSkillInstallRequest?: (req: SkillInstallRequest) => void;
   onAskUser?: (req: AskUserRequest) => void;
-  /** ADR-0292：UserPromptSubmit hook 擋下這則訊息（這一輪已從對話拿掉）。 */
-  onHookBlocked?: () => void;
+  /** ADR-0292：UserPromptSubmit hook 擋下這則訊息（這一輪已從對話拿掉）；`tooLarge`：對話太大沒送出（ADR-0264）。 */
+  onHookBlocked?: (tooLarge?: boolean) => void;
   incognito?: boolean;
   deepResearch?: boolean;
   mcpDispatcher?: boolean;
@@ -445,11 +445,11 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     let saved: SaveResult;
     try {
       saved = await updateSession(sessionId, current => ({ ...current, messages:
-        withUserTurn(migrateFlatToTree(current.messages)), updatedAt }));
+        withUserTurn(migrateFlatToTree(current.messages)), updatedAt }), {}, { backOut: true });
     } catch { return fail(unknownSave()); }
     if (!ownsStream()) return false;
-    if (isOldHomeRefused(saved)) { // 舊家（ADR-0307）：提示由保存那邊出，文字放回輸入框，這一輪不留下來
-      onHookBlocked?.();
+    if (isOldHomeRefused(saved) || isTooLarge(saved)) { // 舊家（ADR-0307）、太大：提示由保存那邊出，文字放回輸入框，這一輪不留下來
+      onHookBlocked?.(isTooLarge(saved));
       commit(prev => { const next = { ...prev }; delete next[sessionId]; return next; });
       return false;
     }

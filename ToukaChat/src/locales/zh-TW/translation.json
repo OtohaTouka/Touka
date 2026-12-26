@@ -1719,7 +1719,7 @@
       "round_count": "{{count}} 則對話",
       "session_options": "會話選項：{{title}}",
       "export_conversation": "匯出對話",
-      "split_and_export": "切分並匯出 (留 30 則)",
+      "split": "切分（較早的搬進舊對話庫）",
       "rename": "重命名",
       "manage_project_association": "管理專案關聯",
       "no_project": "不屬於任何專案",
@@ -2245,7 +2245,7 @@
       "upload_file": "上傳檔案（圖片或文字檔）",
       "upload_too_large": "檔案過大，無法上傳。",
       "upload_unsupported": "目前不支援此檔案類型。",
-      "upload_failed": "檔案上傳失敗，請再試一次。",
+      "upload_incognito": "無痕對話不存檔，所以不收要存起來才能讀的檔案（PDF、Office 檔、超過 64 KB 的文字檔）。請改在一般對話傳；已經夾著的請先拿掉。",
       "pasted_text_filename": "貼上內容.txt",
       "pasted_as_file": "已將大量文字收成附件。",
       "screenshot": "螢幕截圖",
@@ -2514,6 +2514,30 @@
       "retry": "僅重試保存",
       "adopt": "改用存檔內容",
       "adopt_confirm": "存檔和這一頁不同，可能有別處寫進來的內容。要換成存檔的版本嗎？這一頁還沒存進去的修改會被捨棄，輸入框裡的文字會留著。"
+    },
+    "too_large": {
+      "send": "這段對話太大了，這則沒有送出，字和附件都還在。按「切分」把較早的部分搬進舊對話庫，再送一次。",
+      "edit": "這段對話太大了，這次的修改還沒存進去。按「切分」把較早的部分搬進舊對話庫再存；改的是會被搬走的那一段就接不上，請先把字複製下來。",
+      "reply": "回覆已經在了，但工具步驟等細節太大，還沒存進去。按「切分」把較早的部分搬進舊對話庫再存。",
+      "import": "這段對話太大，存不進伺服器。",
+      "notice": "這段對話太大了，存不進新的內容。按「切分」把較早的部分搬進舊對話庫。"
+    },
+    "split": {
+      "action": "切分",
+      "working": "正在切分…",
+      "done": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
+      "done_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
+      "done_home": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著：你往上滑還看得到，靈魂要查才看得到。",
+      "done_model": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
+      "done_model_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
+      "not_needed": "這段對話現在存得下，不需要切分。",
+      "too_large": "最近這一則自己就太大，切分也放不下。請把照片縮小、分幾次送，或開一段新對話。",
+      "busy": "這段對話正在回覆，或剛講完還在存。等幾秒再按一次。",
+      "unconfirmed": "沒有確認切好（對話剛剛可能有變動）。請再按一次。",
+      "failed": "切分沒有成功，對話沒有動。",
+      "unsaved": "對話現在存得下了，但這一頁的修改還沒存進去，也可能接不上。請先把改過的字複製下來。",
+      "still_too_large": "切分過了，但這一頁的內容還沒存進去。請再按一次「切分」。",
+      "incognito": "無痕對話不會存檔，不能切分。"
     },
     "model_lifecycle": {
       "retiring": "模型 {{model}} 預計在 {{date}} 下架。",
@@ -2822,7 +2846,7 @@
       "edit_mode_badge": "編輯模式",
       "stepup_password_placeholder": "管理員密碼",
       "delete_confirm_title": "刪除靈魂「{{id}}」",
-      "delete_confirm_body": "此操作將清除該靈魂的人格、設定、大腦綁定與註冊（對話與記憶另由重置管理；還有記憶時要先到「代理人資料重置」重置）。清除後同名 ID 可重新建立。需輸入管理員密碼確認。",
+      "delete_confirm_body": "此操作將清除該靈魂的人格、設定、個人空間的檔案（包括你傳給它的）、大腦綁定與註冊（對話與記憶另由重置管理；還有記憶時要先到「代理人資料重置」重置）。清除後同名 ID 可重新建立。需輸入管理員密碼確認。",
       "confirm_delete": "確認刪除",
       "save_confirm_title": "儲存靈魂變更",
       "save_confirm_body": "編輯靈魂資料需管理員密碼二次確認。",
@@ -3385,12 +3409,7 @@
       "group_chat": "群聊"
     },
     "use_session_actions": {
-      "home_session_cannot_delete": "「家對話」不能被刪除。",
-      "session_too_small_to_split": "對話小於 30 則，不需要切分。",
-      "split_success": "成功切分！已匯出 {{legacyUserCount}} 則對話圈數",
-      "split_success_home": "成功切分！已匯出 {{legacyUserCount}} 則對話圈數，往上滑還看得到",
-      "incognito_split_export_only": "無痕對話保留完整內容；請使用匯出功能下載副本。",
-      "split_exported_save_unconfirmed": "已匯出，但對話縮減尚未確認。原草稿仍保留，請核對保存結果。"
+      "home_session_cannot_delete": "「家對話」不能被刪除。"
     },
     "use_chat_stream": {
       "select_agent_first": "請先選擇一個代理人（模型）後再開始對話。",
@@ -3488,7 +3507,6 @@
       "backup_not_found": "找不到備份檔案",
       "sync_failed": "資料同步失敗",
       "import_failed": "匯入設定或資料失敗",
-      "export_failed": "匯出設定或資料失敗",
       "unknown": "發生未知錯誤",
       "restore_in_progress": "系統正在還原，請等還原結束再試",
       "approval_stats_unavailable": "核准卡統計現在讀不到，請稍後再試"
@@ -3586,6 +3604,7 @@
       "prompt_stopped": "這次回覆在開始前就被停止了",
       "turn_running": "這段對話正在回覆，等它做完或按停止之後再試一次",
       "old_home_read_only": "這是以前的家，要繼續這段對話請先把它設為家",
+      "split_unavailable": "這段對話不能切分，請開一段新對話。",
       "old_home_not_deletable": "以前的家要等交接完成才能刪除",
       "interjection_queue_full": "這一則回覆的補充太多了",
       "interjection_too_long": "補充的文字太長",
@@ -3637,6 +3656,11 @@
     },
     "request": {
       "too_large": "請求內容超過允許的大小上限"
+    },
+    "upload": {
+      "too_large": "檔案太大，或放上傳檔的空間滿了，沒有存。請先拿掉附件再送。空間滿了的話，可以請正在聊天的靈魂刪掉不要的上傳檔，再傳一次。",
+      "unsupported_type": "這種檔案目前不收，或文字檔不是 UTF-8 編碼，沒有存。請先拿掉附件再送；文字檔可以另存成 UTF-8 的 .txt 再傳。",
+      "failed": "檔案沒有存成，請再試一次。還是不行就拿掉附件，重新選一次檔案。"
     },
     "avatar": {
       "invalid_format": "不支援的圖片格式（請用 JPEG、PNG 或 WebP）",

@@ -179,7 +179,7 @@
 - EvolutionModal（技能安裝與演化部署的視窗）：事件裡的字串是後端畫好的字（ADR-0347），照原樣顯示；`env_requirements` 是原值（當 `envVars` 的鍵）。演化部署另有 `dependencies`（整份套件清單，折行顯示；空字串顯示「沒有要安裝的套件」，沒有這一欄就不顯示這一段）；按下確認時環境還在重新安裝，提示只說已核准，結果寫在對話裡。不得加 `dir=auto` 或 `unicode-bidi: plaintext`。
 - 聊天送出被 UserPromptSubmit hook 擋下（403 `HOOK_PROMPT_BLOCKED`）：`ToukaApiError` 多 `reason`（取自 `detail.reason`），`useHookBlockNotice` 以專屬通知顯示擋下與理由（理由最多 2,000 字），不再顯示成網路錯誤。
 - 核准卡的結果多「已取消」（`decision: 'cancelled'`）：這一輪被停止或卡片被關，沒有人決定；徽章顯示「已取消，沒有人決定」（ADR-0318）。
-- 被擋下的這一輪：`StreamRegistryProvider` 用 `stream_tree.dropBlockedTurn` 把這則 user 訊息和它的空回覆從樹裡拿掉（上一則訊息的其他分支保留；這則訊息底下還有別的分支、或形狀對不上時不動），再照「後端沒有存文字」的完成流程存回（`completeProducer` 的 `generation: 'completed'`＋`{status: 'skipped', reason: 'no_text'}`，以 revision 比對；後端在送模型前就拒絕，什麼都沒寫）。對話標題若是用被擋文字的前 20 字建的，換回第一則 user 訊息（沒有就「新對話」）。`StartStreamParams.onHookBlocked` 通知 `useChatStream`，`ChatProvider` 在使用者還在這個對話、輸入框還空著時把文字放回去。只有 hook 擋下才拿掉這一輪；模型失敗（`generation: 'error'`＋`saved`，或版本對不上時的 `generation_failed`）時保留這一輪、照同一條路存一次（見上面「回覆失敗」）；其他錯誤照舊不存，按停止見下一條（ADR-0231）。
+- 被擋下的這一輪：`StreamRegistryProvider` 用 `stream_tree.dropBlockedTurn` 把這則 user 訊息和它的空回覆從樹裡拿掉（上一則訊息的其他分支保留；這則訊息底下還有別的分支、或形狀對不上時不動），再照「後端沒有存文字」的完成流程存回（`completeProducer` 的 `generation: 'completed'`＋`{status: 'skipped', reason: 'no_text'}`，以 revision 比對；後端在送模型前就拒絕，什麼都沒寫）。對話標題若是用被擋文字的前 20 字建的，換回第一則 user 訊息（沒有就「新對話」）。`StartStreamParams.onHookBlocked` 通知 `useChatStream`，`ChatProvider` 把文字放回輸入框：打字送出的在輸入框還空著時放回，回合結束自動送出的排隊文字接在現有的字後面；已經切走就放進那段對話的草稿。只有 hook 擋下才拿掉這一輪；模型失敗（`generation: 'error'`＋`saved`，或版本對不上時的 `generation_failed`）時保留這一輪、照同一條路存一次（見上面「回覆失敗」）；其他錯誤照舊不存，按停止見下一條（ADR-0231）。
 - 停止：`StreamRegistryProvider.stopStream` 查 `/stream/state` 沒有進行中的串流時（`state: null`、讀不到（例如無痕還沒有串流時回 403），或只剩上一則已結束的登記；例如 UserPromptSubmit hook 還在跑），改送不帶 `stream_id` 的 `POST /v1/ui/sessions/{id}/stop`，讓後端在 hook 跑完後不送模型（409 `PROMPT_STOPPED`；後端停的是這個人還在等的請求，對話已存在時也停整個對話）。這次停止回 404 表示兩次呼叫之間串流開始了：再讀一次，是這一輪的串流才帶 `stream_id` 停止。有進行中的串流但不是這一輪時什麼都不送。沒有送到、15 秒沒回應、後端沒有答應或不知道該停哪一輪時，跳一則要人關掉的提示（`stop_not_sent`，ADR-0353 PR 7-0），旁邊有「再停一次」（先讀 `/stream/state`：是這一輪而且在跑才帶 `stream_id` 停止，不送不指名的；開始過、現在沒在跑算停好了，無痕讀到沒有權限也算沒有登記）；看得到這一輪已經結束（指名停止回 `STREAM_NOT_FOUND`，或登記是這一輪而且結束了）不說。停好了就由按的這一頁把停下來的那一則（畫面上已收到的字；這時才把還沒做完的步驟標 `resultUnknown` 或 `notRun`）存一次（ADR-0231 決定 6），不跳保存提示，存好（當下存好，或之後核對、換上存檔）就從登記裡拿掉；答應之前或沒送到時步驟不動、核准卡還能按，`getStream` 照樣回那一則、`startStream` 不收下一則（答應之前提示 `still_stopping`；沒送到時由上方的保存提示說明，無痕照收）。「再停一次」停成了，就把登記與還沒存的草稿補標（`lostTrackStep`：沒做完的一律 `resultUnknown`，因為斷線後批准過沒有看不到；登記已拿掉或換了一條就不動，無痕沒有登記、直接標對話），存檔照舊等人核對。`resumeStream` 接回時清掉 `generationStopped`。後端其實已經寫完、存好那一則時不蓋掉：文字和畫面上的一樣就安靜換上存檔，不一樣照舊提示。請求還沒在後端登記成等待中（剛按送出就按停止）時，這個不指名的停止照原本的路停整個對話（對話正在跑的心跳也會停下）；沒有 hook 的使用者也一樣。
 - 別處停止：聊天送出收到 409 `PROMPT_STOPPED`（這一則在開始串流前被另一個分頁或裝置、或重置靈魂停止）時，`usePromptStoppedNotice` 顯示一次「這次回覆在開始前就被停止了」，`StreamRegistryProvider` 當成中止（generation 存成 `cancelled`、訊息留著），不顯示網路錯誤。自己按停止時前端先當成中止，不會走到這裡。
 - 插話被擋：`useInterjectionQueue.enqueue` 收到 403 `HOOK_PROMPT_BLOCKED` 時以 `useHookBlockNotice` 顯示理由並回 `null`（不進佇列）；`useInterjectionComposer` 在還是同一個對話時把文字接回輸入框。
@@ -250,7 +250,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
   - `{"type":"interjection_undelivered","interjection_ids":[…]}`：回合結束時（[DONE] 或停止之前）送一次，列出還沒送達的（含下一輪重試全部失敗退回的），前端標成未送達。串流任務被取消時兩個事件都不送，前端照下面的回合結束規則處理本地佇列。
   - 兩個事件都在 `connections.ts` 的自訂事件白名單；重整後從頭重播時，送達事件的 `text` 讓節點與下一輪標註仍有原文。
 - 回合結束（`useInterjectionComposer`，同一對話 isSending 由真轉假）：正常完成 → 佇列裡未送達的（含 local、還在排的）用空行合成下一則自動送出，父節點是剛答完的 assistant 節點（`handleSend(text, assistantId)`），附件區暫存的附件會一起送出；按停止、出錯或被系統停下（主線最後一則 `lastMessage` 有 `generationFailed`；存好之後那筆串流已經刪掉），或最後一則不是這一輪的回覆（後面已經有外人的訊息，ADR-0372：掛在回覆下面會把它們岔到別的分支）→ 不自動送出，放回輸入框（接在原本的草稿後面）。串流剛結束時插話被拒（404）同樣放回輸入框。切到別的對話不算回合結束（停止旗標歸零）；背景對話的項目留在佇列，回來時可收回或修改。
-- 歷史重組（裁定 7，`buildApiHistory`）：組下一輪 API 訊息時，帶 `interjections[]` 的助理節點在 content 前面加固定標註 `〔本回合中使用者補充（第 N 步）：…〕`（只取已送達、有文字的，照步數排、每則一行，與原文以空行分隔），角色仍是 assistant。回合數不變（`countRounds` 兩處、`splitSessionMessages` 都只看角色）。
+- 歷史重組（裁定 7，`buildApiHistory`）：組下一輪 API 訊息時，帶 `interjections[]` 的助理節點在 content 前面加固定標註 `〔本回合中使用者補充（第 N 步）：…〕`（只取已送達、有文字的，照步數排、每則一行，與原文以空行分隔），角色仍是 assistant。回合數不變（`countRounds` 兩處都只看角色）。
 - 錯誤碼 1216～1219 的畫面文字在 `error.session.interjection_*`。不做心跳插話與 /btw（DB-22）。伺服器存檔時也在助理節點存同一形狀的 `interjections[]`（只有已送達的），伺服器組給模型的歷史用同一個標註（ADR-0249）。
 
 ## 模型溝通層第 4b 段：Ctrl+Enter 中斷（ADR-0249）
@@ -315,7 +315,7 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - `SystemStatusContext` 把 `/v1/memory` 的 `memory_notices` 當選填欄位解析成 `memoryNotices`：不是陣列、項目格式不對就略過，看不懂的等級當資訊級，`count` 不合法就丟掉。不改變上一節的 hybrid／standalone／degraded 判斷，降級時提示照留。型別 `MemoryNotice` 在前端自己宣告（端點沒有 openapi 回應模型）。
 - `MemoryNoticeBar`（右側欄降級橫幅下方）依代碼查翻譯 key，看不懂的代碼不顯示；`info` 平靜顯示（`role="status"`），`warning` 和降級橫幅同色（`role="alert"`）。有警告級提示時，左側 `SidebarIdentity` 顯示帶 `aria-label` 與 tooltip 的警告標記，讓右側欄收起時也看得到；判斷只在 `lib/memoryNotices.ts` 的 `hasMemoryWarning()`。
 - 設定頁舊對話同步（`useLegacySync`）只在 HTTP 成功且 `status == "success"` 時顯示同步成功；失敗顯示錯誤並重抓統計，讀統計失敗也顯示錯誤。統計的 Arch 是已處理紀錄數、Pending 是還沒處理的 JSON 數（ADR-0264：同步不搬檔）。
-- 「切分存入舊對話」（`useSessionActions.handleSplitExport`）：送整則訊息（只去掉 `childrenIds`、加記號 `archived_whole: true` 與 `archived_cut: 'split'`，圖片與工具步驟都在），端點直接歸檔進該靈魂的舊對話庫，回應不含路徑；成功才把前段剪掉（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
+- 「切分（較早的搬進舊對話庫）」（`SessionListProvider.splitSession`；側欄選單、太大的提示與聊天區上方的狀態列共用）：由後端做，網頁只送對話編號與還沒存進去的有多大（`pending_bytes`，見下一節「太大」）；切完接回這一頁，結果自己出提示（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
 - 端點行為見 [PROXY_INTERFACE](PROXY_INTERFACE.md) §1.10b 與「Legacy 統計端點」一節。
 
 ## 首次設定警告（ADR-0053，2026-10-23 補記）
@@ -337,6 +337,16 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - `memory_notices` 另有 5 個警告級的結構提示代碼（升級空間不足、被佔用、記憶庫讀不到、升級沒有完成、全新記憶庫但旁邊有升級前的備份），由後端每次請求即時算；`MemoryNoticeBar` 的代碼對應表與兩語系文字必須涵蓋全部代碼（Vitest 釘住），看不懂的代碼仍不顯示，但左側警告標記照亮。
 - 前端不輪詢 `/v1/memory`：記憶寶庫頁（`VaultDashboard`）讀 `/v1/memory/list` 失敗（不是權限不足）時，顯示錯誤框（`role="alert"`）、記憶筆數顯示「—」、不顯示空狀態，並呼叫 `useSystemStatus().checkStatus()` 讓側欄重抓提示；權限不足時只在錯誤框顯示錯誤原文，不叫側欄重抓。
 
+
+## 上傳的文件送出時才存（2026-12-26，ADR-0154 修訂）
+
+- 選了 PDF、Office 檔或超過 64 KB 的文字檔時，附件只在瀏覽器裡拿著（`ChatAttachment.file`）；按送出、對話綁好這一輪的靈魂之後，`useChatStream` 才經 `storeAttachment`（`lib/chat/uploadFile.ts`）存到後端，附件換成後端給的路徑，檔名留著使用者原本的（存下的名稱會把中文換成底線、同名的接序號）。先夾檔再選靈魂也會存對地方。
+- 沒存成就不送：照後端的錯誤碼說原因（`error.upload.*`；沒有錯誤碼當 `UPLOAD_FAILED`），字和附件都留著。不收的檔與放滿了再按也不會好，訊息裡請人先拿掉附件；放滿了可以請靈魂用 `delete` 刪掉不要的上傳檔。
+- 沒存成、無痕不收時，`useChatStream` 和 hook 擋下走同一條路（`onHookBlocked`）通知 `ChatProvider`：打的字還在輸入框，不動它；生成中排隊、回合結束自動送出的那句（ADR-0249）已經不在輸入框裡，整段接回現有的字後面（一次送出好幾句也是一段），已經切走就放進那段對話的草稿。改自己那則重送的不放回。
+- 存檔期間 `isUploading` 為真：傳送鈕、「移除附件」與 Enter（送出和排隊）都停用，切到別段對話也一樣；Esc 照樣停止。這時別段對話自動送出的那句不帶這個檔，同一個檔不會存兩次。
+- 無痕對話不收要存檔的文件（ADR-0086 的 2026-12-26 修訂）：選檔時就說，不夾上；在別的對話夾好再切過來的，送出時擋下。
+- 存給誰由後端照對話綁的靈魂決定，網頁只送對話編號。圖片、小文字檔與貼上的長文字照舊直接放進訊息，不經上傳。
+- `ChatAttachment.file` 不能進對話紀錄：`storeAttachment` 回的附件沒有它。
 
 ## 對話保存、終態與恢復（可靠性 R2，來源候選）
 
@@ -363,16 +373,23 @@ full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對
 確認 failed 且取得新 revision、而且存檔和失敗那次存檔的底對得上（沒人寫過）時，才可按「僅重試保存」單送一次 POST，不重送模型／工具。底：一般保存與沒寫進後端的回覆比最後確認的內容（只比重試會送出的欄位）；後端已存回覆文字版的比版本號；判斷不了一律不准（ADR-0313）。對不上時改給「改用存檔內容」：確認後重讀存檔換上，捨棄這一頁沒存進去的修改，再重新載入這段對話。
 保存因版本舊被擋時讀一次存檔：形狀是剪裁造成的（`trim_graft.ts` 的 `graftOntoTrim`），以剪過的存檔為底接上這一頁的改動、存一次，不跳提示；剪掉的前段與分支、摘要以存檔為準，這一頁刪掉或切分掉的不寫回去。剪裁會留下掛在保留範圍底下的分支（ADR-0264 修訂）：這一頁本來就有、內容與上一則都沒變、往上走得到留下的主幹，才算剪裁留下的。一般保存、回覆收尾、「僅重試保存」都這樣接；只接一次，接不上照舊提示（ADR-0302）。
 **家對話剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）**：只有 `is_home`、`is_old_home` 的對話會問，其他對話不多一個請求、畫面不變。
-- 資料：`hooks/useEarlierMessages.ts`，離清單頂端 `LOAD_WITHIN`（5）則以內拿一頁（端點見 [PROXY_INTERFACE](PROXY_INTERFACE.md)），失敗後要按「再試一次」或離開頂端再回來才會再問；換對話、帳號、後端後才回來的丟掉。怎麼接是純函式 `lib/chat/earlierMessages.ts`：`followTree`（開著的對話剛好被剪：新的第一則在畫面目前那條線上，就把它前面那幾則從手上這一份留下來；只看那條線，不看樹裡有沒有，剪裁留下的分支也在樹裡；中間剪了不只一次、接不上就清掉重拿）、`addPage`（同一則只留一份）、`displayTree`（只給顯示的樹，把較早的接在對話的根上面）。
+- 資料：`hooks/useEarlierMessages.ts`，離清單頂端 `LOAD_WITHIN`（5）則以內拿一頁（端點見 [PROXY_INTERFACE](PROXY_INTERFACE.md)），失敗後要按「再試一次」或離開頂端再回來才會再問；換對話、帳號、後端後才回來的丟掉。怎麼接是純函式 `lib/chat/earlierMessages.ts`：`followTree`（開著的對話剛好被剪或被切分：新的第一則在畫面目前那條線上，就把它前面那幾則從手上這一份留下來；只看那條線，不看樹裡有沒有，剪裁留下的分支也在樹裡；中間剪了不只一次、接不上就清掉重拿）、`addPage`（同一則只留一份）、`displayTree`（只給顯示的樹，把較早的接在對話的根上面）。
 - 界線：拿到的只在這個 hook 的狀態，**不可以放進 `history`**：存檔、送出、用量表（`ContextMeter`）、`countRounds`、成品區、`lastMessage` 一律照舊看 `history`／`linearMessages`。清單、訊息導覽列、捲動用 `earlier.items`，畫訊息用 `earlier.tree`。
 - 捲動：家對話的清單 `Header` 要是空的（`NoHeader`，模組層級的固定元件），橫幅 `ConversationBanners` 放在清單上方；頂端有東西時，往上載入正在看的那則會跳開。`firstItemIndex` 從 1,000,000 往下減、換對話不歸零（歸零時清單會整片空白）；`rangeChanged` 與 `itemContent` 給的索引要扣掉它，`scrollToIndex` 用從 0 開始的索引。`skipAnimationFrameInResizeObserver` 不可以拿掉。自動捲到底看 `earlier.scrollKey`：一般對話是則數，家對話是則數和最後一則都換了才變。
 - 畫法：每一則包在 `MessageFrame`。較早的一律 `readOnly`，步驟先過 `endedStep`；會讓讀屏馬上唸的標示用 `useLiveRole('alert'|'status')` 給 `role`（`PastMessageContext`），新加這類提示也要用它。細線 `HistoryDivider` 只吃 `name`、`hint`，畫在最後一則較早的下緣、原有的留白裡，不可以讓那一列變高；`whole: false` 的在交界寫「只留下文字」，什麼都沒留下的寫一行說明。`EarlierStatus` 說拿到幾則、拿不到時在清單下緣給「再試一次」。
 - 已知限制：VS Code 外掛（`ToukaIDE/src/webview/main.js`）自己畫訊息，看不到較早的；手機上細線太長會截短、提示那句不顯示（`aria-label` 有整句）。
 匯入時確認視窗算進「會覆蓋」的編號，使用者同意後那一次存檔讀存檔、帶它的版本送出（`syncSession` 的 `overwrite`，只對那一次有效；ADR-0313）。
+**太大（413，ADR-0264 修訂）**：`save()` 先看 HTTP 狀態碼（反向代理擋下的內容不是 JSON），回 `REQUEST_TOO_LARGE`，多帶 `overflow`＝比最後確認的存檔多出多少位元組；判斷用 `isTooLarge`，不當成保存失敗。
+- 送出一則（`updateSession` 的 `backOut`，`startStream` 與送出前的換綁用）：拿掉這一則、畫面退回，不停住整段對話；已經因為太大停住時，這一則也不進清單。`onHookBlocked(sessionId, tooLarge)` 讓 `ChatProvider` 把打的、改過重送的、排隊的字放回輸入框或那段對話的草稿；重新產生、「繼續」不用放。附件不動。
+- 其他修改與收尾保存：照舊停住、內容留在畫面。匯入的（新的、或同意整份蓋掉舊的）沒有 `overflow`，不給「切分」：切的會是伺服器上原本那段。
+- 提示（編號 `tooLargeToast(id)`）不會自己消失、帶「切分」，放在畫面上方，右下角會蓋住「傳送」。不再太大、或離開這段對話時由 `SessionPersistenceNotice` 收掉；關掉之後狀態列還有同一顆。
+- 太大是確定沒存進去：按「重新核對」、或切分時斷線，都照舊說太大，「切分」一直按得到；存檔已經換成接不上的內容才改說保存失敗。
+
+切分進行中說「正在切分」，再按不會多送一次。切分之後：這一頁沒有還沒存的就 `pullStoredSession`；停住的先 `recheckSession`，存檔是接得上的形狀才 `retrySaveSession` 一次。**不自動 `adoptStoredSession`**。`SESSION_SAVE_FAILED` 與斷線都當成「沒有確認切了沒有」，一樣重新讀過。
+切好的提示：家對話搬走至少一輪用 `chat.split.done_home`（多說往上滑還看得到，ADR-0302），其他靈魂的對話與只搬走沒在用的版本用 `done`／`done_zero`，一般模型的用 `done_model`。家對話換上切好的內容時，往上拿過的幾頁留著（`followTree`）。
 恢復成功後同 session 可開下一回合；無痕所有終態只留 memory，不要求持久核對或 retry。
 
-匯入部分失敗不報全部成功；split 匯出後縮減綁開始時的內容，等待期間 drift 拒絕覆蓋。
-無痕 split 拒絕縮減，提示使用既有本機匯出。提示具 en／zh-TW 資源，不能由 fallback 假通過。
+匯入部分失敗不報全部成功。無痕對話不能切分（沒有存檔）。提示具 en／zh-TW 資源，不能由 fallback 假通過。
 詳 [ADR-0231](adr/0231-session-persistence-outcomes-and-revisions.md)；完整來源驗收當時記在 HANDOVER，現在只留在開源前的私人歷史。
 
 ## 對話刪除結果（可靠性 R2／B2，來源候選）
@@ -658,16 +675,9 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 - **架構依據**：[ADR-0040](adr/0040-eventsource-token-query-guard.md)
 
 ---
-### 6. 對話剪斷匯出（來回計算 SSOT）⭐
+### 6. 來回計算 SSOT ⭐
 
-`splitSessionMessages(session, keepCount=30)`（`src/lib/export-utils.ts`）的語意於 2026-05-21 變更：
-
-- **舊**：`keepCount` = 訊息節點數（user+assistant 各算 1，30 nodes ≈ 15 輪）
-- **新**：`keepCount` = 來回數（user+assistant pair = 1 round，30 rounds = 60 nodes）
-
-輔助函式：
-- `countRounds(messages)` — 計算來回數（TypeScript SSOT，與後端 `count_rounds_from_linear` 邏輯一致）
-- `splitByRounds(messages, keepRounds)` — 以來回為單位分割，保證不切斷 pair
+`countRounds(messages)`（`src/lib/export-utils.ts`）計算來回數（user+assistant pair = 1 round），與後端 `count_rounds_from_linear` 邏輯一致。切分留幾輪由後端決定（2026-12-26，ADR-0264 修訂），前端不再自己分割。
 
 **參考**：ADR-0036
 

@@ -27,8 +27,6 @@ from src.models.identity import AgentIdentity
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
 
-from tests.support.whole_messages import archived, expected_whole, whole_messages
-
 sqlite3 = legacy_store_module.sqlite3  # 測試只讀寫 tmp_path 的庫（同其他舊對話測試）
 IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Debugger")
 _REPO = Path(__file__).resolve().parents[2]
@@ -549,7 +547,7 @@ def test_file_status_counts_an_unreadable_file_as_pending(tmp_path: Path) -> Non
 
 
 def test_archive_payload_counts_versions_as_archived(tmp_path: Path) -> None:
-    """剪裁與匯出端點收到的是確認在庫的筆數：改過的那則另存成版本，也算在內。"""
+    """剪裁與切分收到的是確認在庫的筆數：改過的那則另存成版本，也算在內。"""
     service = _service(tmp_path)
     service.archive_payload(IDENTITY, [_payload(_HELLO, _HI)], "a.json")
     count = service.archive_payload(
@@ -560,7 +558,7 @@ def test_archive_payload_counts_versions_as_archived(tmp_path: Path) -> None:
 
 
 def test_archive_payload_writes_without_any_file(tmp_path: Path) -> None:
-    """剪裁與匯出端點的入口：直接寫庫、回寫入訊息數，不在 legacy 目錄產生 JSON。"""
+    """剪裁與切分的入口：直接寫庫、回寫入訊息數，不在 legacy 目錄產生 JSON。"""
     count = _service(tmp_path).archive_payload(IDENTITY, [_payload(_HELLO, _HI)], "label.json")
     assert count == 2
     assert _messages(tmp_path) == {"m1": "hello", "m2": "hi"}
@@ -582,46 +580,6 @@ def owner_client() -> Any:
     with TestClient(app) as client:
         yield client, agent
     app.dependency_overrides.clear()
-
-
-def test_export_endpoint_archives_into_the_database(owner_client: Any) -> None:
-    client, agent = owner_client
-    body = {"agent_id": agent.agent_id, "filename": f"{agent.agent_id}_2026/10/15.json",
-            "json_content": [{"id": "ui-1", "title": "t", "chat": {"history": {"messages": {
-                "n1": {"id": "n1", "role": "user", "content": "hi", "timestamp": 1_760_486_400}
-            }}}}]}
-    response = client.post("/v1/ui/sessions/legacy/export", json=body)
-    assert response.status_code == 200
-    assert response.json() == {"status": "success", "archived": 1}  # 不再回實體路徑
-    legacy_dir = Path(resource_manager.get_vault_path("legacy", agent))
-    assert not [p for p in legacy_dir.rglob("*") if p.suffix == ".json"]
-    assert _messages(legacy_dir) == {"n1": "hi"}
-
-
-def test_the_split_endpoint_keeps_the_whole_message(owner_client: Any) -> None:
-    """切分送來的整則（圖片、步驟、上一則是誰）存進舊對話庫一欄不少（ADR-0264 修訂）。"""
-    client, agent = owner_client
-    asked, reply = whole_messages()
-    sent = [expected_whole(asked), expected_whole(reply)]
-    body = {"agent_id": agent.agent_id, "filename": f"{agent.agent_id}_2026-12-26.json",
-            "json_content": [{"id": "ui-2", "title": "切分", "messages": sent}]}
-
-    response = client.post("/v1/ui/sessions/legacy/export", json=body)
-
-    assert response.json() == {"status": "success", "archived": 2}
-    database = Path(resource_manager.get_vault_path("legacy", agent)) / "legacy_history.db"
-    assert archived(database) == {"ask": sent[0], "reply": sent[1]}
-    assert _rows(database, "SELECT id, title FROM sessions") == [("ui-2", "切分")]
-
-
-def test_export_with_nothing_to_archive_is_not_success(owner_client: Any) -> None:
-    """沒有可歸檔的訊息不能回成功（前端收到成功會把那段剪掉）。"""
-    client, agent = owner_client
-    body = {"agent_id": agent.agent_id, "filename": "x.json", "json_content": [{"id": "s"}]}
-    response = client.post("/v1/ui/sessions/legacy/export", json=body)
-    assert response.status_code >= 400
-    legacy_dir = Path(resource_manager.get_vault_path("legacy", agent))
-    assert not (legacy_dir / "legacy_history.db").exists()
 
 
 def test_settings_sync_and_stats_endpoints(owner_client: Any) -> None:
@@ -652,13 +610,14 @@ def test_protection_is_not_relaxed(owner_client: Any) -> None:
 
 
 def test_no_tool_can_reach_the_archive_entry_points() -> None:
-    """新的寫入口只給滑動視窗、匯出端點、手動同步；兩個 tools 目錄都不得引用。"""
+    """寫入口只給滑動視窗、手動切分、換家與手動同步；兩個 tools 目錄都不得引用。"""
     tool_dirs = (_REPO / "ToukaProxy/src/tools", _REPO / "ToukaMemory/src/memory_server/tools")
     offenders = [
         str(path.relative_to(_REPO))
         for directory in tool_dirs
         for path in directory.rglob("*.py")
         if any(name in path.read_text(encoding="utf-8")
-               for name in ("archive_payload", "sync_all_json_to_db", ".archive(", "_archive("))
+               for name in ("archive_payload", "sync_all_json_to_db", ".archive(", "_archive(",
+                            "archive_cut", "session_split"))
     ]
     assert offenders == []

@@ -1721,7 +1721,7 @@
       "round_count": "{{count}} rounds",
       "session_options": "Session options: {{title}}",
       "export_conversation": "Export Conversation",
-      "split_and_export": "Split and Export (keep last 30)",
+      "split": "Split (move the earlier part to old conversations)",
       "rename": "Rename",
       "manage_project_association": "Manage Project Association",
       "no_project": "No project",
@@ -2254,7 +2254,7 @@
       "upload_file": "Upload file (image or text)",
       "upload_too_large": "File is too large to upload.",
       "upload_unsupported": "This file type isn't supported.",
-      "upload_failed": "File upload failed, please try again.",
+      "upload_incognito": "Incognito chats don't store files, so files that must be stored to be read (PDFs, Office files, text files over 64 KB) can't be used here. Send the file in a regular chat; if it is already attached, remove it first.",
       "pasted_text_filename": "pasted.txt",
       "pasted_as_file": "Long text was attached as a file.",
       "screenshot": "Screenshot",
@@ -2523,6 +2523,33 @@
       "retry": "Retry save only",
       "adopt": "Use the saved version",
       "adopt_confirm": "The saved conversation differs from this page and may have content from elsewhere. Switch to the saved version? Changes on this page that were not saved will be discarded. Text in the message box stays."
+    },
+    "too_large": {
+      "send": "This conversation is too large, so the message was not sent. The text and attachment are kept. Press \"Split\" to move the earlier part to old conversations, then send again.",
+      "edit": "This conversation is too large, so this change is not saved yet. Press \"Split\" to move the earlier part to old conversations and save again. A change to the part being moved cannot be joined back, so copy that text first.",
+      "reply": "The reply is here, but its details (such as tool steps) are too large and are not saved yet. Press \"Split\" to move the earlier part to old conversations and save again.",
+      "import": "This conversation is too large to save on the server.",
+      "notice": "This conversation is too large to save anything new. Press \"Split\" to move the earlier part to old conversations."
+    },
+    "split": {
+      "action": "Split",
+      "working": "Splitting…",
+      "done": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_home": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full: you can still scroll up to see it, and the soul only sees it when it looks it up.",
+      "done_home_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full: you can still scroll up to see it, and the soul only sees it when it looks it up.",
+      "done_model": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "done_model_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "done_model_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "not_needed": "This conversation fits now; there is no need to split it.",
+      "too_large": "The latest message is too large on its own, so splitting cannot make room. Use smaller photos, send them separately, or start a new conversation.",
+      "busy": "This conversation is replying, or has just finished and is still saving. Wait a few seconds and try again.",
+      "unconfirmed": "The split could not be confirmed (the conversation may have just changed). Please try again.",
+      "failed": "The split did not go through; the conversation is unchanged.",
+      "unsaved": "This conversation fits now, but the change on this page is still not saved and may not join back. Copy the text you changed first.",
+      "still_too_large": "The conversation was split, but the content on this page is still not saved. Press \"Split\" again.",
+      "incognito": "Incognito conversations are never saved, so they cannot be split."
     },
     "model_lifecycle": {
       "retiring": "Model {{model}} is scheduled to retire on {{date}}.",
@@ -2833,7 +2860,7 @@
       "edit_mode_badge": "Edit Mode",
       "stepup_password_placeholder": "Admin password",
       "delete_confirm_title": "Delete soul \"{{id}}\"",
-      "delete_confirm_body": "This clears the soul's persona, config, brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). The same ID can be recreated afterwards. Enter the admin password to confirm.",
+      "delete_confirm_body": "This clears the soul's persona, config, the files in its own space (including the ones you sent it), brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). The same ID can be recreated afterwards. Enter the admin password to confirm.",
       "confirm_delete": "Confirm delete",
       "save_confirm_title": "Save soul changes",
       "save_confirm_body": "Editing soul data requires admin password re-confirmation.",
@@ -3252,12 +3279,7 @@
       "group_chat": "Group chat"
     },
     "use_session_actions": {
-      "home_session_cannot_delete": "The home conversation cannot be deleted.",
-      "session_too_small_to_split": "This conversation has fewer than 30 messages — no need to split.",
-      "split_success": "Split successful! Exported {{legacyUserCount}} conversation rounds.",
-      "split_success_home": "Split successful! Exported {{legacyUserCount}} conversation rounds; scroll up to see them.",
-      "incognito_split_export_only": "Incognito conversations keep their full history. Use Export to download a copy.",
-      "split_exported_save_unconfirmed": "Export completed, but shortening the conversation is unconfirmed. Your draft is retained; check its save status."
+      "home_session_cannot_delete": "The home conversation cannot be deleted."
     },
     "use_chat_stream": {
       "select_agent_first": "Please select an agent (model) before starting a conversation.",
@@ -3499,7 +3521,6 @@
       "backup_not_found": "Backup file not found",
       "sync_failed": "Data synchronization failed",
       "import_failed": "Failed to import settings or data",
-      "export_failed": "Failed to export settings or data",
       "unknown": "An unknown error occurred",
       "restore_in_progress": "A system restore is running; try again when it finishes",
       "approval_stats_unavailable": "Approval card statistics cannot be read right now; try again later"
@@ -3597,6 +3618,7 @@
       "prompt_stopped": "This reply was stopped before it started",
       "turn_running": "This conversation already has a reply running; wait for it to finish or stop it, then try again",
       "old_home_read_only": "This was a home conversation before; set it as home again to continue it",
+      "split_unavailable": "This conversation cannot be split. Start a new conversation instead.",
       "old_home_not_deletable": "A former home conversation can be deleted once its handover finishes",
       "interjection_queue_full": "Too many messages added to this reply",
       "interjection_too_long": "The message is too long",
@@ -3648,6 +3670,11 @@
     },
     "request": {
       "too_large": "Request body exceeds the maximum allowed size"
+    },
+    "upload": {
+      "too_large": "The file is too large, or the space for uploads is full, so it was not stored. Remove the attachment before sending. If the space is full, you can ask the soul you are chatting with to delete uploads you no longer need, then attach the file again.",
+      "unsupported_type": "This kind of file isn't accepted, or the text file isn't UTF-8, so it was not stored. Remove the attachment before sending; a text file can be saved as a UTF-8 .txt and attached again.",
+      "failed": "The file was not stored. Please try again; if it keeps failing, remove the attachment and choose the file again."
     },
     "avatar": {
       "invalid_format": "Unsupported image format (use JPEG, PNG, or WebP)",

@@ -42,7 +42,7 @@ HEARTBEAT_START_EVENT: Final[str] = "HeartbeatStart"
 HEARTBEAT_STOP_EVENT: Final[str] = "HeartbeatStop"
 
 SUBAGENT_TYPE: Final[str] = "subagent"
-AUTO_COMPACT: Final[str] = "auto"  # 手動切分是前端做的，後端沒有這個時點（ADR-0292 差別表）
+AUTO_COMPACT: Final[str] = "auto"  # 手動切分不發，也不寫摘要（ADR-0292 差別表）
 MAX_COMPACT_SUMMARY_CHARS: Final[int] = 10_000
 
 # ConfigChange 的比對規則看這些名稱

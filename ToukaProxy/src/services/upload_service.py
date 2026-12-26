@@ -1,7 +1,8 @@
 """聊天上傳文件服務（Phase 2，A1）。
 
-職責：驗證上傳文件（magic-byte 家族 + 大小），存進**當下 agent 自己的 vault**
+職責：驗證上傳文件（magic-byte 家族 + 大小），存進**要讀它的那個 agent 自己的 vault**
 ``<personal_vault>/outputs/uploads/{session}/{name}``，回相對路徑供前端注入「請 AI 用工具讀」提示。
+是誰由端點決定（``routers/chat_upload.py``），這裡只照收到的 ``identity`` 存；同名的接序號，不蓋掉。
 
 安全：
 - 不信任 client Content-Type；以 magic-byte 家族 + 副檔名白名單判定（pdf / office-zip / text）。
@@ -40,6 +41,8 @@ _TEXT_EXTS: frozenset[str] = frozenset({
     "html", "htm", "css", "js", "jsx", "ts", "tsx", "py", "go", "rs", "java", "c", "h", "cpp",
     "sh", "sql", "vue", "svelte",
 })
+
+MAX_SAME_NAME = 1000  # 一段對話裡同名的檔最多幾個
 
 
 def _ext_of(filename: str) -> str:
@@ -119,10 +122,23 @@ def _uploads_dir_bytes(base: ZonePath) -> int:
     return sum(entry.info.st_size for entry in entries if entry.kind == "file")
 
 
+def _write_new(folder: ZonePath, name: str, data: bytes) -> str:
+    """同名的接 ``-2``、``-3``…，回實際的檔名；只建新檔，同時存兩個也不會互相蓋掉."""
+    first = Path(name)
+    for number in range(2, MAX_SAME_NAME + 2):
+        try:
+            resource_manager.zone_write_binary(folder.child(name), data, new_only=True)
+        except FileExistsError:
+            name = f"{first.stem}-{number}{first.suffix}"
+        else:
+            return name
+    raise ToukaException(ErrorCode.UPLOAD_FAILED)
+
+
 def save_upload(
     identity: AgentIdentity, session_id: str, filename: str, data: bytes
 ) -> dict[str, str | int]:
-    """驗證並儲存上傳檔到當下 agent 自己的 vault；回 ``{filename, relpath, mime, size}``。
+    """驗證並儲存上傳檔到 ``identity`` 自己的 vault；回 ``{filename, relpath, mime, size}``。
 
     ``relpath`` 為相對於該 agent personal vault 的路徑（``outputs/uploads/{session}/{name}``），
     供前端注入「用 read 工具讀全文 / python 解析」提示——該 agent 的工具即以此相對路徑存取。
@@ -135,12 +151,11 @@ def save_upload(
     seg = _safe_seg(session_id)
     name = _safe_filename(filename, ext)
     try:
-        # ③ 區內路徑：每段只能是一段名稱（Windows 的 ``CON.md`` 這類也拒絕）
-        target = base.child(seg, name)
         # ② per-agent 配額：現有 + 本次超過上限即拒（防已驗證者塞爆磁碟）。
         if _uploads_dir_bytes(base) + len(data) > UPLOAD_AGENT_QUOTA_BYTES:
             raise ToukaException(ErrorCode.UPLOAD_TOO_LARGE)
-        resource_manager.zone_write_binary(target, data)
+        # ③ 區內路徑：每段只能是一段名稱（Windows 的 ``CON.md`` 這類也拒絕）
+        name = _write_new(base.child(seg), name, data)
     except (OSError, ZoneSegmentError) as e:  # 含連結（LinkRefusedError 是 OSError）
         raise ToukaException(ErrorCode.UPLOAD_FAILED) from e
     return {

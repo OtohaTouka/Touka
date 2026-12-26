@@ -198,6 +198,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `routers/ui_sessions.py` | resume_session_stream, list_active_streams, get_session_activity, get_session_task_list | `B008` | 🔴 不可修復 | ADR-0081 可恢復串流端點、ADR-0300 側欄工作狀態端點與 ADR-0343 PR 3 任務清單讀取入口的 `_require_authenticated` 依賴注入（Guard #24 合規） |
 | `routers/ui_interjections.py` | add_interjection, list_interjections, retract_interjection, confirm_presence, leave_for_now | `B008` | 🔴 不可修復 | ADR-0249 插話端點、ADR-0366「我還在」與 ADR-0370「我先離開」的 `_require_human_requester` 依賴注入（Guard #24 合規） |
 | `routers/away_permit.py` | get_away_permit, open_away_permit, end_away_permit | `B008` | 🔴 不可修復 | ADR-0374 離開許可三端點的 `require_human_requester` 依賴注入（Guard #24 合規） |
+| `routers/ui_split.py` | 手動切分端點 | `B008` | 🔴 不可修復 | ADR-0264 手動切分端點的 `_require_authenticated` 依賴注入（Guard #24）；取代 `ui_sessions.py` 的匯出端點，總數不變 |
 | `routers/ui_continue.py` | continue_interrupted_turn | `B008` | 🔴 不可修復 | ADR-0367 按「繼續」端點的 `_require_authenticated` 依賴注入（Guard #24） |
 | `routers/feedback.py` | `submit_feedback`, `get_session_feedback`, `get_recent_feedback` | `B008` | 🔴 不可修復 | ADR-0084：回饋端點（提交/還原/檢視）的依賴注入（Depends 置於參數預設值；含 owner-gate） |
 | `routers/chat_upload.py` | `upload_chat_file`（`File(...)`／`Form(...)`／`Depends(get_verified_identity)`） | `B008` | 🔴 不可修復 | 聊天上傳 Phase 2：multipart 上傳端點的 FastAPI 依賴注入（File/Form/Depends 置於參數預設值，框架慣例）|

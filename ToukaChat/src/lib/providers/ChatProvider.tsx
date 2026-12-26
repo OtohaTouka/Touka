@@ -9,6 +9,7 @@ import { useModels, ModelInfo } from "./ModelProvider";
 import { pickDefaultModel } from "../default_model";
 import { useSessionList } from "./SessionListProvider";
 import { canonicalSoulId, fixedSoulOf } from "../session_tree";
+import { isTooLarge } from "../session_persistence";
 import { Session, SkillInstallRequest, AskUserRequest, SaveResult } from "../types";
 import { getSystemEpoch } from "../time_utils";
 import { useArtifactExtractor } from "@/hooks/useArtifactExtractor";
@@ -33,6 +34,7 @@ interface ChatContextType {
   history: TreeHistory;
   setHistory: React.Dispatch<React.SetStateAction<TreeHistory>>;
   isSending: boolean;
+  isUploading: boolean;
   isWaiting: boolean;
   inputValue: string;
   setInputValue: (val: string) => void;
@@ -52,7 +54,6 @@ interface ChatContextType {
   handleContinue?: (id: string) => Promise<void>;
   /** `openedWith`：打開編輯框時看到的原文。 */
   handleEditMessage: (id: string, newContent: string, openedWith: string) => void;
-  handleUpdateSessionMessages: (id: string, newMessages: MessageNode[], expectedBase?: Session) => Promise<SaveResult>;
   handleSetProject: (sessionId: string, projectId: string | null) => Promise<SaveResult>;
   authLevel: string;
   /** 無痕對話無法追溯，後端一律以 Manual 執行（ADR-0246 U2c-9）。 */
@@ -174,7 +175,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const incognitoIdsRef = useRef<Set<string>>(new Set());
   const isIncognitoSession = useCallback((id: string) => incognitoIdsRef.current.has(id), []);
 
-  const { handleSendStream, handleStopGeneration } = useChatStream({
+  const { handleSendStream, handleStopGeneration, isUploading } = useChatStream({
     staticHistory, activeSessionId, setActiveSessionId, enqueueInstall, enqueueAsk,
     isIncognitoSession,
   });
@@ -194,7 +195,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       rebindingRef.current.add(id);
       try {
         const updatedAt = getSystemEpoch();
-        const saved = await updateSession(id, current => ({ ...current, agent_id: selectedModel, updatedAt }));
+        const saved = await updateSession(id, current => ({ ...current, agent_id: selectedModel, updatedAt }), {}, { backOut: true });
+        if (isTooLarge(saved)) turn[4]?.(id, true);
         if (saved.status !== 'saved') return;
         const level = (await refreshSessions()).find(s => s.id === id)?.auth_level || 'Manual';
         if (activeIdRef.current === id) setAuthLevel(level);
@@ -237,19 +239,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     
     useArtifacts.getState().setManuallyClosed(false);
 
-    return sendBound(textToSend, attachment, parentIdOverride, () => {
+    return sendBound(textToSend, isUploading ? null : attachment, parentIdOverride, () => { // 存檔期間送出的都不帶附件：夾著的可能正是別段對話在存的那個
         resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
         if (!customText) { // 讀檔要一點時間：那時又打的字不清掉；切走了就清那段對話留著的草稿
           if (inputValueRef.current === textToSend) setInputValue("");
           const draft = draftsRef.current.get(activeSessionId);
           if (draft?.text === textToSend) draft.text = "";
         }
-        setAttachment(current => (current === attachment ? null : current));
-    }, sessionId => {
-        // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
-        if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);
+        setAttachment(current => (current === attachment && !isUploading ? null : current));
+    }, !source.typed && !source.editedFrom ? undefined : (sessionId, tooLarge) => {
+        if (!source.typed && !tooLarge) return; // 改過的那則：對話太大才放回，其他原因照舊
+        // 沒送出（hook 擋下，ADR-0292；檔案沒存成；對話太大，ADR-0264）：字放回那段對話的輸入框，切走了就放進它的草稿。
+        // 排隊的、改過的接在現有的字後面；打的只放回還空著的，太大時才接上去。已經有了就不動
+        const here = activeIdRef.current === sessionId;
+        const draft = draftsRef.current.get(sessionId);
+        const now = (here ? inputValueRef.current : draft?.text) || '';
+        if (customText ? now === textToSend || now.endsWith(`\n\n${textToSend}`) : tooLarge ? now.includes(textToSend) : now.trim()) return;
+        const text = now.trim() ? `${now}\n\n${textToSend}` : textToSend;
+        if (here) setInputValue(text);
+        else draftsRef.current.set(sessionId, { modelId: selectedModel, ...draft, text });
     }, source);
-  }, [isSending, attachment, activeSessionId, sendBound, setInputValue]);
+  }, [isSending, isUploading, attachment, activeSessionId, selectedModel, sendBound, setInputValue]);
   const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
     trackSend(() => sendTurn({ typed: true }, customText, parentIdOverride)), [trackSend, sendTurn]);
 
@@ -383,15 +393,6 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const handleSetHome = useCallback((id: string) => saveHome(id, true), [saveHome]);
   const handleUnsetHome = useCallback((id: string) => saveHome(id, false), [saveHome]);
-
-  const handleUpdateSessionMessages = useCallback(async (id: string, newMessages: MessageNode[], expectedBase?: Session) => {
-    const updatedAt = getSystemEpoch();
-    const pending = updateSession(id, current => ({ ...current, messages: newMessages, updatedAt }), {}, expectedBase);
-    if (expectedBase === undefined && id === activeSessionId) {
-      setHistory(migrateFlatToTree(newMessages));
-    }
-    return pending;
-  }, [updateSession, activeSessionId, setHistory]);
 
   const handleSetProject = useCallback(async (sessionId: string, projectId: string | null) => {
     const updatedAt = getSystemEpoch();
@@ -549,20 +550,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const continueHere = isIncognito ? undefined : handleContinue;
   const value = React.useMemo(() => ({
     activeSessionId, setActiveSessionId, history, setHistory, 
-    isSending, isWaiting, inputValue, setInputValue, attachment, setAttachment,
+    isSending, isUploading, isWaiting, inputValue, setInputValue, attachment, setAttachment,
     handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue: continueHere, handleEditMessage,
-    handleUpdateSessionMessages, handleSetProject,
+    handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
     streamingSessionIds,
   }), [
-    activeSessionId, history, isSending, isWaiting, inputValue, attachment, setInputValue, setHistory,
+    activeSessionId, history, isSending, isUploading, isWaiting, inputValue, attachment, setInputValue, setHistory,
     setAttachment, handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
     handleDeleteMessage, handleSwitchMessage, handleRegenerate, continueHere, handleEditMessage,
-    handleUpdateSessionMessages, handleSetProject,
+    handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
     streamingSessionIds,

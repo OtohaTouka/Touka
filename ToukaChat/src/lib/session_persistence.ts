@@ -18,6 +18,16 @@ export const isSaved = (result: PersistenceState): boolean =>
 export const isOldHomeRefused = (result: PersistenceState): boolean =>
   result.status === 'failed' && result.error_code === ERRORS.SESSION_OLD_HOME_READ_ONLY.id;
 
+/**
+ * 整段對話大過一次請求的上限（413，ADR-0264）：再存幾次都一樣，要先切分。
+ * `overflow`＝比存檔多出多少位元組，切分要多空出這麼大；匯入的（新的、或整份蓋掉舊的）切分幫不上忙，就沒有這個數字。
+ */
+type TooLarge = { status: 'failed'; error_code: number; overflow?: number };
+export const isTooLarge = (result: PersistenceState | undefined): result is TooLarge =>
+  result?.status === 'failed' && result.error_code === ERRORS.REQUEST_TOO_LARGE.id;
+/** 「太大了」提示的編號；它不會自己消失，事情過去了要收掉。 */
+export const tooLargeToast = (id: string) => `session-too-large-${id}`;
+
 /** 不能把對話放進電腦上的專案，再存幾次都一樣（ADR-0378）；`projects.place.refused` 底下有說明。 */
 const PROJECT_REFUSALS: ReadonlySet<unknown> = new Set([
   'project_has_no_owner', 'not_your_project', 'conversation_has_no_owner', 'not_your_conversation',

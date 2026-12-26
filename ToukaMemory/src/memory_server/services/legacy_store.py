@@ -348,7 +348,7 @@ class LegacyStore:
         文字的同一則補成整則（``_put``，ADR-0264 修訂）。同一個交易裡讀回比對：
         同 id 已存著同樣的 session、角色與內容算確認在庫；不同的另存成這則訊息的版本列（重跑不
         重複存），也讀回確認；讀回對不上丟 ``LegacyArchiveMismatchError``（舊審查報告乙-1）。
-        ``source`` 是同步來源 ``(檔名, 內容 SHA-256)``；剪裁與匯出端點沒有來源檔，傳 None。
+        ``source`` 是同步來源 ``(檔名, 內容 SHA-256)``；剪裁、換家與切分沒有來源檔，傳 None。
         """
         session_rows = [
             (s["id"], identity.agent_id, s["filename"], s["title"], s["created_at"],

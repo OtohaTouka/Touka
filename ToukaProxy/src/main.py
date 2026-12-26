@@ -118,6 +118,7 @@ from .routers.tools_approval import router as tools_approval_router
 from .routers.ui_continue import router as ui_continue_router
 from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
+from .routers.ui_split import router as ui_split_router
 from .routers.waiting_list import router as waiting_list_router
 from .services import audit_service, avatar_service, compactor
 from .services.auth_service import AuthService
@@ -728,6 +729,8 @@ async def get_user_avatar(user_id: str):
 # utils/ui_origin.py，和 csrf_guard 共用）。E#17（ADR-0118）的「本機與私網任意埠」讓同一台電腦
 # 其他埠的網頁能帶 cookie 續期、讀到登入卡，已收窄。
 log_ignored_settings(UI_ORIGIN_POLICY)
+# 先加的在裡層：太大的 413 也要帶 CORS 標頭，不然網頁只看得到「連線異常」（ADR-0264）
+app.add_middleware(RequestSizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 app.add_middleware(
     UiOriginCORSMiddleware,
     allow_origins=(),
@@ -739,7 +742,6 @@ app.add_middleware(
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(RequestSizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 
 
 @app.middleware("http")
@@ -803,6 +805,7 @@ CORE_ROUTERS = [
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
     ui_continue_router,
+    ui_split_router,  # ADR-0264：手動切分
     waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
     earlier_messages_router,  # ADR-0302 修訂：往上滑看剪掉的訊息（只讀）
     away_permit_router,  # ADR-0374：離開許可（看、開、結束）
