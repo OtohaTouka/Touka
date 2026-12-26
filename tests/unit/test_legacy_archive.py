@@ -16,6 +16,7 @@ from unittest.mock import create_autospec
 
 import pytest
 from fastapi.testclient import TestClient
+from memory_server.models.conversation_search import base_message_id
 from memory_server.services import legacy_store as legacy_store_module
 from memory_server.services import legacy_sync as legacy_sync_module
 from memory_server.services.legacy_store import LegacyStore
@@ -400,6 +401,19 @@ def test_a_branch_that_became_the_main_line_is_in_both(tmp_path: Path) -> None:
     assert branch[:2] == ("b", _BRANCHES)
     assert trunk[1] == "s" and trunk[0].startswith("b~v")
     assert _metadata(tmp_path)[trunk[0]] == {"version_of": "b", **_TRIMMED}
+
+
+def test_the_whole_talk_after_its_branches_is_still_in_order(tmp_path: Path) -> None:
+    """剪裁存了卻沒剪成，分支先占走編號；之後換家存整棵樹，往上滑靠先後認主線：最後的仍排最後."""
+    _archive(tmp_path, _node("q", "1"), _node("unused", "2", session_id=_BRANCHES, **_TRIMMED))
+    tree = [_node("q", "1"), _node("unused", "2", parentId="q"), _node("a", "3", parentId="q"),
+            _node("last", "4", parentId="a")]
+    for _ in range(2):
+        assert _archive(tmp_path, *tree) == (4, 1)
+        links = LegacyStore(str(tmp_path / "legacy_history.db")).session_links("s")
+        assert [(base_message_id(row), above) for row, above, _role in links] == [
+            ("q", None), ("unused", "q"), ("a", "q"), ("last", "a"),
+        ]
 
 
 _DEEP = 100_000

@@ -359,6 +359,10 @@ class LegacyStore:
         self._init_db()
         with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.executemany(_SESSION_UPSERT, session_rows)
+            # 編號被沒走的分支占走的先存：比這一批新的那幾則早，最後才補的話對話的先後就亂了
+            held = _stored(conn, message_rows)
+            taken = [r for r in message_rows if held.get(r[0], ("",))[0] == r[1] + BRANCHES_SUFFIX]
+            _put(conn, [_version_row(row) for row in taken], fill=False)
             message_rows, stored = _put(conn, message_rows, fill=source is None)
             version_rows = [
                 _version_row(row)
