@@ -1,0 +1,259 @@
+"""自動想起讀哪些對話、哪幾則（ADR-0382）：建索引和放出去之前的核對用同一套規則.
+
+能放給這個人看的只有：綁在這個靈魂、範圍標記有效、不是社群頻道、主人是他（主人不明的，只有這個靈魂
+沒有別的擁有者時才算）的對話，目前這條線上的每一則，加上剪掉的主幹（``trimmed_trunk``，和往上滑看到的
+一樣）。沒走的分支、別人的那一輪、系統寫的、工具結果都不收。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
+
+from memory_server.models.conversation_search import base_message_id, conversation_ref
+from memory_server.tools import get_manager
+from memory_server.utils.legacy_time import to_epoch_ms
+
+from src.models.identity import AgentIdentity
+from src.services.agent_service import agent_service
+from src.services.authorization_gateway import has_another_owner
+from src.services.earlier_messages import trimmed_trunk
+from src.utils.async_db import get_async_db, refuse_during_restore, soul_session_agents
+from src.utils.history_manager import get_linear_messages_from_tree
+from src.utils.interjection_notes import without_notes
+from src.utils.sent_messages_db import authors_of
+from src.utils.session_scope import is_searchable_session, is_sns_channel
+from src.utils.soul_prelude_db import list_trim_cuts
+from src.utils.turn_notices import NOTICE_RECALLED
+from src.utils.user_intent import said_in
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Iterable, Iterator
+
+    from memory_server.services.legacy_store import LegacyStore
+
+HIM, PASTED, UNSURE, SOUL = "he", "pasted", "unsure", "you"  # 誰說的：他、他貼的、不確定、靈魂
+_SESSIONS: Final = (
+    "SELECT id, owner_user_id, session_scope_version FROM user_sessions "
+    "WHERE agent_id IN (?, ?) AND session_scope_version = 1 "
+    "ORDER BY COALESCE(last_activity_at, updatedAt) DESC"
+)
+_THESE: Final = (
+    "SELECT id, owner_user_id, session_scope_version FROM user_sessions "
+    "WHERE agent_id IN (?, ?) AND id IN (SELECT value FROM json_each(?))"
+)
+_PAIRS: Final = (
+    "SELECT agent_id, owner_user_id FROM user_sessions "
+    "WHERE session_scope_version = 1 AND agent_id IS NOT NULL AND owner_user_id IS NOT NULL "
+    "GROUP BY agent_id, owner_user_id ORDER BY MAX(COALESCE(last_activity_at, updatedAt)) DESC"
+)
+_SESSION: Final = (
+    "SELECT id, title, messages, owner_user_id, session_scope_version FROM user_sessions "
+    "WHERE id = ? AND agent_id IN (?, ?)"
+)
+
+# 西元 9987 年；更晚的當成時間不明：SQLite 存不下、也印不成日期，會讓整份索引建不起來
+_TOO_LATE_MS: Final = 253_000_000_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class Viewer:
+    """誰在對哪個靈魂說話；``shared``：這個靈魂還有別的擁有者（一次操作只查一次帳號檔）."""
+
+    soul: AgentIdentity
+    person: str
+    shared: bool
+
+    def owns(self, owner: str | None) -> bool:
+        """這段對話的主人是不是他；主人不明的，要這個靈魂沒有別的擁有者才算."""
+        return owner == self.person or (owner is None and not self.shared)
+
+    def may_see(self, row: Any) -> bool:
+        """這一列對話能不能放給他看."""
+        found = is_searchable_session(row) and not is_sns_channel(row["id"])
+        return found and self.owns(row["owner_user_id"])
+
+
+async def viewer_of(soul: AgentIdentity, person: str) -> Viewer:
+    """現在的樣子；換主人、多一位擁有者，下一次就看得到."""
+    return Viewer(soul, person, await asyncio.to_thread(has_another_owner, soul, person))
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    """以前的一則裡，一個人說的那段字（一則可能有好幾段：打的字、貼上的長文、插話）."""
+
+    node_id: str
+    who: str
+    text: str
+    at: int  # 毫秒；不明是 0
+    ref: str  # ``memory_tools`` 讀全文用的 message_ref
+    moved: bool  # 已經搬進舊對話庫
+    recalled: bool  # 那一輪系統想起過東西
+
+    @property
+    def by_him(self) -> bool:
+        """確定是他送的；貼上的長文、不確定誰說的都不算."""
+        return self.who == HIM
+
+
+@dataclass(frozen=True, slots=True)
+class Moved:
+    """剪掉的主幹算到哪：之後沒有新存的、剪點沒變、當時還在對話裡的也都在，就不用重算（家可能有好幾萬則）."""
+
+    last: int  # 舊對話庫裡這段的最後一列
+    cuts: list[str]  # 每次剪到的最後一則
+    beside: frozenset[str]  # 存過、對話裡也還有的
+    rows: dict[str, str]  # 列編號 → 它在哪一則 user 底下；由舊到新
+
+
+@dataclass(frozen=True, slots=True)
+class Talk:
+    """一段能放給這個人看的對話；``moved`` 就是傳進來的 ``known`` 時，``lines`` 不含剪掉的部分."""
+
+    session_id: str
+    title: str
+    lines: tuple[Line, ...]
+    moved: Moved
+
+
+async def recallable_sessions(viewer: Viewer, among: Iterable[str] | None = None) -> list[str]:
+    """能放給這個人看的對話，最近用過的在前；``among`` 有給就只看這幾段。還原中丟例外."""
+    refuse_during_restore()
+    agents = soul_session_agents(viewer.soul)
+    found = (_SESSIONS, agents) if among is None else (_THESE, (*agents, json.dumps([*among])))
+    async with get_async_db() as db:
+        rows = await db.execute_fetchall(*found)
+    return [row["id"] for row in rows if viewer.may_see(dict(row))]
+
+
+async def recent_pairs(most: int) -> list[tuple[AgentIdentity, str]]:
+    """最近說過話的（靈魂, 人），最近的在前；一般模型的對話不算，同一個靈魂的兩種寫法算一個."""
+    refuse_during_restore()
+    async with get_async_db() as db:
+        rows = await db.execute_fetchall(_PAIRS)
+    pairs: dict[tuple[str, str], None] = {}
+    for row in rows:
+        passport = agent_service.identify_agent(row["agent_id"])
+        if passport and passport.get("is_toukasoul"):
+            pairs[passport["agent_id"], row["owner_user_id"]] = None
+    return [(AgentIdentity(agent_id=agent), person) for agent, person in [*pairs][:most]]
+
+
+async def read_talk(
+    viewer: Viewer,
+    session_id: str,
+    *,
+    known: Moved | None = None,
+    only: Collection[str] | None = None,
+) -> Talk | None:
+    """讀一段現在的樣子；不在了、換綁了、不是他的回 None，讀取失敗往外丟.
+
+    ``known``：上次的 ``Talk.moved``，沒變就不重算、也不重讀剪掉的部分。``only``：放之前核對用，
+    剪掉的部分只讀這幾則（還在對話裡的本來就整棵讀）。
+    """
+    refuse_during_restore()
+    async with get_async_db() as db:
+        cursor = await db.execute(_SESSION, (session_id, *soul_session_agents(viewer.soul)))
+        row = await cursor.fetchone()
+        if row is None or not viewer.may_see(dict(row)):
+            return None
+        authors = await authors_of(db, session_id)
+    cuts = await list_trim_cuts(session_id)  # 對話先讀好才讀：剛好在剪的時候最多重複，不會漏
+    store = get_manager().get_legacy_sync_service().get_store(viewer.soul)
+    return await asyncio.to_thread(_talk, viewer, dict(row), authors, store, cuts, known, only)
+
+
+def _under(messages: Iterable[tuple[str, Any]], asked: str = "") -> dict[str, str]:
+    """每一則在哪一則 user 底下：靈魂的回覆和裡面的插話，看它前面最近的那則."""
+    found = {}
+    for name, role in messages:
+        asked = name if role == "user" else asked
+        found[name] = asked
+    return found
+
+
+def _moved(
+    store: LegacyStore, session_id: str, in_tree: list[str], cuts: list[str], known: Moved | None
+) -> Moved:
+    last, here = store.last_row(session_id), set(in_tree)
+    if known and (known.last, known.cuts) == (last, cuts) and known.beside <= here:
+        return known
+    links = store.session_links(session_id)
+    roles = {row_id: role for row_id, _, role in links}
+    trunk = reversed(trimmed_trunk(links, in_tree, cuts))
+    beside = here.intersection(map(base_message_id, roles))
+    return Moved(last, cuts, frozenset(beside), _under((row, roles[row]) for row in trunk))
+
+
+def _talk(
+    viewer: Viewer,
+    row: dict[str, Any],
+    authors: dict[str, str],
+    store: LegacyStore,
+    cuts: list[str],
+    known: Moved | None,
+    only: Collection[str] | None,
+) -> Talk:
+    session_id, tree = row["id"], json.loads(row["messages"] or "{}")
+    moved = _moved(store, session_id, [*(tree.get("messages") or ())], cuts, known)
+    if only is not None:
+        wanted = [row_id for row_id in moved.rows if row_id in only]
+    else:
+        wanted = [] if moved is known else [*moved.rows]
+    here = get_linear_messages_from_tree(tree)
+    asked = next(reversed(moved.rows.values()), "")
+    under = moved.rows | _under(((str(node.get("id")), node.get("role")) for node in here), asked)
+    lines = [
+        line
+        for nodes, gone in ((store.read_texts(wanted), True), (here, False))
+        for node in nodes
+        for line in _lines(viewer, session_id, node, authors, under, gone=gone)
+    ]
+    return Talk(session_id, row["title"] or "", tuple(lines), moved)
+
+
+def _dicts(node: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """存檔的樹是前端寫的：不是清單、不是物件的都跳過."""
+    items = node.get(key)
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def _lines(
+    viewer: Viewer,
+    session_id: str,
+    node: dict[str, Any],
+    authors: dict[str, str],
+    under: dict[str, str],
+    *,
+    gone: bool,
+) -> Iterator[Line]:
+    """一則裡能收的字：他送的、他貼上的長文、插話、靈魂說的.
+
+    別人送的那一輪整輪不收，連靈魂的回覆與插話（只有開始那一輪的人能插話）。沒有送出紀錄的（紀錄
+    2026-12 才開始有、還原後會清空），這個靈魂有別的擁有者時分不出是誰，標成不確定。
+    """
+    node_id, role, content = str(node.get("id")), node.get("role"), node.get("content")
+    author = authors.get(base_message_id(under[node_id]))
+    if not isinstance(content, str) or author not in (None, viewer.person):
+        return
+    sender = UNSURE if author is None and viewer.shared else HIM
+    if role == "user":
+        attachment = node.get("attachment")
+        pasted = attachment.get("text") if isinstance(attachment, dict) else None
+        parts = [(sender, said_in(node)), (PASTED, pasted if isinstance(pasted, str) else "")]
+    elif role == "assistant":
+        said = without_notes(node)["content"] if gone else content  # 換家存的已經併過插話與記號
+        added = [one for one in _dicts(node, "interjections") if one.get("status") == "delivered"]
+        parts = [(SOUL, said.strip()), *((sender, str(one.get("text") or "")) for one in added)]
+    else:
+        return
+    ref = conversation_ref(session_id, node_id, role, content)
+    at = to_epoch_ms(node.get("timestamp")) or 0
+    at = at if at < _TOO_LATE_MS else 0
+    recalled = any(notice.get("kind") == NOTICE_RECALLED for notice in _dicts(node, "notices"))
+    for who, text in parts:
+        if text:
+            yield Line(node_id, who, text, at, ref, gone, recalled)
