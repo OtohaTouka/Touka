@@ -505,6 +505,11 @@ class LocalBridge:
             return True
         return None if report.told < known.revision else False
 
+    def is_waiting(self, job_id: str) -> bool:
+        """這一件還排著，小幫手還沒拿走。"""
+        job = self._jobs.get(job_id)
+        return job is not None and not job.sent
+
     @property
     def helper_start(self) -> str | None:
         """小幫手現在是哪一次啟動；兩份回報還不是同一次送的，是 ``None``。"""

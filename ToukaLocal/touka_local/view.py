@@ -263,7 +263,7 @@ _TOUKA_CHANGES: Final = {
     ),
     "touka_no_network_unsaved": (
         "Touka 設定頁關掉了「{name}」上網，但存不進去，這個資料夾先停用了，會再試。"
-        "重開小幫手之後，請再看一次它能不能上網。"
+        "要再用，選它按「改成可以跑程式」。重開小幫手之後，請再看一次它能不能上網。"
     ),
 }
 _CONTAINS_OPEN: Final = (

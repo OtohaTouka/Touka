@@ -362,6 +362,7 @@ def test_read_only_on_a_read_only_folder_succeeds_without_saving(service, client
 def test_name_and_path_must_match_the_same_entry(service, client, tmp_path):
     payload = _poll(service, client, _job("Open", "D:\\View"))
     assert (payload["status"], payload["code"]) == ("refused", "not_found")
+    assert service.open_outcome is None  # 什麼都沒做，主視窗不能說拿掉了
     assert {g["name"]: g["writable"] for g in _saved(tmp_path)} == {"Open": True, "View": False}
 
 
@@ -413,6 +414,7 @@ def test_a_save_failure_is_reported_and_changes_nothing(service, client, book, m
     monkeypatch.setattr("touka_local.grants.durable_replace_text", _fail)
     payload = _poll(service, client, _job())
     assert (payload["status"], payload["code"]) == ("error", "io_error")
+    assert service.open_outcome is None
     assert {g.name: g.writable for g in book.grants()}["Open"] is True
 
 

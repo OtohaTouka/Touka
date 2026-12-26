@@ -751,8 +751,81 @@ describe('LocalHelperFolders（ADR-0330）', () => {
             state.folders = listed({ folders: [{ id: 'd1', name: 'Drafts', path: 'E:\\Drafts', writable: true, usable: false, souls: [] }] });
             rerender(<Shown status={ONLINE} />);
             const said = screen.getByText('已從開放名單拿掉「Notes」。');
-            expect(said.closest('[role="status"]')).not.toBeNull();
+            expect(said.closest('[role="status"]')).toHaveFocus(); // 焦點跟著過去，手機上才看得到
             expect(said.closest('li')).toBeNull();
+            // 只搬一次：之後斷線又連回來，不能把人的畫面拉過去
+            (document.activeElement as HTMLElement).blur();
+            rerender(<Shown status={{ ...ONLINE, online: false }} />);
+            rerender(<Shown status={ONLINE} />);
+            expect(document.body).toHaveFocus();
+        });
+
+        it('結果出來時人已經在別的地方：不搶焦點', async () => {
+            state.folders = listed();
+            revoking.revoke.mockResolvedValueOnce(done({ removed: true }));
+            const { rerender } = render(<Shown status={ONLINE} />);
+            press('拿掉「Notes」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            const elsewhere = screen.getByRole('button', { name: '拿掉「Drafts」' });
+            elsewhere.focus();
+            revoking.outcome = done({ removed: true });
+            state.folders = listed({ folders: [{ id: 'd1', name: 'Drafts', path: 'E:\\Drafts', writable: true, usable: false, souls: [] }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(elsewhere).toHaveFocus();
+        });
+
+        it('提醒的話和「確定」綁在一起：直接按 Tab 過去的人也聽得到', () => {
+            state.folders = listed({ folders: [{
+                id: 'g1', name: 'Game', path: 'D:\\Game', writable: true, usable: true, executable: true, network: false,
+                souls: [], projects: [{ id: 'p1', name: '企劃' }],
+            }] });
+            render(<Shown status={ONLINE} />);
+            press('拿掉「Game」');
+            const sure = screen.getByRole('button', { name: '確定' });
+            expect(sure).toHaveAccessibleDescription(/變回可以上網.*「企劃」/);
+            fireEvent.click(screen.getByRole('button', { name: '取消' }));
+        });
+
+        it('沒有改成的，名單再怎麼變也照樣說', async () => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            revoking.revoke.mockResolvedValueOnce(failed('stopped_not_saved'));
+            press('拿掉「Drafts」');
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            revoking.outcome = failed('stopped_not_saved');
+            for (let round = 0; round < 3; round += 1) {
+                state.folders = listed({ folders: [NOTES] });
+                rerender(<Shown status={ONLINE} />);
+                expect(screen.getByText(/「Drafts」已經停用/)).toBeDefined();
+            }
+        });
+
+        const NOTES = { id: 'n1', name: 'Notes', path: 'D:\\Example\\Notes', writable: false, usable: true, souls: [] };
+        const DRAFTS = { id: 'd1', name: 'Drafts', path: 'E:\\Drafts', writable: true, usable: true, souls: [] };
+        it.each([
+            ['拿掉的又開放了', '拿掉「Notes」', { removed: true }, /已從開放名單拿掉「Notes」/, [DRAFTS], [NOTES, DRAFTS]],
+            ['又改回可以改', '把「Drafts」改成只能看', { name: 'Drafts', writable: false }, /已把「Drafts」改成只能看/,
+                [NOTES, { ...DRAFTS, writable: false }], [NOTES, DRAFTS]],
+            ['改成只能看之後又拿掉了', '把「Drafts」改成只能看', { name: 'Drafts', writable: false }, /已把「Drafts」改成只能看/,
+                [NOTES, { ...DRAFTS, writable: false }], [NOTES]],
+        ])('人在小幫手主視窗把%s：那一列不再寫舊的結果', async (_what, button, result, said, after, again) => {
+            state.folders = listed();
+            const { rerender } = render(<Shown status={ONLINE} />);
+            const show = (folders: object[]) => {
+                state.folders = listed({ folders });
+                rerender(<Shown status={ONLINE} />);
+            };
+            revoking.revoke.mockResolvedValueOnce(done(result));
+            press(button);
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: '確定' })); });
+            revoking.outcome = done(result);
+            show([NOTES, DRAFTS]); // 改之前就在路上的那一份，不算
+            expect(screen.getByText(said)).toBeDefined();
+            show(after);
+            show(after);
+            expect(screen.getByText(said)).toBeDefined();
+            show(again);
+            expect(screen.queryByText(said)).toBeNull();
         });
 
         it('斷線時收起來的問題，連回來不會自己又跳出來搶焦點', () => {

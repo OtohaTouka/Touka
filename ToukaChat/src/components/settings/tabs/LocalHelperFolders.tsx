@@ -6,7 +6,7 @@ import { useLocalFolderSouls } from "@/hooks/settings/useLocalFolderSouls";
 import type { LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
 import type { LocalWorkspaces } from "@/hooks/settings/useLocalWorkspace";
 import type { ErrorCode } from "@/lib/error_codes";
-import type { LocalFolderPage, LocalFolderView, LocalHelperStatus } from "@/lib/types";
+import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeResult } from "@/lib/types";
 import { LocalFolderChange, type FolderAsking } from "./LocalFolderChange";
 import { LocalFolderSouls, LocalSoulsNotice } from "./LocalFolderSouls";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
@@ -54,6 +54,14 @@ function notice(folders: Folders): string | null {
     if (folders.kind === "failed") return "folders_failed";
     if (folders.kind === "loaded" && folders.data.state !== "ok") return LIST_STATE_MESSAGES[folders.data.state];
     return null;
+}
+
+/** 做好的改動，清單上已經不是那樣了。`later`：這是第二份以後的清單。沒做成的照樣說。 */
+function isUndone({ status, removed, network }: LocalRevokeResult, now: LocalFolderView | undefined, later: boolean): boolean {
+    if (status !== "done") return false;
+    if (removed) return later && !!now;
+    if (!now) return true;
+    return later && (network === false ? !!now.network : now.writable);
 }
 
 /** 上次請小幫手改的結果。``sent`` 是按了確定的那一次：停了但沒存成時，拿掉的要說靈魂還記著。 */
@@ -115,11 +123,11 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
     const latestOf = (folder: LocalFolderView) => shown.find((one) => one.id === folder.id) ?? folder;
-    // 「已關掉」說到它從清單拿掉，或第二份以後的清單寫又可以上網為止（都是重新開放過），之後不再說
-    const turnedOff = outcome?.kind === "result" && outcome.result.network === false && outcome !== undone;
-    if (turnedOff && sent?.seen && sent.seen !== folders) {
+    // 結果說到清單不是那樣為止（人在別處又改了），之後不再說。第一份可能是改之前就在路上的，不算數
+    if (outcome?.kind === "result" && outcome !== undone && sent?.seen && sent.seen !== folders) {
         const now = shown.find((one) => one.id === sent.folder.id);
-        if (list && (!now || (now.network && sent.next && sent.next !== folders))) setUndone(outcome);
+        const later = !!sent.next && sent.next !== folders;
+        if (list && isUndone(outcome.result, now, later)) setUndone(outcome);
         else if (!sent.next) setSent({ ...sent, next: folders });
     }
     // 縮小之後，同一個資料夾又從這一頁放寬或開放好了：上次的結果不再說
@@ -175,6 +183,7 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
             projectsUnread={!!read?.projects_unread}
             onConfirm={(one) => void confirm(one)}
             onCancel={() => setAsking(null)}
+            moved={id === null && list && !placeOf(sent) && results.length ? outcome : null}
         >
             {placeOf(sent) === id && pending && <p>{t(`${PREFIX}folders_revoke_waiting`)}</p>}
             {placeOf(sent) === id && !pending && results.map(({ key, values }) => (

@@ -455,7 +455,10 @@ def test_it_can_only_be_agreed_to_after_reading_to_the_end(
     assert str(window.approve["state"]) == "disabled"
     for box in window.boxes:
         box.text.see("end")
-    look(0.3)
+    for _ in range(20):  # 電腦忙的時候畫得慢
+        look(0.3)
+        if str(window.approve["state"]) == "normal":
+            break
     window.approve.invoke()
     window.reject.invoke()
     assert asking.pressed == ["approve", "reject"]

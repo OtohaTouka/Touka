@@ -1246,6 +1246,19 @@ def test_what_became_of_a_command_is_said_and_only_bad_news_is_notified(main_win
     assert not window._service.run_notices
 
 
+def test_what_touka_could_not_save_is_the_last_thing_said(main_window, monkeypatch) -> None:
+    """關掉上網卻存不進去：重畫名單時也會說它要重新開放，不能把是誰關的、沒存進去蓋掉。"""
+    window, _switches, _helper = main_window
+    window._grants._put([Grant("Run", "D:\\Run", writable=True, executable=True)], [])
+    monkeypatch.setattr(window._grants, "needs_reopening", lambda _grant: True)
+    window._service.open_outcome = ("touka_no_network_unsaved", "Run")
+    window._refresh_open_requests()
+    said = window._notice.cget("text")
+    assert window._cages_said == {"D:\\Run"}
+    assert said.startswith("Touka 設定頁關掉了「Run」上網，但存不進去")
+    assert "改成可以跑程式" in said  # 被蓋掉的那句說的事，這裡也要說
+
+
 def test_one_button_resumes_both_kinds(main_window) -> None:
     window, _switches, _helper = main_window
     for pause in (window._service._open_pause, window._service._ask_pause):

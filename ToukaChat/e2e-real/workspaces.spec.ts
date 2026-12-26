@@ -109,7 +109,7 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
   }
 });
 
-test("手機上按第一個資料夾的「關掉上網」：問題、等待和結果都在那一列，不用往下找", async ({ page, request }, info) => {
+test("手機上按第一個資料夾的「關掉上網」「拿掉」：問題、等待和結果都看得到，不用自己找", async ({ page, request }, info) => {
   await adminLogin();
   const { token, key } = await pairAndConnect(page, request);
   const helper = new FakeHelper(request, token, key);
@@ -153,6 +153,17 @@ test("手機上按第一個資料夾的「關掉上網」：問題、等待和�
     await expect(first).toContainText("不能上網");
     await expect(first.getByText(/^已關掉「第一個」上網/)).toBeInViewport();
     await shot(page, info, "phone-closed");
+
+    // 拿掉之後那一列不在了：結果在清單下面，畫面自己跟過去
+    helper.answers.revoke = () => helper.shrunk({ name: "第一個", removed: true });
+    await page.getByRole("button", { name: "拿掉「第一個」" }).click();
+    await page.getByRole("button", { name: "確定" }).click();
+    await helper.open(folders.slice(1), { online: online.slice(1) });
+    await expect(page.getByText(place("第一個"))).toHaveCount(0);
+    const gone = page.getByRole("status").filter({ hasText: "已從開放名單拿掉「第一個」" });
+    await expect(gone).toBeInViewport();
+    await expect(gone).toBeFocused();
+    await shot(page, info, "phone-removed");
   } finally {
     await helper.stop();
   }

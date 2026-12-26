@@ -1535,8 +1535,9 @@ class MainWindow:
         outcome = self._service.open_outcome
         if outcome is not None:
             self._service.open_outcome = None
-            self._say(open_outcome_text(*outcome))
+            # 重畫時可能也有話說（要重新開放）；只有一格，留著的要是剛發生的這一句
             self._refresh_grants_status()
+            self._say(open_outcome_text(*outcome))
         waits = (
             (self._service.open_paused_until, open_paused_text),
             (self._service.asks_paused_until, asks_paused_text),

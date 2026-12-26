@@ -570,6 +570,25 @@ async def test_a_report_before_it_was_sent_does_not_say_who_took_it(
     assert (await desk.send(path="別處")).code == "workspace_busy"
 
 
+async def test_a_report_before_the_helper_took_it_does_not_say_who_did(desk: Desk) -> None:
+    """排進去了、還沒人拿：舊的那一次最後的回報先到，拿走的是重開之後的那一次，它的視窗正開著."""
+    assert (await desk.send()).state == "asking"
+    await desk.quiet()
+    desk.revision += 1
+    await desk.network()
+    await desk.names()
+    desk.instance = SECOND_START
+    await desk.poll()
+    assert len(desk.jobs) == 1
+    await desk.report(entry(OTHER))
+    assert desk.state() == "asking"
+    assert (await desk.send(path="別處")).code == "workspace_busy"
+    await desk.answer()
+    await desk.report(entry(OTHER), entry(), working=False)
+    await desk.quiet()
+    assert (desk.state(), desk.picked()) == ("done", [MIMI])
+
+
 # ---- 結論只定一次 ----
 
 

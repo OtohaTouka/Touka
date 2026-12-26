@@ -1275,7 +1275,7 @@ def test_another_one_still_running_there_is_not_waited_for(world: World) -> None
 
 
 @pytest.mark.parametrize("told", [True, False])
-def test_one_that_has_to_stop_is_waited_for(world: World, told: bool) -> None:
+def test_one_that_has_to_stop_is_waited_for(world: World, monkeypatch, told: bool) -> None:
     """關掉上網之後，舊的停不下來、還能上網：停乾淨之前不跑新的（ADR-0382）。
 
     ``told`` 是已經標記要停；還沒輪到標記的也一樣要等。
@@ -1286,8 +1286,12 @@ def test_one_that_has_to_stop_is_waited_for(world: World, told: bool) -> None:
     world.until.cages.refresh(lambda: [ONE], [ONE])
     if told:
         world.runs.watch_once()
+    naps: list[float] = []
+    monkeypatch.setattr(runs_module.time, "sleep", naps.append)
     began, launched = world.clock.now, len(world.windows.orders)
     assert _refused(lambda: world.start(network=False)) == "run_settling"
+    # 每看一輪都要停一下：不停的話，等的這 10 秒會一直占著處理器
+    assert len(naps) >= 40
     assert 10 <= world.clock.now - began < 11
     assert len(world.windows.orders) == launched
 
