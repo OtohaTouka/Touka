@@ -699,8 +699,6 @@ class GrantBook:
                     raise Refused("run_not_executable")
                 if stops(found):
                     self._close_network(found)
-                else:
-                    self.save_again()
                 return found, self.revision, change
             if change == CHANGE_REMOVE or found.executable:
                 self._take_out([found])
