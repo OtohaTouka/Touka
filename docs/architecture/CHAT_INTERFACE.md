@@ -362,6 +362,12 @@ user full 成功才送模型。只有同 generation typed terminal 能證生成�
 full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對；同內容才 saved，不同保留 conflict。
 確認 failed 且取得新 revision、而且存檔和失敗那次存檔的底對得上（沒人寫過）時，才可按「僅重試保存」單送一次 POST，不重送模型／工具。底：一般保存與沒寫進後端的回覆比最後確認的內容（只比重試會送出的欄位）；後端已存回覆文字版的比版本號；判斷不了一律不准（ADR-0313）。對不上時改給「改用存檔內容」：確認後重讀存檔換上，捨棄這一頁沒存進去的修改，再重新載入這段對話。
 保存因版本舊被擋時讀一次存檔：形狀是剪裁造成的（`trim_graft.ts` 的 `graftOntoTrim`），以剪過的存檔為底接上這一頁的改動、存一次，不跳提示；剪掉的前段與摘要以存檔為準，這一頁刪掉或切分掉的不寫回去。一般保存、回覆收尾、「僅重試保存」都這樣接；只接一次，接不上照舊提示（ADR-0302）。
+**家對話剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）**：只有 `is_home`、`is_old_home` 的對話會問，其他對話不多一個請求、畫面不變。
+- 資料：`hooks/useEarlierMessages.ts`，離清單頂端 `LOAD_WITHIN`（5）則以內拿一頁（端點見 [PROXY_INTERFACE](PROXY_INTERFACE.md)），失敗後要按「再試一次」或離開頂端再回來才會再問；換對話、帳號、後端後才回來的丟掉。怎麼接是純函式 `lib/chat/earlierMessages.ts`：`followTree`（開著的對話剛好被剪：被剪的那幾則從手上這一份留下來；中間剪了不只一次、接不上就清掉重拿）、`addPage`（同一則只留一份）、`displayTree`（只給顯示的樹，把較早的接在對話的根上面）。
+- 界線：拿到的只在這個 hook 的狀態，**不可以放進 `history`**：存檔、送出、用量表（`ContextMeter`）、`countRounds`、成品區、`lastMessage` 一律照舊看 `history`／`linearMessages`。清單、訊息導覽列、捲動用 `earlier.items`，畫訊息用 `earlier.tree`。
+- 捲動：家對話的清單 `Header` 要是空的（`NoHeader`，模組層級的固定元件），橫幅 `ConversationBanners` 放在清單上方；頂端有東西時往上載入會閃一格。`firstItemIndex` 從 1,000,000 往下減、換對話不歸零（歸零時清單會整片空白）；`rangeChanged` 與 `itemContent` 給的索引要扣掉它，`scrollToIndex` 用從 0 開始的索引。`skipAnimationFrameInResizeObserver` 不可以拿掉。自動捲到底看 `earlier.scrollKey`：一般對話是則數，家對話是則數和最後一則都換了才變。
+- 畫法：每一則包在 `MessageFrame`。較早的一律 `readOnly`，步驟先過 `endedStep`；會讓讀屏馬上唸的標示用 `useLiveRole('alert'|'status')` 給 `role`（`PastMessageContext`），新加這類提示也要用它。細線 `HistoryDivider` 只吃 `name`、`hint`，畫在最後一則較早的下緣、原有的留白裡，不可以讓那一列變高；`whole: false` 的在交界寫「只留下文字」，什麼都沒留下的寫一行說明。`EarlierStatus` 說拿到幾則、拿不到時給「再試一次」。
+- 已知限制：VS Code 外掛（`ToukaIDE/src/webview/main.js`）自己畫訊息，看不到較早的；手機上細線太長會截短、提示那句不顯示（`aria-label` 有整句）。
 匯入時確認視窗算進「會覆蓋」的編號，使用者同意後那一次存檔讀存檔、帶它的版本送出（`syncSession` 的 `overwrite`，只對那一次有效；ADR-0313）。
 恢復成功後同 session 可開下一回合；無痕所有終態只留 memory，不要求持久核對或 retry。
 
@@ -503,7 +509,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 *   **手機版判斷**: `hooks/useIsMobile.ts`（`(max-width: 768px)`），`page.tsx` 的版面切換與 ChatArea 的訊息導覽列共用。
 
 ### 3. 對話左側的訊息導覽列（2026-10-29）
-*   **畫線規則**（`lib/chat/messageNavigation.ts`，純函式）：ChatArea 同一份 `linearMessages` 裡，`role === 'user'` 且 `name` 不是 `SYSTEM_SPEAKER` 的節點一則一條；index 就是 Virtuoso 的 data index。心跳補的「請繼續」以 `name=SYSTEM_SPEAKER` 寫入，不畫；心跳初始提示、SNS 外人訊息照畫。`SYSTEM_SPEAKER` 是雙端常數（後端 `utils/user_intent.py`，`test_system_speaker_contract.py` 核對）。
+*   **畫線規則**（`lib/chat/messageNavigation.ts`，純函式）：ChatArea 的清單（`earlier.items`：一般對話就是 `linearMessages`，家對話再加上往上滑拿到的，ADR-0302 修訂）裡，`role === 'user'` 且 `name` 不是 `SYSTEM_SPEAKER` 的節點一則一條；index 是從 0 開始的 data index，`rangeChanged` 給的要先扣掉 `firstItemIndex`。心跳補的「請繼續」以 `name=SYSTEM_SPEAKER` 寫入，不畫；心跳初始提示、SNS 外人訊息照畫。`SYSTEM_SPEAKER` 是雙端常數（後端 `utils/user_intent.py`，`test_system_speaker_contract.py` 核對）。
 *   **顯示條件**: 桌面網頁版、至少 `MIN_NAV_TICKS`（2）條線；手機版與 IDE 不顯示；`rangeChanged` 照樣交給 Virtuoso、只記範圍不重繪（防禦用：同一個 ChatArea 停用再啟用時標亮立刻正確；目前手機與桌面切換時 `page.tsx` 會重新掛載 ChatArea）。線數不是對話回合數（回合數見 `countRounds`）。
 *   **版面**: Virtuoso 包在 `relative flex-1 min-h-0` 的容器裡，導覽列（`components/chat/MessageNavigator.tsx`）以它定位在左側 `w-6` 留白、垂直置中，不壓到輸入區；「回到最底」按鈕在容器外。每條固定 `h-4`、排不下時等比例壓縮。線數上限依容器高度（`ResizeObserver`，每 8px 高度一條、工具列內距沒扣所以實際略小於 8px，最少 2 條、最多 120 條，`maxTicksFor`）；則數超過上限時平均分段，一條代表一段、點擊跳到段內第一則。容器高度在 `useLayoutEffect` 裡先同步量一次（`clientHeight`），再交給 `ResizeObserver`；`ResizeObserver` 的回呼用 `flushSync` 當場重繪，在同一次繪製前換成正確條數（量的那一刻下方輸入區可能還沒定下來，首次打開長對話時量到的高度會和最後不同），所以第一個畫面就是依高度的條數。量不到高度（0）時用 120 條；沒有 `ResizeObserver` 時只在掛上或啟用時量一次，之後不跟著變。
 *   **互動**: 滑鼠移上去浮出預覽（純文字、最多 3 行，不經 Markdown），移開或點擊後收起；點擊呼叫 `scrollToIndex({ index, align: 'start', behavior: 'smooth' })`。鍵盤用 roving tabindex：整排一個 Tab 停留點（記住的那條不在了就退回目前那條、再退回第一條），上下鍵、Home、End 換條並浮出預覽，Enter／Space 是原生 button。焦點那條因重新分段被移除時（拉動視窗高度、則數變多），焦點交給新分段裡涵蓋原位置的那條，找不到就交給 Tab 停留點，`focus({ preventScroll: true })` 不捲動（WCAG 2.4.3）：按鈕解除 ref 時若它是焦點就記下元素與位置（React 先解除 ref 再移出 DOM），每次畫完的 `useLayoutEffect` 在「那個元素已不在文件裡、焦點掉到 body（或沒有焦點元素）」時才交接，每次都清掉記錄；焦點在導覽列外、使用者已離開導覽列，或同一次重繪裡別的元素已拿到焦點（例如 `autoFocus`）時不搶。用鍵盤操作時（`:focus-visible`）交接後新的那條照常浮出預覽，拉動視窗時預覽跟著換到新的那條；用滑鼠點過後交接不浮出預覽。導覽列整個消失（線少於 2 條）、ChatArea 重新掛載、導覽列停用時不交接。
