@@ -9,7 +9,7 @@ import random
 import re
 
 import pytest
-from memory_server.models.conversation_search import base_message_id
+from memory_server.models.conversation_search import BRANCHES_SUFFIX, base_message_id
 from src.services import earlier_messages
 from src.utils.history_manager import TreeMessageManager
 
@@ -68,6 +68,37 @@ async def test_text_from_older_versions_joins_the_whole_messages(talk, text_only
     assert len(talk.cut) == len(text_only) * 6 - 2
 
 
+# --- 剪的時候有沒走的分支（ADR-0264 修訂）---
+
+
+async def test_branches_a_trim_put_aside_are_not_shown(talk):
+    """剪掉的那段有改寫、重新產生與第二個起點：都另外放在 ``~branches``，往上滑看不到."""
+    talk.say("old1", "old2")
+    talk.rewrite("old1", "n1")
+    talk.say("n2", "old3", "old4")
+    talk.rewrite("old3", "n3")
+    talk.say("old5", "old6")
+    talk.regenerate("old5", "n4")
+    talk.say("n5", "n6")
+    assert await talk.trim()
+    assert talk.archived(HOME + BRANCHES_SUFFIX) == {f"old{i}" for i in range(1, 7)}
+    assert _seen(talk) == talk.cut == _n(1, 4)
+
+
+async def test_going_back_to_a_version_that_stayed_and_trimming_again(talk):
+    """留下的那段切回另一個版本，之後又剪：往上滑看到的是切回去走的那條."""
+    talk.say(*_n(1, 8))
+    talk.regenerate("n8", "other8")
+    assert await talk.trim()
+    assert talk.line == ["n7", "other8"]
+    talk.switch("n8")
+    assert talk.line == ["n7", "n8"]
+    talk.say("n9", "n10")
+    assert await talk.trim()
+    assert talk.archived(HOME + BRANCHES_SUFFIX) == {"other8"}
+    assert _seen(talk) == talk.cut == _n(1, 8)
+
+
 # --- 存了但那次沒剪成 ---
 
 
@@ -104,12 +135,15 @@ async def test_rewritten_after_a_trim_that_did_not_finish(talk, text_only):
 
 
 async def test_text_kept_first_and_cut_after_the_upgrade(talk):
-    """同一則不補成整則：上一則是空的，照存的先後接."""
+    """同一則補成整則（ADR-0264 修訂），但上一則照舊是空的：照存的先後接."""
     talk.say(*_n(1, 8))
     assert not await talk.trim(saved=False, text_only=True)
     talk.say("n9", "n10")
     assert await talk.trim()
     assert _seen(talk) == talk.cut == _n(1, 8)
+    rows = talk.store.read_whole(talk.trunk(), 10_000)
+    assert all(row["metadata"]["archived_whole"] for row in rows)
+    assert [above for _, above, _ in talk.store.session_links(HOME)][:6] == [None] * 6
 
 
 @pytest.mark.parametrize("text_only", [False, True])
@@ -313,7 +347,7 @@ async def test_the_message_above_a_kept_one_is_listed_even_if_it_was_stored_late
 
 
 class _Random:
-    """固定種子產生「聊、改寫、重新產生、插在中間、改內容、剪、存了沒剪成、換家再換回來」的順序."""
+    """固定種子產生「聊、改寫、重新產生、插在中間、改內容、切換版本、剪、存了沒剪成、換家再換回來」的順序."""
 
     def __init__(self, seed: int, talk: HomeTalk) -> None:
         self.rng = random.Random(seed)  # noqa: S311
@@ -359,10 +393,22 @@ class _Random:
         if self.talk.line:
             self.talk.retouch(self.rng.choice(self.talk.line), f"changed {self.count} again")
 
+    def switch(self) -> None:
+        nodes, line = self.talk.tree["messages"], self.talk.line
+        others = [
+            name for name, node in nodes.items()
+            if name not in line and node["parentId"] in {None, *line}
+        ]
+        if others:
+            self.talk.switch(self.rng.choice(others))
+
     async def step(self) -> None:
+        # 只在不用猜的那幾段切換版本：兩條都存在原對話底下又切回較早的那條，會認錯（已知限制）
+        mixed = 0 if self.plain else 2
         action = self.rng.choices(
-            ["chat", "rewrite", "regenerate", "slip_in", "retouch", "trim", "lost", "home"],
-            [7, 2, 1, 2, 1, 3, 0 if self.plain else 2, 0 if self.plain else 2],
+            ["chat", "rewrite", "regenerate", "slip_in", "retouch", "trim", "lost", "home",
+             "switch"],
+            [7, 2, 1, 2, 1, 3, mixed, mixed, 2 - mixed],
         )[0]
         keep = self.rng.randint(1, 3)
         if action == "trim":
@@ -382,7 +428,7 @@ def _in_order(wanted: list[str], seen: list[str]) -> bool:
 
 @pytest.mark.parametrize("batch", range(4))
 async def test_no_trimmed_message_is_ever_missing(tmp_path, monkeypatch, batch):
-    exact = 0
+    exact = apart = 0
     for seed in range(batch * 30, batch * 30 + 30):
         directory = tmp_path / str(seed)
         directory.mkdir()
@@ -401,7 +447,9 @@ async def test_no_trimmed_message_is_ever_missing(tmp_path, monkeypatch, batch):
             if dice.plain or (dice.spares_first and not talk.guessed):
                 assert seen == talk.cut, where  # 不用猜的時候一模一樣
                 exact += bool(seen)
+        apart += bool(talk.archived(HOME + BRANCHES_SUFFIX))
     assert exact > 60  # 真的剪過、而且一模一樣的夠多
+    assert apart > 10  # 剪的時候真的有沒走的分支
 
 
 async def test_the_rows_come_in_the_order_they_were_written(talk):

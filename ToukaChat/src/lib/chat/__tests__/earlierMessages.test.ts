@@ -24,6 +24,14 @@ function chain(names: string[], more: Record<string, Extra> = {}): TreeHistory {
   });
   return { messages, currentId: names.at(-1) ?? null };
 }
+/** 在 `above` 底下多一條沒走的分支；`currentId` 不變。 */
+function fork(tree: TreeHistory, above: string, branch: string[]): TreeHistory {
+  const parent = tree.messages[above];
+  const { messages } = chain(branch);
+  messages[branch[0]].parentId = above;
+  const forked = { ...parent, childrenIds: [...parent.childrenIds, branch[0]] };
+  return { ...tree, messages: { ...tree.messages, [above]: forked, ...messages } };
+}
 const page = (names: string[], more: boolean, whole = true): { messages: EarlierMessage[]; more: boolean } => ({
   messages: names.map(id => ({ node: { id, role: roleOf(id), content: `old ${id}` }, whole })), more,
 });
@@ -75,6 +83,31 @@ describe('開著的對話剛好被剪', () => {
     expect(after.scrollKey).not.toBe(before.scrollKey);
     expect(after.firstItemIndex).toBe(before.firstItemIndex); // 不歸零：歸零會整片空白
     expect(after.loaded).toBe(0);
+  });
+
+  it('留下的樹帶著沒走的分支：往上接的只有畫面上那條線，留下的版本照樣切得過去', () => {
+    const before = openHomeView('s', fork(fork(chain(ids(0, 9)), 'n2', ['x3', 'x4']), 'n8', ['y9']));
+    const after = followTree(before, fork(chain(ids(6, 9)), 'n8', ['y9']));
+    expect(names(after.earlier)).toEqual(ids(0, 5));
+    expect(shown(after)).toEqual(ids(0, 9));
+    const { messages } = displayTree(after);
+    expect(Object.keys(messages).sort()).toEqual([...ids(0, 9), 'y9'].sort()); // 剪掉的分支 x3、x4 不在
+    expect(messages.n2.childrenIds).toEqual(['n3']);
+    expect(messages.n8.childrenIds).toEqual(['n9', 'y9']);
+    const switched = followTree(after, { ...after.tree, currentId: 'y9' });
+    expect(shown(switched)).toEqual([...ids(0, 8), 'y9']);
+    expect(switched.earlier).toEqual(after.earlier);
+  });
+
+  it('新的第一則在手上的樹裡，但不在目前顯示的那條線上：清掉重新往上拿，不硬接', () => {
+    // 這一頁停在 x 那條，別的分頁走 n 那條，然後剪了
+    const before = openHomeView('s', { ...fork(chain(ids(0, 9)), 'n2', ['x3', 'x4']), currentId: 'x4' });
+    expect(shown(before)).toEqual(['n0', 'n1', 'n2', 'x3', 'x4']);
+    expect(before.tree.messages.n6).toBeDefined();
+    const after = followTree(before, chain(ids(6, 9)));
+    expect(after.earlier).toEqual([]);
+    expect(after.more).toBe(true);
+    expect(askFrom(after)).toBe('n6');
   });
 
   it('存檔整份寫回來（撤銷剪裁）：同一則只留對話裡的，不出現兩次', () => {

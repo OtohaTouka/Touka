@@ -476,10 +476,13 @@ test("剪裁（聊天）：沒走的版本也留著，箭頭還在、切得過�
     expect((await savedMessages(adminToken, sessionId)).map((message) => message.id))
       .toEqual(expect.arrayContaining(kept.map((message) => message.id)));
 
-    // 重新整理之後箭頭還在、切得過去，接著說也直接送得出去
+    // 重新整理之後箭頭還在、切得過去，接著說也直接送得出去；往上拿到的只有走過的那一版（ADR-0302 修訂 2026-12-26）
+    const above = page.waitForResponse((response) => response.url().includes(`/sessions/${sessionId}/earlier-messages`));
     await reloadAndSettle(page);
+    const earlier = (await (await above).json()) as { messages: { node: SavedMessage }[] };
+    expect(earlier.messages.map(({ node }) => node.id)).toEqual([asked.id, taken.id]);
+    expect(earlier.messages[1].node).not.toHaveProperty("archived_cut");
     await expect(page.getByText(newest, { exact: true })).toBeVisible();
-    await expect(page.getByText("會被剪掉的那一輪", { exact: true })).toHaveCount(0);
     await page.getByText(newest, { exact: true }).hover(); // 箭頭滑鼠移上去才顯示
     await shot(page, info, "versions-after-trim");
     await page.getByTitle("上一個分支").first().click();
@@ -490,6 +493,11 @@ test("剪裁（聊天）：沒走的版本也留著，箭頭還在、切得過�
     await expectNoSaveNotice(page);
     expect((await savedMessages(adminToken, sessionId)).length).toBe(kept.length + 4);
     await shot(page, info, "older-version-goes-on");
+
+    // 切過版本、又說了一輪，剪掉的那一輪還是往上滑看得到
+    await toTheTop(page);
+    await expect(page.getByText("會被剪掉的那一輪", { exact: true })).toBeVisible();
+    await shot(page, info, "trimmed-round-above-older-version");
   } finally {
     await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
   }

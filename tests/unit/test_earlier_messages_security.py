@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
-from memory_server.models.conversation_search import base_message_id
+from memory_server.models.conversation_search import BRANCHES_SUFFIX, base_message_id
 from memory_server.services import legacy_store
 from memory_server.services.legacy_store import LegacyStore
 from src.models.identity import AgentIdentity
@@ -144,6 +144,25 @@ async def test_a_message_comes_back_with_everything_it_carried(talk):
     ]
     assert [message["node"] for message in response.json()["messages"]] == expected
     assert [message["whole"] for message in response.json()["messages"]] == [True, True]
+
+
+async def test_what_was_not_taken_and_the_marks_of_the_archive_stay_out_of_the_page(talk):
+    """剪的時候沒走的分支另外放；存檔自己用的記號不給瀏覽器."""
+    talk.say("n1", "n2", "old3", "old4")
+    talk.rewrite("old3", "n3")
+    talk.say("n4", "n5", "n6")
+    assert await talk.trim()
+    assert talk.archived(HOME + BRANCHES_SUFFIX) == {"old3", "old4"}
+    kept = talk.store.read_whole(talk.trunk(), 10_000)
+    assert {row["metadata"]["archived_cut"] for row in kept} == {"trim"}  # 真的有記號可以拿掉
+    await _publish(talk)
+    response = await _get(before="n5")
+    assert _ids(response) == talk.cut == ["n1", "n2", "n3", "n4"]
+    for message in response.json()["messages"]:
+        assert set(message["node"]) == {"id", "role", "content", "timestamp"}
+        assert message["whole"] is True
+    # 沒走的那則不是往上滑看得到的：拿它來問，當成不認得
+    assert _ids(await _get(before="old4", limit=2)) == ["n3", "n4"]
 
 
 async def test_an_interjection_kept_by_a_change_of_home_is_not_shown_twice(talk):
