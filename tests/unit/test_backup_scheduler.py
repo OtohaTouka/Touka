@@ -191,6 +191,7 @@ def test_create_backup_auto_uses_distinct_prefix(monkeypatch, tmp_path):
 
     class _Result:
         stdout = "ok"
+        stderr = ""
 
     def fake_run(cmd, **_kw):
         captured["cmd"] = cmd

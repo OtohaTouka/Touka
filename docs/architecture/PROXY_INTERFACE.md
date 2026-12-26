@@ -662,7 +662,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
   - 腳本 `system_backup.backup_script()`＝`ToukaProxy/scripts/manage_backup.py`（以前指向不存在的 `<repo>/scripts/`，快照與重置一律失敗）。
   - 快照目錄 `system_backup.backup_dir()`＝`resolve_env_file_path()` 所在資料夾的 `backups`；`GET /v1/system/backups`、`/backups/stats`、下載、刪除、還原與排程清理都用它。本機整合模式＝repo 根的 `backups`；容器裡＝`/app/host_root/backups`（宿主 compose 目錄的 `./backups`）；本機獨立模式＝`ToukaProxy/backups`。
   - Proxy 傳 `--data-root`、`--env-file`、`--config-dir`、`--output-dir` 給腳本（快照與還原同一組），子程序環境用 `utils/child_env.child_python_env()`；資料根不存在時快照失敗（`SYSTEM_BACKUP_FAILED`），重置因此中止、什麼都不刪。
-  - 檔名 `{prefix}_YYYYmmdd_HHMMSS.zip`，同一秒撞名加 `_2`、`_3`…，絕不覆蓋既有快照；`core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite` 是 SQLite backup API 取的一致複本，不含 journal 類檔。
+  - 檔名 `{prefix}_YYYYmmdd_HHMMSS.zip`，同一秒撞名加 `_2`、`_3`…，絕不覆蓋既有快照；`core_memory.db`、Qdrant 各 collection 的 `storage.sqlite`、資料根的 `*.db` 與舊對話庫是 SQLite backup API 取的一致複本，不含 journal 類檔。資料根的庫先抄、舊對話庫後抄，剪裁落在中間也不會兩邊都沒有。對話庫與舊對話庫抄不成一致複本時照原樣複製，伺服器 log 有一行 `Backup script: WARNING: data/<檔名> was copied as it is and may be incomplete: …`（2026-12-26；回應不變）。
   - `SYSTEM_BACKUP_FAILED` 只帶錯誤碼，不再有 `error_output`（腳本 stderr 消毒後只寫伺服器 log，禁令 23）。
 - 前端：重置卡收到 `SYSTEM_BACKUP_FAILED` 時顯示「系統快照沒有做成，所以這次重置沒有執行，什麼都沒刪。你的操作沒有錯…」（`settings.agent_reset.backup_failed`）；刪除靈魂被擋時 toast 顯示 `error.soul.memory_not_reset` 的引導。
 - OpenAPI 不變（端點與模型都沒改）。
