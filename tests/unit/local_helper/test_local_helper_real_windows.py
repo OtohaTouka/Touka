@@ -2139,6 +2139,7 @@ def test_quitting_takes_the_python_away_first(
     assert (folder / PYTHON_FOLDER).exists() is left
     place = str(folder / PYTHON_FOLDER)
     assert said == ([starter_left_text(place, opened=False)] if left else [])
+    assert all("沒有開放" in text and "已經開放" not in text for text in said)
     assert str(window._notice["text"]) == STARTER_LEAVING
     # 已經收過的不再收、不再說
     said.clear()
