@@ -10,8 +10,8 @@
 同一份背景每題都給同一個 ``messages`` 物件，要先建索引的可以用它當快取的鍵。
 
 - 練習卷在 ``tests/fixtures/recall_exam/practice.json``，三份假對話當背景，全部是手寫的。
-- 保留卷不在版控：規則訂好以後才考，跑的人把檔案路徑交給 ``read_paper``，分數另外看。
-  兩卷怎麼分寫在檔案的 ``split``。
+- 保留卷是同資料夾的 ``heldout.json``：規則定案後才考，2026-12-26 考過第一次。改規則以後再考一次，
+  只看分數有沒有變差，不可以看著它調規則；要找原因用練習卷。兩卷怎麼分寫在檔案的 ``split``。
 - 只用標準函式庫，不匯入產品程式，所以能考任何做法。
 """
 
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 EXAM = Path(__file__).parents[1] / "fixtures" / "recall_exam"
 PRACTICE = EXAM / "practice.json"
+HELD_OUT = EXAM / "heldout.json"  # 只看分數，不可以看著它調規則
 DOCS = Path(__file__).parents[2] / "docs"
 BACKGROUNDS = ("home", "work", "heart")
 

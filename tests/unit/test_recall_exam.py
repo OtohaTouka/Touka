@@ -1,7 +1,6 @@
 """「自動想起來」的考卷本身要對：題目與背景的形狀、算分的函式、用參數做出來的情境。
 
-只用 ``tests/support/recall_exam.py`` 和手寫的假資料，不匯入產品程式。保留卷平常不在版控，
-放進 ``tests/fixtures/recall_exam/heldout.json`` 的時候同一組檢查也會跑它。
+只用 ``tests/support/recall_exam.py`` 和手寫的假資料，不匯入產品程式。練習卷和保留卷跑同一組檢查。
 """
 
 from __future__ import annotations
@@ -24,7 +23,9 @@ if TYPE_CHECKING:
 
     from tests.support.recall_exam import Said
 
-PAPERS = [exam.PRACTICE, *exam.EXAM.glob("heldout.json")]
+PAPERS = [exam.PRACTICE, exam.HELD_OUT]
+# 保留卷的題目與答案（不含說明）的 sha256：考過以後不准改，不然前後的分數不能比
+HELD_OUT_QUESTIONS = "40a683d599d8a54411e5acf50f9fb791ed796b0411f0738a0b44393db66bd9a2"
 # 該想起的每一種、不該放的每一種長度、重話，各有幾題
 SHAPES = {
     "practice.json": (
@@ -174,6 +175,30 @@ def test_the_held_out_questions_were_drawn_by_the_written_rule(path: Path) -> No
 
 def kind_of(row: dict) -> str:
     return row.get("kind") or band(row["say"])
+
+
+def test_the_held_out_paper_says_when_it_was_used_and_that_nobody_may_tune_on_it() -> None:
+    data = json.loads(exam.HELD_OUT.read_text(encoding="utf-8"))
+    assert date.fromisoformat(data["examined_on"]) == date(2026, 12, 26)
+    assert data["examined_on"] in data["about"]
+    assert "不可以看著它調規則" in data["about"]
+
+
+def test_the_held_out_questions_have_not_been_edited() -> None:
+    data = json.loads(exam.HELD_OUT.read_text(encoding="utf-8"))
+    parts = ("today", "split", "held_out_ids", "should", "should_not", "taboos")
+    questions = json.dumps([data[part] for part in parts], ensure_ascii=False, sort_keys=True)
+    assert hashlib.sha256(questions.encode()).hexdigest() == HELD_OUT_QUESTIONS
+
+
+def test_the_two_papers_share_no_sentence() -> None:
+    practice, held_out = (sentences(exam.read_paper(path)) for path in PAPERS)
+    assert not practice & held_out
+
+
+def sentences(paper: exam.Paper) -> set[str]:
+    said = {question.said.text for question in (*paper.should, *paper.small_talk)}
+    return said | {text for taboo in paper.taboos for text in (taboo.fact, taboo.say)}
 
 
 # --- 背景 ---
