@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, create_autospec, patch
 
-from memory_server.services.legacy_store import base_message_id
+from memory_server.models.conversation_search import base_message_id
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.manager import MemoryManager
 from src.models.session_persistence import SavedResult, UnknownResult

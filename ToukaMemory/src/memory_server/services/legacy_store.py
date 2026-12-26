@@ -11,7 +11,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import re
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -65,7 +64,6 @@ _MESSAGE_FILL = "UPDATE messages SET metadata = ? WHERE id = ?"
 # 往上滑看剪掉的對話（ADR-0302 修訂）：先列一段對話的編號，挑好了才讀那幾則的全部
 _SESSION_LINKS = "SELECT id, parent_id, role FROM messages WHERE session_id = ? ORDER BY rowid"
 _MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
-_VERSION_SUFFIX = re.compile(r"~v[0-9a-f]{16}$")
 _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
@@ -177,11 +175,6 @@ def _version_row(row: tuple[Any, ...]) -> tuple[Any, ...]:
         ts,
         json.dumps(meta, ensure_ascii=False),
     )
-
-
-def base_message_id(row_id: str) -> str:
-    """這一列是哪一則訊息：另存的版本列（``_version_row``）去掉編號後面那段."""
-    return _VERSION_SUFFIX.sub("", row_id)
 
 
 def _stored(conn: sqlite3.Connection, rows: list[tuple[Any, ...]]) -> dict[Any, tuple[Any, ...]]:

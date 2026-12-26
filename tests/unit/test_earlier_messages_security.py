@@ -19,8 +19,9 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from memory_server.models.conversation_search import base_message_id
 from memory_server.services import legacy_store
-from memory_server.services.legacy_store import LegacyStore, base_message_id
+from memory_server.services.legacy_store import LegacyStore
 from src.models.identity import AgentIdentity
 from src.models.sliding_window import SlidingWindowConfig
 from src.routers import earlier_messages as route

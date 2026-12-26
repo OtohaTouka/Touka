@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, Final
 
-from memory_server.services.legacy_store import base_message_id
+from memory_server.models.conversation_search import base_message_id
 from memory_server.tools import get_manager
 
 from src.models.earlier_messages import EarlierMessage, EarlierMessagesResponse

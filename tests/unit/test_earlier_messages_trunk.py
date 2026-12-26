@@ -9,7 +9,7 @@ import random
 import re
 
 import pytest
-from memory_server.services.legacy_store import base_message_id
+from memory_server.models.conversation_search import base_message_id
 from src.services import earlier_messages
 from src.utils.history_manager import TreeMessageManager
 
