@@ -235,7 +235,7 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
         name: values[name] for name in _ACTION_FIELDS.get(action, ()) if values[name] is not None
     }
     agent_id, asker = str(ctx.get("agent_id") or ""), asker_of(ctx, ctx["human_principal_id"])
-    may_use = await pass_for_files(asker, args)
+    may_use = await pass_for_files(asker, args, look=action in _ACTIONS_RETURNING_FILE_DATA)
     if isinstance(may_use, str):
         return may_use
     emit = kwargs.get("_emit_event")

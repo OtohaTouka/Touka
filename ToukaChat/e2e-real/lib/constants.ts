@@ -129,6 +129,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "local_terminal",
     args: (folder) => ({ action: "run", folder, command: "python -", input: "print('e2e')" }),
   },
+  // 直接看那裡的檔案（ADR-0353 決定 6 的修訂）：`:` 後面是「開放名稱/相對路徑」
+  E2E_CALL_LOCAL_READ: { tool: "local_files", args: (path) => ({ action: "read", path }) },
   E2E_CALL_PADDED_WRITE: {
     tool: "write",
     args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
@@ -337,6 +339,11 @@ export function projectWriteRequest(fileName: string): string {
 /** 假模型看到就叫 local_terminal，在使用者電腦上這個開放的資料夾裡跑程式。 */
 export function localRunRequest(folder: string): string {
   return `E2E_CALL_LOCAL_RUN:${folder} 請在我的電腦上跑一個程式`;
+}
+
+/** 假模型看到就叫 local_files，讀使用者電腦上的這個檔。 */
+export function localReadRequest(place: string): string {
+  return `E2E_CALL_LOCAL_READ:${place} 請看我電腦上的檔案`;
 }
 
 /** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */

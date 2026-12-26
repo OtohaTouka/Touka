@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderSeen
+from src.services import local_folder_access as access_module
 from src.services.local_folder_access import Mine, Source
 from src.services.prompt_blocks import LOCAL_FOLDERS, REQUEST_TAIL_TAGS
 from src.services.proxy_service import pipeline
@@ -75,6 +77,40 @@ async def test_it_says_the_name_and_what_can_be_done_but_no_path(
     turned_off = "but the user turned off their internet access"
     assert f'- "Offline": run programs with local_terminal, {turned_off}\n' in text
     assert "secret-place" not in text
+
+
+def _helper_is(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
+    bridge = SimpleNamespace(helper_version=version)
+    monkeypatch.setattr(access_module, "get_local_bridge", lambda: bridge)
+
+
+@pytest.mark.asyncio
+async def test_a_program_folder_that_can_be_looked_at_says_so(
+    folders: list[LocalFolderSeen], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.19.0 起的小幫手，靈魂不用跑程式就看得到裡面的檔案（ADR-0353 決定 6 的修訂）."""
+    folders.append(_folder("Paused", executable=True, usable=False))
+    folders.append(_folder("Offline", executable=True, network=False))
+    look = "look at its files (list and read only) with local_files"
+    run = "run programs with local_terminal"
+    _helper_is(monkeypatch, "0.19.0")
+    text = _text(await _sent())
+    assert f'- "Games": {run}; {look}\n' in text
+    assert f'- "Paused": {run}; {look} (paused right now)\n' in text
+    assert f'- "Offline": {run}, but the user turned off their internet access; {look}\n' in text
+    assert '- "Notes": read and change files with local_files\n' in text
+    # 這一輪只列得出其中一個工具：只說那一個做得到的
+    files = _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_files"}))))
+    assert f'- "Offline": {look}\n' in files
+    assert "local_terminal" not in files
+    runs = _text(
+        await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_terminal"})))
+    )
+    assert f'- "Games": {run}\n' in runs
+    assert "local_files" not in runs
+    for version in ("0.18.0", None):
+        _helper_is(monkeypatch, version)
+        assert look not in _text(await _sent())
 
 
 @pytest.mark.asyncio

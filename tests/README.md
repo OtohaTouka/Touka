@@ -108,7 +108,7 @@ tests/
 | `ToukaChat/e2e-real/yolo-chains.spec.ts` | 實際驗證（ADR-0379）：安全設定「YOLO 可以把指令串在一起跑」預設開，關掉存檔後其他設定不變，靈魂下一輪讀到的規則跟著變；沙盒沒有執行器，所以開關開著時串接照舊跳「未隔離」的卡、拒絕後什麼都沒做。真的跑完一條由 `tests/integration/test_isolation_linux.py` 驗 |
 | `ToukaChat/e2e-real/away-permit.spec.ts` | 實際驗證（ADR-0374 的畫面，桌面與 375×812、深淺色都截圖、不能橫向捲動）：設定頁打開並勾選帳號，重新開頁還在、其他設定不變、金額清空或超過上限不能存，開著的舊分頁不會把別處關掉的帶回來；開離開許可（目標與金額一開始是空的）、橫幅、「我還在」、再離開、第二個分頁、重新整理、結束；「等你回來」清單在那一輪結束前就出現、檔名照字面、清掉後重新整理也沒有；填到一半那一輪結束，開始鍵旁邊看得到原因、關掉後焦點還在；按結束後馬上打字，游標不被搶走；兩個分頁各填一張，第二頁說沒開成、字還在；停止後說明原因與花費，按「知道了」不再出現；沒勾選的帳號看不到、沒有專案的說原因；往上捲也看得到「快到點」的預告、不會被拉回最下面；一輪有好幾張工具卡、任務清單中途才出現時，畫面一直跟著最新內容 |
 | `ToukaChat/e2e-real/local-helper.spec.ts` | 實際驗證：配對、請小幫手開放資料夾、看開放名單、改成只能看；章和三方共用的固定測資相同（假小幫手在 `lib/fake_helper.ts`） |
-| `ToukaChat/e2e-real/project-folders.spec.ts` | 實際驗證（ADR-0378）：在專案頁選電腦上的資料夾，從專案開的對話馬上用得到；改回 Touka 裡就用不到，再改回電腦上；小幫手離線時不說成沒開放；一般使用者看不到選項、也不問小幫手 |
+| `ToukaChat/e2e-real/project-folders.spec.ts` | 實際驗證（ADR-0378）：在專案頁選電腦上的資料夾，從專案開的對話馬上用得到；小幫手 0.19.0 時直接讀得到裡面的檔案；改回 Touka 裡就用不到，再改回電腦上；小幫手離線時不說成沒開放；一般使用者看不到選項、也不問小幫手 |
 | `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
@@ -430,7 +430,7 @@ tests/
 | `unit/local_helper/test_local_helper_touka_folder_windows.py` | ADR-0353 PR 4a：真的權限表與 Windows PowerShell（只在 Windows、只動暫存資料夾）：貼了指令真的收緊、認不得的識別碼、連結 |
 | `unit/local_helper/test_local_helper_cage.py` | ADR-0353 PR 4b：籠子的開放與收回（假的系統呼叫）：每一步當機一次、每次寫檔與系統呼叫失敗一次，重開後名單、紀錄、身分對得上；PR 4c-2 加籠子只能讀的資料夾與要跑的位置 |
 | `unit/local_helper/test_local_helper_cage_windows.py` | ADR-0353 PR 4b：真的權限表（只在 Windows、只動暫存資料夾、不建身分）：逐項設定與整理、連結、硬連結、裝成連結的資料夾、README 的還原做法、籠子只能讀的資料夾不會開到上一層 |
-| `unit/local_helper/test_local_helper_cage_files.py` | ADR-0353 PR 4e：程式還在跑時用把手看檔案（假的系統呼叫）：連結、不見了、被占住時等多久、開放給別人 |
+| `unit/local_helper/test_local_helper_cage_files.py` | ADR-0353 PR 4e：程式還在跑時用把手看檔案（假的系統呼叫）：連結、不見了、被占住時等多久、開放給別人；給靈魂看時中途換連結、換根目錄都讀不到外面（2026-12-26 修訂） |
 | `unit/local_helper/test_local_helper_cage_files_windows.py` | ADR-0353 PR 4e：同上，真的 NTFS（只在 Windows、只動暫存資料夾）：和一般讀法看到的一樣、junction 不走進去、別人占著也讀得到 |
 | `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟；PR 7-0：醒著的時鐘、來來去去的只算一次 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |

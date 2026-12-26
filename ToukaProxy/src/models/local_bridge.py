@@ -58,6 +58,8 @@ _RUNNING_HELPER_VERSION: Final = (0, 17, 0)
 _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
 # 看得懂一整份工作區設定的第一版（ADR-0383）
 _WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
+# 檔案工具看得到可以跑程式的資料夾，只能看（ADR-0353 決定 6 的修訂）
+_LOOKING_HELPER_VERSION: Final = (0, 19, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
@@ -109,6 +111,11 @@ def helper_reports_runs(version: str | None) -> bool:
 def helper_sets_workspaces(version: str | None) -> bool:
     """這一版小幫手看不看得懂一整份工作區設定；離線、看不懂的版本都當成不行。"""
     return version is not None and _at_least(version, _WORKSPACE_HELPER_VERSION)
+
+
+def helper_shows_program_folders(version: str | None) -> bool:
+    """這一版小幫手的檔案工具看不看得到可以跑程式的資料夾；離線、看不懂的版本都當成看不到。"""
+    return version is not None and _at_least(version, _LOOKING_HELPER_VERSION)
 
 
 def _at_least(version: str, wanted: tuple[int, ...]) -> bool:

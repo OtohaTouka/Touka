@@ -16,13 +16,15 @@ from src.middleware.base import ProxyLayer
 from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
 from src.services.hooks.events import last_user_prompt
-from src.services.local_folder_access import Source, folders_for
+from src.services.local_folder_access import Source, can_look, folders_for
 from src.services.prompt_blocks import LOCAL_FOLDERS, wrap_block
 from src.services.tool_previews import LOCAL_FILES_TOOL
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.local_bridge_gate import asker_of
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from src.models.context import PipelineContext
     from src.models.local_bridge import LocalFolderSeen
 
@@ -49,16 +51,23 @@ _WHOSE: Final = {
 }
 
 
-def _line(folder: LocalFolderSeen, whose: str) -> str:
+def _may(folder: LocalFolderSeen, tools: Collection[str]) -> str:
+    """這一輪列得出來的工具在這個資料夾做得到什麼；都不行是空的."""
+    if not folder.executable:
+        may = "read and change" if folder.writable else "only read"
+        return f"{may} files with {LOCAL_FILES_TOOL}" if LOCAL_FILES_TOOL in tools else ""
+    found = []
+    if LOCAL_TERMINAL_TOOL in tools:
+        off = ", but the user turned off their internet access" if folder.network is False else ""
+        found.append(f"run programs with {LOCAL_TERMINAL_TOOL}{off}")
+    if LOCAL_FILES_TOOL in tools and can_look(folder):
+        found.append(f"look at its files (list and read only) with {LOCAL_FILES_TOOL}")
+    return "; ".join(found)
+
+
+def _line(folder: LocalFolderSeen, whose: str, may: str) -> str:
     # 名稱是使用者取的：用 JSON 引號包住，也不能提早關掉這一段
     name = json.dumps(folder.name, ensure_ascii=False).replace("<", "\\u003c")
-    if folder.executable:
-        may = f"run programs with {LOCAL_TERMINAL_TOOL}"
-        if folder.network is False:
-            may = f"{may}, but the user turned off their internet access"
-    else:
-        may = "read and change" if folder.writable else "only read"
-        may = f"{may} files with {LOCAL_FILES_TOOL}"
     return f"- {name}{whose}: {may}{'' if folder.usable else ' (paused right now)'}"
 
 
@@ -74,14 +83,17 @@ def folders_text(request: Any, ctx: Any) -> str | None:
         return None
     mine = folders_for(asker_of(ctx, str(ctx.get("human_principal_id") or "")))
     listed = [
-        (one, source)
+        (one, source, may)
         for one, source in (mine.folders if mine is not None else [])
-        if (LOCAL_TERMINAL_TOOL if one.executable else LOCAL_FILES_TOOL) in advertised.native
+        if (may := _may(one, advertised.native))
     ]
     # 沒有專案那一種時，說法和以前一字不差
-    marked = any(source is not Source.OWN for _one, source in listed)
+    marked = any(source is not Source.OWN for _one, source, _what in listed)
     lines = [INTRO, OF_THE_PROJECT] if marked else [INTRO]
-    lines += [_line(one, _WHOSE[source] if marked else "") for one, source in listed[:MAX_LISTED]]
+    lines += [
+        _line(one, _WHOSE[source] if marked else "", may)
+        for one, source, may in listed[:MAX_LISTED]
+    ]
     if len(listed) > MAX_LISTED:
         lines.append(f"- and {len(listed) - MAX_LISTED} more")
     tools = {LOCAL_FILES_TOOL, LOCAL_TERMINAL_TOOL}

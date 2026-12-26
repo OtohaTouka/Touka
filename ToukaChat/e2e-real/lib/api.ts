@@ -141,6 +141,11 @@ export async function createProject(token: string, id: string, name: string, fol
   });
 }
 
+/** 設定頁看到的：小幫手開放了哪些資料夾、這一版做得到什麼。 */
+export function localFolders(token: string): Promise<LocalFolderPage> {
+  return call("GET", "/v1/local-bridge/folders", token);
+}
+
 /** 改既有專案的資料夾在哪裡（ADR-0378）：你電腦上開放中的這幾個（第一個是主要的），或沙盒裡的 `touka`。 */
 export async function placeProject(
   token: string, id: string, name: string, to: { computer: string[] } | { touka: string },
@@ -150,7 +155,7 @@ export async function placeProject(
     const root = path.resolve(process.env[ENV_SANDBOX_ROOT] ?? "", to.touka);
     return call("POST", "/v1/ui/projects/save", token, { id, name, root_path: root, place: { seen, to: "touka" } });
   }
-  const { folders } = await call<LocalFolderPage>("GET", "/v1/local-bridge/folders", token);
+  const { folders } = await localFolders(token);
   const chosen = to.computer.map((folder) => folders?.find((one) => one.name === folder)?.id ?? `${folder} is not open`);
   return call("POST", "/v1/ui/projects/save", token, {
     id, name, root_path: "", place: { seen, to: "computer", folders: chosen, main: chosen[0] },

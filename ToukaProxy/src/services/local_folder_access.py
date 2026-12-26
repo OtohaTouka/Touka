@@ -13,7 +13,7 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalJobResult, helper_shows_program_folders
 from src.services import tool_errors
 from src.services.authorization_gateway import souls_of_others
 from src.services.local_bridge import CODE_FOLDER_UNCLEAR, get_local_bridge
@@ -58,6 +58,13 @@ SEE_HELPER: Final = tool_errors.build_tool_error(
     suggestion="Ask the user to look at the local helper's main window; it says why. Do not try "
     "another way.",
     reason="folder_paused",
+)
+VIEW_ONLY: Final = tool_errors.build_tool_error(
+    tool_errors.PERMISSION_DENIED,
+    "local_files can only list and read that folder, because programs run there. Nothing was "
+    "changed.",
+    suggestion="Change files there by running a program with local_terminal.",
+    reason="folder_view_only",
 )
 _LEFT_OUT: Final = (
     " The local helper left some open folders out of its list, and this may be one of them: its "
@@ -238,6 +245,11 @@ def by_name(folders: Iterable[LocalFolderSeen], name: str) -> LocalFolderSeen | 
     return next((one for one in folders if one.name.casefold() == name.casefold()), None)
 
 
+def can_look(folder: LocalFolderSeen) -> bool:
+    """``local_files`` 看不看得到；可以跑程式的只能看，而且小幫手要夠新."""
+    return not folder.executable or helper_shows_program_folders(get_local_bridge().helper_version)
+
+
 def not_open(message: str, folders: Iterable[LocalFolderSeen]) -> str:
     """沒有開放、和沒有給這個靈魂，說法一樣；只列它能用的."""
     return tool_errors.build_tool_error(
@@ -249,10 +261,13 @@ def not_open(message: str, folders: Iterable[LocalFolderSeen]) -> str:
     )
 
 
-async def pass_for_files(asker: Asker, args: Mapping[str, Any]) -> FolderPass | str | None:
+async def pass_for_files(
+    asker: Asker, args: Mapping[str, Any], *, look: bool = False
+) -> FolderPass | str | None:
     """``local_files`` 這次碰到的每一個資料夾；不能用就回給模型看的錯誤.
 
     搬移清單的來源與目的地都算。沒有指名資料夾（列出全部）是 ``None``，回來的再用 ``only_mine`` 濾。
+    ``look`` 是只看不改；沒說的話，可以跑程式的資料夾一律不行。
     """
     named = [args, *(args.get("items") or [])]
     paths = [str(one[at]) for one in named for at in ("path", "to") if one.get(at) is not None]
@@ -267,11 +282,16 @@ async def pass_for_files(asker: Asker, args: Mapping[str, Any]) -> FolderPass | 
         folder = by_name(folders, name)
         if folder is None and mine.unsure:
             return UNCLEAR
-        if folder is None or folder.executable:
+        shown = folder is not None and can_look(folder)
+        if folder is not None and folder.executable and shown and not look:
+            return VIEW_ONLY
+        if folder is None or not shown:
             message = "No folder with that name is open to this soul for files."
             if folder is not None:
                 message = "That folder runs programs, so only local_terminal can read it."
-            return not_open(message, [one for one in folders if not one.executable])
+            return not_open(
+                message, [o for o in folders if (look and can_look(o)) or not o.executable]
+            )
         if not folder.usable:
             return SEE_HELPER
         used.append(folder)
@@ -303,8 +323,8 @@ def _state(asker: Asker, *, programs: bool) -> str:
         # 回報還沒到：給過它就先列，執行時再請它稍等，不說成沒有資料夾
         return AVAILABILITY_OFFERED if basis.keys or basis.unsure else AVAILABILITY_NOT_CHOSEN
     folders = _mine(opened, basis).entries
-    right = [one for one in folders if one.executable == programs]
-    if any(one.usable or not programs for one in right) or basis.unsure:
+    right = [one for one in folders if (one.executable if programs else can_look(one))]
+    if any(one.usable or not one.executable for one in right) or basis.unsure:
         return AVAILABILITY_OFFERED
     if right:
         return AVAILABILITY_SEE_HELPER

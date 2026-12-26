@@ -86,6 +86,14 @@ async def _files(rig: LocalRig, action: str, **args: Any) -> str:
     return await local_files(action=action, _ctx=rig.ctx, model=SOUL.agent_id, **args)
 
 
+async def _helper_is(rig: LocalRig, version: str) -> None:
+    """小幫手換成這一版，等它下一次來問."""
+    rig.helper.version = version
+    async with asyncio.timeout(5):
+        while rig.bridge.helper_version != version:
+            await asyncio.sleep(0.01)
+
+
 def _helper_does(rig: LocalRig, action: str, **data: Any) -> None:
     rig.helper.on[action] = lambda _job: LocalJobResult(status="ok", data=data)
 
@@ -120,6 +128,26 @@ async def test_which_tools_a_soul_gets(
 
 
 @pytest.mark.parametrize(
+    ("folders", "picked", "files", "programs"),
+    [
+        ({"A": "runs"}, "", AVAILABILITY_NOT_CHOSEN, AVAILABILITY_NOT_CHOSEN),
+        ({"A": "runs"}, "A", AVAILABILITY_OFFERED, AVAILABILITY_OFFERED),
+        ({"A": "runs", "B": "files"}, "B", AVAILABILITY_OFFERED, AVAILABILITY_NOT_CHOSEN),
+        ({"A": "paused", "B": "runs"}, "A", AVAILABILITY_SEE_HELPER, AVAILABILITY_SEE_HELPER),
+    ],
+)
+async def test_which_tools_a_soul_gets_when_the_helper_shows_program_folders(
+    rig: LocalRig, folders: dict[str, str], picked: str, files: str, programs: str
+) -> None:
+    """0.19.0 起，可以跑程式的資料夾也能直接看（ADR-0353 決定 6 的修訂）."""
+    await _helper_is(rig, "0.19.0")
+    rig.bridge.accept_report(1, _report(**folders))
+    await _pick(rig, *picked)
+    await _pick(rig, *folders, soul=OTHER)
+    assert (files_state(ASKER), programs_state(ASKER)) == (files, programs)
+
+
+@pytest.mark.parametrize(
     ("folders", "picked", "state"),
     [
         ({"B": "files"}, "A", AVAILABILITY_SEE_HELPER),  # 給它的那個可能就是沒列出來的
@@ -149,7 +177,11 @@ async def test_before_the_helper_reports_a_picked_soul_still_sees_the_tools(
 ) -> None:
     monkeypatch.setattr("src.services.local_bridge.FOLDER_REPORT_MAX_AGE_SECONDS", -1.0)
     assert files_state(ASKER) == programs_state(ASKER) == AVAILABILITY_OFFERED
-    assert files_state(Asker(PERSON, OTHER.agent_id)) == programs_state(Asker(PERSON, OTHER.agent_id)) == AVAILABILITY_NOT_CHOSEN
+    assert (
+        files_state(Asker(PERSON, OTHER.agent_id))
+        == programs_state(Asker(PERSON, OTHER.agent_id))
+        == AVAILABILITY_NOT_CHOSEN
+    )
     # 執行時不猜：請它稍後再試，什麼都沒送出去
     for said in (await _files(rig, "list"), await rig.run()):
         assert extract_error_class(said) == "upstream_error"
@@ -229,12 +261,83 @@ async def test_listing_everything_shows_only_its_own(rig: LocalRig, args: dict[s
     assert "not_found" in await _files(rig, "read", path="")
 
 
-async def test_a_folder_that_runs_programs_is_for_the_other_tool(rig: LocalRig) -> None:
+@pytest.mark.parametrize("version", ["0.18.0", "0.18.99", "0.19", "dev"])
+async def test_a_folder_that_runs_programs_is_for_the_other_tool(
+    rig: LocalRig, version: str
+) -> None:
+    """舊的小幫手看不到它，看不懂的版本也當成看不到：不送過去問."""
+    await _helper_is(rig, version)
     rig.bridge.accept_report(1, _report(Mine="files", Build="runs"))
     await _pick(rig, "Mine", "Build")
-    said = await _files(rig, "read", path="Build/a.txt")
-    assert "local_terminal" in said
+    for action, more in (("read", {}), ("list", {}), ("create_folder", {})):
+        said = await _files(rig, action, path="Build/a.txt", **more)
+        assert "so only local_terminal can read it" in said
+        assert '"open_folders": ["Mine"]' in said
     assert rig.helper.jobs == []
+    assert files_state(ASKER) == AVAILABILITY_OFFERED
+
+
+@pytest.mark.parametrize("version", ["0.19.0", "0.20.1", "1.0.0"])
+async def test_a_folder_that_runs_programs_can_be_looked_at(rig: LocalRig, version: str) -> None:
+    await _helper_is(rig, version)
+    rig.bridge.accept_report(1, _report(Mine="files", Build="runs", Secret="runs", Off="paused"))
+    await _pick(rig, "Mine", "Build", "Off")
+    _helper_does(rig, "read", text="inside", size=6)
+    _helper_does(rig, "list", entries=[], truncated=False, omitted=0)
+    assert '"text": "inside"' in await _files(rig, "read", path="build/a.txt")
+    assert '"entries": []' in await _files(rig, "list", path="Build", depth=2)
+    assert [job.action for job in rig.helper.jobs] == ["read", "list"]
+    # 不是它的、暫停中的照舊
+    said = await _files(rig, "read", path="Secret/a.txt")
+    assert extract_error_class(said) == "resource_not_found"
+    assert '"open_folders": ["Mine", "Build", "Off"]' in said
+    assert "folder_paused" in await _files(rig, "read", path="Off/a.txt")
+    assert len(rig.helper.jobs) == 2
+
+
+@pytest.mark.parametrize(
+    ("action", "args"),
+    [
+        ("create_folder", {"path": "Build/new"}),
+        ("create_file", {"path": "Build/a.txt", "content": "x"}),
+        ("propose", {"items": [{"op": "delete", "path": "Build/a"}], "reason": "r"}),
+        (
+            "propose",
+            {"items": [{"op": "move", "path": "Mine/a", "to": "Build/a"}], "reason": "r"},
+        ),
+    ],
+)
+async def test_looking_at_a_program_folder_does_not_mean_changing_it(
+    rig: LocalRig, action: str, args: dict[str, Any]
+) -> None:
+    """不送給小幫手，也不出現核准卡；說得出要改用哪一個工具."""
+    await _helper_is(rig, "0.19.0")
+    rig.bridge.accept_report(1, _report(Mine="files", Build="runs"))
+    await _pick(rig, "Mine", "Build")
+    said = await _files(rig, action, **args)
+    assert extract_error_class(said) == "permission_denied"
+    assert "folder_view_only" in said
+    assert "local_terminal" in said
+    if action == "propose":
+        assert "folder_view_only" in str(await _preview(rig, args))
+    assert rig.helper.jobs == []
+    # 名單外的那一種錯，也不會叫它去改一個只能看的
+    said = await _files(rig, "create_folder", path="Nope/new")
+    assert '"open_folders": ["Mine"]' in said
+
+
+async def test_a_program_folder_taken_away_while_it_is_read(rig: LocalRig) -> None:
+    await _helper_is(rig, "0.19.0")
+    rig.bridge.accept_report(1, _report(Build="runs"))
+    await _pick(rig, "Build")
+
+    async def read(_job: Any) -> LocalJobResult:
+        await rig.souls.drop(PERSON, folder_key("Disk/Build"), None)
+        return LocalJobResult(status="ok", data={"text": "inside", "size": 6})
+
+    rig.helper.on["read"] = read
+    assert "inside" not in await _files(rig, "read", path="Build/a.txt")
+    assert len(rig.helper.jobs) == 1
 
 
 async def test_a_soul_with_no_folder_is_told_who_can_change_that(rig: LocalRig) -> None:
@@ -272,9 +375,7 @@ async def test_a_paused_folder_for_files_sends_the_user_to_the_helper(rig: Local
     assert rig.helper.jobs == []
 
 
-async def test_a_pass_ends_with_the_pairing(
-    rig: LocalRig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_pass_ends_with_the_pairing(rig: LocalRig, monkeypatch: pytest.MonkeyPatch) -> None:
     """換人配對、解除配對的那一刻名單可能還沒清掉：舊的通行證也不能用."""
     may_use = FolderPass(ASKER, (folder_key(PLACE),))
     assert may_use() is MayUse.YES

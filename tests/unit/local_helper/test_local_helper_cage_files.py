@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from test_local_helper_cage import (
+    AI,
     BEFORE,
     COMFY,
     EVERYONE,
@@ -178,7 +179,7 @@ def test_reading_who_may_use_it_waits_for_a_program_too(place) -> None:
 
 # --- 靈魂直接看（ADR-0353 決定 6 的修訂）------------------------------------
 
-OUTSIDE = "D:\\Outside"
+OUTSIDE = f"{AI}\\Outside"
 SUB, NOTE = f"{COMFY}\\sub", f"{COMFY}\\sub\\note.txt"
 
 
@@ -317,15 +318,15 @@ def test_a_handle_that_says_it_is_elsewhere(seen, view, final) -> None:
 
 def test_the_folder_name_is_compared_letter_by_letter(fs) -> None:
     """``ß`` 和 ``ss`` 不分大小寫比會一樣，在磁碟上是兩個資料夾。"""
-    fs.add_file("D:\\stra\u00dfe\\note.txt", b"inside")
+    fs.add_file(f"{AI}\\stra\u00dfe\\note.txt", b"inside")
     api = FakeApi(fs)
-    with api.open_item("D:\\stra\u00dfe", PEEK) as root:
-        cage = Cage(new_cage_name(), "D:\\stra\u00dfe", root.volume, root.file)
+    with api.open_item(f"{AI}\\stra\u00dfe", PEEK) as root:
+        cage = Cage(new_cage_name(), f"{AI}\\stra\u00dfe", root.volume, root.file)
     with look_at(api, cage, cage.path) as view:
-        key = "d:\\strasse\\note.txt"
-        assert not view.lstat("D:\\stra\u00dfe\\note.txt").is_reparse
-        api.final[key] = "D:\\strasse\\note.txt"
-        assert view.lstat("D:\\stra\u00dfe\\note.txt").is_reparse
+        key = f"{AI}\\strasse\\note.txt".casefold()
+        assert not view.lstat(f"{AI}\\stra\u00dfe\\note.txt").is_reparse
+        api.final[key] = f"{AI}\\strasse\\note.txt"
+        assert view.lstat(f"{AI}\\stra\u00dfe\\note.txt").is_reparse
 
 
 @pytest.mark.parametrize("what", ["junction", "other tag", "offline", "recall"])
