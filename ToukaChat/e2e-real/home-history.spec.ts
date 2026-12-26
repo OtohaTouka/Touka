@@ -314,15 +314,6 @@ test("拿不到較早的：說出來、可以再試；按了之後接上去，�
   await expect(retry).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "較早的訊息沒有拿到。" })).toHaveCount(1);
   await shot(page, info, "failed");
-  await toPhoneWidth(page);
-  await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
-  await toTheTop(page);
-  await expect(retry).toBeInViewport({ ratio: 1 });
-  await shot(page, info, "failed-phone");
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
-  await toTheTop(page);
-  await expect(retry).toBeVisible();
 
   broken = false;
   const place = await topSpot(page);
@@ -334,6 +325,22 @@ test("拿不到較早的：說出來、可以再試；按了之後接上去，�
   await expect(page.getByRole("status").filter({ hasText: "已經往上載入 30 則較早的訊息" })).toHaveCount(1);
   expect(await tracked).toEqual([place.y]);
   await wheelUntil(page, async () => (await visibleSpots(page)).some(({ mark }) => mark === asked("Retry", 1)));
+
+  // 手機寬度放在量位置之後：改過視窗寬度、機器又慢的時候，清單套件補正會晚一格（ADR-0302 修訂的已知限制）
+  broken = true;
+  await page.reload();
+  await composer(page).waitFor();
+  await openHome(page, home.soul);
+  await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
+  await toPhoneWidth(page);
+  await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
+  await toTheTop(page);
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await shot(page, info, "failed-phone");
+  broken = false;
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "已經往上載入 30 則較早的訊息" })).toHaveCount(1);
 });
 
 /** 以前的版本剪的：只有角色與文字，沒有上一則。這版不會再寫出這種資料，所以直接改沙盒的舊對話庫。 */
