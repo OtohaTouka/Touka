@@ -1,9 +1,10 @@
 """一則回覆的完整紀錄（ADR-0382）：步驟、思考、子代理的全文，截短之前存一份.
 
 - 接在 ``ToolStepCollector`` 截短之前，讀同一批事件；網頁、舊串流、心跳、社群機器人與子代理共用。
-- 工具做完就交給背景寫：遮金鑰與壓縮在執行緒裡，寫資料庫一次一批。聊天不等它；只有收尾時等最後
-  幾筆（``SETTLE_SECONDS``），才知道要不要在那則回覆標「可能沒有存齊」（禁令 59）。等不到的照樣在
-  背景寫完，關機時也先寫完手上的。
+- 工具做完就交給背景寫：遮金鑰與壓縮在自己的幾條執行緒裡（``PACK_WORKERS``；很多則同時收尾時
+  不佔用整個 Touka 共用的），寫資料庫一次一批。聊天不等它；只有收尾時等最後幾筆
+  （``SETTLE_SECONDS``），才知道要不要在那則回覆標「可能沒有存齊」（禁令 59）。等不到的照樣在背景
+  寫完，關機時也先寫完手上的。
 - 出什麼錯都只記 log 與那個標記，不往外丟：紀錄壞了，聊天照常。
 - 無痕、沒有對話（IDE、社群群聊）的不記：``start_records`` 回 None。
 """
@@ -14,12 +15,14 @@ import asyncio
 import logging
 import shutil
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Final
 
 from src.utils import turn_records_db
-from src.utils.async_db import get_db_path, guarded_db
+from src.utils.async_db import get_db_path, guarded_db, session_generation
 from src.utils.command_output_buffer import CommandOutput
 from src.utils.secrets import SecretScanIncompleteError
+from src.utils.step_redaction import SCAN_FAILED_NOTE
 from src.utils.task_utils import spawn_logged
 from src.utils.text_position import sse_reasoning_delta
 from src.utils.time_utils import get_current_epoch_ms, get_monotonic_ms
@@ -46,6 +49,8 @@ SETTLE_SECONDS: Final = 5  # 收尾時每一批最多等多久；資料庫鎖住
 WRITE_EVERY_MS: Final = 1000  # 處理了這麼久就先把好的寫進去，不讓一筆很慢的拖住（或拖掉）整批
 MAX_REPLY_BYTES: Final = 200 * 1024 * 1024  # 一則回覆（含它派的子代理）最多存多少，壓縮前
 MIN_FREE_BYTES: Final = 1024 * 1024 * 1024  # 硬碟剩不到這麼多就不寫，留給對話本身
+PACK_WORKERS: Final = 2  # 一則很大的在處理時，別則不用等它；再多也不會快（搶 GIL），只會拖慢聊天
+_pack_pool = ThreadPoolExecutor(PACK_WORKERS, thread_name_prefix="turn-records")
 
 type _Waiting = tuple[TurnRecord, dict[str, Any]]
 
@@ -53,8 +58,10 @@ type _Waiting = tuple[TurnRecord, dict[str, Any]]
 class _Shelf:
     """一則回覆共用的寫入：照順序遮蔽、壓縮、寫進資料庫；同時只有一個在寫."""
 
-    def __init__(self) -> None:
+    def __init__(self, session_id: str) -> None:
         self.failed = False
+        self._session_id = session_id
+        self._generation = session_generation(session_id)
         self._waiting: list[_Waiting] = []
         self._task: asyncio.Task[None] | None = None
         self._bytes = 0
@@ -78,11 +85,13 @@ class _Shelf:
             self._start()
 
     async def _store(self, batch: deque[_Waiting]) -> None:
+        loop = asyncio.get_running_loop()
         try:
             while batch:
-                ready = await asyncio.to_thread(self._packed, batch)
+                ready = await loop.run_in_executor(_pack_pool, self._packed, batch)
                 async with guarded_db() as db:
                     await turn_records_db.add(db, ready)
+                    self._check_same_session()  # 這時已經有寫入鎖，不會剛好又被重建
                     await db.commit()
         except asyncio.CancelledError as exc:
             self.lost(exc)
@@ -94,6 +103,11 @@ class _Shelf:
         """只記例外的種類：訊息可能帶內容."""
         self.failed = True
         logger.warning("A full record may be incomplete (%s)", type(exc).__name__)
+
+    def _check_same_session(self) -> None:
+        """重置後頻道會用同一個編號重建：舊的背景子代理晚交來的不寫進新的那一段."""
+        if session_generation(self._session_id) != self._generation:
+            raise LookupError
 
     def _packed(self, batch: deque[_Waiting]) -> list[TurnRecord]:
         """從 ``batch`` 拿出來處理，到 ``WRITE_EVERY_MS`` 為止；至少處理一筆."""
@@ -111,7 +125,7 @@ class _Shelf:
             except Exception as exc:
                 self.lost(exc)
                 continue
-            if not whole:
+            if not whole or SCAN_FAILED_NOTE in (kept.run_id, kept.call_id, kept.name):
                 self.lost(SecretScanIncompleteError())
             # 編號是網頁給的，沒有長度上限：一起算
             self._bytes += size + len(record.session_id) + len(record.node_id)
@@ -143,7 +157,7 @@ class TurnRecorder:
         self.node_id = node_id
         self._session_id = session_id
         self._run_id = run_id
-        self._shelf = shelf or _Shelf()
+        self._shelf = shelf or _Shelf(session_id)
         self._open: dict[str, dict[str, Any]] = {}
         self._thinking: list[str] = []
 

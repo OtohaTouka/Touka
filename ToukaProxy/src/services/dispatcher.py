@@ -729,6 +729,8 @@ async def _pump_stream_to_buffer(
         logger.exception("🔥 [Resumable] Producer failed for %s", session_id)
         await stream_buffer_service.finish(session_id, "error")
         return
+    finally:
+        seal_records(tool_steps)
 
     # 模型失敗：節點標出錯、結尾的失敗句不存進文字（ADR-0323）；群聊靠成員的出錯記號，不標整輪
     failed = (

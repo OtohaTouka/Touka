@@ -197,7 +197,7 @@ _KEY_START = re.compile(
     b"|".join(b"(?P<%s>%s)" % (kind.encode(), start) for kind, (start, _end) in _KEY_BLOCKS.items())
 )
 _KEY_ENDS = {kind: re.compile(end) for kind, (_start, end) in _KEY_BLOCKS.items()}
-_ANY_KEY_END = re.compile("|".join(end.decode() for _start, end in _KEY_BLOCKS.values()), re.ASCII)
+_KEY_MARKS = re.compile("|".join(m.decode() for b in _KEY_BLOCKS.values() for m in b), re.ASCII)
 # 開頭與結尾標記的第一段字，與整個標記最長多少：只來了一半的靠它認
 _KEY_MARK_HEADS = (
     b"-----BEGIN ",
@@ -423,24 +423,32 @@ class PrivateKeyCover:
 def cover_closed_private_keys(text: str) -> str:
     """有結尾標記的私鑰只換掉那一段，後面的留著；沒有結尾的不動，留給後面的遮罩遮到最後（ADR-0382）.
 
-    結尾之後又有結尾、中間沒有新的開頭時遮到最後那個：diff 裡，刪掉的舊結尾會夾在開頭與新本體之間。
+    - 結尾要和開頭是同一種（標記的字一樣）；一段裡有好幾種開頭時，每一種都等到才算完。
+    - 結尾之後又有結尾、中間沒有新的開頭時遮到最後那個：diff 裡，刪掉的舊結尾會夾在開頭與新本體
+      之間。
     """
     begins: dict[int, tuple[str, int]] = {}
     _private_keys(text, begins, get_monotonic_ms())
     if not begins:
         return text
-    marks: list[tuple[int, int]] = [(at, 0) for at in begins]  # （位置, 結尾標記到哪裡；開頭是 0）
-    marks += [end.span() for end in scan(_ANY_KEY_END, text)]
+    keys: list[list[int]] = []  # 每一把的（開頭, 結尾）；還沒等到結尾是 0
+    waiting: set[str] = set()  # 還在等哪幾種的結尾
+    for mark in scan(_KEY_MARKS, text):
+        kind = "PuTTY" if mark[0][0] == "P" else mark[0].replace("BEGIN", "END")
+        if mark[0].startswith(("-----END ", "---- END ", "Private-")):
+            waiting.discard(kind)
+            if keys and not waiting:
+                keys[-1][1] = mark.end()
+        else:
+            if not waiting:
+                keys.append([mark.start(), 0])
+            waiting.add(kind)
     out: list[str] = []
-    shown_to, inside, closed = 0, -1, 0
-    for at, end in [*sorted(marks), (len(text), 0)]:
+    shown_to = 0
+    for begin, end in keys:
         if end:
-            closed = end
-        elif inside < 0 or closed > inside:  # 新的一把，或全文結束：前一把有結尾才換掉
-            if inside >= 0:
-                out += [text[shown_to:inside], "<redacted>"]
-                shown_to = closed
-            inside = at
+            out += [text[shown_to:begin], "<redacted>"]
+            shown_to = end
     return "".join([*out, text[shown_to:]])
 
 

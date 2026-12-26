@@ -99,6 +99,8 @@ def test_named_passwords_are_masked_like_in_the_seven_day_copy(text: str) -> Non
 
 
 BEGIN, END = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
+OTHER, OTHER_END = (f"---- {edge} SSH2 ENCRYPTED PRIVATE KEY ----" for edge in ("BEGIN", "END"))
+PUTTY = "PuTTY-User-Key-File-" + "2: ssh-rsa"
 AFTER = "\n" + "後面的一百行\n" * 100
 
 
@@ -115,6 +117,13 @@ AFTER = "\n" + "後面的一百行\n" * 100
         (f"{BEGIN}\nBODY\n{END}\n中間\n{BEGIN}\nBODY{AFTER}",
          f"<redacted>\n中間\n{PRIVATE_KEY_TO_END}"),
         (f"只有結尾 {END}{AFTER}", f"只有結尾 {END}{AFTER}"),
+        # 別種的結尾不算它的結尾；自己的結尾到了才算
+        (f"{BEGIN}\n{OTHER_END}\nBODY{AFTER}", PRIVATE_KEY_TO_END),
+        (f"{BEGIN}\n{OTHER_END}\nBODY\n{END}{AFTER}", f"<redacted>{AFTER}"),
+        (f"{BEGIN}\n{OTHER}\nBODY\n{OTHER_END}\nBODY{AFTER}", PRIVATE_KEY_TO_END),
+        (f"說到 {BEGIN} {END} 這種\n{OTHER}\nBODY\n{OTHER_END}{AFTER}",
+         f"說到 <redacted> 這種\n<redacted>{AFTER}"),
+        (f"{PUTTY}\nBODY\nPrivate-MAC: 0a1b\n{AFTER}", f"<redacted>\n{AFTER}"),
     ],
 )  # fmt: skip
 def test_only_the_private_key_itself_is_taken_out(text: str, kept: str) -> None:
@@ -136,6 +145,17 @@ async def test_names_and_numbers_written_by_the_model_are_masked_and_cut(
     assert KEY[:12] not in "".join(labels)
     assert [text[:2] for text in labels] == ["ru", "c ", "x "]
     assert len(labels[2]) == MAX_LABEL_CHARS
+
+
+async def test_a_number_that_could_not_be_checked_is_left_out_and_it_is_said(
+    recorder: turn_records.TurnRecorder,
+) -> None:
+    number = " ".join(f"{KEY}{n}" for n in range(1500))  # 比一次能遮的多
+    recorder.feed({"type": "tool_result", "id": number, "tool": "exec", "result": "好"})
+    assert await recorder.close() is not None
+    async with async_db.get_async_db() as db:
+        cursor = await db.execute("SELECT call_id, name FROM turn_records")
+        assert [tuple(row) for row in await cursor.fetchall()] == [(SCAN_FAILED_NOTE, "exec")]
 
 
 async def test_a_key_cut_in_two_by_the_output_limit_is_gone_on_both_sides(

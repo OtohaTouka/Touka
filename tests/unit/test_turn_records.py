@@ -38,9 +38,11 @@ from src.services.stream_buffer_service import StreamBufferService
 from src.services.subagent_runs import abandon_run, finish_run, open_run
 from src.tools import subagent_tools
 from src.utils import async_db, turn_records_db
+from src.utils.agent_spellings import LEGACY_SOUL_PREFIX
 from src.utils.async_db import SessionSnapshot, session_service
 from src.utils.sse import sse_line
 from src.utils.task_utils import cancel_all_background_tasks
+from src.utils.time_utils import get_current_epoch_ms
 from src.utils.tool_events import (
     tool_error_event,
     tool_start_event,
@@ -62,6 +64,7 @@ TREE = {
     "messages": {"user": {"id": "user", "role": "user", "content": "hi", "parentId": None}},
     "currentId": "user",
 }
+INDEX = "idx_turn_records_node"  # 一則一則找靠它
 LONG = "開頭" + "資料" * MAX_STORED_RESULT_CHARS + "結尾"
 
 
@@ -293,6 +296,22 @@ async def test_every_path_keeps_the_same_full_record(
     assert "notices" not in reply
 
 
+@pytest.mark.parametrize("path", [by_web, by_old_stream, by_heartbeat, by_sns])
+async def test_every_path_says_when_the_record_could_not_be_kept(
+    talk: StreamBufferService,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    path: Any,
+) -> None:
+    broken = AsyncMock(side_effect=OSError("SECRET-WORDS"))
+    monkeypatch.setattr(turn_records.turn_records_db, "add", broken)
+    reply = await last_reply(await path(talk, monkeypatch))
+    assert reply["content"] == "做完了" and reply["steps"]
+    assert [notice["kind"] for notice in reply["notices"]] == [NOTICE_RECORD_NOT_KEPT]
+    assert "A full record may be incomplete (OSError)" in caplog.text
+    assert "SECRET-WORDS" not in caplog.text
+
+
 async def test_steps_the_reply_dropped_are_still_in_the_full_record(
     talk: StreamBufferService,
 ) -> None:
@@ -307,14 +326,18 @@ async def test_errors_unfinished_steps_and_results_without_a_start(
     talk: StreamBufferService,
 ) -> None:
     await seed()
+    before = get_current_epoch_ms()
     await web(
         talk, start("bad"), sse_line(tool_error_event(call_id="bad", message="壞了")),
-        result("blocked", "不准"),
+        thinking("想做"), result("blocked", "不准"),
         start("cut"), sse_line(tool_stream_event(call_id="cut", chunk="印到")),
         sse_line(tool_stream_event(call_id="cut", chunk="一半")),
     )  # fmt: skip
-    assert [(row["call_id"], content(row)) for row in await rows()] == [
+    kept = await rows()
+    assert all(before <= row["created_at_ms"] <= get_current_epoch_ms() for row in kept)
+    assert [(row["call_id"], content(row)) for row in kept] == [
         ("bad", {"args": {"cmd": "ls"}, "status": "error", "result": "壞了"}),
+        (None, {"text": "想做"}),
         ("blocked", {"status": "success", "result": "不准"}),
         ("cut", {"args": {"cmd": "ls"}, "status": "unfinished", "result": "印到一半"}),
     ]
@@ -376,6 +399,24 @@ async def test_a_failed_turn_keeps_its_record_and_says_when_it_could_not(
     assert [row["call_id"] for row in await rows()] == ([] if broken else ["c1"])
     kinds = [notice["kind"] for notice in reply.get("notices", [])]
     assert (NOTICE_RECORD_NOT_KEPT in kinds) is broken
+
+
+async def test_an_old_stream_that_breaks_hands_over_the_step_it_was_in(
+    talk: StreamBufferService,
+) -> None:
+    await seed()
+    await talk.create(SID)
+
+    async def fails() -> AsyncIterator[str]:
+        yield start("c1")
+        raise RuntimeError
+
+    ctx: dict[str, Any] = {}
+    await dispatcher_mod._pump_stream_to_buffer(fails(), SID, "m", OWNER, context=ctx)
+    await ctx[turn_records.TURN_RECORDS_KEY]._shelf.settle()
+    assert [(row["call_id"], content(row)["status"]) for row in await rows()] == [
+        ("c1", "unfinished")
+    ]
 
 
 async def test_a_cancelled_turn_still_hands_over_what_it_did(talk: StreamBufferService) -> None:
@@ -483,6 +524,24 @@ async def test_a_sub_agent_is_kept_under_the_reply_that_sent_it(talk: StreamBuff
     ]
     assert turn_records.records_for_run(ctx, None) is None
     assert turn_records.records_for_run({}, "call-1") is None
+
+
+async def test_a_sub_agent_replaced_by_a_new_one_still_leaves_its_report(
+    talk: StreamBufferService,
+) -> None:
+    await seed()
+    ctx: dict[str, Any] = {}
+    parent = turn_records.start_records(ctx, SID, "assistant")
+    assert parent is not None
+    kwargs = {"parent_agent_id": "A", "label": "x", "incognito": False, "requester": None}
+    old, new = (
+        open_run(SID, "call-1", records=turn_records.records_for_run(ctx, "call-1"), **kwargs)
+        for _ in range(2)
+    )
+    await finish_run(old, "done", "舊的")
+    await finish_run(new, "done", "新的")
+    assert await parent.close() is None
+    assert [content(row) for row in await rows()] == [{"text": "舊的"}, {"text": "新的"}]
 
 
 async def test_the_dispatch_tool_hands_its_own_step_number_over(
@@ -627,6 +686,53 @@ async def test_a_slow_record_does_not_hold_back_the_ones_before_it(
     assert (before, [row["call_id"] for row in await rows()]) == (["c1"], ["c1", "c2", "c3"])
 
 
+async def test_many_replies_at_once_only_use_their_own_few_threads(
+    talk: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """遮金鑰與壓縮不在事件迴圈上，也不佔用整個 Touka 共用的執行緒."""
+    await seed()
+    pack, used = turn_records.pack, set()
+
+    def watched(fields: dict[str, Any]) -> tuple[bytes, int, bool]:
+        used.add(threading.current_thread().name)
+        time.sleep(0.02)
+        return pack(fields)
+
+    monkeypatch.setattr(turn_records, "pack", watched)
+    recorders = [turn_records.start_records({}, SID, f"reply-{n}") for n in range(12)]
+    for recorder in recorders:
+        assert recorder is not None
+        recorder.feed(json.loads(result("c1", "x")[6:]))
+    assert [await recorder.close() for recorder in recorders if recorder] == [None] * 12
+    assert len(await rows()) == 12
+    assert len(used) <= turn_records.PACK_WORKERS
+    assert all(name.startswith("turn-records") for name in used)
+
+
+async def test_a_big_record_does_not_make_another_reply_wait(
+    talk: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed()
+    pack, go_on = turn_records.pack, threading.Event()
+
+    def slow(fields: dict[str, Any]) -> tuple[bytes, int, bool]:
+        if fields.get("result") == "big":
+            go_on.wait(5)
+        return pack(fields)
+
+    monkeypatch.setattr(turn_records, "pack", slow)
+    big, small = (turn_records.start_records({}, SID, node) for node in ("big", "small"))
+    assert big is not None and small is not None
+    big.feed(json.loads(result("c1", "big")[6:]))
+    await asyncio.sleep(0.05)
+    small.feed(json.loads(result("c1", "small")[6:]))
+    assert await small.close() is None
+    before = [row["node_id"] for row in await rows()]
+    go_on.set()
+    assert await big.close() is None
+    assert (before, [row["node_id"] for row in await rows()]) == (["small"], ["small", "big"])
+
+
 async def test_shutting_down_finishes_what_was_handed_over(
     talk: StreamBufferService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -746,6 +852,40 @@ async def test_a_reset_or_a_released_name_takes_its_records(talk: StreamBufferSe
     assert {row["session_id"] for row in await rows()} == {"mine", SID}
 
 
+async def test_a_reset_takes_records_under_the_older_spelling_of_the_name(
+    talk: StreamBufferService,
+) -> None:
+    await seed("old", identity=SOUL)
+    await keep("old", "a")
+    async with async_db.get_async_db() as db:
+        old_name = f"{LEGACY_SOUL_PREFIX}{SOUL.agent_id}"
+        await db.execute("UPDATE user_sessions SET agent_id = ?", (old_name,))
+        await db.commit()
+    assert await session_service.purge_agent_sessions(SOUL) == 1
+    assert await rows() == []
+
+
+@pytest.mark.parametrize("gone", ["purge_agent_sessions", "release_agent_sessions"])
+async def test_what_comes_late_never_lands_in_the_new_conversation_with_the_same_number(
+    talk: StreamBufferService, gone: str
+) -> None:
+    """頻道的編號是算出來的：重置後重建的那一段編號一樣，舊的背景子代理還在交."""
+    channel = await session_service.open_channel_session("heartbeat", SOUL, title="T")
+    ctx: dict[str, Any] = {}
+    parent = turn_records.start_records(ctx, channel, "old")
+    child = turn_records.records_for_run(ctx, "call-1")
+    assert parent is not None and child is not None
+    child.feed(json.loads(result("c1", "重置前")[6:]))
+    assert await parent.close() is None
+    await getattr(session_service, gone)(SOUL)
+    assert await session_service.open_channel_session("heartbeat", SOUL, title="T") == channel
+    child.feed(json.loads(result("c2", "舊的內容")[6:]))
+    child.seal(report="舊的報告")
+    assert await parent.close() is not None  # 沒存就說
+    await keep(channel, "new")
+    assert [row["node_id"] for row in await rows()] == ["new"]
+
+
 def test_the_personal_data_export_says_it_leaves_the_records_out() -> None:
     assert any(item.startswith("turn_records ") for item in EXPORT_EXCLUDED)
 
@@ -775,3 +915,8 @@ async def test_restored_records_stay_and_odd_tables_do_not_break_it(
         await again()
         assert await rows() == []
         await keep(SID, "b")
+    async with async_db.get_async_db() as db:
+        cursor = await db.execute("SELECT node_id FROM turn_records_unknown")
+        assert [row["node_id"] for row in await cursor.fetchall()] == ["b"]  # 改名留著
+        cursor = await db.execute("SELECT tbl_name FROM sqlite_master WHERE name = ?", (INDEX,))
+        assert [row["tbl_name"] for row in await cursor.fetchall()] == ["turn_records"]

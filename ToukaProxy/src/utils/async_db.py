@@ -193,6 +193,11 @@ _persistence_epoch = uuid.uuid4().hex
 _persistence_generations: dict[str, int] = {}
 
 
+def session_generation(session_id: str) -> int:
+    """這個編號的對話建立、刪除過幾次（這次啟動以來）；變了就不是原來那一段."""
+    return _persistence_generations.get(session_id, 0)
+
+
 class SessionPersistenceError(RuntimeError):
     """strict 讀取失敗；不得把不明狀態降級為 absence 或洩漏資料。"""
 
