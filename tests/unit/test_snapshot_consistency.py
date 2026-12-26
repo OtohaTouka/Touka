@@ -20,7 +20,7 @@ import pytest
 from memory_server import factual as fm
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
-from src.services.memory_scrub import swap
+from src.services.memory_scrub import leftovers, swap
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "ToukaProxy" / "scripts" / "manage_backup.py"
 FIXED_NOW = datetime(2026, 10, 15, 13, 15, 42)
@@ -800,9 +800,11 @@ def test_a_db_that_stays_locked_does_not_hold_up_the_backup(mb, layout, monkeypa
         assert archive.read(f"data/{UI_DB}") == dbs[UI_DB].read_bytes()
 
 
-def _save_during_the_copy(monkeypatch: pytest.MonkeyPatch, db: Path, times: int) -> list[int]:
+def _save_during_the_copy(
+    monkeypatch: pytest.MonkeyPatch, db: Path, times: int, step_pages: int = 4
+) -> list[int]:
     """分段抄的時候，前 ``times`` 段之後各存一次檔（完全不等鎖）；回傳每一段之後剩幾頁."""
-    monkeypatch.setattr(fm, "LIVE_COPY_STEP_PAGES", 4)
+    monkeypatch.setattr(fm, "LIVE_COPY_STEP_PAGES", step_pages)
     real = fm._give_up_on_setbacks
     left: list[int] = []
 
@@ -864,6 +866,18 @@ def test_a_long_copy_without_setbacks_is_never_given_up(mb, layout, tmp_path, mo
     assert left == sorted(left, reverse=True)
     assert _member_state(archive_path, UI_DB, tmp_path / "check") == (COMMITTED_ROWS, "ok")
     assert "WARNING" not in capsys.readouterr().err
+
+
+def test_one_step_holds_the_lock_for_at_most_four_megabytes(mb, layout, monkeypatch):
+    """一段抄完才放開鎖。Docker 掛載的 Windows 資料夾上 4 MB 要大半秒，「等你回來」清單只等 1 秒."""
+    db = layout["data"] / UI_DB
+    _make_facts_db(db, 3 * 1024)  # 一列佔一頁（4 KB）：約 12 MB
+    left = _save_during_the_copy(monkeypatch, db, times=0, step_pages=fm.LIVE_COPY_STEP_PAGES)
+    pages = db.stat().st_size // 4096
+
+    _engine(mb, layout).run_backup(layout["out"], "Touka_Backup")
+
+    assert max(before - after for before, after in zip([pages, *left], left, strict=False)) <= 1024
 
 
 def _crash_mid_write(db: Path, beside: str, prepare: str) -> None:
@@ -943,21 +957,32 @@ def test_the_member_list_is_the_same_as_before_and_everything_restores(mb, layou
         assert _rows_and_integrity(restored / name) == (COMMITTED_ROWS, "ok")
 
 
-def test_copies_are_dropped_one_by_one(mb, layout, monkeypatch):
-    """暫存空間最多是最大的那一個資料庫，不是全部加起來."""
-    _live_dbs(layout)
-    held: list[int] = []
+@pytest.mark.parametrize(("damaged", "most"), [(False, 1), (True, 0)])
+def test_copies_are_dropped_one_by_one(mb, layout, monkeypatch, damaged, most):
+    """暫存空間最多是最大的那一個資料庫，不是全部加起來；抄完才發現壞掉的，先刪再照原樣收."""
+    for path in _live_dbs(layout).values():
+        if damaged:
+            _broken_page(path)
+    held: dict[str, int] = {}
+    names: set[str] = set()
     real_write = zipfile.ZipFile.write
 
-    def write(self, filename, *args, **kwargs):
-        held.append(len(list(layout["out"].rglob("*.sqlite"))))
-        real_write(self, filename, *args, **kwargs)
+    def write(self, filename, arcname, *args, **kwargs):
+        copies = [p.name for p in layout["out"].rglob("*") if ".sqlite" in p.name]
+        held[Path(arcname).as_posix()] = len(copies)
+        names.update(copies)
+        real_write(self, filename, arcname, *args, **kwargs)
 
     monkeypatch.setattr(zipfile.ZipFile, "write", write)
 
     _engine(mb, layout).run_backup(layout["out"], "Touka_Backup")
 
-    assert max(held) == 1
+    assert held.pop("data/soul/Alice/soul.md") == 0  # 不等下一個庫、也不等整份做完
+    assert sorted(held) == sorted(f"data/{name}" for name in LIVE_DBS)
+    assert set(held.values()) == {most}
+    assert bool(names) is not damaged
+    # 當機留下的，清除連備份時照名稱認：名稱不符，整個暫存資料夾就不會被清掉
+    assert all(leftovers._WORK_FILE_RE.match(name) for name in names)
     assert [p.name for p in layout["out"].iterdir()] == [f"{STEM}.zip"]
 
 
@@ -972,6 +997,43 @@ def test_a_journal_listed_before_its_db_is_still_left_out(mb, layout, monkeypatc
     archive_path = engine.run_backup(layout["out"], "Touka_Backup")
 
     assert not any(name.endswith("-journal") for name in _names(archive_path))
+
+
+@pytest.mark.parametrize("listed", [1, -1], ids=["db-first", "journal-first"])
+def test_a_journal_is_copied_right_after_its_db(mb, layout, tmp_path, monkeypatch, listed):
+    """照原樣收的庫和 journal 要是同一筆交易的；中間又換一筆，還原後打開會把庫改壞."""
+    db = _live_dbs(layout)[LEGACY_DB]
+    (db.parent / "old.json").write_text("{}", encoding="utf-8")
+
+    def too_busy(*_args, **_kwargs) -> None:
+        raise fm.sqlite3.OperationalError
+
+    monkeypatch.setattr(fm.FactualStore, "copy_sqlite_snapshot", too_busy)
+    writer = _connect(db)
+    _spill_uncommitted(writer)
+    engine = _engine(mb, layout)
+    items = engine.collect_items()
+    engine.collect_items = lambda: items[::listed]
+    copied: list[str] = []
+    real_write = zipfile.ZipFile.write
+
+    def write(self, filename, arcname=None, *args, **kwargs):
+        real_write(self, filename, arcname, *args, **kwargs)
+        copied.append(Path(arcname).as_posix())
+        if copied[-2:-1] == [f"data/{LEGACY_DB}"]:
+            writer.execute("COMMIT")
+            writer.execute("BEGIN IMMEDIATE")
+            writer.execute("UPDATE facts SET body = ? WHERE id % 7 = 0", (b"z" * ROW_BYTES,))
+            writer.execute("DELETE FROM facts WHERE id > 300")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", write)
+    try:
+        archive_path = engine.run_backup(layout["out"], "Touka_Backup")
+    finally:
+        writer.close()
+
+    restored = _restore(mb, layout, archive_path, tmp_path / "restored")
+    assert _rows_and_integrity(restored / LEGACY_DB) == (COMMITTED_ROWS, "ok")
 
 
 def test_a_journal_that_is_gone_by_then_does_not_fail_the_backup(mb, layout, capsys):

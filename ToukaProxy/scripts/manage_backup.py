@@ -99,7 +99,7 @@ OAUTH_ROTATION_ENV_KEYS = frozenset(
 
 # 執行中可能被寫入的 SQLite（zip 內路徑）：改用 backup API 取一致複本，旁邊的 journal 不收。
 MEMORY_DB_ARC = PurePosixPath("data/vault/core_memory.db")
-SQLITE_SIDECAR_SUFFIXES = ("-journal", "-wal", "-shm")
+SIDECAR = re.compile(r"-(?:journal|wal|shm)\Z")
 # Qdrant 本機模式：meta.json 列出 collection，資料在 collection/<名稱>/storage.sqlite。
 QDRANT_ARC = PurePosixPath("data/vault/_qdrant_db")
 QDRANT_META = "meta.json"
@@ -896,8 +896,10 @@ def _write_items(zipf: zipfile.ZipFile, items: list[tuple], work: Path) -> None:
     """一般檔照原樣；記憶庫、Qdrant 與對話庫改寫一致複本，旁邊的 journal 類檔就不收。"""
     copied = {str(MEMORY_DB_ARC)}
     qdrant_dir = None
-    # journal 類檔留到最後：旁邊的庫抄成一致複本就不收，已經不在了也不算錯
-    for src, arc in sorted(items, key=lambda item: str(item[1]).endswith(SQLITE_SIDECAR_SUFFIXES)):
+    # journal 類檔緊跟在自己的庫後面，照原樣收時才對得上；庫抄成一致複本就不收，已經不在了也不算錯
+    place = {str(arc): i for i, (_, arc) in enumerate(items)}
+    turn = {arc: (place.get(SIDECAR.sub("", str(arc)), 0), len(str(arc))) for _, arc in items}
+    for src, arc in sorted(items, key=lambda item: turn[item[1]]):
         gone = _really_missing(Path(src))  # 正在換的先等它換完；真的不見了，下面照舊失敗
         name = PurePosixPath(str(arc).replace("\\", "/"))
         if str(name) == ".env":
@@ -912,9 +914,7 @@ def _write_items(zipf: zipfile.ZipFile, items: list[tuple], work: Path) -> None:
             copied.add(str(name))
             with contextlib.suppress(OSError):  # 先還空間；刪不掉就等整個工作資料夾一起刪
                 copy.unlink()
-        elif not str(name).endswith(SQLITE_SIDECAR_SUFFIXES) or not (
-            gone or str(name).rpartition("-")[0] in copied
-        ):
+        elif SIDECAR.sub("", str(name)) not in copied and not (gone and SIDECAR.search(str(name))):
             zipf.write(src, arc)
     if qdrant_dir is not None:
         meta, copies = _qdrant_snapshot(qdrant_dir, work)
@@ -1261,7 +1261,12 @@ class StepUpRestoreReport:
 def _sqlite_copy(source: Path, work: Path, *, live: bool = False) -> Path:
     fd, name = tempfile.mkstemp(suffix=".sqlite", dir=work)
     os.close(fd)
-    FactualStore.copy_sqlite_snapshot(source, Path(name), live=live)
+    try:
+        FactualStore.copy_sqlite_snapshot(source, Path(name), live=live)
+    except Exception:
+        with contextlib.suppress(OSError):  # 對話庫接著要照原樣收，先還空間
+            Path(name).unlink()
+        raise
     return Path(name)
 
 

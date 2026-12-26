@@ -57,9 +57,9 @@ _BACKUP_TMP_RE = re.compile(
     rf"{re.escape(_BACKUP_TMP_SUFFIX)}(?:-journal)?$"
 )
 FACTS_DB_FILE_NAME = "core_memory.db"  # FactualStore 的檔名；快照成員比對也用它
-# 快照抄對話資料庫：一步抄幾頁（4 KB 一頁是 32 MB）就放開鎖讓別人存檔；等不到鎖（第一次等 5 秒）
-# 或中途有人存檔要從頭抄，加起來超過幾次就放棄
-LIVE_COPY_STEP_PAGES = 8192
+# 快照抄對話資料庫：一步抄幾頁（4 MB）就放開鎖讓別人存檔；Docker 掛載的 Windows 資料夾一步要大半秒，
+# 有的寫入只等 1 秒，別加大。等不到鎖（第一次等 5 秒）或有人存檔要從頭抄，加起來超過幾次就放棄
+LIVE_COPY_STEP_PAGES = 1024
 LIVE_COPY_MAX_SETBACKS = 2
 
 # --- 清除連備份（重置時人類勾選）：只刪一個身分的列，副本都在記憶體裡處理 ---
