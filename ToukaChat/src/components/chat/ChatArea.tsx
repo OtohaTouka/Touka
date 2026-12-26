@@ -39,7 +39,6 @@ import {
   Paperclip, Camera, X, Folder, Activity, StopCircle, ArrowDown, Microscope, FileText, Plug
 } from 'lucide-react';
 import { classifyUpload, formatBytes, MAX_PASTE_INLINE_CHARS } from '@/lib/chat/uploadClassify';
-import { uploadChatFile } from '@/lib/chat/uploadFile';
 import { 
   getLinearMessages 
 } from '@/lib/tree_history';
@@ -53,7 +52,6 @@ import { RunningSubagentsScope } from './RunningSubagentsContext';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { bridgeApplyArtifact } from '@/lib/bridge';
 import { canonicalSoulId, fixedSoulOf } from '@/lib/session_tree';
-import { logSSOTError } from '@/lib/error_handler';
 import { noFilesText } from '@/lib/mentions';
 import { toast } from 'sonner';
 import {
@@ -101,8 +99,6 @@ export function ChatArea({
   // HAX G15：細粒度回饋狀態與倒讚原因彈窗。
   const { feedbackState, submit: submitFeedback } = useFeedback(activeSessionId);
   const [dislikeMsgId, setDislikeMsgId] = React.useState<string | null>(null);
-  // Phase 2：文件上傳進行中（停用送出，避免在 file_ref 就緒前送出）。
-  const [isUploading, setIsUploading] = React.useState(false);
 
   const currentSession = sessions.find(s => s.id === activeSessionId);
   const currentProject = projects.find(p => p.id === currentSession?.project_id);
@@ -151,24 +147,15 @@ export function ChatArea({
       };
       reader.readAsText(file);
     } else if (kind === "document") {
-      // 二進位/大文件 → 上傳存進當下 agent vault；附件帶 relpath，送出時注入「請 AI 用工具讀」提示。
-      setIsUploading(true);
-      uploadChatFile(file, activeSessionId || "")
-        .then((up) => {
-          setAttachment({ type: "file_ref", url: "", name: up.filename, relpath: up.relpath, size: up.size, mime: up.mime });
-        })
-        .catch((err) => {
-          logSSOTError(err, "ChatArea:uploadChatFile");
-          toast.error(t('chat.chat_area.upload_failed'));
-        })
-        .finally(() => setIsUploading(false));
+      // 二進位/大文件：先拿著，送出時才存進要回答的靈魂的空間（那時才確定是誰，見 storeAttachment）
+      setAttachment({ type: "file_ref", url: "", name: file.name, size: file.size, mime: file.type, file });
     } else {
       toast.warning(reason === "too_large"
         ? t('chat.chat_area.upload_too_large')
         : t('chat.chat_area.upload_unsupported'));
     }
     e.target.value = ""; // 重設以便同一檔可再次選取
-  }, [setAttachment, activeSessionId, t]);
+  }, [setAttachment, t]);
 
   // 貼上：剪貼簿圖片→圖片附件；超長文字→收成文字附件（不灌進輸入框）。
   // 註：模型離線時 textarea 為 disabled、不會觸發 paste，故無需另 guard isModelOffline。
@@ -603,7 +590,7 @@ export function ChatArea({
                 )}
                 <Button 
                   onClick={() => (isSending ? composer.queueInput() : handleSend())} 
-                  disabled={isModelOffline || isUploading || (isSending ? !inputValue.trim() : !inputValue.trim() && !attachment)}
+                  disabled={isModelOffline || (isSending ? !inputValue.trim() : !inputValue.trim() && !attachment)}
                   size="sm" 
                   className={cn(
                     "rounded-xl font-bold transition-all active:scale-95", 

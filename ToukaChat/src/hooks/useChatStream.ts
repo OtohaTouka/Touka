@@ -8,13 +8,14 @@ import { noFilesText, resolveMentions } from '../lib/mentions';
 import { migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
 import { typedParentOf } from '../lib/chat/interruptedTurn';
 import type { ChatAttachment } from '../lib/chat/attachment';
+import { storeAttachment } from '../lib/chat/uploadFile';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
 import { useSessionList } from '../lib/providers/SessionListProvider';
 import { useDebug } from '../lib/providers/DebugProvider';
 import { useStreamRegistry, type TurnSource } from '../lib/providers/StreamRegistryProvider';
 import { isSaved } from '../lib/session_persistence';
-import { errorMsg } from '../lib/error_handler';
+import { errorMsg, logSSOTError } from '../lib/error_handler';
 
 interface UseChatStreamOptions {
   /** 當前顯示樹（建節點基底）；無進行中串流時等同 staticHistory。 */
@@ -119,9 +120,15 @@ export function useChatStream({
     const readingId = sessionId;
     if (readingFor.current.has(readingId)) return; // 前一則還在讀檔：這次不送，字留在輸入框
     readingFor.current.add(readingId);
-    const mentions = await resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null)
-      .finally(() => readingFor.current.delete(readingId));
+    const [mentions, attached] = await Promise.all([
+      resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null),
+      storeAttachment(attachment, sessionId, model).catch(e => logSSOTError(e, "useChatStream:storeAttachment")),
+    ]).finally(() => readingFor.current.delete(readingId));
     if (!isRequestScopeCurrent(scope)) return;
+    if (attached === undefined) { // 沒存成就不送，字和檔都留著
+      toast.error(t('chat.chat_area.upload_failed'));
+      return;
+    }
     if (mentions.notAttached.length) {
       const files = mentions.notAttached.join(', ');
       toast.warning(mentions.onComputer
@@ -149,7 +156,7 @@ export function useChatStream({
 
     const sentSessionId = sessionId;
     const started = await startStream({
-      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment, parentId: finalParentId,
+      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment: attached, parentId: finalParentId,
       model, protocol, proxyUrl, authLevel, activeSkills,
       onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...turnSource,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),

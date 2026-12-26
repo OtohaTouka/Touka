@@ -981,11 +981,14 @@ class ResourceManager:
 
     # retry=True 的前提同 write_file_binary：權限錯誤只在建資料夾或開檔時、截斷之前
     @permission_repair(retry=True)
-    def zone_write_binary(self, zp: ZonePath, content: bytes) -> None:
-        """就地寫入二進位（需要時建上層資料夾）；連結就拒絕，不截斷任何別的檔案."""
+    def zone_write_binary(self, zp: ZonePath, content: bytes, *, new_only: bool = False) -> None:
+        """就地寫入二進位（需要時建上層資料夾）；連結就拒絕，不截斷任何別的檔案.
+
+        ``new_only``：已經有同名的就丟 ``FileExistsError``，不蓋掉。
+        """
         target = self._zone_target(zp, "zone_write_binary", create=True)
         with zone_errors(zp.display()):
-            write_bytes_no_follow(target, content)
+            write_bytes_no_follow(target, content, new_only=new_only)
 
     @permission_repair(retry=False)
     def zone_append_text(

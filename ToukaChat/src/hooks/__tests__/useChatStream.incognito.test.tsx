@@ -54,6 +54,8 @@ vi.mock('@/lib/providers/StreamRegistryProvider', () => ({
 vi.mock('@/lib/mentions', async (original) => ({
   ...(await original<typeof import('@/lib/mentions')>()), resolveMentions: async (text: string) => ({ text, ...h.mentions }),
 }));
+const store = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/chat/uploadFile', () => ({ storeAttachment: store }));
 vi.mock('@/lib/connections', () => ({ getActiveConnection: () => ({}), getActiveProxyUrl: () => 'http://x',
   captureRequestScope: () => ({}), isRequestScopeCurrent: () => h.current }));
 
@@ -77,6 +79,7 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
     h.save.mockReset().mockImplementation(async (session: Session) => session.incognito
       ? { status: 'skipped', reason: 'incognito' } : { status: 'saved', representation: 'full', revision: 'r1' });
     h.current = true;
+    store.mockReset().mockImplementation(async attachment => attachment);
     h.model = 'gemini-2.5-flash';
     h.mentions = { notAttached: [], onComputer: false };
     h.sessions = [];
@@ -166,6 +169,40 @@ describe('useChatStream 無痕旗標來源（HAX G17 wipe 競態防護）', () =
     expect(warned.mock.calls).toEqual([[i18n.t('projects.place.not_attached', { files: 'a.md, b.md' }) + i18n.t(`projects.place.${why}`)]]);
     expect(h.startStream).toHaveBeenCalledTimes(1);
     warned.mockRestore();
+  });
+
+  describe('選好的文件送出時才存', () => {
+    const picked = { type: 'file_ref', url: '', name: 'a.pdf', file: new File(['x'], 'a.pdf') };
+    const saved = { type: 'file_ref', url: '', name: 'a.pdf', relpath: 'outputs/uploads/s1/a.pdf' };
+
+    it('對話先綁好這一輪的靈魂才存，存好的那份進這一輪', async () => {
+      h.model = 'Fay';
+      h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1 }];
+      store.mockImplementation(async () => { expect(h.sessions[0].agent_id).toBe('Fay'); return saved; });
+      const { result } = renderStream('s1');
+      const reset = vi.fn();
+      await act(async () => { await result.current.handleSendStream('讀這份', picked, undefined, reset); });
+      expect(h.save).toHaveBeenCalledTimes(1);
+      expect(store.mock.calls).toEqual([[picked, 's1', 'Fay']]);
+      expect(h.startStream.mock.calls[0][0].attachment).toBe(saved);
+      expect(reset).toHaveBeenCalledTimes(1);
+    });
+
+    it('存不成：不送、說一聲、字和檔都留著；再按一次可以重試', async () => {
+      const failed = vi.spyOn(toast, 'error').mockReturnValue('');
+      h.sessions = [{ id: 's1', title: 's1', messages: [], updatedAt: 1, agent_id: 'agent' }];
+      store.mockRejectedValueOnce(new Error('HTTP 422')).mockResolvedValueOnce(saved);
+      const { result } = renderStream('s1');
+      const reset = vi.fn();
+      const send = () => act(async () => { await result.current.handleSendStream('讀這份', picked, undefined, reset); });
+      await send();
+      expect(failed).toHaveBeenCalledWith(i18n.t('chat.chat_area.upload_failed'));
+      expect(h.startStream).not.toHaveBeenCalled();
+      expect(reset).not.toHaveBeenCalled();
+      await send();
+      expect(h.startStream).toHaveBeenCalledTimes(1);
+      failed.mockRestore();
+    });
   });
 
   it('registry 回報未啟動時保留輸入', async () => {

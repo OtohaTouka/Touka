@@ -200,11 +200,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -226,11 +226,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -10656,6 +10656,11 @@ export interface components {
              * @default
              */
             session_id: string;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
         };
         /** Body_upload_chat_file_v1_chat_upload_post */
         Body_upload_chat_file_v1_chat_upload_post: {
@@ -10666,6 +10671,11 @@ export interface components {
              * @default
              */
             session_id: string;
+            /**
+             * Model
+             * @default
+             */
+            model: string;
         };
         /**
          * BotConfigItem

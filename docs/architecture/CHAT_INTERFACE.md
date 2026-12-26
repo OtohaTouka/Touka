@@ -338,6 +338,13 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - 前端不輪詢 `/v1/memory`：記憶寶庫頁（`VaultDashboard`）讀 `/v1/memory/list` 失敗（不是權限不足）時，顯示錯誤框（`role="alert"`）、記憶筆數顯示「—」、不顯示空狀態，並呼叫 `useSystemStatus().checkStatus()` 讓側欄重抓提示；權限不足時只在錯誤框顯示錯誤原文，不叫側欄重抓。
 
 
+## 上傳的文件送出時才存（2026-12-26，ADR-0154 修訂）
+
+- 選了 PDF、Office 檔或超過 64 KB 的文字檔時，附件只在瀏覽器裡拿著（`ChatAttachment.file`）；按送出、對話綁好這一輪的靈魂之後，`useChatStream` 才經 `storeAttachment`（`lib/chat/uploadFile.ts`）存到後端，附件換成後端給的檔名與路徑。先夾檔再選靈魂也會存對地方。
+- 沒存成就不送：跳「檔案上傳失敗」，字和附件都留著，可以再按一次。
+- 存給誰由後端決定，`model` 只給後端沒有的對話（無痕）用。圖片、小文字檔與貼上的長文字照舊直接放進訊息，不經上傳。
+- `ChatAttachment.file` 不能進對話紀錄：`storeAttachment` 回的附件沒有它。
+
 ## 對話保存、終態與恢復（可靠性 R2，來源候選）
 
 `SaveResult`／snapshot／started／terminal 以 Pydantic→OpenAPI→api.ts→types.ts alias 為唯一型別。

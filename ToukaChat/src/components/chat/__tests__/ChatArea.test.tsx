@@ -43,7 +43,7 @@ vi.mock('react-virtuoso', async () => {
   Virtuoso.displayName = 'Virtuoso';
   return { Virtuoso };
 });
-const chat = vi.hoisted(() => ({ history: [] as unknown, isSending: false, activeSessionId: 's1' }));
+const chat = vi.hoisted(() => ({ history: [] as unknown, isSending: false, activeSessionId: 's1', setAttachment: vi.fn() }));
 const media = vi.hoisted(() => ({ mobile: false }));
 const models = vi.hoisted(() => ({ selected: 'm1' }));
 vi.mock('@/hooks/useMediaQuery', () => ({ useMediaQuery: () => media.mobile }));
@@ -56,7 +56,7 @@ vi.mock('@/lib/ThemeContext', () => ({ useTheme: () => ({ density: 'comfortable'
 vi.mock('@/lib/providers/ChatProvider', () => ({
   useChat: () => ({
     history: chat.history, inputValue: '', setInputValue: vi.fn(),
-    attachment: null, setAttachment: vi.fn(), isSending: chat.isSending,
+    attachment: null, setAttachment: chat.setAttachment, isSending: chat.isSending,
     handleSend: vi.fn(), handleStopGeneration: vi.fn(),
     handleDeleteMessage: vi.fn(), handleSwitchMessage: vi.fn(),
     handleRegenerate: vi.fn(), handleEditMessage: vi.fn(),
@@ -134,6 +134,7 @@ vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.f
 import { ChatArea } from '../ChatArea';
 import { ChatFooterContext } from '../ChatFooter';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
+import { fetchTouka } from '@/lib/connections';
 import { toast } from 'sonner';
 
 function renderChatArea(overrides: Partial<Record<string, unknown>> = {}, { isIDE = false } = {}) {
@@ -222,6 +223,16 @@ describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
     expect(screen.getByTestId('skill-selector')).toBeDefined();
     expect(screen.getByTitle('chat.chat_area.deep_research_tooltip')).toBeDefined();
     expect(screen.getByTitle('chat.chat_area.mcp_dispatcher_tooltip')).toBeDefined();
+  });
+
+  it('選 PDF 只先拿著、不上傳：送出時才知道要存給誰', () => {
+    renderChatArea();
+    const file = new File(['%PDF-1.4'], '合約.pdf', { type: 'application/pdf' });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    expect(chat.setAttachment.mock.calls).toEqual([[
+      { type: 'file_ref', url: '', name: '合約.pdf', size: file.size, mime: 'application/pdf', file },
+    ]]);
+    expect(vi.mocked(fetchTouka).mock.calls.map(call => call[1])).not.toContain('/v1/chat/upload');
   });
 
   it('回歸鎖：研究鈕 toggle 純記憶體翻轉 deepResearch（不依賴 syncSession）', () => {
