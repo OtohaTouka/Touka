@@ -248,6 +248,21 @@ async def test_a_reply_that_came_late_is_not_lost(talk, keep, stored_first):
     assert _seen(talk) == talk.cut
 
 
+async def test_a_reply_put_above_another_reply_that_was_already_stored(talk):
+    """給外人的回覆接在你的問題底下、先存過了，你那一輪才做完、插到它上面：你的那則不可以少.
+
+    SNS 在家模式不等正在跑的那一輪（ADR-0372）；換走又換回來的家，交接時也不等（ADR-0307）。
+    """
+    talk.ask("outsider")
+    talk.ask("n1")
+    talk.answer("to_outsider")
+    await talk.hand_over()
+    talk.slip_in("n2", "n1")
+    talk.say(*_n(3, 6))
+    assert await talk.trim()
+    assert _seen(talk) == talk.cut == ["outsider", "n1", "n2", "to_outsider", "n3", "n4"]
+
+
 async def test_two_late_replies_after_the_same_question(talk):
     """都插在同一個問題後面：後到的離問題近."""
     talk.say("n1", "n2")
@@ -300,6 +315,59 @@ async def test_going_back_to_the_older_branch(talk):
     assert _seen(talk) == talk.cut == _n(1, 8)
     talk.cuts.clear()
     assert set(talk.cut) - set(_seen(talk)) == set(_n(3, 8))  # 沒有那一筆就是另一條的（已知限制）
+
+
+@pytest.mark.parametrize("text_only", [True, False])
+async def test_going_back_to_the_older_branch_when_only_text_was_kept(talk, text_only):
+    """知道剪到哪一則還不夠：以前的剪裁只存文字、沒記上一則，中間那幾則換成另一條的（已知限制）."""
+    talk.say(*_n(1, 4))
+    talk.rewrite("n3", "e3")
+    talk.say("e4", "e5", "e6")
+    await talk.hand_over()
+    talk.switch("n3")
+    talk.say(*_n(5, 8))
+    assert await talk.trim(text_only=text_only)
+    assert talk.cuts == ["n6"]
+    assert talk.cut == _n(1, 6)
+    other = ["n1", "n2", "e3", "e4", "e5", "e6", "n5", "n6"]
+    assert _seen(talk) == (other if text_only else talk.cut)
+
+
+async def test_a_reply_not_chosen_may_be_listed_as_well(talk):
+    """重新產生後又切回原來的回覆，兩則都存過：沒選的那則和晚到的分不出來，多列不漏（已知限制）."""
+    talk.say("n1", "n2")
+    talk.regenerate("n2", "other2")
+    talk.switch("n2")
+    talk.say("n3", "n4")
+    await talk.hand_over()
+    talk.say("n5", "n6")
+    assert await talk.trim()
+    assert talk.cuts == ["n4"]
+    assert talk.cut == _n(1, 4)
+    assert _seen(talk) == ["n1", "other2", "n2", "n3", "n4"]
+
+
+async def test_a_branch_that_starts_right_after_the_cut_may_be_listed(talk):
+    """沒走的那條從剪到的那一則分出去、又存過：照先後看和之後切分搬走的一樣，多列不漏（已知限制）."""
+    talk.say(*_n(1, 4), "old5", "old6")
+    await talk.hand_over()
+    talk.rewrite("old5", "n5")
+    talk.say("n6")
+    assert await talk.trim()
+    assert talk.cuts == ["n4"]
+    assert talk.cut == _n(1, 4)
+    assert _seen(talk) == [*_n(1, 4), "old5", "old6"]
+
+
+async def test_the_line_before_the_first_message_was_rewritten_may_be_listed(talk):
+    """改寫整段第一則、兩條都存過：舊的那條看起來像更早的一批，列在最上面，不漏（已知限制）."""
+    talk.say("old1", "old2")
+    talk.rewrite("old1", "n1")
+    talk.say(*_n(2, 4))
+    await talk.hand_over()
+    assert await talk.trim()
+    assert talk.cut == _n(1, 2)
+    assert _seen(talk) == ["old1", "old2", "n1", "n2"]
 
 
 @pytest.mark.parametrize("stored_first", [False, True])
