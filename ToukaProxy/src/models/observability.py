@@ -15,13 +15,17 @@ class SystemNotice(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """基礎存活狀態、權限設定熱重載健康度與通用提示。"""
+    """基礎存活狀態、權限設定熱重載健康度與通用提示。
+
+    ``registration_open``：登入頁要不要給「註冊」（ADR-0381）；直接打註冊端點也看得出來。
+    """
 
     status: Literal["healthy", "degraded"]
     timestamp: str
     permission_config_degraded: bool
     permission_config_degraded_reason: str
     system_notices: list[SystemNotice]
+    registration_open: bool
 
 
 class SystemHealthResponse(HealthResponse):

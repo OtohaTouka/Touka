@@ -107,6 +107,12 @@
     "msg": "Turn on your own step-up verification first",
     "i18n": "error.auth.step_up_enroll_first"
   },
+  "AUTH_REGISTRATION_CLOSED": {
+    "id": 1127,
+    "status": 403,
+    "msg": "Self-registration is turned off on this server",
+    "i18n": "error.auth.registration_closed"
+  },
   "SOUL_ALREADY_EXISTS": {
     "id": 1401,
     "status": 409,

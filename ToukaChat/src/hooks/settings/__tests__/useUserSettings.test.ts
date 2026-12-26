@@ -5,13 +5,16 @@ vi.mock('@/lib/connections', () => ({
     fetchTouka: vi.fn(),
     getActiveProxyUrl: () => 'http://localhost:8000',
 }));
-vi.mock('@/lib/error_handler', () => ({
+vi.mock('@/lib/error_handler', async importOriginal => ({
+    ...await importOriginal<typeof import('@/lib/error_handler')>(),
     logSSOTError: vi.fn(),
     getErrorMessage: vi.fn().mockResolvedValue('err'),
     errorMsg: () => 'err',
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+import { toast } from 'sonner';
+import i18n from '@/lib/i18n';
 import { fetchTouka } from '@/lib/connections';
 import { useUserSettings } from '../useUserSettings';
 
@@ -40,6 +43,15 @@ describe('useUserSettings.updateOwnProfile（自助個資 PATCH /v1/auth/me，P3
         let ok = true;
         await act(async () => { ok = await result.current.updateOwnProfile({ display_name: 'N' }); });
         expect(ok).toBe(false);
+    });
+});
+
+describe('useUserSettings.updateOwnProfile 太長（ADR-0381）', () => {
+    it('說上限是多少，不把送出的內容倒在畫面上', async () => {
+        mockFetch.mockResolvedValue({ ok: false, status: 422, json: async () => ({ detail: [{ input: 'x'.repeat(5000) }] }) });
+        const { result } = renderHook(() => useUserSettings());
+        await act(async () => { await result.current.updateOwnProfile({ avatar_url: 'x'.repeat(5000) }); });
+        expect(toast.error).toHaveBeenCalledWith(i18n.t('settings.general_tab.profile_too_long'));
     });
 });
 

@@ -662,7 +662,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
   - 腳本 `system_backup.backup_script()`＝`ToukaProxy/scripts/manage_backup.py`（以前指向不存在的 `<repo>/scripts/`，快照與重置一律失敗）。
   - 快照目錄 `system_backup.backup_dir()`＝`resolve_env_file_path()` 所在資料夾的 `backups`；`GET /v1/system/backups`、`/backups/stats`、下載、刪除、還原與排程清理都用它。本機整合模式＝repo 根的 `backups`；容器裡＝`/app/host_root/backups`（宿主 compose 目錄的 `./backups`）；本機獨立模式＝`ToukaProxy/backups`。
   - Proxy 傳 `--data-root`、`--env-file`、`--config-dir`、`--output-dir` 給腳本（快照與還原同一組），子程序環境用 `utils/child_env.child_python_env()`；資料根不存在時快照失敗（`SYSTEM_BACKUP_FAILED`），重置因此中止、什麼都不刪。
-  - 檔名 `{prefix}_YYYYmmdd_HHMMSS.zip`，同一秒撞名加 `_2`、`_3`…，絕不覆蓋既有快照；`core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite` 是 SQLite backup API 取的一致複本，不含 journal 類檔。
+  - 檔名 `{prefix}_YYYYmmdd_HHMMSS.zip`，同一秒撞名加 `_2`、`_3`…，絕不覆蓋既有快照；`core_memory.db`、Qdrant 各 collection 的 `storage.sqlite`、資料根的 `*.db` 與舊對話庫是 SQLite backup API 取的一致複本，不含 journal 類檔。資料根的庫先抄、舊對話庫後抄，剪裁落在中間也不會兩邊都沒有。對話庫與舊對話庫抄不成一致複本時照原樣複製，伺服器 log 有一行 `Backup script: WARNING: data/<檔名> was copied as it is and may be incomplete: …`（2026-12-26；回應不變）。
   - `SYSTEM_BACKUP_FAILED` 只帶錯誤碼，不再有 `error_output`（腳本 stderr 消毒後只寫伺服器 log，禁令 23）。
 - 前端：重置卡收到 `SYSTEM_BACKUP_FAILED` 時顯示「系統快照沒有做成，所以這次重置沒有執行，什麼都沒刪。你的操作沒有錯…」（`settings.agent_reset.backup_failed`）；刪除靈魂被擋時 toast 顯示 `error.soul.memory_not_reset` 的引導。
 - OpenAPI 不變（端點與模型都沒改）。
@@ -804,7 +804,7 @@ ABI≥4 但 Fast Open 或 MPTCP 沒關時，上表前兩列改成 `none`（`net_
 
   另外：`kernel_outdated` 也表示 READY 的 kernel 和原始碼不同；`landlock_abi_too_old` 也表示執行器的 ABI 小於 3；`probe_pending` 也表示第一次健康檢查還沒完成。
 - `GET /isolation`（也有 `/v1/isolation`，`require_authenticated`；沒登入 401）：走 `ensure_ready`，回 `IsolationStatusResponse`：`level`、`expected`、`reason`、`detail`、`features`、`local`（`status`、`abi`、`reason`、`net`）、`local_issue`、`executor`（只有 `abi`、`net`，沒有可用執行器時是 null）、`block_ports_issue`、`repairs`（自癒計數：`attempted`、`repaired`、`refused_outside`、`refused_protected`、`refused_not_owner`、`nothing_changed`、`throttled`、`retried`、`retry_failed`、`permission_relock`、`denied_burst`、`window_resets_at`；不是 Linux 時是 null）。不帶路徑、roots、權杖、digest、`boot_id`、金鑰與代理人 ID。
-- `GET /health`、`GET /system_health`（含 `/v1`）多 `system_notices`：`[{"code", "level"}]`，目前的代碼是 `autonomy_config_unreadable`、`auth_policies_unreadable`（都是 `warning`），文字由前端翻譯。`autonomy.json` 讀不到時 `status` 也是 `degraded`（沒有另外的欄位），`GET /v1/autonomy` 回的是暫代的最嚴值，這時 `POST /v1/autonomy` 照收到的整份寫檔並清掉 `autonomy_config_unreadable`（原檔被蓋掉；前端沒有擋存檔）；啟動時讀不到 `auth_policies.json`（`OSError`）時政策維持未載入、所有工具都拒絕，`permission_config_degraded_reason` 是 `auth_policies_unreadable`。
+- `GET /health`、`GET /system_health`（含 `/v1`）多 `system_notices`：`[{"code", "level"}]`，目前的代碼是 `autonomy_config_unreadable`、`auth_policies_unreadable`、`registration_unreadable`（都是 `warning`），文字由前端翻譯。`registration_unreadable` 是註冊開關的檔讀不懂、先當作關（ADR-0381），`status` 不變。`autonomy.json` 讀不到時 `status` 也是 `degraded`（沒有另外的欄位），`GET /v1/autonomy` 回的是暫代的最嚴值，這時 `POST /v1/autonomy` 照收到的整份寫檔並清掉 `autonomy_config_unreadable`（原檔被蓋掉；前端沒有擋存檔）；啟動時讀不到 `auth_policies.json`（`OSError`）時政策維持未載入、所有工具都拒絕，`permission_config_degraded_reason` 是 `auth_policies_unreadable`。
 - 設定檔存在卻讀不出來時，讀取與存檔照 §1.6 的規則拒絕、不改檔（ADR-0361）；設定資料夾列不出來時啟動健檢中止。
 - 封鎖埠多了從 Settings 的上游 URL、`connections.json` 全部條目、路由快照與 MCP registry 推得的非公網主機埠（80、443、53 除外；非公網只看字串、不查 DNS：IP 不是公網位址，或主機名是 `localhost`、單段名稱、`*.localhost`、`*.internal`、`*.local`、`*.home.arpa`，像 `nas.lan` 這類區網網域名不算），行程存活期間只增不減；`ModelManager.route_endpoints()`（唯讀）與 `reload_connections()`（設定快照匯入、啟動補檔、系統還原後呼叫）讓新連線立刻進名單。匯入含連線的設定快照後自訂模型路由先關閉，要重新掃描或重啟才恢復（同連線頁存檔）。系統還原失敗時（`routers/system.py` 的 except 分支，服務不重啟）也呼叫 `reload_connections()`，`connections.json` 沒變也一樣關閉自訂模型路由，要重新掃描或重啟。
 - 終端：隔離內（層級不是 `none`）的指令失敗、輸出有 Permission denied／EACCES 又出現封鎖埠時，給模型的輸出多一行 `[isolation] Port <埠> is blocked inside the sandbox …; use a different port.`。
@@ -895,7 +895,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
     - **憑證儲存**: Access Token 存於前端記憶體；Refresh Token 存於 `HttpOnly` Cookie。
     - **Cookie Secure 旗標 (H1/P15 fix)** ⭐：`SECURE_COOKIES` 預設值為 `True`（生產安全優先）；開發環境透過 `.env` 明確覆蓋 `SECURE_COOKIES=false`。
     - **登入次數 (H2，ADR-0380 修訂)** ⭐：`/auth/login` 算兩格，任何一格滿了就回 HTTP 429 `AUTH_RATE_LIMITED`，不驗密碼：同一個來源對同一個信箱 10 次／15 分（登入成功只清這一格）、同一個來源全部加起來 50 次／15 分（成功也算、不清）。先記次數再驗密碼。
-    - **註冊與續期次數 (P6，ADR-0380 修訂)** ⭐：`/auth/register` 照來源 10 次／15 分。`/auth/refresh` 照登入的那一處 100 次／15 分，和來源無關；沒帶續期卡或卡是壞的回 401、不計次。
+    - **註冊與續期次數 (P6，ADR-0380 修訂)** ⭐：`/auth/register` 照來源 10 次／15 分；管理員關掉自己註冊時，格式正確的請求一律 403 `AUTH_REGISTRATION_CLOSED`（1127），不記次數、不算密碼，不說信箱有沒有人用；信箱格式不對、少了欄位照舊 422（ADR-0381）。`/auth/refresh` 照登入的那一處 100 次／15 分，和來源無關；沒帶續期卡或卡是壞的回 401、不計次。
     - **來源怎麼認 (ADR-0380)**：連線的位址；IPv6 照前 64 位元算同一個。`CLOUD_MODE` 開著、連進來的是私網或本機，而且 `X-Real-IP` 和 `X-Forwarded-For` 最後一個相同時，才照標頭的位址。家用 Docker 的所有人是同一個來源。
     - **換發機制**: `/auth/refresh` 支援靜默刷新，前提是 `users.json` 中的 Refresh Token 尚未過期。沒有帶續期 cookie 回 401 `AUTH_INVALID_TOKEN`（2026-12-16 起；以前回 500 `SYSTEM_ERROR`）。
     - **Token Rotation (H6 fix)** ⭐：每次 `/auth/refresh` 同時簽發新 access token + **新 refresh token**，舊 token 立即失效（限制竊取後的曝險窗口）。例外：同一處上一次換卡後 30 秒內，回的是這處目前那張（同一個 jti）（ADR-0334）。
@@ -1133,7 +1133,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **`POST /v1/heartbeat/retrigger`**：人類擁有者一鍵重跑中斷會話（強制 `Auto`、只給 admin 或人類擁有者、會話須屬於該靈魂、`can_awaken` 能力守衛、`pulse` 夾 1..5），詳見 [HEARTBEAT_INTERFACE.md](HEARTBEAT_INTERFACE.md)。
 - **系統降級可見化**：記憶系統未載入（degraded）由 `GET /v1/memory` 的 `system_degraded`/`degraded_reason` 暴露；前端 `SystemStatusContext` 解析後於側欄常駐 `DegradedBanner`（`role="alert"`）。
 - **記憶提示（ADR-0253；結構提示 ADR-0256）**：`GET /v1/memory` 另回 `memory_notices`（list），每一項是 `{"code", "level", 選填欄位…}`，只放代碼；`level` 是 `info` 或 `warning`。代碼與等級的正本是 `routers/observability.py` 的 `MEMORY_NOTICE_*` 常數：舊記憶檔提示由 lifespan 的 `collect_memory_notices()` 算一次；記憶庫結構提示（5 個 `warning` 代碼）由 `memory_schema_notices()` 每次請求即時算，狀態讀自 `FactualStore.existing_shared()`。這是只給畫面看的提示，不是降級：不改 `system_degraded`、不進 prompt。既有三個欄位不變；端點沒有 `response_model`，openapi 不變，前端型別（`MemoryNotice`）自己宣告。前端：`MemoryNoticeBar` 放在右側欄降級橫幅下方（`info` 是 `role="status"`、`warning` 是 `role="alert"` 且和降級橫幅同色），有 `warning` 時左側身分列另加警告標記（`lib/memoryNotices.ts` 的 `hasMemoryWarning`）。
-- **權限設定熱重載健康度（permission convergence P5）**：`GET /health` 與 `GET /system_health`（含 `/v1` 對等路徑）使用 `HealthResponse`／`SystemHealthResponse`，回傳 `permission_config_degraded` 與 `permission_config_degraded_reason`。熱重載解析失敗時服務保留 last-known-good、記錄 `AUDIT` warning，HTTP 仍為 200 但 `status="degraded"`、reason 固定為 `permissions_config_reload_failed`；下一次成功重載自動恢復 healthy。既有非空、非 `{}` 的壞設定在啟動期直接拒絕啟動；檔案不存在、空白或 `{}` 才是合法 bootstrap fallback。啟動時讀不到 `auth_policies.json` 與 `autonomy.json` 的情況見「隔離第二批（iso-c2）第二段」。
+- **權限設定熱重載健康度（permission convergence P5）**：`GET /health` 與 `GET /system_health`（含 `/v1` 對等路徑）使用 `HealthResponse`／`SystemHealthResponse`，回傳 `permission_config_degraded` 與 `permission_config_degraded_reason`；另有 `registration_open`（現在能不能自己註冊，不用登入就看得到；ADR-0381）。熱重載解析失敗時服務保留 last-known-good、記錄 `AUDIT` warning，HTTP 仍為 200 但 `status="degraded"`、reason 固定為 `permissions_config_reload_failed`；下一次成功重載自動恢復 healthy。既有非空、非 `{}` 的壞設定在啟動期直接拒絕啟動；檔案不存在、空白或 `{}` 才是合法 bootstrap fallback。啟動時讀不到 `auth_policies.json` 與 `autonomy.json` 的情況見「隔離第二批（iso-c2）第二段」。
 
 ### 1.10c 可恢復串流 — ADR-0081／ADR-0231
 
@@ -1464,11 +1464,13 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
     - `POST /`: 建立新使用者並設定初始代理人擁有權。
     - `PATCH /{user_id}`: 更新使用者權限、狀態或代理人清單。
     - `DELETE /{user_id}`: 移除使用者。
+- **自己註冊的開關（ADR-0381）**：`PUT /v1/admin/registration`，本文與回應都是 `{"open": true|false}`（`RegistrationSetting`，只收真假值、不收其他欄位，否則 422），馬上生效。只有人類管理員能改（`require_admin_human`），本人驗證是 `fresh`，也受帳號之間的規則管；存不進去回 500 `CONFIG_SAVE_FAILED`。現在的值在 `GET /health` 的 `registration_open`，沒有另外的 GET。
 
 ### 2. 個人檔案與身分同步
 - **端點路徑**: `/v1/auth/me`
 - **存取**: 任何已登入使用者。
 - **功能**: 獲取目前登入者的完整 Profile（包含顯示名稱、頭像、Bio 與角色）。前端 `AuthContext` 依賴此端點進行身分感知與 UI 渲染決策。
+- **改自己的資料**：`PATCH /v1/auth/me` 只收 `display_name`（100 字）、`avatar_url`（2,048 字）、`bio`（2,000 字），超過回 422（ADR-0381）。沒送的欄位不變；管理員的 `PATCH /v1/admin/users/{user_id}` 不限長度。
 
 ### 3. 首次執行設定 (First-Run Setup) ⭐
 

@@ -415,6 +415,7 @@
       "bio_label": "Bio",
       "bio_placeholder": "A little about you...",
       "save_profile_button": "Save Profile",
+      "profile_too_long": "Not saved: too long. Display name up to 100 characters, avatar address 2,048, bio 2,000.",
       "mcp_delegation_title": "Background MCP OAuth delegation",
       "mcp_delegation_description": "Delegate an existing login grant only to your currently owned agent {{agentId}}. The backend derives the source grant; the browser cannot choose it.",
       "mcp_delegation_denied": "The delegation could not be read or changed. Confirm that you still actively own this agent.",
@@ -822,6 +823,9 @@
       }
     },
     "users_tab": {
+      "registration_label": "Let people register themselves",
+      "registration_desc": "When on, anyone who can reach this Touka can create a normal account and start chatting right away, using your API credit. When off, only administrators can add accounts; existing accounts keep working.",
+      "registration_tunnel_note": "Touka cannot tell whether you have exposed it through a tunnel (such as Cloudflare Tunnel or ngrok). If you have, turn this off yourself.",
       "form_email_label": "Email Address",
       "form_password_label": "Password",
       "form_display_name_label": "Display Name",
@@ -1797,6 +1801,7 @@
     "system_notice": {
       "autonomy_config_unreadable": "The autonomy settings (autonomy.json) can't be read, so autonomous runs are paused: tools and heartbeats have stopped (this is also why chat says the total budget is reached). Don't save anything on the Security settings page meanwhile: it would overwrite your original settings with temporary strictest values. Fix the file's permissions, then restart Touka; with Docker run:\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
       "auth_policies_unreadable": "The security rules (auth_policies.json) couldn't be read at startup: every tool and command is refused, and agents can only chat. Fix or restore the file, then restart Touka; to fix the permissions with Docker run:\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
+      "registration_unreadable": "The setting for self-registration (registration.json) cannot be understood, so registration is treated as off: nobody can register themselves, and existing accounts are not affected. An administrator can repair it in Settings > User Management by turning the switch on once; to keep it off, turn it off again.",
       "warning_marker": "A feature is stopped by a settings problem — details in the right sidebar"
     },
     "setup_notice": {
@@ -3317,6 +3322,9 @@
     }
   },
   "app": {
+    "register_page": {
+      "check_email": "Not registered: this email may already have an account, or it is not a valid address."
+    },
     "login_page": {
       "connected_to": "Connected to: {{url}}",
       "logged_out_everywhere": "Logged out everywhere.",
@@ -3504,6 +3512,7 @@
       "step_up_failed": "Verification failed",
       "step_up_locked": "Too many verification attempts. Please try again later.",
       "step_up_unavailable": "Verification is not available right now",
+      "registration_closed": "This Touka does not let people register themselves. Ask an administrator for an account.",
       "step_up_enroll_first": "Turn on your own step-up verification first"
     },
     "mcp_oauth": {

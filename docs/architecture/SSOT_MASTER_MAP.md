@@ -163,7 +163,7 @@
 | 自癒白名單、保護層、頻率限制與計數 | `services/isolation/repair.py`（`PermissionRepairService`、`install`） | monitor（`ensure_ready` 安裝、定期修根、`_state_issue`）、`GET /isolation` 的 `repairs` |
 | 隔離狀態端點與通用提示代碼 | `routers/observability.py`（`GET /isolation`、`SYSTEM_NOTICE_*`、`collect_system_notices`）＋`models/observability.py`（`IsolationStatusResponse`、`SystemNotice`） | ToukaChat `useIsolationStatus`、`SystemStatusContext` |
 | 卡片與橫幅的文案規則、原因說明的翻譯位置 | ToukaChat `lib/isolation_wording.ts`、`hooks/useIsolationReasonText.ts`；翻譯 `chat.tool_approval_card.isolation.*`、`sidebar.isolation_banner.*`、`sidebar.system_notice.*` | `IsolationNotice`、`IsolationBanner`、`SystemNoticeBar` |
-| 設定讀不到時的健康度 | `autonomy_service.config_health`（`autonomy_config_unreadable`）、`permission_service.permission_config_health`（`auth_policies_unreadable`）；會再寫回的設定 `utils/config_document.read_for_update`（ADR-0361） | `/health` 的 `status` 與 `system_notices`；409 `CONFIG_UNREADABLE`（`file`、`where`）與 `PERSISTENCE_ERROR` |
+| 設定讀不到時的健康度 | `autonomy_service.config_health`（`autonomy_config_unreadable`）、`permission_service.permission_config_health`（`auth_policies_unreadable`）；註冊開關讀不懂是 `registration.registration_open()` 回 `None`（`registration_unreadable`，ADR-0381）；會再寫回的設定 `utils/config_document.read_for_update`（ADR-0361） | `/health` 的 `status` 與 `system_notices`；409 `CONFIG_UNREADABLE`（`file`、`where`）與 `PERSISTENCE_ERROR` |
 | 換掉整個檔（暫存檔、重試、`.env` 的權限位元） | `utils/atomic_file.py`（`swap_in`、`replace_env_text`），一般檔案經 `ResourceManager.write_file_text` | 存設定的每個入口 |
 | 設定檔是真的不在，還是別人正在換它 | `utils/atomic_file.py`（`really_missing`、`read_again`、`read_env_text`；只建新檔用 `create_only`）；`manage_backup.py` 不載入 Proxy，另有一份，測試核對等待的時間 | 把「沒有檔」當成預設值或空設定的讀取（ADR-0361 決定 19；還沒走它的列在該 ADR 的限制） |
 | 隔離邊界不碰完整環境 | `tests/lint/test_isolation_boundary_no_full_env.py`（`child_python_env`、`get_full_env`、`get_clean_env`）；`utils/child_env.py` 的說明 | `sandbox_kernel/**`、`services/isolation/**` |
@@ -318,7 +318,7 @@
 | 系統快照目錄（`.env` 所在資料夾的 `backups`） | `system_backup.backup_dir()` | 快照輸出、`routers/system._get_backup_dir`（清單、統計、下載、刪除、還原）、`backup_scheduler_service.backups_dir`（排程清理）；三個名字指同一個函式 |
 | 交給快照／還原腳本的路徑（資料根、`.env`、設定目錄、輸出目錄） | `system_backup.script_path_args()` | `create_backup`、`routers/system._execute_restore` |
 | Python 子程序環境（PYTHONPATH＝PROXY_ROOT、`ToukaMemory/src`、原本的值，去重保序） | `ToukaProxy/src/utils/child_env.py` `child_python_env()` | `DispatchSupervisor.build_child_env`、`create_backup`、`_execute_restore` |
-| 執行中 SQLite 的一致複本 | `ToukaMemory/src/memory_server/factual.py` `FactualStore.copy_sqlite_snapshot` | `manage_backup.py`（`core_memory.db`、Qdrant 各 `storage.sqlite`） |
+| 執行中 SQLite 的一致複本 | `ToukaMemory/src/memory_server/factual.py` `FactualStore.copy_sqlite_snapshot`（隨時有人存檔的庫加 `live=True`：`LIVE_COPY_STEP_PAGES`、`LIVE_COPY_MAX_SETBACKS`） | `manage_backup.py`（`core_memory.db`、Qdrant 各 `storage.sqlite`；資料根的 `*.db` 與 `legacy`、`retired` 裡的 `*.db` 用 `live=True`） |
 | 刪除靈魂前「還有記憶」的判斷 | `ToukaProxy/src/services/agent_reset/delete_guard.py` `assert_memory_cleared`（`count_agent_memory`＋`VectorStore.has_agent_collection`） | `routers/souls.delete_soul` |
 | 新錯誤碼 | `errors.json.example` `SOUL_MEMORY_NOT_RESET`（1408／409）、`SOUL_MEMORY_CHECK_FAILED`（1409／503）→ `sync_errors.py` | 刪除靈魂端點、ToukaChat SoulStudio toast |
 
@@ -911,6 +911,8 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 同檔的 `run_password_work`、`run_password_retry` | 含 bcrypt 的工作一律在專用的執行緒跑，不在事件迴圈上算：登入與註冊兩條、重打密碼一條，各排各的。計數器不能跨執行緒，要先記好再呼叫。 |
 | `ToukaProxy/src/services/auth_service.py` 的 `require_unchanged` | 驗完密碼之後，帳號和登入是不是還和驗的時候一樣（被刪、停權、換了密碼、登出就 401）的唯一一份；`confirm_password` 與 `UserService.change_own_password` 共用。 |
 | `ToukaProxy/src/services/auth_service.py` 的 `refresh_token_place` | 續期次數的鍵：這張續期卡是哪一處登入。 |
+| `ToukaProxy/src/services/registration.py` 的 `registration_open`、`refuse_if_registration_closed`、`save_registration` | 能不能自己註冊帳號的唯一判斷與寫入（ADR-0381）。管理員的選擇在 `${TOUKA_CONFIG_DIR}/registration.json`（格式 `models/user.RegistrationSetting`），沒有檔才照 `CLOUD_MODE`；讀不懂回 `None`、當作關。**不要附 `.example`**：啟動補檔等於替人選過。不在設定匯出裡，備份會帶。 |
+| `ToukaProxy/src/routers/auth.py` 的 `PROFILE_NAME_MAX_CHARS`、`PROFILE_URL_MAX_CHARS`、`PROFILE_BIO_MAX_CHARS` | 自己改個人資料時每一欄的上限（ADR-0381），設定頁 `profile_too_long` 的數字跟著它（輸入框不放 `maxLength`）。不要寫在 `User` 上：已經存了超長內容時，整份帳號檔會讀不進來。 |
 
 ### 3-K. 資訊安全守衛層：本人驗證（ADR-0352）
 

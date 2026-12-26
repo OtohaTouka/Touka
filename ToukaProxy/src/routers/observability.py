@@ -38,6 +38,7 @@ from src.services.isolation.mcp_launch import mcp_launch_book
 from src.services.isolation.status import IsolationSnapshot, isolation_monitor
 from src.services.mcp_isolation_store import McpIsolationStore
 from src.services.permission_service import permission_service
+from src.services.registration import registration_open
 from src.services.resource_manager import resource_manager
 from src.utils.soul_tool_selection import TOOL_COMPANIONS
 from src.utils.time_utils import get_current_taipei_iso
@@ -195,13 +196,20 @@ def _fact_to_memory_dto(fact: dict[str, Any]) -> dict[str, Any]:
 # 翻譯（原因與恢復方法）。代碼就是服務給的原因字串；新提示加新代碼，不改既有欄位。
 SYSTEM_NOTICE_AUTONOMY_UNREADABLE = "autonomy_config_unreadable"
 SYSTEM_NOTICE_AUTH_POLICIES_UNREADABLE = "auth_policies_unreadable"
-_SYSTEM_NOTICE_CODES = (SYSTEM_NOTICE_AUTONOMY_UNREADABLE, SYSTEM_NOTICE_AUTH_POLICIES_UNREADABLE)
+SYSTEM_NOTICE_REGISTRATION_UNREADABLE = "registration_unreadable"
+_SYSTEM_NOTICE_CODES = (
+    SYSTEM_NOTICE_AUTONOMY_UNREADABLE,
+    SYSTEM_NOTICE_AUTH_POLICIES_UNREADABLE,
+    SYSTEM_NOTICE_REGISTRATION_UNREADABLE,
+)
 
 
-def collect_system_notices() -> list[SystemNotice]:
-    """列出自主設定與權限服務的降級原因裡有提示代碼的（警告級，順序固定）。"""
+def collect_system_notices(can_register: bool | None) -> list[SystemNotice]:
+    """列出自主設定與權限服務的降級原因裡有提示代碼的，和讀不懂的註冊開關（警告級，順序固定）。"""
     healths = (autonomy_service.config_health, permission_service.permission_config_health)
     reasons = {health.reason for health in healths if health.degraded}
+    if can_register is None:
+        reasons.add(SYSTEM_NOTICE_REGISTRATION_UNREADABLE)
     return [
         SystemNotice(code=code, level="warning") for code in _SYSTEM_NOTICE_CODES if code in reasons
     ]
@@ -220,12 +228,14 @@ def _health_status(permission_degraded: bool) -> str:
 async def health_check() -> HealthResponse:
     """健康檢查端點"""
     permission_health = permission_service.permission_config_health
+    can_register = registration_open()
     return HealthResponse(
         status=_health_status(permission_health.degraded),
         timestamp=get_current_taipei_iso(),
         permission_config_degraded=permission_health.degraded,
         permission_config_degraded_reason=permission_health.reason,
-        system_notices=collect_system_notices(),
+        system_notices=collect_system_notices(can_register),
+        registration_open=bool(can_register),
     )
 
 
@@ -233,6 +243,7 @@ async def health_check() -> HealthResponse:
 async def get_system_health() -> SystemHealthResponse:
     """取得系統資源狀態（CPU、內存等）"""
     permission_health = permission_service.permission_config_health
+    can_register = registration_open()
     return SystemHealthResponse(
         status=_health_status(permission_health.degraded),
         cpu_usage=psutil.cpu_percent(),
@@ -241,7 +252,8 @@ async def get_system_health() -> SystemHealthResponse:
         timestamp=get_current_taipei_iso(),
         permission_config_degraded=permission_health.degraded,
         permission_config_degraded_reason=permission_health.reason,
-        system_notices=collect_system_notices(),
+        system_notices=collect_system_notices(can_register),
+        registration_open=bool(can_register),
     )
 
 
