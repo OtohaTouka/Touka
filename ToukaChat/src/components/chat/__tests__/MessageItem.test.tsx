@@ -113,6 +113,14 @@ describe('MessageItem', () => {
       expect(switchBack({ editingMessageId: 'old', editValue: '改過' })).toHaveBeenCalledWith(null);
     });
 
+    it('改過不只一次、中間隔著別的版本：一路切回原本那則也收起來', () => {
+      const three = { messages: { ...versions.messages,
+        middle: { id: 'middle', role: 'user', content: '上一次改的', childrenIds: [] } }, currentId: 'middle' };
+      const [old, sent, middle] = [three.messages.old, three.messages.sent, three.messages.middle];
+      expect(switchBack({ history: { messages: { old, middle, sent }, currentId: 'middle' }, msg: middle,
+        editingMessageId: 'old', editValue: '改過' })).toHaveBeenCalledWith(null);
+    });
+
     it.each([
       ['改到一半、還沒送出的字', { editingMessageId: 'old', editValue: '又改了一些' }],
       ['正在改別的一則', { editingMessageId: 'other', editValue: '改過' }],

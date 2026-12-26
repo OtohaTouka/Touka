@@ -578,12 +578,6 @@ export const ERRORS = {
     msg: "Failed to import settings or data",
     i18n: "error.system.import_failed"
   },
-  EXPORT_FAILED: {
-    id: 1406,
-    status: 400,
-    msg: "Failed to export settings or data",
-    i18n: "error.system.export_failed"
-  },
   VALIDATION_ERROR: {
     id: 3001,
     status: 422,

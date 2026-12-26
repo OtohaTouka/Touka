@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ERRORS } from '@/lib/error_codes';
+import { tooLargeToast } from '@/lib/session_persistence';
 import type { PersistenceState } from '@/lib/session_persistence';
 const h = vi.hoisted(() => ({ state: undefined as PersistenceState | undefined, retry: false, adoptable: false,
   recheck: vi.fn(), split: vi.fn(), save: vi.fn(), adopt: vi.fn(), switchSession: vi.fn(), clearStale: vi.fn(),
@@ -103,6 +104,30 @@ describe('persistence result and explicit recovery controls', () => {
     render(<SessionPersistenceNotice sessionId="s" />);
     expect(screen.getByRole('status')).toHaveTextContent('chat.persistence.failed');
     expect(screen.queryByRole('button', { name: 'chat.split.action' })).toBeNull();
+  });
+  // 「太大了」的提示不會自己消失：說的事過去了、或離開這段對話，就要收掉（ADR-0264）
+  const TOO_LARGE = { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, overflow: 1 } as PersistenceState;
+  const closed = () => h.dismiss.mock.calls.some(([id]) => id === tooLargeToast('s'));
+  it.each<[string, PersistenceState | undefined]>([
+    ['the next smaller message is saved', { status: 'saved', representation: 'full', revision: 'r2' }],
+    ['it was split', undefined],
+    ['another failure takes over', { status: 'failed', error_code: 1307 }],
+  ])('the lasting toast goes away once %s', (_case, next) => {
+    h.state = TOO_LARGE;
+    const view = render(<SessionPersistenceNotice sessionId="s" />);
+    h.state = { status: 'pending' };
+    view.rerender(<SessionPersistenceNotice sessionId="s" />);
+    expect(closed()).toBe(false); // 還在存：又太大的話會馬上再說一次，先不收
+    h.state = next;
+    view.rerender(<SessionPersistenceNotice sessionId="s" />);
+    expect(closed()).toBe(true);
+  });
+  it('the lasting toast goes away when another conversation is opened', () => {
+    h.state = TOO_LARGE;
+    const { unmount } = render(<SessionPersistenceNotice sessionId="s" />);
+    expect(closed()).toBe(false);
+    unmount();
+    expect(closed()).toBe(true);
   });
   it('incognito never displays persistence recovery controls', () => {
     h.incognito = true;

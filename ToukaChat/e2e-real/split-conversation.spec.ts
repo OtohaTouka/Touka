@@ -88,6 +88,7 @@ async function expectNothingLost(page: Page, sent: { token: string; id: string; 
   await expect(page.locator(".group\\/msg").filter({ hasText: TYPED })).toHaveCount(0);
   await expect(page.getByText(/連線異常|網路/)).toHaveCount(0);
   await expect(page.getByText("儲存工作階段失敗")).toHaveCount(0);
+  await page.getByRole("button", { name: "傳送", exact: true }).click({ trial: true }); // 提示不會自己消失，不能擋在「傳送」上
   expect(await savedMessages(sent.token, sent.id)).toEqual(sent.before);
 }
 
@@ -143,10 +144,21 @@ test("對話太大送不出去：說得出原因，按切分再送就成功，�
   await shot(page, info, "4-reloaded");
 });
 
+test("拿掉照片改送文字：送得出去，太大的提示跟著收掉", async ({ page }, info) => {
+  await sendOneTooMany(page, "Small");
+  await page.getByAltText("preview").locator("xpath=..").getByRole("button").click();
+  await composer(page).fill("先不傳照片");
+  await composer(page).press("Enter");
+  await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
+  await expect(page.locator("[data-sonner-toast]").filter({ hasText: TOO_LARGE })).toHaveCount(0);
+  await expectNoSaveNotice(page);
+  await shot(page, info, "1-sent");
+});
+
 test.describe("手機寬度", () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
-  test("手機：提示關掉之後，輸入框上方還按得到切分", async ({ page }, info) => {
+  test("手機：提示關掉之後，聊天區上方還按得到切分", async ({ page }, info) => {
     const sent = await sendOneTooMany(page, "Phone");
     await expectNothingLost(page, sent);
     const toast = page.locator("[data-sonner-toast]").filter({ hasText: TOO_LARGE });

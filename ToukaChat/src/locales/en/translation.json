@@ -2525,24 +2525,28 @@
       "adopt_confirm": "The saved conversation differs from this page and may have content from elsewhere. Switch to the saved version? Changes on this page that were not saved will be discarded. Text in the message box stays."
     },
     "too_large": {
-      "send": "This conversation is too large, so the message was not sent. The text and attachment are still in the message box. Press \"Split\" to move the earlier part to old conversations, then send again.",
-      "edit": "This conversation is too large, so this change is not saved yet. Press \"Split\" to move the earlier part to old conversations; the change is saved after that.",
+      "send": "This conversation is too large, so the message was not sent. The text and attachment are kept. Press \"Split\" to move the earlier part to old conversations, then send again.",
+      "edit": "This conversation is too large, so this change is not saved yet. Press \"Split\" to move the earlier part to old conversations and save again. A change to the part being moved cannot be joined back, so copy that text first.",
       "reply": "The reply is here, but its details (such as tool steps) are too large and are not saved yet. Press \"Split\" to move the earlier part to old conversations; they are saved after that.",
       "import": "This conversation is too large to save on the server.",
       "notice": "This conversation is too large to save anything new. Press \"Split\" to move the earlier part to old conversations."
     },
     "split": {
       "action": "Split",
+      "working": "Splitting…",
       "done": "Split done: the {{count}} earlier rounds are now in old conversations, and the latest {{kept}} stay here. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_one": "Split done: the earlier round is now in old conversations, and the latest {{kept}} stay here. Everything moved is kept in full; the soul only sees it when it looks it up.",
       "done_zero": "Split done: the versions not in use are now in old conversations, and the latest {{kept}} rounds stay here. Everything moved is kept in full; the soul only sees it when it looks it up.",
       "done_model": "Split done: the {{count}} earlier rounds are now in old conversations, and the latest {{kept}} stay here. Everything moved is kept in full.",
+      "done_model_one": "Split done: the earlier round is now in old conversations, and the latest {{kept}} stay here. Everything moved is kept in full.",
       "done_model_zero": "Split done: the versions not in use are now in old conversations, and the latest {{kept}} rounds stay here. Everything moved is kept in full.",
-      "not_needed": "This conversation is still short; there is no need to split it.",
+      "not_needed": "This conversation fits now; there is no need to split it.",
       "too_large": "The latest message is too large on its own, so splitting cannot make room. Use smaller photos, send them separately, or start a new conversation.",
       "busy": "This conversation is replying, or has just finished and is still saving. Wait a few seconds and try again.",
       "unconfirmed": "The split could not be confirmed (the conversation may have just changed). Please try again.",
       "failed": "The split did not go through; the conversation is unchanged.",
-      "unsaved": "Split done, but this page still has content that is not saved. Press \"Check save status\".",
+      "unsaved": "This conversation fits now, but the change on this page is still not saved and may not join back. Copy the text you changed first.",
+      "still_too_large": "The conversation was split, but the content on this page is still not saved. Press \"Split\" again.",
       "incognito": "Incognito conversations are never saved, so they cannot be split."
     },
     "model_lifecycle": {
@@ -3503,7 +3507,6 @@
       "backup_not_found": "Backup file not found",
       "sync_failed": "Data synchronization failed",
       "import_failed": "Failed to import settings or data",
-      "export_failed": "Failed to export settings or data",
       "unknown": "An unknown error occurred",
       "restore_in_progress": "A system restore is running; try again when it finishes",
       "approval_stats_unavailable": "Approval card statistics cannot be read right now; try again later"

@@ -6,7 +6,7 @@ import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionActivity } from '@/lib/providers/SessionActivityProvider';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
-import { isSaved, isTooLarge } from '@/lib/session_persistence';
+import { isSaved, isTooLarge, tooLargeToast } from '@/lib/session_persistence';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 
@@ -30,6 +30,9 @@ export function SessionPersistenceNotice({ sessionId }: { sessionId: string }) {
   }, [confirmId]);
   const [busy, setBusy] = useState(false);
   const state = getPersistence(sessionId);
+  // 不再太大、或離開這段對話：收掉「太大了」的提示。還在存的先不收，又太大會馬上再說一次
+  const held = isTooLarge(state) || state?.status === 'pending';
+  useEffect(() => (held ? () => { toast.dismiss(tooLargeToast(sessionId)); } : undefined), [held, sessionId]);
   if (!state || getSession(sessionId)?.incognito || state.status === 'saved' || state.status === 'skipped') return null;
   const run = async (action: () => Promise<unknown>) => {
     if (busyRef.current) return;

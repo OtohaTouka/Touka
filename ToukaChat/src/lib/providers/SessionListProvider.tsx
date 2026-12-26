@@ -14,7 +14,7 @@ import { countRounds } from '../context_usage';
 import { getLinearMessages, migrateFlatToTree } from '../tree_history';
 import { applySessionChange, applySetHome, replaceSession, mergeSessionRefresh, parseSaveResult,
   unknownSave, rejectedSave, isSaved, isOldHomeRefused, isTooLarge, sessionWritePayload, sessionContentKey, matchesSessionContent, parseSessionSnapshot,
-  sameStoredBase, homeFieldsOf, parseProjectRefused, projectRefusedReason } from '../session_persistence';
+  sameStoredBase, homeFieldsOf, parseProjectRefused, projectRefusedReason, tooLargeToast } from '../session_persistence';
 import type { PersistenceState, SessionChange } from '../session_persistence';
 import { graftOntoTrim } from '../trim_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
@@ -47,6 +47,7 @@ interface SessionWriter {
   unconfirmed?: boolean;
   intent: number;
   recoveryBusy?: boolean;
+  splitting?: boolean;
   requireAbsence?: boolean;
   savedHere?: boolean; // 這一頁存過；畫面更新會清掉 revision，不能用 revision 判斷
   recovery?: SessionSnapshot;
@@ -102,13 +103,9 @@ const writerBusy = (writer: SessionWriter): boolean =>
   !!(writer.unconfirmed || writer.halted || writer.producer || writer.pending.length || writer.recoveryBusy);
 // 第一次存好之後，存檔裡當然有它；之後照常重讀存檔、比對內容才存（ADR-0231）。
 const markSavedHere = (writer: SessionWriter) => { writer.requireAbsence = false; writer.savedHere = true; };
-// 太大和切分的提示用同一個 id：切分的結果換掉「太大了」那則；`action`、`duration` 要寫出來才蓋得掉
-const splitToast = (id: string) => ({ id: `session-split-${id}`, action: undefined, duration: undefined });
 // 沒切成的原因；沒列在這裡的用代碼自己的說法
-const splitRefusal = (code: ErrorCode): string =>
-  code === 'SESSION_TURN_RUNNING' ? i18n.t('chat.split.busy')
-    : code === 'SESSION_SAVE_FAILED' ? i18n.t('chat.split.unconfirmed')
-      : code === 'SYSTEM_ERROR' ? i18n.t('chat.split.failed') : errorMsg(code);
+const SPLIT_REFUSED: Partial<Record<ErrorCode, string>> = {
+  SESSION_TURN_RUNNING: 'chat.split.busy', SESSION_SAVE_FAILED: 'chat.split.unconfirmed', SYSTEM_ERROR: 'chat.split.failed' };
 const bytesOf = (session: Session) => new Blob([JSON.stringify(sessionWritePayload(session))]).size;
 // 家標記由設家和清單決定（ADR-0301）：保存與讀單筆存檔回來時保留現在的標記，不換成送出時或單筆存檔裡的。
 const withSavedHome = (session: Session, writer: SessionWriter): Session => ({ ...session, ...homeFieldsOf(writer.confirmed) });
@@ -188,10 +185,10 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const report = useCallback((id: string, result: SaveResult, what: 'send' | 'edit' | 'reply' = 'edit') => {
     if (isOldHomeRefused(result)) { toast.error(errorMsg('SESSION_OLD_HOME_READ_ONLY')); return; }
     if (isTooLarge(result)) {
-      const action = { label: i18n.t('chat.split.action'),
-        onClick: (event: React.MouseEvent) => { event.preventDefault(); void splitRef.current?.(id); } }; // 提示留著，等結果來換
-      toast.error(i18n.t(`chat.too_large.${result.overflow === undefined ? 'import' : what}`),
-        { ...splitToast(id), duration: Infinity, closeButton: true, ...(result.overflow !== undefined && { action }) });
+      const canSplit = result.overflow !== undefined;
+      const action = canSplit ? { label: i18n.t('chat.split.action'), onClick: () => { void splitRef.current?.(id); } } : undefined;
+      toast.error(i18n.t(`chat.too_large.${canSplit ? what : 'import'}`), // 不會自己消失：放上面，右下角會蓋住「傳送」
+        { id: tooLargeToast(id), duration: Infinity, closeButton: true, position: 'top-center', action });
       return;
     }
     if (!isSaved(result)) {
@@ -274,7 +271,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   }, [readSnapshot]);
 
   const save = useCallback(async (session: Session, scope: RequestScope | null, writer: SessionWriter,
-    base = writer.confirmed): Promise<SaveResult> => {
+    base: Session | null = writer.requireAbsence ? null : writer.confirmed): Promise<SaveResult> => {
     if (session.incognito) return { status: 'skipped', reason: 'incognito' };
     if (!isRequestScopeCurrent(scope)) return rejectedSave();
     const controller = new AbortController();
@@ -285,8 +282,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       });
       if (!isRequestScopeCurrent(scope)) return unknownSave();
       if (res.status === 413) { // 代理伺服器擋的內容不是 JSON：先看狀態碼
-        const overflow = writer.requireAbsence ? undefined : Math.max(0, bytesOf(session) - bytesOf(base));
-        return { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, ...(overflow !== undefined && { overflow }) };
+        return { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, ...(base && { overflow: Math.max(0, bytesOf(session) - bytesOf(base)) }) };
       }
       const body: unknown = await res.json();
       if (!isRequestScopeCurrent(scope) || controller.signal.aborted) return unknownSave();
@@ -402,7 +398,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       const sentBase = writer.confirmed;
       try { intended = { ...applySessionChange(writer.confirmed, change), revision: writer.confirmed.revision }; }
       catch { return rejectChange(id, writer, pending); }
-      let result = baseError ?? await save(intended, scope, writer);
+      let result = baseError ?? await save(intended, scope, writer, overwrite ? null : undefined); // 整份蓋掉的：切原本那段沒有用
       const sent = intended;
       if (!baseError) [result, intended] = await saveOverTrim(result, writer, intended, scope);
       const grafted = intended !== sent;
@@ -434,7 +430,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       } else {
         writer.halted = true;
         // 底沒對上（bindBase 擋下）或接過剪裁：判斷不了，不留底。存檔前讀存檔失敗只是沒讀到，底照樣是最後確認的內容（ADR-0313）
-        writer.failedBase = grafted || (baseError && baseError.status !== 'unknown') ? undefined : { kind: 'content', session: unlinked ? { ...sentBase, project_id: null } : sentBase };
+        writer.failedBase = grafted || (overwrite && isTooLarge(result)) || (baseError && baseError.status !== 'unknown') ? undefined : { kind: 'content', session: unlinked ? { ...sentBase, project_id: null } : sentBase };
       }
       writer.result = result;
       writer.pending = writer.pending.filter(item => item !== pending);
@@ -555,7 +551,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       setSessions(previous => [...previous]);
       return rejectedSave();
     }
-    let result: SaveResult = unknownSave();
+    // 太大是確定沒存進去：讀不到存檔、或之後還存得回去的，照舊說太大，「切分」才一直按得到
+    let result: SaveResult = isTooLarge(writer.result) ? writer.result : unknownSave();
     if (snapshot?.exists) {
       if (matchesSessionContent(draft, snapshot.session)) {
         result = { status: 'saved', representation: 'full', revision: snapshot.revision };
@@ -565,13 +562,13 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         writer.confirmed = withSavedHome({ ...draft, ...snapshot.session, revision: snapshot.revision }, writer);
         setSessions(previous => replaceSession(previous, writer.confirmed));
       } else {
-        result = rejectedSave();
         writer.recovery = snapshot;
         writer.retryable = retryAllowed(writer, draft);
+        if (!writer.retryable || !isTooLarge(result)) result = rejectedSave();
       }
     } else if (snapshot?.exists === false) result = { status: 'failed', error_code: ERRORS.SESSION_NOT_FOUND.id };
+    writer.halted = !isSaved(result) && (writer.halted || result !== writer.result);
     writer.result = result;
-    writer.halted = !isSaved(result);
     setSessions(previous => [...previous]);
     return result;
   }, [ensureScope, getSession, readSnapshot, setSessions]);
@@ -711,8 +708,12 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     if (!scope || !session) return;
     if (session.incognito) { toast.info(i18n.t('chat.split.incognito')); return; }
     const writer = getWriter(session);
+    if (writer.splitting) return;
     if (writer.producer || writer.pending.length || writer.recoveryBusy) { toast.info(i18n.t('chat.split.busy')); return; }
     const pending_bytes = isTooLarge(writer.result) ? writer.result.overflow ?? 0 : 0;
+    const shown = { id: `session-split-${id}` }; // 「正在切分」換成結果
+    writer.splitting = true;
+    toast.loading(i18n.t('chat.split.working'), shown);
     let said: SplitResult | ErrorCode = 'SESSION_SAVE_FAILED'; // 斷線、逾時不知道切了沒有：和伺服器說「沒有確認」一樣
     try {
       const res = await fetchTouka(scope.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(id)}/split`, {
@@ -721,24 +722,26 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (res.ok) said = await res.json() as SplitResult;
       else said = await getResponseErrorCode(res) ?? (res.status >= 500 ? said : 'SYSTEM_ERROR');
     } catch { /* 照上面說的 */ }
-    if (!isRequestScopeCurrent(scope) || writers.current.get(id) !== writer) return;
+    const mine = () => isRequestScopeCurrent(scope) && writers.current.get(id) === writer;
+    const fits = typeof said !== 'string' && said.status !== 'too_large';
     let unsaved = false;
-    if (said === 'SESSION_SAVE_FAILED' || (typeof said !== 'string' && said.status !== 'too_large')) {
+    if (mine() && (fits || said === 'SESSION_SAVE_FAILED')) {
       // 還沒存進去的內容只重新核對、接得上才再存一次；絕不自動換成存檔（會丟掉它）
       if (!writer.halted && !writer.unconfirmed) await pullStoredSession(id);
       else unsaved = !isSaved(await recheckSession(id)) &&
         !(writer.recovery && writer.retryable && isSaved(await retrySaveSession(id)));
-      if (!isRequestScopeCurrent(scope)) return;
     }
-    if (typeof said === 'string') toast.error(splitRefusal(said), splitToast(id));
-    else if (said.status !== 'split') toast.info(i18n.t(`chat.split.${said.status}`), splitToast(id));
-    else if (unsaved) toast.warning(i18n.t('chat.split.unsaved'), splitToast(id));
-    else {
-      if (isTooLarge(writer.result)) writer.result = undefined; // 有空間了，送得出去
-      setSessions(previous => [...previous]);
-      toast.success(i18n.t(said.to_soul ? 'chat.split.done' : 'chat.split.done_model',
-        { count: said.moved_rounds, kept: said.kept_rounds }), splitToast(id));
-    }
+    writer.splitting = false;
+    toast.dismiss(tooLargeToast(id)); // 再存一次又太大會再說：只留下面的結果
+    if (!mine()) { toast.dismiss(shown.id); return; }
+    if (fits && !unsaved && isTooLarge(writer.result)) writer.result = undefined; // 有空間了，送得出去
+    setSessions(previous => [...previous]);
+    const why = typeof said === 'string' && SPLIT_REFUSED[said];
+    if (typeof said === 'string') toast.error(why ? i18n.t(why) : errorMsg(said), shown);
+    else if (unsaved) toast.warning(i18n.t(isTooLarge(writer.result) ? 'chat.split.still_too_large' : 'chat.split.unsaved'), shown);
+    else if (said.status !== 'split') toast.info(i18n.t(`chat.split.${said.status}`), shown);
+    else toast.success(i18n.t(said.to_soul ? 'chat.split.done' : 'chat.split.done_model',
+      { count: said.moved_rounds, kept: said.kept_rounds }), shown);
   }, [ensureScope, getSession, getWriter, setSessions, pullStoredSession, recheckSession, retrySaveSession]);
   useEffect(() => { splitRef.current = splitSession; }, [splitSession]);
 

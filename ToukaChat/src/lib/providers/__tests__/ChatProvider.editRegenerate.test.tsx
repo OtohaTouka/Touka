@@ -10,7 +10,7 @@ import { ERRORS } from '@/lib/error_codes';
 import type { TreeHistory } from '@/lib/tree_history';
 
 const h = vi.hoisted(() => ({
-  sendStream: vi.fn(), update: vi.fn(), selectModel: vi.fn(), status: undefined as string | undefined,
+  sendStream: vi.fn(), update: vi.fn(), selectModel: vi.fn(), model: 'Soul', status: undefined as string | undefined,
 }));
 vi.mock('@/hooks/useArtifacts', () => ({
   useArtifacts: Object.assign(() => ({}), { getState: () => ({ setManuallyClosed: vi.fn() }) }),
@@ -18,7 +18,7 @@ vi.mock('@/hooks/useArtifacts', () => ({
 vi.mock('@/hooks/useArtifactExtractor', () => ({ useArtifactExtractor: () => ({ processStreamChunk: vi.fn(), finalizeStream: vi.fn() }) }));
 vi.mock('@/hooks/useAvatarSync', () => ({ useAvatarSync: () => {} }));
 vi.mock('@/hooks/useChatStream', () => ({ useChatStream: () => ({ handleSendStream: h.sendStream, handleStopGeneration: vi.fn() }) }));
-vi.mock('../ModelProvider', () => ({ useModels: () => ({ availableModels: [], selectedModel: 'Soul', setSelectedModel: h.selectModel }) }));
+vi.mock('../ModelProvider', () => ({ useModels: () => ({ availableModels: [], selectedModel: h.model, setSelectedModel: h.selectModel }) }));
 const node = (id: string, parentId: string | null, role: 'user' | 'assistant' | 'system', childrenIds: string[], extra = {}) =>
   ({ id, parentId, childrenIds, role, content: id, ...extra });
 const picture = { type: 'image', url: 'data:image/png;base64,AA==', name: 'a.png' };
@@ -54,7 +54,7 @@ const sent = () => h.sendStream.mock.calls.map(call => [call[0], call[1], call[2
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.status = undefined;
+  Object.assign(h, { status: undefined, model: 'Soul' });
   h.update.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'r' });
 });
 
@@ -224,6 +224,23 @@ describe('整段對話太大沒送出（413，ADR-0264）：字不能不見', ()
     expect(h.selectModel).toHaveBeenLastCalledWith('Soul');
   });
 
+  it('沒綁對象的對話：放回草稿時不換掉那段選好的模型', async () => {
+    (sessions[0] as { agent_id?: string }).agent_id = undefined;
+    try {
+      const chat = openChat();
+      act(() => { chat.current.setInputValue('原本的草稿'); });
+      const answer = tooLarge();
+      await act(async () => { chat.current.handleEditMessage('u2', '改過的字', 'u2'); });
+      await act(async () => { chat.current.handleSwitchSession('s2'); });
+      h.model = 'Other';
+      act(() => { chat.current.setInputValue('別段的草稿'); });
+      await act(async () => { answer(); });
+      await act(async () => { chat.current.handleSwitchSession('s1'); });
+      expect(chat.current.inputValue).toBe('原本的草稿\n\n改過的字');
+      expect(h.selectModel).toHaveBeenLastCalledWith('Soul');
+    } finally { sessions[0].agent_id = 'Soul'; }
+  });
+
   it('重新產生：那則本來就在對話裡，不倒進輸入框', async () => {
     const chat = openChat();
     tooLarge()();
@@ -241,6 +258,7 @@ describe('整段對話太大沒送出（413，ADR-0264）：字不能不見', ()
       await act(async () => { await chat.current.handleSend('排隊的話', 'a2'); });
       expect(h.sendStream).not.toHaveBeenCalled();
       expect(chat.current.inputValue).toBe('排隊的話');
+      expect(h.update.mock.calls[0][3]).toEqual({ backOut: true }); // 換綁也退掉就好，不停住整段對話
     } finally { sessions[0].agent_id = 'Soul'; }
   });
 

@@ -12,7 +12,7 @@ import { ERRORS } from '@/lib/error_codes';
 import type { ErrorCode } from '@/lib/error_codes';
 import { errorMsg } from '@/lib/error_handler';
 import i18n from '@/lib/i18n';
-import { isTooLarge } from '@/lib/session_persistence';
+import { isTooLarge, sessionWritePayload, tooLargeToast } from '@/lib/session_persistence';
 import type { PersistenceState } from '@/lib/session_persistence';
 import { toast } from 'sonner';
 import type { Session } from '@/lib/types';
@@ -25,7 +25,7 @@ vi.mock('@/lib/connections', () => ({
   isRequestScopeCurrent: vi.fn(() => true),
   subscribeCredentialScope: vi.fn(() => () => {}),
 }));
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn(), dismiss: vi.fn() } }));
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), warning: vi.fn(), success: vi.fn(), loading: vi.fn(), dismiss: vi.fn() } }));
 
 const reply = (body: unknown, status = 200) => ({ ok: status === 200, status, json: async () => body, clone() { return this; } }) as unknown as Response;
 const refused = (code: ErrorCode) => reply({ detail: { code } }, ERRORS[code].status);
@@ -71,6 +71,10 @@ const editReply = (current: Readonly<Session>): Session => {
 };
 const said = () => (['error', 'info', 'warning', 'success'] as const).flatMap(kind => vi.mocked(toast[kind]).mock.calls.map(call => [kind, call[0]]));
 
+/** 這段對話切分的提示：先「正在切分」，再換成結果；`gone` 是有沒有被收掉。 */
+const RESULT = { id: 'session-split-s1' };
+const gone = (id: string) => vi.mocked(toast.dismiss).mock.calls.some(([one]) => one === id);
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(isRequestScopeCurrent).mockReturnValue(true);
@@ -99,11 +103,42 @@ describe('手動切分（ADR-0264）', () => {
       expect(ids(result.current.getSession('s1'))).toEqual(AFTER);
       expect(saves()).toHaveLength(0);
       expect(said()).toEqual([['success', i18n.t(key, { count: 2, kept: 2 })]]);
+      expect(vi.mocked(toast.loading).mock.calls).toEqual([[i18n.t('chat.split.working'), RESULT]]);
+      expect(vi.mocked(toast.success).mock.calls[0][1]).toEqual(RESULT); // 換掉「正在切分」那則，沒有按鈕
+      expect(gone(RESULT.id)).toBe(false);
       // 接著聊：以切過的存檔為底，照常存得進去
       await act(async () => { await result.current.updateSession('s1', editReply); });
       expect(treeOf(server.stored).messages.n7.content).toBe('my edit');
       expect(ids(server.stored)).toEqual(AFTER);
     });
+
+  it('英文只搬走 1 輪：不說「1 earlier rounds」', async () => {
+    await i18n.changeLanguage('en');
+    try {
+      const { result } = await mount();
+      server.split = async () => { await doSplit(); return reply({ ...SPLIT, moved_rounds: 1 }); };
+      await act(async () => { await result.current.splitSession('s1'); });
+      server.split = async () => reply({ ...SPLIT, moved_rounds: 1, to_soul: false });
+      await act(async () => { await result.current.splitSession('s1'); });
+      const texts = said().map(([, text]) => String(text));
+      expect(texts).toHaveLength(2);
+      for (const text of texts) expect(text).toMatch(/the earlier round is now/);
+    } finally { await i18n.changeLanguage('zh-TW'); }
+  });
+
+  it('連按兩下：只送一次，也不說「正在回覆」；切完可以再按', async () => {
+    const { result } = await mount();
+    let finish!: () => void;
+    server.split = async () => { await new Promise<void>(done => { finish = done; }); return doSplit(); };
+    await act(async () => { void result.current.splitSession('s1'); void result.current.splitSession('s1'); });
+    expect(splits()).toHaveLength(1);
+    expect(said()).toEqual([]);
+    await act(async () => { finish(); });
+    expect(said()).toEqual([['success', i18n.t('chat.split.done', { count: 2, kept: 2 })]]);
+    server.split = async () => reply({ status: 'not_needed', moved_rounds: 0, kept_rounds: 2 });
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(splits()).toHaveLength(2);
+  });
 
   it('只搬走沒在用的版本：不說「0 輪」', async () => {
     const { result } = await mount();
@@ -170,6 +205,39 @@ describe('手動切分（ADR-0264）', () => {
     await act(async () => { await result.current.splitSession('s1'); });
     expect(said()).toEqual([]);
     expect(calls(/snapshot=true$/, 'GET')).toHaveLength(0);
+    expect(gone(RESULT.id)).toBe(true); // 「正在切分」不能留在新的人的畫面上
+  });
+
+  it('切好了、重新讀的時候換了人：一樣不說結果', async () => {
+    const { result } = await mount();
+    const inner = vi.mocked(fetchTouka).getMockImplementation()!;
+    vi.mocked(fetchTouka).mockImplementation(async (proxy, url, options) => {
+      if (String(url).endsWith('?snapshot=true')) vi.mocked(isRequestScopeCurrent).mockReturnValue(false);
+      return inner(proxy, url, options);
+    });
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(splits()).toHaveLength(1);
+    expect(said()).toEqual([]);
+    expect(gone(RESULT.id)).toBe(true);
+  });
+
+  it('正在重新核對：先不切，說等一下', async () => {
+    const { result } = await mount();
+    await act(async () => { await result.current.updateSession('s1', editReply); });
+    let finish!: (value: Response) => void;
+    vi.mocked(fetchTouka).mockImplementationOnce(() => new Promise<Response>(done => { finish = done; }));
+    await act(async () => { void result.current.recheckSession('s1'); });
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(splits()).toHaveLength(0);
+    expect(said()).toEqual([['info', i18n.t('chat.split.busy')]]);
+    await act(async () => { finish(reply({}, 500)); });
+  });
+
+  it('請求帶著按下去那一刻的身分', async () => {
+    const { result } = await mount();
+    await act(async () => { await result.current.splitSession('s1'); });
+    const [[, , options]] = calls(/\/split$/, 'POST');
+    expect(options?.requestScope).toMatchObject({ authenticatedPrincipalId: 'access:a' });
   });
 
   it('切分後讀到別人新增的內容：不重試、不換掉這一頁的，說還有沒存的', async () => {
@@ -224,7 +292,7 @@ describe('存檔太大（413）', () => {
     return rendered;
   };
   const tooLargeSaid = (what: string) => ['error', i18n.t(`chat.too_large.${what}`)];
-  const lastToast = () => vi.mocked(toast.error).mock.calls.at(-1)![1] as unknown as { id: string; duration: number; action?: { label: string; onClick: (event: { preventDefault: () => void }) => void } };
+  const lastToast = () => vi.mocked(toast.error).mock.calls.at(-1)![1] as unknown as { id: string; duration: number; action?: { label: string; onClick: () => void } };
   const canSplit = (state: PersistenceState | undefined) => isTooLarge(state) && state.overflow !== undefined;
   const send = (id: string) => [addTurn(id, '新'.repeat(500)), {}, { backOut: true }] as const;
 
@@ -236,11 +304,13 @@ describe('存檔太大（413）', () => {
     expect(ids(result.current.getSession('s1'))).toEqual(ids(before));
     expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
     expect(said()).toEqual([tooLargeSaid('send')]);
-    expect(lastToast()).toMatchObject({ duration: Infinity, closeButton: true, action: { label: i18n.t('chat.split.action') } });
+    // 不會自己消失，所以不能擋在右下角的「傳送」上
+    expect(lastToast()).toMatchObject({ id: tooLargeToast('s1'), duration: Infinity, closeButton: true, position: 'top-center',
+      action: { label: i18n.t('chat.split.action') } });
 
-    const preventDefault = vi.fn();
-    await act(async () => { lastToast().action!.onClick({ preventDefault }); });
-    expect(preventDefault).toHaveBeenCalledOnce(); // 提示留到結果來換，不然結果那則會跟著被收掉
+    await act(async () => { lastToast().action!.onClick(); });
+    expect(gone(tooLargeToast('s1'))).toBe(true);
+    expect(gone(RESULT.id)).toBe(false); // 另一個編號：收掉「太大了」不會連結果一起收掉
     const [{ pending_bytes }] = splits();
     expect(pending_bytes).toBeGreaterThan(1_500); // 位元組，不是字數（500 個字）
     expect(pending_bytes).toBeLessThan(2_000);
@@ -323,6 +393,99 @@ describe('存檔太大（413）', () => {
     expect(result.current.getPersistence('s1')).toMatchObject({ status: 'saved' });
   });
 
+  // 切分途中斷線、或自己按「重新核對」：太大是確定的，不能變成「不知道存了沒有」，「切分」要一直按得到
+  const offline = async () => { throw new TypeError('offline'); };
+  const growReply = (current: Readonly<Session>): Session => {
+    const next = editReply(current);
+    treeOf(next).messages.n7.content = '改'.repeat(500);
+    return next;
+  };
+  it.each<[string, (list: ReturnType<typeof useSessionList>) => Promise<unknown>]>([
+    ['切分時斷線', list => { vi.mocked(fetchTouka).mockImplementation(offline); return list.splitSession('s1'); }],
+    ['伺服器說沒有確認、對話沒變', list => { server.split = async () => refused('SESSION_SAVE_FAILED'); return list.splitSession('s1'); }],
+    ['按重新核對', list => list.recheckSession('s1')],
+    ['斷線時按重新核對', list => { vi.mocked(fetchTouka).mockImplementation(offline); return list.recheckSession('s1'); }],
+  ])('修改太大停住之後，%s：「切分」還在，再按一次就存進去', async (_case, step) => {
+    const { result } = await mountFull();
+    const online = vi.mocked(fetchTouka).getMockImplementation()!;
+    await act(async () => { await result.current.updateSession('s1', growReply); });
+    const before = result.current.getPersistence('s1');
+    await act(async () => { await step(result.current); });
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
+    expect(result.current.getPersistence('s1')).toEqual(before);
+    expect(treeOf(result.current.getSession('s1')).messages.n7.content).toBe('改'.repeat(500));
+
+    vi.mocked(fetchTouka).mockImplementation(online);
+    server.split = doSplit;
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(treeOf(server.stored).messages.n7.content).toBe('改'.repeat(500));
+    expect(ids(server.stored)).toEqual(AFTER);
+    expect(result.current.getPersistence('s1')).toMatchObject({ status: 'saved' });
+  });
+
+  it('送出太大（沒有停住）之後斷線按重新核對：不會變成停住，小的一則照樣送得出去', async () => {
+    const { result } = await mountFull();
+    const online = vi.mocked(fetchTouka).getMockImplementation()!;
+    await act(async () => { await result.current.updateSession('s1', ...send('u8')); });
+    vi.mocked(fetchTouka).mockImplementation(offline);
+    await act(async () => { await result.current.recheckSession('s1'); });
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
+    vi.mocked(fetchTouka).mockImplementation(online);
+    await act(async () => { expect(await result.current.updateSession('s1', addTurn('u9', '好'), {}, { backOut: true })).toMatchObject({ status: 'saved' }); });
+  });
+
+  it('別的分頁已經切好、伺服器說不需要切：畫面跟上之後就不再說太大', async () => {
+    const { result } = await mountFull();
+    await act(async () => { await result.current.updateSession('s1', ...send('u8')); });
+    await doSplit();
+    server.split = async () => reply({ status: 'not_needed', moved_rounds: 0, kept_rounds: 2 });
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(ids(result.current.getSession('s1'))).toEqual(AFTER);
+    expect(result.current.getPersistence('s1')).toBeUndefined();
+    expect(said().at(-1)).toEqual(['info', i18n.t('chat.split.not_needed')]);
+  });
+
+  it('最近這一則自己就太大：不重新讀，也還是說太大', async () => {
+    const { result } = await mountFull();
+    await act(async () => { await result.current.updateSession('s1', growReply); });
+    vi.mocked(fetchTouka).mockClear();
+    server.split = async () => reply({ status: 'too_large', moved_rounds: 0, kept_rounds: 4 });
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(calls(/snapshot=true$/, 'GET')).toHaveLength(0);
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
+  });
+
+  it('改的是會被搬走的那一則：接不上就照實說，改的字還在畫面上，也不再叫人按「切分」', async () => {
+    const { result } = await mountFull();
+    const edit = (current: Readonly<Session>): Session => {
+      const messages = structuredClone(treeOf(current as Session));
+      messages.messages.n1.content = '改'.repeat(500);
+      return { ...current, messages };
+    };
+    await act(async () => { await result.current.updateSession('s1', edit); });
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.unsaved')]);
+    expect(treeOf(result.current.getSession('s1')).messages.n1.content).toBe('改'.repeat(500));
+    expect(ids(server.stored)).toEqual(AFTER);
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(false);
+    expect(result.current.canAdoptStored('s1')).toBe(true);
+  });
+
+  it('匯入同意覆蓋、整份太大：切的會是伺服器上原本那段，所以不給「切分」；也不給重試', async () => {
+    const { result } = await mountFull();
+    const stored = structuredClone(server.stored);
+    const imported = { ...server.stored, title: 'imported', messages: { messages: {
+      x1: { id: 'x1', role: 'user', content: '匯'.repeat(6_000), parentId: null, childrenIds: [] } }, currentId: 'x1' } } as unknown as Session;
+    await act(async () => { await result.current.syncSession(imported, {}, { overwrite: true }); });
+    expect(said()).toEqual([tooLargeSaid('import')]);
+    expect(lastToast()).toHaveProperty('action', undefined); // 要寫出來：同一個編號，不寫會留著上次的按鈕
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(false);
+    await act(async () => { await result.current.recheckSession('s1'); });
+    expect(result.current.canRetrySave('s1')).toBe(false);
+    expect(result.current.canAdoptStored('s1')).toBe(true);
+    expect(server.stored).toEqual(stored);
+  });
+
   it('匯入的新對話太大：只說存不進去，沒有「切分」', async () => {
     const { result } = await mountFull();
     vi.mocked(fetchTouka).mockImplementation(async (_proxy, url, options) =>
@@ -333,14 +496,27 @@ describe('存檔太大（413）', () => {
     expect(canSplit(result.current.getPersistence('s9'))).toBe(false);
   });
 
+  /** 「還差多少」：畫面上這份比伺服器現在那份大多少；算小了，下一次切分空出來的就不夠。 */
+  const missing = (page: Session) => bytes(sessionWritePayload(page)) - bytes(sessionWritePayload(server.stored));
+
+  it('別的分頁切過、接上去還是太大：還差多少從切過的那份算', async () => {
+    const { result } = await mountFull();
+    const page = addTurn('huge', '大'.repeat(9_000));
+    await doSplit();
+    await act(async () => { await result.current.updateSession('s1', page); });
+    expect(result.current.getPersistence('s1')).toMatchObject({ overflow: missing(page(server.stored)) });
+  });
+
   it('切了還是太大：照實說，內容還在畫面上，還可以再切', async () => {
     const { result } = await mountFull();
     await act(async () => { await result.current.updateSession('s1', addTurn('huge', '大'.repeat(9_000))); });
     await act(async () => { await result.current.splitSession('s1'); });
+    expect(result.current.getPersistence('s1')).toMatchObject({ overflow: missing(addTurn('huge', '大'.repeat(9_000))(server.stored)) });
+    expect(vi.mocked(toast.dismiss).mock.invocationCallOrder.at(-1)).toBeGreaterThan(vi.mocked(toast.error).mock.invocationCallOrder.at(-1)!); // 重試又說的「太大了」收掉，只留結果
     expect(ids(server.stored)).toEqual(AFTER);
     expect(ids(result.current.getSession('s1'))).toContain('huge');
     expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
-    expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.unsaved')]);
+    expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.still_too_large')]);
   });
 
   it('別的分頁已經切過：送出照樣接上去存好，不說太大', async () => {
