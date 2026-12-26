@@ -1116,6 +1116,16 @@ def test_an_internet_report_touka_cannot_read_is_refused(
     assert client.get(FOLDERS_URL).json()["folders"][0]["network"] is None
 
 
+def test_the_internet_report_always_says_what_is_being_set(client: TestClient) -> None:
+    """沒寫 ``workspace`` 不能當成「沒有在做」（ADR-0383）."""
+    token = _pair(client)
+    report = _network_report()
+    del report["workspace"]
+    answer = client.post(NETWORK_URL, json=report, headers={HEADER: token})
+    assert answer.status_code == 422
+    assert _send_network(client, token, workspace=None).status_code == 200
+
+
 # --- 設定頁縮小名單（ADR-0330 2b） ---
 
 REVOKE_URL = "/v1/local-bridge/folders/revoke"
