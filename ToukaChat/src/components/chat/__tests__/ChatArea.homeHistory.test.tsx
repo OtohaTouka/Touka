@@ -334,8 +334,8 @@ describe('同一則剪掉之前和之後', () => {
 
 describe('細線與只有文字的說明', () => {
   it.each([
-    ['家', HOME, '這裡以前整理過了，Alice要細節會自己翻 · 這裡以前只能看'],
-    ['以前的家（整段都只能看）', OLD_HOME, '這裡以前整理過了，Alice要細節會自己翻'],
+    ['家', HOME, '這條線以上整理過了，Alice要細節會自己翻 · 線以上只能看'],
+    ['以前的家（整段都只能看）', OLD_HOME, '這條線以上整理過了，Alice要細節會自己翻'],
   ])('%s：畫在最後一則較早的下緣，只有一條', (_name, session, said) => {
     const history = chain(EVERYTHING);
     const show = open(session, history);

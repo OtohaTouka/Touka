@@ -59,11 +59,13 @@ describe('往上滑才拿到的', () => {
   });
 
   it.each([
-    ['一般', {}, 'h-8', 'pb-8'], ['緊湊', { compact: true }, 'h-4', 'pb-4'],
-  ])('%s：細線浮在原有的留白裡，這一列的高度不變', (_name, props, height, room) => {
+    ['一般', {}, ['bottom-0', 'h-8'], 'pb-8'],
+    ['緊湊', { compact: true }, ['bottom-1', 'h-4'], 'pb-4'], // 往上一點，才不會黏住下一則
+    ['IDE', { isIDE: true }, ['bottom-0', 'h-4'], 'pb-2'], // 留白只有一半，再往上會壓到上一則的按鈕
+  ])('%s：細線浮在原有的留白裡，這一列的高度不變', (_name, props, place, room) => {
     const frame = draw({ past: past(true), ...props });
     const holder = screen.getByTestId('line').parentElement!;
-    expect(holder).toHaveClass('absolute', 'bottom-0', height);
+    expect(holder).toHaveClass('absolute', ...place);
     expect(frame).toHaveClass('relative', room);
     expect([...frame.children].filter(child => !child.classList.contains('absolute')).map(child => child.tagName))
       .toEqual(['ARTICLE', 'P', 'P']);

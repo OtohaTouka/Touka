@@ -40,7 +40,7 @@ export function MessageFrame({ past, below, divider, isIDE, compact, children }:
       )}
       {/* 放在原有的留白裡，不讓這一列變高：剛好在剪的那一刻，正在看的位置才不會動 */}
       {past && !below && (
-        <div className={cn("absolute inset-x-6 bottom-0 flex items-center", isIDE || compact ? "h-4" : "h-8")}>{divider}</div>
+        <div className={cn("absolute inset-x-6 flex items-center", compact ? "bottom-1 h-4" : isIDE ? "bottom-0 h-4" : "bottom-0 h-8")}>{divider}</div>
       )}
     </div>
   );

@@ -2541,16 +2541,16 @@
     },
     "incognito_hook_notice": "An administrator has set up hooks: this incognito chat is also sent to them, and whether it is kept depends on the administrator's setup.",
     "history_divider": {
-      "tidied_by": "Tidied up before this point; {{name}} looks up details when needed",
-      "tidied": "Tidied up before this point"
+      "tidied_by": "Tidied up above this line; {{name}} looks up details when needed",
+      "tidied": "Tidied up above this line"
     },
     "earlier": {
-      "read_only": "Anything earlier is view-only",
+      "read_only": "View-only above this line",
       "text_only": "From here up only the text was kept; images and tool steps were not saved back then",
       "nothing_left": "This message only had images, attachments or tool steps, which were not saved back then",
       "failed": "Couldn't get the earlier messages.",
       "retry": "Try again",
-      "loaded": "{{count}} earlier messages loaded above"
+      "loaded": "Earlier messages loaded above: {{count}}"
     },
     "message_nav": {
       "label": "Message navigation",

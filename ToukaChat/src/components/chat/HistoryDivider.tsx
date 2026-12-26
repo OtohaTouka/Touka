@@ -11,7 +11,7 @@ interface HistoryDividerProps {
   className?: string;
 }
 
-/** 對話整理過的位置留的細線：這裡以前的，模型這一輪已經沒有原文。只有一行高，太長就截短。 */
+/** 對話整理過的位置留的細線：線以上的，模型這一輪已經沒有原文。只有一行高，太長就截短。 */
 export function HistoryDivider({ name, hint, className }: HistoryDividerProps) {
   const { t } = useTranslation();
   const text = name ? t('chat.history_divider.tidied_by', { name }) : t('chat.history_divider.tidied');

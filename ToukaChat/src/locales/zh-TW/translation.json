@@ -2532,11 +2532,11 @@
     },
     "incognito_hook_notice": "管理員設定了 Hook：這段無痕對話的內容也會交給 Hook，會不會留存由管理員的設定決定。",
     "history_divider": {
-      "tidied_by": "這裡以前整理過了，{{name}}要細節會自己翻",
-      "tidied": "這裡以前整理過了"
+      "tidied_by": "這條線以上整理過了，{{name}}要細節會自己翻",
+      "tidied": "這條線以上整理過了"
     },
     "earlier": {
-      "read_only": "這裡以前只能看",
+      "read_only": "線以上只能看",
       "text_only": "從這裡往上只留下文字，圖片和工具步驟當時沒有存",
       "nothing_left": "這則只有圖片、附件或工具步驟，當時沒有存下來",
       "failed": "較早的訊息沒有拿到。",
