@@ -315,7 +315,7 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - `SystemStatusContext` 把 `/v1/memory` 的 `memory_notices` 當選填欄位解析成 `memoryNotices`：不是陣列、項目格式不對就略過，看不懂的等級當資訊級，`count` 不合法就丟掉。不改變上一節的 hybrid／standalone／degraded 判斷，降級時提示照留。型別 `MemoryNotice` 在前端自己宣告（端點沒有 openapi 回應模型）。
 - `MemoryNoticeBar`（右側欄降級橫幅下方）依代碼查翻譯 key，看不懂的代碼不顯示；`info` 平靜顯示（`role="status"`），`warning` 和降級橫幅同色（`role="alert"`）。有警告級提示時，左側 `SidebarIdentity` 顯示帶 `aria-label` 與 tooltip 的警告標記，讓右側欄收起時也看得到；判斷只在 `lib/memoryNotices.ts` 的 `hasMemoryWarning()`。
 - 設定頁舊對話同步（`useLegacySync`）只在 HTTP 成功且 `status == "success"` 時顯示同步成功；失敗顯示錯誤並重抓統計，讀統計失敗也顯示錯誤。統計的 Arch 是已處理紀錄數、Pending 是還沒處理的 JSON 數（ADR-0264：同步不搬檔）。
-- 「切分存入舊對話」（`useSessionActions.handleSplitExport`）：送整則訊息（只去掉 `childrenIds`、加記號 `archived_whole: true`，圖片與工具步驟都在），端點直接歸檔進該靈魂的舊對話庫，回應不含路徑；成功才把前段剪掉（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
+- 「切分存入舊對話」（`useSessionActions.handleSplitExport`）：送整則訊息（只去掉 `childrenIds`、加記號 `archived_whole: true` 與 `archived_cut: 'split'`，圖片與工具步驟都在），端點直接歸檔進該靈魂的舊對話庫，回應不含路徑；成功才把前段剪掉（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
 - 端點行為見 [PROXY_INTERFACE](PROXY_INTERFACE.md) §1.10b 與「Legacy 統計端點」一節。
 
 ## 首次設定警告（ADR-0053，2026-10-23 補記）
@@ -361,9 +361,9 @@ user full 成功才送模型。只有同 generation typed terminal 能證生成�
 改成只送最近幾輪之前要先改後端 SoulLayer，否則家對話會失去前文（2026-10-29）。
 full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對；同內容才 saved，不同保留 conflict。
 確認 failed 且取得新 revision、而且存檔和失敗那次存檔的底對得上（沒人寫過）時，才可按「僅重試保存」單送一次 POST，不重送模型／工具。底：一般保存與沒寫進後端的回覆比最後確認的內容（只比重試會送出的欄位）；後端已存回覆文字版的比版本號；判斷不了一律不准（ADR-0313）。對不上時改給「改用存檔內容」：確認後重讀存檔換上，捨棄這一頁沒存進去的修改，再重新載入這段對話。
-保存因版本舊被擋時讀一次存檔：形狀是剪裁造成的（`trim_graft.ts` 的 `graftOntoTrim`），以剪過的存檔為底接上這一頁的改動、存一次，不跳提示；剪掉的前段與摘要以存檔為準，這一頁刪掉或切分掉的不寫回去。一般保存、回覆收尾、「僅重試保存」都這樣接；只接一次，接不上照舊提示（ADR-0302）。
+保存因版本舊被擋時讀一次存檔：形狀是剪裁造成的（`trim_graft.ts` 的 `graftOntoTrim`），以剪過的存檔為底接上這一頁的改動、存一次，不跳提示；剪掉的前段與分支、摘要以存檔為準，這一頁刪掉或切分掉的不寫回去。剪裁會留下掛在保留範圍底下的分支（ADR-0264 修訂）：這一頁本來就有、內容與上一則都沒變、往上走得到留下的主幹，才算剪裁留下的。一般保存、回覆收尾、「僅重試保存」都這樣接；只接一次，接不上照舊提示（ADR-0302）。
 **家對話剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）**：只有 `is_home`、`is_old_home` 的對話會問，其他對話不多一個請求、畫面不變。
-- 資料：`hooks/useEarlierMessages.ts`，離清單頂端 `LOAD_WITHIN`（5）則以內拿一頁（端點見 [PROXY_INTERFACE](PROXY_INTERFACE.md)），失敗後要按「再試一次」或離開頂端再回來才會再問；換對話、帳號、後端後才回來的丟掉。怎麼接是純函式 `lib/chat/earlierMessages.ts`：`followTree`（開著的對話剛好被剪：被剪的那幾則從手上這一份留下來；中間剪了不只一次、接不上就清掉重拿）、`addPage`（同一則只留一份）、`displayTree`（只給顯示的樹，把較早的接在對話的根上面）。
+- 資料：`hooks/useEarlierMessages.ts`，離清單頂端 `LOAD_WITHIN`（5）則以內拿一頁（端點見 [PROXY_INTERFACE](PROXY_INTERFACE.md)），失敗後要按「再試一次」或離開頂端再回來才會再問；換對話、帳號、後端後才回來的丟掉。怎麼接是純函式 `lib/chat/earlierMessages.ts`：`followTree`（開著的對話剛好被剪：新的第一則在畫面目前那條線上，就把它前面那幾則從手上這一份留下來；只看那條線，不看樹裡有沒有，剪裁留下的分支也在樹裡；中間剪了不只一次、接不上就清掉重拿）、`addPage`（同一則只留一份）、`displayTree`（只給顯示的樹，把較早的接在對話的根上面）。
 - 界線：拿到的只在這個 hook 的狀態，**不可以放進 `history`**：存檔、送出、用量表（`ContextMeter`）、`countRounds`、成品區、`lastMessage` 一律照舊看 `history`／`linearMessages`。清單、訊息導覽列、捲動用 `earlier.items`，畫訊息用 `earlier.tree`。
 - 捲動：家對話的清單 `Header` 要是空的（`NoHeader`，模組層級的固定元件），橫幅 `ConversationBanners` 放在清單上方；頂端有東西時往上載入會閃一格。`firstItemIndex` 從 1,000,000 往下減、換對話不歸零（歸零時清單會整片空白）；`rangeChanged` 與 `itemContent` 給的索引要扣掉它，`scrollToIndex` 用從 0 開始的索引。`skipAnimationFrameInResizeObserver` 不可以拿掉。自動捲到底看 `earlier.scrollKey`：一般對話是則數，家對話是則數和最後一則都換了才變。
 - 畫法：每一則包在 `MessageFrame`。較早的一律 `readOnly`，步驟先過 `endedStep`；會讓讀屏馬上唸的標示用 `useLiveRole('alert'|'status')` 給 `role`（`PastMessageContext`），新加這類提示也要用它。細線 `HistoryDivider` 只吃 `name`、`hint`，畫在最後一則較早的下緣、原有的留白裡，不可以讓那一列變高；`whole: false` 的在交界寫「只留下文字」，什麼都沒留下的寫一行說明。`EarlierStatus` 說拿到幾則、拿不到時在清單下緣給「再試一次」。

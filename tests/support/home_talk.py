@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, create_autospec, patch
 
-from memory_server.services import legacy_store
+from memory_server.services.legacy_store import base_message_id
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.manager import MemoryManager
 from src.models.session_persistence import SavedResult, UnknownResult
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
+    from src.utils.tree_cut import TreeCut
 
 HOME = "home"
 INTERJECTED = {
@@ -47,10 +49,15 @@ def real_legacy_service(directory: Path, monkeypatch: pytest.MonkeyPatch) -> Leg
     return service
 
 
-def _text_only(session_id: str, title: str, messages: list[dict], identity: Any) -> list[dict]:
-    """PR 393 之前剪裁存的樣子：只有文字，不記上一則."""
-    kept = [{key: m.get(key) for key in ("id", "role", "content", "timestamp")} for m in messages]
-    return [{"id": session_id, "title": title, "agent_id": identity.agent_id, "messages": kept}]
+def _old_archive_cut(
+    identity: Any, session: dict[str, Any], cut: TreeCut, *, how: str, label: str
+) -> tuple[int, int]:
+    """PR 393 之前剪裁存的樣子：只有走過的那條、只有文字，不記上一則."""
+    keys = ("id", "role", "content", "timestamp")
+    kept = [{key: node.get(key) for key in keys} for node in cut.trunk]
+    payload = [{"id": session["id"], "title": session["title"], "messages": kept}]
+    service = sliding.get_manager().get_legacy_sync_service()
+    return service.archive_payload(identity, payload, label), 0
 
 
 class _Saved:
@@ -132,6 +139,15 @@ class HomeTalk:
         self._second.add(name)
         self._again = True
 
+    def switch(self, name: str) -> None:
+        """用版本箭頭切到 ``name`` 那一版：從它往下，每一則都停在第一個版本（畫面的走法）."""
+        nodes = self.tree["messages"]
+        above = nodes[name]["parentId"]
+        self.line = [*self.line[: self.line.index(above) + 1 if above else 0], name]
+        while below := nodes[self.line[-1]].get("childrenIds"):
+            self.line.append(below[0])
+        self.tree["currentId"] = self.line[-1]
+
     def slip_in(self, name: str, question: str, **fields: Any) -> None:
         """這一則的回覆晚到，後面已經有訊息：照後端的做法插在中間（ADR-0372）."""
         at, current = self.line.index(question) + 1, self.tree["currentId"]
@@ -159,12 +175,12 @@ class HomeTalk:
             stack.enter_context(patch.object(sliding, "session_service", _Saved(self, saved)))
             stack.enter_context(patch.object(sliding, "get_home_window", return_value=10))
             if text_only:
-                stack.enter_context(
-                    patch.object(service, "_format_legacy_export", side_effect=_text_only)
-                )
-            known = self._rows()
+                line_only = functools.partial(sliding.cut_tree, keep_branches=False)
+                stack.enter_context(patch.object(sliding, "archive_cut", _old_archive_cut))
+                stack.enter_context(patch.object(sliding, "cut_tree", line_only))
+            known = self.archived()
             trimmed = await service._check_and_trim_inner(A, HOME)
-        added = self._rows() - known
+        added = self.archived() - known
         self.stored |= added & set(before)
         if trimmed:
             kept = len(TreeMessageManager.get_linear_path(self.tree))
@@ -186,12 +202,9 @@ class HomeTalk:
 
     # --- 看 ---
 
-    def _rows(self) -> set[str]:
-        if not self.store._db_exists():
-            return set()
-        with contextlib.closing(legacy_store.sqlite3.connect(self.store.db_path)) as conn:
-            rows = conn.execute("SELECT id FROM messages WHERE session_id = ?", (HOME,))
-            return {row_id for (row_id,) in rows}
+    def archived(self, session_id: str = HOME) -> set[str]:
+        """舊對話庫裡這個對話編號底下的每一則；另存的版本算同一則."""
+        return {base_message_id(row) for row, _, _ in self.store.session_links(session_id)}
 
     def trunk(self) -> list[str]:
         """畫面往上滑會看到的列編號，由新到舊."""

@@ -4,8 +4,8 @@
 - 日期：2026-11-06
 - 決策者：維護者
 - 修訂：2026-12-26：剪掉的往上滑還看得到，取代「取捨與影響」第一條，見文末。
-- 修訂：ADR-0319（2026-11-17，PR 2）：後端文字版存檔帶工具步驟，沒有文字但有步驟的一輪也存（原本略過、回 `no_text`），畫面的收尾保存照舊整個覆蓋。ADR-0313（2026-11-15）：接不上剪裁、存檔又有別人的內容時，「僅重試保存」不再整棵寫回，改給「改用存檔內容」。
-- 相關：ADR-0231（對話保存的版本與恢復，本 ADR 修訂它的第 6、8、10 點）、ADR-0092（滑動視窗剪裁）、ADR-0301（家標記不算進版本）、ADR-0276（換綁靈魂）、ADR-0295（實際驗證）。修訂的部分：ADR-0264（存整則）、ADR-0305（前情）、ADR-0307（換家存整棵樹）、ADR-0372（晚到的回覆插在中間）。
+- 修訂：ADR-0264（2026-12-26 修訂）：剪裁留下掛在保留範圍底下的分支，決定 3 的形狀與接法跟著改。ADR-0319（2026-11-17，PR 2）：後端文字版存檔帶工具步驟，沒有文字但有步驟的一輪也存（原本略過、回 `no_text`），畫面的收尾保存照舊整個覆蓋。ADR-0313（2026-11-15）：接不上剪裁、存檔又有別人的內容時，「僅重試保存」不再整棵寫回，改給「改用存檔內容」。
+- 相關：ADR-0231（對話保存的版本與恢復，本 ADR 修訂它的第 6、8、10 點）、ADR-0092（滑動視窗剪裁）、ADR-0301（家標記不算進版本）、ADR-0276（換綁靈魂）、ADR-0295（實際驗證）。修訂的部分：ADR-0264（存整則、沒走的分支另外放）、ADR-0305（前情）、ADR-0307（換家存整棵樹）、ADR-0372（晚到的回覆插在中間）。
 - 影響範圍：`ToukaProxy/src/services/chat_trim_wait.py`・`src/services/dispatcher.py`・`src/services/sliding_window_service.py`・`src/services/stream_buffer_service.py`・`src/routers/ui_sessions.py`＋`ToukaChat/src/lib/trim_graft.ts`・`src/lib/providers/SessionListProvider.tsx`＋`tests/fixtures/sliding_window_trim.json`。修訂的部分：`ToukaProxy/src/routers/earlier_messages.py`・`src/services/earlier_messages.py`・`src/models/earlier_messages.py`・`src/utils/interjection_notes.py`・`src/utils/async_db.py`＋`ToukaMemory/src/memory_server/services/legacy_store.py`＋`ToukaChat/src/hooks/useEarlierMessages.ts`・`src/hooks/useMessageNavigation.ts`・`src/lib/chat/earlierMessages.ts`・`src/components/chat/`（`ChatArea.tsx`・`MessageFrame.tsx`・`HistoryDivider.tsx`・`EarlierStatus.tsx`・`ConversationBanners.tsx`・`PastMessageContext.ts`）。
 
 ## 背景
@@ -30,7 +30,7 @@
    心跳那個觸發點不帶放棄條件，照舊。
 3. **畫面：被擋時接在剪過的存檔上。** 存檔因為版本舊被擋（`failed`）時讀一次存檔，用 `graftOntoTrim` 判斷是不是剪裁造成的。是的話，以剪過的存檔為底接上這一頁的改動，存一次，不跳提示。只接一次；接完再被擋，照舊提示。一般保存、回覆收尾、「僅重試保存」用同一套接法；接不上時，存檔沒人動過才准「僅重試保存」整棵寫回，否則改給「改用存檔內容」（ADR-0313）。
    - **算剪裁造成的**，看形狀，要全部符合：
-     - 存檔只有一條主幹，第一則沒有 parentId。
+     - 存檔主幹的第一則沒有 parentId。主幹以外的每一則都是留下的分支：本機確認過的本來就有，內容與上一則都沒變，往上走得到主幹。
      - 主幹是本機確認過的主幹的後段：除了上下連結，節點內容都相同。
      - 其他欄位（標題、靈魂、模式等）沒變，而且至少剪掉一則。
      - 逾時那條路剪的是文字版：存檔最後多一則「本機確認過的還沒有、本機有」的助理回覆，也算。
@@ -39,14 +39,14 @@
    - **接法：**
      - 結果只有兩種節點：存檔留下、這一頁也還留著的；這一頁新增、祖先在結果裡接得上的。這一頁刪掉或切分掉的不寫回去。
      - 內容與上層以這一頁為準（上一則不在結果裡，這則就成了第一則），下層只留結果裡有的。
-     - 下列情況照舊提示：本機改過的節點已被剪掉或丟掉（含在底下接新的一則）；新節點接在被剪的範圍或主幹外的分支上；目前所在的那一則不在結果裡；樹讀不懂（讀的時候出錯）。
-     - 剪掉的前段、主幹外的分支與摘要，一律以存檔為準。
-   - **兩邊用同一份樹的範例：** 判斷用的樹形狀由後端真的剪裁函式驗過（`tests/fixtures/sliding_window_trim.json`；pytest 確認它就是 `_rebuild_tree` 的輸出，vitest 讀它），兩邊不會各寫各的、漸漸對不上。
+     - 下列情況照舊提示：本機改過的節點已被剪掉或丟掉（含在底下接新的一則）；新節點接在被剪掉的主幹或分支上；目前所在的那一則不在結果裡；樹讀不懂（讀的時候出錯）。
+     - 剪掉的前段與分支、摘要，一律以存檔為準。
+   - **兩邊用同一份樹的範例：** 判斷用的樹形狀由後端真的剪裁函式驗過（`tests/fixtures/sliding_window_trim.json`；pytest 確認它就是 `cut_tree` 的輸出，vitest 讀它），兩邊不會各寫各的、漸漸對不上。
 
 ## 取捨與影響
 
 - ~~剪裁生效後，開著的對話上方的舊訊息，在下一次保存後會從畫面消失（Owner 2026-11-06 同意）。~~ 2026-12-26 起往上滑還看得到，見文末的修訂。靈魂靠摘要記得前面的內容。
-- 剪裁本來就會丟掉保留範圍裡主幹外的分支，而且不歸檔（既有行為）。以前畫面會跳提示，現在默默接受。
+- 剪裁會留下掛在保留範圍底下的分支，剪掉的分支進舊對話庫（ADR-0264，2026-12-26 修訂；在那之前直接丟掉）。留下的第一則的其他版本掛在被剪掉的那則底下，會一起搬走，畫面上那一則的版本箭頭會消失。
 - 接法偏保守：剪裁之後在這一頁刪掉被剪範圍裡的一條旁支，也算改過被剪掉的那則，照舊提示；這時只能改用存檔內容（ADR-0313），這一頁刪掉的旁支不會寫回。很少見，不會丟內容。
 - 寫摘要的那幾秒內剛好送出下一則時，那次摘要還是白花（存回前查到就放棄）。
 - 家對話的每一輪網頁回覆，多一次讀檔（開始等之前）；畫面保存被擋時，也多一次讀檔。
@@ -58,7 +58,7 @@
 - pytest：
   - `test_sliding_window_chat_trigger.py`：等到收尾保存才剪、保留富版；逾時照剪；開始等之前已存不會漏；新的一輪取代舊的，舊的不會叫醒新的；不是家或讀檔出錯也清掉等待者；三種放棄條件；寫摘要前與存回前再查；輸掉兩次不重複歸檔。
   - `test_dispatcher_resumable.py`：送出終態前就已登記。
-  - `test_sliding_window_service.py`：共用範例就是後端的輸出。
+  - `test_tree_cut.py`：共用範例就是後端的輸出。
 - vitest：`src/lib/__tests__/trim_graft.test.ts`、`src/lib/providers/__tests__/SessionListProvider.trimGraft.test.tsx`。
 - 實際驗證（`hooks-lifecycle.spec.ts`）：三條「剪裁（聊天）」驗存檔真的變短、摘要只叫一次模型、下一則不用恢復；收尾保存拖慢在上限內與超過上限各一條。
 

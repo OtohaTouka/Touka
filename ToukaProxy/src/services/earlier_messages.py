@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 PAGE_MAX_MESSAGES: Final = 30
 PAGE_MAX_BYTES: Final = 2_000_000  # 一則圖片可以有好幾 MB：到了就停，剩下的下一頁再拿
 # 只有存檔時才有意義的欄位；childrenIds 是匯入的檔案帶來的，指的是當時的樹
-_ARCHIVE_ONLY = frozenset({"archived_whole", "version_of", "childrenIds"})
+_ARCHIVE_ONLY = frozenset({"archived_whole", "archived_cut", "version_of", "childrenIds"})
 
 
 class _Stored:

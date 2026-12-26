@@ -311,6 +311,32 @@ async def test_ref_survives_archiving_under_a_taken_id(
     assert stored_id.startswith("m0~v")
 
 
+async def test_ref_survives_moving_out_as_a_version_that_was_not_taken(
+    conversation_db: ConversationDB,
+) -> None:
+    """A trim files branches under ``~branches``: the ref a soul noted earlier still reads it."""
+    await conversation_db.ui("chat", LONG)
+    ref = _shown_ref(await search())
+    await conversation_db.execute("DELETE FROM user_sessions WHERE id = ?", ("chat",))
+    message = {"id": "m0", "role": "user", "content": LONG, "timestamp": DAY,
+               "archived_whole": True, "archived_cut": "trim"}
+    service = conversation_db.manager.get_legacy_sync_service()
+    title = "（沒走的版本）" + "很長的標題" * 20  # 列表只顯示前 80 字，記號放前面才不會被截掉
+    branches = {"id": "chat~branches", "title": title, "messages": [message]}
+    assert service.archive_payload(A, [branches], "x.json") == 1
+
+    listing = await search(query="secret")
+    success(listing, 1)
+    assert "對話「（沒走的版本）很長的標題" in listing and "archived_cut" not in listing
+    assert _shown_ref(listing) == ref
+    assert _text(await search(message_ref=ref)) == LONG
+
+    # it became the main line later: two rows with the same words share the ref, and it still reads
+    trunk = {"id": "chat", "title": "標題", "messages": [message]}
+    assert service.archive_payload(A, [trunk], "y.json") == 1
+    assert _text(await search(message_ref=ref)) == LONG
+
+
 async def test_archived_older_text_reads_back_as_the_search_showed_it(
     conversation_db: ConversationDB,
 ) -> None:

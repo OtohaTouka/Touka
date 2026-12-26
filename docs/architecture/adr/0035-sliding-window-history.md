@@ -41,7 +41,7 @@
 | 元件 | 位置 | 職責 |
 |------|------|------|
 | `SlidingWindowConfig` | `ToukaProxy/src/models/sliding_window.py` | PolicyAsCode 設定模型（enabled, keep_rounds, upper_limit_rounds） |
-| `SlidingWindowService` | `ToukaProxy/src/services/sliding_window_service.py` | 純邏輯服務：count、should_trim、compute_split、check_and_trim |
+| `SlidingWindowService` | `ToukaProxy/src/services/sliding_window_service.py` | 純邏輯服務：count、should_trim、compute_split（2026-12-26 移除）、check_and_trim |
 | `sliding_window.json` | `ToukaProxy/config/sliding_window.json` | SSOT 設定物理來源（預設 disabled） |
 | PostHeartbeat hook | `ToukaProxy/src/routers/heartbeat.py` | `_process_heartbeat_loop` finally 區塊呼叫 |
 | `GET/POST /v1/system/sliding_window` | `ToukaProxy/src/routers/system.py` | 前端讀寫設定（GET: 已認證；POST: admin only） |

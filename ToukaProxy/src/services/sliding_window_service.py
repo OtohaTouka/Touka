@@ -14,7 +14,7 @@
 - soul_prelude_service／soul_prelude_merge — 剪下的寫進前情、剪完合併（ADR-0305）
 - LegacySyncService — 剪下的對話直接歸檔進舊對話庫（``legacy/`` 受保護，不寫中繼 JSON 檔）
 - session_service   — 讀寫 SQLite ui_sessions.db
-- TreeMessageManager — 線性路徑還原與樹狀結構重建
+- TreeMessageManager — 線性路徑還原；tree_cut — 剪掉哪些、留下的樹
 """
 
 from __future__ import annotations
@@ -24,8 +24,9 @@ import functools
 import json
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
+from memory_server.models.conversation_search import BRANCHES_SUFFIX
 from memory_server.tools import get_manager
 
 from src.core.exceptions import ErrorCode, ToukaException
@@ -47,12 +48,14 @@ from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.token_estimator import estimate_messages_tokens
 from src.utils.tool_records import annotate_history
+from src.utils.tree_cut import cut_tree
 
 if TYPE_CHECKING:
     import aiosqlite
 
     from src.models.sliding_window import SlidingWindowConfig
     from src.utils.soul_prelude_db import PreludeSegment
+    from src.utils.tree_cut import TreeCut
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +63,31 @@ logger = logging.getLogger(__name__)
 type Abandon = Callable[[dict[str, Any] | None], bool]
 
 
-def _archive(
-    identity: AgentIdentity, payload: list[dict[str, Any]], label: str
+def archive_cut(
+    identity: AgentIdentity,
+    session: dict[str, Any],
+    cut: TreeCut,
+    *,
+    how: Literal["trim", "split"],
+    label: str,
 ) -> tuple[int, int]:
-    """歸檔並算這批有多少位元組；圖片可能很大，兩件都在工作執行緒做."""
+    """剪掉的主線與沒走的分支一次歸檔，回則數與位元組；圖片可能很大，要在工作執行緒呼叫.
+
+    該有幾則從樹算，不從送去的那批算：切的時候漏了、存的時候少了都對不上，丟例外，呼叫端不能剪。
+    """
+    title = session.get("title", "sliding_window_export")
+    parts = (
+        (session["id"], title, cut.trunk),
+        (session["id"] + BRANCHES_SUFFIX, f"（沒走的版本）{title or ''}", cut.branches),
+    )
+    payload = [
+        {"id": part_id, "title": name, "messages": [archived_node(node, how) for node in nodes]}
+        for part_id, name, nodes in parts
+        if nodes
+    ]
     archived = get_manager().get_legacy_sync_service().archive_payload(identity, payload, label)
+    if archived != len(session["messages"]["messages"]) - len(cut.kept["messages"]):
+        raise ToukaException(ErrorCode.SYSTEM_ERROR)
     size = len(json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8", "replace"))
     return archived, size
 
@@ -114,51 +137,6 @@ class SlidingWindowService:
         if not config.enabled:
             return False
         return usage_pct >= config.trigger_pct
-
-    def compute_split(
-        self,
-        messages: list[dict[str, Any]],
-        keep_rounds: int,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """計算剪斷分割點，回傳 (legacy_messages, kept_messages)。
-
-        分割點保證在完整 pair 邊界：不切斷 user+assistant 對。
-        kept_messages[0].parentId 重設為 None（重定錨）。
-
-        若來回數不超過 keep_rounds，legacy 回傳空列表。
-        """
-        pairs: list[tuple[int, int]] = []
-        i = 0
-        while i < len(messages):
-            if messages[i].get("role") == "user":
-                j = i + 1
-                while j < len(messages) and messages[j].get("role") not in (
-                    "user",
-                    "assistant",
-                ):
-                    j += 1
-                if j < len(messages) and messages[j].get("role") == "assistant":
-                    pairs.append((i, j))
-                    i = j + 1
-                else:
-                    i += 1
-            else:
-                i += 1
-
-        if len(pairs) <= keep_rounds:
-            return ([], list(messages))
-
-        trim_pairs = len(pairs) - keep_rounds
-        split_idx = pairs[trim_pairs][0]  # 第一個保留 pair 的 user 訊息索引
-
-        legacy = list(messages[:split_idx])
-        kept = [dict(m) for m in messages[split_idx:]]
-
-        # 重定錨：切斷與 legacy 的父子關係
-        if kept:
-            kept[0]["parentId"] = None
-
-        return (legacy, kept)
 
     # ── Token-based split (ADR-0092 Phase C) ─────────────────────────────────
 
@@ -271,55 +249,6 @@ class SlidingWindowService:
         prev = self._last_seen_model.get(session_id)
         self._last_seen_model[session_id] = model
         return prev is not None and bool(model) and prev != model
-
-    # ── Tree reconstruction ─────────────────────────────────────────────────
-
-    @staticmethod
-    def _rebuild_tree(messages: list[dict[str, Any]]) -> dict[str, Any]:
-        """將線性訊息列表重建為 TreeHistory 字典格式。
-
-        重建後的樹只含線性主幹，適合存入 ui_sessions.db。
-        """
-        if not messages:
-            return TreeMessageManager.create_empty_tree()
-
-        tree_msgs: dict[str, dict[str, Any]] = {}
-        for i, msg in enumerate(messages):
-            node = dict(msg)
-            # 修正 parentId 鏈（以免舊 id 指向已刪除節點）
-            node["parentId"] = messages[i - 1]["id"] if i > 0 else None
-            # childrenIds：供前端導覽用
-            if i < len(messages) - 1:
-                node["childrenIds"] = [messages[i + 1]["id"]]
-            else:
-                node["childrenIds"] = []
-            tree_msgs[node["id"]] = node
-
-        return {
-            "messages": tree_msgs,
-            "currentId": messages[-1]["id"],
-        }
-
-    # ── Legacy export format ────────────────────────────────────────────────
-
-    @staticmethod
-    def _format_legacy_export(
-        session_id: str,
-        title: str,
-        messages: list[dict[str, Any]],
-        identity: AgentIdentity,
-    ) -> list[dict[str, Any]]:
-        """將線性訊息格式化為 LegacySyncService 可識別的 JSON 結構。"""
-        agent_id = identity.agent_id
-        return [
-            {
-                "id": session_id,
-                "title": title,
-                "agent_id": agent_id,
-                "exported_at": int(get_current_epoch()),
-                "messages": [archived_node(m) for m in messages],
-            }
-        ]
 
     # ── Main entry point ────────────────────────────────────────────────────
 
@@ -455,7 +384,7 @@ class SlidingWindowService:
         )
 
         # ── 3. 計算分割點（剪到 token 地板）────────────────────────────────
-        legacy_msgs, kept_msgs = self.compute_split_by_tokens(
+        legacy_msgs, _ = self.compute_split_by_tokens(
             linear, model, window, config, current_total, sent
         )
         if not legacy_msgs:
@@ -470,14 +399,11 @@ class SlidingWindowService:
 
         # ── 4. ACID-A: 歸檔進舊對話庫（先於 session 更新；失敗就不剪）──────
         label = f"{agent_id}_sw_{int(get_current_epoch())}.json"
-        export_data = self._format_legacy_export(
-            session_id,
-            session.get("title", "sliding_window_export"),
-            legacy_msgs,
-            identity,
-        )
         try:
-            archived, size = await asyncio.to_thread(_archive, identity, export_data, label)
+            cut = cut_tree(raw_messages, len(legacy_msgs))
+            archived, size = await asyncio.to_thread(
+                archive_cut, identity, session, cut, how="trim", label=label
+            )
             logger.info(
                 "SlidingWindow: archived %d msgs (%d bytes) as %s", archived, size, label
             )
@@ -486,9 +412,6 @@ class SlidingWindowService:
                 "SlidingWindow: ACID-A failed — legacy archive error for %s. Session unchanged.",
                 session_id,
             )
-            return False
-        if not archived:  # 沒歸檔到任何訊息就不剪，剪了會直接遺失
-            logger.error("SlidingWindow: nothing archived for %s. Session unchanged.", session_id)
             return False
 
         # ── ACID-S: 摘要（best-effort、不進關鍵路徑；失敗→None→降級成一行來源註記）──
@@ -515,13 +438,12 @@ class SlidingWindowService:
         # ── 5. ACID-B: 更新 Session（只在 legacy 確認寫入後）；前情段落同一個交易 ──
         if abandon is not None and abandon(None):
             return False
-        new_tree = self._rebuild_tree(kept_msgs)
         segment = soul_prelude_service.trim_segment(
             identity, session_id, legacy_msgs, summary, now_ms=get_current_epoch_ms()
         )
         try:
             changes = SessionChanges(
-                messages=new_tree, updatedAt=int(get_current_epoch() * 1000)
+                messages=cut.kept, updatedAt=int(get_current_epoch() * 1000)
             )
             success = await session_service.conditional_save_session(
                 session_id,
@@ -561,7 +483,7 @@ class SlidingWindowService:
             session_id,
             len(legacy_msgs),
             label,
-            len(kept_msgs),
+            len(cut.kept["messages"]),
         )
         notify_post_compact(identity, session_id, summary)
         return True

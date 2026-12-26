@@ -31,7 +31,7 @@ import {
   subagentRequest,
   taskRequest,
 } from "./lib/constants";
-import { archivedMessages, modelCalls, receivedFor, resetRecorders } from "./lib/control";
+import { archivedMessages, archivedUnder, modelCalls, receivedFor, resetRecorders } from "./lib/control";
 import {
   approveButton,
   expectBackgroundHook,
@@ -387,7 +387,7 @@ test("剪裁（聊天）：剪掉的整則存進舊對話庫，圖片和工具�
     const archived = archivedMessages(soul);
     for (const { childrenIds: _childrenIds, ...message } of first as (SavedMessage & { childrenIds?: string[] })[]) {
       expect(kept.some((other) => other.id === message.id)).toBe(false);
-      expect(archived[message.id]).toEqual({ ...message, archived_whole: true });
+      expect(archived[message.id]).toEqual({ ...message, archived_whole: true, archived_cut: "trim" });
     }
 
     const calls = (await modelCalls()).length;
@@ -414,6 +414,82 @@ test("剪裁（聊天）：剪掉的整則存進舊對話庫，圖片和工具�
     await expectNoSaveNotice(page);
     await reloadAndSettle(page);
     await expectSeenAbove();
+  } finally {
+    await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
+  }
+});
+
+/** 重新產生最後一則回覆，等新的那一版存好。 */
+async function regenerateLast(page: Page, version: number): Promise<void> {
+  await page.locator(".group\\/msg").filter({ hasText: FAKE_TEXT_REPLY }).last().hover();
+  await page.getByTitle("重新產生").last().click();
+  await expect(page.getByText(`${version}/${version}`, { exact: true })).toBeVisible();
+  await composer(page).waitFor();
+  await page.waitForLoadState("networkidle");
+  await expectNoSaveNotice(page);
+}
+
+test("剪裁（聊天）：沒走的版本也留著，箭頭還在、切得過去；剪掉的那幾版在舊對話庫", async ({ page }, info) => {
+  const soul = "KeepsVersions";
+  try {
+    await openHooksTab(page);
+    await enableHooks(page);
+    await addHttpHook(page, "PostCompact", { url: hookUrl("ok"), name: "e2e-keeps-versions", matcher: "auto" });
+    await saveHooks(page);
+
+    await createSoul(adminToken, soul);
+    await openChat(page);
+    await selectSoul(page, soul);
+    // 剪裁還沒打開：第一輪兩個版本，之後會整輪剪掉
+    await sendAndWaitForModel(page, "會被剪掉的那一輪");
+    await regenerateLast(page, 2);
+    const sessionId = await latestSessionId(adminToken);
+    const [asked, unused, taken] = await savedMessages(adminToken, sessionId);
+    expect([asked.role, unused.parentId, taken.parentId]).toEqual(["user", asked.id, asked.id]);
+
+    // 第二輪會留下：打開剪裁之後重新產生，直到剪裁存好（換模型後的第一輪不剪）
+    await sendAndWaitForModel(page, LONG_MESSAGE);
+    await setChatAsHome(page);
+    await setSlidingWindow(adminToken, TRIM_AT_ONCE);
+    let versions = 1;
+    while ((await receivedFor("PostCompact")).length === 0 && versions <= MAX_TRIM_ATTEMPTS) {
+      versions += 1;
+      await regenerateLast(page, versions);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    await expectBackgroundHook("PostCompact", soul);
+    await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
+
+    // 剪掉的三則都在舊對話庫，沒走的那一版另外放；留下的一輪每個版本都還在存檔裡
+    const trimmed = Object.fromEntries([asked, unused, taken].map((message) => [message.id, sessionId]));
+    expect(archivedUnder(soul)).toEqual({ ...trimmed, [unused.id]: `${sessionId}~branches` });
+    expect(archivedMessages(soul)[unused.id]).toMatchObject({ content: FAKE_TEXT_REPLY, archived_cut: "trim" });
+    const kept = await savedMessages(adminToken, sessionId);
+    expect(kept.map((message) => message.role).sort()).toEqual([...Array(versions).fill("assistant"), "user"]);
+
+    // 畫面還拿著剪之前的樣子：下一則接在剪過的存檔上，不跳提示，別的版本沒有被蓋掉
+    await sendAndWaitForModel(page, "剪裁之後的訊息");
+    await page.waitForLoadState("networkidle");
+    await expectNoSaveNotice(page);
+    const newest = `${versions}/${versions}`;
+    await expect(page.getByText(newest, { exact: true })).toBeVisible();
+    expect((await savedMessages(adminToken, sessionId)).map((message) => message.id))
+      .toEqual(expect.arrayContaining(kept.map((message) => message.id)));
+
+    // 重新整理之後箭頭還在、切得過去，接著說也直接送得出去
+    await reloadAndSettle(page);
+    await expect(page.getByText(newest, { exact: true })).toBeVisible();
+    await expect(page.getByText("會被剪掉的那一輪", { exact: true })).toHaveCount(0);
+    await page.getByText(newest, { exact: true }).hover(); // 箭頭滑鼠移上去才顯示
+    await shot(page, info, "versions-after-trim");
+    await page.getByTitle("上一個分支").first().click();
+    await expect(page.getByText(`${versions - 1}/${versions}`, { exact: true })).toBeVisible();
+    await expect(page.getByText("剪裁之後的訊息", { exact: true })).toHaveCount(0);
+    await sendAndWaitForModel(page, "換回舊版之後的訊息");
+    await page.waitForLoadState("networkidle");
+    await expectNoSaveNotice(page);
+    expect((await savedMessages(adminToken, sessionId)).length).toBe(kept.length + 4);
+    await shot(page, info, "older-version-goes-on");
   } finally {
     await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
   }

@@ -45,7 +45,7 @@ describe('刪除確認等待與失敗狀態', () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  it('切出去的每一則都是整則：圖片、步驟、思考、上一則是誰都送，只少 childrenIds、多整則的記號（ADR-0264）', async () => {
+  it('切出去的每一則都是整則：圖片、步驟、思考、上一則是誰都送，只少 childrenIds、多整則與切分搬走的記號（ADR-0264）', async () => {
     mocks.fetchTouka.mockResolvedValue({ ok: true });
     mocks.updateMessages.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'r1' });
     const messages: MessageNode[] = Array.from({ length: 64 }, (_, index) => ({
@@ -65,7 +65,7 @@ describe('刪除確認等待與失敗狀態', () => {
     await act(async () => result.current.handleSplitExport(session as unknown as Session));
 
     const sent = JSON.parse(mocks.fetchTouka.mock.calls[0][2].body);
-    const whole = before.slice(0, 4).map(({ childrenIds: _unused, ...rest }) => ({ ...rest, content: rest.content ?? '', archived_whole: true }));
+    const whole = before.slice(0, 4).map(({ childrenIds: _unused, ...rest }) => ({ ...rest, content: rest.content ?? '', archived_whole: true, archived_cut: 'split' }));
     expect(sent.json_content).toEqual([{ id: 'a', title: '標題', messages: whole }]);
     expect(messages).toEqual(before);
     expect(toast.success).toHaveBeenCalledOnce();

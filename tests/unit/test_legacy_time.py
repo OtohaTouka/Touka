@@ -43,6 +43,10 @@ MORNING_S = 1_778_628_600
         (-5, None),
         (math.nan, None),
         (math.inf, None),
+        (10**19, 2**63 - 1),  # more than SQLite can store: the largest it can
+        (1e300, 2**63 - 1),
+        ("1e300", 2**63 - 1),
+        pytest.param(10**400, 2**63 - 1, id="too large for a float"),
         ([MORNING_S], None),
         ({"timestamp": MORNING_S}, None),
     ],
