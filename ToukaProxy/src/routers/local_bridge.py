@@ -203,6 +203,7 @@ async def add_folder_souls(
     require_trusted_origin(request)
     pairing_of(admin)
     await local_folder_settings.let_use(admin.agent_id, body.id, body.souls)
+    get_local_workspace_wishes().chosen_again(body.id)
     return LocalFolderSoulsResult()
 
 
@@ -522,5 +523,6 @@ async def submit_result(
     if len(result.model_dump_json().encode("utf-8")) > MAX_JOB_RESULT_BYTES:
         raise ToukaException(ErrorCode.LOCAL_HELPER_RESULT_TOO_LARGE)
     if not get_local_bridge().deliver(job_id, pairing.generation, result):
+        local_workspaces.late_answer(job_id, result)
         raise ToukaException(ErrorCode.LOCAL_HELPER_JOB_GONE)
     return LocalJobAck()

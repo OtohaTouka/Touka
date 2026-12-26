@@ -22,7 +22,11 @@ from src.models.local_bridge import (
     LocalRevokeRequest,
     LocalRevokeResult,
 )
-from src.models.local_folder_souls import LocalFolderProject, LocalWorkspaceWish
+from src.models.local_folder_souls import (
+    LocalFolderProject,
+    LocalFolderSoulsRequest,
+    LocalWorkspaceWish,
+)
 from src.routers import local_bridge as router_module
 from src.services import (
     local_folder_access,
@@ -423,11 +427,52 @@ async def test_a_lost_line_does_not_drop_the_open_window(desk: Desk) -> None:
     desk.now[0] += 25
     await desk.quiet()
     assert (desk.state(), desk.shown().code) == ("unsure", "result_unknown")
+    for _ in range(19):  # 視窗開 300 秒
+        await desk.pass_time(15)
     await desk.report(entry(OTHER))
     assert (await desk.send(path="別處")).code == "workspace_busy"
     await desk.report(entry(OTHER), entry(), working=False)
     await desk.quiet()
     assert (desk.state(), desk.picked()) == ("done", [MIMI])
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "state", "next_one"),
+    [("not_opened", "refused", "not_done", "asking"), ("accepted", "ok", "unsure", "not_done")],
+)
+async def test_an_answer_that_came_after_a_lost_line(
+    desk: Desk, code: str, status: str, state: str, next_one: str
+) -> None:
+    """按了拒絕：視窗關了，馬上能再送。按了同意：正要開始做，不能放開."""
+    job, record = await desk.sent(), desk.pairing.current()
+    assert record is not None
+    desk.now[0] += 100
+    await desk.quiet()
+    await desk.report(entry(OTHER))
+    with pytest.raises(ToukaException) as caught:
+        await router_module.submit_result(job.id, LocalJobResult(status=status, code=code), record)
+    assert caught.value.code is ErrorCode.LOCAL_HELPER_JOB_GONE
+    assert desk.state() == state
+    assert (await desk.send(path="別處")).state == next_one
+
+
+async def test_a_late_answer_to_something_else_changes_nothing(desk: Desk) -> None:
+    await desk.sent()
+    desk.now[0] += 25
+    await desk.quiet()
+    local_workspaces.late_answer("other", LocalJobResult(status="refused", code="not_opened"))
+    assert desk.state() == "unsure"
+
+
+async def test_a_late_answer_does_not_undo_what_the_helper_said(desk: Desk) -> None:
+    job = await desk.sent()
+    await desk.report(entry(OTHER), working=True)
+    late = LocalJobResult(status="refused", code="not_opened")
+    local_workspaces.late_answer(job.id, late)
+    desk.now[0] += 25
+    await desk.quiet()
+    local_workspaces.late_answer(job.id, late)
+    assert desk.state() == "checking"
 
 
 async def test_after_the_window_must_have_closed(desk: Desk) -> None:
@@ -451,13 +496,36 @@ async def test_the_helper_restarted_while_the_window_was_open(desk: Desk) -> Non
     assert (await desk.send(path="別處")).state == "asking"
 
 
+async def test_the_helper_restarted_while_checking(desk: Desk) -> None:
+    """檢查跟著舊的那一次沒了：不再說檢查中，也能再送."""
+    await desk.sent()
+    await desk.answer()
+    await desk.report(entry(OTHER), working=True)
+    desk.instance = SECOND_START
+    await desk.report(entry(OTHER))
+    assert desk.state() == "unsure"
+    assert (await desk.send(path="別處")).state == "asking"
+
+
 async def test_the_helper_restarted_just_before_it_took_the_job(desk: Desk) -> None:
-    """拿走的是新的那一次啟動：視窗正開著."""
+    """拿走的是新的那一次啟動：視窗正開著。只到了一份回報的，還不知道是哪一次."""
     await desk.sent()
     desk.instance = SECOND_START
+    await desk.names()
     await desk.report(entry(OTHER))
     await desk.report(entry(OTHER))
     assert desk.state() == "asking"
+
+
+async def test_a_restarted_helper_that_is_doing_it(desk: Desk) -> None:
+    """舊的那一次先回報過，工作卻是新的那一次拿走的：它說在做，就是在做."""
+    await desk.sent()
+    await desk.report(entry(OTHER))
+    desk.instance = SECOND_START
+    await desk.report(entry(OTHER))
+    assert desk.state() == "unsure"
+    await desk.report(entry(OTHER), working=True)
+    assert desk.state() == "checking"
 
 
 # ---- 結論只定一次 ----
@@ -538,6 +606,9 @@ async def test_other_codes_are_unsure(desk: Desk, code: str) -> None:
     await desk.sent()
     await desk.answer(code, "error")
     assert (desk.state(), desk.shown().code) == ("unsure", code)
+    # 有回答的視窗已經關了；不知道結果的可能還開著
+    after = "not_done" if code == "result_unknown" else "asking"
+    assert (await desk.send(path="別處")).state == after
 
 
 async def test_an_answer_that_makes_no_sense_is_unsure(desk: Desk) -> None:
@@ -948,6 +1019,32 @@ async def test_a_failed_save_is_said_and_not_tried_again(
     await desk.report(entry(), working=False)
     await desk.quiet()
     assert (desk.shown().souls_saved, desk.picked()) == (False, [NONO])
+
+
+async def test_choosing_again_ends_the_notice(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """說了沒有存，人在那一列選好了：不用再說。別的資料夾、存好了的不受影響."""
+    monkeypatch.setattr(router_module, "require_trusted_origin", lambda _request: None)
+
+    async def choose(place: str) -> None:
+        body = LocalFolderSoulsRequest(id=folder_key(place), souls=[NONO])
+        await router_module.add_folder_souls(body, None, ME)  # type: ignore[arg-type]
+
+    await desk.sent()
+    await desk.souls.forget_soul(AgentIdentity.for_role(MIMI, "Owner"))
+    await desk.answer()
+    await desk.report(entry(), entry(OTHER), working=False)
+    await desk.quiet()
+    await choose(OTHER)
+    assert (desk.state(), desk.shown().souls_saved) == ("done", False)
+    await choose(PLACE)
+    assert desk.state() is None
+    assert desk.picked() == [NONO]
+
+
+async def test_choosing_more_after_it_was_saved(desk: Desk) -> None:
+    await desk.done()
+    local_workspaces.get_local_workspace_wishes().chosen_again(KEY)
+    assert (desk.state(), desk.shown().souls_saved) == ("done", True)
 
 
 async def test_the_page_is_one_moment(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

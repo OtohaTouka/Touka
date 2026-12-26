@@ -42,6 +42,7 @@ class Wish:
     job: str | None = None
     start: str | None = None  # 送出後第一次回報是小幫手哪一次啟動
     window_until: float = 0.0  # 小幫手的視窗最晚開到什麼時候；沒有結果的還可能有人去按
+    restarted: bool = False  # 之後重開過，也沒再提這一件：視窗和檢查都沒了
     answer: LocalWorkspaceResult | None = None
     seen: bool = False  # 小幫手的回報裡出現過：有人按過同意
     ended: tuple[Literal["done", "not_done"], str | None] | None = None
@@ -56,14 +57,15 @@ class Wish:
         if self.answer is None and not self.seen:
             return "asking", None
         agreed = self.seen or self.answer is None or self.answer.code is None
-        if agreed and now - self.heard_at <= QUIET_SECONDS:
+        if agreed and not self.restarted and now - self.heard_at <= QUIET_SECONDS:
             return "checking", None
         return "unsure", self.answer.code if self.answer is not None else None
 
     def busy(self, now: float) -> bool:
         """還在等、正在存靈魂，或沒有結果但視窗可能還開著：不能換成別件."""
         state, code = self.look(now)
-        may_be_open = state == "unsure" and code == CODE_RESULT_UNKNOWN and now < self.window_until
+        lost_track = state == "unsure" and code == CODE_RESULT_UNKNOWN and not self.restarted
+        may_be_open = lost_track and now < self.window_until
         return self.saving or state in ("asking", "checking") or may_be_open
 
 
@@ -102,6 +104,11 @@ class LocalWorkspaceWishes:
     def forget_folder(self, key: str) -> None:
         """從 Touka 拿掉了這個資料夾."""
         if self._wish is not None and self._wish.key == key:
+            self._wish = None
+
+    def chosen_again(self, key: str) -> None:
+        """說了沒有存之後，人在那一列選好了：不用再說."""
+        if self._wish is not None and self._wish.key == key and self._wish.saved is False:
             self._wish = None
 
     def forget_souls(self, souls: Iterable[str], key: str | None = None) -> None:

@@ -51,7 +51,12 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from src.models.identity import AgentIdentity
-    from src.models.local_bridge import LocalDecision, LocalFolderList, LocalFolderSeen
+    from src.models.local_bridge import (
+        LocalDecision,
+        LocalFolderList,
+        LocalFolderSeen,
+        LocalJobResult,
+    )
     from src.models.local_folder_souls import LocalFolderProject, LocalWorkspaceWish
 
 logger = logging.getLogger(__name__)
@@ -198,10 +203,23 @@ def note_report() -> None:
         wish.seen, wish.heard_at = True, wishes.clock()
     start = bridge.helper_start
     wish.start = wish.start or start
-    if start not in (None, wish.start):
-        # 重開過，視窗沒了。人可能剛按過，所以是不確定；不用等到期限才能再送
-        wish.window_until, wish.answer = 0.0, wish.answer or _NO_IDEA
+    wish.restarted = working is None and start not in (None, wish.start)
+    if wish.restarted:  # 人可能剛按過，所以是不確定
+        wish.answer = wish.answer or _NO_IDEA
     _settle(wish)
+
+
+def late_answer(job_id: str, result: LocalJobResult) -> None:
+    """斷線過、通道不等了才到的回答：人按了拒絕的，視窗已經關了，不用再等.
+
+    同意的不看：小幫手正要開始做，之後的回報會說。
+    """
+    wish, answer = get_local_workspace_wishes().current, workspace_result_from(result)
+    if wish is None or wish.job != job_id or wish.seen or answer.code not in NOTHING_DONE:
+        return
+    if wish.answer is not None and wish.answer.code == CODE_RESULT_UNKNOWN:
+        wish.answer = answer
+        _settle(wish)
 
 
 def progress_for(person: str) -> LocalWorkspaceProgress | None:
