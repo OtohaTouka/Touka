@@ -507,11 +507,12 @@ async def test_the_helper_restarted_while_checking(desk: Desk) -> None:
     assert (await desk.send(path="別處")).state == "asking"
 
 
-async def test_the_helper_restarted_just_before_it_took_the_job(desk: Desk) -> None:
+@pytest.mark.parametrize("only", ["names", "network"])
+async def test_the_helper_restarted_just_before_it_took_the_job(desk: Desk, only: str) -> None:
     """拿走的是新的那一次啟動：視窗正開著。只到了一份回報的，還不知道是哪一次."""
     await desk.sent()
     desk.instance = SECOND_START
-    await desk.names()
+    await (desk.names() if only == "names" else desk.network())
     await desk.report(entry(OTHER))
     await desk.report(entry(OTHER))
     assert desk.state() == "asking"
