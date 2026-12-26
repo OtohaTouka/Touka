@@ -96,6 +96,39 @@ describe('MessageItem', () => {
     });
   });
 
+  describe('改過重送之後用箭頭切回原本那則', () => {
+    const versions = { messages: {
+      old: { id: 'old', role: 'user', content: '原本', childrenIds: [] },
+      sent: { id: 'sent', role: 'user', content: '改過', childrenIds: [] },
+    }, currentId: 'sent' };
+    const switchBack = (props: object) => {
+      const calls = { setEditingMessageId: vi.fn(), handleSwitchMessage: vi.fn() };
+      render(<MessageItem {...defaultProps} {...calls} history={versions as any} msg={versions.messages.sent as any} {...props} />);
+      fireEvent.click(screen.getByTitle('上一個分支'));
+      expect(calls.handleSwitchMessage).toHaveBeenCalledWith('old');
+      return calls.setEditingMessageId;
+    };
+
+    it('改的字就是眼前這則：編輯框收起來', () => {
+      expect(switchBack({ editingMessageId: 'old', editValue: '改過' })).toHaveBeenCalledWith(null);
+    });
+
+    it('改過不只一次、中間隔著別的版本：一路切回原本那則也收起來', () => {
+      const three = { messages: { ...versions.messages,
+        middle: { id: 'middle', role: 'user', content: '上一次改的', childrenIds: [] } }, currentId: 'middle' };
+      const [old, sent, middle] = [three.messages.old, three.messages.sent, three.messages.middle];
+      expect(switchBack({ history: { messages: { old, middle, sent }, currentId: 'middle' }, msg: middle,
+        editingMessageId: 'old', editValue: '改過' })).toHaveBeenCalledWith(null);
+    });
+
+    it.each([
+      ['改到一半、還沒送出的字', { editingMessageId: 'old', editValue: '又改了一些' }],
+      ['正在改別的一則', { editingMessageId: 'other', editValue: '改過' }],
+    ])('%s：編輯框留著', (_case, props) => {
+      expect(switchBack(props)).not.toHaveBeenCalled();
+    });
+  });
+
   it('P11 切換語言後，程式碼複製按鈕更新翻譯且保留複製行為', () => {
     const msg = { ...mockHistory.messages['2'], role: 'assistant' as const, content: '```python\nprint("hi")\n```' };
     translation.current = (key: string) => `before:${key}`;

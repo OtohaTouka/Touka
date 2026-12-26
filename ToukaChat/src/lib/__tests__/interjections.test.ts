@@ -3,7 +3,7 @@
  *
  * - SSE 事件名稱與欄位和後端 services/interjection_queue.py 同名（雙端常數）。
  * - 組下一輪歷史時，帶 interjections[] 的助理節點 content 前面加固定標註，角色仍是 assistant。
- * - 標註不改回合數：export-utils（splitSessionMessages）與 context_usage 的計數不變。
+ * - 標註不改回合數：context_usage 的計數不變。
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -20,9 +20,8 @@ import {
 } from '../chat/interjections';
 import { buildApiHistory } from '../chat/buildApiMessage';
 import { countRounds } from '../context_usage';
-import { splitSessionMessages } from '../export-utils';
 import type { MessageNode } from '../tree_history';
-import type { Interjection, Session } from '../types';
+import type { Interjection } from '../types';
 
 const delivered = (id: string, step: number, text: string): Interjection => ({
   id, text, urgent: false, status: 'delivered', step, created_at: 1,
@@ -111,20 +110,6 @@ describe('回合數不因插話改變', () => {
   it('context_usage.countRounds 相同', () => {
     expect(countRounds(plain)).toBe(2);
     expect(countRounds(withNotes)).toBe(2);
-  });
-
-  it('export-utils.splitSessionMessages 的切點相同', () => {
-    const session = (messages: MessageNode[]): Session => ({
-      id: 's', title: 't', updatedAt: 1, agent_id: 'Alice',
-      messages: { messages: Object.fromEntries(messages.map(m => [m.id, m])), currentId: 'a2' },
-    });
-    for (const messages of [plain, withNotes]) {
-      const split = splitSessionMessages(session(messages), 1);
-      expect(split?.legacyMessages.map(m => m.id)).toEqual(['u1', 'a1']);
-      expect(split?.keepMessages.map(m => m.id)).toEqual(['u2', 'a2']);
-      expect(split?.legacyUserCount).toBe(1);
-      expect(splitSessionMessages(session(messages), 2)).toBeNull();
-    }
   });
 });
 

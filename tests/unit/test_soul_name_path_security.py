@@ -46,7 +46,6 @@ from src.services import authorization_gateway, avatar_service, memory_collectio
 from src.services import soul_service as soul_service_module
 from src.services.agent_service import agent_service
 from src.services.auth_service import AuthService
-from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.utils import custom_io, soul_io
@@ -316,24 +315,6 @@ def test_memory_does_not_build_its_own_path_when_the_proxy_refuses(zone_data_roo
     with pytest.raises(memory_manager_module.VaultPathRefusedError):
         MemoryManager().get_legacy_dir(identity, resource_proxy=proxy)
     assert made == []
-
-
-def test_splitting_a_chat_with_a_model_name_that_is_not_a_folder_name_is_a_422(zone_data_root):
-    """一般模型對話（ID 像 ollama/llama3:8b）不能存進舊對話庫：回 422，不是 500."""
-    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
-    try:
-        body = {
-            "agent_id": "ollama/llama3:8b",
-            "filename": "x.json",
-            "json_content": [{"id": "s", "chat": {"history": {"messages": {
-                "n1": {"id": "n1", "role": "user", "content": "hi", "timestamp": 1_760_486_400}
-            }}}}],
-        }
-        response = TestClient(app).post("/v1/ui/sessions/legacy/export", json=body)
-    finally:
-        app.dependency_overrides.clear()
-    assert response.status_code == 422
-    assert "folder" not in response.text
 
 
 # ── B. 靈魂名稱：逐字出現在列表 ────────────────────────────────────────────────

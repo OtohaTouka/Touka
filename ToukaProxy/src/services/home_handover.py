@@ -236,11 +236,11 @@ def _is_due(work: Work, now: int) -> bool:
     )
 
 
-def _busy(run: _Pass, session_id: str) -> bool:
+def conversation_busy(soul: AgentIdentity, session_id: str) -> bool:
     """這段對話還有回覆、心跳在跑，或收尾保存還在等."""
     return (
         stream_buffer_service.is_busy(session_id)
-        or session_id in running_heartbeats(run.identity)
+        or session_id in running_heartbeats(soul)
         or closing_saves.is_waiting(session_id)
         or is_replying(session_id)
     )
@@ -264,7 +264,11 @@ async def _handle(run: _Pass, work: Work) -> bool:
             if claimed is not None:
                 await _record_failure(run, claimed)
             return True
-        if source is not None and not source["is_home"] and _busy(run, work.old_session):
+        if (
+            source is not None
+            and not source["is_home"]
+            and conversation_busy(run.identity, work.old_session)
+        ):
             return False
     claimed = await _claim(run, work)
     if claimed is None:
@@ -486,7 +490,7 @@ async def _write_deferred_retired(run: _Pass) -> None:
                     run.agent, old_session, None, get_current_epoch_ms(), skip_if=run.disturbed
                 )
                 continue
-            if source["is_home"] or _busy(run, old_session):
+            if source["is_home"] or conversation_busy(run.identity, old_session):
                 continue
             await _archive_old_home(run, record_id, source)  # 補上歸檔之後被改過的內容
             segment = await _retired_segment(run, source, f"deferred-{record_id}")
@@ -534,7 +538,7 @@ def _has_unreported(child: Child, agent: str) -> bool:
 
 
 def _needs_report(run: _Pass, child: Child, now: int, *, idle_only: bool) -> bool:
-    if not _has_unreported(child, run.agent) or _busy(run, child.id):
+    if not _has_unreported(child, run.agent) or conversation_busy(run.identity, child.id):
         return False
     return not idle_only or (child.updated_at or 0) <= now - CHILD_IDLE_MS
 

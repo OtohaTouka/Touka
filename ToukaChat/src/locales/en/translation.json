@@ -1721,7 +1721,7 @@
       "round_count": "{{count}} rounds",
       "session_options": "Session options: {{title}}",
       "export_conversation": "Export Conversation",
-      "split_and_export": "Split and Export (keep last 30)",
+      "split": "Split (move the earlier part to old conversations)",
       "rename": "Rename",
       "manage_project_association": "Manage Project Association",
       "no_project": "No project",
@@ -2524,6 +2524,31 @@
       "adopt": "Use the saved version",
       "adopt_confirm": "The saved conversation differs from this page and may have content from elsewhere. Switch to the saved version? Changes on this page that were not saved will be discarded. Text in the message box stays."
     },
+    "too_large": {
+      "send": "This conversation is too large, so the message was not sent. The text and attachment are kept. Press \"Split\" to move the earlier part to old conversations, then send again.",
+      "edit": "This conversation is too large, so this change is not saved yet. Press \"Split\" to move the earlier part to old conversations and save again. A change to the part being moved cannot be joined back, so copy that text first.",
+      "reply": "The reply is here, but its details (such as tool steps) are too large and are not saved yet. Press \"Split\" to move the earlier part to old conversations and save again.",
+      "import": "This conversation is too large to save on the server.",
+      "notice": "This conversation is too large to save anything new. Press \"Split\" to move the earlier part to old conversations."
+    },
+    "split": {
+      "action": "Split",
+      "working": "Splitting…",
+      "done": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_model": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "done_model_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "done_model_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "not_needed": "This conversation fits now; there is no need to split it.",
+      "too_large": "The latest message is too large on its own, so splitting cannot make room. Use smaller photos, send them separately, or start a new conversation.",
+      "busy": "This conversation is replying, or has just finished and is still saving. Wait a few seconds and try again.",
+      "unconfirmed": "The split could not be confirmed (the conversation may have just changed). Please try again.",
+      "failed": "The split did not go through; the conversation is unchanged.",
+      "unsaved": "This conversation fits now, but the change on this page is still not saved and may not join back. Copy the text you changed first.",
+      "still_too_large": "The conversation was split, but the content on this page is still not saved. Press \"Split\" again.",
+      "incognito": "Incognito conversations are never saved, so they cannot be split."
+    },
     "model_lifecycle": {
       "retiring": "Model {{model}} is scheduled to retire on {{date}}.",
       "overdue": "Model {{model}} has passed its scheduled retirement date ({{date}}) and may stop working at any time.",
@@ -3240,11 +3265,7 @@
       "group_chat": "Group chat"
     },
     "use_session_actions": {
-      "home_session_cannot_delete": "The home conversation cannot be deleted.",
-      "session_too_small_to_split": "This conversation has fewer than 30 messages — no need to split.",
-      "split_success": "Split successful! Exported {{legacyUserCount}} conversation rounds.",
-      "incognito_split_export_only": "Incognito conversations keep their full history. Use Export to download a copy.",
-      "split_exported_save_unconfirmed": "Export completed, but shortening the conversation is unconfirmed. Your draft is retained; check its save status."
+      "home_session_cannot_delete": "The home conversation cannot be deleted."
     },
     "use_chat_stream": {
       "select_agent_first": "Please select an agent (model) before starting a conversation.",
@@ -3486,7 +3507,6 @@
       "backup_not_found": "Backup file not found",
       "sync_failed": "Data synchronization failed",
       "import_failed": "Failed to import settings or data",
-      "export_failed": "Failed to export settings or data",
       "unknown": "An unknown error occurred",
       "restore_in_progress": "A system restore is running; try again when it finishes",
       "approval_stats_unavailable": "Approval card statistics cannot be read right now; try again later"
@@ -3584,6 +3604,7 @@
       "prompt_stopped": "This reply was stopped before it started",
       "turn_running": "This conversation already has a reply running; wait for it to finish or stop it, then try again",
       "old_home_read_only": "This was a home conversation before; set it as home again to continue it",
+      "split_unavailable": "This conversation cannot be split. Start a new conversation instead.",
       "old_home_not_deletable": "A former home conversation can be deleted once its handover finishes",
       "interjection_queue_full": "Too many messages added to this reply",
       "interjection_too_long": "The message is too long",

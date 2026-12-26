@@ -67,7 +67,7 @@ def count_rounds_from_linear(messages: list[dict[str, Any]]) -> int:
 
 ### TypeScript 對等函式
 
-`ToukaChat/src/lib/export-utils.ts` 新增 `countRounds()` 和 `splitByRounds()`，邏輯與 Python 版完全對應。
+`ToukaChat/src/lib/export-utils.ts` 新增 `countRounds()` 和 `splitByRounds()`，邏輯與 Python 版完全對應。（2026-12-26：手動切分改由後端做，`splitByRounds()` 與 `splitSessionMessages()` 已移除；切多少看大小，最多留 30 輪，見 ADR-0264 修訂。）
 
 ---
 

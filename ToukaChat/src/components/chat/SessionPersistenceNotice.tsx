@@ -6,7 +6,7 @@ import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionActivity } from '@/lib/providers/SessionActivityProvider';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
-import { isSaved } from '@/lib/session_persistence';
+import { isSaved, isTooLarge, tooLargeToast } from '@/lib/session_persistence';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
  */
 export function SessionPersistenceNotice({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation();
-  const { getPersistence, getSession, recheckSession, retrySaveSession, canRetrySave, canAdoptStored, adoptStoredSession } = useSessionList();
+  const { getPersistence, getSession, recheckSession, retrySaveSession, canRetrySave, canAdoptStored, adoptStoredSession, splitSession } = useSessionList();
   const { handleSwitchSession } = useChat();
   const { clearStale } = useSessionActivity();
   const { confirmToast } = useConfirmToast();
@@ -30,6 +30,9 @@ export function SessionPersistenceNotice({ sessionId }: { sessionId: string }) {
   }, [confirmId]);
   const [busy, setBusy] = useState(false);
   const state = getPersistence(sessionId);
+  // 不再太大、或離開這段對話：收掉「太大了」的提示。還在存的先不收，又太大會馬上再說一次
+  const held = isTooLarge(state) || state?.status === 'pending';
+  useEffect(() => (held ? () => { toast.dismiss(tooLargeToast(sessionId)); } : undefined), [held, sessionId]);
   if (!state || getSession(sessionId)?.incognito || state.status === 'saved' || state.status === 'skipped') return null;
   const run = async (action: () => Promise<unknown>) => {
     if (busyRef.current) return;
@@ -43,9 +46,12 @@ export function SessionPersistenceNotice({ sessionId }: { sessionId: string }) {
     clearStale();
     handleSwitchSession(sessionId);
   }), t('chat.persistence.adopt'), undefined, confirmId);
+  const canSplit = isTooLarge(state) && state.overflow !== undefined; // 提示關掉之後，這裡還按得到（ADR-0264）
   const retryable = state.status === 'failed' && canRetrySave(sessionId);
   return <div role="status" className="m-2 flex flex-wrap items-center gap-2 rounded border p-3 text-sm">
-    <span>{t(`chat.persistence.${state.status}`)}</span>
+    <span>{t(canSplit ? 'chat.too_large.notice' : `chat.persistence.${state.status}`)}</span>
+    {canSplit && <Button variant="outline" size="sm" disabled={busy}
+      onClick={() => { void run(() => splitSession(sessionId)); }}>{t('chat.split.action')}</Button>}
     {state.status !== 'pending' && <Button variant="outline" size="sm" disabled={busy}
       onClick={() => { void run(() => recheckSession(sessionId)); }}>{t('chat.persistence.recheck')}</Button>}
     {retryable && <Button variant="outline" size="sm" disabled={busy}

@@ -1,6 +1,6 @@
 // src/lib/export-utils.ts
 import { Session } from './types';
-import { migrateFlatToTree, getLinearMessages, MessageNode } from './tree_history';
+import { migrateFlatToTree, MessageNode } from './tree_history';
 import { getSystemEpoch, toEpochMs } from './time_utils';
 
 /**
@@ -30,66 +30,6 @@ export function countRounds(messages: readonly { role: string }[]): number {
         }
     }
     return rounds;
-}
-
-/**
- * 以來回為單位分割訊息序列。
- * 分割點保證落在完整 pair 邊界，不拆斷 user+assistant 對。
- */
-function splitByRounds(
-    messages: MessageNode[],
-    keepRounds: number,
-): { legacy: MessageNode[]; kept: MessageNode[] } {
-    const pairs: [number, number][] = [];
-    let i = 0;
-    while (i < messages.length) {
-        if (messages[i].role === 'user') {
-            let j = i + 1;
-            while (j < messages.length &&
-                   messages[j].role !== 'user' && messages[j].role !== 'assistant') {
-                j++;
-            }
-            if (j < messages.length && messages[j].role === 'assistant') {
-                pairs.push([i, j]);
-                i = j + 1;
-            } else {
-                i++;
-            }
-        } else {
-            i++;
-        }
-    }
-    if (pairs.length <= keepRounds) {
-        return { legacy: [], kept: messages };
-    }
-    const splitIdx = pairs[pairs.length - keepRounds][0];
-    return { legacy: messages.slice(0, splitIdx), kept: messages.slice(splitIdx) };
-}
-
-/**
- * 切分 Session 的訊息（keepCount 以來回為單位）。
- */
-export function splitSessionMessages(session: Session, keepCount: number = 30) {
-    const tree = migrateFlatToTree(session.messages);
-    const linearMessages = getLinearMessages(tree);
-
-    if (countRounds(linearMessages) <= keepCount) {
-        return null;
-    }
-
-    const { legacy: legacyMessages, kept: keepMessages } = splitByRounds(linearMessages, keepCount);
-    const legacyUserCount = legacyMessages.filter(m => m.role === 'user').length;
-
-    // [結構加固] 重定錨：將保留下來的第一則訊息的 parentId 設為 null，使其成為新樹的根節點
-    if (keepMessages.length > 0) {
-        keepMessages[0] = {
-            ...keepMessages[0],
-            parentId: null
-        };
-    }
-
-    const legacyCount = legacyMessages.length;
-    return { legacyCount, legacyMessages, keepMessages, legacyUserCount };
 }
 
 /** 訊息實際時間（Open WebUI 用秒）：timestamp 秒或毫秒都認；沒有就照舊用 createdAt（毫秒）或匯出當下。 */

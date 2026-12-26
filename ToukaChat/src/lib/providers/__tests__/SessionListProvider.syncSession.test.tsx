@@ -133,25 +133,6 @@ describe('R2 snapshot binding and explicit recovery', () => {
     expect(JSON.parse(fetchToukaMock.mock.calls[1][2]!.body as string)).toMatchObject({ title: 'edited', revision: 'base' });
     expect(result.current.getPersistence('s1')).toMatchObject({ status: 'saved', revision: 'next' });
   });
-  it('a conditional whole-tree command rechecks its base after the producer barrier', async () => {
-    const { result } = await mount();
-    fetchToukaMock.mockImplementation(async (_proxy, _path, options) => options?.method === 'POST' ? saved() : present(local()));
-    await act(async () => { await result.current.updateSessionTitle('s1', 'ready'); });
-    const base = result.current.getSession('s1')!;
-    let token!: NonNullable<ReturnType<typeof result.current.beginProducer>>;
-    act(() => { token = result.current.beginProducer('s1')!; });
-    fetchToukaMock.mockClear();
-    let command!: Promise<unknown>;
-    act(() => { command = result.current.updateSession('s1', current => ({ ...current, title: 'stale replacement' }), {}, base); });
-    expect(result.current.getSession('s1')?.title).toBe('ready');
-    await act(async () => {
-      await result.current.completeProducer(token, current => ({ ...current, title: 'newer producer' }),
-        { status: 'saved', representation: 'text', revision: 'text' });
-      expect(await command).toMatchObject({ status: 'failed' });
-    });
-    expect(result.current.getSession('s1')?.title).toBe('newer producer');
-    expect(fetchToukaMock.mock.calls.filter(([, , options]) => options?.method === 'POST')).toHaveLength(1);
-  });
   it('never pairs a fresh revision with a stale list tree', async () => {
     const { result } = await mount();
     fetchToukaMock.mockImplementation(async (_proxy, _path, options) => options?.method === 'POST' ? saved() : present({ ...local(), title: 'newer remote' }));
@@ -421,9 +402,8 @@ describe('R2 snapshot binding and explicit recovery', () => {
       fetchToukaMock.mockReturnValueOnce(response.promise);
       let first!: Promise<unknown>;
       act(() => { first = result.current.updateSessionTitle('s1', 'one'); });
-      const base = result.current.getSession('s1')!;
       let queued!: Promise<unknown>;
-      act(() => { queued = result.current.updateSession('s1', current => ({ ...current, title: 'two' }), {}, base); });
+      act(() => { queued = result.current.updateSession('s1', current => ({ ...current, title: 'two' })); });
       await act(async () => {});
       act(() => result.current.applySavedHome('s1', 'Alice', true));
       await act(async () => {
