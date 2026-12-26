@@ -503,8 +503,21 @@ async def test_the_helper_restarted_while_checking(desk: Desk) -> None:
     await desk.report(entry(OTHER), working=True)
     desk.instance = SECOND_START
     await desk.report(entry(OTHER))
-    assert desk.state() == "unsure"
+    assert (desk.state(), desk.shown().code) == ("unsure", None)
     assert (await desk.send(path="別處")).state == "asking"
+
+
+async def test_the_helper_restarted_after_saying_nothing_to_change(desk: Desk) -> None:
+    """它說過已經是這樣：重開也不影響，等名單對上."""
+    await desk.sent()
+    await desk.answer("no_change")
+    await desk.report(entry(OTHER))
+    desk.instance = SECOND_START
+    await desk.report(entry(OTHER))
+    assert desk.state() == "unsure"
+    await desk.report(entry(OTHER), entry())
+    await desk.quiet()
+    assert (desk.state(), desk.picked()) == ("done", [MIMI])
 
 
 @pytest.mark.parametrize("only", ["names", "network"])
