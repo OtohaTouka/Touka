@@ -137,6 +137,27 @@ def test_every_step_that_fails_leaves_it_offline(
     assert (_grant(world).network, len(_marks(world))) == (False, 1)
 
 
+def test_a_change_that_did_not_count_does_not_come_back_from_the_disk(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """換檔換到一半：新的內容留在磁碟上，但人看到的是沒有改。之後要再存一次現在的。"""
+    world.fs.add_dir("D:\\Notes")
+    world.book.add("D:\\Notes", writable=False)
+    save = grants_module.durable_replace_text
+
+    def half(file: Path, text: str) -> None:
+        save(file, text)
+        raise PermissionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(grants_module, "durable_replace_text", half)
+        assert _code(lambda: world.book.widen(world.book.seen("D:\\Notes"))) == "io_error"
+    assert world.book.unsaved
+    world.settle()
+    world.restart()
+    assert [grant.writable for grant in world.book.grants()] == [False]
+
+
 def test_the_mark_goes_only_after_the_list_says_offline(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

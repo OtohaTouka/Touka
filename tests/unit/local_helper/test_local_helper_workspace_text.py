@@ -25,12 +25,14 @@ from touka_local.workspace_text import (
     workspace_done_text,
     workspace_intro,
     workspace_reason,
+    workspace_refused_text,
     workspace_rules,
     workspace_title,
 )
 
 PATH = "D:\\AI\\ComfyUI"
 OFFLINE = Grant("ComfyUI", PATH, writable=True, executable=True)
+PLAIN_ONE = Grant("ComfyUI", PATH, writable=False)
 ASKED = WorkspaceRequest(
     PATH,
     writable=True,
@@ -58,13 +60,33 @@ def test_what_changes_stands_out() -> None:
     request = replace(ASKED, kind=WIDEN, seen=Seen(OFFLINE, "c", 0))
     found = about_workspace(request, None, following=True)
     rows = {piece.shown.strip("\n"): piece.tag for piece in found if "\n・" in piece.shown}
-    assert rows["・上網：不行 → 可以"] == LABEL
+    assert rows["・裡面的程式上網：不行 → 可以"] == LABEL
+    assert rows["・看裡面的檔案：可以"] != LABEL
     assert rows["・跑程式：可以"] != LABEL
     assert rows["・改裡面的東西：可以"] != LABEL
     # 重新開放時也可能變窄，一樣看得到
     online = replace(OFFLINE, network=True)
     narrower = replace(ASKED, network=False, seen=Seen(online, None, 0))
-    assert "・上網：可以 → 不行" in _about(narrower)
+    assert "・裡面的程式上網：可以 → 不行" in _about(narrower)
+
+
+def test_a_plain_folder_does_not_say_nothing_gets_out() -> None:
+    """上網只管裡面的程式：一般的資料夾沒有東西擋著靈魂讀到的內容。"""
+    for writable in (True, False):
+        plain = replace(ASKED, kind=ADD, writable=writable, executable=False, network=False)
+        assert "・看裡面的檔案：不行 → 可以" in _about(plain)
+        assert "上網" not in _about(plain)
+        rules = _text(workspace_rules(plain))
+        assert "名稱與內容" in rules
+        assert "送出去" in rules
+
+
+def test_turning_a_plain_folder_into_one_that_runs_programs_says_what_stops() -> None:
+    turning = replace(ASKED, seen=Seen(PLAIN_ONE, None, 0))
+    assert "直接看檔、改檔的方式會停掉" in _text(workspace_rules(turning))
+    # 新開放的、停用後重新開放的，本來就沒有直接看檔
+    for other in (ASKED, replace(ASKED, seen=Seen(OFFLINE, None, 0))):
+        assert "會停掉" not in _text(workspace_rules(other))
 
 
 def test_reopening_a_paused_one_says_so() -> None:
@@ -108,12 +130,21 @@ def test_what_a_lease_means_for_it() -> None:
     assert "租約" not in _about(replace(ASKED, kind=ADD, executable=False, network=False))
 
 
+def test_a_lease_that_cannot_be_read_is_not_no_lease() -> None:
+    text = _text(about_workspace(ASKED, None, following=True, unknown=True))
+    assert "不確定有沒有租約" in text
+    assert "還不能跑程式" not in text
+
+
 def test_python_and_a_closed_internet_are_mentioned_only_when_true() -> None:
     assert "touka-python" not in _about(ASKED)
-    assert "關掉過上網" not in _about(ASKED)
+    assert "之前不能上網" not in _about(ASKED)
     text = _about(replace(ASKED, python=True, was_closed=True))
-    assert "touka-python" in text
-    assert "關掉過上網" in text
+    assert "touka-python 裡）：要" in text
+    assert "之前不能上網" in text
+    # 重新開放停用的一定不放，按之前就知道
+    again = _about(replace(ASKED, python=True, seen=Seen(OFFLINE, None, 0)))
+    assert "touka-python 裡）：這次不會放" in again
 
 
 @pytest.mark.parametrize("online", [True, False])
@@ -121,9 +152,9 @@ def test_opening_to_programs_shows_the_same_rules_as_the_main_window(online: boo
     text = _text(workspace_rules(replace(ASKED, network=online)))
     assert text.endswith(exec_confirm_rules(online=online))
     # 沒東西要看的，同意之後不會再問一次
-    assert "沒有要你看的東西就直接開放" in text
+    assert "沒有要你看的東西就直接照做" in text
     once = _text(workspace_rules(replace(ASKED, once=True)))
-    assert ("再按一次才開放" in once, "直接開放" in once) == (True, False)
+    assert ("再按一次才照做" in once, "直接照做" in once) == (True, False)
     assert "檢查" not in _text(workspace_rules(replace(ASKED, kind=WIDEN)))
 
 
@@ -131,6 +162,10 @@ def test_each_kind_says_what_it_does() -> None:
     wider = replace(ASKED, kind=WIDEN)
     assert "會停" in _text(workspace_rules(wider))
     assert "傳得出去" in _text(workspace_rules(wider))
+    # 不只資料夾裡的東西：兩種打開上網都要說
+    for online in (wider, ASKED):
+        assert "環境變數（常有金鑰）" in _text(workspace_rules(online))
+    assert "常有金鑰" not in _text(workspace_rules(replace(ASKED, network=False)))
     plain = replace(ASKED, kind=ADD, executable=False, network=False)
     assert "搬移" in _text(workspace_rules(plain))
     assert "改不了" in _text(workspace_rules(replace(plain, writable=False)))
@@ -140,12 +175,39 @@ def test_titles_and_who_sent_it() -> None:
     assert "放寬" in workspace_title(replace(ASKED, kind=WIDEN, seen=Seen(OFFLINE, "c", 0)))
     assert "放寬" not in workspace_title(ASKED)
     assert "不能開放" in workspace_title(replace(ASKED, state=STATE_NOT_OPENABLE))
+    # 原本就開著的：不能照做，不是不能開放
+    stays = replace(ASKED, state=STATE_NOT_OPENABLE, seen=Seen(PLAIN_ONE, None, 0))
+    assert "不能照做" in workspace_title(stays)
+    assert "原本的開放不變" in _text(workspace_reason(stays))
+    assert "原本的開放" not in _text(workspace_reason(replace(stays, seen=ASKED.seen)))
     assert "請按拒絕" in workspace_intro(ASKED, "")
     assert "owner" in workspace_intro(ASKED, "owner")
     # 只有「知道了」可以按
     refused = replace(ASKED, state=STATE_NOT_OPENABLE)
     assert "請按拒絕" not in workspace_intro(refused, "owner")
     assert "owner" in workspace_intro(refused, "owner")
+
+
+@pytest.mark.parametrize("code", ["cancelled", "io_error", "open_failed", "list_changed"])
+@pytest.mark.parametrize(
+    ("changes", "undone"),
+    [
+        ({}, "沒有開放："),
+        ({"seen": Seen(OFFLINE, None, 0)}, "沒有開放："),
+        ({"seen": Seen(PLAIN_ONE, None, 0)}, "沒有改成可以跑程式："),
+        ({"kind": WIDEN, "seen": Seen(PLAIN_ONE, None, 0)}, "沒有改："),
+        ({"kind": WIDEN, "seen": Seen(OFFLINE, "c", 0)}, "沒有改："),
+    ],
+)
+def test_what_did_not_go_through_never_says_an_open_folder_is_closed(
+    code: str, changes: dict, undone: str
+) -> None:
+    text = workspace_refused_text(replace(ASKED, **changes), code)
+    assert text.startswith(undone)
+    assert text.count("沒有開放") == undone.count("沒有開放")
+    assert "請從 Touka 重新送" in text
+    # 設權限設到一半的，改了多少還是要說
+    assert "其中 2 項" in workspace_refused_text(replace(ASKED, **changes), code, "", 2)
 
 
 def test_why_it_cannot_be_opened() -> None:

@@ -942,7 +942,12 @@ class GrantBook:
     def _commit(self, grants: list[Grant], cages: list[Cage] | None = None) -> None:
         """先存檔，存成功才算數；視窗上看到的永遠是檔案裡的內容。"""
         cages = self._cages if cages is None else cages
-        self._save(grants, cages)
+        try:
+            self._save(grants, cages)
+        except OSError:
+            # 換檔換到一半的話，新的內容可能留在磁碟上，重開就變寬了：之後再存一次現在的
+            self._list_unsaved = True
+            raise
         self._put(grants, cages)
         self._settle_marks()
 

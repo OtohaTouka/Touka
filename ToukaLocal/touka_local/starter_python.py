@@ -73,8 +73,6 @@ class Starter:
         # 開成了；收尾做完了（或開成了不用收）；正在複製
         self.kept = False
         self.over = False
-        # 資料夾開放了（可能沒有放這一份，ADR-0383）
-        self.opened = False
         self.copying = False
 
     def put(

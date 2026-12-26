@@ -39,6 +39,7 @@ from touka_local.workspace import WorkspaceRequest
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from touka_local.grants import Grant
 
     from touka_local.cage_watch import Finding
     from touka_local.cages import Cage
@@ -143,7 +144,7 @@ _REFUSALS: Final = {
     "wrong_window": "視窗和等待中的請求對不上，請在主視窗按「結束小幫手」再重新開啟",
     "unreadable": "讀不到這個位置（可能沒有權限）",
     "internal": "檢查這個位置時出了問題，細節在紀錄檔",
-    "io_error": "開放名單存不進去，沒有開放",
+    "io_error": "開放名單存不進去，這次的改動不算數",
     # 可以跑程式的資料夾（ADR-0353 PR 3b）
     "once_executable": "這個位置曾經可以跑程式，要再開放請在小幫手主視窗開放（會先檢查裡面的東西）",
     "needs_scan": "這個位置曾經可以跑程式，要先檢查裡面的東西、你看過清單才能開放",
@@ -178,7 +179,7 @@ _REFUSALS: Final = {
         "（刪掉它再試）"
     ),
     "mkdir_failed": "建不了這個資料夾（可能沒有權限）",
-    "open_failed": "小幫手現在開不了新的工作，沒有開放，細節在紀錄檔",
+    "open_failed": "小幫手現在開不了新的工作，這次沒有做，細節在紀錄檔",
     # 籠子與資料夾的權限（ADR-0353 PR 4b）
     "no_permissions": "這顆磁碟記不住權限（例如 exFAT），不能開放成可以跑程式",
     "not_yours": (
@@ -237,7 +238,10 @@ _REFUSAL_FALLBACK: Final = "這個動作沒有完成"
 OPEN_DEFAULT_WRITABLE: Final = False
 OPEN_TITLE: Final = "Touka 想請你開放一個資料夾"
 OPEN_NOT_OPENABLE_TITLE: Final = "Touka 請你開放的位置不能開放"
-OPEN_INTRO: Final = "只有你在 Touka 設定頁送出的請求才會出現在這裡。如果你沒有送，請按拒絕。"
+OPEN_INTRO: Final = (
+    "這應該是你剛在 Touka 設定頁送出的。不是你送的、或不記得，請按拒絕："
+    "拿到你的 Touka 登入的人也送得出來。"
+)
 OPEN_PATH_LABEL: Final = "要開放的資料夾："
 OPEN_SENT_PATH_LABEL: Final = "Touka 送來的路徑（可能不準）："
 OPEN_READ_ONLY: Final = "只能看"
@@ -388,13 +392,16 @@ _EXEC_RULES: Final = (
     "不然你登入或用那些程式時，就會用你的身分跑裡面的東西。"
 )
 # 這一次開放之後能不能上網（ADR-0382）
+EXEC_ALSO_SENT: Final = (
+    "不只這個資料夾：程式讀得到的環境變數（常有金鑰）和 Windows 使用紀錄也送得出去。"
+)
 _EXEC_ONLINE: Final = (
-    "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。不需要的話，開放後在 Touka "
-    "設定頁關掉。"
+    "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。"
+    f"{EXEC_ALSO_SENT}不需要的話，開放後在 Touka 設定頁關掉。"
 )
 _EXEC_OFFLINE: Final = (
     "開放後裡面的程式不能上網。要打開的話，之後在 Touka 的設定頁改，再到小幫手按同意。"
-    "重要的檔案還是不要放進去：靈魂看得到程式印出來的內容。"
+    "重要的檔案還是不要放進去：靈魂看得到程式印出來的內容，可能經它自己的工具送出去。"
 )
 
 
@@ -456,9 +463,9 @@ def _reason(code: str, detail: str) -> str:
     return refusal_text(code) + (f"（第一個遇到的是 {_framed(detail)}）" if detail else "")
 
 
-def scan_refused_text(code: str, detail: str, *, widening: bool = False) -> str:
-    """走訪或開放被拒絕。``widening``：本來就開著，只是沒有變寬。"""
-    return f"沒有{'改' if widening else '開放'}：{_reason(code, detail)}"
+def scan_refused_text(code: str, detail: str, undone: str = "沒有開放") -> str:
+    """走訪或開放被拒絕。``undone`` 是什麼沒有做成。"""
+    return f"{undone}：{_reason(code, detail)}"
 
 
 def starter_progress_text(count: int) -> str:
@@ -466,9 +473,11 @@ def starter_progress_text(count: int) -> str:
     return f"正在放 Python：{count:,} 項。放完就檢查整個資料夾。"
 
 
-def starter_left_text(place: str, *, opened: bool) -> str:
-    """放進去的 Python 拿不乾淨：沒開成，或開了但沒有放成（ADR-0383）。"""
-    state = "資料夾已經開放" if opened else "沒有開放"
+def starter_left_text(place: str, grant: Grant | None) -> str:
+    """放進去的 Python 拿不乾淨。``grant`` 是名單上現在的那一筆：可能開了，只是沒有放成。"""
+    state = "沒有開放"
+    if grant is not None:
+        state = "資料夾已經開放" if grant.executable else "沒有改成可以跑程式"
     return (
         f"{state}，但沒放成的 Python 沒有拿乾淨，"
         "或那個位置被換成了別的東西（可能是連結），"
@@ -484,10 +493,10 @@ def opening_text(changed: int, where: str) -> str:
     return f"{doing}\n停很久的話，關掉正在用這個資料夾的程式，或重開小幫手。"
 
 
-def open_stopped_text(code: str, detail: str, changed: int) -> str:
+def open_stopped_text(code: str, detail: str, changed: int, undone: str = "沒有開放") -> str:
     """設到一半停下來：原因，與已經改了多少。"""
     done = f"\n其中 {changed:,} 項已經改成只有你能用，{EXEC_RESTORE_HINT}" if changed else ""
-    return f"{scan_refused_text(code, detail)}{done}"
+    return f"{scan_refused_text(code, detail, undone)}{done}"
 
 
 def exec_reopen_text(name: str) -> str:

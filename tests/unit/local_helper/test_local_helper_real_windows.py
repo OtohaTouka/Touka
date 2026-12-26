@@ -129,7 +129,7 @@ from touka_local.view import (
     tray_notice,
     tray_tooltip,
 )
-from touka_local.workspace import ADD, EXECUTABLE, WorkspaceRequest
+from touka_local.workspace import ADD, EXECUTABLE, WIDEN, WorkspaceRequest
 from touka_local.winapi import (
     acl_is_special,
     acquire_single_instance,
@@ -2101,7 +2101,11 @@ def test_the_python_stays_only_if_the_folder_opened(
     window._refresh_cages()
     assert checked == [None]
     assert (folder / PYTHON_FOLDER / "python.exe").exists() is opened
-    assert ("沒有拿乾淨" in str(window._notice["text"])) is not opened
+    said = str(window._notice["text"])
+    assert ("沒有拿乾淨" in said) is not opened
+    if not opened:
+        assert "沒有開放" in said
+        assert window._tray.notices[-1][1] == said
 
 
 @pytest.mark.parametrize("left", [False, True])
@@ -2138,8 +2142,8 @@ def test_quitting_takes_the_python_away_first(
     assert gone == [True]
     assert (folder / PYTHON_FOLDER).exists() is left
     place = str(folder / PYTHON_FOLDER)
-    assert said == ([starter_left_text(place, opened=False)] if left else [])
-    assert all("沒有開放" in text and "已經開放" not in text for text in said)
+    assert said == ([starter_left_text(place, None)] if left else [])
+    assert all("沒有開放" in text for text in said)
     assert str(window._notice["text"]) == STARTER_LEAVING
     # 已經收過的不再收、不再說
     said.clear()
@@ -2227,6 +2231,16 @@ def _workspace(window, folder: Path, **changes) -> WorkspaceRequest:
     return request
 
 
+def test_a_lease_that_cannot_be_read_is_said_in_the_window(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    window, _switches, _helper = main_window
+    monkeypatch.setattr(window._lease, "unreadable", lambda: True)
+    _workspace(window, tmp_path, writable=True, executable=True, kind=EXECUTABLE)
+    shown = "".join(box.text.get("1.0", "end") for box in window._approval.boxes)
+    assert "不確定有沒有租約" in shown
+
+
 def test_agreeing_in_the_window_opens_the_folder(main_window, monkeypatch, tmp_path) -> None:
     window, _switches, _helper = main_window
     folder = tmp_path / "Notes"
@@ -2311,13 +2325,37 @@ def test_trouble_right_after_agreeing_lets_go_of_the_place(
     window._approve_workspace(window._gate.current)
     assert (window._scan_window, window._service.opening_busy) == (None, False)
     assert "沒有開放" in window._tray.notices[-1][1]
+    assert "請從 Touka 重新送" in window._tray.notices[-1][1]
 
 
-@pytest.mark.parametrize("quitting", [False, True])
-def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
-    main_window, monkeypatch, tmp_path, quitting: bool
+def test_a_wider_setting_whose_window_cannot_be_drawn_did_not_close_the_folder(
+    main_window, monkeypatch, tmp_path
 ) -> None:
-    """放不進去、又拿不乾淨，資料夾照樣開了：最後看到的那一句不能說沒有開放。"""
+    window, _switches, _helper = main_window
+
+    def broken(*_args, **_settings) -> None:
+        raise tkinter.TclError
+
+    window._grants._put([Grant("Notes", str(tmp_path), writable=False)], [])
+    monkeypatch.setattr(app_module, "WorkspaceScanWindow", broken)
+    _workspace(window, tmp_path, writable=True, kind=WIDEN)
+    monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+    window._approve_workspace(window._gate.current)
+    assert not window._service.opening_busy
+    said = window._tray.notices[-1][1]
+    assert said.startswith("沒有改：")
+    assert "請從 Touka 重新送" in said
+
+
+@pytest.mark.parametrize("when", ["later", "quitting", "tidied", "unseen"])
+def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
+    main_window, monkeypatch, tmp_path, when: str
+) -> None:
+    """放不進去、又拿不乾淨，資料夾照樣開了：最後看到的那一句不能說沒有開放。
+
+    結束小幫手時，收尾還沒輪到（``quitting``）、剛收完還沒說（``tidied``）、背景剛做完視窗還沒來看
+    （``unseen``）都一樣。
+    """
     window, _switches, _helper = main_window
     source, folder = tmp_path / "python", tmp_path / "Comfy"
     for made in (source, folder):
@@ -2339,9 +2377,13 @@ def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
     monkeypatch.setattr(Starter, "_rename", busy)
     window._cages.held, window._own_python = _held, source
     window._cages.scan = scan
-    window._cages.open_executable = lambda *_args, **_options: Grant(
-        "Comfy", str(folder), writable=True, executable=True
-    )
+    grant = Grant("Comfy", str(folder), writable=True, executable=True)
+
+    def make(*_args, **_options) -> Grant:
+        window._grants._put([grant], [])
+        return grant
+
+    window._cages.open_executable = make
     _workspace(window, folder, writable=True, executable=True, python=True, kind=EXECUTABLE)
     monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
     window._approve_workspace(window._gate.current)
@@ -2351,18 +2393,19 @@ def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
     if not works:
         shown._confirmed()
     works.pop(0)()
-    shown._poll()
-    assert str(shown._status["text"]).startswith("已開放「Comfy」")
+    if when != "unseen":
+        shown._poll()
+        assert str(shown._status["text"]).startswith("已開放「Comfy」")
     said: list[str] = []
     monkeypatch.setattr(
         app_module.messagebox, "showwarning", lambda _title, text, **_options: said.append(text)
     )
-    if quitting:
-        # 收尾還沒輪到就結束小幫手
+    if when in ("later", "tidied"):
+        works.pop(0)()
+    if when != "later":
         monkeypatch.setattr(window._root, "destroy", lambda: None)
         window._leave()
     else:
-        works.pop(0)()
         window._refresh_cages()
         said.append(window._tray.notices[-1][1])
         assert said[-1] == str(window._notice["text"])

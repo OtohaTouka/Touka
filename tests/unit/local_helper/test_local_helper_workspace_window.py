@@ -163,7 +163,7 @@ def test_something_to_look_at_needs_another_press(screen: Screen, name: str) -> 
     window = screen.open(_request(screen.world, EXECUTABLE))
     screen.work()
     assert name in window._list.get("1.0", "end")
-    assert "再按一次才會開放（" in screen.text
+    assert "再按一次才會照做（" in screen.text
     assert len(screen.noticed) == 1
     assert window._window.attributes("-topmost")
     assert (screen.can_press, screen.works, screen.world.book.grants()) == (False, [], [])
@@ -294,6 +294,19 @@ def test_no_thread_left_is_said_and_lets_go(screen: Screen, kind: str) -> None:
     assert screen.over == [False]
 
 
+def test_stopping_half_way_says_the_folder_did_not_turn(screen: Screen) -> None:
+    """一般開放的改成可以跑程式，做到一半取消：原本的還開著，不能說沒有開放。"""
+    book = screen.world.book
+    plain = book.add(COMFY, writable=False)
+    window = screen.open(_request(screen.world, EXECUTABLE))
+    screen.work()
+    window.close()
+    screen.work()
+    assert screen.text.startswith("沒有改成可以跑程式：")
+    assert "沒有開放" not in screen.text
+    assert book.grants() == [plain]
+
+
 def test_an_unexpected_error_lets_go_too(screen: Screen, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError
@@ -377,6 +390,7 @@ class Asking:
             root,
             PendingApproval("w1", request, "owner", 0.0, 300.0),
             lease=None,
+            lease_unknown=False,
             following=True,
             on_approve=lambda: self.pressed.append("approve"),
             on_reject=lambda: self.pressed.append("reject"),

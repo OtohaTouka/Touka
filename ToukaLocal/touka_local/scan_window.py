@@ -168,7 +168,7 @@ class ExecScanWindow:
             self._job.start()
         except RuntimeError:
             logger.exception("could not start looking through or opening a folder")
-            self._failed(self._why(Refused("open_failed")))
+            self._refused(Refused("open_failed"))
             return False
         return True
 
@@ -181,7 +181,7 @@ class ExecScanWindow:
             # 視窗可能已經關了，從主視窗排
             self._parent.after(_POLL_MS, self._poll)
         elif refused is not None:
-            self._failed(self._why(refused))
+            self._refused(refused)
         elif self._opening:
             self._opening = False
             self._opened(result)
@@ -191,10 +191,13 @@ class ExecScanWindow:
             self._result = result
             self._looked(result)
 
-    def _why(self, refused: Refused) -> str:
-        """為什麼沒有開放，已經改了多少。"""
+    def _refused(self, refused: Refused) -> None:
         changed = refused.changed if isinstance(refused, OpenStopped) else 0
-        return open_stopped_text(refused.code, refused.detail, changed)
+        self._failed(self._why(refused.code, refused.detail, changed))
+
+    def _why(self, code: str, detail: str, changed: int) -> str:
+        """為什麼沒有開放，已經改了多少。"""
+        return open_stopped_text(code, detail, changed)
 
     def _doing(self, seen: int) -> str:
         if self._stopping:

@@ -82,6 +82,16 @@ class WorkspaceRequest:
         grant = self.seen.grant
         return self.kind == EXECUTABLE and grant is not None and grant.executable
 
+    @property
+    def stays(self) -> bool:
+        """現在就開著的：沒有做成的話，原本的開放不變。"""
+        return self.seen.grant is not None and not self.reopens
+
+    @property
+    def turns(self) -> bool:
+        """一般開放的改成可以跑程式：靈魂直接看檔的工具就看不到它了。"""
+        return self.stays and self.kind == EXECUTABLE
+
 
 def _path_ok(path: object) -> bool:
     # 控制字元（換行之類）會讓路徑在視窗上像小幫手自己寫的字；Touka 也不收

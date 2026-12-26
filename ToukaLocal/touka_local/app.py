@@ -42,7 +42,7 @@ from touka_local.grants import GrantBook
 from touka_local.lease import LEASE_FILE, REASON_STOPPED
 from touka_local.lease_panel import LeasePanel
 from touka_local.operations import Operations
-from touka_local.paths import join, parts_of, same_path
+from touka_local.paths import is_same_or_inside, join, parts_of, same_path
 from touka_local.presence import (
     ALREADY_OPEN,
     HIDE,
@@ -167,6 +167,7 @@ from touka_local.view import (
 )
 from touka_local.watch_panel import WatchPanel
 from touka_local.widgets import WARNING_COLOR, scrolled_text
+from touka_local.workspace_text import workspace_refused_text
 from touka_local.workspace_window import WorkspaceScanWindow, WorkspaceWindow
 
 if TYPE_CHECKING:
@@ -561,7 +562,7 @@ class MainWindow:
         self._own_python = own_python
         # 最後一次放的；收拾完了 ``over``
         self._starter: Starter | None = None
-        self._left_behind: list[tuple[str, bool]] = []
+        self._left_behind: list[str] = []
         self._scan_window: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
         self._exec_records_ok = True
@@ -1090,9 +1091,13 @@ class MainWindow:
         window: Callable[..., ExecScanWindow],
         starter: Starter | None,
         release: Callable[[bool], None],
+        broken: str = "",
         **settings: Any,
     ) -> None:
-        """打開檢查視窗。位置已經佔住了：之後不管怎麼結束，都收拾完 Python 才 ``release``。"""
+        """打開檢查視窗。位置已經佔住了：之後不管怎麼結束，都收拾完 Python 才 ``release``。
+
+        ``broken`` 是視窗畫不出來時說什麼。
+        """
         self._starter = starter
 
         def over(opened: bool) -> None:
@@ -1113,7 +1118,7 @@ class MainWindow:
             )
         except Exception:
             logger.exception("could not show the window for opening a folder")
-            self._tell_anywhere(scan_refused_text("open_failed", ""))
+            self._tell_anywhere(broken or scan_refused_text("open_failed", ""))
             over(opened=False)
 
     def _opened(self, grant: Grant) -> None:
@@ -1136,9 +1141,8 @@ class MainWindow:
         """要收回的開始做、做不成的再試（ADR-0353 PR 4b）；該看的去看；要人知道的各說一次。"""
         self._cages.tick()
         while self._left_behind:
-            place, opened = self._left_behind.pop()
-            if place:
-                self._tell_anywhere(starter_left_text(place, opened=opened))
+            if place := self._left_behind.pop():
+                self._tell_anywhere(self._left_text(place))
         for text in self._watch_panel.tick(leased=self._lease.status() is not None):
             self._tell_anywhere(text)
             self._refresh_grants_status()
@@ -1158,18 +1162,24 @@ class MainWindow:
         def tidy(wait: float = -1) -> None:
             try:
                 if starter is not None:
-                    self._left_behind.append((starter.take_away(wait), opened))
+                    self._left_behind.append(starter.take_away(wait))
             finally:
                 release(opened)
 
         if starter is None:
             tidy()
             return
-        starter.opened = opened
         try:
             _spawn(tidy)
         except RuntimeError:
             tidy(_LEAVE_SECONDS)
+
+    def _left_text(self, place: str) -> str:
+        """開成了沒有看名單：視窗可能還沒來看背景的結果。"""
+        grants = self._grants.grants()
+        return starter_left_text(
+            place, next((g for g in grants if is_same_or_inside(place, g.path)), None)
+        )
 
     def _forget_exec_record(self, path: str) -> None:
         with self._dialogs.showing():
@@ -1389,10 +1399,12 @@ class MainWindow:
         if starter is not None and not starter.over:
             self._say(STARTER_LEAVING)
             self._root.update_idletasks()
-            if left := starter.take_away(_LEAVE_SECONDS):
-                text = starter_left_text(left, opened=starter.opened)
+            self._left_behind.append(starter.take_away(_LEAVE_SECONDS))
+        # 剛收完、還沒輪到說的也在這裡
+        while self._left_behind:
+            if place := self._left_behind.pop():
                 with self._dialogs.showing():
-                    messagebox.showwarning(TRAY_TITLE, text, parent=self._root)
+                    messagebox.showwarning(TRAY_TITLE, self._left_text(place), parent=self._root)
         self._root.destroy()
 
     def _tick(self) -> None:
@@ -1569,6 +1581,7 @@ class MainWindow:
                     self._root,
                     pending,
                     lease=self._lease.status(),
+                    lease_unknown=self._lease.unreadable(),
                     following=self._switches.following(),
                     on_approve=lambda: self._approve_workspace(pending),
                     on_reject=lambda: self._service.reject(pending.job_id),
@@ -1618,6 +1631,7 @@ class MainWindow:
                 self._approval.tell(text)
             return
         note, starter = "", None
+        broken = workspace_refused_text(request, "open_failed")
         try:
             if self._scan_window is not None:
                 # 上一個的結果留到這時候才關
@@ -1628,13 +1642,14 @@ class MainWindow:
                     starter = Starter(self._own_python, self._cages.held)
         except Exception:
             logger.exception("could not get ready to open a folder")
-            self._tell_anywhere(scan_refused_text("open_failed", ""))
+            self._tell_anywhere(broken)
             self._service.opening_over(opened=False)
             return
         self._open_scan_window(
             WorkspaceScanWindow,
             starter,
             lambda opened: self._service.opening_over(opened=opened),
+            broken,
             request=request,
             grants=self._grants,
             opener=FolderOpener(self._cages, request.folder, self._scan_options(), starter),

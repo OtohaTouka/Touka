@@ -12,11 +12,10 @@ from typing import TYPE_CHECKING, Any
 from touka_local.errors import Refused
 from touka_local.run_window import ReadFirstWindow
 from touka_local.scan_window import ExecScanWindow, add_plain
-from touka_local.view import OPEN_ACKNOWLEDGE, STARTER_FAILED, scan_refused_text
+from touka_local.view import OPEN_ACKNOWLEDGE, STARTER_FAILED
 from touka_local.workspace import (
     ADD,
     EXECUTABLE,
-    WIDEN,
     WORKSPACE_DECISION_SECONDS,
     has_something,
     without_ours,
@@ -26,12 +25,12 @@ from touka_local.workspace_text import (
     LOOK_AGAIN,
     LOOK_AGAIN_NOTICE,
     RESULT_TITLE,
-    SEND_AGAIN,
     TOO_LATE,
     about_workspace,
     workspace_done_text,
     workspace_intro,
     workspace_reason,
+    workspace_refused_text,
     workspace_rules,
     workspace_title,
 )
@@ -57,13 +56,14 @@ class WorkspaceWindow(ReadFirstWindow):
         pending: PendingApproval,
         *,
         lease: LeaseStatus | None,
+        lease_unknown: bool,
         following: bool,
         on_approve: Callable[[], object],
         **settings: Any,
     ) -> None:
         request: WorkspaceRequest = pending.plan
         if request.openable:
-            about = about_workspace(request, lease, following=following)
+            about = about_workspace(request, lease, unknown=lease_unknown, following=following)
             parts = [("", about, 14), ("開放之前要知道的事：", workspace_rules(request), 10)]
         else:
             parts = [("", workspace_reason(request), 8)]
@@ -175,12 +175,8 @@ class WorkspaceScanWindow(ExecScanWindow):
             # 按過取消、來不及停的：人以為沒有開放
             self._notify(text)
 
-    def _why(self, refused: Refused) -> str:
-        if self._request.kind == WIDEN:
-            why = scan_refused_text(refused.code, refused.detail, widening=True)
-        else:
-            why = super()._why(refused)
-        return f"{why}\n{SEND_AGAIN}"
+    def _why(self, code: str, detail: str, changed: int) -> str:
+        return workspace_refused_text(self._request, code, detail, changed)
 
     def _failed(self, text: str) -> None:
         super()._failed(text)
