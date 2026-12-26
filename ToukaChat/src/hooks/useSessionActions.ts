@@ -14,7 +14,7 @@ import { isOldHomeRefused, isSaved } from '@/lib/session_persistence';
  */
 export function useSessionActions() {
   const { t } = useTranslation();
-  const { deleteSession: handleDeleteSession, updateSessionTitle: handleUpdateSessionTitle, sessions, splitSession } = useSessionList();
+  const { deleteSession: handleDeleteSession, updateSessionTitle: handleUpdateSessionTitle, sessions } = useSessionList();
   const { selectedModel } = useModels();
 
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -86,8 +86,6 @@ export function useSessionActions() {
     triggerDownload(openWebUIExport, `chat-export-${session.title}-${formatToTaipeiDate(getSystemEpoch())}.json`);
   }, [selectedModel]);
 
-  const handleSplitExport = useCallback((session: Session) => splitSession(session.id), [splitSession]);
-
   const clearDeleteConfirm = useCallback(() => {
     cancelDeleteConfirmTimer();
     setDeleteConfirmId(null);
@@ -102,7 +100,6 @@ export function useSessionActions() {
     handleStartEdit,
     handleSaveTitle,
     handleExport,
-    handleSplitExport,
     clearDeleteConfirm
   };
 }

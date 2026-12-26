@@ -12,6 +12,8 @@ import { ERRORS } from '@/lib/error_codes';
 import type { ErrorCode } from '@/lib/error_codes';
 import { errorMsg } from '@/lib/error_handler';
 import i18n from '@/lib/i18n';
+import { isTooLarge } from '@/lib/session_persistence';
+import type { PersistenceState } from '@/lib/session_persistence';
 import { toast } from 'sonner';
 import type { Session } from '@/lib/types';
 import type { TreeHistory } from '@/lib/tree_history';
@@ -187,5 +189,166 @@ describe('手動切分（ADR-0264）', () => {
     expect(treeOf(result.current.getSession('s1')).messages.n7.content).toBe('my edit');
     expect(treeOf(server.stored).messages.sns.content).toBe('from elsewhere');
     expect(said()).toEqual([['warning', i18n.t('chat.split.unsaved')]]);
+  });
+});
+
+/** 代理伺服器擋下的 413：內容不是 JSON，一讀就丟例外。 */
+const tooLarge = () => ({ ok: false, status: 413, json: async () => { throw new SyntaxError('<html>'); } }) as unknown as Response;
+const addTurn = (id: string, content: string) => (current: Readonly<Session>): Session => {
+  const messages = structuredClone(treeOf(current as Session));
+  const parentId = messages.currentId!;
+  messages.messages[parentId].childrenIds.push(id);
+  messages.messages[id] = { id, role: 'user', content, parentId, childrenIds: [] };
+  messages.currentId = id;
+  return { ...current, messages };
+};
+const bytes = (value: unknown) => new Blob([JSON.stringify(value)]).size;
+
+describe('存檔太大（413）', () => {
+  /** 上限是現在的存檔再多 `room` 個位元組：再大就回 413。 */
+  const limitTo = (room: number) => {
+    const inner = vi.mocked(fetchTouka).getMockImplementation()!;
+    const limit = bytes(treeOf(server.stored)) + room;
+    vi.mocked(fetchTouka).mockImplementation(async (proxy, url, options) => {
+      if (options?.method === 'POST' && !String(url).endsWith('/split') &&
+          bytes(JSON.parse(options.body as string).messages) > limit) return tooLarge();
+      return inner(proxy, url, options);
+    });
+  };
+  /** 很大的一則在最前面：切分會把它搬走。 */
+  const mountFull = async (over: Partial<Session> = {}) => {
+    const messages = structuredClone(fixture.before) as unknown as TreeHistory;
+    messages.messages.n0.content = '照'.repeat(4_000);
+    const rendered = await mount({ messages, ...over });
+    limitTo(300);
+    return rendered;
+  };
+  const tooLargeSaid = (what: string) => ['error', i18n.t(`chat.too_large.${what}`)];
+  const lastToast = () => vi.mocked(toast.error).mock.calls.at(-1)![1] as unknown as { id: string; duration: number; action?: { label: string; onClick: (event: { preventDefault: () => void }) => void } };
+  const canSplit = (state: PersistenceState | undefined) => isTooLarge(state) && state.overflow !== undefined;
+  const send = (id: string) => [addTurn(id, '新'.repeat(500)), {}, { backOut: true }] as const;
+
+  it('送出一則太大：不停住、不留在清單；按提示上的「切分」之後，同一則再送就成功', async () => {
+    const { result } = await mountFull();
+    const before = structuredClone(server.stored);
+    await act(async () => { expect(await result.current.updateSession('s1', ...send('u8'))).toMatchObject({ status: 'failed', error_code: 4001 }); });
+    expect(server.stored).toEqual(before);
+    expect(ids(result.current.getSession('s1'))).toEqual(ids(before));
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
+    expect(said()).toEqual([tooLargeSaid('send')]);
+    expect(lastToast()).toMatchObject({ duration: Infinity, closeButton: true, action: { label: i18n.t('chat.split.action') } });
+
+    const preventDefault = vi.fn();
+    await act(async () => { lastToast().action!.onClick({ preventDefault }); });
+    expect(preventDefault).toHaveBeenCalledOnce(); // 提示留到結果來換，不然結果那則會跟著被收掉
+    const [{ pending_bytes }] = splits();
+    expect(pending_bytes).toBeGreaterThan(1_500); // 位元組，不是字數（500 個字）
+    expect(pending_bytes).toBeLessThan(2_000);
+    expect(ids(result.current.getSession('s1'))).toEqual(AFTER);
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(false);
+    await act(async () => { expect(await result.current.updateSession('s1', ...send('u8'))).toMatchObject({ status: 'saved' }); });
+    expect(ids(server.stored)).toEqual([...AFTER, 'u8'].sort());
+  });
+
+  it('送出太大時還有別的修改在等：只拿掉送出的那則，別的照樣存', async () => {
+    const { result } = await mountFull();
+    await act(async () => {
+      const sending = result.current.updateSession('s1', ...send('u8'));
+      const renaming = result.current.updateSessionTitle('s1', 'renamed');
+      await Promise.all([sending, renaming]);
+    });
+    expect(server.stored.title).toBe('renamed');
+    expect(result.current.getSession('s1')!.title).toBe('renamed');
+    expect(ids(result.current.getSession('s1'))).toEqual(ids(server.stored));
+    expect(ids(server.stored)).not.toContain('u8');
+  });
+
+  it('改了 AI 的回覆太大：停住、改的字還在；切分之後接著存進去，搬走的沒有回來', async () => {
+    const { result } = await mountFull();
+    const edit = (current: Readonly<Session>): Session => {
+      const next = editReply(current);
+      treeOf(next).messages.n7.content = '改'.repeat(500);
+      return next;
+    };
+    await act(async () => { expect(await result.current.updateSession('s1', edit)).toMatchObject({ status: 'failed', error_code: 4001 }); });
+    expect(treeOf(result.current.getSession('s1')).messages.n7.content).toBe('改'.repeat(500));
+    expect(result.current.getPersistence('s1')).toMatchObject({ status: 'failed' });
+    expect(said()).toEqual([tooLargeSaid('edit')]);
+
+    // 已經停住了再送一則：說同一件事，清單不多一則，也不送出去
+    const sent = saves().length;
+    await act(async () => { await result.current.updateSession('s1', ...send('u8')); });
+    expect(saves()).toHaveLength(sent);
+    expect(ids(result.current.getSession('s1'))).not.toContain('u8');
+    expect(treeOf(result.current.getSession('s1')).messages.n7.content).toBe('改'.repeat(500));
+    expect(said().at(-1)).toEqual(tooLargeSaid('send'));
+
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(treeOf(server.stored).messages.n7.content).toBe('改'.repeat(500));
+    expect(ids(server.stored)).toEqual(AFTER);
+    expect(ids(result.current.getSession('s1'))).toEqual(AFTER);
+    expect(result.current.getPersistence('s1')).toMatchObject({ status: 'saved' });
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(false);
+    expect(said().at(-1)![0]).toBe('success');
+  });
+
+  it('改到一半就送出：修改太大停住，排在後面的那則也不留在清單，修改還在', async () => {
+    const { result } = await mountFull();
+    const grow = (current: Readonly<Session>): Session => ({ ...addTurn('note', '長'.repeat(500))(current), title: 'mine' });
+    await act(async () => {
+      const editing = result.current.updateSession('s1', grow);
+      const sending = result.current.updateSession('s1', ...send('u8'));
+      expect(await sending).toMatchObject({ status: 'failed', error_code: 4001 });
+      await editing;
+    });
+    expect(ids(result.current.getSession('s1'))).toContain('note');
+    expect(ids(result.current.getSession('s1'))).not.toContain('u8');
+    expect(result.current.getSession('s1')!.title).toBe('mine');
+  });
+
+  it('回覆做完、細節太大：畫面留完整的；切分之後步驟存進去，搬走的前段沒有回來', async () => {
+    const { result } = await mountFull();
+    const token = result.current.beginProducer('s1')!;
+    const done = (current: Readonly<Session>): Session => {
+      const next = addTurn('a8', '好')(current);
+      Object.assign(treeOf(next).messages.a8, { role: 'assistant', steps: [{ id: 't', tool: 'read', args: {}, status: 'success', result: '長'.repeat(500) }] });
+      return next;
+    };
+    await act(async () => { await result.current.completeProducer(token, done, { status: 'skipped', reason: 'no_text' }); });
+    expect(said()).toEqual([tooLargeSaid('reply')]);
+    expect(treeOf(result.current.getSession('s1')).messages.a8.steps).toHaveLength(1);
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(treeOf(server.stored).messages.a8.steps).toHaveLength(1);
+    expect(ids(server.stored)).toEqual([...AFTER, 'a8'].sort());
+    expect(result.current.getPersistence('s1')).toMatchObject({ status: 'saved' });
+  });
+
+  it('匯入的新對話太大：只說存不進去，沒有「切分」', async () => {
+    const { result } = await mountFull();
+    vi.mocked(fetchTouka).mockImplementation(async (_proxy, url, options) =>
+      options?.method === 'POST' ? tooLarge() : String(url).includes('snapshot') ? reply({ exists: false, revision: 'absent', session: null }) : reply([]));
+    await act(async () => { await result.current.syncSession({ ...server.stored, id: 's9' }); });
+    expect(said()).toEqual([tooLargeSaid('import')]);
+    expect(lastToast().action).toBeUndefined();
+    expect(canSplit(result.current.getPersistence('s9'))).toBe(false);
+  });
+
+  it('切了還是太大：照實說，內容還在畫面上，還可以再切', async () => {
+    const { result } = await mountFull();
+    await act(async () => { await result.current.updateSession('s1', addTurn('huge', '大'.repeat(9_000))); });
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(ids(server.stored)).toEqual(AFTER);
+    expect(ids(result.current.getSession('s1'))).toContain('huge');
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
+    expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.unsaved')]);
+  });
+
+  it('別的分頁已經切過：送出照樣接上去存好，不說太大', async () => {
+    const { result } = await mountFull();
+    await doSplit();
+    await act(async () => { expect(await result.current.updateSession('s1', ...send('u8'))).toMatchObject({ status: 'saved' }); });
+    expect(ids(server.stored)).toEqual([...AFTER, 'u8'].sort());
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(false);
+    expect(said()).toEqual([]);
   });
 });

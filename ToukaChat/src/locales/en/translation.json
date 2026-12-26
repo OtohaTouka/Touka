@@ -2524,7 +2524,15 @@
       "adopt": "Use the saved version",
       "adopt_confirm": "The saved conversation differs from this page and may have content from elsewhere. Switch to the saved version? Changes on this page that were not saved will be discarded. Text in the message box stays."
     },
+    "too_large": {
+      "send": "This conversation is too large, so the message was not sent. The text and attachment are still in the message box. Press \"Split\" to move the earlier part to old conversations, then send again.",
+      "edit": "This conversation is too large, so this change is not saved yet. Press \"Split\" to move the earlier part to old conversations; the change is saved after that.",
+      "reply": "The reply is here, but its details (such as tool steps) are too large and are not saved yet. Press \"Split\" to move the earlier part to old conversations; they are saved after that.",
+      "import": "This conversation is too large to save on the server.",
+      "notice": "This conversation is too large to save anything new. Press \"Split\" to move the earlier part to old conversations."
+    },
     "split": {
+      "action": "Split",
       "done": "Split done: the {{count}} earlier rounds are now in old conversations, and the latest {{kept}} stay here. Everything moved is kept in full; the soul only sees it when it looks it up.",
       "done_zero": "Split done: the versions not in use are now in old conversations, and the latest {{kept}} rounds stay here. Everything moved is kept in full; the soul only sees it when it looks it up.",
       "done_model": "Split done: the {{count}} earlier rounds are now in old conversations, and the latest {{kept}} stay here. Everything moved is kept in full.",

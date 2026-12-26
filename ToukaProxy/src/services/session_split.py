@@ -4,7 +4,6 @@
 - 先歸檔、確認則數、再存回；切的、歸檔的、存回的都是鎖內讀到的同一份存檔。中途任何一步不成，
   對話一個字都沒變，重做不會多存一份。
 - 讀和存都用**人**的身分（版本連身分一起算）；歸檔寫在對話綁的對象底下。
-- 要留多少看大小（JSON 的 UTF-8 位元組），不只看幾輪：留下的加上網頁還沒送出去的，要放得進一次請求。
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any
 
 from memory_server.services.manager import VaultPathRefusedError
 
@@ -43,23 +42,15 @@ KEEP_BYTES = 8 * 1024 * 1024  # 平常最多留這麼大，之後還有空間繼
 OVERHEAD_BYTES = 256 * 1024  # 一次存檔裡對話以外的欄位
 
 # 存回時才發現的：對話沒動，照原本的說法告訴人
-_SAYS_WHY = {
-    ToukaException(code).error_id: code
-    for code in (
-        ErrorCode.SESSION_OLD_HOME_READ_ONLY,
-        ErrorCode.SESSION_TURN_RUNNING,
-        ErrorCode.AGENT_RESET_IN_PROGRESS,
-    )
-}
+_SAYS_WHY = (
+    ErrorCode.SESSION_OLD_HOME_READ_ONLY,
+    ErrorCode.SESSION_TURN_RUNNING,
+    ErrorCode.AGENT_RESET_IN_PROGRESS,
+)
 
 
-class _Choice(NamedTuple):
-    said: SplitSessionResponse
-    cut: TreeCut | None = None
-
-
-def _choose(tree: dict[str, Any], pending_bytes: int) -> _Choice:
-    """切在哪裡：能留幾輪留幾輪；放不下就連沒走的版本也搬；還是不行就什麼都不搬."""
+def _choose(tree: dict[str, Any], pending: int) -> tuple[SplitSessionResponse, TreeCut | None]:
+    """切在哪裡：能留幾輪留幾輪；放不下就連沒走的版本也搬；還是不行就什麼都不搬（回 ``None``）."""
     nodes = tree["messages"]
     trunk, places = trunk_places(tree)
     pairs = sliding_window_service.pair_indices([nodes[key] for key in trunk])
@@ -72,13 +63,12 @@ def _choose(tree: dict[str, Any], pending_bytes: int) -> _Choice:
         for key, node in nodes.items()
     }
     total, rounds = sum(sizes.values()), len(pairs)
-    hard = MAX_REQUEST_BODY_BYTES - pending_bytes - OVERHEAD_BYTES
+    hard = MAX_REQUEST_BODY_BYTES - pending - OVERHEAD_BYTES
     soft = min(KEEP_BYTES, hard)
-    tries = [(keep, True, soft) for keep in range(min(KEEP_ROUNDS, rounds - 1), 0, -1)]
-    if rounds:
+    tries = []
+    if rounds and (rounds > KEEP_ROUNDS or total > soft):
+        tries = [(keep, True, soft) for keep in range(min(KEEP_ROUNDS, rounds - 1), 0, -1)]
         tries += [(1, True, hard), (1, False, hard)]
-    if hard <= 0 or (rounds <= KEEP_ROUNDS and total <= soft):
-        tries = []
     for keep, branches, limit in tries:
         start = pairs[rounds - keep][0]
         left = sum(
@@ -91,9 +81,9 @@ def _choose(tree: dict[str, Any], pending_bytes: int) -> _Choice:
         if left == total:  # 只有一輪、放得下：沒有東西可搬
             break
         said = SplitSessionResponse(status="split", moved_rounds=rounds - keep, kept_rounds=keep)
-        return _Choice(said, cut_tree(tree, start, keep_branches=branches))
+        return said, cut_tree(tree, start, keep_branches=branches)
     status = "not_needed" if total <= hard else "too_large"
-    return _Choice(SplitSessionResponse(status=status, moved_rounds=0, kept_rounds=rounds))
+    return SplitSessionResponse(status=status, moved_rounds=0, kept_rounds=rounds), None
 
 
 async def _read(human: AgentIdentity, session_id: str) -> tuple[str, dict[str, Any]]:
@@ -171,7 +161,8 @@ async def split_session(
             after_write=_still_clear,
         )
     if not isinstance(result, SavedResult):
-        code = getattr(result, "error_code", None)
-        raise ToukaException(_SAYS_WHY.get(code, ErrorCode.SESSION_SAVE_FAILED))
+        refused = getattr(result, "error_code", None)
+        why = [code for code in _SAYS_WHY if ToukaException(code).error_id == refused]
+        raise ToukaException(why[0] if why else ErrorCode.SESSION_SAVE_FAILED)
     logger.info("Split: moved %d messages (%d bytes) out of %s", moved, size, session_id)
     return said.model_copy(update={"to_soul": soul})

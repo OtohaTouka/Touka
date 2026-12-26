@@ -5,10 +5,10 @@ import { toast } from 'sonner';
 import { useSessionActions } from '../useSessionActions';
 import { SessionItem } from '@/components/sidebar/left/SessionItem';
 
-const mocks = vi.hoisted(() => ({ deleteSession: vi.fn(), updateSessionTitle: vi.fn(), splitSession: vi.fn() }));
+const mocks = vi.hoisted(() => ({ deleteSession: vi.fn(), updateSessionTitle: vi.fn() }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({
   useSessionList: () => ({
-    deleteSession: mocks.deleteSession, updateSessionTitle: mocks.updateSessionTitle, splitSession: mocks.splitSession,
+    deleteSession: mocks.deleteSession, updateSessionTitle: mocks.updateSessionTitle,
     sessions: [{ id: 'a' }, { id: 'b' }, { id: 'home', is_home: true }],
   }),
 }));
@@ -19,13 +19,6 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn(), info: vi.f
 describe('刪除確認等待與失敗狀態', () => {
   beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers(); });
   afterEach(() => vi.useRealTimers());
-
-  it('切分只交給清單那邊做（ADR-0264）：這裡不自己送內容、不自己說結果', async () => {
-    const { result } = renderHook(() => useSessionActions());
-    await act(async () => result.current.handleSplitExport({ id: 'a', title: 'a', messages: [], updatedAt: 1 }));
-    expect(mocks.splitSession.mock.calls).toEqual([['a']]);
-    expect(toast.success).not.toHaveBeenCalled();
-  });
 
   it('改名等待保存，未知結果保留編輯器與內容', async () => {
     let finish!: (value: unknown) => void;

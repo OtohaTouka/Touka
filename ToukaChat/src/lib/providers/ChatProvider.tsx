@@ -9,6 +9,7 @@ import { useModels, ModelInfo } from "./ModelProvider";
 import { pickDefaultModel } from "../default_model";
 import { useSessionList } from "./SessionListProvider";
 import { canonicalSoulId, fixedSoulOf } from "../session_tree";
+import { isTooLarge } from "../session_persistence";
 import { Session, SkillInstallRequest, AskUserRequest, SaveResult } from "../types";
 import { getSystemEpoch } from "../time_utils";
 import { useArtifactExtractor } from "@/hooks/useArtifactExtractor";
@@ -193,7 +194,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       rebindingRef.current.add(id);
       try {
         const updatedAt = getSystemEpoch();
-        const saved = await updateSession(id, current => ({ ...current, agent_id: selectedModel, updatedAt }));
+        const saved = await updateSession(id, current => ({ ...current, agent_id: selectedModel, updatedAt }), {}, { backOut: true });
+        if (isTooLarge(saved)) turn[4]?.(id, true);
         if (saved.status !== 'saved') return;
         const level = (await refreshSessions()).find(s => s.id === id)?.auth_level || 'Manual';
         if (activeIdRef.current === id) setAuthLevel(level);
@@ -230,6 +232,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeStream, activeSessionId, isSending, sessions, processStreamChunk, finalizeStream]);
 
+  // 對話太大沒送出（ADR-0264）：字放回那段對話的輸入框；已經切走就放進它的草稿。有別的字就接在後面，已經有了就不動
+  const putBack = useCallback((id: string, text: string, typed: boolean) => {
+    const here = activeIdRef.current === id;
+    const draft = draftsRef.current.get(id);
+    const now = here ? inputValueRef.current : draft?.text ?? '';
+    if (typed ? now.includes(text) : now === text || now.endsWith(`\n\n${text}`)) return;
+    const next = now.trim() ? `${now}\n\n${text}` : text;
+    if (here) setInputValue(next);
+    else draftsRef.current.set(id, { text: next, modelId: draft?.modelId ?? selectedModelRef.current });
+  }, [setInputValue]);
+
   const sendTurn = useCallback(async (source: TurnSource, customText?: string, parentIdOverride?: string | null) => {
     const textToSend = customText ?? inputValueRef.current;
     if ((!textToSend.trim() && !attachment) || isSending) return;
@@ -244,11 +257,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           if (draft?.text === textToSend) draft.text = "";
         }
         setAttachment(current => (current === attachment ? null : current));
-    }, sessionId => {
+    }, (sessionId, tooLarge) => {
+        if (tooLarge && (source.typed || source.editedFrom)) return putBack(sessionId, textToSend, !customText);
         // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
         if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);
     }, source);
-  }, [isSending, attachment, activeSessionId, sendBound, setInputValue]);
+  }, [isSending, attachment, activeSessionId, sendBound, setInputValue, putBack]);
   const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
     trackSend(() => sendTurn({ typed: true }, customText, parentIdOverride)), [trackSend, sendTurn]);
 

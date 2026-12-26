@@ -6,7 +6,7 @@ import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionActivity } from '@/lib/providers/SessionActivityProvider';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
-import { isSaved } from '@/lib/session_persistence';
+import { isSaved, isTooLarge } from '@/lib/session_persistence';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 
@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
  */
 export function SessionPersistenceNotice({ sessionId }: { sessionId: string }) {
   const { t } = useTranslation();
-  const { getPersistence, getSession, recheckSession, retrySaveSession, canRetrySave, canAdoptStored, adoptStoredSession } = useSessionList();
+  const { getPersistence, getSession, recheckSession, retrySaveSession, canRetrySave, canAdoptStored, adoptStoredSession, splitSession } = useSessionList();
   const { handleSwitchSession } = useChat();
   const { clearStale } = useSessionActivity();
   const { confirmToast } = useConfirmToast();
@@ -43,9 +43,12 @@ export function SessionPersistenceNotice({ sessionId }: { sessionId: string }) {
     clearStale();
     handleSwitchSession(sessionId);
   }), t('chat.persistence.adopt'), undefined, confirmId);
+  const canSplit = isTooLarge(state) && state.overflow !== undefined; // 提示關掉之後，這裡還按得到（ADR-0264）
   const retryable = state.status === 'failed' && canRetrySave(sessionId);
   return <div role="status" className="m-2 flex flex-wrap items-center gap-2 rounded border p-3 text-sm">
-    <span>{t(`chat.persistence.${state.status}`)}</span>
+    <span>{t(canSplit ? 'chat.too_large.notice' : `chat.persistence.${state.status}`)}</span>
+    {canSplit && <Button variant="outline" size="sm" disabled={busy}
+      onClick={() => { void run(() => splitSession(sessionId)); }}>{t('chat.split.action')}</Button>}
     {state.status !== 'pending' && <Button variant="outline" size="sm" disabled={busy}
       onClick={() => { void run(() => recheckSession(sessionId)); }}>{t('chat.persistence.recheck')}</Button>}
     {retryable && <Button variant="outline" size="sm" disabled={busy}
