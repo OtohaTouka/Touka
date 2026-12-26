@@ -1430,7 +1430,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **同步不搬檔（ADR-0264）**：`legacy/` 受保護，以前搬到 `backup/` 一律被擋（每次都回 `SYNC_FAILED`）。現在檔案留在原地，以（檔名, 內容 SHA-256）記為已處理，重跑跳過；`GET` 的 `archived_files` 改成已處理紀錄數、`pending_files` 是還沒處理的 JSON 數。
 - **切分 `POST /v1/ui/sessions/{id}/split`（ADR-0264，2026-12-26 修訂）**：較早的搬進舊對話庫，留下最近幾輪；取代 `POST /v1/ui/sessions/legacy/export`（已移除，舊分頁按切分會說失敗，對話不動）。只限登入的人，代理身分與管理員代打 403。
   - 請求 `{"pending_bytes": n}`：網頁上還沒存進來的有多大，沒有就是 0；多帶欄位回 422。不收版本，也不收靈魂。
-  - 回應 `{"status", "moved_rounds", "kept_rounds", "to_soul"}`。`split`：切好了；`not_needed`：不需要切；`too_large`：最近一輪自己就放不下。後兩種什麼都沒搬。`to_soul`＝搬進的是靈魂的舊對話庫（一般模型不會自己查，畫面說法不同）。`moved_rounds` 可以是 0：只搬走沒走的版本。
+  - 回應 `{"status", "moved_rounds", "kept_rounds", "to_soul"}`。`split`：切好了；`not_needed`：不需要切；`too_large`：最近一輪自己就放不下。後兩種什麼都沒搬。`to_soul`＝搬進的是靈魂的舊對話庫（一般模型不會自己查，畫面說法不同）。`moved_rounds` 可以是 0：只搬走沒走的版本。切的是家時，搬走的用下面的 `earlier-messages` 還讀得到（ADR-0302）。
   - 錯誤：403 `AUTH_PERMISSION_DENIED`（別人的對話）／`SESSION_SCOPE_MISMATCH`（家的主人和綁的對象對不起來）、404 `SESSION_NOT_FOUND`、409 `SESSION_OLD_HOME_READ_ONLY`／`SESSION_SPLIT_UNAVAILABLE`（沒綁對象、那個對象不是自己能用的、名字不能當資料夾）／`AGENT_RESET_IN_PROGRESS`／`SESSION_TURN_RUNNING`（有回覆、心跳或剪裁在跑，或收尾保存還在等）、500 `SYSTEM_ERROR`（歸檔沒成）、500 `SESSION_SAVE_FAILED`（版本剛變，或結果不明）。除了結果不明，都保證對話沒動。
 - **歸檔照實（ADR-0286，2026-10-27）**：滑動視窗剪裁與切分的判斷，改成確認在庫的筆數：之前就存著同樣內容的訊息也算；同 id 但內容不同的另存成這則訊息的版本、也算在內，不再靜默丟掉新內容。`GET /v1/stats/legacy/{agent_id}` 遇到不是 UTF-8 的 JSON 檔算待處理，不再回 500。節點內容不是字串時改成存文字，不再讓歸檔失敗。錯誤碼不變；回應只有 `POST …/sync` 的 `result` 多一個 `conflicts`（另存成版本的筆數）。
 
@@ -1447,6 +1447,11 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **SSOT**：`ToukaProxy/config/sliding_window.json`（預設 `enabled: false`）
 - **ACID 保證**：先把剪下的整則歸檔進舊對話庫（`archive_payload`，一個交易；圖片、步驟、思考都留，log 只記則數與位元組數）→ 確認成功 → 再更新 Session；任一失敗、或一則都沒歸檔到，安全跳過，下次重試（ADR-0264；以前先寫 legacy JSON，被保護擋下，正式環境從沒剪成）
 - **聊天側先等畫面的收尾保存（ADR-0302）**：網頁版文字版存好後、送出終態前登記一個等待者；`POST /v1/ui/sessions/{id}` 存好時叫醒它（上限 10 秒，逾時照剪）。心跳在跑、有回覆在跑或在等、存檔最後一則已不是這一輪時不剪（讀到後、寫摘要前、存回前各查一次）。同一段對話只留一個在等，新的取代舊的。
+- **剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）** `GET /v1/ui/sessions/{session_id}/earlier-messages?before=<訊息編號>&limit=30`：從舊對話庫挑出剪裁與切分搬走的那條主線（沒走的分支在 `~branches`，不列），回 `{"messages": [{"node": {…}, "whole": true}], "more": false}`，由舊到新，帶 `Cache-Control: no-store`。只給畫面看，不寫回對話、不送給模型。
+  - `before` 是畫面最上面那則的編號，從它的前一則開始拿；省略、還在對話裡、或認不得的，從剪掉的最新一則開始（可能和畫面上的重複，畫面照編號略過）。`limit` 1～30，超出回 422 `VALIDATION_ERROR`。一頁合計約 2 MB 就停、至少一則，所以可能不到 `limit` 則；還有沒有只看 `more`，下一頁的 `before` 帶這一頁第一則的編號。
+  - `node` 是對話節點的樣子（`id`、`role`、`content`、`timestamp`，和當時存下的 `steps`、`thinking`、`attachment`、`interjections` 等欄位），**沒有 `parentId`、`childrenIds`**：照清單的先後接；也沒有存檔自己用的記號（`archived_whole`、`archived_cut`、`version_of`）。換家存的內容已經併過插話與「沒做完」記號，這裡拿掉，畫面照欄位顯示一次。`whole` 是 false 的是以前存的，可能只留下文字。
+  - 權限和打開這段對話同一條（`can_access_session`），而且要是真人（`require_human_requester`；靈魂、Debugger 403）；本人驗證等級是「看」。不存在（含不存檔的無痕對話）404 `SESSION_NOT_FOUND`。讀不到對話、前情或舊對話庫（忙、壞了）500 `SESSION_SAVE_FAILED`，還原還沒收尾 409 `SYSTEM_RESTORE_IN_PROGRESS`：都可以再試，不會回空的一頁；空的一頁（`more: false`）只代表沒有了，沒綁靈魂、沒剪過的對話也是。
+  - 每一批的交界照前情記的「剪到哪一則」接（ADR-0305；只認對話編號，不看靈魂、範圍版本與有沒有被合併）。已知的例外都要沒走的那條也存在這段對話底下（例如換過家，整棵樹一起存）：使用者又切回較早的那條，而那一批沒有這一筆（ADR-0305 之前剪的、以前由網頁切的）或只存了文字（2026-12-26 之前剪的）時，走過的那條可能少掉幾則、換成另一條的，只存了文字的先後也可能不對；重新產生後又切回原來的回覆、改寫過整段第一則、或沒走的那條剛好從剪到的那一則分出去時，可能多列沒走的幾則，不會少。
 - **身分**：剪裁、歸檔、摘要記帳都用家對話所屬的靈魂。心跳本來就是靈魂；聊天側（dispatcher 存檔後）從 session 的 `home_for_agent` 解析，解析不到不剪並記 warning，不用 UI 請求者（ADR-0264）
 - **摘要**：第一行是時間範圍；送摘要員的每行帶台北時間（ADR-0264）。剪掉的對話太長時分段摘要，每次請求不超過 8 萬 token，任一段失敗就不寫摘要
 - **前情（ADR-0305）**：剪掉的部分寫成靈魂前情（`soul_prelude_segments`）的一段，和剪過的樹同一交易；`summary_budget_pct > 0` 時是摘要，否則是一行來源註記。`context_summary` 不再改（畫面不顯示這欄，存檔時原樣送回）。摘要長度不超過 `prelude_max_tokens` 的一半；送摘要員的每則壓成一行。靈魂正在重置或刪除時不剪。前情超過 `prelude_max_tokens` 且 `prelude_summary_enabled` 開著時，剪完之後在背景、對話鎖外合併最舊的幾段（輸出上限跟著前情上限走；失敗冷卻 6 小時）

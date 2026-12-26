@@ -92,7 +92,7 @@ describe('a11y 基線守衛', () => {
     'components/chat/ChatArea.tsx', // 串流回覆完成的 sr-only 宣告器
   ])('%s 有 live region 語意（role="status"）— WCAG 4.1.3', (rel) => {
     const content = readFileSync(join(SRC, rel), 'utf-8');
-    expect(content, `${rel} 狀態變化對螢幕閱讀器無聲`).toMatch(/role="status"/);
+    expect(content, `${rel} 狀態變化對螢幕閱讀器無聲`).toMatch(/role="status"|useLiveRole\('status'\)/); // useLiveRole：往上滑才拿到的舊訊息不唸
   });
 });
 

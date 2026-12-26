@@ -2218,13 +2218,13 @@
       "dialog_title_usage": "Context Usage for This Conversation",
       "usage_summary": "Currently using about <pctval>{{pct}}%</pctval> of the context window",
       "usage_tokens": "({{total}} / {{window}} tokens)",
-      "usage_summary_tail": ". As it nears the limit, the oldest messages are automatically moved to long-term memory and trimmed.",
+      "usage_summary_tail": ". As it nears the limit, the oldest part of a home conversation moves to long-term memory: you can still scroll up to see it, and the soul looks up details when needed.",
       "no_breakdown": "This model does not provide a per-category breakdown; only total usage is shown.",
       "got_it": "Got It",
       "aria_label_loaded": "Context usage is about {{pct}}%; click to see which messages were loaded this time",
       "dialog_title_loaded": "What This Conversation Loaded",
       "loaded_summary": "Currently loading about the most recent <roundsval>{{rounds}}</roundsval> conversation rounds (limit {{limit}}, about {{pct}}%). This is the recent context the AI can \"see\" for this reply.",
-      "loaded_detail": "As it nears the limit, the oldest messages are automatically moved to long-term memory and trimmed from the live context to maintain response quality. To adjust how many rounds are kept, go to Settings → Sliding Window."
+      "loaded_detail": "As it nears the limit, the oldest part of a home conversation moves to long-term memory to maintain response quality: you can still scroll up to see it, and the soul looks up details when needed. To adjust how many rounds are kept, go to Settings → Sliding Window."
     },
     "interjection": {
       "list_label": "Queued messages",
@@ -2537,6 +2537,8 @@
       "done": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
       "done_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
       "done_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_home": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full: you can still scroll up to see it, and the soul only sees it when it looks it up.",
+      "done_home_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full: you can still scroll up to see it, and the soul only sees it when it looks it up.",
       "done_model": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
       "done_model_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
       "done_model_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
@@ -2565,6 +2567,18 @@
       "refresh": "Update"
     },
     "incognito_hook_notice": "An administrator has set up hooks: this incognito chat is also sent to them, and whether it is kept depends on the administrator's setup.",
+    "history_divider": {
+      "tidied_by": "Tidied up above this line; {{name}} looks up details when needed",
+      "tidied": "Tidied up above this line"
+    },
+    "earlier": {
+      "read_only": "View-only above this line",
+      "text_only": "From here up only the text was kept; images and tool steps were not saved back then",
+      "nothing_left": "This message only had images, attachments or tool steps, which were not saved back then",
+      "failed": "Couldn't get the earlier messages.",
+      "retry": "Try again",
+      "loaded": "Earlier messages loaded above: {{count}}"
+    },
     "message_nav": {
       "label": "Message navigation",
       "jump_to": "Jump to message {{n}}: {{preview}}",

@@ -112,10 +112,21 @@ describe('手動切分（ADR-0264）', () => {
       expect(ids(server.stored)).toEqual(AFTER);
     });
 
-  it('英文只搬走 1 輪：不說「1 earlier rounds」', async () => {
+  it.each([
+    ['搬走幾輪：多說一句往上滑還看得到', { moved_rounds: 2 }, 'chat.split.done_home', { count: 2, kept: 2 }],
+    ['只搬走沒在用的版本：往上滑看不到那些，不說', { moved_rounds: 0 }, 'chat.split.done_zero', { kept: 2 }],
+  ])('切家對話——%s', async (_name, more, key, words) => {
+    const { result } = await mount({ is_home: true, home_for_agent: 'Alice' });
+    server.split = async () => { await doSplit(); return reply({ ...SPLIT, ...more }); };
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(said()).toEqual([['success', i18n.t(key, words)]]);
+    expect(String(said()[0][1]).includes('往上滑還看得到')).toBe(more.moved_rounds > 0);
+  });
+
+  it.each([{}, { is_home: true, home_for_agent: 'Alice' }])('英文只搬走 1 輪：不說「1 earlier rounds」（%o）', async over => {
     await i18n.changeLanguage('en');
     try {
-      const { result } = await mount();
+      const { result } = await mount(over);
       server.split = async () => { await doSplit(); return reply({ ...SPLIT, moved_rounds: 1 }); };
       await act(async () => { await result.current.splitSession('s1'); });
       server.split = async () => reply({ ...SPLIT, moved_rounds: 1, to_soul: false });

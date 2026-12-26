@@ -59,6 +59,11 @@ def base_session_id(session_id: str) -> str:
     return session_id.removesuffix(BRANCHES_SUFFIX)
 
 
+def base_message_id(row_id: str) -> str:
+    """這一列是哪一則訊息：另存的版本列去掉編號後面那段；其他編號原樣。"""
+    return _VERSION_SUFFIX.sub("", row_id)
+
+
 def conversation_key(session_id: str, message_id: str) -> str:
     """同一則訊息的比對鍵：所屬對話＋訊息編號（舊對話庫歸檔時兩者都沿用聊天對話的）。"""
     return f"{session_id}\x1f{message_id}"
@@ -71,8 +76,7 @@ def conversation_ref(session_id: str, message_id: str, role: str, content: str) 
     別段對話的同編號訊息與文字不同的版本各有自己的編號。文字改過編號就跟著變，分段讀不會前後接到
     不同版本。
     """
-    original_id = _VERSION_SUFFIX.sub("", message_id)
-    text = json.dumps([base_session_id(session_id), original_id, role]) + content
+    text = json.dumps([base_session_id(session_id), base_message_id(message_id), role]) + content
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 

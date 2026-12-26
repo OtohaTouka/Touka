@@ -38,6 +38,7 @@ import {
   expectCleanPayload,
   lastToolResultForModel,
 } from "./lib/hook_checks";
+import { scrollTop, wheelUntil } from "./lib/history";
 import { HANG_MS, HOOK_FORM_ANSWER, SUBAGENT_CONTEXT, hookUrl } from "./lib/hook_sink";
 import { ensureMcpConnected } from "./lib/mcp";
 import {
@@ -159,6 +160,8 @@ async function expectTrimmedAndChatting(page: Page, summariesBefore: number, sou
   await sendAndWaitForModel(page, "剪裁之後的訊息");
   await expectNoSaveNotice(page);
 }
+
+const toTheTop = (page: Page) => wheelUntil(page, async () => (await scrollTop(page)) <= 0);
 
 /** 走到設定頁，看執行紀錄裡有這些 hook。背景事件要等它跑完才有紀錄。 */
 async function expectRunRows(
@@ -343,9 +346,11 @@ test("剪裁（聊天）：PreCompact 卡住時聊天不受影響，剪裁真的
     const pre = await expectBackgroundHook("PreCompact");
     expect(pre.payload.trigger).toBe("auto");
 
-    // PreCompact 還卡著，聊天照常；上方的舊訊息在下一則存好後從畫面消失（Owner 11/06 同意）
+    // PreCompact 還卡著，聊天照常；下一則存好後對話裡只剩留下的，剪掉的往上滑還看得到（ADR-0302 修訂 2026-12-26）
     await expectTrimmedAndChatting(page, summaries);
     expect(Date.now() - pre.receivedAt).toBeLessThan(NOT_WAITING_LIMIT_MS);
+    await toTheTop(page);
+    await expect(page.getByText(LONG_MESSAGE, { exact: true })).toBeVisible();
     await shot(page, info, "chat-after-trim");
     await expectRunRows(page, info, ["e2e-pre-compact"], HUNG_RUN_TIMEOUT_MS);
   } finally {
@@ -386,12 +391,29 @@ test("剪裁（聊天）：剪掉的整則存進舊對話庫，圖片和工具�
     }
 
     const calls = (await modelCalls()).length;
+    const expectModelWithoutThem = async () => {
+      const after = JSON.stringify((await modelCalls()).slice(calls));
+      expect(after).not.toContain(missionRequest());
+      expect(after).not.toContain(RED_1X1);
+    };
     await sendAndWaitForModel(page, "剪裁之後的訊息");
-    const after = JSON.stringify((await modelCalls()).slice(calls));
-    expect(after).not.toContain(missionRequest());
-    expect(after).not.toContain(RED_1X1);
+    await expectModelWithoutThem();
     await expectNoSaveNotice(page);
+
+    // 往上滑還看得到，圖片和工具步驟都在；看過之後再送一則，模型一樣沒有收到；重新整理也還在
+    const expectSeenAbove = async () => {
+      await toTheTop(page);
+      await expect(page.getByAltText("Uploaded")).toBeVisible();
+      await expect(page.getByText(missionRequest(), { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "已調用 1 個工具：mission_tools" })).toBeVisible();
+    };
+    await expectSeenAbove();
     await shot(page, info, "kept-whole");
+    await sendAndWaitForModel(page, "看過以前的之後再送");
+    await expectModelWithoutThem();
+    await expectNoSaveNotice(page);
+    await reloadAndSettle(page);
+    await expectSeenAbove();
   } finally {
     await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
   }
@@ -454,10 +476,13 @@ test("剪裁（聊天）：沒走的版本也留著，箭頭還在、切得過�
     expect((await savedMessages(adminToken, sessionId)).map((message) => message.id))
       .toEqual(expect.arrayContaining(kept.map((message) => message.id)));
 
-    // 重新整理之後箭頭還在、切得過去，接著說也直接送得出去
+    // 重新整理之後箭頭還在、切得過去，接著說也直接送得出去；往上拿到的只有走過的那一版（ADR-0302 修訂 2026-12-26）
+    const above = page.waitForResponse((response) => response.url().includes(`/sessions/${sessionId}/earlier-messages`));
     await reloadAndSettle(page);
+    const earlier = (await (await above).json()) as { messages: { node: SavedMessage }[] };
+    expect(earlier.messages.map(({ node }) => node.id)).toEqual([asked.id, taken.id]);
+    expect(earlier.messages[1].node).not.toHaveProperty("archived_cut");
     await expect(page.getByText(newest, { exact: true })).toBeVisible();
-    await expect(page.getByText("會被剪掉的那一輪", { exact: true })).toHaveCount(0);
     await page.getByText(newest, { exact: true }).hover(); // 箭頭滑鼠移上去才顯示
     await shot(page, info, "versions-after-trim");
     await page.getByTitle("上一個分支").first().click();
@@ -468,6 +493,11 @@ test("剪裁（聊天）：沒走的版本也留著，箭頭還在、切得過�
     await expectNoSaveNotice(page);
     expect((await savedMessages(adminToken, sessionId)).length).toBe(kept.length + 4);
     await shot(page, info, "older-version-goes-on");
+
+    // 切過版本、又說了一輪，剪掉的那一輪還是往上滑看得到
+    await toTheTop(page);
+    await expect(page.getByText("會被剪掉的那一輪", { exact: true })).toBeVisible();
+    await shot(page, info, "trimmed-round-above-older-version");
   } finally {
     await setSlidingWindow(adminToken, SLIDING_WINDOW_OFF);
   }

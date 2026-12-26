@@ -2209,13 +2209,13 @@
       "dialog_title_usage": "本次對話的 Context 占用",
       "usage_summary": "目前約佔 context window <pctval>{{pct}}%</pctval>",
       "usage_tokens": "（{{total}} / {{window}} tokens）",
-      "usage_summary_tail": "。接近上限時最舊的對話會自動移入長期記憶並修剪。",
+      "usage_summary_tail": "。接近上限時，家對話最舊的部分會移入長期記憶：往上滑還看得到，靈魂要細節會自己翻。",
       "no_breakdown": "此模型暫不提供分類別分解，僅顯示總占用。",
       "got_it": "知道了",
       "aria_label_loaded": "上下文用量約 {{pct}}%，點擊查看本次載入了哪些對話",
       "dialog_title_loaded": "本次對話載入了什麼",
       "loaded_summary": "目前約載入最近 <roundsval>{{rounds}}</roundsval> 則對話來回（上限 {{limit}}，約 {{pct}}%）。這是 AI 這次回覆「看得到」的近期脈絡。",
-      "loaded_detail": "接近上限時，最舊的訊息會自動移入長期記憶並從即時脈絡修剪，以維持回應品質。想調整保留則數，可至「設定 → 滑動視窗」。"
+      "loaded_detail": "接近上限時，家對話最舊的部分會移入長期記憶，以維持回應品質：往上滑還看得到，靈魂要細節會自己翻。想調整保留則數，可至「設定 → 滑動視窗」。"
     },
     "interjection": {
       "list_label": "排隊中的補充",
@@ -2527,6 +2527,7 @@
       "working": "正在切分…",
       "done": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
       "done_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
+      "done_home": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著：你往上滑還看得到，靈魂要查才看得到。",
       "done_model": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
       "done_model_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
       "not_needed": "這段對話現在存得下，不需要切分。",
@@ -2554,6 +2555,18 @@
       "refresh": "點一下更新"
     },
     "incognito_hook_notice": "管理員設定了 Hook：這段無痕對話的內容也會交給 Hook，會不會留存由管理員的設定決定。",
+    "history_divider": {
+      "tidied_by": "這條線以上整理過了，{{name}}要細節會自己翻",
+      "tidied": "這條線以上整理過了"
+    },
+    "earlier": {
+      "read_only": "線以上只能看",
+      "text_only": "從這裡往上只留下文字，圖片和工具步驟當時沒有存",
+      "nothing_left": "這則只有圖片、附件或工具步驟，當時沒有存下來",
+      "failed": "較早的訊息沒有拿到。",
+      "retry": "再試一次",
+      "loaded": "已經往上載入 {{count}} 則較早的訊息"
+    },
     "message_nav": {
       "label": "訊息導覽",
       "jump_to": "跳到第 {{n}} 則：{{preview}}",

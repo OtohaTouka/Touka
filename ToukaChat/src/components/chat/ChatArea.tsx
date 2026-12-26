@@ -1,7 +1,7 @@
 "use client";
 
 import React from 'react';
-import { useTranslation, Trans } from "react-i18next";
+import { useTranslation } from "react-i18next";
 
 declare global {
   interface Window {
@@ -21,6 +21,10 @@ import { AuthSwitcher } from "./AuthSwitcher";
 import { SkillSelector } from "./SkillSelector";
 import { ContextMeter } from "./ContextMeter";
 import { ChatWelcome } from "./ChatWelcome";
+import { ConversationBanners } from "./ConversationBanners";
+import { EarlierStatus } from "./EarlierStatus";
+import { HistoryDivider } from "./HistoryDivider";
+import { MessageFrame } from "./MessageFrame";
 import { FeedbackReasonDialog } from "./FeedbackReasonDialog";
 import { IncognitoHookNotice } from './IncognitoHookNotice';
 import { ModelLifecycleNotice } from './ModelLifecycleNotice';
@@ -30,13 +34,14 @@ import { QueuedMessageList } from "./QueuedMessageList";
 import { MessageNavigator } from "./MessageNavigator";
 import { useInterjectionComposer } from "@/hooks/useInterjectionComposer";
 import { OldHomeNotice } from "./OldHomeNotice";
+import { useEarlierMessages } from "@/hooks/useEarlierMessages";
 import { useFeedback } from "@/hooks/useFeedback";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useMessageNavigation } from "@/hooks/useMessageNavigation";
 import { GROUP_CHAT_ID, MIN_NAV_TICKS } from "@/lib/chat/messageNavigation";
 import { cn } from "@/lib/utils";
 import {
-  Paperclip, Camera, X, Folder, Activity, StopCircle, ArrowDown, Microscope, FileText, Plug
+  Paperclip, Camera, X, StopCircle, ArrowDown, Microscope, FileText, Plug
 } from 'lucide-react';
 import { classifyUpload, formatBytes, MAX_PASTE_INLINE_CHARS } from '@/lib/chat/uploadClassify';
 import { 
@@ -73,6 +78,9 @@ interface ChatAreaProps {
   setEditValue: (val: string) => void;
 }
 
+/** 家對話的清單頂端要是空的：有東西的話，往上載入時正在看的那則會跳開。給一個空的，換對話時高度才會重新量成 0。 */
+const NoHeader = () => null;
+
 export function ChatArea({
   isIDE, fileInputRef, handleScreenshot,
   editingMessageId, setEditingMessageId, editValue, setEditValue
@@ -104,6 +112,10 @@ export function ChatArea({
   const currentProject = projects.find(p => p.id === currentSession?.project_id);
 
   const linearMessages = React.useMemo(() => getLinearMessages(history), [history]);
+  // 家對話剪掉的部分往上滑還看得到（ADR-0302 修訂）：只有清單、捲動和導覽列看 `earlier`，其他照舊只看對話本身
+  const isHome = !!currentSession?.is_home;
+  const keepsPast = isHome || !!currentSession?.is_old_home;
+  const earlier = useEarlierMessages(keepsPast ? activeSessionId : '', history, linearMessages);
   // ADR-0343 PR 4：任務清單在換對話、串流結束、對話重新讀取（revision 變了）時重讀
   useTaskListSync(activeSessionId, isSending, currentSession?.revision);
   const lastUserMessageId = React.useMemo(
@@ -120,7 +132,7 @@ export function ChatArea({
   const navEnabled = !isIDE && !isMobile;
   const messageAreaRef = React.useRef<HTMLDivElement>(null);
   const openedWith = React.useRef("");
-  const messageNav = useMessageNavigation(linearMessages, navEnabled, messageAreaRef);
+  const messageNav = useMessageNavigation(earlier.items, navEnabled, messageAreaRef, earlier.firstItemIndex);
 
   const handleCopy = React.useCallback((text: string) => { navigator.clipboard.writeText(text); }, []);
 
@@ -200,18 +212,18 @@ export function ChatArea({
   const virtuosoRef = React.useRef<VirtuosoHandle>(null);
 
   // --- Auto-scroll to bottom ---
-  const messagesCount = linearMessages.length;
+  const { scrollKey } = earlier; // 一般對話是則數；家對話剛好被剪、上面多了一頁時不捲
 
   // 當正在發送（流式輸出）時，確保虛擬列表跟隨底部
   React.useEffect(() => {
     if (isSending && virtuosoRef.current) {
       virtuosoRef.current.scrollToIndex({
-        index: linearMessages.length - 1,
+        index: earlier.items.length - 1,
         align: 'end', // 停在開頭的話，回覆長過畫面就不在底部，之後不再跟著新內容
         behavior: 'auto',
       });
     }
-  }, [messagesCount, isSending]);
+  }, [scrollKey, isSending]);
 
   // 組件掛載時滾動到底部；回覆中由上面那段捲（這裡捲到的是最後一則的開頭）
   const sendingNow = React.useRef(isSending);
@@ -219,12 +231,12 @@ export function ChatArea({
   React.useEffect(() => {
     const timer = setTimeout(() => {
       if (!sendingNow.current) virtuosoRef.current?.scrollToIndex({
-        index: linearMessages.length - 1,
+        index: 'LAST', // 這 200 毫秒裡上面可能多了一頁
         behavior: 'auto',
       });
     }, 200);
     return () => clearTimeout(timer);
-  }, [messagesCount]);
+  }, [scrollKey]);
 
   const [showScrollBottom, setShowScrollBottom] = React.useState(false);
 
@@ -234,7 +246,7 @@ export function ChatArea({
 
   const manualScrollToBottom = () => {
     virtuosoRef.current?.scrollToIndex({
-      index: linearMessages.length - 1,
+      index: earlier.items.length - 1,
       behavior: 'smooth',
     });
   };
@@ -259,7 +271,6 @@ export function ChatArea({
 
   // 家和內部頻道綁著它的靈魂，換了存不進去：說明原因、不換
   const fixedSoul = fixedSoulOf(currentSession);
-  const isHome = !!currentSession?.is_home;
   // HAX G14（H3）：切換模型即提示「回應風格可能改變」——讓行為變動對使用者透明（謹慎更新）。
   const handleModelChange = React.useCallback((id: string) => {
     if (fixedSoul && canonicalSoulId(id) !== fixedSoul) {
@@ -296,26 +307,37 @@ export function ChatArea({
     ));
   }, [activeSessionId, setSessions]);
 
+  const banners = <ConversationBanners project={currentProject} offlineModel={isModelOffline ? selectedModelInfo?.name || selectedModel : undefined} />;
+  const soul = currentSession?.agent_id ? canonicalSoulId(currentSession.agent_id) : undefined;
+  const divider = <HistoryDivider name={soul} hint={isHome ? t('chat.earlier.read_only') : undefined} />;
+  const retryEarlier = () => {
+    earlier.retry();
+    messageAreaRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]')?.focus(); // 按鈕會不見，焦點交給清單
+  };
+
   return (
     <div className={cn("h-full flex flex-col mx-auto w-full relative", isIDE ? "max-w-none" : "max-w-[95%] 2xl:max-w-[85%]")}>
       <ModelLifecycleNotice />
-      <SessionPersistenceNotice key={activeSessionId} sessionId={activeSessionId} />
+      <SessionPersistenceNotice key={`persistence-${activeSessionId}`} sessionId={activeSessionId} />
       <SessionUpdatedNotice key={`updated-${activeSessionId}`} sessionId={activeSessionId} />
       <IncognitoHookNotice key={activeSessionId} sessionId={activeSessionId} recheckKey={isSending} />
+      {keepsPast && (currentProject || isModelOffline) && <div className="flex flex-col gap-4 py-4">{banners}</div>}
       {/* 訊息捲動區：導覽列以它為定位基準，不會壓到下方輸入區 */}
       <div ref={messageAreaRef} className="relative flex-1 min-h-0">
       <RunningSubagentsScope sessionId={activeSessionId || ''}>
       <ChatFooterContext.Provider value={footer}>
       <Virtuoso
         ref={virtuosoRef}
-        data={linearMessages}
+        data={earlier.items}
+        firstItemIndex={earlier.firstItemIndex}
+        skipAnimationFrameInResizeObserver // 量到高度當下就補正；晚一格的話，往上滑到剛載入的那段會閃
         atBottomStateChange={handleScroll}
         // followOutput 只在訊息變長時跟；下面的區塊變高（例如任務清單出現）也要跟，人往上捲了就不動
         totalListHeightChanged={() => {
           if (isSending && !showScrollBottom) virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' });
         }}
-        rangeChanged={messageNav.onRangeChanged}
-        initialTopMostItemIndex={Math.max(0, linearMessages.length - 1)}
+        rangeChanged={(range) => { messageNav.onRangeChanged(range); earlier.onRangeChanged(range); }}
+        initialTopMostItemIndex={Math.max(0, earlier.items.length - 1)}
         followOutput={(isAtBottom) => {
           return isAtBottom ? 'auto' : false;
         }}
@@ -324,38 +346,10 @@ export function ChatArea({
           isIDE ? "p-3" : "py-4"
         )}
         components={{
-          Header: () => (
+          Header: keepsPast && linearMessages.length > 0 ? NoHeader : () => (
             // 間隔放裡面（pb）：外距量不到，捲動會停在離底部差一截的地方，之後就不跟著新內容
             <div className="flex flex-col gap-4 pb-4">
-              {currentProject && (
-                <div className="flex items-center gap-2 p-3 bg-primary/5 border border-primary/20 rounded-xl text-primary font-medium text-sm">
-                  <Folder size={18} />
-                  <span>
-                    <Trans
-                      i18nKey="chat.chat_area.conversation_linked_project"
-                      values={{ name: currentProject.name }}
-                      components={{ 1: <span className="font-bold underline" /> }}
-                    />
-                  </span>
-                  <div className="ml-auto text-xs opacity-70 px-2 py-0.5 bg-primary/10 rounded-full border border-primary/10 uppercase tracking-widest">
-                    Project Context Active
-                  </div>
-                </div>
-              )}
-
-              {isModelOffline && (
-                <div className="flex items-center gap-2 p-3 bg-status-warning/10 border border-status-warning/20 rounded-xl text-status-warning font-medium text-sm">
-                  <Activity size={18} className="animate-pulse" />
-                  <span>
-                    <Trans
-                      i18nKey="chat.chat_area.model_offline_history_only"
-                      values={{ model: selectedModelInfo?.name || selectedModel }}
-                      components={{ 1: <span className="font-bold" /> }}
-                    />
-                  </span>
-                </div>
-              )}
-              
+              {!keepsPast && banners}
               {linearMessages.length === 0 && (
                 // HAX G1：空狀態揭露能力＋可點擊範例提示（點擊即填入輸入框）。
                 <ChatWelcome isIDE={isIDE} onPickPrompt={setInputValue} />
@@ -365,11 +359,11 @@ export function ChatArea({
           Footer: ChatFooter,
         }}
         itemContent={(index, msg) => (
-          <div className={cn("w-full min-w-0 overflow-hidden", isIDE ? "px-3 pb-2" : compact ? "px-6 pb-4" : "px-6 pb-8")}>
+          <MessageFrame past={earlier.pastAt(index)} below={earlier.pastAt(index + 1)} divider={divider} isIDE={isIDE} compact={compact}>
             <MessageItem 
               key={msg.id}
               msg={msg}
-              history={history}
+              history={earlier.tree}
               isSending={isSending}
               isIDE={isIDE}
               editingMessageId={editingMessageId}
@@ -390,13 +384,14 @@ export function ChatArea({
               feedback={feedbackState[msg.id]}
               onFeedback={submitFeedback}
               onRequestDislike={setDislikeMsgId}
-              readOnly={!!currentSession?.is_old_home}
+              readOnly={!!currentSession?.is_old_home || !!earlier.pastAt(index)}
             />
-          </div>
+          </MessageFrame>
         )}
       />
       </ChatFooterContext.Provider>
       </RunningSubagentsScope>
+      <EarlierStatus loaded={earlier.loaded} failed={earlier.failed} onRetry={retryEarlier} />
       {navEnabled && messageNav.ticks.length >= MIN_NAV_TICKS && (
         <MessageNavigator
           ticks={messageNav.ticks}

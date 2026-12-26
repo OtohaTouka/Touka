@@ -85,6 +85,7 @@ from .routers.custom_models import router as custom_models_router
 from .routers.debug import router as debug_router
 from .routers.dev_channel import router as dev_channel_router
 from .routers.dispatch_callback import router as dispatch_callback_router
+from .routers.earlier_messages import router as earlier_messages_router
 from .routers.effort import router as effort_router
 from .routers.feedback import router as feedback_router
 from .routers.group_settings import router as group_settings_router
@@ -806,6 +807,7 @@ CORE_ROUTERS = [
     ui_continue_router,
     ui_split_router,  # ADR-0264：手動切分
     waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
+    earlier_messages_router,  # ADR-0302 修訂：往上滑看剪掉的訊息（只讀）
     away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,
     feedback_router,

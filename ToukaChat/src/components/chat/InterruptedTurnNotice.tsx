@@ -6,6 +6,7 @@ import { Play } from 'lucide-react';
 import type { AgentProgress, ToolStep } from '@/lib/tree_history';
 import type { SystemEnd } from '@/lib/chat/interruptedTurn';
 import { formatUsd } from '@/hooks/useProgress';
+import { useLiveRole } from './PastMessageContext';
 
 /** 系統結束一輪的原因（ADR-0372）→ 標題；沒有原因（或不認得）就是 Touka 重開。 */
 const HEADING_KEYS = new Map<unknown, string>([
@@ -38,9 +39,10 @@ export function InterruptedTurnNotice({
   steps, endedBy, spend, showContinue, showHint, onContinue,
 }: InterruptedTurnNoticeProps) {
   const { t } = useTranslation();
+  const role = useLiveRole('status');
   const unknown = (steps ?? []).filter(step => step.resultUnknown === true);
   return (
-    <div role="status" className="w-full rounded-xl border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-sm space-y-1">
+    <div role={role} className="w-full rounded-xl border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-sm space-y-1">
       <div className="font-bold text-status-warning">{t(HEADING_KEYS.get(endedBy) ?? 'chat.interrupted_turn.heading')}</div>
       {endedBy === 'turn_spend_cap' && typeof spend?.cost === 'number' && typeof spend.cap === 'number' && (
         <div className="text-xs text-muted-foreground">
