@@ -12,6 +12,7 @@ import io
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -19,6 +20,7 @@ from src.main import app
 from src.models.identity import AgentIdentity
 from src.routers import local_bridge as router_module
 from src.services import local_execution as execution_module
+from src.services import local_folder_settings, local_workspaces
 from src.services.hooks.stopping import stop_baseline
 from src.services.identity_router import get_verified_identity
 from src.services.local_execution import begin_local_turn
@@ -231,11 +233,23 @@ async def test_the_internet_opened_after_the_review(
 async def test_settings_from_the_page_reach_the_window(
     both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """設定頁送一整份設定：小幫手跳視窗，人按了同意，兩邊都知道是哪一件（ADR-0383）."""
+    """設定頁送一整份設定：小幫手跳視窗，人按了同意，真的開好了，勾的靈魂才用得到（ADR-0383）."""
     service, place = both.helper.service, ARGS["path"].replace("ComfyUI", "Notes")
     fs.add_dir(place)
     person = AgentIdentity.for_role(PERSON, "admin", is_human=True)
     monkeypatch.setitem(app.dependency_overrides, get_verified_identity, lambda: person)
+    for module in (router_module, local_workspaces, local_folder_settings):
+        for name, value in both.rig.wiring.items():
+            if hasattr(module, name) and name != "get_local_pairing_store":
+                monkeypatch.setattr(module, name, value)
+    paired = execution_module.get_local_pairing_store()
+    monkeypatch.setattr(local_workspaces, "get_local_pairing_store", lambda: paired)
+    monkeypatch.setattr(local_folder_settings, "get_local_pairing_store", lambda: paired)
+    soul = SOUL.agent_id
+    monkeypatch.setattr(local_folder_settings.soul_io, "list_soul_ids", lambda: [soul])
+    monkeypatch.setattr(local_folder_settings, "souls_of_others", lambda _who: frozenset())
+    monkeypatch.setattr(local_workspaces, "projects_using", AsyncMock(return_value={}))
+    key = folder_key(place)
     seen: list[tuple[str, bool] | None] = []
     take = both.rig.bridge.accept_network
 
@@ -255,10 +269,9 @@ async def test_settings_from_the_page_reach_the_window(
         transport=httpx.ASGITransport(app=app), base_url="http://localhost", follow_redirects=False
     ) as page:
 
-        async def send(path: str, *, writable: bool) -> dict[str, Any]:
-            body = {"path": path, "writable": writable} | dict.fromkeys(
-                ("executable", "network", "python"), False
-            )
+        async def send(path: str, **more: Any) -> dict[str, Any]:
+            body = {"path": path, "writable": True, "adding": True, "souls": [soul]} | more
+            body |= dict.fromkeys(("executable", "network", "python"), False)
             answer = await page.post(
                 "/v1/local-bridge/workspaces",
                 json=body,
@@ -267,19 +280,31 @@ async def test_settings_from_the_page_reach_the_window(
             assert answer.status_code == 200, answer.text
             return answer.json()
 
-        asked = asyncio.create_task(send(place, writable=True))
+        def told() -> tuple[str | None, bool | None]:
+            shown = local_workspaces.progress_for(PERSON)
+            return (None, None) if shown is None else (shown.state, shown.souls_saved)
+
+        # 送來的寫法多了斜線、大小寫不同：對得上小幫手名單上的那一筆
+        assert (await send(place.upper() + "\\"))["state"] == "asking"
         async with asyncio.timeout(5):
             while (now := service._gate.current) is None or not now.plan.openable:
                 await asyncio.sleep(TICK)
-        assert now.plan.path == place
+        assert (now.plan.path.casefold(), now.plan.souls) == (place.casefold(), (soul,))
         both.helper.clock.now += 2
         await asyncio.to_thread(service.approve_workspace, now.job_id, now.plan.digest)
-        assert await asked == {"status": "accepted", "code": None}
         await until_told((now.job_id, True))
+        async with asyncio.timeout(5):
+            while told()[0] != "checking":
+                await asyncio.sleep(TICK)
+        assert key not in both.rig.souls.folders_of(PERSON, soul)
         await asyncio.to_thread(lambda: both.helper.grants.add(place, writable=True))
         service.opening_over(opened=True)
         await until_told((now.job_id, False))
-        assert await send(place, writable=True) == {"status": "no_change", "code": None}
+        async with asyncio.timeout(5):
+            while told() != ("done", True):
+                await asyncio.sleep(TICK)
+        assert key in both.rig.souls.folders_of(PERSON, soul)
+        assert (await send(place))["code"] == "workspace_listed"
 
 
 async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:

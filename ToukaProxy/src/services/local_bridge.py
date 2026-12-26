@@ -68,6 +68,7 @@ if TYPE_CHECKING:
         LocalNetworkReport,
         LocalRevokeRequest,
         LocalRunReport,
+        LocalWorkspaceSeen,
     )
     from src.services.local_folder_access import Seen
 
@@ -280,15 +281,18 @@ class _FolderReport:
     folders: tuple[LocalFolderEntry, ...]
     omitted: int
     received_at: float
+    # 小幫手自己說的次數；``revision`` 在 Touka 縮小名單時會先往後調
+    told: int
 
 
 @dataclass(frozen=True)
 class _NetworkReport:
-    """哪些資料夾能上網（路徑 → 能不能），只在記憶體。"""
+    """哪些資料夾能上網（路徑 → 能不能）、最後一份有人同意的設定做到哪裡，只在記憶體。"""
 
     instance: str
     revision: int
     folders: Mapping[str, bool]
+    workspace: LocalWorkspaceSeen | None
 
 
 @dataclass(frozen=True)
@@ -475,6 +479,7 @@ class LocalBridge:
             folders=tuple(report.folders),
             omitted=report.omitted,
             received_at=self._clock(),
+            told=report.revision,
         )
 
     def accept_network(self, generation: int, report: LocalNetworkReport) -> None:
@@ -482,7 +487,22 @@ class LocalBridge:
         if generation != self._generation or _is_older(report, self._network):
             return
         folders = {entry.path: entry.network for entry in report.folders}
-        self._network = _NetworkReport(report.instance, report.revision, folders)
+        self._network = _NetworkReport(report.instance, report.revision, folders, report.workspace)
+
+    def workspace_seen(self, job_id: str | None) -> bool | None:
+        """有人按了同意的這一件還在不在做；做完了（``False``）的，手上的名單一定已經有結果。
+
+        ``None`` 是不知道：沒提到這一件、名單還沒跟上或是別次啟動的、太久沒回報（ADR-0383）。
+        """
+        report, known = self._report, self._network
+        if self.folder_list().state != "ok" or report is None or known is None:
+            return None
+        if known.workspace is None or known.workspace.job != job_id:
+            return None
+        if known.workspace.working:
+            return True
+        behind = report.instance != known.instance or report.told < known.revision
+        return None if behind else False
 
     def _network_as_of(self, report: _FolderReport) -> Mapping[str, bool]:
         """和這份名單對得上的；比名單舊、別次啟動的都不算，當成不確定。"""
@@ -610,7 +630,7 @@ class LocalBridge:
         network = dict(known.folders) if known.revision == revision - 1 else {}
         if done.network is False:
             network[request.path] = False
-        self._network = _NetworkReport(instance, revision, network)
+        self._network = replace(known, revision=revision, folders=network)
 
     def invalidate(self, generation: int) -> None:
         """換權杖或解除配對：掛著的輪詢作廢、工作全部失敗、上線狀態清掉。

@@ -21,6 +21,7 @@ from filelock import AsyncFileLock, Timeout  # noqa: FILELOCK_ASYNC_SSOT
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.local_folder_souls import MAX_SOULS_PER_FOLDER, FolderSouls, FolderSoulsRecord
+from src.services.local_workspace_wishes import get_local_workspace_wishes
 from src.services.resource_manager import resource_manager
 from src.utils.agent_spellings import legacy_spellings
 
@@ -148,7 +149,13 @@ class LocalFolderSoulsStore:
 
     async def drop(self, person: str, key: str, souls: Iterable[str] | None) -> list[str]:
         """拿掉這些靈魂（``None`` 是整個資料夾）；回真的拿掉了誰."""
-        gone: list[str] = []
+        wishes, gone = get_local_workspace_wishes(), list[str]()
+        # 等開放的也要，而且在等鎖之前：不然剛拿掉的又會被存回來（ADR-0383）
+        if souls is None:
+            wishes.forget_folder(key)
+        else:
+            souls = set(souls)
+            wishes.forget_souls(souls, key)
 
         def change(record: FolderSoulsRecord | None) -> FolderSoulsRecord | None:
             if not _is_of(record, person):
@@ -166,6 +173,7 @@ class LocalFolderSoulsStore:
     async def forget_souls(self, names: Iterable[str]) -> None:
         """從每一個資料夾拿掉這些靈魂；沒有檔案、讀不懂時沒有事要做（本來就誰都不能用）."""
         gone = set(names)
+        get_local_workspace_wishes().forget_souls(gone)
         await self._change(
             lambda record: _without(record, lambda _one, soul: soul in gone) if record else None
         )

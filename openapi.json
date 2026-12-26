@@ -19195,7 +19195,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。\n\n送出去的工作區設定做到哪裡也在這裡（ADR-0383）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19410,13 +19410,13 @@
           "local-bridge"
         ],
         "summary": "Request Workspace",
-        "description": "配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。\n\n``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。",
+        "description": "配對的人本人新增或放寬一個工作區（ADR-0383）：小幫手跳一個視窗問一次。\n\n送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。",
         "operationId": "request_workspace_v1_local_bridge_workspaces_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LocalWorkspaceRequest"
+                "$ref": "#/components/schemas/LocalWorkspaceWish"
               }
             }
           },
@@ -19428,7 +19428,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalWorkspaceResult"
+                  "$ref": "#/components/schemas/LocalWorkspaceProgress"
                 }
               }
             }
@@ -20084,7 +20084,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。\n\n送出去的工作區設定做到哪裡也在這裡（ADR-0383）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -20299,13 +20299,13 @@
           "local-bridge"
         ],
         "summary": "Request Workspace",
-        "description": "配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。\n\n``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。",
+        "description": "配對的人本人新增或放寬一個工作區（ADR-0383）：小幫手跳一個視窗問一次。\n\n送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。",
         "operationId": "request_workspace_local_bridge_workspaces_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LocalWorkspaceRequest"
+                "$ref": "#/components/schemas/LocalWorkspaceWish"
               }
             }
           },
@@ -20317,7 +20317,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LocalWorkspaceResult"
+                  "$ref": "#/components/schemas/LocalWorkspaceProgress"
                 }
               }
             }
@@ -29563,6 +29563,27 @@
             "type": "boolean",
             "title": "Projects Unread",
             "default": false
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalWorkspaceProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sets_workspaces": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sets Workspaces"
           }
         },
         "additionalProperties": false,
@@ -31303,7 +31324,92 @@
         "title": "LocalSoulChoice",
         "description": "可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具."
       },
-      "LocalWorkspaceRequest": {
+      "LocalWorkspaceProgress": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "asking",
+              "checking",
+              "done",
+              "not_done",
+              "unsure"
+            ],
+            "title": "State"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "adding": {
+            "type": "boolean",
+            "title": "Adding"
+          },
+          "souls_saved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Souls Saved"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket",
+          "state",
+          "id",
+          "name",
+          "adding"
+        ],
+        "title": "LocalWorkspaceProgress",
+        "description": "送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.\n\n``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑."
+      },
+      "LocalWorkspaceSeen": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Job"
+          },
+          "working": {
+            "type": "boolean",
+            "title": "Working"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "working"
+        ],
+        "title": "LocalWorkspaceSeen",
+        "description": "小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0383）。"
+      },
+      "LocalWorkspaceWish": {
         "properties": {
           "path": {
             "type": "string",
@@ -31327,6 +31433,32 @@
           "python": {
             "type": "boolean",
             "title": "Python"
+          },
+          "adding": {
+            "type": "boolean",
+            "title": "Adding"
+          },
+          "souls": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Souls"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
           }
         },
         "additionalProperties": false,
@@ -31336,64 +31468,12 @@
           "writable",
           "executable",
           "network",
-          "python"
+          "python",
+          "adding",
+          "souls"
         ],
-        "title": "LocalWorkspaceRequest",
-        "description": "設定頁送的一整份工作區設定（ADR-0383）。每一格都要說，少一格不能當成「否」。\n\n路徑規則和現在比起來是不是變寬，都由小幫手判斷。"
-      },
-      "LocalWorkspaceResult": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "accepted",
-              "no_change",
-              "refused",
-              "error"
-            ],
-            "title": "Status"
-          },
-          "code": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 64
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Code"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "status"
-        ],
-        "title": "LocalWorkspaceResult",
-        "description": "``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**。\n\n``no_change``：沒有比現在寬的，什麼都沒做；現在可能比要求的還寬。其他只有代碼，前端照代碼顯示。"
-      },
-      "LocalWorkspaceSeen": {
-        "properties": {
-          "job": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "title": "Job"
-          },
-          "working": {
-            "type": "boolean",
-            "title": "Working"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "job",
-          "working"
-        ],
-        "title": "LocalWorkspaceSeen",
-        "description": "小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0383）。"
+        "title": "LocalWorkspaceWish",
+        "description": "設定頁新增（``adding``）或放寬一個工作區；五格設定的規則和 ``LocalWorkspaceRequest`` 一樣.\n\n``souls``：做好之後給哪些靈魂用；``project``：從哪個專案的表單送的，只給人看。放寬不改靈魂."
       },
       "LoginRequest": {
         "properties": {

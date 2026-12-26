@@ -1,10 +1,10 @@
 # ADR-0383：從 Touka 送一整份工作區設定，小幫手跳一個視窗問
 
-- 狀態：🟡 程式已實作（工作區計畫 W3，小幫手 0.19.0，不發布；0.1.7 發布、W2 合併後才合進 `dev`）。Touka 還沒有畫面（W4），真機還沒測。
+- 狀態：🟡 程式已實作（工作區計畫 W3 與 W4a，小幫手 0.19.0，不發布；0.1.7 發布、W2 合併後才合進 `dev`）。Touka 還沒有畫面（W4b），真機還沒測。
 - 日期：2026-12-26
 - 決策者：維護者（工作區計畫第 3 版，第 312 項「照建議」；2026-12-26「先寫 W3」）
-- 修訂：[ADR-0353](0353-local-helper-runs-programs.md)（PR 3a 決定 9，PR 3b 決定 1、2、5、8，PR 6b 決定 6）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（Touka 的請求可以開成可以跑程式的那一種，但走新的入口）、[ADR-0330](0330-local-helper-folders-in-settings.md)（設定頁只能縮小：新的入口可以請求放寬）、[ADR-0382](0382-internet-access-per-folder.md)（決定 2、4、6）
-- 影響範圍：`ToukaLocal/touka_local/`（新檔 `workspace.py`、`workspace_window.py`、`workspace_text.py`、`scan_window.py`；`grants.py`、`cages.py`、`service.py`、`run_window.py`、`run_jobs.py`、`starter_python.py`、`signing.py`、`protocol.py`、`folder_report.py`、`app.py`、`view.py`）；ToukaProxy `models/local_bridge.py`、`services/local_bridge.py`、`utils/local_bridge_signing.py`、`routers/local_bridge.py`、`services/local_execution.py`、`tools/builtin/local_terminal.py`
+- 修訂：[ADR-0353](0353-local-helper-runs-programs.md)（PR 3a 決定 9，PR 3b 決定 1、2、5、8，PR 6b 決定 6）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（Touka 的請求可以開成可以跑程式的那一種，但走新的入口）、[ADR-0330](0330-local-helper-folders-in-settings.md)（設定頁只能縮小：新的入口可以請求放寬）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（新增時一起挑靈魂）、[ADR-0382](0382-internet-access-per-folder.md)（決定 2、4、6）
+- 影響範圍：`ToukaLocal/touka_local/`（新檔 `workspace.py`、`workspace_window.py`、`workspace_text.py`、`scan_window.py`；`grants.py`、`cages.py`、`service.py`、`run_window.py`、`run_jobs.py`、`starter_python.py`、`signing.py`、`protocol.py`、`folder_report.py`、`app.py`、`view.py`）；ToukaProxy `models/local_bridge.py`、`services/local_bridge.py`、`utils/local_bridge_signing.py`、`routers/local_bridge.py`、`services/local_execution.py`、`tools/builtin/local_terminal.py`；W4a：`services/local_workspaces.py`、`services/local_workspace_wishes.py`（新檔）、`services/local_folder_souls.py`、`services/local_folder_settings.py`、`models/local_folder_souls.py`
 
 ## 背景
 
@@ -24,9 +24,20 @@
 10. **「審查時不能上網」蓋進章裡**（ADR-0382 留下的條件）：審查員以為不能上網才放行的指令，內容多一格 `offline: "yes"`。小幫手核對時看一次、Touka 答應後再看一次，現在可以上網就回 `run_network_open`、不跑；之後才打開的，籠子編號已經換了。Touka 換成原本的 `network_unclear`；等小幫手的新回報到了（通常幾秒）再送一次，就會照「可以上網」重審。
 11. **只交給看得懂的小幫手**：交出去那一刻看正在輪詢的這一個，低於 0.19.0 就在 Touka 結束成 `helper_too_old`。
 12. **看不懂的回報一律是「不確定」**（`bad_result`：格式不對，或說成功卻不是那兩種）。格式對、只是沒看過的代碼照樣轉給設定頁（之後的小幫手可能有新的原因）；交出去之後逾時、斷線是 `result_unknown`。兩種都不能說成「沒有改」。
-13. **回報做到哪裡**：`network-report` 多一個必填的 `workspace`，是 `null`，或 `{job, working}`（這次啟動以來最後一個有人同意的、還在不在做），只告訴送來的那個配對。小幫手先讀它、再讀名單。這一版 Touka 只驗格式。
+13. **回報做到哪裡**：`network-report` 多一個必填的 `workspace`，是 `null`，或 `{job, working}`（這次啟動以來最後一個有人同意的、還在不在做），只告訴送來的那個配對。小幫手先讀它、再讀名單。
 
-## 給 W4 的規則
+## 決定：Touka 這一側（W4a，2026-12-26）
+
+14. **送出就回，不等人按**（取代決定 1 裡等到有結果才回的做法）：中間的伺服器 60 秒就斷，人也要離開網頁去按。做到哪裡從 `GET /folders` 的 `workspace` 看，重新整理、開兩個分頁看到的都一樣。Touka 重開就忘記，那時資料夾可能已經開了，靈魂要自己在那一列選。
+15. **勾的靈魂先放在記憶體，不算數**；小幫手真的做好了才存進名單檔（ADR-0376）。等的時候有任何一個被刪掉、被拿掉、多了別的擁有者，整份都不存；資料夾從 Touka 拿掉、換配對，整件忘記。存的那一刻在檔案的鎖裡再看一次。
+16. **以前記得、這次沒勾的，跳視窗之前就拿掉**：人按同意的那一刻，記得的就馬上用得到。拿不掉就不送；人沒同意也不加回去（資料夾沒有開，本來就用不到）。
+17. **一次一件**：上一件還在等或還在檢查，就不收新的，也不動記得的靈魂。
+18. **結論只定一次**：`workspace_seen` 說做完了、名單上照送出的改了，才是做好；之後關掉上網、拿掉、小幫手離線都不改變說法。說了「沒有做」之後，人自己在主視窗開一樣的，也不會把當時勾的靈魂存進去。確定什麼都沒做的代碼逐一列在 `local_workspaces.NOTHING_DONE`，其他一律是不確定。
+19. **送出前先和名單比**：新增的不能已經在名單上；放寬的任何一項都不能比現在窄（可以跑程式的不知道能不能上網也算），請人重看。小幫手照樣自己比。
+20. **表單只管放寬**（計畫寫同一次可以先窄再寬）：縮小用那一列現成的按鈕，馬上生效。混在一起會多出「窄的做了、寬的被拒絕」。
+21. **視窗上「給誰用」**：新增寫這次勾的；放寬寫名單檔裡現在的；用得到它的專案各一行；都沒有時寫「還沒選：同意之後，誰都還不能用」。讀不到就不送，或說讀不到，不當成沒有人。
+
+## 給 W4 的規則（後端已照做；最後三點等畫面）
 
 - 說「做完了」要全部成立：`job` 是同一件、`working` 是 `false`、和開放名單同一次啟動（`instance` 相同）、名單的 `revision` 不小於這份網路回報的。成功還是沒開成，看名單上有沒有照設定改；小幫手不另外回原因，請人看它的視窗。
 - `workspace` 是 `null`、或是別件工作，都是「還不知道」，不是做完了，也不是沒做。
@@ -50,6 +61,7 @@
 - 按了同意之後，一般的開放與放寬停不下來（很快）；按取消會寫明停不下來，視窗關掉的另外通知結果。可以跑程式的照舊可以停。
 - 靈魂名單只是 Touka 說的，小幫手不核對也不執行；真正決定誰能用的在 Touka（ADR-0376）。
 - 同意之後，小幫手不再把成功或失敗的原因告訴 Touka，只寫在自己的視窗與回報。
+- 小幫手在「做好了」送到之前重開：回報裡沒有那一件了，Touka 停在不確定，勾的靈魂不存。
 - 從 Touka 可以重新開放被停用的資料夾。
 - 打開上網時，等人按的指令視窗會關掉，再送一次就好。
 - 名單檔、籠子、租約、審查員的規則都沒有變；審查員的提示也沒有變。
@@ -58,4 +70,4 @@
 
 ## 測試
 
-小幫手 `tests/unit/local_helper/`：`test_local_helper_workspace.py`（章、比名單、排隊、回報）、`test_local_helper_widen.py`（變寬與打開上網的順序）、`test_local_helper_workspace_text.py`、`test_local_helper_workspace_window.py`（視窗寫什麼、什麼時候按得了、做完才放位置）、`test_local_helper_run_jobs.py`（`offline`）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）。Touka：`tests/integration/test_local_workspace_router_security.py`、`tests/unit/test_local_bridge_service.py`、`test_local_bridge_signing.py`、`test_local_execution_security.py`、`test_local_protocol_parity.py`。誰能呼叫開放、變寬的函式由 `tests/lint/test_touka_local_boundary.py` 釘住。
+小幫手 `tests/unit/local_helper/`：`test_local_helper_workspace.py`（章、比名單、排隊、回報）、`test_local_helper_widen.py`（變寬與打開上網的順序）、`test_local_helper_workspace_text.py`、`test_local_helper_workspace_window.py`（視窗寫什麼、什麼時候按得了、做完才放位置）、`test_local_helper_run_jobs.py`（`offline`）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）。Touka：`tests/integration/test_local_workspace_router_security.py`、`test_local_workspace_progress_security.py`（什麼時候算做好、靈魂什麼時候算數、等的時候變了）、`tests/unit/test_local_bridge_service.py`、`test_local_bridge_signing.py`、`test_local_execution_security.py`、`test_local_protocol_parity.py`。誰能呼叫開放、變寬的函式由 `tests/lint/test_touka_local_boundary.py` 釘住。

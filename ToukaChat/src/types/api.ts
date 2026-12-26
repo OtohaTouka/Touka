@@ -7725,6 +7725,8 @@ export interface paths {
         /**
          * List Folders
          * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+         *
+         *     送出去的工作區設定做到哪裡也在這裡（ADR-0383）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
@@ -7828,9 +7830,9 @@ export interface paths {
         put?: never;
         /**
          * Request Workspace
-         * @description 配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+         * @description 配對的人本人新增或放寬一個工作區（ADR-0383）：小幫手跳一個視窗問一次。
          *
-         *     ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
+         *     送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
          */
         post: operations["request_workspace_v1_local_bridge_workspaces_post"];
         delete?: never;
@@ -8120,6 +8122,8 @@ export interface paths {
         /**
          * List Folders
          * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+         *
+         *     送出去的工作區設定做到哪裡也在這裡（ADR-0383）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
@@ -8223,9 +8227,9 @@ export interface paths {
         put?: never;
         /**
          * Request Workspace
-         * @description 配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+         * @description 配對的人本人新增或放寬一個工作區（ADR-0383）：小幫手跳一個視窗問一次。
          *
-         *     ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
+         *     送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
          */
         post: operations["request_workspace_local_bridge_workspaces_post"];
         delete?: never;
@@ -12370,6 +12374,9 @@ export interface components {
              * @default false
              */
             projects_unread: boolean;
+            workspace?: components["schemas"]["LocalWorkspaceProgress"] | null;
+            /** Sets Workspaces */
+            sets_workspaces?: boolean | null;
         };
         /**
          * LocalFolderProject
@@ -13041,37 +13048,29 @@ export interface components {
             missing_tools?: string[];
         };
         /**
-         * LocalWorkspaceRequest
-         * @description 設定頁送的一整份工作區設定（ADR-0383）。每一格都要說，少一格不能當成「否」。
+         * LocalWorkspaceProgress
+         * @description 送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.
          *
-         *     路徑規則和現在比起來是不是變寬，都由小幫手判斷。
+         *     ``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑.
          */
-        LocalWorkspaceRequest: {
-            /** Path */
-            path: string;
-            /** Writable */
-            writable: boolean;
-            /** Executable */
-            executable: boolean;
-            /** Network */
-            network: boolean;
-            /** Python */
-            python: boolean;
-        };
-        /**
-         * LocalWorkspaceResult
-         * @description ``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**。
-         *
-         *     ``no_change``：沒有比現在寬的，什麼都沒做；現在可能比要求的還寬。其他只有代碼，前端照代碼顯示。
-         */
-        LocalWorkspaceResult: {
+        LocalWorkspaceProgress: {
+            /** Ticket */
+            ticket: string;
             /**
-             * Status
+             * State
              * @enum {string}
              */
-            status: "accepted" | "no_change" | "refused" | "error";
+            state: "asking" | "checking" | "done" | "not_done" | "unsure";
             /** Code */
             code?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Adding */
+            adding: boolean;
+            /** Souls Saved */
+            souls_saved?: boolean | null;
         };
         /**
          * LocalWorkspaceSeen
@@ -13082,6 +13081,30 @@ export interface components {
             job: string;
             /** Working */
             working: boolean;
+        };
+        /**
+         * LocalWorkspaceWish
+         * @description 設定頁新增（``adding``）或放寬一個工作區；五格設定的規則和 ``LocalWorkspaceRequest`` 一樣.
+         *
+         *     ``souls``：做好之後給哪些靈魂用；``project``：從哪個專案的表單送的，只給人看。放寬不改靈魂.
+         */
+        LocalWorkspaceWish: {
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Executable */
+            executable: boolean;
+            /** Network */
+            network: boolean;
+            /** Python */
+            python: boolean;
+            /** Adding */
+            adding: boolean;
+            /** Souls */
+            souls: string[];
+            /** Project */
+            project?: string | null;
         };
         /**
          * LoginRequest
@@ -29559,7 +29582,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LocalWorkspaceRequest"];
+                "application/json": components["schemas"]["LocalWorkspaceWish"];
             };
         };
         responses: {
@@ -29569,7 +29592,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalWorkspaceResult"];
+                    "application/json": components["schemas"]["LocalWorkspaceProgress"];
                 };
             };
             /** @description Validation Error */
@@ -30159,7 +30182,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LocalWorkspaceRequest"];
+                "application/json": components["schemas"]["LocalWorkspaceWish"];
             };
         };
         responses: {
@@ -30169,7 +30192,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalWorkspaceResult"];
+                    "application/json": components["schemas"]["LocalWorkspaceProgress"];
                 };
             };
             /** @description Validation Error */

@@ -22,13 +22,14 @@ from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_folder_access import open_folders
 from src.services.local_folder_recheck import Taken, look_again, look_again_soon
 from src.services.local_folder_souls import folder_key, get_local_folder_souls
+from src.services.local_workspace_wishes import get_local_workspace_wishes
 from src.services.soul_service import soul_service
 from src.utils import soul_io
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.soul_tool_selection import ToolSelection
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from src.models.local_bridge import LocalFolderList
     from src.models.local_folder_souls import LocalFolderProject
@@ -93,8 +94,16 @@ def folder_page(
     )
 
 
-async def let_use(person: str, folder: str, souls: list[str]) -> None:
-    """讓這些靈魂也能用這個資料夾."""
+def check_souls(person: str, souls: Iterable[str]) -> None:
+    """都還在、都沒有別的擁有者，才挑得到."""
+    if not set(souls) <= set(soul_io.list_soul_ids()) - souls_of_others(person):
+        raise ToukaException(ErrorCode.LOCAL_HELPER_SOUL_NOT_ALLOWED)
+
+
+async def let_use(
+    person: str, folder: str, souls: list[str], check: Callable[[], None] = lambda: None
+) -> None:
+    """讓這些靈魂也能用這個資料夾。``check`` 也在存的那一刻叫，不行就丟例外."""
 
     def name_now() -> str:
         """這個資料夾現在的開放名稱；沒有開放就拒絕."""
@@ -108,9 +117,9 @@ async def let_use(person: str, folder: str, souls: list[str]) -> None:
         pairing = get_local_pairing_store().current()
         if pairing is None or pairing.human_id != person:
             raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
-        if not set(souls) <= set(soul_io.list_soul_ids()) - souls_of_others(person):
-            raise ToukaException(ErrorCode.LOCAL_HELPER_SOUL_NOT_ALLOWED)
+        check_souls(person, souls)
         name_now()
+        check()
 
     await get_local_folder_souls().add(person, folder, name_now(), souls, still_allowed)
 
@@ -136,6 +145,8 @@ async def forget_shared() -> None:
     person, store, shared = pairing.human_id, get_local_folder_souls(), frozenset()
     try:
         shared = frozenset(await asyncio.to_thread(souls_of_others, person))
+        # 等開放的還沒寫進名單檔，不能只看檔案裡有沒有
+        get_local_workspace_wishes().forget_souls(shared)
         if any(shared.intersection(entry.souls) for entry in store.entries(person)):
             await store.forget_souls(shared)
     except Exception:

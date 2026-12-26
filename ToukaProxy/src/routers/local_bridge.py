@@ -54,22 +54,22 @@ from src.models.local_bridge import (
     LocalRunReport,
     LocalRunStopRequest,
     LocalRunStopResult,
-    LocalWorkspaceRequest,
-    LocalWorkspaceResult,
     helper_reads_account,
     helper_reports_runs,
     helper_runs_commands,
+    helper_sets_workspaces,
 )
 from src.models.local_folder_souls import (
     LocalFolderPage,
     LocalFolderSoulsRequest,
     LocalFolderSoulsResult,
+    LocalWorkspaceProgress,
+    LocalWorkspaceWish,
 )
-from src.services import local_folder_settings
+from src.services import local_folder_settings, local_workspaces
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_bridge import (
     ACTION_REQUEST_OPEN,
-    ACTION_REQUEST_WORKSPACE,
     ACTION_REVOKE,
     CODE_NEEDS_NEW_PAIRING,
     POLL_HOLD_SECONDS,
@@ -80,8 +80,6 @@ from src.services.local_bridge import (
     revoke_result_from,
     revoke_signer,
     shown_run_report,
-    workspace_result_from,
-    workspace_signer,
 )
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -90,6 +88,7 @@ from src.services.local_folder_recheck import look_again_soon
 from src.services.local_folder_souls import folder_key, get_local_folder_souls
 from src.services.local_lease_signal import read_paired_account
 from src.services.local_runs import get_local_runs
+from src.services.local_workspace_wishes import get_local_workspace_wishes
 from src.services.project_workspaces import projects_using, take_out
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
@@ -133,6 +132,7 @@ async def create_pairing(
     created = await store.create(admin.agent_id)
     bridge, generation = get_local_bridge(), store.generation()
     bridge.invalidate(generation)
+    get_local_workspace_wishes().clear()
     bridge.log.write("pairing %d created; any earlier pairing stopped working", generation)
     return LocalPairingCreated(code=created.code)
 
@@ -149,6 +149,7 @@ async def delete_pairing(
     # 等鎖時可能有別的請求改過，這裡讀當下最新的世代號，兩步之間沒有 await
     bridge = get_local_bridge()
     bridge.invalidate(store.generation())
+    get_local_workspace_wishes().clear()
     bridge.log.write("pairing removed")
     return LocalJobAck()
 
@@ -175,12 +176,19 @@ async def list_folders(
     response: Response,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalFolderPage:
-    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。"""
+    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+
+    送出去的工作區設定做到哪裡也在這裡（ADR-0383）。
+    """
     using = await projects_using(admin.agent_id)
     pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
-    listed = get_local_bridge().folder_list()
-    return await asyncio.to_thread(local_folder_settings.folder_page, admin.agent_id, listed, using)
+    bridge, person = get_local_bridge(), admin.agent_id
+    listed, version = bridge.folder_list(), bridge.helper_version
+    page = await asyncio.to_thread(local_folder_settings.folder_page, person, listed, using)
+    page.workspace = local_workspaces.progress_for(person)
+    page.sets_workspaces = None if version is None else helper_sets_workspaces(version)
+    return page
 
 
 @router.post("/folders/souls", response_model=LocalFolderSoulsResult)
@@ -266,27 +274,18 @@ async def request_open(
     return open_result_from(result)
 
 
-@router.post("/workspaces", response_model=LocalWorkspaceResult)
+@router.post("/workspaces", response_model=LocalWorkspaceProgress)
 async def request_workspace(
-    body: LocalWorkspaceRequest,
+    body: LocalWorkspaceWish,
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
-) -> LocalWorkspaceResult:
-    """配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+) -> LocalWorkspaceProgress:
+    """配對的人本人新增或放寬一個工作區（ADR-0383）：小幫手跳一個視窗問一次。
 
-    ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
+    送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
     """
     require_trusted_origin(request)
-    record = pairing_of(admin)
-    key = decision_key_from_hex(record.decision_key)
-    if key is None:
-        return LocalWorkspaceResult(status="refused", code=CODE_NEEDS_NEW_PAIRING)
-    # 給哪些靈魂用，設定頁還沒有這一格；視窗會寫「還沒選」
-    args = {**body.model_dump(), "souls": []}
-    result = await get_local_bridge().submit(
-        ACTION_REQUEST_WORKSPACE, args, admin.agent_id, signer=workspace_signer(key, args)
-    )
-    return workspace_result_from(result)
+    return await local_workspaces.ask_helper(admin, body)
 
 
 @router.post("/hello", response_model=LocalHelloResponse)
@@ -414,6 +413,7 @@ async def report_folders(
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_report(pairing.generation, report)
+    local_workspaces.note_report()
     return LocalJobAck()
 
 
@@ -426,6 +426,7 @@ async def report_network(
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_network(pairing.generation, report)
+    local_workspaces.note_report()
     return LocalJobAck()
 
 
