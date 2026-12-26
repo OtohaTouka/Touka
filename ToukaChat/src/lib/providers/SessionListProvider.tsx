@@ -37,7 +37,7 @@ export interface SessionProducer {
   readonly scope: RequestScope | null;
   readonly generation: number;
 }
-interface PendingChange { change: SessionChange; deferred?: boolean }
+interface PendingChange { change: SessionChange }
 /**
  * 失敗那次存檔根據的底（ADR-0313）：重試前拿存檔和它比，對得上才代表這段時間沒人寫過。
  * 後端先存了回覆文字版的那種，畫面拿不到文字版的內容，只能比版本號。沒有底就是判斷不了，不准重試。
@@ -76,7 +76,7 @@ interface SessionContextType {
   deleteSession: (id: string) => Promise<boolean>;
   /** `overwrite`：匯入時使用者在確認視窗同意覆蓋同編號的對話；只對這一次存檔有效（ADR-0313）。 */
   syncSession: (session: Session, operation?: object, options?: { overwrite?: boolean }) => Promise<SaveResult>;
-  updateSession: (id: string, change: SessionChange, operation?: object, expectedBase?: Session) => Promise<SaveResult>;
+  updateSession: (id: string, change: SessionChange, operation?: object) => Promise<SaveResult>;
   getPersistence: (id: string) => PersistenceState | undefined;
   recheckSession: (id: string) => Promise<SaveResult>;
   retrySaveSession: (id: string) => Promise<SaveResult>;
@@ -317,16 +317,11 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       stored[asked.id]?.content === asked.content ? { ...intended, ...snapshot.session, revision: snapshot.revision } : null;
   }, [readSnapshot]);
 
-  const updateSession = useCallback((id: string, change: SessionChange, operation: object = {}, expectedBase?: Session,
+  const updateSession = useCallback((id: string, change: SessionChange, operation: object = {},
     overwrite = false): Promise<SaveResult> => {
     const scope = ensureScope();
     const current = getSession(id);
     if (!current) return Promise.resolve(rejectedSave());
-    const capturedBase = expectedBase === undefined ? undefined : structuredClone(expectedBase);
-    if (capturedBase && !matchesSessionContent(capturedBase, current)) {
-      report(id, rejectedSave());
-      return Promise.resolve(rejectedSave());
-    }
     const writer = getWriter(current);
     const operationScope = JSON.stringify([id, writer.generation]);
     const sessionOperations = operations.current.get(operation) ?? new Map<string, Promise<SaveResult>>();
@@ -334,14 +329,13 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     if (existingOperation) return existingOperation;
     writer.intent++;
     writer.recovery = undefined;
-    const pending = { change, deferred: expectedBase !== undefined };
+    const pending = { change };
     writer.pending.push(pending);
     if (!writer.halted) writer.result = { status: 'pending' };
     let optimistic: Session;
-    try { optimistic = pending.deferred ? current : applySessionChange(current, change); }
+    try { optimistic = applySessionChange(current, change); }
     catch { return Promise.resolve(rejectChange(id, writer, pending)); }
-    if (!pending.deferred) setSessions(previous => replaceSession(previous, optimistic));
-    else setSessions(previous => [...previous]);
+    setSessions(previous => replaceSession(previous, optimistic));
     const generation = writer.generation;
     const run = writer.tail.then(async (): Promise<SaveResult> => {
       if (writer.producer) await writer.producer.done;
@@ -366,16 +360,6 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       const baseError = overwriteError ?? await bindBase(writer, scope);
       if (writers.current.get(id) !== writer || writer.generation !== generation ||
           (!current.incognito && !isRequestScopeCurrent(scope))) return rejectedSave();
-      if (capturedBase && (!matchesSessionContent(capturedBase, writer.confirmed) ||
-          !getSession(id) || !matchesSessionContent(capturedBase, getSession(id)!))) {
-        writer.pending = writer.pending.filter(item => item !== pending);
-        writer.result = writer.pending.length ? { status: 'pending' } : writer.confirmed.incognito
-          ? { status: 'skipped', reason: 'incognito' } : writer.confirmed.revision
-            ? { status: 'saved', representation: 'full', revision: writer.confirmed.revision } : undefined;
-        setSessions(previous => [...previous]);
-        report(id, rejectedSave());
-        return rejectedSave();
-      }
       let intended: Session;
       const sentBase = writer.confirmed;
       try { intended = { ...applySessionChange(writer.confirmed, change), revision: writer.confirmed.revision }; }
@@ -394,7 +378,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
           writer.pending = writer.pending.filter(item => item !== pending);
           writer.result = writer.pending.length ? { status: 'pending' } : { status: 'saved', representation: 'full', revision: writer.confirmed.revision! };
           try {
-            const kept = writer.pending.reduce<Session>((state, item) => item.deferred ? state : applySessionChange(state, item.change), writer.confirmed);
+            const kept = writer.pending.reduce<Session>((state, item) => applySessionChange(state, item.change), writer.confirmed);
             setSessions(previous => replaceSession(previous, kept));
           } catch { return rejectChange(id, writer); }
           return result;
@@ -431,7 +415,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (isSaved(result)) {
         const latest = getSession(id);
         let preview: Session | undefined;
-        try { preview = pending.deferred || grafted ? writer.pending.reduce<Session>((state, item) => item.deferred ? state : applySessionChange(state, item.change), intended) : latest; }
+        try { preview = grafted ? writer.pending.reduce<Session>((state, item) => applySessionChange(state, item.change), intended) : latest; }
         catch { return rejectChange(id, writer); }
         if (preview) setSessions(previous => replaceSession(previous, { ...preview,
           ...(result.status === 'saved' ? { revision: result.revision } : {}) }));
@@ -451,7 +435,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     const writer = getWriter(getSession(session.id)!);
     if (!writer.confirmed.revision && !writer.savedHere) writer.requireAbsence = true;
     // 只有建立／明確匯入使用 snapshot；既有 session 的操作改走 semantic change。
-    return updateSession(session.id, () => session, operation, undefined, options.overwrite === true);
+    return updateSession(session.id, () => session, operation, options.overwrite === true);
   }, [ensureScope, getSession, getWriter, setSessions, updateSession]);
 
   const getPersistence = useCallback((id: string) => writers.current.get(id)?.result, []);
@@ -516,7 +500,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         ...(result.status === 'saved' ? { revision: result.revision } : {}) };
       // 先合併真終態富樹，再重播尚未送出的純語意命令；不能覆蓋晚到的 UI 選擇。
       let preview: Session;
-      try { preview = writer.pending.reduce((state, item) => item.deferred ? state : applySessionChange(state, item.change), intended); }
+      try { preview = writer.pending.reduce((state, item) => applySessionChange(state, item.change), intended); }
       catch { return rejectChange(token.sessionId, writer); }
       setSessions(previous => replaceSession(previous, preview));
       report(token.sessionId, result);
@@ -601,7 +585,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         markSavedHere(writer);
         writer.confirmed = { ...withSavedHome(intended, writer), revision: result.revision };
         let preview: Session;
-        try { preview = writer.pending.reduce((state, item) => item.deferred ? state : applySessionChange(state, item.change), writer.confirmed); }
+        try { preview = writer.pending.reduce((state, item) => applySessionChange(state, item.change), writer.confirmed); }
         catch { return rejectChange(id, writer); }
         setSessions(previous => replaceSession(previous, preview));
       } else setSessions(previous => [...previous]);
@@ -886,7 +870,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       updateSessionTitle: (id, title) => current() ? updateSessionTitle(id, title) : Promise.resolve(rejectedSave()),
       deleteSession: id => current() ? deleteSession(id) : Promise.resolve(false),
       syncSession: (session, operation, options) => current() ? syncSession(session, operation, options) : Promise.resolve(rejectedSave()),
-      updateSession: (id, change, operation, expectedBase) => current() ? updateSession(id, change, operation, expectedBase) : Promise.resolve(rejectedSave()),
+      updateSession: (id, change, operation) => current() ? updateSession(id, change, operation) : Promise.resolve(rejectedSave()),
       beginProducer: id => current() ? beginProducer(id) : null,
       completeProducer: (token, change, result, generation) => current()
         ? completeProducer(token, change, result, generation) : Promise.resolve(rejectedSave()),
