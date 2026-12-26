@@ -30,7 +30,7 @@ function page(workspace: LocalWorkspaceProgress | null = null, more: Partial<Loc
         kind: 'loaded',
         data: {
             state: 'ok', exposed: false, folders: [], omitted: 0, souls_unreadable: false, projects_unread: false,
-            sets_workspaces: true, workspace, ...more,
+            sets_workspaces: true, workspace: workspace && { ...workspace }, ...more, // 每次讀到的都是新的一份
         },
     };
 }
@@ -233,6 +233,16 @@ describe('現在顯示哪一件', () => {
             read(saved(['Hana'], next));
             expect(now().own?.souls_saved).toBe(false);
             read(saved(['Hana', 'Rin'], next));
+            expect(now().own?.souls_saved).toBeNull();
+        });
+
+        it('等的時候名單上有、沒存成時已經不在的：重選回來就算選好了', async () => {
+            answers(MINE);
+            const { sent, now, read } = open();
+            await sent();
+            read(saved(['Rin'], { ...LOST, souls_saved: null }));
+            read(saved([], LOST));
+            read(saved(['Rin'], null));
             expect(now().own?.souls_saved).toBeNull();
         });
 
