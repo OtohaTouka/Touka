@@ -1036,6 +1036,20 @@ def test_a_journal_is_copied_right_after_its_db(mb, layout, tmp_path, monkeypatc
     assert _rows_and_integrity(restored / LEGACY_DB) == (COMMITTED_ROWS, "ok")
 
 
+def test_any_other_file_that_is_gone_by_then_still_fails_the_backup(mb, layout):
+    """不見了就略過只准用在 journal 類檔；一般檔默默少一個，會讓人誤以為有完整的備份."""
+    extra = _live_dbs(layout)[LEGACY_DB].with_name("old.json")
+    extra.write_text("{}", encoding="utf-8")
+    engine = _engine(mb, layout)
+    items = engine.collect_items()
+    extra.unlink()
+    engine.collect_items = lambda: items
+
+    with pytest.raises(FileNotFoundError):
+        engine.run_backup(layout["out"], "Touka_Backup")
+    assert list(layout["out"].iterdir()) == []
+
+
 def test_a_journal_that_is_gone_by_then_does_not_fail_the_backup(mb, layout, capsys):
     dbs = _live_dbs(layout)
     _broken_header(dbs[LEGACY_DB])
