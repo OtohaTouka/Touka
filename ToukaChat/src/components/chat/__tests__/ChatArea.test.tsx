@@ -24,6 +24,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 // Virtuoso 替身：不畫訊息，只記下 props 並提供 scrollToIndex
 const virtuoso = vi.hoisted(() => ({
   props: {} as {
+    firstItemIndex?: number;
     rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
     atBottomStateChange?: (atBottom: boolean) => void;
     totalListHeightChanged?: (height: number) => void;
@@ -124,7 +125,9 @@ vi.mock('@/components/ui/select', () => ({
   SelectTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectValue: () => null,
 }));
-vi.mock('@/lib/connections', () => ({ getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn() }));
+vi.mock('@/lib/connections', () => ({
+  getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn(), subscribeCredentialScope: () => () => {},
+}));
 // ADR-0249：輸入框的插話行為會讀目前串流（未在生成時為 undefined）
 vi.mock('@/lib/providers/StreamRegistryProvider', () => ({ useStreamRegistry: () => ({ getStream: () => undefined }) }));
 vi.mock('@/lib/bridge', () => ({ bridgeApplyArtifact: vi.fn() }));
@@ -297,7 +300,8 @@ describe('ChatArea 對話左側的訊息導覽列', () => {
   it('捲動範圍改變時標亮目前那則', () => {
     chat.history = linearHistory(3);
     renderChatArea();
-    act(() => virtuoso.props.rangeChanged?.({ startIndex: 3, endIndex: 4 }));
+    const from = virtuoso.props.firstItemIndex!; // Virtuoso 給的索引含這個起點
+    act(() => virtuoso.props.rangeChanged?.({ startIndex: from + 3, endIndex: from + 4 }));
     expect(navButtons().map(b => b.getAttribute('aria-current'))).toEqual([null, null, 'true']);
   });
 

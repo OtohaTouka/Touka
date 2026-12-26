@@ -131,7 +131,9 @@ export function useSessionActions() {
         const newTree = migrateFlatToTree(keepMessages);
         const result = await handleUpdateSessionMessages(session.id, newTree as unknown as MessageNode[], expectedBase);
         if (!isRequestScopeCurrent(requestScope)) return;
-        if (isSaved(result)) toast.success(t('hooks.use_session_actions.split_success', { legacyUserCount }));
+        if (isSaved(result)) toast.success(t(
+          session.is_home ? 'hooks.use_session_actions.split_success_home' : 'hooks.use_session_actions.split_success', { legacyUserCount },
+        ));
         else toast.warning(t('hooks.use_session_actions.split_exported_save_unconfirmed'));
       } else {
         const err = await res.json();

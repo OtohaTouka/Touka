@@ -2218,13 +2218,13 @@
       "dialog_title_usage": "Context Usage for This Conversation",
       "usage_summary": "Currently using about <pctval>{{pct}}%</pctval> of the context window",
       "usage_tokens": "({{total}} / {{window}} tokens)",
-      "usage_summary_tail": ". As it nears the limit, the oldest messages are automatically moved to long-term memory and trimmed.",
+      "usage_summary_tail": ". As it nears the limit, the oldest part of a home conversation moves to long-term memory: you can still scroll up to see it, and the soul looks up details when needed.",
       "no_breakdown": "This model does not provide a per-category breakdown; only total usage is shown.",
       "got_it": "Got It",
       "aria_label_loaded": "Context usage is about {{pct}}%; click to see which messages were loaded this time",
       "dialog_title_loaded": "What This Conversation Loaded",
       "loaded_summary": "Currently loading about the most recent <roundsval>{{rounds}}</roundsval> conversation rounds (limit {{limit}}, about {{pct}}%). This is the recent context the AI can \"see\" for this reply.",
-      "loaded_detail": "As it nears the limit, the oldest messages are automatically moved to long-term memory and trimmed from the live context to maintain response quality. To adjust how many rounds are kept, go to Settings → Sliding Window."
+      "loaded_detail": "As it nears the limit, the oldest part of a home conversation moves to long-term memory to maintain response quality: you can still scroll up to see it, and the soul looks up details when needed. To adjust how many rounds are kept, go to Settings → Sliding Window."
     },
     "interjection": {
       "list_label": "Queued messages",
@@ -2540,6 +2540,18 @@
       "refresh": "Update"
     },
     "incognito_hook_notice": "An administrator has set up hooks: this incognito chat is also sent to them, and whether it is kept depends on the administrator's setup.",
+    "history_divider": {
+      "tidied_by": "Tidied up before this point; {{name}} looks up details when needed",
+      "tidied": "Tidied up before this point"
+    },
+    "earlier": {
+      "read_only": "Anything earlier is view-only",
+      "text_only": "From here up only the text was kept; images and tool steps were not saved back then",
+      "nothing_left": "This message only had images, attachments or tool steps, which were not saved back then",
+      "failed": "Couldn't get the earlier messages.",
+      "retry": "Try again",
+      "loaded": "{{count}} earlier messages loaded above"
+    },
     "message_nav": {
       "label": "Message navigation",
       "jump_to": "Jump to message {{n}}: {{preview}}",
@@ -3243,6 +3255,7 @@
       "home_session_cannot_delete": "The home conversation cannot be deleted.",
       "session_too_small_to_split": "This conversation has fewer than 30 messages — no need to split.",
       "split_success": "Split successful! Exported {{legacyUserCount}} conversation rounds.",
+      "split_success_home": "Split successful! Exported {{legacyUserCount}} conversation rounds; scroll up to see them.",
       "incognito_split_export_only": "Incognito conversations keep their full history. Use Export to download a copy.",
       "split_exported_save_unconfirmed": "Export completed, but shortening the conversation is unconfirmed. Your draft is retained; check its save status."
     },
