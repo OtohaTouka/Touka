@@ -28,7 +28,9 @@ from touka_local.protocol import (
     MAX_REPORTED_PATH_CHARS,
     MAX_REQUESTER_CHARS,
     NONCE,
+    OPTIONAL_RUN_FIELDS,
     RUN_FIELDS,
+    RUN_OFFLINE,
     is_reportable_text,
 )
 from touka_local.run_request import (
@@ -367,6 +369,9 @@ class RunJobs:
             raise Refused("not_open")
         if not grant.executable:
             raise Refused("run_not_executable")
+        if "offline" in args and grant.network:
+            # 審查員放行時以為它不能上網（ADR-0383）
+            raise Refused("run_network_open")
         # 位置規則、籠子能用、根目錄的權限還是它的（讀磁碟）
         if not grants.is_usable(grant):
             raise Refused("run_folder_paused")
@@ -376,8 +381,10 @@ class RunJobs:
 
 
 def _texts(args: dict[str, Any]) -> dict[str, str]:
-    """欄位一個不多、一個不少，全部是字串，各自的長度與格式都對。"""
-    if set(args) != RUN_FIELDS or not all(isinstance(value, str) for value in args.values()):
+    """欄位一個不多、一個不少（可有可無的除外），全部是字串，各自的長度與格式都對。"""
+    if set(args) - OPTIONAL_RUN_FIELDS != RUN_FIELDS or not all(
+        isinstance(value, str) for value in args.values()
+    ):
         raise Refused("bad_request")
     if (
         not is_reportable_text(args["folder"], MAX_REPORTED_NAME_CHARS)
@@ -388,6 +395,7 @@ def _texts(args: dict[str, Any]) -> dict[str, str]:
         or not is_reportable_text(args["soul"], MAX_REQUESTER_CHARS)
         or not is_reportable_text(args["conversation"], MAX_REQUESTER_CHARS)
         or _REASONS.fullmatch(args["reasons"]) is None
+        or args.get("offline", RUN_OFFLINE) != RUN_OFFLINE
     ):
         raise Refused("bad_request")
     # 子資料夾：``a/b``，空的是資料夾本身

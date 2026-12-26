@@ -20,7 +20,7 @@ from src.models.local_bridge import (
 )
 from src.services import local_bridge as module
 from src.services.local_bridge import LocalBridge, RunTicket, run_signer
-from src.utils.local_bridge_signing import run_digest, sign_run, sign_run_confirm
+from src.utils.local_bridge_signing import args_digest, sign_run, sign_run_confirm
 from touka_local.protocol import Decision, says_start
 from touka_local.signing import run_confirm_signature_ok, run_signature_ok
 
@@ -73,7 +73,7 @@ def bridge(clock: Clock) -> LocalBridge:
 
 
 def test_the_stamps_match_the_vectors_the_helper_uses() -> None:
-    assert run_digest(ARGS) == DIGEST
+    assert args_digest(ARGS) == DIGEST
     stamp = sign_run(KEY, job_id="job-1", nonce=NONCE, digest=DIGEST, decided_by="auto_review")
     assert stamp == SIGNATURE
     assert sign_run_confirm(KEY, nonce=HELPER_NONCE, body=CONFIRM_BODY) == CONFIRM_SIGNATURE

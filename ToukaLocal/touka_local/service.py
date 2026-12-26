@@ -2,6 +2,7 @@
 
 拿工作、分派、等人核准（或核對 Touka 照模式的決定）、確認之後才動手、回報。
 開放請求跳視窗，人按核准就加進名單，不經 Touka 確認；已經開放的位置直接回。
+工作區設定（ADR-0383）也跳視窗，按了同意只回「已同意」，之後由主視窗做。
 Touka 設定頁縮小名單（拿掉、改成只能讀）驗章後直接做，不跳視窗。
 """
 
@@ -53,6 +54,7 @@ from touka_local.open_request import (
     verify_open_request,
 )
 from touka_local.operations import ApplyLimits, Plan
+from touka_local.paths import related
 from touka_local.protocol import (
     ACCOUNT_BLOCKED,
     ACCOUNT_UNKNOWN,
@@ -85,6 +87,15 @@ from touka_local.runs import WITHDRAWN
 from touka_local.signing import decision_signature_ok, text_fingerprint
 from touka_local.touka_folder import FOLDER_UNCHECKED
 from touka_local.view import preview_text
+from touka_local.workspace import (
+    ACCEPTED,
+    NO_CHANGE,
+    WORKSPACE_DECISION_SECONDS,
+    WorkspaceRequest,
+    look_at_place,
+    verify_workspace,
+    what_to_do,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -153,7 +164,9 @@ CLOSE_BLOCKED: Final = "blocked"
 # 等人按的指令自己關掉時，這幾種是人做的（停止、收回、換租約），不算 Touka 讓視窗關掉
 _CLOSED_BY_PERSON: Final = frozenset({"run_stopped", "run_no_lease", "run_other_lease"})
 
-_ACTIONS_WITH_DECISION: Final = frozenset({"propose", "request_open", "revoke", "run"})
+_ACTIONS_WITH_DECISION: Final = frozenset(
+    {"propose", "request_open", "request_workspace", "revoke", "run"}
+)
 
 _FALLBACK_MESSAGE: Final = "The local helper refused this request."
 _MODEL_MESSAGES: Final = {
@@ -225,8 +238,12 @@ _MODEL_MESSAGES: Final = {
         "Only the user can, in the local helper window."
     ),
     "run_folder_paused": (
-        "That folder cannot run programs right now. If its internet access was just turned off, "
+        "That folder cannot run programs right now. If its internet access was just changed, "
         "sending the command once more will do; otherwise the local helper window says why."
+    ),
+    "run_network_open": (
+        "That folder can reach the internet now, but the command was let through on the condition "
+        "that it could not. Sending the command once more will do."
     ),
     "run_touka_folder": (
         "Other accounts on the user's computer can change the Touka folder, or it could not "
@@ -309,6 +326,8 @@ _MODEL_MESSAGES: Final = {
     "open_paused": "The local helper is not taking folder requests for a while.",
     "not_opened": "The user did not open that folder.",
     "not_openable": "That place cannot be opened. The reason is shown in the helper window.",
+    "exec_remove_only": "A folder that runs programs can only be taken off the list.",
+    "python_only_new": "Python is only put into a folder when it is first opened.",
     "recently_vacated": (
         "Something was moved away from or deleted at that place in the last 7 days. "
         "To avoid quietly replacing it, ask the user to create it themselves or pick "
@@ -409,10 +428,6 @@ def _is_plan(plan: object) -> bool:
     return isinstance(plan, Plan)
 
 
-def _is_open_request(plan: object) -> bool:
-    return isinstance(plan, OpenRequest)
-
-
 def _contains_data(plan: object) -> dict[str, Any] | None:
     """包住開放資料夾的請求收掉時，連同包住了哪些回給 Touka（ADR-0330 2b）；其他的照舊沒有。"""
     if isinstance(plan, OpenRequest) and plan.contains:
@@ -426,6 +441,24 @@ def _is_run_request(plan: object) -> bool:
 
 def _is_openable(plan: object) -> bool:
     return isinstance(plan, OpenRequest) and plan.openable
+
+
+def _is_workspace(plan: object) -> bool:
+    return isinstance(plan, WorkspaceRequest)
+
+
+def _asks_for_a_folder(plan: object) -> bool:
+    """開放請求或工作區設定：停收的規則、沒核准時回的代碼都一樣。"""
+    return isinstance(plan, OpenRequest | WorkspaceRequest)
+
+
+def _can_be_agreed(plan: object) -> bool:
+    return isinstance(plan, WorkspaceRequest) and plan.openable
+
+
+def _is_old_pairings(plan: object) -> bool:
+    """換了配對就收掉的視窗。"""
+    return isinstance(plan, RunRequest | WorkspaceRequest)
 
 
 class HelperService:
@@ -497,6 +530,10 @@ class HelperService:
         # 都只在 self._lock 裡讀寫
         self._open_nonces: list[str] = []
         self._open_pause = OpenPause()
+        # 開放資料夾的位置只有一個（ADR-0383）：誰在做。工作編號，主視窗自己的是空字串
+        self._opening_for: str | None = None
+        # 最後一份人按了同意的工作區設定（工作編號、送來的配對）
+        self._workspace = ("", "")
         # 要人按的清單與指令合在一起算，和開放請求分開；停收只擋跳視窗，照模式的照做
         self._ask_pause = OpenPause()
         # 還沒回的工作是哪個配對送來的
@@ -555,20 +592,18 @@ class HelperService:
         ``needs_new_pairing``：有權杖卻沒有鑰匙（舊配對碼），確認不了對方，要重新配對。
         權杖或鑰匙真的換了、或變成沒有配對，先結束租約再換；只換連接埠、第一次配對都不算。
         """
-        changed = False
-        if self._lease is not None:
-            before = self.pairing_fingerprint()
-            after = client.pairing_fingerprint() if client is not None else None
-            changed = before is not None and before != after
-            if changed:
-                self.stop_programs()
-                # 不把舊工作的事告訴新的 Touka。和 _ask_run 同一把鎖：正要打開的也收得到
-                with self._lock:
-                    waiting = self._gate.current
-                    if waiting is not None:
-                        waiting = self._gate.cancel(waiting.job_id, _is_run_request)
+        before = self.pairing_fingerprint()
+        after = client.pairing_fingerprint() if client is not None else None
+        changed = before is not None and before != after
+        if changed:
+            self.stop_programs()
+            # 不把舊工作的事告訴新的 Touka。和 _ask_run 同一把鎖：正要打開的也收得到
+            with self._lock:
+                waiting = self._gate.current
                 if waiting is not None:
-                    self._say_run(_CUT_OFF, waiting.plan)
+                    waiting = self._gate.cancel(waiting.job_id, _is_old_pairings)
+            self._note_cut_off(waiting)
+            if self._lease is not None:
                 self._lease.end_for_pairing_change()
         with self._lock:
             self._previews.clear()
@@ -582,6 +617,15 @@ class HelperService:
             self.state = STATE_STARTING
         else:
             self.state = STATE_NEEDS_NEW_PAIRING if needs_new_pairing else STATE_UNPAIRED
+
+    def _note_cut_off(self, closed: PendingApproval | None) -> None:
+        """配對換了、失效了，或小幫手被看見，收掉了視窗：不管是哪一種，都算一次沒核准。"""
+        if closed is not None and _asks_for_a_folder(closed.plan):
+            self._count_open_miss()
+        elif closed is not None:
+            self._count_ask_miss()
+            if _is_run_request(closed.plan):
+                self._say_run(_CUT_OFF, closed.plan)
 
     def pairing_fingerprint(self) -> str | None:
         """現在配對的指紋；沒有配對是 None。租約綁著它。"""
@@ -777,11 +821,13 @@ class HelperService:
         讀不到自己的名單時不送：那時是空的，Touka 會以為全部拿掉了。
         """
         exposed = self.state == STATE_EXPOSED
+        # 在名單之前看：說「做完了」的時候，一起送的名單一定已經有結果
+        workspace = self._workspace_told_to(client)
         revision = self._grants.revision
         if self._grants.load_problem == LIST_UNREADABLE:
             return
         try:
-            if not self._reporter.due(revision, exposed=exposed):
+            if not self._reporter.due(revision, exposed, workspace):
                 return
             revision, entries = self._grants.snapshot()
             # 能不能上網先送，Touka 手上的名單就不會比它新
@@ -790,6 +836,7 @@ class HelperService:
                     instance=self._instance,
                     revision=revision,
                     folders=[(g.path, g.network) for g, _usable in entries if g.executable],
+                    workspace=workspace,
                 )
                 self._reporter.network_answered(client.report_network(told))
             payload = folder_report(
@@ -804,7 +851,15 @@ class HelperService:
         except Exception:
             logger.exception("reporting the open folders failed")
             ok = False
-        self._reporter.record(revision, exposed=exposed, ok=ok)
+        self._reporter.record(revision, exposed, workspace, ok=ok)
+
+    def _workspace_told_to(self, client: Client) -> dict[str, Any] | None:
+        """最後一份人按了同意的工作區設定還在不在處理；只告訴送來的那個配對。"""
+        with self._lock:
+            job_id, sender = self._workspace
+            if not job_id or sender != client.pairing_fingerprint():
+                return None
+            return {"job": job_id, "working": self._opening_for == job_id}
 
     def _report_runs(self, client: Client) -> None:
         """該送的時候把租約與程式的樣子送給 Touka（ADR-0353 PR 7a）。出錯只算這次沒送到。"""
@@ -899,12 +954,7 @@ class HelperService:
         self.stop_programs()
         with self._lock:
             closed = self._gate.abandon()
-        if closed is not None and _is_open_request(closed.plan):
-            self._count_open_miss()
-        elif closed is not None:
-            self._count_ask_miss()
-            if _is_run_request(closed.plan):
-                self._say_run(_CUT_OFF, closed.plan)
+        self._note_cut_off(closed)
         self.stop_running()
 
     def _cancel(self, job_id: str) -> None:
@@ -1001,6 +1051,7 @@ class HelperService:
         waits: dict[str, Callable[[Job], None]] = {
             "propose": self._offer if job.decision is None else self._decide,
             "request_open": self._request_open,
+            "request_workspace": self._request_workspace,
         }
         if job.action in waits:
             waits[job.action](job)
@@ -1019,7 +1070,7 @@ class HelperService:
         return handlers[job.action](job.args)
 
     def _use_nonce(self, job: Job) -> None:
-        """開放請求與縮小名單的一次性號碼只能用一次。呼叫前要先驗過章。"""
+        """開放請求、工作區設定與縮小名單的一次性號碼只能用一次。呼叫前要先驗過章。"""
         assert job.decision is not None  # 驗章時已確認
         with self._lock:
             if job.decision.nonce in self._open_nonces:
@@ -1033,9 +1084,7 @@ class HelperService:
         （ADR-0330 2b）：已經在開放資料夾裡的直接回、不跳視窗、不算停收；包住開放資料夾的上一層
         照樣跳視窗但不能開放，不讀磁碟。
         """
-        with self._lock:
-            if self._open_pause.paused_until(self._clock()) is not None:
-                raise Refused("open_paused")
+        self._check_open_pause()
         path = verify_open_request(job, self._decision_key())
         self._use_nonce(job)
         grants = self._grants.grants()
@@ -1046,25 +1095,67 @@ class HelperService:
             data = {"name": found.name, "writable": found.writable, "usable": usable}
             self._send(job.id, result_payload("ok", code=OPEN_ALREADY_OPEN, data=data))
             return
-        contains = contained_by(path, grants)
+        contains, held = contained_by(path, grants), checking(path)
         with self._lock:
+            if self._opening_for:
+                # 正在照 Touka 送來的設定開放另一個；主視窗自己在開放的照舊不影響
+                raise Refused("approval_busy")
             if contains:
                 held = replace(
-                    checking(path),
+                    held,
                     state=STATE_NOT_OPENABLE,
                     reason=REASON_CONTAINS,
                     contains=contains,
                 )
                 self._gate.offer(job.id, held, OPEN_DECISION_SECONDS, requester=job.requester)
                 return
-            self._gate.offer(job.id, checking(path), OPEN_DECISION_SECONDS, requester=job.requester)
+            self._gate.offer(job.id, held, OPEN_DECISION_SECONDS, requester=job.requester)
+
+        def look() -> OpenRequest:
+            folder = self._grants.check_can_request(path)
+            return replace(held, state=STATE_OPENABLE, folder=folder)
+
+        self._look_then_draw(job.id, held, look)
+
+    def _look_then_draw(self, job_id: str, held: Any, look: Callable[[], Any]) -> None:
+        """位置檢查在自己的執行緒做：工作名額馬上放掉，Touka 量不出檢查花多久（ADR-0320）。"""
         try:
-            self._spawn(lambda: self._fill_open(job.id, path))
+            self._spawn(
+                lambda: self._gate.fill(job_id, _asks_for_a_folder, self._checked(held, look))
+            )
         except RuntimeError:
             # 開不了新執行緒：當成不能開放，視窗照樣等人按，Touka 看到的和其他情況一樣
             logger.exception("could not start the folder check")
-            failed = replace(checking(path), state=STATE_NOT_OPENABLE, reason=REASON_INTERNAL)
-            self._gate.fill(job.id, _is_open_request, failed)
+            failed = replace(held, state=STATE_NOT_OPENABLE, reason=REASON_INTERNAL)
+            self._gate.fill(job_id, _asks_for_a_folder, failed)
+
+    def _check_open_pause(self) -> None:
+        with self._lock:
+            if self._open_pause.paused_until(self._clock()) is not None:
+                raise Refused("open_paused")
+
+    def _request_workspace(self, job: Job) -> None:
+        """一整份工作區設定（ADR-0383）：沒有比現在寬的馬上回；其他的佔住視窗、再檢查位置。
+
+        不理會撤回、不用 Touka 給的時間、原因只寫在視窗，都和開放請求一樣。
+        """
+        self._check_open_pause()
+        asked = verify_workspace(job, self._decision_key())
+        self._use_nonce(job)
+        grants, seen = self._grants.grants(), self._grants.seen(asked.path)
+        # 能不能用要讀磁碟，不在自己的鎖裡做
+        usable = seen.grant is not None and self._grants.is_usable(seen.grant)
+        kind = what_to_do(asked, seen.grant, usable=usable)
+        if kind == NO_CHANGE:
+            self._send(job.id, result_payload("ok", code=NO_CHANGE))
+            return
+        near = tuple(g.name for g in grants if g != seen.grant and related(asked.path, g.path))
+        request = replace(asked, kind=kind, seen=seen, near=near)
+        with self._lock:
+            if self._opening_for is not None:
+                raise Refused("approval_busy")
+            self._gate.offer(job.id, request, WORKSPACE_DECISION_SECONDS, requester=job.requester)
+        self._look_then_draw(job.id, request, lambda: look_at_place(request, self._grants))
 
     def _revoke(self, job: Job) -> dict[str, Any]:
         """Touka 設定頁縮小名單（ADR-0330 2b）：驗章、號碼用一次、在名單的鎖裡改。
@@ -1081,23 +1172,17 @@ class HelperService:
             self.open_outcome = (_TOUKA_DID[done], grant.name)
         return revoke_data(grant, done=done, instance=self._instance, revision=revision)
 
-    def _fill_open(self, job_id: str, path: str) -> None:
-        """路徑檢查在自己的執行緒做：工作名額馬上放掉，Touka 量不出檢查花多久（ADR-0320）。"""
-        self._gate.fill(job_id, _is_open_request, self._checked(path))
-
-    def _checked(self, path: str) -> OpenRequest:
-        """路徑檢查。任何失敗都變成「不能開放」的視窗，原因只顯示在小幫手這邊。"""
-        base = checking(path)
+    def _checked(self, held: Any, look: Callable[[], Any]) -> Any:
+        """位置檢查。任何失敗都變成「不能開放」的視窗，原因只顯示在小幫手這邊。"""
         try:
-            folder = self._grants.check_can_request(path)
+            return look()
         except Refused as exc:
-            return replace(base, state=STATE_NOT_OPENABLE, reason=exc.code)
+            return replace(held, state=STATE_NOT_OPENABLE, reason=exc.code)
         except OSError:
-            return replace(base, state=STATE_NOT_OPENABLE, reason=REASON_UNREADABLE)
+            return replace(held, state=STATE_NOT_OPENABLE, reason=REASON_UNREADABLE)
         except Exception:
             logger.exception("checking a folder request failed")
-            return replace(base, state=STATE_NOT_OPENABLE, reason=REASON_INTERNAL)
-        return replace(base, state=STATE_OPENABLE, folder=folder)
+            return replace(held, state=STATE_NOT_OPENABLE, reason=REASON_INTERNAL)
 
     def _offer(self, job: Job) -> None:
         if self.running:
@@ -1349,12 +1434,51 @@ class HelperService:
             job_id, result_payload("ok", data={"name": grant.name, "writable": grant.writable})
         )
 
+    def approve_workspace(self, job_id: str, digest: str) -> WorkspaceRequest:
+        """人在工作區設定的視窗按了同意：只告訴 Touka「已同意」，之後由主視窗接著做。
+
+        放掉視窗和佔住位置在同一把鎖裡：中間插不進別的開放。做完了叫 ``opening_over``。
+        """
+        with self._lock:
+            if self._opening_for is not None:
+                raise Refused("approval_busy")
+            request: WorkspaceRequest = self._gate.approve(job_id, digest, _can_be_agreed)
+            self._opening_for = job_id
+            self._workspace = (job_id, self._senders.get(job_id, ""))
+        self._deliver_soon(job_id, result_payload("ok", code=ACCEPTED))
+        return request
+
+    def opening_over(self, *, opened: bool) -> None:
+        """照工作區設定做完了，放進去的東西也收好了：放掉位置。沒開成的算一次沒核准。"""
+        with self._lock:
+            self._opening_for = None
+            if opened:
+                self._open_pause.resume()
+            else:
+                self._open_pause.missed(self._clock())
+
+    def claim_opening(self) -> bool:
+        """主視窗自己要走訪、開放：佔住位置。Touka 送來的設定在等人按或正在做就不行。"""
+        with self._lock:
+            pending = self._gate.current
+            if self._opening_for is not None or (
+                pending is not None and _is_workspace(pending.plan)
+            ):
+                return False
+            self._opening_for = ""
+            return True
+
+    def release_opening(self) -> None:
+        """主視窗自己開放的做完了。"""
+        with self._lock:
+            self._opening_for = None
+
     def reject(self, job_id: str) -> None:
         """人按了拒絕；開放請求的「知道了」也是這個，兩種開放視窗回同一個代碼。"""
         closed = self._gate.reject(job_id)
         if closed is None:
             return
-        if _is_open_request(closed.plan):
+        if _asks_for_a_folder(closed.plan):
             self._count_open_miss()
             payload = _refused_payload(Refused("not_opened"))
             payload["data"] = _contains_data(closed.plan)
@@ -1377,7 +1501,7 @@ class HelperService:
             self._say_run("run_no_answer", expired.plan)
             payload = _refused_payload(Refused("run_no_answer"))
         else:
-            if _is_open_request(expired.plan):
+            if _asks_for_a_folder(expired.plan):
                 self._count_open_miss()
             payload = result_payload(
                 "refused", code="no_decision", data=_contains_data(expired.plan)

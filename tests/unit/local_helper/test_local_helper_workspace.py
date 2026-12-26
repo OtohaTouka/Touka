@@ -1,0 +1,575 @@
+"""從 Touka 送來一整份工作區設定（ADR-0383，小幫手 0.19.0）：驗章、跳不跳視窗、唯一的位置。
+
+視窗畫什麼在 test_local_helper_workspace_window.py；名單怎麼變寬在 test_local_helper_widen.py。
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from test_local_helper_cage import COMFY, World
+from test_local_helper_open_request import KEY, OTHER_KEY, _Client, _open_job
+from touka_local.approval import APPROVE_DELAY_SECONDS, REJECT_COOLDOWN_SECONDS, ApprovalGate
+from touka_local.connection import AuthLost
+from touka_local.errors import Refused
+from touka_local.grants import Grant
+from touka_local.open_request import STATE_CHECKING, STATE_NOT_OPENABLE, OpenRequest
+from touka_local.operations import Operations
+from touka_local.protocol import Decision, Job, PollResponse
+from touka_local.revoke import CHANGE_NO_NETWORK
+from touka_local.service import HelperService
+from touka_local.signing import args_digest, sign_open_request, sign_run, sign_workspace
+from touka_local.view import WINDOW_WORKSPACE, approval_window_kind
+from touka_local.workspace import (
+    ACCEPTED,
+    ADD,
+    EXECUTABLE,
+    NO_CHANGE,
+    WIDEN,
+    WORKSPACE_DECISION_SECONDS,
+    WorkspaceRequest,
+    what_to_do,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+NOTES = "D:\\Notes"
+PLAIN = {
+    "path": NOTES,
+    "writable": False,
+    "executable": False,
+    "network": False,
+    "python": False,
+    "souls": [],
+}
+PROGRAMS = {**PLAIN, "path": COMFY, "writable": True, "executable": True}
+_NONCES = iter(f"w{n:021d}" for n in range(10**6))
+
+
+class Client(_Client):
+    """記下每一次「能不能上網」的回報；配對可以換。"""
+
+    def __init__(self, pairing: str = "fp") -> None:
+        super().__init__()
+        self.pairing = pairing
+        self.told: list[Any] = []
+
+    def pairing_fingerprint(self) -> str:
+        return self.pairing
+
+    def report_network(self, payload: dict[str, Any]) -> int:
+        self.told.append(payload["workspace"])
+        return 200
+
+
+class Desk:
+    """一台電腦上的小幫手：真的名單與籠子，假的磁碟與 Touka。"""
+
+    def __init__(self, world: World, clock: Any, trash: Any) -> None:
+        self.world, self.clock = world, clock
+        self.client = Client()
+        self.gate = ApprovalGate(clock=clock)
+        self.spawn: Callable[[Callable[[], None]], None] = lambda work: work()
+        self.service = HelperService(
+            client=self.client,
+            operations=Operations(
+                fs=world.fs,
+                grants=world.book,
+                trash=trash,
+                clock=clock,
+                journal_dir=world.folder / "j",
+            ),
+            gate=self.gate,
+            grants=world.book,
+            clock=clock,
+            spawn=lambda work: self.spawn(work),
+            decision_key=lambda: KEY,
+            folder_problem=lambda: None,
+        )
+
+    def send(self, job: Job, *, cancelled: tuple[str, ...] = ()) -> str | None:
+        """送一件，回小幫手馬上回的代碼；還沒回是 None。"""
+        before = len(self.client.results)
+        self.client.responses.append(
+            PollResponse(job=job, cancelled=cancelled, host_mount_roots=())
+        )
+        self.service.poll_once()
+        told = self.client.results[before:]
+        return told[0][1]["code"] if told else None
+
+    def ask(self, args: dict[str, Any], job_id: str = "w1") -> str | None:
+        return self.send(_job(args, job_id=job_id))
+
+    @property
+    def request(self) -> WorkspaceRequest:
+        pending = self.gate.current
+        assert pending is not None
+        assert isinstance(pending.plan, WorkspaceRequest)
+        return pending.plan
+
+    def approve(self) -> WorkspaceRequest:
+        pending = self.gate.current
+        assert pending is not None
+        self.clock.now += APPROVE_DELAY_SECONDS
+        return self.service.approve_workspace(pending.job_id, pending.plan.digest)
+
+    def rest(self) -> None:
+        self.clock.now += REJECT_COOLDOWN_SECONDS
+
+
+@pytest.fixture
+def desk(fs, tmp_path, clock, trash) -> Desk:
+    fs.add_file(f"{COMFY}\\main.py", b"print()")
+    fs.add_dir(NOTES)
+    home = tmp_path / "home"
+    home.mkdir()
+    return Desk(World(fs, home, clock), clock, trash)
+
+
+def _decision(args: dict[str, Any], *, job_id: str, key: bytes = KEY, **changes: str) -> Decision:
+    nonce, digest = changes.get("nonce") or next(_NONCES), args_digest(args)
+    fields = {"nonce": nonce, "digest": digest, "shown": digest, "decided_by": "owner_request"}
+    signature = sign_workspace(key, job_id=job_id, nonce=nonce, digest=digest)
+    return Decision(**{**fields, "signature": signature, **changes})
+
+
+def _job(args: dict[str, Any], *, job_id: str = "w1", decision: Decision | None = None) -> Job:
+    return Job(
+        id=job_id,
+        action="request_workspace",
+        args=args,
+        requester="owner",
+        decide_within=5.0,
+        decision=decision or _decision(args, job_id=job_id),
+    )
+
+
+# --- 驗章 ---
+
+
+@pytest.mark.parametrize("field", sorted(PROGRAMS))
+def test_changing_any_setting_breaks_the_stamp(desk: Desk, field: str) -> None:
+    changed = {
+        **PROGRAMS,
+        field: ["小明"] if field == "souls" else "D:\\Else" if field == "path" else True,
+    }
+    if changed == PROGRAMS:
+        changed[field] = False
+    job = _job(changed, decision=_decision(PROGRAMS, job_id="w1"))
+    assert desk.send(job) == "bad_signature"
+    assert desk.gate.current is None
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        _decision(PLAIN, job_id="w1", key=OTHER_KEY),
+        _decision(PLAIN, job_id="other"),
+        _decision(PLAIN, job_id="w1", decided_by="yolo"),
+        _decision(PLAIN, job_id="w1", shown="0" * 64),
+        Decision("", "", "", "", ""),
+    ],
+)
+def test_a_stamp_for_something_else_is_refused(desk: Desk, decision: Decision) -> None:
+    assert desk.send(_job(PLAIN, decision=decision)) == "bad_signature"
+    assert desk.gate.current is None
+
+
+def test_stamps_of_other_requests_do_not_work_here(desk: Desk) -> None:
+    nonce, digest = next(_NONCES), args_digest(PLAIN)
+    for signature in (
+        sign_open_request(KEY, job_id="w1", nonce=nonce, path=NOTES),
+        sign_run(KEY, job_id="w1", nonce=nonce, digest=digest, decided_by="owner_request"),
+    ):
+        decision = Decision(nonce, digest, digest, "owner_request", signature)
+        assert desk.send(_job(PLAIN, decision=decision)) == "bad_signature"
+    assert desk.send(replace(_job(PLAIN), decision=None)) == "bad_signature"
+
+
+def test_a_number_works_once_whatever_it_was_for(desk: Desk) -> None:
+    used = _open_job(NOTES)
+    assert used.decision is not None
+    desk.send(used)
+    desk.service.reject("o1")
+    desk.rest()
+    again = _decision(PLAIN, job_id="w1", nonce=used.decision.nonce)
+    assert desk.send(_job(PLAIN, decision=again)) == "bad_signature"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"extra": 1},
+        {"path": 7},
+        {"path": ""},
+        {"path": "D:\\" + "a" * 1022},
+        {"path": "D:\\\ud800"},
+        {"writable": "yes"},
+        {"python": 1},
+        {"souls": "小明"},
+        {"souls": [7]},
+        {"souls": [""]},
+        {"souls": ["a\nb"]},
+        {"souls": ["a" * 201]},
+        {"souls": [str(n) for n in range(501)]},
+    ],
+)
+def test_anything_out_of_shape_is_refused(desk: Desk, changes: dict[str, Any]) -> None:
+    assert desk.ask({**PLAIN, **changes}) == "bad_signature"
+    assert desk.gate.current is None
+
+
+def test_a_missing_setting_is_refused(desk: Desk) -> None:
+    assert desk.ask({key: PLAIN[key] for key in PLAIN if key != "souls"}) == "bad_signature"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"executable": True},
+        {"network": True},
+        {"python": True},
+        {"writable": True, "network": True},
+        {"writable": True, "python": True},
+    ],
+)
+def test_settings_that_do_not_go_together_are_refused(desk: Desk, changes: dict[str, Any]) -> None:
+    assert desk.ask({**PLAIN, **changes}) == "bad_request"
+    assert desk.gate.current is None
+
+
+# --- 和名單比 ---
+
+_READ = Grant("Notes", NOTES, writable=False)
+_WRITE = Grant("Notes", NOTES, writable=True)
+_OFF = Grant("Notes", NOTES, writable=True, executable=True)
+_ON = replace(_OFF, network=True)
+
+
+@pytest.mark.parametrize(
+    ("grant", "usable", "wanted", "expected"),
+    [
+        (None, False, "", ADD),
+        (None, False, "w", ADD),
+        (None, False, "wx", EXECUTABLE),
+        (_READ, True, "", NO_CHANGE),
+        (_READ, True, "w", WIDEN),
+        (_READ, True, "wxn", EXECUTABLE),
+        (_WRITE, True, "", NO_CHANGE),
+        (_WRITE, True, "w", NO_CHANGE),
+        (_WRITE, True, "wxp", EXECUTABLE),
+        (_OFF, True, "w", "exec_remove_only"),
+        (_OFF, False, "", "exec_remove_only"),
+        (_OFF, True, "wx", NO_CHANGE),
+        (_OFF, True, "wxn", WIDEN),
+        (_OFF, True, "wxp", "python_only_new"),
+        (_OFF, True, "wxnp", "python_only_new"),
+        (_ON, True, "wx", NO_CHANGE),
+        (_ON, True, "wxn", NO_CHANGE),
+        (_OFF, False, "wx", EXECUTABLE),
+        (_OFF, False, "wxn", EXECUTABLE),
+        (_ON, False, "wxp", EXECUTABLE),
+    ],
+)
+def test_the_helper_decides_what_changes(
+    grant: Grant | None, usable: bool, wanted: str, expected: str
+) -> None:
+    letters = {"writable": "w", "executable": "x", "network": "n", "python": "p"}
+    request = WorkspaceRequest(
+        NOTES, **{name: letter in wanted for name, letter in letters.items()}, souls=(), digest=""
+    )
+    try:
+        assert what_to_do(request, grant, usable=usable) == expected
+    except Refused as exc:
+        assert exc.code == expected
+
+
+@pytest.mark.parametrize("path", ["d:\\notes", "D:\\Notes\\", "D:/Notes"])
+def test_another_way_to_write_it_is_the_same_folder(desk: Desk, path: str) -> None:
+    desk.world.book.add(NOTES, writable=False)
+    assert desk.ask({**PLAIN, "path": path}) == NO_CHANGE
+    desk.ask({**PLAIN, "path": path, "writable": True}, "w2")
+    assert (desk.request.kind, desk.request.openable) == (WIDEN, True)
+
+
+def test_nothing_wider_is_answered_without_a_window(desk: Desk) -> None:
+    desk.world.book.add(NOTES, writable=True)
+    for number in range(4):
+        assert desk.ask({**PLAIN, "souls": ["小明"]}, f"w{number}") == NO_CHANGE
+    assert (desk.gate.current, desk.service.open_paused_until) == (None, None)
+    assert desk.world.book.grants()[0].writable
+
+
+def test_turning_programs_off_has_to_be_a_removal(desk: Desk) -> None:
+    desk.world.open()
+    assert desk.ask({**PLAIN, "path": COMFY, "writable": True}) == "exec_remove_only"
+    assert desk.ask({**PROGRAMS, "python": True}, "w2") == "python_only_new"
+    assert desk.gate.current is None
+
+
+# --- 視窗 ---
+
+
+@pytest.mark.parametrize(
+    ("args", "kind", "folder"), [(PLAIN, ADD, NOTES), (PROGRAMS, EXECUTABLE, COMFY)]
+)
+def test_the_window_opens_and_touka_is_told_nothing_yet(
+    desk: Desk, args: dict[str, Any], kind: str, folder: str
+) -> None:
+    assert desk.ask({**args, "souls": ["小明"]}) is None
+    request = desk.request
+    assert (request.kind, request.folder, request.openable) == (kind, folder, True)
+    assert (request.souls, request.once) == (("小明",), False)
+    assert approval_window_kind(request) == WINDOW_WORKSPACE
+    assert desk.gate.current.requester == "owner"
+
+
+def test_the_window_is_held_before_the_place_is_looked_at(desk: Desk) -> None:
+    waiting: list[Callable[[], None]] = []
+    desk.spawn = waiting.append
+    desk.client.responses.append(PollResponse(job=_job(PLAIN), cancelled=(), host_mount_roots=()))
+    desk.service.poll_once()
+    waiting.pop(0)()
+    assert desk.request.state == STATE_CHECKING
+    assert approval_window_kind(desk.request) is None
+    waiting.pop(0)()
+    assert desk.request.openable
+
+
+@pytest.mark.parametrize("path", ["C:\\Windows", "D:\\Missing", "nonsense", f"{NOTES}\\.ssh"])
+@pytest.mark.parametrize("programs", [False, True])
+def test_why_a_place_cannot_be_opened_stays_in_the_window(
+    desk: Desk, path: str, programs: bool
+) -> None:
+    assert desk.ask({**(PROGRAMS if programs else PLAIN), "path": path}) is None
+    request = desk.request
+    assert (request.state, request.openable) == (STATE_NOT_OPENABLE, False)
+    assert request.reason
+    with pytest.raises(Refused):
+        desk.approve()
+    desk.service.reject("w1")
+    (_job_id, payload) = desk.client.results[-1]
+    assert (payload["code"], payload["data"]) == ("not_opened", None)
+
+
+def test_the_window_names_the_open_folder_in_the_way(desk: Desk) -> None:
+    desk.world.fs.add_dir(f"{NOTES}\\inside")
+    desk.world.book.add(NOTES, writable=False)
+    desk.ask({**PLAIN, "path": f"{NOTES}\\inside"})
+    assert (desk.request.reason, desk.request.near) == ("overlap", ("Notes",))
+
+
+def test_a_place_that_once_ran_programs_says_so(desk: Desk) -> None:
+    desk.world.open()
+    desk.world.book.remove("ComfyUI")
+    desk.world.settle()
+    desk.ask({**PLAIN, "path": COMFY})
+    assert (desk.request.openable, desk.request.once) == (True, True)
+
+
+def test_opening_it_again_says_that_the_internet_was_turned_off(desk: Desk) -> None:
+    desk.world.open()
+    desk.world.book.shrink("ComfyUI", COMFY, CHANGE_NO_NETWORK)
+    assert desk.world.book.stop_using(desk.world.book.watched()[0])
+    desk.world.settle()
+    desk.ask({**PROGRAMS, "network": True})
+    assert (desk.request.kind, desk.request.was_closed, desk.request.once) == (
+        EXECUTABLE,
+        True,
+        True,
+    )
+
+
+def test_turning_the_internet_on_needs_no_looking_through(desk: Desk) -> None:
+    desk.world.fs.add_dir(f"{COMFY}\\.git")
+    desk.world.open()
+    desk.world.book.shrink("ComfyUI", COMFY, CHANGE_NO_NETWORK)
+    desk.ask({**PROGRAMS, "network": True})
+    request = desk.request
+    assert (request.kind, request.openable, request.walks) == (WIDEN, True, False)
+
+
+def test_when_the_look_cannot_start_the_window_still_opens(desk: Desk) -> None:
+    started: list[Callable[[], None]] = []
+
+    def spawn(work: Callable[[], None]) -> None:
+        if started:
+            raise RuntimeError
+        started.append(work)
+        work()
+
+    desk.spawn = spawn
+    desk.ask(PLAIN)
+    assert (desk.request.state, desk.request.reason) == (STATE_NOT_OPENABLE, "internal")
+
+
+# --- 人的決定 ---
+
+
+def test_agreeing_tells_touka_only_that(desk: Desk) -> None:
+    desk.ask(PROGRAMS)
+    assert desk.approve().kind == EXECUTABLE
+    ((_job_id, payload),) = desk.client.results
+    assert (payload["status"], payload["code"], payload["data"]) == ("ok", ACCEPTED, None)
+    desk.service.opening_over(opened=False)
+    assert len(desk.client.results) == 1
+
+
+@pytest.mark.parametrize("how", ["reject", "late"])
+def test_not_agreeing_is_told_like_an_open_request(desk: Desk, how: str) -> None:
+    desk.ask(PLAIN)
+    if how == "reject":
+        desk.service.reject("w1")
+    else:
+        desk.clock.now += WORKSPACE_DECISION_SECONDS - 0.1
+        desk.service.tick()
+        assert desk.gate.current is not None
+        desk.clock.now += 0.1
+        desk.service.tick()
+    code = "not_opened" if how == "reject" else "no_decision"
+    assert desk.client.results[-1][1]["code"] == code
+
+
+def test_touka_cannot_take_it_back(desk: Desk) -> None:
+    desk.send(_job(PLAIN), cancelled=("w1",))
+    desk.client.responses.append(PollResponse(job=None, cancelled=("w1",), host_mount_roots=()))
+    desk.service.poll_once()
+    assert desk.request.openable
+
+
+@pytest.mark.parametrize("how", ["reject", "late", "failed", "lost pairing", "new pairing"])
+def test_three_that_came_to_nothing_pause_the_requests(desk: Desk, how: str) -> None:
+    for number in range(3):
+        assert desk.service.open_paused_until is None
+        desk.ask(PLAIN, f"w{number}")
+        if how == "reject":
+            desk.service.reject(f"w{number}")
+        elif how == "late":
+            desk.clock.now += WORKSPACE_DECISION_SECONDS
+            desk.service.tick()
+        elif how == "failed":
+            desk.approve()
+            desk.service.opening_over(opened=False)
+        elif how == "lost pairing":
+            desk.client.responses.append(AuthLost())
+            desk.service.poll_once()
+        else:
+            desk.client = Client(f"fp{number}")
+            desk.service.replace_client(desk.client)
+        assert desk.gate.current is None
+        desk.rest()
+    assert desk.service.open_paused_until is not None
+    assert desk.ask(PLAIN, "w9") == "open_paused"
+
+
+def test_only_really_opening_it_starts_the_count_over(desk: Desk) -> None:
+    for number in range(2):
+        desk.ask(PLAIN, f"w{number}")
+        desk.service.reject(f"w{number}")
+        desk.rest()
+    desk.ask(PLAIN, "w3")
+    desk.approve()
+    desk.service.opening_over(opened=True)
+    for number in range(4, 6):
+        desk.ask(PLAIN, f"w{number}")
+        desk.service.reject(f"w{number}")
+        desk.rest()
+    assert desk.service.open_paused_until is None
+
+
+# --- 唯一的位置 ---
+
+
+def test_while_it_is_worked_on_no_other_folder_is_asked_about(desk: Desk) -> None:
+    desk.ask(PROGRAMS)
+    desk.approve()
+    assert desk.ask(PLAIN, "w2") == "approval_busy"
+    assert desk.send(_open_job(NOTES)) == "approval_busy"
+    assert not desk.service.claim_opening()
+    # 搬移、刪除的清單照常：走訪可能要幾分鐘
+    desk.gate.offer("p1", OpenRequest(NOTES, "x"), 10.0)
+    desk.gate.reject("p1")
+    desk.rest()
+    desk.service.opening_over(opened=False)
+    assert desk.ask(PLAIN, "w3") is None
+
+
+def test_the_main_window_and_touka_do_not_open_folders_at_once(desk: Desk) -> None:
+    assert desk.service.claim_opening()
+    assert not desk.service.claim_opening()
+    assert desk.ask(PLAIN) == "approval_busy"
+    # 原本就可以同時的照舊
+    assert desk.send(_open_job(NOTES)) is None
+    desk.service.reject("o1")
+    desk.rest()
+    desk.service.release_opening()
+    assert desk.ask(PLAIN, "w2") is None
+    assert not desk.service.claim_opening()
+    desk.service.reject("w2")
+    assert desk.service.claim_opening()
+
+
+def test_an_approval_that_comes_second_waits(desk: Desk) -> None:
+    """主視窗剛好先開始了：視窗留著，等一下再按。"""
+    desk.ask(PLAIN)
+    desk.service._opening_for = ""
+    with pytest.raises(Refused) as caught:
+        desk.approve()
+    assert caught.value.code == "approval_busy"
+    assert desk.request.openable
+    desk.service.release_opening()
+    assert desk.approve().kind == ADD
+
+
+def test_the_place_is_taken_in_the_same_breath_as_the_window_closes(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """放掉視窗到記下「正在處理」之間，別的請求插不進來。"""
+    desk.ask(PLAIN)
+    held: list[bool] = []
+    approve = desk.gate.approve
+
+    def approving(*args: Any) -> Any:
+        held.append(desk.service._lock.locked())
+        return approve(*args)
+
+    monkeypatch.setattr(desk.gate, "approve", approving)
+    desk.approve()
+    assert held == [True]
+
+
+# --- 回報 ---
+
+
+def _told(desk: Desk) -> Any:
+    """下一次輪詢送出去的；這次沒有送是 ``"nothing"``。"""
+    before = len(desk.client.told)
+    desk.client.responses.append(PollResponse(job=None, cancelled=(), host_mount_roots=()))
+    desk.service.poll_once()
+    return desk.client.told[-1] if len(desk.client.told) > before else "nothing"
+
+
+def test_touka_is_told_right_away_what_became_of_it(desk: Desk) -> None:
+    assert _told(desk) is None
+    desk.ask(PROGRAMS)
+    assert _told(desk) == "nothing"
+    desk.approve()
+    assert _told(desk) == {"job": "w1", "working": True}
+    assert _told(desk) == "nothing"
+    desk.service.opening_over(opened=False)
+    assert _told(desk) == {"job": "w1", "working": False}
+    # 主視窗自己開放的，不是在做 Touka 送來的那一份
+    assert desk.service.claim_opening()
+    assert _told(desk) == "nothing"
+
+
+def test_another_pairing_is_not_told(desk: Desk) -> None:
+    desk.ask(PROGRAMS)
+    desk.approve()
+    desk.client = Client("other")
+    desk.service.replace_client(desk.client)
+    assert _told(desk) is None
+    assert desk.service._opening_for == "w1"

@@ -140,7 +140,7 @@ def sign_revoke(key: bytes, *, job_id: str, nonce: str, name: str, path: str, ch
     )
 
 
-def run_digest(args: Mapping[str, str]) -> str:
+def args_digest(args: Mapping[str, str]) -> str:
     """一件 ``run`` 全部內容的指紋（ADR-0353）。"""
     return hashlib.sha256(_canonical(args)).hexdigest()
 

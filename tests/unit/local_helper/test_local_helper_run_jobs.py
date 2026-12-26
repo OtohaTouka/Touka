@@ -29,10 +29,12 @@ from touka_local.protocol import (
     ACTIONS,
     PROTOCOL_VERSION,
     RUN_ACTIONS,
+    RUN_OFFLINE,
     RUN_REPORT_FIELDS,
     ProtocolError,
     parse_poll_response,
 )
+from touka_local.revoke import CHANGE_NO_NETWORK
 from touka_local.run_jobs import START_SECONDS, RunJobs
 from touka_local.run_report import OLD_TOUKA_SECONDS, RUN_REPORT_SECONDS
 from touka_local.run_request import (
@@ -58,7 +60,7 @@ from touka_local.service import (
     HelperService,
     connect_lease,
 )
-from touka_local.signing import run_digest, sign_decision, sign_run
+from touka_local.signing import args_digest, sign_decision, sign_run
 from touka_local.touka_folder import FOLDER_OPEN, FOLDER_UNREADABLE, FolderWatch, Verdict
 
 if TYPE_CHECKING:
@@ -113,7 +115,7 @@ def _run(
 ) -> dict[str, Any]:
     """Touka 蓋好章的 ``run``。``changes`` 改 ``args``，章跟著重蓋。"""
     args = {**ARGS, **changes}
-    digest = run_digest(args)
+    digest = args_digest(args)
     stamp = sign_run(key, job_id=job_id, nonce=nonce, digest=digest, decided_by=by)
     decision = {"nonce": nonce, "digest": digest, "decided_by": by, "signature": stamp}
     return _reply("run", args, decision, job_id)
@@ -761,6 +763,44 @@ def test_a_folder_taken_back_is_gone(helper: _Helper) -> None:
 def test_a_cage_that_no_longer_fits_the_folder_stops_it(helper: _Helper) -> None:
     helper.cage_ready = False
     assert helper.refusal(helper.run()) == "run_folder_paused"
+
+
+def _offline(helper: _Helper) -> None:
+    helper.grants.shrink(ARGS["folder"], ARGS["path"], CHANGE_NO_NETWORK)
+
+
+def test_one_reviewed_as_offline_does_not_run_online(helper: _Helper) -> None:
+    """審查員是在「那個資料夾不能上網」的前提下放行的，現在可以上網就不跑（ADR-0383）。"""
+    assert helper.refusal(helper.run(offline=RUN_OFFLINE)) == "run_network_open"
+    assert (helper.client.asked, helper.runs.started) == ([], [])
+    _offline(helper)
+    assert helper.refusal(helper.run(offline=RUN_OFFLINE)) == "started"
+    assert helper.refusal(helper.run()) == "started"
+
+
+def test_the_internet_opened_while_touka_was_asked(helper: _Helper) -> None:
+    _offline(helper)
+
+    def opened() -> bool:
+        helper.grants.widen(helper.grants.seen(ARGS["path"]))
+        return True
+
+    helper.client.touka_says = opened
+    assert helper.refusal(helper.run(offline=RUN_OFFLINE)) == "run_network_open"
+    assert helper.runs.started == []
+
+
+@pytest.mark.parametrize("value", ["", "no", "YES", True, None])
+def test_offline_is_one_exact_word(helper: _Helper, value: Any) -> None:
+    _offline(helper)
+    assert helper.refusal(helper.run(offline=value)) == "bad_request"
+
+
+def test_the_stamp_covers_offline(helper: _Helper) -> None:
+    """拿掉它，章就對不上：不能把「不能上網才放行」悄悄變成一般放行。"""
+    reply = helper.run(offline=RUN_OFFLINE)
+    del reply["job"]["args"]["offline"]
+    assert helper.refusal(reply) == "bad_signature"
 
 
 def test_a_folder_touka_can_reach_from_its_container_is_paused(helper: _Helper) -> None:

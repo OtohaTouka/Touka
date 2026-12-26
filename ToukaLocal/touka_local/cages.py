@@ -20,6 +20,7 @@ import logging
 import threading
 import time
 from dataclasses import asdict, dataclass, fields
+from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.cage_folder import (
@@ -48,7 +49,7 @@ if TYPE_CHECKING:
     from touka_local.cage_folder import CageApi, Item, Table
     from touka_local.exec_records import ExecRecords
     from touka_local.executable_scan import ScanResult
-    from touka_local.grants import Grant, GrantBook
+    from touka_local.grants import Grant, GrantBook, Seen
 
 logger = logging.getLogger(__name__)
 
@@ -191,16 +192,18 @@ class CageKeeper:
         cancelled: Callable[[], bool],
         progress: Callable[[int], None],
         verify: Callable[[Callable[[], bool]], None] = lambda _cancelled: None,
+        asked: Seen | None = None,
         **options: Any,
     ) -> Grant:
         """人看過 ``scan``、按了確認：建籠子、設權限、再走訪一次，最後才進名單。
 
-        ``online`` 是視窗寫的「之後能不能上網」（ADR-0382）。
+        ``online`` 是視窗寫的「之後能不能上網」（ADR-0382）；``asked`` 是確認視窗畫的那一刻
+        （ADR-0383），主視窗不給。
         ``verify`` 在權限設好之後再看一次自己放的東西，不對就丟 ``Refused``；拿到的是
         「按了取消沒有」，要看很久的中途就看。
         """
         path = self._grants.check_can_add_executable(scan.path)
-        before, spent = self._grants.start_reopening(path)
+        before, spent = self._grants.start_reopening(path, asked)
         for old in spent:
             self._finish(old, cancelled)
         cage = Cage(new_cage_name(), path, *scan.identity)
@@ -215,7 +218,10 @@ class CageKeeper:
         done = Progress(step)
         try:
             options |= {"cancelled": cancelled, "progress": progress}
-            return self._make(cage, before, scan, done, verify, online=online, **options)
+            finish = partial(
+                self._grants.finish_executable, cage.name, before, online=online, asked=asked
+            )
+            return self._make(cage, scan, done, verify, finish, **options)
         except Refused as exc:
             raise OpenStopped(exc.code, exc.detail, done.changed) from exc
         except InUse as exc:
@@ -247,12 +253,10 @@ class CageKeeper:
     def _make(
         self,
         cage: Cage,
-        before: Grant | None,
         scan: ScanResult,
         done: Progress,
         verify: Callable[[Callable[[], bool]], None],
-        *,
-        online: bool,
+        finish: Callable[[], Grant],
         **options: Any,
     ) -> Grant:
         if self._api.create_identity(cage.name) != cage_sid(cage.name):
@@ -272,14 +276,19 @@ class CageKeeper:
                 check(path, rel)
 
             again = self._grants.scan(folder, check_each=look, identity=scan.identity, **options)
-            if again.auto_run != scan.auto_run:
+            # 特殊權限剛剛才設過，一定不同；其他的要和人看過的一樣
+            if (again.auto_run, again.secrets, again.odd_names) != (
+                scan.auto_run,
+                scan.secrets,
+                scan.odd_names,
+            ):
                 raise Refused("folder_busy")
             verify(options["cancelled"])
             if options["cancelled"]():
                 raise Refused("cancelled")
             # 只記清單上顯示得出來的：其餘開放之後再請人看（ADR-0353 PR 4e）
             self._records.save_baseline(folder, accepted(shown_items(again.auto_run)))
-            return self._grants.finish_executable(cage.name, before, online=online)
+            return finish()
 
     def _opened(self, cage: Cage) -> Table:
         return permission_table(self._user, cage.name, self._api.canonical)

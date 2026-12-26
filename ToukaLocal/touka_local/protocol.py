@@ -30,6 +30,7 @@ ACTIONS: Final = (
     "preview",
     "request_open",
     "revoke",
+    "request_workspace",
 )
 # 跑程式的工作（ADR-0353）：Touka 只送給 0.17.0 以上的小幫手，所以不放進上面兩邊相同的那一份
 RUN_ACTIONS: Final = ("run", "run_output", "run_stop", "run_presence")
@@ -80,6 +81,9 @@ RUN_FIELDS: Final = frozenset(
         "reasons",
     }
 )
+# 有才送：審查員放行時，那個資料夾還不能上網（ADR-0383）。其他多出來的照樣拒絕
+OPTIONAL_RUN_FIELDS: Final = frozenset({"offline"})
+RUN_OFFLINE: Final = "yes"
 RUN_DECISION_FIELDS: Final = frozenset({"nonce", "digest", "decided_by", "signature"})
 # 要人在小幫手的視窗按（PR 4d）
 DECIDED_BY_HELPER_PROMPT: Final = "helper_prompt"
@@ -99,10 +103,20 @@ FOLDER_REPORT_FIELDS: Final = frozenset(
 )
 FOLDER_ENTRY_FIELDS: Final = frozenset({"name", "path", "writable", "usable", "executable"})
 # 可以跑程式的資料夾各自能不能上網（ADR-0382）：和開放名單同一個修改次數，另一個入口
-NETWORK_REPORT_FIELDS: Final = frozenset({"protocol", "instance", "revision", "folders"})
+# ``workspace`` 是最後一份人按了同意的工作區設定：工作編號，與還在不在處理（ADR-0383）
+NETWORK_REPORT_FIELDS: Final = frozenset(
+    {"protocol", "instance", "revision", "folders", "workspace"}
+)
+WORKSPACE_REPORT_FIELDS: Final = frozenset({"job", "working"})
 NETWORK_ENTRY_FIELDS: Final = frozenset({"path", "network"})
 # 設定頁縮小名單（ADR-0330 2b）：拿掉、改成只能讀或關掉上網，規則在 revoke.py
 REVOKE_FIELDS: Final = frozenset({"name", "path", "change"})
+# 一整份工作區設定（ADR-0383），規則在 workspace.py
+WORKSPACE_FIELDS: Final = frozenset(
+    {"path", "writable", "executable", "network", "python", "souls"}
+)
+MAX_WORKSPACE_SOULS: Final = 500
+MAX_WORKSPACE_SOUL_CHARS: Final = 200
 MAX_REPORTED_FOLDERS: Final = 64
 MAX_REPORTED_PATH_CHARS: Final = 1024
 MAX_REPORTED_NAME_CHARS: Final = 300
@@ -461,7 +475,11 @@ def folder_report(
 
 
 def network_report(
-    *, instance: str, revision: int, folders: Iterable[tuple[str, bool]]
+    *,
+    instance: str,
+    revision: int,
+    folders: Iterable[tuple[str, bool]],
+    workspace: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """每個可以跑程式的資料夾能不能上網。Touka 不收的不送：它那邊就是「不確定」。"""
     entries = [
@@ -474,4 +492,5 @@ def network_report(
         "instance": instance,
         "revision": revision,
         "folders": entries[:MAX_REPORTED_FOLDERS],
+        "workspace": workspace,
     }

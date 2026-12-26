@@ -86,7 +86,8 @@ def verify_open_request(job: Job, key: bytes | None) -> str:
     return path
 
 
-def _normalized(path: str) -> str | None:
+def normalized(path: str) -> str | None:
+    """照名單的寫法；寫法不對是 None。"""
     try:
         return normalize_folder(path)
     except Refused:
@@ -100,18 +101,16 @@ def already_open(path: str, grants: Iterable[Grant]) -> Grant | None:
     的名稱或系統資料夾時不算，照舊跳視窗（視窗會說不能開放）。路徑格式不對也不算。
     可以跑程式的資料夾不算（ADR-0353 PR 3b）：檔案工具看不到它，照樣跳「不能開放」的視窗。
     """
-    normalized = _normalized(path)
-    if normalized is None:
+    wanted = normalized(path)
+    if wanted is None:
         return None
     inside = [
-        grant
-        for grant in grants
-        if not grant.executable and is_same_or_inside(normalized, grant.path)
+        grant for grant in grants if not grant.executable and is_same_or_inside(wanted, grant.path)
     ]
     if not inside:
         return None
     deepest = max(inside, key=lambda grant: len(parts_of(grant.path)))
-    extra = parts_of(normalized)[len(parts_of(deepest.path)) :]
+    extra = parts_of(wanted)[len(parts_of(deepest.path)) :]
     if any(is_protected_name(part) or part.casefold() in SYSTEM_FOLDER_NAMES for part in extra):
         return None
     return deepest
@@ -119,10 +118,10 @@ def already_open(path: str, grants: Iterable[Grant]) -> Grant | None:
 
 def contained_by(path: str, grants: Iterable[Grant]) -> tuple[str, ...]:
     """請求的位置包住了哪些開放資料夾（名稱照名單順序，最多 64 個）。只比字串，不讀磁碟。"""
-    normalized = _normalized(path)
-    if normalized is None:
+    wanted = normalized(path)
+    if wanted is None:
         return ()
-    names = [grant.name for grant in grants if is_same_or_inside(grant.path, normalized)]
+    names = [grant.name for grant in grants if is_same_or_inside(grant.path, wanted)]
     return tuple(names[:MAX_CONTAINED_NAMES])
 
 

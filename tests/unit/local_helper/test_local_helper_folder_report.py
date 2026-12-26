@@ -29,6 +29,7 @@ from touka_local.protocol import (
     NETWORK_ENTRY_FIELDS,
     NETWORK_REPORT_FIELDS,
     PROTOCOL_VERSION,
+    WORKSPACE_REPORT_FIELDS,
     PollResponse,
     folder_report,
     network_report,
@@ -119,39 +120,40 @@ def test_more_than_the_limit_are_counted_not_sent() -> None:
 
 def test_the_first_report_is_due_and_then_it_waits(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    assert reporter.due(0, exposed=False)
-    reporter.record(0, exposed=False, ok=True)
-    assert not reporter.due(0, exposed=False)
+    assert reporter.due(0, False, None)
+    reporter.record(0, False, None, ok=True)
+    assert not reporter.due(0, False, None)
     clock.now += FOLDER_REPORT_SECONDS - 1
-    assert not reporter.due(0, exposed=False)
+    assert not reporter.due(0, False, None)
     clock.now += 1
-    assert reporter.due(0, exposed=False)
+    assert reporter.due(0, False, None)
 
 
 def test_a_change_is_due_at_once(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    reporter.record(0, exposed=False, ok=True)
-    assert reporter.due(1, exposed=False)
-    assert reporter.due(0, exposed=True)
+    reporter.record(0, False, None, ok=True)
+    assert reporter.due(1, False, None)
+    assert reporter.due(0, True, None)
+    assert reporter.due(0, False, {"job": "w1", "working": True})
 
 
 def test_after_a_failure_it_waits_before_trying_again(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    reporter.record(0, exposed=False, ok=False)
+    reporter.record(0, False, None, ok=False)
     # 名單變了也一樣：送不出去時不是每一輪都重送
-    assert not reporter.due(1, exposed=False)
+    assert not reporter.due(1, False, None)
     clock.now += FOLDER_REPORT_SECONDS
-    assert reporter.due(1, exposed=False)
+    assert reporter.due(1, False, None)
 
 
 def test_a_new_connection_reports_again_at_once(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    reporter.record(0, exposed=False, ok=True)
+    reporter.record(0, False, None, ok=True)
     reporter.connection_lost()
-    assert reporter.due(0, exposed=False)
-    reporter.record(0, exposed=False, ok=False)
+    assert reporter.due(0, False, None)
+    reporter.record(0, False, None, ok=False)
     reporter.connection_lost()
-    assert reporter.due(0, exposed=False)
+    assert reporter.due(0, False, None)
 
 
 # --- 名單的修改次數 ---
@@ -402,7 +404,10 @@ def test_a_broken_list_does_not_stop_polling(
 
 def test_a_network_report_has_exactly_the_protocol_fields() -> None:
     payload = network_report(
-        instance=INSTANCE, revision=3, folders=[("D:\\Open", False), ("D:\\a\u202eb", True)]
+        instance=INSTANCE,
+        revision=3,
+        folders=[("D:\\Open", False), ("D:\\a\u202eb", True)],
+        workspace={"job": "w1", "working": True},
     )
     assert payload == {
         "protocol": PROTOCOL_VERSION,
@@ -410,11 +415,13 @@ def test_a_network_report_has_exactly_the_protocol_fields() -> None:
         "revision": 3,
         # Touka 不收的那一筆不送：它那邊就是「不確定」
         "folders": [{"path": "D:\\Open", "network": False}],
+        "workspace": {"job": "w1", "working": True},
     }
     assert set(payload) == NETWORK_REPORT_FIELDS
+    assert set(payload["workspace"]) == WORKSPACE_REPORT_FIELDS
     assert set(payload["folders"][0]) == NETWORK_ENTRY_FIELDS
     many = [(f"D:\\F{i}", True) for i in range(MAX_REPORTED_FOLDERS + 6)]
-    sent = network_report(instance=INSTANCE, revision=0, folders=many)["folders"]
+    sent = network_report(instance=INSTANCE, revision=0, folders=many, workspace=None)["folders"]
     assert len(sent) == MAX_REPORTED_FOLDERS
 
 

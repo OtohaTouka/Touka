@@ -47,7 +47,7 @@ from src.utils.command_preview import shown_command
 from src.utils.local_bridge_gate import MayUse, settled
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
-    run_digest,
+    args_digest,
     sign_open_request,
     sign_revoke,
     sign_run,
@@ -916,7 +916,7 @@ def run_signer(
     key: bytes, args: Mapping[str, str], nonce: str, decided_by: str
 ) -> Callable[[str], LocalRunDecision]:
     """跑一個程式的章（ADR-0353）：拿到工作編號後才蓋。號碼由呼叫端產生，確認時要對同一個。"""
-    digest = run_digest(args)
+    digest = args_digest(args)
 
     def sign(job_id: str) -> LocalRunDecision:
         return LocalRunDecision(

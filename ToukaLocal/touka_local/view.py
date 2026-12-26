@@ -35,6 +35,7 @@ from touka_local.touka_folder import (
     FOLDER_UNCHECKED,
     FOLDER_UNREADABLE,
 )
+from touka_local.workspace import WorkspaceRequest
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -947,15 +948,17 @@ def _minutes_left(seconds: float) -> int:
 WINDOW_PLAN: Final = "plan"
 WINDOW_OPEN: Final = "open"
 WINDOW_RUN: Final = "run"
+WINDOW_WORKSPACE: Final = "workspace"
 
 
 def approval_window_kind(plan: Any) -> str | None:
     """等待中的項目要畫哪一種視窗。
 
-    還在檢查路徑的開放請求先不畫：檢查完才畫，核准鍵的延遲從那時算（ADR-0320）。
+    還在檢查路徑的開放請求與工作區設定先不畫：檢查完才畫，核准鍵的延遲從那時算（ADR-0320）。
     """
-    if isinstance(plan, OpenRequest):
-        return None if plan.state == STATE_CHECKING else WINDOW_OPEN
+    if isinstance(plan, OpenRequest | WorkspaceRequest):
+        kind = WINDOW_OPEN if isinstance(plan, OpenRequest) else WINDOW_WORKSPACE
+        return None if plan.state == STATE_CHECKING else kind
     return WINDOW_RUN if isinstance(plan, RunRequest) else WINDOW_PLAN
 
 

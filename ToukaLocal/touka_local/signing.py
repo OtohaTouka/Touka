@@ -33,6 +33,7 @@ ACT_PROPOSE: Final = "propose"
 ACT_REQUEST_OPEN: Final = "request_open"
 ACT_REVOKE: Final = "revoke"
 ACT_RUN: Final = "run"
+ACT_REQUEST_WORKSPACE: Final = "request_workspace"
 # 協議第 5 版：先確認對方是 Touka、poll 回覆原文的章。用推導出的通道鑰匙蓋，
 # 打招呼誰都能叫 Touka 蓋任意隨機數，蓋出來的不能當上面三種章。標籤永久不改。
 ACT_HELLO: Final = "hello"
@@ -176,8 +177,8 @@ def revoke_signature_ok(
     return hmac.compare_digest(expected, decision.signature)
 
 
-def run_digest(args: Mapping[str, str]) -> str:
-    """一件 ``run`` 全部內容的指紋（ADR-0353 PR 4c-1）。"""
+def args_digest(args: Mapping[str, object]) -> str:
+    """一件 ``run`` 或 ``request_workspace`` 全部內容的指紋（ADR-0353 PR 4c-1、ADR-0383）。"""
     return hashlib.sha256(_canonical(args)).hexdigest()
 
 
@@ -189,11 +190,43 @@ def sign_run(key: bytes, *, job_id: str, nonce: str, digest: str, decided_by: st
     )
 
 
+def sign_workspace(key: bytes, *, job_id: str, nonce: str, digest: str) -> str:
+    """工作區設定的章（ADR-0383）：路徑、每一項設定、靈魂名單都在指紋裡。"""
+    return _sign(
+        key,
+        {
+            "act": ACT_REQUEST_WORKSPACE,
+            "by": DECIDED_BY_OPEN_REQUEST,
+            "digest": digest,
+            "job": job_id,
+            "nonce": nonce,
+            "shown": digest,
+        },
+    )
+
+
+def workspace_signature_ok(
+    key: bytes | None, job_id: str, args: Mapping[str, object], decision: Decision
+) -> bool:
+    """工作區設定的章：兩個指紋都是整份內容的、章蓋在這件工作上。"""
+    digest = args_digest(args)
+    if (
+        not _well_formed(key, decision)
+        or decision.decided_by != DECIDED_BY_OPEN_REQUEST
+        or decision.digest != digest
+        or decision.shown != digest
+    ):
+        return False
+    assert key is not None  # _well_formed 已確認
+    expected = sign_workspace(key, job_id=job_id, nonce=decision.nonce, digest=digest)
+    return hmac.compare_digest(expected, decision.signature)
+
+
 def run_signature_ok(
     key: bytes | None, job_id: str, args: Mapping[str, str], decision: Decision
 ) -> bool:
     """跑程式的章：內容的指紋對、決定的方式在名單上、章蓋在這件工作上。"""
-    digest = run_digest(args)
+    digest = args_digest(args)
     if (
         # 這種決定沒有顯示文字的指紋，借內容的那一個過格式檢查
         not _well_formed(key, replace(decision, shown=decision.digest))
