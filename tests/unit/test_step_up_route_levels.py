@@ -189,6 +189,7 @@ def _key_for(method: str, path: str) -> str:
         ("GET", "/ui/sessions/{session_id}/waiting", StepUpLevel.VIEW),  # ADR-0374
         # 刪對話也會刪掉這份清單：兩條路要一樣新
         ("DELETE", "/ui/sessions/{session_id}/waiting", StepUpLevel.ACTION),
+        ("GET", "/ui/sessions/{session_id}/earlier-messages", StepUpLevel.VIEW),  # ADR-0302 修訂
         ("GET", "/ui/sessions/{session_id}/away-permit", StepUpLevel.VIEW),
         ("POST", "/ui/sessions/{session_id}/away-permit", StepUpLevel.FRESH),
         ("DELETE", "/ui/sessions/{session_id}/away-permit", StepUpLevel.NONE),

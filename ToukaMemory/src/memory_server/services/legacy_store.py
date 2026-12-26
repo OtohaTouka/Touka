@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -24,7 +25,7 @@ from memory_server.models.conversation_search import (
 from memory_server.utils.legacy_time import to_epoch_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Iterable
 
     from src.models.identity import AgentIdentity
 
@@ -56,6 +57,10 @@ _MESSAGES_BY_IDS = """
     SELECT id, session_id, role, content FROM messages
     WHERE id IN (SELECT value FROM json_each(?))
 """
+# 往上滑看剪掉的對話（ADR-0302 修訂）：先列一段對話的編號，挑好了才讀那幾則的全部
+_SESSION_LINKS = "SELECT id, parent_id, role FROM messages WHERE session_id = ? ORDER BY rowid"
+_MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
+_VERSION_SUFFIX = re.compile(r"~v[0-9a-f]{16}$")
 _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
@@ -169,6 +174,11 @@ def _version_row(row: tuple[Any, ...]) -> tuple[Any, ...]:
     )
 
 
+def base_message_id(row_id: str) -> str:
+    """這一列是哪一則訊息：另存的版本列（``_version_row``）去掉編號後面那段."""
+    return _VERSION_SUFFIX.sub("", row_id)
+
+
 def _stored(conn: sqlite3.Connection, ids: list[Any]) -> dict[Any, tuple[Any, Any, Any]]:
     """這批 id 目前存著的 (session, 角色, 內容)."""
     rows = conn.execute(_MESSAGES_BY_IDS, (json.dumps(ids, ensure_ascii=False),))
@@ -196,6 +206,10 @@ class LegacyStore:
     def _db_exists(self) -> bool:
         """資料庫檔案是否已存在（讀取前檢查，避免 sqlite 自動建立空檔）."""
         return Path(self.db_path).is_file()
+
+    def _read_only(self) -> sqlite3.Connection:
+        """唯讀連線：不建檔、不改檔；先用 ``_db_exists`` 確認檔案在."""
+        return sqlite3.connect(Path(self.db_path).resolve().as_uri() + "?mode=ro", uri=True)
 
     def _init_db(self) -> None:
         """建立資料庫表結構與索引；失敗直接往上拋 (Internal)."""
@@ -360,8 +374,7 @@ class LegacyStore:
         matching = (query, pattern, role, role, json.dumps(sorted(exclude_keys)), ref, ref)
         where = (*matching, date_start, date_start, date_end, date_end)
         page_sql = _SEARCH_OLDEST if oldest_first else _SEARCH_NEWEST
-        uri = Path(self.db_path).resolve().as_uri() + "?mode=ro"
-        with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn, conn:
+        with contextlib.closing(self._read_only()) as conn, conn:
             conn.row_factory = sqlite3.Row
             conn.create_function("to_epoch_ms", 1, to_epoch_ms, deterministic=True)
             conn.create_function("conversation_ref", 4, conversation_ref, deterministic=True)
@@ -396,6 +409,38 @@ class LegacyStore:
                 "SELECT id, session_id, role, content FROM messages WHERE id = ?", (message_id,)
             ).fetchone()
         return dict(row) if row else None
+
+    def session_links(self, session_id: str) -> list[tuple[str, str | None, str]]:
+        """一段對話存過的每一列 ``(列編號, 上一則, 角色)``，照寫入先後；不含內容（ADR-0302 修訂）.
+
+        只讀：沒有資料庫回空清單、不建檔；讀取失敗往上拋。
+        """
+        if not self._db_exists():
+            return []
+        with contextlib.closing(self._read_only()) as conn:
+            return conn.execute(_SESSION_LINKS, (session_id,)).fetchall()
+
+    def read_whole(self, row_ids: Iterable[str], max_bytes: int) -> list[dict[str, Any]]:
+        """照給的先後讀整列，含 ``metadata``（圖片、步驟、思考）；合計超過上限就停，至少一列.
+
+        只給人看的畫面用，不可以拿去送給模型。編號來自 ``session_links``；剛列出來又不在了
+        （資料庫正被換掉）丟 ``LookupError``，不當成沒有這一則。讀取失敗往上拋。
+        """
+        found: list[dict[str, Any]] = []
+        size = 0
+        with contextlib.closing(self._read_only()) as conn:
+            conn.row_factory = sqlite3.Row
+            for row_id in row_ids:
+                row = conn.execute(_MESSAGE_WHOLE, (row_id,)).fetchone()
+                if row is None:
+                    raise LookupError(row_id)
+                metadata = row["metadata"] or "{}"
+                size += len(row["content"].encode()) + len(metadata.encode())
+                if found and size > max_bytes:
+                    break
+                at = to_epoch_ms(row["timestamp"])  # 修正前寫入的可能是秒（ADR-0258）
+                found.append({**dict(row), "timestamp": at, "metadata": json.loads(metadata)})
+        return found
 
     def get_random_messages(self, limit: int = 3) -> list[dict[str, Any]]:
         """隨機挑選訊息 (用於代理人的自發回想機制)；資料庫不存在回空清單，讀取失敗往上拋.

@@ -123,7 +123,8 @@ def _require_no_pending_restore() -> None:
         raise ConversationSearchError("internal_error")
 
 
-def _refuse_during_restore() -> None:
+def refuse_during_restore() -> None:
+    """還原還沒收尾時丟 409：資料庫可能正被換掉，讀到的不能當真（ADR-0304）."""
     if resource_manager.exists(get_restore_pending_path()):
         raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
 
@@ -178,10 +179,10 @@ async def guarded_db() -> AsyncIterator[aiosqlite.Connection]:
 
     前後各看一次標記：前面擋還原到一半，後面擋做到一半資料庫被換掉（寫進去的可能被備份蓋掉）。
     """
-    _refuse_during_restore()
+    refuse_during_restore()
     async with get_async_db() as db:
         yield db
-    _refuse_during_restore()
+    refuse_during_restore()
 
 
 _session_locks: dict[str, asyncio.Lock] = {}
@@ -2099,7 +2100,7 @@ def conversation_project(session_id: str) -> sqlite3.Row | None:
         row = db.execute(project_folders_db.OF_CONVERSATION, (session_id,)).fetchone()
     finally:
         db.close()
-    _refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
+    refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
     return row
 
 

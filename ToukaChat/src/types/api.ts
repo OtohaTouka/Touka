@@ -7279,6 +7279,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/away-permit": {
         parameters: {
             query?: never;
@@ -11153,6 +11197,37 @@ export interface components {
              * @default
              */
             result_summary: string;
+        };
+        /**
+         * EarlierMessage
+         * @description 一則剪掉的訊息；只給人看，不會再送給模型.
+         */
+        EarlierMessage: {
+            /**
+             * Node
+             * @description 和對話裡的節點同樣的欄位，沒有 parentId 與 childrenIds：照清單的先後接
+             */
+            node: {
+                [key: string]: unknown;
+            };
+            /**
+             * Whole
+             * @description 整則都在；false 是以前存的，可能只留下文字（圖片、步驟當時沒存）
+             */
+            whole: boolean;
+        };
+        /**
+         * EarlierMessagesResponse
+         * @description 一頁剪掉的訊息，由舊到新.
+         */
+        EarlierMessagesResponse: {
+            /** Messages */
+            messages: components["schemas"]["EarlierMessage"][];
+            /**
+             * More
+             * @description 這一頁之前還有沒有；拿第一則的編號當 before 再問
+             */
+            more: boolean;
         };
         /**
          * EffortLevels
@@ -28510,6 +28585,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
                 };
             };
             /** @description Validation Error */

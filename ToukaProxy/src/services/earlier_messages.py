@@ -1,0 +1,173 @@
+"""家對話剪掉的部分，往上滑還看得到（ADR-0302 修訂）：從舊對話庫挑出主幹、組成一頁.
+
+舊對話庫只新增。同一段對話在裡面可能有：剪了好幾次的、以前只存文字的、存了但那次沒剪成的、換家時
+整棵樹存過的（含沒走的分支）、內容不同而另存的版本。``trimmed_trunk`` 挑出「剪掉的那條主幹」：
+定不下來時寧可多一則，不可漏（分不出來的一種見它的說明）。結果只給人看，不可以拿去送給模型。
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING, Any, Final
+
+from memory_server.services.legacy_store import base_message_id
+from memory_server.tools import get_manager
+
+from src.models.earlier_messages import EarlierMessage, EarlierMessagesResponse
+from src.services.agent_service import agent_service
+from src.services.identity_service import identity_service
+from src.utils.interjection_notes import without_notes
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Iterator
+
+    from src.models.identity import AgentIdentity
+
+PAGE_MAX_MESSAGES: Final = 30
+PAGE_MAX_BYTES: Final = 2_000_000  # 一則圖片可以有好幾 MB：到了就停，剩下的下一頁再拿
+# 只有存檔時才有意義的欄位；childrenIds 是匯入的檔案帶來的，指的是當時的樹
+_ARCHIVE_ONLY = frozenset({"archived_whole", "version_of", "childrenIds"})
+
+
+class _Stored:
+    """一段對話存過的每一則：各版算同一則，位置看第一次寫入，內容與上一則看最後一版."""
+
+    def __init__(self, links: list[tuple[str, str | None, str]]) -> None:
+        self.row: dict[str, str] = {}  # 最後一版的列編號；先後照第一次寫入
+        self._first: dict[str, int] = {}
+        self._above: dict[str, tuple[str, int]] = {}  # 上一則，和記下它的是第幾列
+        self._replies: set[str] = set()
+        for place, (row_id, above, role) in enumerate(links):
+            name = base_message_id(row_id)
+            self.row[name] = row_id
+            self._first.setdefault(name, place)
+            if above and above != name:  # 剪裁留下的第一則是空的：不蓋掉以前記下的
+                self._above[name] = (above, place)
+            if role == "assistant":
+                self._replies.add(name)
+        self._below: dict[str, list[str]] = {}
+        for name in self.row:
+            if (above := self.above(name)) is not None:
+                self._below.setdefault(above, []).append(name)
+
+    def above(self, name: str) -> str | None:
+        """這一則記下的上一則；沒記、或它沒存過是 None."""
+        above = self._above.get(name, ("", 0))[0]
+        return above if above in self.row else None
+
+    def step_back(self, name: str, settled: set[str]) -> str | None:
+        """對話裡這一則的前一則；接不下去是 None.
+
+        晚到的回覆會插進已經存過的兩則中間（ADR-0372），存過的那則不改、還指著原來的上一則。
+        所以：和它同一個上一則、但比「記下這件事的那一列」更晚才存的回覆，排在這兩則中間。
+        """
+        above = self.above(name)
+        if above is None or above in settled:
+            return None
+        since = self._above[name][1]
+        between = (
+            other
+            for other in self._below[above]
+            if other in self._replies and self._first[other] > since and other not in settled
+        )
+        return next(between, above)
+
+    def slipped_in(self, name: str, settled: set[str]) -> bool:
+        """對話裡排在它後面的反而更早存：它是後來插在中間的，不能從它開始往回走."""
+        first, above = self._first[name], self.above(name)
+        beside = self._below[above] if above is not None and name in self._replies else []
+        return any(
+            self._first[other] < first and other not in settled
+            for other in self._below.get(name, [])
+        ) or any(self._above[other][1] < first and other not in settled for other in beside)
+
+
+def _seams(stored: _Stored, settled: set[str]) -> Iterator[str]:
+    """照上一則接不下去時（每一批的交界、只有文字的）從哪一則繼續：寫入先後由新到舊.
+
+    接在已經挑過、或還在對話裡的訊息底下的，是沒走的分支：跳過。後來插在中間的也先跳過，從它
+    後面那些（比它早存，等一下就輪到）往回走時會經過它。
+    """
+    for name in reversed(stored.row):
+        path: dict[str, None] = {}
+        at: str | None = name
+        while at is not None and at not in settled and at not in path:
+            path[at] = None
+            at = stored.above(at)
+        if at in settled:
+            settled.update(path)
+        elif not stored.slipped_in(name, settled):
+            yield name
+
+
+def trimmed_trunk(
+    links: list[tuple[str, str | None, str]], in_tree: Collection[str]
+) -> list[str]:
+    """剪掉的主幹（列編號），由新到舊.
+
+    ``links`` 是存過的 ``(列編號, 上一則, 角色)``，照寫入先後；``in_tree`` 是對話存檔裡的編號，
+    照存檔的先後。對話裡第一則以前也存過的，直接從它記下的上一則開始。每走一則就記下，不會繞圈。
+
+    已知分不出來、會挑錯的一種：兩條分支都存過（例如換過家），使用者切回較早的那條，之後剪掉的
+    又全是存過的、留下的第一則沒存過。存的列和「改寫後剪了新的那條」完全一樣，會挑到新的那條；
+    要剪裁時多記一筆「剪到哪一則」才分得出來。
+    """
+    stored = _Stored(links)
+    settled = set(in_tree)
+    seams = _seams(stored, settled)
+    at = next(filter(None, (stored.step_back(name, settled) for name in in_tree)), None)
+    at = at or next(seams, None)
+    picked = []
+    while at is not None:
+        settled.add(at)
+        picked.append(stored.row[at])
+        at = stored.step_back(at, settled) or next(seams, None)
+    return picked
+
+
+def _message(row: dict[str, Any]) -> EarlierMessage:
+    """一列還原成對話節點的樣子；換家存的內容已經併過插話，拿掉才不會在畫面上出現兩次."""
+    extra = row.pop("metadata")
+    kept = {key: value for key, value in extra.items() if key not in _ARCHIVE_ONLY}
+    node = {**kept, **row, "id": base_message_id(row["id"])}
+    whole = extra.get("archived_whole") is True
+    return EarlierMessage(node=without_notes(node), whole=whole)
+
+
+def _archive_soul(session: dict[str, Any]) -> AgentIdentity | None:
+    """這段對話剪下的存在哪個靈魂的舊對話庫（和剪裁、換家同一個身分）；沒有綁靈魂是 None."""
+    home_of = session.get("home_for_agent") if session.get("is_home") else None
+    bound = home_of or session.get("agent_id")
+    passport = agent_service.identify_agent(bound) if bound else None
+    if not passport or not passport.get("is_toukasoul"):
+        return None
+    return identity_service.get_identity(passport["agent_id"])
+
+
+def _read(
+    soul: AgentIdentity, session_id: str, in_tree: list[str], before: str | None, limit: int
+) -> EarlierMessagesResponse:
+    store = get_manager().get_legacy_sync_service().get_store(soul)
+    trunk = trimmed_trunk(store.session_links(session_id), in_tree)
+    names = [base_message_id(row_id) for row_id in trunk]
+    # 畫面最上面那則還在對話裡（或畫面比存檔舊、認不得）：從剪掉的最新一則開始，寧可重複不可漏
+    start = names.index(before) + 1 if before in names else 0
+    wanted = trunk[start : start + limit]
+    rows = store.read_whole(wanted, PAGE_MAX_BYTES) if wanted else []
+    return EarlierMessagesResponse(
+        messages=[_message(row) for row in reversed(rows)], more=start + len(rows) < len(trunk)
+    )
+
+
+async def read_page(
+    session: dict[str, Any], before: str | None, limit: int
+) -> EarlierMessagesResponse:
+    """``before`` 之前的一頁；讀不到往上拋，不當成沒有.
+
+    ``session`` 要先讀好才呼叫：剛好在剪的時候（先存進舊對話庫、再剪對話）最多重複，不會漏。
+    """
+    soul = _archive_soul(session)
+    if soul is None:
+        return EarlierMessagesResponse(messages=[], more=False)
+    in_tree = list(session["messages"].get("messages", {}))
+    return await asyncio.to_thread(_read, soul, session["id"], in_tree, before, limit)

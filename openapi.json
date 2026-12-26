@@ -18044,6 +18044,158 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/earlier-messages": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Earlier Messages",
+        "description": "剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.\n\n讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。",
+        "operationId": "list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarlierMessagesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/earlier-messages": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Earlier Messages",
+        "description": "剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.\n\n讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。",
+        "operationId": "list_earlier_messages_ui_sessions__session_id__earlier_messages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarlierMessagesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/away-permit": {
       "get": {
         "tags": [
@@ -26866,6 +27018,51 @@
         ],
         "title": "DispatchCallbackPayload",
         "description": "ToukaDispatch 任務完成通知的 payload 結構。"
+      },
+      "EarlierMessage": {
+        "properties": {
+          "node": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Node",
+            "description": "和對話裡的節點同樣的欄位，沒有 parentId 與 childrenIds：照清單的先後接"
+          },
+          "whole": {
+            "type": "boolean",
+            "title": "Whole",
+            "description": "整則都在；false 是以前存的，可能只留下文字（圖片、步驟當時沒存）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node",
+          "whole"
+        ],
+        "title": "EarlierMessage",
+        "description": "一則剪掉的訊息；只給人看，不會再送給模型."
+      },
+      "EarlierMessagesResponse": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/EarlierMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More",
+            "description": "這一頁之前還有沒有；拿第一則的編號當 before 再問"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages",
+          "more"
+        ],
+        "title": "EarlierMessagesResponse",
+        "description": "一頁剪掉的訊息，由舊到新."
       },
       "EffortLevels": {
         "properties": {
