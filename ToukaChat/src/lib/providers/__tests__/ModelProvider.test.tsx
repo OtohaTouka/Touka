@@ -459,7 +459,8 @@ describe('ModelProvider — 還沒登入時不讀清單', () => {
         expect(result.current.selectedModel).toBe('a-relay');
     });
 
-    it('登出後清空、不留少的清單；再登入選好的還在', async () => {
+    // 只測這個元件自己。真的畫面登出時 AuthGuard 會把它整個卸下，再登入是重新選預設模型（e2e-real/model-list-login）
+    it('一直掛著時：登入狀態變成沒登入就清空、不留少的清單；再登入不蓋掉已選的', async () => {
         const { result } = renderHook(() => useModels(), { wrapper });
         await waitFor(() => expect(result.current.modelsStatus).toBe('ready'));
         act(() => { result.current.setSelectedModel('Alice'); });

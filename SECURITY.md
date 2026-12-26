@@ -359,9 +359,9 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 
 | 弱點 | 嚴重度 | 修正與驗證 |
 |---|---|---|
-| 給外部工具讀的模型清單不用登入，內容卻有所有靈魂的名稱與每個人的自訂模型名稱；搜尋和查單一模型也一樣 | 🟡 Medium | 沒帶登入卡只看得到官方供應商的一般模型，問其他名字和問不存在的名字回應相同；帶了無效的卡一律 401（`identity_router.get_presented_identity`、`ModelManager.is_official_model`）。`tests/unit/test_model_list_login_security.py`、`ToukaChat/e2e-real/model-list-login.spec.ts` |
+| 給外部工具讀的模型清單不用登入，內容卻有所有靈魂與自訂模型的名稱；搜尋和查單一模型也一樣 | 🟡 Medium | 沒帶登入卡只看得到官方供應商的一般模型（連線與中轉站帶來的會記下來源，不算），問其他名字和問不存在的名字回應相同；帶了無效的卡一律 401（`identity_router.get_presented_identity`、`ModelManager.is_official_model`）。`tests/unit/test_model_list_login_security.py`、`ToukaChat/e2e-real/model-list-login.spec.ts` |
 
-登入後看得到的和以前一樣，所以一般帳號仍看得到別人的靈魂與自訂模型叫什麼（只有名字，選了會被拒絕）。殘餘：以前用官方供應商型別設過連線、之後刪掉的話，重開後留在清單上的那幾個模型分不出來，沒登入也看得到；在設定頁的模型分頁刪掉就好。
+登入後看得到的和以前一樣，所以一般帳號仍看得到別人的靈魂與自訂模型叫什麼：選別人的靈魂會被拒絕；自訂模型由管理員建立，目前登入的人都能用。殘餘：這一版之前存下的模型沒有來源紀錄，要更新後再抓到一次清單才補得上；在那之前就拿掉的連線或中轉站，留下的模型名稱沒登入仍可能看得到，在設定頁的模型分頁刪掉就好。
 
 ### MCP 授權登入：換金鑰中斷、中斷連線沒有通知對方、收不回自己的委託（2026-12-26，大審查第 7 批，ADR-0206、0207 修訂）
 

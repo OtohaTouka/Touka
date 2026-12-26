@@ -79,6 +79,8 @@ test("沒登入看不到名字；登入、重新整理、換帳號，靈魂都�
   await logOut(page);
   await submitLogin(page, second.email, PASSWORD);
   await waitForModelPicker(page);
+  // 登出時整個聊天畫面都卸下了：重新選預設模型，不留上一個人選的靈魂
+  await expect(picker(page)).not.toContainText("ListFirstSoul");
   await expectOffered(page, names);
   await newChatWith(page, "ListSecondSoul");
   await sendMessage(page, "換帳號之後的一則");

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from src import config
 from src.config import get_config_dir
 from src.main import app
 from src.models.identity import AgentIdentity
@@ -30,6 +32,8 @@ from src.services.models import model_manager
 from src.services.permission_service import permission_service
 from src.utils import config_utils
 from src.utils.rate_limiter import RateLimiter
+
+from tests.helpers.stream_transport import FakeUpstream, json_reply
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -109,12 +113,18 @@ PREFIXES = ["", "/v1"]
 ENTRIES = ["/models", "/models/search?q=a", f"/models/{SOUL}", "/models/nobody-here"]
 URLS = [prefix + entry for prefix in PREFIXES for entry in ENTRIES]
 
+RELAY = "https://relay.example/v1"
+CONNECTION = {"id": "c1", "url": "http://127.0.0.1:9", "provider": "openai", "enabled": True}
+
 
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """設定檔、使用者清單、官方金鑰從空的開始，測完放回去."""
     for name in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
         monkeypatch.setattr(f"src.config.{name}", "")
+    for provider in ("openai", "deepseek"):
+        address = f"https://api.{provider}.com/v1"
+        monkeypatch.setattr(config, f"{provider.upper()}_BASE_URL", address)
     files = [Path(get_config_dir()) / n for n in ("models.json", "connections.json")]
     before = {f: f.read_bytes() if f.exists() else None for f in files}
     _wipe_users()
@@ -191,16 +201,35 @@ def _human_card(role: str = "normal") -> str:
 
 # ── 沒帶卡 ───────────────────────────────────────────────────────────────
 
+# 沒有 Authorization 就是沒登入；這些都不能當成身分（禁令 16）。
+# ``{card}``、``{refresh}`` 換成真的有效的卡：放錯地方的卡也不算
+NOT_A_CARD: dict[str, tuple[dict[str, str], str]] = {
+    "nothing": ({}, ""),
+    "says-it-is-a-soul": ({"X-Agent-ID": SOUL}, ""),
+    "says-it-is-the-debugger": ({"X-Agent-ID": "DebugAgent"}, ""),
+    "card-in-a-cookie": ({"Cookie": "access_token={card}; refresh_token={refresh}"}, ""),
+    "card-in-the-address": ({}, "token={card}&access_token={card}"),
+}
+
 
 @pytest.mark.usefixtures("world")
 @pytest.mark.parametrize("prefix", PREFIXES)
-def test_without_a_card_only_the_provider_models_are_listed(prefix: str) -> None:
-    listed = _rows(f"{prefix}/models")
+@pytest.mark.parametrize("case", NOT_A_CARD)
+def test_without_a_card_only_the_provider_models_are_listed(prefix: str, case: str) -> None:
+    cards = _user().authenticate_user("alice@test.io", PASSWORD)
+    real = {"card": cards["access_token"], "refresh": cards["refresh_token"]}
+    template, address = NOT_A_CARD[case]
+    headers = {name: value.format(**real) for name, value in template.items()}
+    extra = address.format(**real)
+
+    listed = _rows(f"{prefix}/models?{extra}", headers)
     assert listed == {name: _AS_BEFORE[name] for name in OFFICIAL}
     # 每一筆都有字母 e 或 o；搜尋看到的不能比清單多
     for query in ("e", "o", "general", "a"):
-        found = _rows(f"{prefix}/models/search?q={query}")
+        found = _rows(f"{prefix}/models/search?q={query}&{extra}", headers)
         assert set(found) == {name for name in OFFICIAL if query in name}
+    single = _get(f"{prefix}/models/ToukaSoulAlice?{extra}", headers).json()
+    assert single["id"] == "ToukaSoulAlice"
 
 
 @pytest.mark.usefixtures("world")
@@ -245,27 +274,125 @@ def test_a_provider_model_can_still_be_looked_up_without_a_card(prefix: str) -> 
 
 @pytest.mark.usefixtures("world")
 @pytest.mark.parametrize("connection", [
-    {"id": "c1", "url": "http://127.0.0.1:9", "provider": "openai", "enabled": True},
-    {"id": "c1", "url": "http://127.0.0.1:9", "provider": " OpenAI ", "enabled": False},
+    CONNECTION, {**CONNECTION, "provider": " OpenAI ", "enabled": False},
 ])
 def test_a_connection_of_the_same_provider_hides_that_provider(
     connection: dict[str, Any],
 ) -> None:
-    """連線帶來的模型用連線的供應商當來源，和官方的分不出來：重開後、還沒探測、停用都一樣."""
+    """以前存下的沒有記號，和官方的分不出來：重開後、還沒探測、停用都一樣."""
     _load(_MODELS, [connection])
     assert set(_rows("/v1/models")) == OFFICIAL - {"gpt-general"}
     assert _get("/v1/models/gpt-general").json()["status"] == "online", "看得出清單裡有它"
 
 
+def _upstream_lists(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    """下一次向供應商、中轉站或連線問清單，得到這些名字."""
+    rows = [{"id": name, "unofficial": False} for name in names]
+    FakeUpstream([json_reply({"data": rows})]).install(monkeypatch)
+
+
+def _anyone_and_a_user() -> tuple[set[str], set[str]]:
+    """（沒登入看得到的，登入後看得到的）."""
+    _wipe_users()
+    return set(_rows("/v1/models")), set(_rows("/v1/models", _bearer(_human_card())))
+
+
 @pytest.mark.usefixtures("world")
-def test_a_model_seen_on_a_connection_stays_hidden_after_the_connection_is_gone(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("noticed_by", ["saving", "refreshing"])
+async def test_a_connection_added_while_running_counts_at_once(
+    noticed_by: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    snapshot = type(model_manager._route_snapshot).create(
-        generation=1, config_fingerprint="", known_custom_model_ids=frozenset({"gpt-general"})
-    )
-    monkeypatch.setattr(model_manager, "_route_snapshot", snapshot)
-    assert set(_rows("/v1/models")) == OFFICIAL - {"gpt-general"}
+    """不用等重開；刪掉後，沒有連線帶來過的那幾個又看得到."""
+    for connections, shown in (([CONNECTION], OFFICIAL - {"gpt-general"}), ([], OFFICIAL)):
+        config_utils.save_config_json("connections.json", {"connections": connections})
+        if noticed_by == "saving":
+            model_manager.reload_connections()
+        else:
+            _upstream_lists(monkeypatch, "in-house-model")
+            await model_manager.fetch_custom_connections_models()
+        assert _anyone_and_a_user()[0] == shown
+
+
+# 連線帶來模型之後，設定檔變成什麼樣子
+AFTERWARDS = {
+    "still-there": {"connections": [CONNECTION]},
+    "deleted": {"connections": []},
+    "another-type": {"connections": [{**CONNECTION, "provider": "litellm"}]},
+    "not-readable": '{"connections": [',
+    "wrong-shape": [CONNECTION],
+}
+
+
+@pytest.mark.parametrize("afterwards", AFTERWARDS)
+async def test_a_name_a_connection_brought_stays_hidden(
+    afterwards: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """連線刪了、改了型別、設定檔讀不出來，重開後都還認得它是連線帶來的."""
+    _load([{"id": "gpt-saved-earlier", "owned_by": "openai"}], [CONNECTION])
+    names = {"in-house-model", "gpt-saved-earlier"}
+    _upstream_lists(monkeypatch, *names)
+    await model_manager.fetch_custom_connections_models()
+    content = AFTERWARDS[afterwards]
+    text = content if isinstance(content, str) else json.dumps(content)
+    (Path(get_config_dir()) / "connections.json").write_text(text, encoding="utf-8")
+
+    for restarted in (False, True):
+        model_manager.reload_connections()
+        if restarted:
+            model_manager.reset_for_test()
+        anyone, user = _anyone_and_a_user()
+        assert (anyone & names, user & names) == (set(), names), f"{restarted=}"
+
+
+@pytest.mark.parametrize("provider", ["openai", "deepseek"])
+async def test_names_from_a_relay_are_not_official(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """網址改成中轉站時，那一家的清單是中轉站回的；改回官方後，官方也有的名字才算."""
+    address, official = f"{provider.upper()}_BASE_URL", f"https://api.{provider}.com/v1"
+    monkeypatch.setattr(config, f"{provider.upper()}_API_KEY", "synthetic-key")
+    ask = getattr(model_manager, f"fetch_latest_{provider}_models")
+    names = {"gpt-public", "in-house-gpt-model"}
+
+    monkeypatch.setattr(config, address, RELAY)
+    # 以前存下的沒有記號
+    _load([{"id": "gpt-saved-earlier", "owned_by": provider}], [])
+    assert _anyone_and_a_user()[0] == set()
+    _upstream_lists(monkeypatch, *names)
+    await ask()
+    anyone, user = _anyone_and_a_user()
+    assert (anyone, user & names) == (set(), names)
+
+    monkeypatch.setattr(config, address, official)
+    model_manager.reset_for_test()
+    assert _anyone_and_a_user()[0] & names == set()
+    _upstream_lists(monkeypatch, "gpt-public")
+    await ask()
+    for restarted in (False, True):
+        if restarted:
+            model_manager.reset_for_test()
+        anyone, user = _anyone_and_a_user()
+        assert (anyone & names, user & names) == ({"gpt-public"}, names), f"{restarted=}"
+
+
+@pytest.mark.parametrize(("connection_type", "official_first"), [
+    ("openai", True), ("openai", False), ("openrouter", True),
+])
+async def test_a_name_the_provider_itself_lists_stays_official(
+    connection_type: str, official_first: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """連線也轉送同一個模型：兩份清單同時抓，誰先回來都一樣；連線刪掉後照樣列得出來."""
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "synthetic-key")
+    _load([], [{**CONNECTION, "provider": connection_type}])
+    steps = [
+        model_manager.fetch_latest_openai_models, model_manager.fetch_custom_connections_models
+    ]
+    for step in steps if official_first else reversed(steps):
+        _upstream_lists(monkeypatch, "gpt-public")
+        await step()
+    config_utils.save_config_json("connections.json", {"connections": []})
+    model_manager.reset_for_test()
+    assert _anyone_and_a_user()[0] == {"gpt-public"}
 
 
 @pytest.mark.usefixtures("world")

@@ -26,6 +26,8 @@ _BAD = {
     "number": {"id": 7},
     "blank": {"id": ""},
     "text": "claude",
+    "owner-list": {"id": "claude-bad", "owned_by": ["anthropic"]},
+    "owner-object": {"id": "claude-bad", "owned_by": {"name": "anthropic"}},
 }
 
 
