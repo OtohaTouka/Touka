@@ -191,7 +191,7 @@ describe('送出後才被擋下的也走這條路（hook，ADR-0292；剛變成�
     expect(one.chat().inputValue).toBe('草稿\n\n看這份');
   });
 
-  it.each([['還空著：放回', '', '看這份'], ['又打了字：不動', '別的', '別的']])('打的那句，輸入框%s', async (_name, now, shown) => {
+  it.each([['還空著：放回', '', '看這份'], ['只剩空白：放回', '  ', '看這份'], ['又打了字：不動', '別的', '別的']])('打的那句，輸入框%s', async (_name, now, shown) => {
     const one = openChat([]);
     one.type('看這份');
     await act(async () => { await one.chat().handleSend(); });
@@ -242,12 +242,14 @@ describe('不是排隊的：照舊', () => {
     expect(h.pick.mock.calls).toEqual([['Fay']]);
   });
 
-  it('改過的那則重送沒存成：不動輸入框', async () => {
+  it.each([['沒存成', false], ['無痕不收', true]])('改過的那則重送%s：不動輸入框', async (_name, incognito) => {
+    h.sessions = [session('A', { incognito })];
     const one = openChat([]);
     one.attach();
     one.type('草稿');
     await act(async () => { one.chat().handleEditMessage('u1', '改過的字', 'u1'); });
-    expect(h.upload).toHaveBeenCalledTimes(1);
+    expect(h.upload).toHaveBeenCalledTimes(incognito ? 0 : 1);
+    expect(h.startStream).not.toHaveBeenCalled();
     expect(one.chat().inputValue).toBe('草稿');
   });
 });
