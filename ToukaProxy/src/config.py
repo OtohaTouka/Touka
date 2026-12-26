@@ -207,7 +207,8 @@ class Settings(BaseSettings):
     UPLOAD_MAX_BYTES: int = 8 * 1024 * 1024
     # Chat upload (Phase 2): per-agent cumulative uploads quota (bounds disk-fill)
     UPLOAD_AGENT_QUOTA_BYTES: int = 200 * 1024 * 1024
-    # Cloud deployment: disables LDH auto-token and uses X-Real-IP for trust detection
+    # Cloud deployment: disables LDH auto-token, uses X-Real-IP for trust detection, and keeps
+    # self-registration closed until an administrator opens it (ADR-0381)
     CLOUD_MODE: bool = False
     # Comma-separated extra origins allowed by CORS (e.g., "https://chat.example.com")
     ALLOWED_ORIGINS: str = ""

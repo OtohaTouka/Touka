@@ -212,7 +212,7 @@
           "models"
         ],
         "summary": "List All Models",
-        "description": "列出所有可用的 AI 模型。",
+        "description": "列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。",
         "operationId": "list_all_models_v1_models_get",
         "responses": {
           "200": {
@@ -225,7 +225,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/messages": {
@@ -328,7 +333,7 @@
           "models"
         ],
         "summary": "List All Models",
-        "description": "列出所有可用的 AI 模型。",
+        "description": "列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。",
         "operationId": "list_all_models_models_get",
         "responses": {
           "200": {
@@ -341,7 +346,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/chat/upload": {
@@ -1218,6 +1228,11 @@
         "summary": "Search Models",
         "description": "搜索模型（支援部分匹配）。\n\nQuery param: q - 搜索關鍵字\n\nexample: GET /models/search?q=claude",
         "operationId": "search_models_v1_models_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "q",
@@ -1400,6 +1415,11 @@
         "summary": "Get Model",
         "description": "獲取特定模型的詳細信息。\n\npath: model_id - 模型 ID\n\nexample: GET /models/claude-3.5-sonnet",
         "operationId": "get_model_v1_models__model_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "model_id",
@@ -1535,6 +1555,11 @@
         "summary": "Search Models",
         "description": "搜索模型（支援部分匹配）。\n\nQuery param: q - 搜索關鍵字\n\nexample: GET /models/search?q=claude",
         "operationId": "search_models_models_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "q",
@@ -1717,6 +1742,11 @@
         "summary": "Get Model",
         "description": "獲取特定模型的詳細信息。\n\npath: model_id - 模型 ID\n\nexample: GET /models/claude-3.5-sonnet",
         "operationId": "get_model_models__model_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "model_id",
@@ -9466,7 +9496,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_v1_auth_register_post",
         "requestBody": {
           "content": {
@@ -9935,7 +9965,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_auth_register_post",
         "requestBody": {
           "content": {
@@ -10626,6 +10656,53 @@
         }
       }
     },
+    "/v1/admin/registration": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Registration",
+        "description": "開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。",
+        "operationId": "set_registration_v1_admin_registration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSetting"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/admin/agents/{target}/reset": {
       "post": {
         "tags": [
@@ -10940,6 +11017,53 @@
             }
           }
         }
+      }
+    },
+    "/admin/registration": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Registration",
+        "description": "開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。",
+        "operationId": "set_registration_admin_registration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSetting"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/admin/agents/{target}/reset": {
@@ -27500,6 +27624,10 @@
             },
             "type": "array",
             "title": "System Notices"
+          },
+          "registration_open": {
+            "type": "boolean",
+            "title": "Registration Open"
           }
         },
         "type": "object",
@@ -27508,10 +27636,11 @@
           "timestamp",
           "permission_config_degraded",
           "permission_config_degraded_reason",
-          "system_notices"
+          "system_notices",
+          "registration_open"
         ],
         "title": "HealthResponse",
-        "description": "基礎存活狀態、權限設定熱重載健康度與通用提示。"
+        "description": "基礎存活狀態、權限設定熱重載健康度與通用提示。\n\n``registration_open``：登入頁要不要給「註冊」（ADR-0381）；直接打註冊端點也看得出來。"
       },
       "HeartbeatAwakenRequest": {
         "properties": {
@@ -34921,6 +35050,21 @@
         "title": "RecoveryCodesResult",
         "description": "新的 10 組恢復碼（只給這一次）。"
       },
+      "RegistrationSetting": {
+        "properties": {
+          "open": {
+            "type": "boolean",
+            "title": "Open"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "open"
+        ],
+        "title": "RegistrationSetting",
+        "description": "能不能自己註冊（ADR-0381）：管理員的端點和 ``config/registration.json`` 共用."
+      },
       "RelaxationsConfig": {
         "properties": {
           "card_waits_for_owner": {
@@ -37367,6 +37511,10 @@
             "type": "array",
             "title": "System Notices"
           },
+          "registration_open": {
+            "type": "boolean",
+            "title": "Registration Open"
+          },
           "cpu_usage": {
             "type": "number",
             "title": "Cpu Usage"
@@ -37387,6 +37535,7 @@
           "permission_config_degraded",
           "permission_config_degraded_reason",
           "system_notices",
+          "registration_open",
           "cpu_usage",
           "memory_usage",
           "disk_usage"
@@ -37974,7 +38123,8 @@
           "display_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 100
               },
               {
                 "type": "null"
@@ -37985,7 +38135,8 @@
           "avatar_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2048
               },
               {
                 "type": "null"
@@ -37996,7 +38147,8 @@
           "bio": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2000
               },
               {
                 "type": "null"

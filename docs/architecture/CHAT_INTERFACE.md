@@ -263,9 +263,9 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 - 靈魂頁（`SoulStudio`）主要模型分兩欄：可編輯的你指定的模型（下拉，值是 `config.base_model`；空值時第一個選項是停用的未配置佔位、已存的值不在清單時也以停用選項顯示；選項只列一般模型，不列 `is_agent`、`owned_by` 是 human 或 touka 的項目），與唯讀的目前在用的模型（`GET /v1/souls` 的 `active_brain`，`null` 時顯示翻譯過的未配置）。兩者都有值又不同時加一句說明模型自己換過。存檔照舊送 `base_model`；只改人格時送回原本你指定的，不會把模型自己換的蓋回去。
 - 救援：`AGENT_BRAIN_NOT_SET` 通知帶到靈魂頁後，人類存檔時若還沒有主要模型，你指定的模型（必須在模型清單裡）會成為主要模型；名字不在清單時後端回 404 `MODEL_NOT_FOUND`，畫面照既有的保存錯誤流程顯示它的翻譯訊息，設定與人格都沒寫入。只差大小寫無法判斷時回 409 `MODEL_NAME_AMBIGUOUS`（1220，兩語翻譯 `error.model.name_ambiguous`）。
 - 預設模型不寫死：`ModelProvider` 的 `selectedModel` 初值是空字串，模型清單載入後若還沒選，選 `pickDefaultModel`（`src/lib/default_model.ts`：第一個啟用、沒隱藏、非代理、不離線的模型）；已選的不被蓋掉，找不到就維持空字串。`ChatProvider` 開新對話時目前選的是靈魂，就換成 `pickDefaultModel` 的結果並提示；找不到就不切換、不提示。SoulStudio 建立表單與 `ModelStudio` 的基礎引擎同樣在清單載入後選第一個一般模型。
-- 模型清單的載入狀態（e2e-hooks-flake）：`ModelProvider` 另有 `modelsStatus`（`loading`／`ready`／`failed`），初值 `loading`；`GET /v1/models` 回 `ok` 才算讀到（`ready`），401、5xx、連不上都不覆寫清單，這個登入狀態下讀到過就留 `ready`，沒讀到過才 `failed`。`touka_auth_changed` 時照 `AgentProvider` 作廢：世代加一、清空清單、回到 `loading` 再重抓；換身分前發出、之後才回來的結果（成功或失敗）不改清單、狀態，也不選預設模型；卸載時世代也加一。
+- 模型清單的載入狀態（e2e-hooks-flake）：`ModelProvider` 另有 `modelsStatus`（`loading`／`ready`／`failed`），初值 `loading`；`GET /v1/models` 回 `ok` 才算讀到（`ready`），401、5xx、連不上都不覆寫清單，這個登入狀態下讀到過就留 `ready`，沒讀到過才 `failed`。`touka_auth_changed` 時照 `AgentProvider` 作廢：世代加一、清空清單、回到 `loading` 再重抓；換身分前發出、之後才回來的結果（成功或失敗）不改清單、狀態，也不選預設模型；卸載時世代也加一。沒有登入卡（登入頁、註冊頁）時不讀，狀態留在 `loading`：後端這時只給一般模型（ADR-0034 2026-12-26 修訂），先讀會從少的清單選好預設模型。
 - 送出前先確認知道要用哪個模型（`useChatStream`，有沒有開著對話都一樣）：`selectedModel` 是空字串就不送、不建對話、不把空白模型寫進對話、不清輸入框，提示照 `modelsStatus` 分三種：`loading` 是「模型清單還在載入」（`hooks.use_chat_stream.models_loading`），`failed` 是「讀不到模型清單」（`models_unavailable`），其他是「請先選擇一個代理人（模型）」（`select_agent_first`）。輸入框比模型清單先出現，剛載入就按送出、或剛開新對話／無痕對話就送，都會碰到。實際驗證要等模型選單選好才送（`e2e-real/lib/ui.ts` 的 `waitForModelPicker`，`openChat` 已內含）。
-- 已知限制：重新整理時同一世代會打兩次清單請求（登入事件與掛載各一次），先回來的那次失敗、另一次還在路上時，送出會短暫跳「讀不到」，清單隨即到。換身分時保留上一個 `selectedModel`（`prev || 預設`）；只有在登入頁先用本機卡讀到清單再登入時，重抓期間仍送得出去。
+- 已知限制：重新整理時同一世代會打兩次清單請求（登入事件與掛載各一次），先回來的那次失敗、另一次還在路上時，送出會短暫跳「讀不到」，清單隨即到。`touka_auth_changed` 不清 `selectedModel`（`prev || 預設`），但登出時 `AuthGuard` 會卸下整個聊天畫面，所以在畫面上再登入時是重新選預設模型，不是登出前選的；清單讀到之前送出會提示還在載入，打好的字留著。
 - 取樣參數 UI 移除：SoulStudio（唯讀、編輯與建立）、`ModelStudio` 的推理參數欄、設定頁 `ModelsTab` 的參數面板都拿掉了；`/create` 頁（沒有任何入口）整頁刪除。`temperature`／`top_p`／`top_k` 的 API 欄位與存放值保留，存檔照原值送回（ADR-0241 起本來就不送給廠商）。
 - ToukaIDE 行內補全：`touka.inlineCompletionModel` 預設留空，留空表示不啟用、不發任何請求；有設才用設定的模型送出。
 - 開發：`npm run test` 先產生 artifact runtime（`gen:artifact-runtime`）才跑 Vitest；`guard:prune`（knip）帶 `--no-gitignore`，產生檔與建置產物由 `knip.config.ts` 的 `project` 排除。
@@ -300,7 +300,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 
 - 卡片：隔離標示拆成 `IsolationNotice`，用哪幾句由純函式 `lib/isolation_wording.ts` 決定（卡片與橫幅共用）。主句看 `fallback`：`executor`「會在執行器裡執行」、`landlock`「會在 Touka 主容器內以檔案隔離執行」、`direct`「未隔離」；開頭的原因子句（`isolationClause`）依序是不在執行器範圍、執行器不能用（預期執行器時其他非埠原因也算）、網路設定（去處是執行器時）、讀不到連線設定、要封鎖的埠太多；結尾（`isolationTcpTails`）有 `tcp` 寫擋得住，沒有時分別寫擋不住內部服務與本機上游埠、自訂連線與 MCP 的上游埠可能沒擋，執行器另接「和 Touka 在不同容器、共用同一個核心」；原因那幾行（`isolationReasonCodes`）在去處是 `direct` 時把本機原因放最前，再補網路設定與封鎖埠、去重，每行都附補救方式；網路設定的覆寫要加在 `touka-proxy`，預期執行器時加在 `touka-proxy` 與 `touka-executor`。新原因碼兩語都有說明（`chat.tool_approval_card.isolation.*`，`interpreter_untrusted` 照實際檢查寫）。`stream_tree`／`tree_history` 解析並保留 `expected`、`net`、`blockPortsIssue`、`localIssue`；型別不對的事實丟掉，看不懂的 `expected` 不保留。
 - 隔離橫幅：`useIsolationStatus`（登入後經 `fetchTouka` 打 `GET /v1/isolation`，憑證換了或每 30 秒重問，沒有結果回 null）＋`IsolationBanner`（右側欄、`role="alert"`、和降級橫幅同樣式）：層級低於預期時寫「隔離比預期弱」與原因（含補救；預期執行器而原因是連不上或權杖不對時，補一句控制通道的權限可能被改），層級照預期但沒有 `tcp` 時寫埠沒擋（核心不夠新），`repairs.permission_relock` 時寫自癒額度用完；`denied_burst` 不顯示；原因文字共用 `useIsolationReasonText`。原生 Windows 不會出現（預期就是 `none`）。
-- 通用提示：`SystemStatusContext` 讀 `/health` 的 `system_notices`（格式不對的略過，未登入也看得到）；`NoticeBar` 成為共用元件，`MemoryNoticeBar` 與新的 `SystemNoticeBar`（右側欄）都用它；左側身分列的 `systemWarning` 標記只反映系統提示（記憶提示照舊用 `hasMemoryWarning`）。翻譯 `sidebar.system_notice.*`（自主設定、安全規則讀不到，附恢復指令）、`sidebar.isolation_banner.*`。
+- 通用提示：`SystemStatusContext` 讀 `/health` 的 `system_notices`（格式不對的略過，未登入也看得到）；`NoticeBar` 成為共用元件，`MemoryNoticeBar` 與新的 `SystemNoticeBar`（右側欄）都用它；左側身分列的 `systemWarning` 標記只反映系統提示（記憶提示照舊用 `hasMemoryWarning`）。翻譯 `sidebar.system_notice.*`（自主設定、安全規則讀不到，附恢復指令；註冊開關讀不懂，附怎麼修）、`sidebar.isolation_banner.*`。
 
 ## 模式與登入結果（ADR-0232）
 
@@ -427,6 +427,8 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 - **路由導向**: 
     - 未登入時：除了 `/login` 與 `/register`，其餘路徑自動跳轉至登入頁。
     - 已登入時：訪問 `/login` 或 `/register` 自動跳轉至首頁。
+    - 自己註冊關著時（ADR-0381；`SystemStatusContext` 的 `status.registrationOpen` 是 `false`，值來自 `/health`）：登入頁的「Register」與註冊頁的表單換成 `error.auth.registration_closed`。還不知道、連不上或後端是舊版時是 `undefined`，畫面照舊、由後端擋；重查時保留上一次的值，不閃回「Register」。
+    - 註冊失敗的原因和登入一樣經 `safeAuthError`；422 說信箱可能用過或格式不對（`app.register_page.check_email`）；`AUTH_REGISTRATION_CLOSED` 會重查一次 `/health`，回登入頁看到的才對。
 - **載入過度**: 使用 `Skeleton` 或 `Loader2` 元件覆蓋載入中的空白期，確保 UX 韌性。
 
 ---
@@ -529,6 +531,8 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
 3. **領域資料鉤子 (SSOT Hooks)**
     *   資料的讀取 (`fetchTouka`)、儲存 (`localStorage`) 與更新邏輯不再混雜於 UI 元件中。
     *   系統透過 `src/hooks/settings/` 內專屬的鉤子 (如 `useConnectionSettings`, `useSecuritySettings`) 確保各領域狀態獨立互不污染。
+    *   「開放自己註冊帳號」（ADR-0381）：`RegistrationCard`（使用者管理頁）只經 `useRegistrationSetting` 讀寫，讀 `/health` 的值、存 `PUT /v1/admin/registration`，存好才動、再重查一次；重查的空檔和讀不到時照剛存的值，讀到了就照伺服器的。存的時候開關不停用（`aria-disabled`，再按不重送），鍵盤的焦點才不會掉。後端沒有這個值時不顯示。
+    *   個人資料（`GeneralTab`）只送改過的欄位（ADR-0381）；太長時由 `updateOwnProfile` 說三個上限（`settings.general_tab.profile_too_long`）。輸入框不放 `maxLength`，瀏覽器會默默切掉貼上的後半段。
     *   MCP P5 將 `useMcpTools`、`useMcpResources`、`useMcpPrompts` 分離；設定面由
         `McpFeatureExplorer` 依後端 `supported` capability 只顯示真實存在的
         Tools／Resources／Prompts。所有型別引用 `openapi.json` 生成的

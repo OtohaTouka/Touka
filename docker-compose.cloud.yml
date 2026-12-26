@@ -3,7 +3,7 @@
 #
 # 差異：
 #   - 移除直接 port 暴露（由 nginx 反向代理接管）
-#   - 啟用 CLOUD_MODE
+#   - 啟用 CLOUD_MODE（自己註冊帳號預設也關閉，管理員可在「設定 → 使用者管理」打開）
 #   - 使用環境變數替換本機路徑
 #
 # 前置：請先設定 .env 的雲端相關變數（CLOUD_MODE、ALLOWED_ORIGINS、NEXT_PUBLIC_*）

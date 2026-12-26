@@ -1,5 +1,5 @@
 /** iso-c2 U2h：/health 的 system_notices（通用提示管道）——只是提示，不改確認過的系統狀態。 */
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 const state = vi.hoisted(() => ({ url: 'http://localhost:8000', token: 'synthetic-token' as string | null }));
@@ -41,6 +41,14 @@ describe('system notices from /health', () => {
         mountWith({ ...health, system_notices: notices });
         await waitFor(() => expect(current().checkState).toBe('ready'));
         expect(current().systemNotices).toEqual([]);
+    });
+    it('keeps the last known registration switch while checking again (ADR-0381)', async () => {
+        mountWith({ ...health, registration_open: false });
+        await waitFor(() => expect(current().checkState).toBe('ready'));
+        vi.mocked(fetchTouka).mockReturnValue(new Promise(() => undefined));
+        act(() => { window.dispatchEvent(new Event('touka_auth_changed')); });
+        await waitFor(() => expect(current().checkState).toBe('checking'));
+        expect(current().registrationOpen).toBe(false);
     });
     it('keeps the notices before sign-in (they come from the public health check)', async () => {
         state.token = null;

@@ -16,7 +16,11 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 from src.main import app
 from src.routers.auth import get_current_user, get_current_user_session
 from src.services.authorization_gateway import require_fresh_verification, step_up_gate
-from src.services.identity_router import get_optional_identity, get_verified_identity
+from src.services.identity_router import (
+    get_optional_identity,
+    get_presented_identity,
+    get_verified_identity,
+)
 from src.utils.step_up_routes import (
     MUTATING_METHODS,
     ROUTE_LEVELS,
@@ -140,6 +144,18 @@ def test_public_routes_do_not_take_a_human_login():
         and _HUMAN_AUTH & set(_calls(route.dependant))
     ]
     assert offenders == []
+
+
+def test_only_the_model_list_reads_a_card_that_may_be_missing():
+    """這個依賴沒帶卡也放行：用在別的端點就等於公開，要先在公開清單登記（ADR-0034 修訂）."""
+    users = {
+        (route.path.removeprefix("/v1"), ROUTE_LEVELS.get(route_key(route.endpoint)))
+        for route in _api_routes()
+        if get_presented_identity in _calls(route.dependant)
+    }
+    # ``models.py`` 自己的清單端點和 ``proxy.py`` 的同路徑，不在等級表裡
+    assert {path for path, _ in users} == {"/models", "/models/search", "/models/{model_id}"}
+    assert {level for _, level in users} == {StepUpLevel.PUBLIC, None}
 
 
 def test_every_api_route_runs_the_gate_first():

@@ -47,6 +47,7 @@ _FRESH = _levels(
     _F,
     # 帳號
     "admin.create_user", "admin.update_user", "admin.delete_user", "admin.reset_agent",
+    "admin.set_registration",
     "auth.change_password", "auth.clear_my_data", "auth.export_my_data",
     # 權限與規則
     "autonomy.update_autonomy_config", "permissions.update_permissions",
@@ -144,7 +145,7 @@ _PUBLIC = _levels(
     "dev_channel.set_report_status", "dev_channel.add_announcement",
     "dispatch_callback.receive_dispatch_callback",
     "mcp_oauth.complete_mcp_oauth_form_post", "mcp_oauth.complete_mcp_oauth_query",
-    # 公開的 GET
+    # 公開的 GET；模型清單那三個沒帶卡也能讀，帶了卡只驗有沒有效（ADR-0034 修訂）
     "observability.health_check", "observability.get_system_health",
     "proxy.proxy_models_list", "models.search_models", "models.get_model",
     "src.main.get_user_avatar", "src.main.root_identity",

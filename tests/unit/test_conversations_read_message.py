@@ -638,7 +638,7 @@ async def _everything_read(db: ConversationDB, identity: AgentIdentity) -> dict[
         **found,
         "in full": await _read_all(ref, identity, source="legacy"),
         "recalled": _recalled(recalled),
-        "by id": [store.get_message(message_id) for message_id in ("ask", "reply")],
+        "by id": [store.get_message(message_id) for message_id in ("ask", "reply", "short")],
         "counts": store.get_stats(),
     }
 
@@ -648,18 +648,20 @@ async def test_a_message_kept_whole_reads_the_same_as_one_kept_as_text(
 ) -> None:
     whole = [{**node, "archived_whole": True} for node in whole_messages()]
     whole[1]["content"] = "it is a cat " + "長" * 400  # shortened in the listing, so it has a ref
+    # a short reply shows everything that is printed after its words
+    whole.append({**whole[1], "id": "short", "parentId": "reply", "content": "ok"})
     text_only = [
         {key: node[key] for key in ("id", "role", "content", "timestamp")} for node in whole
     ]
     sync = conversation_db.manager.get_legacy_sync_service()
     for identity, messages in ((A, text_only), (B, whole)):
         payload = [{"id": "trimmed", "title": "標題", "messages": messages}]
-        assert sync.archive_payload(identity, payload, "x.json") == 2
+        assert sync.archive_payload(identity, payload, "x.json") == 3
 
     before, now = [await _everything_read(conversation_db, who) for who in (A, B)]
 
     assert now == before
-    assert len([line for line in now["recalled"] if "曾說過" in line]) == 2
+    assert len([line for line in now["recalled"] if "曾說過" in line]) == 3
     # recall is the one way that loads the other fields as well: none of them may be printed
     assert not [line for line in now["recalled"] if UNSEEN in line or "archived_whole" in line]
     for source in ("legacy", "all"):

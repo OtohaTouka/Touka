@@ -263,6 +263,7 @@ def test_official_or_not_and_where_the_list_is(monkeypatch, url, official, model
     monkeypatch.setattr(config, "OPENAI_BASE_URL", url)
 
     assert registry.is_official_openai(url) is official
+    assert registry.is_relayed("openai") is not official
     assert registry.models_list_url(registry.spec_by_id("openai")) == models
 
 

@@ -13,7 +13,7 @@ from src.middleware.layers.monitor import turn_session_id
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.session_persistence import FailedResult
-from src.routers.models import list_all_models
+from src.routers.models import Viewer, list_all_models
 from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import project_requester, require_authenticated
 from src.services.auto_reviewer import BreakerScope
@@ -276,9 +276,9 @@ async def proxy_chat_completions(
 
 
 @router.get("/models")
-async def proxy_models_list(_fast_request: Request) -> Any:
+async def proxy_models_list(viewer: Viewer) -> Any:
     """OpenAI compatibility endpoint for listing models.
 
     Mounted at /v1/models.
     """
-    return await list_all_models()
+    return await list_all_models(viewer)

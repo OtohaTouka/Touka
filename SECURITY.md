@@ -69,7 +69,7 @@ Touka 為本機部署系統（localhost），安全邊界設計如下：
 | **依賴冷卻期與緊急修補** | Python（uv 重新解析）、npm（`npm install`）、GitHub Actions（Dependabot 開的 PR）都只採用上架滿 3 天的版本。緊急修補只有兩級例外，嚴重的每次先問維護者；每天掃一次弱點，有問題開 issue（[禁令 69](docs/rules/deploy.md)、ADR-0299） |
 
 > ⚠️ **雲端部署必讀**：Touka 預設設計為本機使用。若需暴露至公網 VPS，請務必：
-> 1. 設定 `CLOUD_MODE=true`（停用 LDH 自動發卡，登入次數照網頁代理寫的位址算）。前面的網頁代理要自己寫 `X-Real-IP` 和 `X-Forwarded-For` 兩個標頭（內附的 nginx 範本已經寫好）；沒有這樣的代理就不要打開，打開了登入次數限制等於沒有
+> 1. 設定 `CLOUD_MODE=true`（停用 LDH 自動發卡，登入次數照網頁代理寫的位址算，自己註冊帳號預設關閉）。前面的網頁代理要自己寫 `X-Real-IP` 和 `X-Forwarded-For` 兩個標頭（內附的 nginx 範本已經寫好）；沒有這樣的代理就不要打開，打開了登入次數限制等於沒有。沒設 `CLOUD_MODE`、用通道（例如 Cloudflare Tunnel、ngrok）或路由器轉埠對外開放時，Touka 看不出來，自己註冊照舊是開的：請到「設定 → 使用者管理」關掉「開放自己註冊帳號」（[ADR-0381](docs/architecture/adr/0381-self-registration-switch.md)）
 > 2. 設定 `TOUKA_AUTH_SECRET`（≥32 字元隨機值）和 `HEARTBEAT_TOKEN`
 > 3. 設定 `SECURE_COOKIES=true` 並在 nginx 反向代理層加入 TLS（HTTPS）
 > 4. 設定 `ALLOWED_ORIGINS` 為你的前端域名（防止 CORS 繞過）
@@ -354,6 +354,23 @@ Guard #23 以 HIGH／CRITICAL 為阻擋門檻；moderate／low 隨上游相容�
 ## Known Resolved Vulnerabilities
 
 以下是歷次內部審計與修補的紀錄。C1–N12、P1–P34、DA1–DA28、SP1–SP8 這類編號是當時審計批次裡的項目代號；設計與取捨寫在各項附的 ADR。開源之前的修補發生在私人 repo，文中的 PR 編號與 commit 在這個 repo 找不到。
+
+### 沒登入也看得到靈魂與自訂模型的名字（2026-12-26，ADR-0034 修訂）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 給外部工具讀的模型清單不用登入，內容卻有所有靈魂與自訂模型的名稱；搜尋和查單一模型也一樣 | 🟡 Medium | 沒帶登入卡只看得到官方供應商的一般模型（連線與中轉站帶來的會記下來源，不算），問其他名字和問不存在的名字回應相同；帶了無效的卡一律 401（`identity_router.get_presented_identity`、`ModelManager.is_official_model`）。`tests/unit/test_model_list_login_security.py`、`ToukaChat/e2e-real/model-list-login.spec.ts` |
+
+登入後看得到的和以前一樣，所以一般帳號仍看得到別人的靈魂與自訂模型叫什麼：選別人的靈魂會被拒絕；自訂模型由管理員建立，目前登入的人都能用。殘餘：這一版之前存下的模型沒有來源紀錄，要更新後再抓到同一個名稱才補得上；沒有再抓到的（例如停用的連線帶來的、連線已經不提供的），那條連線或中轉站拿掉之後沒登入仍可能看得到，在設定頁的模型分頁刪掉就好。
+
+### 誰都能自己註冊帳號，關不掉；個人資料沒有長度上限（2026-12-26，ADR-0381）
+
+| 弱點 | 嚴重度 | 修正與驗證 |
+|---|---|---|
+| 連得到 Touka 的人都能自己註冊，馬上用這台 Touka 的金鑰和模型聊天，雲端部署也一樣，而且關不掉 | 🟠 High（對外開放的部署） | 管理員在「設定 → 使用者管理」可以關掉；沒按過時，`CLOUD_MODE` 開著就是關。關著時第一件事就拒絕，不算密碼、不記次數，信箱有沒有人用、密碼合不合規則，回答都一樣；排隊等算密碼時才關掉的也擋得住。設定檔讀不懂時當作關、在右側欄說出來；正在換檔時不會看成沒有這個設定。只有人類管理員能改（`services/registration.py`）。`tests/unit/test_registration_switch_security.py`、`ToukaChat/e2e-real/login-page.spec.ts` |
+| 個人資料的名稱、頭像網址、自我介紹沒有長度上限，而這些內容和帳號存在同一個檔，每個請求都會讀 | 🟡 Medium（多人部署） | 自己改自己的資料時，三欄各有上限（100、2,048、2,000 字）。以前存的超長內容照樣讀得進來，不影響改別的欄位。`tests/unit/test_profile_length_security.py` |
+
+殘餘：Touka 看不出你有沒有自己用通道或路由器轉埠對外開放，那時要自己關；關掉不會處理已經註冊的帳號；開著時，新帳號一樣能花你的額度。其他限制見 [ADR-0381](docs/architecture/adr/0381-self-registration-switch.md)。
 
 ### MCP 授權登入：換金鑰中斷、中斷連線沒有通知對方、收不回自己的委託（2026-12-26，大審查第 7 批，ADR-0206、0207 修訂）
 
@@ -1623,7 +1640,7 @@ openai SDK 3.24 為 Responses API 新加入（3b）；建構前就照 Claude 的
 - 還原刪除前的備份，會連那個帳號和它的舊登入一起帶回來；還原後請再刪除（或停權）那個帳號一次。你自己按的「登出所有地方」只登出你的帳號，管不到別人的。
 - 次數只記在記憶體，重新啟動就歸零。
 - 密碼一次只算幾個（登入與註冊兩個、重打密碼一個，各排各的）。短時間很多人登入時要等，約幾秒，來源很多時會更久。有帳號的人故意一直打錯密碼時，別人重打密碼的動作可能要等好幾分鐘，他不停手就可能一直排不到；停權他的帳號，已經排進去的算完就恢復，重新啟動 Touka 也會恢復。等太久時畫面可能先顯示失敗，動作之後仍可能做完，所以先重新整理看結果，再決定要不要重按。登入不受影響。對話照常。
-- 註冊頁仍會說信箱已經用過，所以看得出某個信箱有沒有帳號。
+- 自己註冊開著時，註冊失敗仍看得出某個信箱有沒有帳號；關掉就看不出來（[ADR-0381](docs/architecture/adr/0381-self-registration-switch.md)）。
 
 做法與沒有採用的方案見 [ADR-0380](docs/architecture/adr/0380-sign-in-limits-and-password-work.md)。
 

@@ -112,7 +112,8 @@ tests/
 | `ToukaChat/e2e-real/local-runs.spec.ts` | 實際驗證（ADR-0353 PR 7b）：租約的各種狀態與結束、在跑的程式與停止（沒送到、還沒確認、之後斷線，各說各的）、從對話跑時「等你到小幫手按」與側欄，重新整理還在；靈魂還有別的擁有者時不給它用、但模型知道原因；專案選了電腦上的資料夾時，從專案開的對話才用得到，跑到一半改回 Touka 裡就停（ADR-0378） |
 | `ToukaChat/src/hooks/settings/__tests__/useLocalRuns.test.ts`、`src/components/settings/tabs/__tests__/LocalLeasePanel.test.tsx`、`LocalRunsPanel.test.tsx` | 設定頁的租約與在跑的程式：一種狀態一句話、每個原因代碼、確認到一半換了租約不會結束到新的、停止的三種回答 |
 | `ToukaChat/src/lib/__tests__/stream_tree.toolWaiting.test.ts`、`src/lib/providers/__tests__/StreamRegistryProvider.toolWaiting.test.tsx`、`src/components/chat/__tests__/ToolStepRow.localProgram.test.tsx` | 對話裡在使用者電腦上跑的那一列：在等小幫手（事件白名單、不留 `false`、串流怎麼結束都拿掉）、隔離在哪個資料夾、沒有跑的原因 |
-| `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁 |
+| `ToukaChat/e2e-real/model-list-login.spec.ts` | 實際驗證（ADR-0034 2026-12-26 修訂）：登入頁直接打模型清單看不到靈魂與自訂模型；登入、重新整理、登出換帳號後選單完整、選好的靈魂不變；登入卡失效時自動續期重讀 |
+| `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁；管理員關掉自己註冊後，開著的舊表單送不出去、按「Login」回登入頁和重新整理後都改說找管理員，用鍵盤按開關焦點不會掉（ADR-0381） |
 | `ToukaChat/e2e-real/password-tries.spec.ts` | 實際驗證（ADR-0380）：改密碼連錯 10 次後，畫面說怎麼繼續、人還在設定頁沒有被登出；照它說的登出再登入，馬上能改 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
 | `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變，清掉別處填的金鑰時也說出是哪一條；正在連的 Touka 改供應商時先說會換後端，沒確認就沒變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
@@ -829,6 +830,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_soul_self_edit_security.py` ⭐ | ADR-0361：靈魂用 `edit_soul` 改自己的檔，五種動作 × 受保護檔名的各種寫法都拒絕、不改檔；`config.json` 改完一定是 JSON 物件、靈魂的記號還在、工具清單是字串（含復原），`soul.md` 不能太短；平常的改法照舊；同一則回覆先讀再改，讀到的是改之前的內容（ADR-0363）。 |
 | `test_mcp_broken_entry_security.py` ⭐ | ADR-0361：MCP 一台寫錯時其他台照常載入與存檔，寫錯的那台只有點名才刪，紀錄與回應不帶內容 |
 | `test_config_save_is_whole.py` | ADR-0361：存設定寫到一半出錯時原檔不變、不留暫存檔；Windows 上被占用時重試；`.env` 的權限位元與就地寫的退路；靈魂選的模型存不了時說實話 |
+| `test_registration_switch_security.py` ⭐ | 自己註冊帳號的開關（ADR-0381）：預設、壞檔當作關而且說出來、關著不算密碼不記次數、排隊時關掉、換檔的那一下不當成沒選過、剛存好馬上讀得到、沒有檔時只等一次、只有人類管理員能改、照本人驗證的規則 |
+| `test_profile_length_security.py` | 個人資料每一欄的長度上限（ADR-0381）；已經太長的舊資料照樣讀得進來、改得了別的欄位 |
 | `test_settings_files_swap.py` | ADR-0361 決定 19：換檔的瞬間看不到設定檔、或讀的時候才不見時，不當成沒有——讀設定、改完整份寫回、讀寫 `.env` 與存好的登入金鑰、啟動時補檔、備份與還原；故意刪掉的仍回到預設值，平常就沒有的檔只等一次 |
 | `test_isolation_status_endpoint_security.py`、`test_health_system_notices.py`、`test_isolation_card_fields.py` ⭐ | `GET /isolation` 沒登入 401、只有層級與原因代碼（沒有路徑、權杖、digest、金鑰、代理人 ID）、`repairs` 的鍵與計數來自真的 monitor；MCP 互斥計數、設定讀取失敗代碼與狀態轉換警告；`/health` 的 `system_notices`；卡片的 `expected`、`net`、`block_ports_issue`、`local_issue`，創建照帳本層級、scaffold 顯示本機 features、合成未接線工具維持 direct。 |
 | `ToukaChat/src/components/settings/tabs/mcp/__tests__/McpServerItem.test.tsx` | **新增**：等待／暫停／未隔離徽章、按原因恢復、不露原始原因碼；自建等待的自動恢復與手動入口說明、MCP 專用原因優先並沿用共用 hook；停用、遠端與未啟動不誤標 |
@@ -1081,7 +1084,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_soul_primary_model_choice.py` | （ADR-0250 A1／A4／L1；ADR-0254 H9 +9）：`should_set_active_brain` 真值表；`is_selectable_brain`（舊簡稱、靈魂、L2 自訂模型、human、舊靈魂路由、停用的自訂連線不可選，清單內官方 ID（大小寫不同也可）、啟用的自訂連線原名可選）；決策表第 1～8 列各有端點測試（人類改值才換、模型自己換的不被蓋回、沒有主要模型時救援、不可選回 404 且 `config.json` 與 `soul.md` 不變、代理人存檔不動主要模型）；`GET /v1/souls` 沒設或讀取出錯回 null；舊 `toukasoul` 主要模型當沒設、聊天回 409；建立靈魂（`POST /v1/souls`）不可選的模型 404、只差大小寫分不出 409，兩者都不建資料夾、不註冊、不加擁有權，可選的照舊建立並設成主要模型，沒指定照舊建立，空字串或只有空白當沒指定、前後有空白的去掉後再驗。模型清單用 `set_models` 種入，不 patch 掉驗證 |
 | `test_usage_record_not_lost.py` | ADR-0361 決定 13：用量紀錄打不開時不記、整份壞掉留備份再累計、一個用途壞掉不影響其他 |
 | `test_custom_model_broken_settings.py` | ADR-0361 決定 16：自訂模型的設定檔壞掉、太深、打不開時，清單照常、存檔重建留備份、打不開時不動它 |
-| `test_model_list_bad_entry.py` | ADR-0361 決定 18：模型清單有一筆寫壞時，靈魂、群聊與其他模型都還在；搜尋不會 500 |
+| `test_model_list_bad_entry.py` | ADR-0361 決定 18：模型清單有一筆寫壞時（含供應商寫成陣列或物件），靈魂、群聊與其他模型都還在；搜尋不會 500 |
+| `test_model_list_login_security.py` | ADR-0034 2026-12-26 修訂：模型清單三個入口（含 `/v1`）沒帶卡只有官方供應商的一般模型（只帶 `X-Agent-ID`、把卡放在 cookie 或網址的也算沒帶）、問靈魂或自訂模型的名字和不存在的回應相同、首次安裝也不發卡不寫紀錄；連線與中轉站帶來的名字，刪掉連線、設定檔讀不出來、改回官方網址並重開後都還不列；十一種無效的卡都 401；有效的卡和以前逐欄相同 |
 | `test_restore_env_whole.py` | ADR-0361 決定 15：還原備份時 `.env` 整份換上；被占用或磁碟滿時原檔不變，資料夾不讓建新檔時才就地寫 |
 | `test_model_name_case_lookup.py` | （ADR-0250 A5 保護 1）：`resolve_custom_route` 表格逐列（先找完全相同、不分大小寫只有一個才用並帶 `original_name`、兩個以上 409 `MODEL_NAME_AMBIGUOUS` 不挑、停用照舊）、`request_model_name`（自訂連線回原名、其他轉小寫）、`is_selectable_brain` 跟著查表；靈魂聊天、群聊、子代理、心跳脈衝都送原名；決策表第 9 列（模糊名存檔 409、都不寫）；大寫自訂連線存成主要模型後聊天送原名。自訂連線用假的路由快照 |
 | `test_custom_model_case_collision.py` | （ADR-0250 A5 保護 2、3）：建立或改名成只差大小寫的靈魂名（含 `@`、`toukasoul` 寫法）或其他自訂模型名回 409 `MODEL_ALREADY_EXISTS`；只改大小寫的自我改名不擋；更新既有自訂模型照常。存在判斷換成分大小寫（模擬 Linux），Windows 上改動前才紅得出來 |
@@ -1742,6 +1746,7 @@ python scripts/guard_all.py
 | `src/lib/__tests__/connections.logout-scope.security.test.ts` | ADR-0336 兩種登出的連線層：預設只登出這裡、換後端打登出所有地方且舊後端 404 時改打舊登出、其他錯誤不改打；`logoutEverywhereTouka` 四種結果、只有成功與失效清卡、讀內容時逾時算不確定、10 秒上限、算認證端點（不先續期）、送出中重新登入或換後端時不清卡 |
 | `src/contexts/__tests__/AuthContext.logout-everywhere.test.tsx` | ADR-0336 `AuthContext.logoutEverywhere`：這次清了卡才回登入頁並留結果（`logoutNotice`）、失敗與不確定留在原畫面、送出中按了登出又開始登入時不中止那次登入、下一次登入與一般登出清掉結果 |
 | `auth/LoginLogoutNotice.test.tsx` | ADR-0336 登入頁顯示「登出所有地方」的結果：成功、這處本來就失效兩種說法（提示會隨 Toaster 卸載，ADR-0297 決定 8），沒有結果時不顯示 |
+| `auth/RegistrationClosed.test.tsx`、`src/components/settings/tabs/__tests__/RegistrationCard.test.tsx`、`GeneralTab.profile.test.tsx` | ADR-0381 自己註冊的開關：關著時登入頁與註冊頁改說找管理員、還不知道時照舊、註冊失敗的各種原因、設定頁的開關存得住與存不了、存的時候再按不重送、重讀到就照伺服器的、後端是舊版時不顯示；個人資料只送改過的欄位、太長的原樣送出 |
 | `src/components/security/__tests__/FrameGuard.test.tsx`、`src/lib/__tests__/framed.test.ts` | ADR-0337 不讓框住：被框（不分來源）時只顯示提示，底下不畫、不掛上（所以不續期；有沒有打後端由 `e2e-real/other-port.spec.ts` 比對續期卡證明）；沒被框時照常；`isFramed` 看自己是不是最上層 |
 | `tests/unit/serveConfig.test.ts` | ADR-0337 `public/serve.json`：用 `serve` 自己的 Ajv 與 schema、同樣的選項檢查格式（寫錯 `serve` 會結束、網頁容器一直重啟），並釘住所有回應帶 `X-Frame-Options: DENY` 與 `frame-ancestors 'none'; frame-src 'none'`（後者 2026-12-08 起，框不能換網址；實際驗證的網頁伺服器照這份加標頭）。2026-12-19 起另用 `serve` 自己的程式、照 `Dockerfile.prod` 的啟動參數送幾頁：每個網址拿到自己的頁面、不認得的是 404、不列出資料夾 |
 | `src/lib/__tests__/canonical_host.test.ts`、`src/contexts/__tests__/AuthContext.loopback-host.test.tsx` | login-refresh PR 1 **網頁換成後端的本機名字**：`localhost` 與 `127.0.0.1` 兩個方向都換，埠、路徑、查詢（不重新編碼）、`#` 原樣；名字一樣、後端同源、和建置預設不同、`[::1]`、區網、公開網域、`vscode-webview://`、http 對 https、帶記號、網址壞掉都不換；到了新網址只拿掉記號；拿掉記號時保留 history 原本的狀態；要換時 `AuthContext` 不打 `/auth/refresh`、保持載入中 |
