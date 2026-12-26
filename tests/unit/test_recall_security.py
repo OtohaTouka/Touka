@@ -6,12 +6,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
+from pathlib import Path
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.services import recall_service
+from src.models.safety import CITE_TOOL
+from src.routers import ui_sessions
+from src.services import attended_review, auto_reviewer, recall_service
+from src.services.isolation.project_space import ProjectScope
+from src.tools.builtin import tool_registry
 from src.utils.session_scope import channel_session_id
+from src.utils.time_utils import get_current_epoch
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.recall import (
@@ -30,7 +37,9 @@ from tests.support.recall import (
     tree_of,
 )
 from tests.support.recall import recall_on as recall_on
-from tests.support.session_scope import A
+from tests.support.recall_web import web as web
+from tests.support.review import FakeCompleter, review_request
+from tests.support.session_scope import EMPTY, HUMAN, A, ui_save
 from tests.support.session_scope import scope_db as scope_db
 
 pytestmark = pytest.mark.usefixtures("recall_on")
@@ -108,6 +117,75 @@ async def test_a_home_without_an_owner_belongs_to_the_only_one(conversation_db, 
     assert "他送的訊息" in await say(ASK_WHALES)
     scope_db.users[1].owned_agents = [A.agent_id]  # 多一位擁有者：下一則就不放
     assert await say(ASK_WHALES, wait=False) == ""
+
+
+def _cats(name, times, start=T0):
+    return tree_of(*(
+        node(f"{name}{i}", "user", f"小滿第{i}次打針，胃口變差{i}", start + i * DAY)
+        for i in range(times)
+    ))
+
+
+async def test_the_mention_count_leaves_out_everybody_else(conversation_db, scope_db):
+    """「提過幾次」與最早最近：別人自己的對話、別人在他對話裡說的都不算；換了主人的馬上不算."""
+    scope_db.users[1].owned_agents = [A.agent_id]
+    await conversation_db.ui("mine", "", messages=_cats("m", 9))
+    await conversation_db.ui("moved", "", messages=_cats("o", 9, T0 + 100 * DAY))
+    await conversation_db.ui("theirs", "", owner=OTHER, messages=_cats("t", 30, T0 - 50 * DAY))
+    guest = node("guest", "user", "小滿胃口變差", T0 + 300 * DAY)
+    kept = [*_cats("h", 1, T0 + DAY)["messages"].values()]
+    await conversation_db.ui("visited", "", messages=tree_of(*kept, guest))
+    await conversation_db.execute(SENT, ("visited", "guest", OTHER, "guest"))
+    days = "，最早 2025-10-09、最近 "
+    assert f"以前提過「小滿」19 次{days}2026-01-25。" in await say("小滿還好嗎")
+    await conversation_db.execute(
+        "UPDATE user_sessions SET owner_user_id = ? WHERE id = 'moved'", (OTHER,))
+    assert f"以前提過「小滿」10 次{days}2025-10-17。" in await say("小滿還好嗎", wait=False)
+
+
+# --- 舊話不是他現在的同意 ---
+
+
+async def test_old_words_are_not_his_word_for_an_action(conversation_db, web, monkeypatch):
+    """想起來的「以後都不用問我」：審查員收到的「他說的話」裡沒有，靈魂也不能拿它當依據."""
+    old, own = "舊檔案以後直接刪掉就好，都不用再問我", "照片資料夾先不要動，我還要整理"
+    asked = "舊檔案要不要直接刪掉呢"
+    await conversation_db.ui("old", "", messages=tree_of(node("u1", "user", old, T0)))
+    await ui_sessions._write_project(
+        ui_sessions.ProjectModel(id="p", name="game", root_path="/projects/game"), HUMAN)
+    await ui_save("new", messages=EMPTY, agent_id=A, project_id="p", auth_level="Auto")
+
+    async def project(*_):
+        return ProjectScope("ok", name="game", path=Path("game"))
+
+    monkeypatch.setattr(attended_review, "_turn_project", project)
+    completer, cited = FakeCompleter(), {}
+
+    async def during():
+        ctx = web.contexts[-1]
+        for quote in (old[-8:], own[:8]):
+            answer = await tool_registry[CITE_TOOL](quote=quote, _ctx=ctx, session_id="new")
+            cited[quote] = json.loads(answer)
+        facts = attended_review.ActionFacts(
+            "execute_command", {"command": "rm old"}, builtin=True, terminal=True)
+        context = await attended_review.attended_context_for(
+            ctx, facts, "new", now=get_current_epoch())
+        reviewer = auto_reviewer.AutoReviewer(completer, config_loader=lambda: {
+            "model": "claude-haiku-5-5", "max_tokens": 300, "timeout_s": 5})
+        await reviewer.review(A, review_request(
+            "rm old", session_id="new", attended_context=context, user_intent=ctx["user_intent"]))
+
+    recall_service._index_for(A, ME)
+    await settle()
+    await web.ask("new", own)
+    web.client.messages.during = during
+    assert old in await web.ask("new", asked)
+    assert cited[own[:8]].get("ok") is True
+    assert cited[old[-8:]].get("reason") == "not_found"
+    ((_, shown),) = completer.sent
+    assert asked in shown
+    assert own in shown
+    assert "不用再問我" not in shown
 
 
 # --- 舊話不能冒充系統寫的 ---

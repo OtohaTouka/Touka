@@ -162,6 +162,20 @@ def test_broken_metadata_only_loses_itself(talk, bad):
     assert got[0].at == 1_700_000_000_000
 
 
+@pytest.mark.parametrize("bad", ["壞掉的字串", 7, {"a": 1}, [1, "x", {}], None])
+def test_broken_metadata_still_in_the_conversation_only_loses_itself(talk, bad):
+    """還沒剪掉的整棵是瀏覽器寫的：每一欄都可能不是該有的樣子."""
+    talk.say("u1", "a1", "u2", "a2")
+    messages = talk.tree["messages"]
+    messages["u1"] |= {"content": "以前說的", "attachment": bad}
+    messages["a1"] |= {"content": "回答", "interjections": bad, "notices": bad}
+    messages["u2"] |= {"content": bad, "attachment": {"text": bad}}
+    messages["a2"] |= {"content": "後來的回答", "notices": [{"kind": bad}]}
+    got = [(line.who, line.text) for line in _read(talk).lines]
+    typed = [("he", bad), ("pasted", bad)] if isinstance(bad, str) else []
+    assert got == [("he", "以前說的"), ("you", "回答"), *typed, ("you", "後來的回答")]
+
+
 async def test_a_stored_row_that_is_not_utf8_only_loses_those_letters(talk):
     talk.say("u1", "a1")
     talk.import_messages([{"id": f"old-{i}", "role": "user", "content": f"以前說的{i}",
@@ -243,14 +257,14 @@ async def test_the_ref_reads_the_same_message(conversation_db):
 
 
 async def test_accounts_are_read_once_for_all_conversations(conversation_db, monkeypatch):
-    for i in range(30):
+    for i in range(300):
         await conversation_db.ui(f"s{i}", f"第{i}段", owner=None)
     real, calls = recall_talks.has_another_owner, []
     monkeypatch.setattr(
         recall_talks, "has_another_owner", lambda *args: calls.append(1) or real(*args)
     )
     viewer = await recall_talks.viewer_of(A, ME)
-    assert len(await recall_talks.recallable_sessions(viewer)) == 30
+    assert len(await recall_talks.recallable_sessions(viewer)) == 300
     assert len(calls) == 1
 
 

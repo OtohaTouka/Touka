@@ -80,6 +80,7 @@ def test_memory_promise_without_save_still_warns():
     "used",
     [
         {"memory_tools.query"},   # 記憶查詢
+        {"memory_tools.conversations"},  # 翻以前的對話：想起一行之後去讀全文也算查過（ADR-0382）
         {"read"},                 # 裸動詞 read-family＝檔案查證
         {"grep"},
         {"vault_tools.read"},     # shim 相容

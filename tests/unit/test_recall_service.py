@@ -12,7 +12,15 @@ from unittest.mock import AsyncMock
 
 import aiosqlite
 import pytest
-from src.services import recall_index, recall_service, recall_talks, session_split
+from src.services import (
+    destructive_ops,
+    recall_index,
+    recall_service,
+    recall_talks,
+    session_split,
+)
+from src.services.agent_reset import orchestrator
+from src.utils import async_db
 from src.utils.task_utils import cancel_all_background_tasks
 from src.utils.user_intent import said_just_now
 
@@ -33,7 +41,7 @@ from tests.support.recall import (
     tree_of,
 )
 from tests.support.recall import recall_on as recall_on
-from tests.support.session_scope import HUMAN, A, ui_save
+from tests.support.session_scope import ADMIN, HUMAN, A, ui_save
 from tests.support.session_scope import scope_db as scope_db
 
 pytestmark = pytest.mark.usefixtures("recall_on")
@@ -246,6 +254,21 @@ async def test_stopping_leaves_no_connection_open(conversation_db, monkeypatch):
     await threads_down_to(before)
 
 
+async def test_twenty_messages_at_once_build_it_once(conversation_db, monkeypatch):
+    await conversation_db.ui("s", "", messages=allergic())
+    real, built = recall_index.RecallIndex.build, []
+
+    async def build(index):
+        built.append(index)
+        await real(index)
+
+    monkeypatch.setattr(recall_index.RecallIndex, "build", build)
+    await asyncio.gather(*(say(DINNER, wait=False) for _ in range(20)))
+    await settle()
+    assert built == [the_index()]
+    assert ALLERGY in await say(DINNER, wait=False)
+
+
 async def test_startup_does_nothing_when_switched_off(conversation_db, monkeypatch):
     monkeypatch.setattr(recall_service, "recall_enabled", lambda: False)
     await conversation_db.ui("s", "", messages=allergic())
@@ -253,3 +276,69 @@ async def test_startup_does_nothing_when_switched_off(conversation_db, monkeypat
     assert not recall_service._indexes
     assert await say(DINNER, wait=False) == ""
     assert not recall_service._indexes
+
+
+# --- 重置與還原 ---
+
+
+@pytest.fixture
+def reset(monkeypatch):
+    """真的重置流程，只清對話那一項."""
+    stores = tuple(one for one in orchestrator.ALL_STORES if one.name == "sessions")
+    monkeypatch.setattr(orchestrator, "ALL_STORES", stores)
+    monkeypatch.setattr(orchestrator, "assert_agent_resettable", lambda name, _actor: name)
+    return lambda: orchestrator.reset_agent_data(A.agent_id, ADMIN, do_backup=False)
+
+
+async def test_a_reset_while_it_is_being_built_throws_that_one_away(
+    conversation_db, monkeypatch, reset
+):
+    """讀到一半時重置：手上已經讀到的舊話不能留著，那一份連線也要關."""
+    await conversation_db.ui("s", "", messages=allergic())
+    real, reading, go = recall_index.read_talk, asyncio.Event(), asyncio.Event()
+
+    async def held(*args, **kwargs):
+        talk = await real(*args, **kwargs)
+        reading.set()
+        await go.wait()
+        return talk
+
+    monkeypatch.setattr(recall_index, "read_talk", held)
+    recall_service._index_for(A, ME)
+    await reading.wait()
+    early = the_index()
+    assert (await reset()).clean
+    go.set()
+    await settle()
+    assert early.stale
+    assert await say(DINNER) == ""
+    assert the_index() is not early
+    assert early._db is None
+
+
+async def test_nothing_is_built_while_a_reset_is_running(conversation_db):
+    await conversation_db.ui("s", "", messages=allergic())
+    destructive_ops.hold(A)
+    try:
+        assert await say(DINNER) == ""
+        assert not recall_service._indexes
+    finally:
+        destructive_ops.release(A)
+    assert ALLERGY in await say(DINNER)
+
+
+async def test_while_a_backup_is_restored_and_after_it_failed(
+    conversation_db, monkeypatch, tmp_path
+):
+    """還原中什麼都不讀；還原失敗後留下的對話不能再當成他的."""
+    await conversation_db.ui("s", "", messages=allergic())
+    assert ALLERGY in await say(DINNER)
+    pending = tmp_path / "restore-pending"
+    with monkeypatch.context() as patch:
+        patch.setattr(async_db, "get_restore_pending_path", lambda: pending)
+        pending.touch()
+        assert await say(DINNER, wait=False) == ""
+        pending.unlink()
+        assert ALLERGY in await say(DINNER, wait=False)
+    await conversation_db.execute("UPDATE user_sessions SET session_scope_version = 0")
+    assert await say(DINNER, wait=False) == ""

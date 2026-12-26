@@ -1,0 +1,344 @@
+"""自動想起走真的管線，看模型真的收到什麼（ADR-0382）.
+
+端點、管線、存檔、剪掉的對話、索引、Claude 轉接都是真的（沙盒）；只有模型是假的。每一條「不會放」
+都先確認模型收到了那句話，最後再照平常的方式問一次：放得進去，才證明不是別的原因沒放。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from fastapi.testclient import TestClient
+from src.adapters.content_normalize import request_text
+from src.main import app
+from src.models.context import PipelineContext
+from src.models.identity import AgentIdentity
+from src.models.sns import SNSIncomingEvent
+from src.routers import heartbeat, ui_sessions
+from src.services import recall_service
+from src.services.agent_reset import orchestrator
+from src.services.context_snapshot_service import get_context_snapshot
+from src.services.dispatchers import group
+from src.services.sns_gateway import SNSGatewayService
+from src.tools import subagent_tools
+from src.utils.async_db import session_service
+
+from tests.support.conversation_search import conversation_db as conversation_db
+from tests.support.recall import (
+    ALLERGY,
+    DAY,
+    DINNER,
+    ME,
+    T0,
+    allergic,
+    connection_threads,
+    node,
+    settle,
+    threads_down_to,
+    tree_of,
+)
+from tests.support.recall import recall_on as recall_on
+from tests.support.recall_web import MODEL, OPENED, REPLY
+from tests.support.recall_web import web as web
+from tests.support.session_scope import ADMIN, EMPTY, HUMAN, A, B, ui_save
+from tests.support.session_scope import scope_db as scope_db
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from tests.support.recall_web import Web
+
+LIMIT = recall_service.RECALL_SECONDS  # 測試會放寬它：先記下產品的值
+CO_OWNER = AgentIdentity.for_role("other-human", "normal", is_human=True, owned_agents=[A.agent_id])
+
+
+@pytest.fixture
+async def talks(conversation_db):
+    """一段說過過敏的、一段空的；兩段都是他和這個靈魂的."""
+    await conversation_db.ui("old", "", title="週末", messages=allergic())
+    await conversation_db.ui("new", "", messages=EMPTY)
+    recall_service._index_for(A, ME)
+    await settle()
+    return conversation_db
+
+
+# --- 放得進去 ---
+
+
+async def test_the_model_gets_it_after_his_words_and_nothing_is_saved(talks, web):
+    last = await web.ask("new", DINNER)
+    assert last.startswith(DINNER)
+    assert last.index(OPENED) < last.index(ALLERGY) < last.index("</recalled>")
+    assert last.index("</recalled>") < last.index("<continuity>")
+    saved = json.dumps(await web.tree("new"), ensure_ascii=False)
+    assert REPLY in saved  # 這一輪真的存了
+    assert ALLERGY not in saved
+    assert "recalled" not in saved
+
+
+def _kept(message: dict[str, Any]) -> list[dict[str, Any]]:
+    """一則的內容，拿掉快取斷點的記號."""
+    content = message["content"]
+    parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    return [{k: v for k, v in one.items() if k != "cache_control"} for one in parts]
+
+
+async def test_what_comes_before_it_stays_the_same_from_turn_to_turn(talks, web):
+    """想起的那一塊只在最後一則的尾端、斷點之後：下一輪前段一字不差，快取才用得到."""
+    asked = [DINNER, "蝦子要剝殼嗎", "那改煮蝦子湯，會過敏嗎"]
+    for text in asked:
+        assert ALLERGY in await web.ask("new", text)
+    for before, after in zip(web.sent, web.sent[1:], strict=False):
+        *earlier, last = before["messages"]
+        said, tail = last["content"]
+        assert "cache_control" in said
+        assert OPENED in tail["text"]
+        same = after["messages"][: len(before["messages"])]
+        assert [_kept(one) for one in same[:-1]] == [_kept(one) for one in earlier]
+        assert _kept(same[-1]) == [{"type": "text", "text": said["text"]}]
+        assert (after["system"], after.get("tools")) == (before["system"], before.get("tools"))
+
+
+# --- 不會放的地方 ---
+
+
+async def _incognito(web: Web) -> str:
+    admission = {"mode": "incognito", "user_parent_id": "u", "assistant_node_id": "a"}
+    await web.post({
+        "model": A.agent_id, "session_id": "new", "stream": True, "incognito": True,
+        "messages": [{"role": "user", "content": DINNER}], "ui_persistence": admission,
+    })
+    return web.last
+
+
+async def _old_stream(web: Web) -> str:
+    await web.post({
+        "model": A.agent_id, "session_id": "new", "stream": True,
+        "messages": [{"role": "user", "content": DINNER}],
+    })
+    return web.last
+
+
+async def _ide(web: Web) -> str:
+    await web.post({
+        "model": A.agent_id, "session_id": "new", "max_tokens": 64,
+        "messages": [{"role": "user", "content": DINNER}],
+        "ide_context": {"fileName": "menu.py", "line": 1},
+    }, path="/v1/messages")
+    return web.last
+
+
+async def _plain_model(web: Web) -> str:
+    await web.open("plain", AgentIdentity(agent_id=MODEL))
+    return await web.ask("plain", DINNER, model=MODEL)
+
+
+async def _an_admin_in_his_conversation(web: Web) -> str:
+    return await web.ask("new", DINNER, who=ADMIN)
+
+
+async def _group_chat(web: Web) -> str:
+    web.patch.setattr(group, "parse_group_roster", lambda *_: [{"name": "A", "id": A.agent_id}])
+    web.patch.setattr(group, "get_active_brain", lambda _soul: MODEL)
+    return await web.ask("new", f"@A {DINNER}", model="ToukaGroup")
+
+
+class _Channel:
+    agent_id, retired = A.agent_id, False
+
+    async def send_message(self, *_: Any) -> bool:
+        return True
+
+    async def show_typing(self, *_: Any) -> None:
+        return None
+
+
+async def _social(web: Web) -> str:
+    """寫進家裡的社群訊息：她看得到家，但外人那一句不去找他以前說過的話."""
+    assert await session_service.set_home("new", A, is_home=True)
+    gateway = SNSGatewayService()
+    gateway.context = dict(app.state.context)
+    event = SNSIncomingEvent(
+        platform="discord", sender_id="u1", channel_id="c1", content=DINNER, is_verified=True
+    )
+    await gateway.on_event(_Channel(), event, session_mode="home")
+    return web.last
+
+
+async def _heartbeat(web: Web) -> str:
+    """心跳帶著他上一輪留下的 ctx 也一樣."""
+    await web.write("new", DINNER)
+    ctx = PipelineContext(**app.state.context)
+    ctx.update({"human_principal_id": ME, "said_just_now": (DINNER, ""), "ui_authorized": True})
+    await heartbeat._execute_single_pulse("new", A, MODEL, ctx, 1, 0.0, "")
+    return web.last
+
+
+async def _subagent(web: Web) -> str:
+    """派工時複製的是真的放進過東西的那一輪."""
+    assert OPENED in await web.ask("new", DINNER)
+    request = await subagent_tools._assemble_subagent_request(
+        goal=DINNER, sub_identity=AgentIdentity.for_role("sub-1", "Subagent"),
+        base_ctx=web.contexts[-1], model=MODEL,
+    )
+    return request_text(request)
+
+
+async def _preview(web: Web) -> str:
+    """上下文預覽；就算帶著對話編號與存檔核准也不想起."""
+    seen = []
+    real = recall_service.append_to_last_user
+    web.patch.setattr(
+        recall_service, "append_to_last_user", lambda *args: seen.append(args) or real(*args)
+    )
+    assert OPENED in await web.ask("new", DINNER)
+    said = web.contexts[-1]
+    seen.clear()
+    shown = await get_context_snapshot(A, {
+        **app.state.context, "session_id": "new", "ui_authorized": True,
+        "human_principal_id": ME, "said_just_now": said["said_just_now"],
+    })
+    assert seen == []
+    assert ALLERGY not in json.dumps(shown, ensure_ascii=False)
+    return DINNER
+
+
+ELSEWHERE = [
+    _incognito, _old_stream, _ide, _plain_model, _an_admin_in_his_conversation, _group_chat,
+    _social, _heartbeat, _subagent, _preview,
+]
+
+
+@pytest.mark.parametrize("ask", ELSEWHERE, ids=lambda one: one.__name__.strip("_"))
+async def test_everywhere_else_it_stays_out(
+    talks, web: Web, ask: Callable[[Web], Awaitable[str]]
+) -> None:
+    text = await ask(web)
+    assert DINNER in text  # 真的送到了
+    assert OPENED not in text
+    assert "過敏" not in text
+    assert OPENED in await web.ask(await web.open("control"), DINNER)
+
+
+async def test_switched_off(talks, web, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(recall_service, "recall_enabled", lambda: False)
+        assert OPENED not in await web.ask("new", DINNER)
+    assert OPENED in await web.ask("new", DINNER)
+
+
+async def test_another_soul_and_another_owner_do_not_get_it(talks, web, scope_db):
+    assert OPENED not in await web.ask(await web.open("with-b", B), DINNER, model=B.agent_id)
+    scope_db.users[1].owned_agents = [A.agent_id]
+    await talks.ui("theirs", "", owner=CO_OWNER.agent_id, messages=EMPTY)
+    assert OPENED not in await web.ask("theirs", DINNER, who=CO_OWNER)
+    assert OPENED not in await web.ask("new", DINNER, who=CO_OWNER)  # 到他的對話裡說話
+
+
+# --- 對話變了 ---
+
+
+def _counted() -> dict[str, Any]:
+    rows = [
+        node(f"u{i}", "user", f"小滿第{i}次打針，胃口變差{i}", T0 + i * DAY) for i in range(12)
+    ]
+    return tree_of(node("first", "user", "早安", T0 - 5), *rows)
+
+
+async def test_what_he_deletes_is_gone_from_the_next_message(talks, web):
+    """刪幾則、刪整段都走真的端點；「提過幾次」也跟著變，正在說的這一則不算「以前」."""
+    await web.save(await web.open("cat"), _counted())
+    assert "以前提過「小滿」12 次" in await web.ask("new", "小滿還好嗎")
+    shorter = _counted()
+    for i in range(9, 12):
+        del shorter["messages"][f"u{i}"]
+    await web.save("cat", shorter | {"currentId": "u8"})
+    later = await web.ask(await web.open("new-2"), "小滿還好嗎")
+    assert "以前提過「小滿」10 次" in later  # 剩下的 9 則，加上剛才問的那一則
+    for sid in ("cat", "new", "new-2"):
+        found = await session_service.read_persistence_snapshot(sid, HUMAN)
+        await ui_sessions.delete_session(sid, found.revision, HUMAN)
+    await settle()
+    assert OPENED not in await web.ask(await web.open("new-3"), "小滿還好嗎")
+
+
+async def test_a_conversation_moved_to_another_soul_is_out_of_reach_for_both(talks, web):
+    """換過靈魂的對話，現有的搜尋兩邊都不收；自動想起照同一套."""
+    assert OPENED in await web.ask("new", DINNER)
+    assert (await ui_save("old", HUMAN, agent_id=B)).persistence.status == "saved"
+    await settle()
+    assert OPENED not in await web.ask(await web.open("new-2"), DINNER)
+    await web.ask(await web.open("b", B), "早安", model=B.agent_id)  # 第一次說話才開始建
+    assert OPENED not in await web.ask("b", DINNER, model=B.agent_id)
+
+
+@pytest.mark.parametrize("index", ["kept", "told"])
+async def test_a_reset_soul_starts_with_nothing(talks, web, monkeypatch, index):
+    """重置真的跑（只清對話那一項）；``kept``：就算索引沒聽到，核對也擋得下."""
+    assert OPENED in await web.ask("new", DINNER)
+    (before,) = recall_service._indexes.values()
+    stores = tuple(one for one in orchestrator.ALL_STORES if one.name == "sessions")
+    monkeypatch.setattr(orchestrator, "ALL_STORES", stores)
+    monkeypatch.setattr(orchestrator, "assert_agent_resettable", lambda name, _actor: name)
+    if index == "kept":
+        monkeypatch.setattr(type(before), "stale", False)
+    report = await orchestrator.reset_agent_data(A.agent_id, ADMIN, do_backup=False)
+    assert report.clean
+    assert OPENED not in await web.ask(await web.open("after"), DINNER)
+    assert (before in recall_service._indexes.values()) is (index == "kept")
+
+
+async def test_a_new_soul_with_the_same_name_does_not_inherit_it(talks, web):
+    assert OPENED in await web.ask("new", DINNER)
+    assert (await session_service.release_agent_sessions(A)).sessions == 2
+    assert OPENED not in await web.ask(await web.open("after"), DINNER)
+
+
+# --- 時限、開機、關機 ---
+
+
+async def test_a_slow_disk_only_costs_that_long(talks, web, monkeypatch, caplog):
+    assert LIMIT == 0.3
+    monkeypatch.setattr(recall_service, "RECALL_SECONDS", LIMIT)
+
+    async def slow(*_: Any, **__: Any) -> None:
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(recall_service, "read_talk", slow)
+    began = time.perf_counter()
+    assert OPENED not in await web.ask("new", DINNER)
+    assert time.perf_counter() - began < 4
+    (said,) = [one.getMessage() for one in caplog.records if "Recall skipped" in one.getMessage()]
+    assert 250 < float(said.split("after ")[1].split(" ms")[0]) < 2000
+    assert "TimeoutError" in said
+    assert "蝦子" not in said
+    assert REPLY in json.dumps(await web.tree("new"), ensure_ascii=False)
+
+
+async def test_a_real_start_builds_it_and_a_real_stop_closes_it(conversation_db, monkeypatch):
+    """走真的開機與關機：沒關的連線執行緒會讓程式結束不了."""
+    await conversation_db.ui("old", "", messages=allergic())
+    monkeypatch.setattr(recall_service, "recall_enabled", lambda: True)
+    before, index = connection_threads(), None
+    with TestClient(app):
+        for _ in range(500):
+            index = recall_service._indexes.get((A.agent_id, ME))
+            if index is not None and index.ready:
+                break
+            await asyncio.sleep(0.01)
+        assert index is not None
+        assert index.ready
+        opened = index._db
+        assert opened is not None
+    try:
+        assert not recall_service._indexes
+        assert index._db is None
+        await threads_down_to(before)
+    finally:
+        if index._db is not None:  # 沒關：自己關掉，測試才結束得了
+            recall_service._indexes.clear()
+            opened.stop()
