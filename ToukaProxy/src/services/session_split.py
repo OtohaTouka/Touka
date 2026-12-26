@@ -18,7 +18,7 @@ from memory_server.services.manager import VaultPathRefusedError
 from src.config import MAX_REQUEST_BODY_BYTES
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import SavedResult, SessionChanges, SplitSessionResponse
+from src.models.session_persistence import SessionChanges, SplitSessionResponse
 from src.services import destructive_ops
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session, can_drive_soul
@@ -40,13 +40,6 @@ logger = logging.getLogger(__name__)
 KEEP_ROUNDS = 30  # 最多留幾輪
 KEEP_BYTES = 8 * 1024 * 1024  # 平常最多留這麼大，之後還有空間繼續聊
 OVERHEAD_BYTES = 256 * 1024  # 一次存檔裡對話以外的欄位
-
-# 存回時才發現的：對話沒動，照原本的說法告訴人
-_SAYS_WHY = (
-    ErrorCode.SESSION_OLD_HOME_READ_ONLY,
-    ErrorCode.SESSION_TURN_RUNNING,
-    ErrorCode.AGENT_RESET_IN_PROGRESS,
-)
 
 
 def _choose(tree: dict[str, Any], pending: int) -> tuple[SplitSessionResponse, TreeCut | None]:
@@ -95,7 +88,7 @@ async def _read(human: AgentIdentity, session_id: str) -> tuple[str, dict[str, A
 
 def _archive_under(human: AgentIdentity, session: dict[str, Any]) -> tuple[AgentIdentity, bool]:
     """搬進誰的舊對話庫、是不是靈魂；對話是自己的還不夠，那個對象也要是自己能用的."""
-    bound = (session["is_home"] and session["home_for_agent"]) or session["agent_id"]
+    bound = session["agent_id"]
     if not can_access_session(human, bound, session["owner_user_id"]):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     if not bound:
@@ -107,6 +100,7 @@ def _archive_under(human: AgentIdentity, session: dict[str, Any]) -> tuple[Agent
         soul and not can_drive_soul(human, target)
     ):
         raise ToukaException(ErrorCode.SESSION_SPLIT_UNAVAILABLE)
+    session_service.require_scope(session, target)  # 家的主人是別人的（資料壞了）存不回去：先擋
     return target, soul
 
 
@@ -119,10 +113,16 @@ async def split_session(
     if await session_service.is_old_home(session_id):
         raise ToukaException(ErrorCode.SESSION_OLD_HOME_READ_ONLY)
     since = destructive_ops.generation(target)
-    if since is None:
-        raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
+
+    def check_clear() -> None:  # 拿鎖前、歸檔前、存回的交易裡都查：隨時可能開始
+        if since is None or destructive_ops.disturbed(target, since):
+            raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
+        if conversation_busy(target, session_id):
+            raise ToukaException(ErrorCode.SESSION_TURN_RUNNING)
+
+    check_clear()
     lock = sliding_window_service.hold(session_id)
-    if conversation_busy(target, session_id) or lock.locked():  # 剪裁可能要一分鐘：不排隊
+    if lock.locked():  # 剪裁可能要一分鐘：不排隊
         raise ToukaException(ErrorCode.SESSION_TURN_RUNNING)
     async with lock:
         held, session = await _read(human, session_id)
@@ -131,6 +131,7 @@ async def split_session(
         said, cut = await asyncio.to_thread(_choose, session["messages"], pending_bytes)
         if cut is None:
             return said
+        check_clear()
         now = get_current_epoch_ms()
         label = f"{target.agent_id}_split_{now}.json"
         try:
@@ -144,10 +145,7 @@ async def split_session(
             raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
 
         async def _still_clear(db: aiosqlite.Connection) -> None:
-            if destructive_ops.disturbed(target, since):
-                raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
-            if conversation_busy(target, session_id):
-                raise ToukaException(ErrorCode.SESSION_TURN_RUNNING)
+            check_clear()
             if session["is_home"] and cut.trunk:  # 家：前情多一行「搬走了」，不呼叫模型
                 segment = trim_segment(target, session_id, cut.trunk, None, now_ms=now)
                 await insert_segment_tx(db, segment)
@@ -160,9 +158,9 @@ async def split_session(
             require_home=bool(session["is_home"]),
             after_write=_still_clear,
         )
-    if not isinstance(result, SavedResult):
-        refused = getattr(result, "error_code", None)
-        why = [code for code in _SAYS_WHY if ToukaException(code).error_id == refused]
-        raise ToukaException(why[0] if why else ErrorCode.SESSION_SAVE_FAILED)
+    if result.status == "failed":  # 沒寫進去：說得出原因就說。結果不明的不能說，那等於保證對話沒動
+        check_clear()
+    if result.status != "saved":
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     logger.info("Split: moved %d messages (%d bytes) out of %s", moved, size, session_id)
     return said.model_copy(update={"to_soul": soul})

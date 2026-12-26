@@ -23,7 +23,7 @@ from memory_server.utils.zone_paths import is_zone_segment
 from src.config import MAX_REQUEST_BODY_BYTES
 from src.main import app as main_app
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import SessionChanges
+from src.models.session_persistence import SessionChanges, UnknownResult
 from src.routers import ui_split
 from src.services import (
     destructive_ops,
@@ -191,6 +191,19 @@ async def test_a_tangled_tree_loses_nothing(vault: Path) -> None:
     assert sorted([*(await _tree())["messages"], *_moved(vault)]) == sorted(tree["messages"])
 
 
+async def test_what_is_below_the_current_place_stays(vault: Path) -> None:
+    """按箭頭停在中間：底下還沒走的整個跟著留下，切完還停在同一則."""
+    tree = {**_chat(40), "currentId": "a34"}
+    await seed(tree=tree)
+
+    assert await _press() == _split(5, 30)
+
+    now = await _tree()
+    assert now["currentId"] == "a34"
+    assert {"u35", "a39"} <= set(now["messages"])
+    assert sorted([*now["messages"], *_moved(vault)]) == sorted(tree["messages"])
+
+
 # ── 切多少 ─────────────────────────────────────────────────────────────────────
 
 
@@ -224,6 +237,14 @@ async def test_the_last_round_may_use_all_the_room_there_is() -> None:
     tree["messages"]["a2"]["content"] = "x" * 9_000_000
     await seed(tree=tree)
     assert await _press() == _split(2, 1)
+
+
+async def test_versions_not_taken_stay_when_they_still_fit(vault: Path) -> None:
+    """最後一輪連同沒走的版本約 9 MB：比平常留的多，但放得進上限，版本都留著."""
+    await seed(tree=_chat(3, versions=2, big_versions=4_500_000))
+    assert await _press() == _split(2, 1)
+    assert set((await _tree())["messages"]) == {"u2", "a2", "v0", "v1"}
+    assert set(_moved(vault)) == {"u0", "a0", "u1", "a1"}
 
 
 async def test_versions_not_taken_go_too_when_the_last_round_is_full_of_them(vault: Path) -> None:
@@ -347,6 +368,12 @@ async def test_an_ordinary_model_can_still_be_split_by_an_admin(vault: Path) -> 
     assert len(_moved(vault, "plain-model")) == 20
 
 
+async def test_a_model_the_owner_of_the_chat_may_not_use(vault: Path) -> None:
+    """對話是他的，綁的模型不是他能用的（例如別人的自訂模型）：靈魂那道不會查，靠這一道."""
+    await _seed_unbound("plain-model", _chat(40))
+    await _refused(vault, (409, "SESSION_SPLIT_UNAVAILABLE"))
+
+
 @pytest.mark.parametrize("bound", ["ollama/llama3:8b", None])
 async def test_a_chat_with_no_folder_to_move_to(vault: Path, bound: str | None) -> None:
     await _seed_unbound(bound, _chat(40))
@@ -402,7 +429,7 @@ async def test_a_running_web_reply_is_refused(
 
 
 async def test_a_running_heartbeat_is_refused(vault: Path) -> None:
-    await seed(tree=_chat(40))
+    await seed(tree=_chat(3))  # 短的也先說在忙，不說「不需要切」
     destructive_ops.start_heartbeat(A, "chat")
     try:
         await _refused(vault, _TURN_RUNNING)
@@ -429,6 +456,45 @@ async def test_it_does_not_queue_behind_a_trim(vault: Path) -> None:
     await seed(tree=_chat(40))
     async with sliding.hold("chat"):
         await _refused(vault, _TURN_RUNNING)
+
+
+@pytest.mark.parametrize("begins", ["reset", "heartbeat"])
+async def test_trouble_that_starts_while_choosing_archives_nothing(
+    vault: Path, monkeypatch: pytest.MonkeyPatch, begins: str
+) -> None:
+    """查過忙碌之後、歸檔之前才開始：不能先存一份，正在刪除的靈魂會又長出舊對話庫."""
+    await seed(tree=_chat(40))
+    real = session_split._choose
+
+    def choose(*args: Any) -> Any:
+        if begins == "reset":
+            destructive_ops.stop_heartbeats(A)
+        else:
+            destructive_ops.start_heartbeat(A, "chat")
+        return real(*args)
+
+    monkeypatch.setattr(session_split, "_choose", choose)
+    expected = (409, "AGENT_RESET_IN_PROGRESS") if begins == "reset" else _TURN_RUNNING
+    try:
+        await _refused(vault, expected)
+    finally:
+        destructive_ops.end_heartbeat(A, "chat")
+
+
+@pytest.mark.parametrize(
+    ("bound", "expected"),
+    [(None, (409, "SESSION_SPLIT_UNAVAILABLE")), (B.agent_id, (403, "SESSION_SCOPE_MISMATCH"))],
+)
+async def test_a_home_whose_records_disagree_archives_nothing(
+    vault: Path, bound: str | None, expected: tuple[int, str]
+) -> None:
+    """家的主人和對話綁的對象對不起來（資料壞了）：存回一定不成，就不要先搬一份."""
+    await seed(tree=_chat(40))
+    assert await service.set_home("chat", A, True)
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET agent_id = ? WHERE id = 'chat'", (bound,))
+        await db.commit()
+    await _refused(vault, expected)
 
 
 # ── 歸檔之後、存回之前才出事 ───────────────────────────────────────────────────
@@ -485,6 +551,50 @@ async def test_a_reset_that_starts_meanwhile_keeps_the_chat(after_archiving: lis
     assert await raw_row() == before
 
 
+async def _in_loop(after_archiving: list[Any], work: Any) -> None:
+    loop = asyncio.get_running_loop()
+    after_archiving.append(lambda: asyncio.run_coroutine_threadsafe(work(), loop).result(10))
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_a_home_no_longer_home_keeps_the_chat(
+    after_archiving: list[Any], replaced: bool
+) -> None:
+    """家標記不算進版本：歸檔之後才取消家、換了家，也不能照家的樣子存回去."""
+    tree = _chat(40)
+    await seed("chat", tree=tree)
+    await seed("next")
+    assert await service.set_home("chat", A, True)
+
+    async def leave() -> None:
+        if replaced:
+            await service.check_old_home("chat", mark_started=True, requester=None)
+        await service.set_home("next" if replaced else "chat", A, replaced)
+
+    await _in_loop(after_archiving, leave)
+    assert await _press() == (500, "SESSION_SAVE_FAILED")
+    assert await _tree() == tree
+    if replaced:
+        assert await _press() == (409, "SESSION_OLD_HOME_READ_ONLY")  # 再按一次就說得出原因
+
+
+async def test_when_the_save_may_have_happened_it_never_says_nothing_moved(
+    after_archiving: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """結果不明又剛好有回合開始：只能說「沒有確認」，說「正在回覆」等於保證對話沒動."""
+    await seed(tree=_chat(40))
+
+    async def unsure(*_args: Any, **_kwargs: Any) -> UnknownResult:
+        destructive_ops.start_heartbeat(A, "chat")
+        return UnknownResult(status="unknown", error_code=1307)
+
+    monkeypatch.setattr(service, "conditional_save_session", unsure)
+    try:
+        assert await _press() == (500, "SESSION_SAVE_FAILED")
+    finally:
+        destructive_ops.end_heartbeat(A, "chat")
+
+
 async def test_a_save_meanwhile_wins_and_a_second_press_adds_no_copy(
     vault: Path, after_archiving: list[Any]
 ) -> None:
@@ -498,8 +608,7 @@ async def test_a_save_meanwhile_wins_and_a_second_press_adds_no_copy(
         saved = await service.conditional_save_session("chat", snapshot.revision, changes, HUMAN)
         assert saved.status == "saved"
 
-    loop = asyncio.get_running_loop()
-    after_archiving.append(lambda: asyncio.run_coroutine_threadsafe(rename(), loop).result(10))
+    await _in_loop(after_archiving, rename)
     assert await _press() == (500, "SESSION_SAVE_FAILED")
     assert await _tree() == tree
     first = _moved(vault)
@@ -596,6 +705,15 @@ async def test_splitting_the_home_leaves_one_line_and_asks_no_model(
     ]
     assert lines == ([("home_trim", "chat", trim_note(20))] if is_home else [])
     summarize.assert_not_called()
+
+
+async def test_moving_only_versions_out_of_the_home_adds_no_line(vault: Path) -> None:
+    """走過的那條沒有變短：前情不說「較早的部分搬走了」."""
+    await seed(tree=_chat(1, versions=3, big_versions=4_000_000))
+    assert await service.set_home("chat", A, True)
+    assert await _press() == _split(0, 1)
+    assert set(_moved(vault)) == {"v0", "v1", "v2"}
+    assert await list_live_segments(prelude_agent(A)) == []
 
 
 async def test_a_home_whose_save_is_refused_gets_no_line(after_archiving: list[Any]) -> None:
