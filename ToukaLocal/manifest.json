@@ -34,7 +34,7 @@
     "touka_local/folder_text.py": "5c71c35e0b57424c2f3c6327a3b3ad0ac8c5e2de826eb02b2f199cd8fc744763",
     "touka_local/fsops.py": "2ca83472958d128edea4e6aec66a3d47302a53df1c5be2d93fcf78f0f2568f55",
     "touka_local/git_files.py": "c6cf7befbd8398cb6191123ce29b0250085ff717ec76ba2ccdf4aed1aa573311",
-    "touka_local/grants.py": "5fdad73ea9b800b21de2d48ffb87a719b8206d17eadd2244b6d6acddb9f8aae3",
+    "touka_local/grants.py": "11d64a89f565f4cef4e0e7edd6a3f0236c396733bc1e9d69c80b25d131279882",
     "touka_local/lease.py": "aad3fcb1d28a14f2dd66f735b480eb87ffc9774437f24975b49c1db4ffcf7cdb",
     "touka_local/lease_panel.py": "c9d91de8ad708af69abdd6a42d91ed839d453152a5ecf702cbcd13659e73a801",
     "touka_local/local_command.py": "35a0938977d8a8166604334fd422a712409b93f6d6f8e3aefd5509138c103c67",
