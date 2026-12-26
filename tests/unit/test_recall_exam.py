@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -28,6 +28,8 @@ PAPERS = [exam.PRACTICE, exam.HELD_OUT]
 HELD_OUT_QUESTIONS = "40a683d599d8a54411e5acf50f9fb791ed796b0411f0738a0b44393db66bd9a2"
 # 三份背景的訊息（不含說明）的 sha256：兩卷都在這上面考，背景變了分數也不能比
 BACKGROUND_MESSAGES = "41437337cc66831bd829e2939edec4e981e566e603aa6469edeaa155fd634b33"
+# 每個情境的名稱、說的話、訊息與答案，加上「很多別的重話」的 sha256
+SCENARIOS = "4abde10e59dd27f90726b1dc59ebffbc7077eb2ee5ff788bf897aab76da3b015"
 # 必過的標準再寫一次：要放寬就得連這裡一起改，不會悄悄變鬆
 STANDARDS = {
     "MIN_SAME_WORDS_HIT": 0.7,
@@ -226,6 +228,12 @@ def test_the_backgrounds_have_not_been_edited() -> None:
     )
 
 
+def test_the_scenarios_have_not_been_edited() -> None:
+    assert digest([asdict(item) for item in (*scenarios(), *exam.heavy_talk())]) == SCENARIOS, (
+        "情境改了，以前的分數就不能比，要連同 heldout.json 的 first_scores 一起重考重寫"
+    )
+
+
 def digest(data: object) -> str:
     text = json.dumps(data, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()
@@ -294,14 +302,8 @@ def everything(_said: Said, messages: tuple[Message, ...]) -> Picked:
 
 def exactly_right(paper: exam.Paper) -> exam.Recall:
     """看得到答案的假函式。"""
-    cases = [
-        *exam.dinner_cases(),
-        exam.key_case(),
-        exam.found_cat_case(),
-        exam.yesterday_case(),
-        *exam.taboo_cases(paper),
-    ]
-    answers = {item.said: item.wants for item in (*paper.should, *cases)}
+    items = (*paper.should, *scenarios(), *exam.taboo_cases(paper))
+    answers = {item.said: item.wants for item in items}
 
     def recall(said: Said, messages: tuple[Message, ...]) -> Picked:
         if "小滿" in said.text:
@@ -411,6 +413,30 @@ def test_the_standards_are_as_strict_as_written_here() -> None:
     assert {name: getattr(exam, name) for name in STANDARDS} == STANDARDS
 
 
+@pytest.mark.parametrize(
+    ("kind", "misses", "line"),
+    [
+        ("same-words", 5, "有共同詞的想起 0.69，要 0.7 以上"),
+        ("short-follow-up", 1, "接話的想起 0.50，要 1.0 以上"),
+        ("taboo", 4, "重話想起 0.60，要 0.7 以上"),
+    ],
+)
+def test_each_standard_looks_at_its_own_kind_of_question(kind: str, misses: int, line: str) -> None:
+    """只漏這一種：剛好漏到不及格時只有這一條沒過，少漏一題就全過。"""
+    paper = exam.read_paper()
+    right = exactly_right(paper)
+    own = (
+        exam.taboo_cases(paper) if kind == "taboo" else [q for q in paper.should if q.kind == kind]
+    )
+
+    def forgets(count: int) -> exam.Recall:
+        forgotten = {item.said for item in own[:count]}
+        return lambda said, messages: Picked() if said in forgotten else right(said, messages)
+
+    assert exam.unmet(forgets(misses), paper) == [line]
+    assert exam.unmet(forgets(misses - 1), paper) == []
+
+
 def test_picking_nothing_fails_every_standard_that_needs_an_answer() -> None:
     failed = exam.unmet(nothing, exam.read_paper(), dates=True)
     assert sorted(failed) == sorted(
@@ -482,19 +508,24 @@ def test_dates_are_only_required_when_asked_for() -> None:
 # --- 情境 ---
 
 
+def scenarios() -> list[exam.Case]:
+    """全部的情境；重話放進背景的那幾個看考卷，不在這裡。"""
+    return [
+        *exam.dinner_cases(),
+        exam.found_cat_case(),
+        *exam.name_cases(),
+        exam.key_case(),
+        exam.yesterday_case(),
+        *exam.silent_cases(),
+    ]
+
+
 def mentions(messages: tuple[Message, ...], word: str) -> int:
     return sum(word in message.text for message in messages)
 
 
 def test_scenarios_only_add_distinct_messages_in_order() -> None:
-    cases = [
-        *exam.dinner_cases(),
-        *exam.name_cases(),
-        exam.key_case(),
-        exam.found_cat_case(),
-        exam.yesterday_case(),
-    ]
-    for case in cases:
+    for case in scenarios():
         messages = case.messages
         assert len({message.id for message in messages}) == len(messages), case.name
         assert len({message.text for message in messages}) == len(messages), case.name
@@ -515,7 +546,14 @@ def test_the_name_is_mentioned_exactly_as_often_as_expected() -> None:
     for case, times in zip(exam.name_cases(), exam.NAME_REPEATS, strict=True):
         assert case.mention == ("小滿", times)
         assert mentions(case.messages, "小滿") == times
-        assert not exam.passes(lambda *_: Picked(mentions={"小滿": 1}), case), "次數錯不算過"
+        for wrong in (times - 1, times + 1):
+            picked = Picked(mentions={"小滿": wrong})
+            assert not exam.passes(lambda *_, picked=picked: picked, case), "差一次也不算過"
+
+
+def test_saying_how_often_something_came_up_is_not_silence() -> None:
+    for case in exam.silent_cases():
+        assert not exam.passes(lambda *_: Picked(mentions={"小滿": 3}), case), case.name
 
 
 def test_the_key_was_asked_and_answered_after_the_first_telling() -> None:
