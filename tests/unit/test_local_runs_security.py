@@ -36,6 +36,7 @@ from tests.support.local_turn import (
     PLAIN,
     SESSION,
     TICK,
+    VERSION,
     FakeHelper,
     Program,
     ended_row,
@@ -1430,9 +1431,12 @@ async def test_a_new_pairing_ends_a_stop_from_before_the_helper_was_back(
 ) -> None:
     """剛重開時按的是舊配對的：換了配對就不送給新的."""
     assert await _press_before_the_helper_is_back(rig, monkeypatch) == "asked"
+    rig.helper.gone = True
     rig.bridge.invalidate(2)
+    new_helper = asyncio.create_task(rig.bridge.poll(2, VERSION, hold=60))
     await _until(lambda: _record().finished)
-    assert rig.helper.named("run_stop") == []
+    assert not new_helper.done(), "新配對的小幫手收到了舊配對的停止"
+    new_helper.cancel()
 
 
 async def test_a_stop_before_the_helper_is_back_is_still_sent(
