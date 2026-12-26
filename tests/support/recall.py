@@ -1,0 +1,112 @@
+"""自動想起（ADR-0382）的測試共用：真的對話庫、真的舊對話庫，他說一句，看送給模型的多了什麼.
+
+索引在背景建，連線的執行緒不會自己結束：用到的測試檔都要放 ``recall_on``，跑完一定關掉。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+import pytest_asyncio
+from src.services import recall_service
+from src.utils.user_intent import said_just_now
+
+from tests.support.session_scope import HUMAN, A
+
+if TYPE_CHECKING:
+    from src.services.recall_index import RecallIndex
+
+T0, MIN, DAY = 1_760_000_000_000, 60_000, 86_400_000
+ME, OTHER = HUMAN.agent_id, "other-human"
+DINNER = "晚餐想煮蝦子義大利麵"
+ALLERGY = "我對蝦子過敏"
+# （對話, 哪一則, 誰送的, 哪一則）：送出紀錄
+SENT = (
+    "INSERT INTO human_sent_messages (session_id, node_id, author_user_id, content_sha256, "
+    "scope_token, seq, sent_at, kind, edit_root_node_id) "
+    "VALUES (?, ?, ?, 'x', 'x', 1, 1, 'typed', ?)"
+)
+
+
+def node(key: str, role: str, text: str, at: Any, **extra: Any) -> dict[str, Any]:
+    """一則訊息."""
+    return {"id": key, "role": role, "content": text, "timestamp": at, **extra}
+
+
+def tree_of(*nodes: dict[str, Any]) -> dict[str, Any]:
+    """一條線的對話樹."""
+    above, out = None, {}
+    for one in nodes:
+        out[one["id"]] = {**one, "parentId": above}
+        above = one["id"]
+    return {"messages": out, "currentId": above}
+
+
+def allergic(at: Any = T0) -> dict[str, Any]:
+    """只說過一句過敏的對話."""
+    return tree_of(node("u1", "user", ALLERGY, at))
+
+
+def connection_threads() -> int:
+    """還開著幾條資料庫連線的執行緒（不是背景執行緒，剩一條程式就結束不了）."""
+    return sum("_connection_worker_thread" in one.name for one in threading.enumerate())
+
+
+async def threads_down_to(before: int) -> None:
+    """關掉的連線，執行緒晚一點點才結束."""
+    for _ in range(300):
+        if connection_threads() <= before:
+            return
+        await asyncio.sleep(0.01)
+    pytest.fail("a connection is still open")
+
+
+@pytest_asyncio.fixture
+async def recall_on(monkeypatch):
+    """打開功能、時限放寬；跑完每一份索引都關掉，連線的執行緒一條都不剩."""
+    before = connection_threads()
+    monkeypatch.setattr(recall_service, "recall_enabled", lambda: True)
+    monkeypatch.setattr(recall_service, "RECALL_SECONDS", 5)
+    yield
+    await recall_service.close_all()
+    await settle()
+    recall_service._failed.clear()
+    await threads_down_to(before)
+
+
+async def settle() -> None:
+    """等背景的建索引、重讀都做完."""
+    for _ in range(500):
+        await asyncio.sleep(0.01)
+        if not [t for t in asyncio.all_tasks() if t.get_name().startswith("recall")]:
+            return
+    pytest.fail("the index is still busy")
+
+
+def the_index() -> RecallIndex:
+    """現在唯一的那一份."""
+    (index,) = recall_service._indexes.values()
+    return index
+
+
+async def say(
+    said: str,
+    *,
+    person: str = ME,
+    owner: str | None = ME,
+    history: tuple[Any, ...] = (),
+    wait: bool = True,
+) -> str:
+    """他說一句，回送給模型的最後一則裡多出來的那一塊（沒有是空字串）."""
+    messages = [*history, SimpleNamespace(role="user", content=said)]
+    request = SimpleNamespace(system="", messages=messages)
+    ctx = {"human_principal_id": person, "said_just_now": said_just_now(messages)}
+    if wait:  # 第一次用到才開始建：先等它建完
+        recall_service._index_for(A, person)
+        await settle()
+    await recall_service.bring_up(request, ctx, A, owner)
+    return request.messages[-1].content.removeprefix(said)

@@ -1,0 +1,154 @@
+"""自動想起的索引（ADR-0382）：真的 FTS5；讀對話的那三個函式換成假的，看寫了什麼、查得到什麼."""
+
+from __future__ import annotations
+
+import pytest
+from src.services import recall_index
+from src.services.recall_index import PIECE_CHARS, RecallIndex
+from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
+from src.utils import recall_select
+
+from tests.support.recall import ALLERGY, DINNER, ME
+from tests.support.session_scope import A
+
+
+def _line(name, text, *, who=HIM, moved=False):
+    return Line(name, who, text, 1000, "ref", moved, recalled=False)
+
+
+class _Talks(dict):
+    """對話編號 → 那段的每一則；例外就是讀不到。像真的一樣，沒變的剪掉部分不再給."""
+
+    async def read(self, _viewer, session_id, *, known=None):
+        lines = self.get(session_id)
+        if isinstance(lines, Exception):
+            raise lines
+        if lines is None:
+            return None
+        gone = {line.node_id: "" for line in lines if line.moved}
+        moved = known if known and known.rows == gone else Moved(1, [], frozenset(), gone)
+        shown = [line for line in lines if not line.moved] if moved is known else lines
+        return Talk(session_id, "t", tuple(shown), moved)
+
+
+@pytest.fixture
+async def talks(monkeypatch):
+    found = _Talks()
+
+    async def sessions(_viewer):
+        return [*found]
+
+    async def viewer(_soul, person):
+        return person
+
+    monkeypatch.setattr(recall_index, "read_talk", found.read)
+    monkeypatch.setattr(recall_index, "recallable_sessions", sessions)
+    monkeypatch.setattr(recall_index, "viewer_of", viewer)
+    return found
+
+
+@pytest.fixture
+async def built(talks):
+    """建好的索引；測試先放對話再呼叫."""
+    made = []
+
+    async def build():
+        index = RecallIndex(A, ME, 0)
+        made.append(index)
+        await index.build()
+        return index
+
+    yield build
+    for index in made:
+        await index.close()
+
+
+async def _found(index, said=DINNER):
+    ask = recall_select.plan(said)
+    assert ask is not None
+    return [hit.piece.text for hit in (await index.look(ask, lambda _text: False)).hits]
+
+
+async def _bodies(index):
+    rows = await index._db.execute_fetchall("SELECT id, node_id, body FROM piece ORDER BY id")
+    return {row[1]: (row[0], row[2]) for row in rows}
+
+
+async def test_only_what_changed_is_written_again(talks, built):
+    talks["s"] = [_line("u1", ALLERGY), _line("a1", "記住了", who=SOUL)]
+    index = await built()
+    before = await _bodies(index)
+    talks["s"] = [_line("u1", ALLERGY), _line("a1", "改過的回答", who=SOUL)]
+    await index.refresh("s")
+    after = await _bodies(index)
+    assert after["u1"] == before["u1"]
+    assert after["a1"][0] != before["a1"][0]
+    assert await _found(index) == [ALLERGY]
+
+
+async def test_a_deleted_message_and_a_hidden_conversation_leave_the_index(talks, built):
+    talks["s"] = [_line("u1", ALLERGY), _line("u2", "早安")]
+    index = await built()
+    talks["s"] = [_line("u2", "早安")]
+    await index.refresh("s")
+    assert await _found(index) == []
+    assert [*await _bodies(index)] == ["u2"]
+    del talks["s"]
+    await index.refresh("s")
+    assert await _bodies(index) == {}
+
+
+async def test_the_moved_part_stays_when_it_did_not_change(talks, built):
+    talks["s"] = [_line("u1", ALLERGY, moved=True), _line("u2", "早安")]
+    index = await built()
+    before = await _bodies(index)
+    talks["s"] = [_line("u1", ALLERGY, moved=True), _line("u3", "午安")]
+    await index.refresh("s")
+    after = await _bodies(index)
+    assert after["u1"] == before["u1"]
+    assert {*after} == {"u1", "u3"}
+    assert index.moved_of("s").rows == {"u1": ""}
+
+
+async def test_a_sentence_split_between_two_pieces_is_found(talks, built):
+    text = "雲" * (PIECE_CHARS - 4) + "，" + ALLERGY + "，" + "雨" * PIECE_CHARS
+    talks["s"] = [_line("u1", text)]
+    index = await built()
+    (piece,) = await _found(index)
+    assert ALLERGY in piece
+
+
+async def test_mentions_are_counted_by_message(talks, built):
+    talks["s"] = [_line("u1", "小滿打針，" * PIECE_CHARS), _line("u2", "小滿好了")]
+    index = await built()
+    ((session_id, times, first, last),) = await index.often("小滿")
+    assert (session_id, times, first, last) == ("s", 2, 1000, 1000)
+
+
+async def test_his_limit_is_a_candidate_even_when_everything_is_about_shrimp(talks, built):
+    """只照分數取一次的話，天天聊的蝦子會把它擠到候選外面."""
+    daily = [_line(f"d{i}", f"蝦子{i}蝦子蝦子") for i in range(3 * recall_select.POOL)]
+    fact = "去年夏天在海邊的餐廳，醫生說我對蝦子過敏，以後看到菜單上有的都要先問清楚再點"
+    talks["s"] = [_line("u1", fact), *daily]
+    index = await built()
+    assert (await _found(index, "晚餐想煮蝦子"))[0] == fact
+
+
+async def test_closed_means_nothing_is_found(talks, built):
+    talks["s"] = [_line("u1", ALLERGY)]
+    index = await built()
+    await index.close()
+    assert await _found(index) == []
+    await index.refresh("s")
+    await index.close()
+
+
+async def test_a_conversation_nobody_can_read_leaves_the_others(talks, built):
+    talks["bad"], talks["s"] = ValueError("broken"), [_line("u1", ALLERGY)]
+    index = await built()
+    assert index.ready
+    assert not index.complete
+    assert await _found(index) == [ALLERGY]
+    talks["bad"] = []
+    await index.refresh("bad")
+    assert index.complete
