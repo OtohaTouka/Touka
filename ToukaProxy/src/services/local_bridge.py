@@ -499,10 +499,18 @@ class LocalBridge:
             return None
         if known.workspace is None or known.workspace.job != job_id:
             return None
+        if report.instance != known.instance:
+            return None
         if known.workspace.working:
             return True
-        behind = report.instance != known.instance or report.told < known.revision
-        return None if behind else False
+        return None if report.told < known.revision else False
+
+    @property
+    def helper_start(self) -> str | None:
+        """小幫手現在是哪一次啟動；兩份回報還不是同一次送的，是 ``None``。"""
+        report, known = self._report, self._network
+        same = report is not None and known is not None and report.instance == known.instance
+        return known.instance if same and known is not None else None
 
     def _network_as_of(self, report: _FolderReport) -> Mapping[str, bool]:
         """和這份名單對得上的；比名單舊、別次啟動的都不算，當成不確定。"""

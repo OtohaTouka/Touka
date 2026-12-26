@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Final, Literal
 
+from src.services.local_bridge import CODE_RESULT_UNKNOWN
 from src.utils.time_utils import get_monotonic_ms
 
 if TYPE_CHECKING:
@@ -39,13 +40,14 @@ class Wish:
     souls: tuple[str, ...]
     heard_at: float
     job: str | None = None
+    start: str | None = None  # 送出後第一次回報是小幫手哪一次啟動
+    window_until: float = 0.0  # 小幫手的視窗最晚開到什麼時候；沒有結果的還可能有人去按
     answer: LocalWorkspaceResult | None = None
     seen: bool = False  # 小幫手的回報裡出現過：有人按過同意
     ended: tuple[Literal["done", "not_done"], str | None] | None = None
     lost: bool = False  # 等的時候有勾的靈魂被拿掉、刪掉：整份不存
     saving: bool = False
-    saved: bool | None = None
-    give_up: bool = False  # 存不成，再試也一樣
+    saved: bool | None = None  # 只存一次；沒存成的由人重選，不會之後又自己冒出來
 
     def look(self, now: float) -> tuple[WishState, str | None]:
         """現在的狀態與代碼."""
@@ -59,8 +61,10 @@ class Wish:
         return "unsure", self.answer.code if self.answer is not None else None
 
     def busy(self, now: float) -> bool:
-        """還在等，或正在存靈魂：不能換成別件."""
-        return self.saving or self.look(now)[0] in ("asking", "checking")
+        """還在等、正在存靈魂，或沒有結果但視窗可能還開著：不能換成別件."""
+        state, code = self.look(now)
+        may_be_open = state == "unsure" and code == CODE_RESULT_UNKNOWN and now < self.window_until
+        return self.saving or state in ("asking", "checking") or may_be_open
 
 
 class LocalWorkspaceWishes:

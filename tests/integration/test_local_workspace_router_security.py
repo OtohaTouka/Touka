@@ -178,6 +178,7 @@ def test_only_the_person_who_paired_can_send(client: TestClient) -> None:
         {"extra": True},
         {"souls": None},
         {"souls": [""]},
+        {"path": "\\\\server\\" + "a" * 1015},  # 1024 字，照小幫手的寫法整理後多一個字
         {"adding": "yes"},
         {"adding": False, "souls": ["Mimi"]},  # 放寬不改靈魂，不能默默丟掉
         {"adding": False, "project": "生圖"},
@@ -185,7 +186,7 @@ def test_only_the_person_who_paired_can_send(client: TestClient) -> None:
         {"executable": False},  # 要放 Python，卻不能跑程式
         {"executable": False, "python": False, "network": True},
     ],
-    ids=repr,
+    ids=lambda wrong: repr(wrong)[:60],
 )
 def test_settings_that_make_no_sense_are_never_sent(
     client: TestClient, wrong: dict[str, Any]

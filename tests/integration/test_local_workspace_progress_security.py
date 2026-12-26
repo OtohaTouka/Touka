@@ -11,6 +11,7 @@ from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from fastapi import Response
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import (
@@ -379,6 +380,86 @@ async def test_a_long_check_stays_checking(desk: Desk) -> None:
     assert desk.state() == "checking"
 
 
+async def test_agreeing_minutes_later_is_still_checking(desk: Desk) -> None:
+    """人看完視窗才按，常常超過 75 秒."""
+    await desk.sent()
+    for _ in range(8):
+        await desk.pass_time(15)
+    assert desk.state() == "asking"
+    await desk.answer()
+    assert desk.state() == "checking"
+
+
+async def test_a_list_too_old_to_show_says_nothing(desk: Desk) -> None:
+    """名單太久沒來，手上是空的：不能當成那個資料夾沒有開."""
+    await desk.sent()
+    await desk.answer()
+    for _ in range(4):
+        await desk.pass_time(19)
+    await desk.network(working=False)
+    assert desk.state() == "unsure"
+    await desk.names()
+    assert desk.state() == "not_done"
+
+
+async def test_an_older_helper_took_over_halfway(desk: Desk) -> None:
+    """還在檢查時換回不送這一份回報的舊版：不能一直說檢查中."""
+    await desk.sent()
+    await desk.answer()
+    await desk.report(working=True)
+    desk.instance = SECOND_START
+    for _ in range(3):
+        await desk.pass_time(30)
+        await desk.names()
+    assert desk.state() == "unsure"
+
+
+# ---- 沒有結果，但視窗可能還開著 ----
+
+
+async def test_a_lost_line_does_not_drop_the_open_window(desk: Desk) -> None:
+    """斷線一下，小幫手的視窗還在：再送一件的話，按了同意也沒有人記得這次勾的."""
+    await desk.sent()
+    desk.now[0] += 25
+    await desk.quiet()
+    assert (desk.state(), desk.shown().code) == ("unsure", "result_unknown")
+    await desk.report(entry(OTHER))
+    assert (await desk.send(path="別處")).code == "workspace_busy"
+    await desk.report(entry(OTHER), entry(), working=False)
+    await desk.quiet()
+    assert (desk.state(), desk.picked()) == ("done", [MIMI])
+
+
+async def test_after_the_window_must_have_closed(desk: Desk) -> None:
+    await desk.sent()
+    await desk.answer("result_unknown", "error")
+    assert (await desk.send(path="別處")).code == "workspace_busy"
+    for _ in range(18):
+        await desk.pass_time(19)
+    await desk.names()
+    assert (await desk.send(path="別處")).state == "asking"
+
+
+async def test_the_helper_restarted_while_the_window_was_open(desk: Desk) -> None:
+    """視窗沒了：不用等到期限才說，也不說成沒有做（可能剛按過）."""
+    await desk.sent()
+    await desk.report(entry(OTHER))
+    assert desk.state() == "asking"
+    desk.instance = SECOND_START
+    await desk.report(entry(OTHER))
+    assert (desk.state(), desk.shown().code) == ("unsure", "result_unknown")
+    assert (await desk.send(path="別處")).state == "asking"
+
+
+async def test_the_helper_restarted_just_before_it_took_the_job(desk: Desk) -> None:
+    """拿走的是新的那一次啟動：視窗正開著."""
+    await desk.sent()
+    desk.instance = SECOND_START
+    await desk.report(entry(OTHER))
+    await desk.report(entry(OTHER))
+    assert desk.state() == "asking"
+
+
 # ---- 結論只定一次 ----
 
 
@@ -475,6 +556,27 @@ async def test_nothing_to_change_counts_once_the_list_agrees(desk: Desk) -> None
     assert (desk.state(), desk.picked()) == ("done", [MIMI])
 
 
+@pytest.mark.parametrize(
+    ("old", "asked"),
+    [
+        (entry(writable=False), PLAIN),
+        (entry(), RUNS),
+        (entry(executable=True), {**RUNS, "python": False}),
+    ],
+)
+async def test_nothing_to_change_with_an_old_list_here(
+    desk: Desk, old: dict[str, Any], asked: dict[str, Any]
+) -> None:
+    """人剛在小幫手放寬，回答比新名單先到：手上比較窄的是舊的，不定案."""
+    await desk.report(old)
+    await desk.sent(adding=False, souls=[], **asked)
+    await desk.answer("no_change")
+    assert desk.state() == "checking"
+    shape = {k: asked[k] for k in ("writable", "executable", "network")}
+    await desk.report(entry(**shape))
+    assert desk.state() == "done"
+
+
 async def test_nothing_to_change_because_it_is_wider(desk: Desk) -> None:
     await desk.sent(writable=False)
     await desk.answer("no_change")
@@ -509,6 +611,15 @@ async def test_the_window_never_gets_an_empty_list(desk: Desk) -> None:
 async def test_unread_projects_are_said(desk: Desk) -> None:
     desk.using = None
     assert (await desk.sent()).args["souls"] == ["讀不到有哪些專案在用", MIMI]
+
+
+async def test_many_projects_do_not_hide_the_souls(desk: Desk) -> None:
+    """小幫手的視窗只列前 10 行."""
+    desk.using = {KEY: [LocalFolderProject(id=str(n), name=f"第 {n} 個") for n in range(12)]}
+    said = (await desk.sent(souls=[MIMI, NONO], project="遊戲")).args["souls"]
+    assert len(said) == 7
+    assert said[-3].startswith("另外 9 個專案")
+    assert said[-2:] == [MIMI, NONO]
 
 
 async def test_long_names_still_fit(desk: Desk) -> None:
@@ -669,7 +780,51 @@ async def test_nothing_is_sent_when_they_cannot_be_taken_off(
     assert (desk.state(), desk.jobs) == (None, [])
 
 
+async def test_pairing_again_while_they_are_taken_off(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """等的時候換了配對：這一份不送給新的那個小幫手."""
+    await desk.souls.add(PERSON, KEY, "ComfyUI", [MIMI, NONO])
+    monkeypatch.setattr(router_module, "verify_origin", lambda _request: None)
+    real = local_workspaces.take_away
+
+    async def slow(*args: Any) -> Any:
+        await router_module.create_pairing(None, ME)  # type: ignore[arg-type]
+        return await real(*args)
+
+    monkeypatch.setattr(local_workspaces, "take_away", slow)
+    with pytest.raises(ToukaException) as caught:
+        await desk.send()
+    assert caught.value.code is ErrorCode.LOCAL_HELPER_PAIRING_CHANGED
+    await desk.poll()
+    assert (desk.state(), desk.jobs) == (None, [])
+
+
 # ---- 等的時候變了 ----
+
+
+async def test_changes_to_other_folders_do_not_matter(desk: Desk) -> None:
+    other = folder_key(OTHER)
+    await desk.souls.add(PERSON, other, "別的", [MIMI, NONO])
+    await desk.sent()
+    await local_folder_settings.take_away(PERSON, other, [MIMI])
+    await desk.souls.drop(PERSON, other, None)
+    await desk.answer()
+    await desk.report(entry(), working=False)
+    await desk.quiet()
+    assert (desk.shown().souls_saved, desk.picked()) == (True, [MIMI])
+
+
+@pytest.mark.parametrize("how", ["taken off", "deleted"])
+async def test_changes_after_it_was_saved_do_not_unsay_it(desk: Desk, how: str) -> None:
+    await desk.done(souls=[MIMI, NONO])
+    if how == "deleted":
+        await desk.souls.forget_soul(AgentIdentity.for_role(NONO, "Owner"))
+    else:
+        await local_folder_settings.take_away(PERSON, KEY, [NONO])
+    await desk.report(entry(), working=False)
+    await desk.quiet()
+    assert (desk.state(), desk.shown().souls_saved, desk.picked()) == ("done", True, [MIMI])
 
 
 async def test_a_soul_deleted_while_waiting(desk: Desk) -> None:
@@ -774,9 +929,10 @@ async def test_another_person_does_not_see_it(desk: Desk) -> None:
 # ---- 存靈魂 ----
 
 
-async def test_a_failed_save_is_said_and_tried_again(
+async def test_a_failed_save_is_said_and_not_tried_again(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """說了沒有存、請人重選：人改挑別的之後，原本勾的不能又冒出來."""
     await desk.sent()
     await desk.answer()
 
@@ -788,9 +944,35 @@ async def test_a_failed_save_is_said_and_tried_again(
         await desk.report(entry(), working=False)
         await desk.quiet()
         assert (desk.state(), desk.shown().souls_saved) == ("done", False)
+    await desk.souls.add(PERSON, KEY, "ComfyUI", [NONO])
     await desk.report(entry(), working=False)
     await desk.quiet()
-    assert (desk.shown().souls_saved, desk.picked()) == (True, [MIMI])
+    assert (desk.shown().souls_saved, desk.picked()) == (False, [NONO])
+
+
+async def test_the_page_is_one_moment(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """讀名單檔的時候小幫手剛好回報：不能說做好了，名單上卻沒有它."""
+    await desk.sent()
+    await desk.answer()
+    loop, real = asyncio.get_running_loop(), local_folder_settings.folder_page
+
+    def slow(*args: Any) -> Any:
+        report = desk.report(entry(), working=False)
+        asyncio.run_coroutine_threadsafe(report, loop).result(5)
+        return real(*args)
+
+    async def nobody(_person: str) -> dict[str, list[LocalFolderProject]]:
+        return {}
+
+    monkeypatch.setattr(router_module, "projects_using", nobody)
+    with monkeypatch.context() as busy:
+        busy.setattr(local_folder_settings, "folder_page", slow)
+        page = await router_module.list_folders(Response(), ME)
+    assert page.workspace is not None
+    assert (page.workspace.state, [one.path for one in page.folders or []]) == ("checking", [OTHER])
+    page = await router_module.list_folders(Response(), ME)
+    assert page.workspace is not None
+    assert (page.workspace.state, [one.path for one in page.folders or []]) == ("done", [PLACE])
 
 
 async def test_the_helper_does_not_wait_for_the_save(

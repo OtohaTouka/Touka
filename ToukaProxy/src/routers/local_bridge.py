@@ -185,8 +185,10 @@ async def list_folders(
     response.headers["Cache-Control"] = _NO_STORE
     bridge, person = get_local_bridge(), admin.agent_id
     listed, version = bridge.folder_list(), bridge.helper_version
+    # 和名單同一刻拿：說「做好了」的時候，這一頁一定有它，之後才讀的名單檔也有靈魂
+    workspace = local_workspaces.progress_for(person)
     page = await asyncio.to_thread(local_folder_settings.folder_page, person, listed, using)
-    page.workspace = local_workspaces.progress_for(person)
+    page.workspace = workspace
     page.sets_workspaces = None if version is None else helper_sets_workspaces(version)
     return page
 

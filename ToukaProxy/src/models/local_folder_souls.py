@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from pathlib import PureWindowsPath
 from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from src.models.local_bridge import (
     MAX_OPEN_NAME_CHARS,
+    MAX_OPEN_PATH_CHARS,
     LocalFolderList,
     LocalFolderSeen,
     LocalWorkspaceRequest,
@@ -103,6 +112,16 @@ class LocalWorkspaceWish(LocalWorkspaceRequest):
     adding: bool
     souls: list[_Soul] = Field(max_length=MAX_SOULS_PER_FOLDER)
     project: str | None = Field(default=None, max_length=MAX_SOUL_CHARS)
+
+    @field_validator("path")
+    @classmethod
+    def _as_the_helper_writes_it(cls, path: str) -> str:
+        """照小幫手的寫法整理，才對得上名單；整理後可能多一個字."""
+        tidy = str(PureWindowsPath(path))
+        if len(tidy) > MAX_OPEN_PATH_CHARS:
+            msg = "the path is too long"
+            raise ValueError(msg)
+        return tidy
 
     @model_validator(mode="after")
     def _only_when_adding(self) -> LocalWorkspaceWish:

@@ -33,6 +33,7 @@ from src.services.local_bridge import (
     CODE_PAIRING_CHANGED,
     CODE_RESULT_UNKNOWN,
     CODE_TIMED_OUT,
+    WORKSPACE_WAIT_SECONDS,
     get_local_bridge,
     workspace_result_from,
     workspace_signer,
@@ -65,7 +66,11 @@ NOTHING_DONE: Final = frozenset({
     "internal", "not_opened", CODE_NO_DECISION,
 })  # fmt: skip
 _FIELDS: Final = tuple(LocalWorkspaceRequest.model_fields)
+_NO_IDEA: Final = LocalWorkspaceResult(status="error", code=CODE_RESULT_UNKNOWN)
 _PROJECT_NAME_CHARS: Final = 80
+# 小幫手的視窗只列前 10 行：專案多的收成一行，才看得到靈魂
+_PROJECTS_SHOWN: Final = 3
+_ALL_YOURS: Final = "的對話（只屬於你的靈魂都用得到）"
 
 
 def _entry(listed: LocalFolderList, key: str) -> LocalFolderSeen | None:
@@ -102,14 +107,14 @@ def _for_the_window(
     souls: Sequence[str],
 ) -> list[str]:
     """小幫手的視窗上「給誰用」：專案的對話也用得到，一起說。空的會變成另一句話，所以一定有一行."""
-    lines = [f"存好之後，專案「{_short(project)}」的對話（只屬於你的靈魂都用得到）"] * bool(project)
+    lines = [f"存好之後，專案「{_short(project)}」{_ALL_YOURS}"] * bool(project)
     if using is None:
         lines.append("讀不到有哪些專案在用")
     else:
-        lines += [
-            f"專案「{_short(one.name)}」的對話（只屬於你的靈魂都用得到）"
-            for one in using.get(key, [])
-        ]
+        names = [_short(one.name) for one in using.get(key, [])]
+        lines += [f"專案「{name}」{_ALL_YOURS}" for name in names[:_PROJECTS_SHOWN]]
+        if len(names) > _PROJECTS_SHOWN:
+            lines.append(f"另外 {len(names) - _PROJECTS_SHOWN} 個專案{_ALL_YOURS}")
     lines = [*lines, *souls] or ["還沒選：同意之後，誰都還不能用"]
     return [shown_safely(line, MAX_SOUL_CHARS) for line in lines[:MAX_SOULS_PER_FOLDER]]
 
@@ -132,10 +137,8 @@ async def ask_helper(admin: AgentIdentity, body: LocalWorkspaceWish) -> LocalWor
     # 從這裡到登記好都沒有 await：中間不會換配對，也不會有另一件登記進來
     record, person = pairing_of(admin), admin.agent_id
     wishes, bridge = get_local_workspace_wishes(), get_local_bridge()
-    # 照小幫手的寫法整理，才對得上名單
-    path = str(PureWindowsPath(body.path))
-    asked = LocalWorkspaceRequest(**{**body.model_dump(include=set(_FIELDS)), "path": path})
-    souls = tuple(dict.fromkeys(body.souls))
+    asked = LocalWorkspaceRequest(**body.model_dump(include=set(_FIELDS)))
+    path, souls = asked.path, tuple(dict.fromkeys(body.souls))
     wish = Wish(
         ticket=secrets.token_urlsafe(16), person=person, generation=record.generation,
         key=folder_key(path), name=PureWindowsPath(path).name or path, asked=asked,
@@ -165,13 +168,13 @@ async def ask_helper(admin: AgentIdentity, body: LocalWorkspaceWish) -> LocalWor
 
 
 async def _wait_for_the_answer(wish: Wish, key: bytes, args: dict[str, object]) -> None:
-    sign = workspace_signer(key, args)
+    sign, clock = workspace_signer(key, args), get_local_workspace_wishes().clock
 
     def signer(job_id: str) -> LocalDecision:
-        wish.job = job_id
+        wish.job, wish.window_until = job_id, clock() + WORKSPACE_WAIT_SECONDS
         return sign(job_id)
 
-    answer = LocalWorkspaceResult(status="error", code=CODE_RESULT_UNKNOWN)
+    answer = _NO_IDEA
     try:
         answer = workspace_result_from(
             await get_local_bridge().submit(
@@ -179,7 +182,7 @@ async def _wait_for_the_answer(wish: Wish, key: bytes, args: dict[str, object]) 
             )
         )
     finally:  # 出了錯也要有結果，不然之後的都送不出去
-        wish.answer, wish.heard_at = answer, get_local_workspace_wishes().clock()
+        wish.answer, wish.heard_at = answer, clock()
         _settle(wish)
 
 
@@ -189,9 +192,15 @@ def note_report() -> None:
     wish = wishes.current
     if wish is None:
         return
-    working = get_local_bridge().workspace_seen(wish.job)
+    bridge = get_local_bridge()
+    working = bridge.workspace_seen(wish.job)
     if working or (working is False and not wish.seen):
         wish.seen, wish.heard_at = True, wishes.clock()
+    start = bridge.helper_start
+    wish.start = wish.start or start
+    if start not in (None, wish.start):
+        # 重開過，視窗沒了。人可能剛按過，所以是不確定；不用等到期限才能再送
+        wish.window_until, wish.answer = 0.0, wish.answer or _NO_IDEA
     _settle(wish)
 
 
@@ -210,7 +219,7 @@ def _shown(wish: Wish) -> LocalWorkspaceProgress:
         id=wish.key,
         name=wish.name,
         adding=wish.adding,
-        souls_saved=(False if wish.lost else wish.saved) if state == "done" else None,
+        souls_saved=wish.saved if state == "done" else None,
     )
 
 
@@ -224,8 +233,7 @@ def _settle(wish: Wish) -> None:
         if wish.ended is None:
             return
         wish.heard_at = wishes.clock()
-    over = wish.lost or wish.saving or wish.saved or wish.give_up
-    if wish.ended[0] == "done" and wish.souls and not over:
+    if wish.ended[0] == "done" and wish.souls and not wish.saving and wish.saved is None:
         wish.saving = True
         spawn_logged(_save_souls(wish), name=SAVING)
 
@@ -238,8 +246,9 @@ def _outcome(wish: Wish) -> tuple[Literal["done", "not_done"], str | None] | Non
     listed = bridge.folder_list()
     entry = _entry(listed, wish.key)
     if answer is not None and answer.status == "no_change":
-        # 小幫手的名單上已經有、不比要求的窄；這裡的名單可能還沒跟上
-        same, code = None if entry is None else _same(entry, wish.asked), "no_change"
+        # 小幫手的名單上已經有、不比要求的窄；這裡看到的比較窄，就是還沒跟上
+        behind = entry is None or _narrower(entry, wish.asked)
+        same, code = None if behind else _same(entry, wish.asked), "no_change"
     elif bridge.workspace_seen(wish.job) is not False:
         return None
     elif entry is None:
@@ -249,6 +258,14 @@ def _outcome(wish: Wish) -> tuple[Literal["done", "not_done"], str | None] | Non
     if same is None:
         return None
     return ("done", None) if same else ("not_done", code)
+
+
+def _narrower(entry: LocalFolderSeen, asked: LocalWorkspaceRequest) -> bool:
+    return (
+        (asked.writable and not entry.writable)
+        or (asked.executable and not entry.executable)
+        or (asked.network and entry.network is False)
+    )
 
 
 def _same(entry: LocalFolderSeen, asked: LocalWorkspaceRequest) -> bool | None:
@@ -270,12 +287,11 @@ async def _save_souls(wish: Wish) -> None:
         if not same or wish.lost or get_local_workspace_wishes().current is not wish:
             raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
 
+    saved = False
     try:
         await let_use(wish.person, wish.key, list(wish.souls), still_wanted)
-        wish.saved = True
+        saved = True
     except ToukaException as exc:
-        # 磁碟、等不到鎖的，下一次回報再試
-        wish.saved, wish.give_up = False, exc.code is not ErrorCode.LOCAL_HELPER_SOULS_NOT_SAVED
         logger.warning("The souls picked for a new workspace were not saved: %s", exc.code.value)
     finally:
-        wish.saving = False
+        wish.saved, wish.saving = saved, False
