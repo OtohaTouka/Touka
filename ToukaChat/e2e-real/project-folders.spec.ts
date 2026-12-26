@@ -2,7 +2,7 @@ import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { newSoulAccount, PASSWORD } from "./lib/activity";
 import { adminLogin, createSoul, latestSessionId, localFolders, savedMessages } from "./lib/api";
-import { ENV_SANDBOX_ROOT, FAKE_TEXT_REPLY, localReadRequest } from "./lib/constants";
+import { ENV_SANDBOX_ROOT, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, localReadRequest } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import { FakeHelper, newNonce, pairAndConnect } from "./lib/fake_helper";
 import { composer, loginInBrowser, openChat, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
@@ -38,6 +38,11 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
   const helper = new FakeHelper(request, token, key);
   const card = page.locator(".group").filter({ has: page.getByRole("heading", { name: NAME }) });
   const edit = () => page.getByRole("button", { name: `編輯專案 ${NAME}` });
+  // 畫面只畫看得到的那幾則，從存檔數
+  const answered = async (count: number) => {
+    const chat = await latestSessionId(admin);
+    await expect.poll(async () => (await savedMessages(admin, chat)).filter((one) => one.role === "assistant").length).toBe(count);
+  };
   try {
     await helper.open([open("ComfyUI", true), open("models", false)]);
     await helper.report();
@@ -90,7 +95,7 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     expect(await told(page, localReadRequest("ComfyUI/main.py"))).toMatch(looks);
     await expect.poll(async () => (await modelCalls()).some((one) => one.lastText.includes("FROM_THE_FOLDER"))).toBe(true);
     expect(helper.jobs.map(({ action, args }) => ({ action, args }))).toEqual([{ action: "read", args: { path: "ComfyUI/main.py" } }]);
-    await expect(page.getByText(FAKE_TEXT_REPLY)).toHaveCount(2);
+    await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
     await shot(page, info, "looked");
 
     await composer(page).pressSequentially("看 @notes.md");
@@ -99,7 +104,7 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     await resetRecorders();
     await composer(page).press("Enter"); // 說明開著也送得出去
     await expect(page.getByText(`沒有附上：notes.md。${NO_MENTION}`)).toBeVisible();
-    await expect(page.getByText(FAKE_TEXT_REPLY)).toHaveCount(3);
+    await answered(3);
     expect((await modelCalls()).filter((one) => !one.reviewer)[0].lastText).not.toContain("[Attached file:");
 
     await openProjects(page);
@@ -113,8 +118,7 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     await expect(card).toContainText("project-folders");
     await page.locator('aside [role="treeitem"][aria-current]').click();
     expect(await told(page, "現在還用得到嗎？")).not.toContain("<local_folders>");
-    const chat = await latestSessionId(admin); // 畫面只畫看得到的那幾則，從存檔數
-    await expect.poll(async () => (await savedMessages(admin, chat)).filter((one) => one.role === "assistant").length).toBe(4);
+    await answered(4);
 
     await openProjects(page);
     await card.hover();
