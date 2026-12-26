@@ -176,6 +176,15 @@ class MemoryConversationsInput(PublicToolInput):
             "省略＝目前查得到的全部來源（結果開頭會寫實際查了哪些）"
         ),
     )
+    message_ref: str | None = Field(
+        None,
+        min_length=1,
+        description=(
+            "讀一則的全文：查到的訊息太長時只列開頭、附 message_ref，照抄過來就讀那一則；"
+            "只能再給 part 與 source，不能加其他篩選"
+        ),
+    )
+    part: int = Field(1, ge=1, description="配 message_ref：太長的分段讀，這是第幾段")
 
     @field_validator("date_start", "date_end")
     @classmethod
@@ -188,6 +197,19 @@ class MemoryConversationsInput(PublicToolInput):
         """A reversed range is an error, never "no filter"."""
         if self.date_start and self.date_end and self.date_start > self.date_end:
             raise PydanticCustomError("date_range", "date_start is after date_end")
+        return self
+
+    @model_validator(mode="after")
+    def require_search_or_read(self) -> MemoryConversationsInput:
+        """A search, or one message by its ref: fields of the other mode are never ignored."""
+        fields = type(self).model_fields
+        given = {name for name in fields if getattr(self, name) != fields[name].default}
+        if self.message_ref is None and self.part != 1:
+            raise PydanticCustomError("part_needs_message_ref", "part only applies to message_ref")
+        if self.message_ref is not None and given - {"action", "message_ref", "part", "source"}:
+            raise PydanticCustomError(
+                "message_ref_takes_no_filters", "message_ref only goes with part and source"
+            )
         return self
 
 

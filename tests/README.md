@@ -276,6 +276,7 @@ tests/
 | `unit/test_ui_conversations_reader.py` | 目前祖先鏈／內節點／null、壞 JSON／樹／鏈、文字白名單、助理與作者說明、完整內容與字面 LIKE／ASCII 語意、台北日界、秒／毫秒／未知時間、缺表／marker 不初始化。 |
 | `unit/test_conversations_merge.py` | 來源交錯與非零 offset／末頁、完整排序鍵、合併查詢時聊天對話已有的同一則不從舊對話庫再算（列表、總數、未知時間數；只查舊對話庫照列；同編號不同對話不排除；去重後換頁每頁總數一致、每一則只出現一次，ADR-0305）、其他不去重、legacy 異常時間、單邊失敗不回部分結果、歷史界線與預覽截斷、極大 offset 回空頁不溢位。 |
 | `unit/test_conversations_sources_contract.py` | ui／legacy／all／省略／null 選來源、壞參數與 both 拒絕、欄位及分頁上限不變、驗證錯誤指出欄位、role 說明不宣稱作者。 |
+| `unit/test_conversations_read_message.py` | 查到的一則讀全文（`message_ref`、`part`）：兩個來源分段接起來一字不差（中文、表情符號、換行、段界）、搜尋結果除了編號與提示不變、同編號訊息與文字不同的版本各有編號、歸檔後照樣讀得到（含另存成 `~v` 版本列的）而改過就讀不到、舊對話庫只交出那一則、第 2 段起提醒可能是附件、每一種查不到的情形讀全文也是同一句、不能查的人與無痕得到同樣的拒絕、界線標記中和與結果上限、讀到的舊話不是使用者原意、兩個庫都不寫（舊對話庫唯讀開啟）、矛盾的參數被拒。 |
 | `unit/test_conversations_resource_seam.py` | 真 reader 綁定／未綁定、原 identity 與完整參數透傳、只見 SELECT 與普通交易、缺庫空頁與無效資料庫錯誤分開。 |
 | `support/conversation_search.py` | 合成樹、真雙庫 fixture、Proxy 閘道與結果斷言、SQL／legacy 查詢觀察；無獨立測試。 |
 | `support/session_db.py` | （ADR-0340 E3）`empty_session_db`：`tmp_path` 裡表都建好、沒有資料的對話資料庫。Auto 審查員放行後會查這一輪的專案、讀不到就轉人，會經過審查員放行的測試檔用它，不靠測試先後順序（`test_approval_wording.py`、`test_auto_review_execution_security.py`、`test_hook_wiring_security.py`、`test_ide_human_approval_security.py`、`test_tool_approval_exits.py`）。C4（ADR-0370）起審批卡核准那一刻也讀這一輪的專案、讀不到就作廢，跳卡並核准的測試檔也用它（`test_approval_card_fields_security.py`、`test_approval_stats_recording.py`、`test_evolution_deploy_approval.py`、`test_ext_review_fixes.py`、`test_floor_executor_wiring_security.py`、`test_hard_floor_security.py`、`test_hitl_broker_executor.py`、`test_hook_tool_events_security.py`、`test_isolation_unavailable_fail_closed_security.py`、`test_local_execution_security.py`、`test_local_files_mode_approval.py`、`test_review_awaiting_human_security.py`、`test_review_command_approval_security.py`、`test_tool_info_and_other_paths.py`、`test_unisolated_card_completeness_security.py`，以及 C4 的三個新測試檔）；無獨立測試。 |
@@ -1755,6 +1756,7 @@ python scripts/guard_all.py
 | `e2e-real/model-switch.spec.ts` ⭐ | 實際驗證：和靈魂聊過的對話換成一般模型，下一則就不帶靈魂的人設；家對話選別的模型只跳說明，照樣能聊 |
 | `src/lib/__tests__/mentions.test.ts`、`src/components/ui/__tests__/MentionInput.test.tsx` | ADR-0363 PR 6：`@檔案` 的寫法、個數、附不了時怎麼說；選單什麼時候去讀清單、沒有符合的項目時 Enter 照常送出 |
 | `e2e-real/web-fetch.spec.ts` ⭐ | ADR-0363 PR 5 實際驗證：使用者寫過的網址才去抓，靈魂自己拼的被拒絕；勾了 `research` 就有 `web_fetch` |
+| `e2e-real/read-old-message.spec.ts` ⭐ | ADR-0277（2026-12-26 修訂）實際驗證：在一段對話寫了超過 2 萬字的訊息，另開一段新對話請同一個靈魂找回來；查到的那一列只有開頭和編號，照編號讀兩段，接起來和原文一字不差、包在歷史資料界線裡；同一個人的另一個靈魂拿同一個編號讀不到 |
 | `e2e-real/shared-conversation-project.spec.ts` ⭐ | ADR-0377 實際驗證：兩個一般帳號共同擁有一個靈魂、一段對話綁甲的專案；甲那一輪讀得到專案的檔，乙接著聊時工具說是別人的專案、拿不到內容，畫面看得出來；甲再聊一次照樣讀得到 |
 | `e2e-real/project-rules.spec.ts` ⭐ | ADR-0363 PR 4 實際驗證：專案根的 `AGENTS.md` 第一次請求就有；子資料夾那份等靈魂讀了裡面的檔才有 |
 | `e2e-real/project-on-computer.spec.ts` ⭐ | ADR-0378 實際驗證：專案的資料夾在使用者電腦上時，靈魂一開始就知道；指令與專案檔案直接說原因、不跳審批卡、不改在別的地方做 |

@@ -16,7 +16,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_server.config_utils import get_current_epoch
-from memory_server.models.conversation_search import ConversationPage, ConversationRow
+from memory_server.models.conversation_search import (
+    ConversationPage,
+    ConversationRow,
+    conversation_ref,
+)
 from memory_server.utils.legacy_time import to_epoch_ms
 
 if TYPE_CHECKING:
@@ -63,11 +67,13 @@ _SEARCH_NORMALIZED = """
         SELECT id, session_id, role, content, to_epoch_ms(timestamp) AS timestamp FROM messages
     )
 """
-# 最後一個條件排除聊天對話裡已有的同一則（所屬對話＋訊息編號；一個 JSON 陣列參數，禁令 24）
+# 第三個條件排除聊天對話裡已有的同一則（所屬對話＋訊息編號；一個 JSON 陣列參數，禁令 24）；
+# 最後一個只在讀一則的全文時有值
 _SEARCH_MATCH = """
     FROM normalized_messages m LEFT JOIN sessions s ON s.id = m.session_id
     WHERE (? = '' OR m.content LIKE ? ESCAPE '\\') AND (? IS NULL OR m.role = ?)
       AND (m.session_id || char(31) || m.id) NOT IN (SELECT value FROM json_each(?))
+      AND (? IS NULL OR conversation_ref(m.session_id, m.id, m.role, m.content) = ?)
 """
 _SEARCH_FROM = (
     _SEARCH_MATCH
@@ -338,6 +344,7 @@ class LegacyStore:
         offset: int = 0,
         oldest_first: bool = False,
         exclude_keys: Collection[str] = (),
+        ref: str | None = None,
     ) -> ConversationPage:
         """搜尋舊對話：回總數、這一頁與未知時間數；每列帶所屬對話的標題.
 
@@ -345,18 +352,19 @@ class LegacyStore:
         只讀：沒有資料庫回空頁、不建檔；以唯讀模式開啟；讀取失敗往上拋。
         時間是毫秒（含頭含尾）；同時間的列再依訊息 ID 排，翻頁才不會重複或漏掉。
         ``exclude_keys``（``conversation_key``）：聊天對話裡已有的同一則，總數、未知時間數與這一頁
-        都不算（合併查詢去重，ADR-0305）。
+        都不算（合併查詢去重，ADR-0305）。``ref``（``conversation_ref``）：只留這一則。
         """
         if not self._db_exists():
             return ConversationPage(0, [])
         pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        matching = (query, pattern, role, role, json.dumps(sorted(exclude_keys)))
+        matching = (query, pattern, role, role, json.dumps(sorted(exclude_keys)), ref, ref)
         where = (*matching, date_start, date_start, date_end, date_end)
         page_sql = _SEARCH_OLDEST if oldest_first else _SEARCH_NEWEST
         uri = Path(self.db_path).resolve().as_uri() + "?mode=ro"
         with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn, conn:
             conn.row_factory = sqlite3.Row
             conn.create_function("to_epoch_ms", 1, to_epoch_ms, deterministic=True)
+            conn.create_function("conversation_ref", 4, conversation_ref, deterministic=True)
             conn.execute("BEGIN")
             total = conn.execute(_SEARCH_COUNT, where).fetchone()[0]
             unknown = conn.execute(_SEARCH_UNKNOWN, matching).fetchone()[0]
