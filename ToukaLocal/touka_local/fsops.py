@@ -23,7 +23,7 @@ _READ_BYTES: Final = 1024**2
 # 附加的紀錄一行最長多少：指令與輸入內容 16 KiB，跳脫後最多三倍，加上路徑
 _LONGEST_LINE: Final = 256 * 1024
 # 雲端佔位檔：內容不在這台電腦上，一碰就開始下載
-_PLACEHOLDER_ATTRIBUTES: Final = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000
+PLACEHOLDER_ATTRIBUTES: Final = stat.FILE_ATTRIBUTE_OFFLINE | 0x40000 | 0x400000
 
 
 @dataclass(frozen=True)
@@ -39,8 +39,8 @@ class EntryInfo:
     links: int = 1
 
 
-class ReadFs(Protocol):
-    """走訪用的唯讀檔案操作（ADR-0353 PR 4e）。"""
+class LookFs(Protocol):
+    """看一個資料夾要用到的。"""
 
     def lstat(self, path: str) -> EntryInfo | None:
         """目標不存在時回傳 None，不跟隨連結。"""
@@ -50,6 +50,10 @@ class ReadFs(Protocol):
 
     def read(self, path: str, limit: int) -> bytes:
         """讀檔案開頭。"""
+
+
+class ReadFs(LookFs, Protocol):
+    """走訪用的唯讀檔案操作（ADR-0353 PR 4e）。"""
 
     def digest(self, path: str, size: int, beat: Callable[[], None]) -> str:
         """開頭這麼多的 SHA-256。一段一段讀，每一段之前叫 ``beat``（可以丟例外停下來）。"""
@@ -90,7 +94,7 @@ class RealFs:
             size=result.st_size,
             mtime_ns=result.st_mtime_ns,
             is_reparse=bool(
-                attributes & (stat.FILE_ATTRIBUTE_REPARSE_POINT | _PLACEHOLDER_ATTRIBUTES)
+                attributes & (stat.FILE_ATTRIBUTE_REPARSE_POINT | PLACEHOLDER_ATTRIBUTES)
             )
             or stat.S_ISLNK(result.st_mode),
             is_hidden=bool(attributes & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM)),

@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+from functools import partial
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
@@ -18,7 +19,7 @@ from touka_local import __version__, versions, winapi
 from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
 from touka_local.cage_api import WindowsCageApi
 from touka_local.cage_boot import PYTHON_PATCH
-from touka_local.cage_files import look_inside
+from touka_local.cage_files import look_at, look_inside
 from touka_local.cage_folder import SharedFolder, place_to_run
 from touka_local.cage_launch import Desks, Launcher
 from touka_local.cage_launch_api import WindowsLaunchApi
@@ -1873,6 +1874,7 @@ def main() -> int:
         trash=winapi.RecycleBin(),
         clock=time.monotonic,
         journal_dir=helper_dir / "journal",
+        look=partial(look_at, cage_api),
     )
     gate = ApprovalGate(clock=time.monotonic)
     client = _make_client(settings, switches.decision_key())

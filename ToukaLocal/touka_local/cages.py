@@ -265,7 +265,7 @@ class CageKeeper:
         with self._api.open_item(cage.path, HOLD) as root:
             # 磁碟上的寫法（大小寫）可能和人選的不同，往下都用它
             folder = root.final
-            if not _same_folder(root, cage) or not same_path(folder, cage.path):
+            if not same_folder(root, cage) or not same_path(folder, cage.path):
                 raise Refused("scan_changed")
             lock_folder(self._api, folder, table, done)
             check = item_check(self._api, table.owner, table)
@@ -359,7 +359,7 @@ class CageKeeper:
         if self._release(cage):
             with self._api.open_item(cage.path, HOLD) as root:
                 # 上一個把手已經關了：中間被換成別的資料夾就不整理
-                if _same_folder(root, cage):
+                if same_folder(root, cage):
                     opened = self._opened(cage)
                     left, count = tidy_folder(self._api, root.final, opened, self._closed)
         if cage.left_count > 0 and count != WHOLE_FOLDER:
@@ -378,7 +378,7 @@ class CageKeeper:
         try:
             with self._api.open_item(cage.path, CHANGE) as root:
                 mine = {self._opened(cage).root, self._closed.root}
-                if not _same_folder(root, cage) or root.permissions() not in mine:
+                if not same_folder(root, cage) or root.permissions() not in mine:
                     return False
                 root.set_permissions(self._closed.root)
                 return not root.tag & NAME_SURROGATE
@@ -386,7 +386,8 @@ class CageKeeper:
             return False
 
 
-def _same_folder(root: Item, cage: Cage) -> bool:
+def same_folder(root: Item, cage: Cage) -> bool:
+    """打開的就是這個籠子的那個資料夾，不是換過的。"""
     return (root.volume, root.file) == (cage.volume, cage.file)
 
 
@@ -397,7 +398,7 @@ def cage_is_ready(api: CageApi, user: str) -> Callable[[Cage], bool]:
         table = permission_table(user, cage.name, api.canonical)
         try:
             with api.open_item(cage.path, LOOK) as root:
-                same = _same_folder(root, cage) and not root.tag
+                same = same_folder(root, cage) and not root.tag
                 return same and root.permissions() == table.root
         except OSError:
             return False

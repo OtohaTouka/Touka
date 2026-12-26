@@ -14,3 +14,7 @@ class Refused(Exception):
 
 class InUse(OSError):
     """別的程式正占著這一項（例如開著準備寫）。"""
+
+
+class Linked(OSError):
+    """這一項是連結，或路上經過連結：不走過去。"""

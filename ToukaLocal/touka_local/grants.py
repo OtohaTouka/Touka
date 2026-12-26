@@ -1,7 +1,8 @@
 """開放名單（ADR-0312）：使用者在這台電腦上開放了哪些資料夾，每次使用都重新核對。
 
 ADR-0353 PR 3b 起多一種「可以跑程式」：只能在小幫手的視窗開放（主視窗，或 ADR-0383 的同意視窗），
-檔案工具看不到（``find``、``usable`` 排除），Touka 與主視窗收回時整筆拿掉，並記成曾經可以跑程式。
+檔案工具只能看（``find``、``usable`` 要說 ``look`` 才找得到，決定 6 的修訂），Touka 與主視窗收回時
+整筆拿掉，並記成曾經可以跑程式。
 4b 起每一個配一個籠子，籠子的紀錄和名單在同一個檔、一次寫完；開放與收回的順序在 ``cages.py``。
 ADR-0382 起每一個另外記能不能上網；打開只有 ``widen`` 與 ``cages.py`` 的 ``open_executable``。
 """
@@ -349,20 +350,23 @@ class GrantBook:
         now = self._list
         return now.revision, [(grant, self._is_usable(grant)) for grant in now.grants]
 
-    def usable(self) -> list[Grant]:
-        """檔案工具現在可以用的；可以跑程式的資料夾不給檔案工具（ADR-0353 PR 3b）。"""
-        return [g for g in self.grants() if not g.executable and self._is_usable(g)]
+    def usable(self, *, look: bool = False) -> list[Grant]:
+        """檔案工具現在可以用的；可以跑程式的資料夾只有在只是看（``look``）的時候才算。"""
+        return [g for g in self.grants() if (look or not g.executable) and self._is_usable(g)]
 
     def paused_names(self) -> list[str]:
         """名單上有、但現在不合規則的。"""
         return [grant.name for grant in self.grants() if not self._is_usable(grant)]
 
-    def find(self, name: str) -> Grant | None:
-        """給檔案工具用名稱找開放的資料夾，不分大小寫；不合規則或可以跑程式的當作沒有。"""
+    def find(self, name: str, *, look: bool = False) -> Grant | None:
+        """給檔案工具用名稱找開放的資料夾，不分大小寫；不合規則的當作沒有。
+
+        可以跑程式的也當作沒有，除非只是要看（``look``）：會改東西的動作就算忘了檢查，也找不到它。
+        """
         key = name.casefold()
         for grant in self.grants():
             if grant.name.casefold() == key:
-                usable = not grant.executable and self._is_usable(grant)
+                usable = (look or not grant.executable) and self._is_usable(grant)
                 return grant if usable else None
         return None
 
@@ -658,7 +662,12 @@ class GrantBook:
 
     def cage_at(self, path: str) -> str | None:
         """這個可以跑程式的資料夾現在用的籠子（名稱）。"""
-        return next((cage.name for cage in self._open_at(path)), None)
+        cage = self.cage_of(path)
+        return None if cage is None else cage.name
+
+    def cage_of(self, path: str) -> Cage | None:
+        """這個可以跑程式的資料夾現在用的籠子。"""
+        return next(iter(self._open_at(path)), None)
 
     def _may_run(self) -> list[str]:
         """可以跑的籠子：名單上有、能用，而且不在容器碰得到的地方。只看記憶體。"""

@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import ctypes
 import os
+import struct
 from contextlib import contextmanager
 from ctypes import wintypes
 from itertools import islice
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local.cage_folder import CHANGE, CHECK, HOLD, LOOK, READ
-from touka_local.errors import InUse
+from touka_local.cage_folder import CHANGE, CHECK, HOLD, LOOK, PEEK, READ
+from touka_local.errors import InUse, Linked
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -33,11 +34,15 @@ _ITSELF: Final = 0x00200000
 # 一段一段讀的把手：少了這個選項或這個權利，讀的時候會錯誤 87（2026-12-20 實測）
 _READ_IN_ORDER: Final = 0x00000020
 SYNCHRONIZE: Final = 0x00100000
+# 別的程式拿著不回應（oplock）時馬上回，不等它放手
+_NO_WAIT: Final = 0x00000100
 _LOOK: Final = READ_CONTROL | FILE_READ_ATTRIBUTES
 # 打開方式 →（要求的權限、准別人同時做什麼、選項）。沒有一種要求寫內容
 OPEN_MODES: Final = {
-    # 只看編號與權限：不碰內容，別人拿著這個資料夾不放也不會讓它停在那裡等（主視窗會叫）
-    LOOK: (_LOOK, _SHARE_ALL, _ITSELF),
+    # 只看狀態：再多要任何一個權利（連看權限也是），別人拿著不回應時就會等（2026-12-26 實測）
+    PEEK: (FILE_READ_ATTRIBUTES, _SHARE_ALL, _ITSELF),
+    # 看編號與權限：不碰內容，別人拿著不放也不會讓它停在那裡等（主視窗會叫）
+    LOOK: (_LOOK, _SHARE_ALL, _ITSELF | _NO_WAIT),
     # 拿著根目錄：整段期間它和上層都改不了名
     HOLD: (_LOOK | FILE_READ_DATA, SHARE_READ | SHARE_WRITE, _ITSELF),
     # 核對：不准別人同時開著寫，有人先開著就會失敗
@@ -47,22 +52,36 @@ OPEN_MODES: Final = {
     READ: (
         FILE_READ_ATTRIBUTES | FILE_READ_DATA | SYNCHRONIZE,
         _SHARE_ALL,
-        _ITSELF | _READ_IN_ORDER,
+        _ITSELF | _READ_IN_ORDER | _NO_WAIT,
     ),
 }
 _CASE_INSENSITIVE: Final = 0x40
+# 路上碰到連結就停，不走過去（OBJ_DONT_REPARSE）
+_STOP_AT_LINKS: Final = 0x1000
 _OWNER: Final = 0x00000001
 _OWNER_AND_DACL: Final = _OWNER | 0x00000004
 DACL_SECURITY_INFORMATION: Final = 0x00000004
 _FILE_ATTRIBUTE_DIRECTORY: Final = 0x0010
 _FILE_ATTRIBUTE_REPARSE_POINT: Final = 0x0400
 _FILE_ATTRIBUTE_TAG_INFO: Final = 9
+# FILE_ID_BOTH_DIR_INFO：從頭列、接著列；名稱的長度與名稱在哪裡
+_NAMES_FROM_START: Final = 11
+_NAMES_NEXT: Final = 10
+_NAME_LENGTH_AT: Final = 60
+_NAME_AT: Final = 104
+_NAMES_WORDS: Final = 8192
+_ERROR_NO_MORE_FILES: Final = 18
 _SDDL_REVISION: Final = 1
 # 代替轉不成文字的權限表：和哪一張都不相同，也看不出給了誰
 _UNREADABLE_TABLE: Final = "D:(?)"
 _ERROR_SHARING_VIOLATION: Final = 32
+_ERROR_LOCK_VIOLATION: Final = 33
 # 正在刪、但還有人開著：換成一般的錯誤碼會變成「拒絕存取」，和真的沒權限分不出來
 _DELETE_PENDING: Final = 0xC0000056
+# 打開了，但拿著它的程式還沒回應
+_NOT_ANSWERED: Final = 0x00000108
+# 路上經過連結：碰到就停、是別種標籤、拿著的資料夾自己變成連結
+_ON_A_LINK: Final = frozenset({0xC000050B, 0xC0000279, 0xC0000280})
 _LONG_PREFIX: Final = "\\\\?\\"
 _NT_PREFIX: Final = "\\??\\"
 _MAX_NAME_BYTES: Final = 0xFFFE
@@ -120,6 +139,21 @@ def check(ok: object, what: str) -> None:
 def declare(function: Any, result: Any, *arguments: Any) -> None:
     """宣告一個系統呼叫的型別。"""
     function.argtypes, function.restype = arguments, result
+
+
+def _names_in(block: bytes) -> Iterator[str]:
+    """一塊清單裡的名稱，不含自己與上一層。"""
+    at = 0
+    while True:
+        (following,) = struct.unpack_from("<I", block, at)
+        (length,) = struct.unpack_from("<I", block, at + _NAME_LENGTH_AT)
+        start = at + _NAME_AT
+        name = block[start : start + length].decode("utf-16-le", "surrogatepass")
+        if name not in {".", ".."}:
+            yield name
+        if not following:
+            return
+        at += following
 
 
 class WindowsCageApi:
@@ -186,28 +220,41 @@ class WindowsCageApi:
     # --- 一項 ---
 
     @contextmanager
-    def open_item(self, path: str, how: str) -> Iterator[WindowsItem]:
+    def open_item(
+        self, path: str, how: str, inside: WindowsItem | None = None
+    ) -> Iterator[WindowsItem]:
         """打開一項，不跟隨連結；別人占著丟 ``InUse``。
 
+        ``inside`` 是開著的資料夾：從它往下找 ``path``（相對的，空的是它自己），路上碰到連結就停，丟
+        ``Linked``。用完整路徑找的話，中間換成連結會走到別的地方去。
         不用 ``CreateFileW``：它一定會多要一個「等候」的權利。籠子建東西時可以不把使用者寫進權限表，
         擁有者這時只剩看權限與改權限，多要的那一個就會讓它打不開、整理不到。
         """
         kernel32, ntdll = self.kernel32, self.ntdll
         access, share, options = OPEN_MODES[how]
-        size = len((_NT_PREFIX + path).encode("utf-16-le", "surrogatepass"))
+        written = path if inside else _NT_PREFIX + path
+        size = len(written.encode("utf-16-le", "surrogatepass"))
         if size > _MAX_NAME_BYTES:
             # 不用 WinError：這個代碼會變成「找不到」，被當成剛好不見了
             raise OSError(_ERROR_NAME_TOO_LONG, "the path is too long")
-        name = _UnicodeString(size, size, _NT_PREFIX + path)
+        name = _UnicodeString(size, size, written)
         wanted = _ObjectAttributes(
-            ctypes.sizeof(_ObjectAttributes), None, ctypes.pointer(name), _CASE_INSENSITIVE
+            ctypes.sizeof(_ObjectAttributes),
+            inside.handle if inside else None,
+            ctypes.pointer(name),
+            _CASE_INSENSITIVE | (_STOP_AT_LINKS if inside else 0),
         )
         handle, outcome = wintypes.HANDLE(), (ctypes.c_void_p * 2)()
         status = ntdll.NtOpenFile(
             ctypes.byref(handle), access, ctypes.byref(wanted), outcome, share, options
         )
+        if status == _NOT_ANSWERED:
+            kernel32.CloseHandle(handle)
+            raise InUse(_ERROR_SHARING_VIOLATION, path)
         if status & _HRESULT_MASK == _DELETE_PENDING:
             raise FileNotFoundError(path)
+        if status & _HRESULT_MASK in _ON_A_LINK:
+            raise Linked(ntdll.RtlNtStatusToDosError(status), path)
         if status < 0:
             code = ntdll.RtlNtStatusToDosError(status)
             raise InUse(code, path) if code == _ERROR_SHARING_VIOLATION else ctypes.WinError(code)
@@ -264,8 +311,9 @@ class WindowsItem:
     def __init__(self, api: WindowsCageApi, handle: int) -> None:
         """讀種類、編號與最終路徑。"""
         self._api = api
-        self._handle = handle
+        self.handle = handle
         kernel32, found, tag = api.kernel32, self._information(), _TagInformation()
+        self.attributes = int(found.dwFileAttributes)
         self.is_dir = bool(found.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY)
         self.volume = int(found.dwVolumeSerialNumber)
         self.file = int(found.nFileIndexHigh) << 32 | int(found.nFileIndexLow)
@@ -282,16 +330,33 @@ class WindowsItem:
 
     def _information(self) -> _FileInformation:
         kernel32, found = self._api.kernel32, _FileInformation()
-        done = kernel32.GetFileInformationByHandle(self._handle, ctypes.byref(found))
+        done = kernel32.GetFileInformationByHandle(self.handle, ctypes.byref(found))
         check(done, "information")
         return found
 
     def read(self, count: int) -> bytes:
-        """接著讀下一段。"""
+        """接著讀下一段；別人鎖住這一段的話丟 ``InUse``。"""
         kernel32, buffer = self._api.kernel32, ctypes.create_string_buffer(count)
         got = wintypes.DWORD()
-        check(kernel32.ReadFile(self._handle, buffer, count, ctypes.byref(got), None), "read")
+        done = kernel32.ReadFile(self.handle, buffer, count, ctypes.byref(got), None)
+        if not done and ctypes.get_last_error() == _ERROR_LOCK_VIOLATION:
+            raise InUse(_ERROR_LOCK_VIOLATION, "read")
+        check(done, "read")
         return buffer.raw[: got.value]
+
+    def names(self, limit: int) -> list[str]:
+        """資料夾裡的名稱，從這個把手列：之後路徑換成別的，列到的還是它。每次都從頭列。"""
+        kernel32, block = self._api.kernel32, (ctypes.c_uint64 * _NAMES_WORDS)()
+        found: list[str] = []
+        what, size = _NAMES_FROM_START, ctypes.sizeof(block)
+        while len(found) < limit:
+            if not kernel32.GetFileInformationByHandleEx(self.handle, what, block, size):
+                # 只有這個是列完了；別的當成列完的話，會少一截又看不出來
+                check(ctypes.get_last_error() == _ERROR_NO_MORE_FILES, "names")
+                break
+            found += _names_in(bytes(block))
+            what = _NAMES_NEXT
+        return found[:limit]
 
     def links(self) -> int:
         """現在的硬連結數。"""
@@ -304,7 +369,7 @@ class WindowsItem:
         for size in (4096, 66_000):
             buffer = ctypes.create_string_buffer(size)
             if advapi32.GetKernelObjectSecurity(
-                self._handle, _OWNER_AND_DACL, buffer, size, ctypes.byref(needed)
+                self.handle, _OWNER_AND_DACL, buffer, size, ctypes.byref(needed)
             ):
                 try:
                     return self._api.text_of(buffer)
@@ -320,7 +385,7 @@ class WindowsItem:
         descriptor = self._api.descriptor(text.replace("AI(", "ARAI(", 1))
         try:
             done = advapi32.SetKernelObjectSecurity(
-                self._handle, DACL_SECURITY_INFORMATION, descriptor
+                self.handle, DACL_SECURITY_INFORMATION, descriptor
             )
             check(done, "set permissions")
         finally:

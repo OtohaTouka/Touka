@@ -83,10 +83,24 @@ def test_a_plain_folder_does_not_say_nothing_gets_out() -> None:
 
 def test_turning_a_plain_folder_into_one_that_runs_programs_says_what_stops() -> None:
     turning = replace(ASKED, seen=Seen(PLAIN_ONE, None, 0))
-    assert "就不能直接看檔、改檔" in _text(workspace_rules(turning))
-    # 新開放的、停用後重新開放的，本來就沒有直接看檔
+    text = _text(workspace_rules(turning))
+    assert "還是直接看得到裡面的檔案（不用租約）" in text
+    assert "不能直接改：要改只能在裡面跑程式" in text
+    # 新開放的、停用後重新開放的，本來就沒有直接改檔
     for other in (ASKED, replace(ASKED, seen=Seen(OFFLINE, None, 0))):
-        assert "直接看檔" not in _text(workspace_rules(other))
+        assert "不能直接改" not in _text(workspace_rules(other))
+
+
+@pytest.mark.parametrize("network", [True, False])
+def test_every_folder_that_runs_programs_says_souls_see_the_files(network) -> None:
+    """不用租約就看得到：同意之前一定要寫。"""
+    text = _text(workspace_rules(replace(ASKED, network=network)))
+    assert "靈魂經小幫手看得到裡面的檔案" in text
+    assert "這個資料夾只有你、系統和隔離環境裡的程式能用" not in text
+    if not network:
+        assert "靈魂看得到裡面檔案的名稱與內容" in text
+    lines = _about(replace(ASKED, network=network))
+    assert "還不能跑程式，但靈魂看得到裡面的檔案" in lines
 
 
 def test_a_plain_folder_on_hold_is_not_said_to_be_in_use() -> None:

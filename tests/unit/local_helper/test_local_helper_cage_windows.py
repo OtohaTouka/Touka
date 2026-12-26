@@ -313,7 +313,7 @@ def test_permissions_windows_cannot_spell_out_are_still_closed(place) -> None:
     raw = struct.pack("<BBHIIII", 1, 0, 0x8004, 0, 0, 0, 20) + listed
     sub = place.root / "sub"
     with place.api.open_item(str(sub), CHANGE) as item:
-        assert place.api.advapi32.SetKernelObjectSecurity(item._handle, 4, raw)
+        assert place.api.advapi32.SetKernelObjectSecurity(item.handle, 4, raw)
         assert item.permissions() == f"O:{place.user}D:(?)"
     place.open_to_everyone(sub / "b.txt")
     names, count = place.tidy()

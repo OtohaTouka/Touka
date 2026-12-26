@@ -10,10 +10,11 @@ import secrets
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import islice
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local.errors import Refused
+from touka_local.errors import InUse, Linked, Refused
 from touka_local.floors import (
     HOUR_SECONDS,
     VACATED_SECONDS,
@@ -52,9 +53,11 @@ from touka_local.rules import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
-    from touka_local.fsops import Clock, EntryInfo, Fs, Trash
+    from touka_local.cages import Cage
+    from touka_local.fsops import Clock, EntryInfo, Fs, LookFs, Trash
     from touka_local.grants import Grant, GrantBook
 
 MAX_LIST_ENTRIES: Final = 1000
@@ -93,6 +96,15 @@ class _Target:
     parts: tuple[str, ...]
     text: str
     full: str
+    fs: LookFs
+
+
+@dataclass
+class _Left:
+    """沒列出來的：不給看、看不到狀態或路徑太長的幾個，還有是不是太多、沒看完。"""
+
+    omitted: int = 0
+    cut: bool = False
 
 
 @dataclass(frozen=True)
@@ -153,6 +165,19 @@ def _about(path: object) -> Iterator[None]:
         raise Refused(exc.code, path if isinstance(path, str) else "") from exc
 
 
+@contextmanager
+def _said() -> Iterator[None]:
+    """看的那一刻才發現的：說得出是連結、有人占著還是不見了。"""
+    try:
+        yield
+    except Linked as exc:
+        raise Refused("link") from exc
+    except InUse as exc:
+        raise Refused("in_use") from exc
+    except FileNotFoundError as exc:
+        raise Refused("not_found") from exc
+
+
 def _digest(items: tuple[PlanItem, ...], reason: str) -> str:
     payload = [
         reason,
@@ -189,7 +214,10 @@ class Operations:
         clock: Clock,
         journal_dir: Path,
         wall_clock: Clock = time.time,
+        look: Callable[[Cage, str], AbstractContextManager[LookFs]] | None = None,
     ) -> None:
+        # 可以跑程式的資料夾要用這個看（``cage_files.look_at``）；沒有的話就看不到
+        self._look = look
         self._fs = fs
         self._grants = grants
         self._trash = trash
@@ -207,9 +235,9 @@ class Operations:
 
     # --- 路徑 ---
 
-    def _locate(self, raw: object) -> _Target:
+    def _locate(self, raw: object, *, look: bool = False) -> _Target:
         root, parts = split_request_path(raw)
-        grant = self._grants.find(root)
+        grant = self._grants.find(root, look=look)
         if grant is None:
             raise Refused("not_open")
         for part in parts:
@@ -217,7 +245,25 @@ class Operations:
         full = join(grant.path, *parts)
         if is_too_long(full):
             raise Refused("bad_path")
-        return _Target(grant, parts, "/".join((grant.name, *parts)), full)
+        return _Target(grant, parts, "/".join((grant.name, *parts)), full, self._fs)
+
+    @contextmanager
+    def _looking(self, raw: object) -> Iterator[_Target]:
+        """找到要看的。可以跑程式的資料夾，裡面的程式可能正在換東西，所以只從拿著的把手看。"""
+        with _about(raw), _said():
+            target = self._locate(raw, look=self._look is not None)
+            path = target.grant.path
+            cage = self._grants.cage_of(path)
+            if self._look is None or not target.grant.executable:
+                yield target
+            elif cage is None:
+                raise Refused("not_open")
+            else:
+                with self._look(cage, path) as inside:
+                    yield replace(target, fs=inside)
+                # 看到一半被拿掉的話，看到的不交出去
+                if self._grants.cage_at(path) != cage.name:
+                    raise Refused("not_open")
 
     def _locate_writable(self, raw: object) -> _Target:
         target = self._locate(raw)
@@ -230,26 +276,30 @@ class Operations:
     def _walk(self, target: _Target, *, allow_missing: bool = False) -> EntryInfo | None:
         """逐段檢查，碰到連結或 Git 專案就拒絕。回傳最後一段的狀態。"""
         current = target.grant.path
-        info = self._fs.lstat(current)
+        info = target.fs.lstat(current)
         if info is None:
             raise Refused("not_found")
         for index, part in enumerate(target.parts):
             current = join(current, part)
-            info = self._fs.lstat(current)
+            info = target.fs.lstat(current)
             if info is None:
                 if allow_missing and index == len(target.parts) - 1:
                     return None
                 raise Refused("not_found")
             if info.is_reparse:
                 raise Refused("link")
-            if info.is_dir and self._has_git(current):
+            if info.is_dir and self._is_git_project(target, current):
                 raise Refused("git_project")
             if not info.is_dir and index < len(target.parts) - 1:
                 raise Refused("not_found")
         return info
 
-    def _has_git(self, folder: str) -> bool:
-        return self._fs.lstat(join(folder, GIT_FOLDER)) is not None
+    @staticmethod
+    def _is_git_project(target: _Target, folder: str) -> bool:
+        """檔案工具不碰的 Git 專案。可以跑程式的資料夾裡本來就會有下載來的專案，看得到它的檔。"""
+        if target.grant.executable:
+            return False
+        return target.fs.lstat(join(folder, GIT_FOLDER)) is not None
 
     # --- 看與讀 ---
 
@@ -259,57 +309,77 @@ class Operations:
         if path is None:
             return {
                 "roots": [
-                    {"name": g.name, "access": "write" if g.writable else "read"}
-                    for g in self._grants.usable()
+                    {
+                        "name": g.name,
+                        "access": "write" if g.writable and not g.executable else "read",
+                    }
+                    for g in self._grants.usable(look=self._look is not None)
                 ]
             }
         depth = args.get("depth", 1)
         if type(depth) is not int or not 1 <= depth <= MAX_LIST_DEPTH:
             raise Refused("bad_request")
-        with _about(path):
-            target = self._locate(path)
+        with self._looking(path) as target:
             info = self._walk(target)
             if info is None or not info.is_dir:
                 raise Refused("not_a_folder")
-            collected: list[dict[str, Any]] = []
-            state = {"truncated": False, "omitted": 0}
-            self._collect(target.full, target.text, depth, collected, state)
+            left = _Left()
+            found = [*islice(self._entries(target, depth, left), MAX_LIST_ENTRIES + 1)]
+            kept = found[:MAX_LIST_ENTRIES]
         return {
-            "entries": collected,
-            "truncated": state["truncated"],
-            "omitted": state["omitted"],
+            "entries": sorted(kept, key=lambda entry: entry["path"].split("/")),
+            "truncated": left.cut or len(found) > len(kept),
+            "omitted": left.omitted,
         }
 
-    def _collect(
-        self,
-        folder: str,
-        text: str,
-        depth: int,
-        collected: list[dict[str, Any]],
-        state: dict[str, Any],
-    ) -> None:
-        for name in self._fs.children(folder):
-            if len(collected) >= MAX_LIST_ENTRIES:
-                state["truncated"] = True
-                return
-            entry_text = f"{text}/{name}"
-            if not self._listable(name):
-                state["omitted"] += 1
-                continue
-            full = join(folder, name)
-            info = self._fs.lstat(full)
-            if info is None:
-                continue
-            if info.is_reparse:
-                collected.append({"path": entry_text, "type": "link"})
-            elif not info.is_dir:
-                collected.append({"path": entry_text, "type": "file", "size": info.size})
-            elif self._has_git(full):
-                collected.append({"path": entry_text, "type": "git_project"})
-            else:
-                collected.append({"path": entry_text, "type": "folder"})
-                if depth > 1:
-                    self._collect(full, entry_text, depth - 1, collected, state)
+    def _entries(self, target: _Target, depth: int, left: _Left) -> Iterator[dict[str, Any]]:
+        """一層一層往下，放不下的時候少掉的是深處的，不是排在後面的。"""
+        seen = 0
+        level: list[tuple[str, dict[str, Any]]] = [(target.full, {"path": target.text})]
+        for depth_now in range(depth):
+            deeper: list[tuple[str, dict[str, Any]]] = []
+            for folder, entry in level:
+                try:
+                    names = target.fs.children(folder)
+                except OSError:
+                    if not depth_now:
+                        # 指名要看的就是它：要說得出原因
+                        raise
+                    entry["unlisted"] = True
+                    continue
+                for name in names:
+                    full, text = join(folder, name), f"{entry['path']}/{name}"
+                    try:
+                        found = self._entry(target, name, full, text)
+                    except (OSError, Refused):
+                        left.omitted += 1
+                        continue
+                    if found is None:
+                        continue
+                    yield found
+                    if found["type"] == "folder":
+                        deeper.append((full, found))
+                seen += len(names)
+                if seen > MAX_TREE_ENTRIES:
+                    left.cut = True
+                    return
+            level = deeper
+
+    def _entry(self, target: _Target, name: str, full: str, text: str) -> dict[str, Any] | None:
+        """清單裡的一項，剛好不見的是 None；不能列的（之後也讀不了）丟 ``Refused``。"""
+        if not self._listable(name) or is_too_long(full):
+            raise Refused("bad_path")
+        info = target.fs.lstat(full)
+        if info is None:
+            return None
+        if info.is_reparse:
+            return {"path": text, "type": "link"}
+        if not info.is_dir:
+            return {"path": text, "type": "file", "size": info.size}
+        return {
+            "path": text,
+            "type": "git_project" if self._is_git_project(target, full) else "folder",
+        }
 
     @staticmethod
     def _listable(name: str) -> bool:
@@ -322,8 +392,7 @@ class Operations:
     def read(self, args: dict[str, Any]) -> dict[str, Any]:
         """讀一個文字檔。"""
         path = args.get("path")
-        with _about(path):
-            target = self._locate(path)
+        with self._looking(path) as target:
             if not target.parts:
                 raise Refused("bad_target")
             if is_secret_name(target.parts[-1]):
@@ -333,7 +402,7 @@ class Operations:
                 raise Refused("not_a_file")
             if info.size > MAX_READ_BYTES:
                 raise Refused("too_large")
-            data = self._fs.read(target.full, MAX_READ_BYTES + 1)
+            data = target.fs.read(target.full, MAX_READ_BYTES + 1)
             if len(data) > MAX_READ_BYTES:
                 raise Refused("too_large")
             return {"text": _decode(data), "size": len(data)}

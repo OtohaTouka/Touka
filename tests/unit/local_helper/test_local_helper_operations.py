@@ -103,6 +103,138 @@ def test_list_truncates(fs, ops: Operations, monkeypatch: pytest.MonkeyPatch) ->
     assert result["truncated"] is True
 
 
+def _in_the_old_order(fs, folder: str, text: str, depth: int) -> list[str]:
+    """2026-12 以前的走法：看到資料夾就馬上往下列。"""
+    found: list[str] = []
+    for name in fs.children(folder):
+        found.append(f"{text}/{name}")
+        if depth > 1 and fs.lstat(f"{folder}\\{name}").is_dir:
+            found += _in_the_old_order(fs, f"{folder}\\{name}", f"{text}/{name}", depth - 1)
+    return found
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_the_order_is_the_same_as_before(fs, ops: Operations, depth: int) -> None:
+    """空白、減號、句點都排在 ``/`` 前面：照整串字排的話順序會變。"""
+    for path in ("a\\x\\y.txt", "a b\\z.txt", "a-old\\y.txt", "a.txt", "a\\x-1", "A2\\q", "a(1)"):
+        fs.add_file(f"D:\\Open\\{path}")
+    result = ops.list({"path": "Open", "depth": depth})
+    paths = [entry["path"] for entry in result["entries"]]
+    assert paths == _in_the_old_order(fs, "D:\\Open", "Open", depth)
+    assert (result["truncated"], result["omitted"]) == (False, 0)
+
+
+def test_what_is_cut_off_is_the_deeper_part(fs, ops: Operations, monkeypatch) -> None:
+    """``.venv`` 這種又早又深的，不會把後面的都擠掉。"""
+    monkeypatch.setattr("touka_local.operations.MAX_LIST_ENTRIES", 5)
+    for number in range(9):
+        fs.add_file(f"D:\\Open\\.venv\\{number}.py")
+    fs.add_file("D:\\Open\\main.py")
+    fs.add_dir("D:\\Open\\output")
+    result = ops.list({"path": "Open", "depth": 2})
+    assert [entry["path"] for entry in result["entries"]] == [
+        "Open/.venv",
+        "Open/.venv/0.py",
+        "Open/.venv/1.py",
+        "Open/main.py",
+        "Open/output",
+    ]
+    assert result["truncated"] is True
+
+
+@pytest.mark.parametrize(
+    ("files", "hidden", "truncated"), [(3, False, False), (4, False, True), (3, True, False)]
+)
+def test_exactly_full_is_not_cut_off(fs, ops: Operations, monkeypatch, files, hidden, truncated):
+    """要放第 N＋1 筆的那一刻才算截斷；本來就不列的名稱不算。"""
+    monkeypatch.setattr("touka_local.operations.MAX_LIST_ENTRIES", 4)
+    fs.add_dir("D:\\Open\\sub")
+    for number in range(files):
+        fs.add_file(f"D:\\Open\\sub\\{number}.txt")
+    if hidden:
+        fs.add_dir("D:\\Open\\sub\\.ssh")
+    result = ops.list({"path": "Open", "depth": 2})
+    assert (len(result["entries"]), result["truncated"]) == (4, truncated)
+    assert result["omitted"] == int(hidden)
+
+
+def test_only_so_many_names_are_looked_at(fs, ops: Operations, monkeypatch) -> None:
+    monkeypatch.setattr("touka_local.operations.MAX_TREE_ENTRIES", 5)
+    for name in "abc":
+        for number in range(4):
+            fs.add_dir(f"D:\\Open\\{name}\\.ssh{number}")
+            fs.add_file(f"D:\\Open\\{name}\\{number} ")
+    result = ops.list({"path": "Open", "depth": 2})
+    assert result["truncated"] is True
+    # 3 個資料夾＋第一個裡面的 8 個，之後不再看
+    assert len([e for e in result["entries"] if e["path"].startswith("Open/a/")]) == 4
+    assert not [e for e in result["entries"] if e["path"].startswith("Open/b/")]
+
+
+def test_what_is_listed_can_be_read(fs, ops: Operations) -> None:
+    """路徑長到讀不了的不列，算在沒列出來的裡面。"""
+    deep = "D:\\Open\\" + "d" * 120
+    fs.add_file(f"{deep}\\{'n' * 60}.txt", b"ok")
+    fs.add_file(f"{deep}\\{'n' * 200}.txt")
+    result = ops.list({"path": "Open", "depth": 2})
+    paths = [entry["path"] for entry in result["entries"] if entry["type"] == "file"]
+    assert (len(paths), result["omitted"]) == (1, 1)
+    assert ops.read({"path": paths[0]})["text"] == "ok"
+
+
+@pytest.mark.parametrize("error", [FileNotFoundError, PermissionError])
+def test_one_folder_that_cannot_be_listed_does_not_lose_the_rest(
+    fs, ops: Operations, monkeypatch, error
+) -> None:
+    fs.add_file("D:\\Open\\gone\\a.txt")
+    fs.add_file("D:\\Open\\sub\\b.txt")
+    children = fs.children
+
+    def broken(path: str) -> list[str]:
+        if path.endswith("gone"):
+            raise error(path)
+        return children(path)
+
+    monkeypatch.setattr(fs, "children", broken)
+    assert ops.list({"path": "Open", "depth": 2})["entries"] == [
+        {"path": "Open/gone", "type": "folder", "unlisted": True},
+        {"path": "Open/sub", "type": "folder"},
+        {"path": "Open/sub/b.txt", "type": "file", "size": 1},
+    ]
+    # 指名要看的就是它：說得出原因
+    if error is FileNotFoundError:
+        assert _code(ops.list, {"path": "Open/gone"}) == "not_found"
+    else:
+        with pytest.raises(PermissionError):
+            ops.list({"path": "Open/gone"})
+
+
+def test_one_thing_whose_state_cannot_be_read_is_left_out(fs, ops: Operations, monkeypatch) -> None:
+    for name in "abc":
+        fs.add_file(f"D:\\Open\\{name}.txt")
+    lstat = fs.lstat
+
+    def broken(path: str):
+        if path.endswith("b.txt"):
+            raise PermissionError(path)
+        return lstat(path)
+
+    monkeypatch.setattr(fs, "lstat", broken)
+    result = ops.list({"path": "Open"})
+    assert [entry["path"] for entry in result["entries"]] == ["Open/a.txt", "Open/c.txt"]
+    assert result["omitted"] == 1
+
+
+def test_a_file_gone_while_it_is_read_is_said(fs, ops: Operations, monkeypatch) -> None:
+    fs.add_file("D:\\Open\\a.txt")
+
+    def gone(path: str, _limit: int) -> bytes:
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(fs, "read", gone)
+    assert _code(ops.read, {"path": "Open/a.txt"}) == "not_found"
+
+
 @pytest.mark.parametrize(
     "path", ["Nope", "Nope/a", "../x", "C:/Windows", "Open/.git", "Open/.ssh/x"]
 )

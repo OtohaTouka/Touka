@@ -31,6 +31,7 @@ from touka_local.cage_folder import (
     HOLD,
     LOOK,
     MAX_LEFT_NAMES,
+    PEEK,
     READ,
     Progress,
     SharedFolder,
@@ -56,7 +57,7 @@ from touka_local.cages import (
     cage_is_ready,
     parse_cage,
 )
-from touka_local.errors import InUse, Refused
+from touka_local.errors import InUse, Linked, Refused
 from touka_local.exec_records import ExecRecords
 from touka_local.grants import LIST_BROKEN, LIST_UNREADABLE, Environment, Grant, GrantBook
 from touka_local.run_until import RunCages
@@ -88,23 +89,35 @@ def _inside(rel: str) -> str:
 
 
 class FakeItem:
+    """和真的把手一樣，抓住的是那個檔本身：之後名稱換成別的，讀到、列到的還是它。"""
+
     def __init__(self, api: FakeApi, key: str) -> None:
         self._api = api
         self._key = key
+        self._node = api.fs.nodes[key]
         self.final = api.final.get(key, api.fs.names[key])
-        self.is_dir = api.fs.nodes[key].is_dir
+        self.is_dir = self._node.is_dir
         self.tag = api.tags.get(key, 0)
+        self.attributes = api.attributes.get(key, 0)
         self.volume = 7
         self.file = api.ids.setdefault(key, len(api.ids) + 1)
-        self.size = len(api.fs.nodes[key].data)
+        self.size = len(self._node.data)
         self._at = 0
+
+    def where(self) -> str | None:
+        """它現在叫什麼；刪掉了就沒有。"""
+        return next((key for key, node in self._api.fs.nodes.items() if node is self._node), None)
 
     def read(self, count: int) -> bytes:
         start, self._at = self._at, self._at + count
-        return self._api.fs.nodes[self._key].data[start : self._at]
+        return self._node.data[start : self._at]
+
+    def names(self, limit: int) -> list[str]:
+        now = self.where()
+        return [] if now is None else self._api.fs.children(now)[:limit]
 
     def links(self) -> int:
-        return self._api.fs.nodes[self._key].links
+        return 0 if self.where() is None else self._node.links
 
     def permissions(self) -> str:
         return self._api.perms.get(self._key, BEFORE)
@@ -130,9 +143,14 @@ class FakeApi:
         self.tags: dict[str, int] = {}
         self.ids: dict[str, int] = {}
         self.final: dict[str, str] = {}
+        self.attributes: dict[str, int] = {}
+        # 連結指到哪裡；用路徑開會真的走過去
+        self.leads: dict[str, str] = {}
         self.in_use: set[str] = set()
         # 不准別人讀的
         self.locked: set[str] = set()
+        # 打開之後、開始用之前：這時候換掉名稱
+        self.after_open: Callable[[str, str], None] = lambda _how, _key: None
         self.held: list[str] = []
         self.denied: set[str] = set()
         self.log: list[tuple[str, str]] = []
@@ -152,9 +170,31 @@ class FakeApi:
         self.event("delete", name)
         self.identities.discard(name)
 
+    def make_link(self, path: str, target: str) -> None:
+        """把這個名稱變成連結；是空資料夾的話，還是同一個資料夾。"""
+        if not self.fs.exists(path):
+            self.fs.add_dir(path)
+        self.tags[_key(path)] = JUNCTION
+        self.leads[_key(path)] = _key(target)
+
+    def _resolve(self, key: str, *, stop: bool = False) -> str:
+        """經過連結就走到它指的地方；``stop`` 是碰到就停。最後一段是連結的話，就是它自己。"""
+        for link, target in self.leads.items():
+            if key.startswith(f"{link}\\"):
+                if stop:
+                    raise Linked(4395, key)
+                return self._resolve(target + key[len(link) :])
+        return key
+
     @contextmanager
-    def open_item(self, path: str, how: str) -> Iterator[FakeItem]:
-        key = _key(path)
+    def open_item(self, path: str, how: str, inside: FakeItem | None = None) -> Iterator[FakeItem]:
+        if inside is None:
+            key = self._resolve(_key(path))
+        else:
+            start = inside.where()
+            if start is None:
+                raise FileNotFoundError(path)
+            key = self._resolve(f"{start}\\{path.casefold()}" if path else start, stop=True)
         if key not in self.fs.nodes:
             raise FileNotFoundError(path)
         if key in self.denied:
@@ -162,7 +202,9 @@ class FakeApi:
         if (how == CHECK and key in self.in_use) or (how == READ and key in self.locked):
             raise InUse(32, path)
         if how != HOLD:
-            yield FakeItem(self, key)
+            item = FakeItem(self, key)
+            self.after_open(how, key)
+            yield item
             return
         self.held.append(key)
         try:
@@ -171,7 +213,7 @@ class FakeApi:
             self.held.remove(key)
 
     def children(self, path: str, limit: int | None = None) -> list[str]:
-        return self.fs.children(path)[:limit]
+        return self.fs.children(self._resolve(_key(path) + "\\").rstrip("\\"))[:limit]
 
     def canonical(self, text: str) -> str:
         return text
@@ -551,20 +593,22 @@ def test_a_record_that_was_tampered_with_is_not_used(field, value) -> None:
     assert parse_cage({**entry, field: value}) is None
 
 
-def test_the_five_ways_to_open_something() -> None:
+def test_the_six_ways_to_open_something() -> None:
     """沒有一種能寫內容、刪除或改擁有者；連結打開的是它自己（0x00200000）。"""
     look, change = 0x20000 | 0x80 | 0x1, 0x20000 | 0x40000 | 0x80
-    itself = 0x00200000
+    itself, do_not_wait = 0x00200000, 0x100
     assert {
-        # 看一眼：不讀內容（1），別人拿著不放也不用等
-        LOOK: (0x20000 | 0x80, 1 | 2 | 4, itself),
+        # 只看狀態：多要任何一個權利（連看權限也是），別人拿著不回應時就會等（2026-12-26 實測）
+        PEEK: (0x80, 1 | 2 | 4, itself),
+        # 再加權限：不讀內容（1）；別人拿著不回應的話直接說有人占著，不等
+        LOOK: (0x20000 | 0x80, 1 | 2 | 4, itself | do_not_wait),
         # 拿著：不准別人刪除或改名（4）
         HOLD: (look, 1 | 2, itself),
         # 核對：不准別人開著寫（2）
         CHECK: (look, 1 | 4, itself),
         CHANGE: (change, 1 | 2 | 4, itself),
         # 讀內容：什麼都准別人做；能一段一段讀的把手要多一個權利與一個選項（實測少了會錯誤 87）
-        READ: (0x80 | 0x1 | 0x100000, 1 | 2 | 4, itself | 0x20),
+        READ: (0x80 | 0x1 | 0x100000, 1 | 2 | 4, itself | do_not_wait | 0x20),
     } == cage_api.OPEN_MODES
     # 只換權限表（4）：擁有者（1）與完整性標籤（0x10）不動
     assert cage_api.DACL_SECURITY_INFORMATION == 4

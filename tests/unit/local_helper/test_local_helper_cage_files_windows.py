@@ -1,6 +1,7 @@
 """用把手看檔案（ADR-0353 PR 4e）：真的 NTFS，只動 tmp_path，**不建身分、不跑籠子裡的程式**。
 
 CI 只有 Linux，這些在本機跑，結果附在審查資料裡；規則在 test_local_helper_cage_files.py。
+後半是靈魂直接看（ADR-0353 決定 6 的修訂）。
 """
 
 from __future__ import annotations
@@ -8,19 +9,30 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import subprocess
 import sys
+import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
-from touka_local.cage_files import CageFiles
-from touka_local.cage_folder import CHANGE, LOOK, READ, new_cage_name, permission_table
-from touka_local.errors import InUse
+from touka_local.cage_files import CageFiles, look_at
+from touka_local.cage_folder import CHANGE, LOOK, PEEK, READ, new_cage_name, permission_table
+from touka_local.cages import Cage
+from touka_local.errors import InUse, Linked, Refused
 from touka_local.executable_scan import scan_folder
 from touka_local.fsops import RealFs
 from touka_local.winapi import current_user_sid
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from touka_local.cage_files import CageView
+
 if sys.platform == "win32":
     import _winapi
+    import msvcrt
 
     from touka_local.cage_api import WindowsCageApi
 
@@ -176,3 +188,220 @@ def test_a_path_too_long_for_windows_is_not_mistaken_for_gone(place) -> None:
     with pytest.raises(OSError) as caught:
         place.files.lstat(str(place.root) + "\\d" * 20_000)
     assert not isinstance(caught.value, FileNotFoundError)
+
+
+# --- 靈魂直接看（ADR-0353 決定 6 的修訂）------------------------------------
+
+
+@contextmanager
+def _looking(place: Place) -> Iterator[CageView]:
+    root = str(place.root)
+    with place.api.open_item(root, PEEK) as item:
+        cage = Cage(new_cage_name(), root, item.volume, item.file)
+    with look_at(place.api, cage, root) as view:
+        yield view
+
+
+@pytest.fixture
+def outside(tmp_path: Path) -> Path:
+    folder = tmp_path / "outside"
+    folder.mkdir()
+    (folder / "a.txt").write_bytes(b"outside")
+    return folder
+
+
+def _turn_in_place(folder: Path, target: Path) -> None:
+    """空資料夾原地變成 junction：不刪、不改名，拿著它的把手還是有效。"""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(
+        kernel32.CreateFileW(str(folder), 0x0100, 7, None, 3, 0x02200000, None)
+    )
+    real, shown = (f"\\??\\{target}".encode("utf-16-le"), str(target).encode("utf-16-le"))
+    names = real + b"\0\0" + shown + b"\0\0"
+    sizes = (0, len(real), len(real) + 2, len(shown))
+    head = b"".join(size.to_bytes(2, "little") for size in sizes)
+    data = (0xA0000003).to_bytes(4, "little") + (len(head) + len(names)).to_bytes(4, "little")
+    data += head + names
+    done = ctypes.c_ulong()
+    ok = kernel32.DeviceIoControl(
+        handle, 0x000900A4, data, len(data), None, 0, ctypes.byref(done), None
+    )
+    error = ctypes.get_last_error()
+    kernel32.CloseHandle(handle)
+    assert ok, error
+
+
+def test_a_soul_sees_what_is_there(place) -> None:
+    place.put("sub/a.txt", b"inside")
+    place.put("b.bin", b"12345")
+    root = str(place.root)
+    with _looking(place) as view:
+        assert view.children(root) == ["b.bin", "sub"]
+        assert view.children(f"{root}\\sub") == ["a.txt"]
+        assert view.lstat(root).is_dir
+        assert view.lstat(f"{root}\\b.bin").size == 5
+        # 靈魂寫的大小寫不一定和磁碟上一樣
+        assert view.read(f"{root}\\SUB\\A.TXT", 100) == b"inside"
+        assert view.lstat(f"{root}\\none") is None
+        assert view.lstat(f"{root}\\b.bin\\x") is None
+
+
+def test_links_on_the_way_and_at_the_end(place, outside) -> None:
+    place.put("sub/a.txt", b"inside")
+    link = place.root / "link"
+    _winapi.CreateJunction(str(outside), str(link))
+    with _looking(place) as view:
+        for path in (link, link / "a.txt"):
+            assert view.lstat(str(path)).is_reparse
+        for look in (lambda: view.read(str(link / "a.txt"), 100), lambda: view.children(str(link))):
+            with pytest.raises(Linked):
+                look()
+    link.rmdir()
+
+
+def test_the_folder_above_is_swapped_while_we_look(place, outside) -> None:
+    place.put("sub/a.txt", b"inside")
+    sub = place.root / "sub"
+    with _looking(place) as view:
+        assert view.read(str(sub / "a.txt"), 100) == b"inside"
+        sub.rename(place.root / "moved")
+        _winapi.CreateJunction(str(outside), str(sub))
+        # 用路徑開的話真的會走到外面
+        assert (sub / "a.txt").read_bytes() == b"outside"
+        assert view.lstat(str(sub / "a.txt")).is_reparse
+        with pytest.raises(Linked):
+            view.read(str(sub / "a.txt"), 100)
+    sub.rmdir()
+
+
+@pytest.mark.parametrize("which", ["empty", ""])
+def test_an_empty_folder_turned_into_a_link_in_place(place, outside, which) -> None:
+    """包含根目錄自己：裡面的程式清空之後就變得成。"""
+    folder = place.root / which
+    folder.mkdir(exist_ok=True)
+    with _looking(place) as view, place.api.open_item(str(folder), READ) as held:
+        _turn_in_place(folder, outside)
+        assert os.listdir(folder) == ["a.txt"]
+        assert held.names(10) == []
+        assert view.lstat(str(folder / "a.txt")).is_reparse
+        for look in (
+            lambda: view.read(str(folder / "a.txt"), 100),
+            lambda: view.children(str(folder)),
+        ):
+            with pytest.raises(Linked):
+                look()
+    if not which:
+        with pytest.raises(Refused), _looking(place):
+            pass
+    folder.rmdir()
+
+
+def test_a_second_name_for_a_file_outside(place, outside) -> None:
+    os.link(outside / "a.txt", place.root / "a.txt")
+    with _looking(place) as view:
+        assert not view.lstat(str(place.root / "a.txt")).is_reparse
+        with pytest.raises(Refused) as caught:
+            view.read(str(place.root / "a.txt"), 100)
+    assert caught.value.code == "hard_link"
+
+
+def test_deleted_while_open(place) -> None:
+    path = place.put("a.txt", b"inside")
+    with place.api.open_item(str(place.root / "a.txt"), READ) as item:
+        path.unlink()
+        assert item.links() == 0
+    with _looking(place) as view:
+        assert view.lstat(str(place.root / "a.txt")) is None
+
+
+def test_a_file_that_keeps_growing_is_read_up_to_the_limit(place) -> None:
+    path = place.put("log.txt", b"1" * 10)
+    with path.open("ab") as writing, _looking(place) as view:
+        assert view.lstat(str(place.root / "log.txt")).size == 10
+        writing.write(b"2" * 50)
+        writing.flush()
+        assert len(view.read(str(place.root / "log.txt"), 21)) == 21
+
+
+def test_many_names_and_long_ones(place) -> None:
+    names = [f"{'名' * 200}{number:04}" for number in range(700)] + ["dot."]
+    for name in names:
+        place.put(f"sub/{name}", b"")
+    with _looking(place) as view:
+        assert view.children(str(place.root / "sub")) == sorted(names)
+    with place.api.open_item(str(place.root / "sub"), READ) as item:
+        assert len(item.names(5)) == 5
+        # 每次都從頭列，不是接著上一次
+        assert len(item.names(1000)) == 701
+
+
+def test_a_listing_that_fails_is_not_an_empty_list(place) -> None:
+    """只有「沒有了」才算列完。"""
+    place.put("a.txt")
+    with (
+        place.api.open_item(str(place.root / "a.txt"), READ) as item,
+        pytest.raises(OSError) as caught,
+    ):
+        item.names(10)
+    assert not isinstance(caught.value, FileNotFoundError)
+
+
+# 拿著不放的另一個程式：要 Windows 在別人動它之前先問（oplock），然後不回答
+_HOLDER = """
+import ctypes, struct, sys, time
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateFileW.restype = kernel32.CreateEventW.restype = ctypes.c_void_p
+handle = ctypes.c_void_p(
+    kernel32.CreateFileW(sys.argv[1], 0x80000000, int(sys.argv[3]), None, 3, 0x42000000, None)
+)
+event = ctypes.c_void_p(kernel32.CreateEventW(None, 1, 0, None))
+waiting = (ctypes.c_void_p * 4)(None, None, None, event.value)
+kind = sys.argv[2]
+asked = struct.pack("<HHII", 1, 12, 7, 1) if kind == "rwh" else b""
+answer = ctypes.create_string_buffer(24)
+code = {"rwh": 0x00090240, "level1": 0x00090000, "batch": 0x00090008}[kind]
+kernel32.DeviceIoControl(
+    handle, code, asked, len(asked), answer, 24 * bool(asked), None, ctypes.byref(waiting)
+)
+print(ctypes.get_last_error(), flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.mark.parametrize("share", [0, 7])
+@pytest.mark.parametrize("kind", ["rwh", "level1", "batch"])
+def test_a_program_that_never_answers_does_not_keep_us(place, tmp_path, kind, share) -> None:
+    place.put("a.txt", b"inside")
+    path = str(place.root / "a.txt")
+    script = tmp_path / "holder.py"
+    script.write_text(_HOLDER, encoding="utf-8")
+    command = [sys.executable, "-I", str(script), path, kind, str(share)]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as holder:
+        try:
+            # 997：要到了，等著被問
+            assert holder.stdout.readline().strip() == "997"
+            started = time.monotonic()
+            with _looking(place) as view:
+                assert view.lstat(path).size == 6
+                with pytest.raises(InUse):
+                    view.read(path, 100)
+                # 已經被問過、還沒回答的時候也一樣
+                assert view.lstat(path).size == 6
+                assert view.children(str(place.root)) == ["a.txt"]
+            # 新式的只管內容，看權限不用等它；舊式的連看權限都要等，所以直接說占著
+            with nullcontext() if kind == "rwh" else pytest.raises(InUse):
+                place.files.opened(path)
+            assert place.files.lstat(path).size == 6
+            assert time.monotonic() - started < 5
+            assert holder.poll() is None
+        finally:
+            holder.kill()
+
+
+def test_part_of_the_file_is_locked(place) -> None:
+    path = place.put("a.txt", b"inside")
+    with path.open("r+b") as mine:
+        msvcrt.locking(mine.fileno(), msvcrt.LK_NBLCK, 6)
+        with _looking(place) as view, pytest.raises(InUse):
+            view.read(str(place.root / "a.txt"), 100)

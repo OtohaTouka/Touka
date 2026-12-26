@@ -1177,6 +1177,11 @@ def test_a_stop_gets_in_when_everything_else_is_full(helper: _Helper) -> None:
         ("_job_slots", "run_presence", {}, "helper_busy"),
         # 停止自己也有上限，Touka 會再送
         ("_stop_slots", "run_stop", {"run": "run-1", "job": ""}, "helper_busy"),
+        # 拿掉資料夾、關掉上網也有自己的：讀大資料夾的占滿了、停止的占滿了都進得來
+        ("_job_slots", "revoke", {}, "bad_signature"),
+        ("_stop_slots", "revoke", {}, "bad_signature"),
+        ("_revoke_slots", "revoke", {}, "helper_busy"),
+        ("_revoke_slots", "run_stop", {"run": "run-1", "job": ""}, None),
     ):
         held = getattr(helper.service, slots)
         while held.acquire(blocking=False):
