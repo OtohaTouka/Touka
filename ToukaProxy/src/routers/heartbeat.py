@@ -41,7 +41,7 @@ from src.models.session_persistence import SavedResult, SessionChanges
 from src.models.user import User  # noqa: TC001
 from src.routers.auth import get_auth_service, get_current_user
 from src.routers.ui_sessions import _can_access_session
-from src.services import destructive_ops, home_handover
+from src.services import destructive_ops, home_handover, recall_service
 from src.services.activity_registry import activity_registry
 from src.services.auth_service import AuthService  # noqa: TC001
 from src.services.authorization_gateway import project_requester, require_admin_authority
@@ -853,6 +853,7 @@ async def _process_heartbeat_loop(
             # 只排背景工作、不 await（被取消時也安全）。跑在獨立頻道時順便替它寫回報（ADR-0319）
             if pulses_done and not blocked and soul_service.is_toukasoul(identity):
                 home_handover.schedule(identity, channel=final_session_id)
+                recall_service.after_change(final_session_id)
 
 
 def _record_refusal(requested: AgentIdentity, reason: HeartbeatSkip) -> None:

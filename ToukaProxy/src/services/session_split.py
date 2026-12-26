@@ -19,7 +19,7 @@ from src.config import MAX_REQUEST_BODY_BYTES
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import SessionChanges, SplitSessionResponse
-from src.services import destructive_ops
+from src.services import destructive_ops, recall_service
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session, can_drive_soul
 from src.services.home_handover import conversation_busy
@@ -162,5 +162,6 @@ async def split_session(
         check_clear()
     if result.status != "saved":
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+    recall_service.after_change(session_id)  # 切走的還在同一個編號底下：讀一次就都跟上
     logger.info("Split: moved %d messages (%d bytes) out of %s", moved, size, session_id)
     return said.model_copy(update={"to_soul": soul})

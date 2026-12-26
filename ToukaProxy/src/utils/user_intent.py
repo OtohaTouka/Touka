@@ -175,6 +175,18 @@ def human_words(messages: Any, most: int) -> Iterator[str]:
             most -= len(text)
 
 
+def said_just_now(messages: Any) -> tuple[str, str] | None:
+    """（這一則, 他緊接在前面那一則）裡人打的字，不截短；這一則不是人打的字回 None（自動想起用）."""
+    said = _speaker_messages(messages)[-2:]
+    if not said or said[-1] is not messages[-1]:
+        return None
+    before, now = [
+        _human_text(normalize_message_content(_field(message, "content")), _CHAT_EXCLUDED)
+        for message in (said[0] if len(said) > 1 else None, said[-1])
+    ]
+    return (now, before) if now else None
+
+
 def chat_intent(messages: Any) -> UserIntent:
     """對話：最後 3 則人類 user 訊息；nudge 與心跳寫進對話的 init_prompt 都不算。"""
     texts = _human_texts(messages, _CHAT_EXCLUDED)[-INTENT_MAX_MESSAGES:]

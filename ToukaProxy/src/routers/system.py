@@ -52,6 +52,7 @@ from src.services.settings_snapshot_service import (
     build_snapshot,
     package_encrypted_snapshot,
 )
+from src.services.sliding_window_config import recall_choice
 from src.services.sliding_window_service import sliding_window_service
 from src.services.step_up_service import (
     check_global_change,
@@ -569,6 +570,8 @@ async def update_sliding_window_config(
 ) -> dict[str, Any]:
     """更新滑動視窗設定（僅限 admin）。"""
     try:
+        if payload.recall_enabled is None:  # 舊分頁不認得這一欄：留著他選過的（ADR-0382）
+            payload = payload.model_copy(update={"recall_enabled": recall_choice()})
         base = resource_manager.get_base_path()
         config_path = Path(base) / "config" / _SW_CONFIG_FILE
         resource_manager.write_json(config_path, payload.model_dump(exclude_none=True), indent=2)

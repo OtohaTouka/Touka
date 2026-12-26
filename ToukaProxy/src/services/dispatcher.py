@@ -29,7 +29,7 @@ from src.models.session_persistence import (
     UiPersistence,
     UnknownResult,
 )
-from src.services import home_handover
+from src.services import home_handover, recall_service
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session
 from src.services.chat_trim_wait import ClosingSave, closing_saves
@@ -622,6 +622,7 @@ async def _maybe_trim_after_chat(session_id: str, closing_save: ClosingSave | No
     finally:
         if owner is not None:  # 剪裁失敗也排：交接和剪裁是兩件事
             home_handover.schedule(owner)
+            recall_service.after_change(session_id)
 
 
 async def _is_old_home(session_id: str) -> bool:

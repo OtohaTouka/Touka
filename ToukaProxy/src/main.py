@@ -120,7 +120,7 @@ from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
 from .routers.ui_split import router as ui_split_router
 from .routers.waiting_list import router as waiting_list_router
-from .services import audit_service, avatar_service, compactor
+from .services import audit_service, avatar_service, compactor, recall_service
 from .services.auth_service import AuthService
 from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
@@ -624,6 +624,7 @@ async def _lifespan_runtime(
     # 由 config/backup_schedule.json 控制）。
     # 以 spawn_logged 啟動，cancel_all_background_tasks() 於關機時取消。
     spawn_logged(backup_scheduler.run_loop(), name="backup_scheduler")
+    spawn_logged(recall_service.build_at_start(), name="recall-build-at-start")  # ADR-0382
     # ADR-0310：啟動時看一次模型下架日；之後由有人開畫面觸發，Proxy 不自己排程。
     model_lifecycle_service.trigger_check()
     yield
@@ -657,6 +658,8 @@ async def _cleanup_proxy_runtime(app: FastAPI, resources: _LifespanResources) ->
     if resources.bot_cleanup_required:
         cleanup_stack.push_async_callback(bot_service.stop_bots)
 
+    # 索引的連線執行緒不是背景的：沒關程式就結束不了。背景工作先停（後進先出）才關
+    cleanup_stack.push_async_callback(recall_service.close_all)
     # fire-and-forget tasks 仍可能依賴上述服務，故必須最先停止；AsyncExitStack
     # 即使中途 cleanup 失敗也會繼續。
     cleanup_stack.push_async_callback(cancel_all_background_tasks)
