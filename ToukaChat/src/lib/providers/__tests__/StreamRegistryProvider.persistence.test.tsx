@@ -167,6 +167,7 @@ describe('actual registry user-turn persistence barrier', () => {
     const refused = Object.assign(new Error('HTTP Error 422'), { status: 422 });
     await act(async () => { h.wire.mock.calls[0][4](refused); });
     expect(h.wire).toHaveBeenCalledTimes(2);
+    expect(result.current.getStream('s1')?.status).not.toBe('error'); // 補送那一次還在跑，不能先說出錯
     expect(h.wire.mock.calls[1][0]).toEqual([
       { role: 'user', content: 'u1-text' }, { role: 'assistant', content: 'a1-text' },
       { role: 'user', content: 'u2-text' }, { role: 'assistant', content: 'a2-text' },
