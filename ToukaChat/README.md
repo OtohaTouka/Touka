@@ -32,7 +32,7 @@ ToukaChat 具備強大的適配能力，可以連接多種後端服務：
 - **法規即代碼 (Legal Architecture, LaC)**：實施「法規級」ESLint 與 `guard_env.ts` 監督，確保設計、時間、錯誤碼與環境變數的單一事實來源 (SSOT)。
 - **無障礙基線 (WCAG 2.2 AA)** ⭐ *ADR-0083*：全鍵盤操作（skip link／會話切換／Esc）、螢幕閱讀器串流宣告（「正在產生回覆／回覆已完成」）、六主題對比度由守衛測試實算執法、`prefers-reduced-motion` 支援。詳見 [docs/chat/accessibility.md](../docs/chat/accessibility.md)。
 - **滑動視窗設定 (Sliding Window Settings)**：設定分頁「滑動視窗」，可開關自動剪斷功能並調整保留來回數與觸發上限（需 admin 儲存）。
-- **對話剪斷（來回計算）**：`splitSessionMessages` 的 `keepCount=30` 現以**來回**（user+assistant pair）為單位，與全系統計算口徑統一（ADR-0036）。
+- **切分對話**：較早的部分搬進舊對話庫，留下最近幾輪（最多 30 輪，照片多的留更少）；由後端決定切在哪裡（ADR-0264 修訂）。對話大到存不進去時，提示與狀態列都有「切分」。
 - **工作分派任務看板 (AI Agent Dispatch Board)**：展示與同步分派給 `DispatchAgent` 的任務狀態、驗證指令、法律規則、測試輸出日誌與變更的多檔案產出物列表，建立與外部 AI 工具協作開發的視覺化閉環。介面適配了有限狀態機 (FSM) 狀態轉換限制與 `FAILED` 狀態特權重設權限防禦，且將產出物欄位徹底拆分為單一產物 `artifact_ref` (str) 與多產物列表 `artifact_refs` (list[str])，杜絕物理覆蓋與踩踏，保障前端型別安全。
 - **技能工坊與分發 (Skill Studio & Distribution)** ⭐：技能設定分頁支援 Anthropic 標準 `SKILL.md` 技能的檢視、啟用與管理；可一鍵將技能匯出為 `.skill`（ZIP）封包，或透過 `SkillInstallModal` 由 URL 安裝外部技能（受後端 SSRF 白名單與 zip-bomb 防護），實現技能的雙向分發（ADR-0066）。
 - **側邊欄折疊與 TS 合約重構**：折疊狀態提升至 page 層級（useLocalStorage）實現 SSOT 單一 facts 來源；消除掛載級聯更新（set-state-in-effect）警告；SessionItem 刪除確認於選單關閉時即時重置（onOpenChange）；回呼合約精簡（(id) => void），徹底移除了 `as unknown as` 強轉型別（ADR-0075）。

@@ -57,6 +57,7 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "post", "path": "/admin/users"},
     {"method": "patch", "path": "/admin/users/{user_id}"},
     {"method": "delete", "path": "/admin/users/{user_id}"},
+    {"method": "put", "path": "/admin/registration"},  # 人類 admin（ADR-0381）
     {"method": "post", "path": "/admin/agents/{target}/reset"},
     {"method": "get", "path": "/admin/agents/reset/last"},  # 人類 admin（ADR-0289）
 

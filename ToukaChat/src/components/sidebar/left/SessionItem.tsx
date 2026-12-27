@@ -288,7 +288,7 @@ export function SessionItem({
               className="flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors"
             >
               <Scissors className="w-4 h-4 text-muted-foreground" />
-              {t('sidebar.session_item.split_and_export')}
+              {t('sidebar.session_item.split')}
             </DropdownMenuItem>}
             <DropdownMenuItem
               onClick={() => onStartEdit(session)}

@@ -102,7 +102,7 @@ export function SessionTree(props: SessionTreeProps) {
 
 function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { userId?: string }) {
   const { t } = useTranslation();
-  const { sessions } = useSessionList();
+  const { sessions, splitSession } = useSessionList();
   const { agents, agentsStatus } = useAgents();
   const { activeSessionId, handleSetProject } = useChat();
   const home = useHomeConfirm();
@@ -245,7 +245,7 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
       onDelete={sessionActions.handleDelete}
       onClearDeleteConfirm={sessionActions.clearDeleteConfirm}
       onExport={sessionActions.handleExport}
-      onSplitExport={sessionActions.handleSplitExport}
+      onSplitExport={session => void splitSession(session.id)}
       onSetHome={home.askSetHome}
       onUnsetHome={home.askUnsetHome}
       onSetProject={(id, projectId) => void setProject(id, projectId)}

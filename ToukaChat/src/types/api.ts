@@ -118,7 +118,7 @@ export interface paths {
         };
         /**
          * List All Models
-         * @description 列出所有可用的 AI 模型。
+         * @description 列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。
          */
         get: operations["list_all_models_v1_models_get"];
         put?: never;
@@ -178,7 +178,7 @@ export interface paths {
         };
         /**
          * List All Models
-         * @description 列出所有可用的 AI 模型。
+         * @description 列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。
          */
         get: operations["list_all_models_models_get"];
         put?: never;
@@ -200,11 +200,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -226,11 +226,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -3996,7 +3996,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。
          */
         post: operations["register_v1_auth_register_post"];
         delete?: never;
@@ -4247,7 +4247,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。
          */
         post: operations["register_auth_register_post"];
         delete?: never;
@@ -4541,6 +4541,26 @@ export interface paths {
         patch: operations["update_user_v1_admin_users__user_id__patch"];
         trace?: never;
     };
+    "/v1/admin/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Registration
+         * @description 開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。
+         */
+        put: operations["set_registration_v1_admin_registration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/agents/{target}/reset": {
         parameters: {
             query?: never;
@@ -4640,6 +4660,26 @@ export interface paths {
          * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_admin_users__user_id__patch"];
+        trace?: never;
+    };
+    "/admin/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Registration
+         * @description 開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。
+         */
+        put: operations["set_registration_admin_registration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/admin/agents/{target}/reset": {
@@ -5666,28 +5706,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/ui/sessions/legacy/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Export Legacy
-         * @description 把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-         *
-         *     ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-         */
-        post: operations["export_legacy_v1_ui_sessions_legacy_export_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/ui/projects/list": {
         parameters: {
             query?: never;
@@ -6126,28 +6144,6 @@ export interface paths {
         get: operations["get_session_activity_ui_activity_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ui/sessions/legacy/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Export Legacy
-         * @description 把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-         *
-         *     ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-         */
-        post: operations["export_legacy_ui_sessions_legacy_export_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7191,6 +7187,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Split Session
+         * @description 切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.
+         */
+        post: operations["split_session_v1_ui_sessions__session_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Split Session
+         * @description 切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.
+         */
+        post: operations["split_session_ui_sessions__session_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/waiting": {
         parameters: {
             query?: never;
@@ -7234,6 +7270,50 @@ export interface paths {
          * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
          */
         delete: operations["clear_waiting_items_ui_sessions__session_id__waiting_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -11155,6 +11235,37 @@ export interface components {
             result_summary: string;
         };
         /**
+         * EarlierMessage
+         * @description 一則剪掉的訊息；只給人看，不會再送給模型.
+         */
+        EarlierMessage: {
+            /**
+             * Node
+             * @description 和對話裡的節點同樣的欄位，沒有 parentId 與 childrenIds：照清單的先後接
+             */
+            node: {
+                [key: string]: unknown;
+            };
+            /**
+             * Whole
+             * @description 整則都在；false 是以前存的，可能只留下文字（圖片、步驟當時沒存）
+             */
+            whole: boolean;
+        };
+        /**
+         * EarlierMessagesResponse
+         * @description 一頁剪掉的訊息，由舊到新.
+         */
+        EarlierMessagesResponse: {
+            /** Messages */
+            messages: components["schemas"]["EarlierMessage"][];
+            /**
+             * More
+             * @description 這一頁之前還有沒有；拿第一則的編號當 before 再問
+             */
+            more: boolean;
+        };
+        /**
          * EffortLevels
          * @description 能選的等級，低到高.
          */
@@ -11521,6 +11632,8 @@ export interface components {
         /**
          * HealthResponse
          * @description 基礎存活狀態、權限設定熱重載健康度與通用提示。
+         *
+         *     ``registration_open``：登入頁要不要給「註冊」（ADR-0381）；直接打註冊端點也看得出來。
          */
         HealthResponse: {
             /**
@@ -11536,6 +11649,8 @@ export interface components {
             permission_config_degraded_reason: string;
             /** System Notices */
             system_notices: components["schemas"]["SystemNotice"][];
+            /** Registration Open */
+            registration_open: boolean;
         };
         /**
          * HeartbeatAwakenRequest
@@ -12231,19 +12346,6 @@ export interface components {
             no_download: components["schemas"]["NoDownload"] | null;
             /** Avatar Of */
             avatar_of: string[];
-        };
-        /**
-         * LegacyExportRequest
-         * @description 舊式對話匯出請求模型。
-         */
-        LegacyExportRequest: {
-            agent_id: components["schemas"]["AgentIdentity"];
-            /** Filename */
-            filename: string;
-            /** Json Content */
-            json_content: {
-                [key: string]: unknown;
-            }[];
         };
         /**
          * LocalDecision
@@ -14666,6 +14768,14 @@ export interface components {
             recovery_codes: string[];
         };
         /**
+         * RegistrationSetting
+         * @description 能不能自己註冊（ADR-0381）：管理員的端點和 ``config/registration.json`` 共用.
+         */
+        RegistrationSetting: {
+            /** Open */
+            open: boolean;
+        };
+        /**
          * RelaxationsConfig
          * @description 放寬類的開關（第二批 C 段，ADR-0370）：每一欄一個，全部同一條規則.
          *
@@ -15605,6 +15715,37 @@ export interface components {
             admin_password?: string | null;
         };
         /**
+         * SplitSessionRequest
+         * @description 按「切分」：只說還沒送出去的有多大；不收版本也不收靈魂，兩樣都由伺服器自己讀.
+         */
+        SplitSessionRequest: {
+            /**
+             * Pending Bytes
+             * @default 0
+             */
+            pending_bytes: number;
+        };
+        /**
+         * SplitSessionResponse
+         * @description 切分的結果；不需要切、放不下時對話完全沒動.
+         */
+        SplitSessionResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "split" | "not_needed" | "too_large";
+            /** Moved Rounds */
+            moved_rounds: number;
+            /** Kept Rounds */
+            kept_rounds: number;
+            /**
+             * To Soul
+             * @default false
+             */
+            to_soul: boolean;
+        };
+        /**
          * StepUpMethod
          * @description 登記的一個方式（給設定頁）；不含公鑰、challenge 與計數。
          */
@@ -15863,6 +16004,8 @@ export interface components {
             permission_config_degraded_reason: string;
             /** System Notices */
             system_notices: components["schemas"]["SystemNotice"][];
+            /** Registration Open */
+            registration_open: boolean;
             /** Cpu Usage */
             cpu_usage: number;
             /** Memory Usage */
@@ -23896,6 +24039,39 @@ export interface operations {
             };
         };
     };
+    set_registration_v1_admin_registration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationSetting"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reset_agent_v1_admin_agents__target__reset_post: {
         parameters: {
             query?: never;
@@ -24090,6 +24266,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_registration_admin_registration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationSetting"];
                 };
             };
             /** @description Validation Error */
@@ -25700,41 +25909,6 @@ export interface operations {
             };
         };
     };
-    export_legacy_v1_ui_sessions_legacy_export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LegacyExportRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_projects_v1_ui_projects_list_get: {
         parameters: {
             query?: never;
@@ -26435,41 +26609,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionActivityResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_legacy_ui_sessions_legacy_export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LegacyExportRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
             /** @description Validation Error */
@@ -28340,6 +28479,76 @@ export interface operations {
             };
         };
     };
+    split_session_v1_ui_sessions__session_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_session_ui_sessions__session_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_waiting_items_v1_ui_sessions__session_id__waiting_get: {
         parameters: {
             query?: never;
@@ -28459,6 +28668,74 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
                 };
             };
             /** @description Validation Error */

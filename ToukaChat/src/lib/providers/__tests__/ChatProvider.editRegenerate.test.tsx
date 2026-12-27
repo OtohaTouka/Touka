@@ -1,14 +1,16 @@
 /**
  * ADR-0357：這一輪那則怎麼來的由 ChatProvider 標——輸入框送出標 typed；改自己那則重送標改了哪一則；
  * 重新產生沿用原本那則、兩個都不標；改 AI 的回覆就地存檔、不送出。骨架同 touchPort。
+ * 整段對話太大沒送出時，打的、改的、排隊的字都要留得住（ADR-0264）。
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
+import { ERRORS } from '@/lib/error_codes';
 import type { TreeHistory } from '@/lib/tree_history';
 
 const h = vi.hoisted(() => ({
-  sendStream: vi.fn(), update: vi.fn(), status: undefined as string | undefined,
+  sendStream: vi.fn(), update: vi.fn(), selectModel: vi.fn(), model: 'Soul', status: undefined as string | undefined,
 }));
 vi.mock('@/hooks/useArtifacts', () => ({
   useArtifacts: Object.assign(() => ({}), { getState: () => ({ setManuallyClosed: vi.fn() }) }),
@@ -16,7 +18,7 @@ vi.mock('@/hooks/useArtifacts', () => ({
 vi.mock('@/hooks/useArtifactExtractor', () => ({ useArtifactExtractor: () => ({ processStreamChunk: vi.fn(), finalizeStream: vi.fn() }) }));
 vi.mock('@/hooks/useAvatarSync', () => ({ useAvatarSync: () => {} }));
 vi.mock('@/hooks/useChatStream', () => ({ useChatStream: () => ({ handleSendStream: h.sendStream, handleStopGeneration: vi.fn() }) }));
-vi.mock('../ModelProvider', () => ({ useModels: () => ({ availableModels: [], selectedModel: 'Soul', setSelectedModel: vi.fn() }) }));
+vi.mock('../ModelProvider', () => ({ useModels: () => ({ availableModels: [], selectedModel: h.model, setSelectedModel: h.selectModel }) }));
 const node = (id: string, parentId: string | null, role: 'user' | 'assistant' | 'system', childrenIds: string[], extra = {}) =>
   ({ id, parentId, childrenIds, role, content: id, ...extra });
 const picture = { type: 'image', url: 'data:image/png;base64,AA==', name: 'a.png' };
@@ -28,12 +30,13 @@ const tree = {
   currentId: 'a2',
 };
 const sessions = [{ id: 's1', title: 's1', messages: tree, updatedAt: 1, agent_id: 'Soul', auth_level: 'Manual' }];
-vi.mock('../SessionListProvider', () => ({ useSessionList: () => ({ sessions, setSessions: vi.fn(), syncSession: vi.fn(), updateSession: h.update, refreshSessions: vi.fn() }) }));
+vi.mock('../SessionListProvider', () => ({ useSessionList: () => ({ sessions, setSessions: vi.fn(), syncSession: vi.fn(), updateSession: h.update, refreshSessions: async () => sessions, getSession: (id: string) => sessions.find(one => one.id === id) }) }));
 vi.mock('../StreamRegistryProvider', () => ({ useStreamRegistry: () => ({
   getStream: () => h.status && { status: h.status, tree }, streamingSessionIds: [], checkSessionStream: vi.fn(),
 }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
-vi.mock('../../connections', () => ({ getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn() }));
+vi.mock('../../connections', () => ({ getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn(),
+  captureRequestScope: () => 'me', isRequestScopeCurrent: () => true }));
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }));
 
 import { ChatProvider, useChat } from '../ChatProvider';
@@ -51,7 +54,7 @@ const sent = () => h.sendStream.mock.calls.map(call => [call[0], call[1], call[2
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.status = undefined;
+  Object.assign(h, { status: undefined, model: 'Soul' });
   h.update.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'r' });
 });
 
@@ -147,5 +150,148 @@ describe('這一輪那則怎麼來的（ADR-0357）', () => {
     await act(async () => { chat.current.handleRegenerate('a1'); chat.current.handleEditMessage('a1', '改過的回覆', 'a1'); });
     expect(h.sendStream).not.toHaveBeenCalled();
     expect(h.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('整段對話太大沒送出（413，ADR-0264）：字不能不見', () => {
+  /** 送出後說太大；`answer()` 之前可以先在畫面上做別的事。 */
+  const tooLarge = () => {
+    let answer!: () => void;
+    const answered = new Promise<void>(done => { answer = done; });
+    h.sendStream.mockImplementationOnce(async (...turn: unknown[]) => {
+      await answered;
+      (turn[4] as undefined | ((id: string, tooLarge?: boolean) => void))?.('s1', true);
+    });
+    return answer;
+  };
+
+  it('打的字：留在輸入框，不重複；附件也還在', async () => {
+    const chat = openChat();
+    act(() => { chat.current.setInputValue('打的字'); chat.current.setAttachment(picture as never); });
+    tooLarge()();
+    await act(async () => { await chat.current.handleSend(); });
+    expect(chat.current.inputValue).toBe('打的字');
+    expect(chat.current.attachment).toEqual(picture);
+  });
+
+  it.each([
+    ['輸入框空的：放回', '', '改過的字'],
+    ['有別的字：兩段都在', '草稿', '草稿\n\n改過的字'],
+    ['已經放回過（又按了一次）：不重複', '草稿\n\n改過的字', '草稿\n\n改過的字'],
+    ['別的字剛好包含它：照樣放回', '還沒改過的字呢', '還沒改過的字呢\n\n改過的字'],
+  ])('編輯重送，%s', async (_case, before, after) => {
+    const chat = openChat();
+    act(() => { chat.current.setInputValue(before); });
+    tooLarge()();
+    await act(async () => { chat.current.handleEditMessage('u2', '改過的字', 'u2'); });
+    expect(chat.current.inputValue).toBe(after);
+  });
+
+  it('排隊自動送出的插話：放回輸入框', async () => {
+    const chat = openChat();
+    tooLarge()();
+    await act(async () => { await chat.current.handleSend('排隊的話', 'a2'); });
+    expect(chat.current.inputValue).toBe('排隊的話');
+  });
+
+  it('打的字送出後又接著打：不重複放一次', async () => {
+    const chat = openChat();
+    act(() => { chat.current.setInputValue('打的字'); });
+    const answer = tooLarge();
+    await act(async () => { void chat.current.handleSend(); });
+    act(() => { chat.current.setInputValue('打的字，還有'); });
+    await act(async () => { answer(); });
+    expect(chat.current.inputValue).toBe('打的字，還有');
+  });
+
+  it('打的字送出後改打別的：接在後面，兩句都在', async () => {
+    const chat = openChat();
+    act(() => { chat.current.setInputValue('打的字'); });
+    const answer = tooLarge();
+    await act(async () => { void chat.current.handleSend(); });
+    act(() => { chat.current.setInputValue('別的'); });
+    await act(async () => { answer(); });
+    expect(chat.current.inputValue).toBe('別的\n\n打的字');
+  });
+
+  it.each([
+    ['有草稿：接在後面', (chat: ReturnType<typeof openChat>) => {
+      chat.current.setInputValue('原本的草稿');
+    }, '原本的草稿\n\n改過的字'],
+    ['沒有草稿：建一份', () => {}, '改過的字'],
+  ])('已經切到別段對話，那段%s；不動現在的輸入框，切回來就看得到', async (_case, before, after) => {
+    const chat = openChat();
+    act(() => { before(chat); });
+    const answer = tooLarge();
+    await act(async () => { chat.current.handleEditMessage('u2', '改過的字', 'u2'); });
+    if (chat.current.inputValue) await act(async () => { chat.current.handleSwitchSession('s2'); });
+    else act(() => { chat.current.setActiveSessionId('s2'); }); // 開新對話：離開的那段不留草稿
+    act(() => { chat.current.setInputValue('別段的草稿'); });
+    await act(async () => { answer(); });
+    expect(chat.current.inputValue).toBe('別段的草稿');
+    await act(async () => { chat.current.handleSwitchSession('s1'); });
+    expect(chat.current.inputValue).toBe(after);
+    expect(h.selectModel).toHaveBeenLastCalledWith('Soul');
+  });
+
+  it('沒綁對象的對話：放回草稿時不換掉那段選好的模型', async () => {
+    (sessions[0] as { agent_id?: string }).agent_id = undefined;
+    try {
+      const chat = openChat();
+      act(() => { chat.current.setInputValue('原本的草稿'); });
+      const answer = tooLarge();
+      await act(async () => { chat.current.handleEditMessage('u2', '改過的字', 'u2'); });
+      await act(async () => { chat.current.handleSwitchSession('s2'); });
+      h.model = 'Other';
+      act(() => { chat.current.setInputValue('別段的草稿'); });
+      await act(async () => { answer(); });
+      await act(async () => { chat.current.handleSwitchSession('s1'); });
+      expect(chat.current.inputValue).toBe('原本的草稿\n\n改過的字');
+      expect(h.selectModel).toHaveBeenLastCalledWith('Soul');
+    } finally { sessions[0].agent_id = 'Soul'; }
+  });
+
+  it('沒綁對象的對話：送出後改選別的模型才切走，留著後來選的那個', async () => {
+    (sessions[0] as { agent_id?: string }).agent_id = undefined;
+    try {
+      const chat = openChat();
+      const answer = tooLarge();
+      await act(async () => { chat.current.handleEditMessage('u2', '改過的字', 'u2'); });
+      h.model = 'Other';
+      act(() => { chat.current.setInputValue('原本的草稿'); });
+      await act(async () => { chat.current.handleSwitchSession('s2'); });
+      await act(async () => { answer(); });
+      await act(async () => { chat.current.handleSwitchSession('s1'); });
+      expect(chat.current.inputValue).toBe('原本的草稿\n\n改過的字');
+      expect(h.selectModel).toHaveBeenLastCalledWith('Other');
+    } finally { sessions[0].agent_id = 'Soul'; }
+  });
+
+  it('重新產生：那則本來就在對話裡，不倒進輸入框', async () => {
+    const chat = openChat();
+    tooLarge()();
+    await act(async () => { chat.current.handleRegenerate('a2'); });
+    tooLarge()();
+    await act(async () => { chat.current.handleRegenerate('b1'); });
+    expect(chat.current.inputValue).toBe('');
+  });
+
+  it('先換綁靈魂時就太大：字一樣放回', async () => {
+    sessions[0].agent_id = 'Other';
+    try {
+      const chat = openChat();
+      h.update.mockResolvedValueOnce({ status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, overflow: 1 });
+      await act(async () => { await chat.current.handleSend('排隊的話', 'a2'); });
+      expect(h.sendStream).not.toHaveBeenCalled();
+      expect(chat.current.inputValue).toBe('排隊的話');
+      expect(h.update.mock.calls[0][3]).toEqual({ backOut: true }); // 換綁也退掉就好，不停住整段對話
+    } finally { sessions[0].agent_id = 'Soul'; }
+  });
+
+  it('hook 擋下照舊：只有打的字、輸入框空著才放回', async () => {
+    const chat = openChat();
+    h.sendStream.mockImplementationOnce(async (...turn: unknown[]) => { (turn[4] as (id: string) => void)('s1'); });
+    await act(async () => { chat.current.handleEditMessage('u2', '改過的字', 'u2'); });
+    expect(chat.current.inputValue).toBe('');
   });
 });

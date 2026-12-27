@@ -5,7 +5,7 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
-from pydantic import BaseModel, EmailStr, Field, model_validator  # noqa: TC002
+from pydantic import BaseModel, EmailStr, Field, StrictBool, model_validator  # noqa: TC002
 from src.models.step_up import FreshTicket, PendingReconfirm, StepUpState, WebAuthnChallenge
 
 
@@ -28,6 +28,12 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     """Model for creating a new user."""
     password: str
+
+
+class RegistrationSetting(BaseModel, extra="forbid"):
+    """能不能自己註冊（ADR-0381）：管理員的端點和 ``config/registration.json`` 共用."""
+
+    open: StrictBool
 
 
 class RefreshSession(BaseModel):

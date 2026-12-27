@@ -74,6 +74,8 @@ def test_schema_keeps_field_names_and_page_limits() -> None:
         "date_end",
         "page_size",
         "offset",
+        "message_ref",
+        "part",
     }
     assert not fields & EXECUTION_CONTEXT_KWARG_NAMES
     schema = native_parameters("memory_tools")["properties"]["page_size"]

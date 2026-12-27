@@ -29,6 +29,8 @@ interface SystemStatus {
     lastChecked: string;
     memoryNotices: MemoryNotice[];
     systemNotices: SystemNotice[];
+    /** 能不能自己註冊（ADR-0381）；undefined＝還不知道，或後端是舊版：畫面照舊，由後端擋。 */
+    registrationOpen?: boolean;
 }
 interface SystemStatusContextType { status: SystemStatus; checkStatus: () => Promise<void>; }
 const SystemStatusContext = createContext<SystemStatusContextType | undefined>(undefined);
@@ -71,7 +73,7 @@ export function SystemStatusProvider({ children }: { children: ReactNode }) {
         const current = () => !controller.signal.aborted && request.current.generation === generation &&
             proxyUrl === getActiveProxyUrl() && (scope ? isRequestScopeCurrent(scope) : token === getAccessToken());
         const result = emptyStatus("checking");
-        setStatus({ ...result });
+        setStatus(last => ({ ...result, registrationOpen: last.registrationOpen })); // 重查的空檔不要閃回「註冊」
         const start = getSystemEpoch();
         const options = { cache: "no-store" as const, signal: controller.signal,
             nonStreaming: true, ...(scope ? { requestScope: scope } : {}) };
@@ -84,6 +86,7 @@ export function SystemStatusProvider({ children }: { children: ReactNode }) {
             if (!validHealth(healthBody)) { setStatus({ ...result, checkState: "unavailable" }); return; }
             result.isConnected = true;
             result.systemNotices = parseNotices(healthBody.system_notices);
+            result.registrationOpen = healthBody.registration_open;
             result.latency = `${getSystemEpoch() - start}ms`;
             if (isLoading || !isAuthenticated || !scope) {
                 setStatus({ ...result, checkState: "auth_required" }); return;

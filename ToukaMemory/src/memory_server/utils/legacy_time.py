@@ -17,17 +17,21 @@ _TAIPEI = timezone(timedelta(hours=8), TAIPEI_TZ_NAME)
 # 小於此值的數字時間戳視為秒（1e11 秒是公元 5138 年；1e11 毫秒是 1973 年 3 月）。
 SECONDS_CUTOFF = 100_000_000_000
 _MS_PER_SECOND = 1000
+_MAX_MS = 2**63 - 1  # SQLite 整數存得下的最大值
 
 
 def to_epoch_ms(value: Any) -> int | None:
-    """秒或毫秒時間戳統一成毫秒整數；無法判讀（空值、非正數、非數字、無時區文字）回 None。"""
+    """秒或毫秒時間戳統一成毫秒整數；無法判讀（空值、非正數、非數字、無時區文字）回 None。
+
+    太大的取 ``_MAX_MS``：照原值存會讓整批歸檔失敗，那段對話就一直剪不了。
+    """
     if isinstance(value, str):
         return _text_to_epoch_ms(value)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value <= 0:
+    if not 0 < value < math.inf:
         return None
-    return round(value * _MS_PER_SECOND if value < SECONDS_CUTOFF else value)
+    return min(round(value * _MS_PER_SECOND if value < SECONDS_CUTOFF else value), _MAX_MS)
 
 
 def _text_to_epoch_ms(text: str) -> int | None:

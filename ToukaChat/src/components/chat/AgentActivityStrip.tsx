@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { AgentProgress, ProgressMap } from '@/lib/tree_history';
 import { describeProgress, GENERATION_FAILURE_KIND, TURN_SPEND_KIND } from '@/hooks/useProgress';
 import { PROVIDER_WAIT_KIND } from '@/lib/chat/providerWait';
+import { useLiveRole } from './PastMessageContext';
 import {
   Activity,
   RefreshCw,
@@ -60,6 +61,7 @@ const kindOrder = (kind: string) => LAST_KINDS.indexOf(kind);
  */
 export function AgentActivityStrip({ progress, ended = false }: AgentActivityStripProps) {
   const { t } = useTranslation();
+  const role = useLiveRole('status');
   const items: AgentProgress[] = progress
     ? Object.values(progress)
         .filter((p) => p.kind !== GENERATION_FAILURE_KIND && p.kind !== PROVIDER_WAIT_KIND)
@@ -71,7 +73,7 @@ export function AgentActivityStrip({ progress, ended = false }: AgentActivityStr
   return (
     // WCAG 4.1.3：agent 行動進度（ReAct 迴圈等）變化須讓螢幕閱讀器聽見
     <div
-      role="status"
+      role={role}
       className="flex flex-wrap items-center gap-1.5 my-2"
       data-testid="agent-activity-strip"
     >

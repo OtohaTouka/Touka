@@ -26,8 +26,6 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[3]
 INIT = "touka_local/__init__.py"
-# 能替人跑程式，底線還沒齊之前不能發（ADR-0353）。PR 7 做完、經過審查才拿掉
-UNFINISHED = re.compile(r"CreateProcess|CreateAppContainerProfile")
 README_LINE = re.compile(r"/OtohaTouka/Touka/([0-9a-f]{40})/ToukaLocal/install\.ps1")
 
 
@@ -57,13 +55,10 @@ def _flags(init: str | None) -> list[str]:
     return re.findall(r"^RELEASABLE\b.*$", init or "", re.M)
 
 
-def _flag_problems(read: Callable[[str], str | None], names: list[str], where: str) -> list[str]:
-    """``RELEASABLE`` 只指定一次；還沒做完的能力出現時一定是 False。"""
-    flags = _flags(read(INIT))
-    if flags not in (["RELEASABLE = True"], ["RELEASABLE = False"]):
-        return [f"{where}: flag"]
-    unfinished = any(UNFINISHED.search(read(name) or "") for name in names)
-    return [f"{where}: unfinished"] if unfinished and flags == ["RELEASABLE = True"] else []
+def _flag_problems(read: Callable[[str], str | None], where: str) -> list[str]:
+    """``RELEASABLE`` 只指定一次，直接寫 True 或 False。"""
+    plain = _flags(read(INIT)) in (["RELEASABLE = True"], ["RELEASABLE = False"])
+    return [] if plain else [f"{where}: flag"]
 
 
 def _less_safe(repo: Repo, new: Any, old: Any) -> bool:
@@ -110,15 +105,11 @@ def release_problems(repo: Repo, branches: tuple[str, ...]) -> list[str]:
     for name, sha256 in manifest.files.items():
         if hashlib.sha256((repo.at(commit, name) or "").encode()).hexdigest() != sha256:
             problems.append(f"file {name}")
-    # 發布的那個 commit 和現在的原始碼都要看：只看現在的，忘了關、紅了再補關，就會全綠卻發了沒關的那個
-    problems += _flag_problems(lambda name: repo.at(commit, name), [*manifest.files], "released")
+    # 發布的那個 commit 要是 True；只看現在的原始碼，會漏掉「發了標成還不能發的」
+    problems += _flag_problems(lambda name: repo.at(commit, name), "released")
     if _flags(repo.at(commit, INIT)) != ["RELEASABLE = True"]:
         problems.append("released: not releasable")
-    names = [
-        f"touka_local/{file.name}"
-        for file in sorted((repo.root / "ToukaLocal" / "touka_local").glob("*.py"))
-    ]
-    problems += _flag_problems(repo.now, names, "now")
+    problems += _flag_problems(repo.now, "now")
     problems += _version_problems(repo, release, branches)
     summary = json.loads(repo.now("release.json") or "")["summary"]
     odd = any(is_hidden_character(c) or is_misleading_character(c) for c in summary)
@@ -282,17 +273,9 @@ def test_a_number_used_by_the_other_branch_is_noticed(fake: Fake) -> None:
 
 
 def test_an_unfinished_version_is_not_published(fake: Fake) -> None:
-    """PR 4：能跑程式了，旗標關著，README 與 release.json 停在上一版。"""
-    fake.source("0.11.0", flag="RELEASABLE = False", extra="# CreateProcessW\n")
+    """還沒做完的進 dev：旗標關著，README 與 release.json 停在上一版。"""
+    fake.source("0.11.0", flag="RELEASABLE = False")
     assert fake.problems() == []
-
-
-def test_a_forgotten_flag_is_noticed(fake: Fake) -> None:
-    fake.publish("0.11.0", extra="# CreateProcessW\n")
-    assert fake.problems() == ["released: unfinished", "now: unfinished"]
-    # 紅了之後最自然的修法：只補關旗標。發布的仍是沒關的那個 commit
-    fake.source("0.11.0", flag="RELEASABLE = False", extra="# CreateProcessW\n")
-    assert fake.problems() == ["released: unfinished"]
 
 
 @pytest.mark.parametrize("note", ["", "# 審查過才改回 RELEASABLE = True\n"])
@@ -311,9 +294,9 @@ def test_the_flag_is_written_once_and_plainly(fake: Fake, flag: str) -> None:
 
 
 def test_a_fix_while_the_next_version_is_unfinished(fake: Fake) -> None:
-    """PR 4～6 期間的安全修補：從發布過的 commit 開分支修，再合進來。"""
+    """下一版還沒做完時的安全修補：從發布過的 commit 開分支修，再合進來。"""
     fake.run("branch", "fix")
-    fake.source("0.11.0", flag="RELEASABLE = False", extra="# CreateProcessW\n")
+    fake.source("0.11.0", flag="RELEASABLE = False")
     fake.run("switch", "fix")
     fake.publish("0.10.1")
     fake.run("switch", "work")

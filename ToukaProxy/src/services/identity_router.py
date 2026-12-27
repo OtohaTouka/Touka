@@ -5,6 +5,7 @@
 
 import ipaddress
 import logging
+from typing import Annotated
 
 from fastapi import Depends, Request  # noqa: TC002
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer  # noqa: TC002
@@ -236,6 +237,22 @@ async def get_optional_identity(
     # 4. 無身分且非本機私網，回傳 None
     logger.warning("🚨 Anonymous access attempt from %s", client_host)
     return None
+
+
+async def get_presented_identity(
+    request: Request,
+    auth: Annotated[HTTPAuthorizationCredentials | None, Depends(auth_scheme)],
+) -> AgentIdentity | None:
+    """公開的模型清單用（ADR-0034 修訂）：沒帶卡回 None，不發首裝卡、不寫 log.
+
+    帶了卡就要有效，不然 401：少回一點會讓登入過期的畫面無聲少掉靈魂。不看 ``X-Agent-ID``。
+    """
+    if "Authorization" not in request.headers:
+        return None
+    identity = identity_service.verify_token(auth.credentials) if auth else None
+    if identity is None:
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
+    return identity
 
 
 def _ldh_refused_reason() -> str | None:

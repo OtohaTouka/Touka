@@ -17,7 +17,7 @@
 ## 決策
 
 1. **新純函式模組** `memory_server/utils/legacy_time.py`（Memory 不能 import Proxy 的 `time_utils`；只做轉換與格式化，不取現在時間，現在時間仍經 `config_utils.get_current_epoch`）：
-   - `to_epoch_ms(value)`：秒或毫秒統一成毫秒整數；小於 `SECONDS_CUTOFF`（1e11）的數字視為秒（1e11 秒是公元 5138 年，1e11 毫秒是 1973 年 3 月）。數字字串照數字讀；ISO 8601 只收帶時區的；空值、非正數、布林、NaN、無限大、沒有時區的 ISO 一律回 None（讀不出，不猜）。
+   - `to_epoch_ms(value)`：秒或毫秒統一成毫秒整數；小於 `SECONDS_CUTOFF`（1e11）的數字視為秒（1e11 秒是公元 5138 年，1e11 毫秒是 1973 年 3 月）。數字字串照數字讀；ISO 8601 只收帶時區的；空值、非正數、布林、NaN、無限大、沒有時區的 ISO 一律回 None（讀不出，不猜）。大到 SQLite 整數存不下的取它的最大值（2026-12-26 修訂，ADR-0264）。
    - `format_taipei(value, with_time=True, unknown=...)`：給模型看的時間，格式 `2026-05-13 18:00 Asia/Taipei`（可只到日期）；讀不出回呼叫端給的字樣。時區名稱與 `<continuity>` 相同。
    - `taipei_day_start(date)`：`YYYY-MM-DD` 當台北那天 00:00，回 Unix 秒。
    - `seconds_range_to_ms(start, end)`：含頭含尾的秒範圍換成毫秒範圍，結尾那一秒整秒算進去。

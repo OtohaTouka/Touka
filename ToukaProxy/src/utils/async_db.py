@@ -44,6 +44,7 @@ from . import (
     review_grants_db,
     sent_messages_db,
     turn_checkpoints_db,
+    turn_records_db,
     waiting_items_db,
 )
 from .agent_spellings import LEGACY_SOUL_PREFIX, legacy_spellings
@@ -123,7 +124,8 @@ def _require_no_pending_restore() -> None:
         raise ConversationSearchError("internal_error")
 
 
-def _refuse_during_restore() -> None:
+def refuse_during_restore() -> None:
+    """還原還沒收尾時丟 409：資料庫可能正被換掉，讀到的不能當真（ADR-0304）."""
     if resource_manager.exists(get_restore_pending_path()):
         raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
 
@@ -178,10 +180,10 @@ async def guarded_db() -> AsyncIterator[aiosqlite.Connection]:
 
     前後各看一次標記：前面擋還原到一半，後面擋做到一半資料庫被換掉（寫進去的可能被備份蓋掉）。
     """
-    _refuse_during_restore()
+    refuse_during_restore()
     async with get_async_db() as db:
         yield db
-    _refuse_during_restore()
+    refuse_during_restore()
 
 
 _session_locks: dict[str, asyncio.Lock] = {}
@@ -189,6 +191,11 @@ _session_locks: dict[str, asyncio.Lock] = {}
 _fresh_saves: dict[str, sent_messages_db.FreshSave] = {}
 _persistence_epoch = uuid.uuid4().hex
 _persistence_generations: dict[str, int] = {}
+
+
+def session_generation(session_id: str) -> int:
+    """這個編號的對話建立、刪除過幾次（這次啟動以來）；變了就不是原來那一段."""
+    return _persistence_generations.get(session_id, 0)
 
 
 class SessionPersistenceError(RuntimeError):
@@ -1086,6 +1093,7 @@ class SessionService:
         ui: bool = False,
         message: tuple[str, str, str | None] | None = None,
         message_fields: dict[str, Any] | None = None,
+        reply_id: str | None = None,
         owner_user_id: str | None = None,
         channel_id: str | None = None,
         require_home: bool = False,
@@ -1126,7 +1134,7 @@ class SessionService:
                 if message:
                     role, content, name = message
                     updated["messages"] = TreeMessageManager.append_node(
-                        updated["messages"], role, content, name=name
+                        updated["messages"], role, content, name=name, reply_id=reply_id
                     )
                     if message_fields:  # 例如後端收集的工具步驟（ADR-0319 PR 2）
                         tree = updated["messages"]
@@ -1185,6 +1193,7 @@ class SessionService:
                 if await home_transitions.blocks_delete(db, session_id):  # ADR-0306
                     return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
                 await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
+                await turn_records_db.forget_session(db, session_id)
                 await home_transitions.forget_session(db, session_id)  # ADR-0306
                 # 保守先撤銷舊 generation；即使 commit outcome unknown 也不可重播旧 token。
                 _persistence_generations[session_id] = (
@@ -1684,6 +1693,7 @@ class SessionService:
         name: str | None = None,
         identity: AgentIdentity | None = None,
         extra_fields: dict[str, Any] | None = None,
+        reply_id: str | None = None,
     ) -> bool:
         """向現有對話追加訊息 (Identity SSOT)；``extra_fields`` 一併存進新節點（如工具步驟）。"""
         result = await SessionService._save_session(
@@ -1692,6 +1702,7 @@ class SessionService:
             identity,
             message=(role, content, name),
             message_fields=extra_fields,
+            reply_id=reply_id,
         )
         return result.status == "saved"
 
@@ -1708,6 +1719,7 @@ class SessionService:
         try:
             async with get_async_db() as db:
                 await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
+                await turn_records_db.forget_session(db, session_id)
                 await db.commit()
         except Exception:
             logger.exception("Error deleting session %s", session_id)
@@ -1763,6 +1775,7 @@ class SessionService:
                 ]
                 for sid in channels:
                     await db.execute(_DELETE_CHANNEL_SQL, (sid,))
+                    await turn_records_db.forget_session(db, sid)
                 cursor = await db.execute(_RELEASE_SESSIONS_SQL, (target, alias) * 4)
                 released = cursor.rowcount or 0
                 if await _has_table(db, "soul_child_report_marks"):
@@ -1804,6 +1817,7 @@ class SessionService:
                     await turn_checkpoints_db.forget_all(db)  # 備份帶回來的半截內容不信
                     await waiting_items_db.forget_all(db)  # 「等你回來」清單也不信
                     await away_permits_db.forget_all(db)  # 備份帶回來的離開許可一律不算
+                    await turn_records_db.create_table(db)  # 內容跟著回來；形狀不對的不用
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -1826,6 +1840,7 @@ class SessionService:
     async def purge_agent_sessions(identity: AgentIdentity) -> int:
         """刪除某 agent 的**全部**會話（含 home；破壞性重置 Batch 6 用）。回刪除筆數。"""
         async with get_async_db() as db:
+            await turn_records_db.forget_agent(db, *_session_agent_candidates(identity))
             cur = await db.execute(
                 "DELETE FROM user_sessions WHERE agent_id IN (?, ?)",
                 _session_agent_candidates(identity),
@@ -2099,7 +2114,7 @@ def conversation_project(session_id: str) -> sqlite3.Row | None:
         row = db.execute(project_folders_db.OF_CONVERSATION, (session_id,)).fetchone()
     finally:
         db.close()
-    _refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
+    refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
     return row
 
 
@@ -2342,6 +2357,7 @@ async def init_db_async() -> None:
         await turn_checkpoints_db.create_table(db)  # 回合存檔點（ADR-0364）
         await waiting_items_db.create_table(db)  # 「等你回來」清單（ADR-0374）
         await away_permits_db.create_table(db)  # 離開許可（ADR-0374）
+        await turn_records_db.create_table(db)  # 完整紀錄（ADR-0382）
 
         await db.commit()
         await waiting_items_db.drop_expired(db)

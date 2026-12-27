@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Protocol
 
 from src.utils.interrupted_turn import ENDED_BY_FIELD, STEPS_DROPPED_FIELD
 from src.utils.progress_events import GENERATION_FAILURE_KIND, PROGRESS_EVENT_TYPE, SYSTEM_ENDS
@@ -130,10 +130,18 @@ def _reject_constant(name: str) -> NoReturn:
     raise ValueError(name)
 
 
+class RecordSink(Protocol):
+    """收截短之前的事件（完整紀錄，``services/turn_records``）."""
+
+    def feed(self, event: dict[str, Any]) -> None:
+        """讀一個串流事件；不能往外丟例外."""
+
+
 class ToolStepCollector:
     """一個回覆（網頁一輪、心跳一個脈衝、SNS 一則）的工具步驟."""
 
-    def __init__(self) -> None:
+    def __init__(self, records: RecordSink | None = None) -> None:
+        self.records = records
         self._steps: list[dict[str, Any]] = []
         self._by_call_id: dict[str, dict[str, Any]] = {}
         self._dropped: set[str] = set()
@@ -161,6 +169,8 @@ class ToolStepCollector:
 
     def feed(self, event: dict[str, Any]) -> None:
         """讀一個已解析的事件；回覆文字只記長度，不是工具事件的略過（MCP 表單互動也略過）."""
+        if self.records is not None:
+            self.records.feed(event)
         text = sse_text_delta(event)
         if text:
             self._text_len += utf16_len(text)

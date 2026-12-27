@@ -39,6 +39,9 @@ ALLOWLIST: list[dict[str, str]] = [
     {"method": "get", "path_prefix": "/system_health"},
 
     # ── 模型探索（OpenAI 相容性要求公開）───────────────────────────────────
+    # 沒帶登入卡也回 200，但只有官方供應商的一般模型；靈魂、群聊、自訂模型的名字要登入才
+    # 看得到，帶了壞卡一律 401（ADR-0034 2026-12-26 修訂，``get_presented_identity``）。
+    # 前綴也涵蓋 /models/lifecycle-alerts，那一個自己要求登入。
     {"method": "get", "path_prefix": "/models"},
     {"method": "get", "path_prefix": "/v1/models"},
 

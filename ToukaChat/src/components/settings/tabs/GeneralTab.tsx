@@ -106,17 +106,16 @@ export function GeneralTab() {
     }
 
     // C5：個資表單未存草稿守衛（草稿與目前 user 不同即視為 dirty）。
-    const profileDirty = !!user && (
-        (profileData.display_name ?? "") !== (user.display_name ?? "") ||
-        (profileData.avatar_url ?? "") !== (user.avatar_url ?? "") ||
-        (profileData.bio ?? "") !== (user.bio ?? "")
-    );
+    // 存檔只送這些改過的欄位：以前存進去的超長頭像網址，不會讓改名字也存不了。
+    const changedProfile: Partial<User> = Object.fromEntries(Object.entries(profileData).filter(
+        ([key, value]) => (value ?? "") !== (user?.[key as keyof User] ?? "")));
+    const profileDirty = !!user && Object.keys(changedProfile).length > 0;
     useDirtyGuard("general-profile", profileDirty);
 
     const handleUpdateProfile = async () => {
         if (!user) return;
         // 自助更新自己的個資（身分由後端 JWT 決定，不傳 user.id）——一般使用者亦可，不再 403。
-        const success = await updateOwnProfile(profileData);
+        const success = await updateOwnProfile(changedProfile);
         if (success) await refreshUser();
     };
 

@@ -94,7 +94,7 @@ export function buildTextInlinePart(name: string, text: string): string {
  * Word、Excel 這類還讀不了（docgen 目前不能用，ADR-0293；read 讀得了 PDF 與圖，ADR-0363），所以不提。
  */
 export function buildFileRefHint(name: string, relpath: string): string {
-  const safe = sanitizeDisplayName(name); // 伺服器已淨化，仍縱深防禦
+  const safe = sanitizeDisplayName(name); // 使用者原本的檔名；實際存下的名稱在 relpath
   return (
     `\n\n[Uploaded file: ${safe} (saved at: ${relpath} in your own vault). ` +
     `Plain-text files, PDFs and images can be read with the read tool (scope "personal").]\n`

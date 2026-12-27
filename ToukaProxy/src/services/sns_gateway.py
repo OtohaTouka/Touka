@@ -1,6 +1,7 @@
 """SNS 閘道器服務模組."""
 import json
 import logging
+import uuid
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
@@ -18,6 +19,7 @@ from src.services.identity_service import identity_service
 from src.services.proxy_service import process_proxy_request
 from src.services.reply_in_flight import in_turn, replying
 from src.services.running_commands import TURN_MARK_KEY, running_commands
+from src.services.turn_records import close_records, start_records
 from src.utils.async_db import SessionPersistenceError, session_service
 from src.utils.sns_address import group_mentions_only, without_addresses
 from src.utils.sns_reach import sns_may_reach
@@ -290,6 +292,8 @@ class SNSGatewayService:
         #     也不回覆外人（擋下原因是設定的一部分，不給外人看；ADR-0292），只記一筆 log；
         #     擁有者按停止時訊息照存、不回覆外人，也不往外丟（平台那邊才不會回「內部錯誤」）；
         #     其他錯誤照舊先存再往外丟。回覆是串流，存好之前不會讀，存不進去就不呼叫模型。
+        reply_id = str(uuid.uuid4())  # 完整紀錄邊跑邊寫，先定好這則的編號（ADR-0382）
+        records = start_records(ctx, session_id, reply_id)
         try:
             response = await process_proxy_request(request, ctx, is_anthropic=False)
         except ToukaException as exc:
@@ -320,7 +324,7 @@ class SNSGatewayService:
         #    （ADR-0307；外人訊息剛存好，中間沒有 await）。外送的是模型寫的文字，模型失敗時再接
         #    固定失敗文字；存下的只有模型寫的文字，節點標出錯或沒送到。
         with replying(session_id):
-            tool_steps = ToolStepCollector()
+            tool_steps = ToolStepCollector(records)
             full_text = await self._collect_reply(response, tool_steps)
             failed = bool(ctx.get("model_failed"))
             outgoing = full_text
@@ -346,13 +350,14 @@ class SNSGatewayService:
             elif delivered and not failed and full_text.strip() and not at_home:
                 record_sns_turn(identity, event.platform, event.channel_id, session_id=session_id)
             # 只用了工具或只有小提示、沒有文字的也存（留給下一輪的工具紀錄與網頁），但不往外送
+            await close_records(tool_steps)
             fields = tool_steps.node_fields(text_length=utf16_len(full_text))
             if failed:
                 fields["generationFailed"] = True
             if session_id and (full_text or fields):
                 if not delivered:
                     fields.update(deliveryFailed=True, deliveryPlatform=event.platform)
-                await self._save_reply(session_id, full_text, identity, fields)
+                await self._save_reply(session_id, full_text, identity, fields, reply_id)
 
         return outgoing
 
@@ -362,6 +367,7 @@ class SNSGatewayService:
         text: str,
         identity: "AgentIdentity",
         fields: dict[str, Any],
+        reply_id: str | None = None,
     ) -> None:
         """外人已經收到回覆之後才存.
 
@@ -370,7 +376,7 @@ class SNSGatewayService:
         try:
             saved = await session_service.append_message_to_session(
                 session_id, "assistant", text, name=identity.agent_id, identity=identity,
-                extra_fields=fields,
+                extra_fields=fields, reply_id=reply_id,
             )
         except ToukaException as exc:
             logger.warning("%s", exc.code.name)

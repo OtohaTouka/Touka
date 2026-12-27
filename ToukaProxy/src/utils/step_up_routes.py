@@ -47,6 +47,7 @@ _FRESH = _levels(
     _F,
     # 帳號
     "admin.create_user", "admin.update_user", "admin.delete_user", "admin.reset_agent",
+    "admin.set_registration",
     "auth.change_password", "auth.clear_my_data", "auth.export_my_data",
     # 權限與規則
     "autonomy.update_autonomy_config", "permissions.update_permissions",
@@ -96,7 +97,7 @@ _ACTION = _levels(
     "ui_interjections.add_interjection", "ui_interjections.confirm_presence",
     "ui_continue.continue_interrupted_turn",
     "ui_sessions.save_session",
-    "ui_sessions.set_home_session", "ui_sessions.delete_session", "ui_sessions.export_legacy",
+    "ui_sessions.set_home_session", "ui_sessions.delete_session", "ui_split.split_session",
     "ui_sessions.delete_project", "ui_sessions.save_project", "chat_upload.upload_chat_file",
     "waiting_list.clear_waiting_items",  # 刪對話也會刪掉這份清單：兩條路的門檻一樣（ADR-0374）
     # 核准與回答（隔離外、碰到底線的卡在 PR 2c 升級）
@@ -144,7 +145,7 @@ _PUBLIC = _levels(
     "dev_channel.set_report_status", "dev_channel.add_announcement",
     "dispatch_callback.receive_dispatch_callback",
     "mcp_oauth.complete_mcp_oauth_form_post", "mcp_oauth.complete_mcp_oauth_query",
-    # 公開的 GET
+    # 公開的 GET；模型清單那三個沒帶卡也能讀，帶了卡只驗有沒有效（ADR-0034 修訂）
     "observability.health_check", "observability.get_system_health",
     "proxy.proxy_models_list", "models.search_models", "models.get_model",
     "src.main.get_user_avatar", "src.main.root_identity",

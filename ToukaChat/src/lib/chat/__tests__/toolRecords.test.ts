@@ -43,6 +43,38 @@ describe('toolRecords golden file (shared with the backend)', () => {
   });
 });
 
+describe('tokens in tool records', () => {
+  const shown = (result: string) =>
+    renderToolRecord([{ id: 'c1', tool: 'x', args: null, status: 'success', result }], 'detailed').split('\n')[1].slice('1. x → 成功：'.length);
+
+  it('hides the same places as the shared JWT pattern', () => {
+    // 後端 utils/secrets.py 的 _JWT_PATTERN（pytest 核對兩邊的樣式一樣）；這裡逐一對照換過的字
+    const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+    const long = 'a'.repeat(8);
+    const parts = ['', 'a', 'eyJ', long, `${long}-`, '-'.repeat(8), `eyJ${long}`, `-eyJ${long}`, `aeyJ${long}`, `eyJ-eyJ${long}`, `eyJ${long}-`, `${long}-eyJa`, `${long}中`];
+    // 每一節認哪些字、最少幾個字：底線與數字、差一個字就不夠長的
+    const seven = 'a'.repeat(7);
+    const edges = [...parts, seven, `eyJ${seven}`, `${long}-eyJ${seven}`, '_0Zaaaaa', 'eyJ_0Zaaaaa', `eyJ${long}_`, `_eyJ${long}`];
+    const texts = [...parts.flatMap(a => parts.flatMap(b => parts.flatMap(c => parts.map(d => `${a}.${b}.${c}.${d}`)))),
+      ...edges.flatMap(a => edges.flatMap(b => edges.map(c => `${a}.${b}.${c}`)))];
+    let hidden = 0;
+    for (const text of texts) {
+      const expected = text.replace(JWT, '＜redacted＞');
+      expect(shown(text), text).toBe(expected);
+      if (expected !== text) hidden += 1;
+    }
+    expect(hidden).toBeGreaterThan(500);
+  });
+
+  it('takes time that grows with the length', () => {
+    // 本機約 0.1 秒，門檻在慢的 CI 也有餘裕
+    const result = '-eyJ'.repeat(2_048);
+    const started = getSystemEpoch();
+    for (let i = 0; i < 300; i += 1) shown(result);
+    expect(getSystemEpoch() - started).toBeLessThan(1_500);
+  });
+});
+
 describe('toolRecords stays fast on huge results (same input as the backend test)', () => {
   it('cuts each field to MAX_SCAN_CHARS before redaction', () => {
     const steps = [
