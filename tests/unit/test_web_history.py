@@ -79,6 +79,35 @@ def test_the_start_stays_put_between_jumps():
             assert sum(sizes[start - 1 : n]) > wh.KEEP_IMAGES_CHARS
 
 
+@pytest.mark.parametrize(
+    ("sizes", "left_out"),
+    [
+        ((100, 400, 500), 0),  # 剛好 1,000 字：都附
+        ((500, 101, 400), 1),  # 多一個字：換到剩 600 以下為止
+        ((101, 400, 500), 2),
+    ],
+)
+def test_every_photo_counts_by_the_size_that_is_sent(monkeypatch, sizes, left_out):
+    """每一張照它送出去的字數算：張數沒到，合計太大一樣換掉較早的."""
+    monkeypatch.setattr(wh, "MAX_IMAGES_CHARS", 1000)
+    monkeypatch.setattr(wh, "KEEP_IMAGES_CHARS", 600)
+    urls = ["data:image/png;base64,".ljust(size, "A") for size in sizes]
+    path = [
+        node
+        for n, url in enumerate(urls)
+        for node in (
+            {"id": f"u{n}", "role": "user", "content": f"第 {n} 張",
+             "attachment": {"type": "image", "url": url}},
+            {"id": f"a{n}", "role": "assistant", "content": "看到了"},
+        )
+    ][:-1]
+    said = [one["content"] for one in web_history(path, "第 2 張", tool_records=True)[::2]]
+    assert said[:left_out] == [f"第 {n} 張{IMAGE_LEFT_OUT}" for n in range(left_out)]
+    assert [normalize_message_content(one)[1]["image_url"]["url"] for one in said[left_out:]] == (
+        urls[left_out:]
+    )
+
+
 def test_an_older_photo_becomes_a_note_the_reviewer_does_not_read_as_his_words(monkeypatch):
     monkeypatch.setattr(wh, "MAX_IMAGES", 2)
     monkeypatch.setattr(wh, "KEEP_IMAGES", 1)

@@ -46,13 +46,11 @@ async def test_the_model_gets_the_same_request_either_way(talk):
     await talk.answer("chat", key)
     stored = talk.sent[-1]
     assert stored["system"] == whole["system"]
-    assert stored["messages"][1] == whole["messages"][1]
+    assert stored["messages"][:2] == whole["messages"][:2]
+    assert [part["type"] for part in stored["messages"][0]["content"]] == ["text", "image"]
     assert "〔工具紀錄" in str(stored["messages"][1]["content"])
     said, again = (one["messages"][2]["content"][0] for one in (whole, stored))
     assert again == said  # 後面那段 <continuity> 有現在的時間，不比
-    first = stored["messages"][0]["content"]  # 舊的替身不組圖，新的這條有
-    assert [part["type"] for part in first] == ["text", "image"]
-    assert first[0]["text"] == "看圖"
 
 
 def body(sid, key, revision, messages, **more):
@@ -105,8 +103,11 @@ async def test_the_native_endpoint_puts_the_system_messages_in_their_own_field(t
         lambda ctx, request, *rest: (systems.append(request.system), start(ctx, request, *rest)),
     )
     await talk.open("native")
-    tree = {"messages": {"s": {"id": "s", "role": "system", "content": "舊規則", "parentId": None,
-                               "childrenIds": []}}, "currentId": "s"}
+    rule = {"role": "system", "childrenIds": []}
+    tree = {"messages": {
+        "s": rule | {"id": "s", "content": "舊規則", "parentId": None, "childrenIds": ["s2"]},
+        "s2": rule | {"id": "s2", "content": "後來的規則", "parentId": "s"},
+    }, "currentId": "s2"}
     await talk.save("native", tree)
     key = await talk.write("native", "嗨")
     revision = (await session_service.read_persistence_snapshot("native", HUMAN)).revision
@@ -114,7 +115,7 @@ async def test_the_native_endpoint_puts_the_system_messages_in_their_own_field(t
     response = await talk.post(request, path="/v1/messages")
     assert response.status_code == 200, response.text
     assert [one["role"] for one in talk.sent[-1]["messages"]] == ["user"]
-    assert systems == ["舊規則"]
+    assert systems == ["舊規則"]  # 只有一欄可以放：和網頁一樣拿第一則
 
 
 async def filled(request_type, model, tree):

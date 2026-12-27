@@ -72,6 +72,19 @@ def words(message: dict[str, Any]) -> str:
     return content if isinstance(content, str) else "".join(one.get("text", "") for one in content)
 
 
+def _with_photo(node: dict[str, Any]) -> str:
+    """舊分頁送出的一則：附了圖的是一段 JSON 字串（前端 ``buildApiMessage.ts``）."""
+    photo = node.get("attachment") or {}
+    if photo.get("type") != "image":
+        return node["content"]
+    return json.dumps(
+        [
+            {"type": "text", "text": node["content"]},
+            {"type": "image_url", "image_url": {"url": photo["url"]}},
+        ]
+    )
+
+
 class Web:
     """一個人在網頁上說話."""
 
@@ -162,7 +175,7 @@ class Web:
         assert snapshot.session is not None
         path = get_linear_messages_from_tree(snapshot.session["messages"])
         history = [  # 網頁組的歷史和後端一字不差（``webHistory.golden.json``）
-            {"role": one["role"], "content": one["content"]}
+            {"role": one["role"], "content": _with_photo(one) if whole else one["content"]}
             for one in (annotate_history(path) if whole else path[-1:])
         ]
         admission = {

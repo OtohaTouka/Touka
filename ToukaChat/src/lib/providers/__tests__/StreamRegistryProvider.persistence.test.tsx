@@ -179,6 +179,13 @@ describe('actual registry user-turn persistence barrier', () => {
     expect(h.wire).toHaveBeenCalledTimes(2);
     expect(result.current.getStream('s1')?.status).toBe('error');
   });
+  it.each([undefined, 400, 401, 409, 413, 429, 500, 503])('只有 422 才補送：%s 不再送一次，這一則標成出錯', async (status) => {
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    await act(async () => { await result.current.startStream(params()); });
+    await act(async () => { h.wire.mock.calls[0][4](Object.assign(new Error('refused'), { status })); });
+    expect(h.wire).toHaveBeenCalledTimes(1);
+    expect(result.current.getStream('s1')?.status).toBe('error');
+  });
   it('actual request carries the confirmed revision and fixed user/assistant ids', async () => {
     const { result } = renderHook(() => useStreamRegistry(), { wrapper });
     await act(async () => { await result.current.startStream(params()); });
