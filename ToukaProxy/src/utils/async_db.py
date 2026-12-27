@@ -103,6 +103,7 @@ TRUSTED_TIMELINE_EPOCH_KEY = "trusted_timeline_epoch"
 ARCHIVE_START_KEY = "archive_start:"
 _UNKNOWN_START = 2**63 - 1
 _GET_SETTING = "SELECT value FROM system_settings WHERE key = ?"
+_FORGET_SETTING = "DELETE FROM system_settings WHERE key = ?"
 _SET_SETTING = (
     "INSERT INTO system_settings (key, value) VALUES (?, ?) "
     "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
@@ -430,7 +431,12 @@ def _last_archived_row(session_id: str, identity: AgentIdentity) -> int:
     """舊對話庫裡這個編號現在的最後一列；讀不到是「不知道」，不當成沒有."""
     try:
         soul = AgentIdentity(agent_id=canonical_agent_id(identity))
-        return get_manager().get_legacy_sync_service().get_store(soul).last_row(session_id)
+        store = get_manager().get_legacy_sync_service().get_store(soul)
+        path = Path(store.db_path)
+        # 連到別處、另一頭不在（磁碟沒接上）的，也是讀不到：往上第一個還在的要走得通
+        there = next(p for p in (path, *path.parents) if p.exists(follow_symlinks=False))
+        there.resolve(strict=True)
+        return store.last_row(session_id)
     except Exception:
         logger.warning("Archived rows of %s are unknown for now", session_id, exc_info=True)
         return _UNKNOWN_START
@@ -1201,6 +1207,8 @@ class SessionService:
                 if row is not None and updated["agent_id"] != row["agent_id"]:
                     # 同一個靈魂時字串不會變
                     await _move_report_mark(db, updated, updated["messages"].get("currentId"))
+                    # 記的是原本那個靈魂的列號，在新的這個裡沒有意義
+                    await db.execute(_FORGET_SETTING, (ARCHIVE_START_KEY + session_id,))
                 if after_write is not None:
                     await after_write(db)
                 if row is None:

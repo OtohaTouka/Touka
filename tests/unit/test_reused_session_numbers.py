@@ -15,6 +15,7 @@ from unittest.mock import Mock
 import pytest
 from memory_server.services.legacy_store import LegacyStore
 from src.core.exceptions import ToukaException
+from src.models.session_persistence import SessionChanges
 from src.services import (
     destructive_ops,
     earlier_messages,
@@ -28,9 +29,10 @@ from src.utils import async_db
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.conversation_search import search
+from tests.support.links import make_dir_link
 from tests.support.recall import ALLERGY, DINNER, ME, say, settle, the_index
 from tests.support.recall import recall_on as recall_on
-from tests.support.session_scope import HUMAN, A
+from tests.support.session_scope import HUMAN, A, B
 from tests.support.session_scope import scope_db as scope_db
 from tests.unit.test_heartbeat_session_scope_security import awaken
 from tests.unit.test_heartbeat_session_scope_security import heartbeat_gates as heartbeat_gates
@@ -72,11 +74,12 @@ async def _release(_sid: str) -> None:
     assert (await service.release_agent_sessions(A)).channels
 
 
-async def _talk(sid: str, *names: str) -> None:
+async def _talk(sid: str, *names: str, soul=A) -> None:
     """每個名字一問一答."""
     for name in names:
         for role in ("user", "assistant"):
-            assert await service.append_message_to_session(sid, role, f"{name} {role}", identity=A)
+            text = f"{name} {role}"
+            assert await service.append_message_to_session(sid, role, text, identity=soul)
 
 
 async def _split(sid: str) -> None:
@@ -90,7 +93,7 @@ def _ours(texts: list[str]) -> list[str]:
 
 
 async def _above(sid: str) -> list[str]:
-    """往上滑看得到的."""
+    """往上滑那個端點給的（畫面上只有家會問它）."""
     session = (await service.read_persistence_snapshot(sid, HUMAN)).session
     page = await earlier_messages.read_page(session, None, 30)
     return _ours([one.node["content"] for one in page.messages])
@@ -257,6 +260,21 @@ async def test_a_new_archive_counts_from_nothing(conversation_db):
     assert await _above(sid) == NEW
 
 
+async def test_given_to_another_soul_it_counts_from_that_souls_archive():
+    """記的是原本那個靈魂的列號；另一個靈魂的舊對話庫從頭算，不能拿來比."""
+    sid = await _first_life(_scheduled)
+    await _delete(sid)
+    await _scheduled()
+    assert await _start_of(sid) > 0
+    snapshot = await service.read_persistence_snapshot(sid, HUMAN)
+    given = await service.save_ui_session(sid, snapshot.revision, SessionChanges(), HUMAN, B)
+    assert given.status == "saved"
+    assert await service.set_home(sid, B, True)
+    await _talk(sid, "new1", "new2", soul=B)
+    await _split(sid)
+    assert await _above(sid) == NEW
+
+
 async def test_two_waking_at_once_both_get_it():
     assert len({*await asyncio.gather(_discord(), _discord(), _discord())}) == 1
 
@@ -268,6 +286,8 @@ async def test_a_start_that_cannot_be_written_makes_no_conversation(monkeypatch)
     with monkeypatch.context() as broken:
         broken.setattr(async_db, "_SET_SETTING", "INSERT INTO missing VALUES (?, ?)")
         refused, tasks = await awaken(A)
+        with pytest.raises(ToukaException):  # 沒有建成就要說，不能把編號交出去
+            await _discord()
     assert isinstance(refused, ToukaException)
     assert not tasks.tasks
     assert (await service.read_persistence_snapshot(sid, HUMAN)).session is None
@@ -398,6 +418,53 @@ async def test_an_unreadable_archive_is_unknown_and_not_empty(monkeypatch, caplo
     assert shown[-2:] == ["new3 user", "new3 assistant"]
     assert not {*OLD, *NEW} & {*shown}
     assert await _remembered(sid) == shown
+
+
+def _linked_archive(conversation_db, tmp_path, whole: bool) -> tuple[Path, Path]:
+    """這個靈魂的（或全部靈魂的）舊對話資料夾連到別的磁碟；回連結和那顆磁碟."""
+    store = conversation_db.manager.get_legacy_sync_service().get_store(A)
+    folder, disk = Path(store.db_path).parents[1 if whole else 0], tmp_path / "disk"
+    disk.mkdir()
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    make_dir_link(folder, disk)
+    return folder, disk
+
+
+@pytest.mark.parametrize("whole", [False, True])
+async def test_an_archive_linked_to_a_disk_that_is_away_is_unknown(
+    conversation_db, tmp_path, caplog, whole
+):
+    """管理員把舊對話連到別的磁碟，重建時那顆剛好不在：是不知道，不是沒有舊的."""
+    folder, disk = _linked_archive(conversation_db, tmp_path, whole)
+    sid = await _first_life()
+    folder.unlink()
+    away = tmp_path / "away"
+    away.mkdir()  # Windows 的連結建立時，另一頭要先在
+    make_dir_link(folder, away)
+    away.rmdir()
+    await _delete(sid)
+    assert await _pulse() == sid
+    assert "unknown for now" in caplog.text
+    folder.unlink()
+    make_dir_link(folder, disk)
+    assert await _above(sid) == []
+    assert await _pulse() == sid
+    await _talk(sid, "new1", "new2")
+    await _split(sid)
+    assert await _above(sid) == NEW
+
+
+@pytest.mark.parametrize("whole", [False, True])
+async def test_a_linked_archive_that_is_still_empty_is_not_unknown(
+    conversation_db, tmp_path, whole
+):
+    """連結好好的、只是還沒存過：真的沒有舊的，第一次切走的就要列得出來."""
+    _linked_archive(conversation_db, tmp_path, whole)
+    sid = await _pulse()
+    assert await _start_of(sid) == 0
+    await _talk(sid, "new1", "new2")
+    await _split(sid)
+    assert await _above(sid) == NEW
 
 
 async def test_one_made_again_before_this_is_left_as_it_was():
