@@ -248,12 +248,12 @@ def _lines(
     elif role == "assistant":
         said = without_notes(node)["content"] if gone else content  # 換家存的已經併過插話與記號
         added = [one for one in _dicts(node, "interjections") if one.get("status") == "delivered"]
-        parts = [(SOUL, said.strip()), *((sender, str(one.get("text") or "")) for one in added)]
+        parts = [(SOUL, said), *((sender, str(one.get("text") or "")) for one in added)]
     else:
         return
     ref = conversation_ref(session_id, node_id, role, content)
     at = to_epoch_ms(node.get("timestamp")) or 0
     recalled = any(notice.get("kind") == NOTICE_RECALLED for notice in _dicts(node, "notices"))
     for who, text in parts:
-        if text:
+        if text := text.strip():
             yield Line(node_id, who, text, at, ref, gone, recalled)

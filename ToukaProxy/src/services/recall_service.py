@@ -72,6 +72,7 @@ _NOT_IN_NAMES: Final = re.compile(r"[「」〔〕|\[\]#\u061c\u200e\u200f\u202a-
 _ASKED: Final = re.compile("(?<![^。！？!?；;\n嗎吗])[^。！？!?；;\n嗎吗]++[？?嗎吗]")
 
 _indexes: dict[tuple[str, str], RecallIndex] = {}  # 最近用的排最後
+_unclosed: set[RecallIndex] = set()  # 開過、還沒關完的：不在上面那張表、正在等著關的也算
 
 
 class _Item(NamedTuple):
@@ -132,7 +133,7 @@ async def _find(
 
     def shown(text: str) -> bool:
         short = len(text) <= KNOWN_CHARS and not _ASKED.search(text)  # 本身是問話的照原樣比
-        return text[:KNOWN_CHARS].strip() in (told if short else view)
+        return text.strip()[:KNOWN_CHARS] in (told if short else view)
 
     found, nothing = await _until(end, index.look(ask, shown, now))
     items = await _until(end, _checked(index, viewer, found.hits))
@@ -148,7 +149,7 @@ async def _find(
         shown = [Shown(one.talk.session_id, _name(one.talk), one.line.at, one.line.ref)
                  for one in items]
         return text, recalled_notice(shown, often)
-    # 每一段都讀過才說沒有
+    # 找到一半又有變動的，也不說沒有
     return _NOTHING if nothing and ask.asking and index.complete else None, None
 
 
@@ -169,10 +170,12 @@ async def _checked(
     for hit in hits:
         session_id, node_id = hit.piece.key
         talk = talks[session_id]
-        line = next(
+        # 靈魂在同一則裡照引他插的話，兩段都有這些字：先看是不是他說的，再挑短的（照引的比較長）
+        line = min(
             (one for one in (talk.lines if talk else ())
              if one.node_id == node_id and hit.piece.text in one.text),
-            None,
+            key=lambda one: (one.by_him != hit.piece.by_him, len(one.text)),
+            default=None,
         )
         if line is None:
             _in_background(index, index.refresh(session_id))
@@ -265,16 +268,22 @@ def _index_for(soul: AgentIdentity, person: str) -> RecallIndex | None:
     index = _indexes.pop(key, None)
     if index is None or index.stale:
         if index is not None:
-            spawn_logged(index.close(), name="recall-close")
+            spawn_logged(_close(index), name="recall-close")
         since = destructive_ops.generation(soul)
         if since is None:
             return None
         index = RecallIndex(soul, person, since)
+        _unclosed.add(index)
         _in_background(index, index.build())
     _indexes[key] = index
     while len(_indexes) > MAX_INDEXES:
-        spawn_logged(_indexes.pop(next(iter(_indexes))).close(), name="recall-close")
+        spawn_logged(_close(_indexes.pop(next(iter(_indexes)))), name="recall-close")
     return index
+
+
+async def _close(index: RecallIndex) -> None:
+    await index.close()
+    _unclosed.discard(index)
 
 
 def _in_background(index: RecallIndex, work: Coroutine[Any, Any, None]) -> None:
@@ -286,7 +295,7 @@ def _in_background(index: RecallIndex, work: Coroutine[Any, Any, None]) -> None:
         except Exception:
             for key in [key for key, one in _indexes.items() if one is index]:
                 del _indexes[key]
-            await index.close()
+            await _close(index)
             raise
 
     spawn_logged(run(), name=f"recall:{index.soul.agent_id}")
@@ -302,7 +311,7 @@ def after_change(session_id: str) -> None:
         if enabled and not index.stale:
             _in_background(index, index.refresh(session_id))
         else:
-            spawn_logged(_indexes.pop(key).close(), name="recall-close")
+            spawn_logged(_close(_indexes.pop(key)), name="recall-close")
 
 
 async def build_at_start() -> None:
@@ -321,6 +330,7 @@ async def build_at_start() -> None:
 
 
 async def close_all() -> None:
-    """關機：每一份都要關，沒關的連線執行緒會讓程式結束不了."""
-    while _indexes:
-        await _indexes.popitem()[1].close()
+    """關機：每一份都要關，沒關的連線執行緒會讓程式結束不了；等著關的可能剛被取消，照樣關."""
+    _indexes.clear()
+    while _unclosed:
+        await _close(next(iter(_unclosed)))

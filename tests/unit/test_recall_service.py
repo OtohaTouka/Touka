@@ -101,6 +101,7 @@ async def test_a_full_disk_drops_that_index_only(conversation_db, monkeypatch):
     recall_service.after_change("s")
     await settle()
     assert not recall_service._indexes
+    assert not recall_service._unclosed
     assert index._db is None
     assert ALLERGY in await say(DINNER)
 
@@ -368,6 +369,21 @@ async def test_what_is_already_in_view_is_not_repeated(conversation_db, asked):
     assert ALLERGY not in await say(asked, history=(in_view,))
 
 
+@pytest.mark.parametrize("before", [
+    "\n" * 210, " " * 230, "\u3000" * 200, "雲" * recall_index.PIECE_CHARS + "\n" * 210,
+], ids=["lines", "spaces", "wide spaces", "in the middle"])
+async def test_a_paste_with_a_lot_of_blank_space_is_found(conversation_db, before):
+    """開頭 200 字都是空白，不是「已經在這次的內容裡」；一整則的空白開頭也不放."""
+    note = "診斷書：對蝦子過敏，避免甲殼類"
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", "幫我看", T0, attachment={"type": "text", "text": before + note})))
+    asked = "之前貼的蝦子過敏診斷書寫什麼？"
+    rows = (await say(asked)).splitlines()
+    assert f"> {note}" in rows
+    if before.isspace():
+        assert "他貼的 |" in rows[rows.index(f"> {note}") - 1]
+
+
 def test_the_system_prompt_counts_as_in_view():
     parts = [{"type": "text", "text": "分段的"}]
     messages = [{"role": "system", "content": "人格"}, SimpleNamespace(role="user", content=parts)]
@@ -432,6 +448,108 @@ async def test_deleting_messages_changes_the_count(conversation_db):
     assert await say("小滿好嗎", wait=False) == ""
 
 
+def _cat(name, start, times=9):
+    return tree_of(*(
+        node(f"{name}{i}", "user", f"小滿第{i}次打針，胃口變差{i}", start + i * DAY)
+        for i in range(times)))
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """讀對話卡住（資料庫很忙）；``hold(幾次)``：先讓它讀這麼多段。放開用 ``go``."""
+    real, state = recall_index.read_talk, SimpleNamespace(go=asyncio.Event(), left=0)
+
+    async def read(viewer, session_id, **known):
+        state.left -= 1
+        if state.left < 0:
+            await state.go.wait()
+        return await real(viewer, session_id, **known)
+
+    def hold(first=0):
+        state.left = first
+        monkeypatch.setattr(recall_index, "read_talk", read)
+
+    state.hold = hold
+    yield state
+    state.go.set()
+
+
+async def test_the_count_waits_until_everything_was_read(conversation_db, held):
+    """最近的對話先建：只建好一半就數，「最早」一定太晚，次數也太少."""
+    for i in range(3):
+        await conversation_db.ui(f"s{i}", "", messages=_cat(f"u{i}-", T0 + i * 100 * DAY))
+    held.hold(first=2)
+    recall_service._index_for(A, ME)
+    while held.left >= 0:
+        await asyncio.sleep(0.01)
+    block = await say("小滿打針", wait=False)
+    assert "胃口變差" in block  # 已經建好的部分照用
+    assert "以前提過" not in block
+    held.go.set()
+    await settle()
+    assert "以前提過「打針」27 次，最早 2025-10-09、" in await say("小滿打針", wait=False)
+
+
+async def test_a_count_from_before_he_deleted_them_is_not_told(conversation_db, held):
+    first = node("u", "user", "早安", T0 - 5)
+    cats = _cat("u", T0, 12)["messages"].values()
+    await conversation_db.ui("s", "", messages=tree_of(first, *cats))
+    assert "以前提過「小滿」12 次" in await say("小滿好嗎")
+    held.hold()
+    result = await ui_save("s", messages=tree_of(first))
+    assert result.persistence.status == "saved"
+    assert await say("小滿好嗎", wait=False) == ""
+    held.go.set()
+    await settle()
+    assert await say("小滿好嗎", wait=False) == ""
+
+
+async def test_nothing_is_counted_while_a_conversation_cannot_be_read(conversation_db):
+    """改過之後讀不到：不知道還剩幾次；修好了就又說得出來."""
+    await conversation_db.ui("s", "", messages=_cat("u", T0, 12))
+    assert "以前提過「小滿」12 次" in await say("小滿好嗎")
+    kept = json.dumps(_cat("u", T0, 10), ensure_ascii=False)
+    for saved, told in (("{壞", False), (kept, True)):
+        await conversation_db.execute("UPDATE user_sessions SET messages = ?", (saved,))
+        recall_service.after_change("s")
+        await settle()
+        for _ in range(2):
+            assert ("以前提過「小滿」10 次" in await say("小滿好嗎")) is told
+            assert "12 次" not in await say("小滿好嗎")
+
+
+async def test_just_said_somewhere_else_is_not_reported_as_not_found(conversation_db, held):
+    """剛在另一段說完就來問：還沒讀到，什麼都不說；讀到了就想得起來."""
+    asked = "上次說的鯨魚標本室在哪？"
+    await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", "早安啊", T0)))
+    assert "found nothing" in await say(asked)
+    held.hold()
+    result = await ui_save("s", messages=tree_of(
+        node("u1", "user", "早安啊", T0), node("u2", "user", WHALES, T0 + 1)))
+    assert result.persistence.status == "saved"
+    assert await say(asked, wait=False) == ""
+    held.go.set()
+    await settle()
+    assert WHALES in await say(asked, wait=False)
+
+
+async def test_a_change_during_the_search_is_not_reported_as_not_found(
+    conversation_db, monkeypatch
+):
+    """找到一半那段正在重寫（先拿掉舊的、再放新的）：那一下兩邊都查不到，什麼都不說."""
+    await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", "早安啊", T0)))
+    asked, look = "上次說的鯨魚標本室在哪？", recall_service.RecallIndex.look
+    assert "found nothing" in await say(asked)
+
+    async def changed_meanwhile(index, *args):
+        answer = await look(index, *args)
+        index._rereading += 1
+        return answer
+
+    monkeypatch.setattr(recall_service.RecallIndex, "look", changed_meanwhile)
+    assert await say(asked, wait=False) == ""
+
+
 async def test_a_message_changed_since_is_left_out_and_the_rest_stays(conversation_db):
     def talk(first):
         return tree_of(node("u1", "user", first, T0), node("a1", "assistant", "記住了", T0 + 1),
@@ -492,6 +610,7 @@ async def test_no_copy_of_his_words_is_kept_once_it_cannot_be_used(
     recall_service.after_change("another")
     await settle()
     assert not recall_service._indexes
+    assert not recall_service._unclosed
     assert index._db is None
 
 
@@ -505,6 +624,8 @@ async def test_startup_builds_the_newest_and_the_oldest_leaves_first(conversatio
     recall_service._index_for(A, "new")
     kept = [person for _, person in recall_service._indexes]
     assert kept == ["p1", "p0", "new"]
+    await settle()
+    assert recall_service._unclosed == {*recall_service._indexes.values()}
 
 
 async def test_stopping_leaves_no_connection_open(conversation_db, monkeypatch):
@@ -520,6 +641,39 @@ async def test_stopping_leaves_no_connection_open(conversation_db, monkeypatch):
     await cancel_all_background_tasks()
     await recall_service.close_all()
     await threads_down_to(before)
+
+
+@pytest.mark.parametrize("closing", ["waiting", "not started"])
+async def test_the_one_still_waiting_to_be_closed_is_closed_too(
+    conversation_db, monkeypatch, closing
+):
+    """剛被擠掉、等著重讀寫完才關的那一份：關機把那個「關」取消了，它也不在表裡了."""
+    await conversation_db.ui("s", "", messages=allergic())
+    before, reading = connection_threads(), asyncio.Event()
+    assert await say(DINNER)
+    index = the_index()
+
+    async def stuck(*_, **__):
+        reading.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(recall_index, "read_talk", stuck)
+    monkeypatch.setattr(recall_service, "MAX_INDEXES", 1)
+    recall_service.after_change("s")
+    await reading.wait()
+    recall_service._index_for(A, "somebody else")
+    assert index not in recall_service._indexes.values()
+    if closing == "waiting":
+        await asyncio.sleep(0.05)
+    await cancel_all_background_tasks()
+    await recall_service.close_all()
+    try:
+        assert index._db is None
+        assert not recall_service._unclosed
+        await threads_down_to(before)
+    finally:
+        if index._db is not None:  # 沒關到：自己關，測試才結束得了
+            await index._db.close()
 
 
 async def test_twenty_messages_at_once_build_it_once(conversation_db, monkeypatch):
@@ -582,6 +736,7 @@ async def test_a_reset_while_it_is_being_built_throws_that_one_away(
     assert await say(DINNER) == ""
     assert the_index() is not early
     assert early._db is None
+    assert recall_service._unclosed == {the_index()}
 
 
 async def test_nothing_is_built_while_a_reset_is_running(conversation_db):

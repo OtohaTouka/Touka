@@ -119,12 +119,12 @@ export interface KeptRecord {
   text: string;
 }
 
-/** 這段對話的完整紀錄（ADR-0382），內容解開成 JSON 文字：還沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+/** 這段對話的完整紀錄（ADR-0382），內容解開成 JSON 文字：還沒有端點會回，直接唯讀打開沙盒的資料庫看。刪掉的標記沒有內容，不列。 */
 export function turnRecords(sessionId: string): KeptRecord[] {
   const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {
     return db
-      .prepare("SELECT node_id, kind, body FROM turn_records WHERE session_id = ? ORDER BY id")
+      .prepare("SELECT node_id, kind, body FROM turn_records WHERE session_id = ? AND kind <> 'removed' ORDER BY id")
       .all(sessionId)
       .map((row) => ({ nodeId: String(row.node_id), kind: String(row.kind), text: inflateSync(row.body as Uint8Array).toString("utf8") }));
   } finally {
