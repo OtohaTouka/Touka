@@ -143,7 +143,7 @@ _REVOKE_HELPER_CODES: Final = frozenset(
         "bad_signature",
         CODE_NEEDS_NEW_PAIRING,
         "io_error",
-        # 改不成「關掉上網」：名單已經變了；和「停掉了，但小幫手沒存成」（ADR-0382）
+        # 改不成「關掉上網」：名單已經變了；和「停掉了，但小幫手沒存成」（ADR-0383）
         "run_not_executable",
         "stopped_not_saved",
     }
@@ -466,7 +466,7 @@ class LocalBridge:
         )
 
     def accept_network(self, generation: int, report: LocalNetworkReport) -> None:
-        """收下小幫手回報的能不能上網（ADR-0382）。不收的和 ``accept_report`` 一樣。"""
+        """收下小幫手回報的能不能上網（ADR-0383）。不收的和 ``accept_report`` 一樣。"""
         if generation != self._generation or _is_older(report, self._network):
             return
         folders = {entry.path: entry.network for entry in report.folders}

@@ -1971,7 +1971,7 @@ def _shown_texts(widget) -> list[str]:
 def test_the_folder_opens_as_the_window_says(
     main_window, monkeypatch, tmp_path, online: bool
 ) -> None:
-    """視窗開著的時候名單變了：還是照視窗寫的開（ADR-0382）。"""
+    """視窗開著的時候名單變了：還是照視窗寫的開（ADR-0383）。"""
     window, _switches, _helper = main_window
     works: list = []
     monkeypatch.setattr(app_module, "_spawn", works.append)

@@ -1174,7 +1174,7 @@ class MainWindow:
             with starter.working:
                 return self._cages.scan(path, prepare=starter.put, **options, **progress)
 
-        # 視窗寫的和開出來的要一樣：之後名單變了，也不會比視窗寫的寬（ADR-0382）
+        # 視窗寫的和開出來的要一樣：之後名單變了，也不會比視窗寫的寬（ADR-0383）
         online = self._grants.opens_online(path)
 
         def make(scan: ScanResult, **progress: Any) -> Grant:

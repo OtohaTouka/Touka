@@ -175,7 +175,7 @@ async def test_the_person_decides_in_the_window(both: _Both, *, yes: bool) -> No
 
 
 async def test_closing_the_internet_reaches_touka(both: _Both) -> None:
-    """小幫手說的到得了 Touka；關掉之後送來的程式不能上網（ADR-0382）."""
+    """小幫手說的到得了 Touka；關掉之後送來的程式不能上網（ADR-0383）."""
 
     def told() -> bool | None:
         folder = by_name(both.rig.bridge.folder_list().folders or [], NAME)

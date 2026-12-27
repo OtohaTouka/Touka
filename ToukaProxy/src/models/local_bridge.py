@@ -77,7 +77,7 @@ LocalAction = Literal[
     "run_stop",
     "run_presence",
 ]
-# 設定頁縮小名單只有這三種改法（ADR-0330 2b、ADR-0382）：拿掉、改成只能讀、關掉上網；沒有放寬的
+# 設定頁縮小名單只有這三種改法（ADR-0330 2b、ADR-0383）：拿掉、改成只能讀、關掉上網；沒有放寬的
 RevokeChange = Literal["remove", "read_only", "no_network"]
 # 照模式的決定只有這三種；在小幫手視窗按的由小幫手自己記（ADR-0317）
 DecidedByMode = Literal["user_card", "auto_review", "yolo"]
@@ -355,7 +355,7 @@ class LocalNetworkEntry(_Strict):
 
 
 class LocalNetworkReport(_Strict):
-    """小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。"""
+    """小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。"""
 
     protocol: int
     instance: str = Field(pattern=INSTANCE_PATTERN)
@@ -501,7 +501,7 @@ class LocalOpenResult(_Strict):
 
 
 class LocalRevokeRequest(_Strict):
-    """設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0382）。
+    """設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。
 
     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
     """

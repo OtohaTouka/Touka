@@ -150,7 +150,7 @@ def test_a_new_pairing_with_the_same_number_still_forgets_the_list(bridge: Local
     assert listed.folders is None
 
 
-# --- 能不能上網（ADR-0382） ---
+# --- 能不能上網（ADR-0383） ---
 
 
 def _network(instance: str = FIRST, revision: int = 0, **folders: bool) -> LocalNetworkReport:

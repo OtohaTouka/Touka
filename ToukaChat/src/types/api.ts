@@ -7786,7 +7786,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -7932,7 +7932,7 @@ export interface paths {
         put?: never;
         /**
          * Report Network
-         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_network_v1_local_bridge_network_report_post"];
         delete?: never;
@@ -8159,7 +8159,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -8305,7 +8305,7 @@ export interface paths {
         put?: never;
         /**
          * Report Network
-         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_network_local_bridge_network_report_post"];
         delete?: never;
@@ -12619,7 +12619,7 @@ export interface components {
         };
         /**
          * LocalNetworkReport
-         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。
          */
         LocalNetworkReport: {
             /** Protocol */
@@ -12707,7 +12707,7 @@ export interface components {
         };
         /**
          * LocalRevokeRequest
-         * @description 設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0382）。
+         * @description 設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
          */

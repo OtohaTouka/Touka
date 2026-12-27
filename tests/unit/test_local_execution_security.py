@@ -181,7 +181,7 @@ async def test_auto_asks_the_reviewer_about_the_checked_copy(rig: LocalRig, revi
 
 
 def _internet(rig: LocalRig, *, on: bool, revision: int = 1) -> None:
-    """小幫手回報 ``FOLDER`` 能不能上網（ADR-0382）."""
+    """小幫手回報 ``FOLDER`` 能不能上網（ADR-0383）."""
     entry = {"path": place_of(FOLDER), "network": on}
     rig.bridge.accept_network(
         1,

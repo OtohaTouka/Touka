@@ -269,7 +269,7 @@ def test_run_report_matches() -> None:
 
 
 def test_network_report_matches() -> None:
-    """能不能上網的回報（ADR-0382）：欄位兩邊相同，不然整份被拒、設定頁一直說不確定。"""
+    """能不能上網的回報（ADR-0383）：欄位兩邊相同，不然整份被拒、設定頁一直說不確定。"""
     helper = _constants("protocol.py")
     assert helper["NETWORK_REPORT_FIELDS"] == frozenset(LocalNetworkReport.model_fields)
     assert helper["NETWORK_ENTRY_FIELDS"] == frozenset(LocalNetworkEntry.model_fields)

@@ -2,7 +2,7 @@
 
 ADR-0353 PR 3b 起多一種「可以跑程式」：只能在主視窗開放，檔案工具看不到（``find``、``usable``
 排除），Touka 與主視窗收回時整筆拿掉，並記成曾經可以跑程式。4b 起每一個配一個籠子，籠子的紀錄
-和名單在同一個檔、一次寫完；開放與收回的順序在 ``cages.py``。ADR-0382 起每一個另外記能不能上網。
+和名單在同一個檔、一次寫完；開放與收回的順序在 ``cages.py``。ADR-0383 起每一個另外記能不能上網。
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ class Grant:
     writable: bool
     # 可以跑程式（ADR-0353 PR 3b）：一定可以改；只能在主視窗開，收回就整筆拿掉
     executable: bool = False
-    # 裡面的程式能不能上網（ADR-0382）：只有可以跑程式的才有意義，別的一律是 False
+    # 裡面的程式能不能上網（ADR-0383）：只有可以跑程式的才有意義，別的一律是 False
     network: bool = False
 
 
@@ -278,7 +278,7 @@ class GrantBook:
         self.save_again()
 
     def _closed(self, path: str) -> bool:
-        """有「關掉上網」的記號（ADR-0382）：名單沒存進去、壞掉、換回舊的，都還是關著。
+        """有「關掉上網」的記號（ADR-0383）：名單沒存進去、壞掉、換回舊的，都還是關著。
 
         看不出來也算關著。
         """
@@ -431,7 +431,7 @@ class GrantBook:
                 raise Refused("io_error") from exc
 
     def opens_online(self, path: str) -> bool:
-        """現在把這裡開放成可以跑程式，之後能不能上網（ADR-0382）。
+        """現在把這裡開放成可以跑程式，之後能不能上網（ADR-0383）。
 
         原本就是的照那一筆；第一次的可以，除非還有關掉的記號（名單檔壞掉、換回舊的）。
         """

@@ -1033,7 +1033,7 @@ def test_the_full_path_is_not_logged(client: TestClient, caplog: pytest.LogCaptu
     assert "Private Notes" not in caplog.text
 
 
-# --- 哪些資料夾能上網（ADR-0382） ---
+# --- 哪些資料夾能上網（ADR-0383） ---
 
 NETWORK_URL = "/v1/local-bridge/network-report"
 

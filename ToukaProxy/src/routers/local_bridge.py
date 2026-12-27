@@ -208,7 +208,7 @@ async def revoke_folder(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalRevokeResult:
-    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
+    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
 
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
@@ -393,7 +393,7 @@ async def report_network(
     report: LocalNetworkReport,
     pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
 ) -> LocalJobAck:
-    """小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
+    """小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_network(pairing.generation, report)

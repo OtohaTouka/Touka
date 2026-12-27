@@ -203,7 +203,7 @@ test("設定頁把開放的資料夾改成只能看：帶配對鑰匙的章，�
   await shot(page, info, "revoke-done");
 });
 
-// ADR-0382：設定頁關掉一個資料夾上網。能不能上網另外回報；沒回報（舊版小幫手）就沒有這個按鈕。
+// ADR-0383：設定頁關掉一個資料夾上網。能不能上網另外回報；沒回報（舊版小幫手）就沒有這個按鈕。
 test("設定頁關掉可以跑程式的資料夾上網：帶章送出，照小幫手說的顯示", async ({ page, request }, info) => {
   const { token, key } = await pairAndConnect(page, request);
   const instance = "e2e-".padEnd(22, "c");

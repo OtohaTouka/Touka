@@ -347,7 +347,7 @@ class Client(Protocol):
         """回報開放名單（ADR-0330）。"""
 
     def report_network(self, payload: dict[str, Any]) -> int:
-        """回報每個資料夾能不能上網（ADR-0382），回狀態碼。"""
+        """回報每個資料夾能不能上網（ADR-0383），回狀態碼。"""
 
     def report_runs(self, payload: dict[str, Any]) -> int:
         """回報租約與程式（ADR-0353 PR 7a），回狀態碼。"""

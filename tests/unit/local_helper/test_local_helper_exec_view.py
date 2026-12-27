@@ -95,7 +95,7 @@ def test_the_rules_you_must_follow_are_spelled_out() -> None:
 
 
 def test_the_rules_say_whether_it_can_go_online_this_time() -> None:
-    """重新開放和拿掉再開放結果不同，要照這一次的寫（ADR-0382）。"""
+    """重新開放和拿掉再開放結果不同，要照這一次的寫（ADR-0383）。"""
     online, offline = exec_confirm_rules(online=True), exec_confirm_rules(online=False)
     assert "開放後裡面的程式可以上網" in online
     assert "還是不能上網" not in online

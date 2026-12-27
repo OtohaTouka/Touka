@@ -98,7 +98,7 @@ FOLDER_REPORT_FIELDS: Final = frozenset(
     {"protocol", "instance", "revision", "exposed", "folders", "omitted"}
 )
 FOLDER_ENTRY_FIELDS: Final = frozenset({"name", "path", "writable", "usable", "executable"})
-# 可以跑程式的資料夾各自能不能上網（ADR-0382）：和開放名單同一個修改次數，另一個入口
+# 可以跑程式的資料夾各自能不能上網（ADR-0383）：和開放名單同一個修改次數，另一個入口
 NETWORK_REPORT_FIELDS: Final = frozenset({"protocol", "instance", "revision", "folders"})
 NETWORK_ENTRY_FIELDS: Final = frozenset({"path", "network"})
 # 設定頁縮小名單（ADR-0330 2b）：拿掉、改成只能讀或關掉上網，規則在 revoke.py
