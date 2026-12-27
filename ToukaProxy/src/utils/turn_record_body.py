@@ -12,6 +12,7 @@ import json
 import zlib
 from typing import TYPE_CHECKING, Any, Final
 
+from src.adapters.content_normalize import normalize_message_content
 from src.utils.command_output_buffer import CommandOutput
 from src.utils.secrets import (
     SecretScanIncompleteError,
@@ -19,12 +20,15 @@ from src.utils.secrets import (
     mask_record_secret_keys,
 )
 from src.utils.step_redaction import SCAN_FAILED_NOTE, mask_strings, mask_text
+from src.utils.user_intent import ATTACHMENT_MARKERS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 ZLIB_LEVEL: Final = 6
 MAX_LABEL_CHARS: Final = 200  # 工具名與編號
+_FILE_OPEN, _UPLOAD_OPEN = (f"\n\n{mark}" for mark in ATTACHMENT_MARKERS)
+_FILE_END: Final = "\n[End of file: "
 
 
 def _mask(text: str) -> str:
@@ -57,3 +61,26 @@ def pack(fields: Mapping[str, Any]) -> tuple[bytes, int, bool]:
             safe[key], whole = SCAN_FAILED_NOTE, False
     raw = json.dumps(safe, ensure_ascii=False).encode()
     return zlib.compress(raw, ZLIB_LEVEL), len(raw), whole
+
+
+def sent_files(sent: Any, node: Mapping[str, Any]) -> str:
+    """送出時接在他的話後面的 ``@檔案``（寫法見前端 ``lib/mentions.ts``）；沒有就是空字串.
+
+    ``node`` 是存下的那一則：``content`` 只有他打的字（對不上開頭時從第一個標記算起，寧可多存）；
+    上傳的檔接在最後，已經存在 ``attachment``，不重複存。
+    """
+    content = normalize_message_content(sent) or ""
+    if isinstance(content, list):  # 附了圖片
+        content = "".join(str(part.get("text") or "") for part in content)
+    rest = content.removeprefix(str(node.get("content") or ""))
+    _typed, opened, files = rest.partition(_FILE_OPEN)
+    files = opened + files
+    attachment = node.get("attachment") or {}
+    if (text := attachment.get("text")) and opened:
+        head = files.rpartition(_FILE_END)[0]
+        if head.endswith(text):  # 上傳的內容裡也可能有標記，先拿掉它
+            files = head.removesuffix(text)
+        return files.rpartition(_FILE_OPEN)[0]
+    if attachment.get("relpath") and _UPLOAD_OPEN in files:
+        return files.rpartition(_UPLOAD_OPEN)[0]
+    return files

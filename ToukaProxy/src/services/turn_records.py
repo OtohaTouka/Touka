@@ -1,4 +1,4 @@
-"""一則回覆的完整紀錄（ADR-0382）：步驟、思考、子代理的全文，截短之前存一份.
+"""一則回覆的完整紀錄（ADR-0382）：步驟、思考、附上的檔、子代理的全文，截短之前存一份.
 
 - 接在 ``ToolStepCollector`` 截短之前，讀同一批事件；網頁、舊串流、心跳、社群機器人與子代理共用。
 - 工具做完就交給背景寫：遮金鑰與壓縮在自己的幾條執行緒裡（``PACK_WORKERS``；很多則同時收尾時
@@ -34,12 +34,14 @@ from src.utils.tool_events import (
     TOOL_STREAM,
 )
 from src.utils.turn_notices import NOTICE_RECORD_NOT_KEPT, RECORD_NOT_KEPT_TEXT, turn_notice_event
-from src.utils.turn_record_body import label, pack
+from src.utils.turn_record_body import label, pack, sent_files
 from src.utils.turn_records_db import TurnRecord
 
 if TYPE_CHECKING:
-    from collections.abc import MutableMapping
+    from collections.abc import Mapping, MutableMapping, Sequence
 
+    from src.adapters.schemas import AnthropicRequest, OpenAIChatRequest
+    from src.models.session_persistence import PersistedStreamAdmission
     from src.utils.tool_step_collector import ToolStepCollector
 
 logger = logging.getLogger(__name__)
@@ -91,6 +93,8 @@ class _Shelf:
         try:
             while batch:
                 ready = await loop.run_in_executor(_pack_pool, self._packed, batch)
+                if not ready:  # 剩下的都處理不成，``_packed`` 已經說了
+                    return
                 async with guarded_db() as db:
                     if await turn_records_db.add(db, ready):
                         self._check_same_session()  # 這時已經有寫入鎖，不會剛好又被重建
@@ -164,12 +168,27 @@ class TurnRecorder:
         self._shelf = shelf
         self._open: dict[str, dict[str, Any]] = {}
         self._thinking: list[str] = []
+        self._files: tuple[str, str] | None = None  # （他那一則, 附上的檔），還沒交出去
 
     def for_run(self, run_id: str | None) -> TurnRecorder | None:
         """它派的子代理：記在同一則底下、共用同一個寫入；沒有編號的不記."""
         if not run_id:
             return None
         return TurnRecorder(self._session_id, self.node_id, run_id, self._shelf)
+
+    def keep_sent_files(
+        self, node_id: str, session: Mapping[str, Any], messages: Sequence[Any]
+    ) -> None:
+        """記下他這一則（``session`` 裡的 ``node_id``）附的 ``@檔案``；第一個事件來了才寫."""
+        try:
+            node = session["messages"]["messages"].get(node_id)
+            sent = [message.content for message in messages if message.role == "user"]
+            if not (sent and node and node.get("role") == "user"):
+                return
+            if text := sent_files(sent[-1], node):
+                self._files = (node_id, text)
+        except Exception as exc:
+            self._shelf.lost(exc)
 
     def feed(self, event: dict[str, Any]) -> None:
         """讀一個串流事件；出什麼錯都不影響這一輪."""
@@ -179,6 +198,9 @@ class TurnRecorder:
             self._shelf.lost(exc)
 
     def _take(self, event: dict[str, Any]) -> None:
+        if self._files is not None:
+            (node_id, text), self._files = self._files, None
+            self._put("file", {"text": text}, node_id=node_id)
         if thought := sse_reasoning_delta(event):
             self._thinking.append(thought)
             return
@@ -214,11 +236,12 @@ class TurnRecorder:
         kind: str,
         fields: dict[str, Any],
         *,
+        node_id: str | None = None,
         call_id: str | None = None,
         name: str | None = None,
     ) -> None:
         record = TurnRecord(
-            self._session_id, self.node_id, kind, self._run_id, call_id, name,
+            self._session_id, node_id or self.node_id, kind, self._run_id, call_id, name,
             get_current_epoch_ms(), 0, b"",
         )  # fmt: skip
         self._shelf.put(record, fields)
@@ -257,6 +280,18 @@ def start_records(
         recorder = TurnRecorder(session_id, node_id, None, _Shelf(session_id, generation))
     ctx[TURN_RECORDS_KEY] = recorder
     return recorder
+
+
+def start_web_records(
+    ctx: MutableMapping[str, Any],
+    request: OpenAIChatRequest | AnthropicRequest,
+    admission: PersistedStreamAdmission,
+    session: Mapping[str, Any],
+) -> None:
+    """網頁的一輪，核對過對話之後叫；``@檔案`` 只有這時候分得出來，之後會往同一則加別的字."""
+    records = start_records(ctx, request.session_id, admission.assistant_node_id)
+    if records is not None:
+        records.keep_sent_files(admission.user_parent_id, session, request.messages)
 
 
 def records_for_run(ctx: Any, run_id: str | None) -> TurnRecorder | None:
