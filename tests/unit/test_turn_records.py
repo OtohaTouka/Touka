@@ -592,13 +592,30 @@ async def test_the_mentioned_file_is_kept_once_on_the_message_that_sent_it(
     assert [(row["node_id"], row["kind"], content(row)) for row in kept] == [
         ("user", "file", {"text": FILE})
     ]
-    for text, count in ((FILE, 1), (FILE + "改過", 2)):  # 重新產生時同樣的檔不再存一份
+    # 重新產生時，和上一次一樣的檔不再存一份；改回以前的樣子要存，最後一份才是最後一次給的
+    for text, count in ((FILE, 1), (FILE + "改過", 2), (FILE, 3), (FILE, 3)):
         recorder = turn_records.start_records({}, SID, "again")
         assert recorder is not None
         recorder.keep_sent_files("user", {"messages": TREE}, asks("hi" + text))
         recorder.feed({"type": "x"})
         assert await recorder.close() is None
         assert len(await rows()) == count
+
+
+async def test_the_same_file_is_kept_for_every_message_that_sent_it(
+    talk: StreamBufferService,
+) -> None:
+    await seed()
+    await seed("other")
+    session = {"messages": {"messages": {node: {"role": "user"} for node in ("user", "later")}}}
+    sent_in = [(SID, "user"), (SID, "later"), ("other", "user")]
+    for sid, node in sent_in:
+        recorder = turn_records.start_records({}, sid, "again")
+        assert recorder is not None
+        recorder.keep_sent_files(node, session, asks(FILE))
+        recorder.feed({"type": "x"})
+        assert await recorder.close() is None
+    assert [(row["session_id"], row["node_id"]) for row in await rows()] == sent_in
 
 
 async def test_a_file_kept_before_does_not_hide_what_comes_behind_it(
@@ -664,6 +681,8 @@ async def test_the_file_belongs_to_the_place_in_the_tree_not_to_the_id_written_i
 
 UPLOAD = "\n\n[Uploaded file: b.pdf (saved at: x/b.pdf in your own vault).]\n"
 NOTE = "\n\n[Attached file: n.txt]\n附件\n[End of file: n.txt]\n"
+QUOTING = f"前{FILE}後"  # 上傳的檔，內容裡自己就有標記
+NOTE_QUOTING = f"\n\n[Attached file: n.txt]\n{QUOTING}\n[End of file: n.txt]\n"
 
 
 @pytest.mark.parametrize(
@@ -671,12 +690,17 @@ NOTE = "\n\n[Attached file: n.txt]\n附件\n[End of file: n.txt]\n"
     [
         ("hi", {"content": "hi"}, ""),
         ("hi" + FILE, {"content": "hi"}, FILE),
-        ("hi" + FILE + NOTE, {"content": "hi", "attachment": {"type": "text", "text": "附"}}, FILE),
-        ("hi" + NOTE, {"content": "hi", "attachment": {"type": "text", "text": "附"}}, ""),
+        ("hi" + FILE + NOTE, {"content": "hi", "attachment": {"text": "附件"}}, FILE),
+        ("hi" + NOTE, {"content": "hi", "attachment": {"type": "text", "text": "附件"}}, ""),
+        ("hi" + NOTE_QUOTING, {"content": "hi", "attachment": {"text": QUOTING}}, ""),
+        ("hi" + FILE + NOTE_QUOTING, {"content": "hi", "attachment": {"text": QUOTING}}, FILE),
+        # 送來的和存下的不一樣：找不到上傳的內容時，照最後一個標記分
+        ("hi" + FILE + NOTE, {"content": "hi", "attachment": {"text": "改過"}}, FILE),
         # 附了一個空的檔：網頁不接上去，最後一個標記是 @檔案 的
         ("hi" + FILE, {"content": "hi", "attachment": {"type": "text", "text": ""}}, FILE),
         ("hi" + FILE + UPLOAD, {"content": "hi", "attachment": {"relpath": "x/b.pdf"}}, FILE),
         ("hi", {"content": "hi", "attachment": {"relpath": "x/b.pdf"}}, ""),
+        ("hi" + FILE, {"content": "hi", "attachment": {"relpath": "x/b.pdf"}}, FILE),
         ("他貼的" + FILE, {"content": "他貼的" + FILE}, ""),  # 標記是他自己打的
         ("他貼的" + FILE + NOTE, {"content": "他貼的" + FILE}, NOTE),
         ("改過 hi" + FILE, {"content": "hi"}, FILE),  # 對不上開頭：從第一個標記算起
@@ -700,6 +724,7 @@ def test_the_marker_is_the_one_the_page_writes() -> None:
     page = Path(__file__).resolve().parents[2] / "ToukaChat/src/lib/chat/uploadClassify.ts"
     source = page.read_text(encoding="utf-8")
     assert re.search(r"return `\\n\\n\[Attached file: \$\{safe\}\]\\n", source)
+    assert re.search(r"\\n\$\{text\}\\n\[End of file: ", source)
     assert re.search(r"`\\n\\n\[Uploaded file: \$\{safe\}", source)
 
 
@@ -979,29 +1004,38 @@ def with_reply(*nodes: str) -> dict[str, Any]:
 
 
 async def removed() -> dict[str, bool]:
-    return {row["node_id"]: row["removed_at_ms"] is not None for row in await rows()}
+    """有內容的那幾則 → 有沒有移除標記（標記是另外一列）."""
+    kept = await rows()
+    marked = {row["node_id"] for row in kept if row["kind"] == "removed"}
+    return {row["node_id"]: row["node_id"] in marked for row in kept if row["kind"] != "removed"}
 
 
 async def test_a_deleted_reply_is_marked_and_comes_back(talk: StreamBufferService) -> None:
     await seed()
     await web_save(with_reply("a", "b"))
     await keep(SID, "a", "b")
+    before = await rows()
     await web_save(with_reply("b"))
     assert await removed() == {"a": True, "b": False}
+    # 內容那幾列一個字都不動：動了，SQLite 會把整筆內容重寫一次，存檔會佔住資料庫好幾秒
+    assert [row for row in await rows() if row["kind"] != "removed"] == before
+    await web_save(with_reply())
+    assert await removed() == {"a": True, "b": True}
+    await web_save(with_reply("a"))
+    assert await removed() == {"a": False, "b": True}
     await web_save(with_reply("a", "b"))
-    assert await removed() == {"a": False, "b": False}
+    assert await rows() == before
 
 
-async def test_what_a_sub_agent_hands_in_after_the_deletion_is_marked_too(
+async def test_a_reply_deleted_before_anything_was_kept_is_marked_too(
     talk: StreamBufferService,
 ) -> None:
+    """刪掉之後，背景子代理才交來第一筆."""
     await seed()
     await web_save(with_reply("a", "b"))
-    await keep(SID, "a", "b")
     await web_save(with_reply("b"))
     await keep(SID, "a", "b")
-    marks = [(row["node_id"], row["removed_at_ms"] is not None) for row in await rows()]
-    assert marks == [("a", True), ("b", False)] * 2
+    assert await removed() == {"a": True, "b": False}
 
 
 async def test_a_trim_is_not_a_deletion(talk: StreamBufferService) -> None:
@@ -1021,11 +1055,12 @@ async def test_a_broken_mark_never_blocks_the_save(
 ) -> None:
     await seed()
     await web_save(with_reply("a", "b"))
-    await keep(SID, "a")
-    monkeypatch.setattr(turn_records_db, "_BRING_BACK", "UPDATE missing SET x = ?1, y = ?2")
-    await web_save(with_reply("c"))
-    assert set((await tree())["messages"]) == {"user", "c"}
-    assert await removed() == {"a": False}
+    await keep(SID, "a", "b")
+    await web_save(with_reply("a"))
+    monkeypatch.setattr(turn_records_db, "_MARK", "INSERT INTO missing VALUES (?, ?, ?)")
+    await web_save(with_reply("b"))
+    assert set((await tree())["messages"]) == {"user", "b"}
+    assert await removed() == {"a": False, "b": True}  # 要嘛都跟上，要嘛都照舊
     assert "did not follow the saved conversation" in caplog.text
 
 
@@ -1035,7 +1070,7 @@ async def test_a_save_that_was_undone_is_never_called_saved(talk: StreamBufferSe
     await web_save(with_reply("a"))
     await keep(SID, "a")
     await run_sql(
-        "CREATE TRIGGER undo BEFORE UPDATE ON turn_records BEGIN SELECT RAISE(ROLLBACK, 'x'); END"
+        "CREATE TRIGGER undo BEFORE INSERT ON turn_records BEGIN SELECT RAISE(ROLLBACK, 'x'); END"
     )
     snapshot = await session_service.read_persistence_snapshot(SID, OWNER)
     answer = await session_service.save_ui_session(

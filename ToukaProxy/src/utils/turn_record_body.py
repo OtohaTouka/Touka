@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 ZLIB_LEVEL: Final = 6
 MAX_LABEL_CHARS: Final = 200  # 工具名與編號
 _FILE_OPEN, _UPLOAD_OPEN = (f"\n\n{mark}" for mark in ATTACHMENT_MARKERS)
+_FILE_END: Final = "\n[End of file: "
 
 
 def _mask(text: str) -> str:
@@ -75,7 +76,10 @@ def sent_files(sent: Any, node: Mapping[str, Any]) -> str:
     _typed, opened, files = rest.partition(_FILE_OPEN)
     files = opened + files
     attachment = node.get("attachment") or {}
-    if attachment.get("text") and opened:
+    if (text := attachment.get("text")) and opened:
+        head = files.rpartition(_FILE_END)[0]
+        if head.endswith(text):  # 上傳的內容裡也可能有標記，先拿掉它
+            files = head.removesuffix(text)
         return files.rpartition(_FILE_OPEN)[0]
     if attachment.get("relpath") and _UPLOAD_OPEN in files:
         return files.rpartition(_UPLOAD_OPEN)[0]
