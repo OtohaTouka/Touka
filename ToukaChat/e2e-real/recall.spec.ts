@@ -173,7 +173,7 @@ test("想起以前說過的話：請求裡有那一則、灰字點得開、按�
 test("想起的就在目前這一段：寫明是這段較早的部分，沒有按了不會動的按鈕", async ({ page }, info) => {
   const id = "recall-itself";
   const params = { count: 1, session_1: id, title_1: "聊到現在的家", at_1: 1_790_000_000_000, ref_1: "3fa9c1d2e4b5a697" };
-  const updatedAt = 1_990_000_000_000; // 排在清單最上面，才不會收進「還有 n 個」
+  const updatedAt = Date.now(); // 排在清單最上面，才不會收進「還有 n 個」；不能寫未來的日子，後面的測試會一直拿到這段
   await createChat(token, { id, title: "聊到現在的家", agentId: SOUL, updatedAt, messages: { currentId: "a1", messages: {
     u1: { id: "u1", parentId: null, childrenIds: ["a1"], role: "user", content: "那時候說了什麼" },
     a1: { id: "a1", parentId: "u1", childrenIds: [], role: "assistant", content: "在更前面", notices: [{ kind: "recalled", params }] },
