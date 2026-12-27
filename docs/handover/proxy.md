@@ -12,11 +12,17 @@
   - 測試只要用到索引就要放 `tests/support/recall.py` 的 `recall_on`，否則連線的執行緒會讓 pytest 結束不了。改挑選規則前先看 ADR-0383 決定 8：只能看練習卷。
   - 靈魂要交給別人之前先重置：沒有主人的家跟著靈魂走，新的擁有者會想起前一位說過的話。
   - 其他已知限制（1 萬則以上大約只想起一半、專案之間不分、很慢的硬碟沒量過）見 ADR-0383「限制」。
-- **上傳的檔存進靈魂的空間、同名不蓋掉（2026-12-26，ADR-0154 的修訂；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端和前端要一起更新：只更新後端時，網頁仍在選檔當下就存，先夾檔再選靈魂的那一次還是會存在人的空間。不用搬資料。
+- **每一則回覆的完整紀錄，先存下來（2026-12-27，ADR-0382，第 341 項）**：做完，還沒更新 Docker。後端和前端要一起更新（舊網頁會把新的小提示顯示成一般警告），不用搬資料；更新之前的回覆沒有全文。
+  - 告訴使用者：資料庫與每日備份會變大、備份變久（更新日誌的「更新前請看」；備份的部分見 [deploy.md](deploy.md)）；現在只有存，還沒有地方可以看。
+  - 測試走到社群、心跳、舊串流這幾條路而且有工具步驟時，要用 `tests/support/session_db.py` 的 `empty_session_db`：預設沙盒的資料庫單獨跑時沒有這張表，那則會多一則 `record_not_kept`。
+  - 以後新增刪對話的路徑，要在同一個交易裡呼叫 `turn_records_db.forget_session`（或 `forget_agent`）：這張表沒有觸發器。加欄位只用 `ALTER TABLE ADD COLUMN`。
+  - 新的「一輪」入口要在開始前定好助理節點的編號、給收集器一個 `TurnRecorder`，收尾時等 `close_records`；子代理的登記要交 `records`。
+  - 下一個 PR：`@檔案` 當時的內容、刪掉一則後 30 天清除。讀的功能照 ADR-0382 決定 16。
+- **上傳的檔存進靈魂的空間、同名不蓋掉（2026-12-26，ADR-0154 的修訂；PR 397）**：做完，還沒更新 Docker。後端和前端要一起更新：只更新後端時，網頁仍在選檔當下就存，先夾檔再選靈魂的那一次還是會存在人的空間。不用搬資料。
   - 更新前上傳的檔不搬：還在登入者的空間，靈魂讀不到，舊訊息裡的提示仍指到原本的路徑，要用就重新上傳。
   - 知道、這次沒改：中途換靈魂（或從一般模型換成靈魂），之前傳的檔不跟著走；刪除靈魂會連傳給它的檔一起刪（刪除確認框有寫），重置會留；存下的檔名裡英數、`.`、`_`、`-` 以外的字照舊換成底線，畫面與給靈魂的提示用原本的檔名；前端收而後端不收的文字檔（`scss`、`kt`、`patch` 等，要大於 64 KB 才會遇到；不是 UTF-8 的也算）送出時會說原因，兩邊的清單還沒對齊。
   - 無痕對話不再收要存檔的文件（ADR-0086 的 2026-12-26 修訂）。
-- **切分改由後端做、太大時說得清楚（2026-12-26，ADR-0264 第三次修訂；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端和前端要一起更新，不用搬資料。
+- **切分改由後端做、太大時說得清楚（2026-12-26，ADR-0264 第三次修訂；PR 396）**：做完，還沒更新 Docker。後端和前端要一起更新，不用搬資料。
   - 告訴使用者：重新整理開著的分頁；舊分頁按「切分並匯出」會說失敗（那個端點拿掉了），對話不會動。
   - 切多少在 `services/session_split.py` 的三個常數；改留下的樹怎麼存時，那裡算大小的寫法（UTF-8 的 JSON）要跟著改。
   - 還沒解決：最近一輪自己就很大、又要送一張很大的照片時，切分也放不下，等「每則只送一次」那一步。
@@ -99,7 +105,7 @@
   - Docker 更新後還沒重整的舊分頁：生成失敗時收到 `error`＋`saved`，會多跳一次「保存不明」（舊前端走 `unknownSave()`）；重整後就沒有。
 
 - **設定檔讀不出來時不蓋掉（2026-12-19，ADR-0361；#300 與分支 `wt/soul-files`）**：新的「讀出來、改一點、整份寫回」一律用 `utils/config_document.read_for_update`，不要 `read_json(...) or {}`。更新 Docker 後才生效。整份存回的設定頁另外用 `require_any_key` 擋打錯字的主要欄位。靈魂改自己的檔要新增動作時，走 `tools/builtin/system.py` 的 `_save_soul_file`。
-- **子代理的完整結果與步驟（2026-12-17，ADR-0359；在 `dev`）**：放不下的全文存在 `data/temp/subagent_outputs` 7 天，靈魂用 `read_subagent_output` 讀，編號只在 `<continuity>` 留 2 小時；步驟與給畫面看的輸出（遮過金鑰）在 `data/temp/subagent_runs`，經 `GET /ui/sessions/{id}/subagent-run` 讀。三條派工路都經 `_settle` 與 `_put_away`，新的派工路也要。誰看得到只改 `routers/subagent_runs.subagent_visible`。遮金鑰只改 `utils/step_redaction`，樣式都要線性時間（它的測試有長文字）。畫面見 [Chat 交班](chat.md)。
+- **子代理的完整結果與步驟（2026-12-17，ADR-0359；在 `dev`）**：放不下的全文存在 `data/temp/subagent_outputs` 7 天，靈魂用 `read_subagent_output` 讀，編號只在 `<continuity>` 留 2 小時；步驟與給畫面看的輸出（遮過金鑰）在 `data/temp/subagent_runs`，經 `GET /ui/sessions/{id}/subagent-run` 讀。三條派工路都經 `_settle` 與 `_put_away`，新的派工路也要。誰看得到只改 `routers/subagent_runs.subagent_visible`。遮金鑰只改 `utils/step_redaction`，樣式都要線性時間、經 `secrets.scan` 分段比對（它的測試有長文字）；別處新增一種截斷說明時，加進它的 `_NOTES`，切口兩邊的半把金鑰才會拿掉（2026-12-27）。畫面見 [Chat 交班](chat.md)。
 - **審查員的熔斷跟著「這一輪」走、Manual 記帳不跳卡（2026-12-10，ADR-0354 PR-1）**：P7 的格放在請求 ctx（有人在場的聊天那一輪 `TURN_BREAKER_SCOPE`；子代理用派它那一輪的 `subagents`；沒人在場的執行用 `ReviewBreaker` 表、以對話為鍵）。同一格一次只問一個，等太久（300 秒）轉人。人核准審查員造成的卡只清連續次數。Manual 下有人在場、改這段對話自己清單的四個記帳動作不跳卡。
 - **Auto 審查員的新標準（2026-12-15，ADR-0356，第二批 PR-A）**：人在場、從網頁自己開始的那一輪在專用空間的專案裡跑指令、用 git 工具或派子代理時預設放行、有風險才轉人；條件只在 `services/attended_review.py` 判斷，缺一個就和原本逐字相同。改 `SYSTEM_PROMPT_ATTENDED` 要連測試的雜湊一起改、重新審查。上線後先看統計頁比較改之前後的卡數（看「資料從 X 開始」）。
 - **送出紀錄（2026-12-15，ADR-0357，第二批 PR-B0）**：「誰說的」只看 `human_sent_messages`（`admit_ui_stream` 寫），判斷在 `utils/owner_message.py`；不要從對話樹推論作者。授權清單：存放在 `utils/review_grants_db.py`，讀寫只走 `SessionService`；審查員的讀、記下、取消在 `services/review_grants.py`（PR-B2a，2026-12-16），哪些話能當依據在 `utils/grant_evidence.py`。改 `SYSTEM_PROMPT_ATTENDED` 或判決格式要連測試的雜湊與整份輸入一起改、重新審查。代理人用 `cite_owner_message` 請審查員看較早的那句（PR-B2b，2026-12-16）：審查員看到的話（`SentState.intent`）與找得到的話（`SentState.earlier`）都在開始那一輪的交易裡算好，之後不要再讀對話，也不要從請求的 `messages` 拿；一則話寫成什麼字只改 `user_intent.said_in`。`services/owner_citation.py` 找、`StreamEntry.citations` 放、送審時複製進 `GrantDesk.cited`。新增讓人說話的方式（開始一輪或進行中），不是寫送出紀錄，就是經過 `services/human_voice.py` 留下記號。還沒做：審查員判斷「以後／這次」準不準沒有實測（禁令 61）。注意：先後比 `review_seq`，範圍比專案世代，每次用到都重讀 `project_scope_now`；在對話資料庫建新的觸發器要登記 `KNOWN_TRIGGERS`；存序號的表要在還原失效的同一個交易一起清（還原後序號從頭算）。
@@ -118,7 +124,7 @@
 - **任務清單推到畫面與讀取入口（2026-12-02，ADR-0343 PR 3；在 `dev`，等下一版）**：`mission_tools` 的收尾 `_push_task_list` 在寫好清單後送串流事件 `task_list`（精簡版；只在串流請求 `resumable_stream`〔網頁、IDE、直接打聊天端點〕、有人在場、核對過的對話、擁有者不是 DispatchAgent 時）；新入口 `GET /v1/ui/sessions/{session_id}/task-list` 回完整版（`_can_access_session`，不看標頭）。畫面資料模型是純合約 `models/task_list.py`（上限照抄存檔上限、測試釘住），轉換只在 `utils/task_list_events.py`。`board_conversation` 多核對發請求的人能用這段對話（網頁 `can_access_session`；IDE、直接打 API 要是對話擁有者）。`get_board` 每欄一行、中和區塊標籤（`mission_status.board_text`）。網頁的白名單與畫面在 PR 4。
 - **git 看得到、靈魂會用，第一個 PR（2026-12-01，ADR-0341，git-integration PR 5；在 `dev`，等下一版）**：底線多 F8：終端裡的推送、開 PR、`gh` 一類，以及「看」與「整理暫存區」以外的 git 指令（commit、merge、reset、刪或強制移動分支、改 git 設定…）三種模式都只有人能核准、沒人在場拒絕；名單在 `utils/git_command.py`。換靈魂存對話不再寫 `.touka_handover.md`（已經有的不刪）。
   - 已做：PR 1a（讀 git 的底層）、4a（`git_write`：commit 與 new_branch，只在專用空間、在執行器裡跑；已知限制見 ADR-0341 與 SECURITY「git 的已知限制」）、4b（看的工具 `git`：status、diff、log、branches，只讀、三種模式都放行，輸出跳脫並遮金鑰，每個靈魂同時一個讀取）、1b（狀態、diff、快照）、2（畫面的三個唯讀端點）、3（回合卡片：網頁與心跳每回合比一次專案，事件 `turn_files` 存進 `changedFiles`、不送給模型；開始和結束時都沒有 git 或什麼都沒改不送、按停止不比對；已知限制見 ADR-0341）；全部做完。
-  - 後續任務：既有遮金鑰的 PRIVATE KEY、JWT 樣式遇到特別排列的大量輸入是平方時間（見 SECURITY「git 的已知限制」），要和前端 `toolRecords.ts` 一起改。
+  - 遮金鑰（2026-12-27）：`utils/secrets.py` 兩條路的時間都和長度成正比，JWT 與私鑰的樣式只當作定義，比對一律經 `_spans`（結果和樣式一字不差）。加新樣式時先確認它是線性的，前端 `toolRecords.ts` 一起加；可能超過 64 KB 的放到執行緒裡遮（`redact_secrets_from_content` 超過就會停一下）。MCP 只有設定頁讀的資源與提示有遮，靈魂叫工具的結果沒有。前端只換了 JWT 那條，其他樣式靠每個欄位 8,192 字的上限。
   - 後續任務：F1–F7 的指令位置還不認 `coproc`；F8 已經認。保留字（`if rm …`）ADR-0371 起認得，合寫的 `-lc` 也認得。
 - **成品預覽結果附給靈魂（2026-12-01，ADR-0339，artifact-feedback PR 2；在 `dev`，等下一版）**：請求欄位 `artifact_checks`（寬鬆接收、逐筆驗證、不送廠商），只在網頁那條路而且不是群聊時，`ContextLayer` 在最後一則 user 尾端附 `<artifact_checks>`（不進歷史）。
 - **後端只信任 Touka 自己的網頁（2026-11-30，ADR-0337，ui-origin；在 `dev`，等下一版）**：CORS 與來源檢查共用 `utils/ui_origin.py` 的名單（本機或私網、開在 `CHAT_PORT`，沒設就是 3001；加上明確設定的 `UI_DEFAULT_URL` 與 `ALLOWED_ORIGINS`），不再信任 3000 埠與 `vscode-webview://`；登入、續期、登出、登出所有地方先查來源。升級注意：網頁開在 3001 以外要設 `CHAT_PORT`（compose 已把它傳給後端）；網頁和後端同網址的反向代理要把網址寫進 `ALLOWED_ORIGINS`。修不到的（只擋網頁裡的腳本：那個埠上的伺服器程式在你用瀏覽器開它時拿得到 cookie；信任靠埠號；cookie 不分埠能讓人被登出、首裝前領卡、Heartbeat 的 `*`）見 SECURITY.md。

@@ -67,6 +67,8 @@ NOTICE_OUTPUT_TRUNCATED = "output_truncated"
 OUTPUT_TRUNCATED_TEXT = "✂️ 回覆到了輸出上限，後面沒有寫完。"
 NOTICE_AUTO_CONTINUED = "auto_continued"  # 寫到輸出上限，自動接著寫（ADR-0373）；帶第幾次與上限
 NOTICE_REVIEWER_STOPPED = "reviewer_stopped"  # 照離開許可做事時審查員擋太多次，先收尾（ADR-0374）
+NOTICE_RECORD_NOT_KEPT = "record_not_kept"  # 完整紀錄可能沒有存齊（ADR-0382）；整回合的提示
+RECORD_NOT_KEPT_TEXT = "⚠️ 這一輪的完整工具紀錄可能沒有存齊，之後可能查不到全部內容。"
 NOTICE_RECALLED = "recalled"  # 這一輪想起了以前的對話（ADR-0383）
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
@@ -96,6 +98,7 @@ NOTICE_KINDS = (
     NOTICE_OUTPUT_TRUNCATED,
     NOTICE_AUTO_CONTINUED,
     NOTICE_REVIEWER_STOPPED,
+    NOTICE_RECORD_NOT_KEPT,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。

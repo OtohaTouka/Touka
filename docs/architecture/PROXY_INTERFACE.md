@@ -1002,8 +1002,9 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
   反斜線，永遠不交給本機 filesystem；本機資料仍只經 `ResourceManager`。
 - Resources／Prompts data plane 須同時通過管理角色閘與
   `PermissionService.is_mcp_server_allowed()`；read/get POST 另經 `verify_origin()`。
-  外部文字執行 DLP／prompt-injection 標記，prompt result 固定
-  `trust="untrusted"`。
+  外部文字執行 DLP／prompt-injection 標記（在執行緒裡做，時間和長度成正比；工具結果
+  不經過；2026-12-27），
+  prompt result 固定 `trust="untrusted"`。
 - tool schema 無 `$schema` 時補 Draft 2020-12；input root 必須是 object、output
   root 不限。只允許可解析的 internal `$ref`／`$dynamicRef`，外部 ref 不抓；深度、
   subschema、encoded bytes 與 validation time 皆有限額。
@@ -1156,7 +1157,7 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **`GET /v1/ui/streams/active`**：呼叫者可存取的進行中串流清單（逐條 ownership 過濾），前端重整後據此接回。每條也帶 `lapse_in_seconds`、`presence_touch`。網頁串流建立時（緊接在開始那一格之後）與每次記一次操作時，緩衝多一格 `{"type":"presence_touched","lapse_in_seconds":…,"touch":n}`（ADR-0366；舊路徑不送）；緩衝快滿時不送，也不結束串流。
 - **`GET /v1/ui/activity?since=<毫秒>`（ADR-0300）**：側欄的工作狀態，只看記憶體、不碰對話資料庫。`streams` 只回呼叫者自己開的串流（管理員也一樣；無痕、舊路徑沒有 `started` 的不回）；`background`（`session_id`、`kind`、`current`、`total`）與 `finished`（`since` 之後結束的心跳，`session_id`、`finished_at`）依靈魂可見範圍過濾，和 `/v1/stats` 共用 `utils/activity_visibility.py`；`cursor` 是下一個 `since`，別人的心跳結束時回應逐字不變。沒帶 `since` 時回目前時間、`finished` 為空。不帶標題、內容與靈魂名。例外是 `subagents`（ADR-0342）：看得到派它的靈魂、在某段對話裡還在跑的子代理，每列 `call_id`（派工那一步的工具編號，群組是 `<編號>#<序號>`）、`session_id`、`label`（前 80 字）、`goal_preview`（目標前 80 字，無痕對話是 null）、`started_at`（毫秒）；無痕對話的子代理只回給送出那一輪的人（同 `streams` 的判斷，其他主人與管理員都不回）；不回派它的靈魂與讀結果的憑證，沒有對話的（IDE）不列。`commands`（ADR-0363；ADR-0365 起含 10 分鐘內結束的）是有還沒結束、或 10 分鐘內結束的背景指令的對話編號，依靈魂可見範圍過濾，無痕對話的不列；內容看下一條。
 - **`GET /v1/ui/sessions/{id}/commands`、`POST …/commands/{execution_id}/stop`（ADR-0363 PR 2b）**：這段對話還沒結束、或 10 分鐘內結束的背景指令（`execution_id`、`command`、`status`＝`running`／`approval_pending`／`succeeded`／`failed`、`started_at` 毫秒、`last_line`、`exit_code`、`finished_at` 毫秒；ADR-0365），先開的在前，指令與輸出先遮金鑰再截到 200 字。結束的只列成功或失敗（沒跑成、被拒算失敗，`exit_code` 是 null），使用者停的與叫停的不列；`exit_code`、`finished_at` 只有結束的才有，還沒結束的是 null（跑完了、還在存檔而列成 `running` 的那一下也是 null）。要看得到這段對話，也只給看得到的靈魂的；查不到對話（無痕、還沒存過）回 403。停止一律回 204、沒有內容（不用本人驗證），已經結束（清單上列的也一樣）或不是這段對話的編號不動也不報錯；從這裡停的，靈魂之後會被告知是使用者停的。哪些對話有，看 `activity` 的 `commands`（只有編號）。
-- **`GET /v1/ui/sessions/{session_id}/subagent-run?call_id=…`、`…/subagent-run/output?call_id=…`（ADR-0359）**：子代理做了什麼，只讀。`call_id` 是派工那一步的工具編號（群組是 `<編號>#<序號>`，1～256 字，不對回 422）。前一個回 `state`（`running`／`finished`／`none`）、`label`、`outcome`（`done`／`partial`／`failed`／`cancelled`）、`started_at`、`finished_at`（毫秒）、`steps`（和回覆節點的步驟同形狀）、`steps_dropped`、`notices`、`output_chars`；後一個回 `state`、`text`、`total_chars`、`cut`（太長，中間沒有保存）。金鑰遮過。看得到派它的靈魂才回；無痕的只給送出那一輪的人；看不到、過期（7 天；無痕 2 小時）、沒有對話的（IDE）都是 `state: "none"`，其他欄位空著。回應帶 `Cache-Control: no-store`。
+- **`GET /v1/ui/sessions/{session_id}/subagent-run?call_id=…`、`…/subagent-run/output?call_id=…`（ADR-0359）**：子代理做了什麼，只讀。`call_id` 是派工那一步的工具編號（群組是 `<編號>#<序號>`，1～256 字，不對回 422）。前一個回 `state`（`running`／`finished`／`none`）、`label`、`outcome`（`done`／`partial`／`failed`／`cancelled`）、`started_at`、`finished_at`（毫秒）、`steps`（和回覆節點的步驟同形狀）、`steps_dropped`、`notices`、`output_chars`；後一個回 `state`、`text`、`total_chars`、`cut`（太長，中間沒有保存）。金鑰遮過；結果切短過的，截斷說明兩邊緊接著、像半把金鑰的一串字也拿掉。看得到派它的靈魂才回；無痕的只給送出那一輪的人；看不到、過期（7 天；無痕 2 小時）、沒有對話的（IDE）都是 `state: "none"`，其他欄位空著。回應帶 `Cache-Control: no-store`。
 - **`POST /v1/ui/sessions/{id}/stop` 擴充**：原 rhythm interrupt ＋ process kill 之外，加 `stream_buffer_service.cancel`（producer 連坐取消＋訂閱者喚醒）。
 - **保留策略**：完成後緩衝保留 `STREAM_BUFFER_TTL_SECONDS=600`；`STREAM_BUFFER_MAX_CHUNKS=50000`、`STREAM_BUFFER_MAX_BYTES=64 MiB` 記憶體保險；`STREAM_ACTIVE_MAX_SECONDS=43200`：還在做的一輪最久 12 小時（工作已經結束而沒收尾的直接收）；`: heartbeat` 保活行不存。server 重啟＝進行中生成與緩衝俱滅（in-memory，誠實限制）。
 
@@ -1165,6 +1166,8 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **小提示 `output_truncated`（ADR-0372）**：純文字寫到輸出上限，沒有參數；網頁與心跳是接完還沒寫完、或不能接時才有。
 - **小提示 `reviewer_stopped`（ADR-0374）**：照離開許可做事時審查員擋下太多次，這一輪先收尾；沒有參數，收尾前送一次。
 - **小提示 `auto_continued`（ADR-0373）**：寫到輸出上限，自動接著寫；參數 `n`、`max`，一則回覆只留最新的一則。
+- **小提示 `record_not_kept`（ADR-0382）**：這一輪的完整紀錄可能沒有存齊（沒寫成、少了一欄、收尾時還沒寫完，或對話在這一輪中途才建立、少了之前的）；沒有參數，在這一輪結束前送，一輪最多一則。
+- **完整紀錄（ADR-0382）**：每一步工具、每一段想的、每個子代理交回的話，在縮短之前遮掉金鑰、壓縮，存進 `ui_sessions.db` 的 `turn_records`，掛在助理節點的編號底下（`node_id`；子代理的另外帶 `run_id`＝派它那一步的工具編號）。網頁、舊串流、心跳、社群私訊都有；無痕、沒有對話編號的請求、社群群聊沒有；對話在這一輪中途才建立的（舊串流），從建立之後開始存。心跳、社群與舊串流的助理節點編號改成在開始前就定好（`append_node` 的 `reply_id`）。刪對話、重置靈魂時一起刪；資料下載（GDPR）寫明不含。**目前沒有讀的入口**：沒有端點、沒有工具、不進模型的輸入；之後要做時照 ADR-0382 決定 16。
 - **等廠商（ADR-0373）**：`touka_progress{kind:"provider_wait"}`，只在真人的網頁串流送，每次等待兩則：`{state:"waiting", seconds, until_ms, attempt, max}` 與 `{state:"done"}`。接回串流時事件從頭重播，用 `/stream/state`、`/streams/active` 狀態裡的 `server_now_ms`（伺服器現在的時間，毫秒）換算還有幾秒。
 - **廠商等不到、額度用完（ADR-0373）**：網頁與心跳的那一輪以 `error_type` 為 `turn_provider_busy`／`turn_provider_quota` 停下，節點與「繼續」和花費上限相同；`StopFailure` hook 仍收到 `rate_limit`／`overloaded`／`billing_error`。
 

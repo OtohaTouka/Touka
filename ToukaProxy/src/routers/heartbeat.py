@@ -78,6 +78,7 @@ from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_c
 from src.services.sliding_window_service import sliding_window_service
 from src.services.soul_service import soul_service
 from src.services.stream_buffer_service import stream_buffer_service
+from src.services.turn_records import close_records, start_records
 from src.services.turn_spend import TURN_SPEND
 from src.services.web_access import WEB_ACCESS_KEY, web_access_for
 from src.utils import user_intent
@@ -542,6 +543,8 @@ async def _execute_single_pulse(
     await _HEARTBEAT_DEV_CHANNEL_LAYER.process(chat_req, ctx)
     # 回合卡片（ADR-0341 PR 3）：這個脈衝改了哪些檔，存在它寫的那一則；按停止的脈衝不比對
     turn_files = await turn_files_tracker(ctx, final_session_id, identity)
+    reply_id = str(uuid.uuid4())  # 完整紀錄邊跑邊寫，先定好這則的編號（ADR-0382）
+    records = start_records(ctx, final_session_id, reply_id)
     await turn_files.start()
 
     response = await dispatch_request(
@@ -557,7 +560,7 @@ async def _execute_single_pulse(
     current_turn_text = ""
     turn_count = 0
     # ADR-0319 PR 2：這個脈衝的工具步驟，存在這個脈衝寫入的助理節點
-    tool_steps = ToolStepCollector()
+    tool_steps = ToolStepCollector(records)
 
     async for chunk in response.body_iterator:
         if isinstance(chunk, bytes):
@@ -594,6 +597,7 @@ async def _execute_single_pulse(
                 continue
 
     await turn_files.finish_into(tool_steps, stopped=stopped_since_start(ctx))
+    await close_records(tool_steps)
     # 存的是去掉前後空白的文字：工具的文字位置跟著往前移、收到結尾（chat-readability A2）
     kept_text = current_turn_text.strip()
     reply_fields = _failed_pulse_fields(ctx, tool_steps.node_fields(
@@ -604,7 +608,7 @@ async def _execute_single_pulse(
         # 只用了工具、一個字都沒寫的脈衝也寫一則，步驟才留得下來
         turn_count += 1
         tree_history = TreeMessageManager.append_node(
-            tree_history, "assistant", kept_text, name=agent_id
+            tree_history, "assistant", kept_text, name=agent_id, reply_id=reply_id
         )
         if reply_fields:
             TreeMessageManager.add_new_fields(
