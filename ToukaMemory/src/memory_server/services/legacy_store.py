@@ -65,6 +65,21 @@ _MESSAGE_FILL = "UPDATE messages SET metadata = ? WHERE id = ?"
 # 往上滑看剪掉的對話（ADR-0302 修訂）：先列一段對話的編號，挑好了才讀那幾則的全部
 _SESSION_LINKS = "SELECT id, parent_id, role FROM messages WHERE session_id = ? ORDER BY rowid"
 _MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
+# 有沒有新存的：只新增不刪，最後一列沒變就是沒變
+_LAST_ROW = "SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = ?"
+# 自動想起要的幾欄：圖片、步驟、思考不讀進來。照原本的型別放在一個 JSON 陣列裡，壞的附註當成沒有
+_TEXT_FIELDS = (
+    "interjections", "notices", "generationStopped", "generationFailed", "deliveryFailed",
+    "deliveryPlatform",
+)
+_MESSAGE_TEXTS = """
+    SELECT id, role, content, timestamp, json_extract(
+        CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,
+        '$.attachment.text', '$.interjections', '$.notices', '$.generationStopped',
+        '$.generationFailed', '$.deliveryFailed', '$.deliveryPlatform'
+    ) AS few
+    FROM messages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid
+"""
 _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
@@ -462,6 +477,32 @@ class LegacyStore:
             return []
         with contextlib.closing(self._read_only()) as conn:
             return conn.execute(_SESSION_LINKS, (session_id,)).fetchall()
+
+    def last_row(self, session_id: str) -> int:
+        """這段對話存過的最後一列的列號：沒變就不用重讀；沒有資料庫回 0."""
+        if not self._db_exists():
+            return 0
+        with contextlib.closing(self._read_only()) as conn:
+            return conn.execute(_LAST_ROW, (session_id,)).fetchone()[0]
+
+    def read_texts(self, row_ids: Iterable[str]) -> list[dict[str, Any]]:
+        """這幾列的文字與組出文字要的幾欄（``_TEXT_FIELDS``），不含圖片與步驟（自動想起用）.
+
+        編號來自 ``session_links``；讀取失敗往上拋。
+        """
+        wanted = json.dumps([*row_ids])
+        if wanted == "[]":
+            return []
+        with contextlib.closing(self._read_only()) as conn:
+            conn.text_factory = lambda raw: raw.decode("utf-8", "replace")  # 壞的字只壞自己
+            rows = conn.execute(_MESSAGE_TEXTS, (wanted,)).fetchall()
+        found = []
+        for row_id, role, content, at, few in rows:
+            pasted, *rest = json.loads(few)
+            node = {"id": row_id, "role": role, "content": content, "timestamp": at}
+            node["attachment"] = {"text": pasted}
+            found.append(node | dict(zip(_TEXT_FIELDS, rest, strict=True)))
+        return found
 
     def stored_ids(self, message_ids: Collection[str]) -> set[str]:
         """這些訊息裡存過的（ADR-0382）；只讀，檔案不在或讀取失敗往上拋，不當成沒有."""

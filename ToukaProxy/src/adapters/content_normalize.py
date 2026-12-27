@@ -167,6 +167,12 @@ def drop_blank_assistant_turns(messages: list[Any]) -> list[Any]:
     return result
 
 
+def request_text(request: Any) -> str:
+    """這次要送的全部文字：系統提示與每一則（訊息是 dict 或模型都收）."""
+    parts = [_field(message, "content") for message in getattr(request, "messages", None) or ()]
+    return "\n".join(message_text(part) for part in (getattr(request, "system", None), *parts))
+
+
 def message_text(content: Any) -> str:
     """訊息內容裡的文字（多模態 JSON 字串先還原；圖片等非文字區塊略過）。"""
     content = normalize_message_content(content)

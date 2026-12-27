@@ -839,4 +839,5 @@ def test_every_trigger_in_the_source_is_known() -> None:
                         node.value,
                     )
                 )
-    assert names == set(sent_messages_db.KNOWN_TRIGGERS)
+    # 自動想起的索引在自己的暫存庫（``aiosqlite.connect("")``），不在對話資料庫裡（ADR-0385）
+    assert names - {"words", "vocab"} == set(sent_messages_db.KNOWN_TRIGGERS)

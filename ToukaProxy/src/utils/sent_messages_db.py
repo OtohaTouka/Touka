@@ -100,6 +100,10 @@ _STILL_SENT = (
 )
 # 沿用同一張表：刪對話、還原失效、退回舊版都不用另外處理
 _IN_TURN: Final = ""
+_AUTHORS = (
+    "SELECT node_id, author_user_id, content_sha256 FROM human_sent_messages "
+    "WHERE session_id = ? AND node_id != ?"
+)
 _NOTE_SPOKE = (
     "INSERT INTO human_sent_messages (session_id, node_id, author_user_id, content_sha256, "
     "seq, sent_at, kind, edit_root_node_id) VALUES (?, '', '', '', ?, ?, 'typed', '') "
@@ -363,6 +367,12 @@ async def _edit_chain(
 async def note_spoke(db: aiosqlite.Connection, session_id: str) -> None:
     """人開了口、對話裡卻沒有對得上的紀錄（進行中開口、沒有紀錄的訊息）：只記時候，不記說了什麼."""
     await db.execute(_NOTE_SPOKE, (session_id, await next_seq(db), get_current_epoch_ms()))
+
+
+async def authors_of(db: aiosqlite.Connection, session_id: str) -> dict[str, tuple[str, str]]:
+    """有送出紀錄的每一則：（誰親手送的, 送出時的指紋）；沒有紀錄的不在裡面（自動想起用）."""
+    rows = await db.execute_fetchall(_AUTHORS, (session_id, _IN_TURN))
+    return {node_id: (author, sent) for node_id, author, sent in rows}
 
 
 async def owns(db: aiosqlite.Connection, session_id: str, user_id: str) -> bool:
