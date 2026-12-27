@@ -113,21 +113,21 @@ def test_not_allowed_when_any_condition_is_missing(overrides: dict[str, Any], mo
 
 
 @pytest.mark.parametrize(
-    ("ctx", "pairing", "online", "expected"),
+    ("overrides", "pairing", "online", "expected"),
     [
-        (_ctx(), PAIRED, True, AVAILABILITY_OFFERED),
-        (_ctx(), PAIRED, False, AVAILABILITY_OFFLINE),
-        (_ctx(), None, True, AVAILABILITY_HIDDEN),
-        (_ctx(human_principal_id="Someone"), PAIRED, True, AVAILABILITY_HIDDEN),
-        (_ctx(human_principal_id="Someone"), PAIRED, False, AVAILABILITY_HIDDEN),
-        (_ctx(resumable_stream=False), PAIRED, True, AVAILABILITY_HIDDEN),
-        (_ctx(resumable_stream=False), PAIRED, False, AVAILABILITY_HIDDEN),
+        ({}, PAIRED, True, AVAILABILITY_OFFERED),
+        ({}, PAIRED, False, AVAILABILITY_OFFLINE),
+        ({}, None, True, AVAILABILITY_HIDDEN),
+        ({"human_principal_id": "Someone"}, PAIRED, True, AVAILABILITY_HIDDEN),
+        ({"human_principal_id": "Someone"}, PAIRED, False, AVAILABILITY_HIDDEN),
+        ({"resumable_stream": False}, PAIRED, True, AVAILABILITY_HIDDEN),
+        ({"resumable_stream": False}, PAIRED, False, AVAILABILITY_HIDDEN),
     ],
 )
-def test_availability(ctx: dict[str, Any], pairing: Any, online: bool, expected: str) -> None:
+def test_availability(overrides: dict[str, Any], pairing: Any, online: bool, expected: str) -> None:
     assert (
         local_files_availability(
-            ctx,
+            _ctx(**overrides),  # 在這裡才建：整套超過 1 小時，收集時建的會變成很久沒操作
             now=get_current_epoch(),
             request_model="Soul",
             pairing=pairing,
@@ -485,11 +485,11 @@ async def test_a_hint_that_cannot_be_sent_still_withdraws_the_list(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "ctx",
-    [_ctx(resumable_stream=False), _ctx(human_principal_id="Someone"), _ctx(subagent_run=True)],
+    "overrides",
+    [{"resumable_stream": False}, {"human_principal_id": "Someone"}, {"subagent_run": True}],
 )
-async def test_handler_checks_again(wired: MagicMock, ctx: dict[str, Any]) -> None:
-    result = await _call(ctx=ctx, path="a")
+async def test_handler_checks_again(wired: MagicMock, overrides: dict[str, Any]) -> None:
+    result = await _call(ctx=_ctx(**overrides), path="a")
     assert extract_error_class(result) == "permission_denied"
     wired.submit.assert_not_awaited()
 

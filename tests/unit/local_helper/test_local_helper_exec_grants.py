@@ -1,6 +1,6 @@
 """可以跑程式的資料夾在名單上的規則（ADR-0353 PR 3b）.
 
-只能在小幫手主視窗開放；Touka 與檔案工具只能收回或看不到；收回就整筆拿掉，並記成
+只能在小幫手的視窗開放；Touka 只能收回、檔案工具只能看；收回就整筆拿掉，並記成
 「曾經可以跑程式」，之後同一個位置要再開放都要先走訪。
 """
 
@@ -327,10 +327,11 @@ def test_a_later_location_change_pauses_it(fs, book, locations) -> None:
     assert shown == [(grant, False)]
 
 
-# --- 檔案工具看不到 ---------------------------------------------------------
+# --- 檔案工具只能看 ---------------------------------------------------------
 
 
-def test_file_tools_do_not_see_executable_folders(fs, book) -> None:
+def test_file_tools_only_find_executable_folders_when_they_only_look(fs, book) -> None:
+    """不說「只是看」就找不到：新建、搬移、復原那幾條路都不用改（ADR-0353 決定 6 的修訂）。"""
     fs.add_dir("D:\\Notes")
     notes = book.add("D:\\Notes", writable=True)
     _open_exec(fs, book)
@@ -338,6 +339,16 @@ def test_file_tools_do_not_see_executable_folders(fs, book) -> None:
     assert book.find("ComfyUI") is None
     assert book.find("Notes") == notes
     assert [g.name for g in book.grants()] == ["Notes", "ComfyUI"]
+    assert [g.name for g in book.usable(look=True)] == ["Notes", "ComfyUI"]
+    assert book.find("comfyui", look=True) == book.grants()[1]
+    assert book.find("Notes", look=True) == notes
+
+
+def test_looking_still_needs_a_folder_that_is_fine(fs, book, locations) -> None:
+    _open_exec(fs, book)
+    locations.refused.add(COMFY)
+    assert book.usable(look=True) == []
+    assert book.find("ComfyUI", look=True) is None
 
 
 # --- 收回 -----------------------------------------------------------------

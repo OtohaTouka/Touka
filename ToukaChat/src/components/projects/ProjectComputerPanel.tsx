@@ -26,9 +26,11 @@ export function ProjectComputerPanel({ project, session, isOpen }: { project: Pr
 
     const choice = helper.kind === 'loaded' ? helper.data.choices?.find((one) => one.id === session?.agent_id) : undefined;
     const missing = choice?.missing_tools ?? [];
+    // 0.19.0 起，可以跑程式的資料夾也用檔案工具看（ADR-0353）
+    const looks = helper.kind === 'loaded' && helper.data.sets_workspaces === true;
     const state = lease.kind === 'loaded' ? lease.data.state : 'active';
     const lacks = cannotUseComputer(session) ? ['apart'] : choice?.shared ? ['shared'] : [
-        (ways.has('read_only') || ways.has('writable')) && missing.includes('local_files') && 'files_tool',
+        (ways.has('read_only') || ways.has('writable') || (runs && looks)) && missing.includes('local_files') && 'files_tool',
         runs && missing.includes('local_terminal') && 'program_tool',
         runs && (!session?.agent_id || !!choice) && state !== 'active' && (state === 'none' || state === 'ended' ? 'lease' : 'lease_stuck'),
     ].filter((one) => one !== false);

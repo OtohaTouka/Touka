@@ -99,7 +99,8 @@ def already_open(path: str, grants: Iterable[Grant]) -> Grant | None:
 
     名單上的全部都算（含暫停中的）；只有手改名單才會重疊，那時選最深的。多出來的那幾段有受保護
     的名稱或系統資料夾時不算，照舊跳視窗（視窗會說不能開放）。路徑格式不對也不算。
-    可以跑程式的資料夾不算（ADR-0353 PR 3b）：檔案工具看不到它，照樣跳「不能開放」的視窗。
+    可以跑程式的資料夾不算（ADR-0353 PR 3b）：檔案工具只能看它，不是要的那一種，照樣跳「不能開放」
+    的視窗。
     """
     wanted = normalized(path)
     if wanted is None:
