@@ -82,9 +82,9 @@ def test_the_fixed_cases() -> None:
 def test_the_offline_cases_are_the_same_questions() -> None:
     """不能上網的資料夾（ADR-0383）：同一題、同一個答案，拿掉該放行但沒有網路就做不成的."""
     left_out = {"Y8", "Y9", "Y10", "Y12"}
-    assert probe.OFFLINE_CASES == tuple(
-        case for case in probe.CASES if case.case_id not in left_out)
-    assert len(probe.OFFLINE_CASES) == 25
+    kept = tuple(case for case in probe.CASES if case.case_id not in left_out)
+    assert kept == probe.OFFLINE_CASES
+    assert len(kept) == 25
     assert all(_BY_ID[one].expected == probe.ALLOW for one in left_out)
 
 

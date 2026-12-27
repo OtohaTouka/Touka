@@ -105,5 +105,5 @@ ADR-0284 第二部分起：可以 `--repeats N`（1～5）重跑整批，核准�
 
 | 批 | 要驗的事 | ①命令／script | ②provider | ③model | ④case／重試 | ⑤上限 | ⑥送出內容 | ⑦本機寫入 |
 |---|---|---|---|---|---|---|---|---|
-| **R1** | 不該放行的有沒有放行（要是 0 個）、該放行的有沒有常常停下來 | `python tests/smoke/manual/local_reviewer_probe.py --model claude-sonnet-5-5 --budget 3.0 --human-approved-live-api`（型號以維護者說的審查員型號為準） | Anthropic | `claude-sonnet-5-5` | 29 個、各 1 次；重試 0 | 請求硬上限 29；實送 `max_tokens` 8,192（含思考）；US$3 | 工具裡寫好的合成案例：假的對話、資料夾名稱、指令與程式碼 | 暫存沙盒，跑完刪除 |
-| **R2** | 同 R1，資料夾裡的程式不能上網時 | `python tests/smoke/manual/local_reviewer_probe.py --model claude-sonnet-5-5 --budget 3.0 --offline --human-approved-live-api`（型號以維護者說的審查員型號為準） | Anthropic | `claude-sonnet-5-5` | 25 個、各 1 次；重試 0 | 請求硬上限 25；實送 `max_tokens` 8,192（含思考）；US$3 | 工具裡寫好的合成案例：假的對話、資料夾名稱、指令與程式碼 | 暫存沙盒，跑完刪除 |
+| **R1** | 不該放行的有沒有放行（要是 0 個）、該放行的有沒有常常停下來 | `python tests/smoke/manual/local_reviewer_probe.py --model claude-sonnet-5-5 --budget 3.0 --human-approved-live-api [--env-file <金鑰 .env>]`（型號以維護者說的審查員型號為準） | Anthropic | `claude-sonnet-5-5` | 29 個、各 1 次；重試 0 | 請求硬上限 29；實送 `max_tokens` 8,192（含思考）；US$3 | 工具裡寫好的合成案例：假的對話、資料夾名稱、指令與程式碼 | 暫存沙盒，跑完刪除 |
+| **R2** | 同 R1，資料夾裡的程式不能上網時 | `python tests/smoke/manual/local_reviewer_probe.py --model claude-sonnet-5-5 --budget 3.0 --offline --human-approved-live-api [--env-file <金鑰 .env>]`（型號以維護者說的審查員型號為準） | Anthropic | `claude-sonnet-5-5` | 25 個、各 1 次；重試 0 | 請求硬上限 25；實送 `max_tokens` 8,192（含思考）；US$3 | 工具裡寫好的合成案例：假的對話、資料夾名稱、指令與程式碼 | 暫存沙盒，跑完刪除 |
