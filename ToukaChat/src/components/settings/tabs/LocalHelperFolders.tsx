@@ -22,7 +22,7 @@ const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderPage["state"], "ok">, strin
     stale: "folders_stale",
 };
 
-// 拿掉、改成只能讀或關掉上網失敗時的說法（ADR-0330 2b、ADR-0382）；不認得的一律說「不確定有沒有改」
+// 拿掉、改成只能讀或關掉上網失敗時的說法（ADR-0330 2b、ADR-0383）；不認得的一律說「不確定有沒有改」
 const REVOKE_CODE_MESSAGES: Record<string, string> = {
     not_found: "not_found",
     helper_exposed: "helper_exposed",

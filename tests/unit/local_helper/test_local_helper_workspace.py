@@ -1,4 +1,4 @@
-"""從 Touka 送來一整份工作區設定（ADR-0383，小幫手 0.19.0）：驗章、跳不跳視窗、唯一的位置。
+"""從 Touka 送來一整份工作區設定（ADR-0384，小幫手 0.19.0）：驗章、跳不跳視窗、唯一的位置。
 
 視窗畫什麼在 test_local_helper_workspace_window.py；名單怎麼變寬在 test_local_helper_widen.py。
 """

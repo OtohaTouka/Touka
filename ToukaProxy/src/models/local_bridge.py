@@ -56,14 +56,14 @@ _ACCOUNT_HELPER_VERSION: Final = (0, 8, 3)
 _RUNNING_HELPER_VERSION: Final = (0, 17, 0)
 # 會回報租約與程式的第一版（ADR-0353 PR 7a）
 _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
-# 看得懂一整份工作區設定的第一版（ADR-0383）
+# 看得懂一整份工作區設定的第一版（ADR-0384）
 _WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
 _NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
 
-# request_open、request_workspace、revoke 只從設定頁送（ADR-0320、ADR-0383、ADR-0330），
+# request_open、request_workspace、revoke 只從設定頁送（ADR-0320、ADR-0384、ADR-0330），
 # 模型的工具合約沒有這三個動作。
 # run 開頭的是跑程式（ADR-0353 PR 6a），只送給 ``helper_runs_commands`` 的小幫手
 LocalAction = Literal[
@@ -81,7 +81,7 @@ LocalAction = Literal[
     "run_stop",
     "run_presence",
 ]
-# 設定頁縮小名單只有這三種改法（ADR-0330 2b、ADR-0382）：拿掉、改成只能讀、關掉上網；沒有放寬的
+# 設定頁縮小名單只有這三種改法（ADR-0330 2b、ADR-0383）：拿掉、改成只能讀、關掉上網；沒有放寬的
 RevokeChange = Literal["remove", "read_only", "no_network"]
 # 照模式的決定只有這三種；在小幫手視窗按的由小幫手自己記（ADR-0317）
 DecidedByMode = Literal["user_card", "auto_review", "yolo"]
@@ -327,7 +327,7 @@ class LocalFolderEntry(_Strict):
     path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
     writable: bool
     usable: bool
-    # 可以跑程式的資料夾（本機執行）一定可寫；要打開只能送一整份設定，由人在小幫手按同意（ADR-0383）
+    # 可以跑程式的資料夾（本機執行）一定可寫；要打開只能送一整份設定，由人在小幫手按同意（ADR-0384）
     executable: bool = False
 
     @field_validator("name", "path")
@@ -370,14 +370,14 @@ class LocalNetworkEntry(_Strict):
 
 
 class LocalWorkspaceSeen(_Strict):
-    """小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0383）。"""
+    """小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。"""
 
     job: _JobId
     working: bool = Field(strict=True)
 
 
 class LocalNetworkReport(_Strict):
-    """小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。"""
+    """小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。"""
 
     protocol: int
     instance: str = Field(pattern=INSTANCE_PATTERN)
@@ -525,7 +525,7 @@ class LocalOpenResult(_Strict):
 
 
 class LocalWorkspaceRequest(_Strict):
-    """設定頁送的一整份工作區設定（ADR-0383）。每一格都要說，少一格不能當成「否」。
+    """設定頁送的一整份工作區設定（ADR-0384）。每一格都要說，少一格不能當成「否」。
 
     路徑規則和現在比起來是不是變寬，都由小幫手判斷。
     """
@@ -560,7 +560,7 @@ class LocalWorkspaceResult(_Strict):
 
 
 class LocalRevokeRequest(_Strict):
-    """設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0382）。
+    """設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。
 
     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
     """

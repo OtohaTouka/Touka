@@ -2,7 +2,7 @@
 
 - 配對、解除、狀態：只給人類管理員（admin 代打不算）。
 - 請小幫手開放資料夾、照一整份設定開放：只給配對的人本人，一定要帶信任的 Origin
-  （ADR-0320、ADR-0383）。
+  （ADR-0320、ADR-0384）。
 - 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。看程式、停程式也是
   （ADR-0353 PR 7a）。
 - 輪詢、確認、回報結果、回報開放名單、回報租約與程式：只給帶權杖的小幫手。
@@ -178,7 +178,7 @@ async def list_folders(
 ) -> LocalFolderPage:
     """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
 
-    送出去的工作區設定做到哪裡也在這裡（ADR-0383）。
+    送出去的工作區設定做到哪裡也在這裡（ADR-0384）。
     """
     using = await projects_using(admin.agent_id)
     pairing_of(admin)
@@ -225,7 +225,7 @@ async def revoke_folder(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalRevokeResult:
-    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
+    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
 
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
@@ -283,7 +283,7 @@ async def request_workspace(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalWorkspaceProgress:
-    """配對的人本人新增或放寬一個工作區（ADR-0383）：小幫手跳一個視窗問一次。
+    """配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。
 
     送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
     """
@@ -425,7 +425,7 @@ async def report_network(
     report: LocalNetworkReport,
     pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
 ) -> LocalJobAck:
-    """小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
+    """小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_network(pairing.generation, report)

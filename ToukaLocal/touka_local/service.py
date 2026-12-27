@@ -2,7 +2,7 @@
 
 拿工作、分派、等人核准（或核對 Touka 照模式的決定）、確認之後才動手、回報。
 開放請求跳視窗，人按核准就加進名單，不經 Touka 確認；已經開放的位置直接回。
-工作區設定（ADR-0383）也跳視窗，按了同意只回「已同意」，之後由主視窗做。
+工作區設定（ADR-0384）也跳視窗，按了同意只回「已同意」，之後由主視窗做。
 Touka 設定頁縮小名單（拿掉、改成只能讀）驗章後直接做，不跳視窗。
 """
 
@@ -366,7 +366,7 @@ class Client(Protocol):
         """回報開放名單（ADR-0330）。"""
 
     def report_network(self, payload: dict[str, Any]) -> int:
-        """回報每個資料夾能不能上網（ADR-0382），回狀態碼。"""
+        """回報每個資料夾能不能上網（ADR-0383），回狀態碼。"""
 
     def report_runs(self, payload: dict[str, Any]) -> int:
         """回報租約與程式（ADR-0353 PR 7a），回狀態碼。"""
@@ -526,7 +526,7 @@ class HelperService:
         # 都只在 self._lock 裡讀寫
         self._open_nonces: list[str] = []
         self._open_pause = OpenPause()
-        # 開放資料夾的位置只有一個（ADR-0383）：誰在做。工作編號，主視窗自己的是空字串
+        # 開放資料夾的位置只有一個（ADR-0384）：誰在做。工作編號，主視窗自己的是空字串
         self._opening_for: str | None = None
         # 最後一份人按了同意的工作區設定（工作編號、送來的配對）
         self._workspace = ("", "")
@@ -1131,7 +1131,7 @@ class HelperService:
                 raise Refused("open_paused")
 
     def _request_workspace(self, job: Job) -> None:
-        """一整份工作區設定（ADR-0383）：沒有比現在寬的馬上回；其他的佔住視窗、再檢查位置。
+        """一整份工作區設定（ADR-0384）：沒有比現在寬的馬上回；其他的佔住視窗、再檢查位置。
 
         不理會撤回、不用 Touka 給的時間、原因只寫在視窗，都和開放請求一樣。
         """

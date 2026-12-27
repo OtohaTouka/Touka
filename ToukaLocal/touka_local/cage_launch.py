@@ -59,7 +59,7 @@ def _capability(name: str) -> str:
     return "S-1-15-3-1024-" + "-".join(parts)
 
 
-# 讀登錄檔（沒有它連 Python 都開不了）；可以上網的資料夾多一個。只有這兩種組合（ADR-0382）。
+# 讀登錄檔（沒有它連 Python 都開不了）；可以上網的資料夾多一個。只有這兩種組合（ADR-0383）。
 # 要多給別的，先回到資安審查並問 Owner：PowerShell 還要兩個（登記事件記錄、叫用 COM），2026-12-19
 # 決定先不給
 OFFLINE: Final = (_capability("registryRead"),)

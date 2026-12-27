@@ -286,7 +286,7 @@ def test_exactly_these_two_sets_of_capabilities() -> None:
 def test_the_folder_decides_whether_it_goes_online(
     api: FakeApi, launcher: Launcher, network: bool
 ) -> None:
-    """給它的、開好之後核對的是同一份：多一個、少一個都不跑（ADR-0382）。"""
+    """給它的、開好之後核對的是同一份：多一個、少一個都不跑（ADR-0383）。"""
     right, wrong = (ONLINE, OFFLINE) if network else (OFFLINE, ONLINE)
     order = replace(ORDER, network=network)
     api.theirs = replace(GOOD, capabilities=frozenset(right))

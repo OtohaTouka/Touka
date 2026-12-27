@@ -6,4 +6,4 @@
 - 審查員以為資料夾不能上網才放行的指令，送到時如果已經可以上網，小幫手不跑，靈魂再送一次會重新審。
 - Touka 設定頁的畫面在下一步才做；需要小幫手 0.19.0（還沒發布）。
 
-參考：[ADR-0383](../../architecture/adr/0383-workspace-settings-from-touka.md)
+參考：[ADR-0384](../../architecture/adr/0384-workspace-settings-from-touka.md)

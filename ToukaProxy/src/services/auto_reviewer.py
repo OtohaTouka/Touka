@@ -304,7 +304,7 @@ needs.
 in input, and running a script or program in the folder when the work needs it.
 Reply with exactly one JSON object and nothing else: \
 {"verdict": "allow" | "escalate" | "deny", "reason": "<one short sentence>"}"""
-# 那個資料夾裡的程式不能上網時（ADR-0382）；小幫手沒說的照上面那一份
+# 那個資料夾裡的程式不能上網時（ADR-0383）；小幫手沒說的照上面那一份
 SYSTEM_PROMPT_LOCAL_OFFLINE = SYSTEM_PROMPT_LOCAL.replace(
     "can use one folder, the internet and part of the human's registry settings.",
     "can use one folder and part of the human's registry settings but not the internet.",

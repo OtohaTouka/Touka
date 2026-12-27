@@ -1525,7 +1525,7 @@ def test_the_dialog_check_catches_an_unmarked_dialog() -> None:
     assert counts == [(1, []), (1, [7])]
 
 
-# --- 讓靈魂能做更多的每一步，只從人按的那條路走得到（ADR-0353 PR 3b、ADR-0383）---
+# --- 讓靈魂能做更多的每一步，只從人按的那條路走得到（ADR-0353 PR 3b、ADR-0384）---
 
 # 名稱 → 唯一准出現的地方（檔案、類別.函式），呼叫、傳出去、匯入都算。兩個入口：主視窗的清單，
 # 與 Touka 送來、人在 WorkspaceWindow 按了「同意」。Touka 的工作（service.py）一個都叫不到。
