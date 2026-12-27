@@ -98,7 +98,7 @@ async function lookOnPhone(page: Page, info: TestInfo, step: string): Promise<vo
   ]);
   expect(height).toBeGreaterThanOrEqual(24);
   expect(tooWide).toBe(0);
-  await shot(page, info, step);
+  await shot(page, info, step, page.getByTestId("recalled-notice"));
 }
 
 /** 深色、手機 375 寬各一張。 */
