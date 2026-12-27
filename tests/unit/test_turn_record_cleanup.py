@@ -227,7 +227,7 @@ async def test_a_reply_put_back_in_the_middle_stays(
 async def test_a_reply_put_back_and_deleted_again_in_the_middle_starts_over(
     data: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """刪的那一刻再看一次標記：剛又刪一次的還沒滿 30 天；別段對話同編號的舊標記不算數."""
+    """刪的那一刻再看一次標記：剛又刪的還沒滿；別段對話同編號的、同一段別則的舊標記不算數."""
     now = get_current_epoch_ms()
     assert await session_service.upsert_session("other", "T", TREE, owner_user_id=OWNER.agent_id)
     await keep("other", "gone")
@@ -238,6 +238,7 @@ async def test_a_reply_put_back_and_deleted_again_in_the_middle_starts_over(
             "UPDATE turn_records SET removed_at_ms = ? WHERE session_id = 'talk' "
             "AND node_id = 'gone' AND kind = 'removed'", now,
         )  # fmt: skip
+        await mark("talk", "recent", 31)  # 這次沒有要清它，標記會一直在：gone 不能算到它頭上
 
     while_archives_are_read(monkeypatch, deleted_again)
     await turn_record_cleanup.clean_turn_records()
