@@ -136,7 +136,7 @@ class LocalCommand:
 
     @property
     def reviewed_as_offline(self) -> bool:
-        """審查員放行時以為它不能上網（ADR-0382）。這個前提也蓋章送給小幫手（ADR-0383）."""
+        """審查員放行時以為它不能上網（ADR-0383）。這個前提也蓋章送給小幫手（ADR-0384）."""
         by_reviewer = self.decided_by == DECIDED_BY_REVIEWER
         return by_reviewer and self.review is not None and self.review.offline
 

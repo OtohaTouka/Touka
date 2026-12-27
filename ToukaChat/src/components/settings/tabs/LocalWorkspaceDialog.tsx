@@ -51,7 +51,7 @@ export function LocalWorkspaceAdd({ work, project }: Pick<LocalWorkspaceDialogPr
 }
 
 /**
- * 新增一個工作區，或放寬一個已經開放的（ADR-0383）：選好送到小幫手，人在電腦上按同意才算。
+ * 新增一個工作區，或放寬一個已經開放的（ADR-0384）：選好送到小幫手，人在電腦上按同意才算。
  * 只能放寬；變窄用那一列自己的按鈕。送出去就關，做到哪裡由 ``LocalWorkspaceStatus`` 說。
  */
 export function LocalWorkspaceDialog(props: LocalWorkspaceDialogProps) {

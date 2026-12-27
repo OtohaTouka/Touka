@@ -19,7 +19,7 @@ export function isStopped({ executable, usable }: Pick<LocalFolderView, "executa
 }
 
 /**
- * 從 Touka 還能放寬什麼（ADR-0383）：一般的可以改成可以改、可以跑程式；可以跑程式的打開上網，或重新開放停用的。
+ * 從 Touka 還能放寬什麼（ADR-0384）：一般的可以改成可以改、可以跑程式；可以跑程式的打開上網，或重新開放停用的。
  * 小幫手沒說能不能上網的，Touka 不會送。
  */
 export function canWiden({ executable, network, usable }: LocalFolderView): boolean {

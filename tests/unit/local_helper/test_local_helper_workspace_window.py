@@ -1,4 +1,4 @@
-"""工作區設定的兩個視窗（ADR-0383，真 Tk、只在 Windows）：問人，與同意之後檢查、套用。
+"""工作區設定的兩個視窗（ADR-0384，真 Tk、只在 Windows）：問人，與同意之後檢查、套用。
 
 名單、籠子是真的（磁碟是假的）；寫什麼字在 test_local_helper_workspace_text.py。
 """

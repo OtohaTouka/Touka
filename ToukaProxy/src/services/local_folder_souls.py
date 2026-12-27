@@ -150,7 +150,7 @@ class LocalFolderSoulsStore:
     async def drop(self, person: str, key: str, souls: Iterable[str] | None) -> list[str]:
         """拿掉這些靈魂（``None`` 是整個資料夾）；回真的拿掉了誰."""
         wishes, gone = get_local_workspace_wishes(), list[str]()
-        # 等開放的也要，而且在等鎖之前：不然剛拿掉的又會被存回來（ADR-0383）
+        # 等開放的也要，而且在等鎖之前：不然剛拿掉的又會被存回來（ADR-0384）
         if souls is None:
             wishes.forget_folder(key)
         else:

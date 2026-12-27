@@ -169,7 +169,7 @@ describe('新增專案', () => {
   });
 });
 
-describe('從表單新增工作區（ADR-0383）', () => {
+describe('從表單新增工作區（ADR-0384）', () => {
   const NEW = { key: 'd'.repeat(64), name: 'Train' };
   const SENT: LocalWorkspaceProgress = { ticket: 't1', state: 'asking', code: null, id: NEW.key, name: NEW.name, adding: true, souls_saved: null };
   const base = [open(A, { executable: true, writable: true }), open(B, { writable: true })];

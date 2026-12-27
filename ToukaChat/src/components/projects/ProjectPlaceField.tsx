@@ -22,7 +22,7 @@ interface PlaceFieldProps {
     before: ProjectFolder[];
     /** 小幫手的名單；`null` 是不能問（不是管理員）。 */
     read: LocalHelperFolders | null;
-    /** 從這張表單新增工作區（ADR-0383）。 */
+    /** 從這張表單新增工作區（ADR-0384）。 */
     work: LocalWorkspaces;
     /** 專案的名稱：小幫手的視窗會寫是哪個專案要用。 */
     name: string;

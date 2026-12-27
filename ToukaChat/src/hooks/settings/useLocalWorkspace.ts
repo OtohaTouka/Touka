@@ -79,7 +79,7 @@ function whereItIs({ last }: Sent, gone: boolean): LocalWorkspaceProgress {
 }
 
 /**
- * 從 Touka 新增、放寬工作區（ADR-0383）。Touka 登記好就回，做到哪裡看 `folders`（這一頁本來就在讀的）；
+ * 從 Touka 新增、放寬工作區（ADR-0384）。Touka 登記好就回，做到哪裡看 `folders`（這一頁本來就在讀的）；
  * `onSent` 要馬上重讀它：那會丟掉還在路上的舊回應，所以之後換的每一份都是送出之後才問的。
  */
 export function useLocalWorkspace(folders: LocalHelperFolders | null, onSent: () => void): LocalWorkspaces {

@@ -9,4 +9,4 @@
 - 剛送出就重開小幫手，不會馬上被當成不確定；顯示不確定時你重新挑了靈魂，就照你重新挑的。
 - 資料夾路徑裡有看不見的控制字元（U+0080 到 U+009F）會直接說格式不對；以前小幫手會誤說「驗不過 Touka 的章」。
 
-參考：[ADR-0383](../../architecture/adr/0383-workspace-settings-from-touka.md)
+參考：[ADR-0384](../../architecture/adr/0384-workspace-settings-from-touka.md)

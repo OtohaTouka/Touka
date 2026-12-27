@@ -24,7 +24,7 @@ const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderPage["state"], "ok">, strin
     stale: "folders_stale",
 };
 
-// 拿掉、改成只能讀或關掉上網失敗時的說法（ADR-0330 2b、ADR-0382）；不認得的一律說「不確定有沒有改」
+// 拿掉、改成只能讀或關掉上網失敗時的說法（ADR-0330 2b、ADR-0383）；不認得的一律說「不確定有沒有改」
 const REVOKE_CODE_MESSAGES: Record<string, string> = {
     not_found: "not_found",
     helper_exposed: "helper_exposed",
@@ -87,7 +87,7 @@ function revokeMessages(outcome: RevokeOutcome, sent: FolderAsking | null, t: TF
 interface LocalHelperFoldersProps {
     status: LocalHelperStatus;
     folders: Folders;
-    /** 放寬設定要送到小幫手（ADR-0383）。 */
+    /** 放寬設定要送到小幫手（ADR-0384）。 */
     work: LocalWorkspaces;
     /** 改好了，要重讀名單。 */
     onChanged: () => void;
@@ -95,7 +95,7 @@ interface LocalHelperFoldersProps {
 
 /**
  * 小幫手開放了哪些資料夾（ADR-0330）：完整路徑只給配對的人看，以小幫手主視窗為準。
- * 縮小（拿掉、改成只能讀、關掉上網，2b）按了先確認就改；放寬要送到小幫手，人在電腦上按同意才算（ADR-0383）。
+ * 縮小（拿掉、改成只能讀、關掉上網，2b）按了先確認就改；放寬要送到小幫手，人在電腦上按同意才算（ADR-0384）。
  * 配對了就顯示：小幫手沒連上時看不到開放了哪些，但看得到還記得給哪些靈魂用、可以先拿掉（ADR-0376）。
  */
 export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHelperFoldersProps) {

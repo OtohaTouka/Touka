@@ -181,7 +181,7 @@ async def test_auto_asks_the_reviewer_about_the_checked_copy(rig: LocalRig, revi
 
 
 def _internet(rig: LocalRig, *, on: bool, revision: int = 1) -> None:
-    """小幫手回報 ``FOLDER`` 能不能上網（ADR-0382）."""
+    """小幫手回報 ``FOLDER`` 能不能上網（ADR-0383）."""
     entry = {"path": place_of(FOLDER), "network": on}
     rig.bridge.accept_network(
         1,
@@ -231,7 +231,7 @@ async def test_a_folder_that_went_back_online_is_reviewed_again(
 async def test_the_helper_is_told_what_the_review_took_for_granted(
     rig: LocalRig, reviewed: Any, mode: str, on: bool | None, verdict: str, told: bool
 ) -> None:
-    """審查員以為不能上網才放行的：蓋進章裡，小幫手自己也要核對（ADR-0383）."""
+    """審查員以為不能上網才放行的：蓋進章裡，小幫手自己也要核對（ADR-0384）."""
     reviewed["verdict"] = verdict
     if on is not None:
         _internet(rig, on=on)

@@ -17,7 +17,7 @@ interface LocalHelperFolderRowProps {
     canChange: boolean;
     disabled: boolean;
     onAsk: (change: LocalRevokeRequest["change"]) => void;
-    /** 小幫手收、也還能放寬的才有（ADR-0383）。 */
+    /** 小幫手收、也還能放寬的才有（ADR-0384）。 */
     onWiden?: () => void;
     /** 按了按鈕之後要問的，和結果。 */
     below: ReactNode;
@@ -27,7 +27,7 @@ interface LocalHelperFolderRowProps {
 
 /**
  * 開放名單的一列：名稱、權限、暫停中、完整路徑；可以改的才有「改成只能讀」，每一列都有「拿掉」
- * （ADR-0330 2b，按了就縮小）。可以跑程式的不能改成只能讀，但可以「關掉上網」（ADR-0382）；
+ * （ADR-0330 2b，按了就縮小）。可以跑程式的不能改成只能讀，但可以「關掉上網」（ADR-0383）；
  * 小幫手沒說能不能上網（`null`，多半是舊版）就寫看不到，也沒有那個按鈕。
  */
 export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, onWiden, below, children }: LocalHelperFolderRowProps) {

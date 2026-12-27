@@ -3682,11 +3682,11 @@ LINT_SSOT_WHITELIST = frozenset(
         "test_local_helper_runs.py",  # ADR-0353 PR 4c-2
         "test_local_helper_cage_watch.py",  # ADR-0353 PR 4e
         "test_local_helper_git_files.py",  # ADR-0353 PR 4e
-        "test_local_helper_network.py",  # ADR-0382
-        "test_local_helper_workspace.py",  # ADR-0383
-        "test_local_helper_widen.py",  # ADR-0383
-        "test_local_helper_workspace_text.py",  # ADR-0383
-        "test_local_helper_workspace_window.py",  # ADR-0383
+        "test_local_helper_network.py",  # ADR-0383
+        "test_local_helper_workspace.py",  # ADR-0384
+        "test_local_helper_widen.py",  # ADR-0384
+        "test_local_helper_workspace_text.py",  # ADR-0384
+        "test_local_helper_workspace_window.py",  # ADR-0384
         "config.py",
         "bootstrap.py",
         "time_utils.py",

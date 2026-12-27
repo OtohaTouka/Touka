@@ -6,4 +6,4 @@
 - 以前記得、這次沒勾的靈魂，會在小幫手跳視窗之前先拿掉。
 - 等的時候刪掉靈魂、從那個資料夾拿掉它、它多了別的擁有者，或換了配對，這次勾的就不存，請之後在那一列重選。
 
-參考：[ADR-0383](../../architecture/adr/0383-workspace-settings-from-touka.md)
+參考：[ADR-0384](../../architecture/adr/0384-workspace-settings-from-touka.md)

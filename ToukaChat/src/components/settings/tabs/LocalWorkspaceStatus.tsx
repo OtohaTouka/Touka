@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ShownWorkspace } from "@/hooks/settings/useLocalWorkspace";
 import { workspaceLines } from "./local_workspace_words";
 
-/** 送到小幫手的那一份工作區設定做到哪裡（ADR-0383）；``children`` 是那一頁自己要接著說的。 */
+/** 送到小幫手的那一份工作區設定做到哪裡（ADR-0384）；``children`` 是那一頁自己要接著說的。 */
 export function LocalWorkspaceStatus({ progress, children }: { progress: ShownWorkspace | null; children?: ReactNode }) {
     const { t } = useTranslation();
     const lines = progress ? workspaceLines(t, progress) : [];

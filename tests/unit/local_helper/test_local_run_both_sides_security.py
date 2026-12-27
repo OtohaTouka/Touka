@@ -197,7 +197,7 @@ async def _until_told(both: _Both, *, network: bool) -> None:
 
 
 async def test_closing_the_internet_reaches_touka(both: _Both) -> None:
-    """小幫手說的到得了 Touka；關掉之後送來的程式不能上網（ADR-0382）."""
+    """小幫手說的到得了 Touka；關掉之後送來的程式不能上網（ADR-0383）."""
     await _until_told(both, network=True)
     await both.run(input=CODE)
     await asyncio.to_thread(both.helper.grants.shrink, NAME, ARGS["path"], "no_network")
@@ -240,7 +240,7 @@ async def test_the_internet_opened_after_the_review(
 async def test_settings_from_the_page_reach_the_window(
     both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """設定頁送一整份設定：小幫手跳視窗，人按了同意，真的開好了，勾的靈魂才用得到（ADR-0383）."""
+    """設定頁送一整份設定：小幫手跳視窗，人按了同意，真的開好了，勾的靈魂才用得到（ADR-0384）."""
     service, place = both.helper.service, ARGS["path"].replace("ComfyUI", "Notes")
     fs.add_dir(place)
     person = AgentIdentity.for_role(PERSON, "admin", is_human=True)
@@ -315,7 +315,7 @@ async def test_settings_from_the_page_reach_the_window(
 
 
 def test_a_path_touka_takes_is_never_called_a_bad_stamp() -> None:
-    """小幫手不收的字元，Touka 送出前就要擋：不然畫面會叫人重新產生配對碼（ADR-0383）."""
+    """小幫手不收的字元，Touka 送出前就要擋：不然畫面會叫人重新產生配對碼（ADR-0384）."""
     key, taken = b"k" * 32, 0
     for code in range(1, 0x300):
         path = ARGS["path"].replace("ComfyUI", f"a{chr(code)}b")

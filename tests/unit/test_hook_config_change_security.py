@@ -99,13 +99,13 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "local_bridge.create_pairing", "local_bridge.delete_pairing", "local_bridge.poll",
         "local_bridge.confirm_job", "local_bridge.submit_result",
         "local_bridge.report_folders",  # 小幫手回報開放名單，只放記憶體（ADR-0330）
-        "local_bridge.report_network",  # 小幫手回報哪些能上網，只放記憶體（ADR-0382）
+        "local_bridge.report_network",  # 小幫手回報哪些能上網，只放記憶體（ADR-0383）
         "local_bridge.report_runs",  # 小幫手回報租約與程式，只放記憶體、只給人看（ADR-0353 PR 7a）
         "local_bridge.hello",  # 送權杖之前確認對方是 Touka，不改任何狀態（協議第 5 版）
     },
     "請小幫手開放資料夾（人在小幫手視窗核准，改的是小幫手的名單，不是 Touka 設定，ADR-0320）": {
         "local_bridge.request_open",
-        # 一整份工作區設定：同一條路，人在小幫手視窗按了才算（ADR-0383）
+        # 一整份工作區設定：同一條路，人在小幫手視窗按了才算（ADR-0384）
         "local_bridge.request_workspace",
         # 設定頁縮小名單：改的也是小幫手的名單，只能縮小（ADR-0330 2b）
         "local_bridge.revoke_folder",

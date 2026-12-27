@@ -572,7 +572,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         });
     });
 
-    describe('放寬設定（ADR-0383）', () => {
+    describe('放寬設定（ADR-0384）', () => {
         const one = { id: 'g1', souls: [], name: 'Game', path: 'D:\\Game', writable: true, executable: false, usable: true, network: null };
         const program = { ...one, executable: true };
         const more = () => screen.queryAllByRole('button', { name: /^(放寬|重新開放)/ }).map((button) => button.getAttribute('aria-label'));

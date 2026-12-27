@@ -1276,7 +1276,7 @@ def test_another_one_still_running_there_is_not_waited_for(world: World) -> None
 
 @pytest.mark.parametrize("told", [True, False])
 def test_one_that_has_to_stop_is_waited_for(world: World, monkeypatch, told: bool) -> None:
-    """關掉上網之後，舊的停不下來、還能上網：停乾淨之前不跑新的（ADR-0382）。
+    """關掉上網之後，舊的停不下來、還能上網：停乾淨之前不跑新的（ADR-0383）。
 
     ``told`` 是已經標記要停；還沒輪到標記的也一樣要等。
     """
@@ -1574,7 +1574,7 @@ def test_with_nothing_to_do_it_touches_nothing(world: World) -> None:
     assert not (world.folder / CAGE_RUNS_FILE).exists()
 
 
-# --- 能不能上網（ADR-0382）---
+# --- 能不能上網（ADR-0383）---
 
 
 def test_what_was_checked_is_what_it_gets(world: World) -> None:

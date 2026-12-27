@@ -1,4 +1,4 @@
-"""從 Touka 送來一整份工作區設定（ADR-0383，小幫手 0.19.0）：驗章、跳不跳視窗、唯一的位置。
+"""從 Touka 送來一整份工作區設定（ADR-0384，小幫手 0.19.0）：驗章、跳不跳視窗、唯一的位置。
 
 視窗畫什麼在 test_local_helper_workspace_window.py；名單怎麼變寬在 test_local_helper_widen.py。
 """
@@ -624,7 +624,7 @@ def test_touka_is_told_right_away_what_became_of_it(desk: Desk) -> None:
 def test_the_progress_is_read_before_the_list(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """讀完名單才剛好做完：這一次要說還在做。
 
-    反過來的話，Touka 會拿舊名單下「沒有做」的結論，而且只定一次（ADR-0383 決定 13）。
+    反過來的話，Touka 會拿舊名單下「沒有做」的結論，而且只定一次（ADR-0384 決定 13）。
     """
     desk.ask(PROGRAMS)
     desk.approve()
