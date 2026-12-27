@@ -1,6 +1,7 @@
 """自動想起走真的管線（ADR-0385）：存這一句 → 真的聊天端點 → 整條管線 → 真的 Claude 轉接 → 假的模型.
 
-``Web`` 像網頁那樣說話：先存自己這一則，再把整段歷史送去；``sent`` 是模型每次真的收到的請求。
+``Web`` 像網頁那樣說話：先存自己這一則，再只送這一則（``stored_history``，ADR-0386），或像還沒重新
+整理的舊分頁送整段歷史；``sent`` 是模型每次真的收到的請求。
 """
 
 from __future__ import annotations
@@ -151,21 +152,23 @@ class Web:
 
     async def answer(
         self, sid: str, key: str, *, who: AgentIdentity = HUMAN, model: str = A.agent_id,
-        **extra: Any,
+        whole: bool = False, **extra: Any,
     ) -> str:
-        """讓靈魂回答已經存好的這一則（要是目前位置）；回模型收到的最後一則."""
+        """讓靈魂回答已經存好的這一則（要是目前位置）；回模型收到的最後一則.
+
+        ``whole``：像舊分頁一樣自己送整段歷史。
+        """
         snapshot = await session_service.read_persistence_snapshot(sid, who)
         assert snapshot.session is not None
-        history = [  # 網頁組的歷史和後端一字不差（``toolRecords.golden.json``）
+        path = get_linear_messages_from_tree(snapshot.session["messages"])
+        history = [  # 網頁組的歷史和後端一字不差（``webHistory.golden.json``）
             {"role": one["role"], "content": one["content"]}
-            for one in annotate_history(
-                get_linear_messages_from_tree(snapshot.session["messages"])
-            )
+            for one in (annotate_history(path) if whole else path[-1:])
         ]
         admission = {
             "mode": "persistent", "revision": snapshot.revision, "user_parent_id": key,
             "assistant_node_id": f"reply-{self.said}", "typed": True,
-        }
+        } | ({} if whole else {"stored_history": True})
         body = {"model": model, "session_id": sid, "stream": True, "messages": history,
                 "ui_persistence": admission} | extra
         before = len(self.sent)

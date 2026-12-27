@@ -935,7 +935,7 @@ class SessionService:
                     updated = row
                 continued = is_continue_prompt(updated["messages"], admission.user_parent_id)
                 # 「繼續」的提示不是人打的：一律不寫送出紀錄；沒有紀錄的一輪照舊記開過口
-                # （模型看到的是瀏覽器組的請求本文，伺服器不核對，ADR-0367）
+                # （模型看到的這一則的字是瀏覽器送的，伺服器不核對，ADR-0367）
                 plain = (
                     admission.model_copy(update={"typed": False, "edited_from": None})
                     if continued

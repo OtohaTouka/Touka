@@ -110,12 +110,15 @@ class AbsentSessionSnapshot(PersistenceModel):
 type SessionSnapshotResponse = PresentSessionSnapshot | AbsentSessionSnapshot
 
 
-# 帶這個欄位的客戶端必須送這個對話完整的線性路徑；SoulLayer 據此在家對話本身不再插家對話
+# 帶這個欄位的客戶端必須送這個對話完整的線性路徑（或 ``stored_history``）；SoulLayer 據此在家對話
+# 本身不再插家對話
 class PersistedStreamAdmission(PersistenceModel):
     """UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。
 
     ``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫
     送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。
+    ``stored_history``：本文只有這一則，歷史由伺服器從 ``revision`` 那份存檔組（ADR-0386）；舊版
+    伺服器不認得這一欄，會拒絕整個請求，不會把一則當成整段歷史。
     """
 
     mode: Literal["persistent"]
@@ -124,6 +127,7 @@ class PersistedStreamAdmission(PersistenceModel):
     assistant_node_id: str = Field(min_length=1)
     typed: bool = False
     edited_from: str | None = Field(default=None, min_length=1)
+    stored_history: bool | None = None  # 舊分頁不帶
 
 
 class IncognitoStreamAdmission(PersistenceModel):
