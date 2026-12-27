@@ -10,6 +10,8 @@ import { DebugProvider } from '../DebugProvider';
 import { StreamRegistryProvider, useStreamRegistry } from '../StreamRegistryProvider';
 import { ChatProvider, useChat } from '../ChatProvider';
 
+import { patched } from '@/test/patched';
+
 vi.mock('../ModelProvider', () => ({ useModels: () => ({
   availableModels: [], selectedModel: 'test-model', setSelectedModel: vi.fn(),
 }) }));
@@ -96,8 +98,7 @@ describe('shared Python producer / real TS decoder, registry and writer contract
       if (path === '/v1/ui/sessions') return jsonResponse(incognito ? [] : [initial]);
       if (path === '/v1/ui/streams/active') return jsonResponse({ streams: [] });
       if (path === '/v1/ui/sessions/ui' && options?.method === 'POST') {
-        const payload = JSON.parse(String(options.body));
-        posts.push(payload);
+        posts.push(patched(posts.length ? contract.user_tree : contract.base_tree, JSON.parse(String(options.body))));
         return jsonResponse({ status: 'success', session_id: contract.session_id, persistence: {
           status: 'saved', representation: 'full', revision: posts.length === 1 ? 'user-revision' : 'full-revision',
         } });

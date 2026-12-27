@@ -66,6 +66,7 @@ vi.mock('@/components/ui/select', () => {
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn(), loading: vi.fn(), dismiss: vi.fn() } }));
 
 import { toast } from 'sonner';
+import { patched } from '@/test/patched';
 import { ChatProvider, useChat } from '@/lib/providers/ChatProvider';
 import { SessionListProvider, useSessionList } from '@/lib/providers/SessionListProvider';
 import { StreamRegistryProvider } from '@/lib/providers/StreamRegistryProvider';
@@ -147,8 +148,10 @@ beforeEach(() => {
     const now = { ...structuredClone(server.stored), revision: `r${server.revision}` };
     if (path.endsWith('?snapshot=true')) return reply({ exists: true, revision: now.revision, session: structuredClone(server.stored) });
     if (options?.method === 'POST' && path.endsWith('/sessions/s1')) {
+      const sent = JSON.parse(options.body!);
+      if (server.limit < Infinity && sent.message_patch) return reply({ detail: 'unknown field' }, 422); // 只收整棵的舊版伺服器
       if (options.body!.length > server.limit) return reply({ detail: 'too large' }, 413);
-      const { revision, ...body } = JSON.parse(options.body!);
+      const { revision, ...body } = patched(server.stored.messages, sent);
       if (revision !== now.revision) return reply({ status: 'success', session_id: 's1', persistence: { status: 'failed', error_code: 1301 } });
       server.saves.push(options.body!);
       server.stored = { ...server.stored, ...body };

@@ -16,6 +16,8 @@ import { applySessionChange, applySetHome, replaceSession, mergeSessionRefresh, 
   unknownSave, rejectedSave, isSaved, isOldHomeRefused, isTooLarge, sessionWritePayload, sessionContentKey, matchesSessionContent, parseSessionSnapshot,
   sameStoredBase, homeFieldsOf, parseProjectRefused, projectRefusedReason, tooLargeToast } from '../session_persistence';
 import type { PersistenceState, SessionChange } from '../session_persistence';
+import { diffTree } from '../message_patch';
+import type { TreeHistory } from '../tree_history';
 import { graftOntoTrim } from '../trim_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
 import { clearTaskLists } from '../chat/taskListStore';
@@ -106,6 +108,7 @@ const markSavedHere = (writer: SessionWriter) => { writer.requireAbsence = false
 // 沒切成的原因；沒列在這裡的用代碼自己的說法
 const SPLIT_REFUSED: Partial<Record<ErrorCode, string>> = {
   SESSION_TURN_RUNNING: 'chat.split.busy', SESSION_SAVE_FAILED: 'chat.split.unconfirmed', SYSTEM_ERROR: 'chat.split.failed' };
+const isTree = (messages: unknown): messages is TreeHistory => !!(messages as TreeHistory | undefined)?.messages;
 const bytesOf = (session: Session) => new Blob([JSON.stringify(sessionWritePayload(session))]).size;
 // 家標記由設家和清單決定（ADR-0301）：保存與讀單筆存檔回來時保留現在的標記，不換成送出時或單筆存檔裡的。
 const withSavedHome = (session: Session, writer: SessionWriter): Session => ({ ...session, ...homeFieldsOf(writer.confirmed) });
@@ -276,13 +279,20 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     if (!isRequestScopeCurrent(scope)) return rejectedSave();
     const controller = new AbortController();
     requests.current.add(controller);
+    const post = (payload: Record<string, unknown>) => fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${session.id}`, {
+      method: 'POST', body: JSON.stringify({ ...payload, revision: session.revision }), requestScope: scope, signal: controller.signal,
+    });
     try {
-      const res = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${session.id}`, {
-        method: 'POST', body: JSON.stringify({ ...sessionWritePayload(session), revision: session.revision }), requestScope: scope, signal: controller.signal,
-      });
+      // `base` 就是 `revision` 那份存檔：只送有變的，請求大小和對話多長無關（ADR-0387）
+      const patch = isTree(base?.messages) && isTree(session.messages) ? diffTree(base.messages, session.messages) : null;
+      const { messages, ...others } = sessionWritePayload(session);
+      let res = await post(patch ? { ...others, message_patch: patch } : { ...others, messages });
+      const refusedPatch = patch !== null && res.status === 422; // 接不上，或伺服器是不認得它的舊版：照舊送整棵，版本照樣核對
+      if (refusedPatch && isRequestScopeCurrent(scope)) res = await post({ ...others, messages });
       if (!isRequestScopeCurrent(scope)) return unknownSave();
       if (res.status === 413) { // 代理伺服器擋的內容不是 JSON：先看狀態碼
-        return { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, ...(base && { overflow: Math.max(0, bytesOf(session) - bytesOf(base)) }) };
+        const splitHelps = base && (!patch || refusedPatch); // 只送有變的還太大：是這一則自己太大，切分幫不上忙
+        return { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, ...(splitHelps && { overflow: Math.max(0, bytesOf(session) - bytesOf(base)) }) };
       }
       const body: unknown = await res.json();
       if (!isRequestScopeCurrent(scope) || controller.signal.aborted) return unknownSave();
