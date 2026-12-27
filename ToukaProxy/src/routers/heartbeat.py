@@ -14,11 +14,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterable, Awaitable, Callable
 
     from pydantic import ValidationInfo
 
     from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip
+    from src.services.turn_checkpoints import TurnCheckpoint
 
 import httpx
 import jwt
@@ -78,6 +79,7 @@ from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_c
 from src.services.sliding_window_service import sliding_window_service
 from src.services.soul_service import soul_service
 from src.services.stream_buffer_service import stream_buffer_service
+from src.services.turn_checkpoints import pulse_checkpoint
 from src.services.turn_records import close_records, start_records
 from src.services.turn_spend import TURN_SPEND
 from src.services.web_access import WEB_ACCESS_KEY, web_access_for
@@ -401,6 +403,48 @@ def _refuse_unrunnable(
     raise error
 
 
+async def _read_pulse(
+    stream: AsyncIterable[str | bytes],
+    ctx: PipelineContext,
+    steps: ToolStepCollector,
+    checkpoint: TurnCheckpoint,
+) -> str:
+    """讀完一個脈衝的串流，回傳寫出的文字；中途出例外時照模型失敗收：做到一半的存下來、標出錯."""
+    said = ""
+    try:
+        async for chunk in stream:
+            if isinstance(chunk, bytes):
+                chunk = chunk.decode("utf-8")
+            steps.feed_sse(chunk)
+            said += _pulse_text(chunk)
+            await checkpoint.progress(said, steps)
+    except asyncio.CancelledError:  # 關機：寫最後一次，重開時接回
+        await checkpoint.end_abruptly("running", said, steps)
+        raise
+    except Exception:
+        logger.exception("💓 [Pulse] The stream broke; what was done so far is kept.")
+        ctx["model_failed"] = True
+    return said
+
+
+def _pulse_text(chunk: str) -> str:
+    """一段 SSE 裡的回覆文字；小提示（ADR-0322 PR 2b）由收集器存進節點，不接進回覆."""
+    text = ""
+    for line in chunk.split("\n\n"):
+        line = line.strip()
+        if not line.startswith("data: ") or line == "data: [DONE]":
+            continue
+        try:
+            data = json.loads(line[6:])
+            if data.get("choices"):
+                text += data["choices"][0].get("delta", {}).get("content") or ""
+            elif data.get("type") == "content_block_delta":
+                text += data.get("delta", {}).get("text", "")
+        except Exception:  # noqa: S112
+            continue
+    return text
+
+
 async def _execute_single_pulse(
     final_session_id: str,
     identity: AgentIdentity,
@@ -557,44 +601,11 @@ async def _execute_single_pulse(
     )
 
     # 3. 解析串流，整個脈衝存一則（ADR-0323：拿掉舊的「--- … 自主行動」切段與「請繼續」）
-    current_turn_text = ""
     turn_count = 0
     # ADR-0319 PR 2：這個脈衝的工具步驟，存在這個脈衝寫入的助理節點
     tool_steps = ToolStepCollector(records)
-
-    async for chunk in response.body_iterator:
-        if isinstance(chunk, bytes):
-            chunk = chunk.decode("utf-8")
-        tool_steps.feed_sse(chunk)
-
-        lines = chunk.split("\n\n")
-        for line in lines:
-            line = line.strip()
-            if not line or not line.startswith("data: "):
-                continue
-
-            data_str = line[6:]
-            if data_str == "[DONE]":
-                continue
-            try:
-                data = json.loads(data_str)
-                delta_content = ""
-
-                # 小提示（ADR-0322 PR 2b）由收集器存進節點，不接進回覆文字
-                if "choices" in data and len(data["choices"]) > 0:
-                    choice = data["choices"][0]
-                    delta = choice.get("delta", {})
-                    if "content" in delta:
-                        delta_content = delta["content"]
-                elif data.get("type") == "content_block_delta":
-                    delta_content = data.get("delta", {}).get("text", "")
-
-                if delta_content:
-                    current_turn_text += delta_content
-            except (ToukaException, SessionPersistenceError):
-                raise
-            except Exception:  # noqa: S112
-                continue
+    checkpoint = await pulse_checkpoint(final_session_id, trigger.get("id"), reply_id, identity)
+    current_turn_text = await _read_pulse(response.body_iterator, ctx, tool_steps, checkpoint)
 
     await turn_files.finish_into(tool_steps, stopped=stopped_since_start(ctx))
     await close_records(tool_steps)
@@ -614,7 +625,13 @@ async def _execute_single_pulse(
             TreeMessageManager.add_new_fields(
                 tree_history, tree_history["currentId"], reply_fields
             )
-        await save_pulse()
+        try:
+            await save_pulse()
+        except (ToukaException, SessionPersistenceError):
+            await checkpoint.keep(kept_text, reply_fields)  # 有人在脈衝跑的時候說了話：晚點接回
+            raise
+    else:
+        await checkpoint.discard()
 
     return turn_count
 
