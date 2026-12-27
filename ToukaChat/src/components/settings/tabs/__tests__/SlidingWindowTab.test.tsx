@@ -7,8 +7,11 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { toast } from 'sonner';
 
 // 可變 mock：每個案例先 setConfig 再 render，故與隨機測試次序無關。
-const mockState: { config: Record<string, unknown>; loading: boolean; saving: boolean; saveConfig: ReturnType<typeof vi.fn> } = {
-    config: {}, loading: false, saving: false, saveConfig: vi.fn(),
+const mockState: {
+    config: Record<string, unknown>; recall: { enabled?: boolean; unavailable: boolean };
+    loading: boolean; saving: boolean; saveConfig: ReturnType<typeof vi.fn>;
+} = {
+    config: {}, recall: { enabled: true, unavailable: false }, loading: false, saving: false, saveConfig: vi.fn(),
 };
 vi.mock('@/hooks/settings/useSlidingWindowSettings', () => ({
     useSlidingWindowSettings: () => mockState,
@@ -141,6 +144,57 @@ describe('SlidingWindowTab P2 feedback (F4/F7/F8)', () => {
             expect(floor).toBeGreaterThanOrEqual(0);
             expect(summary).toBeGreaterThanOrEqual(0);
         }
+    });
+});
+
+describe('SlidingWindowTab 自動想起（ADR-0383）', () => {
+    const recallSwitch = () => screen.getByRole('switch', { name: '自動想起以前的對話' });
+    const save = () => fireEvent.click(screen.getByRole('button', { name: /儲存設定/ }));
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockState.saving = false;
+        mockState.recall = { enabled: true, unavailable: false };
+        mockState.saveConfig = vi.fn().mockResolvedValue(true);
+    });
+
+    it('滑動視窗沒開時也按得到；動過才送', async () => {
+        setConfig({ enabled: false });
+        render(<SlidingWindowTab />);
+        expect(recallSwitch()).toBeChecked();
+        expect(recallSwitch().closest('.pointer-events-none')).toBeNull();
+        fireEvent.click(recallSwitch());
+        expect(recallSwitch()).not.toBeChecked();
+        save();
+        await waitFor(() => expect(mockState.saveConfig).toHaveBeenCalledWith(
+            expect.objectContaining({ recall_enabled: false }),
+        ));
+    });
+
+    it('只改別的：不送這個開關', async () => {
+        setConfig({});
+        render(<SlidingWindowTab />);
+        fireEvent.click(screen.getByRole('switch', { name: /啟用滑動視窗/ }));
+        save();
+        await waitFor(() => expect(mockState.saveConfig).toHaveBeenCalledTimes(1));
+        expect(mockState.saveConfig.mock.calls[0][0]).not.toHaveProperty('recall_enabled');
+    });
+
+    it('讀不到設定時不知道是開還是關：停用', () => {
+        setConfig({});
+        mockState.recall = { unavailable: false };
+        render(<SlidingWindowTab />);
+        expect(recallSwitch()).toBeDisabled();
+        expect(screen.queryByText(/現在不能用/)).not.toBeInTheDocument();
+    });
+
+    it('這台現在不能用：說明一行，開關照樣能按', () => {
+        setConfig({});
+        mockState.recall = { enabled: false, unavailable: true };
+        render(<SlidingWindowTab />);
+        expect(screen.getByText('現在不能用，原因在紀錄檔。下次有人說話時會再試。')).toBeInTheDocument();
+        expect(recallSwitch()).toBeEnabled();
+        expect(recallSwitch()).not.toBeChecked();
     });
 });
 

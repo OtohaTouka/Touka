@@ -9,7 +9,7 @@ import { SummarySettings } from "./slidingWindow/SummarySettings";
 
 export function SlidingWindowTab() {
     const { t } = useTranslation();
-    const { config, loading, saving, saveConfig } = useSlidingWindowSettings();
+    const { config, recall, loading, saving, saveConfig } = useSlidingWindowSettings();
     const [draft, setDraft] = useState(config);
     const [dirty, setDirty] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -89,6 +89,23 @@ export function SlidingWindowTab() {
                         checked={draft.enabled}
                         onCheckedChange={(c) => handleChange("enabled", c)}
                         aria-label={t("settings.sliding_window_tab.enable_label")}
+                    />
+                </div>
+
+                {/* 自動想起（ADR-0383）：放在下面那個會變灰的區塊外面，滑動視窗沒開也能改 */}
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+                    <div className="min-w-0 space-y-0.5">
+                        <p className="text-sm font-medium text-foreground">{t("settings.sliding_window_tab.recall_label")}</p>
+                        <p className="text-xs text-muted-foreground">{t("settings.sliding_window_tab.recall_hint")}</p>
+                        {recall.unavailable && (
+                            <p className="text-xs text-status-warning">{t("settings.sliding_window_tab.recall_unavailable")}</p>
+                        )}
+                    </div>
+                    <Switch
+                        checked={draft.recall_enabled ?? recall.enabled ?? false}
+                        disabled={recall.enabled === undefined}
+                        onCheckedChange={(on) => handleChange("recall_enabled", on)}
+                        aria-label={t("settings.sliding_window_tab.recall_label")}
                     />
                 </div>
 

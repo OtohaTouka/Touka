@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import golden from './toolRecords.golden.json';
+import { recalledNote } from '../recalledNote';
 import { neutralizeRecordMarkers, recordLevels, renderToolRecord, withToolRecord } from '../toolRecords';
 import { buildApiHistory } from '../buildApiMessage';
 import { applyEventToTree, appendAssistantNode } from '@/lib/stream_tree';
@@ -30,6 +31,12 @@ describe('toolRecords golden file (shared with the backend)', () => {
   it.each(golden.markers.map(c => [c.input, c] as const))('neutralizes %s', (_input, c) => {
     expect(neutralizeRecordMarkers(c.input)).toBe(c.output);
   });
+
+  it.each(golden.recalled.map(([note, ours]) => [JSON.stringify(note), note, ours] as const))(
+    'puts back only a recalled line the backend made: %s', (_name, note, ours) => {
+      expect(recalledNote([{ kind: 'recalled', params: { note } }])).toBe(ours ? note : '');
+    },
+  );
 
   // 後端多一種「最多只到簡短」（家原文、摘要員，PR 3 用）；網頁對話只用詳細
   const detailed = golden.history.filter(c => c.level === 'detailed');

@@ -104,6 +104,29 @@ describe("buildApiHistory turn-end notes", () => {
   );
 });
 
+describe("buildApiHistory and what was brought up (ADR-0383)", () => {
+  const note = "〔系統當時想起（系統附加，回覆時不要寫這段）：2026/09/12 #3fa9c1d2e4b5a697〕";
+  const reply = (notices: unknown) => ({ id: "a", role: "assistant" as const, content: "x", notices });
+
+  it("keeps the line in group chats too, where tool records are off", () => {
+    const linear = [reply([{ kind: "recalled", params: { note } }])];
+    expect(buildApiHistory(linear, "none", "")[0].content).toBe(`${note}\n\nx`);
+  });
+
+  it.each([
+    ["missing", undefined], ["text", "x"], ["a number", 3], ["an object", { kind: "recalled" }],
+    ["odd items", [1, null, "x", { kind: "recalled" }, { kind: "recalled", params: "x" }]],
+    ["another kind", [{ kind: "refusal", params: { note } }]],
+  ])("does not break on notices that are %s", (_name, notices) => {
+    expect(buildApiHistory([reply(notices)], "none", "")[0].content).toBe("x");
+  });
+
+  it("adds nothing to what he said himself", () => {
+    const mine = { ...reply([{ kind: "recalled", params: { note } }]), role: "user" as const };
+    expect(buildApiHistory([mine], "none", "")[0].content).toBe("x");
+  });
+});
+
 describe("buildApiHistory old log lines (ADR-0322 PR 2b)", () => {
   it("drops old log lines from replies, keeps the user's own words, and adds notes after", () => {
     const linear = [
