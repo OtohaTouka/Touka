@@ -108,9 +108,9 @@ describe('unclaimedInterjections：回合結束時沒有人會接手的', () => 
 
   it('對話裡記過的不再記：已經送達的（回應晚到又放回佇列）、上一輪結束時記過的', () => {
     const { add } = useInterjectionStore.getState();
-    for (const id of ['heard', 'noted', 'new']) add('s1', queued(id, id));
+    for (const id of ['heard', 'noted', 'new']) add('s1', queued(id, '快一點')); // 不同輪可以說同一句：認編號，不認字
     const reply = (id: string, status: Interjection['status']) => ({ id: `r-${id}`, parentId: null, childrenIds: [],
-      role: 'assistant' as const, content: '', interjections: [{ ...queued(id, id), status }] });
+      role: 'assistant' as const, content: '', interjections: [{ ...queued(id, '快一點'), status }] });
     const tree: TreeHistory = { currentId: 'r-heard',
       messages: { 'r-noted': reply('noted', 'undelivered'), 'r-heard': reply('heard', 'delivered') } };
     expect(unclaimedInterjections('s1', tree).map(i => i.id)).toEqual(['new']);
