@@ -836,6 +836,21 @@ def test_a_failure_after_the_swap_does_not_say_not_installed(
     assert "沒有安裝" not in shown
 
 
+def test_an_older_version_is_not_answered_with_install_it_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """裝好的那一版已經打不開時也一樣：再貼一次同一行沒有用。"""
+    _wire_run(tmp_path, monkeypatch)
+
+    def older(*_args: object) -> None:
+        raise installer.OlderVersion("請改用 0.19.0")
+
+    monkeypatch.setattr(installer, "install_version", older)
+    monkeypatch.setattr(installer, "opens_new", lambda *_args: None)
+    assert installer.run(["--touka-folder", "D:\\Touka", "--no-autostart"]) == 1
+    assert capsys.readouterr().err == "沒有安裝：請改用 0.19.0\n"
+
+
 def test_a_failure_before_the_swap_says_not_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

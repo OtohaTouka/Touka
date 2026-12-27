@@ -279,7 +279,7 @@ _UNDO_GRANT_GONE: Final = (
 )
 _UNDO_JOURNAL_WARNING: Final = "這次的紀錄沒有存好，同一批請不要再按復原。"
 _OPEN_PAUSED: Final = (
-    "從 Touka 送來的開放請求連續 3 次沒有核准，暫停接收，約 {minutes} 分鐘後恢復。"
+    "從 Touka 送來的開放請求連續 3 次沒有開成，暫停接收，約 {minutes} 分鐘後恢復。"
     "可以按「現在恢復」，或按「結束小幫手」再重新開啟。"
 )
 _ASKS_PAUSED: Final = (
@@ -372,6 +372,11 @@ STARTER_FAILED: Final = (
 STARTER_REOPENED: Final = "重新開放的資料夾裡可能還有程式，所以沒有放 Python。"
 OPENING_BUSY: Final = (
     "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定。做完再試，通常等幾秒就好。"
+)
+NEW_FOLDER_WAITS: Final = (
+    "空資料夾建好了，還沒有開放：{path}。"
+    "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定；"
+    "做完之後按「開放成可以跑程式」選它。"
 )
 STARTER_LEAVING: Final = "正在拿掉放進去的 Python，拿掉就結束……"
 STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
