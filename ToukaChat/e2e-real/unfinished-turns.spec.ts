@@ -74,6 +74,17 @@ async function lookAt(page: Page, info: TestInfo, step: string): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 720 });
 }
 
+/** 送出、扣住、按停止，而網頁來不及存：停止照常送到，其他寫入都送不出去。 */
+async function stopWithoutSaving(page: Page, id: string): Promise<void> {
+  await sendMessage(page, REQUEST);
+  await modelHolding();
+  await page.route(new RegExp(`/v1/ui/sessions/${id}`), (route) =>
+    route.request().method() === "GET" || /\/stop(\?|$)/.test(route.request().url()) ? route.continue() : route.abort());
+  await stopButton(page).click();
+  await expect.poll(() => turnCheckpointSettled(id)).toBe(true);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+}
+
 /** 那則底下寫著沒送達；接著說的那句，靈魂看不到它。 */
 async function markedButNotSent(page: Page, token: string, id: string): Promise<void> {
   await expect(page.getByRole("list", { name: "本回合中的補充" })).toHaveText(`${TOO_LATE}${SAID}`);
@@ -88,14 +99,7 @@ test("按停止就關掉網頁：重開後那一則還在，寫停在這裡，�
   test.setTimeout(BACKEND_RESTART_TIMEOUT_MS + 120_000); // 重開最久的時間，加上前後的步驟
   const id = "unfinished-stop-0";
   const email = await open(page, "unfinished-stop", "UnfinishedStop", ["停了就關掉"]);
-  await sendMessage(page, REQUEST);
-  await modelHolding();
-  // 網頁來不及存：停止照常送到，其他寫入都送不出去
-  await page.route(new RegExp(`/v1/ui/sessions/${id}`), (route) =>
-    route.request().method() === "GET" || /\/stop(\?|$)/.test(route.request().url()) ? route.continue() : route.abort());
-  await stopButton(page).click();
-  await expect.poll(() => turnCheckpointSettled(id)).toBe(true);
-  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await stopWithoutSaving(page, id);
 
   const token = await reopenAfterRestart(page, email, "停了就關掉");
   await expect(page.getByText(STOPPED)).toBeVisible();
@@ -112,6 +116,23 @@ test("按停止就關掉網頁：重開後那一則還在，寫停在這裡，�
   await polled;
   await expect(page.getByTestId("interrupted-runs-notice")).toHaveCount(0);
   await shot(page, info, "stopped");
+});
+
+test("按停止就關掉網頁、一分鐘內又打開：看得到那一則，要自己按才存", async ({ page }, info) => {
+  const id = "unfinished-soon-0";
+  const email = await open(page, "unfinished-soon", "UnfinishedSoon", ["停了又馬上打開"]);
+  const token = await login(email, PASSWORD);
+  await stopWithoutSaving(page, id);
+  await page.reload();
+  await composer(page).waitFor();
+  await clickChatInList(page, "停了又馬上打開");
+  await expect(page.getByText(FAKE_BEFORE_TOOL_TEXT)).toBeVisible();
+  await expect(page.getByText("尚無法確認對話是否已保存。草稿仍保留，請先重新核對。")).toBeVisible();
+  await shot(page, info, "soon");
+  await page.getByRole("button", { name: "重新核對保存結果" }).click();
+  await page.getByRole("button", { name: "僅重試保存" }).click();
+  await expectNoSaveNotice(page);
+  expect(await replyIn(token, id)).toMatchObject({ generationStopped: true, steps: [{ tool: "read" }] });
 });
 
 test("沒送達的補充：重開後留在那一則底下，靈魂看不到", async ({ page }, info) => {
