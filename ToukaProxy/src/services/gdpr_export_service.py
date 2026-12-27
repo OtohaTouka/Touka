@@ -66,7 +66,7 @@ EXPORT_EXCLUDED: tuple[str, ...] = (
     "dispatch_results (sub-agent result cache in system temp, kept up to 7 days; ADR-0324)",
     "subagent_outputs (full sub-agent output in system temp, kept up to 7 days; ADR-0359)",
     "subagent_runs (sub-agent step records in system temp, unreadable after 7 days; ADR-0359)",
-    "turn_records (full tool results, thinking and sub-agent reports of each reply; ADR-0382)",
+    "turn_records (full tool results, thinking, sub-agent reports and @files per reply; ADR-0382)",
     "legacy_conversations (old messages trimmed, split off or imported into the archive; ADR-0264)",
 )
 
