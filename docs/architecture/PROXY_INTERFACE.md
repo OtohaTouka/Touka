@@ -141,7 +141,7 @@
   - `GET /v1/ui/projects/list`、`/{id}/overview` 的專案多 `on_computer`（清單讀不到有哪些在電腦上時，有資料夾的專案沒有這一欄，不要當成在 Touka 裡）；在電腦上的另外有 `owned_by`（`you`／`someone_else`／`nobody`，由伺服器比帳號，管理員看別人的也是 `someone_else`）；`computer_folders`（`{key, name}`，`key` 和開放名單的 `id` 同一個指紋）只有主人自己看得到：空的是還沒選過，沒有這一欄是現在讀不到。
   - 存專案與刪專案的回應多 `still_stopping`（電腦上還沒確認停下來的程式數）與 `unseen`（看不到小幫手在跑什麼，可能還沒停）；沒有少掉電腦上的資料夾時是 `0`、`false`。
   - `POST /v1/ui/sessions/{id}` 把對話搬進電腦上的專案：不是專案主人 403 `AUTH_PERMISSION_DENIED` `reason=not_your_project`（沒有主人的專案是 `project_has_no_owner`），不是自己的對話 `not_your_conversation`，沒有記主人的對話（很早以前開的，或 Touka 自己開的）`conversation_has_no_owner`；讀不到專案在哪裡是 500 `SYSTEM_ERROR` `reason=place_unknown`。
-  - 靈魂能用哪些電腦資料夾：專案的對話是專案選的加上自己被挑到的，其他對話只有自己被挑到的。當下查不到時工具回 `reason=folder_unclear`，可以稍後再試，不算使用者拒絕。
+  - 靈魂能用哪些電腦資料夾：專案的對話是專案選的加上自己被挑到的，其他對話只有自己被挑到的。當下查不到時工具回 `reason=folder_unclear`，可以稍後再試，不算使用者拒絕。列工具與附 `<local_folders>` 共用一次查詢，查不到時先等一下（最多約 1.4 秒）；還是查不到就照舊列出，呼叫時再查（2026-12-27）。
 
 ## 刪掉的靈魂的封存與個人空間不給同名的新靈魂（2026-11-21，ADR-0328）
 
