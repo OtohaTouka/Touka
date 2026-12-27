@@ -29,7 +29,7 @@ T0, DAY = 1_760_000_000_000, 86_400_000
 REF = "3fa9c1d2e4b5a697"
 WORD = "supercalifragilistic"  # 最長的一個詞：20 字
 FULL = recalled_notice(
-    [Shown(f"s{i}", "很長的名稱" * 4, T0 + i * DAY, REF, "專案" * 10) for i in range(4)],
+    [Shown(f"s{i}", "很長的名稱" * 4, T0 + i * DAY, REF, "專案" * 10) for i in range(5)],
     Often(WORD, 9_999_999, T0, T0 + DAY), [T0, T0 + DAY], (T0, T0 + 6 * DAY),
 )
 NOTE = FULL["params"]["note"]
@@ -59,7 +59,7 @@ def test_what_the_longest_notice_says() -> None:
     kept = stored_notice(FULL)
     assert kept is not None
     params = kept["params"]
-    assert (params["count"], params["session_4"], params["at_4"]) == (4, "s3", T0 + 3 * DAY)
+    assert (params["count"], params["session_5"], params["at_5"]) == (5, "s4", T0 + 4 * DAY)
     assert (params["title_1"], params["ref_1"]) == ("很長的名稱" * 4, REF)
     assert (params["word"], params["times"]) == (WORD, 9_999_999)
     assert (params["first"], params["last"]) == (T0, T0 + DAY)

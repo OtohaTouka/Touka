@@ -56,7 +56,7 @@ _SEEN = "SELECT term, doc FROM vocab WHERE term IN (SELECT value FROM json_each(
 _POOL = (
     "SELECT p.session_id, p.node_id, p.at, p.who, p.body, p.recalled FROM words "
     "JOIN piece p ON p.id = words.rowid WHERE words MATCH ? AND p.node_id != ? "
-    "AND p.at BETWEEN ? AND ? ORDER BY bm25(words) LIMIT ?"
+    "AND (p.at BETWEEN ? AND ?) = ? ORDER BY bm25(words) LIMIT ?"
 )
 # 那段時間的每段對話：（對話, 幾則, 第一則, 最後一則）；有那些字的先，再來是話多的
 _TALKS_THEN = (
@@ -215,78 +215,57 @@ class RecallIndex:
 
     async def look(
         self, ask: recall_select.Ask, shown: Callable[[str], bool], now: str = "",
-        first: Collection[str] = (), during: tuple[int, int] = ANY_TIME,
+        first: Collection[str] = (), during: tuple[int, int] = ANY_TIME, *, elsewhere: bool = False,
     ) -> tuple[recall_select.Found, bool]:
         """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分.
 
-        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。``during``：只找這段時間，有對到時
-        再加別天說過的限制（過敏、答應過）。另外回「一則都沒對到」：對到、只是和他這句或這次的內容
-        一樣而不放的不算，不然靈魂會跟他說「你沒說過」；開始找時還沒讀完的也不算，途中讀完的看不到。
+        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。``during``：只找這段時間；
+        ``elsewhere``：反過來，只找這段時間以外（時間不明的也算）、他說過的限制。另外回「真的一則都沒
+        對到」：對到、只是和他這句或這次的內容一樣而不放的不算，不然靈魂會跟他說「你沒說過」；開始找的
+        時候還沒全部讀完的也不算，找的途中才讀完的這一次看不到。
         """
         if self._db is None:
             return recall_select.Found(), False
         complete = self.complete
         asked = json.dumps([*{word for _, word in ask.words}])
-        seen = dict(await self._db.execute_fetchall(_SEEN, (asked,)))
-        total = next(iter(await self._db.execute_fetchall(_TOTAL)))[0]
+        seen = dict(await self._all(_SEEN, asked))
+        total = (await self._all(_TOTAL))[0][0]
         weights = recall_select.weigh(ask, seen, total)
         if weights is None:
             return recall_select.Found(), complete
-        queries = recall_select.match_queries(weights)
-        pool = await self._pool(queries, now, during)
+        pool = [
+            recall_select.Piece(
+                (row[0], row[1]), row[2], row[3] == HIM, row[4], bool(row[5]), row[3])
+            for query, most in recall_select.match_queries(weights)[elsewhere:]
+            for row in await self._all(_POOL, query, now, *during, not elsewhere, most)
+        ]
         found = await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
-        most = recall_select.PASSAGES if ask.asking else recall_select.LINES
         if first:  # 這幾段（同一個專案）的先占一半的位子，其他照原本的名次
+            most = recall_select.PASSAGES if ask.asking else recall_select.LINES
             near = [one for one in pool if one.key[0] in first]
             here = await asyncio.to_thread(recall_select.choose, ask, weights, near, shown)
             hits: dict[tuple[str, str], recall_select.Hit] = {}
             for hit in (*here.hits[: most // 2], *found.hits):
                 hits.setdefault(hit.piece.key, hit)
             found = replace(found, hits=tuple(hits.values())[:most])
-        if found.hits and during != ANY_TIME:  # 別天的限制：最好的在最前面，其他的有空位才放
-            limits = await self._pool(queries[1:], now, (0, during[0] - 1))
-            limits += await self._pool(queries[1:], now, (during[1] + 1, ANY_TIME[1]))
-            told = {hit.piece.text for hit in found.hits if hit.piece.by_him}  # 同一句不放第二次
-            kept = await asyncio.to_thread(
-                recall_select.choose, ask, weights, limits,
-                lambda text: text in told or shown(text), limits=True,
-            )
-            day = sorted(found.hits, key=lambda hit: not hit.rule)  # 滿了先讓出不像限制的
-            found = replace(found, hits=(*kept.hits[:1], *day, *kept.hits[1:])[:most])
         if found.hits or not (ask.asking and complete):
             return found, False
         anyway = replace(ask, query=""), weights, pool, lambda _text: False
         return found, not (await asyncio.to_thread(recall_select.choose, *anyway)).hits
 
-    async def _pool(
-        self, queries: Iterable[tuple[str, int]], now: str, during: tuple[int, int]
-    ) -> list[recall_select.Piece]:
-        return [
-            recall_select.Piece(
-                (row[0], row[1]), row[2], row[3] == HIM, row[4], bool(row[5]), row[3])
-            for query, most in queries
-            for row in await self._db.execute_fetchall(_POOL, (query, now, *during, most))
-        ]
-
     async def talks_then(
         self, during: tuple[int, int], words: Collection[str], now: str = ""
     ) -> list[tuple[str, int, int, int]]:
         """那段時間的每段對話：（對話, 幾則, 第一則, 最後一則）；有 ``words`` 的先，再來是話多的."""
-        if self._db is None:
-            return []
-        rows = await self._db.execute_fetchall(_TALKS_THEN, (*during, now, json.dumps([*words])))
-        return [tuple(row) for row in rows]
+        return await self._all(_TALKS_THEN, *during, now, json.dumps([*words]))
 
     async def some_then(
         self, during: tuple[int, int], words: Collection[str], now: str,
         sessions: Collection[str], who: Collection[str], most: int,
     ) -> list[tuple[Any, ...]]:
         """這幾段裡這幾種人說的幾句，照先後：（對話, 哪一則, 時間, 誰說的, 內容, 有沒有那些字）."""
-        if self._db is None:
-            return []
         listed = json.dumps([*words]), *during, now, json.dumps([*sessions]), json.dumps([*who])
-        rows = await self._db.execute_fetchall(_SOME_THEN, (*listed, most))
-        return [tuple(row) for row in rows]
+        return await self._all(_SOME_THEN, *listed, most)
 
     async def often(
         self, word: str, now: str = ""
@@ -295,7 +274,8 @@ class RecallIndex:
 
         沒有全部讀完的時候數字不對，回空的。
         """
-        if self._db is None or not self.complete:
-            return []
-        rows = await self._db.execute_fetchall(_OFTEN, (f'"{word}"', now))
-        return [tuple(row) for row in rows]
+        return await self._all(_OFTEN, f'"{word}"', now) if self.complete else []
+
+    async def _all(self, sql: str, *given: Any) -> list[tuple[Any, ...]]:
+        """查到的每一列；還沒建的是空的."""
+        return [*await self._db.execute_fetchall(sql, given)] if self._db else []

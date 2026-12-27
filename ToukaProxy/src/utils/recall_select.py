@@ -351,14 +351,13 @@ def _rules(every: Iterable[Hit], luck: float) -> list[Hit]:
 
 
 def choose(
-    ask: Ask, weights: Weights, pool: Iterable[Piece], shown: Callable[[str], bool],
-    *, limits: bool = False,  # 只挑過線的限制，好的在前
+    ask: Ask, weights: Weights, pool: Iterable[Piece], shown: Callable[[str], bool]
 ) -> Found:
     """從候選裡挑要放的。``shown``：這段文字是不是已經在這次要送的內容裡（只問排在前面的）."""
     # 一字不差的只留最近那次
     pieces = {(one.by_him, one.text): one for one in sorted(pool, key=lambda one: one.order)}
     every = [hit for one in pieces.values() if (hit := _hit(one, ask, weights)) is not None]
-    hits = [hit for hit in every if not limits and hit.score >= (0 if ask.asking else BAR)]
+    hits = [hit for hit in every if hit.score >= (0 if ask.asking else BAR)]
     hits.sort(key=lambda hit: (-round(hit.score, 1), not hit.piece.by_him, hit.piece.order))
     if rules := _rules(every, weights.luck):
         # 最好的一定有一行（問過去時是一段：「上次那家蝦子叫什麼，我想去」）；其他的等一般的放完才放
@@ -381,7 +380,7 @@ def choose(
         again = hit.rule and hit.rule[1:] in {one.rule[1:] for one in got if one.rule}
         if (ask.asking or (alike < SAME_WORDS and not again)) and fits(hit):
             got.append(hit)
-    for hit in [one for one in got if one.rule and not limits]:
+    for hit in [one for one in got if one.rule]:
         # 還有空位，才補他最近一次又說到同一個東西的那則：改口了，兩則都要看得到
         newer = [one for one in every if one.score >= LATER_BAR and {*one.words} >= {*hit.words}]
         later = max([hit, *newer], key=lambda one: (one.piece.by_him, one.piece.order))

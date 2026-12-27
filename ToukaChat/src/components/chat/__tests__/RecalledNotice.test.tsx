@@ -51,13 +51,13 @@ describe('RecalledNotice', () => {
     expect(handleSwitchSession).toHaveBeenCalledWith('old');
   });
 
-  it('lists all four by the name each conversation has now, and counts what it lists', () => {
-    const ids = ['a', 'b', 'c', 'd'];
+  it('lists all five by the name each conversation has now, and counts what it lists', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e'];
     list = { sessions: ids.map(id => ({ id, title: `現在的${id}` })), listLoaded: true };
     show(Object.assign({ count: 9 }, ...ids.map((id, i) => ({
       [`session_${i + 1}`]: id, [`title_${i + 1}`]: `當時的${id}`, [`at_${i + 1}`]: DAY + i * 86_400_000,
     }))));
-    expect(toggle()).toHaveTextContent('想起了 4 則以前說過的話');
+    expect(toggle()).toHaveTextContent('想起了 5 則以前說過的話');
     fireEvent.click(toggle());
     expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual(
       ids.map((id, i) => `2026/9/${12 + i}現在的${id}`));

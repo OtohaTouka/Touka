@@ -8,7 +8,7 @@ import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { formatToTaipeiDate } from '@/lib/time_utils';
 
-const MOST = [1, 2, 3, 4]; // 一輪最多放四則（後端 recall_select.PASSAGES）；自己記下的最多兩件
+const MOST = [1, 2, 3, 4, 5]; // 一輪最多放五則（後端 recall_service.DAY_LINES）；自己記下的最多兩件
 const LAST_MS = 253_402_271_999_000; // 台北 9999 年最後一天：存檔裡的怪數字不印成日期
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');

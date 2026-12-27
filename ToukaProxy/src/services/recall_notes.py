@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from typing import TYPE_CHECKING, Any, Final, NamedTuple
+from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.tools import get_manager
 
@@ -26,14 +26,6 @@ if TYPE_CHECKING:
 
 MOST: Final = 2  # 一次最多幾件
 VERSIONS: Final = 1000  # 改寫過的往前看幾版；更多的當成分不出是誰的
-
-
-class Note(NamedTuple):
-    """要放的一件."""
-
-    text: str
-    made: int  # 記下的時間，毫秒；不明是 0
-    at: int  # 從第幾個字開始對到
 
 
 def _matching(
@@ -60,9 +52,14 @@ def _told_before(soul: AgentIdentity, keys: list[str]) -> dict[str, list[Any]]:
 
 
 async def notes_about(
-    viewer: Viewer, ask: recall_select.Ask, shown: Callable[[str], bool]
-) -> list[Note]:
-    """和他這句有關、可以放到他面前的幾件；``shown``：這段文字已經在這次要送的內容裡."""
+    viewer: Viewer, ask: recall_select.Ask | None, shown: Callable[[str], bool]
+) -> list[recall_select.Hit]:
+    """和他這句有關、可以放到他面前的幾件；``shown``：這段文字已經在這次要送的內容裡.
+
+    ``piece.order`` 是記下的時間（毫秒，不明是 0）。
+    """
+    if ask is None:
+        return []
     weights, facts = await asyncio.to_thread(_matching, viewer.soul, ask)
     if weights is None:
         return []
@@ -76,5 +73,4 @@ async def notes_about(
     # 只查挑中的這幾件：每一件都查，記憶多的時候來不及
     told = await asyncio.to_thread(_told_before, viewer.soul, [hit.piece.key[1] for hit in hits])
     allowed = await may_bring_up(viewer, told)
-    hits = [hit for hit in hits if hit.piece.key[1] in allowed]
-    return [Note(hit.piece.text, hit.piece.order, hit.at) for hit in hits[:MOST]]
+    return [hit for hit in hits if hit.piece.key[1] in allowed][:MOST]
