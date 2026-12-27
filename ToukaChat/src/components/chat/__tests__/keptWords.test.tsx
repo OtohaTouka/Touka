@@ -11,7 +11,8 @@ const said = (id: string, status: Interjection['status'], step: number | null): 
   ({ id, text: `${id} 的字`, urgent: false, status, step, created_at: 1 });
 
 describe('沒送達的插話', () => {
-  const items = [said('late', 'undelivered', null), said('heard', 'delivered', 2), said('taken', 'retracted', null)];
+  // 給過模型、那一輪重試全部失敗而退回的，還帶著當時的步數
+  const items = [said('late', 'undelivered', 1), said('heard', 'delivered', 2), said('taken', 'retracted', null)];
 
   it('排在送達的後面、寫明沒來得及送達；收回的不列', () => {
     render(<InterjectionMarker interjections={items} />);
