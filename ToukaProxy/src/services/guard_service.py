@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 # 九裸動詞 read-family（ADR-0119 重設計後的主廣告面；其內部委派 vault_tools 屬
 # Python 呼叫、不經 tool_executor，故必須顯式列名）與 vault_tools 讀側 shim 相容。
 VERIFICATION_TOOLS = frozenset({
-    "memory_tools.query",
+    "memory_tools.query", "memory_tools.conversations",
     "read", "list", "find", "grep",
     "vault_tools.read", "vault_tools.list", "vault_tools.find", "vault_tools.grep",
 })
