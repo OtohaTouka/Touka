@@ -756,7 +756,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/ui_conversation_reader.py` | 純樹驗證、目前祖先鏈、文字投影、內容／角色／時間篩選與分頁；不持連線（ADR-0277）。 |
 | `ToukaMemory/src/memory_server/models/conversation_search.py`、`tools/legacy_vault.py` | 前者定義 row/page、固定錯誤、共用排序鍵與指一則訊息用的編號（`conversation_ref`），後者選來源、合併後切頁、讀一則全文的分段（`FULL_TEXT_PART_CHARS`）與包歷史界線；LegacyStore 先正規化異常時間再計數／切頁（ADR-0277）。 |
 
-`session_scope_version` 舊列預設 0、公開投影不回傳、UPDATE 不提升；聊天搜尋須同時驗精確靈魂歸屬，不能把 marker 當授權或逐則作者證明（ADR-0277）。所有 writer 一起升級；舊共享頻道不搬移、不續寫。
+`session_scope_version` 舊列預設 0、公開投影不回傳、UPDATE 不提升（主人自己打開的記成 2，只影響查對話與自動想起）；聊天搜尋須同時驗精確靈魂歸屬，不能把 marker 當授權或逐則作者證明（ADR-0277）。所有 writer 一起升級；舊共享頻道不搬移、不續寫。
 
 ### 3-K. 資訊安全守衛層：本機小幫手（ADR-0312、ADR-0317、ADR-0320、ADR-0329、ADR-0338、ADR-0353）
 

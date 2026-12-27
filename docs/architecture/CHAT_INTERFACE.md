@@ -206,7 +206,7 @@
 - `touka.` 是內部頻道保留空間，UI 不能冒名建立或換綁；舊 `pulse_channel_default`／`sns_*` 保留可讀、不續寫、不遷移。心跳與 SNS 使用每靈魂的新頻道，不把舊共享內容當成新歷史。
 - `SESSION_SCOPE_MISMATCH`（1221）已有 zh-TW／en 翻譯。一般 HTTP 歸屬錯誤回 403；條件存檔仍看 `persistence.status="failed"` 與 `error_code=1221`，不能只看 HTTP 成功。stale／unknown／saved 與串流生成終態維持原型別合約。
 - 持久串流在生成前完成人類准入與換綁，buffer／producer 採提交後的新 revision；最後保存不能再換綁。`persistDone` 仍用本輪模型存富樹，`completeProducer` 採終態 revision。前端在送出前先存新的綁定，見「換模型」。
-- `session_scope_version` 不在 list／GET／snapshot 的公開內容中。部署加欄及重啟會讓舊 revision 失效一次，應重讀 snapshot；生成失敗、取消或 no_text 不回滾已提交的換綁，舊畫面保存可能衝突，不能自動重送模型。家候選矛盾時不注入歷史；這次沒有新增修復舊資料的 UI。
+- `session_scope_version` 不在 list／GET／snapshot 的公開內容中。部署加欄及重啟會讓舊 revision 失效一次，應重讀 snapshot；生成失敗、取消或 no_text 不回滾已提交的換綁，舊畫面保存可能衝突，不能自動重送模型。家候選矛盾時不注入歷史；這次沒有新增修復舊資料的 UI（後來有了：一般設定的「想不起來的舊對話」，ADR-0277）。
 
 ## MCP 隔離設定與啟動（C2-3）
 
@@ -562,6 +562,7 @@ SNS 設定由單一 `useSnsBotSettings` 實例管理純記憶體表單。只有�
     *   系統透過 `src/hooks/settings/` 內專屬的鉤子 (如 `useConnectionSettings`, `useSecuritySettings`) 確保各領域狀態獨立互不污染。
     *   「開放自己註冊帳號」（ADR-0381）：`RegistrationCard`（使用者管理頁）只經 `useRegistrationSetting` 讀寫，讀 `/health` 的值、存 `PUT /v1/admin/registration`，存好才動、再重查一次；重查的空檔和讀不到時照剛存的值，讀到了就照伺服器的。存的時候開關不停用（`aria-disabled`，再按不重送），鍵盤的焦點才不會掉。後端沒有這個值時不顯示。
     *   個人資料（`GeneralTab`）只送改過的欄位（ADR-0381）；太長時由 `updateOwnProfile` 說三個上限（`settings.general_tab.profile_too_long`）。輸入框不放 `maxLength`，瀏覽器會默默切掉貼上的後半段。
+    *   「想不起來的舊對話」（ADR-0277）：`ClosedTalksCard`（一般設定，「關於」的前面）只經 `useClosedTalks` 讀寫 `/v1/ui/closed-talks`；名稱、靈魂、日期、幾則從 `useSessionList()` 拿。一開始都不勾，按之前確認一次；打開後重讀清單。能開的和不能開的都沒有就整張不出現，只有不能開的只剩標題和一句話。
     *   MCP P5 將 `useMcpTools`、`useMcpResources`、`useMcpPrompts` 分離；設定面由
         `McpFeatureExplorer` 依後端 `supported` capability 只顯示真實存在的
         Tools／Resources／Prompts。所有型別引用 `openapi.json` 生成的

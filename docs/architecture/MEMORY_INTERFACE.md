@@ -80,9 +80,9 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 - **來源**：`source="ui"` 只查聊天儲存，`"legacy"` 只查自己的舊對話庫；`"all"`、省略或 null 查兩庫。查兩庫時，聊天對話裡已有的同一則（同對話、同訊息編號，`ConversationPage.matched_keys`）不再從舊對話庫算一次，列表、總數、未知時間數都一樣；只查舊對話庫時照實全列（ADR-0305）。維持 read_only 分類；成功回文字，`both` 等其他值回 `validation_error`，不新增指定目標或繞過篩選的參數。
 - **UI 身分**：只接受可信執行身分的非人類靈魂或精確 `DebugAgent`，人類（含 admin）、一般模型、群聊、DispatchAgent、子代理與未知 actor 拒絕。身分與列的正式靈魂 ID 必須相同，既有 `ToukaSoul` 別名依 resolver 解析，DebugAgent 不收別名；高角色、同一擁有者或模型名不擴權，同靈魂不因人類建立者不同而排除。明示 legacy 保留既有身分契約。
-- **UI 可見列**：`session_scope_version` 精確整數 1、非退休 ID、綁定與家欄一致。同交易先驗全部家候選，不先按 marker／退休 ID／綁定濾掉壞家；多家、退休家或矛盾拒絕，唯一合法 marker=0 家不輸出。舊列與非空換綁列不回填；新心跳／SNS 專屬頻道通過條件後標 `ui`。
+- **UI 可見列**：`session_scope_version` 精確整數 1，或主人打開的 2（ADR-0277）、非退休 ID、綁定與家欄一致。同交易先驗全部家候選，不先按 marker／退休 ID／綁定濾掉壞家；多家、退休家或矛盾拒絕，唯一合法 marker=0 家不輸出。舊列與非空換綁列不回填；新心跳／SNS 專屬頻道通過條件後標 `ui`。
 - **同名重建與重置**：`create_soul`／`update_soul` 補建在寫 config 前後各降正式 ID／別名綁定或家引用列 marker，封住期間存檔，第二次失敗回滾；ToukaSoul 前綴的新／轉換 ID 不分大小寫拒絕，失效與搜尋共用正式化。不刪內容，重置只清正式 ID／別名綁定列、不刪僅由家欄引用的外靈魂列。實體世代與同一靈魂工具補建的限制見 ADR-0277。
-- **系統還原**：Proxy 子程序開始前原子寫入當次資料根的持久標記；存在時 ui／all 搜尋在讀列前回固定 `internal_error`。還原成功或失敗都將現存對話庫全部 marker 降為 0，成功才刪持久標記；降標記或刪標記失敗即回報還原失敗。缺庫不建，缺表／欄視為無列可降，交正常啟動 migration（預設 0）。啟動在 migration 後、bots 前補降；失敗記固定碼並保留標記，不阻擋啟動、搜尋仍拒絕。從備份還原的 UI 對話永久不可搜尋，只有還原後新建的能依正常條件搜尋；續寫不提升標記，明示 legacy 搜尋不受影響。只保護 Proxy 當次使用的資料根，不涵蓋還原 `.env` 後改用另一資料根（ADR-0277）。
+- **系統還原**：Proxy 子程序開始前原子寫入當次資料根的持久標記；存在時 ui／all 搜尋在讀列前回固定 `internal_error`。還原成功或失敗都將現存對話庫全部 marker 降為 0，成功才刪持久標記；降標記或刪標記失敗即回報還原失敗。缺庫不建，缺表／欄視為無列可降，交正常啟動 migration（預設 0）。啟動在 migration 後、bots 前補降；失敗記固定碼並保留標記，不阻擋啟動、搜尋仍拒絕。從備份還原的 UI 對話，主人自己打開之前不可搜尋；還原後新建的能依正常條件搜尋；續寫不提升標記，明示 legacy 搜尋不受影響。只保護 Proxy 當次使用的資料根，不涵蓋還原 `.env` 後改用另一資料根（ADR-0277）。
 - **內容與無痕**：只查已提交樹的目前祖先鏈、user／assistant 字串 content；不查旁支、摘要、buffer 或已刪列。UI assistant 標「助理」並說明歸屬不等於逐則作者驗證。無痕三層阻擋：不廣告、執行拒絕未廣告工具、閘道於取來源前驗可信 `_ctx.incognito`；全部 source 一樣。
 - **篩選**：只看訊息文字（`content`）；網頁一次貼上超過 8,000 字收成的附件、夾帶的檔案與 `@檔案` 的內容不在裡面，查不到也讀不到。query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
 - **時間**：沿 `legacy_time` 將秒／毫秒轉為 epoch ms，日期邊界經 `seconds_range_to_ms`；UI 不以 updatedAt 補時間。未知時間無日期時列最後，有日期時排除並列「可見且符合 role／query，但無法按日期判定」數量，legacy 異常時間亦同。呈現標 `Asia/Taipei`，UI 提醒可能是裝置時鐘，legacy 保留原本無時間者記為匯入日的說明。

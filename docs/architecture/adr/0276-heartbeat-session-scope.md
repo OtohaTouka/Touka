@@ -74,11 +74,11 @@ SNS 閘道以可信 `AgentIdentity` 寫入使用者與助理訊息；送入 pipe
 
 ### 5. 建立標記與未來搜尋
 
-`session_scope_version INTEGER NOT NULL DEFAULT 0` 由既有 startup migration 補欄；舊列不回填。只有受管 INSERT 建立的新列寫 1，普通 UPDATE 保留原值，合法人類 UI 非空換綁降為 0；建立新靈魂前也須撤銷同名／別名綁定或家引用列的標記（已接線入口與尚未涵蓋的入口見 ADR-0277）。標記不可提升：清空樹、刪摘要、換回原靈魂、設家、匯入或改成未來時間都不能把 0 升成 1；空草稿換綁也只保留原值。
+`session_scope_version INTEGER NOT NULL DEFAULT 0` 由既有 startup migration 補欄；舊列不回填。只有受管 INSERT 建立的新列寫 1，普通 UPDATE 保留原值，合法人類 UI 非空換綁降為 0；建立新靈魂前也須撤銷同名／別名綁定或家引用列的標記（已接線入口與尚未涵蓋的入口見 ADR-0277）。標記不可提升：清空樹、刪摘要、換回原靈魂、設家、匯入或改成未來時間都不能把 0 升成 1（2026-12 修訂：主人本人可以把 0 改成 2，只影響查對話與自動想起，見 ADR-0277；0 仍永遠不會變成 1）；空草稿換綁也只保留原值。
 
 標記留在內部 strict row 與 revision，list／GET／snapshot 的公開投影移除；公開 `SessionModel` 忽略額外 marker，內部 `SessionChanges` 保持 extra-forbid。加欄會讓部署前的整列 revision 失效一次，重啟 epoch 也會作廢舊 revision；UI 應重讀 snapshot 後處理保存，不自動重送模型。
 
-未來對話搜尋可將 `session_scope_version=1` 作為受管生命週期條件，仍須核對精確靈魂歸屬、對話存取權與退休 ID。舊列及曾非空換綁的列均不可納入；不能用時間 cutoff 或非空 `agent_id` 代替。這次沒有實作搜尋，也不保證人類沒有貼入舊內容、或模型沒有引用舊家歷史。
+未來對話搜尋可將 `session_scope_version=1` 作為受管生命週期條件，仍須核對精確靈魂歸屬、對話存取權與退休 ID。舊列及曾非空換綁的列均不可納入，除非主人打開；不能用時間 cutoff 或非空 `agent_id` 代替。這次沒有實作搜尋，也不保證人類沒有貼入舊內容、或模型沒有引用舊家歷史。
 
 ### 6. 串流與失敗回報
 
