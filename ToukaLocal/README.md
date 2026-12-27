@@ -2,7 +2,7 @@
 
 讓靈魂在你開放的資料夾裡看檔案、新建文字檔，或提出搬移與刪除清單給你核准。0.18.0 起，你開了租約之後，靈魂也能在你指定的資料夾裡跑程式（在隔離環境裡）。設計與邊界見 [ADR-0312](../docs/architecture/adr/0312-local-helper-for-host-files.md)、[ADR-0353](../docs/architecture/adr/0353-local-helper-runs-programs.md)。
 
-目前只有 Windows（64 位元 x64），介面只有繁體中文，只用 Python 標準函式庫。只在 Windows 10 上實際跑過，Windows 11 還沒有。下面寫「0.19.0 起」的都還沒發布。
+目前只有 Windows（64 位元 x64），介面只有繁體中文，只用 Python 標準函式庫。只在 Windows 10 上實際跑過，Windows 11 還沒有。
 
 ## 安裝
 
@@ -12,7 +12,7 @@
 2. 開一般的 Windows PowerShell（不要用系統管理員，也不要用 PowerShell ISE），貼上這一行，按 Enter：
 
    ```powershell
-   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/64f625061cb74b25f147604ae61aaf53157b996e/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '239126FE98E9AC89D377A7F8700BBA696C33E49121DBA36859C9E35CABD7DF51') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '64f625061cb74b25f147604ae61aaf53157b996e' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
+   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/8375f471546b6b6f8a7201f086d9e36c88cd32f1/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq 'F9AC14C6CE22F0BE4DD7E8FE6349AC0628836C86261E5FCC72671ED8F14F2630') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '8375f471546b6b6f8a7201f086d9e36c88cd32f1' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
    ```
 
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
@@ -30,15 +30,15 @@
 
 0.10.0 起，主視窗會寫有沒有新版、改了什麼（啟動時和每天各查一次，可以取消「自動檢查」）。按「更新到 X」就下載並核對，結束小幫手再打開才生效。只有你在主視窗按得到，Touka 和靈魂都碰不到；只連 GitHub 上的官方 repo。
 
-- **更新到 0.18.0**，照這個順序：
-  1. 把 Touka 更新到 0.1.7（從 0.1.6 來的先看[更新之前請看](../docs/changelog/entries/2026-12-25-before-updating-from-016.md)）。用現成映像的人，把 `.env` 的 `TOUKA_VERSION` 寫成 `0.1.7`；抓不到就是映像還沒出來，晚一點再試。
-  2. 打開小幫手、重新整理網頁，看設定頁的「本機小幫手」：寫著「這一版小幫手還不能跑程式」就是 Touka 更新好了；沒有這一句，先不要做第 4 步。不要看「關於」寫的 v0.1.0，它不會跟著發布改。
-  3. 原本開放的資料夾，在同一頁各按一次「選靈魂」（或在專案頁把它放進專案），選好之前哪個靈魂都不能用。
-  4. 更新小幫手。開著的租約會結束，要重新開；而且不能換回 0.11.0（存紀錄的方式不同）。以前勾過「照 Touka 的模式核准」的話，現在也包括跑程式，不想要就先取消。
+- **更新到 0.19.0**，照這個順序：
+  1. 先把 Touka 更新到 0.1.8，重新整理網頁。設定頁「本機小幫手」裡，可以跑程式的資料夾那一列寫著「現在看不到能不能上網」，就是 Touka 更新好了。用現成映像的人，把 `.env` 的 `TOUKA_VERSION` 寫成 `0.1.8`；抓不到就是映像還沒出來，晚一點再試。不要看「關於」寫的 v0.1.0，它不會跟著發布改。
+  2. 更新之後，靈魂不用租約就看得到可以跑程式的資料夾裡的檔案，**不會再問你一次**。不想讓某個靈魂看，先在同一頁把它從那個資料夾拿掉；有專案選了那個資料夾的話，也從專案拿掉。
+  3. 更新小幫手。正在跑的程式會停，開著的租約留著；而且不能換回 0.18.0（名單的格式不同）。
+- 從 0.17.0 以前直接更新的，另外還有：原本開放的資料夾要各按一次「選靈魂」（或放進專案），選好之前哪個靈魂都不能用；開著的租約會結束，要重新開；以前勾過「照 Touka 的模式核准」的話，現在也包括跑程式，不想要就先取消。從 0.1.6 的 Touka 來的，先看[更新之前請看](../docs/changelog/entries/2026-12-25-before-updating-from-016.md)。
 - 新版打不開主視窗時，不要裝回舊的；等下一版出來，到 GitHub 官方頁面重新複製那一行來裝，這段時間檔案功能也不能用。貼以前存下來的那一行會裝到舊版。
 - 「跟哪個分支」要和你的 Touka 相同，一般是 main。照 dev 的頁面安裝的，裝好後改選 dev。
 - 有時會說這次要重裝：換了 Python 或安裝方式時，請照上面的一行指令。
-- 新版一打開就壞時，會先問要不要換回上一版，再打開就是舊的那一版。從 0.11.0 更新到 0.18.0 這次換不回去，所以不會問。
+- 新版一打開就壞時，會先問要不要換回上一版，再打開就是舊的那一版。從 0.18.0 以前更新到 0.19.0 這次換不回去，所以不會問。
 - 要靠代理伺服器才連得到 GitHub 的電腦不能這樣更新：請取消「自動檢查」，照上面的一行指令重裝。
 
 ### 換回上一版
