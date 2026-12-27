@@ -200,7 +200,7 @@ def _node_fields(raw: str) -> dict[str, Any] | None:
 
 
 async def all_checkpoints(db: aiosqlite.Connection) -> list[CheckpointRow]:
-    """全部的列，新的先（同一個 user 底下有兩列時，新的先合進去，舊的就接不上了）."""
+    """全部的列，新的先（同一個 user 底下有兩列時，新的先合進去，舊的當成另一個版本）."""
     cursor = await db.execute(_ALL)
     return [
         CheckpointRow(

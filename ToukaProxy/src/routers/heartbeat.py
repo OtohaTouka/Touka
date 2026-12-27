@@ -409,7 +409,7 @@ async def _read_pulse(
     steps: ToolStepCollector,
     checkpoint: TurnCheckpoint,
 ) -> str:
-    """讀完一個脈衝的串流，回傳寫出的文字；中途出例外時照模型失敗收：做到一半的存下來、標出錯."""
+    """讀完一個脈衝的串流，回傳寫出的文字；dispatcher 沒接住的例外照模型失敗收：留著、標出錯."""
     said = ""
     try:
         async for chunk in stream:
@@ -418,12 +418,11 @@ async def _read_pulse(
             steps.feed_sse(chunk)
             said += _pulse_text(chunk)
             await checkpoint.progress(said, steps)
-    except asyncio.CancelledError:  # 關機：寫最後一次，重開時接回
-        await checkpoint.end_abruptly("running", said, steps)
-        raise
     except Exception:
         logger.exception("💓 [Pulse] The stream broke; what was done so far is kept.")
         ctx["model_failed"] = True
+    finally:  # 關機、或讀完還沒存進對話就被重開：全部的字都在，重開時接回
+        await checkpoint.end_abruptly("running", said, steps)
     return said
 
 

@@ -435,7 +435,7 @@ async def _finish_completed_turn(
     await _send_turn_files(
         turn_files, turn.session_id, turn.stream_id, steps, started=True, ending="done"
     )
-    fields = steps.node_fields(text_length=utf16_len(content))
+    fields: dict[str, Any] = {}
     if turn.admission.mode == "incognito":
         result: SaveResult = SkippedResult(status="skipped", reason="incognito")
     elif not content.strip() and not steps.did_something():
@@ -443,6 +443,7 @@ async def _finish_completed_turn(
         result = SkippedResult(status="skipped", reason="no_text")
     else:
         try:
+            fields = steps.node_fields(text_length=utf16_len(content))
             result = await _save_turn(turn, snapshot, content, fields)
         except Exception:
             result = _unknown_ui_save()

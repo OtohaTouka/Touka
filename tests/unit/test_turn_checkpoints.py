@@ -443,6 +443,10 @@ async def test_a_row_left_after_the_reply_was_saved_changes_nothing(
     assert "could not be read" not in caplog.text
 
 
+def late_saves() -> list[asyncio.Task[Any]]:
+    return [task for task in asyncio.all_tasks() if task.get_name().startswith("late-save:")]
+
+
 async def test_the_page_saves_first_and_the_backend_adds_nothing(
     chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -452,7 +456,8 @@ async def test_the_page_saves_first_and_the_backend_adds_nothing(
     )
     await edit(messages=mine)
     assert await rows() == []  # 同一個交易刪掉
-    await asyncio.sleep(2 * LATE)
+    assert (waiting := late_saves())
+    await asyncio.wait_for(asyncio.gather(*waiting), 5)  # 有人存過就結束，不會一直醒來讀表
     assert await tree() == mine
 
 
@@ -725,6 +730,37 @@ async def test_the_late_save_tries_again_when_the_rows_cannot_be_read(
     await chat.cancel(SID, stream_id=stream_id)
     await eventually_no_rows()
     assert not busy and (await tree())["messages"]["assistant"]["content"] == "partial"
+
+
+async def test_the_late_save_tries_again_when_the_conversation_cannot_be_written(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, busy = async_db._merged_session, [OSError()]
+
+    async def merged(*args: Any) -> Any:
+        if busy:
+            raise busy.pop()
+        return await real(*args)
+
+    monkeypatch.setattr(async_db, "_merged_session", merged)
+    await stopped(chat, monkeypatch)
+    await eventually_no_rows()
+    assert not busy and (await tree())["messages"]["assistant"]["content"] == "partial"
+
+
+async def test_a_finished_turn_ends_even_if_its_steps_cannot_be_collected(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """整理步驟時出錯：終態照樣送出，不會一直顯示還在回覆；寫完的字晚點接回."""
+    held = Held([text("Hello")], after=[])
+    await start(chat, monkeypatch, held)
+    monkeypatch.setattr(
+        dispatcher_mod.ToolStepCollector, "node_fields", Mock(side_effect=RuntimeError)
+    )
+    held.gate.set()
+    assert (await settled(chat))["terminal"]["persistence"]["status"] == "unknown"
+    await eventually_no_rows()
+    assert (await tree())["messages"]["assistant"]["content"] == "Hello"
 
 
 async def test_reused_assistant_id_is_not_touched_by_the_old_producer(

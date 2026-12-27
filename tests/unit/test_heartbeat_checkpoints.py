@@ -168,6 +168,26 @@ async def test_a_pulse_cut_by_a_restart_comes_back_as_interrupted(
     assert await turn_checkpoints.interrupted_turns_for(human) == []
 
 
+async def test_a_pulse_cut_before_it_is_saved_keeps_all_it_wrote(
+    channel: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀完串流、還沒存進對話時被重開：不到 30 秒、沒用工具的脈衝，寫完的字也還在."""
+    closing = asyncio.Event()
+
+    async def close(*_args: Any) -> None:
+        closing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(heartbeat, "close_records", close)
+    async with beating(channel, model := Model(said("整理好了")), monkeypatch) as task:
+        model.go.set()
+        await asyncio.wait_for(closing.wait(), timeout=5)
+        task.cancel()
+    assert len(await turn_checkpoints.merge_interrupted_turns()) == 1
+    _asked, reply = await line(channel)
+    assert (reply["content"], reply["interrupted"]) == ("整理好了", True)
+
+
 async def test_a_pulse_that_breaks_halfway_keeps_what_it_did(
     channel: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -201,6 +221,25 @@ async def test_someone_speaking_during_a_pulse_does_not_lose_it(
     assert ("generationFailed" in reply) is not finishes and "interrupted" not in reply
     assert "settled" not in reply and [step["id"] for step in reply["steps"]] == ["c1"]
     assert (await tree(channel))["currentId"] == later["id"]
+    assert await count("turn_checkpoints") == 0
+
+
+async def test_a_pulse_finished_while_the_database_is_busy_comes_back_later(
+    channel: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, busy = async_db.get_async_db, asyncio.Event()
+
+    def connect() -> Any:
+        if busy.is_set():
+            raise OSError
+        return real()
+
+    monkeypatch.setattr(async_db, "get_async_db", connect)
+    async with beating(channel, Model(said("整理好了"), then=busy.set), monkeypatch):
+        pass
+    busy.clear()
+    _asked, reply = await eventually(channel, 2)
+    assert reply["content"] == "整理好了" and "interrupted" not in reply
     assert await count("turn_checkpoints") == 0
 
 
