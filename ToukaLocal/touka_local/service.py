@@ -1170,7 +1170,15 @@ class HelperService:
         name, path, change = verify_revoke(job, self._decision_key())
         self._use_nonce(job)
         before = self._grants.revision
-        grant, revision, done = self._grants.shrink(name, path, change)
+        try:
+            grant, revision, done = self._grants.shrink(name, path, change)
+        except Refused as exc:
+            if exc.code == "stopped_not_saved":
+                # 已經停用了：坐在這台電腦前面的人也要知道是誰做的。可以跑程式的改成只能看就是拿掉
+                online = change == CHANGE_NO_NETWORK
+                code = "touka_no_network_unsaved" if online else "touka_removed_unsaved"
+                self.open_outcome = (code, name)
+            raise
         logger.info("Touka settings changed the open folder %s: %s", grant.name, done)
         # 本來就不能上網、也存好了的再關一次：什麼都沒做，不用說
         if done != CHANGE_NO_NETWORK or revision != before:

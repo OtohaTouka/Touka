@@ -107,9 +107,15 @@ class LocalWorkspaceWishes:
             self._wish = None
 
     def chosen_again(self, key: str) -> None:
-        """說了沒有存之後，人在那一列選好了：不用再說."""
-        if self._wish is not None and self._wish.key == key and self._wish.saved is False:
+        """人在那一列選好了。說過沒有存的不用再說；說不確定的照這次選的，之後做好了也不補原本勾的."""
+        wish = self._wish
+        if wish is None or wish.key != key:
+            return
+        if wish.saved is False:
             self._wish = None
+        elif wish.look(self.clock())[0] == "unsure":
+            # 只忘掉靈魂：視窗可能還開著，還不能收新的
+            wish.souls = ()
 
     def forget_souls(self, souls: Iterable[str], key: str | None = None) -> None:
         """這些靈魂被拿掉、刪掉、多了別的擁有者（``key`` 是只有那個資料夾）：之後也不能存."""

@@ -83,7 +83,10 @@ async function lookAt(page: Page, info: TestInfo, step: string, pick = async () 
       one.scrollWidth > one.clientWidth + 1 && !one.classList.contains("truncate") && getComputedStyle(one).display !== "inline").length);
   expect(tooWide).toBe(0);
   await shot(page, info, `${step}-dark-phone-375`, card(page));
+  // 等手機那張卡片真的拿掉再勾：勾在舊的那張上，換上來的就是沒勾的
+  await card(page).evaluate((section) => section.setAttribute("data-phone", ""));
   await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.locator("[data-phone]")).toHaveCount(0);
   await pick();
 }
 

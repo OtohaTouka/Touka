@@ -172,6 +172,7 @@ def test_only_the_person_who_paired_can_send(client: TestClient) -> None:
         {"path": ""},
         {"path": "a" * 1025},
         {"path": "相片\n"},
+        {"path": "相片\x85"},  # 小幫手也不收：會說成章不對，叫人重新配對
         {"writable": "yes"},
         {"network": 1},
         {"python": None},
