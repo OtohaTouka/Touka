@@ -63,7 +63,8 @@ _LOOKING_HELPER_VERSION: Final = (0, 19, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
-_NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
+# 和小幫手的 _path_ok 一樣：它不收的，這裡先擋，不然畫面會說成章不對
+_NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f-\x9f]+$"
 
 # request_open、request_workspace、revoke 只從設定頁送（ADR-0320、ADR-0384、ADR-0330），
 # 模型的工具合約沒有這三個動作。

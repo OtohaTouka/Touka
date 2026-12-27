@@ -1120,6 +1120,22 @@ def test_a_cancelled_quit_says_why(shown_window, monkeypatch) -> None:
     assert "先不關" in window._notice.cget("text")
 
 
+def test_quitting_stops_the_opening_even_when_it_has_to_wait(shown_window, monkeypatch) -> None:
+    """確認框說「現在結束就不會開放」：等別的事做完的那段時間，資料夾不能照樣開好。"""
+    window, _requests = shown_window
+    stopped: list[bool] = []
+    window._scan_window = SimpleNamespace(over=False, close=lambda: stopped.append(True))
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", lambda *_a, **_k: True)
+    # 沒有要結束的時候不能停：開放被取消，小幫手卻還開著
+    monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_BLOCKED)
+    window._quit_button.invoke()
+    assert stopped == []
+    monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_WAIT)
+    window._quit_button.invoke()
+    assert stopped == [True]
+    window._scan_window = None
+
+
 def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
     """主視窗卡住、人按不到停止的話，程式最多再跑兩分鐘（ADR-0353 PR 4c-2）。"""
     window, _switches, _helper = main_window
@@ -1228,6 +1244,30 @@ def test_what_became_of_a_command_is_said_and_only_bad_news_is_notified(main_win
         assert window._notice.cget("text") == run_notice_text(kind, "AI")
         assert len(window._tray.notices) - before == loud
     assert not window._service.run_notices
+
+
+def test_what_touka_could_not_save_is_the_last_thing_said(main_window, monkeypatch) -> None:
+    """關掉上網卻存不進去：重畫名單時也會說它要重新開放，不能把是誰關的、沒存進去蓋掉。"""
+    window, _switches, _helper = main_window
+    window._grants._put([Grant("Run", "D:\\Run", writable=True, executable=True)], [])
+    monkeypatch.setattr(window._grants, "needs_reopening", lambda _grant: True)
+    window._service.open_outcome = ("touka_no_network_unsaved", "Run")
+    window._refresh_open_requests()
+    said = window._notice.cget("text")
+    assert window._cages_said == {"D:\\Run"}
+    assert said.startswith("Touka 設定頁關掉了「Run」上網，但存不進去")
+    assert "改成可以跑程式" in said  # 被蓋掉的那句說的事，這裡也要說
+
+
+def test_what_touka_changed_outlasts_a_command_that_did_not_run(shown_window) -> None:
+    """同一輪兩邊都有話：沒跑的指令另有系統通知，Touka 改了什麼只寫在這裡。"""
+    window, _requests = shown_window
+    before = len(window._tray.notices)
+    window._service.open_outcome = ("touka_removed_unsaved", "Run")
+    window._service.run_notices.append((RUN_NOT_TOLD, "Run"))
+    window._refresh()
+    assert window._notice.cget("text").startswith("Touka 設定頁拿掉了「Run」，但名單存不進去")
+    assert len(window._tray.notices) == before + 1
 
 
 def test_one_button_resumes_both_kinds(main_window) -> None:

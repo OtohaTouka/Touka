@@ -117,6 +117,7 @@ from touka_local.view import (
     OPEN_WRITABLE,
     OPEN_WRITABLE_WARNING,
     OPENING_BUSY,
+    OPENING_STOPPED_TOO,
     PAIRING_REMINDER,
     QUIT_LABEL,
     STARTER_ASK,
@@ -213,7 +214,7 @@ _FILES_IN_USE: Final = (
     "讀不到「{}」，小幫手的設定或配對在裡面。請先關掉這個訊息，再打開一次；一直這樣就重新開機。"
 )
 _REMOVE_STOPS: Final = "拿掉「{}」的話，靈魂在裡面正在跑的程式會停。{}要拿掉嗎？"
-_REMOVE_REOPENS_ONLINE: Final = "它現在不能上網；之後重新開放，會變回可以上網。"
+_REMOVE_REOPENS_ONLINE: Final = "它現在不能上網；之後在這裡重新開放，會變回可以上網。"
 _CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
 _CLOSE_BLOCKED_TEXT: Final = "有視窗在等你決定，請先核准或拒絕。"
 _PATHS_PANEL_LINES: Final = 6
@@ -1328,13 +1329,22 @@ class MainWindow:
         self._service.stop_programs()
         self._lease.end_now(REASON_STOPPED)
         self._service.stop_running()
+        also = OPENING_STOPPED_TOO if self._stop_opening() else ""
         problem = self._lease.write_problem()
-        if problem is None:
-            self._say(LEASE_STOPPED_TEXT)
-            self._notify(LEASE_STOPPED_TEXT)
-        else:
-            self._say(lease_revoke_pending_text(problem, unreadable=self._lease.unreadable()))
-            self._notify(LEASE_REVOKE_PENDING_NOTICE)
+        text = notice = LEASE_STOPPED_TEXT
+        if problem is not None:
+            text = lease_revoke_pending_text(problem, unreadable=self._lease.unreadable())
+            notice = LEASE_REVOKE_PENDING_NOTICE
+        self._say(text + also)
+        self._notify(notice + also)
+
+    def _stop_opening(self) -> bool:
+        """正在開放的資料夾：還在檢查、等人再按的收掉，在設權限的叫它停。回傳有沒有。"""
+        window = self._scan_window
+        if window is None or window.over:
+            return False
+        window.close()
+        return True
 
     def _look_before_a_lease(self) -> str | None:
         """開租約之前當場再看一次；有問題回原因。"""
@@ -1387,6 +1397,8 @@ class MainWindow:
             self._leave()
         elif decision == CLOSE_WAIT:
             self._closing = True
+            # 確認框說現在結束就不會開放：等的這段時間不能照樣開好
+            self._stop_opening()
             self._say("正在停下靈魂的程式，做完手上這項就會關閉。")
         else:
             self._say(_CLOSE_BLOCKED_TEXT)
@@ -1429,8 +1441,9 @@ class MainWindow:
         self._status.configure(text=f"Touka：{connection_text(self._service.state)}")
         self._stop.configure(state="normal" if self._service.running else "disabled")
         self._sync_approval()
-        self._refresh_open_requests()
         self._refresh_runs()
+        # 排在後面：只有一格，沒跑的指令另有系統通知，Touka 改了什麼只寫在這裡
+        self._refresh_open_requests()
         notice = _NOTICE_TEXT.get(self._service.notice)
         if notice is not None:
             report = self._service.last_report
@@ -1523,8 +1536,9 @@ class MainWindow:
         outcome = self._service.open_outcome
         if outcome is not None:
             self._service.open_outcome = None
-            self._say(open_outcome_text(*outcome))
+            # 重畫時可能也有話說（要重新開放）；只有一格，留著的要是剛發生的這一句
             self._refresh_grants_status()
+            self._say(open_outcome_text(*outcome))
         waits = (
             (self._service.open_paused_until, open_paused_text),
             (self._service.asks_paused_until, asks_paused_text),

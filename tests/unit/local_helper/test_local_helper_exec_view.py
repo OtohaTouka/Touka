@@ -102,6 +102,11 @@ def test_the_rules_say_whether_it_can_go_online_this_time() -> None:
     assert "在 Touka 的設定頁改，再到小幫手按同意" in offline
     assert "先拿掉，再開放一次" not in offline
     assert "可以上網，也就傳得出去" not in offline
+    # 真機實測：Windows 把網路設成公用時，連得到路由器
+    assert ("裡面的程式也可能連得到同一個網路的其他裝置" in online, "同一個網路" in offline) == (
+        True,
+        False,
+    )
     assert "{" not in online + offline
 
 

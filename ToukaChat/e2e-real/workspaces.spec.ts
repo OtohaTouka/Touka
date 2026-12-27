@@ -109,6 +109,66 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
   }
 });
 
+test("手機上按第一個資料夾的「關掉上網」「拿掉」：問題、等待和結果都看得到，不用自己找", async ({ page, request }, info) => {
+  await adminLogin();
+  const { token, key } = await pairAndConnect(page, request);
+  const helper = new FakeHelper(request, token, key);
+  helper.version = "0.19.0";
+  const folders = ["第一個", "第二個", "第三個", "第四個"].map((name) => folder(name));
+  const online = folders.map((one) => one.path);
+  try {
+    await helper.open(folders, { online });
+    const first = page.getByRole("listitem").filter({ hasText: place("第一個") });
+    await expect(first).toContainText("可以上網");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(page.getByRole("dialog")).toBeVisible(); // 縮成手機寬度會換版面，對話清單的抽屜也會打開
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    let done = () => {};
+    helper.answers.revoke = async ({ args }) => {
+      expect(args).toEqual({ name: "第一個", path: place("第一個"), change: "no_network" });
+      await new Promise<void>((resolve) => { done = resolve; });
+      return helper.shrunk({ name: "第一個", network: false });
+    };
+
+    const close = page.getByRole("button", { name: "關掉「第一個」上網" });
+    await close.click();
+    const question = first.getByText(/^確定關掉「第一個」上網/);
+    await expect(question).toBeInViewport();
+    await expect(question).toBeFocused();
+    await expect(page.getByRole("button", { name: "確定" })).toBeInViewport();
+    await shot(page, info, "phone-question");
+    await page.getByRole("button", { name: "取消" }).click();
+    await expect(close).toBeFocused();
+
+    await close.click();
+    await page.getByRole("button", { name: "確定" }).click();
+    const said = first.getByRole("status").filter({ hasText: "正在請小幫手改" });
+    await expect(said).toBeInViewport();
+    await expect(said).toBeFocused();
+    await expect.poll(() => helper.jobs.length).toBe(1);
+    done();
+    await expect(first.getByText(/^已關掉「第一個」上網/)).toBeInViewport();
+    await helper.open(folders, { online: online.slice(1) });
+    await expect(first).toContainText("不能上網");
+    await expect(first.getByText(/^已關掉「第一個」上網/)).toBeInViewport();
+    await shot(page, info, "phone-closed");
+
+    // 拿掉之後那一列不在了：結果在清單下面，畫面自己跟過去
+    helper.answers.revoke = () => helper.shrunk({ name: "第一個", removed: true });
+    await page.getByRole("button", { name: "拿掉「第一個」" }).click();
+    await page.getByRole("button", { name: "確定" }).click();
+    await helper.open(folders.slice(1), { online: online.slice(1) });
+    await expect(page.getByText(place("第一個"))).toHaveCount(0);
+    const gone = page.getByRole("status").filter({ hasText: "已從開放名單拿掉「第一個」" });
+    await expect(gone).toBeInViewport();
+    await expect(gone).toBeFocused();
+    await shot(page, info, "phone-removed");
+  } finally {
+    await helper.stop();
+  }
+});
+
 test("專案表單新增工作區：做好自動勾起來，存了之後專案對話用得到", async ({ page, request }, info) => {
   const admin = await adminLogin();
   await createSoul(admin, "WorkspaceProjectSoul", ["local_files", "local_terminal"]);
