@@ -35,8 +35,9 @@ from src.services import (
 from src.services.chat_trim_wait import closing_saves
 from src.services.identity_router import get_verified_identity
 from src.services.soul_prelude_service import prelude_agent, trim_note
-from src.utils import async_db
+from src.utils import async_db, turn_records_db
 from src.utils.soul_prelude_db import list_live_segments
+from src.utils.turn_records_db import TurnRecord
 
 from tests.support.session_scope import ADMIN, DEBUG, HUMAN, A, B, C, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
@@ -177,6 +178,24 @@ async def test_after_a_split_every_message_is_still_somewhere(vault: Path) -> No
             **was, "childrenIds": None
         }
     assert (await _tree())["currentId"] == "a39"
+
+
+async def test_what_a_split_moves_keeps_its_full_record_unmarked(vault: Path) -> None:
+    """搬走的那幾則不是他刪的（ADR-0382）：完整紀錄留著、沒有移除標記."""
+    await seed(tree=_chat(40))
+    async with async_db.get_async_db() as db:
+        await turn_records_db.add(
+            db, [TurnRecord("chat", node, "step", None, "c", "t", 1, 1, b"x")
+                 for node in ("a0", "a39")],
+        )  # fmt: skip
+        await db.commit()
+
+    assert await _press() == _split(10, 30)
+
+    assert "a0" in _moved(vault) and "a0" not in (await _tree())["messages"]
+    async with async_db.get_async_db() as db:
+        cursor = await db.execute("SELECT node_id, removed_at_ms FROM turn_records ORDER BY id")
+        assert [tuple(row) for row in await cursor.fetchall()] == [("a0", None), ("a39", None)]
 
 
 async def test_a_tangled_tree_loses_nothing(vault: Path) -> None:

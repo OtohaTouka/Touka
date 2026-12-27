@@ -2,7 +2,7 @@
 
 - 網頁、舊串流、心跳、社群機器人收到同一串事件，存下的完整紀錄相同；節點上的縮短版照舊。
 - 無痕、沒有對話、不能寫回的不記；寫不進去時這一輪照常，那則回覆標「可能沒有存齊」。
-- 刪整段、重置、解除綁定時一起刪。
+- 刪一則標成移除、回來就清掉；剪裁不標；刪整段、重置、解除綁定時一起刪。
 - 還原：舊備份沒有這張表、同名但形狀不對的表，都不讓還原失敗。
 
 全部離線：SQLite 只在測試沙盒，模型是假的事件。
@@ -13,9 +13,11 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 import threading
 import time
 import zlib
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
@@ -24,7 +26,7 @@ import pytest
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import PersistedStreamAdmission, SavedResult
+from src.models.session_persistence import PersistedStreamAdmission, SavedResult, SessionChanges
 from src.models.sns import SNSIncomingEvent
 from src.models.souls import SoulConfig
 from src.routers import heartbeat
@@ -40,6 +42,7 @@ from src.tools import subagent_tools
 from src.utils import async_db, turn_records_db
 from src.utils.agent_spellings import LEGACY_SOUL_PREFIX
 from src.utils.async_db import SessionSnapshot, session_service
+from src.utils.history_manager import TreeMessageManager
 from src.utils.sse import sse_line
 from src.utils.task_utils import cancel_all_background_tasks
 from src.utils.time_utils import get_current_epoch_ms
@@ -50,12 +53,12 @@ from src.utils.tool_events import (
 )
 from src.utils.tool_step_collector import MAX_STORED_RESULT_CHARS, MAX_STORED_STEPS
 from src.utils.turn_notices import NOTICE_RECORD_NOT_KEPT
+from src.utils.turn_record_body import sent_files
 
 from tests.support.session_db import empty_session_db as empty_session_db
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
-    from pathlib import Path
 
 OWNER = AgentIdentity.for_role(agent_id="records-owner", role="normal", is_human=True)
 SOUL = AgentIdentity.for_role(agent_id="RecordSoul", role="Owner")
@@ -64,7 +67,8 @@ TREE = {
     "messages": {"user": {"id": "user", "role": "user", "content": "hi", "parentId": None}},
     "currentId": "user",
 }
-INDEX = "idx_turn_records_node"  # 一則一則找靠它
+# 一則一則找靠第一個，啟動清除找標成移除的靠第二個
+INDEXES = {"idx_turn_records_node", "idx_turn_records_removed"}
 LONG = "開頭" + "資料" * MAX_STORED_RESULT_CHARS + "結尾"
 
 
@@ -567,6 +571,163 @@ async def test_the_dispatch_tool_hands_its_own_step_number_over(
     ]  # fmt: skip
 
 
+# --- @檔案 ---
+
+
+FILE = "\n\n[Attached file: docs/a.md]\n第一行\n[End of file: docs/a.md]\n"
+
+
+def asks(text: str) -> list[OpenAIMessage]:
+    """請求裡的訊息：前面的回合，和這一輪他送的."""
+    earlier = [("user", "以前" + FILE), ("assistant", "好")]
+    return [OpenAIMessage(role=role, content=said) for role, said in [*earlier, ("user", text)]]
+
+
+async def test_the_mentioned_file_is_kept_once_on_the_message_that_sent_it(
+    talk: StreamBufferService,
+) -> None:
+    await seed()
+    await web(talk, said("好"), sent="hi" + FILE)
+    kept = await rows()
+    assert [(row["node_id"], row["kind"], content(row)) for row in kept] == [
+        ("user", "file", {"text": FILE})
+    ]
+    # 重新產生時，和上一次一樣的檔不再存一份；改回以前的樣子要存，最後一份才是最後一次給的
+    for text, count in ((FILE, 1), (FILE + "改過", 2), (FILE, 3), (FILE, 3)):
+        recorder = turn_records.start_records({}, SID, "again")
+        assert recorder is not None
+        recorder.keep_sent_files("user", {"messages": TREE}, asks("hi" + text))
+        recorder.feed({"type": "x"})
+        assert await recorder.close() is None
+        assert len(await rows()) == count
+
+
+async def test_the_same_file_is_kept_for_every_message_that_sent_it(
+    talk: StreamBufferService,
+) -> None:
+    await seed()
+    await seed("other")
+    session = {"messages": {"messages": {node: {"role": "user"} for node in ("user", "later")}}}
+    sent_in = [(SID, "user"), (SID, "later"), ("other", "user")]
+    for sid, node in sent_in:
+        recorder = turn_records.start_records({}, sid, "again")
+        assert recorder is not None
+        recorder.keep_sent_files(node, session, asks(FILE))
+        recorder.feed({"type": "x"})
+        assert await recorder.close() is None
+    assert [(row["session_id"], row["node_id"]) for row in await rows()] == sent_in
+
+
+async def test_a_file_kept_before_does_not_hide_what_comes_behind_it(
+    talk: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """那一批只有一個存過的檔、一筆都沒寫：不可以看成對話不在、把後面的放掉."""
+    await seed()
+    await web(talk, said("好"), sent="hi" + FILE)
+    monkeypatch.setattr(turn_records, "WRITE_EVERY_MS", 0)
+    recorder = turn_records.start_records({}, SID, "again")
+    assert recorder is not None
+    recorder.keep_sent_files("user", {"messages": TREE}, asks("hi" + FILE))
+    recorder.feed(json.loads(result("c1", "後面的")[6:]))
+    assert await recorder.close() is None
+    assert [(row["node_id"], row["kind"]) for row in await rows()] == [
+        ("user", "file"), ("again", "step")
+    ]  # fmt: skip
+
+
+async def test_a_file_is_only_kept_once_the_turn_really_starts(talk: StreamBufferService) -> None:
+    await seed()
+    recorder = turn_records.start_records({}, SID, "assistant")
+    assert recorder is not None
+    recorder.keep_sent_files("user", {"messages": TREE}, asks("hi" + FILE))
+    assert await recorder.close() is None
+    assert await rows() == []
+
+
+@pytest.mark.parametrize("node", [None, {}, {"role": "assistant", "content": "hi"}])
+async def test_only_a_message_from_the_person_has_files(
+    talk: StreamBufferService, node: dict[str, Any] | None
+) -> None:
+    await seed()
+    recorder = turn_records.start_records({}, SID, "assistant")
+    assert recorder is not None
+    recorder.keep_sent_files("user", {"messages": {"messages": {"user": node}}}, asks("hi" + FILE))
+    recorder.feed({"type": "x"})
+    assert await recorder.close() is None
+    assert await rows() == []
+
+
+async def test_a_message_it_cannot_make_sense_of_never_stops_the_turn(
+    talk: StreamBufferService,
+) -> None:
+    odd = copy.deepcopy(TREE)
+    odd["messages"]["user"]["attachment"] = "not an attachment"
+    assert await session_service.upsert_session(SID, "T", odd, owner_user_id=OWNER.agent_id)
+    await web(talk, said("好"), sent="hi" + FILE)
+    reply = await last_reply()
+    assert reply["content"] == "好"
+    assert [notice["kind"] for notice in reply["notices"]] == [NOTICE_RECORD_NOT_KEPT]
+
+
+async def test_the_file_belongs_to_the_place_in_the_tree_not_to_the_id_written_inside(
+    talk: StreamBufferService,
+) -> None:
+    odd = copy.deepcopy(TREE)
+    odd["messages"]["user"]["id"] = "elsewhere"
+    assert await session_service.upsert_session(SID, "T", odd, owner_user_id=OWNER.agent_id)
+    await web(talk, said("好"), sent="hi" + FILE)
+    assert [row["node_id"] for row in await rows()] == ["user"]
+
+
+UPLOAD = "\n\n[Uploaded file: b.pdf (saved at: x/b.pdf in your own vault).]\n"
+NOTE = "\n\n[Attached file: n.txt]\n附件\n[End of file: n.txt]\n"
+QUOTING = f"前{FILE}後"  # 上傳的檔，內容裡自己就有標記
+NOTE_QUOTING = f"\n\n[Attached file: n.txt]\n{QUOTING}\n[End of file: n.txt]\n"
+
+
+@pytest.mark.parametrize(
+    ("sent", "node", "kept"),
+    [
+        ("hi", {"content": "hi"}, ""),
+        ("hi" + FILE, {"content": "hi"}, FILE),
+        ("hi" + FILE + NOTE, {"content": "hi", "attachment": {"text": "附件"}}, FILE),
+        ("hi" + NOTE, {"content": "hi", "attachment": {"type": "text", "text": "附件"}}, ""),
+        ("hi" + NOTE_QUOTING, {"content": "hi", "attachment": {"text": QUOTING}}, ""),
+        ("hi" + FILE + NOTE_QUOTING, {"content": "hi", "attachment": {"text": QUOTING}}, FILE),
+        # 送來的和存下的不一樣：找不到上傳的內容時，照最後一個標記分
+        ("hi" + FILE + NOTE, {"content": "hi", "attachment": {"text": "改過"}}, FILE),
+        # 附了一個空的檔：網頁不接上去，最後一個標記是 @檔案 的
+        ("hi" + FILE, {"content": "hi", "attachment": {"type": "text", "text": ""}}, FILE),
+        ("hi" + FILE + UPLOAD, {"content": "hi", "attachment": {"relpath": "x/b.pdf"}}, FILE),
+        ("hi", {"content": "hi", "attachment": {"relpath": "x/b.pdf"}}, ""),
+        ("hi" + FILE, {"content": "hi", "attachment": {"relpath": "x/b.pdf"}}, FILE),
+        ("他貼的" + FILE, {"content": "他貼的" + FILE}, ""),  # 標記是他自己打的
+        ("他貼的" + FILE + NOTE, {"content": "他貼的" + FILE}, NOTE),
+        ("改過 hi" + FILE, {"content": "hi"}, FILE),  # 對不上開頭：從第一個標記算起
+        ("hi ", {"content": "hi"}, ""),  # 多出來的不是附上的檔
+        (
+            json.dumps([{"type": "text", "text": "hi" + FILE},
+                        {"type": "image_url", "image_url": {"url": "data:x"}}]),
+            {"content": "hi", "attachment": {"type": "image"}},
+            FILE,
+        ),
+        (None, {"content": "hi"}, ""),
+    ],
+)  # fmt: skip
+def test_only_what_the_person_did_not_type_counts_as_a_file(
+    sent: Any, node: dict[str, Any], kept: str
+) -> None:
+    assert sent_files(sent, node) == kept
+
+
+def test_the_marker_is_the_one_the_page_writes() -> None:
+    page = Path(__file__).resolve().parents[2] / "ToukaChat/src/lib/chat/uploadClassify.ts"
+    source = page.read_text(encoding="utf-8")
+    assert re.search(r"return `\\n\\n\[Attached file: \$\{safe\}\]\\n", source)
+    assert re.search(r"\\n\$\{text\}\\n\[End of file: ", source)
+    assert re.search(r"`\\n\\n\[Uploaded file: \$\{safe\}", source)
+
+
 # --- 沒寫成 ---
 
 
@@ -777,12 +938,17 @@ async def test_shutting_down_does_not_wait_forever_and_says_what_was_lost(
 
 @pytest.mark.parametrize(("limit", "value"), [("MAX_REPLY_BYTES", -1), ("MIN_FREE_BYTES", 1 << 62)])
 async def test_the_size_and_free_space_limits_stop_the_full_record_only(
-    talk: StreamBufferService, monkeypatch: pytest.MonkeyPatch, limit: str, value: int
+    talk: StreamBufferService,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    limit: str,
+    value: int,
 ) -> None:
     await seed()
     monkeypatch.setattr(turn_records, limit, value)
     await web(talk, *CHUNKS)
     assert await rows() == []
+    assert set(re.findall(r"may be incomplete \((\w+)\)", caplog.text)) == {"OSError"}
     assert (await last_reply())["notices"][0]["kind"] == NOTICE_RECORD_NOT_KEPT
 
 
@@ -819,6 +985,99 @@ async def keep(sid: str, *nodes: str) -> None:
         assert recorder is not None
         recorder.feed(json.loads(result("c1", node)[6:]))
         assert await recorder.close() is None
+
+
+async def web_save(messages: dict[str, Any]) -> None:
+    snapshot = await session_service.read_persistence_snapshot(SID, OWNER)
+    saved = await session_service.save_ui_session(
+        SID, snapshot.revision, SessionChanges(messages=messages), OWNER, None
+    )
+    assert saved.status == "saved"
+
+
+def with_reply(*nodes: str) -> dict[str, Any]:
+    grown = copy.deepcopy(TREE)
+    for node in nodes:
+        grown = TreeMessageManager.append_node(grown, "assistant", node, parent_id="user",
+                                               reply_id=node)
+    return grown
+
+
+async def removed() -> dict[str, bool]:
+    """有內容的那幾則 → 有沒有移除標記（標記是另外一列）."""
+    kept = await rows()
+    marked = {row["node_id"] for row in kept if row["kind"] == "removed"}
+    return {row["node_id"]: row["node_id"] in marked for row in kept if row["kind"] != "removed"}
+
+
+async def test_a_deleted_reply_is_marked_and_comes_back(talk: StreamBufferService) -> None:
+    await seed()
+    await web_save(with_reply("a", "b"))
+    await keep(SID, "a", "b")
+    before = await rows()
+    await web_save(with_reply("b"))
+    assert await removed() == {"a": True, "b": False}
+    # 內容那幾列一個字都不動：動了，SQLite 會把整筆內容重寫一次，存檔會佔住資料庫好幾秒
+    assert [row for row in await rows() if row["kind"] != "removed"] == before
+    await web_save(with_reply())
+    assert await removed() == {"a": True, "b": True}
+    await web_save(with_reply("a"))
+    assert await removed() == {"a": False, "b": True}
+    await web_save(with_reply("a", "b"))
+    assert await rows() == before
+
+
+async def test_a_reply_deleted_before_anything_was_kept_is_marked_too(
+    talk: StreamBufferService,
+) -> None:
+    """刪掉之後，背景子代理才交來第一筆."""
+    await seed()
+    await web_save(with_reply("a", "b"))
+    await web_save(with_reply("b"))
+    await keep(SID, "a", "b")
+    assert await removed() == {"a": True, "b": False}
+
+
+async def test_a_trim_is_not_a_deletion(talk: StreamBufferService) -> None:
+    await seed()
+    await web_save(with_reply("a"))
+    await keep(SID, "a")
+    snapshot = await session_service.read_persistence_snapshot(SID, OWNER)
+    trimmed = await session_service.conditional_save_session(
+        SID, snapshot.revision, SessionChanges(messages=copy.deepcopy(TREE)), OWNER
+    )
+    assert trimmed.status == "saved"
+    assert await removed() == {"a": False}
+
+
+async def test_a_broken_mark_never_blocks_the_save(
+    talk: StreamBufferService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    await seed()
+    await web_save(with_reply("a", "b"))
+    await keep(SID, "a", "b")
+    await web_save(with_reply("a"))
+    monkeypatch.setattr(turn_records_db, "_MARK", "INSERT INTO missing VALUES (?, ?, ?)")
+    await web_save(with_reply("b"))
+    assert set((await tree())["messages"]) == {"user", "b"}
+    assert await removed() == {"a": False, "b": True}  # 要嘛都跟上，要嘛都照舊
+    assert "did not follow the saved conversation" in caplog.text
+
+
+async def test_a_save_that_was_undone_is_never_called_saved(talk: StreamBufferService) -> None:
+    """標記時整個交易被 SQLite 退回（例如硬碟滿了）：對話也沒存成，不可以說存好了."""
+    await seed()
+    await web_save(with_reply("a"))
+    await keep(SID, "a")
+    await run_sql(
+        "CREATE TRIGGER undo BEFORE INSERT ON turn_records BEGIN SELECT RAISE(ROLLBACK, 'x'); END"
+    )
+    snapshot = await session_service.read_persistence_snapshot(SID, OWNER)
+    answer = await session_service.save_ui_session(
+        SID, snapshot.revision, SessionChanges(messages=copy.deepcopy(TREE)), OWNER, None
+    )
+    assert answer.status == "unknown"
+    assert set((await tree())["messages"]) == {"user", "a"}
 
 
 async def test_deleting_the_conversation_deletes_its_records_only(
@@ -1039,5 +1298,7 @@ async def test_restored_records_stay_and_odd_tables_do_not_break_it(
     async with async_db.get_async_db() as db:
         cursor = await db.execute("SELECT node_id FROM turn_records_unknown")
         assert [row["node_id"] for row in await cursor.fetchall()] == ["b"]  # 改名留著
-        cursor = await db.execute("SELECT tbl_name FROM sqlite_master WHERE name = ?", (INDEX,))
-        assert [row["tbl_name"] for row in await cursor.fetchall()] == ["turn_records"]
+        cursor = await db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'turn_records'"
+        )
+        assert {row["name"] for row in await cursor.fetchall()} == INDEXES
