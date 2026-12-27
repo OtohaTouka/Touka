@@ -18,7 +18,7 @@ RUN_REPORT_BUSY_SECONDS: Final = 15.0
 # 上一版的 Touka 沒有這個入口
 OLD_TOUKA_SECONDS: Final = 600.0
 _OK: Final = 200
-_NOT_FOUND: Final = 404
+NOT_FOUND: Final = 404
 
 
 def run_news(
@@ -86,7 +86,7 @@ class RunReporter:
     def answered(self, pairing: str, news: dict[str, Any] | None, status: int) -> None:
         """記下 Touka 怎麼回；沒連上、``news`` 組不出來是 0。"""
         self._pairing, self._sent = pairing, None
-        wait = OLD_TOUKA_SECONDS if status == _NOT_FOUND else RUN_REPORT_SECONDS
+        wait = OLD_TOUKA_SECONDS if status == NOT_FOUND else RUN_REPORT_SECONDS
         if status == _OK and news is not None:
             self._sent = _without_time(news)
             wait = RUN_REPORT_BUSY_SECONDS if news["running"] else RUN_REPORT_SECONDS

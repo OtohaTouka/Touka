@@ -35,6 +35,7 @@ from touka_local.touka_folder import (
     FOLDER_UNCHECKED,
     FOLDER_UNREADABLE,
 )
+from touka_local.workspace import WorkspaceRequest
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
     from touka_local.cage_watch import Finding
     from touka_local.cages import Cage
     from touka_local.executable_scan import AutoRunItem, ScanResult
+    from touka_local.grants import Grant
     from touka_local.lease import LeaseStatus
     from touka_local.rollback import Offer, VersionBook
 
@@ -142,7 +144,7 @@ _REFUSALS: Final = {
     "wrong_window": "視窗和等待中的請求對不上，請在主視窗按「結束小幫手」再重新開啟",
     "unreadable": "讀不到這個位置（可能沒有權限）",
     "internal": "檢查這個位置時出了問題，細節在紀錄檔",
-    "io_error": "開放名單存不進去，沒有開放",
+    "io_error": "開放名單存不進去（磁碟可能滿了，或檔案正被別的程式占著）",
     # 可以跑程式的資料夾（ADR-0353 PR 3b）
     "once_executable": "這個位置曾經可以跑程式，要再開放請在小幫手主視窗開放（會先檢查裡面的東西）",
     "needs_scan": "這個位置曾經可以跑程式，要先檢查裡面的東西、你看過清單才能開放",
@@ -177,7 +179,7 @@ _REFUSALS: Final = {
         "（刪掉它再試）"
     ),
     "mkdir_failed": "建不了這個資料夾（可能沒有權限）",
-    "open_failed": "小幫手現在開不了新的工作，沒有開放，細節在紀錄檔",
+    "open_failed": "小幫手現在開不了新的工作，這次沒有做，細節在紀錄檔",
     # 籠子與資料夾的權限（ADR-0353 PR 4b）
     "no_permissions": "這顆磁碟記不住權限（例如 exFAT），不能開放成可以跑程式",
     "not_yours": (
@@ -193,7 +195,9 @@ _REFUSALS: Final = {
         "這個資料夾裡上次的程式還沒停乾淨，等一下再試；一直這樣就登出 Windows 再登入"
     ),
     "run_not_stopped": "有靈魂的程式還沒停乾淨，看主視窗的說明",
-    "stopped_not_saved": "已經停用了，但名單存不進去（磁碟可能滿了），會再試",
+    "stopped_not_saved": (
+        "已經停用了，但名單存不進去（磁碟可能滿了），會再試；重開小幫手之後，請再看一次名單"
+    ),
     "list_unreadable": "開放名單現在讀不到，請重開小幫手；在那之前不能改名單",
     "list_broken": "開放名單讀不懂，當成空的（原本的檔改名留著），請重新開放",
     # 租約（ADR-0353 PR 3c-2）：開不了、或開著卻暫停的原因，兩邊用同一句
@@ -234,7 +238,10 @@ _REFUSAL_FALLBACK: Final = "這個動作沒有完成"
 OPEN_DEFAULT_WRITABLE: Final = False
 OPEN_TITLE: Final = "Touka 想請你開放一個資料夾"
 OPEN_NOT_OPENABLE_TITLE: Final = "Touka 請你開放的位置不能開放"
-OPEN_INTRO: Final = "只有你在 Touka 設定頁送出的請求才會出現在這裡。如果你沒有送，請按拒絕。"
+OPEN_INTRO: Final = (
+    "這應該是你剛在 Touka 設定頁送出的。不是你送的、或不記得，請按拒絕："
+    "拿到你的 Touka 登入的人也送得出來。"
+)
 OPEN_PATH_LABEL: Final = "要開放的資料夾："
 OPEN_SENT_PATH_LABEL: Final = "Touka 送來的路徑（可能不準）："
 OPEN_READ_ONLY: Final = "只能看"
@@ -249,6 +256,7 @@ _OPEN_FAILED: Final = "核准了，但沒有開放：{reason}"
 _TOUKA_CHANGES: Final = {
     "touka_removed": "Touka 設定頁拿掉了「{name}」。",
     "touka_read_only": "Touka 設定頁把「{name}」改成只能看。",
+    "touka_no_network": "Touka 設定頁關掉了「{name}」裡的程式上網，正在跑的會停下。",
 }
 _CONTAINS_OPEN: Final = (
     "這一層包住了已經開放的{names}；要開放這一層，至少要先拿掉它們（在 Touka 設定頁或主視窗）"
@@ -332,6 +340,7 @@ EXEC_SCAN_TITLE: Final = "開放成可以跑程式之前，先看看裡面有什
 EXEC_SCAN_TITLE_PLAIN: Final = "開放之前，先看看裡面有什麼"
 EXEC_CONFIRM_LABEL: Final = "確認開放成可以跑程式"
 EXEC_STOPPING: Final = "正在停下來…"
+EXEC_NO_STOP: Final = "已經在開放了，這一步停不下來，做完會寫結果。"
 STILL_TIDYING: Final = "還沒整理完"
 EXEC_RESTORE_HINT: Final = (
     "要讓權限變回和上一層一樣，照 README「可以跑程式的資料夾」的步驟做；裡面有硬連結的話要先刪掉。"
@@ -347,7 +356,15 @@ STARTER_ASK: Final = (
     "放了，靈魂才能在裡面跑 Python、裝套件（放在 touka-python 裡，檔案不少，要等一下）。"
     "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
 )
-STARTER_TIDYING: Final = "上一次放進去的 Python 還在收拾，等幾秒再試。"
+STARTER_NONE: Final = "這個小幫手沒有自己的 Python，所以沒有放。"
+STARTER_FAILED: Final = (
+    "Python 放不進去，所以沒有放：磁碟滿了、讀不到，或裡面有上次沒放完的暫存資料夾 "
+    "touka-python.new。要再放的話，先拿掉這個資料夾、刪掉那個暫存資料夾，再重新開放。"
+)
+STARTER_REOPENED: Final = "重新開放的資料夾裡可能還有程式，所以沒有放 Python。"
+OPENING_BUSY: Final = (
+    "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定。做完再試，通常等幾秒就好。"
+)
 STARTER_LEAVING: Final = "正在拿掉放進去的 Python，拿掉就結束……"
 STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
@@ -363,17 +380,34 @@ _EXEC_KINDS: Final = (
     ("special_acl", "權限特殊的（不沿用上層，或明確開放給所有人）"),
     ("odd_names", "名稱有看不見或容易看錯的字元的（顯示成 ⍰）"),
 )
-EXEC_CONFIRM_RULES: Final = (
-    "按確認之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
-    "開放之後請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
+_EXEC_RULES: Final = (
+    "開放之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
+    "請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
     "・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；"
     "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
     "・不要用 VS Code 的信任模式打開這個資料夾；"
     "TortoiseGit 這類外掛光是瀏覽就會跑 git，不要對它開。\n"
-    "・重要的檔案不要放進去。\n"
+    "・{network}\n"
     "・先拿掉這台電腦上任何指到這個資料夾的開機啟動、排程工作、捷徑、程式的設定與環境變數，"
     "不然你登入或用那些程式時，就會用你的身分跑裡面的東西。"
 )
+# 這一次開放之後能不能上網（ADR-0383）
+EXEC_ALSO_SENT: Final = (
+    "不只這個資料夾：程式讀得到的環境變數（常有金鑰）和 Windows 使用紀錄也送得出去。"
+)
+_EXEC_ONLINE: Final = (
+    "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。"
+    f"{EXEC_ALSO_SENT}不需要的話，開放後在 Touka 設定頁關掉。"
+)
+_EXEC_OFFLINE: Final = (
+    "開放後裡面的程式不能上網。要打開的話，之後在 Touka 的設定頁改，再到小幫手按同意。"
+    "重要的檔案還是不要放進去：靈魂看得到程式印出來的內容，可能經它自己的工具送出去。"
+)
+
+
+def exec_confirm_rules(*, online: bool) -> str:
+    """確認開放成可以跑程式之前要知道的事。"""
+    return _EXEC_RULES.format(network=_EXEC_ONLINE if online else _EXEC_OFFLINE)
 
 
 def _listed(values: list[str]) -> list[str]:
@@ -429,9 +463,9 @@ def _reason(code: str, detail: str) -> str:
     return refusal_text(code) + (f"（第一個遇到的是 {_framed(detail)}）" if detail else "")
 
 
-def scan_refused_text(code: str, detail: str) -> str:
-    """走訪或開放被拒絕。"""
-    return f"沒有開放：{_reason(code, detail)}"
+def scan_refused_text(code: str, detail: str, undone: str = "沒有開放") -> str:
+    """走訪或開放被拒絕。``undone`` 是什麼沒有做成。"""
+    return f"{undone}：{_reason(code, detail)}"
 
 
 def starter_progress_text(count: int) -> str:
@@ -439,10 +473,14 @@ def starter_progress_text(count: int) -> str:
     return f"正在放 Python：{count:,} 項。放完就檢查整個資料夾。"
 
 
-def starter_left_text(place: str) -> str:
-    """沒開成，放進去的 Python 卻拿不乾淨。"""
+def starter_left_text(place: str, grant: Grant | None) -> str:
+    """放進去的 Python 拿不乾淨。``grant`` 是現在開著的那一筆：可能開了，只是沒有放成。"""
+    state = "沒有開放"
+    if grant is not None:
+        state = "資料夾已經開放" if grant.executable else "沒有改成可以跑程式"
     return (
-        "沒有開放，但放進去的 Python 沒有拿乾淨，或那個位置被換成了別的東西（可能是連結），"
+        f"{state}，但沒放成的 Python 沒有拿乾淨，"
+        "或那個位置被換成了別的東西（可能是連結），"
         f"小幫手沒有再動它。請先看清楚再處理；是連結的話只刪連結本身：{_framed(place)}"
     )
 
@@ -455,10 +493,10 @@ def opening_text(changed: int, where: str) -> str:
     return f"{doing}\n停很久的話，關掉正在用這個資料夾的程式，或重開小幫手。"
 
 
-def open_stopped_text(code: str, detail: str, changed: int) -> str:
+def open_stopped_text(code: str, detail: str, changed: int, undone: str = "沒有開放") -> str:
     """設到一半停下來：原因，與已經改了多少。"""
     done = f"\n其中 {changed:,} 項已經改成只有你能用，{EXEC_RESTORE_HINT}" if changed else ""
-    return f"{scan_refused_text(code, detail)}{done}"
+    return f"{scan_refused_text(code, detail, undone)}{done}"
 
 
 def exec_reopen_text(name: str) -> str:
@@ -930,15 +968,17 @@ def _minutes_left(seconds: float) -> int:
 WINDOW_PLAN: Final = "plan"
 WINDOW_OPEN: Final = "open"
 WINDOW_RUN: Final = "run"
+WINDOW_WORKSPACE: Final = "workspace"
 
 
 def approval_window_kind(plan: Any) -> str | None:
     """等待中的項目要畫哪一種視窗。
 
-    還在檢查路徑的開放請求先不畫：檢查完才畫，核准鍵的延遲從那時算（ADR-0320）。
+    還在檢查路徑的開放請求與工作區設定先不畫：檢查完才畫，核准鍵的延遲從那時算（ADR-0320）。
     """
-    if isinstance(plan, OpenRequest):
-        return None if plan.state == STATE_CHECKING else WINDOW_OPEN
+    if isinstance(plan, OpenRequest | WorkspaceRequest):
+        kind = WINDOW_OPEN if isinstance(plan, OpenRequest) else WINDOW_WORKSPACE
+        return None if plan.state == STATE_CHECKING else kind
     return WINDOW_RUN if isinstance(plan, RunRequest) else WINDOW_PLAN
 
 
@@ -951,7 +991,7 @@ _LEASE_CONFIRM: Final = (
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
     "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
-    "・上網，包括把那個資料夾裡的東西傳出去\n"
+    "・上網，包括把那個資料夾裡的東西傳出去（標「不能上網」的除外）\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
     "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
     "（例如最近開過的檔案、「執行」打過的指令）\n"
@@ -975,6 +1015,7 @@ _LEASE_CONFIRM_REPLACES: Final = (
 )
 _LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
+_LEASE_CONFIRM_OFFLINE: Final = "（不能上網）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
 _PROGRAM_NAME_CHARS: Final = 40
 _NOT_STOPPED: Final = (
@@ -1062,13 +1103,18 @@ def _first_few(lines: list[str]) -> str:
 
 
 def lease_confirm_text(
-    folders: list[tuple[str, bool]], variables: list[str] | None, *, replacing: bool
+    folders: list[tuple[str, bool, bool]], variables: list[str] | None, *, replacing: bool
 ) -> str:
     """開租約的確認框：固定的字，加上可以跑程式的資料夾、像金鑰的環境變數（太長的截短）。
 
-    ``folders`` 是（路徑、現在能不能用）；``variables`` 是全部的名稱，讀不到是 None。
+    ``folders`` 是（路徑、現在能不能用、能不能上網）；``variables`` 是全部的名稱，讀不到是 None。
     """
-    lines = [f"{shortened(path)}{'' if ok else _LEASE_CONFIRM_PAUSED}" for path, ok in folders]
+    lines = [
+        shortened(path)
+        + ("" if network else _LEASE_CONFIRM_OFFLINE)
+        + ("" if usable else _LEASE_CONFIRM_PAUSED)
+        for path, usable, network in folders
+    ]
     text = _LEASE_CONFIRM.format(
         folders=_first_few(lines) or "（目前沒有）", variables=_key_like_text(variables)
     )

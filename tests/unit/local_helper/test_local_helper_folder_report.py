@@ -19,17 +19,22 @@ from touka_local import service as service_module
 from touka_local.approval import ApprovalGate
 from touka_local.connection import AuthLost, ConnectionLost, ProtocolMismatch, ToukaClient
 from touka_local.folder_report import FOLDER_REPORT_SECONDS, FolderReporter
-from touka_local.grants import Environment, GrantBook
+from touka_local.grants import LIST_UNREADABLE, Environment, Grant, GrantBook
 from touka_local.operations import Operations
 from touka_local.protocol import (
     FOLDER_ENTRY_FIELDS,
     FOLDER_REPORT_FIELDS,
     MAX_REPORTED_FOLDERS,
     MAX_REPORTED_PATH_CHARS,
+    NETWORK_ENTRY_FIELDS,
+    NETWORK_REPORT_FIELDS,
     PROTOCOL_VERSION,
+    WORKSPACE_REPORT_FIELDS,
     PollResponse,
     folder_report,
+    network_report,
 )
+from touka_local.run_report import OLD_TOUKA_SECONDS
 from touka_local.service import STATE_EXPOSED, STATE_ONLINE, HelperService
 from touka_local.signing import sign_hello
 
@@ -115,39 +120,40 @@ def test_more_than_the_limit_are_counted_not_sent() -> None:
 
 def test_the_first_report_is_due_and_then_it_waits(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    assert reporter.due(0, exposed=False)
-    reporter.record(0, exposed=False, ok=True)
-    assert not reporter.due(0, exposed=False)
+    assert reporter.due(0, False, None)
+    reporter.record(0, False, None, ok=True)
+    assert not reporter.due(0, False, None)
     clock.now += FOLDER_REPORT_SECONDS - 1
-    assert not reporter.due(0, exposed=False)
+    assert not reporter.due(0, False, None)
     clock.now += 1
-    assert reporter.due(0, exposed=False)
+    assert reporter.due(0, False, None)
 
 
 def test_a_change_is_due_at_once(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    reporter.record(0, exposed=False, ok=True)
-    assert reporter.due(1, exposed=False)
-    assert reporter.due(0, exposed=True)
+    reporter.record(0, False, None, ok=True)
+    assert reporter.due(1, False, None)
+    assert reporter.due(0, True, None)
+    assert reporter.due(0, False, {"job": "w1", "working": True})
 
 
 def test_after_a_failure_it_waits_before_trying_again(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    reporter.record(0, exposed=False, ok=False)
+    reporter.record(0, False, None, ok=False)
     # 名單變了也一樣：送不出去時不是每一輪都重送
-    assert not reporter.due(1, exposed=False)
+    assert not reporter.due(1, False, None)
     clock.now += FOLDER_REPORT_SECONDS
-    assert reporter.due(1, exposed=False)
+    assert reporter.due(1, False, None)
 
 
 def test_a_new_connection_reports_again_at_once(clock) -> None:
     reporter = FolderReporter(clock=clock)
-    reporter.record(0, exposed=False, ok=True)
+    reporter.record(0, False, None, ok=True)
     reporter.connection_lost()
-    assert reporter.due(0, exposed=False)
-    reporter.record(0, exposed=False, ok=False)
+    assert reporter.due(0, False, None)
+    reporter.record(0, False, None, ok=False)
     reporter.connection_lost()
-    assert reporter.due(0, exposed=False)
+    assert reporter.due(0, False, None)
 
 
 # --- 名單的修改次數 ---
@@ -216,6 +222,9 @@ class _Client:
     responses: list[object] = field(default_factory=list)
     reports: list[dict[str, Any]] = field(default_factory=list)
     report_answer: bool | Exception = True
+    # 和名單共用一條：看得出先後
+    network: list[dict[str, Any]] = field(default_factory=list)
+    network_answer: int = 200
 
     def pairing_fingerprint(self) -> str:
         return "fp"
@@ -231,6 +240,10 @@ class _Client:
 
     def result(self, _job_id: str, _payload: dict[str, Any]) -> bool:
         return True
+
+    def report_network(self, payload: dict[str, Any]) -> int:
+        self.network.append({**payload, "before_reports": len(self.reports)})
+        return self.network_answer
 
     def report_runs(self, _payload: dict[str, Any]) -> int:
         return 200
@@ -384,6 +397,84 @@ def test_a_broken_list_does_not_stop_polling(
     monkeypatch.undo()
     _poll(service, client)
     assert client.reports == []
+
+
+# --- 能不能上網（ADR-0383）---
+
+
+def test_a_network_report_has_exactly_the_protocol_fields() -> None:
+    payload = network_report(
+        instance=INSTANCE,
+        revision=3,
+        folders=[("D:\\Open", False), ("D:\\a\u202eb", True)],
+        workspace={"job": "w1", "working": True},
+    )
+    assert payload == {
+        "protocol": PROTOCOL_VERSION,
+        "instance": INSTANCE,
+        "revision": 3,
+        # Touka 不收的那一筆不送：它那邊就是「不確定」
+        "folders": [{"path": "D:\\Open", "network": False}],
+        "workspace": {"job": "w1", "working": True},
+    }
+    assert set(payload) == NETWORK_REPORT_FIELDS
+    assert set(payload["workspace"]) == WORKSPACE_REPORT_FIELDS
+    assert set(payload["folders"][0]) == NETWORK_ENTRY_FIELDS
+    many = [(f"D:\\F{i}", True) for i in range(MAX_REPORTED_FOLDERS + 6)]
+    sent = network_report(instance=INSTANCE, revision=0, folders=many, workspace=None)["folders"]
+    assert len(sent) == MAX_REPORTED_FOLDERS
+
+
+@pytest.mark.parametrize("network", [True, False])
+def test_the_network_goes_out_before_the_list(
+    service: HelperService, client: _Client, book: GrantBook, network: bool
+) -> None:
+    """同一個修改次數，而且先到：Touka 手上的名單就不會比它新。"""
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=network)
+    book._put([*book.grants(), ran], [])
+    _poll(service, client)
+    (told,), (listed,) = client.network, client.reports
+    assert told["before_reports"] == 0
+    assert (told["instance"], told["revision"]) == (listed["instance"], listed["revision"])
+    # 只說可以跑程式的
+    assert told["folders"] == [{"path": "D:\\Run", "network": network}]
+
+
+def test_touka_without_that_address_is_left_alone_for_a_while(
+    service: HelperService, client: _Client, clock
+) -> None:
+    client.network_answer = 404
+    for _ in range(3):
+        _poll(service, client)
+        clock.now += FOLDER_REPORT_SECONDS
+    assert (len(client.network), len(client.reports)) == (1, 3)
+    clock.now += OLD_TOUKA_SECONDS
+    _poll(service, client)
+    assert len(client.network) == 2
+    # Touka 更新時連線會斷：重新連上就再問一次
+    _poll(service, client, ConnectionLost())
+    _poll(service, client)
+    assert len(client.network) == 3
+
+
+@pytest.mark.parametrize("answer", [0, 401, 422, 500])
+def test_a_network_report_that_did_not_arrive_goes_out_with_the_next_list(
+    service: HelperService, client: _Client, clock, answer: int
+) -> None:
+    client.network_answer = answer
+    _poll(service, client)
+    clock.now += FOLDER_REPORT_SECONDS
+    _poll(service, client)
+    assert (len(client.network), len(client.reports)) == (2, 2)
+
+
+def test_a_list_the_helper_cannot_read_is_not_told_as_empty(
+    service: HelperService, client: _Client, book: GrantBook
+) -> None:
+    """Touka 會以為全部拿掉了，跟著忘掉給哪些靈魂用。"""
+    book.load_problem = LIST_UNREADABLE
+    assert _poll(service, client)
+    assert (client.network, client.reports) == ([], [])
 
 
 # --- 連線 ---

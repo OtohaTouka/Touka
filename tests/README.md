@@ -86,7 +86,7 @@ tests/
 | `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡 |
 | `unit/test_local_run_gate_security.py` | ADR-0353 PR 6a：誰能用的每一個條件一次改一個；嚴格查帳號：讀不到、還原中、停權、降級都不能跑 |
 | `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束；PR 7-0：四種私鑰跨段、跨頁、比一頁長、標記切成一半、兩把接在同一行都遮 |
-| `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點 |
+| `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點；ADR-0378：資料庫剛好忙時，列工具與附名單只問一次、先等一下，別種回合不查也不等，執行時重新問（真的資料庫與鎖） |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
 | `unit/test_sent_messages_security.py` | 送出紀錄與專案世代（真的沙盒資料庫）：網頁沒標、別人存的、重啟過、一次新增太多則都不寫；改過的字、把舊話搬到最後、刪掉較新那則都不算；編輯要是你自己沒被動過的那則；換資料夾、刪掉重建、搬到別的專案；四種刪除一起刪紀錄；樹裡的 `id` 借用別則時整棵不認；還原失效（舊備份、空的專案編號、動過手腳的表、欄位、檢視表與觸發器、記號沒換到） |
@@ -412,13 +412,18 @@ tests/
 | `unit/local_helper/test_local_helper_starter_python.py` | ADR-0353 PR 6b：開放資料夾時放一份 Python：放什麼、斷在中間、被改過、沒開成時只拿掉自己放的 |
 | `unit/local_helper/test_local_helper_state_format.py` | ADR-0358：小幫手寫在磁碟上的每一種紀錄，和 `STATE_FORMAT` 一起釘住（寫檔的函式、決定內容的函式、檔名與格式號） |
 | `unit/local_helper/test_local_helper_presence.py` | ADR-0312 補註（2026-11-24）：小幫手退到背景，什麼時候顯示、叫出或最小化浮出主視窗，按 × 收起或最小化；ADR-0338：原生對話框開著的標記 |
-| `unit/local_helper/test_local_helper_folder_report.py` | ADR-0330：小幫手回報開放名單：內容、壞資料只少那一筆、什麼時候送、修改次數、送失敗不影響輪詢、回報端點 |
+| `unit/local_helper/test_local_helper_folder_report.py` | ADR-0330：小幫手回報開放名單：內容、壞資料只少那一筆、什麼時候送、修改次數、送失敗不影響輪詢、回報端點；能不能上網的回報與舊 Touka 的 404（ADR-0383） |
 | `unit/local_helper/test_local_helper_revoke.py` | ADR-0330 2b：設定頁縮小開放名單：驗章、名稱與路徑都要對上、只會縮小、一次性號碼、主視窗說明 |
 | `unit/local_helper/test_local_helper_bootstrap.py` | ADR-0329：一行指令安裝的雜湊清單、README 那一行與 commit 核對、install.ps1 的安全檢查與冷卻期 |
 | `unit/local_helper/test_local_helper_real_windows.py` | ADR-0312：只在真 Windows 跑：不覆蓋、連結、隱藏屬性、完整搬移與復原；單一實例鎖與叫出主視窗的命名事件（測試用自己的名稱）、開機收起主視窗、× 收起或最小化、叫出、最小化浮出、結束小幫手；ADR-0338：主視窗和系統匣的接線（左鍵、選單只有兩項、從選單結束先叫出再問、對話框開著只問一次、提示與通知、建不起來時的說明、核准視窗不受影響），真的 `tk systray`（Tk 8.6 安靜地建不起來、Tk 9.0 建得起來）、tkinter 真的取的按鈕名稱過得了核對 |
 | `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。`windows_released` 包住每個測試，跑完後由開視窗的那條執行緒回收視窗物件，測試失敗也一樣（留給別的執行緒回收，Tcl 會中止整個 pytest） |
 | `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗；關掉的視窗在測試跑完時就回收 |
-| `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能從主視窗開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
+| `unit/local_helper/test_local_helper_network.py` | ADR-0383：資料夾能不能上網：名單第 2 版與舊檔、關掉的順序、磁碟滿了與重開後還是關、名單壞掉後重新開放還是關、開出來不比視窗寫的寬 |
+| `unit/local_helper/test_local_helper_workspace.py` | ADR-0384：收到整份設定：章、和名單比要做什麼、什麼時候跳視窗、排隊與停收、同意之後回什麼 |
+| `unit/local_helper/test_local_helper_widen.py` | ADR-0384：放寬與打開上網：名單變了就不做、每一步失敗或當機之後還是關的 |
+| `unit/local_helper/test_local_helper_workspace_text.py` | ADR-0384：同意視窗寫什麼：現在與之後、Touka 說給誰用、租約、不能開放的原因 |
+| `unit/local_helper/test_local_helper_workspace_window.py` | ADR-0384：同意視窗與檢查視窗（真 Tk、只在 Windows）：看到最後才按得了、有東西要看就再問一次、做完才放掉位置 |
+| `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能在小幫手開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具看不到 |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
 | `unit/local_helper/test_local_helper_auto_run.py` | ADR-0353 PR 3b、4e：哪些項目算會被你的身分自動執行或載入（git、編輯器與 AI 工具設定、捷徑、和常用指令同名的程式） |
 | `unit/local_helper/test_local_helper_git_files.py` | ADR-0353 PR 4e：哪些資料夾 git 會當成倉庫、哪些設定要列給人看、設定指到哪裡（只比字串，不碰磁碟） |
@@ -444,7 +449,7 @@ tests/
 | `unit/test_local_folder_recheck_security.py` | ADR-0378：專案少了電腦資料夾、對話搬走時馬上收回與停掉；查不到的不停、背景再看；誰能把對話搬進去；小幫手收回時專案一起拿掉；每個會改變「誰能用」的寫入都有登記 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
-| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的、不放路徑、名稱當資料 |
+| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料 |
 | `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
@@ -460,7 +465,7 @@ tests/
 | `unit/local_helper/test_local_helper_acl.py` | ADR-0353 PR 4c-2：權限表與識別碼的位元組怎麼拆、怎麼組 |
 | `unit/local_helper/test_local_helper_cage_boot_windows.py` | ADR-0353 PR 4c-2：啟動的那一行在真的 cmd 上：指令一字不差、和直接交給一個 cmd 同一個意思，位置不對不跑、特殊名稱、UTF-8、輸入內容、同名的程式，與 Python 的補丁（只在 Windows、不用籠子） |
 | `unit/local_helper/test_local_command_windows.py` | ADR-0353 PR 5：看得懂的指令在真的 cmd 上開的就是那個程式、收到的就是那些參數（用小幫手啟動的那一行，不在籠子裡） |
-| `unit/local_helper/test_local_helper_cage_launch.py` | ADR-0353 PR 4c-2：在籠子裡開程式的順序與核對、桌面與 WinSta0 的進出、環境變數（假的系統呼叫） |
+| `unit/local_helper/test_local_helper_cage_launch.py` | ADR-0353 PR 4c-2：在籠子裡開程式的順序與核對、桌面與 WinSta0 的進出、環境變數、能上網與不能上網各給哪些能力（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_launch_windows.py` | ADR-0353 PR 4c-2：開程式用的系統呼叫裡不留痕跡的那些（只在 Windows） |
 | `unit/local_helper/test_local_helper_cage_sweep.py` | ADR-0353 PR 4c-2：找籠子還活著的程式、說得準乾不乾淨（假的系統呼叫） |
 | `unit/local_helper/test_local_helper_cage_sweep_windows.py` | ADR-0353 PR 4c-2：列程序、看具名物件資料夾、只結束測試自己開的子程序（只在 Windows） |
@@ -481,6 +486,7 @@ tests/
 | `lint/test_touka_local_win32_allowlist.py` | ADR-0353 PR 3b：小幫手 `winapi.py` 只能叫白名單上的 Win32 函式與 DLL，也不能用名稱取函式 |
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |
 | `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
+| `integration/test_local_workspace_router_security.py` | ADR-0384：送一整份工作區設定的端點：只有配對的人本人、要當下驗證、每一格都要說、太舊的小幫手收不到、不認得的回報是不確定 |
 | `integration/test_local_folder_souls_router.py` | ADR-0376：給與拿掉靈魂的端點：只有配對的人本人、給要本人驗證、拿掉時停程式、刪除靈魂一起拿掉 |
 | `integration/test_local_run_confirm_security.py` | ADR-0353 PR 6a：確認的端點：小幫手自己的程式核對得過回覆的章、舊的搬移刪除照舊、號碼不齊拒絕 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束；連線日誌不含秘密與帳號名稱 |
