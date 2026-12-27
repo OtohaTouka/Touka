@@ -1544,7 +1544,7 @@ def test_with_nothing_to_do_it_touches_nothing(world: World) -> None:
     assert not (world.folder / CAGE_RUNS_FILE).exists()
 
 
-# --- 能不能上網（ADR-0382）---
+# --- 能不能上網（ADR-0383）---
 
 
 def test_what_was_checked_is_what_it_gets(world: World) -> None:

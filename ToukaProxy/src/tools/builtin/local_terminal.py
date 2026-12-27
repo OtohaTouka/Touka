@@ -95,7 +95,7 @@ APPROVED_IN_HELPER: Final = "The user pressed approve for this command in the lo
 # 人說了「不」：在視窗按了拒絕，或按了停止全部
 _A_NO: Final = frozenset({"run_rejected", "run_stopped"})
 _NOBODY_ANSWERED: Final = "run_no_answer"
-# 審查員以為不能上網才放行的，多帶這一格；小幫手看到其實可以上網就回這個代碼（ADR-0383）
+# 審查員以為不能上網才放行的，多帶這一格；小幫手看到其實可以上網就回這個代碼（ADR-0384）
 OFFLINE_FIELD: Final = "offline"
 OFFLINE_YES: Final = "yes"
 HELPER_SAYS_ONLINE: Final = "run_network_open"

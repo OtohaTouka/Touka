@@ -6,4 +6,4 @@
 - 靈魂和審查員都會知道那個資料夾不能上網。靈魂自己的上網工具不受影響。
 - 需要小幫手 0.19.0（還沒發布）；更舊的小幫手照舊都能上網，設定頁寫「現在看不到能不能上網」，沒有按鈕。
 
-參考：[ADR-0382](../../architecture/adr/0382-internet-access-per-folder.md)
+參考：[ADR-0383](../../architecture/adr/0383-internet-access-per-folder.md)

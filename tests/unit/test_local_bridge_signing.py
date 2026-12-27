@@ -231,7 +231,7 @@ def test_a_revoke_stamp_is_not_an_open_stamp() -> None:
     )
 
 
-# 一整份工作區設定的章（ADR-0383）：固定測資另外手算，和小幫手那份相同
+# 一整份工作區設定的章（ADR-0384）：固定測資另外手算，和小幫手那份相同
 WORKSPACE = {
     "path": "相片/家 2026", "writable": True, "executable": True, "network": False,
     "python": True, "souls": ["小明"],

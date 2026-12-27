@@ -54,7 +54,7 @@ export function runStamp(key: Buffer, { id, args, decision }: Pick<HelperJob, "i
   return stamp(key, { act: "run", by: decision.decided_by, digest: sha256(canonical(args)), job: id, nonce: decision.nonce });
 }
 
-/** 工作區設定的章：路徑、每一格設定、視窗上的靈魂都在 `digest` 裡，看到的就是蓋章的（ADR-0383）。 */
+/** 工作區設定的章：路徑、每一格設定、視窗上的靈魂都在 `digest` 裡，看到的就是蓋章的（ADR-0384）。 */
 export function workspaceStamp(key: Buffer, { id, args, decision }: Pick<HelperJob, "id" | "args" | "decision">): string {
   const digest = sha256(canonical(args));
   return stamp(key, { act: "request_workspace", by: "owner_request", digest, job: id, nonce: decision.nonce, shown: digest });

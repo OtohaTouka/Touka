@@ -142,12 +142,12 @@ def sign_revoke(key: bytes, *, job_id: str, nonce: str, name: str, path: str, ch
 
 
 def args_digest(args: Mapping[str, object]) -> str:
-    """一件 ``run`` 或 ``request_workspace`` 全部內容的指紋（ADR-0353、ADR-0383）。"""
+    """一件 ``run`` 或 ``request_workspace`` 全部內容的指紋（ADR-0353、ADR-0384）。"""
     return hashlib.sha256(_canonical(args)).hexdigest()
 
 
 def sign_workspace(key: bytes, *, job_id: str, nonce: str, digest: str) -> str:
-    """工作區設定的章（ADR-0383）：路徑、每一項設定、靈魂名單都在指紋裡。"""
+    """工作區設定的章（ADR-0384）：路徑、每一項設定、靈魂名單都在指紋裡。"""
     return _sign(
         key,
         {

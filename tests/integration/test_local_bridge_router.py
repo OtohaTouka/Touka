@@ -1036,7 +1036,7 @@ def test_the_full_path_is_not_logged(client: TestClient, caplog: pytest.LogCaptu
     assert "Private Notes" not in caplog.text
 
 
-# --- 哪些資料夾能上網（ADR-0382） ---
+# --- 哪些資料夾能上網（ADR-0383） ---
 
 NETWORK_URL = "/v1/local-bridge/network-report"
 
@@ -1120,7 +1120,7 @@ def test_an_internet_report_touka_cannot_read_is_refused(
 
 
 def test_the_internet_report_always_says_what_is_being_set(client: TestClient) -> None:
-    """沒寫 ``workspace`` 不能當成「沒有在做」（ADR-0383）."""
+    """沒寫 ``workspace`` 不能當成「沒有在做」（ADR-0384）."""
     token = _pair(client)
     report = _network_report()
     del report["workspace"]

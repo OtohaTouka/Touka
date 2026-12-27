@@ -71,7 +71,7 @@ describe('useLocalHelperFolders（ADR-0330）', () => {
         await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(2));
     });
 
-    it('重讀之前就在路上的舊回應：丟掉，不當成新的（ADR-0383）', async () => {
+    it('重讀之前就在路上的舊回應：丟掉，不當成新的（ADR-0384）', async () => {
         const answer: ((body: unknown) => void)[] = [];
         mockFetch.mockImplementation(() => new Promise((resolve) => { answer.push((body) => resolve(reply(body))); }));
         const { result, rerender } = renderHook(({ refresh }) => useLocalHelperFolders(true, refresh), {

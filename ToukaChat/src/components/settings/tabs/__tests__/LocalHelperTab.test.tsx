@@ -179,7 +179,7 @@ describe('LocalHelperTab（ADR-0312）', () => {
         expect(screen.getByText('請小幫手開放資料夾')).toBeDefined();
     });
 
-    describe('新增工作區（ADR-0383）', () => {
+    describe('新增工作區（ADR-0384）', () => {
         const ways = () => [screen.queryByRole('button', { name: '新增工作區' }) !== null, screen.queryByText('請小幫手開放資料夾') !== null];
 
         it.each([

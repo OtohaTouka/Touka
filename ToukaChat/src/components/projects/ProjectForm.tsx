@@ -79,7 +79,7 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
         setEdit(current => ({ ...current, ...next }));
     };
 
-    // 從這裡新增的工作區（ADR-0383）：開放好了自動勾一次，人取消了不勾回去；存檔中先不勾，這次存的沒有它
+    // 從這裡新增的工作區（ADR-0384）：開放好了自動勾一次，人取消了不勾回去；存檔中先不勾，這次存的沒有它
     const work = useLocalWorkspace(read, onReread);
     const [handled, setHandled] = useState<string | null>(null);
     const added = work.own?.state === 'done' ? openFolders(read)?.find((one) => one.id === work.own?.id) : undefined;

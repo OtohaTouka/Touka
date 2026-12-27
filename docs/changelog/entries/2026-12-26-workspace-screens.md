@@ -9,4 +9,4 @@
 - 靈魂的能力只勾了看檔案、沒勾跑程式的，可以跑程式的資料夾會寫「只能看」，不再說用不到。
 - 說明的字一起改了：可以跑程式的資料夾，結束租約只停程式，靈魂還看得到裡面的檔案。
 
-參考：[ADR-0383](../../architecture/adr/0383-workspace-settings-from-touka.md)
+參考：[ADR-0384](../../architecture/adr/0384-workspace-settings-from-touka.md)

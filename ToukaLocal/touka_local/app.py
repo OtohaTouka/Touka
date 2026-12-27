@@ -1060,7 +1060,7 @@ class MainWindow:
             self._say(OPENING_BUSY)
             return
         opener = FolderOpener(self._cages, path, self._scan_options(), starter)
-        # 視窗寫的和開出來的要一樣：之後名單變了，也不會比視窗寫的寬（ADR-0382）
+        # 視窗寫的和開出來的要一樣：之後名單變了，也不會比視窗寫的寬（ADR-0383）
         online = self._grants.opens_online(path)
 
         def look(**progress: Any) -> ScanResult:
@@ -1621,7 +1621,7 @@ class MainWindow:
                 self._approval.tell(text)
 
     def _approve_workspace(self, pending: PendingApproval) -> None:
-        """人按了同意：接著檢查、套用。結果只寫在小幫手這邊（ADR-0383）。"""
+        """人按了同意：接著檢查、套用。結果只寫在小幫手這邊（ADR-0384）。"""
         try:
             request = self._service.approve_workspace(pending.job_id, pending.plan.digest)
         except Refused as exc:

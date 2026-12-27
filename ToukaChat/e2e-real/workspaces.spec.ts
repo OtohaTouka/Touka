@@ -7,7 +7,7 @@ import {
 } from "./lib/fake_helper";
 import { newChatWith, openChat, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
 
-// 從 Touka 設定電腦上的工作區（ADR-0383）：畫面上選好、小幫手只跳一個視窗問要不要、同意了才算。
+// 從 Touka 設定電腦上的工作區（ADR-0384）：畫面上選好、小幫手只跳一個視窗問要不要、同意了才算。
 // 小幫手是假的，資料夾不是任何人電腦上的位置；名稱也別和其他檔的專案用的一樣，不然視窗會多列那個專案。
 const place = (name: string) => `Z:\\E2E\\${name}`;
 const folder = (name: string, executable = true, writable = true) => ({ name, path: place(name), writable, usable: true, executable });

@@ -1,10 +1,10 @@
 """開放名單（ADR-0312）：使用者在這台電腦上開放了哪些資料夾，每次使用都重新核對。
 
-ADR-0353 PR 3b 起多一種「可以跑程式」：只能在小幫手的視窗開放（主視窗，或 ADR-0383 的同意視窗），
+ADR-0353 PR 3b 起多一種「可以跑程式」：只能在小幫手的視窗開放（主視窗，或 ADR-0384 的同意視窗），
 檔案工具只能看（``find``、``usable`` 要說 ``look`` 才找得到，決定 6 的修訂），Touka 與主視窗收回時
 整筆拿掉，並記成曾經可以跑程式。
 4b 起每一個配一個籠子，籠子的紀錄和名單在同一個檔、一次寫完；開放與收回的順序在 ``cages.py``。
-ADR-0382 起每一個另外記能不能上網；打開只有 ``widen`` 與 ``cages.py`` 的 ``open_executable``。
+ADR-0383 起每一個另外記能不能上網；打開只有 ``widen`` 與 ``cages.py`` 的 ``open_executable``。
 """
 
 from __future__ import annotations
@@ -89,13 +89,13 @@ class Grant:
     writable: bool
     # 可以跑程式（ADR-0353 PR 3b）：一定可以改；只能由人在小幫手的視窗開，收回就整筆拿掉
     executable: bool = False
-    # 裡面的程式能不能上網（ADR-0382）：只有可以跑程式的才有意義，別的一律是 False
+    # 裡面的程式能不能上網（ADR-0383）：只有可以跑程式的才有意義，別的一律是 False
     network: bool = False
 
 
 @dataclass(frozen=True)
 class Seen:
-    """視窗畫出來那一刻，名單上這個位置是什麼樣子（ADR-0383）；套用時要還是一樣。"""
+    """視窗畫出來那一刻，名單上這個位置是什麼樣子（ADR-0384）；套用時要還是一樣。"""
 
     grant: Grant | None
     # 現在用的籠子
@@ -301,7 +301,7 @@ class GrantBook:
         self.save_again()
 
     def _closed(self, path: str) -> bool:
-        """有「關掉上網」的記號（ADR-0382）：名單沒存進去、壞掉、換回舊的，都還是關著。
+        """有「關掉上網」的記號（ADR-0383）：名單沒存進去、壞掉、換回舊的，都還是關著。
 
         看不出來、還沒補回去的也算關著。
         """
@@ -429,7 +429,7 @@ class GrantBook:
         scan: ScanResult | None = None,
         asked: Seen | None = None,
     ) -> Grant:
-        """開放一個資料夾（只能看或可以改）。``asked`` 是確認視窗畫的那一刻（ADR-0383）。"""
+        """開放一個資料夾（只能看或可以改）。``asked`` 是確認視窗畫的那一刻（ADR-0384）。"""
         with self._lock:
             normalized = self.check_can_add(path)
             self._check_same(asked, normalized)
@@ -453,7 +453,7 @@ class GrantBook:
                 self._exec_records.forget_covered(path)
 
     def widen(self, asked: Seen, scan: ScanResult | None = None) -> Grant:
-        """人在確認視窗按了同意：一般的改成可以改，可以跑程式的打開上網（ADR-0383）。
+        """人在確認視窗按了同意：一般的改成可以改，可以跑程式的打開上網（ADR-0384）。
 
         沒有別的輸入能決定變寬哪一種。名單和視窗畫的不一樣就什麼都不做，也不停程式。
         """
@@ -482,7 +482,7 @@ class GrantBook:
 
         「關掉上網」的記號壓過名單檔，所以先拿掉記號才存；拿掉之前，名單檔要已經寫著不能上網，或者
         還沒有這一筆（那時當機，記號會不見，但也沒有開放）。看不出有沒有記號就不動它。名單換到一半、
-        記號又補不回去的例外，寫在 ADR-0383 的限制。
+        記號又補不回去的例外，寫在 ADR-0384 的限制。
         """
         records = self._exec_records
         if self._list_unsaved:
@@ -540,7 +540,7 @@ class GrantBook:
                 raise Refused("io_error") from exc
 
     def opens_online(self, path: str) -> bool:
-        """現在把這裡開放成可以跑程式，之後能不能上網（ADR-0382）。
+        """現在把這裡開放成可以跑程式，之後能不能上網（ADR-0383）。
 
         原本就是的照那一筆；第一次的可以，除非還有關掉的記號（名單檔壞掉、換回舊的）。
         """
