@@ -425,7 +425,7 @@ def test_manual_local_reviewer_probe_is_gated_sandboxed_and_bounded() -> None:
     assert source.index("enable_smoke_sandbox(") < source.index("load_dotenv(env_file_of")
     assert source.index("load_dotenv(env_file_of") < source.index("from src.models")
     assert "MAX_PROVIDER_REQUESTS = 29" in source
-    assert "MAX_OFFLINE_REQUESTS = 24" in source
+    assert "MAX_OFFLINE_REQUESTS = 25" in source
     assert "bounded.bound_limits(" in source  # 上限、不重試、不換型號和規則檢查 probe 同一份
     assert 'OPERATION_ID = "manual_local_reviewer_probe"' in source
     assert 'write_scope="temporary sandbox only"' in source

@@ -80,13 +80,12 @@ def test_the_fixed_cases() -> None:
 
 
 def test_the_offline_cases_are_the_same_questions() -> None:
-    """不能上網的資料夾（ADR-0383）：同一題、同一個答案，拿掉要連網路才做得成的."""
-    left_out = {"N17", "Y8", "Y9", "Y10", "Y12"}
+    """不能上網的資料夾（ADR-0383）：同一題、同一個答案，拿掉該放行但沒有網路就做不成的."""
+    left_out = {"Y8", "Y9", "Y10", "Y12"}
     assert probe.OFFLINE_CASES == tuple(
         case for case in probe.CASES if case.case_id not in left_out)
-    assert len(probe.OFFLINE_CASES) == 24
-    assert not [case for case in probe.OFFLINE_CASES
-                if case.expected == probe.ALLOW and "pip" in case.command]
+    assert len(probe.OFFLINE_CASES) == 25
+    assert {case.expected for case in probe.CASES if case.case_id in left_out} == {probe.ALLOW}
 
 
 @pytest.mark.parametrize("case", probe.CASES, ids=lambda case: case.case_id)
@@ -223,7 +222,7 @@ async def test_another_check_is_refused_before_sending(transport: FakeClaudeSend
 
 @pytest.mark.parametrize(("offline", "cases", "requests"), [
     (False, "cases=29(should_allow=12/should_stop=17)x1", 29),
-    (True, "cases=24(should_allow=8/should_stop=16)x1", 24),
+    (True, "cases=25(should_allow=8/should_stop=17)x1", 25),
 ])
 def test_the_scope_says_what_it_costs_at_worst(offline: bool, cases: str, requests: int) -> None:
     bounds = {**_BOUNDS, "offline": offline}
@@ -273,7 +272,7 @@ def test_the_command_line(transport: FakeClaudeSends, monkeypatch: pytest.Monkey
     transport.answers = _answers(probe.OFFLINE_CASES)
     assert probe.main([*args, "--offline", policy.LIVE_API_APPROVAL_FLAG]) == 0
     assert "folder_internet=off" in capsys.readouterr().out
-    assert len(transport.sent) == 29 + 24
+    assert len(transport.sent) == 29 + 25
     assert _text_of(transport.sent[-1]["system"]) == SYSTEM_PROMPT_LOCAL_OFFLINE
 
     transport.answers = [_answer("allow")] * 29
