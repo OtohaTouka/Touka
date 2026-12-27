@@ -86,10 +86,12 @@ async function lookAt(page: Page, info: TestInfo, step: string, at: string): Pro
   await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(message(page, at).last()).toBeVisible();
+  await expect(message(page, at).last()).toBeInViewport();
   await shot(page, info, `${step}-dark-phone-375`);
   await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(message(page, at).last()).toBeVisible();
+  // 換寬度會整頁重新掛上，清單先停在最頂端、過一下才捲到最後一則：側欄回來了、最後一則在畫面裡，才算換好
+  await expect(page.getByRole("button", { name: "無痕對話" })).toBeVisible();
+  await expect(message(page, at).last()).toBeInViewport();
 }
 
 test("再說一句、重新產生、修改重送、切回另一條再說：每次只送這一則，模型看得到整條分支", async ({ page }, info) => {
