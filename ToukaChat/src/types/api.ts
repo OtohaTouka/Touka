@@ -14312,6 +14312,26 @@ export interface components {
             leftovers_removed: number;
         };
         /**
+         * MessagePatch
+         * @description 一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動.
+         */
+        MessagePatch: {
+            /** Put */
+            put?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Links */
+            links?: {
+                [key: string]: components["schemas"]["NodeLinks"];
+            };
+            /** Removed */
+            removed?: string[];
+            /** Currentid */
+            currentId: string | null;
+        };
+        /**
          * ModelHealthRequest
          * @description 用於驗證模型可用性的請求
          */
@@ -14493,6 +14513,16 @@ export interface components {
             code: string;
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * NodeLinks
+         * @description 一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）.
+         */
+        NodeLinks: {
+            /** Parentid */
+            parentId: string | null;
+            /** Childrenids */
+            childrenIds: string[];
         };
         /**
          * OAuthKeyRotationPhase
@@ -15506,9 +15536,10 @@ export interface components {
             /** Title */
             title: string;
             /** Messages */
-            messages: {
+            messages?: {
                 [key: string]: unknown;
-            };
+            } | null;
+            message_patch?: components["schemas"]["MessagePatch"] | null;
             /** Updatedat */
             updatedAt: number;
             /** Is Home */

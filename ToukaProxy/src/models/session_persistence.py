@@ -71,6 +71,22 @@ class SessionChanges(PersistenceModel):
         return self
 
 
+class NodeLinks(PersistenceModel):
+    """一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）."""
+
+    parentId: str | None
+    childrenIds: list[str]
+
+
+class MessagePatch(PersistenceModel):
+    """一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動."""
+
+    put: dict[str, dict[str, Any]] = Field(default_factory=dict)  # 新的、改過的：整則
+    links: dict[str, NodeLinks] = Field(default_factory=dict)  # 只有接法變了的
+    removed: list[str] = Field(default_factory=list)
+    currentId: str | None
+
+
 class SessionDocument(PersistenceModel):
     """公開讀取投影；完整的既存欄位，不包括內部 owner 或授權物件。"""
 

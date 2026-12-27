@@ -573,7 +573,7 @@ async def _persist_assistant_turn(
 ) -> bool:
     """伺服器端把完成的 assistant 回覆接進 session 樹（照 heartbeat 既有範式）。
 
-    前端若全程連線，onDone 會再以富樹（含 steps）整棵覆寫——順序為本函式先寫、
+    前端若全程連線，onDone 會再以富版（含 steps）覆寫這一則——順序為本函式先寫、
     前端後寫，最終以前端富版為準；前端從未接回時本寫入即最終結果（ADR-0081）。
 
     人類身分只供授權與 CAS，不作為 agent_id；既有 owner 不能被回覆保存改寫。

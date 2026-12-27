@@ -1,0 +1,47 @@
+{
+  "_note": "ADR-0387：前端 diffTree(base, next) 要等於 patch，後端 apply_patch(base, patch) 要等於 next；兩邊讀同一份",
+  "cases": [
+    {
+      "name": "接一則新的：上一則只送接法，照片不再送一次",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "看", "attachment": {"type": "image", "url": "data:image/png;base64,AAAA"}}}, "currentId": "u"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "看", "attachment": {"type": "image", "url": "data:image/png;base64,AAAA"}}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "好"}}, "currentId": "a"},
+      "patch": {"put": {"a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "好"}}, "links": {"u": {"parentId": null, "childrenIds": ["a"]}}, "removed": [], "currentId": "a"}
+    },
+    {
+      "name": "什麼都沒變：空的",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "u"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "u"},
+      "patch": {"put": {}, "links": {}, "removed": [], "currentId": "u"}
+    },
+    {
+      "name": "原地改字、少一個欄位：整則換掉",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "舊", "generationStopped": true}}, "currentId": "a"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "新"}}, "currentId": "a"},
+      "patch": {"put": {"a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "新"}}, "links": {}, "removed": [], "currentId": "a"}
+    },
+    {
+      "name": "切分支：只有目前位置變",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a", "b"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "一"}, "b": {"id": "b", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "二"}}, "currentId": "b"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a", "b"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "一"}, "b": {"id": "b", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "二"}}, "currentId": "a"},
+      "patch": {"put": {}, "links": {}, "removed": [], "currentId": "a"}
+    },
+    {
+      "name": "刪掉一則和它底下的：上一則只送接法",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": ["u2"], "role": "assistant", "content": "一"}, "u2": {"id": "u2", "parentId": "a", "childrenIds": [], "role": "user", "content": "再來"}}, "currentId": "u2"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "u"},
+      "patch": {"put": {}, "links": {"u": {"parentId": null, "childrenIds": []}}, "removed": ["a", "u2"], "currentId": "u"}
+    },
+    {
+      "name": "較早的拿掉，後面那則成了第一則：只送它的接法",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": ["u2"], "role": "assistant", "content": "一"}, "u2": {"id": "u2", "parentId": "a", "childrenIds": ["a2"], "role": "user", "content": "再來"}, "a2": {"id": "a2", "parentId": "u2", "childrenIds": [], "role": "assistant", "content": "二"}}, "currentId": "a2"},
+      "next": {"messages": {"u2": {"id": "u2", "parentId": null, "childrenIds": ["a2"], "role": "user", "content": "再來"}, "a2": {"id": "a2", "parentId": "u2", "childrenIds": [], "role": "assistant", "content": "二"}}, "currentId": "a2"},
+      "patch": {"put": {}, "links": {"u2": {"parentId": null, "childrenIds": ["a2"]}}, "removed": ["u", "a"], "currentId": "a2"}
+    },
+    {
+      "name": "全部刪掉",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "u"},
+      "next": {"messages": {}, "currentId": null},
+      "patch": {"put": {}, "links": {}, "removed": ["u"], "currentId": null}
+    }
+  ]
+}
