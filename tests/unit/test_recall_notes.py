@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from memory_server import factual
-from memory_server.models.source_ref import SourceKind, SourceRef
+from memory_server.models.source_ref import SourceKind, SourceRef, content_fingerprint
 from memory_server.services import manager
 from memory_server.utils import memory_worker
 from src.services import recall_index, recall_notes, recall_service
+from src.utils import recall_select
 from src.utils.session_scope import channel_session_id
 
 from tests.support.conversation_search import conversation_db as conversation_db
@@ -44,9 +46,10 @@ CATS = tuple(
     node(f"c{n}", "user", f"小滿今天第 {n} 次把杯子推下桌", T0 + n * DAY) for n in range(47))
 
 
-def source(session_id: str, message_id: str = "u1") -> SourceRef:
+def source(session_id: str, message_id: str = "u1", said: str = "早安") -> SourceRef:
+    """``said``：靈魂記下的那時候，那一則寫的是什麼."""
     return SourceRef(kind=SourceKind.CONVERSATION, session_id=session_id, message_id=message_id,
-                     captured_at=1, content_sha256="0" * 64)
+                     captured_at=1, content_sha256=content_fingerprint(said))
 
 
 def remember(db, text: str, *sources: SourceRef, at: int = T0, who=A, flags=None):
@@ -102,6 +105,26 @@ async def test_the_cat_he_mentions_all_the_time(conversation_db):
     assert f"| 你記下的] {CAT}" in block
 
 
+async def test_what_matters_comes_first(conversation_db):
+    """記下的當成他說的那樣看重：過敏排在前面，不會被更早記的小事擠掉."""
+    await _his_talk(conversation_db)
+    for n, text in enumerate(("他喜歡吃蝦子", "他說蝦子很貴，今天沒買", NOTED)):
+        remember(conversation_db, text, source("his"), at=T0 + n * DAY)
+    noted = [row for row in (await say(DINNER)).splitlines() if "| 你記下的]" in row]
+    assert len(noted) == 2
+    assert noted[0].endswith(NOTED)
+
+
+async def test_how_rare_a_word_is_counts_everything_it_noted(conversation_db, monkeypatch):
+    """少見度拿這個靈魂記下的每一件算，不是只算對到的."""
+    monkeypatch.setattr(recall_select, "FEW", 1)
+    for text in (NOTED, "他喜歡靠窗的座位", "他在學日文", "他每週三要加班"):
+        remember(conversation_db, text)
+    weights, found = recall_notes._matching(A, recall_select.plan(DINNER))
+    assert len(found) == 1
+    assert weights.live == {"蝦子": math.log(1 + 4)}
+
+
 async def test_a_note_that_does_not_match_stays_out(conversation_db):
     await _his_talk(conversation_db)
     remember(conversation_db, NOTED, source("his"))
@@ -153,27 +176,30 @@ async def test_not_twice_and_never_as_an_instruction(conversation_db):
 # --- 誰的（最要緊） ---
 
 
-CASES = {
-    "his own talk": ("his", "u1", True),
-    "his talk, nobody knows who sent it": ("his", "old", False),
-    "another owner's talk": ("theirs", "u1", False),
-    "the talk without an owner": ("home", "u1", False),
-    "a message another owner sent in his talk": ("his", "guest", False),
-    "a talk that is gone": ("gone", "u1", False),
-    "no source": (None, None, False),
+GUEST = "我不吃蝦子"
+CASES = {  # 來源：（哪段對話, 哪一則, 記下的時候那一則寫的字）；共同擁有時他看不看得到
+    "his own talk": (("his", "u1"), True),
+    "his message, the words are not what he sent": (("his", "u1", "我怕蝦子"), False),
+    "his talk, nobody knows who sent it": (("his", "old", "嗨"), False),
+    "another owner's talk": (("theirs", "u1"), False),
+    "the talk without an owner": (("home", "u1"), False),
+    "a message another owner sent in his talk": (("his", "guest", GUEST), False),
+    "words another owner sent in his talk, changed": (("his", "guest", "早安"), False),
+    "a talk that is gone": (("gone", "u1"), False),
+    "no source": (None, False),
 }
 
 
 @pytest.mark.parametrize("case", CASES)
 async def test_shared_soul_only_what_came_from_him(conversation_db, scope_db, case):
     """共同擁有的靈魂：只有來源確定是他的才放；只有一位擁有者時，不知道是誰的也算他的."""
-    session, message, shown = CASES[case]
+    came_from, shown = CASES[case]
     await _his_talk(conversation_db, extra=[node("old", "user", "嗨", T0 + 1),
-                                            node("guest", "user", "我不吃蝦子", T0 + 2)])
-    await conversation_db.execute(*sent("his", "guest", OTHER, "我不吃蝦子"))
+                                            node("guest", "user", GUEST, T0 + 2)])
+    await conversation_db.execute(*sent("his", "guest", OTHER, GUEST))
     await _his_talk(conversation_db, "theirs", owner=OTHER)
     await _his_talk(conversation_db, "home", owner=None)
-    remember(conversation_db, NOTED, *([source(session, message)] if session else []))
+    remember(conversation_db, NOTED, *([source(*came_from)] if came_from else []))
     assert (NOTED in await say(DINNER)) == ("another owner" not in case)  # 只有他一位擁有者
     scope_db.users[1].owned_agents = [A.agent_id]
     assert (NOTED in await say(DINNER)) == shown
@@ -219,12 +245,15 @@ async def test_a_note_rewritten_too_many_times_is_not_his(conversation_db, scope
 
 
 async def test_sns_and_group_talks_are_never_brought_up(conversation_db):
-    """社群、還沒確認範圍的對話裡記下的，只有一位擁有者也不放；頻道刪掉以後也一樣."""
-    channel = channel_session_id("sns", A.agent_id, "discord", "1")
-    remember(conversation_db, NOTED, source(channel))
+    """社群（含舊的共享頻道）、還沒確認範圍的對話裡記下的，只有一位擁有者也不放；刪掉以後也一樣."""
+    channels = (channel_session_id("sns", A.agent_id, "discord", "1"), "sns_discord_1",
+                "pulse_channel_default")
+    for number, channel in enumerate(channels):
+        remember(conversation_db, f"{NOTED}（{number}）", source(channel))
     await _his_talk(conversation_db)
-    assert await say(DINNER) == ""  # 頻道那一列不在
-    await _his_talk(conversation_db, channel, owner=None)
+    assert await say(DINNER) == ""  # 那幾個頻道都不在
+    for channel in channels:
+        await _his_talk(conversation_db, channel, owner=None)
     await _his_talk(conversation_db, "old", marker=0)
     remember(conversation_db, NOTED + "。", source("old"))
     assert await say(DINNER) == ""
@@ -291,7 +320,7 @@ async def test_without_the_notes_the_rest_is_still_there(conversation_db, monkey
 
     def late(*_args):
         if how == "broken":
-            raise OSError("disk")
+            raise OSError("秘密內容")
         time.sleep(1.5)
         return None, {}
 
@@ -302,7 +331,10 @@ async def test_without_the_notes_the_rest_is_still_there(conversation_db, monkey
     assert time.perf_counter() - began < 1.4
     assert ALLERGY in block
     assert NOTED not in block
-    assert "Recall left out the soul's own notes" in caplog.text
+    kind = "OSError" if how == "broken" else "TimeoutError"
+    left = [one.getMessage() for one in caplog.records if one.levelname in ("WARNING", "ERROR")]
+    assert left == [f"Recall left out the soul's own notes: {kind}"]  # 只有一行，不含內容
+    assert "秘密內容" not in caplog.text
     assert "以前提過「小滿」47 次" in await say("小滿好嗎", wait=False)
 
 
@@ -326,9 +358,16 @@ async def test_an_older_memory_file_gives_nothing(conversation_db, monkeypatch):
     assert await say(DINNER) == ""
 
 
-async def test_he_asks_about_it(conversation_db):
-    """問以前的事：記下的照樣放，放整段."""
+async def test_a_long_note_is_cut_around_what_he_said(conversation_db):
+    """平常放 120 字、問以前的事時放 600 字；都是對到的那一段，不是從頭切."""
     await _his_talk(conversation_db)
-    remember(conversation_db, NOTED + "，" + "醫生說要隨身帶藥，" * 20, source("his"))
-    block = await say("你還記得我對什麼過敏嗎", person=ME)
-    assert block.count("醫生說要隨身帶藥") > 10
+    before = "".join(f"第{n:03}次去看海" for n in range(100))  # 800 字
+    after = "".join(f"第{n:03}次去爬山" for n in range(100))
+    remember(conversation_db, f"{before}。{NOTED}。{after}", source("his"))
+    for asked, size in ((DINNER, 120), ("之前說的蝦子過敏是怎麼回事？", 600)):
+        (row,) = [one for one in (await say(asked)).splitlines() if "| 你記下的]" in one]
+        head, _, text = row.partition("] ")[2].partition("…")
+        assert head == before[:20]
+        assert NOTED in text
+        assert text.endswith("…")
+        assert len(text) == size + 1

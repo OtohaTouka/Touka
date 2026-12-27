@@ -108,15 +108,27 @@ async def bring_up(
 
 
 async def _until[T](end: float, work: Coroutine[Any, Any, T]) -> T:
-    """等到 ``end`` 就不等了：查到一半的 SQL 要跑完才取消得掉，資料庫鎖住時不能讓他陪著等."""
-    task = spawn_logged(work, name="recall-ask")
+    """等到 ``end`` 就不等了：查到一半的 SQL 要跑完才取消得掉，資料庫鎖住時不能讓他陪著等.
+
+    出錯照樣丟給呼叫的地方，由它記一行；不讓 ``spawn_logged`` 看到，它會連例外的內容一起記。
+    """
+
+    async def outcome() -> T | Exception:
+        try:
+            return await work
+        except Exception as exc:
+            return exc
+
+    task = spawn_logged(outcome(), name="recall-ask")
     try:
         await asyncio.wait({task}, timeout=(end - get_monotonic_ms()) / 1000)
     finally:
         task.cancel()
     if not task.done():
         raise TimeoutError
-    return task.result()
+    if isinstance(result := task.result(), Exception):
+        raise result
+    return result
 
 
 async def _find(
@@ -270,8 +282,9 @@ def _name(text: str) -> str:
 
 
 def _title(talk: Talk, project: str | None) -> str:
-    """對話名稱；屬於某個專案、又不是他現在這個的，前面寫是哪個專案."""
-    of = f"專案「{_name(talk.project)}」的" if talk.project_id not in (None, project) else ""
+    """對話名稱；屬於某個專案、又不是他現在這個的，前面寫是哪個專案（可能同名，所以寫「另一個」）."""
+    far = talk.project_id not in (None, project)
+    of = f"{'另一個' * bool(project)}專案「{_name(talk.project)}」的" if far else ""
     return f"{of}對話「{_name(talk.title)}」"
 
 

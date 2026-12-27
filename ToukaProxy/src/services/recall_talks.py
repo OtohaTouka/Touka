@@ -59,6 +59,7 @@ _SESSION: Final = (
     "SELECT s.id, s.title, s.messages, s.owner_user_id, s.session_scope_version, "
     "p.id AS project_id, p.name AS project FROM user_sessions s "
     "LEFT JOIN projects p ON p.id = s.project_id AND p.id != ? "
+    "AND (p.owner_user_id IS NULL OR p.owner_user_id = ?) "  # 別人的專案他看不到，當成沒有專案
     "WHERE s.id = ? AND s.agent_id IN (?, ?)"
 )
 _IN_PROJECT: Final = "SELECT id FROM user_sessions WHERE project_id = ?"
@@ -128,7 +129,7 @@ class Talk:
     title: str
     lines: tuple[Line, ...]
     moved: Moved
-    project_id: str | None = None  # 現在屬於哪個專案；專案刪掉以後就是沒有
+    project_id: str | None = None  # 現在屬於他看得到的哪個專案；專案刪掉以後就是沒有
     project: str = ""  # 專案現在的名稱
 
 
@@ -154,7 +155,8 @@ async def may_bring_up(
     """靈魂記下的事（編號 → 每一版的來源）裡，能放給這個人看的：每一版的每一個來源都要能放.
 
     來源要是能放給他看的對話，而且叫它記的那一則不是別人親手送的。分不出是誰的（沒有來源、那段對話
-    已經刪掉、那一則沒有送出紀錄），和主人不明的對話一樣，這個靈魂沒有別的擁有者才放。
+    已經刪掉、那一則沒有送出紀錄、記的時候字已經不是他送出的），和主人不明的對話一樣，這個靈魂沒有別的
+    擁有者才放。
     """
     refuse_during_restore()
     told = [sources for versions in notes.values() for sources in versions]
@@ -169,7 +171,10 @@ async def may_bring_up(
         key = source["session_id"]
         if key in gone:
             return viewer.owns(None) and not (is_sns_channel(key) or is_retired_session(key))
-        author, _ = authors.get(key, {}).get(base_message_id(source["message_id"]), (None, None))
+        node_id = base_message_id(source["message_id"])
+        author, words = authors.get(key, {}).get(node_id, (None, None))
+        if author == viewer.person and words != source["content_sha256"]:
+            author = None  # 他送出以後字被改過：和決定 6 一樣，分不出是誰說的
         return key in talks and viewer.owns(author)
 
     return {
@@ -206,7 +211,8 @@ async def read_talk(
     refuse_during_restore()
     async with get_async_db() as db:
         agents = soul_session_agents(viewer.soul)
-        cursor = await db.execute(_SESSION, (PLACEHOLDER_PROJECT_ID, session_id, *agents))
+        asked = (PLACEHOLDER_PROJECT_ID, viewer.person, session_id, *agents)
+        cursor = await db.execute(_SESSION, asked)
         row = await cursor.fetchone()
         if row is None or not viewer.may_see(dict(row)):
             return None
