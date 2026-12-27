@@ -11,6 +11,8 @@ from src.protocols.mcp.oauth.keyring import OAuthKey, OAuthKeyRing
 from src.protocols.mcp.oauth.registration import OAuthRegistrationKey
 from src.protocols.mcp.oauth.store import OAuthSqliteStore
 
+from tests.support.workers import ended, running, take
+
 
 def _key_value() -> str:
     encoded = base64.urlsafe_b64encode(bytes(reversed(range(32)))).decode().rstrip("=")
@@ -44,10 +46,6 @@ def _dcr_worker(database, key_value, worker_id, ready, release, results) -> None
     asyncio.run(run())
 
 
-async def _queue_get(queue):
-    return await asyncio.to_thread(queue.get, True, 15.0)
-
-
 async def test_dcr_lease_has_one_network_winner_across_spawned_workers(tmp_path):
     database = tmp_path / "mcp_oauth.sqlite3"
     store = OAuthSqliteStore(
@@ -73,17 +71,11 @@ async def test_dcr_lease_has_one_network_winner_across_spawned_workers(tmp_path)
         )
         for worker_id in ("worker-a", "worker-b")
     ]
-    for worker in workers:
-        worker.start()
-    assert {await _queue_get(ready), await _queue_get(ready)} == {
-        "worker-a",
-        "worker-b",
-    }
-    release.set()
-    outcomes = [await _queue_get(results), await _queue_get(results)]
-    for worker in workers:
-        await asyncio.to_thread(worker.join, 15.0)
-        assert not worker.is_alive()
-        assert worker.exitcode == 0
+    with running(workers, release):
+        assert {await take(ready), await take(ready)} == {"worker-a", "worker-b"}
+        release.set()
+        outcomes = [await take(results), await take(results)]
+        for worker in workers:
+            await ended(worker)
 
     assert sum(won for _worker, won in outcomes) == 1
