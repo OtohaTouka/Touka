@@ -9,7 +9,8 @@ import contextlib
 import copy
 import json
 import logging
-from collections.abc import AsyncGenerator, Mapping
+import uuid
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -50,7 +51,20 @@ from src.services.turn_checkpoints import (
     forget_interrupted_turn,
     turn_checkpoint,
 )
-from src.utils.async_db import SessionPersistenceError, SessionSnapshot, session_service
+from src.services.turn_records import (
+    AWAITED_GENERATION_KEY,
+    TURN_RECORDS_KEY,
+    TurnRecorder,
+    close_records,
+    seal_records,
+    start_records,
+)
+from src.utils.async_db import (
+    SessionPersistenceError,
+    SessionSnapshot,
+    session_generation,
+    session_service,
+)
 from src.utils.away_permit import away_turn
 from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
@@ -284,6 +298,7 @@ async def _pump_ui_stream(
     execution: AgentIdentity | None = None,
     turn_files: TurnFilesTracker = NO_TURN_FILES,
     checkpoint: TurnCheckpoint = NO_CHECKPOINT,
+    records: TurnRecorder | None = None,
 ) -> None:
     """明示 UI 契約：固定基底、獨立生成/保存終態.
 
@@ -295,7 +310,7 @@ async def _pump_ui_stream(
     turn = _UiTurn(session_id, stream_id, model_name, requester, admission, execution, checkpoint)
     snapshot: SessionSnapshot | None = None
     full_content = ""
-    tool_steps = ToolStepCollector()
+    tool_steps = ToolStepCollector(records)
     # 基底與 scope 都驗過才開始生成；之後的失敗後端存失敗那則，之前的照舊回不確定
     generating = settling = False
     generation = "completed"
@@ -358,6 +373,7 @@ async def _pump_ui_stream(
         await checkpoint.end_abruptly(ending, full_content, tool_steps)
         raise
     finally:
+        seal_records(tool_steps)
         await _close_generator(gen)
 
 
@@ -383,6 +399,7 @@ async def _settle_failed(
     """失敗、停止或系統結束的收尾：送卡片、存檔、最後送終態；中途出錯也一定送終態."""
     persistence: SaveResult | None = None
     try:
+        await _close_records(turn, steps)
         await _send_turn_files(
             turn_files, turn.session_id, turn.stream_id, steps, started=generating,
             ending=generation,
@@ -406,6 +423,7 @@ async def _finish_completed_turn(
     turn_files: TurnFilesTracker,
 ) -> None:
     """生成正常結束：送卡片、存文字版、登記剪裁、送終態；沒存成也刪存檔點."""
+    await _close_records(turn, steps)
     await _send_turn_files(
         turn_files, turn.session_id, turn.stream_id, steps, started=True, ending="done"
     )
@@ -470,6 +488,15 @@ async def _failed_persistence(
     return _failed_generation(turn.admission) if isinstance(result, FailedResult) else result
 
 
+async def _close_records(turn: _UiTurn, steps: ToolStepCollector) -> None:
+    """等這一輪的完整紀錄寫完（ADR-0382）；沒寫成的提示送給畫面，也跟著這則存下."""
+    event = await close_records(steps)
+    if event is not None:
+        await stream_buffer_service.append(
+            turn.session_id, sse_line(event), stream_id=turn.stream_id
+        )
+
+
 async def _send_turn_files(
     tracker: TurnFilesTracker,
     session_id: str,
@@ -527,6 +554,7 @@ def _extract_delta_text(line: str) -> str:
 async def _persist_assistant_turn(
     session_id: str, content: str, model_name: str, identity: AgentIdentity,
     *, check_access: bool = True, node_fields: dict[str, Any] | None = None,
+    reply_id: str | None = None,
 ) -> bool:
     """伺服器端把完成的 assistant 回覆接進 session 樹（照 heartbeat 既有範式）。
 
@@ -546,7 +574,7 @@ async def _persist_assistant_turn(
         logger.warning("⚠️ [Resumable] %s cannot write %s; skip.", identity.agent_id, session_id)
         return False
     tree = TreeMessageManager.append_node(
-        session["messages"], "assistant", content, name=model_name
+        session["messages"], "assistant", content, name=model_name, reply_id=reply_id
     )
     if node_fields:  # 工具步驟、小提示、停止旗標（ADR-0322 PR 2b）
         TreeMessageManager.add_new_fields(tree, tree["currentId"], node_fields)
@@ -568,8 +596,10 @@ async def _legacy_write_authorized(context: dict[str, Any], session_id: str) -> 
     identity = context.get("identity")
     if not isinstance(identity, AgentIdentity):
         return True
+    generation = session_generation(session_id)  # 先看再查：查的時候剛好建立也對得上
     session = await session_service.get_session_by_id(session_id)
     if not session:
+        context[AWAITED_GENERATION_KEY] = generation + 1  # 完整紀錄等它建立（ADR-0382）
         return not session_id.startswith("touka.")
     return can_access_session(identity, session.get("agent_id"), session.get("owner_user_id"))
 
@@ -680,14 +710,19 @@ async def _pump_stream_to_buffer(
     incognito: bool = False,
     persist: bool = True,
     check_access: bool = False,
-    context: Mapping[str, Any] | None = None,
+    context: dict[str, Any] | None = None,
 ) -> None:
     """producer：抽乾 handler 串流寫入緩衝；正常完成則先持久化再標記終態。
 
     與 HTTP 連線完全解耦——client 斷線只取消訂閱者，本協程續跑（ADR-0081）。
     """
     full_content = ""
-    tool_steps = ToolStepCollector()
+    reply_id = str(uuid.uuid4())
+    # 不寫回對話的（沒有身分、無痕、沒有綁定）也不記
+    kept_in = session_id if identity and persist and not incognito else None
+    tool_steps = ToolStepCollector(
+        start_records({} if context is None else context, kept_in, reply_id)
+    )
     try:
         async with contextlib.aclosing(gen):
             async for chunk in gen:
@@ -702,6 +737,8 @@ async def _pump_stream_to_buffer(
         logger.exception("🔥 [Resumable] Producer failed for %s", session_id)
         await stream_buffer_service.finish(session_id, "error")
         return
+    finally:
+        seal_records(tool_steps)
 
     # 模型失敗：節點標出錯、結尾的失敗句不存進文字（ADR-0323）；群聊靠成員的出錯記號，不標整輪
     failed = (
@@ -712,6 +749,7 @@ async def _pump_stream_to_buffer(
         kept = full_content.rstrip()
         if isinstance(failure, str) and failure and kept.endswith(failure):
             full_content = kept[: -len(failure)].rstrip()
+    await close_records(tool_steps)
     # 拿掉失敗句後，落在它裡面的工具位置收到結尾（chat-readability A2）
     node_fields = tool_steps.node_fields(text_length=utf16_len(full_content))
     if failed:
@@ -722,7 +760,7 @@ async def _pump_stream_to_buffer(
         try:
             persisted = await _persist_assistant_turn(
                 session_id, full_content, model_name, identity, check_access=check_access,
-                node_fields=node_fields,
+                node_fields=node_fields, reply_id=reply_id,
             )
         except Exception:
             logger.exception("🔥 [Resumable] Persistence failed for %s", session_id)
@@ -949,6 +987,7 @@ async def dispatch_request(
                 turn_checkpoint(
                     session_id, admission.assistant_node_id, entry, token=checkpoint_token
                 ),
+                context.get(TURN_RECORDS_KEY),
             ),
             name=f"ui-stream-pump:{session_id}",
         )

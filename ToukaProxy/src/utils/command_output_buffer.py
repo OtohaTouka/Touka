@@ -16,6 +16,8 @@ SAVED_HEAD_BYTES: Final = 1024 * 1024  # 超過時保留的開頭；其餘留給
 LIVE_INTERVAL_SECONDS: Final = 0.5
 LIVE_MAX_CHARS: Final = 8 * 1024
 TRUNCATED: Final = "…(truncated)…\n"
+OMITTED_NOTE: Final = "\n…[{omitted} bytes omitted]…\n"
+SKIPPED_NOTE: Final = "…({skipped} characters skipped)…\n"
 _MAX_CHAR_BYTES: Final = 4
 _PIECE_BYTES: Final = 64 * 1024  # 結尾併成這麼大一段：一次只來一個字的輸出，不會留下幾百萬個小物件
 
@@ -72,7 +74,7 @@ class CommandOutput:
         head, tail = bytes(self._head), b"".join(self._tail)
         tail = tail[_char_start(tail, max(0, len(tail) - self._tail_limit())) :]
         omitted = self.total_bytes - len(head) - len(tail)
-        marker = f"\n…[{omitted} bytes omitted]…\n".encode() if omitted else b""
+        marker = OMITTED_NOTE.format(omitted=omitted).encode() if omitted else b""
         return head + marker + tail, omitted
 
     def text(self) -> str:
@@ -110,4 +112,4 @@ class LiveOutput:
         """取出要送的；略過的部分寫明多少."""
         skipped, text = self._added - len(self._text), self._text
         self._text, self._added, self._sent_at = "", 0, now
-        return f"…({skipped} characters skipped)…\n{text}" if skipped else text
+        return SKIPPED_NOTE.format(skipped=skipped) + text if skipped else text

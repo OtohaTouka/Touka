@@ -13,7 +13,7 @@ from src.middleware.layers.monitor import turn_session_id
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.session_persistence import FailedResult
-from src.routers.models import list_all_models
+from src.routers.models import Viewer, list_all_models
 from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import project_requester, require_authenticated
 from src.services.auto_reviewer import BreakerScope
@@ -24,8 +24,10 @@ from src.services.model_manager import model_manager
 from src.services.project_place import REQUESTED_PROJECT
 from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
+from src.services.turn_records import start_records
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
+    SessionBinding,
     SessionPersistenceError,
     canonical_agent_id,
     session_service,
@@ -105,6 +107,24 @@ def _apply_chat_request_context(
     ctx["mcp_dispatcher"] = request.mcp_dispatcher
 
 
+async def usable_binding(identity: AgentIdentity, session_id: str) -> SessionBinding | None:
+    """這個人能用的對話綁誰、是誰的；不能用 → 403，不存在 → None，讀不到 → 不放行（ADR-0377）.
+
+    聊天與上傳共用。舊前綴的寫法是同一個靈魂：正規化再比。
+    """
+    try:
+        bound = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if bound is None:
+        return None
+    soul = canonical_agent_id(AgentIdentity(agent_id=bound.agent_id)) if bound.agent_id else None
+    if not _can_access_session(identity, soul, bound.owner_user_id):
+        logger.warning("Refused a conversation %s cannot use", identity.agent_id)
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return bound
+
+
 async def _authorize_request_session(
     request: OpenAIChatRequest | AnthropicRequest, ctx: PipelineContext, identity: AgentIdentity
 ) -> None:
@@ -120,17 +140,9 @@ async def _authorize_request_session(
     ctx[LOCAL_TALK_KEY] = LocalTalk(session_id or "", Whose.UNSAVED)
     if session_id is None:
         return
-    try:
-        bound = await session_service.session_binding(session_id)
-    except SessionPersistenceError:
-        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    bound = await usable_binding(identity, session_id)
     if bound is None:
         return
-    # 舊前綴的寫法是同一個靈魂：正規化再比
-    soul = canonical_agent_id(AgentIdentity(agent_id=bound.agent_id)) if bound.agent_id else None
-    if not _can_access_session(identity, soul, bound.owner_user_id):
-        logger.warning("Refused a turn in a conversation %s cannot use", identity.agent_id)
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     whose = Whose.OWN if bound.owner_user_id == ctx.get("human_principal_id") else Whose.OTHER
     ctx[LOCAL_TALK_KEY] = LocalTalk(session_id, whose if bound.owner_user_id else Whose.NOBODY)
 
@@ -217,6 +229,8 @@ async def _authorize_ui_persistence(
             )
         # 記憶來源：這輪已保存的 user 節點（dispatcher 開始生成前會再驗它已保存）；無痕不記
         ctx["source_message_id"] = admission.user_parent_id
+        # 完整紀錄（ADR-0382）
+        start_records(ctx, request.session_id, admission.assistant_node_id)
         # 持久模式的檢查都過了：換靈魂後的第一輪，任務清單照這一輪的靈魂用這段對話（ADR-0343）
         ctx["ui_persistent_turn"] = True
         talk = ctx.get(LOCAL_TALK_KEY)
@@ -276,9 +290,9 @@ async def proxy_chat_completions(
 
 
 @router.get("/models")
-async def proxy_models_list(_fast_request: Request) -> Any:
+async def proxy_models_list(viewer: Viewer) -> Any:
     """OpenAI compatibility endpoint for listing models.
 
     Mounted at /v1/models.
     """
-    return await list_all_models()
+    return await list_all_models(viewer)

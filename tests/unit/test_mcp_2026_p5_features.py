@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,6 +14,7 @@ import pytest
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from src.models.identity import AgentIdentity
+from src.protocols import manager as manager_module
 from src.protocols.manager import ProtocolManager
 from src.protocols.mcp.canonical import McpRequestContext
 from src.protocols.mcp.catalog import McpPaginationError, validate_resource_uri
@@ -504,6 +506,56 @@ async def test_external_prompt_is_strictly_typed_and_always_untrusted():
     assert result.injection_flagged is True
     assert result.messages[0].content.type == "text"
     assert session.calls == [("review", {"topic": "security"})]
+
+
+@pytest.mark.asyncio
+async def test_external_content_is_checked_outside_the_event_loop(monkeypatch):
+    """設定頁讀的資源與提示可以很長：檢查在執行緒裡跑，別的工作不用等."""
+    ran_on: list[int] = []
+    for name in ("adapt_read_resource_result", "adapt_get_prompt_result"):
+        real = getattr(manager_module, name)
+
+        def adapt(result: Any, *, real: Any = real, **kwargs: Any) -> Any:
+            ran_on.append(threading.get_ident())
+            return real(result, **kwargs)
+
+        monkeypatch.setattr(manager_module, name, adapt)
+    read = await _manager(_ResourceSession()).read_server_resource(
+        "srv", "touka-resource://catalog/readme", request_context=_context()
+    )
+    prompt = await _manager(_PromptSession()).get_server_prompt(
+        "srv", "review", {"topic": "security"}, request_context=_context()
+    )
+    assert len(ran_on) == 2
+    assert threading.get_ident() not in ran_on
+    assert read.source_protocol_version == prompt.source_protocol_version == "2026-07-28"
+
+
+@pytest.mark.asyncio
+async def test_a_change_notice_during_the_check_is_kept(monkeypatch):
+    """檢查在執行緒裡跑時，伺服器可能又說資源變了：讀到的已經不是最新的，標記要留著."""
+    stale = {"resources"}
+    before_the_check: list[set[str]] = []
+    real = manager_module.adapt_read_resource_result
+
+    def adapt(result: Any, **kwargs: Any) -> Any:
+        before_the_check.append(set(stale))
+        stale.add("resources")
+        return real(result, **kwargs)
+
+    async def watched(uris: Any) -> None:
+        del uris
+
+    monkeypatch.setattr(manager_module, "adapt_read_resource_result", adapt)
+    manager = _manager(_ResourceSession())
+    manager._subscription_supervisors[manager.handle_key_for("srv", _context())] = SimpleNamespace(
+        mark_fresh=stale.discard, replace_resource_subscriptions=watched
+    )
+    await manager.read_server_resource(
+        "srv", "touka-resource://catalog/readme", request_context=_context()
+    )
+    assert before_the_check == [set()]
+    assert stale == {"resources"}
 
 
 @pytest.mark.asyncio

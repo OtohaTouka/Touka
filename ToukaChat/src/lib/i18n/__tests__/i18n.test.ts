@@ -21,8 +21,8 @@ describe("i18n (react-i18next) setup", () => {
   });
   it.each(["zh-TW", "en"])("defines every reliability message without fallback in %s", lng => {
     for (const key of ["chat.persistence.pending", "chat.persistence.unknown", "chat.persistence.failed",
-      "chat.persistence.recheck", "chat.persistence.retry", "hooks.use_session_actions.incognito_split_export_only",
-      "hooks.use_session_actions.split_exported_save_unconfirmed", "settings.general_tab.toast_import_partial"]) {
+      "chat.persistence.recheck", "chat.persistence.retry", "chat.split.incognito", "chat.split.unsaved",
+      "settings.general_tab.toast_import_partial"]) {
       expect(i18n.getResource(lng, "translation", key), key).toEqual(expect.any(String));
       expect(i18n.getResource(lng, "translation", key), key).not.toBe("");
     }

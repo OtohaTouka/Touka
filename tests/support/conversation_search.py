@@ -74,6 +74,7 @@ class ConversationDB:
     manager: MemoryManager
     statements: list[str] = field(default_factory=list)
     legacy_reads: list[str] = field(default_factory=list)
+    legacy_rows: list[list[str]] = field(default_factory=list)  # message ids per read
 
     async def ui(
         self,
@@ -167,7 +168,9 @@ async def conversation_db(
 
     def observed_legacy_query(store: LegacyStore, *args: Any, **kwargs: Any) -> Any:
         fixture.legacy_reads.append(store.db_path)
-        return original_legacy_query(store, *args, **kwargs)
+        page = original_legacy_query(store, *args, **kwargs)
+        fixture.legacy_rows.append([row.message_id for row in page.rows])
+        return page
 
     monkeypatch.setattr(LegacyStore, "query_messages", observed_legacy_query)
     binder = getattr(resource_manager, "bind_ui_conversation_reader", None)

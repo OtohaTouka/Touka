@@ -17,7 +17,6 @@ from fastapi import APIRouter, Depends, Header, Query, Request  # noqa: TC002
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
-from memory_server.services.manager import VaultPathRefusedError
 from memory_server.services.mission_manager import (
     DISPATCH_AGENT_ID,
     ConversationKeyError,
@@ -25,7 +24,6 @@ from memory_server.services.mission_manager import (
     MissionManager,
     is_valid_conversation_key,
 )
-from memory_server.tools import get_manager
 from memory_server.utils.no_follow import LinkRefusedError
 from memory_server.utils.zone_paths import ZoneSegmentError
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
@@ -289,14 +287,6 @@ async def _check_project_root(caller: AgentIdentity, root_path: str | None) -> N
             detail_override=_ROOT_CHECK_UNFINISHED if problem == SCAN_LIMIT else _ROOT_REFUSED,
             reason=problem,
         )
-
-
-class LegacyExportRequest(BaseModel):
-    """舊式對話匯出請求模型。"""
-
-    agent_id: AgentIdentity  # Identity SSOT
-    filename: str
-    json_content: list[dict]
 
 
 # Pydantic schema for parsing requests
@@ -969,38 +959,6 @@ async def delete_session(
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
     return {"status": "success", "session_id": session_id}
-
-
-@router.post("/sessions/legacy/export")
-async def export_legacy(
-    req: LegacyExportRequest,
-    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
-) -> dict[str, Any]:
-    """把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-
-    ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-    """
-    if not _can_access_session(identity, req.agent_id.agent_id):
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    try:
-        archived = await asyncio.to_thread(
-            get_manager().get_legacy_sync_service().archive_payload,
-            req.agent_id,
-            req.json_content,
-            req.filename,
-        )
-    except VaultPathRefusedError as e:
-        # 只有代理人的對話能存進舊對話庫；一般模型的 ID（如 ollama/llama3:8b）不能當資料夾名
-        logger.warning("Legacy export refused: %r has no legacy folder", req.agent_id.agent_id)
-        raise ToukaException(ErrorCode.VALIDATION_ERROR) from e
-    except Exception as e:
-        logger.exception("Failed to export legacy chat")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    if not archived:
-        # 沒有可歸檔的訊息：不能回成功，否則前端會把這段當作已存好而剪掉
-        raise ToukaException(ErrorCode.VALIDATION_ERROR)
-    logger.info("Archived %d legacy messages for %s", archived, req.agent_id.agent_id)
-    return {"status": "success", "archived": archived}
 
 
 # --- Projects Endpoints ---

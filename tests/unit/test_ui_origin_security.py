@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from src.config import Settings
+from src.config import MAX_REQUEST_BODY_BYTES, Settings
 from src.core.exceptions import ToukaException
 from src.main import app
 from src.middleware.ui_origin_cors import UiOriginCORSMiddleware
@@ -250,6 +250,22 @@ def test_cors_answers_the_ui_port(origin):
     assert preflight.headers.get("access-control-allow-credentials") == "true"
     assert simple.headers.get("access-control-allow-origin") == origin
     assert "X-New-Auth-Token" in simple.headers.get("access-control-expose-headers", "")
+
+
+@pytest.mark.parametrize(
+    ("origin", "readable"), [("http://localhost:3001", True), (OTHER_PORT, False)]
+)
+def test_the_page_can_read_that_its_request_was_too_large(origin, readable):
+    """太大的 413 也帶放行標頭：沒有的話網頁只看得到「連線異常」，不知道要切分（ADR-0264）."""
+    with policy(DEFAULT), TestClient(app) as client:
+        response = client.post(
+            "/v1/ui/sessions",
+            content=b"{}",
+            headers={"Origin": origin, "Content-Length": str(MAX_REQUEST_BODY_BYTES + 1)},
+        )
+    assert response.status_code == 413
+    allowed = response.headers.get("access-control-allow-origin")
+    assert allowed == (origin if readable else None)
 
 
 @pytest.mark.parametrize(

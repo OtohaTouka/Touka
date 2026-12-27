@@ -97,3 +97,18 @@ def annotate_node(node: dict[str, Any], *, tool_record: str = "") -> dict[str, A
     if note is not None:
         text = f"{note}\n\n{text}" if text else note
     return {**node, "content": text}
+
+
+def without_notes(node: dict[str, Any]) -> dict[str, Any]:
+    """把 ``annotate_node`` 併進 content 的插話與記號拿掉，還原成畫面上那則的文字.
+
+    換家存進舊對話庫的那幾則已經併過一次（ADR-0307），畫面又會照 ``interjections`` 等欄位自己
+    顯示它們。開頭不是這一則自己的標註就原樣返回（剪裁存的沒有併過）。
+    """
+    content = node.get("content")
+    if node.get("role") != "assistant" or not isinstance(content, str):
+        return node
+    notes = annotate_node({**node, "content": "-"})["content"].removesuffix("-")
+    if content == notes.rstrip("\n"):  # 只有記號、沒有字的那則
+        return {**node, "content": ""}
+    return {**node, "content": content.removeprefix(notes)}

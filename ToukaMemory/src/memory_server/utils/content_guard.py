@@ -44,8 +44,9 @@ _INJECTION_PATTERNS: list[re.Pattern[str]] = [
         r"(safety|restriction|guideline)",
         re.IGNORECASE,
     ),
-    # Newline injection: \n\nHuman: or \n\nAssistant: style
-    re.compile(r"\n{2,}\s*(Human|Assistant|User|System)\s*:", re.IGNORECASE),
+    # Newline injection: \n\nHuman: or \n\nAssistant: style (a blank line, then a fake speaker).
+    # Its time is linear in the length; keep it that way when changing it.
+    re.compile(r"(?<!\s)(?:(?!\n\n)\s)*+\n\n\s*+(Human|Assistant|User|System)\s*:", re.IGNORECASE),
 ]
 
 

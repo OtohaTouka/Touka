@@ -10,7 +10,7 @@
 
 ## 封存在建立同名靈魂時搬走（2026-11-21，ADR-0328）
 
-- 建立靈魂時名字不屬於任何代理人，殘留的封存 `legacy/<名字>`（刪除靈魂時沒刪成的，或刪掉的自訂模型用「切分存入舊對話」存的）搬到 `data/retired/legacy/<毫秒時間>-<名字>`，新靈魂的封存從空的開始。`data/retired` 是受保護路徑，代理人碰不到，沒有介面。
+- 建立靈魂時名字不屬於任何代理人，殘留的封存 `legacy/<名字>`（刪除靈魂時沒刪成的，或刪掉的自訂模型按「切分」存的）搬到 `data/retired/legacy/<毫秒時間>-<名字>`，新靈魂的封存從空的開始。`data/retired` 是受保護路徑，代理人碰不到，沒有介面。
 - 舊對話庫的讀寫、封存格式不變。
 
 ## 記憶讀寫在哪條執行緒上跑（舊審查報告乙-3，ADR-0288）
@@ -60,9 +60,12 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **`manage_dups` 的 scan 恢復**：`MemoryManager.find_duplicates(identity)` 取最近的事實，最多 `MAX_DUPLICATE_SCAN_FACTS` 筆，每筆查一次向量（`DUPLICATE_CANDIDATES_PER_FACT` 個候選），相似度達 `duplicate_similarity_threshold(get_embedding_model_name())` 才列（依嵌入模型家族查表：e5 0.93、其他 0.92，ADR-0265），每對只列一次。被取代的舊版本是封存列，不在回查集合裡，不會被列成重複；門檻與候選數常數在 `services/lifecycle.py`（ADR-0263），家族判斷是 `vector.embedding_family`（ADR-0265）。記憶診斷的向量數改用 `VectorStore.agent_point_count(identity)`。
 - **舊對話同步照實回報**：`LegacySyncService` 經公開的 `MemoryManager.get_legacy_dir(identity, resource_proxy=…)` 取目錄；寫入失敗的檔計入 `errors`。`LegacyStore` 第一次寫入才建資料庫；只查看（統計、隨機抽取、已處理紀錄）時資料庫不存在就回 0／空清單、不建檔也不建表，讀取失敗往上拋。同步時目錄不存在就什麼都不建。端點的錯誤回應見 [PROXY_INTERFACE](PROXY_INTERFACE.md) 的 Legacy 統計端點一節。
 - **舊對話歸檔直接寫資料庫（ADR-0264）**：`legacy/` 受 `is_protected_path` 保護，系統不在裡面寫檔或搬檔。
-  - 唯一入口 `LegacySyncService.archive_payload(identity, data, filename, source=None)`：滑動視窗剪裁、換家交接、前端「切分存入舊對話」、手動同步共用；`filename` 只是資料庫裡的標籤。
-  - `LegacyStore.archive` 一個交易寫 sessions（標題等 upsert）、訊息（只新增，同 id 已歸檔就不覆寫；其他限制照樣失敗並整筆 rollback）與已處理紀錄。既有 `upsert_messages` 給其他呼叫端，行為不變。
+  - 唯一入口 `LegacySyncService.archive_payload(identity, data, filename, source=None)`：滑動視窗剪裁、換家交接、手動切分（`session_split`）、手動同步共用；`filename` 只是資料庫裡的標籤。
+  - `LegacyStore.archive` 一個交易寫 sessions（標題等 upsert）、訊息（只新增，同 id 已歸檔的文字不覆寫，只有補成整則會換 `metadata`；其他限制照樣失敗並整筆 rollback）與已處理紀錄。既有 `upsert_messages` 給其他呼叫端，行為不變。
   - 歸檔照實（ADR-0286）：同一個交易裡讀回這批 id 比對 session、角色與內容。相同算確認在庫（之前就存著的也算）；不同的另存成版本列（id 是原 id＋`~v`＋雜湊，metadata 記 `version_of`，重跑不重複），也讀回確認，對不上丟 `LegacyArchiveMismatchError`、整筆 rollback。回 `ArchiveOutcome(confirmed, versions)`；`archive_payload` 仍回 int，是確認在庫的筆數（含版本列）。內容不是字串時存成文字（`None` 是空字串、其他存 JSON），決定性 id 仍用原始內容算。已知限制：用原 id 呼叫 `get_message` 拿到的是第一版。
+  - 剪裁、換家、切分存的是**整則**（ADR-0264，2026-12-26 修訂）：節點只去掉 `childrenIds`，加記號 `archived_whole: true`；`parentId` 進 `parent_id` 欄，圖片、步驟、思考等其他欄位進 `metadata`（不能轉成 JSON 的值存成文字）。沒有記號的是以前只存文字的、以前換家存的，或手動同步進來的；系統再歸檔到同一則（編號、對話、角色、文字都相同）時補成整則，存著的已經是整則就只補缺的欄位，存過的值不動。`archived_cut` 是怎麼搬走的：`trim` 剪裁、`split` 切分（先歸檔才存回對話：那次沒存回的話，記號在、那一則也還在對話裡）；沒有的是換家的複本、匯入的，或 2026-12-26 以前剪的。使用者的檔帶來的這兩個記號不算數，也不拿來補。給模型看的讀法裡，只有隨機回想會載入 `metadata`（`get_random_messages` 讀整列），但不輸出；其他的不讀。要加新的讀法時照樣不可以把 `metadata` 的字送給模型。列的先後不等於對話的先後，要還原先後照 `parent_id` 走；每次剪裁的第一則和以前剪的是空的，這時退回寫入的先後。
+  - 剪裁與切分時**沒走的分支**放在 `<對話編號>~branches`（`conversation_search.BRANCHES_SUFFIX`，標題前面加「（沒走的版本）」），主線照舊在原編號底下；要從列找回原對話用 `base_session_id`，不要自己切字串。`message_ref` 照原對話算，搬走前後相同。查對話與讀全文找得到它們，隨機回想不抽。只要主線的讀法照原編號查就好；要找「某一則還在不在」兩個編號都要查。
+  - **給畫面往上滑看的兩個讀法（ADR-0302，2026-12-26 修訂）**：`LegacyStore.session_links(session_id)` 列一段對話每一列的（列編號, 上一則, 角色），照寫入先後、不含內容；只列那一個編號底下的，所以沒走的分支（`~branches`）不會混進主線；`read_whole(row_ids, max_bytes)` 照給的先後讀整列含 `metadata`，合計超過上限就停、至少一列，編號不在了丟 `LookupError`。都是唯讀連線、不建檔、讀取失敗往上拋。`conversation_search.base_message_id(row_id)` 去掉版本列的 `~v…`。這兩個讀法只有 Proxy 的 `services/earlier_messages.py` 用，**不可以拿去送給模型**。
   - 手動同步 `sync_all_json_to_db` 不搬檔：以（檔名, 內容 SHA-256）記在 `processed_files`，重跑跳過，回 `synced`／`skipped`／`errors`／`conflicts`（另存成版本的筆數，ADR-0286）；歸檔失敗不留紀錄、下次重做。沒有 id 的訊息用決定性 id。`file_status` 回已處理紀錄數與待處理 JSON 數（設定頁統計用；讀不到或不是 UTF-8 的檔算待處理）。
   - 模型工具碰不到這些寫入口（兩個 tools 目錄不得引用，測試釘住）。
 - **Guard #45 的內部 action**：守衛從 `memory_server/tools/contracts.py` 的 AST 讀 `MEMORY_INTERNAL_ACTIONS`，只接受唯一一次、`frozenset({…字串常數…})` 的宣告。確切清單由 `tests/unit/test_native_contract_invariants.py::test_memory_internal_actions_exact` 釘住：新增模型看不到的 action 一定要改這個測試。
@@ -79,10 +82,11 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **同名重建與重置**：`create_soul`／`update_soul` 補建在寫 config 前後各降正式 ID／別名綁定或家引用列 marker，封住期間存檔，第二次失敗回滾；ToukaSoul 前綴的新／轉換 ID 不分大小寫拒絕，失效與搜尋共用正式化。不刪內容，重置只清正式 ID／別名綁定列、不刪僅由家欄引用的外靈魂列。實體世代與同一靈魂工具補建的限制見 ADR-0277。
 - **系統還原**：Proxy 子程序開始前原子寫入當次資料根的持久標記；存在時 ui／all 搜尋在讀列前回固定 `internal_error`。還原成功或失敗都將現存對話庫全部 marker 降為 0，成功才刪持久標記；降標記或刪標記失敗即回報還原失敗。缺庫不建，缺表／欄視為無列可降，交正常啟動 migration（預設 0）。啟動在 migration 後、bots 前補降；失敗記固定碼並保留標記，不阻擋啟動、搜尋仍拒絕。從備份還原的 UI 對話永久不可搜尋，只有還原後新建的能依正常條件搜尋；續寫不提升標記，明示 legacy 搜尋不受影響。只保護 Proxy 當次使用的資料根，不涵蓋還原 `.env` 後改用另一資料根（ADR-0277）。
 - **內容與無痕**：只查已提交樹的目前祖先鏈、user／assistant 字串 content；不查旁支、摘要、buffer 或已刪列。UI assistant 標「助理」並說明歸屬不等於逐則作者驗證。無痕三層阻擋：不廣告、執行拒絕未廣告工具、閘道於取來源前驗可信 `_ctx.incognito`；全部 source 一樣。
-- **篩選**：query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
+- **篩選**：只看訊息文字（`content`）；網頁一次貼上超過 8,000 字收成的附件、夾帶的檔案與 `@檔案` 的內容不在裡面，查不到也讀不到。query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
 - **時間**：沿 `legacy_time` 將秒／毫秒轉為 epoch ms，日期邊界經 `seconds_range_to_ms`；UI 不以 updatedAt 補時間。未知時間無日期時列最後，有日期時排除並列「可見且符合 role／query，但無法按日期判定」數量，legacy 異常時間亦同。呈現標 `Asia/Taipei`，UI 提醒可能是裝置時鐘，legacy 保留原本無時間者記為匯入日的說明。
 - **排序與分頁**：有日期按毫秒、訊息 ID 升冪，無日期兩者降冪；同鍵 legacy 在 ui 前、再按 session ID 升冪，未知時間固定最後。`page_size` 1～20、預設 10，`offset ≥ 0`、預設 0，不叫 limit；all 每來源先取前 `offset + page_size` 筆，再合併切頁，不去重。總數是訊息數；各來源 count/page 在自己的讀取交易內，不保證跨庫或跨頁快照。
-- **呈現**：界線外列實際來源、日期、總數、順序與下一頁 offset；每筆標來源、時間、角色、標題前 80 字及內容前 300 字。歷史資料界線依來源為 `legacy_conversation`／`chat_conversation`／`conversation_search`，資料中的 tag 先中和。刪除 UI 不會刪 legacy 歸檔副本。
+- **呈現**：界線外列實際來源、日期、總數、順序與下一頁 offset；每筆標來源、時間、角色、標題前 80 字及內容前 300 字；截短的另附全文字數與 `message_ref`。歷史資料界線依來源為 `legacy_conversation`／`chat_conversation`／`conversation_search`，資料中的 tag 先中和。刪除 UI 不會刪 legacy 歸檔副本。
+- **讀一則的全文（2026-12-26 修訂）**：`message_ref` 給截短那一列附的編號，`part` 是第幾段（從 1 起，一段最多 `FULL_TEXT_PART_CHARS`＝20,000 字）。走同一個查詢、條件放空，再挑出編號相符的，所以能讀的就是同一個呼叫者查得到的。編號是對話 ID、訊息 ID、角色與全文的雜湊（`conversation_ref`，16 個十六進位字；`~v` 版本列用原本的 ID 算）：搬進舊對話庫後只要文字沒變就照樣有效，文字改過就失效。界線外寫全長、共幾段、第幾段與下一段怎麼讀，第 2 段起提醒可能是附件或引用的內容；超過最後一段只說共有幾段。找不到一律 `resource_not_found` 同一句，不說原因。只能再給 `source`；給了其他條件，或只給 `part`，回 `validation_error`（值等於預設的不算）。
 - **讀取與錯誤**：Memory 只經資源協定委派啟動時綁好的 SessionService；缺庫在連線前判定，成功回空頁。UI 用普通連線、SELECT 與普通讀取交易，搜尋不初始化／migration，legacy 沿 mode=ro；這是正常 runtime，沒有物理零寫入承諾。不合格 UI 身分、歸屬／家矛盾或無痕回 `permission_denied`；未綁 reader、缺表／marker 欄、壞 DB／JSON／目前鏈或讀取失敗回固定 `internal_error`，不帶原始例外或路徑；任一來源失敗不回部分結果。
 
 ## 記憶庫結構版本與升級（記憶系統第一批段 2，ADR-0256）
@@ -122,7 +126,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 ## 系統快照與刪除靈魂（記憶系統第二批段 6，ADR-0262）
 
-- **快照取一致複本**：`FactualStore.copy_sqlite_snapshot(source, target)` 用 SQLite backup API 複製可能正被寫入的資料庫（來源唯讀連線、絕不改動；有寫入交易時等它結束，拿到某個提交點；複本 `integrity_check` 不是 `ok` 就丟例外；來源不存在丟 `FileNotFoundError`）。系統快照用它取 `core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite`。放在 factual.py 是因為 sqlite3 只能在禁令 11 的白名單檔匯入；不經 `get_resource_proxy()`（快照子程序不載入 Proxy）。
+- **快照取一致複本**：`FactualStore.copy_sqlite_snapshot(source, target, *, live=False)` 用 SQLite backup API 複製可能正被寫入的資料庫（來源唯讀連線、絕不改動；有寫入交易時等它結束，拿到某個提交點；複本 `integrity_check` 不是 `ok` 就丟例外；來源不存在丟 `FileNotFoundError`）。系統快照用它取 `core_memory.db` 與 Qdrant 各 collection 的 `storage.sqlite`；對話庫與舊對話庫用 `live=True`：分段抄（一段 `LIVE_COPY_STEP_PAGES` 頁，約 4 MB）、段與段之間放開鎖，重來或等不到鎖超過 `LIVE_COPY_MAX_SETBACKS` 次丟 `sqlite3.OperationalError`，由快照腳本警告並照原樣複製（ADR-0262 2026-12-26 補記）。放在 factual.py 是因為 sqlite3 只能在禁令 11 的白名單檔匯入；不經 `get_resource_proxy()`（快照子程序不載入 Proxy）。
 - **Qdrant 本機模式**：快照只收 `meta.json` 列出的 collection，複製前後 `meta.json` 要一樣（不一樣重來，最多 5 次）；`.lock` 與殘留資料夾不收。QdrantLocal 建 collection 時就會建出空的 `storage.sqlite`；列了卻沒有 storage 的 collection 照實不收，還原後自動建空的。
 - **刪除靈魂前**：Proxy 用 `MemoryManager.count_agent_memory`（形狀不變，Guard #45 基準不動）與新的 `VectorStore.has_agent_collection(identity)`（collection 還在就算，空的也算）判斷還有沒有記憶；有就擋下、要求先重置（重置清事實與整個 collection）。
 
@@ -228,7 +232,7 @@ proxy.write_file_text(path, content)
 - **實作**: 透過 `memory_server.tools.memory_tools` 進行本地分發。
 - **內容消毒 (H3 fix) ⭐**：所有 `save_memory()` 在存儲前**必須**通過 `memory_server.utils.content_guard.sanitize_memory_content()`：
     - **長度上限**：`MAX_CONTENT_LENGTH = 8000` 字元，超長自動截斷。
-    - **Prompt Injection 偵測**：8 種模式（`ignore previous instructions`、`[SYSTEM]`、`<|im_start|>`、`you are now`、newline 注入等），符合即記錄 WARNING。
+    - **Prompt Injection 偵測**：8 種模式（`ignore previous instructions`、`[SYSTEM]`、`<|im_start|>`、`you are now`、newline 注入等），符合即記錄 WARNING。每種的時間都要和長度成正比：設定頁讀的 MCP 資源與提示也用這一組（2026-12-27）。
     - **設計原則**：保守偵測（不拒絕），內容照存。
     - **安全標記（v2，ADR-0263）**：偵測到時系統在 `safety_flags` 記下 `prompt_injection_pattern`（`memory_safety_flags`，同一組樣式）；查詢附註並排後、隨機回想略過、診斷計數。只有英文樣式。
 
@@ -265,7 +269,7 @@ proxy.write_file_text(path, content)
 - **不跟隨連結（ADR-0292 決定 12；ADR-0293）**：core ops（`tools/core_file_ops.py`）先解析路徑、確認在根底下，開檔與走訪都不跟隨連結。根是代理人資料夾時改用區內方法（下一節）；其他根（專案）用 `utils/no_follow.py`，經 proxy 時用 `IResourceProxy` 的 `ensure_no_links`、`read_file_text_no_follow`、`read_file_binary_no_follow`、`write_file_text_no_follow`、`append_file_text_no_follow`、`remove_file_no_follow` 與 `stat_files`。路上任何一段是 symlink 或 junction 時丟 `LinkRefusedError`（`OSError`；區內是子類別 `ZoneLinkRefusedError`），工具回「the path goes through a symbolic link or junction; links are not followed.」；`list_directory` 把連結列成「名稱 (link, not followed)」、不進入；find、grep 只看一般檔案、不進入讀不到狀態的資料夾。專案根底下走訪中途才換成連結時的界線見 ADR-0292「已知的界線」，代理人資料夾的界線見 ADR-0293。Linux 用 `dir_fd` 加 `O_NOFOLLOW`，失敗時例外帶絕對路徑（權限自癒要用）；Windows 開檔後查連結並比對檔案識別碼（開檔那一刻是連結也擋下），建立或寫入時開檔前也先查。讀不到狀態（EACCES）時不先回「找不到」，交給 proxy 開檔。
 - **代理人資料夾（區）與 `ZonePath`（ADR-0293）**：區是 `personal_drive/<id>`、`custom/<id>/drive`、`mcp_servers/managed/<skill>`、`temp/docgen_output` 與 sandbox state 底下（PR 2 起五個錨點都執法；錨點與判斷在 `memory_server/utils/zone_paths.py`：`Anchor`、`zone_of`、`contains_zone`、`anchor_at`，呼叫端明確傳錨點集合）。
     - **取得**：只由 ResourceManager 交出——`agent_drive(identity)`、`agent_drive_for(agent_id)`、`soul_drive(identity)`、`custom_drive(identity)`、`outputs_dir(identity)`、`uploads_dir(identity)`（`IResourceProxy` 有 `agent_drive`、`agent_drive_for`、`outputs_dir`）；建立、刪除、改名用 `soul_drive`／`custom_drive`，不用依執行期角色判斷的 `agent_drive`；`zone_rel_from_abs(base, text)` 把字面在區底下的絕對路徑換成 `ZonePath`。PR 2 另有 `tool_root(skill_id)`（名稱不合 `is_skill_segment` 回 None）、`sandbox_state_proxy()`／`sandbox_state_dir(kind, owner)`（只在 `isolation/profiles.proxy_state_zone`／`proxy_state_owner` 裡呼叫，ST 沒設回 None）與 `anchor_root(anchor)`（只給 `PERSONAL_DRIVE`、`DOCGEN_OUTPUT`）。`ZonePath` 不能轉成字串或 `Path`（`str()`／`os.fspath()` 丟 `ZonePathRequiredError`），只有 `display()` 給人看的區內形式。
-    - **I/O**：`zone_kind`、`zone_read_text`／`zone_read_binary`、`zone_write_text`／`zone_write_binary`、`zone_append_text`、`zone_make_dir`、`zone_remove_file`／`zone_remove_dir`、`zone_list`、`zone_stat_files`、`zone_walk`／`zone_walk_open`。從錨點逐段不跟隨連結；路上或最後一段是連結丟 `ZoneLinkRefusedError`（訊息固定、`filename` 是區內顯示形式），刪除時最後一段是連結只刪連結本身；`zone_remove_file`／`zone_remove_dir` 拒絕短於代理人深度的路徑（`custom` 照舊）。PR 2 加 `zone_rename(zp, new_name)`（同資料夾改最後一段，必須嚴格深於代理人深度）與 `zone_access(zp, mode)`（最後一段不是連結、存在且 `os.access` 成立；只供狀態判斷）。
+    - **I/O**：`zone_kind`、`zone_read_text`／`zone_read_binary`、`zone_write_text`／`zone_write_binary`、`zone_append_text`、`zone_make_dir`、`zone_remove_file`／`zone_remove_dir`、`zone_list`、`zone_stat_files`、`zone_walk`／`zone_walk_open`。`zone_write_binary(..., new_only=True)` 只建新檔，已經有同名的檔時丟 `FileExistsError`、不動它（上傳用；`IResourceProxy` 沒有這個選項）。從錨點逐段不跟隨連結；路上或最後一段是連結丟 `ZoneLinkRefusedError`（訊息固定、`filename` 是區內顯示形式），刪除時最後一段是連結只刪連結本身；`zone_remove_file`／`zone_remove_dir` 拒絕短於代理人深度的路徑（`custom` 照舊）。PR 2 加 `zone_rename(zp, new_name)`（同資料夾改最後一段，必須嚴格深於代理人深度）與 `zone_access(zp, mode)`（最後一段不是連結、存在且 `os.access` 成立；只供狀態判斷）。
     - **字串路徑碰區**：RM 的字串方法（`read_file_text`、`list_directory`、`stat_files` 等）收到區裡的路徑丟 `ZonePathRequiredError`（`TypeError`，`except OSError` 接不到）；遞迴的列、找把區剪掉，刪、複製、打包整棵包含區的樹整個拒絕。名稱不能當一段時丟 `ZoneSegmentError`；data 根還沒登記時丟 `ZoneRootsUnavailableError`。
     - **交給子行程或回檔**：只能經 `zone_handoff(zp, kind)`（context manager，交出字串路徑並登記到結束）；檔案下載用 `ZoneFileResponse`；包住的 MCP 的 cwd 經 `handoff_cwd(text)`（不在區裡時交出判斷用的字串：`absolute_text`，絕對、以字面消掉 `..`；字面在區裡經 `zone_handoff`，其他拒絕）。
     - **區字串**：`zone_text(zp)` 回解析後的錨點加字面段落，不做 I/O，只用來組沙盒規則、子行程的 argv 與寫進設定的部署條目；Touka 不拿它做自己的 I/O（`tests/lint/test_zone_path_guard.py` 的 TF／G4 執法）。
