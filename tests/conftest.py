@@ -175,6 +175,7 @@ permission_repair = importlib.import_module("src.utils.permission_repair")
 auth_service_module = importlib.import_module("src.services.auth_service")
 # 每段對話一把鎖：autouse fixture 每個測試前清掉。
 async_db_module = importlib.import_module("src.utils.async_db")
+memory_tools_module = importlib.import_module("memory_server.tools")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")
 zone_roots = importlib.import_module("tests.support.zone_roots")
@@ -528,6 +529,15 @@ def _forget_files_with_users():
 def _fresh_conversation_locks():
     """兩個人搶過的鎖會認得那個測試的 event loop；下一個用同名對話的測試再搶就會丟例外."""
     async_db_module._session_locks.clear()
+    async_db_module._trim_locks.clear()
+
+
+@pytest.fixture(autouse=True)
+def _forget_archive_locations():
+    """舊對話庫照靈魂名記住位置；上一個測試的暫存資料夾不留給下一個同名的靈魂."""
+    manager = memory_tools_module._global_manager
+    if manager is not None:
+        manager.get_legacy_sync_service().stores.clear()
 
 
 class _FormatOnly(logging.Handler):

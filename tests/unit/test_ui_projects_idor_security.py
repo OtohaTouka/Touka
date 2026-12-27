@@ -36,6 +36,10 @@ async def _fake_project_agents(project_id):
     return list(PROJECT_AGENTS.get(project_id, []))
 
 
+async def _fake_project_exists(project_id):
+    return any(project["id"] == project_id for project in PROJECTS)
+
+
 def _patch(monkeypatch):
     monkeypatch.setattr(
         "src.routers.ui_sessions.session_service.get_all_projects", _fake_all_projects
@@ -43,6 +47,10 @@ def _patch(monkeypatch):
     monkeypatch.setattr(
         "src.routers.ui_sessions.session_service.get_project_agent_ids",
         _fake_project_agents,
+    )
+    # 不換掉就要靠別的測試先建好資料庫：單獨跑、或剛好排在最前面時會紅
+    monkeypatch.setattr(
+        "src.routers.ui_sessions.session_service.project_exists", _fake_project_exists
     )
 
 
