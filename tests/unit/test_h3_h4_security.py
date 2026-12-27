@@ -8,13 +8,18 @@ H4 — Evolution Sandbox Env Var Leakage: get_clean_env() must also strip
 
 from __future__ import annotations
 
+import itertools
 import os
+import re
 
+import pytest
 from memory_server.utils.content_guard import (
     MAX_CONTENT_LENGTH,
+    contains_prompt_injection,
     sanitize_memory_content,
 )
 from src.services.evolution_security import EvolutionPathGuard
+from src.utils.time_utils import get_monotonic_ms
 
 # ---------------------------------------------------------------------------
 # H3 — Content Guard: sanitize_memory_content()
@@ -75,6 +80,28 @@ class TestSanitizeMemoryContent:
         code_memory = "def greet(name): return f'Hello {name}' — useful Python snippet"
         _, modified = sanitize_memory_content(code_memory)
         assert modified is False
+
+    def test_a_fake_speaker_after_a_blank_line_is_found_as_before(self):
+        """換成線性的寫法後，認得的和原本的樣式一樣多。"""
+        before = re.compile(r"\n{2,}\s*(Human|Assistant|User|System)\s*:", re.IGNORECASE)
+        pieces = ["\n", "\n\n", " ", "\t", "\r", "\u3000", "x", "Human", "uſer", ":"]
+        found = 0
+        for mix in itertools.product(pieces, repeat=5):
+            text = "".join(mix)
+            expected = before.search(text) is not None
+            assert contains_prompt_injection(text) is expected, text
+            found += expected
+        assert found > 500
+
+    @pytest.mark.parametrize(
+        "unit", ["\n", "\n\n ", "\n\nHuman", "ignore ", "you are now ", "act without any "]
+    )
+    def test_the_check_takes_time_that_grows_with_the_length(self, unit):
+        """本機都在 0.1 秒以內，門檻在慢的 CI 也有餘裕。"""
+        for length in (2_000, 100_000, 500_000):
+            started = get_monotonic_ms()
+            contains_prompt_injection(unit * (length // len(unit)))
+            assert get_monotonic_ms() - started < 1_500
 
 
 # ---------------------------------------------------------------------------

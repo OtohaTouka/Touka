@@ -121,9 +121,15 @@ def test_the_linear_jwt_search_finds_the_same_places():
         "", "a", "eyJ", long, f"{long}-", f"{long}-a", "-" * 8, f"eyJ{long}", f"-eyJ{long}",
         f"aeyJ{long}", f"eyJ-eyJ{long}", f"eyJ{long}-", f"{long}-eyJa",
     ]  # fmt: skip
+    # 每一節認哪些字、最少幾個字：底線與數字、差一個字就不夠長的
+    seven = "a" * 7
+    edges = [
+        *parts, seven, f"eyJ{seven}", f"{long}-eyJ{seven}", "_0Zaaaaa", "eyJ_0Zaaaaa",
+        f"eyJ{long}_", f"_eyJ{long}",
+    ]  # fmt: skip
     found = 0
-    for four in itertools.product(parts, repeat=4):
-        for text in (".".join(four), ".".join(four[:3]) + f"中{four[3]}"):
+    for some in [*itertools.product(parts, repeat=4), *itertools.product(edges, repeat=3)]:
+        for text in (".".join(some), ".".join(some[:-1]) + f"中{some[-1]}"):
             expected = [match.span() for match in secrets._JWT_PATTERN.finditer(text)]
             assert list(secrets._jwts(text)) == expected, text
             found += len(expected)

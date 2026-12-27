@@ -85,7 +85,7 @@ _VENV_DIR = ".venv"
 # .venv 照它建好過（刪到一半、重開機留下的會重建）；不代表套件裝完了（ADR-0275 2026-12-25 修訂）
 _ENVIRONMENT = ("requirements.txt", _VENV_DIR)
 _STDERR_POLL_SECONDS = 0.01
-_STDERR_READ_BYTES = 65536
+_STDERR_READ_BYTES = 32 * 1024  # 一行不會長到遮金鑰要停一下（在主迴圈上遮）
 
 
 _REFUSAL_HINTS = {

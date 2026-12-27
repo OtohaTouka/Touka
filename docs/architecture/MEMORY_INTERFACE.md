@@ -232,7 +232,7 @@ proxy.write_file_text(path, content)
 - **實作**: 透過 `memory_server.tools.memory_tools` 進行本地分發。
 - **內容消毒 (H3 fix) ⭐**：所有 `save_memory()` 在存儲前**必須**通過 `memory_server.utils.content_guard.sanitize_memory_content()`：
     - **長度上限**：`MAX_CONTENT_LENGTH = 8000` 字元，超長自動截斷。
-    - **Prompt Injection 偵測**：8 種模式（`ignore previous instructions`、`[SYSTEM]`、`<|im_start|>`、`you are now`、newline 注入等），符合即記錄 WARNING。
+    - **Prompt Injection 偵測**：8 種模式（`ignore previous instructions`、`[SYSTEM]`、`<|im_start|>`、`you are now`、newline 注入等），符合即記錄 WARNING。每種的時間都要和長度成正比：設定頁讀的 MCP 資源與提示也用這一組（2026-12-27）。
     - **設計原則**：保守偵測（不拒絕），內容照存。
     - **安全標記（v2，ADR-0263）**：偵測到時系統在 `safety_flags` 記下 `prompt_injection_pattern`（`memory_safety_flags`，同一組樣式）；查詢附註並排後、隨機回想略過、診斷計數。只有英文樣式。
 
