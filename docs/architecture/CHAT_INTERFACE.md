@@ -363,6 +363,10 @@ text／no_text／generation_failed 不是 full；completed no_text 與 error gen
 
 列表沒有 revision；首次 strict snapshot 必核對內容或綁定明確缺席，不能替舊樹配上最新 token。
 POST 送 confirmed revision；DELETE 送 If-Match，缺席仍等待明確 DELETE 200 才移除。
+**存檔只送有變的（ADR-0387）**：`save()` 用 `lib/message_patch.ts` 的 `diffTree(底, 這次的)` 算差異、送 `message_patch`；底就是 `writer.confirmed`，和送出的 revision 是同一份，不另外記狀態。新的、改過的送整則（`put`），只有 `parentId`／`childrenIds` 變的送接法（`links`），刪掉的送編號（`removed`）。
+- 一開始就送整棵（`messages`）的：這一頁新建的對話、匯入同意蓋掉既有的（底是 `null`）、樹讀不懂的。
+- 送差異得到 422（接不上，或伺服器是不認得它的舊版）：同一個 revision 改送整棵，只補一次。
+- 攔請求的測試別只看 `body.messages`：一般存檔沒有這一欄；要完整的樹時用 `src/test/patched.ts`。
 `setSessions`／ref 共用 transition，外部 ingress 不視為保存證據；pending／failed／unknown／unconfirmed
 草稿在 state、refresh returned list 與 resume 都受到保護；`set_home` 成功後只有家欄位跟著存檔改（`applySavedHome`）；家標記由設家和清單決定，讀單筆存檔不換（`withSavedHome`，例外是 `pullStoredSession`、`discoverSession`），設家後才送出的清單對受保護的草稿也更新這三個欄位（ADR-0301）。
 省略保留，取消 project 綁定送 explicit null。
@@ -391,10 +395,10 @@ full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對
 - 畫法：每一則包在 `MessageFrame`。較早的一律 `readOnly`，步驟先過 `endedStep`；會讓讀屏馬上唸的標示用 `useLiveRole('alert'|'status')` 給 `role`（`PastMessageContext`），新加這類提示也要用它。細線 `HistoryDivider` 只吃 `name`、`hint`，畫在最後一則較早的下緣、原有的留白裡，不可以讓那一列變高；`whole: false` 的在交界寫「只留下文字」，什麼都沒留下的寫一行說明。`EarlierStatus` 說拿到幾則、拿不到時在清單下緣給「再試一次」。
 - 已知限制：VS Code 外掛（`ToukaIDE/src/webview/main.js`）自己畫訊息，看不到較早的；手機上細線太長會截短、提示那句不顯示（`aria-label` 有整句）。
 匯入時確認視窗算進「會覆蓋」的編號，使用者同意後那一次存檔讀存檔、帶它的版本送出（`syncSession` 的 `overwrite`，只對那一次有效；ADR-0313）。
-**太大（413，ADR-0264 修訂）**：`save()` 先看 HTTP 狀態碼（反向代理擋下的內容不是 JSON），回 `REQUEST_TOO_LARGE`，多帶 `overflow`＝比最後確認的存檔多出多少位元組；判斷用 `isTooLarge`，不當成保存失敗。
+**太大（413，ADR-0264 修訂）**：`save()` 先看 HTTP 狀態碼（反向代理擋下的內容不是 JSON），回 `REQUEST_TOO_LARGE`；判斷用 `isTooLarge`，不當成保存失敗。送整棵太大（送差異得到 422 之後）才多帶 `overflow`＝比最後確認的存檔多出多少位元組，有它才給「切分」。送差異還太大是**這一則自己太大**：沒有 `overflow`，提示與聊天區上方的狀態列都說 `chat.too_large.import`（這次要存的內容太大，照片請縮小），不給「切分」（ADR-0387）。
 - 送出一則（`updateSession` 的 `backOut`，`startStream` 與送出前的換綁用）：拿掉這一則、畫面退回，不停住整段對話；已經因為太大停住時，這一則也不進清單。`onHookBlocked(sessionId, tooLarge)` 讓 `ChatProvider` 把打的、改過重送的、排隊的字放回輸入框或那段對話的草稿；重新產生、「繼續」不用放。附件不動。
 - 其他修改與收尾保存：照舊停住、內容留在畫面。匯入的（新的、或同意整份蓋掉舊的）沒有 `overflow`，不給「切分」：切的會是伺服器上原本那段。
-- 提示（編號 `tooLargeToast(id)`）不會自己消失、帶「切分」，放在畫面上方，右下角會蓋住「傳送」。不再太大、或離開這段對話時由 `SessionPersistenceNotice` 收掉；關掉之後狀態列還有同一顆。
+- 提示（編號 `tooLargeToast(id)`）不會自己消失，切分有用時帶「切分」，放在畫面上方，右下角會蓋住「傳送」。不再太大、或離開這段對話時由 `SessionPersistenceNotice` 收掉；關掉之後狀態列還有同一顆。
 - 太大是確定沒存進去：按「重新核對」、或切分時斷線，都照舊說太大，「切分」一直按得到；存檔已經換成接不上的內容才改說保存失敗。
 
 切分進行中說「正在切分」，再按不會多送一次。切分之後：這一頁沒有還沒存的就 `pullStoredSession`；停住的先 `recheckSession`，存檔是接得上的形狀才 `retrySaveSession` 一次。**不自動 `adoptStoredSession`**。`SESSION_SAVE_FAILED` 與斷線都當成「沒有確認切了沒有」，一樣重新讀過。

@@ -863,6 +863,10 @@ Dispatch 使用同一 Memory 保存入口，失敗先於 mission token 輪替與
 正常GET保持原形並含revision／derived round_count；`?snapshot=true`回strict typed存在或缺席，讀錯不發token。
 POST必帶revision；existing DELETE需If-Match，strict absent仍200。SQLite同transaction read／compare／write，
 revision涵蓋完整14欄readset、owner、absence、process epoch與generation；省略保留、合法null清除，auth_level:null不變。
+**`POST /v1/ui/sessions/{id}` 可以只送有變的（ADR-0387）**：`messages`（整棵樹）與 `message_patch` 剛好帶一個，兩個都帶或都沒帶是 422。
+`message_patch` 是 `{put, links, removed, currentId}`：`put` 是新的、改過的整則（鍵要等於那則的 `id`）；`links` 是內容沒變、只有 `parentId`／`childrenIds` 變的；`removed` 是刪掉的編號；`currentId` 必填。
+先比 revision，不符照舊 200＋`failed`、什麼都不寫；符合才接到剛讀到的存檔上（`utils/message_patch.py` `apply_patch`），之後和收到整棵樹走同一條路（寫入的交易照舊再比一次 revision）。沒提到的那幾則一個字都不動。
+接不上回 422 `VALIDATION_ERROR`、什麼都不寫：還沒有這段對話、接法指到沒有的那則、`currentId` 不在樹裡、那則的格式不對，或接完多出「指到不在的那一則」（存檔裡原本就斷掉的不算）。客戶端這時用同一個 revision 改送整棵。
 原owner／agent／project／安全級授權保持；unknown不能當作未提交。
 
 只有已授權明示 `ui_persistence` 使用 `_pump_ui_stream`／`_persist_ui_assistant_turn`。pipeline前同一snapshot

@@ -1,9 +1,9 @@
 # ADR-0386：聊天只送這一則，歷史由伺服器從存檔組
 
-- 狀態：✅ 已實作（聊天這一半；存檔也只送有變的那一半是下一個 PR）
+- 狀態：✅ 已實作（聊天這一半；存檔也只送有變的那一半是 [ADR-0387](0387-save-only-what-changed.md)）
 - 日期：2026-12-28
 - 決策者：維護者（2026-12-26 核准「靈魂不要忘記任何事」的四段計畫，照片合計 15 MB 在那一份裡同意；一段對話最多附幾張照片見決定 5）
-- 相關：[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（版本與 409）、[ADR-0357](0357-sent-message-records.md)（送出紀錄不看請求）、[ADR-0382](0382-full-record-of-every-reply.md)（完整紀錄看這一則附過的檔案）、[ADR-0385](0385-recall-past-talks.md)（想起的幾則接在這一則後面）
+- 相關：[ADR-0387](0387-save-only-what-changed.md)（存檔只送有變的；兩個要一起在，見「退回」）、[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（版本與 409）、[ADR-0357](0357-sent-message-records.md)（送出紀錄不看請求）、[ADR-0382](0382-full-record-of-every-reply.md)（完整紀錄看這一則附過的檔案）、[ADR-0385](0385-recall-past-talks.md)（想起的幾則接在這一則後面）
 - 修訂：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（決定 1、6：網頁一般對話的歷史改由後端組，`annotate_history` 多一個 `tool_records`）、[ADR-0367](0367-continue-interrupted-turn.md)（決定 1：「歷史由前端組」改成由伺服器從存檔組，其他仍由前端帶）
 - 影響範圍：Proxy 新 `utils/web_history.py`；`routers/proxy.py`（`_fill_stored_history`）、`adapters/schemas.py`、`models/session_persistence.py`（`PersistedStreamAdmission.stored_history`）、`utils/tool_records.py`；ToukaChat `lib/providers/StreamRegistryProvider.tsx`、`lib/chat/uploadClassify.ts`；共用案例 `lib/chat/__tests__/webHistory.golden.json`
 
@@ -75,7 +75,7 @@
 ## 後果與限制
 
 - 一般對話的聊天請求只有這一則，每說一句少上傳一整份歷史。瀏覽器除錯面板的「送出的請求」也只剩這一則。
-- **對話存檔（說話前、回覆完成後各一次）照舊整段送，一次最多 10 MB**，所以太大的對話還是會跳「這段對話太大了」，要按「切分」。這一半是下一個 PR。在那之前照片合計幾乎到不了 15 MB，看得到的差別只有「超過 20 張」。
+- 存檔（說話前、回覆完成後各一次）由 [ADR-0387](0387-save-only-what-changed.md) 改成只送有變的，對話可以長過 10 MB。所以照片合計超過 15 MB 是常見的事：照片檔加起來大約 11 MB 就到，較早的照決定 5 換成一句話。
 - 照片很小、超過 20 張的對話，靈魂看得到的會比以前少。它沒有工具能把對話裡較早的照片讀回來，要請他再傳一次。
 - DeepSeek 15 張起每張的尺寸變嚴：附 15～20 張、又有邊長超過 4,096 px 的照片時，那一輪可能被退回。
 - 工具帶回來的圖另有自己的上限（14 張、12 MB），兩邊加起來可能超過某一家；廠商拒絕時照舊拿掉工具的圖再送一次。
@@ -84,7 +84,7 @@
 
 ## 退回
 
-沒有搬資料，直接退這個 PR 就好。退回之後還開著的分頁會拿到 422、自動改送整段，不用重新整理。存檔那一半上線之後，要先退那一半再退這一半：只退這一半的話，存得進去的大對話會送不出去。
+沒有搬資料，直接退這個 PR 就好。退回之後還開著的分頁會拿到 422、自動改送整段，不用重新整理。存檔那一半（[ADR-0387](0387-save-only-what-changed.md)）要先退、或兩個一起退：只退這一半的話，存得進去的大對話會送不出去。退回更早的版本之前要先切分，也寫在那一份。
 
 ## 驗證
 
