@@ -103,6 +103,7 @@ class RecallIndex:
         self._last = 0  # 最後用掉的編號
         self._moved: dict[str, Moved] = {}  # 每段對話剪掉的部分算到哪；沒變就不重讀
         self._unread: set[str] = set()  # 讀不到的對話
+        self._rereading = 0  # 還有幾次重讀沒做完，排隊的也算
 
     @property
     def stale(self) -> bool:
@@ -111,8 +112,8 @@ class RecallIndex:
 
     @property
     def complete(self) -> bool:
-        """每一段都讀到了：這時找不到，才能說「以前沒說過」."""
-        return self.ready and not self._unread
+        """每一段都讀到了，也沒有改過還沒讀完的：這時才能說「以前沒說過」「提過幾次」."""
+        return self.ready and not self._unread and not self._rereading
 
     def moved_of(self, session_id: str) -> Moved | None:
         """這段對話剪掉的部分上次算到哪."""
@@ -143,30 +144,35 @@ class RecallIndex:
 
         讀不到的先留著舊的、記 log；暫存庫出錯（滿了）往外丟，那一份就不能再用。
         """
+        self._rereading += 1  # 往外丟的那一份不會再用，不用減回來
         async with self._writing:
-            if self._db is None or self.stale:
-                return
-            known = self._moved.get(session_id)
-            try:
-                viewer = viewer or await viewer_of(self.soul, self.person)
-                talk = await read_talk(viewer, session_id, known=known)
-            except Exception:
-                self._unread.add(session_id)
-                logger.exception("Recall could not read conversation %s", session_id)
-                return
-            self._unread.discard(session_id)
-            same = talk is not None and talk.moved is known
-            wanted = await asyncio.to_thread(_pieces, talk.lines if talk else ())
-            # 剪掉的那部分沒變就沒有重讀（``lines`` 裡沒有它），只比還在對話裡的
-            rows = await self._db.execute_fetchall(_KEPT, (session_id, 0 if same else 1))
-            kept = {tuple(row[1:]): row[0] for row in rows}
-            gone = json.dumps([key for piece, key in kept.items() if piece not in wanted])
-            await self._db.execute(_DROP_WORDS, (gone,))
-            await self._db.execute(_DROP, (gone,))
-            await self._add(session_id, [piece for piece in wanted if piece not in kept])
-            self._moved.pop(session_id, None)
-            if talk is not None:
-                self._moved[session_id] = talk.moved
+            await self._reread(session_id, viewer)
+        self._rereading -= 1
+
+    async def _reread(self, session_id: str, viewer: Viewer | None) -> None:
+        if self._db is None or self.stale:
+            return
+        known = self._moved.get(session_id)
+        try:
+            viewer = viewer or await viewer_of(self.soul, self.person)
+            talk = await read_talk(viewer, session_id, known=known)
+        except Exception:
+            self._unread.add(session_id)
+            logger.exception("Recall could not read conversation %s", session_id)
+            return
+        self._unread.discard(session_id)
+        same = talk is not None and talk.moved is known
+        wanted = await asyncio.to_thread(_pieces, talk.lines if talk else ())
+        # 剪掉的那部分沒變就沒有重讀（``lines`` 裡沒有它），只比還在對話裡的
+        rows = await self._db.execute_fetchall(_KEPT, (session_id, 0 if same else 1))
+        kept = {tuple(row[1:]): row[0] for row in rows}
+        gone = json.dumps([key for piece, key in kept.items() if piece not in wanted])
+        await self._db.execute(_DROP_WORDS, (gone,))
+        await self._db.execute(_DROP, (gone,))
+        await self._add(session_id, [piece for piece in wanted if piece not in kept])
+        self._moved.pop(session_id, None)
+        if talk is not None:
+            self._moved[session_id] = talk.moved
 
     async def _add(self, session_id: str, fresh: list[tuple[Any, ...]]) -> None:
         numbered = list(enumerate(fresh, self._last + 1))
@@ -184,23 +190,25 @@ class RecallIndex:
         """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分.
 
         ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。另外回「真的一則都沒對到」：
-        對到、只是和他這句或這次的內容一樣而不放的不算，不然靈魂會跟他說「你沒說過」。
+        對到、只是和他這句或這次的內容一樣而不放的不算，不然靈魂會跟他說「你沒說過」；開始找的時候
+        還沒全部讀完的也不算，找的途中才讀完的這一次看不到。
         """
         if self._db is None:
             return recall_select.Found(), False
+        complete = self.complete
         asked = json.dumps([*{word for _, word in ask.words}])
         seen = dict(await self._db.execute_fetchall(_SEEN, (asked,)))
         total = next(iter(await self._db.execute_fetchall(_TOTAL)))[0]
         weights = recall_select.weigh(ask, seen, total)
         if weights is None:
-            return recall_select.Found(), True
+            return recall_select.Found(), complete
         pool = [
             recall_select.Piece((row[0], row[1]), row[2], bool(row[3]), row[4], bool(row[5]))
             for query, most in recall_select.match_queries(weights)
             for row in await self._db.execute_fetchall(_POOL, (query, now, most))
         ]
         found = await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
-        if found.hits or not ask.asking:
+        if found.hits or not (ask.asking and complete):
             return found, False
         anyway = replace(ask, query=""), weights, pool, lambda _text: False
         return found, not (await asyncio.to_thread(recall_select.choose, *anyway)).hits
@@ -208,6 +216,11 @@ class RecallIndex:
     async def often(
         self, word: str, now: str = ""
     ) -> list[tuple[str, int, int | None, int | None]]:
-        """提到這個詞的每段對話：（對話, 幾則, 最早, 最近）；時間不明的不算進最早最近."""
+        """提到這個詞的每段對話：（對話, 幾則, 最早, 最近）；時間不明的不算進最早最近.
+
+        沒有全部讀完的時候數字不對，回空的。
+        """
+        if self._db is None or not self.complete:
+            return []
         rows = await self._db.execute_fetchall(_OFTEN, (f'"{word}"', now))
         return [tuple(row) for row in rows]

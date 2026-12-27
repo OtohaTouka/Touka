@@ -216,6 +216,7 @@ async def test_closed_means_nothing_is_found(talks, built):
     assert await _found(index) == []
     ask = recall_select.plan("之前說的蝦子過敏是怎麼回事？")
     assert (await index.look(ask, lambda _text: False))[1] is False  # 沒得找，不是找過了沒有
+    assert await index.often("蝦子") == []
     await index.refresh("s")
     await index.close()
 
@@ -229,3 +230,99 @@ async def test_a_conversation_nobody_can_read_leaves_the_others(talks, built):
     talks["bad"] = []
     await index.refresh("bad")
     assert index.complete
+
+
+async def test_not_complete_before_it_knows_which_conversations_there_are(talks, monkeypatch):
+    """剛連上、還在列有哪些對話：索引是空的，不能說「找過了沒有」."""
+    talks["s"] = [_line("u1", ALLERGY)]
+    ask = recall_select.plan("上次說的蝦子過敏是怎麼回事？")
+    real, listing, go = recall_index.recallable_sessions, asyncio.Event(), asyncio.Event()
+
+    async def slow(viewer):
+        listing.set()
+        await go.wait()
+        return await real(viewer)
+
+    monkeypatch.setattr(recall_index, "recallable_sessions", slow)
+    index = RecallIndex(A, ME, 0)
+    building = asyncio.create_task(index.build())
+    await listing.wait()
+    told = await index.look(ask, lambda _text: False)
+    go.set()
+    await building
+    found = await _found(index)
+    await index.close()
+    assert told == (recall_select.Found(), False)
+    assert found == [ALLERGY]
+
+
+async def test_a_change_counts_before_its_turn_comes(talks, built):
+    """前面還有別的在讀寫、還沒輪到它：已經知道這一段改過了."""
+    talks["s"] = [_line("u1", "早安")]
+    index = await built()
+    async with index._writing:
+        change = asyncio.create_task(index.refresh("s"))
+        await asyncio.sleep(0)
+        assert not index.complete
+    await change
+    assert index.complete
+
+
+async def test_two_changes_in_a_row_are_both_waited_for(talks, built, monkeypatch):
+    """同一段連著改兩次：讀完第一次還不算跟上，次數和「找過了沒有」要等第二次."""
+    talks["s"] = [_line("u1", "小滿好了")]
+    index = await built()
+    steps = [asyncio.Event(), asyncio.Event()]
+    waiting, real = iter(steps), talks.read
+
+    async def held(*args, **known):
+        await next(waiting).wait()
+        return await real(*args, **known)
+
+    monkeypatch.setattr(recall_index, "read_talk", held)
+    changes = [asyncio.create_task(index.refresh("s")) for _ in steps]
+    await asyncio.sleep(0)
+    told = []
+    for step, change in zip(steps, changes, strict=True):
+        told.append((index.complete, await index.often("小滿")))
+        step.set()
+        await change
+    assert told == [(False, []), (False, [])]
+    assert index.complete
+    assert [row[1] for row in await index.often("小滿")] == [1]
+
+
+@pytest.mark.parametrize(("already", "queries"), [
+    ([_line("u1", "早安")], 2),  # 一個詞都沒有：查兩次就知道
+    ([_line(f"u{i}", f"蝦子第{i}包") for i in range(60)], 4),  # 有，可是都太不像
+], ids=["no word known", "too weak"])
+async def test_read_while_it_was_looking_is_not_reported_as_absent(talks, built, already, queries):
+    """他剛在別段說過，找到一半索引才讀到：這一次沒看到，不能說「找過了沒有」."""
+    ask = recall_select.plan("上次說的藍色信封裡面的蝦子過敏診斷書是怎麼回事？")
+    talks["s"], talks["other"] = already, []
+    index = await built()
+    assert (await index.look(ask, lambda _text: False))[1] is True
+    talks["other"] = [_line("new", ALLERGY)]
+    go, real_read, real_rows, asked = asyncio.Event(), talks.read, index._db.execute_fetchall, []
+
+    async def held(*args, **known):
+        await go.wait()
+        return await real_read(*args, **known)
+
+    async def rows(sql, *values):
+        asked.append(sql)
+        found = await real_rows(sql, *values)
+        if len(asked) == queries:  # 該查的都查過了，才讓它讀完
+            go.set()
+            await reading
+        return found
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(recall_index, "read_talk", held)
+        patch.setattr(index._db, "execute_fetchall", rows)
+        reading = asyncio.create_task(index.refresh("other"))
+        await asyncio.sleep(0)
+        found, nothing = await index.look(ask, lambda _text: False)
+    assert (found.hits, nothing) == ((), False)
+    assert index.complete
+    assert ALLERGY in await _found(index)

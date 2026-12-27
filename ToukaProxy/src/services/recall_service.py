@@ -128,7 +128,7 @@ async def _find(
     if index is None or ask is None:
         return None
     view = request_text(request)
-    look = index.look(ask, lambda text: text[:KNOWN_CHARS].strip() in view, now)
+    look = index.look(ask, lambda text: text.strip()[:KNOWN_CHARS] in view, now)
     found, nothing = await _until(end, look)
     items = await _until(end, _checked(index, viewer, found.hits))
     if ask.asking:
@@ -140,7 +140,7 @@ async def _find(
     if rows:
         body = blank_control_chars("\n".join(rows))
         return f"{_INTRO}\n{wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)}"
-    return _NOTHING if nothing and ask.asking and index.complete else None  # 每一段都讀過才說沒有
+    return _NOTHING if nothing and ask.asking else None
 
 
 async def _checked(
@@ -160,10 +160,12 @@ async def _checked(
     for hit in hits:
         session_id, node_id = hit.piece.key
         talk = talks[session_id]
-        line = next(
+        # 靈魂在同一則裡照引他插的話，兩段都有這些字：先看是不是他說的，再挑短的（照引的比較長）
+        line = min(
             (one for one in (talk.lines if talk else ())
              if one.node_id == node_id and hit.piece.text in one.text),
-            None,
+            key=lambda one: (one.by_him != hit.piece.by_him, len(one.text)),
+            default=None,
         )
         if line is None:
             _in_background(index, index.refresh(session_id))

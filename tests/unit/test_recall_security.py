@@ -109,6 +109,43 @@ async def test_a_co_owner_cannot_put_words_in_his_mouth(conversation_db, scope_d
         assert "不確定誰說的 |" in head
 
 
+@pytest.mark.parametrize(("owners", "reply"), [
+    ("one", "好。你剛剛說「{}」，所以改成雞肉。"),
+    ("one", "{}"),
+    ("two", "好。你剛剛說「{}」，所以改成雞肉。"),
+    ("two since then", "好。你剛剛說「{}」，所以改成雞肉。"),
+], ids=["quoted", "repeated", "two owners", "two owners since then"])
+async def test_what_he_said_is_not_swapped_for_somebody_quoting_it(
+    conversation_db, scope_db, owners, reply
+):
+    """靈魂在同一則裡照引他插的話：放他說的那一句，不是靈魂的轉述."""
+    said = "蝦子不要放，我會過敏"
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", "晚餐你決定", T0),
+        node("a1", "assistant", reply.format(said), T0 + 1,
+             interjections=[{"id": "i", "status": "delivered", "text": said}])))
+    if owners == "two":
+        scope_db.users[1].owned_agents = [A.agent_id]
+    await say(DINNER)
+    if owners == "two since then":  # 索引裡還記著「他說的」：照現在的標，不能就此想不起來
+        scope_db.users[1].owned_agents = [A.agent_id]
+    row = next(one for one in (await say(DINNER)).splitlines() if one.endswith(f"] {said}"))
+    assert ("他送的訊息 |" if owners == "one" else "不確定誰說的 |") in row
+
+
+@pytest.mark.parametrize("quoted", [False, True])
+async def test_a_paste_he_also_typed_keeps_both_apart(conversation_db, quoted):
+    """貼上的長文他自己又打了一次：對到誰的，就放誰的."""
+    pasted = "這家店的蝦子義大利麵過敏原標示：含甲殼類、麩質"
+    typed = f"你看這一句：{pasted}，好可怕" if quoted else "幫我看這家可不可以"
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", typed, T0, attachment={"type": "text", "text": pasted})))
+    (row,) = [one for one in (await say("蝦子義大利麵的過敏原標示")).splitlines()
+              if one.startswith("[2")]
+    assert ("他送的訊息 |" if quoted else "他貼的 |") in row
+    assert row.endswith(typed if quoted else pasted)
+
+
 async def test_an_admin_talking_in_his_conversation_brings_up_nothing(conversation_db):
     """在別人的對話裡說話：連自己的也不放，免得出現在他的對話裡."""
     await conversation_db.ui("mine", "", owner=OTHER, messages=allergic())
