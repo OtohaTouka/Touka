@@ -209,9 +209,9 @@ async def test_nothing_that_day(conversation_db, monkeypatch):
 async def test_a_talk_he_has_not_opened_is_not_reported_as_nothing(conversation_db):
     """他正在還沒打開的舊對話裡說話：那幾天的話就在眼前，只是查不到，不能說沒有；在別段問，照說."""
     await conversation_db.ui("old", "", marker=0, messages=_talk(
-        "o", YESTERDAY + 9 * HOUR, "拖把放在樓梯間", "知道了"))
+        "o", YESTERDAY + 9 * HOUR, "鯨魚標本放在樓梯間", "知道了"))
     await conversation_db.ui("new", "", messages=_talk("n", TODAY + 9 * HOUR, "早安", "早安"))
-    for said in ("昨天我們聊了什麼", "昨天我們說的拖把在哪"):
+    for said in ("昨天我們聊了什麼", "昨天我們說的鯨魚標本在哪"):
         assert await say(said, here="old") == "", said
         assert NO_TALK in await say(said, here="new"), said
 
@@ -225,7 +225,9 @@ async def test_a_question_that_names_nobody_only_hears_that_nothing_was_found(co
     assert notice is None
 
 
-async def test_a_list_says_when_his_words_were_not_found_anywhere(conversation_db):
+async def test_a_list_says_when_his_words_were_not_found_anywhere(
+    conversation_db, no_notes, monkeypatch
+):
     """清單只是抽幾句：他問的字哪一天都沒有時要說找過了，靈魂才不會照這幾句猜「你沒提過」."""
     await conversation_db.ui("a", "", messages=_talk(
         "a", taipei_day_start("2026-11-08") * 1000, "修了廚房水龍頭", "辛苦了"))
@@ -237,6 +239,23 @@ async def test_a_list_says_when_his_words_were_not_found_anywhere(conversation_d
     index = next(iter(recall_service._indexes.values()))
     index._unread.add("b")  # 還沒全部讀完：不知道有沒有
     assert "found nothing" not in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
+    index._unread.clear()
+    real = recall_service._often
+
+    async def changed_since(*args):  # 找完之後又有一段變了
+        found = await real(*args)
+        index._unread.add("b")
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recall_service, "_often", changed_since)
+        assert "found nothing" not in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
+    index._unread.clear()
+    assert "found nothing" in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
+    remember(conversation_db, "蕎麥麵店在車站旁邊", source("a", "a0", "修了廚房水龍頭"))
+    block = await say("上個月說的蕎麥麵店在哪", here="a")  # 記下的有，就不說沒找到
+    assert "你記下的] 蕎麥麵店在車站旁邊" in block
+    assert "found nothing" not in block
 
 
 async def _allergic_and_yesterday(db, *said):

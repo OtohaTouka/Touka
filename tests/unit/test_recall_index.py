@@ -161,6 +161,10 @@ async def test_a_limit_from_any_time_keeps_its_place(talks, built):
     assert "limit" not in {hit.piece.key[1] for hit in shown[0].hits}  # 已經在眼前
     empty, nothing = await index.look(ask, lambda _text: False, during=(20, 30))
     assert (empty.hits, nothing) == ((), True)
+    talks["s"][-2:] = [_line("weak", "蝦子放冰箱了，外面在下雨，路上很塞，每次下班都這樣", at=3)]
+    await index.refresh("s")
+    weak, _ = await index.look(ask, lambda _text: False, during=(10, 20))  # 不像在說限制的不占位子
+    assert "weak" not in {hit.piece.key[1] for hit in weak.hits}
 
 
 async def test_a_few_lines_spread_over_the_time(talks, built):
