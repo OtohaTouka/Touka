@@ -3,7 +3,7 @@ import fs from "node:fs";
 import type http from "node:http";
 import net from "node:net";
 import path from "node:path";
-import { adminLogin, createSoul, replaceInitialPassword } from "./lib/api";
+import { adminLogin, createSoul, replaceInitialPassword, setSlidingWindow } from "./lib/api";
 import { startBackend, type RunningBackend } from "./lib/backend";
 import {
   API_PORT,
@@ -51,7 +51,10 @@ async function prepareAccount(sandboxRoot: string): Promise<string[]> {
   await replaceInitialPassword(email, initial, password);
   process.env[ENV_EMAIL] = email;
   process.env[ENV_PASSWORD] = password;
-  await createSoul(await adminLogin());
+  const token = await adminLogin();
+  await createSoul(token);
+  // 自動想起平常是開的（ADR-0385）；別的案例要逐字核對送出去的內容，沙盒先關，recall.spec.ts 自己打開
+  await setSlidingWindow(token, { recall_enabled: false });
   return [initial, password];
 }
 

@@ -6,7 +6,11 @@
 
 ## 現況
 
-- **自動想起以前的對話（2026-12-27，ADR-0385；隨這個 PR 進 `dev`）**：這個 PR 只重產 `api.ts`，畫面沒有變化。前端要做的（小提示、歷史裡的那一行、設定頁的開關）是下一個 PR，規格在 ADR-0385「下一個 PR」。功能本身見 [Proxy 交班](proxy.md)。
+- **「想起了」的灰字與設定頁的開關（2026-12-27，ADR-0385，第二個 PR；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。前後端要一起更新；沒重新整理的舊分頁或退回舊版，會把存下的這種小提示畫成黃色警告框、裡面是一行代號 `chat.turn_notice.recalled`，不影響對話，重新整理或更新回來就正常。功能本身與更新前的事見 [Proxy 交班](proxy.md)。
+  - 歷史裡「系統當時想起」那一行由後端組好，前端只核對樣子（`lib/chat/recalledNote.ts`）：要改樣子，後端 `utils/recalled_note.py`、前端、黃金案例 `toolRecords.golden.json` 一起改。第三個 PR 加了「你記下的」那一段與專案名稱：只更新後端、分頁沒重新整理時，帶「你記下的」的那一行舊畫面整行不接，只有記下的事的灰字不顯示。
+  - 滑動視窗設定頁：`recall_enabled` 只在人動過開關時才進要存的那份，不要把它放回 `config` 或 `DEFAULT_CONFIG`。
+  - 實際驗證 `e2e-real/recall.spec.ts`（約 1 分鐘）；沙盒預設先關，新的案例要用到就自己打開、跑完關掉。
+  - 還沒試過：真手機、螢幕報讀軟體（只核對過 `aria-expanded` 與按鈕名稱）。
 - **家對話剪掉的往上滑還看得到（2026-12-26，ADR-0302 修訂；PR 398 已合進 `dev`，等下一版）**：看的這一半；存整則是 PR 393、沒走的版本另外放是 PR 394（[Memory 交班](memory.md)），往上滑只看得到走過的那條；家對話按「切分」搬走的也看得到，提示會說。前後端要一起更新，不用搬資料。拿到的只在 `hooks/useEarlierMessages.ts` 的狀態，不可以放進 `history`（會被存檔、送給模型）；要改捲動或清單頂端，先看 [CHAT_INTERFACE](../architecture/CHAT_INTERFACE.md) 那一段，改完跑 `e2e-real/home-history.spec.ts`（約 4 分鐘）與 `split-conversation.spec.ts`。細線元件 `HistoryDivider` 給長對話整理共用。還沒試過：真手機、Safari、維護者實際的家對話有多大。已知限制見 ADR-0302 文末。
 - **等廠商的倒數（2026-12-23，ADR-0373，第二批 B2；分支 `claude/b2-b2-busy-continue`）**：`ProviderWaitNotice` 只在這則正在串流時顯示，截止時間在事件進樹前算好。實際驗證 `e2e-real/busy-and-continue.spec.ts`；e2e 的連線不串流，只有 429 會久等。按停止後的保存提示已在 2026-12-24 修掉（ADR-0231 決定 6）。
 - **長回合與一輪花費（2026-12-23，ADR-0372，第二批 B1b；分支 `claude/b2-b1b-long-turns`）**：系統結束的一輪和 Touka 重開共用 `InterruptedTurnNotice`，標題看節點 `endedBy`；新增結束原因要同時改 `interruptedTurn.ts` 的 `SYSTEM_ENDS`、`InterruptedTurnNotice` 的標題、兩語翻譯與後端 `progress_events.SYSTEM_ENDS`（跨端測試會擋）。分頁關著時存下的那則有原因、沒有金額。網路斷一下會停在「不確定」、要重新整理才接得回來，排進 B3。實際驗證 `e2e-real/turn-limits.spec.ts` 會改全域的一輪花費上限，跑完還原。

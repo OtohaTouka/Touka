@@ -20,17 +20,22 @@ from src.models.identity import AgentIdentity
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.earlier_messages import read_trims, read_trunk
-from src.utils.async_db import get_async_db, refuse_during_restore, soul_session_agents
+from src.utils.async_db import (
+    PLACEHOLDER_PROJECT_ID,
+    get_async_db,
+    refuse_during_restore,
+    soul_session_agents,
+)
 from src.utils.history_manager import get_linear_messages_from_tree
 from src.utils.interjection_notes import without_notes
 from src.utils.owner_message import content_fingerprint
 from src.utils.sent_messages_db import authors_of
-from src.utils.session_scope import is_searchable_session, is_sns_channel
+from src.utils.session_scope import is_retired_session, is_searchable_session, is_sns_channel
 from src.utils.turn_notices import NOTICE_RECALLED
 from src.utils.user_intent import said_in
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Iterator
+    from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
     from memory_server.services.legacy_store import LegacyStore
 
@@ -52,8 +57,17 @@ _PAIRS: Final = (
     "GROUP BY agent_id, owner_user_id ORDER BY MAX(COALESCE(last_activity_at, updatedAt)) DESC"
 )
 _SESSION: Final = (
-    "SELECT id, title, messages, owner_user_id, session_scope_version FROM user_sessions "
-    "WHERE id = ? AND agent_id IN (?, ?)"
+    "SELECT s.id, s.title, s.messages, s.owner_user_id, s.session_scope_version, "
+    "p.id AS project_id, p.name AS project FROM user_sessions s "
+    "LEFT JOIN projects p ON p.id = s.project_id AND p.id != ? "
+    "AND (p.owner_user_id IS NULL OR p.owner_user_id = ?) "  # 別人的專案他看不到，當成沒有專案
+    "WHERE s.id = ? AND s.agent_id IN (?, ?)"
+)
+_IN_PROJECT: Final = "SELECT id FROM user_sessions WHERE project_id = ?"
+# 不看綁在哪個靈魂：對話換綁了，仍要知道它的主人是誰
+_SOURCES: Final = (
+    "SELECT id, owner_user_id, session_scope_version FROM user_sessions "
+    "WHERE id IN (SELECT value FROM json_each(?))"
 )
 
 
@@ -116,6 +130,8 @@ class Talk:
     title: str
     lines: tuple[Line, ...]
     moved: Moved
+    project_id: str | None = None  # 現在屬於他看得到的哪個專案；專案刪掉以後就是沒有
+    project: str = ""  # 專案現在的名稱
 
 
 async def recallable_sessions(viewer: Viewer, among: Iterable[str] | None = None) -> list[str]:
@@ -126,6 +142,46 @@ async def recallable_sessions(viewer: Viewer, among: Iterable[str] | None = None
     async with get_async_db() as db:
         rows = await db.execute_fetchall(*found)
     return [row["id"] for row in rows if viewer.may_see(dict(row))]
+
+
+async def sessions_in(project_id: str) -> set[str]:
+    """這個專案的對話；只拿來排先後，能不能放另外核對."""
+    async with get_async_db() as db:
+        return {row["id"] for row in await db.execute_fetchall(_IN_PROJECT, (project_id,))}
+
+
+async def may_bring_up(
+    viewer: Viewer, notes: Mapping[str, Sequence[Sequence[Mapping[str, Any]] | None]]
+) -> set[str]:
+    """靈魂記下的事（編號 → 每一版的來源）裡，能放給這個人看的：每一版的每一個來源都要能放.
+
+    來源要是能放給他看的對話，而且叫它記的那一則不是別人親手送的。分不出是誰的（沒有來源、那段對話
+    已經刪掉、那一則沒有送出紀錄、記的時候字已經不是他送出的），和主人不明的對話一樣，這個靈魂沒有別的
+    擁有者才放。
+    """
+    refuse_during_restore()
+    told = [sources for versions in notes.values() for sources in versions]
+    named = {one["session_id"] for sources in told for one in sources or ()}
+    async with get_async_db() as db:
+        rows = await db.execute_fetchall(_SOURCES, (json.dumps([*named]),))
+        talks = {row["id"]: dict(row) for row in rows if viewer.may_see(dict(row))}
+        gone = named - {row["id"] for row in rows}
+        authors = {key: await authors_of(db, key) for key in talks}
+
+    def his(source: Mapping[str, Any]) -> bool:
+        key = source["session_id"]
+        if key in gone:
+            return viewer.owns(None) and not (is_sns_channel(key) or is_retired_session(key))
+        node_id = base_message_id(source["message_id"])
+        author, words = authors.get(key, {}).get(node_id, (None, None))
+        if author == viewer.person and words != source["content_sha256"]:
+            author = None  # 他送出以後字被改過：和決定 6 一樣，分不出是誰說的
+        return key in talks and viewer.owns(author)
+
+    return {
+        key for key, versions in notes.items()
+        if all(all(map(his, one)) if one else viewer.owns(None) for one in versions)
+    }
 
 
 async def recent_pairs(most: int) -> list[tuple[AgentIdentity, str]]:
@@ -155,7 +211,9 @@ async def read_talk(
     """
     refuse_during_restore()
     async with get_async_db() as db:
-        cursor = await db.execute(_SESSION, (session_id, *soul_session_agents(viewer.soul)))
+        agents = soul_session_agents(viewer.soul)
+        asked = (PLACEHOLDER_PROJECT_ID, viewer.person, session_id, *agents)
+        cursor = await db.execute(_SESSION, asked)
         row = await cursor.fetchone()
         if row is None or not viewer.may_see(dict(row)):
             return None
@@ -210,7 +268,8 @@ def _talk(
         for node in nodes
         for line in _lines(viewer, session_id, node, authors, under, gone=gone)
     ]
-    return Talk(session_id, row["title"] or "", tuple(lines), moved)
+    of = row.get("project_id"), row.get("project") or ""
+    return Talk(session_id, row["title"] or "", tuple(lines), moved, *of)
 
 
 def _dicts(node: dict[str, Any], key: str) -> list[dict[str, Any]]:

@@ -6,6 +6,7 @@ import asyncio
 import threading
 from dataclasses import replace
 
+import aiosqlite
 import pytest
 from src.services import destructive_ops, recall_index
 from src.services.earlier_messages import Trims
@@ -210,6 +211,39 @@ async def test_closed_before_it_was_open_leaves_no_connection(talks):
     finally:
         if index._db is not None:  # 沒關到：自己關，測試才結束得了
             await index._db.close()
+
+
+async def test_usable_is_checked_there_and_then(talks, built, monkeypatch, caplog):
+    """設定頁問「現在能不能用」：當場真的試一次，不記著上一次；問完不留連線."""
+    before, connect = connection_threads(), aiosqlite.connect
+    opened: list[aiosqlite.Connection] = []  # 留著參照：沒關的不會被記憶體回收順手關掉
+
+    def watched(path: str) -> aiosqlite.Connection:
+        opened.append(connect(path))
+        return opened[-1]
+
+    monkeypatch.setattr(aiosqlite, "connect", watched)
+    assert await recall_index.usable() is True
+    with monkeypatch.context() as patch:
+        patch.setattr(recall_index, "_SCHEMA", ("CREATE VIRTUAL TABLE x USING fts99(a)",))
+        assert await recall_index.usable() is False
+        assert "fts99" in caplog.text  # 原因在紀錄檔
+        talks["s"] = [_line("u1", ALLERGY)]
+    index = await built()  # 別人那一份建成，和這個答案無關
+    assert await recall_index.usable() is True
+    await index.close()
+    try:
+        await threads_down_to(before)
+    finally:  # 沒關到：自己關，測試才結束得了
+        for one in opened:
+            await one.close()
+
+
+async def test_a_locked_conversation_does_not_mean_it_cannot_be_used(talks, built):
+    talks["s"] = aiosqlite.OperationalError("database is locked")
+    index = await built()
+    assert not index.complete
+    assert await recall_index.usable() is True
 
 
 async def test_closed_means_nothing_is_found(talks, built):

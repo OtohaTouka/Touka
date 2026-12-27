@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronDown, ChevronRight, Info } from 'lucide-react';
+import { RecalledNotice } from '@/components/chat/RecalledNotice';
 import { ReviewGrantNotice } from '@/components/chat/ReviewGrantNotice';
 import { splitNotices, type TurnNotice } from '@/lib/chat/turnNotices';
 
@@ -27,9 +28,9 @@ export function TurnNoticeList({ notices, stepIds }: TurnNoticeListProps) {
   const { t } = useTranslation();
   // 串流中清單會變長：沒按過就照目前內容決定；按過就照使用者的
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const { toolNotes, grants, dividers, warnings } = splitNotices(notices, stepIds ?? NO_STEPS);
+  const { toolNotes, grants, dividers, recalled, warnings } = splitNotices(notices, stepIds ?? NO_STEPS);
   const open = chosen ?? toolNotes.some(n => n.kind !== 'tool_finished');
-  if (toolNotes.length + grants.length + dividers.length + warnings.length === 0) return null;
+  if (toolNotes.length + grants.length + dividers.length + recalled.length + warnings.length === 0) return null;
   return (
     <div data-testid="turn-notice-list" className="my-2 flex flex-col gap-1.5 text-xs">
       {dividers.map((notice, index) => (
@@ -44,6 +45,7 @@ export function TurnNoticeList({ notices, stepIds }: TurnNoticeListProps) {
           <span className="h-px flex-1 bg-border" />
         </div>
       ))}
+      {recalled.map((notice, index) => <RecalledNotice key={index} notice={notice} />)}
       {warnings.length > 0 && (
         <ul
           data-testid="turn-warning-list"

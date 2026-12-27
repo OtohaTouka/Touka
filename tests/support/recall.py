@@ -17,7 +17,7 @@ from src.services import recall_service
 from src.utils.owner_message import content_fingerprint
 from src.utils.user_intent import said_just_now
 
-from tests.support.session_scope import HUMAN, A
+from tests.support.session_scope import HUMAN, A, B
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -86,6 +86,17 @@ async def recall_on(monkeypatch):
     await threads_down_to(before)
 
 
+@pytest.fixture
+def no_notes(conversation_db):
+    """兩個靈魂還沒記下任何事：事實庫是整個測試程序共用的一個檔，用前用後都清掉它們的."""
+    store = conversation_db.manager.get_factual_store()
+    for soul in (A, B):
+        store.delete_agent_facts(soul)
+    yield store
+    for soul in (A, B):
+        store.delete_agent_facts(soul)
+
+
 async def settle() -> None:
     """等背景的建索引、重讀都做完；看時鐘，不數次數：Windows 上睡 0.01 秒常常馬上就醒."""
     until = time.perf_counter() + 30
@@ -120,20 +131,26 @@ async def longest_pause(work: Awaitable[str]) -> tuple[str, float]:
     return result, max(late)
 
 
-async def say(
+async def say(said: str, **more: Any) -> str:
+    """他說一句，回送給模型的最後一則裡多出來的那一塊（沒有是空字串）."""
+    return (await say_and_see(said, **more))[0]
+
+
+async def say_and_see(
     said: str,
     *,
     person: str = ME,
     owner: str | None = ME,
     history: tuple[Any, ...] = (),
     wait: bool = True,
-) -> str:
-    """他說一句，回送給模型的最後一則裡多出來的那一塊（沒有是空字串）."""
+    project: str | None = None,
+) -> tuple[str, dict[str, Any] | None]:
+    """他說一句：（送給模型的多了什麼, 給他看的小提示）；沒有是空字串、None."""
     messages = [*history, SimpleNamespace(role="user", content=said)]
-    request = SimpleNamespace(system="", messages=messages)
+    request = SimpleNamespace(system="", messages=messages, project_id=project)
     ctx = {"human_principal_id": person, "said_just_now": said_just_now(messages)}
     if wait:  # 第一次用到才開始建：先等它建完
         recall_service._index_for(A, person)
         await settle()
     await recall_service.bring_up(request, ctx, A, owner)
-    return request.messages[-1].content.removeprefix(said)
+    return request.messages[-1].content.removeprefix(said), ctx.get("recalled_notice")

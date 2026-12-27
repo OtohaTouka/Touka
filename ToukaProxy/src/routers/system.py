@@ -45,6 +45,7 @@ from src.services.memory_scrub import in_progress as memory_scrub_in_progress
 from src.services.models import model_manager
 from src.services.password_work import SignInCard, confirm_password  # noqa: TC001
 from src.services.process_registry import process_registry, terminate_processes
+from src.services.recall_index import usable
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import EVERYTHING, running_commands
 from src.services.settings_snapshot_service import (
@@ -52,7 +53,7 @@ from src.services.settings_snapshot_service import (
     build_snapshot,
     package_encrypted_snapshot,
 )
-from src.services.sliding_window_config import recall_choice
+from src.services.sliding_window_config import recall_choice, recall_enabled
 from src.services.sliding_window_service import sliding_window_service
 from src.services.step_up_service import (
     check_global_change,
@@ -554,13 +555,18 @@ async def import_settings(
 # ── Sliding Window Config ─────────────────────────────────────────────────
 
 
+async def _sliding_window_view(config: SlidingWindowConfig) -> dict[str, Any]:
+    """給設定頁的：設定，加上自動想起現在真正的狀態（沒選過照預設）與這台能不能用（ADR-0385）."""
+    now = {"recall_enabled": recall_enabled(), "recall_unavailable": not await usable()}
+    return config.model_dump(exclude_none=True) | now
+
+
 @router.get("/sliding_window")
 async def get_sliding_window_config(
     _identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
     """取得滑動視窗設定（任何已認證身份可讀）。"""
-    config = sliding_window_service.load_config()
-    return config.model_dump(exclude_none=True)
+    return await _sliding_window_view(sliding_window_service.load_config())
 
 
 @router.post("/sliding_window")
@@ -577,7 +583,7 @@ async def update_sliding_window_config(
         resource_manager.write_json(config_path, payload.model_dump(exclude_none=True), indent=2)
         logger.info("SlidingWindow config updated by admin.")
         notify_config_change("sliding_window")
-        return {"status": "success", "config": payload.model_dump(exclude_none=True)}
+        return {"status": "success", "config": await _sliding_window_view(payload)}
     except Exception:
         logger.exception("Failed to update sliding_window config")
         raise ToukaException(ErrorCode.SYSTEM_ERROR) from None
