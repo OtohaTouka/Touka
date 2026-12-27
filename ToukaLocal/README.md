@@ -12,7 +12,7 @@
 2. 開一般的 Windows PowerShell（不要用系統管理員，也不要用 PowerShell ISE），貼上這一行，按 Enter：
 
    ```powershell
-   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/8375f471546b6b6f8a7201f086d9e36c88cd32f1/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq 'F9AC14C6CE22F0BE4DD7E8FE6349AC0628836C86261E5FCC72671ED8F14F2630') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '8375f471546b6b6f8a7201f086d9e36c88cd32f1' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
+   $d=Join-Path $env:TEMP ("touka-helper-"+[guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null; $f=Join-Path $d 'install.ps1'; [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/OtohaTouka/Touka/156479e4910770f0bc65184a178dd64195701675/ToukaLocal/install.ps1' -OutFile $f; if ((Get-FileHash $f -Algorithm SHA256).Hash -eq '2C5ACE4754A1E3CE0A421A21BE4932513CBCBE16C0F0D7E06FB8D195D9580FCD') { powershell -NoProfile -ExecutionPolicy Bypass -File $f -Commit '156479e4910770f0bc65184a178dd64195701675' -WorkDir $d } else { Remove-Item -Recurse $d; Write-Error 'install.ps1 does not match' }
    ```
 
 3. 它會問 Touka 資料夾在哪（完整路徑，例如 `D:\Touka`；重裝時按 Enter 沿用上次的），以及要不要開機自動啟動。小幫手會記下 Touka 資料夾，不讓你把它開放出去。
@@ -31,10 +31,10 @@
 0.10.0 起，主視窗會寫有沒有新版、改了什麼（啟動時和每天各查一次，可以取消「自動檢查」）。按「更新到 X」就下載並核對，結束小幫手再打開才生效。只有你在主視窗按得到，Touka 和靈魂都碰不到；只連 GitHub 上的官方 repo。
 
 - **更新到 0.19.0**，照這個順序：
-  1. 先把 Touka 更新到 0.1.8，重新整理網頁。設定頁「本機小幫手」裡，可以跑程式的資料夾那一列寫著「現在看不到能不能上網」，就是 Touka 更新好了。用現成映像的人，把 `.env` 的 `TOUKA_VERSION` 寫成 `0.1.8`；抓不到就是映像還沒出來，晚一點再試。不要看「關於」寫的 v0.1.0，它不會跟著發布改。
+  1. 先把 Touka 更新到 0.1.8，重新整理網頁。設定頁「本機小幫手」的資料夾清單，說明裡寫著「小幫手 0.19.0 起還能關掉上網」，就是 Touka 更新好了。用現成映像的人，把 `.env` 的 `TOUKA_VERSION` 寫成 `0.1.8`；抓不到就是映像還沒出來，晚一點再試。不要看「關於」寫的 v0.1.0，它不會跟著發布改。
   2. 更新之後，靈魂不用租約就看得到可以跑程式的資料夾裡的檔案，**不會再問你一次**。不想讓某個靈魂看，先在同一頁把它從那個資料夾拿掉；有專案選了那個資料夾的話，也從專案拿掉。
-  3. 更新小幫手。正在跑的程式會停，開著的租約留著；而且不能換回 0.18.0（名單的格式不同）。
-- 從 0.17.0 以前直接更新的，另外還有：原本開放的資料夾要各按一次「選靈魂」（或放進專案），選好之前哪個靈魂都不能用；開著的租約會結束，要重新開；以前勾過「照 Touka 的模式核准」的話，現在也包括跑程式，不想要就先取消。從 0.1.6 的 Touka 來的，先看[更新之前請看](../docs/changelog/entries/2026-12-25-before-updating-from-016.md)。
+  3. 更新小幫手。正在跑的程式會停，開著的租約也會結束，要再開一次（這一版補了安全問題）；而且不能換回 0.18.0（名單的格式不同）。
+- 從 0.17.0 以前直接更新的，另外還有：原本開放的資料夾要各按一次「選靈魂」（或放進專案），選好之前哪個靈魂都不能用；以前勾過「照 Touka 的模式核准」的話，現在也包括跑程式，不想要就先取消。從 0.1.6 的 Touka 來的，先看[更新之前請看](../docs/changelog/entries/2026-12-25-before-updating-from-016.md)。
 - 新版打不開主視窗時，不要裝回舊的；等下一版出來，到 GitHub 官方頁面重新複製那一行來裝，這段時間檔案功能也不能用。貼以前存下來的那一行會裝到舊版。
 - 「跟哪個分支」要和你的 Touka 相同，一般是 main。照 dev 的頁面安裝的，裝好後改選 dev。
 - 有時會說這次要重裝：換了 Python 或安裝方式時，請照上面的一行指令。
@@ -174,7 +174,7 @@ Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手�
   - 視窗上的靈魂名稱是 Touka 說的，小幫手沒有核對。
 - 還不能保證的：ComfyUI 免安裝版自帶的 Python 可能跑不起來；在隔離環境裡開的網頁，從瀏覽器打不開。還沒有實際試過的：Windows 11、要輸入 Windows 密碼的確認框、攝影機、隨身碟的提醒，以及從別台電腦或 Docker 連不連得進隔離環境。
 - 也沒試過：程式自己又在裡面開一層隔離環境。極少數時候，主視窗可能說停乾淨了，其實還有一個在跑。不放心就重開機。
-- 要裝回 0.11.0 以前的小幫手之前，先在主視窗拿掉可以跑程式的資料夾：0.11.0 以前不會收回隔離環境與權限，0.8.0 以前還會把整份名單當成讀不懂，全部不開放。
+- 要裝回 0.18.0 以前的小幫手之前，先在主視窗拿掉可以跑程式的資料夾：不拿掉的話，舊版會把整份名單當成讀不懂，全部不開放，隔離環境與權限也不會收回。
 
 ### 租約
 
@@ -187,7 +187,7 @@ Touka 網頁：設定 → 本機小幫手 → 產生配對碼，貼到小幫手�
 - **暫停**：小幫手超過 10 分鐘沒連上 Touka（例如 Docker 沒開）就先暫停，連上會自己恢復，不用重開。
 - 租約開著時，滑鼠停在圖示上會看到「租約開著」；剩不到 1 天會通知。右下角的圖示建不起來時（例如舊版的 Python），開不了租約。
 - 能入侵 Touka 伺服器的人可以假裝帳號沒有變。懷疑被入侵時按「全部停止並收回租約」，這個不經過 Touka。
-- Touka 也要更新。太舊的會說「請先更新 Touka」；0.1.6 不會提醒，租約開得起來，但靈魂沒有跑程式的工具，更新 Touka 之後才能跑。檔案功能照常。0.12.0 以前開的租約換到這一版要重新開：那時的確認框沒有寫明擋不住什麼。
+- Touka 也要更新。太舊的會說「請先更新 Touka」；0.1.6 不會提醒，租約開得起來，但靈魂沒有跑程式的工具，更新 Touka 之後才能跑。檔案功能照常。0.18.0 以前開的租約，換到 0.19.0 要重新開。
 - Touka 資料夾開放給別的帳號時開不了，開著的會暫停，見下一節。
 
 ### Touka 資料夾的權限
