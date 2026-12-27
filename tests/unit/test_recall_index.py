@@ -136,7 +136,7 @@ async def test_mentions_are_counted_by_message(talks, built):
 
 async def test_only_what_was_said_during_that_time(talks, built):
     """限定一段時間：頭尾那一刻都算；時間不明的不在任何一段裡."""
-    talks["s"] = [_line(f"u{at}", f"{ALLERGY}第{at}次", at=at) for at in (0, 10, 20, 30)]
+    talks["s"] = [_line(f"u{at}", f"蝦子第{at}盤", at=at) for at in (0, 10, 20, 30)]
     index = await built()
     ask = replace(recall_select.plan(DINNER), asking=True)
     for during, times in ((ANY_TIME, {0, 10, 20, 30}), ((10, 20), {10, 20})):
@@ -144,6 +144,23 @@ async def test_only_what_was_said_during_that_time(talks, built):
         assert {hit.piece.order for hit in found.hits} == times
     assert await index.talks_then((1, 25), ()) == [("s", 2, 10, 20)]
     assert await index.talks_then((31, 99), ()) == []
+
+
+async def test_a_limit_from_any_time_keeps_its_place(talks, built):
+    """限定一段時間：那段有對到，才多放別天的那一則限制，占的是最不像的那個位子；那段沒有就什麼都沒有."""
+    talks["s"] = [*(_line(f"u{at}", f"蝦子第{at}盤", at=at) for at in range(10, 16)),
+                  _line("limit", ALLERGY, at=1), _line("other", "蝦子很好吃", at=2)]
+    index = await built()
+    ask = replace(recall_select.plan(DINNER), asking=True)
+    found, nothing = await index.look(ask, lambda _text: False, during=(10, 20))
+    assert [hit.piece.key[1] for hit in found.hits][0] == "limit"
+    assert len(found.hits) == recall_select.PASSAGES
+    assert "other" not in {hit.piece.key[1] for hit in found.hits}
+    assert not nothing
+    shown = await index.look(ask, lambda text: text == ALLERGY, during=(10, 20))
+    assert "limit" not in {hit.piece.key[1] for hit in shown[0].hits}  # 已經在眼前
+    empty, nothing = await index.look(ask, lambda _text: False, during=(20, 30))
+    assert (empty.hits, nothing) == ((), True)
 
 
 async def test_a_few_lines_spread_over_the_time(talks, built):

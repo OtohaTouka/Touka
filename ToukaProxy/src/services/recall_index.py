@@ -219,9 +219,9 @@ class RecallIndex:
     ) -> tuple[recall_select.Found, bool]:
         """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分.
 
-        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。另外回「真的一則都沒對到」：
-        對到、只是和他這句或這次的內容一樣而不放的不算，不然靈魂會跟他說「你沒說過」；開始找的時候
-        還沒全部讀完的也不算，找的途中才讀完的這一次看不到。
+        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。``during``：只找這段時間，有對到時
+        別天說過的限制也占一個位子。另外回「一則都沒對到」：對到、只是和他這句或這次的內容一樣而
+        不放的不算，不然靈魂會跟他說「你沒說過」；開始找時還沒全部讀完的也不算，途中讀完的這次看不到。
         """
         if self._db is None:
             return recall_select.Found(), False
@@ -232,25 +232,36 @@ class RecallIndex:
         weights = recall_select.weigh(ask, seen, total)
         if weights is None:
             return recall_select.Found(), complete
-        pool = [
-            recall_select.Piece(
-                (row[0], row[1]), row[2], row[3] == HIM, row[4], bool(row[5]), row[3])
-            for query, most in recall_select.match_queries(weights)
-            for row in await self._db.execute_fetchall(_POOL, (query, now, *during, most))
-        ]
+        queries = recall_select.match_queries(weights)
+        pool = await self._pool(queries, now, during)
         found = await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
+        most = recall_select.PASSAGES if ask.asking else recall_select.LINES
         if first:  # 這幾段（同一個專案）的先占一半的位子，其他照原本的名次
-            most = recall_select.PASSAGES if ask.asking else recall_select.LINES
             near = [one for one in pool if one.key[0] in first]
             here = await asyncio.to_thread(recall_select.choose, ask, weights, near, shown)
             hits: dict[tuple[str, str], recall_select.Hit] = {}
             for hit in (*here.hits[: most // 2], *found.hits):
                 hits.setdefault(hit.piece.key, hit)
             found = replace(found, hits=tuple(hits.values())[:most])
+        if found.hits and during != ANY_TIME:  # 別天說過的限制（過敏、答應過）照樣占一個位子
+            limits = await self._pool(queries[1:], now, ANY_TIME)
+            kept = await asyncio.to_thread(recall_select.choose, ask, weights, limits, shown)
+            if (rule := kept.rule) and rule.piece.key not in {hit.piece.key for hit in found.hits}:
+                found = replace(found, hits=(rule, *found.hits)[:most])
         if found.hits or not (ask.asking and complete):
             return found, False
         anyway = replace(ask, query=""), weights, pool, lambda _text: False
         return found, not (await asyncio.to_thread(recall_select.choose, *anyway)).hits
+
+    async def _pool(
+        self, queries: Iterable[tuple[str, int]], now: str, during: tuple[int, int]
+    ) -> list[recall_select.Piece]:
+        return [
+            recall_select.Piece(
+                (row[0], row[1]), row[2], row[3] == HIM, row[4], bool(row[5]), row[3])
+            for query, most in queries
+            for row in await self._db.execute_fetchall(_POOL, (query, now, *during, most))
+        ]
 
     async def talks_then(
         self, during: tuple[int, int], words: Collection[str], now: str = ""

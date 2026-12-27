@@ -205,6 +205,7 @@ class Found:
 
     hits: tuple[Hit, ...] = ()
     often: str | None = None  # 常提到的那個詞；次數由呼叫端照訊息數
+    rule: Hit | None = None  # ``hits`` 裡保留給限制的那一則；沒有過線的就沒有
 
 
 def _dates(low: str) -> list[tuple[int, str]]:
@@ -386,4 +387,4 @@ def choose(
         later = max([hit, *newer], key=lambda one: (one.piece.by_him, one.piece.order))
         if fits(later):
             got.insert(got.index(hit) + 1, later)
-    return Found(tuple(got), weights.often)
+    return Found(tuple(got), weights.often, next((one for one in rules if one in got), None))

@@ -162,15 +162,16 @@ async def say_and_see(
     wait: bool = True,
     project: str | None = None,
     sending: str = "",
+    here: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """他說一句：（送給模型的多了什麼, 給他看的小提示）；沒有是空字串、None.
 
-    ``sending``：這一則已經存在對話裡時，它的編號。
+    ``sending``：這一則已經存在對話裡時，它的編號；``here``：他正在哪一段對話裡說。
     """
     messages = [*history, SimpleNamespace(role="user", content=said)]
     request = SimpleNamespace(system="", messages=messages, project_id=project)
     ctx = {"human_principal_id": person, "said_just_now": said_just_now(messages),
-           "source_message_id": sending}
+           "source_message_id": sending, "session_id": here}
     if wait:  # 第一次用到才開始建：先等它建完
         recall_service._index_for(A, person)
         await settle()

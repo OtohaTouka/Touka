@@ -189,6 +189,33 @@ async def test_what_was_said_today(talks, web, monkeypatch):
     assert before == f"〔系統當時想起（系統附加，回覆時不要寫這段）：2026/01/17 的對話〕\n\n{REPLY}"
 
 
+async def test_today_in_a_talk_he_has_not_opened(talks, web, monkeypatch):
+    """舊對話照樣能在網頁上繼續聊：剛說的就在同一次請求裡，不能告訴靈魂那段時間沒有對話."""
+    monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + 100 * DAY + 1000)
+    await talks.ui("closed", "", marker=0, messages=EMPTY)
+    none = "have no conversation with him from that time"
+    await web.ask("closed", "拖把放在樓梯間")
+    last = await web.ask("closed", "今天我們聊過什麼")
+    assert "拖把放在樓梯間" in json.dumps(web.sent[-1], ensure_ascii=False)
+    assert none not in last
+    last = await web.ask("new", "今天我們聊過什麼")  # 在別段問：照說查不到，原因裡有這一種
+    assert none in last
+    assert "an older conversation he has not opened for you" in last
+
+
+async def test_his_limit_comes_along_when_he_names_a_day(talks, web, monkeypatch):
+    """「今天說的蝦子料理」只找今天，過敏照樣要在靈魂面前；灰字與歷史那一行也算它一則."""
+    monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + 100 * DAY + 1000)
+    await web.write(await web.open("new-2"), "巷口那家蝦子義大利麵聽說不錯")
+    last = await web.ask("new", "今天說的那家蝦子義大利麵，晚餐去吃好嗎")
+    assert "> 巷口那家蝦子義大利麵聽說不錯" in last
+    assert f"] {ALLERGY}" in last
+    (notice,) = web.notices
+    assert notice["text"] == "💭 想起了 2 則以前說過的話"
+    await web.ask("new", "真的嗎")
+    assert words(web.sent[-1]["messages"][-2]) == f"{notice['params']['note']}\n\n{REPLY}"
+
+
 async def test_asking_again_in_the_same_conversation(talks, web):
     """第一次沒拿到（這裡是逾時）或回得不對：同一段再問，用同一句或換個說法都拿得到."""
     asked = "你還記得我對蝦子過敏嗎？"
