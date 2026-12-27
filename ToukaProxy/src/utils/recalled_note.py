@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_server.utils.legacy_time import format_taipei
 
-from src.utils.tool_record_marks import SPACE_CLASS
 from src.utils.turn_notices import NOTICE_RECALLED, turn_notice_event
 
 if TYPE_CHECKING:
@@ -20,10 +19,11 @@ if TYPE_CHECKING:
 
 _OPEN = "〔系統當時想起（系統附加，回覆時不要寫這段）："
 _CLOSE = "〕"
-# 存檔的樹是瀏覽器寫的：每一段都要是「日期 #編號」或「提過「詞」n 次」，塞不進別的話。前端同一條樣式
-_WORD = f"提過「[^「」〔〕；{SPACE_CLASS}]{{1,20}}」[0-9]{{1,7}} 次"
-_ONE = f"(?:(?:[0-9]{{4}}/[0-9]{{2}}/[0-9]{{2}}|日期不明) #[0-9a-f]{{16}}|{_WORD})"
-_NOTE_RE = re.compile(f"{_OPEN}{_ONE}(?:；{_ONE}){{0,4}}{_CLOSE}")
+# 存檔的樹是瀏覽器寫的：只收後端真的寫得出來的，塞不進別的話。先是最多四則「日期 #編號」，最後最多
+# 一段「提過「詞」n 次」；詞是 ``recall_select`` 切得出的三種（兩個中文字、英數、日期）。前端同一條
+_ONE = "(?:[0-9]{4}/[0-9]{2}/[0-9]{2}|日期不明) #[0-9a-f]{16}"
+_WORD = "提過「(?:[㐀-鿿]{2}|[a-z0-9_]{2,20}|[0-9]{1,2}(?:月|/[0-9]{1,2}))」[0-9]{1,7} 次"
+_NOTE_RE = re.compile(f"{_OPEN}(?:{_ONE}(?:；{_ONE}){{0,3}}(?:；{_WORD})?|{_WORD}){_CLOSE}")
 
 
 class Shown(NamedTuple):

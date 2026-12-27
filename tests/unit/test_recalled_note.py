@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from src.utils import recall_select
 from src.utils.history_manager import sanitize_history
 from src.utils.interjection_notes import annotate_node, without_notes
 from src.utils.recalled_note import Often, Shown, recall_note, recalled_notice
@@ -26,9 +27,10 @@ _GOLDEN = json.loads((
 ).read_text(encoding="utf-8"))
 T0, DAY = 1_760_000_000_000, 86_400_000
 REF = "3fa9c1d2e4b5a697"
+WORD = "supercalifragilistic"  # 最長的一個詞：20 字
 FULL = recalled_notice(
     [Shown(f"s{i}", "很長的名稱" * 4, T0 + i * DAY, REF) for i in range(4)],
-    Often("柚" * 20, 9_999_999, T0, T0 + DAY),
+    Often(WORD, 9_999_999, T0, T0 + DAY),
 )
 NOTE = FULL["params"]["note"]
 
@@ -59,7 +61,7 @@ def test_what_the_longest_notice_says() -> None:
     params = kept["params"]
     assert (params["count"], params["session_4"], params["at_4"]) == (4, "s3", T0 + 3 * DAY)
     assert (params["title_1"], params["ref_1"]) == ("很長的名稱" * 4, REF)
-    assert (params["word"], params["times"]) == ("柚" * 20, 9_999_999)
+    assert (params["word"], params["times"]) == (WORD, 9_999_999)
     assert (params["first"], params["last"]) == (T0, T0 + DAY)
     assert FULL["text"] == "💭 想起了 4 則以前說過的話"
     assert params["note"] == NOTE == recall_note({"notices": [kept]})
@@ -74,6 +76,21 @@ def test_only_a_mention_count() -> None:
     assert often["params"]["count"] == 0
     assert not {"first", "last"} & often["params"].keys()
     assert recall_note({"notices": [stored_notice(often)]})
+
+
+def test_every_word_the_rules_can_pick_fits_the_line() -> None:
+    """樣子只收這幾種詞；哪天切詞的規則多了一種，這裡要紅，不然那一行會不聲不響地不見."""
+    said = (
+        "蕎麥麵 㐀㐁 鿾鿿 𠮷野家 iPhone15 v2_0 USB-C e-mail café Ⅳ版 ４月 4/9 2026-12-31 "
+        "四月九號 十二月三十一日 3 月 台北101 supercalifragilisticexpialidocious İstanbul"
+    )
+    ask = recall_select.plan(said)
+    assert ask is not None
+    words = {word for _, word in ask.words}
+    assert {"蕎麥", "㐀㐁", "鿾鿿", "iphone", "v2_0", "4月", "4/9", "12/31"} <= words
+    for word in words:
+        notice = recalled_notice([], Often(word[:20], 8, None, None))
+        assert recall_note({"notices": [stored_notice(notice)]}), word
 
 
 @pytest.mark.parametrize("at", [0, 2**63 - 1, 10**15])
