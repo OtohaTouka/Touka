@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import type { SoulsOutcome } from "@/hooks/settings/useLocalFolderSouls";
 import { errorMsg } from "@/lib/error_handler";
 import type { LocalFolderView, LocalSoulChoice } from "@/lib/types";
-import { toolFor, whoMayUse } from "./local_folder_words";
+import { LocalSoulPicker } from "./LocalSoulPicker";
+import { whoMayUse } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.souls.";
 
@@ -26,6 +26,8 @@ export function LocalSoulsNotice({ outcome, also = "" }: { outcome: SoulsOutcome
 interface LocalFolderSoulsProps {
     folder: LocalFolderView;
     choices: LocalSoulChoice[];
+    /** 小幫手 0.19.0 起，看得到可以跑程式的資料夾（ADR-0353）。 */
+    looks: boolean;
     projectsUnread: boolean;
     soulsUnreadable: boolean;
     pending: boolean;
@@ -42,19 +44,7 @@ export function LocalFolderSouls(props: LocalFolderSoulsProps) {
     const { folder, choices, pending, onChange, children } = props;
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
-    const picked = new Set(folder.souls);
-    const tool = toolFor(folder);
-    const rest = choices.filter((soul) => !soul.shared && !picked.has(soul.id)).map((soul) => soul.id);
-
-    // 名單上有、但這個靈魂已經不在了：只能拿掉
-    const gone = folder.souls.filter((id) => !choices.some((soul) => soul.id === id));
     const label = t(`${PREFIX}pick_label`, { name: folder.name });
-
-    const note = (soul: LocalSoulChoice) => {
-        if (gone.includes(soul.id)) return t(`${PREFIX}gone`);
-        if (soul.shared) return t(`${PREFIX}shared`);
-        return soul.missing_tools?.includes(tool) ? t(`${PREFIX}missing_tool`, { tool }) : null;
-    };
 
     return (
         <div className="space-y-2">
@@ -71,27 +61,15 @@ export function LocalFolderSouls(props: LocalFolderSoulsProps) {
                 {t(`${PREFIX}${open ? "close" : "pick"}`)}
             </Button>
             {open && (
-                <div role="group" aria-label={label} className="space-y-2">
-                    {[...choices, ...gone.map((id): LocalSoulChoice => ({ id, shared: true }))].map((soul) => (
-                        <label key={soul.id} className="flex items-start gap-2 text-sm text-foreground">
-                            <Checkbox
-                                checked={picked.has(soul.id)}
-                                disabled={soul.shared && !picked.has(soul.id)}
-                                // 送出中只擋按下去：停用的話鍵盤焦點會不見
-                                aria-disabled={pending}
-                                className={pending ? "opacity-50" : undefined}
-                                onCheckedChange={(state) => { if (!pending) onChange([soul.id], state === true); }}
-                            />
-                            <span>
-                                {soul.id}
-                                {note(soul) && <span className="text-xs text-muted-foreground"> {note(soul)}</span>}
-                            </span>
-                        </label>
-                    ))}
-                    <Button variant="outline" size="sm" disabled={pending || !rest.length} onClick={() => onChange(rest, true)}>
-                        {t(`${PREFIX}all`)}
-                    </Button>
-                </div>
+                <LocalSoulPicker
+                    label={label}
+                    folder={folder}
+                    looks={props.looks}
+                    choices={choices}
+                    picked={folder.souls}
+                    pending={pending}
+                    onChange={onChange}
+                />
             )}
             {children}
         </div>
