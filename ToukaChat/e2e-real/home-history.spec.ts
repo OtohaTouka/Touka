@@ -86,6 +86,13 @@ async function toPhoneWidth(page: Page): Promise<void> {
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 
+/** 換回電腦寬度也會整頁重新掛上，清單先停在最頂端、過一下才捲到最後一則：側欄回來了、`mark` 那則在畫面裡，才算換好。 */
+async function toDesktopWidth(page: Page, mark: string): Promise<void> {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.getByRole("button", { name: "無痕對話" })).toBeVisible();
+  await expect(messageWith(page, mark)).toBeInViewport();
+}
+
 /** 切回這個分頁：畫面重讀對話，換上剪過的內容。 */
 async function comeBack(page: Page): Promise<void> {
   const reread = page.waitForResponse(SNAPSHOT_URL);
@@ -370,8 +377,7 @@ test("改過視窗寬度、機器很慢：往上多一頁時，正在看的那�
     await toPhoneWidth(page); // 整頁重新掛上，拿過的那一頁也清掉
     await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
     await toTheTop(page);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
+    await toDesktopWidth(page, "〔剪一次〕");
     await toTheTop(page);
     const place = await topSpot(page);
     expect(place.mark).toBe(asked("Resize", 27));
@@ -488,6 +494,6 @@ test("細線：名字很長、緊湊版面、手機寬度、深色與淺色都�
     await toPhoneWidth(page);
     await expect(messageWith(page, "〔剪一次〕")).toBeVisible();
     await expectLineFits(page, info, `${theme}-${density}-phone`, below);
-    await page.setViewportSize({ width: 1280, height: 720 });
+    await toDesktopWidth(page, "〔剪一次〕");
   }
 });
