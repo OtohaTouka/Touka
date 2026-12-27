@@ -877,6 +877,8 @@ NOBODY_PICKED = {
     "choices": [],
     "souls_unreadable": False,
     "projects_unread": False,
+    "workspace": None,
+    "sets_workspaces": False,
 }
 
 
@@ -944,7 +946,8 @@ def test_only_the_person_who_paired_sees_the_folders(wired: LocalBridge) -> None
 
 def test_the_owner_sees_the_reported_folders(client: TestClient) -> None:
     token = _pair(client)
-    assert client.get(FOLDERS_URL).json()["state"] == "offline"
+    offline = client.get(FOLDERS_URL).json()
+    assert (offline["state"], offline["sets_workspaces"]) == ("offline", None)
     _poll(client, token)
     assert client.get(FOLDERS_URL).json() == {
         "state": "waiting",
