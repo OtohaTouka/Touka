@@ -104,7 +104,8 @@ async def test_naming_a_day_loses_no_limit(conversation_db, monkeypatch, case, l
         await conversation_db.ui("then", "", messages=_talk(
             "then", YESTERDAY + 9 * HOUR, *yesterday))
     before = [(), *(  # 這段對話前面：沒說過、說過昨天那一則、才問過那一則
-        (SimpleNamespace(role="user", content=one + ask),) for one in yesterday[:1] for ask in ("", "嗎？"))]
+        (SimpleNamespace(role="user", content=one + ask),)
+        for one in yesterday[:1] for ask in ("", "嗎？"))]
     number = itertools.count([*THEN].index(case) + LIMITS.index(limit))
     lost, had, chatted = [], 0, 0
     for many in (0, 4, 8):
