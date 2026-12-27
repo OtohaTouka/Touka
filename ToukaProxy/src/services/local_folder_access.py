@@ -229,7 +229,7 @@ async def folders_ready(asker: Asker, names: Collection[str] = ()) -> Mine | Non
 
 
 def offline_now(path: str) -> bool:
-    """小幫手確定說這個資料夾裡的程式不能上網（ADR-0382）；沒說、讀不到都不算."""
+    """小幫手確定說這個資料夾裡的程式不能上網（ADR-0383）；沒說、讀不到都不算."""
     return any(one.path == path and one.network is False for one in open_folders() or [])
 
 

@@ -2,7 +2,7 @@
 
 - 配對、解除、狀態：只給人類管理員（admin 代打不算）。
 - 請小幫手開放資料夾、照一整份設定開放：只給配對的人本人，一定要帶信任的 Origin
-  （ADR-0320、ADR-0383）。
+  （ADR-0320、ADR-0384）。
 - 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。看程式、停程式也是
   （ADR-0353 PR 7a）。
 - 輪詢、確認、回報結果、回報開放名單、回報租約與程式：只給帶權杖的小幫手。
@@ -214,7 +214,7 @@ async def revoke_folder(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalRevokeResult:
-    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
+    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
 
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
@@ -272,7 +272,7 @@ async def request_workspace(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalWorkspaceResult:
-    """配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+    """配對的人本人送一整份工作區設定（ADR-0384）。比現在寬的，小幫手跳一個視窗問一次。
 
     ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
     """
@@ -422,7 +422,7 @@ async def report_network(
     report: LocalNetworkReport,
     pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
 ) -> LocalJobAck:
-    """小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
+    """小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_network(pairing.generation, report)

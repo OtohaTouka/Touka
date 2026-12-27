@@ -279,7 +279,7 @@ def test_read_only_on_an_executable_folder_reports_removed(
 
 
 def test_going_offline_answers_with_what_was_done(service, client, book, gate, tmp_path):
-    """不跳視窗；回報照名單實際做的說（ADR-0382）。"""
+    """不跳視窗；回報照名單實際做的說（ADR-0383）。"""
     ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=True)
     book._put([*book.grants(), ran], [])
     before = book.revision

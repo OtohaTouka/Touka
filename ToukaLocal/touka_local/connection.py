@@ -492,7 +492,7 @@ class ToukaClient:
         return self._accepted("/folder-report", payload)
 
     def report_network(self, payload: dict[str, Any]) -> int:
-        """把每個資料夾能不能上網送給 Touka（ADR-0382），回狀態碼；連不上是 0。"""
+        """把每個資料夾能不能上網送給 Touka（ADR-0383），回狀態碼；連不上是 0。"""
         return self._ask("/network-report", payload)[0]
 
     def report_runs(self, payload: dict[str, Any]) -> int:

@@ -253,7 +253,7 @@ def test_open_request_constants_match() -> None:
 
 
 def test_workspace_settings_match() -> None:
-    """一整份工作區設定（ADR-0383）：欄位、上限、視窗時間、章的寫法與兩種成功的說法."""
+    """一整份工作區設定（ADR-0384）：欄位、上限、視窗時間、章的寫法與兩種成功的說法."""
     helper = _constants("protocol.py")
     assert helper["WORKSPACE_FIELDS"] == frozenset(LocalWorkspaceRequest.model_fields) | {"souls"}
     assert helper["MAX_WORKSPACE_SOULS"] == MAX_SOULS_PER_FOLDER
@@ -273,7 +273,7 @@ def test_only_helpers_that_know_workspaces_get_them() -> None:
 
 
 def test_what_a_review_took_for_granted_matches() -> None:
-    """審查時不能上網（ADR-0383）：可有可無的那一格、它的值，與小幫手拒絕時的代碼."""
+    """審查時不能上網（ADR-0384）：可有可無的那一格、它的值，與小幫手拒絕時的代碼."""
     helper = _constants("protocol.py")
     assert helper["OPTIONAL_RUN_FIELDS"] == {run_tool_module.OFFLINE_FIELD}
     assert helper["RUN_OFFLINE"] == run_tool_module.OFFLINE_YES
@@ -306,7 +306,7 @@ def test_run_report_matches() -> None:
 
 
 def test_network_report_matches() -> None:
-    """能不能上網的回報（ADR-0382）：欄位兩邊相同，不然整份被拒、設定頁一直說不確定。"""
+    """能不能上網的回報（ADR-0383）：欄位兩邊相同，不然整份被拒、設定頁一直說不確定。"""
     helper = _constants("protocol.py")
     assert helper["NETWORK_REPORT_FIELDS"] == frozenset(LocalNetworkReport.model_fields)
     assert helper["NETWORK_ENTRY_FIELDS"] == frozenset(LocalNetworkEntry.model_fields)

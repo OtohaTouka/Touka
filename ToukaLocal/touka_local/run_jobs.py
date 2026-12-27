@@ -370,7 +370,7 @@ class RunJobs:
         if not grant.executable:
             raise Refused("run_not_executable")
         if "offline" in args and grant.network:
-            # 審查員放行時以為它不能上網（ADR-0383）
+            # 審查員放行時以為它不能上網（ADR-0384）
             raise Refused("run_network_open")
         # 位置規則、籠子能用、根目錄的權限還是它的（讀磁碟）
         if not grants.is_usable(grant):

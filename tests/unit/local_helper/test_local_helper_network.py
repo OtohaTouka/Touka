@@ -1,4 +1,4 @@
-"""每個可以跑程式的資料夾能不能上網（ADR-0382，小幫手 0.19.0）：存檔、關掉、重開後還是關著。"""
+"""每個可以跑程式的資料夾能不能上網（ADR-0383，小幫手 0.19.0）：存檔、關掉、重開後還是關著。"""
 
 from __future__ import annotations
 
@@ -344,7 +344,7 @@ def test_when_nothing_can_be_written_a_person_has_to_open_it_again(
         assert not _usable(world)
     world.restart()
     assert not _usable(world)
-    # 存好之前就重開：關掉這件事不見了，視窗照實寫可以上網（ADR-0382 的限制）
+    # 存好之前就重開：關掉這件事不見了，視窗照實寫可以上網（ADR-0383 的限制）
     assert world.book.opens_online(COMFY)
 
 

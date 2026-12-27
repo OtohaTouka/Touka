@@ -30,7 +30,7 @@ class FolderReporter:
         self._network_again_at = 0.0
 
     def network_due(self) -> bool:
-        """送名單之前，要不要先送能不能上網（ADR-0382）。"""
+        """送名單之前，要不要先送能不能上網（ADR-0383）。"""
         return self._clock() >= self._network_again_at
 
     def network_answered(self, status: int) -> None:

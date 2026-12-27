@@ -399,7 +399,7 @@ def test_a_broken_list_does_not_stop_polling(
     assert client.reports == []
 
 
-# --- 能不能上網（ADR-0382）---
+# --- 能不能上網（ADR-0383）---
 
 
 def test_a_network_report_has_exactly_the_protocol_fields() -> None:

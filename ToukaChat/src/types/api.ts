@@ -7786,7 +7786,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -7828,7 +7828,7 @@ export interface paths {
         put?: never;
         /**
          * Request Workspace
-         * @description 配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+         * @description 配對的人本人送一整份工作區設定（ADR-0384）。比現在寬的，小幫手跳一個視窗問一次。
          *
          *     ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
          */
@@ -7954,7 +7954,7 @@ export interface paths {
         put?: never;
         /**
          * Report Network
-         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_network_v1_local_bridge_network_report_post"];
         delete?: never;
@@ -8181,7 +8181,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0382）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -8223,7 +8223,7 @@ export interface paths {
         put?: never;
         /**
          * Request Workspace
-         * @description 配對的人本人送一整份工作區設定（ADR-0383）。比現在寬的，小幫手跳一個視窗問一次。
+         * @description 配對的人本人送一整份工作區設定（ADR-0384）。比現在寬的，小幫手跳一個視窗問一次。
          *
          *     ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
          */
@@ -8349,7 +8349,7 @@ export interface paths {
         put?: never;
         /**
          * Report Network
-         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_network_local_bridge_network_report_post"];
         delete?: never;
@@ -12663,7 +12663,7 @@ export interface components {
         };
         /**
          * LocalNetworkReport
-         * @description 小幫手回報哪些資料夾能上網（ADR-0382）。``revision`` 和 ``LocalFolderReport`` 是同一個。
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。
          */
         LocalNetworkReport: {
             /** Protocol */
@@ -12752,7 +12752,7 @@ export interface components {
         };
         /**
          * LocalRevokeRequest
-         * @description 設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0382）。
+         * @description 設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
          */
@@ -13042,7 +13042,7 @@ export interface components {
         };
         /**
          * LocalWorkspaceRequest
-         * @description 設定頁送的一整份工作區設定（ADR-0383）。每一格都要說，少一格不能當成「否」。
+         * @description 設定頁送的一整份工作區設定（ADR-0384）。每一格都要說，少一格不能當成「否」。
          *
          *     路徑規則和現在比起來是不是變寬，都由小幫手判斷。
          */
@@ -13075,7 +13075,7 @@ export interface components {
         };
         /**
          * LocalWorkspaceSeen
-         * @description 小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0383）。
+         * @description 小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。
          */
         LocalWorkspaceSeen: {
             /** Job */

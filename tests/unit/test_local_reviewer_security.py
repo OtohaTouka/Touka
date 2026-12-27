@@ -138,7 +138,7 @@ async def test_exactly_what_is_sent() -> None:
 
 
 async def test_a_folder_without_the_internet_changes_one_sentence() -> None:
-    """只有「可以用什麼」那一句不同（ADR-0382）；規則逐字相同."""
+    """只有「可以用什麼」那一句不同（ADR-0383）；規則逐字相同."""
     completer, turn = _Completer(), _Turn()
     words = LocalReview(_LATEST, _EARLIER, True, lambda: turn.said, turn.still_owned, offline=True)
     await _review(completer, turn.request(local=words))
