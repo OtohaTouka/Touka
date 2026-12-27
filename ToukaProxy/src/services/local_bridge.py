@@ -767,9 +767,9 @@ class LocalBridge:
 
         ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。``run`` 只有跑程式才有。
         ``guard`` 說這個靈魂還能不能用那個資料夾（ADR-0376），不能等別的；查不到時在這裡稍等再問。
-        停止程式不受件數限制，也排在最前面。
+        停止程式、縮小名單不受件數限制，也排在最前面：一直讀大資料夾，不能讓人停不掉、收不回來。
         """
-        stopping = action == ACTION_RUN_STOP
+        stopping = action in {ACTION_RUN_STOP, ACTION_REVOKE}
         # 查過之後、送到這裡之前可能被拿掉。先等完這一個，下面到排進去之前都沒有 await
         allowed = await settled(guard) if guard is not None else MayUse.YES
         if not self.online:

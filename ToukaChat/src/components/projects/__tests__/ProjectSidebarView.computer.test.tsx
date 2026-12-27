@@ -120,6 +120,15 @@ describe('右側欄：在電腦上的專案', () => {
       expect(LACKS.filter(lacks)).toEqual(['apart']);
     });
 
+  it.each([[true, ['files_tool']], [false, []]])(
+    '只有能跑程式的資料夾，少勾 local_files：小幫手看得到裡面（%s）才提', async (sets_workspaces, expected) => {
+      read = listed([open(A, { executable: true })], ['local_files']);
+      if (read.kind === 'loaded') read.data.sets_workspaces = sets_workspaces;
+      project = { ...project, computer_folders: [A] };
+      await show();
+      expect(LACKS.filter(lacks)).toEqual(expected);
+    });
+
   it('沒有能跑程式的資料夾：不提跑程式的工具，也不問租約', async () => {
     read = listed([open(A), open(B)], ['local_files', 'local_terminal']);
     lease = { kind: 'loaded', data: { state: 'none' } };

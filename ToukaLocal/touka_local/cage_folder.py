@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 打開一項的五種方式（要求哪些權限在 cage_api.py）
+# 打開一項的六種方式（要求哪些權限在 cage_api.py）
+PEEK: Final = "peek"
 LOOK: Final = "look"
 HOLD: Final = "hold"
 CHECK: Final = "check"
@@ -54,6 +55,7 @@ class Item(Protocol):
     final: str
     is_dir: bool
     tag: int
+    attributes: int
     volume: int
     file: int
     size: int
@@ -61,8 +63,11 @@ class Item(Protocol):
     def read(self, count: int) -> bytes:
         """接著讀下一段（用 ``READ`` 打開的才行）。"""
 
+    def names(self, limit: int) -> list[str]:
+        """資料夾裡的名稱，最多 ``limit`` 個（用 ``READ`` 打開的才行）。"""
+
     def links(self) -> int:
-        """現在的硬連結數。"""
+        """現在的硬連結數；打開之後被刪掉的是 0。"""
 
     def permissions(self) -> str:
         """擁有者與權限表（SDDL 的標準寫法）。"""
@@ -72,7 +77,7 @@ class Item(Protocol):
 
 
 class CageApi(Protocol):
-    """要用到的系統呼叫。``open_item`` 遇到別人占著時丟 ``InUse``，其他錯誤丟 ``OSError``。"""
+    """要用到的系統呼叫。別人占著時丟 ``InUse``、碰到連結丟 ``Linked``，其他錯誤丟 ``OSError``。"""
 
     def create_identity(self, name: str) -> str:
         """建身分，回傳識別碼；已經有了就失敗。"""
@@ -80,8 +85,10 @@ class CageApi(Protocol):
     def delete_identity(self, name: str) -> None:
         """刪身分；本來就沒有也算好了。"""
 
-    def open_item(self, path: str, how: str) -> AbstractContextManager[Item]:
-        """打開一項，不跟隨連結。"""
+    def open_item(
+        self, path: str, how: str, inside: Item | None = None
+    ) -> AbstractContextManager[Item]:
+        """打開一項，不跟隨連結。有 ``inside`` 時從那個開著的資料夾往下找，路上也不經過連結。"""
 
     def children(self, path: str, limit: int | None = None) -> list[str]:
         """資料夾裡的名稱，最多 ``limit`` 個；名稱再長、結尾是點的也列得到。"""

@@ -47,7 +47,7 @@ _WRITTEN: dict[str, str] = {
 _SHAPES: dict[str, str] = {
     "cage_api.py:WindowsCageApi.create_identity": "7d025a788583f739",
     "cage_api.py:WindowsCageApi.delete_identity": "b4e39bc83efd338c",
-    "cage_api.py:WindowsItem.set_permissions": "89e7ff15920ce200",
+    "cage_api.py:WindowsItem.set_permissions": "816eacf6a3754cd7",
     "cage_folder.py:cage_sid": "e1f38267980db138",
     "cage_folder.py:new_cage_name": "8425247efb960c46",
     "cage_folder.py:permission_table": "bd753df3606114b4",
