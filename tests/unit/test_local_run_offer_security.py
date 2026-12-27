@@ -58,7 +58,7 @@ async def _started(
         mode="persistent", revision="r1", user_parent_id="m1", assistant_node_id="a1"
     )
     request = SimpleNamespace(
-        session_id=SESSION, ui_persistence=admission, model=SOUL.agent_id
+        session_id=SESSION, ui_persistence=admission, model=SOUL.agent_id, messages=[]
     )
     ctx = PipelineContext(identity=SOUL)
     for key in ("agent_id", "is_toukasoul", "resumable_stream", "human_principal_id"):
