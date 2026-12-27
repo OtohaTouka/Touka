@@ -147,7 +147,7 @@ describe('新增', () => {
 
     it('打開上網會停掉在跑的程式、沒勾的靈魂會先拿掉：接在那一格上', () => {
         widen({ writable: true, executable: true, network: false });
-        expect(tick('可以上網')).toHaveAccessibleDescription(/裡面的東西也就傳得出去。 打開時，正在這個資料夾裡跑的程式會停。/);
+        expect(tick('可以上網')).toHaveAccessibleDescription(/同一個網路的其他裝置.*裡面的東西也就傳得出去。 打開時，正在這個資料夾裡跑的程式會停。/);
     });
 
     it('新增時沒勾的靈魂會先拿掉：接在那一組上', () => {

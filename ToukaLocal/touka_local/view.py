@@ -405,12 +405,14 @@ _EXEC_RULES: Final = (
 EXEC_ALSO_SENT: Final = (
     "不只這個資料夾：程式讀得到的環境變數（常有金鑰）和 Windows 使用紀錄也送得出去。"
 )
+# 真機量過：Windows 把這個網路設成「公用」時連得到（ADR-0382）
+EXEC_ALSO_REACHED: Final = "也可能連得到同一個網路的其他裝置，例如路由器、網路硬碟。"
 _EXEC_SEEN: Final = (
     "靈魂看得到裡面檔案的名稱與內容、程式印出來的內容，還是可能經它自己的工具送出去。"
 )
 _EXEC_ONLINE: Final = (
     "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。"
-    f"{EXEC_ALSO_SENT}不需要的話，開放後在 Touka 設定頁關掉。"
+    f"{EXEC_ALSO_SENT}{EXEC_ALSO_REACHED}不需要的話，開放後在 Touka 設定頁關掉。"
     f"關掉也擋不住這一條：{_EXEC_SEEN}"
 )
 _EXEC_OFFLINE: Final = (

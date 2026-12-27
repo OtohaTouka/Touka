@@ -69,12 +69,12 @@
     "touka_local/update_text.py": "8512cfb8855ba8ed22d25c1679d32d8085987b05f1db6dfe026de6cd314fd9c7",
     "touka_local/updater.py": "79a711d52a8ca0e52097795ee2a87d4285a8e8e8c2c699f7aad65136f2b6813b",
     "touka_local/versions.py": "9a1a8d8ca8ee37d9e6f36fcde5d2718de2744e1606434395ccd016acab4d29db",
-    "touka_local/view.py": "2052b02d6d8c113befa444eae6fa02a2f9bd513251bfdd084765d43325b44a3a",
+    "touka_local/view.py": "b06e6b707004b8b41f92aab87a9bc9a63316ceb17659721275397af369bfdd3a",
     "touka_local/watch_panel.py": "cff3b18082f8f4d7a6f2e9c4ed58825328d37e72239fb3a8cc30cfbc0c547a71",
     "touka_local/widgets.py": "dea4480171406b8b5a02cbb0def21ce774d03e0f8c5e0beff89c324158985cbc",
     "touka_local/winapi.py": "4ac342ea4c988753510174011edef0a496cf17b8af00ba8a04af9144c130c707",
     "touka_local/workspace.py": "410ef4b71f053ae16c93ae53e4e32cb34bce6eba3073fa2aa0d89441b3fa696f",
-    "touka_local/workspace_text.py": "83c1d99d9b54f164004f63f935fc173cde975216d86862e415b557309d657636",
+    "touka_local/workspace_text.py": "7f3a903badea00792cba254bb6be395744c67ea6889d5bd0905347e2e0dd07ab",
     "touka_local/workspace_window.py": "5eefc9b5c733adbefec7a715622917005c4340c14878a44782ed55236734d9bd"
   }
 }

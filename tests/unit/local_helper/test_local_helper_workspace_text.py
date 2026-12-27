@@ -200,7 +200,10 @@ def test_each_kind_says_what_it_does() -> None:
     # 不只資料夾裡的東西：兩種打開上網都要說
     for online in (wider, ASKED):
         assert "環境變數（常有金鑰）" in _text(workspace_rules(online))
-    assert "常有金鑰" not in _text(workspace_rules(replace(ASKED, network=False)))
+        assert "同一個網路的其他裝置" in _text(workspace_rules(online))
+    closed = _text(workspace_rules(replace(ASKED, network=False)))
+    assert "常有金鑰" not in closed
+    assert "同一個網路" not in closed
     plain = replace(ASKED, kind=ADD, executable=False, network=False)
     assert "搬移" in _text(workspace_rules(plain))
     assert "改不了" in _text(workspace_rules(replace(plain, writable=False)))

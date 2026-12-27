@@ -1641,7 +1641,7 @@
         "exec_note": "Souls can look at the files inside; to change them they have to run programs there, which needs a lease.",
         "turn_note": "Once it can run programs, it can't be switched back directly: remove it first, then open it again.",
         "network": "Allow internet access",
-        "network_help": "Needed to install Python packages. Programs inside can then connect out, so what is inside can be sent out too.",
+        "network_help": "Needed to install Python packages. Programs inside can then connect out, and may also reach other devices on the same network (such as a router or network drive), so what is inside can be sent out too.",
         "network_stops": "Programs running in this folder stop when this is turned on.",
         "python": "Put a copy of Python in it",
         "python_help": "Keep this to run Python. A copy that is already there is left alone.",
