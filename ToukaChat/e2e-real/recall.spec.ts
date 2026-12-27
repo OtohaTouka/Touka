@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { deleteChatInList } from "./lib/activity";
-import { adminLogin, createSoul, latestSessionId, savedMessages, savedSnapshot, setSlidingWindow } from "./lib/api";
+import { adminLogin, createChat, createSoul, latestSessionId, savedMessages, savedSnapshot, setSlidingWindow } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import type { ModelCall } from "./lib/fake_model";
@@ -84,19 +84,13 @@ async function savedLine(sessionId: string): Promise<string> {
   return notices.find(({ kind }) => kind === "recalled")?.params.note ?? "";
 }
 
-/** 深色、手機 375 寬各一張；都不能撐出橫向捲軸。 */
-async function lookAt(page: Page, info: TestInfo): Promise<void> {
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
-    await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
-    await shot(page, info, theme, page.getByTestId("recalled-notice"));
-  }
+/** 手機 375 寬展開灰字拍一張：每列至少 24px 高，不能撐出橫向捲軸。 */
+async function lookOnPhone(page: Page, info: TestInfo, step: string): Promise<void> {
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await unfold(page);
-  await expect(page.getByRole("button", { name: `打開對話「${TALK}」` })).toBeVisible();
   const [height, tooWide] = await page.evaluate(() => [
     document.querySelector('[data-testid="recalled-notice"] li')!.getBoundingClientRect().height,
     [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
@@ -104,8 +98,20 @@ async function lookAt(page: Page, info: TestInfo): Promise<void> {
   ]);
   expect(height).toBeGreaterThanOrEqual(24);
   expect(tooWide).toBe(0);
-  await shot(page, info, "dark-phone-375");
+  await shot(page, info, step);
+}
+
+/** 深色、手機 375 寬各一張。 */
+async function lookAt(page: Page, info: TestInfo): Promise<void> {
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
+    await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
+    await shot(page, info, theme, page.getByTestId("recalled-notice"));
+  }
+  await lookOnPhone(page, info, "dark-phone-375");
+  await expect(page.getByRole("button", { name: `打開對話「${TALK}」` })).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.getByRole("treeitem", { name: TALK })).toBeVisible(); // 電腦版的清單出來才算換好版面
 }
 
 test("想起以前說過的話：請求裡有那一則、灰字點得開、按得到那段對話；重新整理還在、關掉就沒有、刪掉就不再想起", async ({ page }, info) => {
@@ -160,4 +166,21 @@ test("想起以前說過的話：請求裡有那一則、灰字點得開、按�
   await shot(page, info, "deleted");
   expect((await sayInNewChat(page, DINNER)).lastText).not.toContain(SAID);
   await expect(page.getByTestId("recalled-notice")).toHaveCount(0);
+});
+
+test("想起的就在目前這一段：寫明是這段較早的部分，沒有按了不會動的按鈕", async ({ page }, info) => {
+  const id = "recall-itself";
+  const params = { count: 1, session_1: id, title_1: "聊到現在的家", at_1: 1_790_000_000_000, ref_1: "3fa9c1d2e4b5a697" };
+  const updatedAt = 1_990_000_000_000; // 排在清單最上面，才不會收進「還有 n 個」
+  await createChat(token, { id, title: "聊到現在的家", agentId: SOUL, updatedAt, messages: { currentId: "a1", messages: {
+    u1: { id: "u1", parentId: null, childrenIds: ["a1"], role: "user", content: "那時候說了什麼" },
+    a1: { id: "a1", parentId: "u1", childrenIds: [], role: "assistant", content: "在更前面", notices: [{ kind: "recalled", params }] },
+  } } });
+  await loginInBrowser(page);
+  await clickChatInList(page, "聊到現在的家");
+  await expect(greyLine(page)).toBeVisible();
+  await lookOnPhone(page, info, "phone-375");
+  const row = page.getByTestId("recalled-notice").getByRole("listitem");
+  await expect(row.getByText("這段對話較早的部分", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(row.getByRole("button")).toHaveCount(0);
 });

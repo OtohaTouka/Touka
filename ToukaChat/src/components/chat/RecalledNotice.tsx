@@ -68,13 +68,14 @@ export function RecalledNotice({ notice }: { notice: TurnNotice }) {
   );
 }
 
-/** 那段對話：還在就能按名稱打開；清單讀好了還找不到，才說已刪除。 */
+/** 那段對話：還在就能按名稱打開；清單讀好了還找不到，才說已刪除。就是現在這一段時按了不會動，只寫明是這段。 */
 function SourceTalk({ id, title }: { id: string; title: string }) {
   const { t } = useTranslation();
   const { sessions, listLoaded } = useSessionList();
-  const { handleSwitchSession } = useChat();
+  const { activeSessionId, handleSwitchSession } = useChat();
   const source = sessions.find(session => session.id === id);
   const name = source?.title || title || t('projects.project_sidebar_view.untitled_session');
+  if (id === activeSessionId) return <span className="min-w-0 break-words">{t('chat.turn_notice.recalled_here')}</span>;
   if (!source) return <span className="min-w-0 truncate">{name}{listLoaded && t('chat.turn_notice.recalled_gone')}</span>;
   return (
     <button

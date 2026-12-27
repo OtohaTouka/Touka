@@ -2149,6 +2149,7 @@
       "recalled_often_days": "First {{first}}, latest {{last}}",
       "recalled_open": "Open the conversation “{{title}}”",
       "recalled_gone": " (deleted)",
+      "recalled_here": "Earlier in this conversation",
       "recalled_hint": "Found automatically and shown to the soul; it may not have used all of them.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",

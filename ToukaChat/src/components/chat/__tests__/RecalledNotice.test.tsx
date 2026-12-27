@@ -10,8 +10,9 @@ import { TurnNoticeList } from '../TurnNoticeList';
 
 const handleSwitchSession = vi.fn();
 let list: { sessions: { id: string; title: string }[]; listLoaded: boolean };
+let activeSessionId: string;
 
-vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ handleSwitchSession }) }));
+vi.mock('@/lib/providers/ChatProvider', () => ({ useChat: () => ({ activeSessionId, handleSwitchSession }) }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => list }));
 
 const DAY = 1_789_200_000_000; // 2026/9/12
@@ -26,6 +27,7 @@ describe('RecalledNotice', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     list = { sessions: [{ id: 'old', title: '週末' }], listLoaded: true };
+    activeSessionId = 'here';
   });
 
   it('starts as one quiet line, not a warning', () => {
@@ -49,6 +51,26 @@ describe('RecalledNotice', () => {
     expect(handleSwitchSession).toHaveBeenCalledWith('old');
   });
 
+  it('lists all four by the name each conversation has now, and counts what it lists', () => {
+    const ids = ['a', 'b', 'c', 'd'];
+    list = { sessions: ids.map(id => ({ id, title: `現在的${id}` })), listLoaded: true };
+    show(Object.assign({ count: 9 }, ...ids.map((id, i) => ({
+      [`session_${i + 1}`]: id, [`title_${i + 1}`]: `當時的${id}`, [`at_${i + 1}`]: DAY + i * 86_400_000,
+    }))));
+    expect(toggle()).toHaveTextContent('想起了 4 則以前說過的話');
+    fireEvent.click(toggle());
+    expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual(
+      ids.map((id, i) => `2026/9/${12 + i}現在的${id}`));
+  });
+
+  it('says it is this conversation instead of a name that opens nothing', () => {
+    activeSessionId = 'old';
+    show({ count: 1, ...one });
+    fireEvent.click(toggle());
+    expect(screen.getByRole('listitem')).toHaveTextContent('2026/9/12這段對話較早的部分', { normalizeWhitespace: false });
+    expect(screen.getAllByRole('button')).toHaveLength(1); // 只有收合的那顆
+  });
+
   it('uses real buttons, so the keyboard reaches both', () => {
     show({ count: 1, ...one });
     toggle().focus();
@@ -60,7 +82,7 @@ describe('RecalledNotice', () => {
     expect(open).toHaveFocus();
   });
 
-  it('says a conversation is gone only once the list is here', () => {
+  it('says a conversation is gone only once the list is loaded', () => {
     list = { sessions: [], listLoaded: false };
     const { rerender } = show({ count: 1, ...one });
     fireEvent.click(toggle());
@@ -92,6 +114,7 @@ describe('RecalledNotice', () => {
   it.each([
     ['nothing at all', undefined], ['text', 'x'], ['a list', [1]], ['empty', {}],
     ['only a count', { count: 4 }], ['ids that are not text', { count: 1, session_1: 7, title_1: 'x' }],
+    ['times that are not a number', { ...often, times: '47' }], ['a word that is not text', { ...often, word: 7 }],
   ])('draws nothing for params that are %s', (_name, params) => {
     show(params);
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
