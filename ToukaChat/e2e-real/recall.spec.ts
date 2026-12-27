@@ -11,7 +11,7 @@ import { clickChatInList, composer, loginInBrowser, newChatWith, openChat, openS
 const SOUL = "RemindedSoul";
 const SAID = "我對蝦子過敏，吃了會喘不過氣";
 const DINNER = "晚餐想煮蝦子義大利麵";
-const TALK = "過敏的事";
+const TALK = "不能吃的東西"; // 別的實際驗證檔也有「過敏的事」，同一次跑時清單上會有兩段
 const LINE = /^〔系統當時想起（系統附加，回覆時不要寫這段）：\d{4}\/\d{2}\/\d{2} #[0-9a-f]{16}〕$/;
 
 let token = "";
