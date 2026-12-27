@@ -75,6 +75,7 @@ from src.services.local_bridge import (
     WORKSPACE_WAIT_SECONDS,
 )
 from src.services.local_runs import MAX_OUTPUT_BYTES, OUTPUT_PART_BYTES, STOPPED_IN_HELPER
+from src.services.local_workspaces import NOTHING_DONE
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
 from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
@@ -263,6 +264,9 @@ def test_workspace_settings_match() -> None:
     assert rules["WORKSPACE_DECISION_SECONDS"] == WORKSPACE_DECISION_SECONDS
     assert WORKSPACE_WAIT_SECONDS > WORKSPACE_DECISION_SECONDS
     assert {rules["ACCEPTED"], rules["NO_CHANGE"]} == WORKSPACE_OK_CODES
+    # 小幫手比名單時說的每一種「不行」，Touka 都知道是沒有做
+    said = re.findall(r'Refused\("(\w+)"\)', (HELPER / "workspace.py").read_text(encoding="utf-8"))
+    assert {"exec_remove_only", "python_only_new", "bad_request"} <= set(said) <= NOTHING_DONE
     assert _constants("signing.py")["ACT_REQUEST_WORKSPACE"] == ACT_REQUEST_WORKSPACE
 
 
