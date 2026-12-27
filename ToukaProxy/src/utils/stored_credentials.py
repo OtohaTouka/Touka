@@ -13,7 +13,7 @@ from src.utils.mcp_secrets import secret_values
 from src.utils.mcp_sentinels import APPDATA_SENTINEL, OUTPUT_DIR_SENTINEL
 from src.utils.secrets import MASK, is_masked, is_secret_key, redact_secrets_from_content
 
-_SCAN_CHARS = 4096  # 更長的不掃，直接當成金鑰：共用樣式裡有平方時間的
+_SCAN_CHARS = 4096  # 更長的不掃，直接當成金鑰
 _PORTS = {"http": 80, "https": 443}
 _ODD = re.compile(r"[\s$\\\x00-\x1f\x7f]")
 _URL = re.compile(r"([a-z][a-z0-9+.-]*://)([^/?#\s]*)([^?#\s]*)(.*)", re.IGNORECASE | re.DOTALL)

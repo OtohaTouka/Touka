@@ -892,8 +892,8 @@
       "Z6"
     ],
     "file": "ToukaProxy/src/services/upload_service.py",
-    "old": "        resource_manager.zone_write_binary(target, data)",
-    "new": "        resource_manager._zone_target(target, \"zone_write_binary\", create=True).write_bytes(data)",
+    "old": "            resource_manager.zone_write_binary(folder.child(name), data, new_only=True)",
+    "new": "            resource_manager._zone_target(folder.child(name), \"zone_write_binary\", create=True).write_bytes(data)",
     "tests": [
       "tests/unit/test_upload_service.py::test_save_upload_refuses_a_linked_folder"
     ],

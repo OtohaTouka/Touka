@@ -214,6 +214,14 @@ def is_official_openai(url: str) -> bool:
     return same_destination(normalize_chat_url(url), official)
 
 
+def is_relayed(provider_id: str) -> bool:
+    """這一家的網址改過（中轉站）：它回報的模型不算官方的（ADR-0034 修訂）。"""
+    spec = _BY_ID[provider_id]
+    field = _config.Settings.model_fields.get(spec.route_url_attr or "")
+    url = chat_completions_url(spec)
+    return field is not None and not same_destination(url, normalize_chat_url(field.default))
+
+
 def resolve_provider(model_name: str) -> ProviderSpec | None:
     """依模型名關鍵字找出路由供應商（具體先於泛用，依 PROVIDER_SPECS 順序）。
 
@@ -227,8 +235,8 @@ def resolve_provider(model_name: str) -> ProviderSpec | None:
 
 
 def spec_by_owned_by(owned_by: str) -> ProviderSpec | None:
-    """以 owned_by 標籤查供應商。"""
-    return _BY_OWNED_BY.get(owned_by)
+    """以 owned_by 標籤查供應商；設定檔寫壞的（陣列、物件）當成不認得。"""
+    return _BY_OWNED_BY.get(str(owned_by))
 
 
 def is_native_owner(owned_by: str) -> bool:

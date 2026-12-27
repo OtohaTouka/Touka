@@ -3,6 +3,7 @@
 - 狀態：✅ 已實作（路線圖 3d PR 2b；畫面在 PR 3，見 ADR-0306）。一頁計畫由維護者核准（2026-11-07）。
 - 日期：2026-11-08
 - 決策者：維護者
+- 修訂：2026-12-26 [ADR-0302](0302-chat-trim-waits-for-closing-save.md) 修訂：以前的家往上滑也看得到剪掉的部分；換家存進舊對話庫的整棵樹是來源之一，併進文字的插話在畫面上只顯示一次。換家怎麼做不變。
 - 修訂：2026-11-17 ADR-0319 PR 3：心跳獨立頻道（`touka.hb.v1.*`）也寫回報：心跳在那裡跑完就排，同一頻道上次回報不到 6 小時就等閒置規則補寫，一次只送最近 24 小時；前情摘要關閉時不再完全不寫，每個最後節點寫一行來源註記（[ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 10、11 點）。2026-11-18 ADR-0319 PR 4：SNS 獨立頻道的請求另外帶這個頻道最近 24 小時、最多 10 則的對話（包歷史資料界線、只帶簡短工具紀錄；第 13 點），決定 8 其餘不變。2026-11-19 家裡多一行最近在群聊與 SNS 說過幾次；群聊與 SNS 的內容照舊不回報（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 3）。
 - 相關：ADR-0305（靈魂前情與主線；本 ADR 修訂「退任摘要不合併」）、ADR-0306（換家的狀態與舊家唯讀；本 ADR 做它留下的交接工作）、ADR-0092（滑動視窗剪裁）、ADR-0264（剪下的對話歸檔）、ADR-0078（失效可觀察）、ADR-0302（收尾保存）
 - 影響範圍：`ToukaProxy/src/services/home_handover.py`・`src/services/soul_locks.py`・`src/utils/home_handover_db.py`・`src/services/dispatcher.py`・`src/routers/heartbeat.py`・`src/routers/stats.py`・`src/services/soul_prelude_merge.py`・`src/services/soul_prelude_service.py`・`src/services/mainline_service.py`・`src/services/reply_in_flight.py`・`src/services/sns_gateway.py`・`src/services/chat_trim_wait.py`・`src/services/dialogue_summarizer.py`・`src/services/sliding_window_service.py`・`src/utils/home_transitions.py`・`src/utils/async_db.py`・`ToukaChat/src/lib/session_persistence.ts`・`ToukaChat/src/lib/providers/SessionListProvider.tsx`・`ToukaChat/src/lib/providers/StreamRegistryProvider.tsx`
@@ -26,7 +27,7 @@ ADR-0306 記下誰換到誰、舊家唯讀、交接完成前不能刪，交接�
    - 認領之後重讀一次舊家：判斷要不要等的那次讀取和認領之間還可能有一筆保存，認領之後存檔閘才關上，這時讀到的才是最終內容。
    - 認領和之後每一步的交易都核對狀態、步驟、新家、開始用沒變（設家不拿靈魂鎖，會改寫還沒開始的紀錄）。
 4. **一筆紀錄的步驟**（`step` 記做到哪，中途停下從下一步接著做；舊對話庫只新增、段落有唯一索引，重做不重複）：
-   1. 舊家整棵樹進舊對話庫：所有節點帶 `parentId`，插話併進內容，工具步驟留在附註。舊家已不存在時寫一行「原文已刪除」，這一筆完成。
+   1. 舊家整棵樹進舊對話庫：所有節點帶 `parentId`，插話併進內容，工具步驟留在附註〔2026-12-26 起每則多整則的記號 `archived_whole`，[ADR-0264](0264-conversation-time-and-legacy-archive.md) 修訂〕。舊家已不存在時寫一行「原文已刪除」，這一筆完成。
    2. 退任摘要（輸出上限 2,000）。舊家已經又是現任家時標「待補」；前情摘要關閉時寫一行來源註記；摘要失敗不算交接失敗，放回佇列隔 1 小時再試（次數記在記憶體），第三次還是失敗才寫來源註記：兩小時以內的故障不會失去這段摘要，故障更久（連續兩小時以上，且期間有維護觸發）時交接仍會結束，不會讓舊家一直不能刪。
    3. 子對話回報（一次維護總共最多 5 段，最多同時 3 段）。
    4. 一行換家標記。

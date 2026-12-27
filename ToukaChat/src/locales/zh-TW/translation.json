@@ -589,6 +589,7 @@
       "bio_label": "自我介紹 / Bio",
       "bio_placeholder": "關於您的一些介紹...",
       "save_profile_button": "儲存個人資料",
+      "profile_too_long": "沒有存檔：太長了。顯示名稱最多 100 字、頭像網址 2,048 字、自我介紹 2,000 字。",
       "mcp_delegation_title": "背景 MCP OAuth 委派",
       "mcp_delegation_description": "只為你目前擁有的 Agent {{agentId}} 委派既有登入授權；來源 grant 由後端推導，不接受瀏覽器指定。",
       "mcp_delegation_denied": "無法讀取或修改委派。請確認你仍是此 Agent 的有效擁有者。",
@@ -820,6 +821,9 @@
       }
     },
     "users_tab": {
+      "registration_label": "開放自己註冊帳號",
+      "registration_desc": "打開時，連得到這台 Touka 的人都能自己建立一般帳號、馬上開始聊天，花的是你的 API 額度。關掉後只有管理員能新增帳號，已經有的帳號不受影響。",
+      "registration_tunnel_note": "Touka 看不出你有沒有自己用通道（例如 Cloudflare Tunnel、ngrok）對外開放。有的話，請自己關掉。",
       "form_email_label": "電子郵件",
       "form_password_label": "密碼",
       "form_display_name_label": "顯示名稱",
@@ -1779,7 +1783,7 @@
       "round_count": "{{count}} 則對話",
       "session_options": "會話選項：{{title}}",
       "export_conversation": "匯出對話",
-      "split_and_export": "切分並匯出 (留 30 則)",
+      "split": "切分（較早的搬進舊對話庫）",
       "rename": "重命名",
       "manage_project_association": "管理專案關聯",
       "no_project": "不屬於任何專案",
@@ -1853,6 +1857,7 @@
     "system_notice": {
       "autonomy_config_unreadable": "自主設定（autonomy.json）讀不到，已暫停自主執行：工具與心跳都停了（聊天時出現「已達總量上限」也是這個原因）。這時不要在安全設定頁按存檔：會用暫代的最嚴值蓋掉原本的設定。修好檔案權限後重新啟動 Touka；用 Docker 時執行：\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
       "auth_policies_unreadable": "安全規則（auth_policies.json）在啟動時讀不到：所有工具和指令都拒絕，代理人只能聊天。修好或還原這個檔後重新啟動 Touka；用 Docker 修權限時執行：\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
+      "registration_unreadable": "「開放自己註冊帳號」的設定檔（registration.json）讀不懂，先當作關閉：現在不能自己註冊，已經有的帳號不受影響。管理員到「設定 → 使用者管理」把這個開關打開一次就會修好；想維持關閉，再按一次關掉。",
       "warning_marker": "有功能因設定問題停用，詳情在右側欄"
     },
     "setup_notice": {
@@ -2188,6 +2193,7 @@
       "context_compaction_stuck": "整理過較早的內容仍然放不下，這一輪先停在這裡。",
       "auto_continued": "寫到輸出上限，自動接著寫（{{n}}/{{max}}）",
       "output_truncated": "回覆到了模型一次能寫的長度上限，後面被截斷。可以請它接著寫。",
+      "record_not_kept": "這一輪的完整工具紀錄可能沒有存齊，之後可能查不到全部內容。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",
@@ -2268,13 +2274,13 @@
       "dialog_title_usage": "本次對話的 Context 占用",
       "usage_summary": "目前約佔 context window <pctval>{{pct}}%</pctval>",
       "usage_tokens": "（{{total}} / {{window}} tokens）",
-      "usage_summary_tail": "。接近上限時最舊的對話會自動移入長期記憶並修剪。",
+      "usage_summary_tail": "。接近上限時，家對話最舊的部分會移入長期記憶：往上滑還看得到，靈魂要細節會自己翻。",
       "no_breakdown": "此模型暫不提供分類別分解，僅顯示總占用。",
       "got_it": "知道了",
       "aria_label_loaded": "上下文用量約 {{pct}}%，點擊查看本次載入了哪些對話",
       "dialog_title_loaded": "本次對話載入了什麼",
       "loaded_summary": "目前約載入最近 <roundsval>{{rounds}}</roundsval> 則對話來回（上限 {{limit}}，約 {{pct}}%）。這是 AI 這次回覆「看得到」的近期脈絡。",
-      "loaded_detail": "接近上限時，最舊的訊息會自動移入長期記憶並從即時脈絡修剪，以維持回應品質。想調整保留則數，可至「設定 → 滑動視窗」。"
+      "loaded_detail": "接近上限時，家對話最舊的部分會移入長期記憶，以維持回應品質：往上滑還看得到，靈魂要細節會自己翻。想調整保留則數，可至「設定 → 滑動視窗」。"
     },
     "interjection": {
       "list_label": "排隊中的補充",
@@ -2304,7 +2310,7 @@
       "upload_file": "上傳檔案（圖片或文字檔）",
       "upload_too_large": "檔案過大，無法上傳。",
       "upload_unsupported": "目前不支援此檔案類型。",
-      "upload_failed": "檔案上傳失敗，請再試一次。",
+      "upload_incognito": "無痕對話不存檔，所以不收要存起來才能讀的檔案（PDF、Office 檔、超過 64 KB 的文字檔）。請改在一般對話傳；已經夾著的請先拿掉。",
       "pasted_text_filename": "貼上內容.txt",
       "pasted_as_file": "已將大量文字收成附件。",
       "screenshot": "螢幕截圖",
@@ -2575,6 +2581,30 @@
       "adopt": "改用存檔內容",
       "adopt_confirm": "存檔和這一頁不同，可能有別處寫進來的內容。要換成存檔的版本嗎？這一頁還沒存進去的修改會被捨棄，輸入框裡的文字會留著。"
     },
+    "too_large": {
+      "send": "這段對話太大了，這則沒有送出，字和附件都還在。按「切分」把較早的部分搬進舊對話庫，再送一次。",
+      "edit": "這段對話太大了，這次的修改還沒存進去。按「切分」把較早的部分搬進舊對話庫再存；改的是會被搬走的那一段就接不上，請先把字複製下來。",
+      "reply": "回覆已經在了，但工具步驟等細節太大，還沒存進去。按「切分」把較早的部分搬進舊對話庫再存。",
+      "import": "這段對話太大，存不進伺服器。",
+      "notice": "這段對話太大了，存不進新的內容。按「切分」把較早的部分搬進舊對話庫。"
+    },
+    "split": {
+      "action": "切分",
+      "working": "正在切分…",
+      "done": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
+      "done_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著，靈魂要查才看得到。",
+      "done_home": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著：你往上滑還看得到，靈魂要查才看得到。",
+      "done_model": "切分好了：較早的 {{count}} 輪搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
+      "done_model_zero": "切分好了：沒在用的版本搬進舊對話庫，這裡留下最近 {{kept}} 輪。搬走的都完整留著。",
+      "not_needed": "這段對話現在存得下，不需要切分。",
+      "too_large": "最近這一則自己就太大，切分也放不下。請把照片縮小、分幾次送，或開一段新對話。",
+      "busy": "這段對話正在回覆，或剛講完還在存。等幾秒再按一次。",
+      "unconfirmed": "沒有確認切好（對話剛剛可能有變動）。請再按一次。",
+      "failed": "切分沒有成功，對話沒有動。",
+      "unsaved": "對話現在存得下了，但這一頁的修改還沒存進去，也可能接不上。請先把改過的字複製下來。",
+      "still_too_large": "切分過了，但這一頁的內容還沒存進去。請再按一次「切分」。",
+      "incognito": "無痕對話不會存檔，不能切分。"
+    },
     "model_lifecycle": {
       "retiring": "模型 {{model}} 預計在 {{date}} 下架。",
       "overdue": "模型 {{model}} 已過官方排定的下架日（{{date}}），隨時可能無法使用。",
@@ -2591,6 +2621,18 @@
       "refresh": "點一下更新"
     },
     "incognito_hook_notice": "管理員設定了 Hook：這段無痕對話的內容也會交給 Hook，會不會留存由管理員的設定決定。",
+    "history_divider": {
+      "tidied_by": "這條線以上整理過了，{{name}}要細節會自己翻",
+      "tidied": "這條線以上整理過了"
+    },
+    "earlier": {
+      "read_only": "線以上只能看",
+      "text_only": "從這裡往上只留下文字，圖片和工具步驟當時沒有存",
+      "nothing_left": "這則只有圖片、附件或工具步驟，當時沒有存下來",
+      "failed": "較早的訊息沒有拿到。",
+      "retry": "再試一次",
+      "loaded": "已經往上載入 {{count}} 則較早的訊息"
+    },
     "message_nav": {
       "label": "訊息導覽",
       "jump_to": "跳到第 {{n}} 則：{{preview}}",
@@ -2870,7 +2912,7 @@
       "edit_mode_badge": "編輯模式",
       "stepup_password_placeholder": "管理員密碼",
       "delete_confirm_title": "刪除靈魂「{{id}}」",
-      "delete_confirm_body": "此操作將清除該靈魂的人格、設定、大腦綁定與註冊（對話與記憶另由重置管理；還有記憶時要先到「代理人資料重置」重置）。清除後同名 ID 可重新建立。需輸入管理員密碼確認。",
+      "delete_confirm_body": "此操作將清除該靈魂的人格、設定、個人空間的檔案（包括你傳給它的）、大腦綁定與註冊（對話與記憶另由重置管理；還有記憶時要先到「代理人資料重置」重置）。清除後同名 ID 可重新建立。需輸入管理員密碼確認。",
       "confirm_delete": "確認刪除",
       "save_confirm_title": "儲存靈魂變更",
       "save_confirm_body": "編輯靈魂資料需管理員密碼二次確認。",
@@ -3394,6 +3436,9 @@
     }
   },
   "app": {
+    "register_page": {
+      "check_email": "沒有註冊成功：這個信箱可能已經註冊過，或格式不對。"
+    },
     "login_page": {
       "connected_to": "連線到：{{url}}",
       "logged_out_everywhere": "已登出所有地方。",
@@ -3436,11 +3481,7 @@
       "group_chat": "群聊"
     },
     "use_session_actions": {
-      "home_session_cannot_delete": "「家對話」不能被刪除。",
-      "session_too_small_to_split": "對話小於 30 則，不需要切分。",
-      "split_success": "成功切分！已匯出 {{legacyUserCount}} 則對話圈數",
-      "incognito_split_export_only": "無痕對話保留完整內容；請使用匯出功能下載副本。",
-      "split_exported_save_unconfirmed": "已匯出，但對話縮減尚未確認。原草稿仍保留，請核對保存結果。"
+      "home_session_cannot_delete": "「家對話」不能被刪除。"
     },
     "use_chat_stream": {
       "select_agent_first": "請先選擇一個代理人（模型）後再開始對話。",
@@ -3538,7 +3579,6 @@
       "backup_not_found": "找不到備份檔案",
       "sync_failed": "資料同步失敗",
       "import_failed": "匯入設定或資料失敗",
-      "export_failed": "匯出設定或資料失敗",
       "unknown": "發生未知錯誤",
       "restore_in_progress": "系統正在還原，請等還原結束再試",
       "approval_stats_unavailable": "核准卡統計現在讀不到，請稍後再試"
@@ -3564,6 +3604,7 @@
       "step_up_failed": "驗證沒有通過",
       "step_up_locked": "驗證嘗試次數過多，請稍後再試。",
       "step_up_unavailable": "現在不能驗證",
+      "registration_closed": "這台 Touka 沒有開放自己註冊，需要帳號請找管理員。",
       "step_up_enroll_first": "請先打開你自己的本人驗證"
     },
     "mcp_oauth": {
@@ -3635,6 +3676,7 @@
       "prompt_stopped": "這次回覆在開始前就被停止了",
       "turn_running": "這段對話正在回覆，等它做完或按停止之後再試一次",
       "old_home_read_only": "這是以前的家，要繼續這段對話請先把它設為家",
+      "split_unavailable": "這段對話不能切分，請開一段新對話。",
       "old_home_not_deletable": "以前的家要等交接完成才能刪除",
       "interjection_queue_full": "這一則回覆的補充太多了",
       "interjection_too_long": "補充的文字太長",
@@ -3686,6 +3728,11 @@
     },
     "request": {
       "too_large": "請求內容超過允許的大小上限"
+    },
+    "upload": {
+      "too_large": "檔案太大，或放上傳檔的空間滿了，沒有存。請先拿掉附件再送。空間滿了的話，可以請正在聊天的靈魂刪掉不要的上傳檔，再傳一次。",
+      "unsupported_type": "這種檔案目前不收，或文字檔不是 UTF-8 編碼，沒有存。請先拿掉附件再送；文字檔可以另存成 UTF-8 的 .txt 再傳。",
+      "failed": "檔案沒有存成，請再試一次。還是不行就拿掉附件，重新選一次檔案。"
     },
     "avatar": {
       "invalid_format": "不支援的圖片格式（請用 JPEG、PNG 或 WebP）",

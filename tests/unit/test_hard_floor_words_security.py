@@ -140,7 +140,8 @@ _PLACES: list[_Group] = [
         "F3",
         "cp a {}",
         "auth_policies.json identity_map.json autonomy.json dispatch_hooks.json server_config.json"
-        " group_whitelist.json permissions.json hooks.json.example auth_policies identity_map",
+        " group_whitelist.json permissions.json hooks.json.example auth_policies identity_map"
+        " registration.json",
     ),
     (None, "cp a {}", "x/config/x.py app/x.py ToukaProxy/x.py"),
     ("F4", "cp a {}", "ToukaProxy/src/x.py"),

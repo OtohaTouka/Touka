@@ -6,7 +6,7 @@ import zhTW from '@/locales/zh-TW/translation.json';
 import en from '@/locales/en/translation.json';
 
 // /health 的 system_notices（後端 observability.py 的 SYSTEM_NOTICE_*）：每個代碼都要說出原因與恢復方法
-const CODES = ['autonomy_config_unreadable', 'auth_policies_unreadable'] as const;
+const CODES = ['autonomy_config_unreadable', 'auth_policies_unreadable', 'registration_unreadable'] as const;
 
 const colorTokens = (element: HTMLElement) =>
   element.className.split(/\s+/).filter(token => token.startsWith('bg-') || token.startsWith('text-')).sort();

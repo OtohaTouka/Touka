@@ -14,7 +14,7 @@
     - 將健康檢查與驗證邏輯收攏至 `health.py`。
 3. **主權保護合併 (Sovereignty Merge)**：
     - 動態抓取到的新模型預設為 `enabled: True` 與 `visibility: visible`。
-    - 既有模型的屬性受持久化層保護。合併時僅更新 `last_seen` 時間戳記，嚴禁覆蓋使用者已調整過的啟用狀態或可見性。
+    - 既有模型的屬性受持久化層保護。合併時僅更新 `last_seen` 時間戳記（2026-12-26 起另記來源 `unofficial`，見 [ADR-0034](0034-endpoint-auth-dependency-guard.md) 修訂），嚴禁覆蓋使用者已調整過的啟用狀態或可見性。
 4. **健康檢查閉環**：定期執行健康檢查，僅對成功的連線更新 `last_seen`，作為後續「清理離線模型」的 SSOT 基準。
 
 ## 後果

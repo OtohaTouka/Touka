@@ -185,12 +185,13 @@ class ModelManager:
 
     # --- 核心合併邏輯 ---
 
-    def _merge_models(self, new_models: list[dict[str, Any]]) -> None:
+    def _merge_models(self, new_models: list[dict[str, Any]], *, unofficial: bool = True) -> None:
         """將新抓取的模型合併至快取。
 
         - 新模型：加入並設定預設值。
         - 既有模型：更新 last_seen，保留 enabled/visibility。
         - 黑名單：自動過濾。
+        - ``unofficial``：連線或中轉站帶來的，記在檔裡；官方網址也列過的就不算（ADR-0034 修訂）。
         """
         now = get_current_epoch()
         existing_map = {m["id"]: m for m in self._models_cache}
@@ -204,11 +205,7 @@ class ModelManager:
                 continue
 
             if model_id in existing_map:
-                existing = existing_map[model_id]
-                existing["last_seen"] = now
-                for k, v in model.items():
-                    if k.startswith("_"):
-                        existing[k] = v
+                existing_map[model_id]["last_seen"] = now
             else:
                 # 新模型：設定預設值
                 model.setdefault("enabled", True)
@@ -216,6 +213,8 @@ class ModelManager:
                 model["last_seen"] = now
                 self._models_cache.append(model)
                 existing_map[model_id] = model
+            entry = existing_map[model_id]
+            entry["unofficial"] = unofficial and entry.get("unofficial", True)
 
         try:
             self._save_config()
@@ -235,7 +234,7 @@ class ModelManager:
         try:
             models = await models_coro
             if models:
-                self._merge_models(models)
+                self._merge_models(models, unofficial=registry.is_relayed(provider_id))
                 logger.info("📡 Fetched %d %s models.", len(models), label)
             self._discovery_errors.pop(provider_id, None)
         except DiscoveryError as e:
@@ -392,12 +391,25 @@ class ModelManager:
         )
 
     def _remember_connections(self, connections: list[Any]) -> None:
-        """記下設定裡每條連線的 URL（停用、還沒探測、探測失敗的都算），給 ``route_endpoints``。"""
+        """記下設定裡每條連線的 URL 與供應商（停用、還沒探測、探測失敗的都算）。"""
+        valid = [conn for conn in connections if isinstance(conn, dict)]
         self._configured_urls = frozenset(
-            url
-            for conn in connections
-            if isinstance(conn, dict) and (url := str(conn.get("url", "") or "").strip())
+            url for conn in valid if (url := str(conn.get("url", "") or "").strip())
         )
+        owners = (str(conn.get("provider") or "").strip().lower() for conn in valid)
+        self._connection_owners = frozenset(owners)
+
+    def is_official_model(self, model: dict[str, Any]) -> bool:
+        """是不是官方供應商的一般模型（沒登入也看得到，ADR-0034 修訂）；認不出來的都不算。
+
+        連線與中轉站帶來的和官方的同一個 ``owned_by``，以前存下的又沒有 ``unofficial``，所以那一家
+        設了連線或中轉站就整家不算；帶 ``:`` 的是帳號自己微調的（``ft:…``）。
+        """
+        spec = registry.spec_by_owned_by(owner := model.get("owned_by", ""))
+        if not spec or not spec.discoverable or owner in self._connection_owners:
+            return False
+        private = model.get("is_agent") or model.get("unofficial") or ":" in model["id"]
+        return not private and not registry.is_relayed(spec.id)
 
     def route_endpoints(self) -> frozenset[str]:
         """唯讀：已設定的全部連線 URL 加上目前路由的 endpoint（不可變的副本）。

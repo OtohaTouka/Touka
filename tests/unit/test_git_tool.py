@@ -29,9 +29,9 @@ from src.utils.hidden_text import escape_hidden
 from src.utils.one_at_a_time import OneAtATime
 from src.utils.presence import PARENT_IDENTITY, SUBAGENT_ROLE
 from src.utils.secrets import (
+    _CONTENT_SECRET_PATTERNS,
     PRIVATE_KEY_TO_END,
     mask_found_secrets,
-    redact_secrets_from_content,
 )
 from src.utils.time_utils import get_monotonic_ms
 
@@ -449,11 +449,12 @@ async def test_worst_case_masking_does_not_stall_the_proxy(repo, added):
     gaps = [b - a for a, b in zip(ticks, ticks[1:], strict=False)]
     assert "Too large" not in out  # 真的走到遮罩（diff 有內容）
     assert "Content not shown" not in out
-    # 同一台機器上整份一次遮要多久（機器忙時兩邊一起變慢，所以比相對值）
+    # 同一台機器上直接拿樣式比對整份要多久（機器忙時兩邊一起變慢，所以比相對值）
     whole = "\n".join("+" + line for line in added.decode().splitlines())
     whole = whole[: git_tool.MAX_OUTPUT_BYTES]
     begin = get_monotonic_ms()
-    redact_secrets_from_content(whole)
+    for pattern in _CONTENT_SECRET_PATTERNS:
+        pattern.sub("", whole)
     once = get_monotonic_ms() - begin
     assert took < 5000
     assert max(gaps, default=0) < max(100, once * 0.6), (max(gaps), once)

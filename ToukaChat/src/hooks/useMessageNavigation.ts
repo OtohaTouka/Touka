@@ -42,10 +42,11 @@ function createRangeStore(): RangeStore {
 /**
  * 對話左側訊息導覽列的資料：從 ChatArea 同一份線性路徑算出線，依捲動範圍算出目前那則。
  * 範圍存 index（不存訊息 id），換對話時同一個範圍也會照新的路徑重算；
- * 目前那則沒變時不重繪。線數依導覽區（containerRef）的高度調整，矮的視窗也分得開每一條。
+ * `firstItemIndex` 是 Virtuoso 給的範圍從幾開始算（上面多載入幾則就往前移幾則）。目前那則沒變時不重繪。線數依導覽區（containerRef）的高度調整，矮的視窗也分得開每一條。
  */
 export function useMessageNavigation(
   linearMessages: MessageNode[], enabled: boolean, containerRef: RefObject<HTMLElement | null>,
+  firstItemIndex = 0,
 ): MessageNavigation {
   const [rangeStore] = useState(createRangeStore);
   const [maxTicks, setMaxTicks] = useState(() => maxTicksFor(null));
@@ -74,7 +75,12 @@ export function useMessageNavigation(
   // 回傳的是數字：範圍變了但算出來同一則，React 就不重繪
   const currentIndex = useSyncExternalStore(
     rangeStore.subscribe,
-    () => (enabled ? pickCurrentIndex(entries, rangeStore.get()) : null),
+    () => {
+      const range = rangeStore.get();
+      return enabled && range ? pickCurrentIndex(entries, {
+        startIndex: range.startIndex - firstItemIndex, endIndex: range.endIndex - firstItemIndex,
+      }) : null;
+    },
     () => null,
   );
   return { ticks, currentIndex, onRangeChanged: rangeStore.set };
