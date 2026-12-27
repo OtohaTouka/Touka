@@ -420,6 +420,8 @@ async def _move_report_mark(
         node,
         get_current_epoch_ms(),
     )
+    # 記的是原本那個靈魂的列號，在新的這個裡沒有意義
+    await db.execute(_FORGET_SETTING, (ARCHIVE_START_KEY + session["id"],))
 
 
 def canonical_agent_id(identity: AgentIdentity) -> str:
@@ -1207,8 +1209,6 @@ class SessionService:
                 if row is not None and updated["agent_id"] != row["agent_id"]:
                     # 同一個靈魂時字串不會變
                     await _move_report_mark(db, updated, updated["messages"].get("currentId"))
-                    # 記的是原本那個靈魂的列號，在新的這個裡沒有意義
-                    await db.execute(_FORGET_SETTING, (ARCHIVE_START_KEY + session_id,))
                 if after_write is not None:
                     await after_write(db)
                 if row is None:

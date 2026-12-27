@@ -15,7 +15,7 @@ from unittest.mock import Mock
 import pytest
 from memory_server.services.legacy_store import LegacyStore
 from src.core.exceptions import ToukaException
-from src.models.session_persistence import SessionChanges
+from src.models.session_persistence import PersistedStreamAdmission, SessionChanges
 from src.services import (
     destructive_ops,
     earlier_messages,
@@ -260,15 +260,34 @@ async def test_a_new_archive_counts_from_nothing(conversation_db):
     assert await _above(sid) == NEW
 
 
-async def test_given_to_another_soul_it_counts_from_that_souls_archive():
+async def _save_as_b(sid: str) -> None:
+    """選單換成另一個靈魂就存."""
+    snapshot = await service.read_persistence_snapshot(sid, HUMAN)
+    given = await service.save_ui_session(sid, snapshot.revision, SessionChanges(), HUMAN, B)
+    assert given.status == "saved"
+
+
+async def _start_a_turn_as_b(sid: str) -> None:
+    """送出一則、開始那一輪時才換."""
+    assert await service.append_message_to_session(sid, "user", "hello", identity=A)
+    snapshot = await service.read_persistence_snapshot(sid, HUMAN)
+    turn = PersistedStreamAdmission(
+        mode="persistent",
+        revision=snapshot.revision,
+        user_parent_id=snapshot.session["messages"]["currentId"],
+        assistant_node_id="a-hello",
+    )
+    assert (await service.admit_ui_stream(sid, turn, HUMAN, B)).session["agent_id"] == "ScopeB"
+
+
+@pytest.mark.parametrize("give", [_save_as_b, _start_a_turn_as_b])
+async def test_given_to_another_soul_it_counts_from_that_souls_archive(give):
     """記的是原本那個靈魂的列號；另一個靈魂的舊對話庫從頭算，不能拿來比."""
     sid = await _first_life(_scheduled)
     await _delete(sid)
     await _scheduled()
     assert await _start_of(sid) > 0
-    snapshot = await service.read_persistence_snapshot(sid, HUMAN)
-    given = await service.save_ui_session(sid, snapshot.revision, SessionChanges(), HUMAN, B)
-    assert given.status == "saved"
+    await give(sid)
     assert await service.set_home(sid, B, True)
     await _talk(sid, "new1", "new2", soul=B)
     await _split(sid)
