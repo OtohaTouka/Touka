@@ -140,7 +140,7 @@ async def _find(
     if rows:
         body = blank_control_chars("\n".join(rows))
         return f"{_INTRO}\n{wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)}"
-    return _NOTHING if nothing and ask.asking else None
+    return _NOTHING if nothing and ask.asking and index.complete else None  # 找到一半有變動的也不說
 
 
 async def _checked(

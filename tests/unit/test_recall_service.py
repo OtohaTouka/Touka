@@ -429,6 +429,23 @@ async def test_just_said_somewhere_else_is_not_reported_as_not_found(conversatio
     assert WHALES in await say(asked, wait=False)
 
 
+async def test_a_change_during_the_search_is_not_reported_as_not_found(
+    conversation_db, monkeypatch
+):
+    """找到一半那段正在重寫（先拿掉舊的、再放新的）：那一下兩邊都查不到，什麼都不說."""
+    await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", "早安啊", T0)))
+    asked, look = "上次說的鯨魚標本室在哪？", recall_service.RecallIndex.look
+    assert "found nothing" in await say(asked)
+
+    async def changed_meanwhile(index, *args):
+        answer = await look(index, *args)
+        index._rereading += 1
+        return answer
+
+    monkeypatch.setattr(recall_service.RecallIndex, "look", changed_meanwhile)
+    assert await say(asked, wait=False) == ""
+
+
 async def test_a_message_changed_since_is_left_out_and_the_rest_stays(conversation_db):
     def talk(first):
         return tree_of(node("u1", "user", first, T0), node("a1", "assistant", "記住了", T0 + 1),
