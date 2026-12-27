@@ -246,11 +246,17 @@ class World:
         )
 
     def open(
-        self, path: str = COMFY, *, scan: Any = None, cancel_after: int | None = None
+        self,
+        path: str = COMFY,
+        *,
+        scan: Any = None,
+        cancel_after: int | None = None,
+        online: bool | None = None,
     ) -> Grant:
         asked = iter(range(10_000))
         return self.keeper.open_executable(
             scan or self.scan(path),
+            online=self.book.opens_online(path) if online is None else online,
             pathext=(),
             special_acl=lambda _path: False,
             cancelled=lambda: cancel_after is not None and next(asked) >= cancel_after,
@@ -579,7 +585,7 @@ def test_opening_locks_every_item_and_lists_it_last(world) -> None:
         table.file,
         table.file,
     ]
-    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True)
+    assert grant == Grant("ComfyUI", COMFY, writable=True, executable=True, network=True)
     assert world.book.snapshot()[1] == [(grant, True)]
     assert world.api.identities == {cage.name}
     assert world.api.perms.keys() == {_inside(rel) for rel in ITEMS}
@@ -714,6 +720,7 @@ def test_what_was_put_in_is_looked_at_after_the_permissions(world) -> None:
     with pytest.raises(OpenStopped, match="folder_busy"):
         world.keeper.open_executable(
             scan,
+            online=True,
             verify=changed,
             pathext=(),
             special_acl=lambda _path: False,
@@ -732,6 +739,7 @@ def test_cancelling_during_that_look_does_not_open_it(world) -> None:
     with pytest.raises(OpenStopped, match="cancelled"):
         world.keeper.open_executable(
             scan,
+            online=True,
             verify=lambda cancelled: pressed.append(cancelled()) or pressed.append(True),
             pathext=(),
             special_acl=lambda _path: False,
@@ -1139,7 +1147,7 @@ def test_taking_it_back_works_at_once_and_is_tidied_later(world, how) -> None:
     ]
     assert world.api.identities == set()
     assert world.book.cages() == []
-    assert json.loads(world.list_text()) == {"grants": []}
+    assert json.loads(world.list_text()) == {"v": 2, "grants": []}
     assert world.book.check_can_add(AI) == AI
 
 
@@ -1683,7 +1691,7 @@ def test_a_list_that_did_not_fit_is_saved_later(world, monkeypatch) -> None:
         world.settle()
         assert json.loads(world.list_text())["grants"] != []
     world.settle(rounds=1)
-    assert json.loads(world.list_text()) == {"grants": []}
+    assert json.loads(world.list_text()) == {"v": 2, "grants": []}
 
 
 def test_a_full_disk_is_not_tried_on_every_tick(world, monkeypatch) -> None:

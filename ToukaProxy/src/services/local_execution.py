@@ -36,6 +36,7 @@ from src.services.local_folder_access import (
     by_name,
     folders_ready,
     not_open,
+    offline_now,
     pass_for,
     programs_state,
 )
@@ -76,7 +77,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from src.models.identity import AgentIdentity
-    from src.models.local_bridge import LocalFolderEntry
+    from src.models.local_bridge import LocalFolderSeen
     from src.models.policy import PolicyContext, PolicyDecision
     from src.services.local_folder_access import FolderPass
     from src.services.local_review import LocalReview
@@ -99,6 +100,7 @@ WHY_UNSURE: Final = "unsure"
 GONE: Final = "gone"  # 這一輪停止或結束了
 CHANGED: Final = "changed"  # 帳號、租約和這一輪開始時不同，或被叫停
 TOO_MANY: Final = "too_many"  # 還在跑的記不下了
+NETWORK_UNCLEAR: Final = "network_unclear"  # 審查員以為不能上網，現在不確定了：要重審
 LAST_LOOKS: Final = 3  # 開始前最後那幾項剛好讀不到時，最多從頭問幾次；小幫手只等 10 秒
 
 _UNSAFE: Final = re.compile(UNSAFE_TEXT_PATTERN)
@@ -334,6 +336,8 @@ async def prepare_local_call(
         "person_present": level == "YOLO" and await _person_present(identity.agent_id),
     }
     review = await local_review_for(ctx, session_id) if local_level(facts) == "Auto" else None
+    if review is not None:
+        review = replace(review, offline=folder.network is False)
     answers = stream_buffer_service.answers(session_id, stream_id)
     facts["own_words"] = review is not None
     facts["refused_this_turn"] = answers is None or answers.refused
@@ -404,7 +408,7 @@ def _about_a_run(
     )
 
 
-async def _find_folder(asker: Asker, name: str) -> LocalFolderEntry | str:
+async def _find_folder(asker: Asker, name: str) -> LocalFolderSeen | str:
     mine = await folders_ready(asker, [name])
     if mine is None:
         return NO_REPORT
@@ -503,6 +507,11 @@ class StartCheck:
             return None
         return paired_account_now(person)
 
+    def _reviewed_as_offline(self) -> bool:
+        command = self._command
+        reviewed = command.decided_by == DECIDED_BY_REVIEWER and command.review is not None
+        return reviewed and command.review.offline
+
     def _decide(self, job: str, mark: str | None) -> bool:
         command, ctx, allowed = self._command, self._ctx, self._command.may_use()
         held = destructive_ops.is_held(ctx["identity"])  # 正在重置或刪除這個靈魂
@@ -512,6 +521,8 @@ class StartCheck:
             self.why = CHANGED
         elif allowed is not MayUse.YES:
             self.why = CODE_FOLDER_TAKEN if allowed is MayUse.NO else CODE_FOLDER_UNCLEAR
+        elif self._reviewed_as_offline() and not offline_now(command.path):
+            self.why = NETWORK_UNCLEAR
         else:
             self.why = changed_since(command, ctx)
         if self.why is None:

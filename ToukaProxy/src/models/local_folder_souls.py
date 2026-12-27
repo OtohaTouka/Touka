@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Final
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from src.models.local_bridge import MAX_OPEN_NAME_CHARS, LocalFolderEntry, LocalFolderList
+from src.models.local_bridge import MAX_OPEN_NAME_CHARS, LocalFolderList, LocalFolderSeen
 
 MAX_SOULS_PER_FOLDER: Final = 500
 MAX_SOUL_CHARS: Final = 200
@@ -64,7 +64,7 @@ class LocalFolderProject(BaseModel):
     name: str
 
 
-class LocalFolderView(LocalFolderEntry):
+class LocalFolderView(LocalFolderSeen):
     """設定頁的一列：小幫手回報的，加上誰能用."""
 
     id: FolderKey

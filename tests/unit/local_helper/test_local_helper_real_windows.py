@@ -110,6 +110,7 @@ from touka_local.view import (
     TRAY_TITLE,
     close_hint_text,
     connection_text,
+    exec_confirm_rules,
     lease_close_warning,
     lease_revoke_pending_text,
     starter_left_text,
@@ -1552,15 +1553,21 @@ def test_surfacing_never_asks_for_a_lease(main_window, monkeypatch) -> None:
 
 
 def test_the_confirm_lists_the_folders_that_run_programs(main_window, monkeypatch) -> None:
-    """可以跑程式的都列，暫停的也標出來。"""
+    """可以跑程式的都列；暫停的、不能上網的也標出來。"""
     window, _switches, _helper = main_window
     entries = [
-        (SimpleNamespace(path="D:\\Run", executable=True), True),
-        (SimpleNamespace(path="D:\\Gone", executable=True), False),
-        (SimpleNamespace(path="D:\\Read", executable=False), True),
+        (Grant("Run", "D:\\Run", writable=True, executable=True, network=True), True),
+        (Grant("Gone", "D:\\Gone", writable=True, executable=True), False),
+        (Grant("Read", "D:\\Read", writable=False), True),
     ]
     monkeypatch.setattr(window._grants, "snapshot", lambda: (1, entries))
-    assert window._folders_that_run_programs() == [("D:\\Run", True), ("D:\\Gone", False)]
+    listed = [("D:\\Run", True, True), ("D:\\Gone", False, False)]
+    assert window._folders_that_run_programs() == listed
+    assert [app_module._access_text(grant) for grant, _usable in entries] == [
+        "可以跑程式",
+        "可以跑程式，不能上網",
+        "只能看",
+    ]
 
 
 def test_quitting_with_an_unwritten_lease_end_warns_first(main_window, monkeypatch) -> None:
@@ -1955,6 +1962,38 @@ def test_confirming_shows_where_it_is_until_it_is_open(opening) -> None:
     assert str(window._notice["text"]) == "已開放「Comfy」。"
 
 
+def _shown_texts(widget) -> list[str]:
+    own = [str(widget["text"])] if "text" in widget.keys() else []
+    return own + [text for child in widget.winfo_children() for text in _shown_texts(child)]
+
+
+@pytest.mark.parametrize("online", [True, False])
+def test_the_folder_opens_as_the_window_says(
+    main_window, monkeypatch, tmp_path, online: bool
+) -> None:
+    """視窗開著的時候名單變了：還是照視窗寫的開（ADR-0383）。"""
+    window, _switches, _helper = main_window
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    answers = [online, not online]
+    monkeypatch.setattr(window._grants, "opens_online", lambda _path: answers.pop(0))
+    window._scan_then(str(tmp_path / "Open"), executable=True)
+    shown = window._scan_window
+    assert exec_confirm_rules(online=online) in _shown_texts(shown._window)
+    works.pop(0)()
+    shown._poll()
+    asked: list[object] = []
+
+    def make(_scan, *, online: bool, **_options) -> Grant:
+        asked.append(online)
+        return Grant("Comfy", "D:\\Comfy", writable=True, executable=True, network=online)
+
+    window._cages.open_executable = make
+    shown._confirmed()
+    works.pop(0)()
+    assert asked == [online]
+
+
 def test_cancelling_waits_so_it_can_say_how_much_changed(opening) -> None:
     window, shown, works, confirm = opening
     confirm(OpenStopped("cancelled", "", 34))
@@ -2116,9 +2155,7 @@ def test_the_last_python_is_tidied_up_before_another_folder(
     assert window._starter is last
 
 
-def test_a_python_is_still_taken_away_without_a_thread(
-    main_window, monkeypatch, tmp_path
-) -> None:
+def test_a_python_is_still_taken_away_without_a_thread(main_window, monkeypatch, tmp_path) -> None:
     window, _switches, _helper = main_window
     starter = Starter(tmp_path / "python", _held)
 
@@ -2177,13 +2214,14 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
     assert "不用再開一次" in str(window._notice["text"])
 
 
+@pytest.mark.parametrize("network", [True, False])
 @pytest.mark.parametrize("button", ["_remove", "_toggle"])
 def test_a_folder_that_runs_programs_is_only_removed_after_asking(
-    main_window, monkeypatch, button: str
+    main_window, monkeypatch, button: str, network: bool
 ) -> None:
     window, _switches, _helper = main_window
     book = window._grants
-    running = replace(book.grants()[0], executable=True)
+    running = replace(book.grants()[0], executable=True, network=network)
     monkeypatch.setattr(book, "grants", lambda: [running])
     removed: list[str] = []
     monkeypatch.setattr(book, "remove", removed.append)
@@ -2201,6 +2239,7 @@ def test_a_folder_that_runs_programs_is_only_removed_after_asking(
         assert removed == ([] if kept else [running.name])
     said = f"拿掉「{running.name}」的話，靈魂在裡面正在跑的程式會停"
     assert [said in text for text in asked] == [True, True]
+    assert ["會變回可以上網" in text for text in asked] == [not network] * 2
 
 
 # --- 定期檢查的結果（ADR-0353 PR 4e）---

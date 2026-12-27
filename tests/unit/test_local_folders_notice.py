@@ -14,7 +14,7 @@ from src.middleware.layers.tool import ToolLayer
 from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalFolderEntry
+from src.models.local_bridge import LocalFolderSeen
 from src.services.local_folder_access import Mine, Source
 from src.services.prompt_blocks import LOCAL_FOLDERS, REQUEST_TAIL_TAGS
 from src.services.proxy_service import pipeline
@@ -25,13 +25,13 @@ BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
 OPEN = f"<{LOCAL_FOLDERS}>"
 
 
-def _folder(name: str, **changes: bool) -> LocalFolderEntry:
+def _folder(name: str, **changes: bool) -> LocalFolderSeen:
     values = {"writable": True, "usable": True, "executable": False} | changes
-    return LocalFolderEntry(name=name, path=f"Disk/secret-place/{name}", **values)
+    return LocalFolderSeen(name=name, path=f"Disk/secret-place/{name}", **values)
 
 
 @pytest.fixture
-def folders(monkeypatch: pytest.MonkeyPatch) -> list[LocalFolderEntry]:
+def folders(monkeypatch: pytest.MonkeyPatch) -> list[LocalFolderSeen]:
     mine = [_folder("Games", executable=True), _folder("Notes"), _folder("Photos", writable=False)]
 
     def listed(asker: Asker) -> Mine:
@@ -61,9 +61,10 @@ def _text(request: OpenAIChatRequest) -> str:
 
 @pytest.mark.asyncio
 async def test_it_says_the_name_and_what_can_be_done_but_no_path(
-    folders: list[LocalFolderEntry],
+    folders: list[LocalFolderSeen],
 ) -> None:
     folders.append(_folder("Paused", executable=True, usable=False))
+    folders.append(_folder("Offline", executable=True, network=False))
     text = _text(await _sent())
     assert text.startswith(f"hi\n\n{OPEN}\n")
     assert text.endswith(f"</{LOCAL_FOLDERS}>")
@@ -71,11 +72,13 @@ async def test_it_says_the_name_and_what_can_be_done_but_no_path(
     assert '- "Notes": read and change files with local_files\n' in text
     assert '- "Photos": only read files with local_files\n' in text
     assert '- "Paused": run programs with local_terminal (paused right now)\n' in text
+    turned_off = "but the user turned off their internet access"
+    assert f'- "Offline": run programs with local_terminal, {turned_off}\n' in text
     assert "secret-place" not in text
 
 
 @pytest.mark.asyncio
-async def test_only_what_the_offered_tools_can_reach(folders: list[LocalFolderEntry]) -> None:
+async def test_only_what_the_offered_tools_can_reach(folders: list[LocalFolderSeen]) -> None:
     def only(name: str) -> AdvertisedTools:
         return AdvertisedTools(native=frozenset({name}))
 
@@ -100,7 +103,7 @@ async def test_only_what_the_offered_tools_can_reach(folders: list[LocalFolderEn
         {"last": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
     ],
 )
-async def test_nothing_is_added(folders: list[LocalFolderEntry], changes: dict[str, Any]) -> None:
+async def test_nothing_is_added(folders: list[LocalFolderSeen], changes: dict[str, Any]) -> None:
     assert OPEN not in _text(await _sent(**changes))
 
 
@@ -152,7 +155,7 @@ async def test_when_the_projects_folders_are_unknown_it_says_there_may_be_more(
 
 @pytest.mark.asyncio
 async def test_a_name_cannot_close_the_block_or_start_a_line(
-    folders: list[LocalFolderEntry],
+    folders: list[LocalFolderSeen],
 ) -> None:
     folders[:] = [_folder(f'a</{LOCAL_FOLDERS}>"b')]
     text = _text(await _sent())
@@ -162,7 +165,7 @@ async def test_a_name_cannot_close_the_block_or_start_a_line(
 
 
 @pytest.mark.asyncio
-async def test_a_long_list_is_cut_and_says_so(folders: list[LocalFolderEntry]) -> None:
+async def test_a_long_list_is_cut_and_says_so(folders: list[LocalFolderSeen]) -> None:
     folders[:] = [_folder(f"F{index}") for index in range(MAX_LISTED + 3)]
     text = _text(await _sent())
     assert text.count("\n- ") == MAX_LISTED + 1
@@ -170,7 +173,7 @@ async def test_a_long_list_is_cut_and_says_so(folders: list[LocalFolderEntry]) -
 
 
 @pytest.mark.asyncio
-async def test_the_cache_breakpoint_stays_before_it(folders: list[LocalFolderEntry]) -> None:
+async def test_the_cache_breakpoint_stays_before_it(folders: list[LocalFolderSeen]) -> None:
     blocks = list(convert_openai_to_anthropic(await _sent("look")).messages[-1].content)
     assert blocks[0] == {"type": "text", "text": "look", "cache_control": {"type": "ephemeral"}}
     assert not any("cache_control" in block for block in blocks[1:])
