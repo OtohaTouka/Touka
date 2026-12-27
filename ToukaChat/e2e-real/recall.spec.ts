@@ -8,7 +8,7 @@ import { clickChatInList, composer, loginInBrowser, newChatWith, openChat, openS
 
 // 自動想起以前的對話（ADR-0385）：送出去的請求裡有那一則、回覆下面有灰字、按得到那段對話；
 // 沙盒預設關（global-setup.ts），這裡從設定頁打開，也順便驗那個開關。
-const SOUL = "RecallSoul";
+const SOUL = "RemindedSoul";
 const SAID = "我對蝦子過敏，吃了會喘不過氣";
 const DINNER = "晚餐想煮蝦子義大利麵";
 const TALK = "過敏的事";
