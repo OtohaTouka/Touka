@@ -84,6 +84,7 @@ _FRESH = _levels(
     "debug.debug_execute_tool", "debug.debug_reset",
     # 小幫手、開發者通道
     "local_bridge.create_pairing", "local_bridge.request_open", "local_bridge.add_folder_souls",
+    "local_bridge.request_workspace",
     "dev_channel.set_switch", "dev_channel.create_credential",
     # 舊的核准通道（只剩無人在場的非同步終端、技能安裝、建立能力）
     "terminal.approve_command",
@@ -139,8 +140,8 @@ _PUBLIC = _levels(
     "auth.register", "auth.login", "auth.refresh", "auth.logout", "auth.logout_all",
     # token 端點
     "heartbeat.awaken_agent", "local_bridge.hello", "local_bridge.poll",
-    "local_bridge.report_folders", "local_bridge.report_runs", "local_bridge.confirm_job",
-    "local_bridge.submit_result",
+    "local_bridge.report_folders", "local_bridge.report_network", "local_bridge.report_runs",
+    "local_bridge.confirm_job", "local_bridge.submit_result",
     "dev_channel.list_reports", "dev_channel.get_report", "dev_channel.activity",
     "dev_channel.set_report_status", "dev_channel.add_announcement",
     "dispatch_callback.receive_dispatch_callback",

@@ -1,7 +1,8 @@
 """本機小幫手的端點（ADR-0312、ADR-0320、ADR-0330）.
 
 - 配對、解除、狀態：只給人類管理員（admin 代打不算）。
-- 請小幫手開放資料夾：只給配對的人本人，一定要帶信任的 Origin（ADR-0320）。
+- 請小幫手開放資料夾、照一整份設定開放：只給配對的人本人，一定要帶信任的 Origin
+  （ADR-0320、ADR-0384）。
 - 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。看程式、停程式也是
   （ADR-0353 PR 7a）。
 - 輪詢、確認、回報結果、回報開放名單、回報租約與程式：只給帶權杖的小幫手。
@@ -38,6 +39,7 @@ from src.models.local_bridge import (
     LocalLeaseEndRequest,
     LocalLeaseEndResult,
     LocalLeaseStatus,
+    LocalNetworkReport,
     LocalOpenRequest,
     LocalOpenResult,
     LocalPairingCreated,
@@ -52,6 +54,8 @@ from src.models.local_bridge import (
     LocalRunReport,
     LocalRunStopRequest,
     LocalRunStopResult,
+    LocalWorkspaceRequest,
+    LocalWorkspaceResult,
     helper_reads_account,
     helper_reports_runs,
     helper_runs_commands,
@@ -65,6 +69,7 @@ from src.services import local_folder_settings
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_bridge import (
     ACTION_REQUEST_OPEN,
+    ACTION_REQUEST_WORKSPACE,
     ACTION_REVOKE,
     CODE_NEEDS_NEW_PAIRING,
     POLL_HOLD_SECONDS,
@@ -75,6 +80,8 @@ from src.services.local_bridge import (
     revoke_result_from,
     revoke_signer,
     shown_run_report,
+    workspace_result_from,
+    workspace_signer,
 )
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -207,7 +214,7 @@ async def revoke_folder(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalRevokeResult:
-    """配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
 
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
@@ -225,7 +232,7 @@ async def revoke_folder(
     )
     revoked, stamp = revoke_result_from(result)
     if stamp is not None:
-        bridge.apply_revoke(record.generation, body, stamp, removed=revoked.removed is True)
+        bridge.apply_revoke(record.generation, body, stamp, revoked)
     if revoked.removed is True:
         # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0376）
         try:
@@ -257,6 +264,29 @@ async def request_open(
         signer=open_request_signer(key, body.path),
     )
     return open_result_from(result)
+
+
+@router.post("/workspaces", response_model=LocalWorkspaceResult)
+async def request_workspace(
+    body: LocalWorkspaceRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalWorkspaceResult:
+    """配對的人本人送一整份工作區設定（ADR-0384）。比現在寬的，小幫手跳一個視窗問一次。
+
+    ``accepted`` 是人按了同意，還沒做完。Touka 不判斷是不是變寬，也不擋重複的。
+    """
+    require_trusted_origin(request)
+    record = pairing_of(admin)
+    key = decision_key_from_hex(record.decision_key)
+    if key is None:
+        return LocalWorkspaceResult(status="refused", code=CODE_NEEDS_NEW_PAIRING)
+    # 給哪些靈魂用，設定頁還沒有這一格；視窗會寫「還沒選」
+    args = {**body.model_dump(), "souls": []}
+    result = await get_local_bridge().submit(
+        ACTION_REQUEST_WORKSPACE, args, admin.agent_id, signer=workspace_signer(key, args)
+    )
+    return workspace_result_from(result)
 
 
 @router.post("/hello", response_model=LocalHelloResponse)
@@ -384,6 +414,18 @@ async def report_folders(
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_report(pairing.generation, report)
+    return LocalJobAck()
+
+
+@router.post("/network-report", response_model=LocalJobAck)
+async def report_network(
+    report: LocalNetworkReport,
+    pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
+) -> LocalJobAck:
+    """小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
+    if report.protocol != PROTOCOL_VERSION:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
+    get_local_bridge().accept_network(pairing.generation, report)
     return LocalJobAck()
 
 

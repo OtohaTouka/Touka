@@ -35,6 +35,7 @@ from src.services.local_bridge_results import failure_text
 from src.services.local_execution import (
     CHANGED,
     GONE,
+    NETWORK_UNCLEAR,
     NOT_OFFERED,
     START_OVER,
     TOO_MANY,
@@ -94,6 +95,10 @@ APPROVED_IN_HELPER: Final = "The user pressed approve for this command in the lo
 # 人說了「不」：在視窗按了拒絕，或按了停止全部
 _A_NO: Final = frozenset({"run_rejected", "run_stopped"})
 _NOBODY_ANSWERED: Final = "run_no_answer"
+# 審查員以為不能上網才放行的，多帶這一格；小幫手看到其實可以上網就回這個代碼（ADR-0384）
+OFFLINE_FIELD: Final = "offline"
+OFFLINE_YES: Final = "yes"
+HELPER_SAYS_ONLINE: Final = "run_network_open"
 
 _TALK_FIRST: Final = "Stop sending commands in this turn. Tell the user where things stand."
 
@@ -131,6 +136,12 @@ _NOT_STARTED: Final[dict[str, str]] = {
     ),
     CODE_FOLDER_TAKEN: failure_text(LocalJobResult(status="error", code=CODE_FOLDER_TAKEN)),
     CODE_FOLDER_UNCLEAR: UNCLEAR,
+    NETWORK_UNCLEAR: refused(
+        "This was reviewed as a command that cannot reach the internet, and Touka can no longer "
+        "be sure of that, so it was not run.",
+        NETWORK_UNCLEAR,
+        "Send it again if it is still right. It will be reviewed again.",
+    ),
 }
 
 # 輸出和裡面的檔案一樣：拿掉之後（含跑到一半、正在看）就不給看了，停止照常（ADR-0376）
@@ -146,7 +157,8 @@ _STOPPED_BECAUSE: Final[dict[str, str]] = {
     STOPPED_IN_HELPER: "the user stopped it in the local helper. Do not start it again on your own",
     STOPPED_BY_TOUKA: "Touka stopped it",
     "paused": "the lease ended or the local helper lost touch with Touka",
-    "folder": "its folder is no longer open for running programs",
+    "folder": "its folder is no longer open for running programs, or its internet access was "
+    "turned off",
     "screen": "a repeated check found that it might reach the user's screen",
     "crowded": "window resources were running out, or the local helper could not check them",
     "unwatched": "the local helper could no longer watch it",
@@ -287,6 +299,8 @@ async def _send(
         "conversation": command.conversation,
         "reasons": command.why,
     }
+    if command.reviewed_as_offline:
+        args[OFFLINE_FIELD] = OFFLINE_YES
     nonce, check = secrets.token_urlsafe(16), StartCheck(command, ctx)
     sign, sent = run_signer(key, args, nonce, command.decided_by), []
 
@@ -362,6 +376,8 @@ async def _did_not_start(
         return _UNKNOWN_START
     if check.run is not None and check.run.said_no:
         return _PRESSED_EARLY
+    if result.code == HELPER_SAYS_ONLINE:
+        return _NOT_STARTED[NETWORK_UNCLEAR]
     answers = answers_of(ctx)
     if result.code == _NOBODY_ANSWERED and answers is not None:
         answers.unanswered = True
