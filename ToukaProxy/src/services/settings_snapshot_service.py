@@ -279,6 +279,12 @@ _HIDDEN = "的網址或參數在匯出檔裡被遮掉了，這一筆沒有匯入
 _NOT_RESTORED = "的這些環境變數在檔案裡被遮掉，沒有還原，維持本機現在的值："
 
 
+def _keep_recall_choice(incoming: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """舊的匯出檔沒有「自動想起」這一欄：留著現在選的，整區覆蓋時也不把他關掉的又打開."""
+    chosen = {k: v for k, v in current.items() if k == "recall_enabled"}
+    return chosen | {k: v for k, v in incoming.items() if v is not None}
+
+
 def _by_name(items: Any) -> dict[Any, Any]:
     """MCP 本來就照名稱；連線照 id，同一個 id 寫兩次只算最後一筆，免得網址和金鑰各拿一筆的。"""
     if isinstance(items, list):
@@ -355,7 +361,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec("permissions", "permissions.json", "dict",
                 export_fn=_export_permissions, reload_key="permissions"),
     SectionSpec("auth_policies", "auth_policies.json", "dict"),
-    SectionSpec("sliding_window", "sliding_window.json", "dict", reload_key="sliding_window"),
+    SectionSpec("sliding_window", "sliding_window.json", "dict",
+                import_clean_fn=_keep_recall_choice, reload_key="sliding_window"),
     SectionSpec("group_whitelist", "group_whitelist.json", "dict"),
     SectionSpec("instruction_templates", "instruction_templates.json", "dict"),
     # 定價／上下文視窗：pricing.py／context_window_registry.py 每次呼叫惰性讀檔 → 改檔即生效、

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 INTENT_MAX_MESSAGES = 3
 INTENT_MAX_CHARS = 1000
+BEFORE_MAX_CHARS = 2000  # 自動想起看前一則的開頭這麼多字：找的時間照字數平方長
 INTENT_TRUNCATION_MARK = "…[truncated]"
 # 新標準（有人在場、在專用空間的專案裡做事）看得到的範圍；每則上限仍是 INTENT_MAX_CHARS
 ATTENDED_MAX_MESSAGES = 20
@@ -173,6 +174,18 @@ def human_words(messages: Any, most: int) -> Iterator[str]:
         if text := _human_text(content, _CHAT_EXCLUDED)[:most]:
             yield text
             most -= len(text)
+
+
+def said_just_now(messages: Any) -> tuple[str, str] | None:
+    """（這一則, 他緊接在前面那一則的開頭）裡人打的字；這一則不是人打的回 None（自動想起用）."""
+    said = _speaker_messages(messages)[-2:]
+    if not said or said[-1] is not messages[-1]:
+        return None
+    before, now = [
+        _human_text(normalize_message_content(_field(message, "content")), _CHAT_EXCLUDED)
+        for message in (said[0] if len(said) > 1 else None, said[-1])
+    ]
+    return (now, before[:BEFORE_MAX_CHARS]) if now else None
 
 
 def chat_intent(messages: Any) -> UserIntent:

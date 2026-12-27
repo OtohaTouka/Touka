@@ -15752,6 +15752,11 @@ export interface components {
              * @default 4000
              */
             prelude_max_tokens: number;
+            /**
+             * Recall Enabled
+             * @description 自動想起以前的對話；沒選過是 null，照這一版的預設
+             */
+            recall_enabled?: boolean | null;
         };
         /**
          * SoulConfig
