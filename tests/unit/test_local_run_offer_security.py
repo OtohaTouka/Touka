@@ -22,6 +22,7 @@ from src.models.context import PipelineContext
 from src.routers import proxy as proxy_router
 from src.services import local_execution as execution_module
 from src.services import local_folder_access as access_module
+from src.services import tool_previews as previews_module
 from src.services.local_folder_access import LOCAL_BASIS_KEY, Basis
 from src.services.local_folder_souls import folder_key
 from src.services.running_commands import TURN_MARK_KEY
@@ -234,7 +235,7 @@ NOT_THE_PROJECTS = "DELETE FROM project_local_folders"  # 之後這個靈魂一�
 async def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[LocalRig]:
     """真的資料庫、產品等的時間；開放的那個資料夾只有這段對話的專案有選."""
     async with project_rig(tmp_path, monkeypatch) as made:
-        for module in (layer_module, files_module):
+        for module in (layer_module, files_module, previews_module):
             for name in ("get_local_bridge", "get_local_pairing_store"):
                 monkeypatch.setattr(module, name, made.wiring[name])
             monkeypatch.setattr(module, "has_another_owner", lambda *_who: False)
@@ -290,25 +291,35 @@ async def _use(rig: LocalRig) -> set[str]:
     return {json.loads(one.removeprefix("❌ "))["reason"] for one in said}
 
 
-@pytest.mark.parametrize("lease", [True, False])  # 看檔案不用租約，一樣要等
+@pytest.mark.parametrize(
+    ("lease", "ticked"),
+    [(True, []), (False, []), (True, [FILES]), (True, [TOOL])],
+    ids=["no_list", "no_lease", "only_files", "only_programs"],
+)
 async def test_a_short_write_does_not_offer_what_it_may_not_use(
-    project: LocalRig, monkeypatch: pytest.MonkeyPatch, lease: bool
+    project: LocalRig, monkeypatch: pytest.MonkeyPatch, lease: bool, ticked: list[str]
 ) -> None:
+    """看檔案不用租約，一樣要等；靈魂有自己的工具清單時，勾了一個就要等."""
     await change(NOT_THE_PROJECTS)
     assert lease or project.bridge.request_end_lease(LEASE)
     ctx = await _started(project, monkeypatch)
+    ctx["desired_tools"] = ticked
     async with busy_when_looked_at(monkeypatch, 0.1) as looks:
         tools, said = await _turn(ctx)
     assert len(looks) > 1  # 第一次真的碰到鎖
     assert tools == set()
-    for tool in (FILES, TOOL):
+    for tool in ticked or [FILES, TOOL]:
         assert re.search(rf"{tool}（原因：[^\n]*還沒有給這個靈魂用", said)
     assert FOLDER not in said
 
 
+@pytest.mark.parametrize("picked", [False, True])
 async def test_a_short_write_does_not_lose_the_projects_folder(
-    project: LocalRig, monkeypatch: pytest.MonkeyPatch
+    project: LocalRig, monkeypatch: pytest.MonkeyPatch, picked: bool
 ) -> None:
+    """靈魂自己也被挑到的一樣：還沒查到專案選了哪些，就還沒問完."""
+    if picked:
+        await project.souls.add(PERSON, folder_key(PLACE), FOLDER, [SOUL.agent_id])
     ctx = await _started(project, monkeypatch)
     async with busy_when_looked_at(monkeypatch, 0.1) as looks:
         tools, said = await _turn(ctx)
@@ -378,6 +389,24 @@ async def test_what_was_listed_is_not_used_when_it_runs(
     assert await _use(project) == {"folder_not_chosen"}
 
 
+async def test_the_list_to_approve_asks_again(
+    project: LocalRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """搬移與刪除的清單給人看之前也重新問：不能用了就連預覽都不做."""
+    report = folder_report(FOLDER, executable=False).model_copy(update={"revision": 2})
+    project.bridge.accept_report(1, report)
+    ctx = await _started(project, monkeypatch)
+    assert (await _turn(ctx))[0] == {FILES}
+    await change(NOT_THE_PROJECTS)
+    project.ctx[LOCAL_BASIS_KEY] = ctx[LOCAL_BASIS_KEY]
+    items = [{"op": "delete", "path": f"{FOLDER}/a.txt"}]
+    args = {"action": "propose", "items": items, "reason": "tidy"}
+    preview = await previews_module.tool_preview(
+        FILES, args, project.ctx, request_model=SOUL.agent_id, builtin=True
+    )
+    assert preview is None
+
+
 async def test_someone_else_does_not_hear_the_names(
     project: LocalRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -410,13 +439,15 @@ async def test_other_kinds_of_turns_never_ask_or_wait(
     assert (tools, asked, FOLDER in said) == (set(), [], False)
 
 
-@pytest.mark.parametrize("why", ["helper_off", "shared_soul", "incognito_message"])
+@pytest.mark.parametrize("why", ["helper_off", "unpaired", "shared_soul", "incognito_message"])
 async def test_nothing_is_asked_when_the_answer_does_not_matter(
     project: LocalRig, monkeypatch: pytest.MonkeyPatch, asked: list[Any], why: str
 ) -> None:
     ctx = await _started(project, monkeypatch)
     if why == "helper_off":
         monkeypatch.setattr("src.services.local_bridge.ONLINE_WINDOW_SECONDS", -1.0)
+    if why == "unpaired":  # 剛解除，小幫手幾秒前還連著
+        await project.wiring["get_local_pairing_store"]().revoke()
     if why == "shared_soul":
         for module in (layer_module, execution_module):
             monkeypatch.setattr(module, "has_another_owner", lambda *_who: True)
