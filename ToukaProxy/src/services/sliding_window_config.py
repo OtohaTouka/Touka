@@ -16,16 +16,33 @@ logger = logging.getLogger(__name__)
 
 _CONFIG_FILE_NAME = "sliding_window.json"
 _DEFAULT_CONFIG = SlidingWindowConfig()
+RECALL_BY_DEFAULT = False  # 沒選過時自動想起開不開（ADR-0385）
 
 
 def load_sliding_window_config() -> SlidingWindowConfig:
     """從 sliding_window.json 載入設定，失效時回退預設值。"""
+    return _read() or _DEFAULT_CONFIG
+
+
+def recall_choice() -> bool | None:
+    """自動想起他選了開還是關；沒選過回 None，檔在但讀不懂當成關（不把他關掉的又打開）."""
+    config = _read()
+    return config.recall_enabled if config else False
+
+
+def recall_enabled() -> bool:
+    """自動想起現在開著嗎；沒選過照預設."""
+    chosen = recall_choice()
+    return RECALL_BY_DEFAULT if chosen is None else chosen
+
+
+def _read() -> SlidingWindowConfig | None:
+    """沒有設定檔回預設值；檔在但讀不懂回 None."""
     try:
-        base = resource_manager.get_base_path()
-        config_path = Path(base) / "config" / _CONFIG_FILE_NAME
-        data = resource_manager.read_json(config_path)
-        if data:
-            return SlidingWindowConfig.model_validate(data)
+        path = Path(resource_manager.get_base_path()) / "config" / _CONFIG_FILE_NAME
+        if not resource_manager.exists(path):
+            return _DEFAULT_CONFIG
+        return SlidingWindowConfig.model_validate(resource_manager.read_json(path))
     except Exception:
-        logger.debug("SlidingWindowService: config not found, using defaults")
-    return _DEFAULT_CONFIG
+        logger.warning("sliding_window.json is unreadable; using defaults, recall stays off")
+        return None

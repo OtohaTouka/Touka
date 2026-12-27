@@ -67,6 +67,7 @@ from src.services import (
     mission_boards,
     project_download,
     project_workspaces,
+    recall_service,
     soul_prelude_service,
 )
 from src.services.activity_registry import activity_registry
@@ -594,6 +595,7 @@ async def save_session(
         look_again_soon()  # 搬離專案就不能再用它的電腦資料夾；存檔結果不明時也看（ADR-0378）
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
+    recall_service.after_change(session_id)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
     return SessionSaveResponse(session_id=session.id, persistence=result)
 
@@ -958,6 +960,7 @@ async def delete_session(
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
+    recall_service.after_change(session_id)
     return {"status": "success", "session_id": session_id}
 
 

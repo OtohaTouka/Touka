@@ -40,6 +40,7 @@ from src.services.prompt_blocks import (
     PERSONA,
     PROJECT_CONTEXT,
     PROJECT_RULES,
+    RECALLED,
     SOUL_PRELUDE,
     TOOL_AVAILABILITY,
     VALIDATION_PROTOCOL,
@@ -57,6 +58,13 @@ _SNAPSHOT_PROBE = "[context snapshot probe]"
 # kind：real＝可由此 agent 真實取得；mock＝需情境（如選定專案）才有、附格式示例；
 # per_request＝本質隨單次請求（如 IDE header），只能示範格式。
 BLOCK_META: dict[str, dict[str, str]] = {
+    RECALLED: {
+        "name": "Recalled",
+        "layer": "SoulLayer（注入最後一則 user 訊息，非 system）",
+        "source": "recall_service.bring_up（ADR-0385）",
+        "kind": "per_request",
+        "mock": "<recalled>…以前的對話裡相關的幾則…</recalled>",
+    },
     PERSONA: {
         "name": "Persona (Soul)",
         "layer": "SoulLayer",
