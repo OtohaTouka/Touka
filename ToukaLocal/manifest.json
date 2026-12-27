@@ -8,7 +8,7 @@
   "python_sha256": "cc28026a650970cc1570bb127312f1f9634eb67abfe157ae6ca1acbbc627d091",
   "launcher_sha256": "25fecd371db4c644017d37cd8bb73b88112bac3662996f1cb9e4924af3929cbb",
   "files": {
-    "touka_local/__init__.py": "e52d5404fa11953af15b7884c5784461edd11611779c33361c1085dfd2543803",
+    "touka_local/__init__.py": "245c4eb4a580cb17f3d76298516de18ad23fae33dadefe6c81a7a8323453a950",
     "touka_local/acl.py": "6badb14e0efa04e41b39bca6ae72335f7831dd237aae6b07ee9d7a76fb373fba",
     "touka_local/app.py": "4ffdfcea21c68e772a37fe75f40e1cd03a1fa7628e6329e3bd569e7bbdd9dbef",
     "touka_local/approval.py": "59aa42d9c8ee3bdfc621a592836966aefcd4fd0239f34c5373f90323a5eee2a8",
