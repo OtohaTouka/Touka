@@ -1145,6 +1145,7 @@ class SessionService:
                 if row is None and owner_user_id is not None:
                     updated["owner_user_id"] = owner_user_id
                 await _write_session_row(db, updated)
+                await turn_records_db.follow_save(db, row, updated, by_hand=ui)
                 if row is not None and updated["agent_id"] != row["agent_id"]:
                     # 同一個靈魂時字串不會變
                     await _move_report_mark(db, updated, updated["messages"].get("currentId"))

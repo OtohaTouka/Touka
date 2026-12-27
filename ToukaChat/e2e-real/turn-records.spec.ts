@@ -5,9 +5,9 @@ import { adminLogin, createChat, createProject, createSoul, savedMessages } from
 import { FAKE_AFTER_TOOL_REPLY } from "./lib/constants";
 import { refuseTurnRecords, turnRecords } from "./lib/control";
 import { SandboxRepo } from "./lib/git";
-import { clickChatInList, loginInBrowser, reloadAndSettle, sendMessage, shot } from "./lib/ui";
+import { clickChatInList, composer, loginInBrowser, reloadAndSettle, sendMessage, shot } from "./lib/ui";
 
-// 完整紀錄（ADR-0382）：工具印出的全文，存在那一則底下；存不成時聊天照常，並且說出來。
+// 完整紀錄（ADR-0382）：工具印出的全文與 @檔案 的內容，存在那一則底下；存不成時聊天照常，並且說出來。
 
 const FOLDER = "workspace/turn-records-project";
 const PROJECT = "turn-records-project";
@@ -26,20 +26,27 @@ test("完整紀錄：存在那一則底下；存不成時聊天照常、說出�
   const admin = await adminLogin();
   const repo = new SandboxRepo(FOLDER);
   fs.writeFileSync(path.join(repo.root, "big.txt"), `${FILE_TEXT}\n`);
+  fs.mkdirSync(path.join(repo.root, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(repo.root, "docs", "todo.md"), "E2E-MENTIONED-WORDS\n");
   await createProject(admin, PROJECT, "紀錄專案", FOLDER);
   await createSoul(admin, "RecordsSoul", ["read"]);
   await createChat(admin, { id: CHAT_ID, title: CHAT, agentId: "RecordsSoul", projectId: PROJECT, updatedAt: SEED_EPOCH_MS });
   await loginInBrowser(page);
   await clickChatInList(page, CHAT);
 
-  await sendMessage(page, "E2E_SEQ_FILL_CONTEXT:go 照這個做");
+  await composer(page).pressSequentially("E2E_SEQ_FILL_CONTEXT:go 照這個做 @todo");
+  await page.getByText("docs/todo.md").click();
+  await composer(page).press("Enter");
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toHaveCount(1);
   await expect(page.getByTitle("停止", { exact: true })).toHaveCount(0); // 這一輪結束，後端已經寫完
   await expect(page.getByText(NOT_KEPT)).toHaveCount(0);
 
   const messages = await savedMessages(admin, CHAT_ID);
-  const reply = messages.find((one) => one.role === "assistant");
+  const [said, reply] = ["user", "assistant"].map((role) => messages.find((one) => one.role === role));
   const kept = turnRecords(CHAT_ID);
+  expect(kept.filter((one) => one.kind === "file")).toEqual([
+    expect.objectContaining({ nodeId: said?.id, text: expect.stringContaining("E2E-MENTIONED-WORDS") }),
+  ]);
   const steps = kept.filter((one) => one.kind === "step");
   expect(steps.map((one) => one.nodeId)).toEqual(Array(3).fill(reply?.id));
   expect(steps.every((one) => one.text.includes("E2E-MIDDLE-MARK"))).toBe(true);
