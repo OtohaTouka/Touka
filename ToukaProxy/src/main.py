@@ -624,7 +624,7 @@ async def _lifespan_runtime(
     # 由 config/backup_schedule.json 控制）。
     # 以 spawn_logged 啟動，cancel_all_background_tasks() 於關機時取消。
     spawn_logged(backup_scheduler.run_loop(), name="backup_scheduler")
-    spawn_logged(recall_service.build_at_start(), name="recall-build-at-start")  # ADR-0382
+    spawn_logged(recall_service.build_at_start(), name="recall-build-at-start")  # ADR-0383
     # ADR-0310：啟動時看一次模型下架日；之後由有人開畫面觸發，Proxy 不自己排程。
     model_lifecycle_service.trigger_check()
     yield

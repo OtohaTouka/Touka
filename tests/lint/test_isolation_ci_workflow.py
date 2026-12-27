@@ -647,7 +647,7 @@ def test_each_upgrade_check_removes_its_container() -> None:
 
 
 def test_the_image_can_build_the_index_that_recall_uses() -> None:
-    """自動想起要 SQLite 有 FTS5、3.43 以上：少了只會默默想不起，要在真的映像裡試（ADR-0382）."""
+    """自動想起要 SQLite 有 FTS5、3.43 以上：少了只會默默想不起，要在真的映像裡試（ADR-0383）."""
     step = _named_step(_job("container"), "Settings left by 0.1.6")[1]
     *_, health, check, down = _commands(step)
     assert "/health" in health[-1] and down[-1] == "down"

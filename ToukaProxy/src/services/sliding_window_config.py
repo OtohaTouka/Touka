@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 _CONFIG_FILE_NAME = "sliding_window.json"
 _DEFAULT_CONFIG = SlidingWindowConfig()
-RECALL_BY_DEFAULT = False  # 沒選過時自動想起開不開（ADR-0382）
+RECALL_BY_DEFAULT = False  # 沒選過時自動想起開不開（ADR-0383）
 
 
 def load_sliding_window_config() -> SlidingWindowConfig:

@@ -67,7 +67,7 @@ NOTICE_OUTPUT_TRUNCATED = "output_truncated"
 OUTPUT_TRUNCATED_TEXT = "✂️ 回覆到了輸出上限，後面沒有寫完。"
 NOTICE_AUTO_CONTINUED = "auto_continued"  # 寫到輸出上限，自動接著寫（ADR-0373）；帶第幾次與上限
 NOTICE_REVIEWER_STOPPED = "reviewer_stopped"  # 照離開許可做事時審查員擋太多次，先收尾（ADR-0374）
-NOTICE_RECALLED = "recalled"  # 這一輪想起了以前的對話（ADR-0382）
+NOTICE_RECALLED = "recalled"  # 這一輪想起了以前的對話（ADR-0383）
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,

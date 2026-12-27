@@ -61,7 +61,7 @@ BLOCK_META: dict[str, dict[str, str]] = {
     RECALLED: {
         "name": "Recalled",
         "layer": "SoulLayer（注入最後一則 user 訊息，非 system）",
-        "source": "recall_service.bring_up（ADR-0382）",
+        "source": "recall_service.bring_up（ADR-0383）",
         "kind": "per_request",
         "mock": "<recalled>…以前的對話裡相關的幾則…</recalled>",
     },

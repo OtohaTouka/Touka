@@ -1,4 +1,4 @@
-"""自動想起（ADR-0382）：他送出一則時，先從以前的對話找出相關的幾則，放在靈魂面前.
+"""自動想起（ADR-0383）：他送出一則時，先從以前的對話找出相關的幾則，放在靈魂面前.
 
 只在網頁上、他和靈魂一對一、對話的主人就是他的時候做。整步最多 ``RECALL_SECONDS``；出任何錯都照
 沒有這個功能走，只記 log。放進去的是舊紀錄（歷史資料界線），不是指令，也不存進對話。
@@ -108,7 +108,7 @@ async def _until[T](end: float, work: Coroutine[Any, Any, T]) -> T:
     """等到 ``end`` 就不等了：查到一半的 SQL 要跑完才取消得掉，資料庫鎖住時不能讓他陪著等."""
     task = spawn_logged(work, name="recall-ask")
     try:
-        await asyncio.wait({task}, timeout=end - asyncio.get_running_loop().time())
+        await asyncio.wait({task}, timeout=(end - get_monotonic_ms()) / 1000)
     finally:
         task.cancel()
     if not task.done():
@@ -120,7 +120,7 @@ async def _find(
     request: Any, soul: AgentIdentity, person: str, owner: str | None, said: tuple[str, str],
     now: str,
 ) -> str | None:
-    end = asyncio.get_running_loop().time() + RECALL_SECONDS
+    end = get_monotonic_ms() + RECALL_SECONDS * 1000
     viewer = await _until(end, viewer_of(soul, person))
     index = _index_for(soul, person) if viewer.owns(owner) else None
     ask = recall_select.plan(*said)

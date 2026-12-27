@@ -1,4 +1,4 @@
-"""自動想起整步（ADR-0382）：找、核對、放；做不到就像沒有這個功能；索引跟得上.
+"""自動想起整步（ADR-0383）：找、核對、放；做不到就像沒有這個功能；索引跟得上.
 
 對話庫、舊對話庫、索引都是真的（沙盒）；只有時限與開關換掉。
 """
@@ -148,7 +148,8 @@ async def test_one_unreadable_conversation_only_loses_itself(conversation_db):
         assert "常煮義大利麵" in block
 
 
-async def test_a_slow_mention_count_keeps_the_rest(conversation_db, monkeypatch):
+@pytest.mark.parametrize("slow_step", ["count", "check"])
+async def test_a_slow_mention_count_keeps_the_rest(conversation_db, monkeypatch, slow_step):
     rows = [
         node(f"u{i}", "user", f"小滿第{i}次打針，獸醫說胃口變差要換飼料{i}", T0 + i * DAY)
         for i in range(12)
@@ -156,7 +157,11 @@ async def test_a_slow_mention_count_keeps_the_rest(conversation_db, monkeypatch)
     await conversation_db.ui("s", "", messages=tree_of(*rows))
     assert "以前提過「打針」12 次" in await say("小滿打針")
     monkeypatch.setattr(recall_service, "RECALL_SECONDS", 0.5)
-    real = recall_service.recallable_sessions
+    owner, name = {
+        "count": (recall_index.RecallIndex, "often"),
+        "check": (recall_service, "recallable_sessions"),
+    }[slow_step]
+    real = getattr(owner, name)
 
     async def stuck(*args):  # 像查到一半的 SQL：取消了，還是要等它跑完
         try:
@@ -166,7 +171,7 @@ async def test_a_slow_mention_count_keeps_the_rest(conversation_db, monkeypatch)
             raise
         return await real(*args)
 
-    monkeypatch.setattr(recall_service, "recallable_sessions", stuck)
+    monkeypatch.setattr(owner, name, stuck)
     began = time.perf_counter()
     late = await say("小滿打針", wait=False)
     assert time.perf_counter() - began < 1.5

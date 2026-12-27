@@ -570,7 +570,7 @@ async def update_sliding_window_config(
 ) -> dict[str, Any]:
     """更新滑動視窗設定（僅限 admin）。"""
     try:
-        if payload.recall_enabled is None:  # 舊分頁不認得這一欄：留著他選過的（ADR-0382）
+        if payload.recall_enabled is None:  # 舊分頁不認得這一欄：留著他選過的（ADR-0383）
             payload = payload.model_copy(update={"recall_enabled": recall_choice()})
         base = resource_manager.get_base_path()
         config_path = Path(base) / "config" / _SW_CONFIG_FILE
