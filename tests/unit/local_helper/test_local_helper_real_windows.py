@@ -110,6 +110,7 @@ from touka_local.view import (
     LEASE_CONFIRM_TITLE,
     LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
+    NEW_FOLDER_WAITS,
     OPENING_BUSY,
     QUIT_LABEL,
     STARTER_ASK,
@@ -2213,6 +2214,42 @@ def test_the_last_python_is_tidied_up_before_another_folder(
     assert last.over
     window._scan_then(str(tmp_path), executable=False)
     assert window._scan_window is not None
+
+
+def test_a_new_folder_is_not_made_while_another_is_being_opened(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    """不先建好才說要等：留下空資料夾，同一個名稱又建不了。"""
+    window, _switches, _helper = main_window
+    done: list[str] = []
+    monkeypatch.setattr(
+        app_module.filedialog, "askdirectory", lambda **_k: done.append("where") or ""
+    )
+    monkeypatch.setattr(
+        window._grants, "create_exec_folder", lambda *_a: done.append("made") or str(tmp_path)
+    )
+    assert window._service.claim_opening()
+    for press in (
+        window._new_exec_folder,
+        # 正在打名稱時才被佔住
+        lambda: window._made_exec_folder(str(tmp_path), "New"),
+    ):
+        window._say("")
+        press()
+        assert (str(window._notice["text"]), done) == (OPENING_BUSY, [])
+
+
+def test_a_new_folder_that_has_to_wait_says_it_is_there(main_window, monkeypatch, tmp_path) -> None:
+    """建好之後、還在問要不要放 Python 時，Touka 的設定剛好送來。"""
+    window, _switches, _helper = main_window
+    made = str(tmp_path / "New")
+    monkeypatch.setattr(window._grants, "create_exec_folder", lambda *_a: made)
+    monkeypatch.setattr(
+        window, "_ask_starter", lambda _path: window._service.claim_opening() and None
+    )
+    window._made_exec_folder(str(tmp_path), "New")
+    assert str(window._notice["text"]) == NEW_FOLDER_WAITS.format(path=made)
+    assert window._scan_window is None
 
 
 def test_a_window_that_only_shows_why_it_failed_is_not_in_the_way(
