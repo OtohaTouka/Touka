@@ -167,7 +167,7 @@ async def read_trims(session_id: str) -> Trims:
 def read_trunk(
     store: LegacyStore, session_id: str, in_tree: Collection[str], trims: Trims
 ) -> tuple[list[str], dict[str, str]]:
-    """剪掉的主幹（由新到舊），和這段對話存過的每一列是誰說的；同一個編號以前那段的不算（ADR-0383）."""
+    """剪掉的主幹（由新到舊），和這段對話存過的每一列是誰說的；同一個編號以前那段的不算（ADR-0385）."""
     links = store.session_links(session_id, trims.start)
     return trimmed_trunk(links, in_tree, trims.cuts), {row_id: role for row_id, _, role in links}
 

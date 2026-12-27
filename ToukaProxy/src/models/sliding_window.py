@@ -80,7 +80,7 @@ class SlidingWindowConfig(BasePolicyModel):
         default=4_000, ge=500, le=20_000, description="每次送給模型的前情大約上限（token）"
     )
 
-    # ── 自動想起（ADR-0383）──
+    # ── 自動想起（ADR-0385）──
     recall_enabled: bool | None = Field(
         default=None, description="自動想起以前的對話；沒選過是 null，照這一版的預設"
     )

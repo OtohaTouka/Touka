@@ -118,7 +118,7 @@ class SlidingWindowService:
     def _get_lock(self, session_id: str) -> asyncio.Lock:
         """取得 per-session 鎖，序列化 heartbeat/chat 兩觸發點（ADR-0092 Phase D / 禁令 57）。
 
-        每個實例都是同一把；換家封存和重建同一個編號的對話也用它（ADR-0383）。
+        每個實例都是同一把；換家封存和重建同一個編號的對話也用它（ADR-0385）。
         """
         return trim_lock(session_id)
 

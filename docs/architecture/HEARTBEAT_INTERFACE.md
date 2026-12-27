@@ -17,7 +17,7 @@
 
 - `/heartbeat/awaken`（含 `/v1`）與 `/v1/heartbeat/retrigger` 在讀歷史及寫入前核對執行靈魂與對話綁定；外靈魂、矛盾家、多家、退休 ID 或非法保留 ID 回 403 `SESSION_SCOPE_MISMATCH`（1221）。Debugger／admin 代打不豁免；retrigger 仍需人類存取權與既有能力閘。
 - `session_mode="independent"` 且省略 `session_id`、給空字串或 `pulse_channel_default` 時，解析為每靈魂的 `touka.hb.v1.<完整 SHA-256>`，雜湊輸入為無多餘空白的 UTF-8 JSON `["heartbeat", 正式靈魂ID]`。自己的計算 ID 也可直接指定；明確 `session_id="home"` 或 home mode 仍選家，不把模型預設值誤當成明確指定。
-- 獨立頻道或指定的對話不在就建（`session_service.open_reused_session`，社群頻道也走它）：同一個交易記下舊對話庫裡這個編號的最後一列，以前那段切走的不算新的這一段剪掉的（ADR-0383 決定 10）。舊對話庫讀不到時照常建、照常喚醒。
+- 獨立頻道或指定的對話不在就建（`session_service.open_reused_session`，社群頻道也走它）：同一個交易記下舊對話庫裡這個編號的最後一列，以前那段切走的不算新的這一段剪掉的（ADR-0385 決定 10）。舊對話庫讀不到時照常建、照常喚醒。
 - `touka.` 保留給受管頻道；明確填其他保留 ID，不論是否存在都拒絕。既有頻道綁到外靈魂時拒絕，不覆寫或另挑 ID。舊共享 `pulse_channel_default`／`sns_*` 內容保留、不搬、不續寫，也不作新頻道前情。
 - 家候選及樹由同一嚴格快照讀取，只有零候選才可新建；壞家不可當 absence。DB／JSON 失敗為 `SessionPersistenceError`，保存未確認沿 `SESSION_SAVE_FAILED`，不回成功。初始提示保存成功才排背景工作；脈衝中間及最後保存以 CAS 重驗。
 - 背景歸屬／保存失敗記固定代碼、結束為 error，不追加錯誤內容、不觸發剪裁；其他錯誤的追加也經儲存閘。回合後剪裁另在歸檔／摘要前核對 scope。

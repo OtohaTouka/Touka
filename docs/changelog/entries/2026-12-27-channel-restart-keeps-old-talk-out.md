@@ -11,4 +11,4 @@
 - 這次更新之前就重新開始過的，不會自動修好。把那段對話刪掉一次，下一次再開的就對了。
 - 重新開始的那一刻剛好讀不到舊對話的資料庫（例如硬碟正忙）：對話照常開始，到下一次再用到這段對話之前搬走的，往上滑看不到，也不會被想起來。靈魂自己查得到。
 
-參考：[ADR-0383](../../architecture/adr/0383-recall-past-talks.md)（決定 10）、[ADR-0302](../../architecture/adr/0302-chat-trim-waits-for-closing-save.md)
+參考：[ADR-0385](../../architecture/adr/0385-recall-past-talks.md)（決定 10）、[ADR-0302](../../architecture/adr/0302-chat-trim-waits-for-closing-save.md)

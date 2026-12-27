@@ -98,7 +98,7 @@ logger = logging.getLogger(__name__)
 # 可信活動紀錄的起點（system_settings 的鍵）：第一次建活動事件表時寫入，之後不改。
 TRUSTED_TIMELINE_EPOCH_KEY = "trusted_timeline_epoch"
 
-# 編號會重用的對話：舊對話庫裡哪一列之後的才是它的（ADR-0383；system_settings 的鍵，後面接編號）。
+# 編號會重用的對話：舊對話庫裡哪一列之後的才是它的（ADR-0385；system_settings 的鍵，後面接編號）。
 # 沒記的全部都算；建立時讀不到舊對話庫，記成比任何列號都大的（SQLite 整數上限），一列都不算。
 ARCHIVE_START_KEY = "archive_start:"
 _UNKNOWN_START = 2**63 - 1
@@ -857,7 +857,7 @@ class SessionService:
     async def open_reused_session(
         sid: str, changes: SessionChanges, identity: AgentIdentity, *, channel_id: str | None = None
     ) -> None:
-        """編號會重用的對話：不在就建，同一個交易記下舊對話庫裡以前的到哪一列（ADR-0383）."""
+        """編號會重用的對話：不在就建，同一個交易記下舊對話庫裡以前的到哪一列（ADR-0385）."""
         key = ARCHIVE_START_KEY + sid
         found = await SessionService.read_execution_snapshot(sid, identity)
         if found.session is not None and await get_system_setting(key) != str(_UNKNOWN_START):
