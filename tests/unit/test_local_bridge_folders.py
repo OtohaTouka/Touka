@@ -159,6 +159,7 @@ def _network(instance: str = FIRST, revision: int = 0, **folders: bool) -> Local
         instance=instance,
         revision=revision,
         folders=[{"path": f"Notes/{name}", "network": on} for name, on in folders.items()],
+        workspace=None,
     )
 
 

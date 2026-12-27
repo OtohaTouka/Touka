@@ -1044,6 +1044,7 @@ def _network_report(**changes: Any) -> dict[str, Any]:
         "instance": "a" * 22,
         "revision": 0,
         "folders": [{"path": REPORTED_PATH, "network": True}],
+        "workspace": {"job": "J" * 22, "working": False},
     } | changes
 
 
@@ -1092,6 +1093,11 @@ def test_the_internet_report_needs_the_helper_token(client: TestClient, token: s
         ({"extra": 1}, 422),
         ({"instance": "short"}, 422),
         ({"revision": -1}, 422),
+        ({"workspace": {"job": "J"}}, 422),
+        ({"workspace": {"job": "", "working": True}}, 422),
+        ({"workspace": {"job": "J", "working": 1}}, 422),
+        ({"workspace": {"job": "J", "working": True, "path": "a"}}, 422),
+        ({"workspace": False}, 422),
         ({"folders": [{"path": "Notes/A"}]}, 422),
         ({"folders": [{"path": "Notes/A", "network": 1}]}, 422),
         ({"folders": [{"path": "Notes/A", "network": "yes"}]}, 422),
@@ -1108,6 +1114,16 @@ def test_an_internet_report_touka_cannot_read_is_refused(
     _send_report(client, token, _folder_report(folders=_runnable()))
     assert _send_network(client, token, **changes).status_code == status
     assert client.get(FOLDERS_URL).json()["folders"][0]["network"] is None
+
+
+def test_the_internet_report_always_says_what_is_being_set(client: TestClient) -> None:
+    """沒寫 ``workspace`` 不能當成「沒有在做」（ADR-0384）."""
+    token = _pair(client)
+    report = _network_report()
+    del report["workspace"]
+    answer = client.post(NETWORK_URL, json=report, headers={HEADER: token})
+    assert answer.status_code == 422
+    assert _send_network(client, token, workspace=None).status_code == 200
 
 
 # --- 設定頁縮小名單（ADR-0330 2b） ---

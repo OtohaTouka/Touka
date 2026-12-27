@@ -21,8 +21,9 @@ class FolderReporter:
 
     def __init__(self, *, clock: Clock) -> None:
         self._clock = clock
-        # 這次連線最後送成功的（修改次數, 是否被看見）與時間；None 表示這次連線還沒送成功過
-        self._sent: tuple[int, bool] | None = None
+        # 這次連線最後送成功的（修改次數, 是否被看見, 工作區設定做得怎麼樣）與時間；
+        # None 表示這次連線還沒送成功過
+        self._sent: tuple[object, ...] | None = None
         self._sent_at = 0.0
         self._failed_at: float | None = None
         # 上一版的 Touka 沒有收「能不能上網」的入口：等到這時候才再問
@@ -37,20 +38,20 @@ class FolderReporter:
         if status == NOT_FOUND:
             self._network_again_at = self._clock() + OLD_TOUKA_SECONDS
 
-    def due(self, revision: int, *, exposed: bool) -> bool:
+    def due(self, *now_is: object) -> bool:
         """這一輪要不要送。"""
         now = self._clock()
         if self._failed_at is not None and now - self._failed_at < FOLDER_REPORT_SECONDS:
             return False
-        if self._sent != (revision, exposed):
+        if self._sent != now_is:
             return True
         return now - self._sent_at >= FOLDER_REPORT_SECONDS
 
-    def record(self, revision: int, *, exposed: bool, ok: bool) -> None:
-        """記下這次送的結果。"""
+    def record(self, *sent: object, ok: bool) -> None:
+        """記下這次送的結果；``sent`` 和 ``due`` 給的同一組。"""
         now = self._clock()
         if ok:
-            self._sent = (revision, exposed)
+            self._sent = sent
             self._sent_at = now
             self._failed_at = None
         else:

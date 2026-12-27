@@ -1,8 +1,9 @@
 """開放名單（ADR-0312）：使用者在這台電腦上開放了哪些資料夾，每次使用都重新核對。
 
-ADR-0353 PR 3b 起多一種「可以跑程式」：只能在主視窗開放，檔案工具看不到（``find``、``usable``
-排除），Touka 與主視窗收回時整筆拿掉，並記成曾經可以跑程式。4b 起每一個配一個籠子，籠子的紀錄
-和名單在同一個檔、一次寫完；開放與收回的順序在 ``cages.py``。ADR-0383 起每一個另外記能不能上網。
+ADR-0353 PR 3b 起多一種「可以跑程式」：只能在小幫手的視窗開放（主視窗，或 ADR-0384 的同意視窗），
+檔案工具看不到（``find``、``usable`` 排除），Touka 與主視窗收回時整筆拿掉，並記成曾經可以跑程式。
+4b 起每一個配一個籠子，籠子的紀錄和名單在同一個檔、一次寫完；開放與收回的順序在 ``cages.py``。
+ADR-0383 起每一個另外記能不能上網；打開只有 ``widen`` 與 ``cages.py`` 的 ``open_executable``。
 """
 
 from __future__ import annotations
@@ -85,10 +86,21 @@ class Grant:
     name: str
     path: str
     writable: bool
-    # 可以跑程式（ADR-0353 PR 3b）：一定可以改；只能在主視窗開，收回就整筆拿掉
+    # 可以跑程式（ADR-0353 PR 3b）：一定可以改；只能由人在小幫手的視窗開，收回就整筆拿掉
     executable: bool = False
     # 裡面的程式能不能上網（ADR-0383）：只有可以跑程式的才有意義，別的一律是 False
     network: bool = False
+
+
+@dataclass(frozen=True)
+class Seen:
+    """視窗畫出來那一刻，名單上這個位置是什麼樣子（ADR-0384）；套用時要還是一樣。"""
+
+    grant: Grant | None
+    # 現在用的籠子
+    cage: str | None
+    # 被要求縮小過幾次：本來就是那樣、什麼都沒改的也算，之後不能再照視窗變寬
+    shrinks: int
 
 
 @dataclass(frozen=True)
@@ -190,6 +202,12 @@ def _closed_paths(grants: list[Grant]) -> list[str]:
     return [grant.path for grant in grants if grant.executable and not grant.network]
 
 
+def _must_be_gone(records: ExecRecords, path: str) -> None:
+    """「關掉上網」的記號真的沒有了；看不出來也算還在。"""
+    if records.network_closed(path) is not False:
+        raise Refused("io_error")
+
+
 class GrantBook:
     """開放名單。檔案壞掉就當作什麼都沒開放。"""
 
@@ -233,6 +251,10 @@ class GrantBook:
         self._list_unsaved = False
         self._marks_behind = False
         self._taken_out: list[str] = []
+        # 沒開放成、原本就有記號的：名單上沒有它，記號也要在
+        self._put_back: list[str] = []
+        # Touka 要求縮小過的位置，每一次一筆
+        self._shrunk: list[str] = []
         # 名單檔裡已經寫著不能上網的
         self._closed_on_disk: list[str] = []
         self._load()
@@ -280,8 +302,10 @@ class GrantBook:
     def _closed(self, path: str) -> bool:
         """有「關掉上網」的記號（ADR-0383）：名單沒存進去、壞掉、換回舊的，都還是關著。
 
-        看不出來也算關著。
+        看不出來、還沒補回去的也算關著。
         """
+        if any(same_path(path, waiting) for waiting in self._put_back):
+            return True
         records = self._exec_records
         return records is not None and records.network_closed(path) is not False
 
@@ -292,16 +316,19 @@ class GrantBook:
         return self._exec_records is not None and self._exec_records.network_closed(path) is True
 
     def _settle_marks(self) -> None:
-        """名單上關著的都要有記號；拿掉了、名單也存好了的不留記號。做不成的 ``tick`` 再試。"""
+        """該關著的都要有記號；拿掉了、名單也存好了的不留記號。做不成的 ``tick`` 再試。"""
         records = self._exec_records
         if records is None:
             return
         programs = [grant for grant in self._grants if grant.executable]
+        # 後來開放成了的照名單上的那一筆；拿掉了的是新的一次，記號要刪掉（下面）
+        known = [*(grant.path for grant in programs), *self._taken_out]
+        self._put_back = [p for p in self._put_back if not any(same_path(p, k) for k in known)]
         behind = False
-        for grant in programs:
-            if not grant.network and records.network_closed(grant.path) is not True:
+        for path in [*_closed_paths(programs), *self._put_back]:
+            if records.network_closed(path) is not True:
                 try:
-                    records.close_network(grant.path)
+                    records.close_network(path)
                 except OSError:
                     behind = True
         # 又開放了的不管：記號留不留看名單上的那一筆
@@ -346,14 +373,27 @@ class GrantBook:
                 return grant if usable else None
         return None
 
-    def check_can_add(self, path: str) -> str:
+    def seen(self, path: str) -> Seen:
+        """這個位置現在的樣子。只看記憶體。"""
+        # 先數再看名單：中間又縮小的話，套用時就對不上
+        shrinks = sum(same_path(path, shrunk) for shrunk in self._shrunk)
+        return Seen(self._at(path), self.cage_at(path), shrinks)
+
+    def _check_same(self, asked: Seen | None, path: str) -> None:
+        """和確認視窗畫的還一樣；主視窗自己開放的（None）不看。拿著名單的鎖叫。"""
+        if asked is not None and self.seen(path) != asked:
+            raise Refused("list_changed")
+
+    def check_can_add(self, path: str, *, itself_ok: bool = False) -> str:
         """能不能開放：和 ``add`` 同一套規則，只是不存檔。回傳正規化後的路徑。
 
         不拿名單的鎖：磁碟慢時輪詢與主視窗不會被卡住，Touka 也就量不到檢查花多久（ADR-0320）。
+        ``itself_ok`` 是已經開放的那一筆要就地改，不算重疊。
         """
         normalized = normalize_folder(path)
         self._check_folder(normalized)
-        self._check_free(normalized, self._grants)
+        others = [g for g in self._grants if not (itself_ok and same_path(g.path, normalized))]
+        self._check_free(normalized, others)
         return normalized
 
     def check_can_request(self, path: str) -> str:
@@ -373,35 +413,100 @@ class GrantBook:
         """開放前的唯讀走訪；用名單自己的檔案系統與時鐘，確認時才比得出有沒有過期。"""
         return scan_folder(normalize_folder(path), fs=self._fs, clock=self._clock, **options)
 
-    def add(self, path: str, *, writable: bool, scan: ScanResult | None = None) -> Grant:
-        """開放一個資料夾（只能看或可以改）。
+    def needs_scan(self, path: str) -> bool:
+        """曾經可以跑程式的位置（相同、裡面、上層），或紀錄讀不懂：要先走訪、人看過清單才開放。"""
+        return self._exec_records is not None and self._exec_records.needs_scan(path)
 
-        曾經可以跑程式的位置（相同、裡面、上層），或紀錄讀不懂時，要先走訪這個資料夾、
-        人看過清單（``scan``）才開放；開放後拿掉走訪範圍蓋得住的紀錄。
-        """
+    def add(
+        self,
+        path: str,
+        *,
+        writable: bool,
+        scan: ScanResult | None = None,
+        asked: Seen | None = None,
+    ) -> Grant:
+        """開放一個資料夾（只能看或可以改）。``asked`` 是確認視窗畫的那一刻（ADR-0384）。"""
         with self._lock:
             normalized = self.check_can_add(path)
-            records = self._exec_records
-            scanned = scan is not None and self._scan_matches(scan, normalized)
-            if records is not None and records.needs_scan(normalized) and not scanned:
-                raise Refused("needs_scan")
+            self._check_same(asked, normalized)
             grant = Grant(
                 name=self._unique_name(PureWindowsPath(normalized).name),
                 path=normalized,
                 writable=writable,
             )
-            self._commit([*self._grants, grant])
-            if records is not None and scanned:
-                # 拿不掉只是下次再走訪一次，不影響這次開放
-                with contextlib.suppress(OSError, RecordsUnreadable):
-                    records.forget_covered(normalized)
+            self._commit_scanned([*self._grants, grant], normalized, scan)
         return grant
 
-    def start_reopening(self, path: str) -> tuple[Grant | None, list[str]]:
+    def _commit_scanned(self, grants: list[Grant], path: str, scan: ScanResult | None) -> None:
+        """要走訪的沒有 ``scan`` 就不存；存好之後拿掉走訪範圍蓋得住的紀錄。"""
+        scanned = scan is not None and self._scan_matches(scan, path)
+        if self.needs_scan(path) and not scanned:
+            raise Refused("needs_scan")
+        self._commit(grants)
+        if self._exec_records is not None and scanned:
+            # 拿不掉只是下次再走訪一次，不影響這次開放
+            with contextlib.suppress(OSError, RecordsUnreadable):
+                self._exec_records.forget_covered(path)
+
+    def widen(self, asked: Seen, scan: ScanResult | None = None) -> Grant:
+        """人在確認視窗按了同意：一般的改成可以改，可以跑程式的打開上網（ADR-0384）。
+
+        沒有別的輸入能決定變寬哪一種。名單和視窗畫的不一樣就什麼都不做，也不停程式。
+        """
+        grant = asked.grant
+        # 要讀磁碟的先看，不拿鎖。可以跑程式的不看一般規則：它本身可以是 git clone
+        if grant is None or (grant.executable and not self.is_usable(grant)):
+            raise Refused("list_changed")
+        if not grant.executable:
+            self.check_can_add(grant.path, itself_ok=True)
+
+        with self._withdrawing(lambda: [grant] if self.seen(grant.path) == asked else []):
+            self._check_same(asked, grant.path)
+            wider = replace(grant, writable=True, network=grant.executable)
+            grants = [wider if g == grant else g for g in self._grants]
+            try:
+                if grant.executable:
+                    self._commit_online(grant.path, grants, self._cages)
+                else:
+                    self._commit_scanned(grants, grant.path, scan)
+            except OSError as exc:
+                raise Refused("io_error") from exc
+        return wider
+
+    def _commit_online(self, path: str, grants: list[Grant], cages: list[Cage]) -> None:
+        """存一份讓 ``path`` 可以上網的名單。存好之前失敗或當機，重開後都還是關著的。
+
+        「關掉上網」的記號壓過名單檔，所以先拿掉記號才存；拿掉之前，名單檔要已經寫著不能上網，或者
+        還沒有這一筆（那時當機，記號會不見，但也沒有開放）。看不出有沒有記號就不動它。名單換到一半、
+        記號又補不回去的例外，寫在 ADR-0384 的限制。
+        """
+        records = self._exec_records
+        if self._list_unsaved:
+            self._save(self._grants, self._cages)
+        # 只看這一次：再看一次剛好讀不到的話，會補上一個本來沒有的記號
+        marked = records is not None and records.network_closed(path)
+        if marked is None:
+            raise Refused("io_error")
+        try:
+            if records is not None:
+                records.open_network(path)
+                _must_be_gone(records, path)
+            self._commit(grants, cages)
+        except (OSError, Refused):
+            # 記號補回去；名單檔壞過或換回舊的，名單上不一定有這一筆
+            if marked:
+                self._put_back.append(path)
+            self._settle_marks()
+            raise
+
+    def start_reopening(
+        self, path: str, asked: Seen | None = None
+    ) -> tuple[Grant | None, list[str]]:
         """回傳這個位置原本的那一筆，與要先收回的籠子名稱；本來就能用的不必再開。"""
         if self._caged(path):
             raise Refused("already_executable")
         with self._lock:
+            self._check_same(asked, path)
             old = [c.name for c in self._cages if c.state == READY and same_path(c.path, path)]
             if old:
                 self._commit_anyway(self._grants, self._closing(path))
@@ -440,18 +545,22 @@ class GrantBook:
             return before.network
         return not self._closed(path)
 
-    def finish_executable(self, name: str, before: Grant | None, *, online: bool) -> Grant:
+    def finish_executable(
+        self, name: str, before: Grant | None, *, online: bool, asked: Seen | None = None
+    ) -> Grant:
         """籠子與權限都好了：名單和籠子的紀錄一次寫進去。原本那一筆被拿掉或改了就不開放。
 
         不用再看重疊：``making`` 一直佔著這個位置，別的開放都進不來。``online`` 是確認視窗寫的：
-        開出來的只會一樣或更嚴。
+        主視窗開出來的只會一樣或更嚴；從 Touka 來的（``asked``），人按同意的就是它。
         """
         with self._lock:
             cage = next((c for c in self._cages if c.name == name and c.state == MAKING), None)
             if cage is None or self._at(cage.path) != before:
                 raise Refused("list_changed")
+            if asked is not None and self.seen(cage.path).shrinks != asked.shrinks:
+                raise Refused("list_changed")
             kept = before.name if before else self._unique_name(PureWindowsPath(cage.path).name)
-            network = online and self.opens_online(cage.path)
+            network = online and (asked is not None or self.opens_online(cage.path))
             grant = Grant(kept, cage.path, writable=True, executable=True, network=network)
             grants = [grant if g == before else g for g in self._grants]
             # 上一個籠子沒整理到的，這次都看過、也設好了
@@ -461,8 +570,12 @@ class GrantBook:
                 if c.name != name
             ]
             cages = [*(c for c in old if not c.finished), replace(cage, state=READY)]
+            grants = grants if before else [*grants, grant]
             try:
-                self._commit(grants if before else [*grants, grant], cages)
+                if network:
+                    self._commit_online(cage.path, grants, cages)
+                else:
+                    self._commit(grants, cages)
             except OSError as exc:
                 raise Refused("io_error") from exc
             return grant
@@ -701,6 +814,7 @@ class GrantBook:
             found = next(iter(mine()), None)
             if found is None:
                 raise Refused("not_found")
+            self._shrunk.append(found.path)
             if closing:
                 if not found.executable:
                     raise Refused("run_not_executable")
@@ -843,7 +957,12 @@ class GrantBook:
     def _commit(self, grants: list[Grant], cages: list[Cage] | None = None) -> None:
         """先存檔，存成功才算數；視窗上看到的永遠是檔案裡的內容。"""
         cages = self._cages if cages is None else cages
-        self._save(grants, cages)
+        try:
+            self._save(grants, cages)
+        except OSError:
+            # 換檔換到一半的話，新的內容可能留在磁碟上，重開就變寬了：之後再存一次現在的
+            self._list_unsaved = True
+            raise
         self._put(grants, cages)
         self._settle_marks()
 
@@ -868,10 +987,13 @@ class GrantBook:
         payload: dict[str, object] = {"v": _FORMAT, "grants": [_entry(grant) for grant in grants]}
         if cages:
             payload["cages"] = [cage_entry(cage) for cage in cages]
+        closed = _closed_paths(grants)
+        # 存到一半失敗時，磁碟上可能是舊的也可能是新的：兩份都寫著關的才算
+        self._closed_on_disk = [path for path in self._closed_on_disk if path in closed]
         # ensure_ascii：沒整理到的名稱是籠子取的，可以有寫不成 UTF-8 的字元
         durable_replace_text(self._file, json.dumps(payload, ensure_ascii=True, indent=2))
         self._list_unsaved = False
-        self._closed_on_disk = _closed_paths(grants)
+        self._closed_on_disk = closed
 
     def _unique_name(self, base: str) -> str:
         taken = {grant.name.casefold() for grant in self._grants}

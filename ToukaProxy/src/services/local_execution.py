@@ -134,6 +134,12 @@ class LocalCommand:
             "subfolder": self.subfolder,
         }
 
+    @property
+    def reviewed_as_offline(self) -> bool:
+        """審查員放行時以為它不能上網（ADR-0383）。這個前提也蓋章送給小幫手（ADR-0384）."""
+        by_reviewer = self.decided_by == DECIDED_BY_REVIEWER
+        return by_reviewer and self.review is not None and self.review.offline
+
     def asks(self, why: str) -> LocalCommand:
         """改成要人在小幫手的視窗按."""
         return replace(self, decided_by=DECIDED_BY_HELPER_PROMPT, why=why)
@@ -509,11 +515,6 @@ class StartCheck:
             return None
         return paired_account_now(person)
 
-    def _reviewed_as_offline(self) -> bool:
-        command = self._command
-        reviewed = command.decided_by == DECIDED_BY_REVIEWER and command.review is not None
-        return reviewed and command.review.offline
-
     def _decide(self, job: str, mark: str | None) -> bool:
         command, ctx, allowed = self._command, self._ctx, self._command.may_use()
         held = destructive_ops.is_held(ctx["identity"])  # 正在重置或刪除這個靈魂
@@ -523,7 +524,7 @@ class StartCheck:
             self.why = CHANGED
         elif allowed is not MayUse.YES:
             self.why = CODE_FOLDER_TAKEN if allowed is MayUse.NO else CODE_FOLDER_UNCLEAR
-        elif self._reviewed_as_offline() and not offline_now(command.path):
+        elif command.reviewed_as_offline and not offline_now(command.path):
             self.why = NETWORK_UNCLEAR
         else:
             self.why = changed_since(command, ctx)

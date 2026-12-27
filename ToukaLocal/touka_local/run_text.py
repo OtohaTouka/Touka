@@ -81,8 +81,14 @@ _NOT_RUN: Final = (
     (("run_no_lease", "run_other_lease"), "租約結束了，或換過了"),
     (("run_paused",), "租約暫停中，或剛剛停過一下。原因在主視窗的租約那一列"),
     (
-        ("run_folder_paused", "run_touka_folder", "not_open", "run_not_executable"),
-        "那個資料夾現在不能跑程式，原因在主視窗；剛剛關掉上網的話，請靈魂再送一次就好",
+        (
+            "run_folder_paused",
+            "run_network_open",
+            "run_touka_folder",
+            "not_open",
+            "run_not_executable",
+        ),
+        "那個資料夾現在不能跑程式，原因在主視窗；剛剛改過能不能上網的話，請靈魂再送一次就好",
     ),
     (("run_no_subfolder",), "找不到要跑的位置"),
     (("run_no_program",), "資料夾裡沒有那個程式，或它是連結"),
