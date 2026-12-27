@@ -351,7 +351,7 @@ async def test_others_and_agent_identities_are_403(
 
 async def test_a_missing_chat_is_404_and_makes_no_lock(vault: Path) -> None:
     assert await _press(sid="nobody") == (404, "SESSION_NOT_FOUND")
-    assert "nobody" not in sliding._locks
+    assert "nobody" not in async_db._trim_locks
 
 
 async def test_the_owner_of_a_chat_whose_soul_went_to_someone_else(vault: Path) -> None:

@@ -43,7 +43,7 @@ from src.services.soul_prelude_service import (
     retired_note,
 )
 from src.services.stream_buffer_service import stream_buffer_service
-from src.utils.async_db import session_service, soul_session_agents
+from src.utils.async_db import session_service, soul_session_agents, trim_lock
 from src.utils.history_manager import TreeMessageManager, archived_node
 from src.utils.home_handover_db import (
     HANDOVER_MAX_FAILURES,
@@ -433,8 +433,6 @@ def _export_node(node: dict[str, Any]) -> dict[str, Any]:
 
 async def _archive_old_home(run: _Pass, work_id: int, source: dict[str, Any]) -> None:
     """舊家整棵樹進舊對話庫（含分支）；只新增，同一則只存一次."""
-    if run.disturbed():
-        raise _Stopped
     nodes = source["messages"].get("messages", {})
     if not nodes:
         return
@@ -448,7 +446,10 @@ async def _archive_old_home(run: _Pass, work_id: int, source: dict[str, Any]) ->
         }
     ]
     label = f"{run.identity.agent_id}_handover_{work_id}.json"
-    archived = await asyncio.to_thread(_archive, run.identity, payload, label)
+    async with trim_lock(source["id"]):  # 重置後照這個編號重建的，等這裡寫完才看最後一列
+        if run.disturbed():
+            raise _Stopped
+        archived = await asyncio.to_thread(_archive, run.identity, payload, label)
     if not archived:
         raise _NothingArchived
 
