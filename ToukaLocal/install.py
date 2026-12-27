@@ -27,6 +27,10 @@ class InstallRefused(Exception):
     """不符合安裝條件。"""
 
 
+class OlderVersion(InstallRefused):
+    """要裝的是比較舊、可能讀不懂現在紀錄的版本。"""
+
+
 def check_flags(*, isolated: int, no_site: int) -> None:
     """要用 ``-I -S`` 執行，環境變數和 site 才影響不到安裝。"""
     if not isolated or not no_site:
@@ -228,24 +232,45 @@ def _next_pointer(before: str, digest: str) -> versions.Pointer:
     return versions.Pointer(digest, old.previous if old.current == digest else old.current)
 
 
-def _refuse_older_records(helper: Path, before: str, package: Package) -> None:
-    """裝了會讀不懂現在紀錄的舊版：停下來。
+def _installed_manifest(pointer_file: Path, before: str) -> versions.Manifest | None:
+    """裝好那一版的清單；檔案不見或讀不懂，比不出來，就是 None。
 
-    只看裝好那一版的清單，不核對它的檔：需要重裝時多半就是檔案壞了。清單讀不到就比不出來，照裝。
+    不核對那一版的檔：需要重裝時多半就是檔案壞了。
     """
+    problem: OSError | None = None
     try:
-        folder = helper / versions.folder_name(versions.parse_pointer(before.encode()).current)
-        mine = versions.parse_manifest((folder / versions.MANIFEST_FILE).read_bytes())
-    except (versions.VersionUnusable, OSError):
-        return
+        digest = versions.parse_pointer(before.encode()).current
+        file = pointer_file.parent / versions.folder_name(digest) / versions.MANIFEST_FILE
+        for attempt in range(_READ_TRIES):
+            if attempt:
+                time.sleep(_RETRY_SECONDS)
+            try:
+                return versions.parse_manifest(file.read_bytes())
+            except FileNotFoundError:
+                return None
+            except OSError as exc:
+                problem = exc
+    except versions.VersionUnusable:
+        return None
+    msg = (
+        f"讀不到裝好的那一版（{problem}），看不出能不能裝，可能被防毒或備份程式占住。"
+        "請等一下再安裝一次。"
+    )
+    raise InstallRefused(msg)
+
+
+def _refuse_older_records(pointer_file: Path, before: str, package: Package) -> None:
+    """要裝的舊版可能讀不懂現在的紀錄：什麼都還沒動就停下來。"""
+    mine = _installed_manifest(pointer_file, before)
     new = versions.parse_manifest(package.files[versions.MANIFEST_FILE])
-    if new.state_format < mine.state_format:
+    if mine is not None and new.state_format < mine.state_format:
         msg = (
-            f"{new.version} 讀不懂裝好的 {mine.version} 留下的紀錄，開放過的資料夾要全部重新設定。"
-            f"請改用 {mine.version} 或更新的那一行。真的要裝 {new.version}，"
-            f"先刪掉 {helper / versions.POINTER_FILE} 再裝。"
+            f"要裝的 {new.version} 比裝好的 {mine.version} 舊，可能讀不懂現在的紀錄；"
+            "裝了的話，開放過的資料夾可能要全部重新設定。\n"
+            f"請改用 {mine.version} 或更新的那一行。真的要裝 {new.version}：小幫手打得開的話，"
+            f"先在主視窗拿掉可以跑程式的資料夾，再刪掉 {pointer_file}，然後重裝。"
         )
-        raise InstallRefused(msg)
+        raise OlderVersion(msg)
 
 
 def install_version(helper: Path, app: Path, package: Package) -> None:
@@ -260,7 +285,7 @@ def install_version(helper: Path, app: Path, package: Package) -> None:
         before = fsops.read_durable_text(file)
     except (FileNotFoundError, UnicodeDecodeError):
         before = None
-    _refuse_older_records(helper, before or "", package)
+    _refuse_older_records(file, before or "", package)
     try:
         versions.verify(helper, package.digest)
     except versions.VersionUnusable:
@@ -556,6 +581,9 @@ def run(argv: list[str]) -> int:
         installing = (Path(plan.helper_dir), Path(plan.app_dir), read_package(_source()))
         install_version(*installing)
         message = _finish(plan, environ, startup, want=want)
+    except OlderVersion as exc:
+        # 裝好的那一版可能打不開，但叫人「再安裝一次」會再貼同一行
+        return _report_failure(str(exc), None)
     except (InstallRefused, versions.VersionUnusable, KeyError, OSError) as exc:
         return _report_failure(str(exc), installing)
     except EOFError:

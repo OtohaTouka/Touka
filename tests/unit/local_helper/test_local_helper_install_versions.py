@@ -192,7 +192,7 @@ def test_an_older_version_that_cannot_read_the_records_is_refused(
     if damaged:
         (machine.helper / versions.folder_name(digest) / "touka_local" / "app.py").unlink()
     before = _states(machine)
-    with pytest.raises(installer.InstallRefused) as refused:
+    with pytest.raises(installer.OlderVersion) as refused:
         machine.install("a", state_format=1, version="0.9.1")
     assert _states(machine) == before
     pointer = machine.helper / versions.POINTER_FILE
@@ -201,6 +201,34 @@ def test_an_older_version_that_cannot_read_the_records_is_refused(
     # 真的要裝舊的：照訊息說的做就裝得了
     pointer.unlink()
     assert machine.install("a", state_format=1, version="0.9.1") == machine.opens()
+
+
+def test_an_installed_version_that_is_busy_is_looked_at_again(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """防毒占住清單時不能當成比不出來：那樣就照裝了。"""
+    machine.install("b", state_format=2)
+    before = _states(machine)
+    package = machine.package("a", state_format=1)
+    waits: list[float] = []
+    real = Path.read_bytes
+    busy = [2]
+
+    def read(self: Path) -> bytes:
+        if self.name == versions.MANIFEST_FILE and len(waits) < busy[0]:
+            raise PermissionError(13, "in use")
+        return real(self)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", read)
+        patch.setattr(installer.time, "sleep", waits.append)
+        with pytest.raises(installer.OlderVersion):
+            installer.install_version(machine.helper, machine.app, package)
+        assert len(waits) == 2
+        busy[0] = 10_000
+        with pytest.raises(installer.InstallRefused, match="看不出能不能裝"):
+            installer.install_version(machine.helper, machine.app, package)
+    assert _states(machine) == before
 
 
 def test_a_version_with_a_newer_format_is_installed(machine: Machine) -> None:
