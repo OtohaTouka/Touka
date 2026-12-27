@@ -17,6 +17,8 @@ from src.protocols.mcp.oauth.models import (
 )
 from src.protocols.mcp.oauth.store import OAuthSqliteStore
 
+from tests.support.workers import ended, running, take
+
 
 def _key_value() -> str:
     encoded = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
@@ -128,16 +130,6 @@ async def _prepare_authorized_store(database: Path) -> tuple[str, int]:
     return grant.grant_id, grant.grant_version
 
 
-async def _queue_get(queue):
-    return await asyncio.to_thread(queue.get, True, 15.0)
-
-
-async def _join(process) -> None:
-    await asyncio.to_thread(process.join, 15.0)
-    assert not process.is_alive()
-    assert process.exitcode == 0
-
-
 async def test_refresh_lease_has_one_network_winner_across_spawned_workers(tmp_path):
     database = tmp_path / "mcp_oauth.sqlite3"
     grant_id, grant_version = await _prepare_authorized_store(database)
@@ -161,15 +153,11 @@ async def test_refresh_lease_has_one_network_winner_across_spawned_workers(tmp_p
         )
         for worker_id in ("worker-a", "worker-b")
     ]
-    for worker in workers:
-        worker.start()
-    assert {await _queue_get(ready), await _queue_get(ready)} == {
-        "worker-a",
-        "worker-b",
-    }
-    release.set()
-    outcomes = [await _queue_get(results), await _queue_get(results)]
-    for worker in workers:
-        await _join(worker)
+    with running(workers, release):
+        assert {await take(ready), await take(ready)} == {"worker-a", "worker-b"}
+        release.set()
+        outcomes = [await take(results), await take(results)]
+        for worker in workers:
+            await ended(worker)
 
     assert sum(won for _worker, won in outcomes) == 1
