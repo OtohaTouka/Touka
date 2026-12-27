@@ -88,8 +88,8 @@ MANUAL_LIVE_SPECS: tuple[SmokeSpec, ...] = (
         metered_api=True,
         provider_surface="anthropic_complete_once",
     ),
-    # ADR-0353 PR 7: the Auto reviewer's standard for commands on the user's own computer, 27 fixed
-    # synthetic cases through complete_once (Anthropic only); no command is executed.
+    # ADR-0353 PR 7: the Auto reviewer's standard for commands on the user's own computer, 29 fixed
+    # synthetic cases (24 with --offline) through complete_once (Anthropic only); nothing is executed.
     SmokeSpec(
         path="manual/local_reviewer_probe.py",
         execution_class="MANUAL_LIVE",
