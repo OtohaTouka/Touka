@@ -770,7 +770,7 @@ def _offline(helper: _Helper) -> None:
 
 
 def test_one_reviewed_as_offline_does_not_run_online(helper: _Helper) -> None:
-    """審查員是在「那個資料夾不能上網」的前提下放行的，現在可以上網就不跑（ADR-0383）。"""
+    """審查員是在「那個資料夾不能上網」的前提下放行的，現在可以上網就不跑（ADR-0384）。"""
     assert helper.refusal(helper.run(offline=RUN_OFFLINE)) == "run_network_open"
     assert (helper.client.asked, helper.runs.started) == ([], [])
     _offline(helper)

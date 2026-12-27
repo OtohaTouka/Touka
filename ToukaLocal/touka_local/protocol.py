@@ -81,7 +81,7 @@ RUN_FIELDS: Final = frozenset(
         "reasons",
     }
 )
-# 有才送：審查員放行時，那個資料夾還不能上網（ADR-0383）。其他多出來的照樣拒絕
+# 有才送：審查員放行時，那個資料夾還不能上網（ADR-0384）。其他多出來的照樣拒絕
 OPTIONAL_RUN_FIELDS: Final = frozenset({"offline"})
 RUN_OFFLINE: Final = "yes"
 RUN_DECISION_FIELDS: Final = frozenset({"nonce", "digest", "decided_by", "signature"})
@@ -102,8 +102,8 @@ FOLDER_REPORT_FIELDS: Final = frozenset(
     {"protocol", "instance", "revision", "exposed", "folders", "omitted"}
 )
 FOLDER_ENTRY_FIELDS: Final = frozenset({"name", "path", "writable", "usable", "executable"})
-# 可以跑程式的資料夾各自能不能上網（ADR-0382）：和開放名單同一個修改次數，另一個入口
-# ``workspace`` 是最後一份人按了同意的工作區設定：工作編號，與還在不在處理（ADR-0383）
+# 可以跑程式的資料夾各自能不能上網（ADR-0383）：和開放名單同一個修改次數，另一個入口
+# ``workspace`` 是最後一份人按了同意的工作區設定：工作編號，與還在不在處理（ADR-0384）
 NETWORK_REPORT_FIELDS: Final = frozenset(
     {"protocol", "instance", "revision", "folders", "workspace"}
 )
@@ -111,7 +111,7 @@ WORKSPACE_REPORT_FIELDS: Final = frozenset({"job", "working"})
 NETWORK_ENTRY_FIELDS: Final = frozenset({"path", "network"})
 # 設定頁縮小名單（ADR-0330 2b）：拿掉、改成只能讀或關掉上網，規則在 revoke.py
 REVOKE_FIELDS: Final = frozenset({"name", "path", "change"})
-# 一整份工作區設定（ADR-0383），規則在 workspace.py
+# 一整份工作區設定（ADR-0384），規則在 workspace.py
 WORKSPACE_FIELDS: Final = frozenset(
     {"path", "writable", "executable", "network", "python", "souls"}
 )

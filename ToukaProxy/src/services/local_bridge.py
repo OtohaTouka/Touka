@@ -125,7 +125,7 @@ ACTION_RUN_STOP: Final = "run_stop"
 ACTION_RUN_PRESENCE: Final = "run_presence"
 _NEEDING_CONFIRM: Final = frozenset({ACTION_NEEDING_CONFIRM, ACTION_RUN})
 # 交給小幫手之後就可能已經做了（開放請求、工作區設定是人在小幫手視窗按的，縮小名單驗章就做，
-# 都不經 confirm；ADR-0320、ADR-0383、ADR-0330）
+# 都不經 confirm；ADR-0320、ADR-0384、ADR-0330）
 _MUTATING_WITHOUT_CONFIRM: Final = frozenset(
     {"create_folder", "create_file", ACTION_REQUEST_OPEN, ACTION_REQUEST_WORKSPACE, ACTION_REVOKE}
 )
@@ -134,7 +134,7 @@ _MUTATING_WITHOUT_CONFIRM: Final = frozenset(
 # Touka 多等 30 秒給加名單與回報
 OPEN_DECISION_SECONDS: Final = 120.0
 OPEN_WAIT_SECONDS: Final = 150.0
-# 一整份工作區設定（ADR-0383）：使用守則長，要看得到最後才按得下去
+# 一整份工作區設定（ADR-0384）：使用守則長，要看得到最後才按得下去
 WORKSPACE_DECISION_SECONDS: Final = 300.0
 WORKSPACE_WAIT_SECONDS: Final = 330.0
 WORKSPACE_OK_CODES: Final = frozenset({"accepted", "no_change"})
@@ -154,7 +154,7 @@ _REVOKE_HELPER_CODES: Final = frozenset(
         "bad_signature",
         CODE_NEEDS_NEW_PAIRING,
         "io_error",
-        # 改不成「關掉上網」：名單已經變了；和「停掉了，但小幫手沒存成」（ADR-0382）
+        # 改不成「關掉上網」：名單已經變了；和「停掉了，但小幫手沒存成」（ADR-0383）
         "run_not_executable",
         "stopped_not_saved",
     }
@@ -483,7 +483,7 @@ class LocalBridge:
         )
 
     def accept_network(self, generation: int, report: LocalNetworkReport) -> None:
-        """收下小幫手回報的能不能上網（ADR-0382）。不收的和 ``accept_report`` 一樣。"""
+        """收下小幫手回報的能不能上網（ADR-0383）。不收的和 ``accept_report`` 一樣。"""
         if generation != self._generation or _is_older(report, self._network):
             return
         folders = {entry.path: entry.network for entry in report.folders}
@@ -492,7 +492,7 @@ class LocalBridge:
     def workspace_seen(self, job_id: str | None) -> bool | None:
         """有人按了同意的這一件還在不在做；做完了（``False``）的，手上的名單一定已經有結果。
 
-        ``None`` 是不知道：沒提到這一件、名單還沒跟上或是別次啟動的、太久沒回報（ADR-0383）。
+        ``None`` 是不知道：沒提到這一件、名單還沒跟上或是別次啟動的、太久沒回報（ADR-0384）。
         """
         report, known = self._report, self._network
         if self.folder_list().state != "ok" or report is None or known is None:
@@ -1053,7 +1053,7 @@ def revoke_signer(key: bytes, name: str, path: str, change: str) -> Callable[[st
 
 
 def workspace_signer(key: bytes, args: Mapping[str, object]) -> Callable[[str], LocalDecision]:
-    """工作區設定的章（ADR-0383）：路徑、每一格設定、靈魂名單都綁進去，每次一個新的一次性號碼。"""
+    """工作區設定的章（ADR-0384）：路徑、每一格設定、靈魂名單都綁進去，每次一個新的一次性號碼。"""
     digest = args_digest(args)
 
     def sign(job_id: str) -> LocalDecision:
@@ -1072,7 +1072,7 @@ def workspace_signer(key: bytes, args: Mapping[str, object]) -> Callable[[str], 
 def workspace_result_from(result: LocalJobResult) -> LocalWorkspaceResult:
     """小幫手的回報換成設定頁看的結果。看不懂的都是不確定，不會說成同意了或沒有改。
 
-    格式對、只是沒看過的代碼照樣轉出去，由畫面說「不確定」（ADR-0383「給 W4 的規則」）。
+    格式對、只是沒看過的代碼照樣轉出去，由畫面說「不確定」（ADR-0384「給 W4 的規則」）。
     """
     code = result.code or ""
     if result.data is None:

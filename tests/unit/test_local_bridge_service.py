@@ -589,7 +589,7 @@ async def test_an_open_request_handed_over_is_unknown_on_timeout(
     assert (result.status, result.code) == ("error", module.CODE_RESULT_UNKNOWN)
 
 
-# --- 一整份工作區設定（ADR-0383） ---
+# --- 一整份工作區設定（ADR-0384） ---
 
 
 async def _poll_as(bridge: LocalBridge, version: str):
