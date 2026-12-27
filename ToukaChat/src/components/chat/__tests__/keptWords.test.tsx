@@ -33,7 +33,8 @@ describe('沒送達的插話', () => {
 
 describe('改過的回覆', () => {
   it('預設收著，點開看得到原本寫的', () => {
-    render(<ThinkingFold thinking="原本寫的" title="這則改過，點開看原本寫的" />);
+    const { container } = render(<ThinkingFold thinking="原本寫的" title="這則改過，點開看原本寫的" />);
+    expect(container.querySelector('.lucide-history')).toBeInTheDocument(); // 不畫成思考
     expect(screen.queryByText('原本寫的')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '這則改過，點開看原本寫的' }));
     expect(screen.getByText('原本寫的')).toBeInTheDocument();

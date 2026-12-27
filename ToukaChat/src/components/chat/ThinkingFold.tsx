@@ -35,7 +35,7 @@ export const ThinkingFold = ({ thinking, isThinking = false, title }: ThinkingFo
         ) : (
           <Icon className="w-3.5 h-3.5 shrink-0" />
         )}
-        <span>{title ?? (isThinking ? t('chat.thinking.in_progress') : t('chat.thinking.title'))}</span>
+        <span className="text-left">{title ?? (isThinking ? t('chat.thinking.in_progress') : t('chat.thinking.title'))}</span>
         {open ? (
           <ChevronDown className="w-3.5 h-3.5 ml-auto shrink-0" />
         ) : (
