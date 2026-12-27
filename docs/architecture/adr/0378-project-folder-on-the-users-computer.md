@@ -1,7 +1,7 @@
 # ADR-0378：專案的資料夾可以在使用者的電腦上
 
 - 狀態：✅ 已實作（W1b-1 後端判斷、W1b-2 怎麼改、W1b-3 誰能用、W1b-4 畫面）
-- 日期：2026-12-24
+- 日期：2026-12-24；2026-12-27 修訂決定 14（列工具與附名單也先等一下，見文末）
 - 決策者：維護者（「設好的工作區，可以指定成專案的資料夾」；工作區當專案的計畫第 5 版，第 313 項「可以」）
 - 修訂：[ADR-0332](0332-dedicated-project-space.md)（專案在哪裡）、[ADR-0304](0304-identity-safeguards.md)（檔案工具用哪個專案）、[ADR-0352](0352-step-up-verification.md)（存專案什麼時候要當下驗證）、[ADR-0357](0357-sent-message-records.md)（請審查員看較早的話、什麼時候換專案世代）、[ADR-0353](0353-local-helper-runs-programs.md)（誰能在電腦上的資料夾跑程式）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（決定 1、3、5、7、8：專案是第二種依據、查不到不等於不可以、專案改了也馬上停、誰聽得到資料夾名稱）、[ADR-0377](0377-soul-is-not-an-administrator.md)（決定 9、11：不能用的原因多兩種，和主人一起問；限制 13 不再成立）
 - 影響範圍（W1b-1）：ToukaProxy 新 `services/project_place.py`、`models/project_local_folders.py`；`utils/async_db.py`（新表 `project_local_folders`、`get_project_root_path`）、`services/project_root_gate.py`、`services/isolation/policy.py`、`middleware/layers/context.py`；網頁端點多一個錯誤碼 `PROJECT_ON_COMPUTER`
@@ -46,9 +46,10 @@
     - 小幫手現在開放那個資料夾；能不能寫、能不能跑程式照舊由小幫手決定，核准的規則也不變。
     - 帶著別人對話編號的請求，連被挑到的資料夾也不能用：內容會存進別人看得到的對話。
 14. **答案有三種：可以、不可以、現在查不到。** 資料庫忙、磁碟錯、正在還原都是「現在查不到」，不猜。
-    - 先等一下再問（約 1.5 秒），還是查不到就不做，回可以再試的 `folder_unclear`。不記成使用者拒絕，人按過的核准不會不見，在跑的程式不停。
+    - 先等一下再問（最多約 1.4 秒），還是查不到就不做，回可以再試的 `folder_unclear`。不記成使用者拒絕，人按過的核准不會不見，在跑的程式不停。
     - 名單檔的磁碟錯也算查不到；沒有檔案、讀不懂照舊是不可以。
     - 名單上已經有這個靈魂時不查專案，資料庫忙也不受影響。
+    - 列工具與附資料夾名單時也先等一下再問；還是查不到就照舊列出，執行時再查（2026-12-27，見文末）。
 15. **專案一改就馬上再看一次**（`local_folder_recheck`）：拿掉一個資料夾、改回 Touka 裡、刪專案、刪帳號、清自己的資料、把對話搬離專案、靈魂多了別的擁有者。收回等人按的工作，停掉已經沒有依據的程式；還有別的依據的（被挑到）照樣跑。
     - 查不到的不停，由背景再看（先每 3 秒，之後每分鐘），直到查得到。
     - Touka 重開過、只有小幫手的回報認得的程式，照開放名稱找；停掉不在名單上的靈魂跑的。
@@ -86,4 +87,23 @@
 
 `tests/unit/test_project_place_security.py`（在哪裡、誰拿得到路徑、網頁端點）、`tests/unit/test_project_elsewhere_security.py`（指令、git、互審、子代理、離開許可、和 ADR-0377 合起來的順序）、`tests/unit/test_project_workspaces_security.py`（怎麼改：每一種改動、誰能改、舊分頁、等驗證時被改掉、讀不到）、`tests/unit/test_project_folders_in_use_security.py`（誰能用、查不到時）、`tests/unit/test_project_download_security.py` 與 `test_avatar_source_security.py`（改到電腦上之前先說的）、`tests/unit/test_local_folder_recheck_security.py`（改了馬上停、搬對話、收回整個資料夾、登記表）、`tests/unit/local_helper/test_local_run_both_sides_security.py`（接上真的小幫手程式）、`test_project_space_binding_security.py`（原本的資料夾）；實際驗證 `ToukaChat/e2e-real/project-on-computer.spec.ts`、`local-runs.spec.ts`（專案的對話才用得到；跑到一半改回 Touka 裡就停）。
 
-*Last Updated: 2026-12-24*
+## 2026-12-27 修訂：列工具與附名單也先等一下再問（決定 14）
+
+「先等一下再問」原本只做在執行時。列兩個工具、附 `<local_folders>` 時各查一次專案，而且都不等。那一刻資料庫剛好在寫別的，就當成現在查不到：沒被挑到的靈魂那一輪看得到 `local_terminal`、`local_files`，叫了才被擋下；專案的靈魂那一輪聽不到專案的資料夾。
+
+22. **列工具之前問一次，兩個工具和名單共用。** `ToolLayer` 問（`basis_ready`），放在 ctx；`LocalFoldersLayer` 用同一份，不再查。查不到就稍等再問，整輪加起來最多多等約 1.4 秒，等的時候別的工作照常。平常一次就問到，不多等，查的次數也從三次變成一次。
+    - 等完還是查不到：照舊列出兩個工具，名單照舊寫可能沒列全，執行時再查。
+    - 讀資料庫的方式不變，照樣不等鎖：等鎖會卡住整個 Touka，寫的那邊也就寫不完。
+23. **只有配對的本人，和只屬於他的靈魂的前景對話才問**，小幫手也要開著。心跳、沒有人在場、子代理、社群、群聊、無痕都不查也不等。沒有租約的照樣問：看檔案不用租約。
+    - 靈魂有自己的工具清單時，勾了其中一個就要等；兩個都沒勾的不等，照舊各看一次。
+24. **執行時不看這一份，每次重新問**，檢查一項都沒有少。
+
+限制：
+
+- 名單是列工具那一刻的依據；這一輪開始之後才改的，要到下一輪才聽得到，執行時照當下的算。
+- 等的時候按停止，要等問完（最多約 1.4 秒）才停；那一則不會送給模型。
+- 沒有專案的對話也要讀到才知道沒有，資料庫一直忙時一樣會等。
+
+測試：`tests/unit/test_local_run_offer_security.py`（真的資料庫、真的鎖）。
+
+*Last Updated: 2026-12-27*
