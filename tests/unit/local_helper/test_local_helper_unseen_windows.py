@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import gc
+import re
 import sys
 import weakref
 
 import pytest
 
+from tests.support import unseen_windows as support
 from tests.support.unseen_windows import unseen_windows, windows_released
 
 if sys.platform == "win32":
@@ -47,6 +49,41 @@ def test_windows_are_really_open_but_nobody_sees_them() -> None:
         assert window.attributes("-alpha") == 0
         assert window.attributes("-toolwindow")
     assert opened[1].winfo_width() == 300
+
+
+def _fails_first(monkeypatch: pytest.MonkeyPatch, times: int, message: str) -> list[int]:
+    """前幾次開不起來，之後照真的開；回傳試過幾次."""
+    real, tried = support._make_root, []
+
+    def make(self: tkinter.Tk, *args: object, **options: object) -> None:
+        tried.append(len(tried))
+        if len(tried) <= times:
+            raise tkinter.TclError(message)
+        real(self, *args, **options)
+
+    monkeypatch.setattr(support, "_make_root", make)
+    return tried
+
+
+UNREADABLE = 'init.tcl: couldn\'t read file "C:/x/init.tcl": no such file or directory'
+
+
+def test_a_file_tk_could_not_read_for_a_moment_is_read_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tried = _fails_first(monkeypatch, 1, UNREADABLE)
+    assert tkinter.Tk().winfo_exists()
+    assert len(tried) == 2
+
+
+@pytest.mark.parametrize(("times", "message", "tries"), [(2, UNREADABLE, 2), (1, "no display", 1)])
+def test_a_window_that_really_cannot_open_still_fails(
+    monkeypatch: pytest.MonkeyPatch, times: int, message: str, tries: int
+) -> None:
+    tried = _fails_first(monkeypatch, times, message)
+    with pytest.raises(tkinter.TclError, match=re.escape(message)):
+        tkinter.Tk()
+    assert len(tried) == tries
 
 
 class _TestFailed(Exception):

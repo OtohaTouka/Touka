@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import urllib.error
 import urllib.request
@@ -28,6 +29,7 @@ from src.services.local_folder_access import by_name
 from src.services.local_folder_recheck import Taken, look_again
 from src.services.local_folder_souls import folder_key
 from src.services.rhythm_service import rhythm_service
+from src.tools.builtin import local_helper as files_module
 from src.utils import async_db
 from touka_local import __version__
 from touka_local.connection import ToukaClient
@@ -40,7 +42,7 @@ from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
 from tests.unit.test_local_execution_security import reviewed as reviewed
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Iterator
     from pathlib import Path
 
     from tests.support.local_turn import LocalRig
@@ -305,6 +307,48 @@ async def test_settings_from_the_page_reach_the_window(
                 await asyncio.sleep(TICK)
         assert key in both.rig.souls.folders_of(PERSON, soul)
         assert (await send(place))["code"] == "workspace_listed"
+
+
+async def test_a_soul_looks_into_the_program_folder(
+    both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """檔案工具看得到可以跑程式的資料夾，改不了；看到一半被拿掉的不給（ADR-0353 的修訂）."""
+    paired = execution_module.get_local_pairing_store()
+    monkeypatch.setattr(files_module, "get_local_bridge", lambda: both.rig.bridge)
+    monkeypatch.setattr(files_module, "get_local_pairing_store", lambda: paired)
+    monkeypatch.setattr(files_module, "has_another_owner", lambda *_who: False)
+    fs.add_file(ARGS["path"] + r"\notes.txt", "這是裡面的".encode())
+    taken_away = False
+
+    @contextlib.contextmanager
+    def look(_cage: Any, _path: str) -> Iterator[Any]:
+        """從把手看的那一層另外測（``test_local_helper_cage_files.py``）."""
+        yield fs
+        if taken_away:
+            both.helper.grants.remove(NAME)
+
+    both.helper.service._operations._look = look
+
+    async def ask(action: str, **args: Any) -> str:
+        return await files_module.local_files(action, _ctx=both.rig.ctx, **args)
+
+    assert f'"{NAME}"' in await ask("list")
+    assert f"{NAME}/notes.txt" in await ask("list", path=NAME)
+    text = await ask("read", path=f"{NAME}/notes.txt")
+    assert "這是裡面的" in text
+    assert files_module.LOCAL_DATA_NOTICE in text
+    before = dict(fs.names)
+    for action, args in (
+        ("create_folder", {"path": f"{NAME}/new"}),
+        ("create_file", {"path": f"{NAME}/new.txt", "content": "x"}),
+        ("propose", {"items": [{"op": "delete", "path": f"{NAME}/notes.txt"}], "reason": "x"}),
+    ):
+        assert '"reason": "folder_view_only"' in await ask(action, **args)
+    assert fs.names == before
+    taken_away = True
+    text = await ask("read", path=f"{NAME}/notes.txt")
+    assert "這是裡面的" not in text
+    assert both.helper.grants.find(NAME, look=True) is None  # 真的是中途拿掉的
 
 
 async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:
