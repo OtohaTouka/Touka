@@ -7,12 +7,14 @@
 import { create } from 'zustand';
 import type { Interjection } from '@/lib/types';
 import { getSystemEpoch } from '@/lib/time_utils';
-import { parseDeliveredEvent, parseUndeliveredEvent } from './interjections';
+import { parseDeliveredEvent, parseUndeliveredEvent, parseUndeliveredItems } from './interjections';
 
 export type QueuedInterjection = Interjection & { local?: boolean };
 
 interface InterjectionStoreState {
   bySession: Record<string, QueuedInterjection[]>;
+  /** 輸入框開著的那段（useInterjectionComposer 設）：回合結束時由它送出或放回輸入框。 */
+  composing: string | null;
   add: (sessionId: string, item: QueuedInterjection) => void;
   remove: (sessionId: string, id: string) => void;
   /** 取出並清空該對話的佇列（回合結束時用）。 */
@@ -21,6 +23,7 @@ interface InterjectionStoreState {
 
 export const useInterjectionStore = create<InterjectionStoreState>((set, get) => ({
   bySession: {},
+  composing: null,
   add: (sessionId, item) => set(s => ({
     bySession: { ...s.bySession, [sessionId]: [...(s.bySession[sessionId] ?? []), item] },
   })),
@@ -39,25 +42,32 @@ export function clearInterjections(): void {
   useInterjectionStore.setState({ bySession: {} });
 }
 
+/** 回合結束時沒有人會接手的（那段沒開著）：要記在那一則，關掉網頁才不會不見。佇列照留，回來時可收回或修改。 */
+export function unclaimedInterjections(sessionId: string): Interjection[] {
+  const { composing, bySession } = useInterjectionStore.getState();
+  if (composing === sessionId) return [];
+  return (bySession[sessionId] ?? []).map(item => ({ ...item, status: 'undelivered' }));
+}
+
 /**
- * 套用一筆插話 SSE 事件。delivered：移出佇列，回傳要寫進助理節點的紀錄；
- * undelivered：標成未送達。其他事件不動、回傳 null。
+ * 套用一筆插話 SSE 事件，回傳要寫進助理節點的紀錄。delivered：移出佇列；undelivered：這一頁有的標成
+ * 未送達（回合結束後送出或放回輸入框），沒有的（重整過、別台裝置送的）沒有人會接手，記在那一則。
  */
-export function applyInterjectionEvent(sessionId: string, event: Record<string, unknown>): Interjection | null {
+export function applyInterjectionEvent(sessionId: string, event: Record<string, unknown>): Interjection[] {
   const store = useInterjectionStore.getState();
   const items = store.bySession[sessionId] ?? [];
   const delivered = parseDeliveredEvent(event);
   if (delivered) {
     const known = items.find(i => i.id === delivered.interjectionId);
     store.remove(sessionId, delivered.interjectionId);
-    return {
+    return [{
       id: delivered.interjectionId,
       text: delivered.text ?? known?.text ?? '',
       created_at: known?.created_at ?? getSystemEpoch() / 1000,
       urgent: delivered.urgent,
       status: 'delivered',
       step: delivered.step,
-    };
+    }];
   }
   const undelivered = parseUndeliveredEvent(event);
   if (undelivered) {
@@ -67,6 +77,7 @@ export function applyInterjectionEvent(sessionId: string, event: Record<string, 
         [sessionId]: items.map(i => (undelivered.includes(i.id) ? { ...i, status: 'undelivered' } : i)),
       },
     }));
+    return parseUndeliveredItems(event).filter(left => !items.some(i => i.id === left.id));
   }
-  return null;
+  return [];
 }

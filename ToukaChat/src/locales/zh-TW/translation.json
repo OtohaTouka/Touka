@@ -2313,6 +2313,7 @@
       "generating_hint": "AI 工作中：Enter 排隊補充，Ctrl+Enter 立即中斷正在寫的回答，Esc 停止",
       "marker_label": "本回合中的補充",
       "delivered_at_step": "你的補充在第 {{step}} 步送達",
+      "too_late": "這句沒來得及送達",
       "round_interrupted_at_step": "第 {{step}} 步：這一輪被你打斷"
     },
     "chat_area": {

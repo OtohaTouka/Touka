@@ -2324,6 +2324,7 @@
       "generating_hint": "AI is working: Enter queues a message, Ctrl+Enter immediately interrupts the reply being written, Esc stops",
       "marker_label": "Messages added during this reply",
       "delivered_at_step": "Your message reached the AI at step {{step}}",
+      "too_late": "This came too late to reach the AI",
       "round_interrupted_at_step": "Step {{step}}: you interrupted this round"
     },
     "chat_area": {

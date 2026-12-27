@@ -272,11 +272,11 @@ export function applyThinkingToTree(
   };
 }
 
-/** ADR-0249：把已送達的插話寫進 assistant 節點 interjections[]（同 id 取代）；節點不存在 → 原樹返回。 */
-export function recordInterjection(tree: TreeHistory, assistantMsgId: string, item: Interjection): TreeHistory {
+/** ADR-0249：把插話寫進 assistant 節點 interjections[]（同 id 取代）；沒有東西、節點不存在 → 原樹返回。 */
+export function recordInterjection(tree: TreeHistory, assistantMsgId: string, ...items: Interjection[]): TreeHistory {
   const node = tree.messages[assistantMsgId];
-  if (!node) return tree;
-  const interjections = [...(node.interjections ?? []).filter(i => i.id !== item.id), item];
+  if (!node || !items.length) return tree;
+  const interjections = [...(node.interjections ?? []).filter(i => !items.some(item => item.id === i.id)), ...items];
   return { ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...node, interjections } } };
 }
 

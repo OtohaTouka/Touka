@@ -2,7 +2,7 @@
  * ADR-0249 第 4a 段：插話佇列（前端）、SSE 事件套用與寫進助理節點 interjections[]。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyInterjectionEvent, useInterjectionStore } from '../chat/interjectionStore';
+import { applyInterjectionEvent, unclaimedInterjections, useInterjectionStore } from '../chat/interjectionStore';
 import { recordInterjection } from '../stream_tree';
 import { withInterjectionNotes } from '../chat/interjections';
 import { fetchChatStream } from '../connections';
@@ -13,7 +13,7 @@ const queued = (id: string, text: string, urgent = false): Interjection => ({
   id, text, urgent, status: 'queued', step: null, created_at: 10,
 });
 
-beforeEach(() => useInterjectionStore.setState({ bySession: {} }));
+beforeEach(() => useInterjectionStore.setState({ bySession: {}, composing: null }));
 
 describe('applyInterjectionEvent', () => {
   it('delivered：從佇列移除並回傳要寫進節點的紀錄（帶原文）', () => {
@@ -21,7 +21,7 @@ describe('applyInterjectionEvent', () => {
     add('s1', queued('a', '只看 2026 年'));
     add('s1', queued('b', '還在排'));
     add('s2', queued('a', '別的對話'));
-    const record = applyInterjectionEvent('s1',
+    const [record] = applyInterjectionEvent('s1',
       { type: 'interjection_delivered', interjection_id: 'a', step: 3, urgent: true });
     expect(record).toEqual({ id: 'a', text: '只看 2026 年', urgent: true, status: 'delivered', step: 3, created_at: 10 });
     expect(useInterjectionStore.getState().bySession.s1.map(i => i.id)).toEqual(['b']);
@@ -30,24 +30,24 @@ describe('applyInterjectionEvent', () => {
 
   it('delivered 帶原文：優先用事件的 text（本地佇列的舊文字不蓋過）', () => {
     useInterjectionStore.getState().add('s1', queued('a', '本地文字'));
-    const record = applyInterjectionEvent('s1',
+    const [record] = applyInterjectionEvent('s1',
       { type: 'interjection_delivered', interjection_id: 'a', step: 2, text: '伺服器原文' });
-    expect(record?.text).toBe('伺服器原文');
+    expect(record.text).toBe('伺服器原文');
   });
 
   it('重整後重播（本地佇列是空的）：事件的 text 寫進節點，下一輪標註看得到', () => {
-    const record = applyInterjectionEvent('s1',
+    const [record] = applyInterjectionEvent('s1',
       { type: 'interjection_delivered', interjection_id: 'r1', step: 4, urgent: false, text: '只看 2026 年' });
     const tree: TreeHistory = { currentId: 'a1', messages: {
       a1: { id: 'a1', parentId: null, childrenIds: [], role: 'assistant', content: '結果' } } };
-    const node = recordInterjection(tree, 'a1', record!).messages.a1;
+    const node = recordInterjection(tree, 'a1', record).messages.a1;
     expect(withInterjectionNotes(node.content, node.interjections))
       .toBe('〔本回合中使用者補充（第 4 步）：只看 2026 年〕\n\n結果');
   });
 
   it('delivered 沒帶 text 且前端不知道原文：仍記步數、文字留空', () => {
     vi.spyOn(Date.prototype, 'getTime').mockReturnValue(5000);
-    const record = applyInterjectionEvent('s1',
+    const [record] = applyInterjectionEvent('s1',
       { type: 'interjection_delivered', interjection_id: 'zz', step: 1 });
     expect(record).toEqual({ id: 'zz', text: '', urgent: false, status: 'delivered', step: 1, created_at: 5 });
     vi.restoreAllMocks();
@@ -58,15 +58,23 @@ describe('applyInterjectionEvent', () => {
     add('s1', queued('a', 'x'));
     add('s1', queued('b', 'y'));
     add('s2', queued('a', 'z'));
-    expect(applyInterjectionEvent('s1', { type: 'interjection_undelivered', interjection_ids: ['a', 'nope'] })).toBeNull();
+    expect(applyInterjectionEvent('s1', { type: 'interjection_undelivered', interjection_ids: ['a', 'nope'] })).toEqual([]);
     expect(useInterjectionStore.getState().bySession.s1.map(i => [i.id, i.status])).toEqual([['a', 'undelivered'], ['b', 'queued']]);
     expect(useInterjectionStore.getState().bySession.s2.map(i => i.status)).toEqual(['queued']);
   });
 
+  it('undelivered 帶原文：這一頁沒有的（重整過）回傳給節點，有的留在佇列等回合結束', () => {
+    useInterjectionStore.getState().add('s1', queued('a', 'x'));
+    const left = (id: string) => ({ ...queued(id, `${id} 的字`), status: 'undelivered' });
+    expect(applyInterjectionEvent('s1', { type: 'interjection_undelivered', interjection_ids: ['a', 'b'],
+      interjections: [left('a'), left('b'), { id: 'broken' }, null] })).toEqual([left('b')]);
+    expect(useInterjectionStore.getState().bySession.s1.map(i => [i.id, i.status])).toEqual([['a', 'undelivered']]);
+  });
+
   it('其他或格式錯誤的事件不動佇列', () => {
     useInterjectionStore.getState().add('s1', queued('a', 'x'));
-    expect(applyInterjectionEvent('s1', { type: 'interjection_delivered', interjection_id: 'a' })).toBeNull();
-    expect(applyInterjectionEvent('s1', { type: 'tool_start', id: 'a' })).toBeNull();
+    expect(applyInterjectionEvent('s1', { type: 'interjection_delivered', interjection_id: 'a' })).toEqual([]);
+    expect(applyInterjectionEvent('s1', { type: 'tool_start', id: 'a' })).toEqual([]);
     expect(useInterjectionStore.getState().bySession.s1.map(i => i.status)).toEqual(['queued']);
   });
 
@@ -79,6 +87,21 @@ describe('applyInterjectionEvent', () => {
     expect(take('s1').map(i => i.id)).toEqual(['b']);
     expect(take('s1')).toEqual([]);
     expect(useInterjectionStore.getState().bySession.s2.map(i => i.id)).toEqual(['c']);
+  });
+});
+
+describe('unclaimedInterjections：回合結束時沒有人會接手的', () => {
+  it('沒在看的那段：排隊的、沒進伺服器佇列的都算沒送達，佇列照留；正在看的那段由輸入框接手', () => {
+    const { add } = useInterjectionStore.getState();
+    add('s1', queued('a', '排隊的'));
+    add('s1', { ...queued('b', '太長而沒進佇列的'), status: 'undelivered', local: true });
+    useInterjectionStore.setState({ composing: 's1' });
+    expect(unclaimedInterjections('s1')).toEqual([]);
+    useInterjectionStore.setState({ composing: 's2' });
+    expect(unclaimedInterjections('s1').map(i => [i.text, i.status])).toEqual(
+      [['排隊的', 'undelivered'], ['太長而沒進佇列的', 'undelivered']]);
+    expect(unclaimedInterjections('s2')).toEqual([]);
+    expect(useInterjectionStore.getState().bySession.s1).toHaveLength(2);
   });
 });
 
@@ -100,10 +123,13 @@ describe('recordInterjection（stream_tree）', () => {
     expect(twice.messages.a1.interjections).toEqual([{ ...record, step: 5 }]);
     const other = recordInterjection(twice, 'a1', { ...record, id: 'i2', step: 3 });
     expect(other.messages.a1.interjections?.map(i => i.id)).toEqual(['i1', 'i2']);
+    const several = recordInterjection(other, 'a1', { ...record, id: 'i2', step: 4 }, { ...record, id: 'i3' });
+    expect(several.messages.a1.interjections?.map(i => [i.id, i.step])).toEqual([['i1', 5], ['i2', 4], ['i3', 2]]);
   });
 
-  it('節點不存在：原樹返回', () => {
+  it('節點不存在、沒有東西要記：原樹返回', () => {
     expect(recordInterjection(tree, 'gone', record)).toBe(tree);
+    expect(recordInterjection(tree, 'a1')).toBe(tree);
   });
 });
 
