@@ -53,6 +53,20 @@ it('列出想不起來的：名稱、靈魂、幾則；一開始都不勾，挑�
   expect(button(/想得起來/)).toBeDisabled();
 });
 
+it('打開過、又回到清單的（中途又換了靈魂），不會已經勾好；等的時候勾的別段還在', async () => {
+  render(<ClosedTalksCard />);
+  await screen.findByText('工作');
+  fetchTouka.mockImplementation(async (_url: string, _path: string, init: RequestInit) =>
+    json(init.method === 'POST' ? { opened: 1 } : { session_ids: closed, left_out: 0 }));
+  fireEvent.click(screen.getAllByRole('checkbox')[0]);
+  fireEvent.click(button(/想得起來/));
+  confirm().onClick();
+  fireEvent.click(screen.getAllByRole('checkbox')[1]);
+  await waitFor(() => expect(toast.success).toHaveBeenCalled());
+  await waitFor(() => expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked());
+  expect(screen.getAllByRole('checkbox')[1]).toBeChecked();
+});
+
 it('全選一次就好；再按一次取消', async () => {
   render(<ClosedTalksCard />);
   await screen.findByText('工作');

@@ -36,6 +36,7 @@ export function useClosedTalks() {
         if (done) toast.success(t('settings.general_tab.closed_talks_opened', { count: done.opened }));
         await load(); // 沒打開的還在清單上；沒收到結果時也重看一次
         setBusy(false);
+        return done !== null;
     };
 
     return { ids: found.session_ids, leftOut: found.left_out, busy, open };

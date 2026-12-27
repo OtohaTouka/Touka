@@ -21,6 +21,10 @@ export function ClosedTalksCard() {
     const talks = sessions.filter(one => ids.includes(one.id));
     const chosen = talks.map(one => one.id).filter(id => picked.includes(id));
     const all = chosen.length === talks.length;
+    const openChosen = async () => {
+        // 打開過的不留著勾：之後又回到清單（再換靈魂）時，要他重新挑
+        if (await open(chosen)) setPicked(now => now.filter(id => !chosen.includes(id)));
+    };
     if (!talks.length && !leftOut) return null;
     return (
         <section className="space-y-3 pt-4">
@@ -50,7 +54,7 @@ export function ClosedTalksCard() {
                     </Button>
                     <Button
                         disabled={busy || !chosen.length}
-                        onClick={() => confirmToast(t(`${KEY}confirm`, { count: chosen.length }), () => open(chosen))}
+                        onClick={() => confirmToast(t(`${KEY}confirm`, { count: chosen.length }), openChosen)}
                     >
                         {t(`${KEY}open`, { count: chosen.length })}
                     </Button>
