@@ -314,6 +314,12 @@ def _displayable(value: str) -> str:
     return value
 
 
+def shown_safely(value: str, limit: int) -> str:
+    """去掉 ``_displayable`` 不收的字元、截到上限；小幫手的視窗也收得下。"""
+    kept = _UNSAFE_TEXT.sub("", value)
+    return "".join(c for c in kept if not 0xD800 <= ord(c) <= 0xDFFF)[:limit]
+
+
 class LocalFolderEntry(_Strict):
     """一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。"""
 
