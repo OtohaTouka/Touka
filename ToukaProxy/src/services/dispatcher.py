@@ -78,7 +78,7 @@ from src.utils.interrupted_turn import (
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
-from src.utils.session_scope import is_ui_turn_base
+from src.utils.session_scope import is_ui_turn_base, made_here
 from src.utils.sse import sse_line
 from src.utils.task_utils import spawn_logged
 from src.utils.text_position import utf16_len
@@ -264,10 +264,9 @@ async def _save_turn(
 
 
 def _same_scope(before: SessionSnapshot, latest: SessionSnapshot) -> bool:
-    scope = ("owner_user_id", "agent_id", "session_scope_version")
-    return latest.session is not None and all(
-        latest.session[key] == before.session[key] for key in scope
-    )
+    if latest.session is None or made_here(latest.session) != made_here(before.session):
+        return False
+    return all(latest.session[key] == before.session[key] for key in ("owner_user_id", "agent_id"))
 
 
 def _late_follower(

@@ -59,6 +59,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "avatar.put_avatar_source", "avatar.delete_avatar_source",
         "ui_interjections.add_interjection", "ui_continue.continue_interrupted_turn",
         "ui_interjections.retract_interjection", "feedback.submit_feedback",
+        "closed_talks.open_closed_talks",  # 打開自己以前的對話，改的是那幾段（ADR-0277）
         "stats.trigger_legacy_sync",
         "waiting_list.clear_waiting_items",  # 清掉看過的「等你回來」（ADR-0374）
     },

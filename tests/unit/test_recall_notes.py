@@ -10,7 +10,6 @@ from unittest.mock import Mock
 
 import pytest
 from memory_server import factual
-from memory_server.models.source_ref import SourceKind, SourceRef, content_fingerprint
 from memory_server.services import manager
 from memory_server.utils import memory_worker
 from src.services import recall_index, recall_notes, recall_service
@@ -27,9 +26,11 @@ from tests.support.recall import (
     T0,
     allergic,
     node,
+    remember,
     say,
     say_and_see,
     sent,
+    source,
     the_index,
     tree_of,
 )
@@ -44,22 +45,6 @@ NOTED = "他對蝦子過敏，吃了會喘不過氣"
 CAT = "小滿是他養的三花貓，腎臟不好，每天早晚要餵藥"
 CATS = tuple(
     node(f"c{n}", "user", f"小滿今天第 {n} 次把杯子推下桌", T0 + n * DAY) for n in range(47))
-
-
-def source(session_id: str, message_id: str = "u1", said: str = "早安") -> SourceRef:
-    """``said``：靈魂記下的那時候，那一則寫的是什麼."""
-    return SourceRef(kind=SourceKind.CONVERSATION, session_id=session_id, message_id=message_id,
-                     captured_at=1, content_sha256=content_fingerprint(said))
-
-
-def remember(db, text: str, *sources: SourceRef, at: int = T0, who=A, flags=None):
-    """靈魂記下一件事；``at`` 是記下的時間（毫秒），來源可以有好幾個."""
-    store = db.manager.get_factual_store()
-    record = store._new_record(text, None, None, None, None, flags)
-    record["created_at"] = at // 1000
-    record["sources"] = [one.model_dump(mode="json") for one in sources] or None
-    store._insert_record(who, record)
-    return record["id"]
 
 
 async def _his_talk(db, sid: str = "his", extra=(), **more):

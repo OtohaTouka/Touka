@@ -574,10 +574,13 @@ async def test_an_invalidated_mark_is_skipped(summaries):
 
 
 @pytest.mark.usefixtures("unset_home")
-async def test_an_old_conversation_with_no_mark_is_skipped(summaries):
+@pytest.mark.parametrize("marker", [0, 2])  # 2：主人讓靈魂想得起它（ADR-0277），一樣不補報
+async def test_an_old_conversation_with_no_mark_is_skipped(summaries, marker):
     await seed("old-kid", tree=BRANCHED)  # 範圍版本 0、沒有位置：不是升級後才有的新內容
     async with async_db.get_async_db() as db:
-        await db.execute("UPDATE user_sessions SET session_scope_version = 0 WHERE id = 'old-kid'")
+        await db.execute(
+            "UPDATE user_sessions SET session_scope_version = ? WHERE id = 'old-kid'", (marker,)
+        )
         await db.commit()
     await home_handover.maintain(A)
     assert not [k for k in await segments() if k[0] == "child_report"]

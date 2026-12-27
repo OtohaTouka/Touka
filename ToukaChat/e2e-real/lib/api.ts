@@ -299,6 +299,12 @@ export async function retitleChat(token: string, sessionId: string, title: strin
   });
 }
 
+/** 中途換靈魂：和畫面上換一樣，存整段、只改綁的靈魂。 */
+export async function changeSoul(token: string, sessionId: string, agentId: string): Promise<void> {
+  const { revision, session } = await savedSnapshot(token, sessionId);
+  await call("POST", `/v1/ui/sessions/${sessionId}`, token, { ...session, agent_id: agentId, revision });
+}
+
 /** 舊終端通道的紀錄（技能安裝、演化部署的視窗也記在這裡）；只收人類管理員，只掛在根路徑。 */
 export async function terminalHistory(adminToken: string): Promise<Record<string, unknown>[]> {
   return (await call<{ history: Record<string, unknown>[] }>("GET", "/terminal/history", adminToken)).history;

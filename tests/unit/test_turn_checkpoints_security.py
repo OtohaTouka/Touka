@@ -198,6 +198,22 @@ async def test_merge_drops_when_owner_agent_or_scope_changed(column: str, value:
     assert await rows() == []
 
 
+async def test_opening_an_old_talk_for_recall_does_not_drop_the_turn() -> None:
+    await start_chat()
+    await set_marker(0)
+    await begun()
+    await set_marker(2)  # 這一輪途中，主人讓靈魂想得起這段（ADR-0277）
+    (turn,) = await turn_checkpoints.merge_interrupted_turns()
+    assert turn.session_id == "chat"
+    assert (await nodes())["a"]["interrupted"] is True
+
+
+async def set_marker(value: int) -> None:
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET session_scope_version = ?", (value,))
+        await db.commit()
+
+
 async def test_old_home_is_not_merged() -> None:
     await start_chat("X")
     await start_chat("Y")

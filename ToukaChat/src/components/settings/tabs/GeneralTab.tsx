@@ -17,6 +17,7 @@ import { avatarSrc } from "@/lib/connections";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserSettings } from "@/hooks/settings/useUserSettings";
 import { ChangePassword } from "@/components/settings/tabs/ChangePassword";
+import { ClosedTalksCard } from "@/components/settings/tabs/ClosedTalksCard";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useDirtyGuard } from "@/components/settings/SettingsDirtyContext";
 import { McpOwnerDelegationPanel } from "@/components/settings/tabs/mcp/McpOwnerDelegationPanel";
@@ -473,6 +474,8 @@ export function GeneralTab() {
                     </div>
                 </div>
             </section>
+
+            <ClosedTalksCard />
 
             {/* --- About Section（HAX G18：版本顯示，SSOT＝package.json）--- */}
             <section className="space-y-3 pt-4">

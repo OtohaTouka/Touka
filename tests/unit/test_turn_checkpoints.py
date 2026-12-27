@@ -845,6 +845,24 @@ async def test_a_turn_whose_scope_moved_is_not_saved_again(
     assert "assistant" not in json.loads(messages)["messages"]
 
 
+async def test_opening_an_old_talk_for_recall_does_not_lose_the_turn(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def marker(value: int) -> None:
+        async with async_db.get_async_db() as db:
+            await db.execute("UPDATE user_sessions SET session_scope_version = ?", (value,))
+            await db.commit()
+
+    await marker(0)
+    held = Held([text("partial")], after=[])
+    await start(chat, monkeypatch, held)
+    await marker(2)  # 主人在設定頁讓靈魂想得起這段（ADR-0277）
+    await edit(title="Renamed")  # 剛好也改了名稱：要重新接一次
+    held.gate.set()
+    await settled(chat)
+    assert (await tree())["messages"]["assistant"]["content"] == "partial"
+
+
 async def arrives(*messages: str) -> None:
     """SNS 在家模式：和 ``sns_gateway`` 同一個入口，接在當時的目前位置後面；``角色, 內容`` 成對."""
     for role, content in zip(messages[::2], messages[1::2], strict=True):

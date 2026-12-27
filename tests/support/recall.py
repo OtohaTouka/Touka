@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import pytest_asyncio
+from memory_server.models.source_ref import SourceKind, SourceRef
 from src.services import recall_service
 from src.utils.owner_message import content_fingerprint
 from src.utils.user_intent import said_just_now
@@ -57,6 +58,22 @@ def tree_of(*nodes: dict[str, Any]) -> dict[str, Any]:
 def allergic(at: Any = T0) -> dict[str, Any]:
     """只說過一句過敏的對話."""
     return tree_of(node("u1", "user", ALLERGY, at))
+
+
+def source(session_id: str, message_id: str = "u1", said: str = "早安") -> SourceRef:
+    """``said``：靈魂記下的那時候，那一則寫的是什麼."""
+    return SourceRef(kind=SourceKind.CONVERSATION, session_id=session_id, message_id=message_id,
+                     captured_at=1, content_sha256=content_fingerprint(said))
+
+
+def remember(db, text: str, *sources: SourceRef, at: int = T0, who=A, flags=None):
+    """靈魂記下一件事；``at`` 是記下的時間（毫秒），來源可以有好幾個."""
+    store = db.manager.get_factual_store()
+    record = store._new_record(text, None, None, None, None, flags)
+    record["created_at"] = at // 1000
+    record["sources"] = [one.model_dump(mode="json") for one in sources] or None
+    store._insert_record(who, record)
+    return record["id"]
 
 
 def connection_threads() -> int:

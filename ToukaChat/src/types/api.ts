@@ -7275,6 +7275,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/closed-talks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Closed Talks
+         * @description 他和他的靈魂聊過、靈魂想不起來的對話.
+         */
+        get: operations["list_closed_talks_v1_ui_closed_talks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/closed-talks/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Closed Talks
+         * @description 讓靈魂查得到、想得起來這幾段；不能打開的跳過.
+         */
+        post: operations["open_closed_talks_v1_ui_closed_talks_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/closed-talks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Closed Talks
+         * @description 他和他的靈魂聊過、靈魂想不起來的對話.
+         */
+        get: operations["list_closed_talks_ui_closed_talks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/closed-talks/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Closed Talks
+         * @description 讓靈魂查得到、想得起來這幾段；不能打開的跳過.
+         */
+        post: operations["open_closed_talks_ui_closed_talks_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/earlier-messages": {
         parameters: {
             query?: never;
@@ -10937,6 +11017,19 @@ export interface components {
             current_password: string;
         };
         /**
+         * ClosedTalksResponse
+         * @description 名稱、日期、幾則由畫面從自己的對話清單拿.
+         */
+        ClosedTalksResponse: {
+            /** Session Ids */
+            session_ids: string[];
+            /**
+             * Left Out
+             * @description 不能打開的有幾段：不知道是誰聊的，或存檔讀不了
+             */
+            left_out: number;
+        };
+        /**
          * CommandHook
          * @description 執行一個程式：``command`` 是絕對路徑，``args`` 原樣交給作業系統，事件內容從標準輸入給。
          */
@@ -14594,6 +14687,22 @@ export interface components {
             }[] | null;
             /** Tool Call Id */
             tool_call_id?: string | null;
+        };
+        /**
+         * OpenTalksRequest
+         * @description 他挑的.
+         */
+        OpenTalksRequest: {
+            /** Session Ids */
+            session_ids: string[];
+        };
+        /**
+         * OpenTalksResponse
+         * @description 真的打開了幾段；中間換了靈魂、被刪掉的不算.
+         */
+        OpenTalksResponse: {
+            /** Opened */
+            opened: number;
         };
         /**
          * PendingTokenRequest
@@ -28784,6 +28893,112 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_closed_talks_v1_ui_closed_talks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosedTalksResponse"];
+                };
+            };
+        };
+    };
+    open_closed_talks_v1_ui_closed_talks_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenTalksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenTalksResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_closed_talks_ui_closed_talks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosedTalksResponse"];
+                };
+            };
+        };
+    };
+    open_closed_talks_ui_closed_talks_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenTalksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenTalksResponse"];
                 };
             };
             /** @description Validation Error */

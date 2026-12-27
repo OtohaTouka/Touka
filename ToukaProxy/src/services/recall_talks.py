@@ -30,7 +30,12 @@ from src.utils.history_manager import get_linear_messages_from_tree
 from src.utils.interjection_notes import without_notes
 from src.utils.owner_message import content_fingerprint
 from src.utils.sent_messages_db import authors_of
-from src.utils.session_scope import is_retired_session, is_searchable_session, is_sns_channel
+from src.utils.session_scope import (
+    is_retired_session,
+    is_searchable_session,
+    is_sns_channel,
+    made_here,
+)
 from src.utils.turn_notices import NOTICE_RECALLED
 from src.utils.user_intent import said_in
 
@@ -42,9 +47,10 @@ if TYPE_CHECKING:
     from src.services.earlier_messages import Trims
 
 HIM, PASTED, UNSURE, SOUL = "he", "pasted", "unsure", "you"  # 誰說的：他、他貼的、不確定、靈魂
+REPLY = "reply"  # 主人打開的舊對話裡的回覆：可能是別的靈魂或一般模型說的
 _SESSIONS: Final = (
     "SELECT id, owner_user_id, session_scope_version FROM user_sessions "
-    "WHERE agent_id IN (?, ?) AND session_scope_version = 1 "
+    "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
     "ORDER BY COALESCE(last_activity_at, updatedAt) DESC"
 )
 _THESE: Final = (
@@ -53,7 +59,7 @@ _THESE: Final = (
 )
 _PAIRS: Final = (
     "SELECT agent_id, owner_user_id FROM user_sessions "
-    "WHERE session_scope_version = 1 AND agent_id IS NOT NULL AND owner_user_id IS NOT NULL "
+    "WHERE session_scope_version IN (1, 2) AND agent_id IS NOT NULL AND owner_user_id IS NOT NULL "
     "GROUP BY agent_id, owner_user_id ORDER BY MAX(COALESCE(last_activity_at, updatedAt)) DESC"
 )
 _SESSION: Final = (
@@ -261,12 +267,13 @@ def _talk(
         wanted = [] if moved is known else [*moved.rows]
     here = get_linear_messages_from_tree(tree)
     asked = next(reversed(moved.rows.values()), "")
+    soul = SOUL if made_here(row) else REPLY
     under = moved.rows | _under(((str(node.get("id")), node.get("role")) for node in here), asked)
     lines = [
         line
         for nodes, gone in ((store.read_texts(wanted), True), (here, False))
         for node in nodes
-        for line in _lines(viewer, session_id, node, authors, under, gone=gone)
+        for line in _lines(viewer, session_id, node, authors, under, gone=gone, soul=soul)
     ]
     of = row.get("project_id"), row.get("project") or ""
     return Talk(session_id, row["title"] or "", tuple(lines), moved, *of)
@@ -286,6 +293,7 @@ def _lines(
     under: dict[str, str],
     *,
     gone: bool,
+    soul: str,
 ) -> Iterator[Line]:
     """一則裡能收的字：他送的、他貼上的長文、插話、靈魂說的.
 
@@ -307,7 +315,7 @@ def _lines(
     elif role == "assistant":
         said = without_notes(node)["content"] if gone else content  # 換家存的已經併過插話與記號
         added = [one for one in _dicts(node, "interjections") if one.get("status") == "delivered"]
-        parts = [(SOUL, said), *((sender, str(one.get("text") or "")) for one in added)]
+        parts = [(soul, said), *((sender, str(one.get("text") or "")) for one in added)]
     else:
         return
     ref = conversation_ref(session_id, node_id, role, content)

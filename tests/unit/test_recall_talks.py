@@ -54,8 +54,9 @@ def _spread(talk):
         one["timestamp"] = DAY + i * MIN
 
 
-def _read(talk, known=None, only=None, authors=None, *, shared=False):
-    row = {"id": HOME, "title": "t", "messages": json.dumps(talk.tree)}
+def _read(talk, known=None, only=None, authors=None, *, shared=False, mark=1):
+    tree = json.dumps(talk.tree)
+    row = {"id": HOME, "title": "t", "messages": tree, "session_scope_version": mark}
     viewer = recall_talks.Viewer(A, ME, shared=shared)
     return recall_talks._talk(
         viewer, row, authors or {}, talk.store, Trims(0, list(talk.cuts)), known, only)
@@ -304,6 +305,16 @@ async def test_his_own_words_are_still_his_after_a_trim(talk):
     lines = _read(talk, authors=said, shared=True).lines
     assert [(line.node_id, line.who) for line in lines] == [
         ("u1", "he"), ("a1", "you"), ("u2", "he"), ("a2", "you")]
+
+
+@pytest.mark.parametrize(("mark", "who"), [(1, "you"), (2, "reply")])
+async def test_an_opened_talk_never_says_which_soul_replied(talk, mark, who):
+    """主人打開的舊對話（ADR-0277）：剪掉的回覆也標「那時的回覆」，不是「你說的」."""
+    talk.say("u1", "a1", "u2", "a2")
+    _spread(talk)
+    assert await talk.trim(keep=1)
+    replies = [line for line in _read(talk, mark=mark).lines if line.text.startswith("answer")]
+    assert [(line.moved, line.who) for line in replies] == [(True, who), (False, who)]
 
 
 async def test_a_turn_where_something_was_recalled_is_marked(conversation_db):
