@@ -178,6 +178,8 @@ _MODEL_MESSAGES: Final = {
     "protected": "That folder is protected and cannot be used.",
     "git_project": "Git projects cannot be used through this tool.",
     "link": "Links and cloud placeholders cannot be used through this tool.",
+    "hard_link": "That file has another name elsewhere on this computer, so it is not read.",
+    "in_use": "Another program is using that right now. Try again later.",
     "not_found": "Nothing exists at that path.",
     "exists": "Something already exists there; nothing is ever overwritten.",
     "not_a_file": "That path is not a file.",
@@ -520,6 +522,8 @@ class HelperService:
         self._job_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
         # 停止另外算：別的工作占滿了也停得掉（ADR-0353 PR 6b）
         self._stop_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
+        # 拿掉資料夾、關掉上網也是：看大資料夾的占滿了也收得回（ADR-0353 決定 6 的修訂）
+        self._revoke_slots = threading.BoundedSemaphore(MAX_JOB_THREADS)
         self._running: _Running | None = None
         self._cancelled: list[str] = []
         # 開放請求（ADR-0320）與縮小名單（ADR-0330 2b）用過的一次性號碼、開放請求的停收規則，
@@ -932,7 +936,8 @@ class HelperService:
             self._start_job(response.job)
 
     def _start_job(self, job: Job) -> None:
-        slots = self._stop_slots if job.action == RUN_STOP else self._job_slots
+        own = {RUN_STOP: self._stop_slots, "revoke": self._revoke_slots}
+        slots = own.get(job.action, self._job_slots)
         if not slots.acquire(blocking=False):
             self._send(job.id, _refused_payload(Refused("helper_busy")))
             return

@@ -91,7 +91,7 @@ class WorkspaceRequest:
 
     @property
     def turns(self) -> bool:
-        """一般開放的改成可以跑程式：靈魂直接看檔的工具就看不到它了。"""
+        """一般開放的改成可以跑程式：靈魂直接用的檔案工具就只能看，不能改了。"""
         return self.stays and self.kind == EXECUTABLE
 
 

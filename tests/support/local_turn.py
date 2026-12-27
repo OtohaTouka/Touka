@@ -120,6 +120,7 @@ class FakeHelper:
     jobs: list[LocalJob] = field(default_factory=list)
     answers: list[bool] = field(default_factory=list)
     lease: str | None = LEASE
+    version: str | None = None  # 不寫就是 ``VERSION``
     gone: bool = False  # 換成真的小幫手時關掉
     _tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
@@ -129,7 +130,8 @@ class FakeHelper:
     async def serve(self) -> None:
         while not self.gone:
             lease = LocalLeaseReport(id=self.lease, remaining_seconds=3600) if self.lease else None
-            got = await self.bridge.poll(1, VERSION, hold=TICK, lease=lease)
+            version = self.version or VERSION
+            got = await self.bridge.poll(1, version, hold=TICK, lease=lease)
             if got is not None and got.job is not None:
                 self.jobs.append(got.job)
                 task = asyncio.create_task(self._do(got.job))

@@ -376,7 +376,7 @@ class _Channel:
 
 
 async def _social(web: Web) -> str:
-    """寫進家裡的社群訊息：她看得到家，但外人那一句不去找他以前說過的話."""
+    """寫進家裡的社群訊息：靈魂看得到家，但外人那一句不去找他以前說過的話."""
     assert await session_service.set_home("new", A, is_home=True)
     gateway = SNSGatewayService()
     gateway.context = dict(app.state.context)
