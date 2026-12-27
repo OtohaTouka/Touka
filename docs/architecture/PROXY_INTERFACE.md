@@ -872,7 +872,11 @@ persistent 的 `ui_persistence` 有兩個選用欄位，說明這一輪那則怎
 那則有他的紀錄而且文字沒變），成立才寫送出紀錄。兩個都沒帶、都帶、或核對不過都不算錯誤：這一輪照常開始，只是不當成
 請求者說的話，Auto 審查用平常的標準。`GET /v1/ui/projects/list` 與專案概覽不回專案世代的欄位（`scope_token`、`scope_root`）。
 UI envelope不送上游provider。無UI契約的已認證OpenAI／Anthropic及內部舊路徑不取得新保證。
-persistent 客戶端必須送這個對話完整的線性路徑：SoulLayer 據此在家對話本身不再插家對話（請求帶 persistent
+`stored_history: true`（ADR-0386）＝`messages` 只有他這一則，歷史由伺服器從 `revision` 那份存檔組（`utils/web_history.py`，
+`_authorize_ui_persistence` 比過版本之後、管線開始之前換掉 `request.messages`；Anthropic 端點的系統訊息放進 `system`）。帶了這一欄，
+`messages` 必須剛好一則、`role` 是 `user`、內容是字串，不然 422；這一則不是存檔裡目前分支最後一則他說的話時，和版本不符回同一個 409。
+照片合計超過 15 MB（base64 後）或 20 張時，較早的換成一句話，最新的一張一定附。沒帶這一欄就和以前一樣；舊版伺服器不認得，整個請求 422。
+沒帶 `stored_history` 的 persistent 客戶端必須送這個對話完整的線性路徑：SoulLayer 據此在家對話本身不再插家對話（請求帶 persistent
 `ui_persistence` 且路由核准 `ui_authorized`，兩者都要）；子對話、SNS、IDE 與沒帶 `ui_persistence` 的請求照舊插入（2026-10-29）。
 fatal RoundError／rhythm中止分別為error／cancelled，不自動保存部分內容；只有確認保存才排非阻塞trim，
 trim以strict原基底CAS，不能覆蓋UI新樹。詳 [ADR-0231](adr/0231-session-persistence-outcomes-and-revisions.md)。

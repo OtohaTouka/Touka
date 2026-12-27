@@ -103,6 +103,7 @@ tests/
 | `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後；「繼續」的提示懸空時接在被打斷那則；指定靈魂時照指定的送 |
 | `ToukaChat/e2e-real/regenerate-edit.spec.ts` | 實際驗證：送出、重新產生、刪掉新回覆再接著說、改 AI 的回覆、改自己的話，並核對沙盒資料庫裡的送出紀錄 |
 | `ToukaChat/e2e-real/split-conversation.spec.ts` | 實際驗證（ADR-0264 修訂，桌面與 375×812，前後端不同埠）：一段約 8 MB、有照片與分支的對話再送一張照片，說得出是太大、字和照片都還在，按「切分」後送得出去；舊對話庫加存檔一則不少，重新整理後內容對；拿掉照片改送文字後，太大的提示跟著收掉、沒有擋住「傳送」；手機上關掉提示後，聊天區上方還按得到；家對話剪過、往上拿過再切（ADR-0302）：提示說往上滑還看得到，正在看的不動，一路往上每一則剛好一次，重新整理後也是，照片在 |
+| `ToukaChat/e2e-real/long-history.spec.ts` | 實際驗證（ADR-0386）：再說一句、重新產生、修改重送、切回另一條分支再說，瀏覽器每次只送這一則，模型看得到那條分支的每一則、照片、做過的步驟與插話；24 張照片的對話，較早的換成一句話、最新的照附，存檔與畫面一張不少；無痕照舊送整段 |
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；一般使用者看不到安全設定 |
@@ -1200,6 +1201,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_recalled_note.py` ⭐ | （ADR-0385）「系統當時想起」：小提示的參數（專案、自己記下的只有日期）、那一行只有日期與編號、怪日期不會丟錯、段落的先後與段數固定、最長不超過 300 字、前後端同一組案例（`toolRecords.golden.json` 的 `recalled`）核對樣子、切詞規則切得出來的詞都放得進那一行、壞掉的存檔不加、接在工具紀錄前面、沒有字的那則不加、換家併過的還原得回來、假標記換掉 |
 | `test_recalled_stream.py` ⭐ | （ADR-0385；真的串流與存檔）小提示在第一個字之前送出；只有它的回覆不存、只用了工具的照存；停止、出錯、Touka 重開後接回的都還在；送不出去照常回覆 |
 | `integration/test_recall_pipeline.py` ⭐ | （ADR-0385）打真的聊天端點、走完整條管線，看假模型真的收到什麼：接在他的話後面、存檔裡沒有、連續幾輪前段一字不差；無痕、舊的串流路徑、IDE、一般模型、管理員到他的對話、群聊、社群、心跳、子代理、預覽、開關關著、別的靈魂、別的擁有者都不放（每一條最後再照平常的方式問一次，證明那份資料放得進去）；靈魂剛回的話、心跳說的話，換一段對話馬上找得到；真的想起時有小提示、下一輪的歷史多那一行、原話不再送；同一段再問一次還拿得到；刪掉幾則、刪掉整段（索引裡也不留）、換靈魂、重置、同名重建之後；正在說的這一則不算「以前提過」、不當成答案、不占掉要緊的那一行；共用的靈魂認得出真的是他送的；它記下的事只回到告訴它的那個人、別人改過字的不算他說的；在專案裡問；別人把他的對話存進自己的專案，名稱不露出來；0.3 秒；真的開機建、關機關 |
+| `integration/test_stored_history.py` ⭐ | （ADR-0386）聊天端點只收這一則、歷史從存檔組：兩種送法模型收到的一樣；多一則、不是他說的 422；版本或這一則對不上 409 而且沒有呼叫模型；群聊不帶工具紀錄；原生端點的系統訊息；`@檔案` 的字以送來的為準 |
+| `test_web_history.py` ⭐ | （ADR-0386）從存檔組的歷史和前端 `buildApiHistory` 讀同一份 `webHistory.golden.json`；照片太多時從哪一張開始換、不比以前少附、最新一張一定附、換掉的那句不算他說的話 |
 | `support/recall_web.py` | 上一列與 `test_recall_security.py` 共用：像網頁那樣先存這一則、再送去真的端點，記下模型每次收到的請求 |
 | `support/recall.py` | 上面幾列共用：說一句、看送給模型的多了什麼；用完索引一定關、連線的執行緒不剩 |
 | `test_embedding_index.py` | （ADR-0315；tmp 事實庫與合成或真實 QdrantClient 寫的 `meta.json`，不載入嵌入模型）：模型名稱正規化、已知長度、讀 `meta.json`、判定規則、只看有記憶的靈魂、側欄狀態（不建構事實庫、讀不到保留上次、5 秒快取與過期、抽查結果只補判斷不了的）、換模型的即時評估 |
@@ -1644,6 +1647,7 @@ python scripts/guard_all.py
 | `unit/StreamRegistry.resume.test.tsx` | ADR-0081 重整接回：startStream 先 syncSession user 回合（順序斷言）、resumeActiveStreams 依 active 清單重建 entry＋重播重建樹＋onDone 持久化、已有 entry 不重複接回 |
 | `unit/StreamRegistry.test.tsx` | ADR-0080 進行中串流 SSOT：startStream 建 entry、onChunk per-session 隔離不污染他 session、並發上限 5、stopStream abort+清除、onDone 寫回 session、onError toast（非 AbortError）/不 toast（AbortError） |
 | `src/lib/chat/__tests__/toolRecords.test.ts` | ADR-0319 工具紀錄：讀和後端同一份黃金案例檔 `toolRecords.golden.json`（兩種寫法、視窗、整段歷史、假標記）；超長結果仍然很快、JWT 換成線性的找法後換過的字和共用樣式逐一對照、和後端截在同一點再遮蔽、九百萬個空白夾在假標記中間或九百萬字的時間尾註也不會爆堆疊（和後端同一組輸入）；群聊不加紀錄但照換假標記；內嵌文字附件的假標記也換；tool_result 的 `error_class` 存成 `ToolStep.errorClass` |
+| `src/lib/chat/__tests__/webHistory.test.ts` | ADR-0386：`buildApiHistory` 和後端 `web_history` 讀同一份 `webHistory.golden.json`、比同一份結果 |
 | `src/lib/chat/__tests__/toolTimeline.test.ts` | ADR-0342：讀和後端同一份黃金案例 `toolTimeline.golden.json`（照 `dispatchSseLine` 的分流重播）；`sseTextDelta` 什麼算文字；`buildReplyTimeline` 照位置切文字、同位置照開始順序、只隔空白的兩組合併、超出與負數收進文字、非整數位置不算、沒有步驟只回文字 |
 | `src/components/chat/__tests__/ReplyTimeline.test.tsx`、`src/components/chat/__tests__/ToolGroupRow.test.tsx` | ADR-0342：文字、那一輪的工具、下一段文字照順序畫，後面的字變長時同一組不被換掉，沒有位置的放最後；工具收成一行，有失敗、沒有執行、執行中、等核准、等填表自動打開並寫出數目，使用者按過照使用者的，收起來時等核准的卡與表單照樣顯示 |
 | `src/lib/providers/__tests__/StreamRegistryProvider.taskList.test.tsx` | ADR-0343 PR 4（取代 `missionRefresh`）：`task_list` 事件只寫清單 store、對話樹不變；對話不符丟掉；做完時記下這一輪你的訊息；`mission_tools` 結果照舊進樹、不通知舊看板、不打開右欄 |
@@ -1661,11 +1665,11 @@ python scripts/guard_all.py
 | `src/components/chat/__tests__/ToolGroupKeepOpen.test.tsx` | ADR-0359 PR 3：真的工具組與子代理卡片一起測——沒碰過的跑完自己收起，在裡面按開過步驟的留著 |
 | `src/components/chat/__tests__/SubagentSteps.test.tsx`、`src/hooks/__tests__/useSubagentRun.test.tsx`、`src/lib/chat/__tests__/subagentRun.test.ts` | ADR-0359 PR 3：子代理卡片裡的步驟（開合、步數、沒有執行的原因、結果種類、沒有審批卡、沒有紀錄與被蓋掉的說法、完整輸出按開才讀）；什麼時候讀、什麼時候停、換帳號的舊回應丟掉、讀不到留舊的；壞的步驟只丟那一步 |
 | `src/components/chat/__tests__/SubagentCard.test.tsx`、`src/components/chat/__tests__/RunningSubagentsBar.test.tsx` | ADR-0342 PR B：派工那一步下面的子代理卡片（只有還在跑的寫還在跑、目標前 80 字、怎麼等它、群組序號、參數壞掉）；最新一則回覆上方的「目前 N 個子代理在跑」 |
-| `src/lib/providers/__tests__/StreamRegistryProvider.toolRecords.test.tsx` | ADR-0319：送出時一般對話與無痕對話把上一則回覆的工具紀錄放在它前面，群聊（`GROUP_CHAT_ID`，不分大小寫）照原文送；ADR-0348 修訂 B2：點擊送出（`skipArtifactChecks`）不附上一則回覆的預覽結果 |
+| `src/lib/providers/__tests__/StreamRegistryProvider.toolRecords.test.tsx` | ADR-0386：會存檔的對話只送這一則；ADR-0319：送整段時（無痕）把上一則回覆的工具紀錄放在它前面，群聊（`GROUP_CHAT_ID`，不分大小寫）照原文送；ADR-0348 修訂 B2：點擊送出（`skipArtifactChecks`）不附上一則回覆的預覽結果 |
 | `src/components/chat/__tests__/ChatArea.test.tsx` | ChatArea：既有互動回歸＋P11模型切換回呼隨翻譯函式更新，不改聊天或權限邏輯；訊息導覽列至少兩條才顯示、IDE 與手機版不顯示但照樣交出捲動範圍、點擊以 `align: 'start'` 捲到那則、捲動範圍決定目前那條、依訊息捲動區的高度決定線數；ADR-0342：這段對話的模型是群聊（不分大小寫）時傳 `groupChat`；ADR-0343 PR 4：停靠列在 Virtuoso Footer、帶最後一則你的訊息，Footer 是固定的元件（重畫不換新）、讀取時機的參數；ADR-0374：回覆中會跟著往下捲（清單開頭沒有外距、捲到最後一則的結尾、下面的區塊變高也跟），人往上捲了就不動，「快到點」的預告在輸入框上方的固定位置 |
 | `src/hooks/__tests__/useEarlierMessages.test.tsx`、`src/lib/chat/__tests__/earlierMessages.test.ts` | ADR-0302（2026-12-26 修訂）：往上拿較早的訊息——快到頂端才問、一次一個、拿不到要按才再試、換對話或帳號時丟掉還在路上的；被剪的那幾則直接從手上那份留下來、接不上就清掉重問、同一則不放兩次、較早的步驟收成停下來的樣子、不改到對話那一份 |
 | `src/components/chat/__tests__/ChatArea.homeHistory.test.tsx` | ADR-0302（2026-12-26 修訂）：家與舊家會往上問、一般對話不問；橫幅放哪裡；同一則剪掉之前和之後畫出來一樣，差別只有按鈕；較早的沒有能按的核准卡、重新產生、編輯、刪除、「繼續」，也不讓讀屏當成剛發生的事；用量表不算、導覽列算；剪掉與多一頁都不捲到底；換家存過的插話不顯示兩次 |
-| `src/components/chat/__tests__/ChatArea.homeSend.test.tsx` | ADR-0302（2026-12-26 修訂）：真的聊天畫面、送出與串流註冊——看過較早的之後再送一則、編輯第一則再送，存下去的與送給模型的都沒有較早的 |
+| `src/components/chat/__tests__/ChatArea.homeSend.test.tsx` | ADR-0302（2026-12-26 修訂）：真的聊天畫面、送出與串流註冊——看過較早的之後再送一則、編輯第一則再送，存下去的沒有較早的，送出的只有這一則（ADR-0386） |
 | `src/components/chat/__tests__/ChatArea.homeSplit.test.tsx` | ADR-0302、ADR-0264（2026-12-26 修訂）：真的聊天畫面、清單、存檔與切分程式，假的伺服器記著存檔與搬走的——家對話往上拿過零、一、兩頁再切，正在看的不動、搬走的到細線上面、再往上一則不少不重複；問到一半切、切好才打開、太大停住時切也一樣 |
 | `src/components/chat/__tests__/MessageFrame.test.tsx`、`HistoryDivider.test.tsx`、`EarlierStatus.test.tsx`、`ConversationBanners.test.tsx`（同目錄） | ADR-0302（2026-12-26 修訂）：每一則的外框（細線只在最後一則較早的、不改變高度；只有文字的交界；什麼都沒留下的那則說一句）；細線給名字與提示就能用；拿不到時可以再試；橫幅 |
 | `src/components/chat/__tests__/MessageItem.test.tsx` | MessageItem：既有訊息渲染回歸＋P11切換語言後Markdown程式碼複製按鈕使用新翻譯；ADR-0342：有位置的回覆照順序畫、舊回覆照舊版面、群聊（傳入的旗標或回覆的發言者）不穿插、【重點】當文字、對到工具列的灰字併進那一列；ADR-0348：情緒小標記（原文照留、正在串流的那則不顯示） |
