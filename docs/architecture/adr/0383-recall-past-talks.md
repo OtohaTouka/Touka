@@ -5,7 +5,7 @@
 - 決策者：維護者（2026-12-26 核准「靈魂不要忘記任何事」的四段計畫；先關著合、專案之間先不分）
 - 相關：[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（剪掉的主線怎麼挑）、[ADR-0264](0264-conversation-time-and-legacy-archive.md)（舊對話庫、切分）、[ADR-0277](0277-chat-conversation-search.md)（查以前的對話、讀全文的編號）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊）、[ADR-0288](0288-memory-io-on-one-worker-thread.md)（重的工作不在主迴圈上）、[ADR-0357](0357-sent-message-records.md)（引用他說過的話）
 - 修訂：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（決定 5、9：別段對話的原話多一個出口，不帶工具紀錄、假標記照換）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 1：別段對話裡誰說的，由系統照送出紀錄寫在每一行；決定 9：小提示的種類這一次不增加）
-- 影響範圍：Proxy 新 `services/recall_service.py`、`services/recall_index.py`、`services/recall_talks.py`、`utils/recall_select.py`；讀送出紀錄、找私鑰、取他說的話用到 `utils/sent_messages_db.py`、`utils/secrets.py`、`utils/user_intent.py`；接線在 `middleware/layers/monitor.py`、`middleware/layers/soul.py`、`routers/ui_sessions.py`、`routers/heartbeat.py`、`routers/system.py`、`services/dispatcher.py`、`services/session_split.py`、`services/sliding_window_config.py`、`services/settings_snapshot_service.py`、`services/guard_service.py`、`main.py`；Memory `services/legacy_store.py`
+- 影響範圍：Proxy 新 `services/recall_service.py`、`services/recall_index.py`、`services/recall_talks.py`、`utils/recall_select.py`；讀送出紀錄、找私鑰、取他說的話用到 `utils/sent_messages_db.py`、`utils/secrets.py`、`utils/user_intent.py`；接線在 `middleware/layers/monitor.py`、`middleware/layers/soul.py`、`routers/ui_sessions.py`、`routers/heartbeat.py`、`routers/system.py`、`services/dispatcher.py`、`services/session_split.py`、`services/sliding_window_config.py`、`services/settings_snapshot_service.py`、`services/guard_service.py`、`main.py`；決定 10 另有 `utils/async_db.py`、`services/earlier_messages.py`、`services/sliding_window_service.py`、`services/home_handover.py`；Memory `services/legacy_store.py`
 
 ## 背景
 
@@ -96,12 +96,29 @@
 
 `sliding_window.json` 的 `recall_enabled`。沒選過照這一版的預設（關）；設定檔在但讀不懂，當成關。存檔或匯入的設定裡沒有這一欄（或是 `null`），就留著選過的。這個開關管整台 Touka 的每個人。
 
+### 10. 編號會重用的對話，重建時記下以前的到哪裡
+
+心跳的獨立頻道和社群頻道，編號是算出來的（ADR-0276）；排程也可以指定一段對話，那段不在了，心跳照同一個編號再建。刪掉、重置、解除綁定以後再建的是新的一段，可是舊對話庫只新增不刪（ADR-0286），以前按「切分」搬走的還在同一個編號底下，會被當成新的這一段剪掉的。
+
+- **建立的那個交易，同時記下舊對話庫裡這個編號當時的最後一列**（`system_settings` 的 `archive_start:<對話編號>`），之後只有更後面的才算這一段剪掉的。三種都走 `session_service.open_reused_session`。每次建都重記，沒有舊列就記 0，所以刪對話不用清它。
+- **往上滑和自動想起用同一套**：`earlier_messages.read_trims`、`read_trunk`。對話先讀好才讀這個記號，剛好在讀的時候被刪掉重建，也不會把以前的接到新的上面。自動想起記著的主線，記號變了就重算。
+- **剛好有人在搬**：剪裁、切分、換家封存都是先寫進舊對話庫，才存對話。它們和重建用同一把鎖（`async_db.trim_lock`）。正在搬的，重建等它寫完才看最後一列，所以晚寫進去的也算以前的；重建先拿到鎖的，後面那一個會看到對話已經換了一段、或靈魂重置過，不寫。
+- **讀不到舊對話庫**：對話照常建，記成「不知道」，log 一行警告，剪掉的一列都不放。下次再開這段對話時補成那時的最後一列，之後搬走的照常；補好之前就搬走的分不出是誰的，之後也不放。
+- 舊對話庫的列一筆都沒有刪、沒有改。靈魂自己查以前的對話照舊找得到（ADR-0277）。
+- 沒走的版本（`~branches`）往上滑和自動想起本來就不看，所以只記原編號。同一則另存的版本（`~v`）各是一列，看那一列是什麼時候存的。
+- 家、網頁開的對話、VS Code 的編號每次都是新的，沒有記號，照舊全部都算。只換擁有者、對話沒刪的，還是同一段，記號不變。
+- 備份還原：記號在對話庫裡，和舊對話庫一起備份、一起換回來。
+
 ## 沒選的做法
 
 - **用嵌入模型找意思相近的**：每一則都要算一次向量，要多載一個模型或送出去算；也說不清楚為什麼想起這一則。用詞完全不同的想不起來，是換來的代價。
 - **在送出前先請便宜的模型挑**：每一句多一次花費和等待。
 - **叫靈魂自己記得去搜尋**：原本就是這樣。它不知道有這件事，就不會去查。
 - **把索引存成檔案**：見決定 4。
+- **重置時清掉舊對話庫的那幾列**：違反只新增，靈魂也查不到了。
+- **心跳頻道一律不看剪掉的**：沒重置過的頻道，按「切分」搬走的也會看不到。
+- **只比時間**：晚寫進去的、更新前存的，時間對不上。
+- **在對話那一列多一個欄位**：對話的版本是拿整列算的。退回舊版時，它建的對話少這一欄，存檔會被當成有人改過。
 - **專案之間分開**：先不分（維護者決定）。那一行寫著是哪段對話；之後再改成別的專案只給一行、寫明專案名稱。
 
 ## 代價
@@ -139,7 +156,8 @@
 - 遮得到的只有認得出樣子的金鑰。一般的密碼看起來和普通的字一樣，遮不到；超過 4 KB 的一整串金鑰（私鑰除外）可能遮不完整。
 - 有別的擁有者時，靈魂說過的話沒有指紋可以核對，照樣標「你說的」；日期照存檔寫的。
 - **靈魂交給別人之前要先重置**。心跳自己建的家沒有主人，跟著靈魂走：換了擁有者以後，新的擁有者想得起前一位在那裡說過的話。這不是新的讀取權，那段對話本來就給他看。
-- **重置也有清不乾淨的一種**：心跳的獨立頻道編號固定，重置不清舊對話庫。那個頻道以前按過「切分」的話，重置後第一次心跳用同一個編號重建，切走的舊話又會被當成它剪掉的部分。「往上滑」看到的也一樣。打開功能之前要處理。
+- **這次更新之前就重建過的，照舊**：心跳獨立頻道、社群頻道、排程指定的對話，如果以前切分過、又在更新之前刪掉或重置過，沒有決定 10 的記號，以前切走的仍會出現在往上滑，也可能被想起來（社群頻道不會被想起）。更新後把那段對話刪掉一次，下次重建就有記號。退回舊版那段時間重建的也一樣。
+- 排程指定的對話重建過以後，再把以前匯出的那一份用同一個編號匯回來：重建之前切走的不會列出來，靈魂自己查得到。
 - 還原備份之後送出紀錄會清空：靈魂只有一位擁有者時，別人以前在他對話裡說的話會標成他送的；有別的擁有者時標不確定。
 - 換過靈魂的對話，兩個靈魂都不會自動想起（查以前的對話也一樣不收）。
 - 最多留 8 份索引：輪流說話的「靈魂＋人」超過 8 組時，剛建好的又會被擠掉，那時可能一直想不起來。
@@ -151,19 +169,19 @@
 
 「想起了」的小提示（點開看得到是哪幾則）、歷史裡的一行（只有日期和編號，不寫對話名稱）、設定頁的開關。小提示會存進那一則回覆，所以刪掉對話以後，名稱會留在當時想起它的灰字裡；那個 PR 要寫明。
 
-打開之前還要做兩件事：
+打開之前還要做一件事：
 
-- 心跳獨立頻道重置後的那一種情形（見「限制」）。
 - 設定頁改成只送有改的那一欄。現在它把讀到的整份設定存回去，先開著的分頁會把舊的選擇也送回來。
 
 ## 退回
 
-把 `recall_enabled` 設成 `false`（或不設）就和沒有一樣。退回舊版不用轉資料：沒有新的資料表，沒有新的檔案，舊版會忽略設定裡多的那一欄。
+把 `recall_enabled` 設成 `false`（或不設）就和沒有一樣。退回舊版不用轉資料：沒有新的資料表，沒有新的檔案，舊版會忽略設定裡多的那一欄，也不讀決定 10 的記號（往上滑和以前一樣）。
 
 ## 驗證
 
 - `tests/unit/test_recall_on_product.py`：兩份考卷接到真的索引與規則。
 - `tests/unit/test_recall_select.py`、`test_recall_index.py`、`test_recall_talks.py`、`test_recall_service.py`、`test_recall_soul_layer.py`、`test_recall_settings.py`。
+- `tests/unit/test_reused_session_numbers.py`：決定 10。真的切分、刪掉或重置、心跳或社群訊息重建；切到一半、換家封存到一半；讀不到舊對話庫；還原備份。
 - `tests/unit/test_recall_security.py`：別人的話、共同擁有的人改過的字、舊話冒充系統、金鑰、很大的一則、舊話當成同意。
 - `tests/integration/test_recall_pipeline.py`：真的聊天端點，看假模型收到什麼。
 - `.github/workflows/isolation.yml` 在建好的映像裡建一次同樣的索引；`tests/lint/test_isolation_ci_workflow.py` 核對兩邊的寫法一樣。
