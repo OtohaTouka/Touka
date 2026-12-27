@@ -212,7 +212,14 @@ async def test_closed_before_it_was_open_leaves_no_connection(talks):
 
 async def test_usable_is_checked_there_and_then(talks, built, monkeypatch, caplog):
     """設定頁問「現在能不能用」：當場真的試一次，不記著上一次；問完不留連線."""
-    before = connection_threads()
+    before, connect = connection_threads(), aiosqlite.connect
+    opened: list[aiosqlite.Connection] = []  # 留著參照：沒關的不會被記憶體回收順手關掉
+
+    def watched(path: str) -> aiosqlite.Connection:
+        opened.append(connect(path))
+        return opened[-1]
+
+    monkeypatch.setattr(aiosqlite, "connect", watched)
     assert await recall_index.usable() is True
     with monkeypatch.context() as patch:
         patch.setattr(recall_index, "_SCHEMA", ("CREATE VIRTUAL TABLE x USING fts99(a)",))
@@ -222,7 +229,11 @@ async def test_usable_is_checked_there_and_then(talks, built, monkeypatch, caplo
     index = await built()  # 別人那一份建成，和這個答案無關
     assert await recall_index.usable() is True
     await index.close()
-    await threads_down_to(before)
+    try:
+        await threads_down_to(before)
+    finally:  # 沒關到：自己關，測試才結束得了
+        for one in opened:
+            await one.close()
 
 
 async def test_a_locked_conversation_does_not_mean_it_cannot_be_used(talks, built):
