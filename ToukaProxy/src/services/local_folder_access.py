@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# 這一輪列工具時問到的 ``Basis``，沒有問是 ``None``：附名單用同一份。執行時不看它，一律重新問
+LOCAL_BASIS_KEY: Final = "local_folder_basis"
 # 資料庫剛好忙：沒有做，稍後再試。不說成沒有這個資料夾
 UNCLEAR: Final = failure_text(LocalJobResult(status="error", code=CODE_FOLDER_UNCLEAR))
 NO_REPORT: Final = tool_errors.build_tool_error(
@@ -160,6 +162,11 @@ def basis_of(asker: Asker, seen: Seen | None = None, *, enough: Collection[str] 
     )
 
 
+async def basis_ready(asker: Asker) -> Basis:
+    """同上，讀不到時稍等再問；等完還是讀不到，照樣帶著 ``unsure``."""
+    return await ask_again(lambda: basis_of(asker), lambda basis: not basis.unsure)
+
+
 @dataclass(frozen=True)
 class FolderPass:
     """一次呼叫用到的資料夾。每次呼叫都重看：配對的人沒換，而且每一個都還有依據."""
@@ -218,6 +225,12 @@ def _mine(folders: Iterable[LocalFolderSeen], basis: Basis) -> Mine:
         elif key in basis.own:
             given.append((one, Source.OWN))
     return Mine(sorted(given, key=lambda one: one[1]), basis.unsure)
+
+
+def folders_by(basis: Basis) -> Mine | None:
+    """照已經問到的依據，現在能用的；沒有新鮮的回報是 ``None``."""
+    folders = open_folders()
+    return None if folders is None else _mine(folders, basis)
 
 
 def folders_for(asker: Asker) -> Mine | None:
@@ -318,9 +331,12 @@ def _nothing_for(basis: Basis, others: list[LocalFolderSeen]) -> str:
     return AVAILABILITY_NOT_CHOSEN if others else AVAILABILITY_NO_FOLDER
 
 
-def _state(asker: Asker, *, programs: bool) -> str:
-    """有沒有這一種資料夾可用。查不到時照樣列工具，執行時再查."""
-    basis, opened = basis_of(asker), open_folders()
+def _state(asker: Asker, basis: Basis | None, *, programs: bool) -> str:
+    """有沒有這一種資料夾可用。查不到時照樣列工具，執行時再查.
+
+    ``basis`` 是剛替他等到的（``basis_ready``），只有列工具時給；沒給就現在問。
+    """
+    basis, opened = basis or basis_of(asker), open_folders()
     if opened is None:
         # 回報還沒到：給過它就先列，執行時再請它稍等，不說成沒有資料夾
         return AVAILABILITY_OFFERED if basis.keys or basis.unsure else AVAILABILITY_NOT_CHOSEN
@@ -335,11 +351,11 @@ def _state(asker: Asker, *, programs: bool) -> str:
     return _nothing_for(basis, [one for one in opened if one.executable or not programs])
 
 
-def files_state(asker: Asker) -> str:
+def files_state(asker: Asker, basis: Basis | None = None) -> str:
     """``local_files`` 有沒有資料夾可用."""
-    return _state(asker, programs=False)
+    return _state(asker, basis, programs=False)
 
 
-def programs_state(asker: Asker) -> str:
+def programs_state(asker: Asker, basis: Basis | None = None) -> str:
     """``local_terminal`` 有沒有資料夾可用."""
-    return _state(asker, programs=True)
+    return _state(asker, basis, programs=True)

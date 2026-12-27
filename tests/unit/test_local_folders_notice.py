@@ -1,4 +1,7 @@
-"""靈魂一開始就知道自己能用電腦上的哪些資料夾（ADR-0376）：附在這一次請求的尾端、不放路徑."""
+"""靈魂一開始就知道自己能用電腦上的哪些資料夾（ADR-0376）：附在這一次請求的尾端、不放路徑.
+
+能用哪些是列工具時問到的那一份（ADR-0378）；兩層接起來的在 ``test_local_run_offer_security.py``。
+"""
 
 from __future__ import annotations
 
@@ -17,14 +20,14 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderSeen
 from src.services import local_folder_access as access_module
-from src.services.local_folder_access import Mine, Source
+from src.services.local_folder_access import LOCAL_BASIS_KEY, Basis, Mine, Source
 from src.services.prompt_blocks import LOCAL_FOLDERS, REQUEST_TAIL_TAGS
 from src.services.proxy_service import pipeline
-from src.utils.local_bridge_gate import Asker
 
 SOUL = AgentIdentity.for_role("Hana", "Owner")
 BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
 OPEN = f"<{LOCAL_FOLDERS}>"
+ASKED = Basis(own=frozenset(), project=(), main=None, unsure=False)
 
 
 def _folder(name: str, **changes: bool) -> LocalFolderSeen:
@@ -36,11 +39,11 @@ def _folder(name: str, **changes: bool) -> LocalFolderSeen:
 def folders(monkeypatch: pytest.MonkeyPatch) -> list[LocalFolderSeen]:
     mine = [_folder("Games", executable=True), _folder("Notes"), _folder("Photos", writable=False)]
 
-    def listed(asker: Asker) -> Mine:
-        shown = mine if (asker.person, asker.soul) == ("owner-1", "Hana") else []
-        return Mine([(one, Source.OWN) for one in shown], unsure=False)
+    def listed(basis: Basis) -> Mine:
+        assert basis is ASKED
+        return Mine([(one, Source.OWN) for one in mine], unsure=False)
 
-    monkeypatch.setattr(layer_module, "folders_for", listed)
+    monkeypatch.setattr(layer_module, "folders_by", listed)
     return mine
 
 
@@ -49,7 +52,7 @@ async def _sent(last: Any = "hi", **overrides: Any) -> OpenAIChatRequest:
         model="claude-sonnet-4-5", messages=[OpenAIMessage(role="user", content=last)]
     )
     ctx = PipelineContext(identity=SOUL)
-    values = {"agent_id": "Hana", "human_principal_id": "owner-1", "advertised_tools": BOTH}
+    values = {"agent_id": "Hana", "advertised_tools": BOTH, LOCAL_BASIS_KEY: ASKED}
     for key, value in (values | overrides).items():
         ctx[key] = value
     await LocalFoldersLayer().process(request, ctx)
@@ -133,9 +136,8 @@ async def test_only_what_the_offered_tools_can_reach(folders: list[LocalFolderSe
         {"advertised_tools": AdvertisedTools()},
         {"advertised_tools": None},
         {"subagent_run": True},
-        {"human_principal_id": "someone-else"},
-        {"human_principal_id": None},
-        {"identity": AgentIdentity.for_role("Other", "Owner")},
+        {LOCAL_BASIS_KEY: None},  # 不是配對的本人自己的對話：列工具時沒有問
+        {"identity": None},
         {"last": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]},
     ],
 )
@@ -147,13 +149,13 @@ async def test_nothing_is_added(folders: list[LocalFolderSeen], changes: dict[st
 async def test_no_report_or_a_failure_leaves_the_turn_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(layer_module, "folders_for", lambda *_who: None)
+    monkeypatch.setattr(layer_module, "folders_by", lambda _basis: None)
     assert _text(await _sent()) == "hi"
 
-    def broken(*_who: str) -> None:
+    def broken(_basis: Basis) -> None:
         raise OSError("disk")
 
-    monkeypatch.setattr(layer_module, "folders_for", broken)
+    monkeypatch.setattr(layer_module, "folders_by", broken)
     assert _text(await _sent()) == "hi"
 
 
@@ -166,7 +168,7 @@ async def test_in_a_projects_conversation_it_says_whose_each_folder_is(
         (_folder("Art"), Source.PROJECT),
         (_folder("Notes"), Source.OWN),
     ]
-    monkeypatch.setattr(layer_module, "folders_for", lambda _asker: Mine(mine, unsure=False))
+    monkeypatch.setattr(layer_module, "folders_by", lambda _basis: Mine(mine, unsure=False))
     text = _text(await _sent())
     assert layer_module.OF_THE_PROJECT in text
     assert '- "Game" (this project\'s main folder): read and change' in text
@@ -181,7 +183,7 @@ async def test_when_the_projects_folders_are_unknown_it_says_there_may_be_more(
     monkeypatch: pytest.MonkeyPatch, own: bool
 ) -> None:
     listed = [(_folder("Notes"), Source.OWN)] if own else []
-    monkeypatch.setattr(layer_module, "folders_for", lambda _asker: Mine(listed, unsure=True))
+    monkeypatch.setattr(layer_module, "folders_by", lambda _basis: Mine(listed, unsure=True))
     text = _text(await _sent())
     assert ('"Notes"' in text) is own
     assert layer_module.MAY_BE_MORE in text

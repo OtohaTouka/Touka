@@ -2,7 +2,8 @@
 
 放在 ToolLayer 之後：這一輪列得出本機工具、最後一則 user 訊息是人送的文字時，在它的尾端附一小段。
 只有開放名稱、能做什麼、有沒有暫停，不放路徑（ADR-0330）。只在這一次請求、不進歷史
-（REQUEST_TAIL_TAGS）。能不能用照舊在執行時再查；這裡出錯就不附，不讓對話失敗。
+（REQUEST_TAIL_TAGS）。用的是 ToolLayer 列工具時問到的那一份，不再查一次（ADR-0378）。
+能不能用照舊在執行時再查；這裡出錯就不附，不讓對話失敗。
 """
 
 from __future__ import annotations
@@ -16,11 +17,16 @@ from src.middleware.base import ProxyLayer
 from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
 from src.services.hooks.events import last_user_prompt
-from src.services.local_folder_access import Source, can_look, folders_for
+from src.services.local_folder_access import (
+    LOCAL_BASIS_KEY,
+    Basis,
+    Source,
+    can_look,
+    folders_by,
+)
 from src.services.prompt_blocks import LOCAL_FOLDERS, wrap_block
 from src.services.tool_previews import LOCAL_FILES_TOOL
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
-from src.utils.local_bridge_gate import asker_of
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -74,14 +80,16 @@ def _line(folder: LocalFolderSeen, whose: str, may: str) -> str:
 def folders_text(request: Any, ctx: Any) -> str | None:
     """要附的那一段；沒有列本機工具、沒有資料夾可說時回 ``None``."""
     identity, advertised = ctx.get("identity"), ctx.get("advertised_tools")
+    basis = ctx.get(LOCAL_BASIS_KEY)
     if (
         ctx.get("subagent_run")
         or not isinstance(identity, AgentIdentity)
         or not isinstance(advertised, AdvertisedTools)
+        or not isinstance(basis, Basis)
         or last_user_prompt(request) is None
     ):
         return None
-    mine = folders_for(asker_of(ctx, str(ctx.get("human_principal_id") or "")))
+    mine = folders_by(basis)
     listed = [
         (one, source, may)
         for one, source in (mine.folders if mine is not None else [])

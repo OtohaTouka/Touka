@@ -23,7 +23,7 @@ from src.services.isolation.status import isolation_monitor
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_execution import local_availability
-from src.services.local_folder_access import files_state
+from src.services.local_folder_access import LOCAL_BASIS_KEY, Basis, basis_ready, files_state
 from src.services.mission_conversation import (
     BOARD_NOT_READ_NOTE,
     ConversationLookupError,
@@ -64,6 +64,8 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_PROGRAMS_ONLY,
     AVAILABILITY_SEE_HELPER,
     AVAILABILITY_SHARED_SOUL,
+    asker_of,
+    local_files_allowed,
     local_files_availability,
 )
 from src.utils.mcp_request_identity import (
@@ -148,6 +150,28 @@ _NEEDS_A_CHANGE: Final = frozenset(
 )
 
 
+async def _folder_basis(
+    ctx: Any, request_model: str | None, *, incognito: bool, wanted: bool
+) -> Basis | None:
+    """兩個本機工具和 ``<local_folders>`` 共用的一次查詢；資料庫剛好忙就先等一下再問（ADR-0378）。
+
+    只有配對的本人和只屬於他的靈魂的前景對話、小幫手開著、有勾工具才問。其他的（心跳、沒有人
+    在場、子代理、社群）不查也不等。沒有租約照樣問：看檔案不用租約。
+    """
+    pairing = get_local_pairing_store().current()
+    if (
+        incognito
+        or not wanted
+        or pairing is None
+        or not get_local_bridge().online
+        or ctx.get("human_principal_id") != pairing.human_id
+        or not local_files_allowed(ctx, request_model=request_model)
+        or has_another_owner(ctx["identity"], pairing.human_id)
+    ):
+        return None
+    return await basis_ready(asker_of(ctx, pairing.human_id))
+
+
 def _local_tool_state(
     tool_name: str, ctx: Any, request_model: str | None, *, incognito: bool, ticked: bool
 ) -> tuple[bool, str]:
@@ -157,8 +181,9 @@ def _local_tool_state(
     """
     if incognito:
         return False, ""
+    basis = ctx.get(LOCAL_BASIS_KEY)
     if tool_name == LOCAL_TERMINAL_TOOL:
-        state = local_availability(ctx, request_model=request_model)
+        state = local_availability(ctx, request_model=request_model, basis=basis)
         reason = _LOCAL_RUN_REASONS.get(state, "")
         return state == AVAILABILITY_OFFERED, reason if ticked else ""
     state = local_files_availability(
@@ -168,7 +193,7 @@ def _local_tool_state(
         pairing=get_local_pairing_store().current(),
         online=get_local_bridge().online,
         has_other_owner=has_another_owner,
-        folders=files_state,
+        folders=lambda asker: files_state(asker, basis),
     )
     reason = _LOCAL_FILES_REASONS.get(state, "")
     return state == AVAILABILITY_OFFERED, reason if ticked else ""
@@ -320,6 +345,12 @@ class ToolLayer(ProxyLayer):
         active_builtin_schemas = []
         denied_tools: list[dict[str, str]] = []
         builtin_filtered = False
+        ctx[LOCAL_BASIS_KEY] = await _folder_basis(
+            ctx,
+            getattr(request, "model", None),
+            incognito=incognito,
+            wanted=not desired_tools or any(map(selection.selects, _LOCAL_TOOLS)),
+        )
         for schema in () if is_group_round else offered_builtin_schemas(ctx, request):
              tool_name = schema["function"]["name"]
              # G10（ADR-0085）：ask_user 僅互動式（UI 對話）請求注入——心跳/SNS 等自主情境
