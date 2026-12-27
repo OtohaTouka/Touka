@@ -224,6 +224,13 @@ async def test_a_talk_he_has_not_opened_is_not_reported_as_nothing(conversation_
     for said in ("昨天我們聊了什麼", "昨天我們說的鯨魚標本在哪"):
         assert await say(said, here="old") == "", said
         assert NO_TALK in await say(said, here="new"), said
+    await conversation_db.ui("then", "", messages=_talk(
+        "t", YESTERDAY + 19 * HOUR, "晚餐吃了蛋炒飯", "好"))
+    recall_service.after_change("then")
+    for here in ("old", "new"):  # 那天在別段聊過：清單照給；沒找到也只在別段問時才說
+        block = await say("昨天我們說的鯨魚標本在哪", here=here)
+        assert "：晚餐吃了蛋炒飯" in block, here
+        assert ("found nothing" in block) is (here == "new"), here
 
 
 async def test_a_question_that_names_nobody_only_hears_that_nothing_was_found(conversation_db):
@@ -524,12 +531,14 @@ async def test_a_word_not_from_that_day_together_with_the_rest(conversation_db, 
         "t", YESTERDAY + HOUR, "修了廚房水龍頭", "辛苦了"))
     await conversation_db.ui("his", "", messages=_talk(
         "c", YESTERDAY - 60 * 24 * HOUR, *[PUSHED, "又來了"] * 9))
-    remember(conversation_db, "小滿是他養的三花貓", source("his", "c0", PUSHED))
+    noted = "小滿是他養的三花貓" + "，每天早晚要餵藥" * 20
+    remember(conversation_db, noted, source("his", "c0", PUSHED))
     block, notice = await say_and_see("昨天說的小滿在哪")
     places = [block.index(one) for one in (
         "他問的是", "修了廚房水龍頭", "] 小滿把杯子推下桌⏎碎了一地",
         "| 你記下的] 小滿是他養的三花貓", "以前提過「小滿」9 次")]
     assert places == sorted(places)
+    assert f"| 你記下的] {noted[:120]}…\n" in block  # 清單才是主要的：這裡只給一行 120 字
     assert NO_TALK not in block
     note = notice["params"]["note"]
     assert "：2026/12/26 的對話；2026/10/27 #" in note

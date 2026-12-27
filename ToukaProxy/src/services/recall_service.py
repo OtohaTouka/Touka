@@ -187,10 +187,11 @@ async def _find(
     turn = _Turn(index, viewer, shown, now, here, project, near, end)
     during = (when.start, when.end) if when else ANY_TIME
     items, nothing, word = await _look(turn, ask, during)
-    whole, then, notes, often = during if ask and ask.asking else None, None, None, None
+    whole = during if ask and ask.asking else None
+    then, sure, notes, often = None, True, None, None
     if when and not any(during[0] <= one.line.at <= during[1] for one in items):
         # 問的是整段時間，或那段時間沒有對到字：列那段時間
-        then = await _until(end, _then(turn, when))
+        then, sure = await _until(end, _then(turn, when))
         whole = None  # 這時清單才是主要的，別天的只各放一行；他可能記錯日子
         other = ask and await _or_none(end, _look(turn, ask, ANY_TIME), "other days")
         items, nothing, word = other or (items, False, None)
@@ -205,7 +206,7 @@ async def _find(
     rows += [_often_row(often)] if often else []
     # 沒有就說沒有，只在每一段都讀過的時候；找到一半又有變動的也不說
     nothing = nothing and len(rows) == len(then or ())
-    told = _told(when, ask, then, nothing=nothing) if index.complete else None
+    told = _told(when, ask, then, nothing=nothing) if sure and index.complete else None
     if not rows:
         return told, None
     body = blank_control_chars("\n".join(rows))
@@ -225,10 +226,10 @@ async def _find(
 def _told(
     when: When | None, ask: recall_select.Ask | None, then: list[str] | None, *, nothing: bool
 ) -> str | None:
-    """沒有的時候要告訴靈魂的那一句；``nothing``：他問的字哪一天都沒對到，也沒有別的可放."""
+    """知道沒有的時候，要告訴靈魂的那一句；``nothing``：他問的字哪一天都沒對到，也沒有別的可放."""
     if when and when.talk and then == []:
         return _NOT_THEN.format(span=_span(when.start, when.end))
-    asked = when.asks and then is not None if when else ask.asking
+    asked = when.asks if when else ask.asking
     return _NOTHING if nothing and asked else None
 
 
@@ -277,15 +278,16 @@ def _away(talk: Talk, project: str | None) -> int:
     return 0 if project in (None, talk.project_id) else 1 + (talk.project_id is not None)
 
 
-async def _then(turn: _Turn, when: When) -> list[str] | None:
-    """他問的那段時間：有哪幾段對話、每段抽幾句；沒有對話是空的，還沒讀完、不知道有沒有是 None."""
+async def _then(turn: _Turn, when: When) -> tuple[list[str], bool]:
+    """他問的那段時間：有哪幾段對話、每段抽幾句，沒有對話是空的；另外回能不能說「沒有」."""
     during, complete = (when.start, when.end), turn.index.complete
     every = await turn.index.talks_then(during, when.words, turn.now)
     complete = complete and turn.index.complete  # 列的途中才讀完的、正在重寫的，這次沒列到
     usable = {*await recallable_sessions(turn.viewer, [turn.here, *(row[0] for row in every)])}
     talks = [row for row in every if row[0] in usable]
-    if not talks:  # 他正在還沒打開的舊對話裡說：那幾天的話可能就在眼前，也算不知道
-        return [] if complete and turn.here in usable else None
+    sure = complete and turn.here in usable  # 在還沒打開的舊對話裡問：答案可能就在眼前，只是查不到
+    if not talks:
+        return [], sure
     listed = sorted(talks[:DAY_TALKS], key=lambda row: row[2])
     groups = {(SOUL, WOKE): DAY_SAID, (REPLY,): DAY_MORE} if when.yours else {
         (HIM, PASTED, UNSURE): DAY_SAID, (WOKE, REPLY): DAY_MORE,
@@ -314,7 +316,7 @@ async def _then(turn: _Turn, when: When) -> list[str] | None:
     ]
     rows = [head, *await asyncio.to_thread(_then_rows, heads, items)]
     more = len(talks) - len(heads)
-    return [*rows, f"另外 {more} 段沒有列。"] if more else rows
+    return ([*rows, f"另外 {more} 段沒有列。"] if more else rows), sure
 
 
 def _first(words: Collection[str], text: str) -> int:
