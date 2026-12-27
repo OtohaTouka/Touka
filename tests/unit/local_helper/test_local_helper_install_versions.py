@@ -183,6 +183,44 @@ def test_going_back_by_installing_the_version_before(machine: Machine) -> None:
     assert versions.read_pointer(machine.helper) == Pointer(first, second)
 
 
+@pytest.mark.parametrize("damaged", [False, True])
+def test_an_older_version_that_cannot_read_the_records_is_refused(
+    machine: Machine, damaged: bool
+) -> None:
+    """舊版會把整份開放名單當成讀不懂。需要重裝時多半已經壞了，所以壞掉的也要比得出來。"""
+    digest = machine.install("b", state_format=2, version="0.9.2")
+    if damaged:
+        (machine.helper / versions.folder_name(digest) / "touka_local" / "app.py").unlink()
+    before = _states(machine)
+    with pytest.raises(installer.InstallRefused) as refused:
+        machine.install("a", state_format=1, version="0.9.1")
+    assert _states(machine) == before
+    pointer = machine.helper / versions.POINTER_FILE
+    for needed in ("0.9.1", "0.9.2", "要全部重新設定", str(pointer)):
+        assert needed in str(refused.value)
+    # 真的要裝舊的：照訊息說的做就裝得了
+    pointer.unlink()
+    assert machine.install("a", state_format=1, version="0.9.1") == machine.opens()
+
+
+def test_a_version_with_a_newer_format_is_installed(machine: Machine) -> None:
+    machine.install("a", state_format=1)
+    assert machine.install("b", state_format=2) == machine.opens()
+
+
+@pytest.mark.parametrize("broken", [None, b"{}"])
+def test_an_installed_version_that_cannot_be_read_does_not_stop_a_reinstall(
+    machine: Machine, broken: bytes | None
+) -> None:
+    digest = machine.install("b", state_format=2)
+    manifest = machine.helper / versions.folder_name(digest) / versions.MANIFEST_FILE
+    if broken is None:
+        manifest.unlink()
+    else:
+        manifest.write_bytes(broken)
+    assert machine.install("a", state_format=1) == machine.opens()
+
+
 def test_a_damaged_folder_is_replaced(machine: Machine) -> None:
     digest = machine.install("a")
     (machine.helper / versions.folder_name(digest) / "extra.py").write_bytes(b"x")

@@ -116,6 +116,7 @@ from touka_local.view import (
     OPEN_TITLE,
     OPEN_WRITABLE,
     OPEN_WRITABLE_WARNING,
+    NEW_FOLDER_WAITS,
     OPENING_BUSY,
     OPENING_STOPPED_TOO,
     PAIRING_REMINDER,
@@ -1023,6 +1024,8 @@ class MainWindow:
         return False
 
     def _new_exec_folder(self) -> None:
+        if not self._ready_to_open():
+            return
         with self._dialogs.showing():
             parent = filedialog.askdirectory(title="選新資料夾要建在哪裡")
         if parent:
@@ -1033,7 +1036,8 @@ class MainWindow:
             )
 
     def _made_exec_folder(self, parent: str, name: str | None) -> None:
-        if not name:
+        # 先看位置有沒有空再建：不然留下空資料夾，同一個名稱又建不了
+        if not name or not self._ready_to_open():
             return
         try:
             made = self._grants.create_exec_folder(parent, name.strip())
@@ -1043,7 +1047,11 @@ class MainWindow:
         except OSError:
             self._say("這個位置讀不到，沒有建立資料夾。")
             return
-        self._scan_then(made, executable=True, starter=self._ask_starter(made))
+        starter = self._ask_starter(made)
+        if self._service.opening_busy:
+            self._say(NEW_FOLDER_WAITS.format(path=made))
+            return
+        self._scan_then(made, executable=True, starter=starter)
 
     def _scan_then(
         self,

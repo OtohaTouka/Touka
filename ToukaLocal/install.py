@@ -228,6 +228,26 @@ def _next_pointer(before: str, digest: str) -> versions.Pointer:
     return versions.Pointer(digest, old.previous if old.current == digest else old.current)
 
 
+def _refuse_older_records(helper: Path, before: str, package: Package) -> None:
+    """裝了會讀不懂現在紀錄的舊版：停下來。
+
+    只看裝好那一版的清單，不核對它的檔：需要重裝時多半就是檔案壞了。清單讀不到就比不出來，照裝。
+    """
+    try:
+        folder = helper / versions.folder_name(versions.parse_pointer(before.encode()).current)
+        mine = versions.parse_manifest((folder / versions.MANIFEST_FILE).read_bytes())
+    except (versions.VersionUnusable, OSError):
+        return
+    new = versions.parse_manifest(package.files[versions.MANIFEST_FILE])
+    if new.state_format < mine.state_format:
+        msg = (
+            f"{new.version} 讀不懂裝好的 {mine.version} 留下的紀錄，開放過的資料夾要全部重新設定。"
+            f"請改用 {mine.version} 或更新的那一行。真的要裝 {new.version}，"
+            f"先刪掉 {helper / versions.POINTER_FILE} 再裝。"
+        )
+        raise InstallRefused(msg)
+
+
 def install_version(helper: Path, app: Path, package: Package) -> None:
     """放好版本資料夾、寫指標、換上啟動檔。
 
@@ -240,6 +260,7 @@ def install_version(helper: Path, app: Path, package: Package) -> None:
         before = fsops.read_durable_text(file)
     except (FileNotFoundError, UnicodeDecodeError):
         before = None
+    _refuse_older_records(helper, before or "", package)
     try:
         versions.verify(helper, package.digest)
     except versions.VersionUnusable:
