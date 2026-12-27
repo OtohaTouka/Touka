@@ -15,7 +15,7 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const dayOf = (at: unknown) => (typeof at === 'number' && at > 0 && at <= LAST_MS ? formatToTaipeiDate(at) : '');
 
 /**
- * 這一輪系統想起了以前的哪幾則（ADR-0385）：收合一行灰字，點開看日期、哪段對話、靈魂自己記下的、提過幾次。
+ * 這一輪系統想起了以前的哪幾則（ADR-0385）：收合一行灰字，點開看日期、哪段對話、靈魂自己記下的、提過幾次；他問某一段時間時，收合那行寫翻了哪幾天。
  * 只能打開那段對話，不能跳到那一則。參數來自存檔，壞掉的只少那一點。
  */
 export function RecalledNotice({ notice }: { notice: TurnNotice }) {
@@ -27,7 +27,8 @@ export function RecalledNotice({ notice }: { notice: TurnNotice }) {
   const { word, times } = params;
   const often = typeof word === 'string' && typeof times === 'number' ? { word, times } : null;
   const noted = MOST.map(n => params[`noted_${n}`]).filter(at => typeof at === 'number').map(dayOf);
-  if (shown.length === 0 && !often && noted.length === 0) return null;
+  const days = [...new Set([dayOf(params.day_from), dayOf(params.day_to)])].filter(Boolean).join('～');
+  if (shown.length === 0 && !often && noted.length === 0 && !days) return null;
   const [first, last] = [dayOf(params.first), dayOf(params.last)];
   const Arrow = open ? ChevronDown : ChevronRight;
   return (
@@ -40,9 +41,10 @@ export function RecalledNotice({ notice }: { notice: TurnNotice }) {
       >
         <History className="w-3.5 h-3.5 shrink-0" />
         <span className="min-w-0 break-words">
-          {shown.length > 0 ? t('chat.turn_notice.recalled', { count: shown.length })
-            : noted.length > 0 ? t('chat.turn_notice.recalled_noted_only', { count: noted.length })
-              : t('chat.turn_notice.recalled_often_only', often ?? {})}
+          {days ? t('chat.turn_notice.recalled_days', { days })
+            : shown.length > 0 ? t('chat.turn_notice.recalled', { count: shown.length })
+              : noted.length > 0 ? t('chat.turn_notice.recalled_noted_only', { count: noted.length })
+                : t('chat.turn_notice.recalled_often_only', often ?? {})}
         </span>
         <Arrow className="w-3.5 h-3.5 shrink-0" />
       </button>

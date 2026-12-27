@@ -30,7 +30,7 @@ REF = "3fa9c1d2e4b5a697"
 WORD = "supercalifragilistic"  # 最長的一個詞：20 字
 FULL = recalled_notice(
     [Shown(f"s{i}", "很長的名稱" * 4, T0 + i * DAY, REF, "專案" * 10) for i in range(4)],
-    Often(WORD, 9_999_999, T0, T0 + DAY), [T0, T0 + DAY],
+    Often(WORD, 9_999_999, T0, T0 + DAY), [T0, T0 + DAY], (T0, T0 + 6 * DAY),
 )
 NOTE = FULL["params"]["note"]
 
@@ -64,7 +64,8 @@ def test_what_the_longest_notice_says() -> None:
     assert (params["word"], params["times"]) == (WORD, 9_999_999)
     assert (params["first"], params["last"]) == (T0, T0 + DAY)
     assert (params["project_1"], params["noted"], params["noted_2"]) == ("專案" * 10, 2, T0 + DAY)
-    assert FULL["text"] == "💭 想起了 4 則以前說過的話"
+    assert (params["day_from"], params["day_to"]) == (T0, T0 + 6 * DAY)
+    assert FULL["text"] == "💭 翻了 2025/10/09～2025/10/15 的對話"
     assert params["note"] == NOTE == recall_note({"notices": [kept]})
     assert len(NOTE) < MAX_NOTICE_CHARS
     assert "名稱" not in NOTE
@@ -85,6 +86,16 @@ def test_only_what_the_soul_noted() -> None:
     assert noted["text"] == "💭 想起了 1 件自己記下的事"
     assert noted["params"]["note"].endswith("：你記下的 2025/10/09〕")
     assert recall_note({"notices": [stored_notice(noted)]})
+
+
+def test_only_one_day_he_asked_about() -> None:
+    days = recalled_notice([], None, (), (T0, T0 + 1))
+    assert days["text"] == "💭 翻了 2025/10/09 的對話"
+    assert days["params"]["note"].endswith("：2025/10/09 的對話〕")
+    assert recall_note({"notices": [stored_notice(days)]})
+    word = recalled_notice([], Often("小滿", 47, None, None), (), (T0, T0 + 1))
+    assert word["text"] == "💭 翻了 2025/10/09 的對話"
+    assert recall_note({"notices": [stored_notice(word)]})
 
 
 def test_every_word_the_rules_can_pick_fits_the_line() -> None:

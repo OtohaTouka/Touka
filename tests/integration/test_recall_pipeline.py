@@ -169,6 +169,26 @@ async def test_what_he_asks_about_and_what_was_never_said(talks, web):
     assert "> 你還記得" not in third  # 上一次也這樣問過的那一句，不是他要找的
 
 
+async def test_what_was_said_today(talks, web, monkeypatch):
+    """問某一段時間：列那天的對話；他正在問的這一句早就存了，不列也不算；下一輪那一行還在."""
+    monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + 100 * DAY + 1000)
+    asked = "今天我們聊過什麼"
+    assert "have no conversation with him from that time" in await web.ask("new", asked)
+    assert web.notices == []
+    await web.ask(await web.open("new-2"), "鯨魚標本室漏水了")
+    await web.write(await web.open("new-3"), "拖把放在樓梯間")
+    last = await web.ask(await web.open("new-4"), asked)
+    assert "：3 段對話、3 則。" in last  # 第一次問的那一句、漏水、拖把；這一句不算
+    assert "他送的訊息：鯨魚標本室漏水了" in last
+    assert "他送的訊息：拖把放在樓梯間" in last
+    assert last.index(OPENED) < last.index("他問的是 2026-01-17 00:00 到")
+    (notice,) = web.notices
+    assert notice["text"] == "💭 翻了 2026/01/17 的對話"
+    await web.ask("new-4", "真的嗎")
+    before = words(web.sent[-1]["messages"][-2])
+    assert before == f"〔系統當時想起（系統附加，回覆時不要寫這段）：2026/01/17 的對話〕\n\n{REPLY}"
+
+
 async def test_asking_again_in_the_same_conversation(talks, web):
     """第一次沒拿到（這裡是逾時）或回得不對：同一段再問，用同一句或換個說法都拿得到."""
     asked = "你還記得我對蝦子過敏嗎？"

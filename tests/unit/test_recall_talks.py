@@ -317,6 +317,27 @@ async def test_an_opened_talk_never_says_which_soul_replied(talk, mark, who):
     assert [(line.moved, line.who) for line in replies] == [(True, who), (False, who)]
 
 
+@pytest.mark.parametrize("prompt", [
+    "【目前系統時間：2026-12-27 07:00】\n該醒來了", "【脈衝能量補給：07:05】第 2 次\n\n請繼續"])
+@pytest.mark.parametrize(("mark", "who"), [(1, "woke"), (2, "reply")])
+async def test_what_the_soul_said_when_nobody_spoke(talk, mark, who, prompt):
+    """心跳叫醒的那一輪：標「自己醒來時說的」，剪掉以後、只讀那一則來核對時也是；打開的舊對話不算."""
+    talk.say("u1", "a1", "u2", "a2")
+    talk.tree["messages"]["u1"]["content"] = prompt
+    _spread(talk)
+
+    def replies(**more):
+        return [(line.node_id, line.who) for line in _read(talk, mark=mark, **more).lines
+                if line.text.startswith("answer")]
+
+    spoken = "you" if mark == 1 else "reply"
+    assert replies() == [("a1", who), ("a2", spoken)]
+    assert await talk.trim(keep=1)
+    assert replies() == [("a1", who), ("a2", spoken)]
+    assert _read(talk, only=["a1"], mark=mark).lines[0].node_id == "a1"  # 提示只拿來看，不放進來
+    assert replies(only=["a1"])[0] == ("a1", who)
+
+
 async def test_a_turn_where_something_was_recalled_is_marked(conversation_db):
     reply = node("a1", "assistant", "好", T0 + 1, notices=[{"kind": "recalled"}])
     await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", "開始吧", T0), reply))

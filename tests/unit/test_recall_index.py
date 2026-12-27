@@ -10,7 +10,7 @@ import aiosqlite
 import pytest
 from src.services import destructive_ops, recall_index
 from src.services.earlier_messages import Trims
-from src.services.recall_index import PIECE_CHARS, RecallIndex
+from src.services.recall_index import ANY_TIME, PIECE_CHARS, RecallIndex
 from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
 from src.utils import recall_select
 
@@ -20,8 +20,8 @@ from tests.support.session_scope import A
 NEVER_CUT = Trims(0, [])
 
 
-def _line(name, text, *, who=HIM, moved=False):
-    return Line(name, who, text, 1000, "ref", moved, recalled=False)
+def _line(name, text, *, who=HIM, moved=False, at=1000):
+    return Line(name, who, text, at, "ref", moved, recalled=False)
 
 
 class _Talks(dict):
@@ -132,6 +132,35 @@ async def test_mentions_are_counted_by_message(talks, built):
     index = await built()
     ((session_id, times, first, last),) = await index.often("小滿")
     assert (session_id, times, first, last) == ("s", 2, 1000, 1000)
+
+
+async def test_only_what_was_said_during_that_time(talks, built):
+    """限定一段時間：頭尾那一刻都算；時間不明的不在任何一段裡."""
+    talks["s"] = [_line(f"u{at}", f"{ALLERGY}第{at}次", at=at) for at in (0, 10, 20, 30)]
+    index = await built()
+    ask = replace(recall_select.plan(DINNER), asking=True)
+    for during, times in ((ANY_TIME, {0, 10, 20, 30}), ((10, 20), {10, 20})):
+        found, _ = await index.look(ask, lambda _text: False, during=during)
+        assert {hit.piece.order for hit in found.hits} == times
+    assert await index.talks_then((1, 25), ()) == [("s", 2, 10, 20)]
+    assert await index.talks_then((31, 99), ()) == []
+
+
+async def test_a_few_lines_spread_over_the_time(talks, built):
+    """照時間平均取、有那些字的另外取；一則切成好幾塊只取有那個字的那一塊；話少但有那個字的那段在前."""
+    said = [_line(f"u{at}", f"第{at}句", at=at) for at in range(1, 41)]
+    long = _line("long", "雲" * PIECE_CHARS * 2 + "Cat", at=50)
+    talks["a"] = [*said, _line("a1", "回覆", who=SOUL, at=41)]
+    talks["b"] = [long]
+    index = await built()
+    assert [row[0] for row in await index.talks_then(ANY_TIME, ("cat",))] == ["b", "a"]
+    some = await index.some_then(ANY_TIME, ("cat",), "u1", ["a", "b"], [HIM], 8)
+    plain, marked = ([row for row in some if row[5] == has] for has in (0, 1))
+    assert 4 <= len(plain) <= 9
+    assert [row[2] for row in plain] == sorted(row[2] for row in plain)
+    assert (plain[0][1], plain[-1][2] > 30) == ("u2", True)
+    assert [(row[1], row[4][-3:]) for row in marked] == [("long", "Cat")]
+    assert {row[3] for row in some} == {HIM}
 
 
 async def test_his_limit_is_a_candidate_even_when_everything_is_about_shrimp(talks, built):
