@@ -24,7 +24,9 @@ from src.services import recall_service
 from src.services.agent_reset import orchestrator
 from src.services.context_snapshot_service import get_context_snapshot
 from src.services.dispatchers import group
+from src.services.memory_source_resolver import MemorySourceResolver
 from src.services.sns_gateway import SNSGatewayService
+from src.services.stream_buffer_service import stream_buffer_service
 from src.tools import subagent_tools
 from src.utils.async_db import session_service
 from src.utils.recalled_note import Shown, recalled_notice
@@ -45,6 +47,7 @@ from tests.support.recall import (
     threads_down_to,
     tree_of,
 )
+from tests.support.recall import no_notes as no_notes
 from tests.support.recall import recall_on as recall_on
 from tests.support.recall_web import MODEL, OPENED, REPLY, words
 from tests.support.recall_web import web as web
@@ -188,6 +191,89 @@ async def test_his_words_are_known_as_his_when_a_soul_is_shared(talks, web, scop
     assert "不確定誰說的 |" in await web.ask(await web.open("new-3"), DINNER)
 
 
+async def test_what_it_noted_goes_back_only_to_the_one_who_said_it(talks, web, scope_db, no_notes):
+    """來源照產品真的記下的樣子：哪段對話、哪一則，要對得回那一則的送出紀錄."""
+    scope_db.users[1].owned_agents = [A.agent_id]
+    await talks.ui("theirs", "", owner=CO_OWNER.agent_id, messages=EMPTY)
+    await talks.ui("theirs-2", "", owner=CO_OWNER.agent_id, messages=EMPTY)
+    mine, theirs = "他打算十月去看鯨魚標本", "阿芸想把鯨魚標本偷偷賣掉"
+    for sid, who, noted in (("new", HUMAN, mine), ("theirs", CO_OWNER, theirs)):
+        await web.ask(sid, "幫我記一下", who=who)
+        came_from = await MemorySourceResolver().capture(
+            A, web.contexts[-1], session_id=sid, request_id=None
+        )
+        assert came_from is not None
+        no_notes.save_fact(A, noted, source=came_from)
+    his = await web.ask(await web.open("new-2"), "鯨魚標本")
+    assert f"| 你記下的] {mine}" in his
+    assert theirs not in his
+    (notice,) = web.notices
+    assert "鯨魚" not in json.dumps(notice, ensure_ascii=False)  # 灰字只有日期，沒有內容
+    other = await web.ask("theirs-2", "鯨魚標本", who=CO_OWNER)
+    assert f"| 你記下的] {theirs}" in other
+    assert mine not in other
+
+
+async def test_words_another_owner_changed_are_not_his(talks, web, scope_db, no_notes):
+    """另一位擁有者改掉他那一則的字、再叫靈魂回答：這時記下的，不能當成他說的主動放給他."""
+    scope_db.users[1].owned_agents = [A.agent_id]
+    await web.ask("new", "午安")
+    key = f"said-{web.said}"
+    tree = await web.tree("new", CO_OWNER)
+    tree["messages"][key]["content"] = "鯨魚標本後面有一個保險箱"
+    await web.save("new", tree | {"currentId": key}, CO_OWNER)
+    stream_buffer_service._streams.clear()  # 他那一輪的串流緩衝過期以後，別人才能接著用
+    web.said += 1
+    await web.answer("new", key, who=CO_OWNER)
+    came_from = await MemorySourceResolver().capture(
+        A, web.contexts[-1], session_id="new", request_id=None
+    )
+    assert came_from is not None
+    assert came_from.message_id == key
+    no_notes.save_fact(A, "鯨魚標本後面藏著保險箱", source=came_from)
+    block = await web.ask(await web.open("new-2"), "鯨魚標本")
+    assert "不確定誰說的 | #" in block  # 那一則原話照樣放，寫明不確定
+    assert "你記下的" not in block
+    scope_db.users[1].owned_agents = []
+    assert "你記下的] 鯨魚標本後面藏著" in await web.ask(await web.open("new-3"), "鯨魚標本")
+
+
+async def test_he_asks_from_inside_a_project(talks, web):
+    """網頁送的是這段對話綁的專案：同專案的在前，別的專案寫明名稱."""
+    for key, name in (("a", "甲站"), ("b", "乙站")):
+        await talks.execute(
+            "INSERT INTO projects (id, name, root_path, updatedAt, owner_user_id) "
+            "VALUES (?, ?, 'x', 1, ?)", (key, name, ME))
+        await web.save(await web.open(f"in-{key}"), tree_of(
+            node("u1", "user", f"部署腳本的事，{name}要先登入", T0)))
+        await talks.execute(
+            "UPDATE user_sessions SET project_id = ? WHERE id = ?", (key, f"in-{key}"))
+    last = await web.ask("new", "部署腳本跑不動", project_id="b")
+    assert last.index("乙站要先登入") < last.index("| 另一個專案「甲站」的對話「")
+    assert "專案「乙站」" not in last
+    (notice,) = web.notices
+    assert [notice["params"][f"project_{n}"] for n in (1, 2)] == ["乙站", "甲站"]
+
+
+@pytest.mark.parametrize("who", [CO_OWNER, ADMIN], ids=["another owner", "an administrator"])
+async def test_a_project_he_cannot_see_is_never_named(talks, web, scope_db, who):
+    """別人把他的對話存進自己的專案（他看不到那個專案）：想起那段話時不能寫出專案名稱."""
+    scope_db.users[1].owned_agents = [A.agent_id]
+    await talks.execute(
+        "INSERT INTO projects (id, name, root_path, updatedAt, owner_user_id) "
+        "VALUES ('p', '別人的計畫', 'x', 1, ?)", (who.agent_id,))
+    await web.save("old", tree_of(node("u1", "user", "部署腳本要先登入", T0)))
+    saved = await ui_save("old", who, project_id="p")
+    assert saved.persistence.status == "saved"
+    await settle()
+    assert await ui_sessions.list_projects(HUMAN) == []
+    last = await web.ask("new", "部署腳本跑不動")
+    assert "部署腳本要先登入" in last
+    assert "專案「" not in last
+    assert "別人的計畫" not in web.heard
+    assert web.notices[0]["params"]["project_1"] == ""
+
+
 # --- 不會放的地方 ---
 
 
@@ -243,7 +329,7 @@ class _Channel:
 
 
 async def _social(web: Web) -> str:
-    """寫進家裡的社群訊息：她看得到家，但外人那一句不去找他以前說過的話."""
+    """寫進家裡的社群訊息：靈魂看得到家，但外人那一句不去找他以前說過的話."""
     assert await session_service.set_home("new", A, is_home=True)
     gateway = SNSGatewayService()
     gateway.context = dict(app.state.context)
