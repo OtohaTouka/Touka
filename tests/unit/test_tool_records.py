@@ -460,6 +460,9 @@ def test_what_he_changed_in_a_reply_goes_to_nobody():
     told = "\n".join(_dialogue_lines([asked, changed]))
     assert "綠色的" in told
     assert "藍色的" not in told
+    noted = annotate_history([asked, {**changed, "steps": [_full_step(0)]}])[1]["content"]
+    assert noted.endswith("綠色的")  # 要加標註的那則會重組文字，走另一條路
+    assert "藍色的" not in noted
 
 
 def test_the_summarizer_does_not_see_fake_markers_in_list_content():
