@@ -86,7 +86,7 @@ tests/
 | `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡 |
 | `unit/test_local_run_gate_security.py` | ADR-0353 PR 6a：誰能用的每一個條件一次改一個；嚴格查帳號：讀不到、還原中、停權、降級都不能跑 |
 | `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束；PR 7-0：四種私鑰跨段、跨頁、比一頁長、標記切成一半、兩把接在同一行都遮 |
-| `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點 |
+| `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點；ADR-0378：資料庫剛好忙時，列工具與附名單只問一次、先等一下，別種回合不查也不等，執行時重新問（真的資料庫與鎖） |
 | `unit/test_attended_review_execution_security.py` | 從執行器走到審查員（真的串流、假模型）：看不到助理文字、工具結果與 @ 檔案內容；審查期間插話跳卡、那一輪結束不執行；拒絕或關掉核准卡之後改用原本的標準（逾時與停止不算） |
 | `unit/test_owner_message_security.py` | 「算不算你說的」的純判斷（ADR-0357）：每個條件各缺一個都不算、空的世代記號永遠不相符；守衛：紀錄表只有自己的模組碰、狀態與紀錄只從開始一輪進來、沒有改寫紀錄的 SQL |
 | `unit/test_sent_messages_security.py` | 送出紀錄與專案世代（真的沙盒資料庫）：網頁沒標、別人存的、重啟過、一次新增太多則都不寫；改過的字、把舊話搬到最後、刪掉較新那則都不算；編輯要是你自己沒被動過的那則；換資料夾、刪掉重建、搬到別的專案；四種刪除一起刪紀錄；樹裡的 `id` 借用別則時整棵不認；還原失效（舊備份、空的專案編號、動過手腳的表、欄位、檢視表與觸發器、記號沒換到） |
@@ -450,7 +450,7 @@ tests/
 | `unit/test_local_folder_recheck_security.py` | ADR-0378：專案少了電腦資料夾、對話搬走時馬上收回與停掉；查不到的不停、背景再看；誰能把對話搬進去；小幫手收回時專案一起拿掉；每個會改變「誰能用」的寫入都有登記 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
-| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的、不放路徑、名稱當資料 |
+| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料 |
 | `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
