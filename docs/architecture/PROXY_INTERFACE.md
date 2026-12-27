@@ -668,7 +668,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 前端：重置卡收到 `SYSTEM_BACKUP_FAILED` 時顯示「系統快照沒有做成，所以這次重置沒有執行，什麼都沒刪。你的操作沒有錯…」（`settings.agent_reset.backup_failed`）；刪除靈魂被擋時 toast 顯示 `error.soul.memory_not_reset` 的引導。
 - OpenAPI 不變（端點與模型都沒改）。
 
-## 自動想起以前的對話 `<recalled>`（2026-12-27，ADR-0383；預設開著）
+## 自動想起以前的對話 `<recalled>`（2026-12-27，ADR-0385；預設開著）
 
 他送出一則時，SoulLayer 在組好人格與前情之後，把以前相關的幾則接在最後一則 user 尾端（`services/recall_service.bring_up`），後面才接 `<continuity>`。只在這次送出的請求裡：不寫回對話樹，下一輪沒有。快取斷點在它前面。
 

@@ -2397,7 +2397,7 @@
    "output": "〔系統［系統當時想起"
   }
  ],
- "_recalled_note": "ADR-0383「系統當時想起」那一行：[存著的值, 樣子對不對]；後端 recall_note 與前端 recalledNote 都只核對樣子，不對就不加",
+ "_recalled_note": "ADR-0385「系統當時想起」那一行：[存著的值, 樣子對不對]；後端 recall_note 與前端 recalledNote 都只核對樣子，不對就不加",
  "recalled": [
   ["〔系統當時想起（系統附加，回覆時不要寫這段）：2026/09/12 #3fa9c1d2e4b5a697〕", true],
   ["〔系統當時想起（系統附加，回覆時不要寫這段）：日期不明 #3fa9c1d2e4b5a697〕", true],

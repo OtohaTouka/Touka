@@ -53,7 +53,7 @@ async function prepareAccount(sandboxRoot: string): Promise<string[]> {
   process.env[ENV_PASSWORD] = password;
   const token = await adminLogin();
   await createSoul(token);
-  // 自動想起平常是開的（ADR-0383）；別的案例要逐字核對送出去的內容，沙盒先關，recall.spec.ts 自己打開
+  // 自動想起平常是開的（ADR-0385）；別的案例要逐字核對送出去的內容，沙盒先關，recall.spec.ts 自己打開
   await setSlidingWindow(token, { recall_enabled: false });
   return [initial, password];
 }

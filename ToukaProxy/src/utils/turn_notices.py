@@ -69,7 +69,7 @@ NOTICE_AUTO_CONTINUED = "auto_continued"  # 寫到輸出上限，自動接著寫
 NOTICE_REVIEWER_STOPPED = "reviewer_stopped"  # 照離開許可做事時審查員擋太多次，先收尾（ADR-0374）
 NOTICE_RECORD_NOT_KEPT = "record_not_kept"  # 完整紀錄可能沒有存齊（ADR-0382）；整回合的提示
 RECORD_NOT_KEPT_TEXT = "⚠️ 這一輪的完整工具紀錄可能沒有存齊，之後可能查不到全部內容。"
-NOTICE_RECALLED = "recalled"  # 這一輪想起了以前的對話（ADR-0383）
+NOTICE_RECALLED = "recalled"  # 這一輪想起了以前的對話（ADR-0385）
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,

@@ -556,7 +556,7 @@ async def import_settings(
 
 
 async def _sliding_window_view(config: SlidingWindowConfig) -> dict[str, Any]:
-    """給設定頁的：設定，加上自動想起現在真正的狀態（沒選過照預設）與這台能不能用（ADR-0383）."""
+    """給設定頁的：設定，加上自動想起現在真正的狀態（沒選過照預設）與這台能不能用（ADR-0385）."""
     now = {"recall_enabled": recall_enabled(), "recall_unavailable": not await usable()}
     return config.model_dump(exclude_none=True) | now
 
@@ -576,7 +576,7 @@ async def update_sliding_window_config(
 ) -> dict[str, Any]:
     """更新滑動視窗設定（僅限 admin）。"""
     try:
-        if payload.recall_enabled is None:  # 舊分頁不認得這一欄：留著他選過的（ADR-0383）
+        if payload.recall_enabled is None:  # 舊分頁不認得這一欄：留著他選過的（ADR-0385）
             payload = payload.model_copy(update={"recall_enabled": recall_choice()})
         base = resource_manager.get_base_path()
         config_path = Path(base) / "config" / _SW_CONFIG_FILE

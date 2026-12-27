@@ -17,7 +17,7 @@ const DEFAULT_CONFIG: SlidingWindowConfig = {
     prelude_max_tokens: 4000,
 };
 
-/** 自動想起現在的狀態（ADR-0383）；讀不到設定時不知道是開還是關，enabled 沒有值。 */
+/** 自動想起現在的狀態（ADR-0385）；讀不到設定時不知道是開還是關，enabled 沒有值。 */
 interface RecallState { enabled?: boolean; unavailable: boolean }
 
 /**

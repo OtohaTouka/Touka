@@ -146,7 +146,7 @@ function isKind(value: unknown): value is TurnNoticeKind {
  * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
  * - grants：審查員記下或取消的授權；
  * - dividers：較早的內容已整理（分隔線）；
- * - recalled：這一輪想起了以前的話（ADR-0383），灰字；
+ * - recalled：這一輪想起了以前的話（ADR-0385），灰字；
  * - warnings：整回合的警告。
  */
 export function splitNotices(

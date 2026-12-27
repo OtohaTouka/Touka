@@ -92,7 +92,7 @@ export function SlidingWindowTab() {
                     />
                 </div>
 
-                {/* 自動想起（ADR-0383）：放在下面那個會變灰的區塊外面，滑動視窗沒開也能改 */}
+                {/* 自動想起（ADR-0385）：放在下面那個會變灰的區塊外面，滑動視窗沒開也能改 */}
                 <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
                     <div className="min-w-0 space-y-0.5">
                         <p className="text-sm font-medium text-foreground">{t("settings.sliding_window_tab.recall_label")}</p>

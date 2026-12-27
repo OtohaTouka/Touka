@@ -65,7 +65,7 @@ const neutralizedInterjections = (items?: Interjection[]) => (Array.isArray(item
  *  被停止或出錯的再加一行記號（ADR-0318）。toolRecords 開著時，助理節點存下的工具步驟依視窗寫成紀錄
  *  放在原本文字前面（ADR-0319；群聊不開）；每一則的假紀錄標記都換掉，只有系統組的那段是真的。
  *  舊回覆裡混進來的日誌行先拿掉；小提示（notices）只有「系統當時想起」那一行會送，接在工具紀錄前面，
- *  沒有文字也沒有工具紀錄的那則不加（ADR-0322 PR 2b、ADR-0383）。 */
+ *  沒有文字也沒有工具紀錄的那則不加（ADR-0322 PR 2b、ADR-0385）。 */
 export function buildApiHistory<R extends string>(
   linear: {
     id: string; role: R; content: string; attachment?: ChatAttachment; interjections?: Interjection[];

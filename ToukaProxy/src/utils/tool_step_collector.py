@@ -249,7 +249,7 @@ class ToolStepCollector:
         return fields
 
     def did_something(self) -> bool:
-        """除了「系統當時想起」（ADR-0383）以外有沒有要存的；只有它的回覆算什麼都沒說."""
+        """除了「系統當時想起」（ADR-0385）以外有沒有要存的；只有它的回覆算什麼都沒說."""
         fields = self.node_fields()
         said = [one for one in fields.pop(NOTICES_FIELD, ()) if one["kind"] != NOTICE_RECALLED]
         return bool(said or fields)

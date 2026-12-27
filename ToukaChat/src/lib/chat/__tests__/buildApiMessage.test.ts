@@ -104,7 +104,7 @@ describe("buildApiHistory turn-end notes", () => {
   );
 });
 
-describe("buildApiHistory and what was brought up (ADR-0383)", () => {
+describe("buildApiHistory and what was brought up (ADR-0385)", () => {
   const note = "〔系統當時想起（系統附加，回覆時不要寫這段）：2026/09/12 #3fa9c1d2e4b5a697〕";
   const reply = (notices: unknown) => ({ id: "a", role: "assistant" as const, content: "x", notices });
 

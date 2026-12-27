@@ -147,7 +147,7 @@ describe('SlidingWindowTab P2 feedback (F4/F7/F8)', () => {
     });
 });
 
-describe('SlidingWindowTab 自動想起（ADR-0383）', () => {
+describe('SlidingWindowTab 自動想起（ADR-0385）', () => {
     const recallSwitch = () => screen.getByRole('switch', { name: '自動想起以前的對話' });
     const save = () => fireEvent.click(screen.getByRole('button', { name: /儲存設定/ }));
 

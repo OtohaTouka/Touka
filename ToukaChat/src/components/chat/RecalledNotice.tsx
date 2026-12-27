@@ -15,7 +15,7 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const dayOf = (at: unknown) => (typeof at === 'number' && at > 0 && at <= LAST_MS ? formatToTaipeiDate(at) : '');
 
 /**
- * 這一輪系統想起了以前的哪幾則（ADR-0383）：收合一行灰字，點開看日期、哪段對話、提過幾次。
+ * 這一輪系統想起了以前的哪幾則（ADR-0385）：收合一行灰字，點開看日期、哪段對話、提過幾次。
  * 只能打開那段對話，不能跳到那一則。參數來自存檔，壞掉的只少那一點。
  */
 export function RecalledNotice({ notice }: { notice: TurnNotice }) {

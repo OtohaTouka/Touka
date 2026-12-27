@@ -30,7 +30,7 @@ const SPACE_RUN_RE = new RegExp(`[${SPACE_CLASS}]+`, 'gu');
 const SPACE_CHAR_RE = new RegExp(`^[${SPACE_CLASS}]$`, 'u');
 // 假標記與時間尾註用逐字掃描，不用「…[字元集]*…」的正規式：V8 遇到幾百萬字的空白或長行會爆堆疊（RangeError）
 const MARK_OPEN = '〔';
-const MARK_WORDS = ['工具紀錄', '系統當時想起']; // 後者是 recalledNote.ts 那一行的開頭（ADR-0383）
+const MARK_WORDS = ['工具紀錄', '系統當時想起']; // 後者是 recalledNote.ts 那一行的開頭（ADR-0385）
 const FULLWIDTH: Record<string, string> = { '<': '＜', '>': '＞', '〔': '［', '〕': '］' };
 
 // 後端 utils/secrets.py 的同一組樣式（pytest 核對樣式本體與旗標；編譯目標不支援 s 旗標，

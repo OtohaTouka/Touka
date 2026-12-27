@@ -6,7 +6,7 @@ import { modelCalls, resetRecorders } from "./lib/control";
 import type { ModelCall } from "./lib/fake_model";
 import { clickChatInList, composer, loginInBrowser, newChatWith, openChat, openSideMenu, renameChat, sendMessage, shot } from "./lib/ui";
 
-// 自動想起以前的對話（ADR-0383）：送出去的請求裡有那一則、回覆下面有灰字、按得到那段對話；
+// 自動想起以前的對話（ADR-0385）：送出去的請求裡有那一則、回覆下面有灰字、按得到那段對話；
 // 沙盒預設關（global-setup.ts），這裡從設定頁打開，也順便驗那個開關。
 const SOUL = "RecallSoul";
 const SAID = "我對蝦子過敏，吃了會喘不過氣";

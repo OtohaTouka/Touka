@@ -175,7 +175,7 @@ permission_repair = importlib.import_module("src.utils.permission_repair")
 auth_service_module = importlib.import_module("src.services.auth_service")
 # 每段對話一把鎖：autouse fixture 每個測試前清掉。
 async_db_module = importlib.import_module("src.utils.async_db")
-# 自動想起的預設（ADR-0383）：autouse fixture 每個測試都當成關著。
+# 自動想起的預設（ADR-0385）：autouse fixture 每個測試都當成關著。
 sliding_window_config = importlib.import_module("src.services.sliding_window_config")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")

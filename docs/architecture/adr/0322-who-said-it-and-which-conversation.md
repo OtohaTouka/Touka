@@ -7,7 +7,7 @@
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 87 項回「全部照建議」：SNS 頻道與群聊照舊帶家對話原文並加說明；群聊 PR 合併前小量試真模型）
 - 相關：[ADR-0245](0245-model-layer-stage-2a.md)（群聊成員只限靈魂）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊分組、保留系統加的說明）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（停止、出錯的記號）、[ADR-0319](0319-tool-records-carried-into-next-turn.md)（工具紀錄的防偽做法）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（審查員只看人類原話）
 - 修訂：[ADR-0305](0305-soul-prelude-mainline.md)（決定 6 的「群聊｜帶｜照舊帶」：照舊帶，另加說明，PR 1）、[ADR-0139](0139-harness-context-block.md)（群聊回合不注入 `<harness_context>`，PR 1）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（出錯記號用到心跳與 SNS，新增「沒有送到」記號，PR 2a；不經網頁的停止也記 `generationStopped`、子代理不再特別略過日誌行，PR 2b）、[ADR-0319](0319-tool-records-carried-into-next-turn.md)（照抄紀錄與工具幻覺的警告改成小提示，PR 2b）；[ADR-0308](0308-ask-user-timeout-stops-the-turn.md) 那段說明照舊留在回覆文字裡（PR 2b 確認不改）、[ADR-0146](0146-tool-round-budget.md)（心跳寫第幾個脈衝，PR 3）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（`<continuity>` 多對話種類與心跳叫醒，PR 3）
-- 被修訂：2026-12-27 決定 1、9：自動想起的舊話由系統在每一行寫明誰說的、哪段對話；小提示多一種 `recalled`（這一輪想起了以前的話），它帶的那一行會送給模型，是唯一的例外（by [ADR-0383](0383-recall-past-talks.md)）；2026-11-19 已知限制更正：群聊成員不再收到工具清單與工具相關區塊、多一段精簡 `<continuity>`；API 群聊成員失敗改送出錯記號，網頁本來就不會（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 1）；2026-11-19 決定 7 心跳不再切段，整個脈衝存一則（by ADR-0323 PR 2）；2026-11-19 更正 IDE 歷史的說法，補記非串流與子代理拒答已處理（by ADR-0323 PR 4）；2026-12-25 第 8 節：長回覆分成幾則送，只送到一部分、或太長被省略也算沒送到，文字改成「沒有完整送到」（by [ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md) 的 2026-12-25 修訂）
+- 被修訂：2026-12-27 決定 1、9：自動想起的舊話由系統在每一行寫明誰說的、哪段對話；小提示多一種 `recalled`（這一輪想起了以前的話），它帶的那一行會送給模型，是唯一的例外（by [ADR-0385](0385-recall-past-talks.md)）；2026-11-19 已知限制更正：群聊成員不再收到工具清單與工具相關區塊、多一段精簡 `<continuity>`；API 群聊成員失敗改送出錯記號，網頁本來就不會（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 1）；2026-11-19 決定 7 心跳不再切段，整個脈衝存一則（by ADR-0323 PR 2）；2026-11-19 更正 IDE 歷史的說法，補記非串流與子代理拒答已處理（by ADR-0323 PR 4）；2026-12-25 第 8 節：長回覆分成幾則送，只送到一部分、或太長被省略也算沒送到，文字改成「沒有完整送到」（by [ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md) 的 2026-12-25 修訂）
 - 影響範圍：PR 3：`ToukaProxy/src/services/continuity_service.py`、`utils/sns_sender.py`（新）、`models/sns.py`、`adapters/discord_bot.py`、`adapters/telegram_bot.py`、`services/sns_gateway.py`、`services/prompt_blocks.py`、`services/dialogue_summarizer.py`、`routers/heartbeat.py`、`ToukaHeartbeat/schedule_service.py`、`proxy_client.py`、`awaken.py`、`openapi.json`、`ToukaChat/src/types/api.ts`。PR 2b：`ToukaProxy/src/utils/turn_notices.py`（新）、`services/tool_executor.py`、`handlers/react_core.py`、`handlers/adapters/`（`MidLoopAction`）、`utils/tool_step_collector.py`、`utils/interjection_notes.py`、`utils/history_manager.py`、`routers/heartbeat.py`、`services/sns_gateway.py`、`services/dispatcher.py`、前端 `lib/chat/turnNotices.ts`（新）、`components/chat/TurnNoticeList.tsx`（新）、`stream_tree.ts`、`connections.ts`、`buildApiMessage.ts`、翻譯檔、`ToukaIDE/src/providers/ChatViewProvider.ts`、`ToukaIDE/src/webview/main.js`。PR 2a：`routers/heartbeat.py`、`services/sns_gateway.py`、`utils/interjection_notes.py`、前端 `lib/chat/turnNotes.ts`、`lib/chat/buildApiMessage.ts`、`lib/tree_history.ts`、`components/chat/DeliveryFailedNotice.tsx`（新）、`MessageItem.tsx`、翻譯檔。PR 1：`ToukaProxy/src/utils/group_member_view.py`（新）、`services/dispatchers/group.py`、`services/group_router.py`、`utils/user_intent.py`、`services/soul_service.py`（`_neutralize_history`）、`adapters/content_normalize.py`（`merge_adjacent_users`）、`handlers/react_core.py`、`models/context.py`、`middleware/layers/tool.py`
 
 ## 背景
@@ -34,7 +34,7 @@
 - 只對請求原本的訊息與這一輪已說過的人做，在套靈魂與 `inject_mainline` 之前：家原文、前情不參與切段。網頁、IDE、SNS 群聊都走這條路，前端不改。
 - 為什麼放 user 那側、不用 `name` 欄位：前端不送 `name`，各家轉接器也不一定保留；而 assistant 那側就是「自己說的」，換成 user 那側並寫明是誰、是資料，才說得清楚。用固定的開頭與結尾行、不新增區塊標籤：不動 ADR-0316 的區塊分組與快取斷點。
 
-- 〔2026-12-27 補充，ADR-0383〕一對一對話多一種「別處的話」：自動想起的舊話。同樣放在 user 那側、寫明是資料，誰說的照送出紀錄（他送的訊息、他貼的、不確定誰說的、你說的），不看文字內容。群聊與 SNS 不會自動想起。
+- 〔2026-12-27 補充，ADR-0385〕一對一對話多一種「別處的話」：自動想起的舊話。同樣放在 user 那側、寫明是資料，誰說的照送出紀錄（他送的訊息、他貼的、不確定誰說的、你說的），不看文字內容。群聊與 SNS 不會自動想起。
 
 ### 2. 防偽
 
@@ -105,7 +105,7 @@
 - 工具例外的原文先經 `sanitize_error_text` 才放進小提示（會被存下、畫面看得到）。
 - 不經網頁的路徑（心跳、SNS、VS Code 擴充與 API）按停止時 `react_core` 不丟例外：收集器看到中斷的小提示就在節點標 `generationStopped`，下一輪由 ADR-0318 的記號告訴模型。計畫寫的是另外讀停止狀態，改成看串流裡的中斷小提示，判斷只在一個地方。
 - 非串流請求收集片段時略過小提示，回覆的外殼只從模型的片段取。
-- 小提示不送給模型：組歷史時不讀 `notices`。〔2026-12-27 補充，ADR-0383〕自動想起會看以前那一輪有沒有「想起了」這種小提示（有的話，那一輪靈魂說的話分數減半），只看種類、不讀內容。這種小提示（`recalled`）是**唯一的例外**：它帶的 `note` 是後端組好的一行（只有日期與編號，或提過幾次），組歷史時核對過樣子才接在那則回覆前面。它在第一個字之前就送出，所以一則回覆只有它時不算「只有小提示也存」，照舊不存；畫面另外顯示成灰字，不進警告區。SNS 只送模型寫的文字，工具名稱、執行時間與工具例外原文不再送到外部平台（SECURITY.md 記一筆）。
+- 小提示不送給模型：組歷史時不讀 `notices`。〔2026-12-27 補充，ADR-0385〕自動想起會看以前那一輪有沒有「想起了」這種小提示（有的話，那一輪靈魂說的話分數減半），只看種類、不讀內容。這種小提示（`recalled`）是**唯一的例外**：它帶的 `note` 是後端組好的一行（只有日期與編號，或提過幾次），組歷史時核對過樣子才接在那則回覆前面。它在第一個字之前就送出，所以一則回覆只有它時不算「只有小提示也存」，照舊不存；畫面另外顯示成灰字，不進警告區。SNS 只送模型寫的文字，工具名稱、執行時間與工具例外原文不再送到外部平台（SECURITY.md 記一筆）。
 - 不改的：AI 問使用者問題沒等到回答時的那段說明（`utils/ask_user_stop.py`，ADR-0308）照舊留在回覆文字裡：問題與選項不會帶到下一輪，還有「回答前不得代為決定」這條限制。
 - 子代理只收文字片段，事件不會擠掉它的結論，所以不再特別略過（ADR-0318 原本略過的是日誌文字）。代價是主代理收到的結果裡不再有拒答、安全過濾、工具幻覺那幾句警告（見已知限制）。
 
