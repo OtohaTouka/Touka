@@ -194,7 +194,7 @@ test("別的專案說過的、靈魂自己記下的：請求裡寫明是哪個�
   const at = 1_789_200_000_000; // 2026/9/12
   await setSlidingWindow(token, { recall_enabled: true });
   await createProject(token, "recall-project", "甲站");
-  await createChat(token, { id: "recall-in-project", title: talk, agentId: SOUL, projectId: "recall-project", updatedAt: 1_980_000_000_000,
+  await createChat(token, { id: "recall-in-project", title: talk, agentId: SOUL, projectId: "recall-project", updatedAt: Date.now(),
     messages: { currentId: "u1", messages: { u1: { id: "u1", parentId: null, childrenIds: [], role: "user", content: said, timestamp: at } } } });
   await loginInBrowser(page);
 
