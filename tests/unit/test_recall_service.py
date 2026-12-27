@@ -100,6 +100,7 @@ async def test_a_full_disk_drops_that_index_only(conversation_db, monkeypatch):
     recall_service.after_change("s")
     await settle()
     assert not recall_service._indexes
+    assert not recall_service._unclosed
     assert index._db is None
     assert ALLERGY in await say(DINNER)
 
@@ -388,6 +389,7 @@ async def test_no_copy_of_his_words_is_kept_once_it_cannot_be_used(
     recall_service.after_change("another")
     await settle()
     assert not recall_service._indexes
+    assert not recall_service._unclosed
     assert index._db is None
 
 
@@ -401,6 +403,8 @@ async def test_startup_builds_the_newest_and_the_oldest_leaves_first(conversatio
     recall_service._index_for(A, "new")
     kept = [person for _, person in recall_service._indexes]
     assert kept == ["p1", "p0", "new"]
+    await settle()
+    assert recall_service._unclosed == {*recall_service._indexes.values()}
 
 
 async def test_stopping_leaves_no_connection_open(conversation_db, monkeypatch):
@@ -416,6 +420,39 @@ async def test_stopping_leaves_no_connection_open(conversation_db, monkeypatch):
     await cancel_all_background_tasks()
     await recall_service.close_all()
     await threads_down_to(before)
+
+
+@pytest.mark.parametrize("closing", ["waiting", "not started"])
+async def test_the_one_still_waiting_to_be_closed_is_closed_too(
+    conversation_db, monkeypatch, closing
+):
+    """剛被擠掉、等著重讀寫完才關的那一份：關機把那個「關」取消了，它也不在表裡了."""
+    await conversation_db.ui("s", "", messages=allergic())
+    before, reading = connection_threads(), asyncio.Event()
+    assert await say(DINNER)
+    index = the_index()
+
+    async def stuck(*_, **__):
+        reading.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(recall_index, "read_talk", stuck)
+    monkeypatch.setattr(recall_service, "MAX_INDEXES", 1)
+    recall_service.after_change("s")
+    await reading.wait()
+    recall_service._index_for(A, "somebody else")
+    assert index not in recall_service._indexes.values()
+    if closing == "waiting":
+        await asyncio.sleep(0.05)
+    await cancel_all_background_tasks()
+    await recall_service.close_all()
+    try:
+        assert index._db is None
+        assert not recall_service._unclosed
+        await threads_down_to(before)
+    finally:
+        if index._db is not None:  # 沒關到：自己關，測試才結束得了
+            await index._db.close()
 
 
 async def test_twenty_messages_at_once_build_it_once(conversation_db, monkeypatch):
@@ -478,6 +515,7 @@ async def test_a_reset_while_it_is_being_built_throws_that_one_away(
     assert await say(DINNER) == ""
     assert the_index() is not early
     assert early._db is None
+    assert recall_service._unclosed == {the_index()}
 
 
 async def test_nothing_is_built_while_a_reset_is_running(conversation_db):

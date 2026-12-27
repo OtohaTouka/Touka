@@ -12,7 +12,7 @@ from src.services.recall_index import PIECE_CHARS, RecallIndex
 from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
 from src.utils import recall_select
 
-from tests.support.recall import ALLERGY, DINNER, ME
+from tests.support.recall import ALLERGY, DINNER, ME, connection_threads, threads_down_to
 from tests.support.session_scope import A
 
 
@@ -188,6 +188,25 @@ async def test_closing_waits_for_what_is_being_written(talks, built, monkeypatch
     await writing
     await closing
     assert index._db is None
+
+
+async def test_closed_before_it_was_open_leaves_no_connection(talks):
+    """剛開始建就被關掉（換靈魂、關機）：晚一步連上的那一條也要關，不然程式結束不了."""
+    talks["s"] = [_line("u1", ALLERGY)]
+    before = connection_threads()
+    index = RecallIndex(A, ME, 0)
+    building = asyncio.create_task(index.build())
+    await asyncio.sleep(0)
+    assert index._db is None  # 還沒連上
+    await index.close()
+    await building
+    try:
+        assert index._db is None
+        assert not index.ready
+        await threads_down_to(before)
+    finally:
+        if index._db is not None:  # 沒關到：自己關，測試才結束得了
+            await index._db.close()
 
 
 async def test_closed_means_nothing_is_found(talks, built):

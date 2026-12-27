@@ -68,6 +68,7 @@ _WHO: Final = {HIM: "他送的訊息", PASTED: "他貼的", UNSURE: "不確定�
 _NOT_IN_NAMES: Final = re.compile(r"[「」〔〕|\[\]#]")  # 標頭用的符號：名稱裡有就能偽造標頭
 
 _indexes: dict[tuple[str, str], RecallIndex] = {}  # 最近用的排最後
+_unclosed: set[RecallIndex] = set()  # 開過、還沒關完的：不在上面那張表、正在等著關的也算
 
 
 class _Item(NamedTuple):
@@ -255,16 +256,22 @@ def _index_for(soul: AgentIdentity, person: str) -> RecallIndex | None:
     index = _indexes.pop(key, None)
     if index is None or index.stale:
         if index is not None:
-            spawn_logged(index.close(), name="recall-close")
+            spawn_logged(_close(index), name="recall-close")
         since = destructive_ops.generation(soul)
         if since is None:
             return None
         index = RecallIndex(soul, person, since)
+        _unclosed.add(index)
         _in_background(index, index.build())
     _indexes[key] = index
     while len(_indexes) > MAX_INDEXES:
-        spawn_logged(_indexes.pop(next(iter(_indexes))).close(), name="recall-close")
+        spawn_logged(_close(_indexes.pop(next(iter(_indexes)))), name="recall-close")
     return index
+
+
+async def _close(index: RecallIndex) -> None:
+    await index.close()
+    _unclosed.discard(index)
 
 
 def _in_background(index: RecallIndex, work: Coroutine[Any, Any, None]) -> None:
@@ -276,7 +283,7 @@ def _in_background(index: RecallIndex, work: Coroutine[Any, Any, None]) -> None:
         except Exception:
             for key in [key for key, one in _indexes.items() if one is index]:
                 del _indexes[key]
-            await index.close()
+            await _close(index)
             raise
 
     spawn_logged(run(), name=f"recall:{index.soul.agent_id}")
@@ -292,7 +299,7 @@ def after_change(session_id: str) -> None:
         if enabled and not index.stale:
             _in_background(index, index.refresh(session_id))
         else:
-            spawn_logged(_indexes.pop(key).close(), name="recall-close")
+            spawn_logged(_close(_indexes.pop(key)), name="recall-close")
 
 
 async def build_at_start() -> None:
@@ -311,6 +318,7 @@ async def build_at_start() -> None:
 
 
 async def close_all() -> None:
-    """關機：每一份都要關，沒關的連線執行緒會讓程式結束不了."""
-    while _indexes:
-        await _indexes.popitem()[1].close()
+    """關機：每一份都要關，沒關的連線執行緒會讓程式結束不了；等著關的可能剛被取消，照樣關."""
+    _indexes.clear()
+    while _unclosed:
+        await _close(next(iter(_unclosed)))
