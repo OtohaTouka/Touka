@@ -391,13 +391,12 @@ async def test_a_list_made_before_everything_was_read_says_so(conversation_db):
 async def test_the_message_he_is_sending_is_not_part_of_that_day(conversation_db):
     """他正在問的這一則早就存了：不列，也不算進幾則."""
     await conversation_db.ui("a", "", messages=_talk(
-        "a", TODAY + 9 * HOUR, "修水龍頭", "好", "今天我們聊過什麼"))
-    index = recall_service._index_for(A, ME)
-    await say("早安")  # 等索引建完
-    during = TODAY, NOW
-    assert [row[:2] for row in await index.talks_then(during, (), "a2")] == [("a", 2)]
-    some = await index.some_then(during, (), "a2", ["a"], ["he"], 9)
-    assert [row[4] for row in some] == ["修水龍頭"]
+        "a", TODAY + 9 * HOUR, "修水龍頭", "好", "今天我們聊過修水龍頭以外的什麼嗎"))
+    block = await say("今天我們聊過什麼", sending="a2")
+    assert "：1 段對話、2 則。" in block
+    assert [row.split("：", 1)[1] for row in block.splitlines() if row.startswith("> ")] == [
+        "修水龍頭"]
+    assert "聊過修水龍頭以外" in await say("今天我們聊過什麼")  # 不是正在說的，就照列
 
 
 async def test_old_words_in_the_list_cannot_close_the_block_or_show_a_key(conversation_db):
