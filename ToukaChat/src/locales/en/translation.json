@@ -2255,6 +2255,7 @@
       "save_and_resend": "Save & Resend",
       "generation_failed": "This reply failed and did not finish.",
       "generation_stopped": "This reply stops here.",
+      "original_reply": "Edited. Open to see the original",
       "delivery_failed": "This reply was not fully delivered to {{platform}}. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
       "delivery_failed_other": "This reply was not fully delivered to the external platform. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
       "generation_failed_vendor_said": "The provider said: ",

@@ -149,6 +149,16 @@ describe('MessageItem', () => {
     expect(screen.getByText('You')).toBeInTheDocument();
   });
 
+  it('改過的回覆可以點開看原本寫的；沒改過的沒有這一列', () => {
+    const msg = { ...mockHistory.messages['2'], replacedContent: '原本寫的' } as any;
+    const { rerender } = render(<MessageItem {...defaultProps} msg={msg} readOnly />); // 舊家也看得到
+    expect(screen.queryByText('原本寫的')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '這則改過，點開看原本寫的' }));
+    expect(screen.getByText('原本寫的')).toBeInTheDocument();
+    rerender(<MessageItem {...defaultProps} msg={mockHistory.messages['2'] as any} />);
+    expect(screen.queryByRole('button', { name: '這則改過，點開看原本寫的' })).not.toBeInTheDocument();
+  });
+
   it('ADR-0294 外部圖片不自動載入，改顯示佔位連結', () => {
     const msg = { ...mockHistory.messages['2'], content: '![x](https://evil.example/a.png?d=1)' } as any;
     const { container } = render(<MessageItem {...defaultProps} msg={msg} />);

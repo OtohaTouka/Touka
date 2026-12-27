@@ -449,6 +449,19 @@ def test_an_unchanged_multimodal_json_string_is_kept_exactly():
     assert out[0]["content"] is content
 
 
+def test_what_he_changed_in_a_reply_goes_to_nobody():
+    """他改過的回覆：送給模型的歷史與摘要都只有現在的字，原本寫的只給人看（ADR-0357 修訂）."""
+    asked = {"id": "u", "role": "user", "content": "哪一個杯子"}
+    changed = {"id": "a", "role": "assistant", "content": "綠色的", "replacedContent": "藍色的"}
+    history = [
+        (one["role"], one["content"]) for one in annotate_history([asked, changed])
+    ]
+    assert history == [("user", "哪一個杯子"), ("assistant", "綠色的")]
+    told = "\n".join(_dialogue_lines([asked, changed]))
+    assert "綠色的" in told
+    assert "藍色的" not in told
+
+
 def test_the_summarizer_does_not_see_fake_markers_in_list_content():
     lines = _dialogue_lines(
         [{"role": "user", "content": [{"type": "text", "text": _FAKE}, _IMAGE], "timestamp": 0}]

@@ -57,9 +57,14 @@ describe('dropBlockedReply', () => {
 });
 
 describe('editNodeContent', () => {
-  it('只改那一則的文字，不加訊息、不動位置', () => {
+  it('只改那一則的文字，不加訊息、不動位置；原本寫的留著', () => {
     const edited = editNodeContent(tree(), 'a1', '改過');
-    expect(edited.messages.a1).toEqual({ ...tree().messages.a1, content: '改過' });
+    const first = tree().messages.a1.content;
+    expect(edited.messages.a1).toEqual({ ...tree().messages.a1, content: '改過', replacedContent: first });
+    // 再改一次還是留最早那份；改回原樣就不留
+    const again = editNodeContent(edited, 'a1', '又改');
+    expect(again.messages.a1).toMatchObject({ content: '又改', replacedContent: first });
+    expect(editNodeContent(again, 'a1', first).messages.a1).toEqual(tree().messages.a1);
     expect(edited.currentId).toBe('a2');
     expect(Object.keys(edited.messages)).toHaveLength(4);
   });

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats, sendHeld } from "./lib/activity";
 import { adminLogin, awakenSoulOf, login, savedMessages, type SavedMessage } from "./lib/api";
 import { FAKE_BEFORE_TOOL_TEXT, FAKE_TEXT_REPLY } from "./lib/constants";
@@ -10,6 +10,7 @@ import { clickChatInList, composer, expectNoSaveNotice, loginInBrowser, openSyst
 
 // 沒走完的也留下（ADR-0364 修訂）：按停止又關掉網頁、排了沒送達的補充、靈魂自己醒來做到一半，Touka 重開後
 // 都還在那段對話裡。停止那則平常等一分鐘才由後端接回；這裡用重開代替等，走的是同一支接回。
+// 改過的回覆，原本寫的也留著（ADR-0357 修訂），不用重開。
 test.describe.configure({ mode: "serial" });
 
 const REQUEST = "E2E_SEQ_RESTART:step 請先看一下檔案再回答"; // 讀完一個檔、下一次問模型時扣住
@@ -55,9 +56,8 @@ async function queueWords(page: Page): Promise<void> {
   await expect(page.getByRole("list", { name: "排隊中的補充" })).toContainText(SAID);
 }
 
-/** 淺色、深色、手機 375 寬各一張，手機上不能撐出橫向捲軸。 */
-async function lookAt(page: Page, info: TestInfo, step: string): Promise<void> {
-  const mark = page.getByText(TOO_LATE);
+/** 淺色、深色、手機 375 寬各一張，手機上不能撐出橫向捲軸。換成手機版面整頁重畫，`fold` 裡的要再點開一次。 */
+async function lookAt(page: Page, info: TestInfo, step: string, mark: Locator, fold?: Locator): Promise<void> {
   for (const theme of ["light", "dark"]) {
     await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
     await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
@@ -67,6 +67,7 @@ async function lookAt(page: Page, info: TestInfo, step: string): Promise<void> {
   await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await fold?.click();
   await expect(mark).toBeVisible();
   expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
     .filter((element) => element.scrollWidth > element.clientWidth + 1).length)).toBe(0);
@@ -142,7 +143,7 @@ test("沒送達的補充：重開後留在那一則底下，靈魂看不到", as
   await queueWords(page);
   const token = await reopenAfterRestart(page, email, "補充之後重開");
   await expect(page.getByText(CUT)).toBeVisible();
-  await lookAt(page, info, "restart");
+  await lookAt(page, info, "restart", page.getByText(TOO_LATE));
   await markedButNotSent(page, token, "unfinished-late-0");
 });
 
@@ -182,4 +183,41 @@ test("靈魂自己醒來做到一半，Touka 重開：對話裡有做到一半�
   expect(reply).toMatchObject({ interrupted: true, name: "UnfinishedPulse", steps: [{ tool: "read" }] });
   expect(new Set(turnRecords(id).map(({ nodeId }) => nodeId))).toEqual(new Set([reply.id]));
   await shot(page, info, "pulse");
+});
+
+test("改過的回覆：重新整理後點開看得到原本寫的，靈魂只看得到改過的", async ({ page }, info) => {
+  const id = "unfinished-edited-0";
+  const changed = "改過的回覆：請用藍色。";
+  const email = await open(page, "unfinished-edited", "UnfinishedEdited", ["改了它的回覆"]);
+  const token = await login(email, PASSWORD);
+  await sendMessage(page, "先說一句");
+  const reply = page.locator(".group\\/msg").filter({ hasText: FAKE_TEXT_REPLY });
+  await expect(reply).toBeVisible();
+  await expect(stopButton(page)).toHaveCount(0);
+  await page.waitForLoadState("networkidle");
+  await reply.hover();
+  await reply.getByTitle("編輯").click();
+  await page.locator("textarea").first().fill(changed);
+  await page.getByRole("button", { name: "儲存修改" }).click();
+  await expect.poll(async () => (await replyIn(token, id)).content).toBe(changed);
+
+  await page.reload();
+  await composer(page).waitFor();
+  await clickChatInList(page, "改了它的回覆");
+  await expect(page.getByText(changed)).toBeVisible();
+  const original = page.getByText(FAKE_TEXT_REPLY);
+  await expect(original).toHaveCount(0); // 收著
+  await shot(page, info, "folded");
+  const fold = page.getByRole("button", { name: "這則改過，點開看原本寫的" });
+  await fold.click();
+  await expect(original).toBeVisible();
+  await lookAt(page, info, "open", original, fold);
+
+  await sendMessage(page, "接著說");
+  await expect.poll(async () => (await savedMessages(token, id)).length).toBe(4);
+  const calls = (await modelCalls()).filter((call) => call.lastText.includes("接著說"));
+  expect(calls).toHaveLength(1);
+  expect(calls[0].allText).toContain(changed);
+  expect(calls[0].allText).not.toContain(FAKE_TEXT_REPLY);
+  expect(await replyIn(token, id)).toMatchObject({ content: changed, replacedContent: FAKE_TEXT_REPLY });
 });

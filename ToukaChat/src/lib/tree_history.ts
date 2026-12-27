@@ -138,6 +138,8 @@ export interface MessageNode {
   /** 使用者訊息不是打字送出的：點成品框送出（'touch'），或按「繼續」時伺服器寫的提示（'continue'，ADR-0367）。後端原樣收存，那一輪的審查不放寬；
    *  重新產生、編輯重送時照抄。打字送出的沒有這個欄位。 */
   origin?: 'touch' | 'continue';
+  /** 靈魂原本寫的（使用者就地改過這則回覆）：只給畫面點開看，不送給模型；中間改過幾次不留。 */
+  replacedContent?: string;
   /** ADR-0249：這一回合中的插話；不算回合，已送達的（第 N 步）組歷史時加成標註，`undelivered` 的只給畫面看。 */
   interjections?: Interjection[];
   /** ADR-0249 第 4b 段：這一回合被 Ctrl+Enter 打斷的那幾輪（第 N 步）。 */
