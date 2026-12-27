@@ -280,11 +280,11 @@ async def _that_day(
             more, nothing, _ = more or ([], False, None)
             rest = [*usual, *more]
     limits = [one for one in usual if one.rule]
-    limits[1:1] = others  # 平常排第一的最前面；再來是只看別天時的，那天的話才不會占掉位子
-    away = [one for one in limits if not during[0] <= one.line.at <= during[1]]
-    # 同一句兩天都說過，只放那天的那一則
-    got = {(one.line.by_him, one.line.text): one
-           for one in (*limits[:1], *away[:1], *rest, *limits, *day)}
+    here = [one for one in limits if during[0] <= one.line.at <= during[1]]  # 占那段時間自己的位子
+    # 多的一個位子給別天的：平常排第一的就是，不然就是只看別天時最像的，那天的話才不會占掉它
+    away = others[:1] if limits[:1] == here[:1] else []
+    got = {(one.line.by_him, one.line.text): one  # 同一句兩天都說過，只放那天的那一則
+           for one in (*limits[:1], *away, *here, *rest, *limits, *others, *day)}
     items = _sorted([*got.values()][:DAY_LINES], turn.project, by_time=True)
     rows = await asyncio.to_thread(_rows, items, turn.project, whole)
     told = _NOT_THEN.format(span=_span(*during)) if sure and when.talk and then == [] else None
