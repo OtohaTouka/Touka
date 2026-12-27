@@ -59,6 +59,7 @@ _MESSAGES_BY_IDS = """
     SELECT id, session_id, role, content, CAST(metadata AS BLOB) FROM messages
     WHERE id IN (SELECT value FROM json_each(?))
 """
+_STORED_IDS = "SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(?))"
 # 補成整則只換這一欄；不可以用 REPLACE：列會排到最後面，對話的先後就亂了
 _MESSAGE_FILL = "UPDATE messages SET metadata = ? WHERE id = ?"
 # 往上滑看剪掉的對話（ADR-0302 修訂）：先列一段對話的編號，挑好了才讀那幾則的全部
@@ -461,6 +462,12 @@ class LegacyStore:
             return []
         with contextlib.closing(self._read_only()) as conn:
             return conn.execute(_SESSION_LINKS, (session_id,)).fetchall()
+
+    def stored_ids(self, message_ids: Collection[str]) -> set[str]:
+        """這些訊息裡存過的（ADR-0382）；只讀，檔案不在或讀取失敗往上拋，不當成沒有."""
+        with contextlib.closing(self._read_only()) as conn:
+            rows = conn.execute(_STORED_IDS, (json.dumps(sorted(message_ids)),))
+            return {row[0] for row in rows}
 
     def read_whole(self, row_ids: Iterable[str], max_bytes: int) -> list[dict[str, Any]]:
         """照給的先後讀整列，含 ``metadata``（圖片、步驟、思考）；合計超過上限就停，至少一列.

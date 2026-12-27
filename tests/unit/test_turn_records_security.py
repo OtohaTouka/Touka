@@ -11,6 +11,7 @@ import zlib
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.adapters.schemas import OpenAIMessage
 from src.models.identity import AgentIdentity
 from src.services import turn_records
 from src.utils import async_db
@@ -61,6 +62,8 @@ async def stored() -> list[dict[str, Any]]:
 async def test_every_kind_is_masked_before_it_is_stored(
     recorder: turn_records.TurnRecorder,
 ) -> None:
+    asked = OpenAIMessage(role="user", content=f"hi\n\n[Attached file: .env]\nK={KEY}\n")
+    recorder.keep_sent_files("user", {"messages": TREE}, [asked])
     recorder.feed({"choices": [{"delta": {"reasoning_content": f"用 {KEY[:20]}"}}]})
     recorder.feed({"choices": [{"delta": {"reasoning_content": f"{KEY[20:]} 登入"}}]})
     recorder.feed({
@@ -73,9 +76,9 @@ async def test_every_kind_is_masked_before_it_is_stored(
     recorder.seal(report=f"子代理說 {KEY}")
     assert await recorder.close() is None
     kept = await stored()
-    assert [row["kind"] for row in kept] == ["thinking", "step", "step", "report"]
+    assert [row["kind"] for row in kept] == ["file", "thinking", "step", "step", "report"]
     assert KEY not in json.dumps(kept) and KEY[4:20] not in json.dumps(kept)
-    assert kept[1]["args"]["api_key"] == MASK  # 鍵名看起來是金鑰的，值整個遮掉
+    assert kept[2]["args"]["api_key"] == MASK  # 鍵名看起來是金鑰的，值整個遮掉
 
 
 def found_in(text: str, *words: str) -> list[str]:
