@@ -10,6 +10,7 @@ config 路由（.env）與 connections 路由（connections.json）共用此模�
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -34,10 +35,14 @@ _IGNORE_CASE = re.IGNORECASE | re.ASCII
 _SECRET_KEY_RE = re.compile(
     r"(API[-_]?KEY|_KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER)", _IGNORE_CASE
 )
-# 具名挑出來：新的金鑰掃描（``find_secrets``）不用它（大量 BEGIN 行是平方時間），改找標記
+# 這一條和 JWT 那條具名挑出來：只當定義，比對一律經 ``_spans``（位置一樣，時間和長度成正比；
+# ``find_secrets`` 的私鑰另外只找標記）
 _PRIVATE_KEY_PATTERN = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
     re.DOTALL | re.ASCII,
+)
+_JWT_PATTERN = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", re.ASCII
 )
 _CONTENT_SECRET_PATTERNS = (
     re.compile(r"\bBearer" + _WS + r"+[A-Za-z0-9._~+/=-]{12,}", _IGNORE_CASE),
@@ -61,7 +66,7 @@ _CONTENT_SECRET_PATTERNS = (
     re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b", re.ASCII),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b", re.ASCII),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])", re.ASCII),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", re.ASCII),
+    _JWT_PATTERN,
     _PRIVATE_KEY_PATTERN,
 )
 # 只在「做過的事」紀錄裡另外遮的（ADR-0324）：不放進上面共用的鍵名，設定頁會把
@@ -137,22 +142,34 @@ def is_masked(value: str | None) -> bool:
 
 
 def redact_secrets_from_content(content: str) -> tuple[str, bool]:
-    """遮罩外部 resource/prompt 內容中的高信心 credential 形狀。
+    """遮罩一整份文字裡的高信心 credential 形狀（設定頁讀的 MCP resource/prompt、工具紀錄等）。
 
     這是 DLP backstop，不把任意長字串猜成 secret；installation env 的精確值仍由
     MCP manager 既有的 per-server sanitizer 負責。
+
+    結果和每條樣式依序 ``sub`` 一樣，時間和長度成正比。比 ``SCAN_PIECE`` 長的每條之後停一下，要在
+    執行緒裡叫。
     """
     redacted = content
     for pattern in _CONTENT_SECRET_PATTERNS:
-        redacted = pattern.sub("<redacted>", redacted)
+        out, shown_to = [], 0
+        for start, end in _spans(pattern, redacted):
+            out += [redacted[shown_to:start], "<redacted>"]
+            shown_to = end
+        redacted = "".join([*out, redacted[shown_to:]])
+        if len(content) > SCAN_PIECE:
+            time.sleep(SCAN_PAUSE_SECONDS)
     return redacted, redacted != content
 
 
 # --- 金鑰掃描（git commit 前的檢查，讀 git ADR-0341）---------------------------------------------
-# 只回位置與種類、不回比對到的文字。共用上面的樣式（PRIVATE KEY 除外），每次 ``re`` 呼叫只跑一段：
-# ``re`` 比對時不放 GIL，JWT 那條遇到特定輸入是平方時間（64 KiB 約 0.49 秒、16 KiB 約 0.03 秒）。
+# 只回位置與種類、不回比對到的文字。共用上面的樣式（PRIVATE KEY 與 JWT 換成線性時間的找法），每次
+# ``re`` 呼叫只跑一段：``re`` 比對時不放 GIL。
 SECRET_SCAN_CHUNK = 16 * 1024
 SECRET_SCAN_OVERLAP = 4 * 1024
+SCAN_PIECE = 64 * 1024  # ``scan`` 一次比對這麼長；掃過這麼長就停一下
+# 真的停一下：只停 0 秒的話別的執行緒搶不到 GIL，掃 5 MB 的那一秒裡讀不了資料庫（實測）
+SCAN_PAUSE_SECONDS = 0.001
 SECRET_SCAN_MS = 60_000  # 整次掃描的總時限
 MAX_SECRET_HITS = 1000  # 超過不截斷：和逾時一樣丟 ``SecretScanIncompleteError``
 PRIVATE_KEY = "private_key"
@@ -215,6 +232,28 @@ _KIND_BY_PREFIX = (
 )
 
 
+def scan(
+    pattern: re.Pattern[str], text: str, at: int = 0, skip: re.Pattern[str] = re.compile("")
+) -> Iterator[re.Match[str]]:
+    """``pattern.finditer(text, at)``，但一次只比對一段：文字沒有長度上限，``re`` 又不放 GIL.
+
+    結果和一次比對整份一樣，只要樣式一次看不超過 ``SECRET_SCAN_OVERLAP`` 個字；其中最多兩串
+    ``skip`` 不算，多長都行。可能更長的，用這裡找開頭，再從開頭 ``match``。
+    """
+    while at < len(text):
+        stop = end = skip.match(text, at + SCAN_PIECE).end()
+        for _ in range(3):  # 兩串 ``skip`` 的前面、中間、後面
+            end = skip.match(text, end + SECRET_SCAN_OVERLAP).end()
+        for match in pattern.finditer(text, at, end):
+            if match.start() >= stop:
+                break
+            at = match.end()
+            yield match
+        at = max(at, stop)
+        if at < len(text):
+            time.sleep(SCAN_PAUSE_SECONDS)
+
+
 class SecretScanIncompleteError(Exception):
     """金鑰掃描沒做完：超過總時限或命中太多（呼叫端當成拒絕）."""
 
@@ -251,6 +290,48 @@ def _private_keys(text: str, found: dict[int, tuple[str, int]], started: float) 
             pos = text.find(mark, label)
 
 
+# JWT 的第一節（一整串只從頭看一次），後面接得上另外兩節；``eyJ`` 從哪裡開始再到這一節裡找
+_JWT_FIRST = re.compile(
+    r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{11,}+(?=(\.[A-Za-z0-9_-]{8,}+\.[A-Za-z0-9_-]{8,}\b))",
+    re.ASCII,
+)
+_JWT_HEAD = re.compile(r"\beyJ(?=[A-Za-z0-9_-]{8})", re.ASCII)
+
+
+def _jwts(chunk: str) -> Iterator[tuple[int, int]]:
+    """位置和 ``_JWT_PATTERN.finditer`` 一樣，時間和長度成正比."""
+    shown_to = 0
+    for first in _JWT_FIRST.finditer(chunk):
+        head = _JWT_HEAD.search(chunk, max(first.start(), shown_to), first.end())
+        if head is not None:
+            shown_to = first.end(1)
+            yield head.start(), shown_to
+
+
+_PRIVATE_KEY_BEGIN, _PRIVATE_KEY_END = (
+    re.compile(mark, re.ASCII) for mark in _PRIVATE_KEY_PATTERN.pattern.split(".*?")
+)
+
+
+def _private_key_blocks(text: str) -> Iterator[tuple[int, int]]:
+    """位置和 ``_PRIVATE_KEY_PATTERN.finditer`` 一樣；往後沒有結尾了，後面的開頭也不用再看."""
+    at = 0
+    while (begin := _PRIVATE_KEY_BEGIN.search(text, at)) and (
+        end := _PRIVATE_KEY_END.search(text, begin.end())
+    ):
+        at = end.end()
+        yield begin.start(), at
+
+
+def _spans(pattern: re.Pattern[str], text: str) -> Iterator[tuple[int, int]]:
+    """``pattern`` 在 ``text`` 裡的每個位置，時間和長度成正比."""
+    if pattern is _JWT_PATTERN:
+        return _jwts(text)
+    if pattern is _PRIVATE_KEY_PATTERN:
+        return _private_key_blocks(text)
+    return (match.span() for match in pattern.finditer(text))
+
+
 def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str, int]]:
     r"""一段裡的命中（段內開頭, 種類, 段內結尾）；段落邊界造出來的命中不算（相鄰的段會正確地找到）.
 
@@ -261,8 +342,7 @@ def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str, int
     for pattern in _CONTENT_SECRET_PATTERNS:
         if pattern is _PRIVATE_KEY_PATTERN:
             continue
-        for match in pattern.finditer(chunk):
-            start, end = match.span()
+        for start, end in _spans(pattern, chunk):
             at_edge = (start == 0 and not first) or (
                 not last and end == len(chunk) and end - start < SECRET_SCAN_OVERLAP
             )
@@ -300,6 +380,8 @@ def find_secrets(text: str) -> list[SecretHit]:
             found.setdefault(offset + start, (kind, offset + end))
         _check_time(started)
         offset += step
+        if offset < len(text) and offset % SCAN_PIECE < step:
+            time.sleep(SCAN_PAUSE_SECONDS)
     if len(found) > MAX_SECRET_HITS:
         raise SecretScanIncompleteError
     return _with_lines(text, found)

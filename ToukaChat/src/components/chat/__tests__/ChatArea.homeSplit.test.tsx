@@ -113,6 +113,8 @@ const shown = () => list().data.map(({ id }) => id);
 const inChat = () => Object.keys((hook.current.getSession('s1')!.messages as unknown as TreeHistory).messages);
 const asked = () => h.fetchTouka.mock.calls.map(([, path]) => /earlier-messages\?before=(.+)$/.exec(String(path))?.[1]).filter(Boolean);
 const lookBack = () => act(async () => { list().rangeChanged({ startIndex: list().firstItemIndex, endIndex: list().firstItemIndex + 3 }); });
+/** 畫面變了之後晚 200 毫秒才捲到最底：等過那段時間。 */
+const settle = () => act(async () => { await new Promise(done => setTimeout(done, 250)); });
 /** 在這條細線以上的（只能看、整理過了）的最後一則。 */
 const lastPast = () => screen.getByRole('separator', { name: /^這條線以上整理過了/ }).closest('[data-testid]')?.getAttribute('data-testid');
 
@@ -164,12 +166,14 @@ describe('家對話按切分之後', () => {
     const [before, top] = [shown(), list().firstItemIndex];
     expect(before).toEqual(names(9 - 3 * pages, 16));
     const reads = asked().length;
+    await settle(); // 剛打開的那一次捲完再開始看，慢的電腦上才不會算到切分頭上
     virtuoso.scrolled.mockClear();
 
     await act(async () => { await hook.current.splitSession('s1'); });
     expect(inChat()).toEqual(names(13, 16));
     expect(shown()).toEqual(before); // 搬走的從對話移到細線上面，畫面上還是同一份
     expect(list().firstItemIndex).toBe(top);
+    await settle();
     expect(virtuoso.scrolled).not.toHaveBeenCalled();
     expect(asked()).toHaveLength(reads);
     expect(lastPast()).toBe('item-a12');
