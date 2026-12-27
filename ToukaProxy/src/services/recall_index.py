@@ -63,6 +63,28 @@ _OFTEN = (
 )
 
 
+async def _open() -> aiosqlite.Connection:
+    """開一個空的索引；做不到往外丟，不留連線."""
+    db = await aiosqlite.connect("")
+    try:
+        for statement in _SCHEMA:
+            await db.execute(statement)
+    except BaseException:
+        await db.close()
+        raise
+    return db
+
+
+async def usable() -> bool:
+    """這台現在建得了索引嗎：當場試一次空的，不記著，所以不會停在舊的答案；原因記在 log."""
+    try:
+        await (await _open()).close()
+    except Exception:
+        logger.warning("Recall cannot build its index on this computer", exc_info=True)
+        return False
+    return True
+
+
 def _pieces(lines: Iterable[Line]) -> dict[tuple[Any, ...], None]:
     """要有的每一塊，照先後；一模一樣的只算一塊."""
     return {
@@ -86,6 +108,7 @@ class RecallIndex:
         self.soul, self.person, self._since = soul, person, since
         self.ready = False  # 每一段都看過一遍了
         self._db: aiosqlite.Connection | None = None
+        self._closed = False  # 還沒連上就被關掉的，連上後要自己關
         self._writing = asyncio.Lock()
         self._last = 0  # 最後用掉的編號
         self._moved: dict[str, Moved] = {}  # 每段對話剪掉的部分算到哪；沒變就不重讀
@@ -107,13 +130,10 @@ class RecallIndex:
 
     async def build(self) -> None:
         """讀他和這個靈魂的每一段對話，最近的先；列不出對話、暫存庫出錯都往外丟."""
-        db = await aiosqlite.connect("")
-        try:
-            for statement in _SCHEMA:
-                await db.execute(statement)
-        except BaseException:
+        db = await _open()
+        if self._closed:
             await db.close()
-            raise
+            return
         self._db = db
         viewer = await viewer_of(self.soul, self.person)
         for session_id in await recallable_sessions(viewer):
@@ -122,6 +142,7 @@ class RecallIndex:
 
     async def close(self) -> None:
         """等寫到一半的寫完再關，什麼都不留."""
+        self._closed = True
         async with self._writing:
             db, self._db = self._db, None
         if db is not None:

@@ -361,7 +361,11 @@ def choose(
         if len(got) >= most or hit.piece.key in {one.piece.key for one in got}:
             return False
         have = {word for _, word in _grams(hit.piece.text)}
-        return len(have & said) < ECHO * len(have) and not shown(hit.piece.text)
+        if len(have & said) >= ECHO * len(have) and (
+            not ask.asking or _ASKS_PAST.search(hit.piece.text)
+        ):  # 重複他這句；在問過去時就是要找它，只有以前也這樣問過的才不放
+            return False
+        return not shown(hit.piece.text)
 
     for hit in hits:
         alike = sum({*one.words} == {*hit.words} for one in got)

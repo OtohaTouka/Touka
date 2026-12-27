@@ -53,6 +53,19 @@ def test_asking_about_the_past_gives_whole_passages_and_finds_the_cat():
     assert fact in _texts(_pick(ask.query, _pieces(fact, *CHATTER)))
 
 
+def test_asking_about_it_in_the_same_words_finds_what_he_said_not_his_old_question():
+    """他就是要找那一則，字一樣才要放；以前也這樣問過的那一句不是答案."""
+    fact, asked = "我對蝦子過敏", "你還記得我對蝦子過敏嗎？"
+    pieces = _pieces("你還記得我對蝦子過敏嗎", fact, *CHATTER)
+    assert _texts(_pick(asked, pieces)) == [fact]
+
+
+def test_saying_the_same_thing_again_is_not_looking_for_it():
+    fact = "我對蝦子過敏，不要買蝦子"
+    assert not _pick(fact, _pieces(fact, *CHATTER)).hits
+    assert _texts(_pick("晚餐想煮蝦子", _pieces(fact, *CHATTER))) == [fact]
+
+
 def test_a_name_he_mentions_a_lot_is_counted():
     lines = [f"小滿今天睡在第{i}個箱子上" for i in range(rule.MENTION_COUNT)]
     assert _pick("小滿最近不太舒服", _pieces(*lines)).often == "小滿"

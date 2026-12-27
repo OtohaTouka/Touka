@@ -175,6 +175,8 @@ permission_repair = importlib.import_module("src.utils.permission_repair")
 auth_service_module = importlib.import_module("src.services.auth_service")
 # 每段對話一把鎖：autouse fixture 每個測試前清掉。
 async_db_module = importlib.import_module("src.utils.async_db")
+# 自動想起的預設（ADR-0383）：autouse fixture 每個測試都當成關著。
+sliding_window_config = importlib.import_module("src.services.sliding_window_config")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")
 zone_roots = importlib.import_module("tests.support.zone_roots")
@@ -507,6 +509,17 @@ def _no_background_home_maintenance(request):
     with pytest.MonkeyPatch.context() as maintenance_patch:
         if "real_home_maintenance" not in request.fixturenames:
             maintenance_patch.setattr(home_handover, "schedule", lambda _identity, **_kwargs: None)
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _recall_is_off():
+    """自動想起在測試裡當成關著：開著時每一輪都會在背景建索引，那條連線沒關，pytest 就結束不了.
+
+    要用的放 ``recall_on``（``tests/support/recall.py``），用完會關。
+    """
+    with pytest.MonkeyPatch.context() as recall_patch:
+        recall_patch.setattr(sliding_window_config, "RECALL_BY_DEFAULT", False)
         yield
 
 

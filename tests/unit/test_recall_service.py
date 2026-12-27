@@ -38,6 +38,7 @@ from tests.support.recall import (
     longest_pause,
     node,
     say,
+    say_and_see,
     settle,
     the_index,
     threads_down_to,
@@ -231,14 +232,70 @@ async def test_found_nothing_is_only_said_when_everything_was_read(conversation_
     ("我不吃香菜", "我上次有跟你說我不吃香菜嗎？"),
     ("小滿的生日是三月九日", "我之前說過小滿的生日是三月九日對吧？"),
 ])
-async def test_what_he_repeats_is_never_reported_as_not_found(conversation_db, fact, asked):
-    """他把以前的話再說一次：那則和他這句一樣，所以不放；但不能跟靈魂說沒有."""
+async def test_asking_whether_he_said_it_brings_it_up_with_its_day(conversation_db, fact, asked):
+    """那幾個字就在他這句問話裡，不算「已經在眼前」；真的在前面說過的照舊不重複，也不能說沒有."""
     await conversation_db.ui("s", "", messages=tree_of(
         node("u1", "user", fact, T0), node("a1", "assistant", "好", T0 + 1)))
-    assert "found nothing" not in await say(asked)
+    block = await say(asked)
+    assert f"> {fact}" in block
+    assert "[2025-10-09 " in block
+    assert "他送的訊息" in block
     in_view = SimpleNamespace(role="user", content=fact)
-    assert "found nothing" not in await say(asked, history=(in_view,))
+    assert await say(asked, history=(in_view,)) == ""
     assert "found nothing" in await say("上次說的鯨魚標本室在哪？")
+
+
+async def test_a_short_question_does_not_erase_the_same_words_elsewhere(conversation_db):
+    """拿掉的只有他這一句：前面的對話裡一樣的字還在，照樣算已經在眼前."""
+    long = "結果呢？那次面試的結果呢？後來有沒有通知"
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", "面試那天下大雨，結果他們改約下週", T0),
+        node("u2", "user", long, T0 + 1)))
+    in_view = SimpleNamespace(role="user", content=long)
+    asked = "上次面試的結果呢？"
+    assert long in await say(asked)
+    assert long not in await say(asked, history=(in_view,))
+
+
+async def test_what_he_is_told_matches_what_the_soul_got(conversation_db):
+    """小提示：幾則、哪段對話、名稱、哪一天、編號；歷史那一行只有日期與編號."""
+    await conversation_db.ui("s", "", title="週末「家」", messages=allergic())
+    block, notice = await say_and_see(DINNER)
+    params = notice["params"]
+    assert notice["text"] == "💭 想起了 1 則以前說過的話"
+    assert (params["count"], params["session_1"], params["at_1"]) == (1, "s", T0)
+    assert params["title_1"] == "週末 家"  # 和靈魂看到的同一個名稱
+    assert f"#{params['ref_1']}]" in block
+    assert params["note"] == (
+        f"〔系統當時想起（系統附加，回覆時不要寫這段）：2025/10/09 #{params['ref_1']}〕")
+    assert ALLERGY not in json.dumps(notice, ensure_ascii=False)
+
+
+async def test_a_mention_count_alone_never_says_zero(conversation_db):
+    rows = [node(f"u{i}", "user", f"小滿 {i}", T0 + i * DAY) for i in range(9)]
+    await conversation_db.ui("s", "", messages=tree_of(*rows))
+    seen = tuple(SimpleNamespace(role="user", content=one["content"]) for one in rows)
+    block, notice = await say_and_see("小滿最近不太舒服", history=seen)
+    assert "以前提過「小滿」9 次" in block
+    assert notice["text"] == "💭 想起以前常提到「小滿」"
+    params = notice["params"]
+    assert (params["count"], params["word"], params["times"]) == (0, "小滿", 9)
+    assert (params["first"], params["last"]) == (T0, T0 + 8 * DAY)
+
+
+async def test_nothing_is_shown_when_nothing_was_brought_up(conversation_db, monkeypatch):
+    """沒找到、只說「找過了沒有」、做不完、接不上：都沒有小提示."""
+    await conversation_db.ui("s", "", messages=allergic())
+    assert await say_and_see("今天天氣很好") == ("", None)
+    block, notice = await say_and_see("上次說的鯨魚標本室在哪？")
+    assert "found nothing" in block
+    assert notice is None
+    with monkeypatch.context() as patch:
+        patch.setattr(recall_service, "append_to_last_user", lambda *_: False)
+        assert await say_and_see(DINNER) == ("", None)
+    assert (await say_and_see(DINNER))[1] is not None
+    monkeypatch.setattr(recall_service, "RECALL_SECONDS", 0)
+    assert await say_and_see(DINNER) == ("", None)
 
 
 async def test_a_match_that_is_gone_is_not_reported_as_not_found(conversation_db):

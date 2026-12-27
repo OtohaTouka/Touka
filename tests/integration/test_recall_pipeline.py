@@ -27,6 +27,7 @@ from src.services.dispatchers import group
 from src.services.sns_gateway import SNSGatewayService
 from src.tools import subagent_tools
 from src.utils.async_db import session_service
+from src.utils.recalled_note import Shown, recalled_notice
 
 from tests.support import recall_web
 from tests.support.conversation_search import conversation_db as conversation_db
@@ -45,7 +46,7 @@ from tests.support.recall import (
     tree_of,
 )
 from tests.support.recall import recall_on as recall_on
-from tests.support.recall_web import MODEL, OPENED, REPLY
+from tests.support.recall_web import MODEL, OPENED, REPLY, words
 from tests.support.recall_web import web as web
 from tests.support.session_scope import ADMIN, EMPTY, HUMAN, A, B, ui_save
 from tests.support.session_scope import scope_db as scope_db
@@ -72,15 +73,48 @@ async def talks(conversation_db):
 # --- 放得進去 ---
 
 
-async def test_the_model_gets_it_after_his_words_and_nothing_is_saved(talks, web):
+async def test_the_model_gets_it_after_his_words_and_only_a_notice_is_saved(talks, web):
     last = await web.ask("new", DINNER)
     assert last.startswith(DINNER)
     assert last.index(OPENED) < last.index(ALLERGY) < last.index("</recalled>")
     assert last.index("</recalled>") < last.index("<continuity>")
-    saved = json.dumps(await web.tree("new"), ensure_ascii=False)
-    assert REPLY in saved  # 這一輪真的存了
-    assert ALLERGY not in saved
-    assert "recalled" not in saved
+    saved = await web.tree("new")
+    *_, reply = saved["messages"].values()
+    assert reply["content"] == REPLY  # 靈魂說的話裡沒有多字
+    (kept,) = reply["notices"]
+    assert (kept["kind"], kept["params"]["title_1"]) == ("recalled", "週末")
+    assert f"#{kept['params']['ref_1']}]" in last
+    whole = json.dumps(saved, ensure_ascii=False)
+    assert ALLERGY not in whole  # 他以前的原話不存進這段對話
+    assert OPENED not in whole
+
+
+async def test_he_sees_it_before_the_first_word(talks, web):
+    await web.ask("new", DINNER)
+    (notice,) = web.notices
+    assert notice["text"] == "💭 想起了 1 則以前說過的話"
+    assert web.heard.index('"recalled"') < web.heard.index('"content"')
+
+
+async def test_next_turn_the_soul_still_knows_what_it_had_in_front_of_it(talks, web):
+    """沒有這一行，他問「真的嗎」時靈魂找不到依據，會把對的話收回."""
+    await web.ask("new", DINNER)
+    (notice,) = web.notices
+    await web.ask("new", "真的嗎")
+    before = words(web.sent[-1]["messages"][-2])
+    assert before == f"{notice['params']['note']}\n\n{REPLY}"
+    assert "週末" not in before
+
+
+async def test_an_empty_reply_the_page_kept_does_not_send_the_line(talks, web):
+    """模型什麼都沒回：後端不存，網頁仍會把那則空的存下來."""
+    note = recalled_notice([Shown("old", "週末", T0, "3fa9c1d2e4b5a697")], None)
+    await web.save("new", tree_of(
+        node("u1", "user", "晚餐", T0),
+        node("a1", "assistant", "", T0 + 1, notices=[{"kind": "recalled",
+                                                      "params": note["params"]}])))
+    await web.ask("new", "你好")
+    assert "系統當時想起" not in json.dumps(web.sent[-1], ensure_ascii=False)
 
 
 def _kept(message: dict[str, Any]) -> list[dict[str, Any]]:
@@ -102,6 +136,8 @@ async def test_what_comes_before_it_stays_the_same_from_turn_to_turn(talks, web)
         assert OPENED in tail["text"]
         same = after["messages"][: len(before["messages"])]
         assert [_kept(one) for one in same[:-1]] == [_kept(one) for one in earlier]
+        reply = words(after["messages"][len(before["messages"])])
+        assert reply.startswith("〔系統當時想起")  # 這一行之後每一輪都一樣
         assert _kept(same[-1]) == [{"type": "text", "text": said["text"]}]
         assert (after["system"], after.get("tools")) == (before["system"], before.get("tools"))
 
@@ -117,11 +153,17 @@ async def test_the_message_being_sent_does_not_take_his_limits_place(talks, web)
     assert "對蝦子過敏" in await web.ask("new", "我討厭下雨，晚餐想煮蝦子義大利麵")
 
 
-async def test_what_he_repeats_and_what_was_never_said(talks, web):
-    """他這一句已經在索引裡：沒說過的照樣要說「找過了、沒有」，說過的不能說沒有."""
+async def test_what_he_asks_about_and_what_was_never_said(talks, web):
+    """他這一句已經在索引裡：沒說過的照樣要說「找過了、沒有」；說過的那一則連日期放得到."""
     assert "found nothing" in await web.ask("new", "之前說的鯨魚標本室在哪？")
-    again = await web.ask(await web.open("new-2"), "你還記得我對蝦子過敏嗎？")
-    assert "found nothing" not in again
+    assert web.notices == []  # 沒有想起，就沒有灰字
+    asked = "你還記得我對蝦子過敏嗎？"
+    again = await web.ask(await web.open("new-2"), asked)
+    assert f"> {ALLERGY}" in again
+    assert "[2025-10-09 " in again
+    third = await web.ask(await web.open("new-3"), asked)
+    assert f"> {ALLERGY}" in third
+    assert "> 你還記得" not in third  # 上一次也這樣問過的那一句，不是他要找的
 
 
 async def test_his_words_are_known_as_his_when_a_soul_is_shared(talks, web, scope_db):
@@ -252,7 +294,10 @@ async def test_everywhere_else_it_stays_out(
     assert DINNER in text  # 真的送到了
     assert OPENED not in text
     assert "過敏" not in text
+    if ask not in (_subagent, _preview):  # 這兩個最後那次真的說話，是放得進去的那一輪
+        assert web.notices == []
     assert OPENED in await web.ask(await web.open("control"), DINNER)
+    assert len(web.notices) == 1
 
 
 async def test_switched_off(talks, web, monkeypatch):
@@ -379,6 +424,7 @@ async def test_a_slow_disk_only_costs_that_long(talks, web, monkeypatch, caplog)
     assert 250 < float(said.split("after ")[1].split(" ms")[0]) < 2000
     assert "TimeoutError" in said
     assert "蝦子" not in said
+    assert web.notices == []
     assert REPLY in json.dumps(await web.tree("new"), ensure_ascii=False)
 
 

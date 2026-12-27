@@ -2,7 +2,8 @@
 
 紀錄是系統依存下來的工具步驟組的（``utils/tool_records.py``）。模型或外人也可能寫出長得一樣的東西，
 所以每一則送出的舊訊息裡，紀錄開頭的標記「〔工具紀錄」都換成相近的「［工具紀錄」（比對時忽略空白與
-看不見的字元）；只有系統組的那段是真的。這一輪的回覆裡出現這個標記，就是照抄（``guard_service``）。
+看不見的字元），「〔系統當時想起」也一樣（ADR-0383）；只有系統組的那段是真的。這一輪的回覆裡出現
+「〔工具紀錄」，就是照抄（``guard_service``）。
 
 前端 ``ToukaChat/src/lib/chat/toolRecords.ts`` 有同一組標記與字元集，黃金案例檔鎖住兩邊一致。
 本模組不依賴其他專案模組，``history_manager`` 與 ``guard_service`` 都可以引用。
@@ -33,6 +34,7 @@ SPACE_RUN_RE = re.compile(f"[{SPACE_CLASS}]+")
 
 _GAP = f"[{SPACE_CLASS}]*"
 _MARKER_RE = re.compile("〔" + _GAP + _GAP.join("工具紀錄"))
+_RECALLED_RE = re.compile("〔" + _GAP + _GAP.join("系統當時想起"))  # ``recalled_note``（ADR-0383）
 # 系統組的紀錄段：詳細（開頭到結束標記）或簡短（一行，裡面的〔〕都已換掉）
 _RECORD_SPAN_RE = re.compile(
     re.escape(TOOL_RECORD_HEADER)
@@ -48,7 +50,7 @@ _RECORD_SPAN_RE = re.compile(
 
 def neutralize_record_markers(text: str) -> str:
     """把看起來像紀錄開頭的標記換成相近字；只用在送出的副本，不改存檔."""
-    return _MARKER_RE.sub(_NEUTRAL_MARK, text)
+    return _RECALLED_RE.sub("［系統當時想起", _MARKER_RE.sub(_NEUTRAL_MARK, text))
 
 
 def contains_record_marker(text: str) -> bool:

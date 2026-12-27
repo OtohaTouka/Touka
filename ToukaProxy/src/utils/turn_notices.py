@@ -2,7 +2,7 @@
 
 工具計時、攔截、工具輪額度、中斷、拒答與各種警告這類系統說明，以前是一行文字混在 AI 的回覆裡：
 存成 AI 說的話，下一輪 AI 以為是自己寫的，SNS 還把它們送到外面。現在改送一個 ``turn_notice``
-事件，不進回覆文字、不送給模型：
+事件，不進回覆文字、不送給模型（只有 ``recalled`` 帶的那一行會，``utils/recalled_note``）：
 
 - 網頁照種類（固定列舉）用 i18n 顯示，存在助理節點的 ``notices``（每則只存種類與參數）；
   心跳、網頁文字版存檔與 SNS 由 ``utils/tool_step_collector`` 存同一個欄位。
@@ -99,6 +99,7 @@ NOTICE_KINDS = (
     NOTICE_AUTO_CONTINUED,
     NOTICE_REVIEWER_STOPPED,
     NOTICE_RECORD_NOT_KEPT,
+    NOTICE_RECALLED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。

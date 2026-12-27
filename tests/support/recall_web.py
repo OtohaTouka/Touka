@@ -19,6 +19,7 @@ from src.services.authorization_gateway import require_authenticated
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
 from src.utils.history_manager import get_linear_messages_from_tree
+from src.utils.tool_records import annotate_history
 
 from tests.helpers.claude_stream import delegate_stream_to_create
 from tests.support.recall import DAY, T0, settle
@@ -77,10 +78,18 @@ class Web:
         self.client, self.patch = client, patch
         self.contexts: list[PipelineContext] = []  # 每一輪走完管線的 ctx
         self.said = 0
+        self.heard = ""  # 畫面最近一次收到的整條串流
 
     @property
     def sent(self) -> list[dict[str, Any]]:
         return self.client.messages.sent
+
+    @property
+    def notices(self) -> list[dict[str, Any]]:
+        """畫面最近一次收到的「系統當時想起」小提示."""
+        lines = [line.removeprefix("data: ") for line in self.heard.splitlines()
+                 if line.startswith("data: {")]
+        return [one for one in map(json.loads, lines) if one.get("kind") == "recalled"]
 
     @property
     def last(self) -> str:
@@ -133,6 +142,7 @@ class Web:
         finally:
             app.dependency_overrides.pop(require_authenticated, None)
         await settle()
+        self.heard = response.text
         return response
 
     async def ask(
@@ -143,9 +153,11 @@ class Web:
         key = await self.write(sid, text, who)
         snapshot = await session_service.read_persistence_snapshot(sid, who)
         assert snapshot.session is not None
-        history = [
+        history = [  # 網頁組的歷史和後端一字不差（``toolRecords.golden.json``）
             {"role": one["role"], "content": one["content"]}
-            for one in get_linear_messages_from_tree(snapshot.session["messages"])
+            for one in annotate_history(
+                get_linear_messages_from_tree(snapshot.session["messages"])
+            )
         ]
         admission = {
             "mode": "persistent", "revision": snapshot.revision, "user_parent_id": key,

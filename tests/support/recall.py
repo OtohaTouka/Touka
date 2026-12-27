@@ -120,15 +120,20 @@ async def longest_pause(work: Awaitable[str]) -> tuple[str, float]:
     return result, max(late)
 
 
-async def say(
+async def say(said: str, **more: Any) -> str:
+    """他說一句，回送給模型的最後一則裡多出來的那一塊（沒有是空字串）."""
+    return (await say_and_see(said, **more))[0]
+
+
+async def say_and_see(
     said: str,
     *,
     person: str = ME,
     owner: str | None = ME,
     history: tuple[Any, ...] = (),
     wait: bool = True,
-) -> str:
-    """他說一句，回送給模型的最後一則裡多出來的那一塊（沒有是空字串）."""
+) -> tuple[str, dict[str, Any] | None]:
+    """他說一句：（送給模型的多了什麼, 給他看的小提示）；沒有是空字串、None."""
     messages = [*history, SimpleNamespace(role="user", content=said)]
     request = SimpleNamespace(system="", messages=messages)
     ctx = {"human_principal_id": person, "said_just_now": said_just_now(messages)}
@@ -136,4 +141,4 @@ async def say(
         recall_service._index_for(A, person)
         await settle()
     await recall_service.bring_up(request, ctx, A, owner)
-    return request.messages[-1].content.removeprefix(said)
+    return request.messages[-1].content.removeprefix(said), ctx.get("recalled_notice")

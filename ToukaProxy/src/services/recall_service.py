@@ -31,6 +31,7 @@ from src.services.sliding_window_config import recall_enabled
 from src.utils import recall_select
 from src.utils.async_db import canonical_agent_id
 from src.utils.model_text import blank_control_chars, single_line
+from src.utils.recalled_note import Often, Shown, recalled_notice
 from src.utils.secrets import PRIVATE_KEY, SECRET_SCAN_OVERLAP, find_secrets, has_private_key
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_monotonic_ms
@@ -78,27 +79,21 @@ class _Item(NamedTuple):
     at: int  # 從第幾個字開始對到
 
 
-class _Often(NamedTuple):
-    """「提過幾次」那一行."""
-
-    word: str
-    times: int
-    first: int | None  # 毫秒；都不明是 None
-    last: int | None
-
-
 async def bring_up(
     request: Any, ctx: PipelineContext, soul: AgentIdentity, owner: str | None
 ) -> None:
-    """把想起的幾則接在最後一則 user 訊息尾端；不該做或做不到就什麼都不接."""
+    """把想起的幾則接在最後一則 user 訊息尾端；不該做或做不到就什麼都不接.
+
+    接上了才在 ``ctx`` 放給他看的小提示（``utils/recalled_note``），由 ``dispatcher`` 先送出。
+    """
     person, said = ctx.get("human_principal_id"), ctx.get("said_just_now")
     if not (person and said and recall_enabled()):
         return
     began, now = get_monotonic_ms(), str(ctx.get("source_message_id") or "")
     try:
-        text = await _find(request, soul, person, owner, said, now)
-        if text is not None:
-            append_to_last_user(request, "\n\n" + wrap_block(RECALLED, text))
+        text, notice = await _find(request, soul, person, owner, said, now)
+        if text and append_to_last_user(request, "\n\n" + wrap_block(RECALLED, text)):
+            ctx["recalled_notice"] = notice
     except Exception as exc:
         spent = get_monotonic_ms() - began
         logger.warning("Recall skipped after %.0f ms: %s", spent, type(exc).__name__)
@@ -119,14 +114,17 @@ async def _until[T](end: float, work: Coroutine[Any, Any, T]) -> T:
 async def _find(
     request: Any, soul: AgentIdentity, person: str, owner: str | None, said: tuple[str, str],
     now: str,
-) -> str | None:
+) -> tuple[str | None, dict[str, Any] | None]:
+    """（要接的字, 給他看的小提示）；沒找到、只說「找過了沒有」的沒有小提示."""
     end = get_monotonic_ms() + RECALL_SECONDS * 1000
     viewer = await _until(end, viewer_of(soul, person))
     index = _index_for(soul, person) if viewer.owns(owner) else None
     ask = recall_select.plan(*said)
     if index is None or ask is None:
-        return None
+        return None, None
     view = request_text(request)
+    if ask.asking:  # 他在問以前說過的話：那幾個字就在他這一句裡，這一句不算「已經在眼前」
+        view = "\n".join(view.rsplit(said[0], 1))
     look = index.look(ask, lambda text: text[:KNOWN_CHARS].strip() in view, now)
     found, nothing = await _until(end, look)
     items = await _until(end, _checked(index, viewer, found.hits))
@@ -138,8 +136,12 @@ async def _find(
         rows.append(_often_row(often))
     if rows:
         body = blank_control_chars("\n".join(rows))
-        return f"{_INTRO}\n{wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)}"
-    return _NOTHING if nothing and ask.asking and index.complete else None  # 每一段都讀過才說沒有
+        text = f"{_INTRO}\n{wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)}"
+        shown = [Shown(one.talk.session_id, _name(one.talk), one.line.at, one.line.ref)
+                 for one in items]
+        return text, recalled_notice(shown, often)
+    # 每一段都讀過才說沒有
+    return _NOTHING if nothing and ask.asking and index.complete else None, None
 
 
 async def _checked(
@@ -173,7 +175,7 @@ async def _checked(
 
 async def _often(
     index: RecallIndex, viewer: Viewer, word: str, now: str, end: float
-) -> _Often | None:
+) -> Often | None:
     """「提過幾次」只算現在還能放給他看的對話；做不完只少這一行，已經核對好的照放."""
     try:
         rows = await _until(end, index.often(word, now))
@@ -187,14 +189,14 @@ async def _often(
         return None
     first = min((row[2] for row in rows if row[2]), default=None)
     last = max((row[3] for row in rows if row[3]), default=None)
-    return _Often(word[:NAME_CHARS], times, first, last)
+    return Often(word[:NAME_CHARS], times, first, last)
 
 
 def _day(at: int | None, *, with_time: bool = False) -> str:
     return format_taipei(at or None, with_time=with_time).removesuffix(" Asia/Taipei")
 
 
-def _often_row(often: _Often) -> str:
+def _often_row(often: Often) -> str:
     when = f"，最早 {_day(often.first)}、最近 {_day(often.last)}" if often.first else ""
     return f"以前提過「{often.word}」{often.times} 次{when}。"
 

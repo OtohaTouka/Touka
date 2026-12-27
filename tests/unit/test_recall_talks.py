@@ -16,6 +16,7 @@ from src.models.identity import AgentIdentity
 from src.services import recall_talks
 from src.utils import async_db
 from src.utils.owner_message import content_fingerprint
+from src.utils.recalled_note import Shown, recalled_notice
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.conversation_search import search
@@ -128,6 +129,25 @@ async def test_notes_merged_by_a_new_home_are_not_her_words(talk):
     lines = [line for line in found.lines if line.moved]
     assert not any("〔" in line.text for line in lines)
     assert ("he", "wait for me") in {(line.who, line.text) for line in lines}
+
+
+async def test_the_recalled_line_a_new_home_merged_is_not_her_words(talk):
+    """換家的複本把「系統當時想起」那一行併進文字：讀回來要拿掉，也還認得那一輪想起過東西."""
+    notice = recalled_notice([Shown("old", "週末", T0, "3fa9c1d2e4b5a697")], None)
+    talk.ask("u1")
+    talk.answer("a1", notices=[{"kind": "recalled", "params": notice["params"]}])
+    plain = talk.tree["messages"]["a1"]["content"]
+    talk.say("u2", "a2")
+    talk.say("u3", "a3")
+    _spread(talk)
+    assert not await talk.trim(keep=1, saved=False)
+    await talk.hand_over()
+    assert await talk.trim(keep=1)
+    found = _read(talk)
+    kept = [one["content"] for one in talk.store.read_texts(found.moved.rows)]
+    assert f"{notice['params']['note']}\n\n{plain}" in kept
+    (line,) = [one for one in found.lines if base_message_id(one.node_id) == "a1"]
+    assert (line.text, line.recalled) == (plain, True)
 
 
 async def test_the_moved_part_is_not_read_again_until_it_changes(talk, monkeypatch):

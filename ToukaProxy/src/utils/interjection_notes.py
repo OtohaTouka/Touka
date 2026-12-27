@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.utils.recalled_note import recall_note
 from src.utils.turn_notices import strip_legacy_log_lines
 
 # 給模型看的固定格式（不是畫面文字）；改動時前端同名常數要一起改
@@ -78,17 +79,20 @@ def _turn_notes(node: dict[str, Any]) -> str | None:
 
 
 def annotate_node(node: dict[str, Any], *, tool_record: str = "") -> dict[str, Any]:
-    """助理節點帶插話、沒做完、沒送到或有工具紀錄、且 content 是文字時，回傳加上標註的副本。
+    """助理節點有要標註的（見下面的順序）、且 content 是文字時，回傳加上標註的副本。
 
-    舊回覆裡混進來的日誌行先拿掉（ADR-0322 PR 2b）；小提示（``notices``）不送給模型。
-    其他節點原樣返回。順序：停止／出錯記號、沒有送到的記號、插話標註、工具紀錄
-    （``tool_record``，ADR-0319，由 ``utils/tool_records.py`` 組好傳進來；預設不加）、原本的文字。
+    舊回覆裡混進來的日誌行先拿掉（ADR-0322 PR 2b）；小提示（``notices``）只有「系統當時想起」那一行
+    會送給模型（ADR-0383），沒有文字也沒有工具紀錄的那則不加。其他節點原樣返回。
+    順序：停止／出錯記號、沒有送到的記號、插話標註、系統當時想起、工具紀錄（``tool_record``，
+    ADR-0319，由 ``utils/tool_records.py`` 組好傳進來；預設不加）、原本的文字。
     """
     content = node.get("content")
     if node.get("role") != "assistant" or not (content is None or isinstance(content, str)):
         return node
     body = strip_legacy_log_lines(content or "")
     note = _turn_notes(node)
+    recalled = recall_note(node) if body or tool_record else ""
+    tool_record = "\n\n".join(part for part in (recalled, tool_record) if part)
     if note is None and not tool_record and not _delivered(node.get("interjections")):
         return node if body == (content or "") else {**node, "content": body}
     if tool_record:
@@ -100,7 +104,7 @@ def annotate_node(node: dict[str, Any], *, tool_record: str = "") -> dict[str, A
 
 
 def without_notes(node: dict[str, Any]) -> dict[str, Any]:
-    """把 ``annotate_node`` 併進 content 的插話與記號拿掉，還原成畫面上那則的文字.
+    """把 ``annotate_node`` 併進 content 的插話、記號與「系統當時想起」拿掉，還原成畫面上那則的文字.
 
     換家存進舊對話庫的那幾則已經併過一次（ADR-0307），畫面又會照 ``interjections`` 等欄位自己
     顯示它們。開頭不是這一則自己的標註就原樣返回（剪裁存的沒有併過）。
@@ -108,7 +112,7 @@ def without_notes(node: dict[str, Any]) -> dict[str, Any]:
     content = node.get("content")
     if node.get("role") != "assistant" or not isinstance(content, str):
         return node
-    notes = annotate_node({**node, "content": "-"})["content"].removesuffix("-")
-    if content == notes.rstrip("\n"):  # 只有記號、沒有字的那則
+    if content == annotate_node({**node, "content": ""})["content"]:  # 只有記號、沒有字的那則
         return {**node, "content": ""}
+    notes = annotate_node({**node, "content": "-"})["content"].removesuffix("-")
     return {**node, "content": content.removeprefix(notes)}
