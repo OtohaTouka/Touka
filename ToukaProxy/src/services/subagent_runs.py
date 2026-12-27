@@ -26,6 +26,7 @@ from src.services.resource_manager import resource_manager
 from src.services.subagent_outputs import MEMORY_KEEP, MEMORY_KEEP_SECONDS, shortened
 from src.services.subagent_results import RESULT_RETENTION_SECONDS
 from src.services.temp_records import prune_older_than, record_name
+from src.services.turn_records import seal_records
 from src.utils.step_redaction import mask_notice, mask_step, mask_text
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
 from src.utils.tool_step_collector import STEPS_DROPPED_FIELD, TRUNCATED_NOTE, ToolStepCollector
@@ -34,6 +35,7 @@ from src.utils.turn_notices import NOTICES_FIELD
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
     from src.models.subagent_run import SubagentOutcome
+    from src.services.turn_records import TurnRecorder
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +115,7 @@ def open_run(
     label: str,
     incognito: bool,
     requester: AgentIdentity | None,
+    records: TurnRecorder | None = None,
 ) -> SubagentRun | None:
     """子代理開始跑時開一筆；沒有對話或沒有工具編號的不記，回 None.
 
@@ -120,7 +123,10 @@ def open_run(
     """
     if not session_id or not call_id:
         return None
-    run = SubagentRun((session_id, call_id), parent_agent_id, label, incognito, requester)
+    run = SubagentRun(
+        (session_id, call_id), parent_agent_id, label, incognito, requester,
+        steps=ToolStepCollector(records),  # 完整版存在派它的那則回覆底下（ADR-0382）
+    )  # fmt: skip
     _live[run.key] = run
     _kept.pop(run.key, None)
     if not incognito:
@@ -173,6 +179,8 @@ def _close(run: SubagentRun, *, keep: bool) -> None:
 
 async def finish_run(run: SubagentRun | None, outcome: SubagentOutcome, text: str) -> None:
     """子代理結束：寫下結果種類與完整輸出；出什麼錯都不影響交付。"""
+    if run is not None:
+        seal_records(run.steps, text)
     if run is None or _live.get(run.key) is not run:  # 同一個鍵又派了新的：舊的不寫
         return
     saved = False
@@ -190,6 +198,8 @@ def abandon_run(run: SubagentRun | None) -> None:
 
     出什麼錯都不往外丟：呼叫端正在處理 ``CancelledError``，蓋掉它會讓等結果的一方空等。
     """
+    if run is not None:
+        seal_records(run.steps)
     if run is None or _live.get(run.key) is not run:
         return
     try:

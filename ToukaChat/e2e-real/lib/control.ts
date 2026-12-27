@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { inflateSync } from "node:zlib";
 import { ENV_SANDBOX_ROOT, FAKE_MODEL_ORIGIN, HOOK_SINK_ORIGIN, REPO_ROOT } from "./constants";
 import type { BackendRestartState, ModelCall } from "./fake_model";
 import type { ReceivedHook } from "./hook_sink";
@@ -107,6 +108,38 @@ export function sentRecords(sessionId: string): SentRecord[] {
       .prepare("SELECT node_id, kind, edit_root_node_id FROM human_sent_messages WHERE session_id = ? ORDER BY seq")
       .all(sessionId)
       .map((row) => ({ node_id: String(row.node_id), kind: String(row.kind), edit_root_node_id: String(row.edit_root_node_id) }));
+  } finally {
+    db.close();
+  }
+}
+
+export interface KeptRecord {
+  nodeId: string;
+  kind: string;
+  text: string;
+}
+
+/** 這段對話的完整紀錄（ADR-0382），內容解開成 JSON 文字：還沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function turnRecords(sessionId: string): KeptRecord[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
+  try {
+    return db
+      .prepare("SELECT node_id, kind, body FROM turn_records WHERE session_id = ? ORDER BY id")
+      .all(sessionId)
+      .map((row) => ({ nodeId: String(row.node_id), kind: String(row.kind), text: inflateSync(row.body as Uint8Array).toString("utf8") }));
+  } finally {
+    db.close();
+  }
+}
+
+/** 讓完整紀錄寫不進去（其他的表照常），用完一定要放回來：後端是整批案例共用的。 */
+export function refuseTurnRecords(refuse: boolean): void {
+  const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
+  try {
+    db.exec("DROP TRIGGER IF EXISTS e2e_refuse_turn_records");
+    if (refuse) {
+      db.exec("CREATE TRIGGER e2e_refuse_turn_records BEFORE INSERT ON turn_records BEGIN SELECT RAISE(ABORT, 'e2e'); END");
+    }
   } finally {
     db.close();
   }
