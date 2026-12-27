@@ -7,6 +7,7 @@ const users = [
   { id: 'u2', email: 'b@touka.io', display_name: 'B', avatar_url: '', bio: '', role: 'normal', status: 'active', owned_agents: [], created_at: 1700000000, last_active_at: null },
 ];
 
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status: {}, checkStatus: vi.fn() }) }));
 vi.mock('@/hooks/settings/useUserSettings', () => ({
   useUserSettings: () => ({
     users,

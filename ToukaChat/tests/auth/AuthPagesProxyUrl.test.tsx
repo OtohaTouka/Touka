@@ -9,6 +9,7 @@ import LoginPage from '@/app/login/page';
 import RegisterPage from '@/app/register/page';
 import * as AuthContextModule from '@/contexts/AuthContext';
 
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status: {}, checkStatus: vi.fn() }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const A = 'http://a.test:8000';

@@ -212,7 +212,7 @@
           "models"
         ],
         "summary": "List All Models",
-        "description": "列出所有可用的 AI 模型。",
+        "description": "列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。",
         "operationId": "list_all_models_v1_models_get",
         "responses": {
           "200": {
@@ -225,7 +225,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/messages": {
@@ -328,7 +333,7 @@
           "models"
         ],
         "summary": "List All Models",
-        "description": "列出所有可用的 AI 模型。",
+        "description": "列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。",
         "operationId": "list_all_models_models_get",
         "responses": {
           "200": {
@@ -341,7 +346,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/chat/upload": {
@@ -350,7 +360,7 @@
           "chat-upload"
         ],
         "summary": "Upload Chat File",
-        "description": "上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者\nagent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與\nOwner／Debugger，其餘一律拒絕（避免無主寫檔）。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
+        "description": "上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定\n（``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、\nadmin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
         "operationId": "upload_chat_file_v1_chat_upload_post",
         "requestBody": {
           "content": {
@@ -399,7 +409,7 @@
           "chat-upload"
         ],
         "summary": "Upload Chat File",
-        "description": "上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者\nagent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與\nOwner／Debugger，其餘一律拒絕（避免無主寫檔）。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
+        "description": "上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定\n（``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、\nadmin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
         "operationId": "upload_chat_file_chat_upload_post",
         "requestBody": {
           "content": {
@@ -1218,6 +1228,11 @@
         "summary": "Search Models",
         "description": "搜索模型（支援部分匹配）。\n\nQuery param: q - 搜索關鍵字\n\nexample: GET /models/search?q=claude",
         "operationId": "search_models_v1_models_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "q",
@@ -1400,6 +1415,11 @@
         "summary": "Get Model",
         "description": "獲取特定模型的詳細信息。\n\npath: model_id - 模型 ID\n\nexample: GET /models/claude-3.5-sonnet",
         "operationId": "get_model_v1_models__model_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "model_id",
@@ -1535,6 +1555,11 @@
         "summary": "Search Models",
         "description": "搜索模型（支援部分匹配）。\n\nQuery param: q - 搜索關鍵字\n\nexample: GET /models/search?q=claude",
         "operationId": "search_models_models_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "q",
@@ -1717,6 +1742,11 @@
         "summary": "Get Model",
         "description": "獲取特定模型的詳細信息。\n\npath: model_id - 模型 ID\n\nexample: GET /models/claude-3.5-sonnet",
         "operationId": "get_model_models__model_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "model_id",
@@ -9466,7 +9496,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_v1_auth_register_post",
         "requestBody": {
           "content": {
@@ -9935,7 +9965,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_auth_register_post",
         "requestBody": {
           "content": {
@@ -10626,6 +10656,53 @@
         }
       }
     },
+    "/v1/admin/registration": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Registration",
+        "description": "開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。",
+        "operationId": "set_registration_v1_admin_registration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSetting"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/admin/agents/{target}/reset": {
       "post": {
         "tags": [
@@ -10940,6 +11017,53 @@
             }
           }
         }
+      }
+    },
+    "/admin/registration": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Registration",
+        "description": "開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。",
+        "operationId": "set_registration_admin_registration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSetting"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/admin/agents/{target}/reset": {
@@ -13362,55 +13486,6 @@
         }
       }
     },
-    "/v1/ui/sessions/legacy/export": {
-      "post": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Export Legacy",
-        "description": "把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。\n\n``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。",
-        "operationId": "export_legacy_v1_ui_sessions_legacy_export_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegacyExportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Export Legacy V1 Ui Sessions Legacy Export Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/v1/ui/projects/list": {
       "get": {
         "tags": [
@@ -14546,55 +14621,6 @@
             }
           }
         }
-      }
-    },
-    "/ui/sessions/legacy/export": {
-      "post": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Export Legacy",
-        "description": "把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。\n\n``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。",
-        "operationId": "export_legacy_ui_sessions_legacy_export_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegacyExportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Export Legacy Ui Sessions Legacy Export Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
       }
     },
     "/ui/projects/list": {
@@ -17702,6 +17728,122 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/split": {
+      "post": {
+        "tags": [
+          "UI Split"
+        ],
+        "summary": "Split Session",
+        "description": "切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.",
+        "operationId": "split_session_v1_ui_sessions__session_id__split_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/split": {
+      "post": {
+        "tags": [
+          "UI Split"
+        ],
+        "summary": "Split Session",
+        "description": "切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.",
+        "operationId": "split_session_ui_sessions__session_id__split_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/waiting": {
       "get": {
         "tags": [
@@ -17903,6 +18045,158 @@
                     "type": "string"
                   },
                   "title": "Response Clear Waiting Items Ui Sessions  Session Id  Waiting Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/earlier-messages": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Earlier Messages",
+        "description": "剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.\n\n讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。",
+        "operationId": "list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarlierMessagesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/earlier-messages": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Earlier Messages",
+        "description": "剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.\n\n讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。",
+        "operationId": "list_earlier_messages_ui_sessions__session_id__earlier_messages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarlierMessagesResponse"
                 }
               }
             }
@@ -26945,6 +27239,51 @@
         "title": "DispatchCallbackPayload",
         "description": "ToukaDispatch 任務完成通知的 payload 結構。"
       },
+      "EarlierMessage": {
+        "properties": {
+          "node": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Node",
+            "description": "和對話裡的節點同樣的欄位，沒有 parentId 與 childrenIds：照清單的先後接"
+          },
+          "whole": {
+            "type": "boolean",
+            "title": "Whole",
+            "description": "整則都在；false 是以前存的，可能只留下文字（圖片、步驟當時沒存）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node",
+          "whole"
+        ],
+        "title": "EarlierMessage",
+        "description": "一則剪掉的訊息；只給人看，不會再送給模型."
+      },
+      "EarlierMessagesResponse": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/EarlierMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More",
+            "description": "這一頁之前還有沒有；拿第一則的編號當 before 再問"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages",
+          "more"
+        ],
+        "title": "EarlierMessagesResponse",
+        "description": "一頁剪掉的訊息，由舊到新."
+      },
       "EffortLevels": {
         "properties": {
           "levels": {
@@ -27702,6 +28041,10 @@
             },
             "type": "array",
             "title": "System Notices"
+          },
+          "registration_open": {
+            "type": "boolean",
+            "title": "Registration Open"
           }
         },
         "type": "object",
@@ -27710,10 +28053,11 @@
           "timestamp",
           "permission_config_degraded",
           "permission_config_degraded_reason",
-          "system_notices"
+          "system_notices",
+          "registration_open"
         ],
         "title": "HealthResponse",
-        "description": "基礎存活狀態、權限設定熱重載健康度與通用提示。"
+        "description": "基礎存活狀態、權限設定熱重載健康度與通用提示。\n\n``registration_open``：登入頁要不要給「註冊」（ADR-0381）；直接打註冊端點也看得出來。"
       },
       "HeartbeatAwakenRequest": {
         "properties": {
@@ -29369,33 +29713,6 @@
         ],
         "title": "LeavingTouka",
         "description": "改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面."
-      },
-      "LegacyExportRequest": {
-        "properties": {
-          "agent_id": {
-            "$ref": "#/components/schemas/AgentIdentity"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          },
-          "json_content": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Json Content"
-          }
-        },
-        "type": "object",
-        "required": [
-          "agent_id",
-          "filename",
-          "json_content"
-        ],
-        "title": "LegacyExportRequest",
-        "description": "舊式對話匯出請求模型。"
       },
       "LocalDecision": {
         "properties": {
@@ -35308,6 +35625,21 @@
         "title": "RecoveryCodesResult",
         "description": "新的 10 組恢復碼（只給這一次）。"
       },
+      "RegistrationSetting": {
+        "properties": {
+          "open": {
+            "type": "boolean",
+            "title": "Open"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "open"
+        ],
+        "title": "RegistrationSetting",
+        "description": "能不能自己註冊（ADR-0381）：管理員的端點和 ``config/registration.json`` 共用."
+      },
       "RelaxationsConfig": {
         "properties": {
           "card_waits_for_owner": {
@@ -37231,6 +37563,55 @@
         "title": "SoulUpdateRequest",
         "description": "更新靈魂核心的請求模型"
       },
+      "SplitSessionRequest": {
+        "properties": {
+          "pending_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pending Bytes",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SplitSessionRequest",
+        "description": "按「切分」：只說還沒送出去的有多大；不收版本也不收靈魂，兩樣都由伺服器自己讀."
+      },
+      "SplitSessionResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "split",
+              "not_needed",
+              "too_large"
+            ],
+            "title": "Status"
+          },
+          "moved_rounds": {
+            "type": "integer",
+            "title": "Moved Rounds"
+          },
+          "kept_rounds": {
+            "type": "integer",
+            "title": "Kept Rounds"
+          },
+          "to_soul": {
+            "type": "boolean",
+            "title": "To Soul",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "moved_rounds",
+          "kept_rounds"
+        ],
+        "title": "SplitSessionResponse",
+        "description": "切分的結果；不需要切、放不下時對話完全沒動."
+      },
       "StepUpMethod": {
         "properties": {
           "type": {
@@ -37754,6 +38135,10 @@
             "type": "array",
             "title": "System Notices"
           },
+          "registration_open": {
+            "type": "boolean",
+            "title": "Registration Open"
+          },
           "cpu_usage": {
             "type": "number",
             "title": "Cpu Usage"
@@ -37774,6 +38159,7 @@
           "permission_config_degraded",
           "permission_config_degraded_reason",
           "system_notices",
+          "registration_open",
           "cpu_usage",
           "memory_usage",
           "disk_usage"
@@ -38361,7 +38747,8 @@
           "display_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 100
               },
               {
                 "type": "null"
@@ -38372,7 +38759,8 @@
           "avatar_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2048
               },
               {
                 "type": "null"
@@ -38383,7 +38771,8 @@
           "bio": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2000
               },
               {
                 "type": "null"

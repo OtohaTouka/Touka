@@ -66,6 +66,11 @@ from src.utils.turn_notices import (
     turn_notice_event,
 )
 
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 心跳與社群這兩條路會真的寫完整紀錄（ADR-0382）：表要先建好，不靠別的測試的先後順序
+pytestmark = pytest.mark.usefixtures("empty_session_db")
+
 
 def _sse(*events: dict[str, Any]) -> str:
     return "".join(f"data: {json.dumps(e, ensure_ascii=False)}\n\n" for e in events)

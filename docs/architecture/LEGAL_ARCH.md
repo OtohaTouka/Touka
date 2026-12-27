@@ -138,10 +138,10 @@
   - 末尾未配對的 user 訊息不計入
   - 所有需要計算來回數的地方必須呼叫此函式，嚴禁自行實作
 - **前端對等函式**：`ToukaChat/src/lib/export-utils.ts` `countRounds(messages)` — 邏輯完全對應
-- **已統一的三處計算**：
+- **已統一的計算**：
   1. `async_db.py` session `round_count` → `count_rounds_from_linear(path)`
   2. `legacy_store.py` `message_count` → `COUNT(*) WHERE role='user'`（SQL 近似值）
-  3. `export-utils.ts` `splitSessionMessages` keepCount → `countRounds()` 為單位
+  3. 手動切分留幾輪由後端算（`session_split.py`，照 `SlidingWindowService.pair_indices` 的來回；ADR-0264 修訂）
 
 ## 5. 戰術性豁免主權 (Tactical Suppression) ⭐
 *   **原則**: Linter 規則為強執法，若核心基礎建設開發需要合法存取底層資源，嚴禁使用 AST 規避 (如 `getattr`)。

@@ -11,6 +11,7 @@ import { Button } from '../../components/ui/button';
 import { safeAuthError } from '../../lib/api/authService';
 import { peekSetupResume } from '@/hooks/useSetupResume';
 import { useActiveProxyUrl } from '@/hooks/useActiveProxyUrl';
+import { useSystemStatus } from '@/lib/SystemStatusContext';
 import { proxyDisplayUrl } from '@/lib/connections';
 
 export default function LoginPage() {
@@ -25,6 +26,7 @@ export default function LoginPage() {
   const [setupResumePending] = useState(peekSetupResume);
   // 打密碼前看得到密碼會送去哪；換後端後的提示同樣會隨 Toaster 卸載，結果也看這裡。
   const proxyUrl = useActiveProxyUrl();
+  const { status } = useSystemStatus();
   // 「登出所有地方」的結果：提示會隨 Toaster 卸載，回到這裡才說（ADR-0336）。
   const { login, logoutNotice } = useAuth();
   const router = useRouter();
@@ -107,17 +109,21 @@ export default function LoginPage() {
             <Button type="submit" className="w-full" disabled={pending}>
               Login
             </Button>
-            <div className="text-center text-sm mt-4 text-muted-foreground">
-              Don&apos;t have an account?{' '}
-              {/* WCAG 2.1.1（A2）：span onClick 鍵盤不可達 → 真 button */}
-              <button
-                type="button"
-                className="text-primary cursor-pointer hover:underline"
-                onClick={() => router.push('/register')}
-              >
-                Register
-              </button>
-            </div>
+            {status.registrationOpen === false ? (
+              <p className="text-center text-sm mt-4 text-muted-foreground">{t('error.auth.registration_closed')}</p>
+            ) : (
+              <div className="text-center text-sm mt-4 text-muted-foreground">
+                Don&apos;t have an account?{' '}
+                {/* WCAG 2.1.1（A2）：span onClick 鍵盤不可達 → 真 button */}
+                <button
+                  type="button"
+                  className="text-primary cursor-pointer hover:underline"
+                  onClick={() => router.push('/register')}
+                >
+                  Register
+                </button>
+              </div>
+            )}
           </form>
         </CardContent>
       </Card>

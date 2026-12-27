@@ -4,6 +4,7 @@
 import { useTranslation } from 'react-i18next';
 import type { AgentProgress } from '@/lib/tree_history';
 import { useFailureDetails } from '@/lib/chat/failureDetailStore';
+import { useLiveRole } from './PastMessageContext';
 
 /** 後端 retry.py 的失敗類型；其他代碼（含舊對話沒有原因）顯示原本那一句。 */
 const REASON_KEYS = new Map<unknown, string>([
@@ -25,9 +26,10 @@ interface GenerationFailedNoticeProps {
 /** 回覆失敗的標示。廠商原文是外部內容，只當純文字顯示，不經 Markdown。 */
 export function GenerationFailedNotice({ messageId, failure }: GenerationFailedNoticeProps) {
   const { t } = useTranslation();
+  const role = useLiveRole('alert');
   const detail = useFailureDetails((state) => state.details[messageId]);
   return (
-    <div role="alert" className="text-sm text-status-error">
+    <div role={role} className="text-sm text-status-error">
       {t(REASON_KEYS.get(failure?.error_type) ?? 'chat.message_item.generation_failed')}
       {typeof detail === 'string' && detail && (
         <p className="mt-1 break-words whitespace-pre-wrap">

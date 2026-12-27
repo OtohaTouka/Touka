@@ -36,7 +36,7 @@ facts 為 ToukaMemory 私有 DB → 在 `memory_server/tools/__init__.py` 加 `e
 - ✅ 複用軌1 加密/串流/清理機制；跨子系統走閘道 SSOT，無硬耦合。
 - ✅ 白名單脫敏 + 僅本人範圍化（對話/專案/agent）→ 杜絕機密與他人資料外洩。
 - ⚠️ 大型個人硬碟 → 加密時單條目讀入記憶體（與 ADR-0108 下載同特性）；信號量(2) 限併發。
-- ⚠️ legacy 對話歸檔與 vector 嵌入不另行匯出（前者為 UI 對話的衍生副本、後者為衍生資料）。
+- ⚠️ legacy 對話歸檔與 vector 嵌入不另行匯出（前者為 UI 對話的衍生副本、後者為衍生資料）。〔2026-12-26：剪下與切出去的那段只在舊對話庫、不是副本；照舊不匯出，`manifest.json` 的 `excluded` 改成明列 `legacy_conversations`，見 [ADR-0264](0264-conversation-time-and-legacy-archive.md) 修訂〕
 
 ## 對抗式複審
 身分/IDOR/密碼閘/CSRF/脫敏/範圍化/加密/暫存清理經測試覆蓋；Phase 1 後完整對抗式複審見 SECURITY.md「軌2」。
