@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 from typing import TYPE_CHECKING, Any, Final
@@ -72,6 +73,39 @@ async def busy_database() -> AsyncIterator[None]:
             yield
         finally:
             await db.rollback()
+
+
+@contextlib.asynccontextmanager
+async def busy_when_looked_at(
+    monkeypatch: pytest.MonkeyPatch, seconds: float
+) -> AsyncIterator[list[str]]:
+    """別的連線正在寫，從第一次查專案起再寫這麼久；交出的是查過的每一次（哪段對話）.
+
+    寫的那邊也靠這個事件迴圈才寫得完，和產品一樣：查的人卡住迴圈的話，永遠等不到。
+    """
+    looks: list[str] = []
+    writing, written = asyncio.Event(), asyncio.Event()
+
+    def look(session: str) -> Any:
+        if not looks:
+            asyncio.get_running_loop().call_later(seconds, written.set)
+        looks.append(session)
+        return async_db.conversation_project(session)
+
+    async def write() -> None:
+        async with busy_database():
+            writing.set()
+            await written.wait()
+
+    other = asyncio.create_task(write())
+    await writing.wait()
+    with monkeypatch.context() as patch:
+        patch.setattr(access_module, "conversation_project", look)
+        try:
+            yield looks
+        finally:
+            written.set()
+            await other
 
 
 @contextlib.contextmanager

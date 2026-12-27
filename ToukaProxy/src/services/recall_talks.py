@@ -19,7 +19,7 @@ from memory_server.utils.legacy_time import to_epoch_ms
 from src.models.identity import AgentIdentity
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
-from src.services.earlier_messages import trimmed_trunk
+from src.services.earlier_messages import read_trims, read_trunk
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
     get_async_db,
@@ -31,7 +31,6 @@ from src.utils.interjection_notes import without_notes
 from src.utils.owner_message import content_fingerprint
 from src.utils.sent_messages_db import authors_of
 from src.utils.session_scope import is_retired_session, is_searchable_session, is_sns_channel
-from src.utils.soul_prelude_db import list_trim_cuts
 from src.utils.turn_notices import NOTICE_RECALLED
 from src.utils.user_intent import said_in
 
@@ -39,6 +38,8 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
     from memory_server.services.legacy_store import LegacyStore
+
+    from src.services.earlier_messages import Trims
 
 HIM, PASTED, UNSURE, SOUL = "he", "pasted", "unsure", "you"  # 誰說的：他、他貼的、不確定、靈魂
 _SESSIONS: Final = (
@@ -116,7 +117,7 @@ class Moved:
     """剪掉的主幹算到哪：之後沒有新存的、剪點沒變、當時還在對話裡的也都在，就不用重算（家可能有好幾萬則）."""
 
     last: int  # 舊對話庫裡這段的最後一列
-    cuts: list[str]  # 每次剪到的最後一則
+    trims: Trims  # 從哪一列開始算、每次剪到哪一則
     beside: frozenset[str]  # 存過、對話裡也還有的
     rows: dict[str, str]  # 列編號 → 它在哪一則 user 底下；由舊到新
 
@@ -217,9 +218,9 @@ async def read_talk(
         if row is None or not viewer.may_see(dict(row)):
             return None
         authors = await authors_of(db, session_id)
-    cuts = await list_trim_cuts(session_id)  # 對話先讀好才讀：剛好在剪的時候最多重複，不會漏
+    trims = await read_trims(session_id)
     store = get_manager().get_legacy_sync_service().get_store(viewer.soul)
-    return await asyncio.to_thread(_talk, viewer, dict(row), authors, store, cuts, known, only)
+    return await asyncio.to_thread(_talk, viewer, dict(row), authors, store, trims, known, only)
 
 
 def _under(messages: Iterable[tuple[str, Any]], asked: str = "") -> dict[str, str]:
@@ -232,16 +233,15 @@ def _under(messages: Iterable[tuple[str, Any]], asked: str = "") -> dict[str, st
 
 
 def _moved(
-    store: LegacyStore, session_id: str, in_tree: list[str], cuts: list[str], known: Moved | None
+    store: LegacyStore, session_id: str, in_tree: list[str], trims: Trims, known: Moved | None
 ) -> Moved:
     last, here = store.last_row(session_id), set(in_tree)
-    if known and (known.last, known.cuts) == (last, cuts) and known.beside <= here:
+    if known and (known.last, known.trims) == (last, trims) and known.beside <= here:
         return known
-    links = store.session_links(session_id)
-    roles = {row_id: role for row_id, _, role in links}
-    trunk = reversed(trimmed_trunk(links, in_tree, cuts))
+    trunk, roles = read_trunk(store, session_id, in_tree, trims)
     beside = here.intersection(map(base_message_id, roles))
-    return Moved(last, cuts, frozenset(beside), _under((row, roles[row]) for row in trunk))
+    under = _under((row, roles[row]) for row in reversed(trunk))
+    return Moved(last, trims, frozenset(beside), under)
 
 
 def _talk(
@@ -249,12 +249,12 @@ def _talk(
     row: dict[str, Any],
     authors: dict[str, tuple[str, str]],
     store: LegacyStore,
-    cuts: list[str],
+    trims: Trims,
     known: Moved | None,
     only: Collection[str] | None,
 ) -> Talk:
     session_id, tree = row["id"], json.loads(row["messages"] or "{}")
-    moved = _moved(store, session_id, [*(tree.get("messages") or ())], cuts, known)
+    moved = _moved(store, session_id, [*(tree.get("messages") or ())], trims, known)
     if only is not None:
         wanted = [row_id for row_id in moved.rows if row_id in only]
     else:

@@ -54,7 +54,7 @@ class LeasePanel:
         lease: LeaseBook,
         dialogs: NativeDialogs,
         say: Callable[[str], None],
-        folders: Callable[[], list[tuple[str, bool]]],
+        folders: Callable[[], list[tuple[str, bool, bool]]],
         variables: Callable[[], list[str] | None],
         stop: Callable[[], None],
         programs: Callable[[], str],

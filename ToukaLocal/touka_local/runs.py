@@ -110,6 +110,8 @@ class Approved:
     place: str
     command: str
     given: str
+    # 名單上那一筆能不能上網；關或開都會換籠子的號碼，恢復執行前比號碼就夠了
+    network: bool
     # 超過就不跑（小幫手的時鐘）
     deadline: float
     # 寫進紀錄的其他欄位
@@ -471,7 +473,14 @@ class Runs:
 
         # 收工作之後可能過了很久：等 Touka 回答、等上一個收乾淨
         place = self._tools.place(approved.place)
-        order = Order(approved.cage, approved.folder, place, approved.command, approved.given)
+        order = Order(
+            approved.cage,
+            approved.folder,
+            place,
+            approved.command,
+            approved.given,
+            approved.network,
+        )
         launched = self._tools.launcher.create(order, take)
         started = launched.started
         with self._lock:
