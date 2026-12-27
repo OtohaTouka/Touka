@@ -93,8 +93,8 @@ async def test_canonical_alias_on_either_side_preserves_own_scope(
     assert "allowed" in result and "forbidden" not in result
 
 
-@pytest.mark.parametrize("marker", [0, 2, -1, "not-a-version", 1.5])
-async def test_only_exact_marker_one_is_visible(
+@pytest.mark.parametrize("marker", [0, 3, -1, "not-a-version", 1.5])
+async def test_only_exact_markers_are_visible(
     conversation_db: ConversationDB, marker: object
 ) -> None:
     await conversation_db.ui("valid", "allowed")

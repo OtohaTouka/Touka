@@ -54,7 +54,7 @@ def _spread(talk):
 
 
 def _read(talk, known=None, only=None, authors=None, *, shared=False):
-    row = {"id": HOME, "title": "t", "messages": json.dumps(talk.tree)}
+    row = {"id": HOME, "title": "t", "messages": json.dumps(talk.tree), "session_scope_version": 1}
     viewer = recall_talks.Viewer(A, ME, shared=shared)
     return recall_talks._talk(
         viewer, row, authors or {}, talk.store, list(talk.cuts), known, only)

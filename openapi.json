@@ -18062,6 +18062,154 @@
         }
       }
     },
+    "/v1/ui/closed-talks": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Closed Talks",
+        "description": "他和他的靈魂聊過、靈魂想不起來的對話.",
+        "operationId": "list_closed_talks_v1_ui_closed_talks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedTalksResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/ui/closed-talks/open": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Closed Talks",
+        "description": "讓靈魂查得到、想得起來這幾段；不能打開的跳過.",
+        "operationId": "open_closed_talks_v1_ui_closed_talks_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenTalksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenTalksResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/ui/closed-talks": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Closed Talks",
+        "description": "他和他的靈魂聊過、靈魂想不起來的對話.",
+        "operationId": "list_closed_talks_ui_closed_talks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedTalksResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/ui/closed-talks/open": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Closed Talks",
+        "description": "讓靈魂查得到、想得起來這幾段；不能打開的跳過.",
+        "operationId": "open_closed_talks_ui_closed_talks_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenTalksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenTalksResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/ui/sessions/{session_id}/earlier-messages": {
       "get": {
         "tags": [
@@ -26384,6 +26532,29 @@
         "title": "ClearMyDataRequest",
         "description": "ADR-0107: self-service personal-data clear payload (password re-entry)."
       },
+      "ClosedTalksResponse": {
+        "properties": {
+          "session_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Session Ids"
+          },
+          "left_out": {
+            "type": "integer",
+            "title": "Left Out",
+            "description": "不能打開的有幾段：不知道是誰聊的，或存檔讀不了"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_ids",
+          "left_out"
+        ],
+        "title": "ClosedTalksResponse",
+        "description": "名稱、日期、幾則由畫面從自己的對話清單拿."
+      },
       "CommandHook": {
         "properties": {
           "name": {
@@ -34637,6 +34808,41 @@
         ],
         "title": "OpenAIMessage",
         "description": "OpenAI 相容的訊息資料結構。"
+      },
+      "OpenTalksRequest": {
+        "properties": {
+          "session_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Session Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_ids"
+        ],
+        "title": "OpenTalksRequest",
+        "description": "他挑的."
+      },
+      "OpenTalksResponse": {
+        "properties": {
+          "opened": {
+            "type": "integer",
+            "title": "Opened"
+          }
+        },
+        "type": "object",
+        "required": [
+          "opened"
+        ],
+        "title": "OpenTalksResponse",
+        "description": "真的打開了幾段；中間換了靈魂、被刪掉的不算."
       },
       "PendingTokenRequest": {
         "properties": {

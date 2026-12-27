@@ -63,6 +63,7 @@ from .interrupted_turn import (
 )
 from .mcp_request_identity import is_group_model
 from .session_scope import (
+    MADE_HERE,
     can_be_home,
     can_rebind_session,
     channel_session_id,
@@ -71,6 +72,7 @@ from .session_scope import (
     is_searchable_session,
     is_sns_channel,
     is_ui_turn_base,
+    made_here,
     require_conversation_actor,
     require_session_scope,
 )
@@ -275,9 +277,11 @@ def _parse_session_row(raw: aiosqlite.Row) -> dict[str, Any]:
 def _session_revision(
     session_id: str, row: dict[str, Any] | None, identity: AgentIdentity | None
 ) -> str:
-    # 家的兩欄不算（ADR-0301）：只有設家改它、存檔不寫它，設家不能讓別處手上的版本失效
+    # 家的兩欄不算（ADR-0301）：只有設家改它、存檔不寫它，設家不能讓別處手上的版本失效；
+    # 主人打開舊對話（ADR-0277）也一樣，開著的分頁照樣存得進去
     content = (
         {k: v for k, v in row.items() if k not in {"is_home", "home_for_agent"}}
+        | {"session_scope_version": made_here(row)}
         if row is not None
         else None
     )
@@ -687,7 +691,7 @@ def _same_scope(session: dict[str, Any], row: CheckpointRow) -> bool:
     return (
         session["owner_user_id"] == row.owner_user_id
         and session["agent_id"] == row.agent_id
-        and session["session_scope_version"] == row.scope_version
+        and made_here(session) == (row.scope_version == MADE_HERE)
     )
 
 
@@ -760,7 +764,7 @@ class SessionService:
                 cursor = await db.execute(
                     "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, "
                     "title, messages FROM user_sessions "
-                    "WHERE agent_id IN (?, ?) AND session_scope_version = 1",
+                    "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2)",
                     (target, alias),
                 )
                 messages = []

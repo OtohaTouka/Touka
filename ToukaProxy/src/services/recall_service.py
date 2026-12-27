@@ -21,6 +21,7 @@ from src.services.recall_index import RecallIndex
 from src.services.recall_talks import (
     HIM,
     PASTED,
+    REPLY,
     UNSURE,
     read_talk,
     recallable_sessions,
@@ -65,7 +66,7 @@ _NOTHING: Final = (
     "The system searched your earlier conversations for this message and found nothing. The "
     "wording may have been different; if it matters, search again yourself with other words."
 )
-_WHO: Final = {HIM: "他送的訊息", PASTED: "他貼的", UNSURE: "不確定誰說的"}
+_WHO: Final = {HIM: "他送的訊息", PASTED: "他貼的", UNSURE: "不確定誰說的", REPLY: "那時的回覆"}
 # 標頭用的符號：名稱裡有就能偽造標頭；左右方向的記號：會讓那一行後面的字倒著顯示
 _NOT_IN_NAMES: Final = re.compile(r"[「」〔〕|\[\]#\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 # 一句問話；前後的字集要一樣，很長的一段才不會每個字都從頭試一次
@@ -301,15 +302,23 @@ def _in_background(index: RecallIndex, work: Coroutine[Any, Any, None]) -> None:
     spawn_logged(run(), name=f"recall:{index.soul.agent_id}")
 
 
-def after_change(session_id: str) -> None:
-    """這段對話存過、刪掉或剪過：已經有的每一份索引在背景重讀它（不能放給他的就拿掉）.
+async def _refresh_each(index: RecallIndex, session_ids: Sequence[str]) -> None:
+    for session_id in session_ids:
+        await index.refresh(session_id)
 
-    功能關了、靈魂重置過的不會再用到，直接關掉，不多留一份他的話。
+
+def after_change(*session_ids: str, person: str | None = None) -> None:
+    """這些對話存過、刪掉、剪過或打開了：已經有的每一份索引在背景重讀（不能放給他的就拿掉）.
+
+    ``person``：只有他的索引會變，別人的不用跟著重讀。功能關了、靈魂重置過的不會再用到，直接
+    關掉，不多留一份他的話。
     """
     enabled = bool(_indexes) and recall_enabled()
     for key, index in [*_indexes.items()]:
+        if person not in (None, index.person):
+            continue
         if enabled and not index.stale:
-            _in_background(index, index.refresh(session_id))
+            _in_background(index, _refresh_each(index, session_ids))
         else:
             spawn_logged(_close(_indexes.pop(key)), name="recall-close")
 

@@ -78,6 +78,7 @@ from .routers.avatar import router as avatar_router
 from .routers.away_permit import router as away_permit_router
 from .routers.bots import router as bots_router
 from .routers.chat_upload import router as chat_upload_router
+from .routers.closed_talks import router as closed_talks_router
 from .routers.config import router as config_router
 from .routers.connections import router as connections_router
 from .routers.creation import router as creation_router
@@ -812,6 +813,7 @@ CORE_ROUTERS = [
     ui_continue_router,
     ui_split_router,  # ADR-0264：手動切分
     waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
+    closed_talks_router,  # ADR-0277：讓舊對話想得起來（看與打開）
     earlier_messages_router,  # ADR-0302 修訂：往上滑看剪掉的訊息（只讀）
     away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,
