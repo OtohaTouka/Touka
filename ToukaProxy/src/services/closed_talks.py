@@ -23,7 +23,7 @@ from src.services.authorization_gateway import (
 )
 from src.services.recall_talks import Viewer
 from src.services.ui_conversation_reader import project_conversation
-from src.utils.async_db import canonical_agent_id, get_async_db, refuse_during_restore
+from src.utils.async_db import canonical_agent_id, guarded_db
 from src.utils.session_scope import is_retired_session, is_sns_channel, require_session_scope
 
 if TYPE_CHECKING:
@@ -54,8 +54,7 @@ async def closed_talks(human: AgentIdentity) -> ClosedTalks:
     """他和他的靈魂聊過、現在想不起來的對話；只給人類本人，代打不行."""
     if not human.is_human:
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    refuse_during_restore()
-    async with get_async_db() as db:
+    async with guarded_db() as db:
         rows = await db.execute_fetchall(_CLOSED, (human.agent_id,))
     return await asyncio.to_thread(_sorted_out, human, [dict(row) for row in rows])
 
@@ -97,8 +96,11 @@ def _said(row: dict[str, Any], soul: AgentIdentity) -> int | None:
 async def open_talks(human: AgentIdentity, session_ids: Collection[str]) -> int:
     """打開他挑的；不能打開的跳過，回真的打開了幾段."""
     chosen = [talk for talk in (await closed_talks(human)).ready if talk[0] in session_ids]
-    async with get_async_db() as db:
+    async with guarded_db() as db:  # 列清單的時候可能已經開始還原
         opened = (await db.executemany(_OPEN, chosen)).rowcount
         await db.commit()
-    recall_service.after_change(*dict(chosen), person=human.agent_id)
+    for name in {name for _, name in chosen}:
+        soul = canonical_agent_id(AgentIdentity(agent_id=name))
+        his = [session_id for session_id, bound in chosen if bound == name]
+        recall_service.after_change(*his, only=(soul, human.agent_id))
     return opened

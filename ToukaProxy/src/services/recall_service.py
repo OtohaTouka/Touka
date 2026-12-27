@@ -307,15 +307,15 @@ async def _refresh_each(index: RecallIndex, session_ids: Sequence[str]) -> None:
         await index.refresh(session_id)
 
 
-def after_change(*session_ids: str, person: str | None = None) -> None:
+def after_change(*session_ids: str, only: tuple[str, str] | None = None) -> None:
     """這些對話存過、刪掉、剪過或打開了：已經有的每一份索引在背景重讀（不能放給他的就拿掉）.
 
-    ``person``：只有他的索引會變，別人的不用跟著重讀。功能關了、靈魂重置過的不會再用到，直接
-    關掉，不多留一份他的話。
+    ``only``：只有這一份（靈魂, 人）會變，別的不用跟著重讀。功能關了、靈魂重置過的不會再用到，
+    直接關掉，不多留一份他的話。
     """
     enabled = bool(_indexes) and recall_enabled()
     for key, index in [*_indexes.items()]:
-        if person not in (None, index.person):
+        if only not in (None, key):
             continue
         if enabled and not index.stale:
             _in_background(index, _refresh_each(index, session_ids))

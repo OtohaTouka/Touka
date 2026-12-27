@@ -62,8 +62,10 @@ async def marker(sid: str):
 # --- 打開之後 ---
 
 
-async def test_opening_brings_an_old_talk_back(conversation_db):
-    await conversation_db.ui("old", "", marker=0, messages=allergic())
+@pytest.mark.parametrize("bound", [A.agent_id, f"ToukaSoul{A.agent_id}"])  # 正式的、舊寫法
+async def test_opening_brings_an_old_talk_back(conversation_db, bound):
+    soul = AgentIdentity(agent_id=bound)
+    await conversation_db.ui("old", "", marker=0, messages=allergic(), identity=soul)
     assert "過敏" not in await say(DINNER)
     success(await search(query="過敏"), 0)
     assert await ready() == ["old"]
@@ -118,27 +120,48 @@ async def test_an_open_tab_can_still_save(conversation_db):
     assert await marker("old") == 2
 
 
-async def test_only_his_index_reads_it(conversation_db, monkeypatch):
+async def test_losing_the_trusted_mark_still_changes_the_saved_version(conversation_db):
+    """只有「主人打開」不算改過；受管建立的降回 0，手上的版本照舊失效."""
+    await conversation_db.ui("new", "私事", marker=1)
+    before = await session_service.read_persistence_snapshot("new", HUMAN)
+    await conversation_db.execute("UPDATE user_sessions SET session_scope_version = 0")
+    after = await session_service.read_persistence_snapshot("new", HUMAN)
+    assert after.revision != before.revision
+
+
+async def test_only_the_index_of_him_and_that_soul_reads_it(conversation_db, monkeypatch):
+    """同一個人的別的靈魂也不陪著讀：不然靈魂一多，打開很多段要等好幾倍."""
     await conversation_db.ui("old", "", marker=0, messages=allergic())
-    his, others = (recall_service._index_for(A, person) for person in (HUMAN.agent_id, OTHER))
+    await conversation_db.ui("b's", "鯨魚", marker=0, identity=B)
+    his, others, his_b = (
+        recall_service._index_for(soul, person)
+        for soul, person in ((A, HUMAN.agent_id), (A, OTHER), (B, HUMAN.agent_id))
+    )
     await settle()
     read, refresh = [], RecallIndex.refresh
 
-    async def watched(index, *args):
-        read.append(index)
-        await refresh(index, *args)
+    async def watched(index, session_id, *args):
+        read.append((index, session_id))
+        await refresh(index, session_id, *args)
 
     monkeypatch.setattr(RecallIndex, "refresh", watched)
-    await opened("old")
-    assert read == [his]
+    assert await opened("old") == 1
+    assert read == [(his, "old")]
     assert await his.often("過敏")
     assert not await others.often("過敏")
+    await conversation_db.execute("UPDATE user_sessions SET session_scope_version = 0")
+    read.clear()
+    assert await opened("old", "b's") == 2
+    assert len(read) == 2
+    assert {*read} == {(his, "old"), (his_b, "b's")}
+    assert await his_b.often("鯨魚")
 
 
 async def test_the_index_is_not_complete_until_the_last_one_is_read(conversation_db):
     """讀完一段、下一段還沒開始的那一下也算還沒讀完：不然會跟他說「找過了，沒有」."""
-    for number in range(3):
-        await conversation_db.ui(f"old{number}", "私事", marker=0)
+    words = ("鯨魚", "企鵝", "海豹")
+    for number, word in enumerate(words):
+        await conversation_db.ui(f"old{number}", word, marker=0)
     index = recall_service._index_for(A, HUMAN.agent_id)
     await settle()
     assert index.complete
@@ -150,6 +173,7 @@ async def test_the_index_is_not_complete_until_the_last_one_is_read(conversation
     assert len(seen) > 1
     assert not any(seen[:-1])
     assert index.complete
+    assert [len(await index.often(word)) for word in words] == [1, 1, 1]  # 每一段都讀了
 
 
 async def test_with_recall_off_no_copy_of_his_words_is_kept(conversation_db, monkeypatch):
@@ -197,6 +221,8 @@ async def test_an_admin_sees_only_what_he_said(conversation_db):
     await conversation_db.ui("his", "私事", marker=0)
     await conversation_db.ui("admins", "管理員聊的", marker=0, owner=ADMIN.agent_id)
     await conversation_db.ui("no owner", "升級前的", marker=0, owner=None)
+    model = AgentIdentity(agent_id="claude-sonnet-4-6")  # 不是靈魂；管理員用得了每一個代理人
+    await conversation_db.ui("model", "一般模型", marker=0, identity=model, owner=ADMIN.agent_id)
     found = await closed_talks.closed_talks(ADMIN)
     # 這個靈魂是別人的：不知道誰聊的不給他，只說有一段
     assert ([*dict(found.ready)], found.left_out) == (["admins"], 1)
@@ -263,6 +289,12 @@ async def test_a_talk_with_a_wrong_home_mark_would_break_every_search(conversati
     success(await search(query="鯨魚"), 1)
     await conversation_db.execute("UPDATE user_sessions SET session_scope_version = 2")
     denied(await search(query="鯨魚"))
+
+
+async def test_a_home_marked_with_the_old_spelling_can_be_opened(conversation_db):
+    await conversation_db.ui("home", "鯨魚", marker=0, home=f"ToukaSoul{A.agent_id}", is_home=True)
+    assert await opened("home") == 1
+    success(await search(query="鯨魚"), 1)
 
 
 # --- 什麼時候要再按一次 ---
@@ -334,6 +366,25 @@ async def test_nothing_happens_during_a_restore(conversation_db, tmp_path, monke
         with pytest.raises(ToukaException) as caught:
             await work
         assert caught.value.code is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
+    assert await marker("old") == 0
+
+
+async def test_a_restore_that_starts_after_the_list_opens_nothing(
+    conversation_db, tmp_path, monkeypatch
+):
+    """不然會跟他說打開了，還原收尾又全部變回想不起來."""
+    await conversation_db.ui("old", "", marker=0, messages=allergic())
+    listed, mark = await closed_talks.closed_talks(HUMAN), tmp_path / "restoring"
+    monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: mark)
+
+    async def then_a_restore(_human):
+        mark.write_text("x", encoding="utf-8")
+        return listed
+
+    monkeypatch.setattr(closed_talks, "closed_talks", then_a_restore)
+    with pytest.raises(ToukaException) as caught:
+        await closed_talks.open_talks(HUMAN, {"old"})
+    assert caught.value.code is ErrorCode.SYSTEM_RESTORE_IN_PROGRESS
     assert await marker("old") == 0
 
 
