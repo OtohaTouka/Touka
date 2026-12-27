@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Final
 
 import aiosqlite
@@ -52,7 +53,8 @@ _TOTAL = "SELECT COUNT(*) FROM piece"
 _SEEN = "SELECT term, doc FROM vocab WHERE term IN (SELECT value FROM json_each(?))"
 _POOL = (
     "SELECT p.session_id, p.node_id, p.at, p.by_him, p.body, p.recalled FROM words "
-    "JOIN piece p ON p.id = words.rowid WHERE words MATCH ? ORDER BY bm25(words) LIMIT ?"
+    "JOIN piece p ON p.id = words.rowid WHERE words MATCH ? AND p.node_id != ? "
+    "ORDER BY bm25(words) LIMIT ?"
 )
 _OFTEN = (
     "SELECT p.session_id, COUNT(DISTINCT p.node_id), MIN(NULLIF(p.at, 0)), MAX(NULLIF(p.at, 0)) "
@@ -166,30 +168,35 @@ class RecallIndex:
         await self._db.commit()
 
     async def look(
-        self, ask: recall_select.Ask, shown: Callable[[str], bool]
-    ) -> recall_select.Found:
-        """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分."""
+        self, ask: recall_select.Ask, shown: Callable[[str], bool], now: str = ""
+    ) -> tuple[recall_select.Found, bool]:
+        """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分.
+
+        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。另外回「真的一則都沒對到」：
+        對到、只是和他這句或這次的內容一樣而不放的不算，不然靈魂會跟他說「你沒說過」。
+        """
         if self._db is None:
-            return recall_select.Found()
+            return recall_select.Found(), False
         asked = json.dumps([*{word for _, word in ask.words}])
         seen = dict(await self._db.execute_fetchall(_SEEN, (asked,)))
         total = next(iter(await self._db.execute_fetchall(_TOTAL)))[0]
         weights = recall_select.weigh(ask, seen, total)
         if weights is None:
-            return recall_select.Found()
+            return recall_select.Found(), True
         pool = [
             recall_select.Piece((row[0], row[1]), row[2], bool(row[3]), row[4], bool(row[5]))
-            for limits in recall_select.match_queries(weights)  # （查詢字串, 取幾塊）
-            for row in await self._db.execute_fetchall(_POOL, limits)
+            for query, most in recall_select.match_queries(weights)
+            for row in await self._db.execute_fetchall(_POOL, (query, now, most))
         ]
-        return await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
+        found = await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
+        if found.hits or not ask.asking:
+            return found, False
+        anyway = replace(ask, query=""), weights, pool, lambda _text: False
+        return found, not (await asyncio.to_thread(recall_select.choose, *anyway)).hits
 
     async def often(
         self, word: str, now: str = ""
     ) -> list[tuple[str, int, int | None, int | None]]:
-        """提到這個詞的每段對話：（對話, 幾則, 最早, 最近）；時間不明的不算進最早最近.
-
-        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。
-        """
+        """提到這個詞的每段對話：（對話, 幾則, 最早, 最近）；時間不明的不算進最早最近."""
         rows = await self._db.execute_fetchall(_OFTEN, (f'"{word}"', now))
         return [tuple(row) for row in rows]

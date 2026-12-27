@@ -5,13 +5,17 @@
 
 from __future__ import annotations
 
+import copy
 import json
 
 import aiosqlite
 import pytest
 from memory_server.models.conversation_search import base_message_id
+from src.core.exceptions import ToukaException
 from src.models.identity import AgentIdentity
 from src.services import recall_talks
+from src.utils import async_db
+from src.utils.owner_message import content_fingerprint
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.conversation_search import search
@@ -23,11 +27,11 @@ from tests.support.recall import (
     ME,
     MIN,
     OTHER,
-    SENT,
     T0,
     allergic,
     node,
     say,
+    sent,
     the_index,
     tree_of,
 )
@@ -48,10 +52,11 @@ def _spread(talk):
         one["timestamp"] = DAY + i * MIN
 
 
-def _read(talk, known=None, only=None):
+def _read(talk, known=None, only=None, authors=None, *, shared=False):
     row = {"id": HOME, "title": "t", "messages": json.dumps(talk.tree)}
-    viewer = recall_talks.Viewer(A, ME, shared=False)
-    return recall_talks._talk(viewer, row, {}, talk.store, list(talk.cuts), known, only)
+    viewer = recall_talks.Viewer(A, ME, shared=shared)
+    return recall_talks._talk(
+        viewer, row, authors or {}, talk.store, list(talk.cuts), known, only)
 
 
 def _names(talk):
@@ -108,15 +113,19 @@ async def test_deleted_after_a_new_home_stays_out(talk):
 
 
 async def test_notes_merged_by_a_new_home_are_not_her_words(talk):
+    """整則先存過（那次沒剪成），換家再存一份併過記號的：最後一版是併過的那份."""
     talk.ask("u1")
     talk.answer("a1", generationStopped=True, **INTERJECTED)
     talk.say("u2")
     talk.answer("a2", generationStopped=True)
     talk.say("u3", "a3")
     _spread(talk)
+    assert not await talk.trim(keep=1, saved=False)
     await talk.hand_over()
     assert await talk.trim(keep=1)
-    lines = [line for line in _read(talk).lines if line.moved]
+    found = _read(talk)
+    assert any("〔" in one["content"] for one in talk.store.read_texts(found.moved.rows))
+    lines = [line for line in found.lines if line.moved]
     assert not any("〔" in line.text for line in lines)
     assert ("he", "wait for me") in {(line.who, line.text) for line in lines}
 
@@ -135,6 +144,20 @@ async def test_the_moved_part_is_not_read_again_until_it_changes(talk, monkeypat
         assert [line.node_id for line in some.lines if line.moved] == ["a1"]
     assert await talk.trim(keep=1)
     assert len([line for line in _read(talk, first.moved).lines if line.moved]) == 6
+
+
+async def test_a_trim_that_was_only_half_done_when_read_is_read_again(talk):
+    """剪裁先存進舊對話庫、再把對話存短；中間剛好讀過一次，存短以後要重算."""
+    talk.say("u1", "a1", "u2", "a2", "u3", "a3")
+    _spread(talk)
+    whole = copy.deepcopy(talk.tree)
+    assert await talk.trim(keep=1)
+    short, talk.tree = talk.tree, whole
+    between = _read(talk)
+    assert not between.moved.rows
+    talk.tree = short
+    after = _read(talk, between.moved)
+    assert [line.node_id for line in after.lines] == [*talk.cut, *talk.line]
 
 
 async def test_a_new_cut_is_noticed_even_if_nothing_else_changed(talk):
@@ -226,8 +249,51 @@ async def test_a_long_paste_is_marked_as_pasted_here_and_after_a_trim(talk):
     assert [(line.who, line.text) for line in _read(talk).lines] == before
 
 
+@pytest.mark.parametrize("shared", [False, True])
+async def test_somebody_elses_turn_stays_out_after_a_trim_whatever_its_row_is_called(talk, shared):
+    """同一則存過兩個版本時，列編號多一段尾碼；要去掉才查得到是誰送的."""
+    talk.say("u1", "a1", "u2", "a2")
+    talk.import_messages([{"id": "u1", "role": "user", "content": "別人早一點的版本",
+                           "timestamp": 1_700_000_000}])
+    _spread(talk)
+    assert await talk.trim(keep=1)
+    theirs = {"u1": (OTHER, None)}
+    rows = {line.node_id for line in _read(talk, shared=shared).lines if line.moved}
+    assert any(row.startswith("u1~") for row in rows)
+    assert not [line for line in _read(talk, authors=theirs, shared=shared).lines if line.moved]
+
+
+async def test_a_reply_whose_question_was_trimmed_belongs_to_whoever_asked(talk):
+    talk.say("u1", "a1", "u2", "a2")
+    _spread(talk)
+    assert await talk.trim(keep=1)
+    del talk.tree["messages"]["u2"]  # 問的那則不在了：前面最近的一則在剪掉的那邊
+    talk.tree["messages"]["a2"]["parentId"] = None
+    assert [line.node_id for line in _read(talk).lines] == ["u1", "a1", "a2"]
+    assert _read(talk, authors={"u1": (OTHER, None)}).lines == ()
+
+
+async def test_his_own_words_are_still_his_after_a_trim(talk):
+    """共同擁有的靈魂：剪掉以後，字和送出時一樣，照樣認得出是他送的."""
+    talk.say("u1", "a1", "u2", "a2")
+    _spread(talk)
+    said = {key: (ME, content_fingerprint(talk.tree["messages"][key]["content"]))
+            for key in ("u1", "u2")}
+    assert await talk.trim(keep=1)
+    lines = _read(talk, authors=said, shared=True).lines
+    assert [(line.node_id, line.who) for line in lines] == [
+        ("u1", "he"), ("a1", "you"), ("u2", "he"), ("a2", "you")]
+
+
+async def test_a_turn_where_something_was_recalled_is_marked(conversation_db):
+    reply = node("a1", "assistant", "好", T0 + 1, notices=[{"kind": "recalled"}])
+    await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", "開始吧", T0), reply))
+    talk = await recall_talks.read_talk(await recall_talks.viewer_of(A, ME), "s")
+    assert [line.recalled for line in talk.lines] == [False, True]
+
+
 @pytest.mark.parametrize(("author", "shared", "expected"), [
-    (ME, False, ["he", "you", "he"]), (ME, True, ["he", "you", "he"]),
+    (ME, False, ["he", "you", "he"]), (ME, True, ["he", "you", "unsure"]),
     (OTHER, False, []), (OTHER, True, []),
     (None, False, ["he", "you", "he"]), (None, True, ["unsure", "you", "unsure"]),
 ])
@@ -240,7 +306,7 @@ async def test_who_said_it(conversation_db, scope_db, author, shared, expected):
         {"id": "j", "status": "pending", "text": "還沒送到"}])
     await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", "開始吧", T0), reply))
     if author:
-        await conversation_db.execute(SENT, ("s", "u1", author, "u1"))
+        await conversation_db.execute(*sent("s", "u1", author, "開始吧"))
     talk = await recall_talks.read_talk(await recall_talks.viewer_of(A, ME), "s")
     assert talk is not None
     assert [line.who for line in talk.lines] == expected
@@ -254,6 +320,24 @@ async def test_the_ref_reads_the_same_message(conversation_db):
 
 
 # --- 哪些對話 ---
+
+
+async def test_the_newest_come_first_and_a_restore_stops_it(
+    conversation_db, monkeypatch, tmp_path
+):
+    for i, owner in enumerate((ME, OTHER, None)):
+        await conversation_db.ui(f"s{i}", "嗨", owner=owner or ME)
+        await conversation_db.execute(
+            "UPDATE user_sessions SET last_activity_at = ? WHERE id = ?", (T0 + i, f"s{i}"))
+    viewer = await recall_talks.viewer_of(A, ME)
+    assert await recall_talks.recallable_sessions(viewer) == ["s2", "s0"]
+    assert [who for _, who in await recall_talks.recent_pairs(8)] == [ME, OTHER]
+    assert [who for _, who in await recall_talks.recent_pairs(1)] == [ME]
+    pending = tmp_path / "restore-pending"
+    pending.touch()
+    monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: pending)
+    with pytest.raises(ToukaException):
+        await recall_talks.recallable_sessions(viewer)
 
 
 async def test_accounts_are_read_once_for_all_conversations(conversation_db, monkeypatch):

@@ -7,29 +7,37 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import pytest_asyncio
 from src.services import recall_service
+from src.utils.owner_message import content_fingerprint
 from src.utils.user_intent import said_just_now
 
 from tests.support.session_scope import HUMAN, A
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     from src.services.recall_index import RecallIndex
 
 T0, MIN, DAY = 1_760_000_000_000, 60_000, 86_400_000
 ME, OTHER = HUMAN.agent_id, "other-human"
 DINNER = "晚餐想煮蝦子義大利麵"
 ALLERGY = "我對蝦子過敏"
-# （對話, 哪一則, 誰送的, 哪一則）：送出紀錄
-SENT = (
+_SENT = (
     "INSERT INTO human_sent_messages (session_id, node_id, author_user_id, content_sha256, "
     "scope_token, seq, sent_at, kind, edit_root_node_id) "
-    "VALUES (?, ?, ?, 'x', 'x', 1, 1, 'typed', ?)"
+    "VALUES (?, ?, ?, ?, 'x', 1, 1, 'typed', ?)"
 )
+
+
+def sent(sid: str, key: str, author: str, text: str) -> tuple[str, tuple[Any, ...]]:
+    """寫一筆送出紀錄：（SQL, 參數）；指紋是送出時那段字的."""
+    return _SENT, (sid, key, author, content_fingerprint(text), key)
 
 
 def node(key: str, role: str, text: str, at: Any, **extra: Any) -> dict[str, Any]:
@@ -58,7 +66,8 @@ def connection_threads() -> int:
 
 async def threads_down_to(before: int) -> None:
     """關掉的連線，執行緒晚一點點才結束."""
-    for _ in range(300):
+    until = time.perf_counter() + 10
+    while time.perf_counter() < until:
         if connection_threads() <= before:
             return
         await asyncio.sleep(0.01)
@@ -74,13 +83,13 @@ async def recall_on(monkeypatch):
     yield
     await recall_service.close_all()
     await settle()
-    recall_service._failed.clear()
     await threads_down_to(before)
 
 
 async def settle() -> None:
-    """等背景的建索引、重讀都做完."""
-    for _ in range(500):
+    """等背景的建索引、重讀都做完；看時鐘，不數次數：Windows 上睡 0.01 秒常常馬上就醒."""
+    until = time.perf_counter() + 30
+    while time.perf_counter() < until:
         await asyncio.sleep(0.01)
         if not [t for t in asyncio.all_tasks() if t.get_name().startswith("recall")]:
             return
@@ -91,6 +100,24 @@ def the_index() -> RecallIndex:
     """現在唯一的那一份."""
     (index,) = recall_service._indexes.values()
     return index
+
+
+async def longest_pause(work: Awaitable[str]) -> tuple[str, float]:
+    """做 ``work`` 的時候，別的工作最多停了幾秒：（結果, 秒）."""
+    late, stop = [], asyncio.Event()
+
+    async def beat() -> None:
+        while not stop.is_set():
+            at = time.perf_counter()
+            await asyncio.sleep(0.005)
+            late.append(time.perf_counter() - at)
+
+    task = asyncio.create_task(beat())
+    await asyncio.sleep(0.02)
+    result = await work
+    stop.set()
+    await task
+    return result, max(late)
 
 
 async def say(

@@ -106,6 +106,34 @@ async def test_what_comes_before_it_stays_the_same_from_turn_to_turn(talks, web)
         assert (after["system"], after.get("tools")) == (before["system"], before.get("tools"))
 
 
+async def test_the_message_being_sent_does_not_take_his_limits_place(talks, web):
+    """這一則送來之前就存了，也在索引裡；它自己的「討厭」不能占掉留給過敏的那一行."""
+    fact = ("去年夏天在海邊的餐廳喝了一點酒，回家的路上很多車，隔天醫生說我對蝦子過敏，"
+            "以後看到菜單上有的都要先問清楚再點，朋友也幫我記著，出國的時候寫成小卡片帶在身上")
+    daily = ["蝦子義大利麵很好吃", "冰箱裡有蝦子", "晚餐吃義大利麵配沙拉", "義大利麵醬買好了",
+             "蝦子義大利麵的食譜存起來了"]
+    await web.save("old", tree_of(node("u1", "user", fact, T0), *(
+        node(f"d{i}", "user", one, T0 + i * DAY) for i, one in enumerate(daily, 1))))
+    assert "對蝦子過敏" in await web.ask("new", "我討厭下雨，晚餐想煮蝦子義大利麵")
+
+
+async def test_what_he_repeats_and_what_was_never_said(talks, web):
+    """他這一句已經在索引裡：沒說過的照樣要說「找過了、沒有」，說過的不能說沒有."""
+    assert "found nothing" in await web.ask("new", "之前說的鯨魚標本室在哪？")
+    again = await web.ask(await web.open("new-2"), "你還記得我對蝦子過敏嗎？")
+    assert "found nothing" not in again
+
+
+async def test_his_words_are_known_as_his_when_a_soul_is_shared(talks, web, scope_db):
+    """真的送出紀錄：共同擁有的靈魂，字和送出時一樣的才寫「他送的訊息」."""
+    scope_db.users[1].owned_agents = [A.agent_id]
+    await web.ask("new", "鯨魚標本室先鎖起來，等我下個月回國再清點")
+    block = await web.ask(await web.open("new-2"), "鯨魚標本室怎麼處理")
+    (row,) = [one for one in block.splitlines() if "先鎖起來" in one]
+    assert "他送的訊息 |" in row
+    assert "不確定誰說的 |" in await web.ask(await web.open("new-3"), DINNER)
+
+
 # --- 不會放的地方 ---
 
 
@@ -231,7 +259,10 @@ async def test_switched_off(talks, web, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(recall_service, "recall_enabled", lambda: False)
         assert OPENED not in await web.ask("new", DINNER)
-    assert OPENED in await web.ask("new", DINNER)
+        assert not recall_service._indexes
+    assert OPENED not in await web.ask("new", DINNER)  # 打開後的第一則：才開始建
+    await settle()
+    assert OPENED in await web.ask(await web.open("new-2"), DINNER)
 
 
 async def test_another_soul_and_another_owner_do_not_get_it(talks, web, scope_db):

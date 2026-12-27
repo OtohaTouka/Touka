@@ -23,6 +23,7 @@ from src.services.earlier_messages import trimmed_trunk
 from src.utils.async_db import get_async_db, refuse_during_restore, soul_session_agents
 from src.utils.history_manager import get_linear_messages_from_tree
 from src.utils.interjection_notes import without_notes
+from src.utils.owner_message import content_fingerprint
 from src.utils.sent_messages_db import authors_of
 from src.utils.session_scope import is_searchable_session, is_sns_channel
 from src.utils.soul_prelude_db import list_trim_cuts
@@ -53,9 +54,6 @@ _SESSION: Final = (
     "SELECT id, title, messages, owner_user_id, session_scope_version FROM user_sessions "
     "WHERE id = ? AND agent_id IN (?, ?)"
 )
-
-# 西元 9987 年；更晚的當成時間不明：SQLite 存不下、也印不成日期，會讓整份索引建不起來
-_TOO_LATE_MS: Final = 253_000_000_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +189,7 @@ def _moved(
 def _talk(
     viewer: Viewer,
     row: dict[str, Any],
-    authors: dict[str, str],
+    authors: dict[str, tuple[str, str]],
     store: LegacyStore,
     cuts: list[str],
     known: Moved | None,
@@ -225,25 +223,28 @@ def _lines(
     viewer: Viewer,
     session_id: str,
     node: dict[str, Any],
-    authors: dict[str, str],
+    authors: dict[str, tuple[str, str]],
     under: dict[str, str],
     *,
     gone: bool,
 ) -> Iterator[Line]:
     """一則裡能收的字：他送的、他貼上的長文、插話、靈魂說的.
 
-    別人送的那一輪整輪不收，連靈魂的回覆與插話（只有開始那一輪的人能插話）。沒有送出紀錄的（紀錄
-    2026-12 才開始有、還原後會清空），這個靈魂有別的擁有者時分不出是誰，標成不確定。
+    別人送的那一輪整輪不收，連靈魂的回覆與插話（只有開始那一輪的人能插話）。這個靈魂有別的擁有者時，
+    他們也存得了這段對話：有送出紀錄、字也和送出時一樣的才算他說的，其他的（紀錄 2026-12 才開始有、
+    還原後會清空；插話和貼上的長文沒有指紋可以核對）標成不確定。
     """
     node_id, role, content = str(node.get("id")), node.get("role"), node.get("content")
-    author = authors.get(base_message_id(under[node_id]))
+    author, sent = authors.get(base_message_id(under[node_id]), (None, None))
     if not isinstance(content, str) or author not in (None, viewer.person):
         return
-    sender = UNSURE if author is None and viewer.shared else HIM
+    his = not viewer.shared or (role == "user" and content_fingerprint(content) == sent)
+    sender = HIM if his else UNSURE
     if role == "user":
         attachment = node.get("attachment")
         pasted = attachment.get("text") if isinstance(attachment, dict) else None
-        parts = [(sender, said_in(node)), (PASTED, pasted if isinstance(pasted, str) else "")]
+        source = UNSURE if viewer.shared else PASTED
+        parts = [(sender, said_in(node)), (source, pasted if isinstance(pasted, str) else "")]
     elif role == "assistant":
         said = without_notes(node)["content"] if gone else content  # 換家存的已經併過插話與記號
         added = [one for one in _dicts(node, "interjections") if one.get("status") == "delivered"]
@@ -252,7 +253,6 @@ def _lines(
         return
     ref = conversation_ref(session_id, node_id, role, content)
     at = to_epoch_ms(node.get("timestamp")) or 0
-    at = at if at < _TOO_LATE_MS else 0
     recalled = any(notice.get("kind") == NOTICE_RECALLED for notice in _dicts(node, "notices"))
     for who, text in parts:
         if text:

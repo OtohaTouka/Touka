@@ -53,7 +53,7 @@ class _Product:
         ask = recall_select.plan(said.text.split("〔附件")[0], said.before)
         if ask is None:
             return Picked()
-        found = await index.look(ask, lambda _text: False)
+        found, _ = await index.look(ask, lambda _text: False)
         ids = tuple(hit.piece.key[1] for hit in found.hits)
         times = {}
         if found.often:

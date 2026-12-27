@@ -31,7 +31,7 @@ from src.services.sliding_window_config import recall_enabled
 from src.utils import recall_select
 from src.utils.async_db import canonical_agent_id
 from src.utils.model_text import blank_control_chars, single_line
-from src.utils.secrets import PRIVATE_KEY, SECRET_SCAN_OVERLAP, find_secrets
+from src.utils.secrets import PRIVATE_KEY, SECRET_SCAN_OVERLAP, find_secrets, has_private_key
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_monotonic_ms
 from src.utils.tool_record_marks import neutralize_record_markers
@@ -68,12 +68,6 @@ _WHO: Final = {HIM: "他送的訊息", PASTED: "他貼的", UNSURE: "不確定�
 _NOT_IN_NAMES: Final = re.compile(r"[「」〔〕|\[\]#]")  # 標頭用的符號：名稱裡有就能偽造標頭
 
 _indexes: dict[tuple[str, str], RecallIndex] = {}  # 最近用的排最後
-_failed: set[tuple[str, str]] = set()  # 上次沒建成的；有一份建成就清空
-
-
-def unavailable() -> bool:
-    """這台現在不能用（上次沒建成，原因在 log）；下一次用到會再試."""
-    return bool(_failed)
 
 
 class _Item(NamedTuple):
@@ -110,45 +104,57 @@ async def bring_up(
         logger.warning("Recall skipped after %.0f ms: %s", spent, type(exc).__name__)
 
 
+async def _until[T](end: float, work: Coroutine[Any, Any, T]) -> T:
+    """等到 ``end`` 就不等了：查到一半的 SQL 要跑完才取消得掉，資料庫鎖住時不能讓他陪著等."""
+    task = spawn_logged(work, name="recall-ask")
+    try:
+        await asyncio.wait({task}, timeout=end - asyncio.get_running_loop().time())
+    finally:
+        task.cancel()
+    if not task.done():
+        raise TimeoutError
+    return task.result()
+
+
 async def _find(
     request: Any, soul: AgentIdentity, person: str, owner: str | None, said: tuple[str, str],
     now: str,
 ) -> str | None:
-    async with asyncio.timeout(RECALL_SECONDS) as limit:
-        viewer = await viewer_of(soul, person)
-        index = _index_for(soul, person) if viewer.owns(owner) else None
-        ask = recall_select.plan(*said)
-        if index is None or ask is None:
-            return None
-        view = request_text(request)
-        found = await index.look(ask, lambda text: text[:KNOWN_CHARS].strip() in view)
-        items = await _checked(index, viewer, found.hits)
-        if ask.asking:
-            items.sort(key=lambda item: item.line.at)
-        rows = await asyncio.to_thread(_rows, items, whole=ask.asking)
-    often = await _often(index, viewer, found.often, now, limit.when()) if found.often else None
+    end = asyncio.get_running_loop().time() + RECALL_SECONDS
+    viewer = await _until(end, viewer_of(soul, person))
+    index = _index_for(soul, person) if viewer.owns(owner) else None
+    ask = recall_select.plan(*said)
+    if index is None or ask is None:
+        return None
+    view = request_text(request)
+    look = index.look(ask, lambda text: text[:KNOWN_CHARS].strip() in view, now)
+    found, nothing = await _until(end, look)
+    items = await _until(end, _checked(index, viewer, found.hits))
+    if ask.asking:
+        items.sort(key=lambda item: item.line.at)
+    rows = await _until(end, asyncio.to_thread(_rows, items, whole=ask.asking))
+    often = await _often(index, viewer, found.often, now, end) if found.often else None
     if often is not None:
         rows.append(_often_row(often))
     if rows:
         body = blank_control_chars("\n".join(rows))
         return f"{_INTRO}\n{wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)}"
-    # 每一段都讀過、一則都沒對到才說找過了；對到又被核對擋下的不算
-    return _NOTHING if ask.asking and index.complete and not found.hits else None
+    return _NOTHING if nothing and ask.asking and index.complete else None  # 每一段都讀過才說沒有
 
 
 async def _checked(
     index: RecallIndex, viewer: Viewer, hits: Sequence[recall_select.Hit]
 ) -> list[_Item]:
-    """讀現在的樣子再核對一次：對話、主人、那一則、那段字都還在的才放；對不上的叫索引重讀."""
+    """讀現在的樣子再核對一次：對話、主人、那一則、那段字都還在的才放；對不上、讀不到的叫索引重讀."""
     wanted: dict[str, list[str]] = {}
     for hit in hits:
         wanted.setdefault(hit.piece.key[0], []).append(hit.piece.key[1])
-    talks = {
-        session_id: await read_talk(
-            viewer, session_id, known=index.moved_of(session_id), only=nodes
-        )
-        for session_id, nodes in wanted.items()
-    }
+    talks: dict[str, Talk | None] = {}
+    for key, nodes in wanted.items():  # 一段一段讀：同時讀會讓別的請求多停
+        try:
+            talks[key] = await read_talk(viewer, key, known=index.moved_of(key), only=nodes)
+        except Exception:
+            talks[key] = None  # 只少這一段；下面叫索引重讀，原因記在那邊
     items = []
     for hit in hits:
         session_id, node_id = hit.piece.key
@@ -166,13 +172,12 @@ async def _checked(
 
 
 async def _often(
-    index: RecallIndex, viewer: Viewer, word: str, now: str, until: float | None
+    index: RecallIndex, viewer: Viewer, word: str, now: str, end: float
 ) -> _Often | None:
     """「提過幾次」只算現在還能放給他看的對話；做不完只少這一行，已經核對好的照放."""
     try:
-        async with asyncio.timeout_at(until):
-            rows = await index.often(word, now)
-            usable = set(await recallable_sessions(viewer, [row[0] for row in rows]))
+        rows = await _until(end, index.often(word, now))
+        usable = set(await _until(end, recallable_sessions(viewer, [row[0] for row in rows])))
     except Exception as exc:
         logger.warning("Recall left out the mention count: %s", type(exc).__name__)
         return None
@@ -195,7 +200,12 @@ def _often_row(often: _Often) -> str:
 
 
 def _part(text: str, start: int, size: int) -> str:
-    """切一段；金鑰只看這段和前後各 4 KB：整則掃，貼過的怪字串會讓整台停好幾秒."""
+    """切一段；金鑰只看這段和前後各 4 KB：整則掃，貼過的怪字串會讓整台停好幾秒.
+
+    私鑰可以更長，開頭標記整則找：在這段之前就開始的，整段遮掉。
+    """
+    if has_private_key(text[:start]):
+        return "<redacted>"
     low = max(0, start - SECRET_SCAN_OVERLAP)
     near = text[low : start + size + SECRET_SCAN_OVERLAP]
     out, shown, stop = [], start - low, start - low + size
@@ -250,20 +260,11 @@ def _index_for(soul: AgentIdentity, person: str) -> RecallIndex | None:
         if since is None:
             return None
         index = RecallIndex(soul, person, since)
-        _in_background(index, _build(key, index))
+        _in_background(index, index.build())
     _indexes[key] = index
     while len(_indexes) > MAX_INDEXES:
         spawn_logged(_indexes.pop(next(iter(_indexes))).close(), name="recall-close")
     return index
-
-
-async def _build(key: tuple[str, str], index: RecallIndex) -> None:
-    try:
-        await index.build()
-    except Exception:
-        _failed.add(key)
-        raise
-    _failed.clear()
 
 
 def _in_background(index: RecallIndex, work: Coroutine[Any, Any, None]) -> None:
@@ -282,9 +283,16 @@ def _in_background(index: RecallIndex, work: Coroutine[Any, Any, None]) -> None:
 
 
 def after_change(session_id: str) -> None:
-    """這段對話存過、刪掉或剪過：已經有的每一份索引在背景重讀它（不能放給他的就拿掉）."""
-    for index in _indexes.values():
-        _in_background(index, index.refresh(session_id))
+    """這段對話存過、刪掉或剪過：已經有的每一份索引在背景重讀它（不能放給他的就拿掉）.
+
+    功能關了、靈魂重置過的不會再用到，直接關掉，不多留一份他的話。
+    """
+    enabled = bool(_indexes) and recall_enabled()
+    for key, index in [*_indexes.items()]:
+        if enabled and not index.stale:
+            _in_background(index, index.refresh(session_id))
+        else:
+            spawn_logged(_indexes.pop(key).close(), name="recall-close")
 
 
 async def build_at_start() -> None:

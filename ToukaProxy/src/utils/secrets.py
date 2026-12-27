@@ -305,6 +305,13 @@ def find_secrets(text: str) -> list[SecretHit]:
     return _with_lines(text, found)
 
 
+def has_private_key(text: str) -> bool:
+    """這段字裡有沒有私鑰的開頭標記：有的話，後面的都當成私鑰."""
+    found: dict[int, tuple[str, int]] = {}
+    _private_keys(text, found, get_monotonic_ms())
+    return bool(found)
+
+
 def private_key_spans(data: bytes, inside: str = "") -> Iterator[tuple[int, int, str]]:
     """輸出裡每一把私鑰的（開頭, 結尾, 種類）；還沒印完的結尾是 -1，後面都算它的.
 

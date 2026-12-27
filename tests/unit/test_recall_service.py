@@ -8,10 +8,12 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import aiosqlite
 import pytest
+from src.adapters.content_normalize import request_text
 from src.services import (
     destructive_ops,
     recall_index,
@@ -33,6 +35,7 @@ from tests.support.recall import (
     T0,
     allergic,
     connection_threads,
+    longest_pause,
     node,
     say,
     settle,
@@ -45,6 +48,8 @@ from tests.support.session_scope import ADMIN, HUMAN, A, ui_save
 from tests.support.session_scope import scope_db as scope_db
 
 pytestmark = pytest.mark.usefixtures("recall_on")
+
+WHALES = "鯨魚標本室先鎖起來，等我下個月回國再清點"
 
 
 # --- 他這一則 ---
@@ -59,6 +64,7 @@ def test_what_he_just_said():
     asked = json.dumps([{"type": "text", "text": "這隻貓叫什麼"}, picture])
     assert said_just_now([_user("昨天"), _user(asked)]) == ("這隻貓叫什麼", "昨天")
     assert said_just_now([_user(asked), _user("後來呢")]) == ("後來呢", "這隻貓叫什麼")
+    assert said_just_now([_user("長" * 9999), _user("後來呢")]) == ("後來呢", "長" * 2000)
     assert said_just_now([_user("昨天"), _user(json.dumps([picture]))]) is None
     assert said_just_now([_user("昨天"), _user("【系統】繼續")]) is None
     assert said_just_now([_user("昨天"), _user("繼續", name="System")]) is None
@@ -81,10 +87,8 @@ async def test_one_locked_read_does_not_turn_it_off(conversation_db, monkeypatch
     monkeypatch.setattr(recall_talks, "get_async_db", once)
     recall_service._index_for(A, ME)
     await settle()
-    assert recall_service.unavailable()
     assert not recall_service._indexes
     assert ALLERGY in await say(DINNER)
-    assert recall_service.unavailable() is False
 
 
 async def test_a_full_disk_drops_that_index_only(conversation_db, monkeypatch):
@@ -103,7 +107,45 @@ async def test_a_full_disk_drops_that_index_only(conversation_db, monkeypatch):
 async def test_no_search_support(conversation_db, monkeypatch):
     monkeypatch.setattr(recall_index, "_SCHEMA", ("CREATE VIRTUAL TABLE x USING fts99(a)",))
     assert await say(DINNER) == ""
-    assert recall_service.unavailable() is True
+    assert await say("之前說的蝦子過敏是怎麼回事？") == ""
+    await settle()
+    assert not recall_service._indexes
+
+
+async def test_a_locked_database_does_not_hold_up_the_reply(conversation_db, monkeypatch):
+    """真的鎖住：取消查到一半的 SQL 要等它跑完，所以時間到了不能等取消."""
+    await conversation_db.ui("s", "", messages=allergic())
+    assert ALLERGY in await say(DINNER)
+    monkeypatch.setattr(recall_service, "RECALL_SECONDS", 0.3)
+    async with async_db.get_async_db() as other:
+        await other.execute("PRAGMA locking_mode = EXCLUSIVE")
+        await other.execute("BEGIN EXCLUSIVE")
+
+        async def unlock():
+            await asyncio.sleep(2)
+            await other.rollback()
+
+        waiting = asyncio.create_task(unlock())
+        began = time.perf_counter()
+        assert await say(DINNER, wait=False) == ""
+        assert time.perf_counter() - began < 1
+        await waiting
+    await settle()
+    monkeypatch.setattr(recall_service, "RECALL_SECONDS", 5)
+    assert ALLERGY in await say(DINNER)
+
+
+async def test_one_unreadable_conversation_only_loses_itself(conversation_db):
+    await conversation_db.ui("bad", "", messages=allergic())
+    await conversation_db.ui("good", "", messages=tree_of(
+        node("g1", "user", "晚餐常煮義大利麵", T0)))
+    block = await say(DINNER)
+    assert ALLERGY in block and "常煮義大利麵" in block
+    await conversation_db.execute("UPDATE user_sessions SET messages = '{壞' WHERE id = 'bad'")
+    for _ in range(2):
+        block = await say(DINNER)
+        assert ALLERGY not in block
+        assert "常煮義大利麵" in block
 
 
 async def test_a_slow_mention_count_keeps_the_rest(conversation_db, monkeypatch):
@@ -116,11 +158,15 @@ async def test_a_slow_mention_count_keeps_the_rest(conversation_db, monkeypatch)
     monkeypatch.setattr(recall_service, "RECALL_SECONDS", 0.5)
     real = recall_service.recallable_sessions
 
-    async def slow(*args):
-        await asyncio.sleep(2)
+    async def stuck(*args):  # 像查到一半的 SQL：取消了，還是要等它跑完
+        try:
+            await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            await asyncio.sleep(2)
+            raise
         return await real(*args)
 
-    monkeypatch.setattr(recall_service, "recallable_sessions", slow)
+    monkeypatch.setattr(recall_service, "recallable_sessions", stuck)
     began = time.perf_counter()
     late = await say("小滿打針", wait=False)
     assert time.perf_counter() - began < 1.5
@@ -128,16 +174,41 @@ async def test_a_slow_mention_count_keeps_the_rest(conversation_db, monkeypatch)
     assert "以前提過" not in late
 
 
-async def test_too_slow_is_as_if_it_were_not_there(conversation_db, monkeypatch):
+async def test_too_slow_or_stopped_leaves_nothing_running(conversation_db, monkeypatch):
+    """時間到了、他按了停止：沒做完的都收掉."""
     await conversation_db.ui("s", "", messages=allergic())
     assert await say(DINNER)
-    monkeypatch.setattr(recall_service, "RECALL_SECONDS", 0.05)
+    started, dropped = asyncio.Event(), asyncio.Event()
 
     async def slow(*_, **__):
-        await asyncio.sleep(2)
+        started.set()
+        try:
+            await asyncio.sleep(3)
+        finally:
+            dropped.set()
 
     monkeypatch.setattr(recall_service, "read_talk", slow)
+    turn = asyncio.create_task(say(DINNER, wait=False))
+    await started.wait()
+    turn.cancel()
+    await asyncio.wait_for(dropped.wait(), 1)
+    dropped.clear()
+    monkeypatch.setattr(recall_service, "RECALL_SECONDS", 0.05)
     assert await say(DINNER, wait=False) == ""
+    await asyncio.wait_for(dropped.wait(), 1)
+
+
+async def test_a_long_previous_message_does_not_stop_everyone(conversation_db):
+    """「後來呢」拿前一則去找；那一則很長、沒有標點時，時間照字數平方長."""
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", ALLERGY, T0), node("a1", "assistant", "蝦殼先收起來", T0 + 1)))
+    recall_service._index_for(A, ME)
+    await settle()
+    before = SimpleNamespace(role="user", content="幫我看：" + "蝦殼" * 30_000)
+    block, pause = await longest_pause(say("後來呢", history=(before,), wait=False))
+    assert "蝦殼先收起來" in block
+    assert pause < 1
+    assert ALLERGY in await say("後來呢", history=(SimpleNamespace(role="user", content=DINNER),))
 
 
 async def test_found_nothing_is_only_said_when_everything_was_read(conversation_db):
@@ -149,7 +220,77 @@ async def test_found_nothing_is_only_said_when_everything_was_read(conversation_
     assert await say("上次說的鯨魚標本室在哪？") == ""
 
 
+@pytest.mark.parametrize(("fact", "asked"), [
+    (ALLERGY, "我之前是不是說過我對蝦子過敏？"),
+    (ALLERGY, "你還記得我對蝦子過敏嗎？"),
+    ("我不吃香菜", "我上次有跟你說我不吃香菜嗎？"),
+    ("小滿的生日是三月九日", "我之前說過小滿的生日是三月九日對吧？"),
+])
+async def test_what_he_repeats_is_never_reported_as_not_found(conversation_db, fact, asked):
+    """他把以前的話再說一次：那則和他這句一樣，所以不放；但不能跟靈魂說沒有."""
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", fact, T0), node("a1", "assistant", "好", T0 + 1)))
+    assert "found nothing" not in await say(asked)
+    in_view = SimpleNamespace(role="user", content=fact)
+    assert "found nothing" not in await say(asked, history=(in_view,))
+    assert "found nothing" in await say("上次說的鯨魚標本室在哪？")
+
+
+async def test_a_match_that_is_gone_is_not_reported_as_not_found(conversation_db):
+    """對到、但放之前核對時已經改掉了：什麼都不說."""
+    await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", WHALES, T0)))
+    asked = "上次說的鯨魚標本室在哪？"
+    assert WHALES in await say(asked)
+    changed = json.dumps(tree_of(node("u1", "user", "這一句改掉了", T0)), ensure_ascii=False)
+    await conversation_db.execute("UPDATE user_sessions SET messages = ?", (changed,))
+    assert await say(asked, wait=False) == ""
+
+
 # --- 給靈魂看的 ---
+
+
+@pytest.mark.parametrize("asked", [DINNER, "之前說的蝦子過敏是怎麼回事？"])
+async def test_what_is_already_in_view_is_not_repeated(conversation_db, asked):
+    """只看開頭 200 字：前情與摘要裡的常是截短過的."""
+    long = ALLERGY + "，上次在海邊的餐廳吃完喉嚨整個腫起來，" + "後來去醫院躺了一晚，" * 25
+    await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", long, T0)))
+    assert ALLERGY in await say(asked)
+    in_view = SimpleNamespace(role="user", content=long[:220])
+    assert ALLERGY not in await say(asked, history=(in_view,))
+
+
+def test_the_system_prompt_counts_as_in_view():
+    parts = [{"type": "text", "text": "分段的"}]
+    messages = [{"role": "system", "content": "人格"}, SimpleNamespace(role="user", content=parts)]
+    text = request_text(SimpleNamespace(system="規則", messages=messages))
+    assert text.splitlines() == ["規則", "人格", "分段的"]
+
+
+async def test_a_long_message_is_cut_around_what_matched(conversation_db):
+    """超過一塊的長訊息：摘的是對到的地方，不是那一塊的開頭."""
+    rain = "早上下了一點雨，把陽台的衣服收進來，" * 60
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", f"{rain}醫生說{ALLERGY}，{rain}", T0)))
+    (row,) = [one for one in (await say(DINNER)).splitlines() if one.startswith("[2")]
+    assert ALLERGY in row
+
+
+async def test_whole_passages_go_from_old_to_new(conversation_db):
+    said = ["蝦子過敏的藥換成另一種了，早晚各一顆", "蝦子過敏，喉嚨腫起來送急診",
+            "蝦子過敏的卡片做好了"]
+    await conversation_db.ui("s", "", messages=tree_of(*(
+        node(f"u{i}", "user", one, T0 + (5 - i) * DAY) for i, one in enumerate(said))))
+    heads = [one[1:11] for one in (await say("之前說的蝦子過敏是怎麼回事？")).splitlines()
+             if one.startswith("[2")]
+    assert len(heads) == 3
+    assert heads == sorted(heads)
+
+
+async def test_a_very_long_word_is_cut_in_the_mention_line(conversation_db):
+    word = "supercalifragilisticexpialidocious"
+    await conversation_db.ui("s", "", messages=tree_of(*(
+        node(f"u{i}", "user", f"{word} {i}", T0 + i * DAY) for i in range(9))))
+    assert f"以前提過「{word[:20]}」9 次" in await say(f"{word} 還好嗎")
 
 
 @pytest.mark.parametrize("said", [DINNER, "之前說的蝦子過敏是怎麼回事？"])
@@ -225,6 +366,24 @@ async def test_after_a_split_the_moved_part_is_still_remembered(conversation_db,
     await settle()
     assert [*the_index().moved_of("s").rows] == ["u1", "a1"]
     assert ALLERGY in await say(DINNER, wait=False)
+
+
+@pytest.mark.parametrize("why", ["switched off", "reset"])
+async def test_no_copy_of_his_words_is_kept_once_it_cannot_be_used(
+    conversation_db, monkeypatch, why
+):
+    """開關關掉、靈魂重置過：下一次有人存對話就關掉，不等他再對這個靈魂說話."""
+    await conversation_db.ui("s", "", messages=allergic())
+    assert ALLERGY in await say(DINNER)
+    index = the_index()
+    if why == "reset":
+        destructive_ops.stop_heartbeats(A)
+    else:
+        monkeypatch.setattr(recall_service, "recall_enabled", lambda: False)
+    recall_service.after_change("another")
+    await settle()
+    assert not recall_service._indexes
+    assert index._db is None
 
 
 async def test_startup_builds_the_newest_and_the_oldest_leaves_first(conversation_db, monkeypatch):

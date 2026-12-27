@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+from dataclasses import replace
+
 import pytest
-from src.services import recall_index
+from src.services import destructive_ops, recall_index
 from src.services.recall_index import PIECE_CHARS, RecallIndex
 from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
 from src.utils import recall_select
@@ -66,7 +70,8 @@ async def built(talks):
 async def _found(index, said=DINNER):
     ask = recall_select.plan(said)
     assert ask is not None
-    return [hit.piece.text for hit in (await index.look(ask, lambda _text: False)).hits]
+    found, _ = await index.look(ask, lambda _text: False)
+    return [hit.piece.text for hit in found.hits]
 
 
 async def _bodies(index):
@@ -134,11 +139,64 @@ async def test_his_limit_is_a_candidate_even_when_everything_is_about_shrimp(tal
     assert (await _found(index, "晚餐想煮蝦子"))[0] == fact
 
 
+async def test_a_turn_where_something_was_recalled_counts_less(talks, built):
+    """想起過東西的那一輪，靈魂多半在重講：索引要記得是哪一輪."""
+    talks["s"] = [replace(_line("a1", "蝦子要剝殼", who=SOUL), recalled=True), _line("u1", ALLERGY)]
+    index = await built()
+    ask = recall_select.plan(DINNER)
+    seen = []
+    real = recall_select.choose
+
+    def choose(asked, weights, pool, shown):
+        seen.extend((piece.key[1], piece.recalled) for piece in pool)
+        return real(asked, weights, pool, shown)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(recall_select, "choose", choose)
+        await index.look(ask, lambda _text: False)
+    assert set(seen) == {("a1", True), ("u1", False)}
+
+
+async def test_nothing_is_written_once_the_soul_was_reset(talks, built):
+    talks["s"] = [_line("u1", "早安")]
+    index = await built()
+    destructive_ops.stop_heartbeats(A)
+    talks["s"] = [_line("u1", ALLERGY)]
+    await index.refresh("s")
+    assert [body for _, body in (await _bodies(index)).values()] == ["早安"]
+
+
+async def test_closing_waits_for_what_is_being_written(talks, built, monkeypatch):
+    talks["s"] = [_line("u1", "早安")]
+    index = await built()
+    assert not index._db.in_transaction  # 每次寫完就收尾，暫存檔不會一直長大
+    real, started, go = recall_index._tokenized, threading.Event(), threading.Event()
+
+    def held(batch):
+        started.set()
+        go.wait(5)
+        return real(batch)
+
+    monkeypatch.setattr(recall_index, "_tokenized", held)
+    talks["s"] = [_line("u1", ALLERGY)]
+    writing = asyncio.create_task(index.refresh("s"))
+    await asyncio.to_thread(started.wait, 5)
+    closing = asyncio.create_task(index.close())
+    await asyncio.sleep(0.05)
+    assert not closing.done()
+    go.set()
+    await writing
+    await closing
+    assert index._db is None
+
+
 async def test_closed_means_nothing_is_found(talks, built):
     talks["s"] = [_line("u1", ALLERGY)]
     index = await built()
     await index.close()
     assert await _found(index) == []
+    ask = recall_select.plan("之前說的蝦子過敏是怎麼回事？")
+    assert (await index.look(ask, lambda _text: False))[1] is False  # 沒得找，不是找過了沒有
     await index.refresh("s")
     await index.close()
 
