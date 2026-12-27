@@ -171,10 +171,10 @@ async def list_live_segments(agent: str) -> list[StoredSegment]:
     ]
 
 
-async def list_trim_cuts(session_id: str) -> list[str]:
+async def list_trim_cuts(db: aiosqlite.Connection, session_id: str) -> list[str]:
     """這段對話每次剪裁剪到的最後一則，由新到舊；讀取失敗往上拋."""
-    async with get_async_db() as db, db.execute(_TRIM_CUTS, (session_id,)) as cursor:
-        return [row["dedupe_key"] for row in await cursor.fetchall()]
+    cursor = await db.execute(_TRIM_CUTS, (session_id,))
+    return [row["dedupe_key"] for row in await cursor.fetchall()]
 
 
 async def merge_segments(agent: str, source_ids: Sequence[int], merged: PreludeSegment) -> bool:

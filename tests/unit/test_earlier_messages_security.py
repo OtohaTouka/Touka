@@ -432,13 +432,13 @@ async def test_a_message_that_vanished_between_the_two_reads_is_an_error(trimmed
     monkeypatch.setattr(
         LegacyStore,
         "session_links",
-        lambda self, sid: [*links(self, sid), ("gone", "n6", "assistant")],
+        lambda self, *asked: [*links(self, *asked), ("gone", "n6", "assistant")],
     )
     _fails(await _get())
 
 
-@pytest.mark.parametrize("table", ["user_sessions", "soul_prelude_segments"])
-async def test_an_unreadable_conversation_or_prelude_is_an_error(trimmed, table):
+@pytest.mark.parametrize("table", ["user_sessions", "soul_prelude_segments", "system_settings"])
+async def test_an_unreadable_conversation_prelude_or_start_is_an_error(trimmed, table):
     async with async_db.get_async_db() as db:
         await db.execute(f"DROP TABLE {table}")
         await db.commit()
@@ -451,9 +451,9 @@ async def test_a_restore_that_is_not_finished_is_an_error(trimmed, tmp_path, mon
     monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: marker)
     links = LegacyStore.session_links
 
-    def restore_starts(self, session_id):
+    def restore_starts(self, *asked):
         marker.touch()
-        return links(self, session_id)
+        return links(self, *asked)
 
     if when == "before":  # 換到一半的檔案不去讀，直接說還在還原
         marker.touch()
@@ -496,7 +496,7 @@ async def test_a_trim_in_the_middle_repeats_at_most(trimmed, monkeypatch):
     monkeypatch.setattr(
         LegacyStore,
         "session_links",
-        lambda self, sid: order.append("archive") or links(self, sid),
+        lambda self, *asked: order.append("archive") or links(self, *asked),
     )
     monkeypatch.setattr(async_db.session_service, "read_persistence_snapshot", then_trim)
     page = _ids(await _get(before=on_screen[0]))
@@ -543,10 +543,10 @@ async def test_reading_does_not_hold_up_everything_else(trimmed, monkeypatch):
     links = LegacyStore.session_links
     threads: list[Any] = []
 
-    def slow(self, session_id):
+    def slow(self, *asked):
         threads.append(threading.current_thread())
         time.sleep(0.4)
-        return links(self, session_id)
+        return links(self, *asked)
 
     monkeypatch.setattr(LegacyStore, "session_links", slow)
     reading = asyncio.create_task(_get())
