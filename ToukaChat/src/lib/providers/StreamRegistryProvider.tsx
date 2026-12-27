@@ -222,7 +222,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     generation: StreamTerminalEvent['generation'], blockedText?: string) => {
     const updatedAt = getSystemEpoch();
     // 助理回覆的完成時間；已有時間（例如重整後接回的節點）就保留。
-    const kept = recordInterjection(s.tree, s.assistantMsgId, ...unclaimedInterjections(s.sessionId));
+    const kept = recordInterjection(s.tree, s.assistantMsgId, ...unclaimedInterjections(s.sessionId, s.tree));
     const treeMessages = stampNodeTime(kept, s.assistantMsgId, updatedAt);
     const linear = getLinearMessages(treeMessages);
     const firstUserTitle = linear.find(m => m.role === "user")?.content.slice(0, 20) || "新對話";

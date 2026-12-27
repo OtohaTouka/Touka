@@ -5,6 +5,7 @@
  * `local` 表示沒送進伺服器佇列（還沒拿到 stream_id 或被拒），回合結束後當成下一則送出。
  */
 import { create } from 'zustand';
+import type { TreeHistory } from '@/lib/tree_history';
 import type { Interjection } from '@/lib/types';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { parseDeliveredEvent, parseUndeliveredEvent, parseUndeliveredItems } from './interjections';
@@ -42,11 +43,15 @@ export function clearInterjections(): void {
   useInterjectionStore.setState({ bySession: {} });
 }
 
-/** 回合結束時沒有人會接手的（那段沒開著）：要記在那一則，關掉網頁才不會不見。佇列照留，回來時可收回或修改。 */
-export function unclaimedInterjections(sessionId: string): Interjection[] {
+/**
+ * 回合結束時沒有人會接手的（那段沒開著）：要記在那一則，關掉網頁才不會不見。佇列照留，回來時可收回或修改。
+ * 對話裡記過的不再記：上一輪記過的，和已經送達、加入佇列的回應晚到才又放回來的。
+ */
+export function unclaimedInterjections(sessionId: string, tree: TreeHistory): Interjection[] {
   const { composing, bySession } = useInterjectionStore.getState();
   if (composing === sessionId) return [];
-  return (bySession[sessionId] ?? []).map(item => ({ ...item, status: 'undelivered' }));
+  const noted = new Set(Object.values(tree.messages).flatMap(node => node.interjections ?? []).map(item => item.id));
+  return (bySession[sessionId] ?? []).filter(item => !noted.has(item.id)).map(item => ({ ...item, status: 'undelivered' }));
 }
 
 /**

@@ -260,6 +260,36 @@ describe('actual registry user-turn persistence barrier', () => {
     expect(useInterjectionStore.getState().bySession.s1).toHaveLength(1);
     useInterjectionStore.setState({ composing: null, bySession: {} });
   });
+  it('在背景做完兩輪：同一句只記在第一則；送達過、回應晚到才放回佇列的，不改成沒送達', async () => {
+    const item = (id: string) => ({ id, text: id, urgent: false, status: 'queued' as const, step: null, created_at: 1 });
+    useInterjectionStore.setState({ composing: 's2', bySession: {} });
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    const turn = async (n: number, during: (send: (event: object) => void) => void) => {
+      await act(async () => { await result.current.startStream(params()); });
+      const state = result.current.getStream('s1')!;
+      const [, , , done, , event] = h.wire.mock.calls[n];
+      const started = { type: 'touka_stream_started', session_id: 's1', stream_id: `stream${n}`,
+        user_parent_id: state.tree.messages[state.assistantMsgId].parentId, assistant_node_id: state.assistantMsgId };
+      await act(async () => {
+        event(started);
+        during(event);
+        await done({ ...started, type: 'touka_stream_terminal', generation: 'completed',
+          persistence: { status: 'saved', representation: 'text', revision: 'text' } });
+      });
+      h.sessions = [(h.complete.mock.calls[n][1] as SessionChange)(h.sessions[0])];
+      return h.sessions[0].messages.messages[state.assistantMsgId].interjections
+        ?.map((one: { id: string; status: string }) => [one.id, one.status]);
+    };
+    h.complete.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'full' });
+    const { add } = useInterjectionStore.getState();
+    expect(await turn(0, event => {
+      event({ type: 'interjection_delivered', interjection_id: 'heard', step: 1, urgent: false, text: 'heard' });
+      add('s1', item('heard'));
+      add('s1', item('late'));
+    })).toEqual([['heard', 'delivered'], ['late', 'undelivered']]);
+    expect(await turn(1, () => {})).toBeUndefined();
+    useInterjectionStore.setState({ composing: null, bySession: {} });
+  });
   // 後端遇到同一個靈魂的舊名字會留著原字串；本機寫成別的字串，剪裁之後就接不上（trim_graft 比 agent_id）
   it.each([['ToukaSoulAlice', 'Alice', 'ToukaSoulAlice'], ['Bob', 'Alice', 'Alice'], [undefined, 'Alice', 'Alice']])(
     '收尾存檔：原本綁 %s、這一輪用 %s，存成 %s', async (bound, model, expected) => {

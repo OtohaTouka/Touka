@@ -91,17 +91,29 @@ describe('applyInterjectionEvent', () => {
 });
 
 describe('unclaimedInterjections：回合結束時沒有人會接手的', () => {
+  const none: TreeHistory = { currentId: null, messages: {} };
+
   it('沒在看的那段：排隊的、沒進伺服器佇列的都算沒送達，佇列照留；正在看的那段由輸入框接手', () => {
     const { add } = useInterjectionStore.getState();
     add('s1', queued('a', '排隊的'));
     add('s1', { ...queued('b', '太長而沒進佇列的'), status: 'undelivered', local: true });
     useInterjectionStore.setState({ composing: 's1' });
-    expect(unclaimedInterjections('s1')).toEqual([]);
+    expect(unclaimedInterjections('s1', none)).toEqual([]);
     useInterjectionStore.setState({ composing: 's2' });
-    expect(unclaimedInterjections('s1').map(i => [i.text, i.status])).toEqual(
+    expect(unclaimedInterjections('s1', none).map(i => [i.text, i.status])).toEqual(
       [['排隊的', 'undelivered'], ['太長而沒進佇列的', 'undelivered']]);
-    expect(unclaimedInterjections('s2')).toEqual([]);
+    expect(unclaimedInterjections('s2', none)).toEqual([]);
     expect(useInterjectionStore.getState().bySession.s1).toHaveLength(2);
+  });
+
+  it('對話裡記過的不再記：已經送達的（回應晚到又放回佇列）、上一輪結束時記過的', () => {
+    const { add } = useInterjectionStore.getState();
+    for (const id of ['heard', 'noted', 'new']) add('s1', queued(id, id));
+    const reply = (id: string, status: Interjection['status']) => ({ id: `r-${id}`, parentId: null, childrenIds: [],
+      role: 'assistant' as const, content: '', interjections: [{ ...queued(id, id), status }] });
+    const tree: TreeHistory = { currentId: 'r-heard',
+      messages: { 'r-noted': reply('noted', 'undelivered'), 'r-heard': reply('heard', 'delivered') } };
+    expect(unclaimedInterjections('s1', tree).map(i => i.id)).toEqual(['new']);
   });
 });
 
