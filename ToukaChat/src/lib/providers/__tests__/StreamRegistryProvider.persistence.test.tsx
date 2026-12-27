@@ -152,9 +152,8 @@ describe('actual registry user-turn persistence barrier', () => {
     expect(final.messages[userId].timestamp).toBe(sentAt);
     expect(final.messages.hb).toEqual({ ...node, childrenIds: [userId] });
   });
-  it('persistent request sends the whole linear path (backend skips home injection on it)', async () => {
-    // 後端在家對話本身不再插一份家對話（2026-10-29），靠的就是這裡送整條線性路徑；
-    // 改成只送最近幾輪前要先改後端 SoulLayer
+  it('會存檔的對話只送這一則；舊版伺服器認不得（422）就整段再送一次，只有一次（ADR-0386）', async () => {
+    // 後端在家對話本身不再插一份家對話（2026-10-29），靠的是整條線性路徑：伺服器從存檔組，或這裡送整段
     const node = (id: string, role: 'user' | 'assistant', parentId: string | null, child: string | null) =>
       ({ id, role, content: `${id}-text`, parentId, childrenIds: child ? [child] : [] });
     h.sessions[0].messages = { currentId: 'a2', messages: {
@@ -163,12 +162,22 @@ describe('actual registry user-turn persistence barrier', () => {
     } };
     const { result } = renderHook(() => useStreamRegistry(), { wrapper });
     await act(async () => { await result.current.startStream({ ...params(), parentId: 'a2', resolvedInput: 'latest' }); });
-    expect(h.wire.mock.calls[0][0]).toEqual([
+    expect(h.wire.mock.calls[0][0]).toEqual([{ role: 'user', content: 'latest' }]);
+    expect(h.wire.mock.calls[0][1].ui_persistence).toMatchObject({ mode: 'persistent', stored_history: true });
+    const refused = Object.assign(new Error('HTTP Error 422'), { status: 422 });
+    await act(async () => { h.wire.mock.calls[0][4](refused); });
+    expect(h.wire).toHaveBeenCalledTimes(2);
+    expect(h.wire.mock.calls[1][0]).toEqual([
       { role: 'user', content: 'u1-text' }, { role: 'assistant', content: 'a1-text' },
       { role: 'user', content: 'u2-text' }, { role: 'assistant', content: 'a2-text' },
       { role: 'user', content: 'latest' },
     ]);
-    expect(h.wire.mock.calls[0][1].ui_persistence.mode).toBe('persistent');
+    const { stored_history: asked, ...first } = h.wire.mock.calls[0][1].ui_persistence;
+    expect(asked).toBe(true);
+    expect(h.wire.mock.calls[1][1].ui_persistence).toEqual(first); // 同一輪、同樣的編號與版本
+    await act(async () => { h.wire.mock.calls[1][4](refused); });
+    expect(h.wire).toHaveBeenCalledTimes(2);
+    expect(result.current.getStream('s1')?.status).toBe('error');
   });
   it('actual request carries the confirmed revision and fixed user/assistant ids', async () => {
     const { result } = renderHook(() => useStreamRegistry(), { wrapper });
