@@ -6,10 +6,10 @@
 
 ## 現況
 
-- **`0.1.7` 與小幫手 0.18.0 的發布（2026-12-27，ADR-0353 PR 7c）**：`release/0.1.7` 從 `dev` 的 `c89cb9c28` 切出來，加上小幫手的發布分支，併進 main。
-  - **合併只用 merge commit**，不要 squash、不要換基底：README 與 `release.json` 指的是歷史裡的 `64f625061`。之後改到小幫手的檔（README 與 `release.json` 以外），版號加一，指紋與安裝指令那兩個 commit 重做。
-  - **併進 main 之後馬上手動跑 `ghcr-publish.yml`**（填 `0.1.7`），核對 `0.1.7`、`latest`、`sha-` 是同一份，看得到了再公告。小幫手一看到 main 就會提示更新、叫人先更新 Touka，用現成映像的人要等映像出來。
-  - **再把 main 併回 `dev`**：從 `dev` 開分支把 main 併進去，解掉這份和 `proxy.md` 的衝突（兩邊的條目都留）再開 PR，一樣不要 squash。發布分支合併後會被 GitHub 自動刪掉，內容在 main。
+- **`0.1.7` 與小幫手 0.18.0 已發布（2026-12-27，main `0cdb54b5`，ADR-0353 PR 7c）**：內容是 `dev` 的 `c89cb9c28`（2026-12-25）加上小幫手的發布分支。下次發布照這裡的順序做。
+  - **來源用 `release/<版本>` 分支，合併只用 merge commit**，不要 squash、不要換基底：README 與 `release.json` 指的是歷史裡的 `64f625061`。之後改到小幫手的檔（README 與 `release.json` 以外），版號加一，指紋與安裝指令那兩個 commit 重做。
+  - **併進 main 之後馬上手動跑 `ghcr-publish.yml`**（要填版號），核對版號、`latest`、`sha-` 是同一份，看得到了再公告。小幫手一看到 main 就會提示更新、叫人先更新 Touka，用現成映像的人要等映像出來。
+  - **再把 main 併回 `dev`**：從 `dev` 開分支把 main 併進去再開 PR，一樣不要 squash。發布分支合併後會被 GitHub 自動刪掉，內容在 main。
   - **更新的順序**：先更新 Touka，再更新小幫手；開放過的資料夾要各選一次靈魂（見 [本機小幫手](local.md)）。給從 0.1.6 來的人看的事收在 [更新之前請看](../changelog/entries/2026-12-25-before-updating-from-016.md)。
   - **沒驗過的**：小幫手沒有在 Windows 11 上跑過（維護者 2026-12-25 決定不測就發布，等維護者的電腦換成 Windows 11 再跑自動檢查）；其餘見 ADR-0353 的實測與限制。
 - **備份裡的對話庫改成一致複本（2026-12-26，ADR-0262 補記；PR 391）**：已合進 `dev`，還沒更新 Docker。對話庫、舊對話庫也先抄一份完整的再打包，並先抄對話庫。備份成功、後端紀錄卻有 `Backup script: WARNING: data/<檔名> was copied as it is and may be incomplete: …` 時，那個檔是照原樣複製的：`stayed busy` 是當時太忙，閒的時候再備份一次；`readonly database` 是上次寫到一半被強制結束，Touka 下次打開那個庫時會自己修好，之後再備份一次；`malformed`、`not a database`、`integrity_check failed` 是那個庫本身有問題，先不要刪舊備份。檔名裡的中文會顯示成 `\x..`（UTF-8 位元組）。備份時 `backups` 所在的磁碟要多留最大那個庫的空間。Docker 掛載的 Windows 資料夾上，100 MB 的對話庫多約 20 秒、300 MB 多約 1 分鐘；存檔最多等 0.85 秒，但 30 MB 的庫每 3 秒、100 MB 的庫每 10 秒存一次就抄不完，會變成 `stayed busy`。每一則回覆的完整紀錄（ADR-0382）更新之後，對話庫長得更快、一輪裡寫得更多次：更新前與更新時的備份要挑沒有對話在跑的時候做，做完看一眼後端紀錄有沒有這一行。之後最好改備份的做法，在對話庫長到幾百 MB 以前。
