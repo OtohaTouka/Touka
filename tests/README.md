@@ -96,8 +96,8 @@ tests/
 | `unit/test_review_grant_settle_security.py` | 審查員記下、取消授權（真的沙盒資料庫）：寫入當下每個條件再查一次、撤銷之後只認之後的話、改掉一筆、上限 50、記不成時取消照樣生效；還原中、讀不到、讀太久都用原本的標準 |
 | `unit/test_review_grant_notices.py` | 記下與取消授權的聊天提示：原話超過 300 字會截斷並標出；沒有變動就沒有提示 |
 | `unit/test_review_grants_security.py` | 授權清單的存放（真的沙盒資料庫）：只列現在有效的、完整原話；刪除留下撤銷紀錄並取序號；只有專案主人與人類管理員能看與刪、沒有新增的端點；換資料夾、刪專案兩條路、還原之後都不算；同一則原話只能有一筆 |
-| `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置 |
-| `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出） |
+| `ToukaChat/src/lib/__tests__/stream_tree.regenerate.test.ts` | 重新產生沿用原本那則、被擋下只拿掉空回覆、就地改文字並拿掉工具步驟的位置，靈魂原本寫的只留第一份、改回原樣就不留 |
+| `ToukaChat/src/lib/providers/__tests__/ChatProvider.editRegenerate.test.tsx` | 這一輪那則怎麼來的由誰標：打字、編輯、重新產生、改 AI 的回覆（不送出，原本寫的一起存） |
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.regenerate.test.tsx` | 送給後端的 `typed`、`edited_from`；重新產生不建新節點、被 hook 擋下還原；無痕不帶 |
 | `ToukaChat/src/lib/providers/__tests__/StreamRegistryProvider.stopSaved.test.tsx` | ADR-0231 決定 6：停好了存一次、答應之前不收下一則並說明、沒送到照舊提示、核准卡不收走；做到一半的步驟標法、後端已存好時不蓋掉、存好（或之後換上存檔）後跟得上別處的下一輪；「再停一次」停成了補標結果不明、已存好或接回的不動，接回時拿掉停止標示 |
 | `ToukaChat/src/hooks/__tests__/useChatStream.appendPoint.test.tsx` | 下一則接在畫面上的最後一則：刪掉重新產生的回覆之後、心跳或別的視窗寫進來之後；「繼續」的提示懸空時接在被打斷那則；指定靈魂時照指定的送 |
@@ -607,7 +607,7 @@ tests/
 | `test_interjection_drain.py` ⭐ | **ADR-0249 第 4a 段・取出點與送達**：第 N 個工具步驟取出、下一輪送出成功後才 delivered；下一輪重試全部失敗 → undelivered；純文字結束、預算閘、收尾輪時沒取出的回成 undelivered；取出後按停止 → undelivered；urgent 讓下一輪 `tool_choice=none`、送出後還原，一般插話不動 tool_choice；非 UI、心跳、子代理不取出；佇列空時不送任何事件；只有 active 串流才開佇列 |
 | `test_interjection_adapters.py` ⭐ | **ADR-0249 第 4a／4b 段・四家插話格式**：Claude 規則表 `mid_conversation_system=True` 加 system 訊息、其他三種型號在最後一個 tool_result 後加 text block；OpenAI 相容在 tool 訊息後加 user 訊息；Gemini 在 functionResponse 同一個 content 加 text part；Responses 在 function_call_output 後加 user input item；`hold_tool_choice` 設成 none 並還原原值；打斷後接在原本提問之後，四家各自的形狀（4b） |
 | `test_interjection_persistence.py` ⭐ | **ADR-0249 第 4a 段・插話存檔**：這個串流 delivered 的插話以 API `Interjection` 形狀存進助理節點 `interjections[]`（queued／pending／undelivered／收回的與別的串流不存）；沒有已送達的插話時節點欄位不變；pump 在串流結束清空佇列之前存檔；停止、錯誤不存；無痕不碰 DB |
-| `test_tool_records.py` ⭐ | **ADR-0319 PR 1・工具紀錄**：和前端讀同一份黃金案例檔（兩種寫法、整段歷史、視窗、假標記），前端常數、字元集、`utils/secrets.py` 樣式（含 `g` 旗標）、錯誤種類與 `GROUP_CHAT_ID` 核對相同；時間尾註開頭與核准結果來自各自的出處；超長結果仍然很快，先截到 `MAX_SCAN_CHARS` 再遮蔽、九百萬個空白的假標記與九百萬字的時間尾註照常處理（前端測同一組輸入）；超長歷史有總量上限；紀錄在插話標註之後、文字之前；心跳送出的歷史帶網頁回合的紀錄、不改存檔；`sanitize_history` 不吃紀錄；照抄紀錄的回覆收到工具幻覺警告 |
+| `test_tool_records.py` ⭐ | **ADR-0319 PR 1・工具紀錄**：和前端讀同一份黃金案例檔（兩種寫法、整段歷史、視窗、假標記），前端常數、字元集、`utils/secrets.py` 樣式（含 `g` 旗標）、錯誤種類與 `GROUP_CHAT_ID` 核對相同；時間尾註開頭與核准結果來自各自的出處；超長結果仍然很快，先截到 `MAX_SCAN_CHARS` 再遮蔽、九百萬個空白的假標記與九百萬字的時間尾註照常處理（前端測同一組輸入）；超長歷史有總量上限；紀錄在插話標註之後、文字之前；心跳送出的歷史帶網頁回合的紀錄、不改存檔；`sanitize_history` 不吃紀錄；照抄紀錄的回覆收到工具幻覺警告；改過的回覆，歷史與摘要都只有現在的字 |
 | `test_presence_lapse.py` | **ADR-0366・「在場」的純函式**：滿 3600 秒才降級、按離開立刻降級、讀不到時鐘算降級；心跳、派工、子代理的 `attended_now` 一律 False；子代理只看派它那一輪的時鐘；複製後仍是同一個時鐘；YOLO（含 FullYOLO）降級時封頂成 Auto、恢復後回原值、不寫回 ctx；心跳與沒有時鐘的子代理不封頂；倒數一律是不小於 0 的浮點秒 |
 | `test_presence_clock_security.py` | **ADR-0366・時鐘的建立與更新**：設 `resumable_stream` 的地方都要放時鐘（AST 守衛；下標、屬性、關鍵字參數、字典、`setdefault`、`setattr` 都認得，另有守衛自己的測試）；網頁串流推起始事件、舊路徑不推；只有這一輪請求者在這段對話的操作算（插話、回答提問含空白、按卡、送新訊息、舊的 `/terminal/approve|reject`），管理員與別段對話不算；舊路徑串流不丟例外；「我還在」只收請求者、不對的那一輪 404、跨站來源被拒、不算人又說了話、不進插話佇列、`touch` 遞增；緩衝滿時不推也不結束串流；串流狀態帶倒數 |
 | `test_presence_lapse_permissions_security.py` | **ADR-0366・降級後的權限點**：Auto／YOLO 在專用空間的指令 1 小時內會跑、降級後回 `presence_lapsed`；直接呼叫終端也會重算、原因也是 `presence_lapsed`；靈魂自己空間的 Auto 指令被拒；Manual 的終端不落到舊通道；審查員放行後才降級的不跑、同時被停止的照停止說；`headless_terminal` 打開時心跳與降級的一輪在自己空間、審查員放行的指令照跑；CONFIRM 不跳卡；YOLO 封頂後 `delete`、`dispatch_subagent` 被拒、心跳不封頂；工具拿到的模式與 `_interactive`、執行器放進 MCP 請求的模式；你授權的 MCP、本機檔案、YOLO 的 dangerous MCP、git 寫入、技能安裝卡、互審驗證指令都照沒人在場（審查員放行時已降級的不跑、沒給在場就當沒人在場）；舊終端通道等核准時降級就收回 |
@@ -1189,7 +1189,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_recall_select.py` | （ADR-0385；不碰資料庫）挑選規則裡呼叫端靠它的事：他說過的限制想得起來、天天聊的話題擠不掉它、只有他說的限制多一份有記號的詞、取候選要查兩次、問過去時放整段、接話時找前一則、常提到的詞、想起過東西的那輪減半、已經在眼前的不放、問過去時和他這句一樣的照放（以前也這樣問過的不放）、最多的候選也不慢 |
 | `test_recall_index.py` | （ADR-0385；真的 FTS5，讀對話換成假的）改一則只重寫那一則、刪掉的與不能看的清掉、剪掉的部分沒變不重讀、跨塊的那句找得到、次數照訊息算、限制另外查一次、關掉之後回空的而且不算「找過了沒有」、讀不到一段時不能說「找過了」、同一段連著改兩次要等兩次都讀完、找的途中才讀完的也不能說「找過了」、想起過東西的那一輪照樣記著、重置後不再寫、關之前等寫到一半的寫完、還沒連上就被關掉的連上後自己關、這台建不建得了索引當場試而且不留連線 |
 | `test_reused_session_numbers.py` ⭐ | （ADR-0385 決定 10；真的切分、刪除與重置、心跳與社群訊息重建，tmp_path 裡真的對話庫與舊對話庫）編號會重用的對話重建以後，往上滑的端點不列以前切走的、也不被自動想起，新切走的照常、靈魂自己查照舊找得到；心跳頻道、社群頻道、排程指定的三種，和刪掉、重置、解除綁定三種；索引記著的主線會重算；切到一半、換家封存到一半被重建；讀的途中被重建；記號寫不進去就不建；讀不到舊對話庫、或它的連結另一頭不在時照常建、不放、之後補，連結好好的只是空的不算讀不到；換給別的靈魂後照那個靈魂的舊對話庫算；舊對話庫換新的從頭算；更新之前就重建過的照舊；兩個同時醒來；還原備份 |
-| `test_recall_talks.py` ⭐ | （ADR-0385；真的剪裁、切分、換家，tmp_path 裡真的舊對話庫）收哪幾則、算誰說的：重新產生、改寫、換家、剪裁之後只剩主線、剪點變了會重算、沒變不重算、插話與貼上的長文、換家併過的記號與「系統當時想起」那一行不算靈魂的話、送出紀錄六種情形、列編號多了尾碼照樣認得出是別人送的、剪完以後認得出是他送的、剪到一半讀過一次之後會重算、壞掉的附加資料與時間只壞自己、編號能讀到同一則、帳號檔只讀一次、最近的對話先讀、還原中不讀 |
+| `test_recall_talks.py` ⭐ | （ADR-0385；真的剪裁、切分、換家，tmp_path 裡真的舊對話庫）收哪幾則、算誰說的：重新產生、改寫、換家、剪裁之後只剩主線、剪點變了會重算、沒變不重算、插話與貼上的長文、換家併過的記號與「系統當時想起」那一行不算靈魂的話、改過的回覆只收現在的字（原本寫的剪掉後還在舊對話庫）、送出紀錄六種情形、列編號多了尾碼照樣認得出是別人送的、剪完以後認得出是他送的、剪到一半讀過一次之後會重算、壞掉的附加資料與時間只壞自己、編號能讀到同一則、帳號檔只讀一次、最近的對話先讀、還原中不讀 |
 | `test_recall_service.py` ⭐ | （ADR-0385；沙盒裡真的對話庫）整步：他這一則怎麼取、讀不到一次或磁碟滿一次之後會恢復、資料庫真的鎖住時照時限回覆、太慢或按停止都不留東西在跑、一段讀不到只少那一段、前一則很長也不會讓別的請求停下來、問「你還記得我說過…嗎」時拿得到那一則與日期、同一段前面問過也拿得到、問話自己還在眼前的不重複、前面的對話很長也不會讓別的請求停下來、給他看的灰字和放到靈魂面前的是同樣幾則、已經在眼前的不重複、長訊息摘對到的地方、開頭很多空白的長文找得到、整段的由舊到新、每一行有日期與「事情可能已經變了」、刪掉或改掉的不放、還沒建完或還在重讀或讀不到時不說「提過幾次」也不說「沒找到」、切分後馬上跟上、開機先建最近的、關機後不留連線（被擠掉、等著關的也算）、開關關掉或重置過就關掉那一份、二十則同時來只建一份；讀到一半時重置、正在重置、還原中、還原失敗後都不放 |
 | `test_recall_security.py` ⭐ | （ADR-0385）不該放的與不能被當真的：共用靈魂的另一個人、管理員到別人的對話、社群與別的靈魂、別人寫進去的字、共同擁有的人改過的字（四種改法都標不確定）；靈魂在同一則裡照引他插的話時放他說的那一句；信裡的話標成他送的訊息並留開頭；舊話裡的假標頭、標籤、工具紀錄記號關不掉界線；金鑰不露（對話名稱裡的也是），超過 4 KB 的私鑰從哪裡切都不露；對話名稱的左右方向記號拿掉；很大的一則不會讓別的請求停下來；「提過幾次」不算別人說的；想起來的舊話不會變成審查員收到的「他說的話」，靈魂也不能引用它當依據 |
 | `test_closed_talks_security.py` ⭐ | （ADR-0277；真的對話庫、索引與端點）主人打開舊對話：打開後想得起、查得到，之後在那段說的也算，回覆標「那時的回覆」，標記是 2 不是 1，開著的分頁照存，只重讀他和那個靈魂的索引、每一段都讀、全部讀完才算數；只列他自己的、送別的編號也打不開；管理員（含一般模型的不列）、共用的靈魂、清單裡沒有的、讀不了的只算進「不能打開」（同時證明放進去整個查對話會壞）；家與靈魂的舊寫法；換靈魂再換回、還原、同名重建之後要再打開；列出後換了靈魂、列出後才開始還原、還原中；端點的回應、別的網站、代打與靈魂；在真的聊天端點裡想得起來 |
@@ -1669,7 +1669,7 @@ python scripts/guard_all.py
 | `src/components/chat/__tests__/ChatArea.homeSend.test.tsx` | ADR-0302（2026-12-26 修訂）：真的聊天畫面、送出與串流註冊——看過較早的之後再送一則、編輯第一則再送，存下去的與送給模型的都沒有較早的 |
 | `src/components/chat/__tests__/ChatArea.homeSplit.test.tsx` | ADR-0302、ADR-0264（2026-12-26 修訂）：真的聊天畫面、清單、存檔與切分程式，假的伺服器記著存檔與搬走的——家對話往上拿過零、一、兩頁再切，正在看的不動、搬走的到細線上面、再往上一則不少不重複；問到一半切、切好才打開、太大停住時切也一樣 |
 | `src/components/chat/__tests__/MessageFrame.test.tsx`、`HistoryDivider.test.tsx`、`EarlierStatus.test.tsx`、`ConversationBanners.test.tsx`（同目錄） | ADR-0302（2026-12-26 修訂）：每一則的外框（細線只在最後一則較早的、不改變高度；只有文字的交界；什麼都沒留下的那則說一句）；細線給名字與提示就能用；拿不到時可以再試；橫幅 |
-| `src/components/chat/__tests__/MessageItem.test.tsx` | MessageItem：既有訊息渲染回歸＋P11切換語言後Markdown程式碼複製按鈕使用新翻譯；ADR-0342：有位置的回覆照順序畫、舊回覆照舊版面、群聊（傳入的旗標或回覆的發言者）不穿插、【重點】當文字、對到工具列的灰字併進那一列；ADR-0348：情緒小標記（原文照留、正在串流的那則不顯示） |
+| `src/components/chat/__tests__/MessageItem.test.tsx` | MessageItem：既有訊息渲染回歸＋P11切換語言後Markdown程式碼複製按鈕使用新翻譯；ADR-0342：有位置的回覆照順序畫、舊回覆照舊版面、群聊（傳入的旗標或回覆的發言者）不穿插、【重點】當文字、對到工具列的灰字併進那一列；ADR-0348：情緒小標記（原文照留、正在串流的那則不顯示）；ADR-0357 修訂：改過的回覆點開看得到原本寫的（舊家也看得到），沒改過的沒有那一列 |
 | `src/lib/__tests__/bridge.test.ts` | 「套用到專案」：瀏覽器裡不算成功、不送請求；有 VS Code 的接口時訊息送給它 |
 | `src/lib/chat/__tests__/codeFold.test.ts`、`src/components/chat/__tests__/CodeBlock.test.tsx` | codeblock-collapse：30 行以內與行內程式碼不變、31 行起收起只顯示前 15 行、按鈕寫總行數並帶 `aria-expanded`／`aria-controls`、展開再收起、收起和展開時複製與套用都拿全文、收起時不另外捲動且焦點留在同一顆按鈕上、重新掛載時記得展開過（只記那一則、同一則裡內容一樣的兩個區塊各記各的）、超過上限丟最舊的、換帳號就忘掉、串流中超過門檻自動收起且展開後保持、IDE、使用者泡泡與群聊段落也收起、換語言不重掛區塊 |
 | `src/lib/chat/__tests__/messageNavigation.test.ts` | 訊息導覽列純函式：只收 user 訊息、排除 `SYSTEM_SPEAKER` 的「請繼續」（開場提示、SNS 與其他名字照收）；預覽去頭尾空白與截斷；圖片／檔案附件；超過上限時分段（含不整除）；依導覽區高度算線數上限（沒量到用 120、每 8px 一條、最少 2 條）；目前那則取範圍內第一則、否則取範圍前最近一則；分段時段內任一則都算目前。 |
@@ -1862,11 +1862,11 @@ python scripts/guard_all.py
 | `e2e-real/turn-limits.spec.ts` ⭐ | ADR-0372 實際驗證：設定頁把一輪花費上限調到一步就到，做完那一步停下、原因與金額看得到、存檔有 `endedBy`，重新整理後還在，調回後按「繼續」做完；純文字接著寫 3 次仍到輸出上限有提示、重新整理後還在（會改全域設定，跑完還原） |
 | `e2e-real/stop-not-sent.spec.ts` ⭐ | ADR-0353 PR 7-0 實際驗證：停止沒送到後端時畫面說得出來、不會自己消失；「再停一次」真的停得掉；重新整理後接回那一輪、停止鈕還在，也停得掉 |
 | `e2e-real/stop-saved.spec.ts` ⭐ | ADR-0231 決定 6 實際驗證：按停止、後端停好了就存好停下來的那一則，不跳保存提示，下一則送得出去，重新整理後標示還在；等核准時停止寫「沒有執行」、沒有能按的卡，下一則也照實告訴靈魂 |
-| `e2e-real/unfinished-turns.spec.ts` ⭐ | ADR-0364 修訂的實際驗證（真的重開後端）：按停止又關掉網頁，重開後那一則寫「這一則停在這裡」、不算「上次未完成」；一分鐘內又打開看得到那一則、按兩下就存好；排了沒送達的補充，重開或切去看別的對話後留在那一則底下、靈魂看不到（桌面深淺色與 375×812 截圖）；心跳做到一半時砍掉再起，對話裡有「Touka 重開，這一輪做到一半」、步驟在、能按「繼續」，和完整紀錄同一個編號 |
+| `e2e-real/unfinished-turns.spec.ts` ⭐ | ADR-0364 修訂的實際驗證（真的重開後端）：按停止又關掉網頁，重開後那一則寫「這一則停在這裡」、不算「上次未完成」；一分鐘內又打開看得到那一則、按兩下就存好；排了沒送達的補充，重開或切去看別的對話後留在那一則底下、靈魂看不到（桌面深淺色與 375×812 截圖）；心跳做到一半時砍掉再起，對話裡有「Touka 重開，這一輪做到一半」、步驟在、能按「繼續」，和完整紀錄同一個編號；ADR-0357 修訂：改過的回覆重新整理後點開看得到原本寫的，下一則送給模型的只有改過的（桌面深淺色與 375×812 截圖） |
 | `e2e-real/phone-composer.spec.ts` | 手機寬度、靈魂名字很長時，輸入框的「傳送」「停止」「排隊」都在畫面裡 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
-| `src/components/chat/__tests__/keptWords.test.tsx` | ADR-0249 修訂：沒送達的補充排在送達的後面、寫「這句沒來得及送達」；收回的不列；不送給模型 |
+| `src/components/chat/__tests__/keptWords.test.tsx` | ADR-0249 修訂：沒送達的補充排在送達的後面、寫「這句沒來得及送達」；收回的不列；不送給模型。ADR-0357 修訂：改過的回覆，原本寫的預設收著；不送給模型、不進匯出檔 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |
 
 ### 靜態守衛邏輯測試
