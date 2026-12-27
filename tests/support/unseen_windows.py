@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import gc
 import sys
+import time
 import weakref
 from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Final
@@ -30,6 +31,10 @@ if TYPE_CHECKING:
 # 在所有螢幕外面。之後只改大小（geometry("300x200")）不會把它拉回來；
 # 最小化時位置由 Windows 決定，那時只靠透明
 AWAY: Final = "+10000+10000"
+
+# 電腦忙的時候，Tcl 剛確認過檔案在，去讀又說沒有（2026-12-27，每次整套約一次，每次不同的檔）
+UNREADABLE: Final = "couldn't read file"
+READ_AGAIN_SECONDS: Final = 0.5
 
 # 開過而且還沒回收的主視窗；關掉之後物件還在，常常和自己的元件互相指著
 _kept: weakref.WeakSet[tkinter.Tk] = weakref.WeakSet()
@@ -79,7 +84,13 @@ def unseen_windows() -> Iterator[None]:
     asked: list[str | None] = []
 
     def root(self: tkinter.Tk, *args: object, **options: object) -> None:
-        _make_root(self, *args, **options)
+        try:
+            _make_root(self, *args, **options)
+        except tkinter.TclError as problem:
+            if UNREADABLE not in str(problem):
+                raise
+            time.sleep(READ_AGAIN_SECONDS)
+            _make_root(self, *args, **options)
         roots.append(self)
         _kept.add(self)
         _hide(self)
