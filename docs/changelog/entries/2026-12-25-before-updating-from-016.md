@@ -4,10 +4,10 @@
 
 更新前：
 
-- **先做一份備份**（設定 → 系統備份），備份的時候先不要聊天：剛好在存的對話，備份裡可能不完整。要退回 0.1.6 時用這一份，不要用新版做的備份。0.1.6 還原新版的備份時，資料已經換掉，畫面卻說失敗，也不會自己重開；之後靈魂搜尋以前的對話會一直停用，Auto 也會更常問你。用更新前那一份還原，更新後的對話和改動會不見。
-- **改過 `.env`、在 compose 的 `environment:` 或用 `-e` 給過設定、用中轉站，或前面有自己的網頁代理的人**，先看這三份的「更新前請看」：[金鑰與網址寫在哪裡](2026-12-24-env-restart.md)、[換廠商網址](2026-12-25-fix-provider-addresses.md)、[登入次數](2026-12-25-fix-login-limits.md)。都沒改過的不用看，也不用重新登入。
+- **先做一份備份**（設定 → 系統備份），備份的時候先不要聊天，不然正在進行的那段對話可能備份得不完整。要退回 0.1.6 時用這一份，不要用新版做的備份。0.1.6 還原新版的備份時，資料已經換掉，畫面卻說失敗，也不會自己重開；之後靈魂搜尋以前的對話會一直停用，Auto 也會更常問你。用更新前那一份還原，更新後的對話和改動會不見。
+- **改過 `.env`（照安裝說明第 2 節填的那幾行不算）、在 compose 的 `environment:` 或用 `-e` 給過設定、用中轉站，或前面有自己的網頁代理的人**，先看這三份的「更新前請看」：[金鑰與網址寫在哪裡](2026-12-24-env-restart.md)、[換廠商網址](2026-12-25-fix-provider-addresses.md)、[登入次數](2026-12-25-fix-login-limits.md)。都沒改過的不用看，也不用重新登入。
 - 怎麼更新照[安裝說明](../../../README_QUICKSTART.md)第 4 節。用現成映像的人，`.env` 的 `TOUKA_VERSION` 要寫成 `0.1.7`（沒有這一行就加上）；想繼續用 `latest` 的，先執行 `docker compose -f docker-compose.ghcr.yml pull`，不然可能沿用電腦裡的舊版。從原始碼跑的人要用 `docker compose up -d --build`，只重開不夠。
-- **從原始碼跑、在「角色權限矩陣」存過檔的人**：git 會因為 `ToukaProxy/config/permissions.json` 改過而拒絕更新。先把矩陣截圖，執行 `git restore -- ToukaProxy/config/permissions.json` 再更新，更新後照截圖改回來（還原之後、改回來之前，權限是預設值）。
+- **從原始碼跑、在「角色權限矩陣」存過檔的人**：git 會因為 `ToukaProxy/config/permissions.json` 改過而拒絕更新。先把這個檔複製一份到別的資料夾，執行 `git restore -- ToukaProxy/config/permissions.json`，再用 git 更新；執行 `docker compose up -d --build` 之前，把那一份複製回來蓋掉。更新後到矩陣幫 `Subagent` 勾 `web_fetch` 再存檔（還原之後、重新啟動之前，權限是預設值）。
 
 更新後要做：
 
