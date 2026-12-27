@@ -1,0 +1,163 @@
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { deleteChatInList } from "./lib/activity";
+import { adminLogin, createSoul, latestSessionId, savedMessages, savedSnapshot, setSlidingWindow } from "./lib/api";
+import { FAKE_TEXT_REPLY } from "./lib/constants";
+import { modelCalls, resetRecorders } from "./lib/control";
+import type { ModelCall } from "./lib/fake_model";
+import { clickChatInList, composer, loginInBrowser, newChatWith, openChat, openSideMenu, renameChat, sendMessage, shot } from "./lib/ui";
+
+// 自動想起以前的對話（ADR-0383）：送出去的請求裡有那一則、回覆下面有灰字、按得到那段對話；
+// 沙盒預設關（global-setup.ts），這裡從設定頁打開，也順便驗那個開關。
+const SOUL = "RecallSoul";
+const SAID = "我對蝦子過敏，吃了會喘不過氣";
+const DINNER = "晚餐想煮蝦子義大利麵";
+const TALK = "過敏的事";
+const LINE = /^〔系統當時想起（系統附加，回覆時不要寫這段）：\d{4}\/\d{2}\/\d{2} #[0-9a-f]{16}〕$/;
+
+let token = "";
+
+test.beforeAll(async () => {
+  token = await adminLogin();
+  await createSoul(token, SOUL);
+});
+
+test.beforeEach(async () => {
+  await resetRecorders();
+});
+
+test.afterAll(async () => {
+  await setSlidingWindow(token, { recall_enabled: false });
+});
+
+const greyLine = (page: Page) => page.getByRole("button", { name: "想起了 1 則以前說過的話", exact: true });
+
+/** 換版面、重新整理會重新掛上，灰字又收起來：沒展開才按。 */
+async function unfold(page: Page): Promise<void> {
+  if ((await greyLine(page).getAttribute("aria-expanded")) !== "true") await greyLine(page).click();
+  await expect(greyLine(page)).toHaveAttribute("aria-expanded", "true");
+}
+
+/** 設定頁：打開或關掉自動想起，存好才算。 */
+async function switchRecall(page: Page, info: TestInfo, on: boolean): Promise<void> {
+  await openChat(page);
+  await openSideMenu(page);
+  await page.getByRole("menuitem", { name: "設定", exact: true }).click();
+  await page.getByRole("button", { name: "對話", exact: true }).click();
+  await page.getByText("滑動視窗", { exact: true }).first().click();
+  const recall = page.getByRole("switch", { name: "自動想起以前的對話" });
+  await expect(recall).toBeChecked({ checked: !on });
+  await recall.click();
+  const saved = page.waitForResponse((response) =>
+    response.url().endsWith("/system/sliding_window") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "儲存設定" }).click();
+  expect((await saved).request().postDataJSON()).toHaveProperty("recall_enabled", on);
+  await expect(recall).toBeChecked({ checked: on });
+  await shot(page, info, `setting-${on ? "on" : "off"}`, recall);
+  await openChat(page);
+}
+
+/** 在新的一段對話說一句，等回覆存好；回傳送給模型的請求。 */
+async function sayInNewChat(page: Page, text: string): Promise<ModelCall> {
+  await resetRecorders();
+  await newChatWith(page, SOUL);
+  await sendMessage(page, text);
+  await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
+  const sent = (await modelCalls()).filter((call) => call.lastText.includes(text));
+  expect(sent).toHaveLength(1);
+  await expect(composer(page)).toBeEnabled();
+  return sent[0];
+}
+
+/** 索引在背景跟上：想不起來就換一段新對話再問，最多三次，不等固定秒數。 */
+async function askUntilBroughtUp(page: Page): Promise<ModelCall> {
+  for (let left = 3; left > 1; left -= 1) {
+    const sent = await sayInNewChat(page, DINNER);
+    if (sent.lastText.includes(SAID)) return sent;
+  }
+  return sayInNewChat(page, DINNER);
+}
+
+/** 存在回覆裡的那一行（後端組好的）。 */
+async function savedLine(sessionId: string): Promise<string> {
+  const reply = (await savedMessages(token, sessionId)).find(({ role }) => role === "assistant");
+  const notices = (reply as { notices?: { kind: string; params: Record<string, string> }[] }).notices ?? [];
+  return notices.find(({ kind }) => kind === "recalled")?.params.note ?? "";
+}
+
+/** 深色、手機 375 寬各一張；都不能撐出橫向捲軸。 */
+async function lookAt(page: Page, info: TestInfo): Promise<void> {
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
+    await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
+    await shot(page, info, theme, page.getByTestId("recalled-notice"));
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await unfold(page);
+  await expect(page.getByRole("button", { name: `打開對話「${TALK}」` })).toBeVisible();
+  const [height, tooWide] = await page.evaluate(() => [
+    document.querySelector('[data-testid="recalled-notice"] li')!.getBoundingClientRect().height,
+    [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
+      .filter((element) => element.scrollWidth > element.clientWidth + 1).length,
+  ]);
+  expect(height).toBeGreaterThanOrEqual(24);
+  expect(tooWide).toBe(0);
+  await shot(page, info, "dark-phone-375");
+  await page.setViewportSize({ width: 1280, height: 720 });
+}
+
+test("想起以前說過的話：請求裡有那一則、灰字點得開、按得到那段對話；重新整理還在、關掉就沒有、刪掉就不再想起", async ({ page }, info) => {
+  test.setTimeout(300_000);
+  await loginInBrowser(page);
+  await switchRecall(page, info, true);
+  await sayInNewChat(page, SAID);
+  const first = await latestSessionId(token);
+  await renameChat(page, (await savedSnapshot(token, first)).session.title, TALK);
+  await expect.poll(async () => (await savedSnapshot(token, first)).session.title).toBe(TALK);
+
+  const asked = await askUntilBroughtUp(page);
+  expect(asked.lastText).toContain(SAID);
+  await expect(greyLine(page)).toHaveAttribute("aria-expanded", "false");
+  await greyLine(page).press("Enter");
+  await expect(greyLine(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("recalled-notice").getByRole("listitem")).toHaveText(new RegExp(`^\\d{4}/\\d{1,2}/\\d{1,2}${TALK}$`));
+  await shot(page, info, "open");
+
+  // 再說一句：上一則回覆的開頭帶著存下來的那一行，一字不差
+  const dinner = await latestSessionId(token);
+  const line = await savedLine(dinner);
+  expect(line).toMatch(LINE);
+  await resetRecorders();
+  await sendMessage(page, "那要先買什麼");
+  await expect(page.getByText(FAKE_TEXT_REPLY)).toHaveCount(2);
+  const [next] = (await modelCalls()).filter((call) => call.lastText.includes("那要先買什麼"));
+  expect(next.allText).toContain(`${line}\n\n${FAKE_TEXT_REPLY}`);
+
+  await page.reload();
+  await composer(page).waitFor();
+  await expect(greyLine(page)).toBeVisible();
+  await unfold(page);
+  await lookAt(page, info);
+  await unfold(page);
+  await page.getByRole("button", { name: `打開對話「${TALK}」` }).click();
+  await expect(page.getByText(SAID)).toBeVisible();
+  await expect(greyLine(page)).toHaveCount(0);
+
+  // 關掉：同一句問話什麼都不帶
+  await switchRecall(page, info, false);
+  expect((await sayInNewChat(page, DINNER)).lastText).not.toContain(SAID);
+  await expect(page.getByTestId("recalled-notice")).toHaveCount(0);
+
+  // 再打開還想得起來；刪掉那段之後就不會了，那時的灰字說已刪除
+  await switchRecall(page, info, true);
+  expect((await askUntilBroughtUp(page)).lastText).toContain(SAID);
+  await deleteChatInList(page, TALK);
+  await expect(page.getByRole("treeitem", { name: TALK })).toHaveCount(0);
+  await unfold(page);
+  await expect(page.getByTestId("recalled-notice").getByRole("listitem")).toContainText(`${TALK}（已刪除）`);
+  await shot(page, info, "deleted");
+  expect((await sayInNewChat(page, DINNER)).lastText).not.toContain(SAID);
+  await expect(page.getByTestId("recalled-notice")).toHaveCount(0);
+});
