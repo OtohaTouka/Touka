@@ -24,6 +24,7 @@ from src.utils import async_db
 
 from tests.support.session_scope import HUMAN, A, B, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
+from tests.support.whole_messages import stored_count
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("scope_db")]
 
@@ -119,7 +120,7 @@ def trim(monkeypatch):
     monkeypatch.setattr(
         svc, "compute_split_by_tokens", lambda linear, *_a: (linear[:1], linear[1:])
     )
-    archive = Mock(return_value=1)
+    archive = Mock(side_effect=stored_count)
     manager = SimpleNamespace(
         get_legacy_sync_service=lambda: SimpleNamespace(archive_payload=archive)
     )

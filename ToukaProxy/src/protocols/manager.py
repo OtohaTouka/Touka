@@ -2391,12 +2391,12 @@ class ProtocolManager:
             if _is_method_not_found(exc):
                 raise McpFeatureUnsupportedError(name, "resources/read") from exc
             raise
-        adapted = adapt_read_resource_result(
+        self._mark_fresh(name, request_context, "resources")  # 檢查途中才來的變動通知要留著
+        return await asyncio.to_thread(  # 內容可以很長，檢查不佔主迴圈
+            adapt_read_resource_result,
             result,
             source_protocol_version=_protocol_version(session),
         )
-        self._mark_fresh(name, request_context, "resources")
-        return adapted
 
     async def list_server_prompts(
         self,
@@ -2539,7 +2539,8 @@ class ProtocolManager:
             if _is_method_not_found(exc):
                 raise McpFeatureUnsupportedError(name, "prompts/get") from exc
             raise
-        return adapt_get_prompt_result(
+        return await asyncio.to_thread(
+            adapt_get_prompt_result,
             result,
             source_protocol_version=_protocol_version(session),
         )

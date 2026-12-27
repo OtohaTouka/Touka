@@ -247,7 +247,7 @@ async def test_get_model_endpoint_derives_caps_from_registry(monkeypatch):
         models_router, "get_model_metadata",
         lambda mid: {"id": "claude-x", "owned_by": "anthropic", "object": "model"},
     )
-    info = await models_router.get_model("claude-x")
+    info = await models_router.get_model("claude-x", ADMIN)
     assert (info.params_editable, info.supports_top_k, info.temperature_max) == (True, True, 1.0)
 
 

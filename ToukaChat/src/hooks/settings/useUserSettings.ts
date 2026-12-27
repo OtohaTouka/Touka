@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { User, UserCreate } from '@/lib/types';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError, getErrorMessage, errorMsg } from '@/lib/error_handler';
+import { logSSOTError, envSaveError, getErrorMessage, errorMsg } from '@/lib/error_handler';
 import { getSystemNow } from '@/lib/time_utils';
 import { toast } from 'sonner';
 import { useTranslation } from "react-i18next";
@@ -108,8 +108,8 @@ export function useUserSettings() {
                 return true;
             } else {
                 const errData = await res.json().catch(() => ({}));
-                const errMsg = errData.detail?.message || await getErrorMessage(errData, "SYSTEM_ERROR");
-                toast.error(errMsg);
+                toast.error(envSaveError(errData, await getErrorMessage(errData, "SYSTEM_ERROR"),
+                    t('settings.general_tab.profile_too_long')));
                 return false;
             }
         } catch (err) {

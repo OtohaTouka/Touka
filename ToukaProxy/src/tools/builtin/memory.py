@@ -104,6 +104,13 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
             action=action,
         )
     except ConversationSearchError as exc:
+        if exc.reason == RESOURCE_NOT_FOUND:  # 沒有、看不到、改過或刪了都是同一句
+            return build_tool_error(
+                RESOURCE_NOT_FOUND,
+                "None of the messages you can search has that message_ref.",
+                suggestion="Search again and copy the message_ref from the new results.",
+                action=action,
+            )
         return build_tool_error(
             exc.reason,
             "Conversation search could not be completed.",

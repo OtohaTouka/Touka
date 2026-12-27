@@ -164,8 +164,12 @@ export const MessageItem = React.memo(({
   const interrupted = msg.role === 'assistant' && msg.interrupted === true;
   const saysStopped = msg.notices?.some(notice => notice.kind === 'interrupted');  // 心跳、SNS 被停時的小提示
 
+  const switchTo = (id: string) => { // 改的字已經送出成另一個版本：切回原本那則時收起編輯框（沒送成的字留在框裡）
+    if (id === editingMessageId && siblings.some(one => history.messages[one].content === editValue)) setEditingMessageId(null);
+    handleSwitchMessage(id);
+  };
   const branchSwitcher = !readOnly && hasSiblings
-    ? <BranchSwitcher siblings={siblings} index={currentBranchIdx} onSwitch={handleSwitchMessage} /> : null;
+    ? <BranchSwitcher siblings={siblings} index={currentBranchIdx} onSwitch={switchTo} /> : null;
 
   if (isContinuePrompt(history, msg.id)) {
     const retry = mayContinue && history.currentId === msg.id && danglingContinue(history);

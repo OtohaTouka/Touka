@@ -69,7 +69,7 @@ def _capture_run(monkeypatch: pytest.MonkeyPatch, module: Any) -> list[tuple[lis
 
     def _fake_run(cmd: list[str], **kwargs: Any) -> types.SimpleNamespace:
         seen.append((cmd, kwargs))
-        return types.SimpleNamespace(returncode=0, stdout="ok")
+        return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
 
     monkeypatch.setattr(module, "run_sync", _fake_run)
     return seen

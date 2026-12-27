@@ -29,7 +29,7 @@ async function authFailure(res: Response): Promise<AuthRequestError> {
       res.status === 422 ? 'VALIDATION_ERROR' : 'SYSTEM_ERROR');
 }
 
-async function requestToken(path: string, body: string | undefined, options: AuthRequestOptions): Promise<TokenResponse> {
+async function post(path: string, body: string | undefined, options: AuthRequestOptions): Promise<Response> {
   let res: Response;
   try {
     res = await fetchTouka(options.proxyUrl ?? getActiveProxyUrl(), path, {
@@ -41,6 +41,11 @@ async function requestToken(path: string, body: string | undefined, options: Aut
     throw new AuthRequestError('NETWORK_CONNECTION_ERROR');
   }
   if (!res.ok) throw await authFailure(res);
+  return res;
+}
+
+async function requestToken(path: string, body: string | undefined, options: AuthRequestOptions): Promise<TokenResponse> {
+  const res = await post(path, body, options);
   const data: unknown = await res.json().catch(() => null);
   if (!record(data) || typeof data.access_token !== 'string' || !data.access_token.trim() || data.token_type !== 'bearer') {
     throw new AuthRequestError('AUTH_INVALID_TOKEN');
@@ -57,14 +62,8 @@ export const authService = {
   login: (email: string, password: string, options: AuthRequestOptions = {}) =>
     requestToken('/v1/auth/login', JSON.stringify({ email, password }), options),
   refresh: (options: AuthRequestOptions = {}) => requestToken('/v1/auth/refresh', undefined, options),
-  register: async (email: string, password: string, role = 'normal') => {
-    const res = await fetchTouka(getActiveProxyUrl(), '/v1/auth/register', {
-      method: 'POST',
-      body: JSON.stringify({ email, password, role })
-    });
-    if (!res.ok) throw new Error('Registration failed');
-    return res.json();
-  },
+  register: async (email: string, password: string, role = 'normal') =>
+    (await post('/v1/auth/register', JSON.stringify({ email, password, role }), {})).json(),
   logout: async () => {
     try {
       const res = await fetchTouka(getActiveProxyUrl(), '/v1/auth/logout', {

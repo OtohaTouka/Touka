@@ -9,6 +9,7 @@ import LoginPage from '@/app/login/page';
 import * as AuthContextModule from '@/contexts/AuthContext';
 import type { LogoutNotice } from '@/contexts/AuthContext';
 
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status: {}, checkStatus: vi.fn() }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 const DONE = /已登出所有地方/;

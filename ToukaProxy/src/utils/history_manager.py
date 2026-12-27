@@ -6,7 +6,7 @@ Handles tree-based and linear dialogue histories, including sanitization of hall
 import logging
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from .time_utils import get_current_epoch
 from .tool_record_marks import split_record_segments
@@ -20,6 +20,20 @@ class FixedNodeConflict(ValueError):
 
     def __init__(self) -> None:
         super().__init__("Fixed conversation node conflicts with its base")
+
+
+def archived_node(
+    node: dict[str, Any], how: Literal["trim", "split"] | None = None
+) -> dict[str, Any]:
+    """一則訊息存進舊對話庫的樣子：整則去掉 childrenIds，加上整則的記號（ADR-0264 修訂）。
+
+    ``how``：這一則是剪裁或切分搬走的，記在 ``archived_cut``；換家存的是複本，不給。
+    節點收得下任意欄位，它自己帶來的記號不算數。
+    """
+    kept = {k: v for k, v in node.items() if k not in {"childrenIds", "archived_cut"}}
+    text = node.get("content")
+    whole = {**kept, "content": "" if text is None else text, "archived_whole": True}
+    return {**whole, "archived_cut": how} if how else whole
 
 
 class TreeMessageManager:
@@ -79,16 +93,18 @@ class TreeMessageManager:
         parent_id: str | None = None,
         *,
         node_id: str | None = None,
+        reply_id: str | None = None,
     ) -> dict[str, Any]:
         """在對話樹中新增一個節點。
 
         - parent_id: 如果未指定，則預設接在目前的 currentId 後面。
         - name: 用於標記具體的 Agent ID (特別是在 ToukaGroup 群聊中)。
+        - reply_id: 先定好的新編號（完整紀錄已經記在它底下）；和 node_id 不同，不檢查上一則。
         """
         if not tree_history or "messages" not in tree_history:
             tree_history = TreeMessageManager.create_empty_tree()
 
-        new_id = node_id if node_id is not None else str(uuid.uuid4())
+        new_id = node_id if node_id is not None else (reply_id or str(uuid.uuid4()))
         # 如果沒指定 parent_id，則接在當前葉子節點後
         current_id = tree_history.get("currentId")
         final_parent_id = parent_id if parent_id is not None else current_id

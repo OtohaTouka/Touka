@@ -154,6 +154,18 @@ def test_write_bytes_creates_truncates_and_refuses_links(base, outside):
     assert _untouched(outside)
 
 
+def test_write_bytes_new_only_never_touches_what_is_there(base, outside):
+    target = base / "new" / "f.bin"
+    write_bytes_no_follow(target, b"first", new_only=True)
+    with pytest.raises(FileExistsError):
+        write_bytes_no_follow(target, b"second", new_only=True)
+    assert target.read_bytes() == b"first"
+    make_dir_link(base / "link", outside)
+    with pytest.raises(LinkRefusedError):
+        write_bytes_no_follow(base / "link" / "new.json", b"x", new_only=True)
+    assert _untouched(outside)
+
+
 def test_write_stream_copies_truncates_and_refuses_links(base, outside):
     target = base / "new" / "f.bin"
     write_stream_no_follow(target, io.BytesIO(b"longer content"))

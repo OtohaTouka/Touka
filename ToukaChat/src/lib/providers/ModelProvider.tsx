@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef } from "react";
-import { fetchTouka, getActiveProxyUrl } from "../connections";
+import { captureRequestScope, fetchTouka, getActiveProxyUrl } from "../connections";
 import { logSSOTError } from "@/lib/error_handler";
 import { pickDefaultModel } from "@/lib/default_model";
 
@@ -79,6 +79,8 @@ export function ModelProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshModels = useCallback(async () => {
+    // 沒登入時清單只有官方供應商的一般模型：不讀，免得從少的清單先選好預設；登入後會重抓
+    if (!captureRequestScope()) return;
     const proxyUrl = getActiveProxyUrl();
     const generation = scopeGeneration.current;
     try {
@@ -172,7 +174,7 @@ export function ModelProvider({ children }: { children: React.ReactNode }) {
 
     const handleRefresh = () => refreshModels();
     window.addEventListener("touka_refresh_models", handleRefresh);
-    // ADR-0153（同族自癒）：認證狀態變動後重探。修「/login 無卡首探 401 → 模型選單空
+    // ADR-0153（同族自癒）：認證狀態變動後重探。修「首探 401 → 模型選單空
     // → 登入後不重抓、要重整才出現」；換帳號重登入亦重抓＝關閉跨帳號殘留清單。
     // 換身分前的清單與還在路上的請求都作廢，回到載入中再重抓（同 AgentProvider）。
     const handleAuthChanged = () => {
