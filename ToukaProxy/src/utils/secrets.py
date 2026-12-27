@@ -35,12 +35,12 @@ _IGNORE_CASE = re.IGNORECASE | re.ASCII
 _SECRET_KEY_RE = re.compile(
     r"(API[-_]?KEY|_KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER)", _IGNORE_CASE
 )
-# 具名挑出來：新的金鑰掃描（``find_secrets``）不用它（大量 BEGIN 行是平方時間），改找標記
+# 這一條和 JWT 那條具名挑出來：只當定義，比對一律經 ``_spans``（位置一樣，時間和長度成正比；
+# ``find_secrets`` 的私鑰另外只找標記）
 _PRIVATE_KEY_PATTERN = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
     re.DOTALL | re.ASCII,
 )
-# 也具名挑出來：這個樣式不是線性時間，``find_secrets`` 改用 ``_jwts``
 _JWT_PATTERN = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", re.ASCII
 )
@@ -142,14 +142,23 @@ def is_masked(value: str | None) -> bool:
 
 
 def redact_secrets_from_content(content: str) -> tuple[str, bool]:
-    """遮罩外部 resource/prompt 內容中的高信心 credential 形狀。
+    """遮罩一整份文字裡的高信心 credential 形狀（設定頁讀的 MCP resource/prompt、工具紀錄等）。
 
     這是 DLP backstop，不把任意長字串猜成 secret；installation env 的精確值仍由
     MCP manager 既有的 per-server sanitizer 負責。
+
+    結果和每條樣式依序 ``sub`` 一樣，時間和長度成正比。比 ``SCAN_PIECE`` 長的每條之後停一下，要在
+    執行緒裡叫。
     """
     redacted = content
     for pattern in _CONTENT_SECRET_PATTERNS:
-        redacted = pattern.sub("<redacted>", redacted)
+        out, shown_to = [], 0
+        for start, end in _spans(pattern, redacted):
+            out += [redacted[shown_to:start], "<redacted>"]
+            shown_to = end
+        redacted = "".join([*out, redacted[shown_to:]])
+        if len(content) > SCAN_PIECE:
+            time.sleep(SCAN_PAUSE_SECONDS)
     return redacted, redacted != content
 
 
@@ -299,6 +308,30 @@ def _jwts(chunk: str) -> Iterator[tuple[int, int]]:
             yield head.start(), shown_to
 
 
+_PRIVATE_KEY_BEGIN, _PRIVATE_KEY_END = (
+    re.compile(mark, re.ASCII) for mark in _PRIVATE_KEY_PATTERN.pattern.split(".*?")
+)
+
+
+def _private_key_blocks(text: str) -> Iterator[tuple[int, int]]:
+    """位置和 ``_PRIVATE_KEY_PATTERN.finditer`` 一樣；往後沒有結尾了，後面的開頭也不用再看."""
+    at = 0
+    while (begin := _PRIVATE_KEY_BEGIN.search(text, at)) and (
+        end := _PRIVATE_KEY_END.search(text, begin.end())
+    ):
+        at = end.end()
+        yield begin.start(), at
+
+
+def _spans(pattern: re.Pattern[str], text: str) -> Iterator[tuple[int, int]]:
+    """``pattern`` 在 ``text`` 裡的每個位置，時間和長度成正比."""
+    if pattern is _JWT_PATTERN:
+        return _jwts(text)
+    if pattern is _PRIVATE_KEY_PATTERN:
+        return _private_key_blocks(text)
+    return (match.span() for match in pattern.finditer(text))
+
+
 def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str, int]]:
     r"""一段裡的命中（段內開頭, 種類, 段內結尾）；段落邊界造出來的命中不算（相鄰的段會正確地找到）.
 
@@ -309,8 +342,7 @@ def _chunk_hits(chunk: str, first: bool, last: bool) -> list[tuple[int, str, int
     for pattern in _CONTENT_SECRET_PATTERNS:
         if pattern is _PRIVATE_KEY_PATTERN:
             continue
-        jwt = pattern is _JWT_PATTERN
-        for start, end in _jwts(chunk) if jwt else (m.span() for m in pattern.finditer(chunk)):
+        for start, end in _spans(pattern, chunk):
             at_edge = (start == 0 and not first) or (
                 not last and end == len(chunk) and end - start < SECRET_SCAN_OVERLAP
             )

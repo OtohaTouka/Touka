@@ -991,8 +991,9 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
   反斜線，永遠不交給本機 filesystem；本機資料仍只經 `ResourceManager`。
 - Resources／Prompts data plane 須同時通過管理角色閘與
   `PermissionService.is_mcp_server_allowed()`；read/get POST 另經 `verify_origin()`。
-  外部文字執行 DLP／prompt-injection 標記，prompt result 固定
-  `trust="untrusted"`。
+  外部文字執行 DLP／prompt-injection 標記（在執行緒裡做，時間和長度成正比；工具結果
+  不經過；2026-12-27），
+  prompt result 固定 `trust="untrusted"`。
 - tool schema 無 `$schema` 時補 Draft 2020-12；input root 必須是 object、output
   root 不限。只允許可解析的 internal `$ref`／`$dynamicRef`，外部 ref 不抓；深度、
   subschema、encoded bytes 與 validation time 皆有限額。
