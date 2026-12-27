@@ -11,7 +11,7 @@ import pytest
 from src.services import destructive_ops, recall_index
 from src.services.earlier_messages import Trims
 from src.services.recall_index import ANY_TIME, PIECE_CHARS, RecallIndex
-from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
+from src.services.recall_talks import HIM, PASTED, SOUL, Line, Moved, Talk
 from src.utils import recall_select
 
 from tests.support.recall import ALLERGY, DINNER, ME, connection_threads, threads_down_to
@@ -165,6 +165,77 @@ async def test_a_limit_from_any_time_keeps_its_place(talks, built):
     await index.refresh("s")
     weak, _ = await index.look(ask, lambda _text: False, during=(10, 20))  # 不像在說限制的不占位子
     assert "weak" not in {hit.piece.key[1] for hit in weak.hits}
+
+
+PROMISE, QUIT = "我答應小滿週末煮蝦子給牠吃", "義大利麵我戒了，醫生不准吃"
+WEAK = "蝦子放冰箱了，外面在下雨，路上很塞，每次下班都這樣"
+
+
+async def _keys(index, during=(10, 20), said=DINNER, shown=()):
+    """問那段時間：依序要放哪幾則."""
+    ask = replace(recall_select.plan(said), asking=True)
+    found, _ = await index.look(ask, lambda text: text in shown, during=during)
+    return [hit.piece.key[1] for hit in found.hits]
+
+
+@pytest.mark.parametrize(("many", "kept"), [
+    (1, ["quit", "day0", "promise", "limit"]), (2, ["quit", "day0", "day1", "promise"]),
+    (3, ["quit", "day0", "day1", "day2"]),
+    (6, ["promise", "day0", "day1", "day2"]),  # 蝦子聊多了，和蝦子有關的限制就排前面
+])
+async def test_the_best_limit_goes_first_and_the_others_fill_what_is_left(
+    talks, built, many, kept
+):
+    """別天的限制：最好的一則一定有、在最前面；那天的接著；還有空位才放其他限制；總共最多四則."""
+    talks["s"] = [*(_line(f"day{at}", f"蝦子第{at}盤", at=10 + at) for at in range(many)),
+                  _line("limit", ALLERGY, at=1), _line("quit", QUIT, at=2),
+                  _line("promise", PROMISE, at=3)]
+    assert await _keys(await built()) == kept
+
+
+async def test_a_limit_that_already_has_a_place_does_not_hide_the_next_one(talks, built):
+    """那天說的那則就是最像限制的：往下找別天的；一堆只沾到一點邊的也擠不掉它."""
+    talks["s"] = [_line("day", PROMISE, at=10), _line("limit", ALLERGY, at=1),
+                  *(_line(f"weak{n}", f"{WEAK}{n}", at=2 + n) for n in range(5))]
+    index = await built()
+    assert await _keys(index) == ["limit", "day"]
+    assert await _keys(index, shown=(ALLERGY,)) == ["day"]  # 已經在眼前
+
+
+async def test_a_limit_from_another_day_does_not_push_out_one_from_that_day(talks, built):
+    """那天的已經滿了：讓出位子的是不像限制的那一則，不是那天說的過敏."""
+    talks["s"] = [_line("day0", PROMISE, at=10), _line("day1", "蝦子第一盤", at=11),
+                  _line("day2", "蝦子第二盤", at=12), _line("day3", ALLERGY, at=13),
+                  _line("limit", "我不敢吃蝦子的頭", at=1)]
+    assert sorted(await _keys(await built())) == ["day0", "day1", "day3", "limit"]
+
+
+@pytest.mark.parametrize("at", [0, 9, 21])
+async def test_the_place_is_for_another_day_even_when_that_day_is_full_of_limits(
+    talks, built, at
+):
+    """那天自己就有一大堆像限制的：留的位子給別天的，不給那天排不進去的；之前、之後、時間不明都算別天."""
+    talks["s"] = [_line("limit", ALLERGY, at=at), *(
+        _line(f"day{n}", f"我再也不去第{n}家吃蝦子了", at=10 + n % 11)
+        for n in range(recall_select.POOL + 1))]
+    assert (await _keys(await built()))[0] == "limit"
+
+
+async def test_the_same_words_or_the_same_message_are_not_added_twice(talks, built):
+    """那天要放的那一句，別天也一字不差地說過；同一則長文的另一塊也有限制：都不多占位子."""
+    long = f"{ALLERGY}，" + "雲" * PIECE_CHARS * 2 + f"，{QUIT}"
+    talks["s"] = [_line("day", ALLERGY, at=10), _line("before", ALLERGY, at=1)]
+    index = await built()
+    assert await _keys(index) == ["day"]
+    talks["s"] = [_line("long", long, at=10)]
+    await index.refresh("s")
+    assert await _keys(index) == ["long"]
+
+
+async def test_his_own_words_come_even_when_that_day_he_pasted_the_same(talks, built):
+    """那天貼的信裡剛好是同一句：不是他說的，他自己在別天說的那一則照樣放."""
+    talks["s"] = [_line("letter", ALLERGY, who=PASTED, at=10), _line("limit", ALLERGY, at=1)]
+    assert await _keys(await built()) == ["limit", "letter"]
 
 
 async def test_a_few_lines_spread_over_the_time(talks, built):

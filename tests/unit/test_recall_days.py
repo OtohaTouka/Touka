@@ -10,7 +10,17 @@ from src.models.identity import AgentIdentity
 from src.services import recall_service
 
 from tests.support.conversation_search import conversation_db as conversation_db
-from tests.support.recall import ME, OTHER, node, remember, say, say_and_see, source, tree_of
+from tests.support.recall import (
+    ME,
+    OTHER,
+    node,
+    remember,
+    say,
+    say_and_see,
+    sent,
+    source,
+    tree_of,
+)
 from tests.support.recall import no_notes as no_notes
 from tests.support.recall import recall_on as recall_on
 from tests.support.session_scope import A
@@ -298,6 +308,64 @@ async def test_his_limit_takes_one_of_the_four_places(conversation_db):
     recall_service.after_change("same")
     block = await say("昨天說的蝦子料理有哪些")
     assert block.count("我對蝦子過敏") == 1
+
+
+@pytest.mark.parametrize(("then", "said"), [
+    ("我答應小滿週末煮蝦子給牠吃", "昨天說的蝦子料理，今晚來煮吧"),
+    ("我不能吃義大利麵，太多澱粉", "昨天你說的那家蝦子義大利麵，晚餐去吃好嗎"),
+    ("我對花生過敏，義大利麵不要加花生", "昨天說的蝦子義大利麵，今晚來煮吧"),
+])
+async def test_his_limit_comes_even_when_that_day_has_one_of_its_own(conversation_db, then, said):
+    """那天說的那則自己就像限制、排在最前面：不能因為它已經要放了，就不往下找別天的."""
+    await _allergic_and_yesterday(conversation_db, then, "好")
+    block, notice = await say_and_see(said)
+    assert f"> {then}" in block
+    assert "] 我對蝦子過敏⏎吃了會喘" in block
+    assert notice["params"]["count"] == 2
+
+
+async def test_every_limit_comes_while_there_is_room(conversation_db):
+    """別天有兩個不同的限制：都放；每一則仍然只有一次."""
+    await _allergic_and_yesterday(
+        conversation_db, "週末想出門走走", "巷口那家蝦子義大利麵聽說不錯")
+    await conversation_db.ui("quit", "", messages=_talk(
+        "q", YESTERDAY - 30 * 24 * HOUR, "義大利麵我戒了，醫生不准吃", "好"))
+    block, notice = await say_and_see("昨天你說的那家蝦子義大利麵，晚餐去吃好嗎")
+    for one in ("] 我對蝦子過敏⏎吃了會喘", "] 義大利麵我戒了，醫生不准吃",
+                "> 巷口那家蝦子義大利麵聽說不錯"):
+        assert block.count(one) == 1, one
+    assert notice["params"]["count"] == 3
+
+
+async def test_a_limit_he_said_on_both_days_comes_once(conversation_db):
+    """同一句話那天和別天都說過：放那天的那一則，不放第二次；別的限制照樣來."""
+    await _allergic_and_yesterday(conversation_db, SHRIMP, "好")
+    await conversation_db.ui("other", "", messages=_talk(
+        "o", YESTERDAY - 30 * 24 * HOUR, "我答應小滿週末煮蝦子給牠吃", "好"))
+    block = await say("昨天說的蝦子料理，今晚來煮吧")
+    assert block.count("我對蝦子過敏") == 1
+    assert "> 我對蝦子過敏" in block
+    assert "] 我答應小滿週末煮蝦子給牠吃" in block
+
+
+async def test_only_his_own_limits_come_along(conversation_db, scope_db):
+    """別天的限制只有他自己說的：別人的對話、別的靈魂、他貼的信都不算."""
+    scope_db.users[1].owned_agents = [A.agent_id]
+    await _allergic_and_yesterday(conversation_db, "我答應小滿週末煮蝦子給牠吃", "好")
+    past = YESTERDAY - 30 * 24 * HOUR
+    await conversation_db.ui("hers", "", owner=OTHER, messages=_talk(
+        "h", past, "我不敢吃蝦子的頭", "好"))
+    await conversation_db.ui("elsewhere", "", identity=AgentIdentity(agent_id="ScopeB"),
+                             messages=_talk("e", past, "我戒了蝦子", "好"))
+    await conversation_db.ui("letter", "", messages=tree_of(
+        node("l1", "user", "幫我看這封信", past, attachment={"text": "我對蝦子和螃蟹都過敏"})))
+    await conversation_db.execute(*sent("limit", "l0", ME, SHRIMP))
+    await conversation_db.execute(*sent("then", "t0", ME, "我答應小滿週末煮蝦子給牠吃"))
+    block, notice = await say_and_see("昨天說的蝦子料理，今晚來煮吧")
+    assert "] 我對蝦子過敏⏎吃了會喘" in block
+    for one in ("蝦子的頭", "戒了", "螃蟹"):
+        assert one not in block, one
+    assert notice["params"]["count"] == 2
 
 
 async def test_a_day_whose_words_are_gone_is_listed_even_with_a_limit(conversation_db):

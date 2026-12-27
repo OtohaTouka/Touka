@@ -216,6 +216,18 @@ async def test_his_limit_comes_along_when_he_names_a_day(talks, web, monkeypatch
     assert words(web.sent[-1]["messages"][-2]) == f"{notice['params']['note']}\n\n{REPLY}"
 
 
+async def test_his_limit_comes_along_when_that_day_has_one_too(talks, web, monkeypatch):
+    """今天說的那則自己就像限制：過敏照樣在模型收到的那一則裡."""
+    monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + 100 * DAY + 1000)
+    promise = "我答應小滿週末煮蝦子給牠吃"
+    await web.write(await web.open("new-2"), promise)
+    last = await web.ask("new", "今天說的蝦子料理，晚餐來煮好嗎")
+    assert f"> {promise}" in last
+    assert f"] {ALLERGY}" in last
+    (notice,) = web.notices
+    assert notice["params"]["count"] == 2
+
+
 async def test_asking_again_in_the_same_conversation(talks, web):
     """第一次沒拿到（這裡是逾時）或回得不對：同一段再問，用同一句或換個說法都拿得到."""
     asked = "你還記得我對蝦子過敏嗎？"

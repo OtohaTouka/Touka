@@ -220,8 +220,8 @@ class RecallIndex:
         """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分.
 
         ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。``during``：只找這段時間，有對到時
-        別天說過的限制也占一個位子。另外回「一則都沒對到」：對到、只是和他這句或這次的內容一樣而
-        不放的不算，不然靈魂會跟他說「你沒說過」；開始找時還沒全部讀完的也不算，途中讀完的這次看不到。
+        再加別天說過的限制（過敏、答應過）。另外回「一則都沒對到」：對到、只是和他這句或這次的內容
+        一樣而不放的不算，不然靈魂會跟他說「你沒說過」；開始找時還沒讀完的也不算，途中讀完的看不到。
         """
         if self._db is None:
             return recall_select.Found(), False
@@ -243,11 +243,16 @@ class RecallIndex:
             for hit in (*here.hits[: most // 2], *found.hits):
                 hits.setdefault(hit.piece.key, hit)
             found = replace(found, hits=tuple(hits.values())[:most])
-        if found.hits and during != ANY_TIME:  # 別天說過的限制（過敏、答應過）照樣占一個位子
-            limits = await self._pool(queries[1:], now, ANY_TIME)
-            kept = await asyncio.to_thread(recall_select.choose, ask, weights, limits, shown)
-            if (rule := kept.rule) and rule.piece.key not in {hit.piece.key for hit in found.hits}:
-                found = replace(found, hits=(rule, *found.hits)[:most])
+        if found.hits and during != ANY_TIME:  # 別天的限制：最好的在最前面，其他的有空位才放
+            limits = await self._pool(queries[1:], now, (0, during[0] - 1))
+            limits += await self._pool(queries[1:], now, (during[1] + 1, ANY_TIME[1]))
+            told = {hit.piece.text for hit in found.hits if hit.piece.by_him}  # 同一句不放第二次
+            kept = await asyncio.to_thread(
+                recall_select.choose, ask, weights, limits,
+                lambda text: text in told or shown(text), limits=True,
+            )
+            day = sorted(found.hits, key=lambda hit: not hit.rule)  # 滿了先讓出不像限制的
+            found = replace(found, hits=(*kept.hits[:1], *day, *kept.hits[1:])[:most])
         if found.hits or not (ask.asking and complete):
             return found, False
         anyway = replace(ask, query=""), weights, pool, lambda _text: False
