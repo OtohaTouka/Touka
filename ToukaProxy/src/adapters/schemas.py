@@ -55,6 +55,9 @@ class AnthropicThinking(BaseModel):
     budget_tokens: int = 4000
 
 
+MAX_EFFORT_CHARS = 16
+
+
 class AnthropicOutputConfig(BaseModel):
     """原生入口的 output_config：只轉送 effort（r55）；其他鍵收下但不轉送（adapter 只記鍵名）。
 
@@ -63,7 +66,7 @@ class AnthropicOutputConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    effort: str | None = Field(default=None, max_length=16)
+    effort: str | None = Field(default=None, max_length=MAX_EFFORT_CHARS)
 
 
 # --- OpenAI Models ---
@@ -90,6 +93,8 @@ class OpenAIChatRequest(_PublicModelRequest):
     top_k: int | None = None
     stop: str | list[str] | None = None
     thinking: AnthropicThinking | None = None  # 支援擴充思考模式
+    # ADR-0363 PR 7：網頁選的思考強度。只有 Claude 轉換器讀；exclude=True：不帶給其他廠商。
+    effort: str | None = Field(default=None, max_length=MAX_EFFORT_CHARS, exclude=True)
     safety_mode: str | None = None  # Grok 2026: strict, balanced, off
     safety_settings: list[dict[str, Any]] | None = None  # Grok 2026: [{category, threshold}]
     # 上游端點只能來自 Provider Registry／Owner 管理的 Connections；非空值由 Pydantic 拒絕。

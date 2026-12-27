@@ -1,4 +1,4 @@
-"""租約（ADR-0353 PR 3c-1、3c-2）：之後的版本只有租約開著時，才讓靈魂在電腦上跑程式.
+"""租約（ADR-0353 PR 3c-1、3c-2）：只有租約開著時，才讓靈魂在電腦上跑程式.
 
 - 只有人在系統匣按「開始租約」、在確認框按確定才開得了，一次 7 天。跳框前先拿一張 ``StartTicket``
   記下當時的狀況，按確定時有任何一樣不同、或框開太久，就不開。
@@ -167,6 +167,10 @@ class LeaseSignal(Protocol):
         """配對的權杖或鑰匙換了。"""
         ...
 
+    def tell(self, pairing: str) -> LeaseTold:
+        """這個配對的租約現在怎麼樣。"""
+        ...
+
 
 @dataclass(frozen=True)
 class LeaseRecord:
@@ -196,6 +200,19 @@ class LeaseStatus:
     remaining: int
     # 暫停的原因代碼，可能同時有兩個；沒有暫停是空的
     paused: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LeaseTold:
+    """告訴 Touka 的（ADR-0353 PR 7a）。編號與剩下的秒數只有開著（含暫停中）時才有。"""
+
+    # active、paused、none、unreadable（租約檔讀不到）、unsaved（結束了，紀錄還沒寫進去）
+    state: str
+    id: str | None = None
+    remaining: int | None = None
+    paused: tuple[str, ...] = ()
+    # 這次啟動之後，上一個結束的（編號、原因）
+    last_end: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -249,6 +266,8 @@ class LeaseBook:
         self._latest_wall = 0.0
         # 讀不到時人按了收回、正式檔又刪不掉：記住，等讀得到時把開著的那筆結束（不讓收回被丟掉）
         self._revoked_while_unknown: str | None = None
+        # 上一個結束的（編號、原因、配對）：之後再按收回時，記憶體裡那一筆會被清掉
+        self._last_end: tuple[str, str, str] | None = None
         # 收回過幾次（沒有租約時按的也算）：確認框開著時按過停止，再按確定也不開
         self._stops = 0
 
@@ -462,6 +481,24 @@ class LeaseBook:
             return None
         return LeaseStatus(end=look.lease.end, remaining=look.remaining, paused=look.paused)
 
+    def tell(self, pairing: str) -> LeaseTold:
+        """給 Touka 看的；別的配對的租約不說。不影響能不能跑，那個照舊看 ``report``。"""
+        look = self._look()
+        self._flush(wait=False)
+        with self._state_lock:
+            memory, end = self._memory, self._last_end
+        last = end[:2] if end is not None and end[2] == pairing else None
+        if memory.state == _UNKNOWN:
+            return LeaseTold("unreadable", last_end=last)
+        if memory.lease is None or memory.lease.pairing != pairing:
+            return LeaseTold("none", last_end=last)
+        if memory.state == _ENDED and memory.unwritten:
+            return LeaseTold("unsaved", last_end=last)
+        if look is None or memory.state != _OPEN or memory.lease.id != look.lease.id:
+            return LeaseTold("none", last_end=last)
+        state = "paused" if look.paused else "active"
+        return LeaseTold(state, look.lease.id, look.remaining, look.paused, last)
+
     def tick(self) -> None:
         """Tk 執行緒定時呼叫：重讀讀不到的檔、檢查有效、記看過的時間、重試沒寫進去的結束紀錄。"""
         # 別人正寫到一半就下一輪再來：主視窗停住的話，人按不到停止（PR 4c-2）
@@ -584,6 +621,7 @@ class LeaseBook:
             )
         )
         self._events.append(LeaseEvent(reason, record.id))
+        self._last_end = (record.id, reason, record.pairing)
         return True
 
     def _flush(self, *, wait: bool = True) -> bool:

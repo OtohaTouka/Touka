@@ -12,10 +12,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from src.utils.review_codes import (
+    AUTO_ALLOW_CODES,
+    BLOCK_CODES,
     CARD_OUTCOMES,
     CARD_REASONS,
     CARD_SURFACES,
     GRANT_CODES,
+    HUMAN_ONLY_DETAILS,
     REVIEW_CODES,
     STATS_VERDICTS,
     asked_model,
@@ -29,10 +32,13 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
     from src.utils.review_codes import (
+        AutoAllowCode,
+        BlockCode,
         CardOutcome,
         CardReason,
         CardSurface,
         GrantCode,
+        HumanOnlyDetail,
         ReviewCode,
     )
 
@@ -46,7 +52,10 @@ HEADERS: Final = [
     "reason",
     "surface",
     "outcome",
+    "detail",  # 第二批 A3：只有人能核准的原因（只有 human_only 的卡有）
 ]
+# 第二批 A3 之前的檔是 9 欄：照讀，缺的那一欄當空的（輪替留下的舊檔、同一檔新舊混在一起都一樣）
+LEGACY_HEADERS: Final = HEADERS[:-1]
 MAX_APPROVAL_STATS_LINE: Final = 512  # 位元組；我們自己寫的列遠小於這個
 FUTURE_SKEW_SECONDS: Final = 300  # 時間晚於「現在＋5 分鐘」的列不收
 MAX_TOP_TOOLS: Final = 20
@@ -68,6 +77,7 @@ class StatsRow:
     reason: str
     surface: str
     outcome: str
+    detail: str = ""
 
 
 def minute_of(epoch: float) -> int:
@@ -89,6 +99,7 @@ def review_row(minute_epoch: int, tool: object, code: ReviewCode, verdict: str) 
         "",
         "",
         "",
+        "",
     ]
 
 
@@ -100,8 +111,9 @@ def card_row(
     surface: CardSurface,
     review_code: ReviewCode | None,
     outcome: CardOutcome,
+    detail: HumanOnlyDetail | None = None,
 ) -> list[str]:
-    """一張卡的結局."""
+    """一張卡的結局；``detail``（只有人能核准的原因）只寫在 human_only 的卡."""
     return [
         str(minute_epoch),
         "card",
@@ -112,12 +124,31 @@ def card_row(
         reason,
         surface,
         outcome,
+        detail if reason == "human_only" and detail else "",
     ]
 
 
 def grant_row(minute_epoch: int, tool: object, code: GrantCode) -> list[str]:
     """授權清單的一個變動（ADR-0357）：碼放在結局那一欄，不帶原話與範圍."""
-    return [str(minute_epoch), "grant", stats_tool_name(tool), "", "", "", "", "", code]
+    return [str(minute_epoch), "grant", stats_tool_name(tool), "", "", "", "", "", code, ""]
+
+
+def block_row(minute_epoch: int, tool: object, code: BlockCode) -> list[str]:
+    """沒有跳卡就被擋的一次（舊終端通道，ADR-0355 第二批 A3）：碼放在結局那一欄."""
+    return [str(minute_epoch), "block", stats_tool_name(tool), "", "", "", "", "", code, ""]
+
+
+def auto_allow_row(minute_epoch: int, tool: object, code: AutoAllowCode) -> list[str]:
+    """沒問審查員就放行的一次（ADR-0371）：碼放在結局那一欄，不算卡."""
+    return [str(minute_epoch), "auto_allow", stats_tool_name(tool), "", "", "", "", "", code, ""]
+
+
+# 只有工具名和結局那一欄的列：種類 → 結局可以是哪些碼
+_OUTCOME_ONLY_KINDS: Final[dict[str, tuple[str, ...]]] = {
+    "grant": GRANT_CODES,
+    "block": BLOCK_CODES,
+    "auto_allow": AUTO_ALLOW_CODES,
+}
 
 
 def _complete_lines(data: bytes, *, from_start: bool) -> list[bytes]:
@@ -161,18 +192,27 @@ def _review_fields(fields: Sequence[str]) -> tuple[str, bool, str] | None:
     return code, asked == "1", verdict
 
 
-def _card_fields(fields: Sequence[str]) -> tuple[str | None, str, str, str] | None:
-    code, reason, surface, outcome = fields[3], fields[6], fields[7], fields[8]
+def _card_fields(fields: Sequence[str]) -> tuple[str | None, str, str, str, str] | None:
+    code, reason, surface, outcome, detail = fields[3], fields[6], fields[7], fields[8], fields[9]
     if code and code not in REVIEW_CODES:
         return None
     if any(fields[4:6]):
         return None
     if reason not in CARD_REASONS or surface not in CARD_SURFACES or outcome not in CARD_OUTCOMES:
         return None
-    return code or None, reason, surface, outcome
+    if detail and (reason != "human_only" or detail not in HUMAN_ONLY_DETAILS):
+        return None
+    return code or None, reason, surface, outcome, detail
+
+
+def _outcome_only(fields: Sequence[str], codes: tuple[str, ...]) -> bool:
+    """grant、block、auto_allow 這幾種列只有工具名和結局那一欄的碼."""
+    return fields[8] in codes and not any(fields[3:8]) and not fields[9]
 
 
 def _parse_fields(fields: Sequence[str], now: float) -> StatsRow | None:
+    if len(fields) == len(LEGACY_HEADERS):
+        fields = [*fields, ""]
     if len(fields) != len(HEADERS) or not is_stats_tool_name(fields[2]):
         return None
     epoch = _epoch(fields[0], now)
@@ -189,9 +229,10 @@ def _parse_fields(fields: Sequence[str], now: float) -> StatsRow | None:
         card = _card_fields(fields)
         if card is None:
             return None
-        code_or_none, reason, surface, outcome = card
-        return StatsRow(epoch, kind, tool, code_or_none, None, "", reason, surface, outcome)
-    if kind == "grant" and fields[8] in GRANT_CODES and not any(fields[3:8]):
+        code_or_none, reason, surface, outcome, detail = card
+        return StatsRow(epoch, kind, tool, code_or_none, None, "", reason, surface, outcome, detail)
+    codes = _OUTCOME_ONLY_KINDS.get(kind)
+    if codes is not None and _outcome_only(fields, codes):
         return StatsRow(epoch, kind, tool, None, None, "", "", "", fields[8])
     return None
 
@@ -212,7 +253,7 @@ def parse_lines(data: bytes, *, from_start: bool, now: float) -> tuple[list[Stat
         except (csv.Error, StopIteration):
             skipped += 1
             continue
-        if fields == HEADERS:
+        if fields in (HEADERS, LEGACY_HEADERS):
             continue
         row = _parse_fields(fields, now)
         if row is None:
@@ -240,6 +281,8 @@ def summarize(
     cards = [row for row in recent if row.kind == "card"]
     reviews = [row for row in recent if row.kind == "review"]
     grants = [row for row in recent if row.kind == "grant"]
+    blocks = [row for row in recent if row.kind == "block"]
+    auto_allows = [row for row in recent if row.kind == "auto_allow"]
     tools = Counter(row.tool for row in cards).most_common(MAX_TOP_TOOLS)
     per_day = Counter(_day(row.minute_epoch) for row in cards)
     return {
@@ -252,6 +295,9 @@ def summarize(
         "by_review_code": _counts(
             (row.review_code for row in cards if row.review_code), REVIEW_CODES
         ),
+        "by_human_only_detail": _counts(
+            (row.detail for row in cards if row.detail), HUMAN_ONLY_DETAILS
+        ),
         "top_tools": [{"tool": tool, "count": count} for tool, count in tools],
         "reviews_total": len(reviews),
         "reviews_asked_model": sum(1 for row in reviews if row.asked_model),
@@ -262,6 +308,8 @@ def summarize(
             (row.verdict for row in reviews if row.verdict), _REVIEW_VERDICTS
         ),
         "grants_by_code": _counts((row.outcome for row in grants), GRANT_CODES),
+        "blocks_by_code": _counts((row.outcome for row in blocks), BLOCK_CODES),
+        "auto_allows_by_code": _counts((row.outcome for row in auto_allows), AUTO_ALLOW_CODES),
         "per_day": [{"date": day, "count": per_day[day]} for day in sorted(per_day)],
         "skipped_rows": skipped_rows,
     }

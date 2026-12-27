@@ -70,6 +70,8 @@ NEXT_PUBLIC_HEARTBEAT_URL=   # 通常不對外暴露，可留空
 SECURE_COOKIES=true
 ```
 
+> ⚠️ 前面沒有會自己寫 `X-Real-IP` 和 `X-Forwarded-For` 的網頁代理，就不要打開 `CLOUD_MODE`；打開了，登入次數限制等於沒有。第四步的 nginx 範本兩個都寫好了。前面還有 CDN 或別的代理時，要先在 nginx 還原真正的來源位址，不然所有人會算成 CDN 那幾個位址，登入次數會一起被用掉。
+
 ### 選配：啟用 MCP 互動式 OAuth（ADR-0206）
 
 P8-A 預設關閉。只有在建立 `ToukaProxy/config/mcp_oauth_profiles.json` 並設定公開 HTTPS callback origin 後才啟用：

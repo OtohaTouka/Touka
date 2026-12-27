@@ -86,7 +86,7 @@ HEARTBEAT_CONFIG_DIR=./heartbeat-config
 TOUKA_MCP_OAUTH_WORKLOAD_FILESYSTEM_KIND=local
 ```
 
-範本寫的嵌入模型是中英都好的 `intfloat/multilingual-e5-base`（ADR-0314）：第一次打開設定精靈、在第 1 步按下一步時會先下載，約 1.1GB，存在 `hf-cache`；離線時可以先略過，第一次用記憶時再下載。主機記憶體只有 2GB 時，複製後把 `EMBEDDING_MODEL` 改成 `all-MiniLM-L6-v2`。升級時沿用原本的 `.env`，模型不會變；已經有記憶的安裝不要直接改這一行，換模型後舊記憶要離線重新嵌入才搜得到（見 `ToukaMemory/README.md`）。不用本指南的 compose、自己 `docker run` 或寫部署檔時，要把 `.env` 存在容器外並設 `TOUKA_ENV_FILE`，或用環境變數明寫 `EMBEDDING_MODEL`：否則每次建新容器都會照範本重建設定，升級後模型會換掉。
+範本寫的嵌入模型是中英都好的 `intfloat/multilingual-e5-base`（ADR-0314）：第一次打開設定精靈、在第 1 步按下一步時會先下載，約 1.1GB，存在 `hf-cache`；離線時可以先略過，第一次用記憶時再下載。主機記憶體只有 2GB 時，複製後把 `EMBEDDING_MODEL` 改成 `all-MiniLM-L6-v2`。升級時沿用原本的 `.env`，模型不會變；已經有記憶的安裝不要直接改這一行，換模型後舊記憶要離線重新嵌入才搜得到（見 `ToukaMemory/README.md`）。不用本指南的 compose、自己 `docker run` 或寫部署檔時，要把 `.env` 存在容器外並設 `TOUKA_ENV_FILE`，或用環境變數明寫 `EMBEDDING_MODEL`：否則每次建新容器都會照範本重建設定，升級後模型會換掉。自己把設定檔掛到 `/app/ToukaProxy/.env`、沒設 `TOUKA_ENV_FILE` 的，也要在裡面明寫 `EMBEDDING_MODEL`，沒寫就用內建的英文模型；用 http 開 localhost 以外的網址時，還要寫 `SECURE_COOKIES=false`，否則每次重新整理都會登出。
 
 `WORKSPACE_ROOT` 未設定時使用 Compose 預設工作區。不要把 token 或 API key 貼在命令列、Issue 或終端輸出；範本的空 secret 留給產品 bootstrap 產生並持久化。
 
@@ -145,6 +145,16 @@ docker compose -f docker-compose.ghcr.yml exec touka-proxy cat /app/ToukaProxy/c
 
 開啟 <http://localhost:3001>，依初始憑證登入、變更密碼，透過產品 UI 完成連線／API key／模型設定。MCP 客戶端使用 <http://localhost:8083/mcp>；舊 `/sse` 已退役。四個 host ports 都只綁 `127.0.0.1`。
 
+### 改了 `.env` 之後：重開和重建不同
+
+- 重開（`restart`、重開機）：容器還是用建立當時的環境變數。Touka 只會另外從 `.env` 讀回容器裡沒有或是空的設定、金鑰（`TOUKA_AUTH_SECRET`、`DISPATCH_TOKEN`、各廠商與 Tavily）和 `EMBEDDING_MODEL`。
+- 重建（`docker compose -f docker-compose.ghcr.yml up -d`）：全部照 `.env` 現在的內容。改了容器裡已經有的網址、埠、路徑或其他設定，要重建才生效。換過 `HEARTBEAT_TOKEN` 時，Proxy 和 Heartbeat 要一起重建。
+- `.env` 裡的金鑰或 `EMBEDDING_MODEL` 有 `$` 時（例如 `TOUKA_AUTH_SECRET=$MY_SECRET`，值放在主機的環境變數），重開仍用容器建立時的值，改了要重建。沒用 compose 的 `env_file` 或 `docker run --env-file` 載入 `.env` 的部署，金鑰請直接寫值，不要寫 `$名稱`。
+- 在畫面清掉廠商金鑰後，也要重建才算真的清掉；只重開，容器裡的舊金鑰會再回來。
+- 有設 `TOUKA_ENV_FILE` 時（內附的 compose 都有），OpenAI、LiteLLM、DeepSeek 的金鑰和網址一定用同一處的。容器裡已經有網址、而且和 `.env` 的不同時，重開後先照容器的那一組，log 會提醒。容器裡還沒有網址時（範本沒有這一行），重開就會用 `.env` 的新網址和 `.env` 的金鑰：請把兩個一起改好再重開，不然舊金鑰會送到新網址。
+- 有設 `TOUKA_ENV_FILE` 時，這三家的金鑰和網址要寫在同一個地方。網址用 `environment:` 或 `-e` 給、金鑰只在 `.env`（例如在設定頁存的），那家會沒有金鑰；反過來，會改用官方的預設網址。把兩個都寫進 `.env`、另外給的拿掉就好。
+- 自己用 `environment:`、`-e` 或 shell 變數給上面那些金鑰或 `EMBEDDING_MODEL` 的部署：有設 `TOUKA_ENV_FILE` 時，現在是 `.env` 裡的值優先。請把新值寫進 `.env`，或把 `.env` 裡那一行刪掉。嵌入模型換掉後，舊記憶會搜不到，側欄的警告會寫怎麼恢復。
+
 ### 從原始碼建置
 
 在 repo 根目錄使用開發版 `docker-compose.yml`，同樣分段啟動：
@@ -194,7 +204,7 @@ compose 多一個 named volume `touka-projects`，proxy 與執行器都掛在 `/
 - **名稱**：專用空間第一層不要有叫 `soul`、`personal_drive`、`ui_sessions.db` 的資料夾或檔案（不分大小寫），否則所有專案都被拒；專案裡有 Touka 的標記（例如把 Touka 自己的 repo 放進來）時，那個專案被拒。
 - **沒人在場**（心跳、SNS）時，這些專案的指令照舊不跑。用你的帳號權杖打聊天端點的腳本算有人在場。
 - **子代理也能跑指令**（ADR-0333）：對話是 Auto 或 YOLO、靈魂正在回覆時，靈魂派出的子代理（不是只能看的）能在這個專案裡跑指令，例如自己跑測試；靈魂會等它做完。只在那一輪回覆還沒結束時能跑，按停止或回覆結束就收掉。Auto 每條都先給審查員看（設定的安全分頁「Auto 審查員」要先選好審查員模型），審查員只看你自己說的話，而且跑代理人自己寫的程式預設會被擋：要子代理跑測試，請在訊息裡寫明（例如「讓子代理寫完自己跑測試」）。被擋 3 次後，這段對話裡靈魂的指令也要你按卡，重開 Touka 或換一段對話才恢復。不想讓子代理跑指令時把對話切成 Manual；不要在設定頁的權限表拿掉子代理的指令工具（那個檔被 git 追蹤，改了下次更新會卡住）。
-- **刪除或改指專案**：當下還在跑的指令不會被停掉（背景指令最長 10 分鐘），這段時間它還讀寫得到那個資料夾與 HOME；要換人用同一個資料夾，等 15 分鐘再登記。
+- **刪除或改指專案**：還在跑的指令（背景最長可以到 8 小時）會先停掉，確定停好才清 HOME；改指時停不乾淨會請你稍後再試，刪除時會等下次有人用這個資料夾再清。改密碼、登出所有地方、停權、刪對話也會停掉相關的指令。
 - **不在備份裡**：`docker compose down -v` 會連同裡面所有專案一起刪掉，不要把唯一的一份放在這裡；要拿回來用 `docker compose cp touka-proxy:/app/workspace/touka-projects/myapp ./myapp`。
 - **從網頁下載**：專案頁每張卡片有「下載」，只有登記這個專案的人（本人）能用。zip 只放 git 追蹤的檔案（`git add` 過的，內容是現在磁碟上的，含還沒 commit 的修改）；專案還沒用 git 管理時不能下載。`.git` 本身、`.env`、連結、子模組、硬連結、Windows 不能用的名稱與檔案總管會自動處理的捷徑類檔案不放，放不進去的列在 zip 裡的 `TOUKA_DOWNLOAD_REPORT.txt`。上限是 5 萬個檔案、512 MB，同時只能有一個人在下載。**zip 裡是代理人寫的程式**：用 VS Code 開時選「不信任」（受限模式），看過再信任，不要直接執行裡面的程式。
 - 工作區掛載點的來源裡會多一個空的 `touka-projects` 資料夾（Docker 建的掛載點）。**放在這裡的東西容器裡看不到**（被 volume 蓋住），專案要照上面放進 volume。
@@ -203,6 +213,8 @@ compose 多一個 named volume `touka-projects`，proxy 與執行器都掛在 `/
 - 升級：從原始碼在 repo 根執行 `docker compose up -d --build`；GHCR 照一般升級。
 
 ## 4. 升級與備份
+
+**從 0.1.6 來的人，更新前先看[更新之前請看](docs/changelog/entries/2026-12-25-before-updating-from-016.md)**：怎麼備份、改過 `.env` 的人要先看什麼、更新後要做哪些事。
 
 升級前先備份 `data`、`.env`、`heartbeat-config` 與 `proxy-config` volume。從 ADR-0293 PR 2 之前的版本升級時，先建好 `data/mcp_servers/managed`（擁有者與 `data` 相同；沒用過演化的安裝沒有這個資料夾，`up` 會報 bind 來源不存在、執行器不會建立；從原始碼用 `ToukaProxy/docker-compose.yml` 在 Linux 上跑的，同樣先建好，擁有者 1001；這份 compose 的資料夾是 `${MEMORY_APP_DATA_DIR:-./data}`，相對於 `ToukaProxy/`）；技能名稱是 `soul`、`personal_drive`、`toukaproxy`、`toukamemory`、`toukaheartbeat`、`toukadispatch`、`heartbeat-config`（不分大小寫）的，執行器會以 `touka_root` 整個不服務（所有代理人指令與自建 MCP 都受影響），先在 MCP 設定頁移除引用它的伺服器，再改名或移走 `data/mcp_servers/managed/<那個名字>`；舊版留下的 `.touka-selftest-*`（sandbox state 的 `proxy/` 底下）與 `data/mcp_servers/.touka-executor-selftest-*` 可以手動刪除。之後在 `.env` 改 `TOUKA_VERSION`，**同時換成和映像同一個 commit 的 `docker-compose.ghcr.yml`**，依第 3 節分段重新 `up`（執行器最後）。只改版本號、沿用舊 compose 時，新映像找不到隔離暫存區與執行器、Fast Open 也沒關（原因 `sandbox_state_unconfigured` 或 `net_tcp_fastopen`）：卡片寫「未隔離」，Manual 與人核准後照常執行，Auto／YOLO 每條都要人核准，心跳裡的指令被拒（從原始碼跑、沒有 `--build` 時也一樣；那時聊天頁還是舊版，核准任何有隔離標示的卡〔「未隔離」或「隔離降級」〕都會回 422、不執行）。審批卡寫「暫存區權限不對」時照卡上的步驟處理；之後卡片如果寫 `net_mptcp`（Docker Desktop 更新核心後可能會變），照卡片在覆寫檔的兩個服務都加那一行（見第 1 節「網路設定」，GHCR 每段指令都要帶那個 `-f`）。升級後先重新整理聊天分頁，再請代理人跑 `id -u; echo $HOME`：看到 `1001` 和 `/app/executor_state/agents/…` 才算在執行器裡（卡上沒有標示不能當證據）。不要用 `down -v` 來「重裝」，那會刪掉設定與模型快取。回復時先 `docker rm -f touka-executor`（不要用 `--remove-orphans`），再把 `TOUKA_VERSION` 與 compose 檔一起換回舊版、還原備份；留下的 `touka-exec-ipc`、`touka-executor-state`、`touka-sandbox-state` volume 與 `touka-exec-net` 網路由你決定要不要刪（先用 `docker volume ls`、`docker network ls` 確認名稱）。從原始碼跑時升級是 `docker compose up -d --build`，回復同樣先 `docker rm -f touka-executor`。
 
@@ -217,6 +229,8 @@ GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像�
    想讓 Auto 直接封存與整理記憶（ADR-0350），把指令裡的 `mission_tools` 換成 `memory_tools`、`add_tasks='safe',edit_task='safe',remove_task='safe'` 換成 `forget='safe',manage_dups='safe'`，再執行一次。
 2. `permissions.json`：讓子代理在專用空間的專案跑指令、看 git。到設定頁的「角色權限矩陣」幫 `Subagent` 勾 `execute_command`、`get_command_result`、`stop_command`、`git` 再存檔，馬上生效。沒勾時子代理照舊沒有這些工具。
 
+從 0.1.6 升級（更早的版本做完上面兩項後也一樣），要讓子代理讀網頁，到「角色權限矩陣」幫 `Subagent` 勾 `web_fetch` 再存檔。靈魂自己不用設定：勾了 `research` 的就能讀。`auth_policies.json` 這次不用改。「深入研究協調員」技能的說明也不會更新（新版多一句「關鍵來源讀原文」），舊的照樣能用。
+
 從原始碼跑、用 git 更新到含 ADR-0290 的版本時，先執行 `git restore -- ToukaProxy/config/skills/system-mcp-dispatcher/SKILL.md ToukaProxy/config/skills/system-skill-dispatcher/SKILL.md` 再更新。這兩個檔改成 Proxy 啟動時產生、不進版控（ADR-0290）；本機內容和版控不同時（加過 MCP 伺服器、裝過技能），不先還原 git 會拒絕更新。更新後重啟一次，兩個檔會依本機設定產生回來。已經更新過的資料夾不用再跑；跑了只會顯示 `pathspec ... did not match`，沒有影響。
 
 權限被改壞時（只有人核准、卡片寫「在 Touka 主容器內以檔案隔離執行」的指令做得到）：data、設定、`hf_cache` 讀不到時，先 `docker compose -f docker-compose.ghcr.yml stop touka-executor touka-heartbeat touka-proxy`（`touka-init` 執行時不能有人在寫資料），執行 `docker compose -f docker-compose.ghcr.yml run --rm touka-init`，再 `docker compose -f docker-compose.ghcr.yml start touka-proxy touka-heartbeat touka-executor`（容器自動重啟不會跑 `touka-init`。`touka-init` 不碰也不跟進：符號連結、FIFO、socket、多連結檔、setuid／setgid 的一般檔、帶延伸屬性的項目，以及 `data/personal_drive`、`data/mcp_servers` 裡各代理人或伺服器資料夾底下名稱是 `node_modules`、`.venv`、`venv`、`__pycache__`、`.git`、`dist`、`build`、`.tox`、`.mypy_cache`、`.next`、`target`、`vendor`、`.cache`、`coverage`、`out`、`.gradle`、`.terraform` 的資料夾（演化伺服器在 `data/mcp_servers/managed/<id>`，id 剛好是這些名稱時整個伺服器資料夾都不檢查）；結果的 `skipped` 會寫出各類件數。這些項目擁有者不對時（例如從主機複製進去的 `.git`、`vendor`）要自己改，Linux 主機上是 `sudo chown -R 1001:1001 <那個資料夾>`。照舊拒絕：四個掛載的根目錄、`data/personal_drive`、`data/mcp_servers` 本身是連結、不是資料夾、帶延伸屬性（例如 SELinux 標籤）或 setuid／setgid；還要補擁有者權限位元的 setgid 資料夾；檔名含反斜線；檔案總數超過 10 萬項或 64 層。根目錄本身的問題要改掛載或主機設定，其他要把那個項目刪掉或改名再重跑。見 ADR-0279）；`/app` 被鎖時 `docker compose -f docker-compose.ghcr.yml up -d --force-recreate touka-proxy`。`connections.json` 讀不到時修好之後約半分鐘自動恢復（有任何一條連線的網址是空的也算讀不到：在連線頁補上網址或刪掉那條再存檔；連線頁從 2026-06-18 起不收空網址，只有更早的檔、手改或匯入的設定快照會有）；`auth_policies.json` 或 `autonomy.json` 讀不到時修好再重啟 `touka-proxy`。`autonomy.json` 讀不到時，安全設定頁顯示的是暫代的最嚴值（每日 0 次、工具 1 輪、總量上限 0 元），這時**不要按存檔**：會用這些值蓋掉原檔（原本的審查員設定等也一起不見）、提示消失，之後代理人一直「已達總量上限」卻看不到原因；已經存了就從備份還原這個檔，或在安全設定頁逐項改回再存。
@@ -229,6 +243,6 @@ GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像�
 - [ToukaHeartbeat](ToukaHeartbeat/README.md)：排程服務。
 - [ToukaChat](ToukaChat/README.md)：Web UI。
 - [ToukaIDE](ToukaIDE/README.md)：VS Code 擴充，不是 runtime image。
-- [ToukaLocal](ToukaLocal/README.md)：裝在使用者電腦上的小幫手，讓靈魂經固定動作碰你開放的資料夾（只有 Windows）。安裝用一行指令，只從 GitHub 官方頁面複製：<https://github.com/OtohaTouka/Touka/blob/main/ToukaLocal/README.md>（本機的副本代理人改得到）；Touka 升級時如果協議改版，照同一頁重新安裝。2026-11-16 起搬移與刪除照 Touka 的模式核准，要重新產生配對碼才生效。
+- [ToukaLocal](ToukaLocal/README.md)：裝在使用者電腦上的小幫手，讓靈魂經固定動作碰你開放的資料夾（只有 Windows）；0.18.0 起，你開了租約之後，也能在你指定的資料夾裡跑程式（在隔離環境裡）。安裝用一行指令，只從 GitHub 官方頁面複製：<https://github.com/OtohaTouka/Touka/blob/main/ToukaLocal/README.md>（本機的副本代理人改得到）；以後要更新時，先更新 Touka，再到小幫手主視窗按「檢查更新」；0.9.0 和更早的沒有這個按鈕，照同一頁重新安裝。2026-11-16 起搬移與刪除可以照 Touka 的模式核准：要重新產生配對碼，並在小幫手勾「照 Touka 的模式核准」。
 
 參考：[Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)、[env_file 與版本前提](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)。

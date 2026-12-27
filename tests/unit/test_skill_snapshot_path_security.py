@@ -28,7 +28,7 @@ from src.routers.skills import SkillModel
 from src.services import resource_manager as resource_manager_module
 from src.services import skill_parser
 from src.services.agent_service import agent_service
-from src.services.creation.models import SkillSpec
+from src.services.creation.models import CreationResult, SkillSpec, ValidationReport
 from src.services.creation.skill_kind import SkillCreationKind
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
@@ -317,19 +317,22 @@ async def test_builtin_system_skill_names_are_reserved_even_when_missing(svc, tm
     assert name not in resource_manager.list_child_names(svc._skills_dir)
 
 
-def test_creation_route_lets_only_admins_create_a_system_skill(monkeypatch):
-    create = AsyncMock()
+@pytest.mark.parametrize("is_system", [True, False])
+@pytest.mark.parametrize("caller, status", [(SOUL_OWNER, 403), (ADMIN, 200)])
+def test_creation_route_is_only_for_admins(monkeypatch, caller, status, is_system):
+    """整個創建路由只收管理員，系統技能不必另外查（ADR-0377）."""
+    create = AsyncMock(return_value=CreationResult(validation=ValidationReport(ok=True)))
     monkeypatch.setattr("src.routers.creation.creation_api.create_skill", create)
-    app.dependency_overrides[get_verified_identity] = lambda: SOUL_OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: caller
     try:
         with TestClient(app) as client:
             response = client.post(
-                "/v1/creation/skill", json={"id": "my-skill", "is_system": True}
+                "/v1/creation/skill", json={"id": "my-skill", "is_system": is_system}
             )
     finally:
         app.dependency_overrides.clear()
-    assert response.status_code == 403
-    create.assert_not_awaited()
+    assert response.status_code == status, response.text
+    assert create.await_count == (status == 200)
 
 
 # --- 新增與安裝 ---

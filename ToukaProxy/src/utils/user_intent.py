@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -14,7 +15,7 @@ from src.adapters.content_normalize import normalize_message_content
 from src.utils.group_member_view import peer_marker_index
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
 INTENT_MAX_MESSAGES = 3
 INTENT_MAX_CHARS = 1000
@@ -42,6 +43,7 @@ class IntentSource(StrEnum):
     CHAT = "chat"  # 對話：最後 3 則人類訊息
     HEARTBEAT = "heartbeat_init_prompt"  # 心跳：排程寫的 init_prompt（已消毒）
     RETRIGGER = "retrigger_last_human"  # UI 重跑：最後一則人類節點
+    AWAY_PERMIT = "away_permit"  # 離開許可：主人開許可時寫的目標，這一輪原本的原意在 parent
     SUBAGENT = "subagent"  # 子代理：沒有人類訊息，人類原意在 parent（派工目標是代理人轉述，不收）
 
 
@@ -105,6 +107,18 @@ def _without_attachments(text: str) -> str:
     return text[:cut].strip()
 
 
+# 輸入框的 ``@檔案``（寫法同前端 ``lib/mentions.ts``；後引號漏了就算到行尾）：檔名可能是代理人取的
+FILE_MENTION = (
+    r"(?<![A-Za-z0-9_./])@"
+    r"(?:\"[^\"\n]*\"?|[^\s\",()，。、！？；：（）「」『』【】〔〕《》]+)"
+)
+
+
+def names_a_file(text: str) -> bool:
+    """這段話用 ``@檔案`` 提到檔；``@小明`` 也算，分不出來."""
+    return re.search(FILE_MENTION, text) is not None
+
+
 # 對話裡不算人說的話的開頭：脈衝與系統提醒、心跳寫進對話的初始提示
 _CHAT_EXCLUDED = (PULSE_NUDGE_PREFIX, SYSTEM_NUDGE_PREFIX, HEARTBEAT_INIT_PREFIX)
 
@@ -145,6 +159,20 @@ def said_whole(node: Mapping[str, Any]) -> str | None:
 def _human_texts(messages: Any, excluded: tuple[str, ...]) -> list[str]:
     texts = (_human_text(_field(m, "content"), excluded) for m in _speaker_messages(messages))
     return [_truncate(text) for text in texts if text]
+
+
+def human_words(messages: Any, most: int) -> Iterator[str]:
+    """這段對話裡人打的字，從新到舊一則一則給，合計最多 ``most`` 字（``web_fetch`` 找網址用）.
+
+    過濾和 ``chat_intent`` 一樣；夾了圖的訊息先還原成文字。
+    """
+    for message in reversed(_speaker_messages(messages)):
+        if most <= 0:
+            return
+        content = normalize_message_content(_field(message, "content"))
+        if text := _human_text(content, _CHAT_EXCLUDED)[:most]:
+            yield text
+            most -= len(text)
 
 
 def chat_intent(messages: Any) -> UserIntent:
@@ -202,6 +230,17 @@ def retrigger_intent(linear_messages: Any) -> UserIntent:
     texts = _human_texts(linear_messages, (PULSE_NUDGE_PREFIX, SYSTEM_NUDGE_PREFIX))
     last = [body for body in (_heartbeat_prompt_body(t) for t in texts[-1:]) if body]
     return UserIntent(IntentSource.RETRIGGER, tuple(last))
+
+
+def away_permit_intent(goal: str, parent: Any, said: Sequence[str] = ()) -> UserIntent:
+    """離開許可：主人離開前寫的目標，再帶這段對話最近 3 則人的話（ADR-0374；則數照禁令 64）。
+
+    ``said`` 是這一輪進行中插的話：原意在開頭就算好了，不接上去就看不到「不要做」。
+    """
+    spoken = [_truncate(text) for one in said if (text := _human_text(one, _CHAT_EXCLUDED))]
+    before = parent if isinstance(parent, UserIntent) else UserIntent(IntentSource.CHAT, ())
+    words = replace(before, messages=(*before.messages, *spoken)[-INTENT_MAX_MESSAGES:])
+    return UserIntent(IntentSource.AWAY_PERMIT, (_truncate(goal),), words)
 
 
 def subagent_intent(parent: Any) -> UserIntent:

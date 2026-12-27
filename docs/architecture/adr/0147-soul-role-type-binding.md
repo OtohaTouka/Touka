@@ -6,6 +6,8 @@
 
 > 🔧 **類型規則與覆寫範圍（[ADR-0245](0245-model-layer-stage-2a.md)，2026-10-12）**：`is_custom→Guest` 規則已移除（Guest 退役），自訂模型落到 Base；`agent_overrides`、`tag_rules` 與 `default_role` 只對靈魂、DebugAgent、DispatchAgent 生效，其他 ID 一律 Base、沒有能力。`is_toukasoul→Owner`、`identity_map.json.example` 自癒與 LDH 不帶類型旗標的做法不變。
 
+> 🔧 **[ADR-0377](0377-soul-is-not-an-administrator.md) 修訂（2026-12-24）**：靈魂的 Owner 角色只管對話裡的工具，管全系統的設定不行；`DebugAgent`、`DispatchAgent` 有同名資料夾也不算靈魂，新的靈魂與自訂模型不能取這兩個名字（不分大小寫）。
+
 ## 日期
 
 2026-07-12

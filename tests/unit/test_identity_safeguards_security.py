@@ -369,7 +369,8 @@ def _give_to_another_user(model_id: str) -> None:
 
 def test_custom_model_delete_checks_ownership_before_restore(custom_model, restore_running):
     _give_to_another_user(custom_model)
-    stranger = AgentIdentity.for_role("PR2Stranger", "Owner", is_human=False)
+    # 過得了設定閘門、但模型不是它的（一般帳號切成的靈魂在閘門就擋，ADR-0377）
+    stranger = AgentIdentity(agent_id="PR2Stranger", human_role="admin")
     r = _client(stranger).delete(f"/v1/ui/custom_models/{custom_model}")
     assert r.status_code in (403, 404)
     assert _custom_dir(custom_model).is_dir()

@@ -74,7 +74,6 @@ def run_router_smoke_test():
         {"path": "/ui/sessions/none/task-list", "role": "normal", "expected_status": {200}},
         # 只給人類管理員本人（2026-11-24，外部審查第 12 項）
         {"path": "/terminal/history", "role": "normal", "expected_status": {403}},
-        {"path": "/monitor/summary", "role": "normal", "expected_status": {200}},
 
         # --- Admin client ---
         {"path": "/v1/permissions", "role": "admin", "expected_status": {200}},

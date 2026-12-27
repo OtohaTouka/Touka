@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.models.user import User
 from src.routers import system as sysrouter
 from src.routers.system import SettingsExportRequest, SettingsImportRequest
 from src.services import settings_snapshot_service as svc
@@ -243,7 +244,9 @@ def _admin() -> SimpleNamespace:
 async def test_export_returns_snapshot(cfg, monkeypatch):
     monkeypatch.setattr(sysrouter, "verify_origin", lambda r: None)
     _seed(autonomy={"quota": {"daily_max": 1}})
-    out = await sysrouter.export_settings(SettingsExportRequest(encrypt=False), None, _admin())
+    admin = AgentIdentity.for_role(agent_id="admin1", role="admin", is_human=True)
+    body = SettingsExportRequest(encrypt=False)
+    out = await sysrouter.export_settings(body, bare_request(), admin)
     assert out["export_kind"] == "settings_snapshot"
 
 
@@ -318,6 +321,9 @@ async def test_import_apply_success_backs_up_before_apply_under_locks(cfg, monke
     _reseal(snap)
     auth = Mock()
     auth.verify_password.return_value = True
+    auth.get_user_by_id.return_value = User(  # 驗完密碼會重讀一次
+        id="u1", email="u1@example.com", role="admin", hashed_password="h"
+    )
     req = SettingsImportRequest(snapshot=snap, dry_run=False, current_password="correct")
     result = await sysrouter.import_settings(req, bare_request(), _admin(), auth)
 

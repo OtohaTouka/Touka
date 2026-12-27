@@ -28,7 +28,9 @@ from src.services.auto_reviewer import AutoReviewer
 from src.services.review.budget import _reset_review_ledger
 from src.services.review.evidence import REJECTED_BY_HUMAN, policy_command_gate
 from src.tools import mission_tools as mt
+from src.utils.presence import TURN_PRESENCE
 
+from tests.support.presence import fresh
 from tests.support.review import RecordingCompleter, make_command_reviewer
 
 _SOUL = AgentIdentity.for_role(agent_id="H4CardProbe", role="Owner", is_human=False)
@@ -99,7 +101,8 @@ async def test_escalated_command_asks_the_human_with_the_reviewer_reason(monkeyp
     _install_reviewer(monkeypatch, _ESCALATE)
     approver = _Approver("approved")
     gate = policy_command_gate(
-        _SOUL, auth_level="Auto", approver=approver, reviewer=_command_reviewer()
+        _SOUL, auth_level="Auto", approver=approver, reviewer=_command_reviewer(),
+        still_attended=lambda: True,
     )
     assert await gate("pytest -q") is None
     assert approver.calls == [("pytest -q", _ESCALATE_REASON, False)]
@@ -107,7 +110,10 @@ async def test_escalated_command_asks_the_human_with_the_reviewer_reason(monkeyp
 
 async def test_manual_confirm_card_has_no_reason_and_is_not_human_only():
     approver = _Approver("approved")
-    gate = policy_command_gate(_SOUL, auth_level="Manual", approver=approver)
+    gate = policy_command_gate(
+        _SOUL, auth_level="Manual", approver=approver,
+        still_attended=lambda: True,
+    )
     assert await gate("pytest -q") is None
     assert approver.calls == [("pytest -q", None, False)]
 
@@ -119,7 +125,8 @@ async def test_floor_command_is_human_only_and_reviewer_approval_cannot_satisfy_
     completer = _install_reviewer(monkeypatch, _ALLOW)
     approver = _Approver("rejected")
     gate = policy_command_gate(
-        _SOUL, auth_level=level, approver=approver, reviewer=_command_reviewer()
+        _SOUL, auth_level=level, approver=approver, reviewer=_command_reviewer(),
+        still_attended=lambda: True,
     )
     assert await gate(_FLOOR_CMD) == REJECTED_BY_HUMAN
     assert completer.calls == []  # 底線指令不送審：審查員的 allow 根本沒有機會
@@ -193,7 +200,7 @@ async def _review_and_reject(cmd: str) -> dict[str, Any]:
             _interactive=True,
             _emit_event=_emit,
             _call_id="call-h4",
-            _ctx={"user_intent": None},
+            _ctx={"user_intent": None, "resumable_stream": True, TURN_PRESENCE: fresh()},
         )
     )
     try:

@@ -385,7 +385,7 @@ class FolderWatch:
         if code is None:
             self._until.allow_for(left)
         else:
-            self._until.stop()
+            self._until.hold()
         return code
 
     @property
@@ -464,6 +464,6 @@ class FolderWatch:
                 self._shown = verdict
             soon = verdict.code is not None
             self._next_at = self._clock() + (LOOK_AGAIN_SECONDS if soon else LOOK_EVERY_SECONDS)
-            # 看到的那一刻就停，不等下一個人來問
+            # 看到的那一刻就不收新的，不等下一個人來問
             self._judge()
         return verdict

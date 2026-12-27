@@ -62,11 +62,11 @@ def test_bots_post_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_bots_get_owner_passes():
-    c = _as_owner()
+def test_bots_get_admin_passes():
+    c = _as_admin()
     resp = c.get("/bots")
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code not in (401, 403), f"Admin must pass, got {resp.status_code}"
 
 
 # ---------------------------------------------------------------------------
@@ -101,11 +101,11 @@ def test_custom_models_delete_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_custom_models_owner_passes():
-    c = _as_owner()
+def test_custom_models_admin_passes():
+    c = _as_admin()
     resp = c.get("/ui/custom_models")
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code not in (401, 403), f"Admin must pass, got {resp.status_code}"
 
 
 # ---------------------------------------------------------------------------
@@ -147,11 +147,11 @@ def test_mcp_hub_sync_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_mcp_owner_passes_list():
-    c = _as_owner()
+def test_mcp_admin_passes_list():
+    c = _as_admin()
     resp = c.get("/mcp/list")
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code not in (401, 403), f"Admin must pass, got {resp.status_code}"
 
 
 # ---------------------------------------------------------------------------

@@ -43,7 +43,7 @@ const isRunningSubagent = (row: unknown): boolean => isRecord(row) && isStringOr
 
 /**
  * 看不懂的回應當成查詢失敗，不能拿來判斷工作結束了。
- * 還在跑的子代理（chat-readability A2 PR B）另外驗：壞了或舊後端沒給，只當成沒有，其他照用。
+ * 還在跑的子代理（chat-readability A2 PR B）與背景指令（ADR-0363）另外驗：壞了或舊後端沒給，只當成沒有。
  */
 export function parseSessionActivity(value: unknown): SessionActivity | null {
   if (!isRecord(value) || !isInt(value.cursor)) return null;
@@ -53,9 +53,10 @@ export function parseSessionActivity(value: unknown): SessionActivity | null {
       typeof row.kind === 'string' && isInt(row.current) && isInt(row.total))) return null;
   if (!Array.isArray(finished) || !finished.every(row => isRecord(row) && typeof row.session_id === 'string' &&
       isInt(row.finished_at))) return null;
-  const { subagents } = value;
+  const { subagents, commands } = value;
   const running = Array.isArray(subagents) && subagents.every(isRunningSubagent) ? subagents : [];
-  return { ...value, subagents: running } as unknown as SessionActivity;
+  const withCommands = Array.isArray(commands) && commands.every(id => typeof id === 'string') ? commands : [];
+  return { ...value, subagents: running, commands: withCommands } as unknown as SessionActivity;
 }
 
 export type SubagentsBySession = ReadonlyMap<string, readonly RunningSubagentActivity[]>;

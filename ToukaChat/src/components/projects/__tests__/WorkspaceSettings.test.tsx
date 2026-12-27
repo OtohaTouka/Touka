@@ -26,6 +26,8 @@ function authAs(role: string) {
     accessToken: null,
     login: vi.fn(),
     logout: vi.fn(),
+    logoutEverywhere: vi.fn(),
+    logoutNotice: null,
     refreshUser: vi.fn(),
   });
 }

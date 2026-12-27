@@ -32,3 +32,9 @@ is_allowed_origin
 # 寫請求檔與 Proxy 套用請求放在同一個服務，請求的格式與位置只有一份。
 new_reset_request
 write_reset_request
+
+# huggingface_hub 2.x 下載時對 tqdm_class 呼叫的進度方法（embedding_service._DownloadProgress，ADR-0314）；
+# 程式裡沒有人直接呼叫。
+set_postfix_str
+set_transfer_postfix_str
+update_transfer

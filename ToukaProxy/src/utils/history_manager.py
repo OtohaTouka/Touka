@@ -116,6 +116,15 @@ class TreeMessageManager:
         return tree_history
 
     @staticmethod
+    def move_before(tree_history: dict[str, Any], node_id: str, follower: str) -> None:
+        """剛接上的 ``node_id`` 改放在它的上一則與 ``follower`` 之間；主線不分岔."""
+        nodes = tree_history["messages"]
+        parent = nodes[nodes[node_id]["parentId"]]
+        parent["childrenIds"] = [child for child in parent["childrenIds"] if child != follower]
+        nodes[node_id]["childrenIds"] = [follower]
+        nodes[follower]["parentId"] = node_id
+
+    @staticmethod
     def add_new_fields(
         tree_history: dict[str, Any], node_id: str, fields: dict[str, Any]
     ) -> None:

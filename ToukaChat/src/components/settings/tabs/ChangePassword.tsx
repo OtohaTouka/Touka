@@ -52,9 +52,10 @@ export function ChangePassword() {
             const res = await authService.changePassword(current, next);
             if (!res.ok) {
                 // 目前密碼打錯是 403 AUTH_REAUTH_FAILED（401 會被 fetchTouka 續期重送、再驗一次）
-                setError(await getResponseErrorCode(res) === "AUTH_REAUTH_FAILED"
-                    ? t("settings.change_password.errors.current_incorrect")
-                    : t("settings.change_password.errors.generic"));
+                const code = await getResponseErrorCode(res);
+                const reason = code === "AUTH_REAUTH_FAILED" ? "current_incorrect"
+                    : code === "AUTH_RATE_LIMITED" ? "too_many" : "generic";
+                setError(t(`settings.change_password.errors.${reason}`));
                 return;
             }
             toast.success(t("settings.change_password.success"));

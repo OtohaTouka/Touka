@@ -22,7 +22,8 @@ SECURITY_FLOORS = (
     ("mkdocs-material", "9.7.7"),
     ("pip", "26.2"),
     ("pymdown-extensions", "11.0.1"),
-    ("sentence-transformers", "6.0.0"),
+    ("sentence-transformers", "6.2.0"),
+    ("transformers", "5.25.0"),
     ("pyjwt", "2.15.1"),
     ("urllib3", "2.8.0"),
     ("opentelemetry-api", "1.45.2"),
@@ -105,8 +106,8 @@ def test_stable_fixed_and_newer_variants_are_allowed() -> None:
 @pytest.mark.parametrize(
     ("manifest", "expected"),
     [
-        ("ToukaProxy/pyproject.toml", "sentence-transformers~=6.0.0"),
-        ("ToukaMemory/pyproject.toml", "sentence-transformers~=6.0.0"),
+        ("ToukaProxy/pyproject.toml", "sentence-transformers~=6.2.0"),
+        ("ToukaMemory/pyproject.toml", "sentence-transformers~=6.2.0"),
         ("ToukaProxy/pyproject.toml", "PyJWT~=2.15.1"),
     ],
 )

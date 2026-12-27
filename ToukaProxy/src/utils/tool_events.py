@@ -33,6 +33,8 @@ TOOL_ERROR = "error"
 # hitl-unification H2：統一審批 broker 的請求／解算事件（審批卡走聊天 SSE 本身）
 TOOL_APPROVAL_REQUEST = "tool_approval_request"
 TOOL_APPROVAL_RESOLVED = "tool_approval_resolved"
+# 這個工具正在使用者電腦上的小幫手視窗等人按（ADR-0353 PR 7a）；步驟照舊是執行中
+TOOL_WAITING = "tool_waiting"
 MCP_INTERACTION_REQUEST = "mcp_interaction_request"
 MCP_INTERACTION_RESOLVED = "mcp_interaction_resolved"
 
@@ -54,6 +56,11 @@ def tool_stream_event(*, call_id: str, chunk: str) -> dict[str, Any]:
     return {"type": TOOL_STREAM, "id": call_id, "chunk": chunk}
 
 
+def tool_waiting_event(*, call_id: str, waiting: bool) -> dict[str, Any]:
+    """人面投影：開始等、或不用等人在小幫手視窗按了。只給畫面看，不存檔."""
+    return {"type": TOOL_WAITING, "id": call_id, "waiting": waiting}
+
+
 def tool_error_event(*, call_id: str, message: str) -> dict[str, Any]:
     """人面投影：例外事件（wire 凍結：type/id/message）。"""
     return {"type": TOOL_ERROR, "id": call_id, "message": message}
@@ -67,13 +74,14 @@ def tool_approval_request_event(
     args_preview: dict[str, Any],
     agent_id: str,
     risk: str,
-    timeout_s: float,
+    timeout_s: float | None,
     review_reason: str | None = None,
     hook_reason: str | None = None,
     human_only: bool = False,
     isolation: dict[str, Any] | None = None,
     preview: dict[str, Any] | None = None,
     review_code: str | None = None,
+    waits_for_owner: bool = False,
 ) -> dict[str, Any]:
     """人面投影：審批請求（H2）。
 
@@ -85,7 +93,8 @@ def tool_approval_request_event(
     ``isolation``＝隔離標示 ``{level, fallback?, features, reason, reason_detail}``；
     ``preview``＝小幫手掃描到的清單 ``{text, complete, helper_window, ack?}``（ADR-0317）；
     ``review_code``＝審查員的固定分類碼（``review_codes.ReviewCode``），前端依碼寫卡上第一句
-    （ADR-0355）。這些欄位只進前端，不進模型看得到的工具紀錄。
+    （ADR-0355）。``waits_for_owner``＝這張卡等到你回來（C4，ADR-0370）：``timeout`` 是 null。
+    這些欄位只進前端，不進模型看得到的工具紀錄。
     """
     event: dict[str, Any] = {
         "type": TOOL_APPROVAL_REQUEST,
@@ -104,6 +113,8 @@ def tool_approval_request_event(
         event["hook_reason"] = approval_window.shown(hook_reason, multiline=True)
     if human_only:
         event["human_only"] = True
+    if waits_for_owner:
+        event["waits_for_owner"] = True
     if review_code is not None:
         event["review_code"] = review_code
     if isolation is not None:

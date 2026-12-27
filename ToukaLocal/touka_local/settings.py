@@ -7,6 +7,7 @@ import math
 import ntpath
 import re
 import sys
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -40,6 +41,8 @@ _REQUIRED_LOCATIONS: Final = (
     "LOCALAPPDATA",
     "APPDATA",
 )
+_READ_TRIES: Final = 30
+_RETRY_SECONDS: Final = 0.1
 _OPTIONAL_PROGRAM_FILES: Final = ("ProgramFiles(x86)", "ProgramW6432")
 
 
@@ -52,11 +55,23 @@ class Settings:
     touka_folder: str | None = None
 
 
+def _read_at_start(file: Path) -> str:
+    """防毒會占住檔案一下：等 3 秒，還是讀不到才丟 ``OSError``，不當成沒有。"""
+    for _ in range(_READ_TRIES):
+        try:
+            return read_durable_text(file)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            time.sleep(_RETRY_SECONDS)
+    return read_durable_text(file)
+
+
 def load_settings(file: Path) -> Settings:
-    """讀設定，壞掉就用預設值（沒有配對、不知道 Touka 在哪）。"""
+    """讀設定，沒有或壞掉就用預設值（沒有配對、不知道 Touka 在哪）。"""
     try:
-        payload = json.loads(read_durable_text(file))
-    except (OSError, ValueError):
+        payload = json.loads(_read_at_start(file))
+    except (FileNotFoundError, ValueError):
         return Settings()
     if not isinstance(payload, dict) or not set(payload) <= _FIELDS:
         return Settings()
@@ -124,8 +139,8 @@ _KEY_HEX: Final = re.compile(r"[0-9a-f]{64}")
 def load_decision_key(file: Path) -> bytes | None:
     """配對時拿到的鑰匙；沒有或格式不對就沒有，這時每份清單都跳視窗。"""
     try:
-        text = read_durable_text(file).strip()
-    except (OSError, ValueError):
+        text = _read_at_start(file).strip()
+    except (FileNotFoundError, ValueError):
         return None
     return bytes.fromhex(text) if _KEY_HEX.fullmatch(text) else None
 

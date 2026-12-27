@@ -290,8 +290,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
@@ -353,8 +354,9 @@ export interface paths {
          *     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
          *     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
          *     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-         *     ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-         *     （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+         *     ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+         *     排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+         *     ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
          *     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
          *     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
          *
@@ -830,7 +832,7 @@ export interface paths {
         };
         /**
          * List Connections
-         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires Owner/admin)
+         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。
          *     前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。
@@ -839,10 +841,11 @@ export interface paths {
         put?: never;
         /**
          * Save Connections
-         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires Owner/admin)
+         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
-         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
+         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時
+         *     不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。
          *
          *     SSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網
          *     localhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。
@@ -886,7 +889,7 @@ export interface paths {
         };
         /**
          * List Connections
-         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires Owner/admin)
+         * @description 列出所有已設定的外部 API 連線。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（遮罩 SSOT）：apiKey 真值**永不回前端**——已設定者回遮罩佔位、未設定者維持空。
          *     前端編輯時把遮罩佔位原樣送回 → POST 端據此保留既有真值（write-only）。
@@ -895,10 +898,11 @@ export interface paths {
         put?: never;
         /**
          * Save Connections
-         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires Owner/admin)
+         * @description 儲存外部 API 連線設定。(N1/N2 fix: requires admin/Debugger)
          *
          *     安全（write-only 金鑰）：收到遮罩佔位的 apiKey 代表「未變更」→ 以 id 對應、保留磁碟上
-         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。
+         *     既有真值，遮罩值絕不落盤。真值或空字串則照常寫入（空＝清除/無金鑰）。網址換了去處時
+         *     不保留：整份拒絕並列出名稱，請使用者重填（Proxy 那一筆除外；ADR-0361 決定 14 修訂）。
          *
          *     SSRF 守衛：先驗證每個連線網址（拒絕 metadata/link-local 等受封鎖目標；自架/區網
          *     localhost/私網仍放行），在落盤前擋下不安全設定，避免日後發現/路由對其發請求。
@@ -964,7 +968,7 @@ export interface paths {
         put?: never;
         /**
          * Restart Mcp Server
-         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。
+         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。admin/Debugger＋CSRF。
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
@@ -1217,7 +1221,7 @@ export interface paths {
          * Install Mcp From Hub
          * @description 從 Hub 安裝指定的 MCP 伺服器到系統配置。
          *
-         *     N3 fix: requires Owner or admin identity — installing an MCP server writes
+         *     N3 fix: requires admin identity (ADR-0377) — installing an MCP server writes
          *     to server_config.json which then gets executed, making this a privileged action.
          */
         post: operations["install_mcp_from_hub_v1_mcp_hub_install_post"];
@@ -1258,7 +1262,7 @@ export interface paths {
         put?: never;
         /**
          * Restart Mcp Server
-         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。Owner/Debugger/admin＋CSRF。
+         * @description 重啟單一 MCP 伺服器（關閉舊連線並重生）。admin/Debugger＋CSRF。
          *
          *     不寫設定、只重生已設定的伺服器（破壞性低）；但**會中斷該伺服器進行中的工具呼叫**。
          *     回傳重啟後的最新狀態供前端即時更新。body 帶 ``isolation_ack`` 時是手動啟動等隔離的
@@ -1511,7 +1515,7 @@ export interface paths {
          * Install Mcp From Hub
          * @description 從 Hub 安裝指定的 MCP 伺服器到系統配置。
          *
-         *     N3 fix: requires Owner or admin identity — installing an MCP server writes
+         *     N3 fix: requires admin identity (ADR-0377) — installing an MCP server writes
          *     to server_config.json which then gets executed, making this a privileged action.
          */
         post: operations["install_mcp_from_hub_mcp_hub_install_post"];
@@ -2253,7 +2257,7 @@ export interface paths {
          * Get Memory List
          * @description 讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。
          *
-         *     跨 agent 全量列示（記憶寶庫）→ 僅限 Owner／Debugger／人類 admin。
+         *     跨 agent 全量列示（記憶寶庫）→ 僅限管理員／Debugger。
          *     ToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。
          */
         get: operations["get_memory_list_v1_memory_list_get"];
@@ -2294,7 +2298,7 @@ export interface paths {
         };
         /**
          * Get Logs Alias
-         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限三元組角色。
+         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_logs_alias_v1_logs_get"];
         put?: never;
@@ -2314,7 +2318,7 @@ export interface paths {
         };
         /**
          * Get System Logs Alias
-         * @description 取得系統狀態日誌 (別名)。僅限三元組角色。
+         * @description 取得系統狀態日誌 (別名)。僅限管理員／Debugger。
          */
         get: operations["get_system_logs_alias_v1_system_logs_get"];
         put?: never;
@@ -2365,26 +2369,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Recent Events
-         * @description 系統事件最近 100 筆。低敏感但非公開探針 → 需已驗證身分（角色不限）。
-         */
-        get: operations["get_recent_events_v1_events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/logs/recent": {
         parameters: {
             query?: never;
@@ -2394,7 +2378,7 @@ export interface paths {
         };
         /**
          * Get Recent Logs
-         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限三元組角色。
+         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限管理員／Debugger。
          */
         get: operations["get_recent_logs_v1_logs_recent_get"];
         put?: never;
@@ -2414,29 +2398,9 @@ export interface paths {
         };
         /**
          * Get Proxy Payload Logs
-         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。
+         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_proxy_payload_logs_v1_logs_proxy_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/monitor/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get System Monitor Summary
-         * @description 提供系統運行狀態的綜合彙整
-         */
-        get: operations["get_system_monitor_summary_v1_monitor_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2539,7 +2503,7 @@ export interface paths {
          * Get Memory List
          * @description 讀取 ToukaMemory 事實庫（透過整合層，不直接操作 SQLite）。
          *
-         *     跨 agent 全量列示（記憶寶庫）→ 僅限 Owner／Debugger／人類 admin。
+         *     跨 agent 全量列示（記憶寶庫）→ 僅限管理員／Debugger。
          *     ToukaProxy 獨立運作（無 ToukaMemory 整合）時優雅降級回傳空列表。
          */
         get: operations["get_memory_list_memory_list_get"];
@@ -2580,7 +2544,7 @@ export interface paths {
         };
         /**
          * Get Logs Alias
-         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限三元組角色。
+         * @description 取得代理 Payload 日誌 (別名)。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_logs_alias_logs_get"];
         put?: never;
@@ -2600,7 +2564,7 @@ export interface paths {
         };
         /**
          * Get System Logs Alias
-         * @description 取得系統狀態日誌 (別名)。僅限三元組角色。
+         * @description 取得系統狀態日誌 (別名)。僅限管理員／Debugger。
          */
         get: operations["get_system_logs_alias_system_logs_get"];
         put?: never;
@@ -2651,26 +2615,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Recent Events
-         * @description 系統事件最近 100 筆。低敏感但非公開探針 → 需已驗證身分（角色不限）。
-         */
-        get: operations["get_recent_events_events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/logs/recent": {
         parameters: {
             query?: never;
@@ -2680,7 +2624,7 @@ export interface paths {
         };
         /**
          * Get Recent Logs
-         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限三元組角色。
+         * @description 讀取 data/logs/system_status.log 的最新幾行。僅限管理員／Debugger。
          */
         get: operations["get_recent_logs_logs_recent_get"];
         put?: never;
@@ -2700,29 +2644,9 @@ export interface paths {
         };
         /**
          * Get Proxy Payload Logs
-         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限三元組角色。
+         * @description 讀取 proxy_payload.log 並解析為結構化 JSON。含實際請求 payload → 僅限管理員／Debugger。
          */
         get: operations["get_proxy_payload_logs_logs_proxy_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/monitor/summary": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get System Monitor Summary
-         * @description 提供系統運行狀態的綜合彙整
-         */
-        get: operations["get_system_monitor_summary_monitor_summary_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2938,10 +2862,10 @@ export interface paths {
          * Get Context Snapshot
          * @description 預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。
          *
-         *     僅限 Owner／Debugger／人類 admin 存取（與 ``_require_debug_role`` 三元組對齊；admin
-         *     曾在 IDOR 修復時涵蓋、重寫後遺失）。拒絕一律 403 fail-loud——早年回 200＋空 blocks
-         *     會把權限問題偽裝成「組裝壞掉」（前端只見空白、無從報錯）。``include_last_payload``
-         *     → 併回最近一筆實際送出的 payload（static 預覽 vs 實際送出對照）。
+         *     管理員與 Debugger 都看得到；靈魂只看得到自己，或擁有它的每一位都擁有的靈魂（ADR-0377）；
+         *     其他人不行。拒絕一律 403 fail-loud——早年回 200＋空 blocks 會把權限問題偽裝成「組裝壞掉」
+         *     （前端只見空白、無從報錯）。``include_last_payload`` → 併回最近一筆實際送出的 payload
+         *     （static 預覽 vs 實際送出對照），只給管理員與 Debugger，其他人帶了也是 403。
          */
         get: operations["get_context_snapshot_v1_debug_context_snapshot_get"];
         put?: never;
@@ -2964,7 +2888,7 @@ export interface paths {
          * @description 輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。
          *
          *     匯出路徑：data/snapshots/{agent_id}.md。
-         *     僅限 Owner／Debugger／人類 admin 存取（與讀取端點同閘）。
+         *     誰能用和讀取端點一樣：管理員與 Debugger；靈魂只限自己，或擁有它的每一位都擁有的靈魂。
          */
         get: operations["export_context_snapshot_v1_debug_context_snapshot_export_get"];
         put?: never;
@@ -2986,7 +2910,7 @@ export interface paths {
         put?: never;
         /**
          * Debug Execute Tool
-         * @description 真實執行工具指令 (僅限 Debugger/Owner)。
+         * @description 真實執行工具指令 (僅限管理員／Debugger)。
          */
         post: operations["debug_execute_tool_v1_debug_execute_post"];
         delete?: never;
@@ -3008,7 +2932,7 @@ export interface paths {
          * Debug Reset
          * @description 破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。
          *
-         *     僅限 **Owner/admin**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
+         *     僅限 **管理員**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
          *     ``confirm_agent_id`` 字面為 "DebugAgent"（雙重確認）——任一不符即 ``VALIDATION_ERROR``
          *     （一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``
          *     硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。
@@ -3091,10 +3015,10 @@ export interface paths {
          * Get Context Snapshot
          * @description 預先檢視指定 agent 「組裝完成的系統提示」（ADR-0133：跑真實 pipeline、停在模型前）。
          *
-         *     僅限 Owner／Debugger／人類 admin 存取（與 ``_require_debug_role`` 三元組對齊；admin
-         *     曾在 IDOR 修復時涵蓋、重寫後遺失）。拒絕一律 403 fail-loud——早年回 200＋空 blocks
-         *     會把權限問題偽裝成「組裝壞掉」（前端只見空白、無從報錯）。``include_last_payload``
-         *     → 併回最近一筆實際送出的 payload（static 預覽 vs 實際送出對照）。
+         *     管理員與 Debugger 都看得到；靈魂只看得到自己，或擁有它的每一位都擁有的靈魂（ADR-0377）；
+         *     其他人不行。拒絕一律 403 fail-loud——早年回 200＋空 blocks 會把權限問題偽裝成「組裝壞掉」
+         *     （前端只見空白、無從報錯）。``include_last_payload`` → 併回最近一筆實際送出的 payload
+         *     （static 預覽 vs 實際送出對照），只給管理員與 Debugger，其他人帶了也是 403。
          */
         get: operations["get_context_snapshot_debug_context_snapshot_get"];
         put?: never;
@@ -3117,7 +3041,7 @@ export interface paths {
          * @description 輸出指定 agent 的 context 快照為 Markdown 檔案，並回傳其內容。
          *
          *     匯出路徑：data/snapshots/{agent_id}.md。
-         *     僅限 Owner／Debugger／人類 admin 存取（與讀取端點同閘）。
+         *     誰能用和讀取端點一樣：管理員與 Debugger；靈魂只限自己，或擁有它的每一位都擁有的靈魂。
          */
         get: operations["export_context_snapshot_debug_context_snapshot_export_get"];
         put?: never;
@@ -3139,7 +3063,7 @@ export interface paths {
         put?: never;
         /**
          * Debug Execute Tool
-         * @description 真實執行工具指令 (僅限 Debugger/Owner)。
+         * @description 真實執行工具指令 (僅限管理員／Debugger)。
          */
         post: operations["debug_execute_tool_debug_execute_post"];
         delete?: never;
@@ -3161,7 +3085,7 @@ export interface paths {
          * Debug Reset
          * @description 破壞性清除 DebugAgent 全部累積資料（保留身分/註冊），**備份優先**。
          *
-         *     僅限 **Owner/admin**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
+         *     僅限 **管理員**（排除 Debugger，見 ``_require_reset_role``）；需 ``confirm=true`` 且
          *     ``confirm_agent_id`` 字面為 "DebugAgent"（雙重確認）——任一不符即 ``VALIDATION_ERROR``
          *     （一筆都不刪）。實際刪除前會先跑全系統備份，備份失敗即中止。安全閘 ``assert_resettable``
          *     硬鎖 DebugAgent，真實 agent（Jin/Yan/Code…）永遠拒絕（縱有人改前端送入別的 id 也擋下）。
@@ -3438,7 +3362,7 @@ export interface paths {
         };
         /**
          * Export Skill
-         * @description 打包技能目錄為 .skill 檔下載。需 Owner/Debugger/admin。
+         * @description 打包技能目錄為 .skill 檔下載。需 admin/Debugger。
          */
         get: operations["export_skill_v1_skills__skill_id__export_get"];
         put?: never;
@@ -3460,7 +3384,7 @@ export interface paths {
         put?: never;
         /**
          * Install Skill
-         * @description 從受信任 URL 下載 .skill 並安裝。需 Owner/admin 權限。
+         * @description 從受信任 URL 下載 .skill 並安裝。需管理員權限。
          */
         post: operations["install_skill_v1_skills_install_post"];
         delete?: never;
@@ -3500,7 +3424,7 @@ export interface paths {
         put?: never;
         /**
          * Install Catalog Skill
-         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需 Owner/admin 權限。
+         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需管理員權限。
          */
         post: operations["install_catalog_skill_v1_skills_catalog_install_post"];
         delete?: never;
@@ -3586,7 +3510,7 @@ export interface paths {
         };
         /**
          * Export Skill
-         * @description 打包技能目錄為 .skill 檔下載。需 Owner/Debugger/admin。
+         * @description 打包技能目錄為 .skill 檔下載。需 admin/Debugger。
          */
         get: operations["export_skill_skills__skill_id__export_get"];
         put?: never;
@@ -3608,7 +3532,7 @@ export interface paths {
         put?: never;
         /**
          * Install Skill
-         * @description 從受信任 URL 下載 .skill 並安裝。需 Owner/admin 權限。
+         * @description 從受信任 URL 下載 .skill 並安裝。需管理員權限。
          */
         post: operations["install_skill_skills_install_post"];
         delete?: never;
@@ -3648,7 +3572,7 @@ export interface paths {
         put?: never;
         /**
          * Install Catalog Skill
-         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需 Owner/admin 權限。
+         * @description 從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需管理員權限。
          */
         post: operations["install_catalog_skill_skills_catalog_install_post"];
         delete?: never;
@@ -3712,7 +3636,7 @@ export interface paths {
         put?: never;
         /**
          * Create Skill Endpoint
-         * @description 建立 skill（Owner/admin）；只有管理員能建立系統技能（建好後經 API 改不了、刪不掉）。
+         * @description 建立 skill（管理員）；系統技能建好後經 API 改不了、刪不掉。
          */
         post: operations["create_skill_endpoint_v1_creation_skill_post"];
         delete?: never;
@@ -3732,7 +3656,7 @@ export interface paths {
         put?: never;
         /**
          * Create Mcp Endpoint
-         * @description 建立 MCP server（既有指令；Owner/admin）。
+         * @description 建立 MCP server（既有指令；管理員）。
          */
         post: operations["create_mcp_endpoint_v1_creation_mcp_post"];
         delete?: never;
@@ -3752,7 +3676,7 @@ export interface paths {
         put?: never;
         /**
          * Scaffold Mcp Endpoint
-         * @description 從零 scaffold 一個 MCP server（Owner/admin）；activate=True 則接著走完整流水線。
+         * @description 從零 scaffold 一個 MCP server（管理員）；activate=True 則接著走完整流水線。
          */
         post: operations["scaffold_mcp_endpoint_v1_creation_scaffold_post"];
         delete?: never;
@@ -3772,7 +3696,7 @@ export interface paths {
         put?: never;
         /**
          * Create Skill Endpoint
-         * @description 建立 skill（Owner/admin）；只有管理員能建立系統技能（建好後經 API 改不了、刪不掉）。
+         * @description 建立 skill（管理員）；系統技能建好後經 API 改不了、刪不掉。
          */
         post: operations["create_skill_endpoint_creation_skill_post"];
         delete?: never;
@@ -3792,7 +3716,7 @@ export interface paths {
         put?: never;
         /**
          * Create Mcp Endpoint
-         * @description 建立 MCP server（既有指令；Owner/admin）。
+         * @description 建立 MCP server（既有指令；管理員）。
          */
         post: operations["create_mcp_endpoint_creation_mcp_post"];
         delete?: never;
@@ -3812,7 +3736,7 @@ export interface paths {
         put?: never;
         /**
          * Scaffold Mcp Endpoint
-         * @description 從零 scaffold 一個 MCP server（Owner/admin）；activate=True 則接著走完整流水線。
+         * @description 從零 scaffold 一個 MCP server（管理員）；activate=True 則接著走完整流水線。
          */
         post: operations["scaffold_mcp_endpoint_creation_scaffold_post"];
         delete?: never;
@@ -4094,7 +4018,7 @@ export interface paths {
          * Login
          * @description 使用者登入：核發 Access Token 並在 Cookie 設定 Refresh Token.
          *
-         *     H2 fix: enforces IP-based sliding-window rate limiting.
+         *     H2、ADR-0380：先記次數、再驗密碼（驗證在執行緒裡，驗完才記的話，同時送很多個就全部過得了檢查）。
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
          *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
@@ -4120,7 +4044,8 @@ export interface paths {
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
          *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
-         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數。
+         *     ADR-0380：次數照登入的那一處算；沒帶卡或卡無效的本來就換不到，不計次。
          */
         post: operations["refresh_v1_auth_refresh_post"];
         delete?: never;
@@ -4344,7 +4269,7 @@ export interface paths {
          * Login
          * @description 使用者登入：核發 Access Token 並在 Cookie 設定 Refresh Token.
          *
-         *     H2 fix: enforces IP-based sliding-window rate limiting.
+         *     H2、ADR-0380：先記次數、再驗密碼（驗證在執行緒裡，驗完才記的話，同時送很多個就全部過得了檢查）。
          *     H1 fix: sets Cookie secure flag from SECURE_COOKIES config.
          *     ADR-0337：先查來源（其他埠的網頁不能換掉這個瀏覽器的續期卡，也不用掉次數）。
          */
@@ -4370,7 +4295,8 @@ export interface paths {
          *
          *     H6 fix: also rotates the refresh token (issues a new one in the cookie).
          *     ADR-0337：先查來源、再算次數與讀 cookie——同一台電腦其他埠的網頁會帶著這個瀏覽器的 cookie，
-         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數（和你共用 127.0.0.1）。
+         *     不擋的話能讀到登入卡、換掉續期卡，或用掉你的續期次數。
+         *     ADR-0380：次數照登入的那一處算；沒帶卡或卡無效的本來就換不到，不計次。
          */
         post: operations["refresh_auth_refresh_post"];
         delete?: never;
@@ -4866,8 +4792,8 @@ export interface paths {
          *
          *     與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、
          *     不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在
-         *     上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的
-         *     一鍵重跑按鈕使用。
+         *     上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡
+         *     心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。
          */
         post: operations["retrigger_heartbeat_v1_heartbeat_retrigger_post"];
         delete?: never;
@@ -4979,8 +4905,8 @@ export interface paths {
          *
          *     與 /awaken 不同：以「人類擁有者」身分驗證（非 service token），強制 Auto、
          *     不新建會話／不重寫 init prompt——延續既有會話歷史（_execute_single_pulse 會在
-         *     上一則為 assistant 時自動補 user nudge 以續跑）。供「上次有 N 個未完成」通知的
-         *     一鍵重跑按鈕使用。
+         *     上一則為 assistant 時自動補 user nudge 以續跑）。供系統面板「上次沒做完的事」裡
+         *     心跳那幾筆的重新觸發按鈕使用（網頁那一輪改在對話裡按「繼續」，ADR-0367）。
          */
         post: operations["retrigger_heartbeat_heartbeat_retrigger_post"];
         delete?: never;
@@ -5009,8 +4935,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
-         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
-         *     打開（ADR-0352）。
+         *     換廠商網址要同時給那一家的新金鑰，不然整筆拒絕；新金鑰等網址生效（重開）才開始用（ADR-0151）。
+         *     有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["update_env_v1_config_env_post"];
         delete?: never;
@@ -5039,8 +4965,8 @@ export interface paths {
          *     寫入會換掉設定檔裡的嵌入模型時，先在記憶工作者上用和精靈一樣的規則評估（ADR-0315）：要確認
          *     的整筆拒絕、什麼都不寫。評估在拿鎖之前（持鎖不能等，ADR-0288）；鎖內重讀，出現沒評估過的
          *     換法也拒絕。沒改到模型的寫入（例如只存金鑰）不看記憶。
-         *     .env 也存認證金鑰（寫新值或寫空字串都會讓重啟後換金鑰）：有人打開了本人驗證，執行者自己也要
-         *     打開（ADR-0352）。
+         *     換廠商網址要同時給那一家的新金鑰，不然整筆拒絕；新金鑰等網址生效（重開）才開始用（ADR-0151）。
+         *     有人打開了本人驗證，執行者自己也要打開（ADR-0352）。
          */
         post: operations["update_env_config_env_post"];
         delete?: never;
@@ -5187,7 +5113,7 @@ export interface paths {
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
          *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-         *     下載的管理員自己也要打開（ADR-0352）。
+         *     下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
          */
         post: operations["download_backup_v1_system_backups__filename__download_post"];
         delete?: never;
@@ -5231,10 +5157,11 @@ export interface paths {
         put?: never;
         /**
          * Export Settings
-         * @description 匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+         * @description 匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
          *
          *     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-         *     唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+         *     唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+         *     分享前請看一遍。
          */
         post: operations["export_settings_v1_system_settings_export_post"];
         delete?: never;
@@ -5430,7 +5357,7 @@ export interface paths {
          *
          *     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
          *     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-         *     下載的管理員自己也要打開（ADR-0352）。
+         *     下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
          */
         post: operations["download_backup_system_backups__filename__download_post"];
         delete?: never;
@@ -5474,10 +5401,11 @@ export interface paths {
         put?: never;
         /**
          * Export Settings
-         * @description 匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+         * @description 匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
          *
          *     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-         *     唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+         *     唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+         *     分享前請看一遍。
          */
         post: operations["export_settings_system_settings_export_post"];
         delete?: never;
@@ -5780,6 +5708,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Place
+         * @description 專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。
+         */
+        get: operations["get_project_place_v1_ui_projects__project_id__place_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/projects/save": {
         parameters: {
             query?: never;
@@ -5793,8 +5741,9 @@ export interface paths {
          * Save Project
          * @description 儲存或更新專案。
          *
-         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
-         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
+         *     新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到
+         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。
+         *     只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_v1_ui_projects_save_post"];
         delete?: never;
@@ -5861,7 +5810,7 @@ export interface paths {
          * @description 取得專案概觀：最近紀錄、參與模型、相關會話。
          *
          *     N10 fix: requires authenticated identity to prevent IDOR attacks.
-         *     Owner/Debugger/admin can access any project; other roles are blocked.
+         *     admin/Debugger can access any project; others only their own.
          */
         get: operations["get_project_overview_v1_ui_projects__project_id__overview_get"];
         put?: never;
@@ -5930,6 +5879,50 @@ export interface paths {
         get: operations["get_session_task_list_v1_ui_sessions__session_id__task_list_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Commands
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.
+         *
+         *     ``activity`` 說有的時候前端才來查。
+         */
+        get: operations["get_session_commands_v1_ui_sessions__session_id__commands_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/commands/{execution_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Session Command
+         * @description 停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.
+         *
+         *     停止不用本人驗證，所以不回任何內容（ADR-0352）。
+         */
+        post: operations["stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6181,6 +6174,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ui/projects/{project_id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Place
+         * @description 專案的資料夾在哪裡，和改它時要送回來的比對碼；只有專案主人看得到（ADR-0378）。
+         */
+        get: operations["get_project_place_ui_projects__project_id__place_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ui/projects/save": {
         parameters: {
             query?: never;
@@ -6194,8 +6207,9 @@ export interface paths {
          * Save Project
          * @description 儲存或更新專案。
          *
-         *     新建專案或 ``root_path`` 改變時要當下驗證（ADR-0352 PR 2a D7-5；``root_path`` 決定靈魂碰得到
-         *     哪個資料夾）；判斷在鎖裡對照當下那一列。只改名稱、說明照路由等級（1 小時）。
+         *     新建專案、換資料夾、多出電腦上的資料夾時要當下驗證（ADR-0352 PR 2a D7-5；資料夾決定靈魂碰得到
+         *     什麼）；哪一種改動由 ``project_workspaces.change_of`` 在鎖裡對照當下那一列（ADR-0378）。
+         *     只改名稱、說明照路由等級（1 小時）。
          */
         post: operations["save_project_ui_projects_save_post"];
         delete?: never;
@@ -6262,7 +6276,7 @@ export interface paths {
          * @description 取得專案概觀：最近紀錄、參與模型、相關會話。
          *
          *     N10 fix: requires authenticated identity to prevent IDOR attacks.
-         *     Owner/Debugger/admin can access any project; other roles are blocked.
+         *     admin/Debugger can access any project; others only their own.
          */
         get: operations["get_project_overview_ui_projects__project_id__overview_get"];
         put?: never;
@@ -6331,6 +6345,50 @@ export interface paths {
         get: operations["get_session_task_list_ui_sessions__session_id__task_list_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/commands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session Commands
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（ADR-0363 PR 2b、ADR-0365）.
+         *
+         *     ``activity`` 說有的時候前端才來查。
+         */
+        get: operations["get_session_commands_ui_sessions__session_id__commands_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/commands/{execution_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Session Command
+         * @description 停掉其中一條；已經結束的（清單上也會列，ADR-0365）當成停好了、不動.
+         *
+         *     停止不用本人驗證，所以不回任何內容（ADR-0352）。
+         */
+        post: operations["stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6625,6 +6683,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/file-text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get File Text
+         * @description 一個檔的全文，最多 64 KB.
+         */
+        get: operations["get_file_text_v1_ui_projects__project_id__file_text_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/file-text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get File Text
+         * @description 一個檔的全文，最多 64 KB.
+         */
+        get: operations["get_file_text_ui_projects__project_id__file_text_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/effort-levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Effort Levels
+         * @description 這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.
+         */
+        get: operations["get_effort_levels_v1_ui_effort_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/effort-levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Effort Levels
+         * @description 這個模型（或靈魂目前用的模型）收哪些等級，低到高；空的就不顯示選單.
+         */
+        get: operations["get_effort_levels_ui_effort_levels_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/avatar-source": {
         parameters: {
             query?: never;
@@ -6857,6 +6995,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Presence
+         * @description 「我還在」：這一輪的請求者本人重新計時（ADR-0366）。
+         *
+         *     只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。
+         *     別人的串流回 403；``stream_id`` 不對或已結束回 404。
+         */
+        post: operations["confirm_presence_v1_ui_sessions__session_id__presence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/presence/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave For Now
+         * @description 「我先離開」：這一輪立刻改用沒人在場的規則，等著的卡收回（C4，ADR-0370）.
+         *
+         *     不重新計時、不送給模型、不寫資料庫，也不算插話或人又說了話。別人的串流回 403；
+         *     ``stream_id`` 不對或已結束回 404。等著的卡由等待迴圈看到降級後收回（ADR-0366）。
+         */
+        post: operations["leave_for_now_v1_ui_sessions__session_id__presence_leave_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/interjections/{interjection_id}": {
         parameters: {
             query?: never;
@@ -6901,6 +7085,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ui/sessions/{session_id}/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Presence
+         * @description 「我還在」：這一輪的請求者本人重新計時（ADR-0366）。
+         *
+         *     只做這件事：不送給模型、不寫資料庫、不進插話佇列，也不算人又說了話（ADR-0356）。
+         *     別人的串流回 403；``stream_id`` 不對或已結束回 404。
+         */
+        post: operations["confirm_presence_ui_sessions__session_id__presence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/presence/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave For Now
+         * @description 「我先離開」：這一輪立刻改用沒人在場的規則，等著的卡收回（C4，ADR-0370）.
+         *
+         *     不重新計時、不送給模型、不寫資料庫，也不算插話或人又說了話。別人的串流回 403；
+         *     ``stream_id`` 不對或已結束回 404。等著的卡由等待迴圈看到降級後收回（ADR-0366）。
+         */
+        post: operations["leave_for_now_ui_sessions__session_id__presence_leave_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ui/sessions/{session_id}/interjections/{interjection_id}": {
         parameters: {
             query?: never;
@@ -6916,6 +7146,150 @@ export interface paths {
          * @description 收回一則還沒交給模型的插話。
          */
         delete: operations["retract_interjection_ui_sessions__session_id__interjections__interjection_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Interrupted Turn
+         * @description 在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.
+         */
+        post: operations["continue_interrupted_turn_v1_ui_sessions__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Interrupted Turn
+         * @description 在被打斷那則底下接「繼續」的提示；回提示那則的編號，畫面用它開始一般的一輪.
+         */
+        post: operations["continue_interrupted_turn_ui_sessions__session_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Waiting Items
+         * @description 你離開之後，這段對話裡被擋下的動作（最近 30 天，新的在前）.
+         */
+        get: operations["list_waiting_items_v1_ui_sessions__session_id__waiting_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Waiting Items
+         * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
+         */
+        delete: operations["clear_waiting_items_v1_ui_sessions__session_id__waiting_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Waiting Items
+         * @description 你離開之後，這段對話裡被擋下的動作（最近 30 天，新的在前）.
+         */
+        get: operations["list_waiting_items_ui_sessions__session_id__waiting_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Waiting Items
+         * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
+         */
+        delete: operations["clear_waiting_items_ui_sessions__session_id__waiting_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/away-permit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Away Permit
+         * @description 現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.
+         */
+        get: operations["get_away_permit_v1_ui_sessions__session_id__away_permit_get"];
+        put?: never;
+        /**
+         * Open Away Permit
+         * @description 開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.
+         */
+        post: operations["open_away_permit_v1_ui_sessions__session_id__away_permit_post"];
+        /**
+         * End Away Permit
+         * @description 結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.
+         */
+        delete: operations["end_away_permit_v1_ui_sessions__session_id__away_permit_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/away-permit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Away Permit
+         * @description 現在能不能開、最多多少，和這段對話目前或上一張許可；時間是 epoch 秒.
+         */
+        get: operations["get_away_permit_ui_sessions__session_id__away_permit_get"];
+        put?: never;
+        /**
+         * Open Away Permit
+         * @description 開一張並立刻離開；寫好之前那一輪結束或被取代了，就結束這一張、回 404.
+         */
+        post: operations["open_away_permit_ui_sessions__session_id__away_permit_post"];
+        /**
+         * End Away Permit
+         * @description 結束許可；沒有開著的也回成功。那一輪繼續，照沒人在場、沒有許可的規則.
+         */
+        delete: operations["end_away_permit_ui_sessions__session_id__away_permit_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7186,7 +7560,7 @@ export interface paths {
         };
         /**
          * Get Recent Feedback
-         * @description 檢視頁用：最近回饋清單（僅 Owner/admin）。
+         * @description 檢視頁用：最近回饋清單（僅管理員）。
          */
         get: operations["get_recent_feedback_v1_feedback_recent_get"];
         put?: never;
@@ -7246,7 +7620,7 @@ export interface paths {
         };
         /**
          * Get Recent Feedback
-         * @description 檢視頁用：最近回饋清單（僅 Owner/admin）。
+         * @description 檢視頁用：最近回饋清單（僅管理員）。
          */
         get: operations["get_recent_feedback_feedback_recent_get"];
         put?: never;
@@ -7350,11 +7724,51 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders/souls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Folder Souls
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。
+         */
+        post: operations["add_folder_souls_v1_local_bridge_folders_souls_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/folders/souls/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Folder Souls
+         * @description 配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。
+         */
+        post: operations["remove_folder_souls_v1_local_bridge_folders_souls_remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7507,6 +7921,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/local-bridge/run-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Runs
+         * @description 小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。
+         */
+        post: operations["report_runs_v1_local_bridge_run_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description 配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。
+         */
+        get: operations["list_runs_v1_local_bridge_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/runs/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Run
+         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。
+         */
+        post: operations["stop_run_v1_local_bridge_runs_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/local-bridge/jobs/{job_id}/confirm": {
         parameters: {
             query?: never;
@@ -7518,7 +7992,10 @@ export interface paths {
         put?: never;
         /**
          * Confirm Job
-         * @description 人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         * @description 要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         *
+         *     本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，
+         *     照舊回 ``LocalJobAck``。
          */
         post: operations["confirm_job_v1_local_bridge_jobs__job_id__confirm_post"];
         delete?: never;
@@ -7600,11 +8077,51 @@ export interface paths {
         };
         /**
          * List Folders
-         * @description 配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。
+         * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders/souls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Folder Souls
+         * @description 配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。
+         */
+        post: operations["add_folder_souls_local_bridge_folders_souls_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/folders/souls/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Folder Souls
+         * @description 配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。
+         */
+        post: operations["remove_folder_souls_local_bridge_folders_souls_remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7757,6 +8274,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/local-bridge/run-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Runs
+         * @description 小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。
+         */
+        post: operations["report_runs_local_bridge_run_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Runs
+         * @description 配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。
+         */
+        get: operations["list_runs_local_bridge_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/runs/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Run
+         * @description 配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。
+         */
+        post: operations["stop_run_local_bridge_runs_stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/local-bridge/jobs/{job_id}/confirm": {
         parameters: {
             query?: never;
@@ -7768,7 +8345,10 @@ export interface paths {
         put?: never;
         /**
          * Confirm Job
-         * @description 人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         * @description 要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。
+         *
+         *     本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，
+         *     照舊回 ``LocalJobAck``。
          */
         post: operations["confirm_job_local_bridge_jobs__job_id__confirm_post"];
         delete?: never;
@@ -8933,26 +9513,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/editor/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Files
-         * @description 列出指定路徑下的檔案與資料夾，用於前端 @Mentions 功能。
-         */
-        get: operations["list_files_editor_files_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/terminal/stream": {
         parameters: {
             query?: never;
@@ -9058,7 +9618,7 @@ export interface paths {
         put?: never;
         /**
          * Update Whitelist
-         * @description 更新群聊白名單 (僅限 Owner).
+         * @description 更新群聊白名單（僅限管理員）.
          */
         post: operations["update_whitelist_group_whitelist_post"];
         delete?: never;
@@ -9085,7 +9645,7 @@ export interface paths {
         put?: never;
         /**
          * Update Whitelist
-         * @description 更新群聊白名單 (僅限 Owner).
+         * @description 更新群聊白名單（僅限管理員）.
          */
         post: operations["update_whitelist_v1_group_whitelist_post"];
         delete?: never;
@@ -9528,6 +10088,8 @@ export interface components {
             by_surface: components["schemas"]["CardSurfaceCount"][];
             /** By Review Code */
             by_review_code: components["schemas"]["ReviewCodeCount"][];
+            /** By Human Only Detail */
+            by_human_only_detail: components["schemas"]["HumanOnlyDetailCount"][];
             /** Top Tools */
             top_tools: components["schemas"]["ToolCount"][];
             /** Reviews Total */
@@ -9540,6 +10102,10 @@ export interface components {
             reviews_by_verdict: components["schemas"]["ReviewVerdictCount"][];
             /** Grants By Code */
             grants_by_code: components["schemas"]["GrantCodeCount"][];
+            /** Blocks By Code */
+            blocks_by_code: components["schemas"]["BlockCodeCount"][];
+            /** Auto Allows By Code */
+            auto_allows_by_code: components["schemas"]["AutoAllowCodeCount"][];
             /** Per Day */
             per_day: components["schemas"]["DayCount"][];
             /** Skipped Rows */
@@ -9565,6 +10131,19 @@ export interface components {
              * @description delivered=已交付；unknown_token=token 不存在/已逾時
              */
             status: string;
+        };
+        /**
+         * AutoAllowCodeCount
+         * @description 沒問審查員就放行的次數（ADR-0371：Auto 下只看不改的指令）。
+         */
+        AutoAllowCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @constant
+             */
+            code: "readonly_command";
         };
         /**
          * AutoReviewConfig
@@ -9600,7 +10179,7 @@ export interface components {
          * AutonomyConfigModel
          * @description 自主行為系統配置模型 (SSOT)
          */
-        AutonomyConfigModel: {
+        "AutonomyConfigModel-Input": {
             /**
              * Version
              * @description 策略版本 (e.g. 1.0.0)
@@ -9631,8 +10210,52 @@ export interface components {
             self_repair?: components["schemas"]["SelfRepairConfig"];
             quota?: components["schemas"]["QuotaConfig"];
             cap?: components["schemas"]["CapConfig"];
+            turn_cap?: components["schemas"]["TurnCapConfig"];
             sandbox_limits?: components["schemas"]["SandboxLimits"];
             auto_review?: components["schemas"]["AutoReviewConfig"];
+            relaxations?: components["schemas"]["RelaxationsConfig"];
+            away_permit?: components["schemas"]["AwayPermitConfig"];
+        };
+        /**
+         * AutonomyConfigModel
+         * @description 自主行為系統配置模型 (SSOT)
+         */
+        "AutonomyConfigModel-Output": {
+            /**
+             * Version
+             * @description 策略版本 (e.g. 1.0.0)
+             */
+            version?: string | null;
+            /**
+             * Author
+             * @description 策略建立者
+             */
+            author?: string | null;
+            /**
+             * Created At
+             * @description 建立時間 (UNIX Epoch)
+             */
+            created_at?: number | null;
+            /**
+             * Updated At
+             * @description 更新時間 (UNIX Epoch)
+             */
+            updated_at?: number | null;
+            /**
+             * Description
+             * @description 策略描述
+             */
+            description?: string | null;
+            global_config?: components["schemas"]["GlobalConfig"];
+            react_loop?: components["schemas"]["ReactLoopConfig"];
+            self_repair?: components["schemas"]["SelfRepairConfig"];
+            quota?: components["schemas"]["QuotaConfig"];
+            cap?: components["schemas"]["CapConfig"];
+            turn_cap?: components["schemas"]["TurnCapConfig"];
+            sandbox_limits?: components["schemas"]["SandboxLimits"];
+            auto_review?: components["schemas"]["AutoReviewConfig"];
+            relaxations?: components["schemas"]["RelaxationsConfig"];
+            away_permit?: components["schemas"]["AwayPermitConfig"];
         };
         /**
          * AvatarImageInfo
@@ -9711,6 +10334,92 @@ export interface components {
             updated_at: number;
         };
         /**
+         * AwayPermitAccount
+         * @description 管理員勾選的一個帳號：一張離開許可最多能填多少（USD）。
+         */
+        AwayPermitAccount: {
+            /**
+             * Max Total Usd
+             * @default 20
+             */
+            max_total_usd: number;
+        };
+        /**
+         * AwayPermitConfig
+         * @description 離開許可的開關與名單（ADR-0374）。預設關，所以不放進 ``RelaxationsConfig``（那一組預設開）。
+         *
+         *     人類管理員不用在名單上；只有人類管理員能改，名單也只給他們看。
+         */
+        AwayPermitConfig: {
+            /**
+             * Enabled
+             * @default false
+             */
+            enabled: boolean;
+            /** Accounts */
+            accounts?: {
+                [key: string]: components["schemas"]["AwayPermitAccount"];
+            };
+        };
+        /**
+         * AwayPermitOpenRequest
+         * @description 開一張許可：這次要做什麼、最多花多少、多久、幾個工具輪.
+         */
+        AwayPermitOpenRequest: {
+            /** Goal */
+            goal: string;
+            /** Max Total Usd */
+            max_total_usd: number;
+            /**
+             * Hours
+             * @default 12
+             */
+            hours: number;
+            /**
+             * Max Rounds
+             * @default 200
+             */
+            max_rounds: number;
+        };
+        /**
+         * AwayPermitStatus
+         * @description 現在能不能開（None＝能）、一張最多多少（None＝不能用），和目前或上一張.
+         */
+        AwayPermitStatus: {
+            /** Blocked Reason */
+            blocked_reason: ("not_allowed" | "needs_project" | "needs_auto_mode" | "already_open" | "turn_started_manual" | "turn_not_supported" | "reviewer_stopped" | "no_active_turn") | null;
+            /** Maximum Usd */
+            maximum_usd: number | null;
+            permit: components["schemas"]["AwayPermitView"] | null;
+        };
+        /**
+         * AwayPermitView
+         * @description 給主人看的一張；許可編號、帳號記號、專案世代與資料夾不給。時間是 epoch 秒.
+         */
+        AwayPermitView: {
+            /** Goal */
+            goal: string;
+            /** Max Total Usd */
+            max_total_usd: number;
+            /** Max Rounds */
+            max_rounds: number;
+            /** Spent Usd */
+            spent_usd: number;
+            /** Opened At */
+            opened_at: number;
+            /** Expires At */
+            expires_at: number;
+            /** Ended At */
+            ended_at: number | null;
+            /** Ended Reason */
+            ended_reason: ("closed" | "stopped" | "expired" | "spent" | "manual_mode" | "conversation_changed" | "project_changed" | "account_changed" | "not_allowed" | "other") | null;
+            /**
+             * Expires In Seconds
+             * @description 還有幾秒到期（伺服器算的，畫面不用自己的時鐘比）；已結束是 0.
+             */
+            readonly expires_in_seconds: number;
+        };
+        /**
          * BackgroundActivity
          * @description 正在跑的背景工作（心跳第幾輪）。
          */
@@ -9725,6 +10434,40 @@ export interface components {
             total: number;
         };
         /**
+         * BackgroundCommand
+         * @description 一條還沒結束、或 10 分鐘內結束的背景指令；指令與輸出都先遮金鑰再截短。
+         *
+         *     結束的 ``status`` 是 ``succeeded`` 或 ``failed``（沒跑完、被拒也算失敗），帶結束時間，停不了
+         *     （ADR-0365）；``exit_code`` 只有真的跑完才有。
+         */
+        BackgroundCommand: {
+            /** Execution Id */
+            execution_id: string;
+            /** Command */
+            command: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "approval_pending" | "succeeded" | "failed";
+            /** Started At */
+            started_at: number;
+            /** Last Line */
+            last_line: string | null;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Finished At */
+            finished_at: number | null;
+        };
+        /**
+         * BackgroundCommandsResponse
+         * @description 這段對話還沒結束、或 10 分鐘內結束的背景指令（含它派的子代理開的）。
+         */
+        BackgroundCommandsResponse: {
+            /** Commands */
+            commands: components["schemas"]["BackgroundCommand"][];
+        };
+        /**
          * BackupDownloadRequest
          * @description 加密下載請求模型（ADR-0108）.
          */
@@ -9734,6 +10477,11 @@ export interface components {
              * @description 加密下載的密碼短語（≥12 字）
              */
             passphrase: string;
+            /**
+             * Current Password
+             * @description 操作者密碼
+             */
+            current_password: string;
         };
         /**
          * BackupInfo
@@ -9836,6 +10584,19 @@ export interface components {
              */
             free_disk_mb: number;
         };
+        /**
+         * BlockCodeCount
+         * @description 沒有跳卡就被擋的次數（舊終端通道，第二批 A3）。
+         */
+        BlockCodeCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "yolo_chained" | "no_approval_channel" | "legacy_unisolated";
+        };
         /** Body_upload_avatar_auth_avatar_post */
         Body_upload_avatar_auth_avatar_post: {
             /** File */
@@ -9926,6 +10687,12 @@ export interface components {
             started_at: number;
             started?: components["schemas"]["StreamStartedEvent"] | null;
             terminal?: components["schemas"]["StreamTerminalEvent"] | null;
+            /** Lapse In Seconds */
+            lapse_in_seconds?: number | null;
+            /** Presence Touch */
+            presence_touch?: number | null;
+            /** Server Now Ms */
+            server_now_ms?: number | null;
         };
         /**
          * CapConfig
@@ -9955,7 +10722,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "abandoned" | "other";
+            code: "approved" | "rejected" | "stopped" | "closed" | "timeout" | "queue_full" | "card_unshowable" | "isolation_unacknowledged" | "isolation_incomplete" | "lapsed" | "card_stale" | "abandoned" | "other";
         };
         /**
          * CardReasonCount
@@ -10065,6 +10832,43 @@ export interface components {
             enabled: boolean;
         };
         /**
+         * ConnectionsSaved
+         * @description 存檔結果；``keys_missing`` 是照樣存了、但沒有金鑰的那幾條的名稱。
+         */
+        ConnectionsSaved: {
+            /**
+             * Status
+             * @default success
+             */
+            status: string;
+            /**
+             * Keys Missing
+             * @default []
+             */
+            keys_missing: string[];
+        };
+        /**
+         * ContinueTurnRequest
+         * @description 按「繼續」：只帶基底；不收文字、模式或其他欄位（``extra=forbid``）.
+         */
+        ContinueTurnRequest: {
+            /** Revision */
+            revision: string;
+            /** Interrupted Node Id */
+            interrupted_node_id: string;
+        };
+        /**
+         * ContinueTurnResponse
+         * @description 伺服器接好的提示那則；畫面再讀一次存檔，沿用這則開始一般的網頁串流.
+         */
+        ContinueTurnResponse: {
+            /** Session Id */
+            session_id: string;
+            /** User Parent Id */
+            user_parent_id: string;
+            persistence: components["schemas"]["SavedResult"];
+        };
+        /**
          * CreationResponse
          * @description 創建結果（統一回應）。
          */
@@ -10119,6 +10923,12 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             };
+            /**
+             * Create Only
+             * @description 只新建：已有同一個 ID 時回 409，不更新它
+             * @default false
+             */
+            create_only: boolean;
         };
         /**
          * DayCount
@@ -10303,6 +11113,14 @@ export interface components {
              * @default
              */
             result_summary: string;
+        };
+        /**
+         * EffortLevels
+         * @description 能選的等級，低到高.
+         */
+        EffortLevels: {
+            /** Levels */
+            levels: string[];
         };
         /**
          * EmbeddingModelRequest
@@ -11017,6 +11835,19 @@ export interface components {
             };
         };
         /**
+         * HumanOnlyDetailCount
+         * @description 只有人能核准的卡，原因的次數（第二批 A3）。
+         */
+        HumanOnlyDetailCount: {
+            /** Count */
+            count: number;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "F1" | "F2" | "F3" | "F4" | "F5" | "F6" | "F7" | "F8" | "unisolated" | "eval" | "substitution" | "variable" | "write_redirect" | "other";
+        };
+        /**
          * IdentityMapConfig
          * @description 完整身份映射配置 (用於 API 驗證)
          */
@@ -11352,6 +12183,16 @@ export interface components {
             report?: components["schemas"]["AgentResetResponse"] | null;
         };
         /**
+         * LeavingTouka
+         * @description 改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面.
+         */
+        LeavingTouka: {
+            /** @description 空的是沒有看到不能下載的原因；數量與大小的上限要打包時才知道 */
+            no_download: components["schemas"]["NoDownload"] | null;
+            /** Avatar Of */
+            avatar_of: string[];
+        };
+        /**
          * LegacyExportRequest
          * @description 舊式對話匯出請求模型。
          */
@@ -11410,10 +12251,10 @@ export interface components {
             executable: boolean;
         };
         /**
-         * LocalFolderList
-         * @description 設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。
+         * LocalFolderPage
+         * @description 設定頁看的：開放名單、誰能用、還能挑誰.
          */
-        LocalFolderList: {
+        LocalFolderPage: {
             /**
              * State
              * @enum {string}
@@ -11425,12 +12266,50 @@ export interface components {
              */
             exposed: boolean;
             /** Folders */
-            folders?: components["schemas"]["LocalFolderEntry"][] | null;
+            folders?: components["schemas"]["LocalFolderView"][] | null;
             /**
              * Omitted
              * @default 0
              */
             omitted: number;
+            /** Remembered */
+            remembered?: components["schemas"]["LocalFolderRemembered"][];
+            /** Choices */
+            choices?: components["schemas"]["LocalSoulChoice"][];
+            /**
+             * Souls Unreadable
+             * @default false
+             */
+            souls_unreadable: boolean;
+            /**
+             * Projects Unread
+             * @default false
+             */
+            projects_unread: boolean;
+        };
+        /**
+         * LocalFolderProject
+         * @description 用這個資料夾的專案（ADR-0378）；只有這個人自己的.
+         */
+        LocalFolderProject: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * LocalFolderRemembered
+         * @description 清單上沒有、但還記得給誰的（沒有開放，或小幫手沒有回報它）；再開放就沿用.
+         */
+        LocalFolderRemembered: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Souls */
+            souls: string[];
+            /** Projects */
+            projects?: components["schemas"]["LocalFolderProject"][];
         };
         /**
          * LocalFolderReport
@@ -11451,6 +12330,57 @@ export interface components {
             folders: components["schemas"]["LocalFolderEntry"][];
             /** Omitted */
             omitted: number;
+        };
+        /**
+         * LocalFolderSoulsRequest
+         * @description 設定頁給或拿掉靈魂；資料夾用清單上的 ``id`` 指.
+         */
+        LocalFolderSoulsRequest: {
+            /** Id */
+            id: string;
+            /** Souls */
+            souls: string[];
+        };
+        /**
+         * LocalFolderSoulsResult
+         * @description 拿掉之後還有幾個程式沒確認停下來（背景會一直送）.
+         */
+        LocalFolderSoulsResult: {
+            /**
+             * Still Stopping
+             * @default 0
+             */
+            still_stopping: number;
+            /**
+             * Unseen
+             * @default false
+             */
+            unseen: boolean;
+        };
+        /**
+         * LocalFolderView
+         * @description 設定頁的一列：小幫手回報的，加上誰能用.
+         */
+        LocalFolderView: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Usable */
+            usable: boolean;
+            /**
+             * Executable
+             * @default false
+             */
+            executable: boolean;
+            /** Id */
+            id: string;
+            /** Souls */
+            souls: string[];
+            /** Projects */
+            projects?: components["schemas"]["LocalFolderProject"][];
         };
         /**
          * LocalHelloRequest
@@ -11491,6 +12421,16 @@ export interface components {
             helper_version?: string | null;
             /** Version Problem */
             version_problem?: ("helper_older" | "touka_older") | null;
+            /**
+             * Runs Programs
+             * @default false
+             */
+            runs_programs: boolean;
+            /**
+             * Reports Runs
+             * @default false
+             */
+            reports_runs: boolean;
         };
         /**
          * LocalJob
@@ -11503,7 +12443,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke";
+            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "run" | "run_output" | "run_stop" | "run_presence";
             /** Args */
             args: {
                 [key: string]: unknown;
@@ -11512,7 +12452,8 @@ export interface components {
             requester: string;
             /** Decide Within */
             decide_within: number;
-            decision?: components["schemas"]["LocalDecision"] | null;
+            /** Decision */
+            decision?: components["schemas"]["LocalDecision"] | components["schemas"]["LocalRunDecision"] | null;
         };
         /**
          * LocalJobAck
@@ -11564,6 +12505,16 @@ export interface components {
             status: "ending" | "changed";
         };
         /**
+         * LocalLeaseEnded
+         * @description 小幫手這次啟動之後，上一個結束的租約。
+         */
+        LocalLeaseEnded: {
+            /** Id */
+            id: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
          * LocalLeaseReport
          * @description 小幫手回報的租約：編號與剩下秒數。只送秒數，Touka 用自己的時鐘算（ADR-0320）。
          */
@@ -11574,19 +12525,45 @@ export interface components {
             remaining_seconds: number;
         };
         /**
+         * LocalLeaseSeen
+         * @description 回報裡的租約：開著（含暫停中）的才有編號與剩下的秒數。
+         */
+        LocalLeaseSeen: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "paused" | "none" | "unreadable" | "unsaved";
+            /** Id */
+            id: string | null;
+            /** Remaining Seconds */
+            remaining_seconds: number | null;
+            /** Paused */
+            paused: string[];
+            last_end: components["schemas"]["LocalLeaseEnded"] | null;
+        };
+        /**
          * LocalLeaseStatus
          * @description 設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。
+         *
+         *     ``ending``：要求結束了，小幫手還沒說結束；``ended``：它說結束了。``unsaved``：結束了，但紀錄還沒寫進
+         *     去，小幫手重開可能又出現。``unknown``：小幫手離線、版本太舊不會回報，或太久沒回報。
          */
         LocalLeaseStatus: {
             /**
              * State
              * @enum {string}
              */
-            state: "none" | "active";
+            state: "none" | "active" | "paused" | "ending" | "ended" | "unreadable" | "unsaved" | "unknown";
             /** Lease Id */
             lease_id?: string | null;
             /** Remaining Seconds */
             remaining_seconds?: number | null;
+            /** Paused */
+            paused?: string[];
+            last_end?: components["schemas"]["LocalLeaseEnded"] | null;
+            /** Blocked */
+            blocked?: string[];
         };
         /**
          * LocalOpenRequest
@@ -11684,7 +12661,8 @@ export interface components {
          * @description 縮小名單的結果。
          *
          *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。
+         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+         *     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
          */
         LocalRevokeResult: {
             /**
@@ -11700,6 +12678,253 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+            /**
+             * Souls Kept
+             * @default false
+             */
+            souls_kept: boolean;
+            /** Projects */
+            projects?: string[];
+            /**
+             * Projects Kept
+             * @default false
+             */
+            projects_kept: boolean;
+        };
+        /**
+         * LocalRunAnswer
+         * @description Touka 的回答，原文另外蓋章。``start`` 是 False 就不能開始。
+         */
+        LocalRunAnswer: {
+            /** Job */
+            job: string;
+            /** Nonce */
+            nonce: string;
+            /** Helper Nonce */
+            helper_nonce: string;
+            /** Start */
+            start: boolean;
+        };
+        /**
+         * LocalRunDecision
+         * @description 跑一個程式的決定與章（ADR-0353）：沒有另外給人看的文字，所以沒有 ``shown``。
+         */
+        LocalRunDecision: {
+            /** Nonce */
+            nonce: string;
+            /** Digest */
+            digest: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "auto_review" | "yolo" | "helper_prompt";
+            /** Signature */
+            signature: string;
+        };
+        /**
+         * LocalRunEnded
+         * @description 跑完的程式。``why`` 是小幫手說的為什麼停下來。
+         */
+        LocalRunEnded: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Code */
+            code: number | null;
+            /** Why */
+            why: string;
+            /** Ended Seconds Ago */
+            ended_seconds_ago: number;
+        };
+        /**
+         * LocalRunEndedView
+         * @description 設定頁看的、跑完的一個。
+         */
+        LocalRunEndedView: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Code */
+            code: number | null;
+            /** Why */
+            why: string;
+            /** Ended Seconds Ago */
+            ended_seconds_ago: number;
+            /** Session Id */
+            session_id?: string | null;
+        };
+        /**
+         * LocalRunList
+         * @description 設定頁看的程式。只有 ``ok`` 時才有清單；``waiting`` 是小幫手的視窗正在等人按的工作編號。
+         */
+        LocalRunList: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "offline" | "waiting" | "stale" | "ok";
+            /** Waiting */
+            waiting?: string | null;
+            /** Running */
+            running?: components["schemas"]["LocalRunView"][] | null;
+            /** Recent */
+            recent?: components["schemas"]["LocalRunEndedView"][] | null;
+        };
+        /**
+         * LocalRunReport
+         * @description 小幫手回報的租約與程式（ADR-0353 PR 7a）。沒有蓋章，只拿來顯示：能不能跑只看 poll 的租約。
+         */
+        LocalRunReport: {
+            /** Protocol */
+            protocol: number;
+            /** Instance */
+            instance: string;
+            /** Revision */
+            revision: number;
+            lease: components["schemas"]["LocalLeaseSeen"];
+            /** Blocked */
+            blocked: string[];
+            /** Waiting */
+            waiting: string | null;
+            /** Running */
+            running: components["schemas"]["LocalRunSeen"][];
+            /** Recent */
+            recent: components["schemas"]["LocalRunEnded"][];
+        };
+        /**
+         * LocalRunSeen
+         * @description 正在跑的程式。``stopping``：已經叫它停，還沒停完；``starting``：還沒開始，可能不會跑。
+         */
+        LocalRunSeen: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Stopping */
+            stopping: boolean;
+            /** Starting */
+            starting: boolean;
+        };
+        /**
+         * LocalRunStopRequest
+         * @description 配對的人從設定頁停掉一個程式：工作編號，或小幫手的執行編號。
+         */
+        LocalRunStopRequest: {
+            /** Id */
+            id: string;
+        };
+        /**
+         * LocalRunStopResult
+         * @description ``stopped``：小幫手停掉了；``asked``：還沒確認，在背景重送；``gone``：小幫手說它沒在跑。
+         */
+        LocalRunStopResult: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "stopped" | "asked" | "gone";
+        };
+        /**
+         * LocalRunView
+         * @description 設定頁看的一個；``session_id`` 是 Touka 還記得的那段對話，重開過就沒有。
+         */
+        LocalRunView: {
+            /** Job */
+            job: string;
+            /** Run */
+            run: string;
+            /** Soul */
+            soul: string;
+            /** Conversation */
+            conversation: string;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "helper_window" | "auto_review" | "yolo";
+            /** Folder */
+            folder: string;
+            /** Subfolder */
+            subfolder: string;
+            /** Command */
+            command: string;
+            /** Seconds */
+            seconds: number;
+            /** Stopping */
+            stopping: boolean;
+            /** Starting */
+            starting: boolean;
+            /** Session Id */
+            session_id?: string | null;
+        };
+        /**
+         * LocalSoulChoice
+         * @description 可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具.
+         */
+        LocalSoulChoice: {
+            /** Id */
+            id: string;
+            /**
+             * Shared
+             * @default false
+             */
+            shared: boolean;
+            /** Missing Tools */
+            missing_tools?: string[];
         };
         /**
          * LoginRequest
@@ -11778,6 +13003,11 @@ export interface components {
             source_url?: string | null;
             /** Server Key */
             server_key?: string | null;
+            /**
+             * Keeps Credentials
+             * @default false
+             */
+            keeps_credentials: boolean;
         };
         /**
          * MCPInstallRequest
@@ -12880,6 +14110,16 @@ export interface components {
             data: components["schemas"]["ModelInfo"][];
         };
         /**
+         * NoDownload
+         * @description 不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來.
+         */
+        NoDownload: {
+            /** Code */
+            code: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
          * OAuthKeyRotationPhase
          * @description Crash-resumable OAuth key rotation phases.
          * @enum {string}
@@ -13015,6 +14255,8 @@ export interface components {
             /** Stop */
             stop?: string | string[] | null;
             thinking?: components["schemas"]["AnthropicThinking"] | null;
+            /** Effort */
+            effort?: string | null;
             /** Safety Mode */
             safety_mode?: string | null;
             /** Safety Settings */
@@ -13159,6 +14401,16 @@ export interface components {
             edited_from?: string | null;
         };
         /**
+         * PresenceTouchResponse
+         * @description 按「我還在」之後的倒數（ADR-0366）：還有幾秒降級、時鐘記過幾次。
+         */
+        PresenceTouchResponse: {
+            /** Lapse In Seconds */
+            lapse_in_seconds: number;
+            /** Touch */
+            touch: number;
+        };
+        /**
          * PresentSessionSnapshot
          * @description 存在快照附內容，revision 只對本次已認證 scope 有效。
          */
@@ -13171,6 +14423,26 @@ export interface components {
             /** Revision */
             revision: string;
             session: components["schemas"]["SessionDocument"];
+        };
+        /**
+         * ProjectFileText
+         * @description 一個檔的全文；``path`` 照請求的寫法.
+         */
+        ProjectFileText: {
+            /** Path */
+            path: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * ProjectFolder
+         * @description 一個開放資料夾：路徑的指紋與最後看到的名稱。不存完整路徑（ADR-0330）。
+         */
+        ProjectFolder: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
         };
         /**
          * ProjectModel
@@ -13190,6 +14462,54 @@ export interface components {
             description: string | null;
             /** Updatedat */
             updatedAt?: number | null;
+            /** @description 資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的 */
+            place?: components["schemas"]["ProjectPlaceWish"] | null;
+        };
+        /**
+         * ProjectPlaceView
+         * @description 專案的資料夾在哪裡，給專案主人改的時候看；``seen`` 送回來比對有沒有被改過.
+         */
+        ProjectPlaceView: {
+            /**
+             * Where
+             * @enum {string}
+             */
+            where: "touka" | "computer";
+            /**
+             * Chosen
+             * @description 只有 where 是 computer 時看：false＝要重新選是哪幾個；在 Touka 裡都是 false
+             */
+            chosen: boolean;
+            /** Folders */
+            folders: components["schemas"]["ProjectFolder"][];
+            /** Main */
+            main: string | null;
+            /**
+             * Touka Root
+             * @description 在 Touka 裡的位置；現在在電腦上時是原本的位置，改回來時填好用
+             */
+            touka_root: string;
+            /** Seen */
+            seen: string;
+            /** @description 只有現在在 Touka 裡、而且能改到電腦上的人（管理員）才有 */
+            leaving?: components["schemas"]["LeavingTouka"] | null;
+        };
+        /**
+         * ProjectPlaceWish
+         * @description 要把專案的資料夾放在哪裡。``seen`` 是看到的比對碼，新專案是 ``null``.
+         */
+        ProjectPlaceWish: {
+            /** Seen */
+            seen: string | null;
+            /**
+             * To
+             * @enum {string}
+             */
+            to: "touka" | "computer";
+            /** Folders */
+            folders?: string[];
+            /** Main */
+            main?: string | null;
         };
         /**
          * QuotaConfig
@@ -13275,6 +14595,35 @@ export interface components {
         RecoveryCodesResult: {
             /** Recovery Codes */
             recovery_codes: string[];
+        };
+        /**
+         * RelaxationsConfig
+         * @description 放寬類的開關（第二批 C 段，ADR-0370）：每一欄一個，全部同一條規則.
+         *
+         *     值不是剛好 true 就是關，沒寫的欄位用預設（開），不認得的鍵算寫壞。加一項只要加一個欄位。
+         *     只有人類管理員能改；關掉就回到原本的行為。這是收緊用的開關，不能放寬底線（禁令 64 ①）。
+         */
+        RelaxationsConfig: {
+            /**
+             * Card Waits For Owner
+             * @default true
+             */
+            card_waits_for_owner: boolean;
+            /**
+             * Readonly Commands
+             * @default true
+             */
+            readonly_commands: boolean;
+            /**
+             * Dynamic Shell Review
+             * @default true
+             */
+            dynamic_shell_review: boolean;
+            /**
+             * Yolo Chains
+             * @default true
+             */
+            yolo_chains: boolean;
         };
         /**
          * ResetRetained
@@ -13687,6 +15036,11 @@ export interface components {
             finished: components["schemas"]["FinishedActivity"][];
             /** Subagents */
             subagents: components["schemas"]["RunningSubagentActivity"][];
+            /**
+             * Commands
+             * @description 有還沒結束、或 10 分鐘內結束的背景指令的對話（ADR-0363、ADR-0365）；內容另外查
+             */
+            commands: string[];
             /** Cursor */
             cursor: number;
         };
@@ -13996,8 +15350,9 @@ export interface components {
          * SkippedResult
          * @description 刻意不寫，不得表示成已保存。
          *
-         *     generation_failed：基底與 scope 都驗過之後模型失敗，後端沒寫這一輪的回覆（ADR-0231 決定 2）。
-         *     生成中工具改過這段對話（例如啟用技能）時版本已不同，畫面以原版本存會被擋下。
+         *     generation_failed：基底與 scope 都驗過之後模型失敗，後端想存失敗那則，但版本已經對不上，沒寫
+         *     （ADR-0364 修訂 ADR-0231 決定 2）；畫面以原版本存一次。生成中工具改過這段對話（例如啟用技能）
+         *     時就是這種，畫面以原版本存也會被擋下。
          */
         SkippedResult: {
             /**
@@ -14650,6 +16005,24 @@ export interface components {
             /** Expires In */
             expires_in: number;
         };
+        /**
+         * TurnCapConfig
+         * @description 一輪的花費上限：主代理、子代理、審查員、整理加起來，送出下一步之前比對。
+         *
+         *     預設開、US$5。要關掉用 ``enabled: false``：金額寫 0 或負數不合法，啟動檢查會擋下。
+         */
+        TurnCapConfig: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Max Cost Usd
+             * @default 5
+             */
+            max_cost_usd: number;
+        };
         UiPersistence: components["schemas"]["PersistedStreamAdmission"] | components["schemas"]["IncognitoStreamAdmission"];
         /**
          * UnknownResult
@@ -14758,6 +16131,39 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WaitingItem
+         * @description 一個被擋下的動作；文字已遮過金鑰、截短，是靈魂寫的字，不能當成人說的話.
+         */
+        WaitingItem: {
+            /** Id */
+            id: number;
+            /** Tool */
+            tool: string;
+            /**
+             * Preview
+             * @description 指令或檔案位置的開頭；MCP 工具一律是空的
+             */
+            preview: string;
+            /**
+             * Reason Code
+             * @enum {string}
+             */
+            reason_code: "presence_lapsed" | "human_only" | "hook" | "breaker" | "review_denied" | "review_unavailable" | "review_escalated" | "approval_required";
+            /**
+             * Created At
+             * @description UNIX epoch，毫秒
+             */
+            created_at: number;
+        };
+        /**
+         * WaitingListResponse
+         * @description 這段對話最近 30 天的清單，新的在前（最多 200 筆）.
+         */
+        WaitingListResponse: {
+            /** Items */
+            items: components["schemas"]["WaitingItem"][];
         };
         /**
          * WebAuthnAssertionOptions
@@ -16398,9 +17804,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["ConnectionsSaved"];
                 };
             };
             /** @description Validation Error */
@@ -16475,9 +17879,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: string;
-                    };
+                    "application/json": components["schemas"]["ConnectionsSaved"];
                 };
             };
             /** @description Validation Error */
@@ -19007,26 +20409,6 @@ export interface operations {
             };
         };
     };
-    get_recent_events_v1_events_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
     get_recent_logs_v1_logs_recent_get: {
         parameters: {
             query?: {
@@ -19085,26 +20467,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_system_monitor_summary_v1_monitor_summary_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
         };
@@ -19331,26 +20693,6 @@ export interface operations {
             };
         };
     };
-    get_recent_events_events_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
     get_recent_logs_logs_recent_get: {
         parameters: {
             query?: {
@@ -19409,26 +20751,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_system_monitor_summary_monitor_summary_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
                 };
             };
         };
@@ -21332,7 +22654,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AutonomyConfigModel"];
+                    "application/json": components["schemas"]["AutonomyConfigModel-Output"];
                 };
             };
         };
@@ -21346,7 +22668,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AutonomyConfigModel"];
+                "application/json": components["schemas"]["AutonomyConfigModel-Input"];
             };
         };
         responses: {
@@ -21407,7 +22729,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AutonomyConfigModel"];
+                    "application/json": components["schemas"]["AutonomyConfigModel-Output"];
                 };
             };
         };
@@ -21421,7 +22743,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AutonomyConfigModel"];
+                "application/json": components["schemas"]["AutonomyConfigModel-Input"];
             };
         };
         responses: {
@@ -24366,6 +25688,37 @@ export interface operations {
             };
         };
     };
+    get_project_place_v1_ui_projects__project_id__place_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPlaceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     save_project_v1_ui_projects_save_post: {
         parameters: {
             query?: never;
@@ -24607,6 +25960,67 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskListResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_commands_v1_ui_sessions__session_id__commands_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_session_command_v1_ui_sessions__session_id__commands__execution_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                execution_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -25022,6 +26436,37 @@ export interface operations {
             };
         };
     };
+    get_project_place_ui_projects__project_id__place_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPlaceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     save_project_ui_projects_save_post: {
         parameters: {
             query?: never;
@@ -25263,6 +26708,67 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskListResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_commands_ui_sessions__session_id__commands_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundCommandsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                execution_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -25797,6 +27303,134 @@ export interface operations {
             };
         };
     };
+    get_file_text_v1_ui_projects__project_id__file_text_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFileText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_file_text_ui_projects__project_id__file_text_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFileText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_effort_levels_v1_ui_effort_levels_get: {
+        parameters: {
+            query: {
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortLevels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_effort_levels_ui_effort_levels_get: {
+        parameters: {
+            query: {
+                model: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortLevels"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     put_avatar_source_v1_ui_avatar_source_put: {
         parameters: {
             query?: never;
@@ -26261,6 +27895,72 @@ export interface operations {
             };
         };
     };
+    confirm_presence_v1_ui_sessions__session_id__presence_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leave_for_now_v1_ui_sessions__session_id__presence_leave_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     retract_interjection_v1_ui_sessions__session_id__interjections__interjection_id__delete: {
         parameters: {
             query: {
@@ -26365,6 +28065,72 @@ export interface operations {
             };
         };
     };
+    confirm_presence_ui_sessions__session_id__presence_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    leave_for_now_ui_sessions__session_id__presence_leave_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceTouchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     retract_interjection_ui_sessions__session_id__interjections__interjection_id__delete: {
         parameters: {
             query: {
@@ -26386,6 +28152,446 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Interjection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_interrupted_turn_v1_ui_sessions__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueTurnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueTurnResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownResult"];
+                };
+            };
+        };
+    };
+    continue_interrupted_turn_ui_sessions__session_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContinueTurnRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueTurnResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailedResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnknownResult"];
+                };
+            };
+        };
+    };
+    list_waiting_items_v1_ui_sessions__session_id__waiting_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_waiting_items_v1_ui_sessions__session_id__waiting_delete: {
+        parameters: {
+            query: {
+                through_id: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_waiting_items_ui_sessions__session_id__waiting_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_waiting_items_ui_sessions__session_id__waiting_delete: {
+        parameters: {
+            query: {
+                through_id: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_away_permit_v1_ui_sessions__session_id__away_permit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_away_permit_v1_ui_sessions__session_id__away_permit_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwayPermitOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_away_permit_v1_ui_sessions__session_id__away_permit_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_away_permit_ui_sessions__session_id__away_permit_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_away_permit_ui_sessions__session_id__away_permit_post: {
+        parameters: {
+            query: {
+                stream_id: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AwayPermitOpenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwayPermitView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_away_permit_ui_sessions__session_id__away_permit_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -27050,7 +29256,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalFolderList"];
+                    "application/json": components["schemas"]["LocalFolderPage"];
+                };
+            };
+        };
+    };
+    add_folder_souls_v1_local_bridge_folders_souls_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_folder_souls_v1_local_bridge_folders_souls_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -27277,6 +29549,94 @@ export interface operations {
             };
         };
     };
+    report_runs_v1_local_bridge_run_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_v1_local_bridge_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunList"];
+                };
+            };
+        };
+    };
+    stop_run_v1_local_bridge_runs_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunStopResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirm_job_v1_local_bridge_jobs__job_id__confirm_post: {
         parameters: {
             query?: never;
@@ -27288,7 +29648,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -27296,7 +29662,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalJobAck"];
+                    "application/json": components["schemas"]["LocalJobAck"] | components["schemas"]["LocalRunAnswer"];
                 };
             };
             /** @description Validation Error */
@@ -27422,7 +29788,73 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalFolderList"];
+                    "application/json": components["schemas"]["LocalFolderPage"];
+                };
+            };
+        };
+    };
+    add_folder_souls_local_bridge_folders_souls_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_folder_souls_local_bridge_folders_souls_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalFolderSoulsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalFolderSoulsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -27649,6 +30081,94 @@ export interface operations {
             };
         };
     };
+    report_runs_local_bridge_run_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_local_bridge_runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunList"];
+                };
+            };
+        };
+    };
+    stop_run_local_bridge_runs_stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalRunStopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalRunStopResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     confirm_job_local_bridge_jobs__job_id__confirm_post: {
         parameters: {
             query?: never;
@@ -27660,7 +30180,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                } | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -27668,7 +30194,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["LocalJobAck"];
+                    "application/json": components["schemas"]["LocalJobAck"] | components["schemas"]["LocalRunAnswer"];
                 };
             };
             /** @description Validation Error */
@@ -29411,38 +31937,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StepUpStatus"];
-                };
-            };
-        };
-    };
-    list_files_editor_files_get: {
-        parameters: {
-            query?: {
-                /** @description 相對路徑 */
-                path?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

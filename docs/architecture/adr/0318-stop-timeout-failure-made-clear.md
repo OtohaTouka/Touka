@@ -3,6 +3,8 @@
 - 狀態：✅ 已實作（PR 1：子代理的結果，2026-11-16；PR 2：子代理跟著停止、等結果的憑證，2026-11-17；PR 3：上一輪的標記，2026-11-17；PR 4：核准的說法，2026-11-17）。一頁計畫由維護者核准（2026-11-16）。
 - 日期：2026-11-16
 - 被修訂：2026-12-17 結果超過 4000 字時另存全文，多一欄讀取編號（by [ADR-0359](0359-subagent-output-and-steps-visible.md)）；2026-12-16 按停止之後，還沒開始的動作一律不開始（決定 5、11 補充，見文末「修訂（2026-12-16）」）；2026-11-18 決定 6 多列背景派出、最近結束的子代理（by [ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 12 點）；2026-11-18 出錯記號也用到心跳與 SNS（節點加 `generationFailed`，不再存失敗句），並新增 SNS「沒有送到」記號，排在停止／出錯之後（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 7、8）；2026-11-18 系統說明改成畫面上的小提示，子代理不再特別略過日誌行，心跳與 SNS 被停時節點標 `generationStopped`（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 9）；2026-11-19 決定 9 入口被擋多 `no_model`、`quota`、`budget`，模型、配額、花費改在寫初始提示之前檢查（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 2）；2026-11-19 決定 5 綁在這一輪的多了 `await_dispatch_result`，決定 7 背景子代理正常關機時一定交回已取消（by ADR-0323 PR 3）
+- 2026-12-24 修訂決定 8：被停止的那則在畫面上寫「這一則停在這裡」（不說是誰停的：被新的一輪取代、Touka 關機時後端一樣回 `cancelled`）；網頁停好了時，沒做完的步驟標成「結果不明」或「沒有執行」（[ADR-0231](0231-session-persistence-outcomes-and-revisions.md) 決定 6）
+- 2026-12-22 由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 修訂：Claude 子代理讀到 context window 上限時是模型失敗（`SubagentModelError("context_too_long")`），不再是寫到一半（`SubagentCutOffError`）
 - 決策者：維護者
 - 相關：[ADR-0134](0134-in-process-subagent-dispatch.md)（in-process 子代理）、[ADR-0135](0135-structured-report-finalize-and-board-bound-stop.md)（回報塊）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（第一批：派工情境、同步派工）、[ADR-0248](0248-model-layer-stage-3b.md)（主迴圈的失敗與重試）
 - 修訂：[ADR-0051](0051-dispatch-callback-channel.md)（站內憑證逾時不作廢）、[ADR-0134](0134-in-process-subagent-dispatch.md)（決定 4 的子代理時限、後果邊界①②）、[ADR-0309](0309-subagent-project-and-read-only.md)（停止後子代理還會跑）、[ADR-0312](0312-local-helper-for-host-files.md)（綁在這一輪的工具）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（決定 8 的同步派工與等候說法）、[ADR-0138](0138-parallel-fanout-and-resumable-delivery.md)（多個子代理的成功數）、[ADR-0292](0292-hooks.md)（SubagentStop 的 `last_assistant_message`；`generationFailed` 會送給模型）、[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（決定 6：空回覆加了記號不再合併）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（心跳的 `crashed`、`heartbeat_skipped`）
@@ -75,7 +77,7 @@
 
 ### 8. 上一輪沒做完，下一輪看得到
 
-- 網頁對話被使用者停止或出錯的那則 AI 回覆，送給模型時 content 最前面加一行固定記號：「〔本回合被使用者停止，沒有做完〕」或「〔本回合出錯，沒有完成〕」（兩個都有時寫停止）。記號在那則回覆裡、不另加訊息，角色仍是 assistant，回合數不變（禁令 27）。是給模型看的固定文字，不走 `t()`；畫面不變。
+- 網頁對話被使用者停止或出錯的那則 AI 回覆，送給模型時 content 最前面加一行固定記號：「〔本回合被使用者停止，沒有做完〕」或「〔本回合出錯，沒有完成〕」（兩個都有時寫停止）。記號在那則回覆裡、不另加訊息，角色仍是 assistant，回合數不變（禁令 27）。是給模型看的固定文字，不走 `t()`；畫面不顯示這行記號（被停止的那則另寫「這一則停在這裡」，2026-12-24）。
 - 前端：後端說這一輪 `cancelled`，或自己中止（含別處停止的 `PROMPT_STOPPED`）時，`stream_tree.markGenerationStopped` 在那則回覆記 `generationStopped: true`；網路錯誤不標（不知道後端有沒有跑完）。後端回 `cancelled` 也包括同一段對話在別處開了新的一輪（舊串流被取代）或 Touka 關機，一樣標「被使用者停止」；記號說的是「沒做完」，這樣標可以接受。`buildApiHistory` 只對助理節點、只認 `true` 加記號，在插話標註之前。
 - 後端：`interjection_notes.annotate_node` 讀同樣兩個欄位、加同樣的記號（心跳、家原文、摘要從存檔組歷史都經它）；`TURN_STOPPED_NOTE`、`TURN_FAILED_NOTE` 和前端 `turnNotes.ts` 同名常數以純文字比對測試鎖住。`generationFailed` 從此也送給模型（修訂 ADR-0292 的「只用來顯示、不送給模型」）。
 - 停止或出錯、一個字都沒回的那一輪，以前被 `drop_blank_assistant_turns` 拿掉、前後兩則 user 合成一則；加了記號就不是空白，保留下來（修訂 ADR-0231 決定 6）。
@@ -143,3 +145,12 @@ PR 3：`tests/unit/test_previous_turn_marks.py`：記號和前端常數相同、
 PR 2：`tests/unit/test_subagent_stop.py`：同步、背景、一次派多個的子代理都跟著停並交回「已取消」與已做到的部分；別段對話的停止、沒有對話的執行不受影響；較早派出的背景子代理也會被之後的停止停掉；主代理這一輪被收掉時取消照樣往外傳；這一輪被收掉時又按停止仍是取消；等 SubagentStart hook 時被停也是已取消；沒做完才收行程；子代理的迴圈收掉時工具全停；心跳主代理同步派工被停照常以「被中斷」收尾；還在跑的子代理列出與中和、沒有對話不列；站內憑證逾時不作廢、過期清掉、外部憑證照舊、HTTP 回呼拒絕站內憑證；等候說法。
 
 PR 1：`tests/unit/test_subagent_outcomes.py`：三種主代理的模型錯誤都是 FAILED 加種類、不帶廠商原文；失敗前寫的文字交回；子代理不沿用父代理的旗標；逾時交回部分文字、時限包住組裝、別的逾時不算子代理逾時、外層取消不算逾時；逾時與模型失敗時 SubagentStop 拿到已做到的部分；長結果保留結尾；子代理的文字沒有工具日誌行；自評失敗不算成功；同步派工的說法。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 等著的卡多一種收回：這一輪超過 1 小時沒操作時，解算者記 `touka:presence-lapsed`，和停止的 `touka:turn-stopped` 分開；兩者同時成立時停止優先。模型看到 `presence_lapsed`；收回的卡照常發 PermissionDenied（原因 `presence_lapsed`），不當成按停止。
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 長等的卡（有人在場的網頁那一輪）只有四個出口：人按了、按停止、這一輪結束或被取代、降級（滿 1 小時或按了「我先離開」）。核准那一刻已降級的照降級收回。
+- 多一種不執行的結局 `card_stale`：等待期間參數、專案、政策或隔離變了，核准不算數。逾時的說法改成「沒人回答」，建議不再叫模型換個寫法。

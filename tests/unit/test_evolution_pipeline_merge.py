@@ -195,6 +195,7 @@ async def test_submit_blocked_when_verification_fails():
             test_tool_name="ping",
             test_arguments={},
             submit_for_deploy=True,
+            identity=MagicMock(),  # is_admin_authority() 為真：主人這一關不是這裡要測的
         )
     deploy.assert_not_awaited()  # 驗證未過 → 絕不部署（狀態機）
     assert '"status": "error"' in result

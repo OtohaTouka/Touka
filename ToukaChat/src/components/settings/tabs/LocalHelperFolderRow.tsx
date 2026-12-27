@@ -1,36 +1,39 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import type { LocalFolderEntry, LocalRevokeRequest } from "@/lib/types";
+import type { LocalFolderView, LocalRevokeRequest } from "@/lib/types";
 
 const PREFIX = "settings.local_helper_tab.";
 
 interface LocalHelperFolderRowProps {
-    folder: LocalFolderEntry;
+    folder: LocalFolderView;
     /** 小幫手被看見時不能在這裡改（ADR-0330）。 */
     canChange: boolean;
     disabled: boolean;
     onAsk: (change: LocalRevokeRequest["change"]) => void;
+    /** 給哪些靈魂用（ADR-0376）。 */
+    children: ReactNode;
 }
 
 /**
  * 開放名單的一列：名稱、權限、暫停中、完整路徑；可以改的才有「改成只能讀」，每一列都有「拿掉」
- * （ADR-0330 2b，只能縮小）。
+ * （ADR-0330 2b，只能縮小）。可以跑程式的只有「拿掉」：小幫手不能把它改成只能讀。
  */
-export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk }: LocalHelperFolderRowProps) {
+export function LocalHelperFolderRow({ folder, canChange, disabled, onAsk, children }: LocalHelperFolderRowProps) {
     const { t } = useTranslation();
+    const permission = folder.executable ? "folders_executable" : folder.writable ? "folders_writable" : "folders_read_only";
     return (
         <li className="bg-background border border-input rounded-xl py-2.5 px-4 space-y-1">
             <p className="text-sm text-foreground">
                 <span className="font-bold">{folder.name}</span>{" "}
-                <span className="text-muted-foreground">
-                    {t(`${PREFIX}${folder.writable ? "folders_writable" : "folders_read_only"}`)}
-                </span>
+                <span className="text-muted-foreground">{t(`${PREFIX}${permission}`)}</span>
                 {!folder.usable && <span className="text-destructive"> {t(`${PREFIX}folders_paused`)}</span>}
             </p>
             <p className="text-xs text-muted-foreground break-all select-all">{folder.path}</p>
+            {children}
             {canChange && (
                 <div className="flex gap-2">
-                    {folder.writable && (
+                    {folder.writable && !folder.executable && (
                         <Button
                             variant="outline"
                             size="sm"

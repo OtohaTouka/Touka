@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Final
 from src.services import tool_errors
 from src.services.local_bridge import (
     CODE_BUSY,
+    CODE_FOLDER_TAKEN,
+    CODE_FOLDER_UNCLEAR,
     CODE_NO_DECISION,
     CODE_OFFLINE,
     CODE_PAIRING_CHANGED,
@@ -39,6 +41,16 @@ _BRIDGE_FAILURES: Final[dict[str, tuple[str, str, str]]] = {
         "The local helper pairing changed while this request was waiting.",
         DO_NOT_WORK_AROUND,
     ),
+    CODE_FOLDER_TAKEN: (
+        tool_errors.PERMISSION_DENIED,
+        "The user no longer lets this soul use that folder, so nothing was done.",
+        DO_NOT_WORK_AROUND,
+    ),
+    CODE_FOLDER_UNCLEAR: (
+        tool_errors.UPSTREAM_ERROR,
+        "Touka could not check just now whether this soul may use that folder. Nothing was done.",
+        "Try again in a moment. If it keeps happening, tell the user.",
+    ),
     CODE_NO_DECISION: (
         tool_errors.TIMEOUT_EXCEEDED,
         "No answer came in time, so nothing was changed.",
@@ -62,12 +74,14 @@ def failure_text(result: LocalJobResult) -> str:
     known = _BRIDGE_FAILURES.get(result.code or "")
     if known is not None:
         error_class, message, suggestion = known
-        return tool_errors.build_tool_error(error_class, message, suggestion=suggestion)
+        return tool_errors.build_tool_error(
+            error_class, message, suggestion=suggestion, reason=result.code
+        )
     if result.status == "refused":
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
             result.message or "The local helper refused this request.",
-            suggestion="Do not retry the same request. Tell the user what was refused.",
+            suggestion="Retry only if the message says so. Tell the user what was refused.",
             reason=result.code or "refused",
         )
     return tool_errors.build_tool_error(

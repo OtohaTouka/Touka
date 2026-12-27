@@ -10,7 +10,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -72,11 +74,18 @@ class TestHeartbeatEnvironmentSelection(unittest.TestCase):
         self.assertEqual(token, "")
 
     def test_explicit_does_not_probe_default_env(self) -> None:
-        def denied_exists(_path: Path) -> bool:
-            raise AssertionError("implicit_env_probe_forbidden")
+        mine, really_exists = threading.get_ident(), Path.exists
+
+        def denied_exists(path: Path, **options: bool) -> bool:
+            # 只擋這個測試自己：前面的測試留下的背景寫檔（稽核紀錄）這時也可能在查檔案
+            if threading.get_ident() == mine:
+                raise AssertionError("implicit_env_probe_forbidden")
+            return really_exists(path, **options)
 
         with patch.object(Path, "exists", denied_exists):
             selected, _token = self.load(str(self.selected))
+            with ThreadPoolExecutor(1) as background:
+                self.assertTrue(background.submit(self.owned.exists).result())
         self.assertEqual(selected, self.selected)
 
     def test_no_explicit_keeps_integrated_source(self) -> None:

@@ -24,6 +24,9 @@ from src.tools import contracts
 from src.tools.builtin import LEGACY_ADVERTISED_SUCCESSORS, evolution, tool_registry
 from src.tools.builtin.schemas import WRITE_MCP_IMPLEMENTATION_SCHEMA
 from src.tools.contracts import PUBLIC_TOOL_CONTRACTS, validate_native_arguments
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
 
 if TYPE_CHECKING:
     from src.models.policy import PolicyContext
@@ -193,7 +196,7 @@ async def test_human_approval_does_not_run_an_invalid_call(monkeypatch) -> None:
     executor = _executor(monkeypatch, "CONFIRM", recorder)
     approve = AsyncMock(return_value="approved")
     monkeypatch.setattr(executor, "_await_human_approval", approve)
-    ctx = {**_CTX, "auth_level": "Manual", "resumable_stream": True}
+    ctx = {**_CTX, "auth_level": "Manual", "resumable_stream": True, TURN_PRESENCE: fresh()}
 
     result = await _run(executor, {**_VALID, "dependencies": "requests"}, ctx)
 

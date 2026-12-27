@@ -102,12 +102,14 @@ def test_companions_follow_only_the_listed_tools():
     reader = ("read_subagent_output",)
     assert TOOL_COMPANIONS == {
         "execute_command": names,
+        "research": ("web_fetch",),
         "dispatch_subagent": reader,
         "dispatch_subagent_group": reader,
     }
     assert companions_of({"execute_command", "read"}) == set(names)
     assert companions_of({"dispatch_subagent"}) == set(reader)
     assert companions_of({"dispatch_subagent_group", "read"}) == set(reader)
+    assert companions_of({"research"}) == {"web_fetch"}
     assert companions_of({"bash", "read"}) == frozenset()
     assert ToolSelection.parse(["execute_command"]).names == frozenset({"execute_command"})
 

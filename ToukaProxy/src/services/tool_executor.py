@@ -12,7 +12,7 @@ import logging
 from collections import OrderedDict
 from contextlib import nullcontext
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from src.models.advertised_tools import AdvertisedTools
 from src.models.identity import AgentIdentity
@@ -29,8 +29,14 @@ from src.protocols.mcp.interaction import (
     bind_mcp_interaction,
 )
 from src.protocols.mcp.mrtr import McpMrtrAuthorizationError
-from src.services import approval_flow, mcp_vault_jail, tool_errors, tool_previews
-from src.services.approval_stats import CardStatsTag, skip_for
+from src.services import (
+    approval_flow,
+    mcp_vault_jail,
+    tool_errors,
+    tool_previews,
+    waiting_list,
+)
+from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
 from src.services.attended_review import ActionFacts, attended_context_for
 from src.services.auto_reviewer import (
     CODE_HEADLESS_TERMINAL,
@@ -45,6 +51,7 @@ from src.services.auto_reviewer import (
     unattended_breakers,
 )
 from src.services.autonomy import autonomy_service
+from src.services.command_notices import take_and_attach
 from src.services.hooks.events import attach_to_tool_result, legacy_aliases
 from src.services.hooks.lifecycle import run_elicitation_hooks
 from src.services.hooks.notifications import notify_approval_card, notify_mcp_input
@@ -59,6 +66,7 @@ from src.services.hooks.tool_hooks import (
     run_post_tool_hooks,
     run_pre_tool_hooks,
 )
+from src.services.human_voice import said_this_turn
 from src.services.isolation.policy import (
     denial_text,
     policy_level,
@@ -67,35 +75,55 @@ from src.services.isolation.policy import (
     session_project_id_strict,
 )
 from src.services.local_bridge import ACTION_NEEDING_CONFIRM
+from src.services.local_execution import NOT_CHECKED, prepare_local_call, why_ask
 from src.services.mission_conversation import board_conversation
-from src.services.parent_turn import own_turn_over, parent_turn_active, review_should_stop
+from src.services.parent_turn import (
+    on_web_stream,
+    own_turn_over,
+    parent_turn_active,
+    review_should_stop,
+)
 from src.services.permission_service import permission_service
+from src.services.project_rules_context import attach_rules, rules_for_call
 from src.services.review_grants import words_taken_back
 from src.services.soul_service import soul_service
+from src.services.turn_spend import bind_turn_spend
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
+from src.tools.builtin.creation import system_tool_refusal, writes_system_settings
 from src.tools.builtin.schemas import LEGACY_SHIM_SCHEMAS, missing_required_error
 from src.tools.contracts import (
-    PUBLIC_TOOL_CONTRACTS,
     has_native_contract,
     validate_native_arguments,
 )
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER, build_execution_context_kwargs
 from src.tools.execution_policy import ToolExecutionClass, classify_registered_tool
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
-from src.utils.command_safety import effective_shell
+from src.utils.command_safety import DynamicShellKind, effective_shell
+from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, plain_forms
 from src.utils.hard_floor import floor_tool_action
+from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
+from src.utils.mcp_request_identity import USER_SCOPED_MCP_UNAVAILABLE, user_scoped_mcp_allowed
 from src.utils.mcp_request_identity import mcp_request_context as build_mcp_request_context
-from src.utils.mcp_request_identity import user_scoped_mcp_allowed
 from src.utils.presence import (
+    AWAY_PERMIT_COMMAND,
+    PRESENCE_LAPSED,
+    RELAXABLE_TURN,
     SUBAGENT_PROJECT_COMMANDS,
+    TURN_STREAM_ID,
+    attended_now,
     attended_turn,
     blocked_call_suggestion,
-    is_human_present,
+    effective_auth_level,
     is_project_subagent,
+    presence_lapsed,
     project_subagent_parent,
+    relaxable_turn,
+    take_breaker_reset,
+    turn_lapsed,
 )
 from src.utils.progress_events import repair_event, review_usage_event
-from src.utils.review_codes import card_reason, normalize_review_code
+from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS
+from src.utils.review_codes import card_reason, human_only_detail, normalize_review_code
 from src.utils.schema_fields import declared_fields
 from src.utils.secret_text import sanitize_error_text
 from src.utils.task_list_bookkeeping import own_task_list_bookkeeping
@@ -116,7 +144,7 @@ from src.utils.tool_outcome import (
     result_counts_as_success,
     unstructured_failure,
 )
-from src.utils.tool_result_cap import cap_tool_result
+from src.utils.tool_result_cap import cap_for_screen, cap_tool_result
 from src.utils.tool_usage import record_tool_executed, record_tool_succeeded, record_tool_usage
 from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
@@ -129,16 +157,20 @@ from src.utils.turn_notices import (
     tool_exception_notice,
     turn_notice_event,
 )
+from src.utils.user_intent import away_permit_intent
 
 if TYPE_CHECKING:
     import asyncio
     from collections.abc import Awaitable, Callable, Mapping
 
     from src.models.policy import PolicyDecision
+    from src.models.waiting_list import WaitingReason
     from src.services.approval_service import ApprovalResolution
     from src.services.auto_reviewer import ReviewOutcome
     from src.services.hooks.tool_hooks import PreToolOutcome
     from src.services.isolation.status import LevelDecision
+    from src.services.local_execution import LocalCall
+    from src.services.tool_images import ToolImages
     from src.services.tool_previews import ToolPreview
 
 logger = logging.getLogger(__name__)
@@ -147,7 +179,8 @@ logger = logging.getLogger(__name__)
 _FALLBACK_CALL_SEQ = itertools.count(1)
 
 
-def _fallback_call_id() -> str:
+def fallback_call_id() -> str:
+    """廠商沒給編號時補一個；畫面事件、審批卡與步驟都靠編號對上."""
     return f"call_{int(get_current_epoch() * 1000)}_{next(_FALLBACK_CALL_SEQ)}"
 
 
@@ -184,6 +217,9 @@ CRITICAL_TOOLS = frozenset(
         "evolution_implement_and_verify",
     }
 )
+
+# 有 ``action``、但政策檔沒有列動詞參數名的內建工具：執行前一樣要求是文字。
+ACTION_NOT_IN_POLICY = frozenset({"edit_soul", "update_my_soul", "sns_control"})
 
 # get_command_result 對同一個 execution_id 每次都回同一份結果：只計第一次。記住已計過的
 # (session, execution_id)，超過上限淘汰最舊的（行程記憶體、不落地）。
@@ -246,16 +282,23 @@ def _unknown_tool_error(name: str) -> str:
     )
 
 
-def _render_mcp_complete(outcome: McpCompleteOutcome) -> str:
-    """Canonical complete → 模型可讀文字；projection 只發生在 ToolExecutor 最末端。"""
-    texts = [
-        item.get("text", "")
-        for item in outcome.content
-        if isinstance(item, dict)
-        and item.get("type") == "text"
-        and isinstance(item.get("text"), str)
-    ]
-    parts = [text for text in texts if text]
+def _render_mcp_complete(outcome: McpCompleteOutcome, images: ToolImages | None = None) -> str:
+    """Canonical complete → 模型可讀文字；projection 只發生在 ToolExecutor 最末端。
+
+    圖片放進 ``images``，文字裡只留一行；收不了的二進位資料說一聲，不把 base64 當文字；
+    其他種類（連結等）照原樣附上（ADR-0363 PR 3a）。
+    """
+    parts = []
+    for item in outcome.content:
+        resource = item.get("resource")
+        holder = resource if isinstance(resource, dict) else item
+        text, data = holder.get("text"), holder.get("blob", holder.get("data"))
+        if isinstance(text, str):
+            parts += [text] if text else []
+        elif isinstance(data, str):
+            parts.append(images.take_encoded(data) if images else "[binary content not shown]")
+        else:
+            parts.append(json.dumps(item, ensure_ascii=False))
     if outcome.structured_content_present or outcome.structured_content is not None:
         parts.append(json.dumps(outcome.structured_content, ensure_ascii=False))
     if parts:
@@ -299,7 +342,10 @@ def _approval_note(
     """誰放行的（ADR-0318）。
 
     小幫手的 propose 成功時自己寫了誰核准，只補審查員轉人的理由；失敗時沒有，照一般附。
+    ``local_terminal`` 自己寫（審查員放行的，小幫手仍可能問人）；只有網頁的卡按過的照一般附。
     """
+    if name == LOCAL_TERMINAL_TOOL and not person:
+        return ""
     if not failed and name == "local_files" and args.get("action") == ACTION_NEEDING_CONFIRM:
         return (approval_flow.escalation_note(review_reason) or "") if person else ""
     return approval_flow.approval_note(
@@ -354,6 +400,18 @@ class _ApprovalCall:
     # 審批卡逐一列出的欄位（這一輪的定義；None 走保守規則）與執行時系統會蓋掉的鍵（ADR-0345）
     card_fields: tuple[str, ...] | None = None
     card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED
+    local: LocalCall | None = None  # 在使用者電腦上跑的指令（ADR-0353）：核對過的那一份
+    # 政策評估的那一份情境（套過 ``seen_by_policy``）：核准那一刻重跑政策用（C4）
+    policy_context: PolicyContext | None = None
+
+
+def _role_allows(
+    identity: AgentIdentity, name: str, server: str | None = None, bare: str | None = None
+) -> bool:
+    """角色現在能不能呼叫這個工具（``bare`` 是 MCP 的裸工具名）；跳卡前與核准那一刻共用（C4）."""
+    if server:
+        return permission_service.is_mcp_tool_allowed(server, bare or name, identity)
+    return permission_service.resolve_grants(identity.agent_role).tools.allows(name)
 
 
 @dataclass(frozen=True)
@@ -370,6 +428,26 @@ class _Clearance:
     approved_by: str | None = None
     escalated_reason: str | None = None  # 審查員轉人時的理由（ADR-0318）
     resolution: ApprovalResolution | None = None  # 人按卡片的解算（預覽決定要看誰決定的）
+    ask_in_helper: str | None = None  # 本機指令要人在小幫手的視窗按：為什麼（代碼）
+    # 這次放行用的是在場的審查標準（送審時有人在場、審查員放行）；執行前已降級的就不跑
+    reviewed_attended: bool = False
+    # 照哪一張離開許可、主人哪一次離開審完放行的（ADR-0374）：終端只在兩個都一樣時跑
+    away_permit_id: tuple[str, int] | None = None
+
+
+def _readonly_level(call: _ApprovalCall, clearance: _Clearance) -> object:
+    """靠政策免審放行的只看不改指令記下的模式（ADR-0371）；不是的、人按過核准卡的回 None."""
+    by_policy = call.is_terminal and not clearance.hitl_preapproved
+    return call.decision.metadata.get(READONLY_COMMAND_REASON) if by_policy else None
+
+
+def _note_readonly_auto_allow(call: _ApprovalCall, clearance: _Clearance) -> None:
+    """Auto 下只看不改、沒問審查員就放行的終端指令記一次（ADR-0371）.
+
+    hook 要人確認而跳了卡的算卡，不算這個。
+    """
+    if _readonly_level(call, clearance) == "Auto":
+        approval_stats.record_auto_allow(call.name, "readonly_command", skip=skip_for(call.ctx))
 
 
 def _subagent_commands(ctx: dict[str, Any]) -> bool:
@@ -421,15 +499,79 @@ def _clear_consecutive_blocks(
         cell.human_approved()
 
 
+async def _prepared_by_class(
+    execution_class: ToolExecutionClass, name: str, args: dict[str, Any], ctx: Any, model: Any,
+    verb_param: str | None,
+) -> LocalCall | str | None:
+    """政策之前照執行類別先看一次：要擋的回錯誤文字，其他工具回 None.
+
+    ``verb_param`` 是動詞所在的參數名；給了就要是文字，終端看的是 ``command``。
+    在使用者電腦上跑的（ADR-0353 PR 6a）在這裡核對好，之後每一關看的都是這一份。
+    """
+    if execution_class == ToolExecutionClass.MISMATCH:
+        return tool_errors.build_tool_error(
+            tool_errors.PERMISSION_DENIED,
+            "Registered handler does not match its trusted execution classification.",
+            suggestion="Report the registration mismatch; do not retry this call.",
+            denied_tool=name,
+            reason="execution_classification_mismatch",
+        )
+    text_param = "command" if execution_class == ToolExecutionClass.TERMINAL else verb_param
+    # 政策、審查員、hook 與審批卡看的都是文字（ADR-0254 2026-12-23 修訂）
+    if text_param and not isinstance(args.get(text_param, ""), str):
+        return tool_errors.build_tool_error(
+            tool_errors.VALIDATION_ERROR,
+            f"{name} was not run: {text_param} must be one text string.",
+            suggestion=f"Call it again with {text_param} as a single string.",
+            param=text_param,
+        )
+    if execution_class != ToolExecutionClass.LOCAL:
+        return None
+    try:
+        return await prepare_local_call(args, ctx, ctx.get("session_id"), model=model)
+    except Exception:
+        logger.exception("A local command could not be checked, so it does not run")
+        return NOT_CHECKED
+
+
+def _human_only_suggestion(call: _ApprovalCall) -> str:
+    """只有人能核准、又沒有人在場時的建議：預設不要重試、不要繞過.
+
+    照離開許可、看不懂的動態 shell 換個寫法就能送審（ADR-0374 D4c），先說怎麼換；底線與黑名單
+    （看得懂、用變數拼出來的也是）換了一樣不行，照舊不說；hook 要人確認時也是.
+    """
+    blocked = blocked_call_suggestion(call.ctx)
+    kind = human_only_detail(call.decision.metadata)
+    reviewable = call.isolation.away and autonomy_service.relaxations().dynamic_shell_review
+    if call.pre_hooks.ask or not reviewable or kind not in get_args(DynamicShellKind):
+        return blocked
+    if call.policy_context is None or plain_forms(call.policy_context.resource) is not None:
+        return blocked
+    return (
+        "If it can be written so the reviewer can read it (> only to a relative path in the "
+        "project, only variables set in the same command; see the tool description), call it "
+        f"again that way. Otherwise: {blocked}"
+    )
+
+
 def _unattended_denial(
     call: _ApprovalCall, review: ReviewOutcome | None, *, human_only: bool
 ) -> str | None:
-    """要人核准、但沒人在場時的拒絕文字；回 None＝終端走 terminal.py 的遺留通道照跑。"""
+    """要人核准、但沒人在場時的拒絕文字；回 None＝終端走 terminal.py 的遺留通道照跑。
+
+    這一輪超過 1 小時沒操作（ADR-0366）放在最前面：模型看得到原因，終端也不落到遺留通道。照離開許可
+    審過的（ADR-0374）說真正的原因。
+    專用空間降級後改判的 HUMAN_ONLY 也走這裡，所以排在底線那一關之前（碰到底線的也說降級，
+    結果一樣是拒絕，統計照舊記原本的原因碼）。
+    """
     name, ctx = call.name, call.ctx
+    lapsed = turn_lapsed(ctx, get_current_epoch())
+    if lapsed and call.isolation.away is None:
+        return approval_flow.presence_lapsed_error(name, ctx)
     if human_only:
         # H1 錨（headless fail-closed）：HUMAN_ONLY 連終端也直接拒絕
         return approval_flow.human_only_unavailable_error(
-            name, call.decision.reason, suggestion=blocked_call_suggestion(ctx)
+            name, call.decision.reason, suggestion=_human_only_suggestion(call)
         )
     if call.pre_hooks.ask:
         # hook 要求人核准：無人在場一律拒絕，終端也不落到遺留通道（ADR-0292）
@@ -452,7 +594,15 @@ def _unattended_denial(
             denied_tool=name,
             reason="approval_required",
         )
-    return None
+    return approval_flow.presence_lapsed_error(name, ctx) if lapsed else None
+
+
+async def _note_waiting(
+    call: _ApprovalCall, code: WaitingReason | Callable[[], WaitingReason | None] | None
+) -> None:
+    """已經拒絕之後記進「等你回來」清單（ADR-0374）；MCP 只記名稱，不看參數."""
+    args = None if call.hook_call.mcp_server else call.args
+    await waiting_list.note(call.ctx, tool=call.name, code=code, args=args)
 
 
 async def _report_review_usage(call: _ApprovalCall, usage: ReviewUsage) -> None:
@@ -526,6 +676,7 @@ def _card_stats(
         surface="tool",
         skip=skip_for(call.ctx),
         review_code=normalize_review_code(review.code) if review is not None else None,
+        detail=human_only_detail(call.decision.metadata) if human_only else None,
     )
 
 
@@ -601,11 +752,17 @@ class ToolExecutor:
             reason="not_advertised",
         )
 
+    def _server_config(self, server: str | None) -> Any:
+        """這台 MCP 現在的設定；不是 MCP 或沒有這台是 None."""
+        registry = getattr(self.protocol_manager, "registry", None)
+        return registry.get_server(server) if server and registry is not None else None
+
     def _user_scope_denial(self, name: str, ctx: dict[str, Any], server: str | None) -> str | None:
         """使用者各自授權的 MCP 只給人在場、和靈魂的前景對話（ToolLayer 之外的第二層防線）."""
-        registry = getattr(self.protocol_manager, "registry", None)
-        config = registry.get_server(server) if server and registry is not None else None
-        if getattr(config, "auth_mode", None) != "oauth_user" or user_scoped_mcp_allowed(ctx):
+        config = self._server_config(server)
+        if getattr(config, "auth_mode", None) != "oauth_user" or user_scoped_mcp_allowed(
+            ctx, now=get_current_epoch()
+        ):
             return None
         return tool_errors.build_tool_error(
             tool_errors.PERMISSION_DENIED,
@@ -613,8 +770,16 @@ class ToolExecutor:
             "conversation with a soul while the user is present.",
             suggestion="Do not retry this tool in this run.",
             denied_tool=name,
-            reason="user_scoped_mcp_unavailable",
+            reason=USER_SCOPED_MCP_UNAVAILABLE,
         )
+
+    def _system_settings_denial(
+        self, name: str, args: dict[str, Any], identity: AgentIdentity
+    ) -> str | None:
+        """寫進全系統設定的內建工具看主人是誰；擋下時不跳卡、不送審（ADR-0377 決定 14）."""
+        if name not in self.tool_registry or not writes_system_settings(name, args):
+            return None
+        return system_tool_refusal(identity)
 
     async def _await_human_approval(
         self,
@@ -637,6 +802,9 @@ class ToolExecutor:
         card_fields: tuple[str, ...] | None = None,
         card_reserved: frozenset[str] = approval_flow.NATIVE_CARD_RESERVED,
         on_card_truncated: Callable[[bool], None] | None = None,
+        lapsed: Callable[[], bool] | None = None,
+        waits_for_owner: bool = False,
+        recheck: Callable[[], Awaitable[str | None]] | None = None,
     ) -> str:
         """統一審批 broker（H2）：委派 ``approval_flow.await_human_approval``。
 
@@ -666,20 +834,72 @@ class ToolExecutor:
             card_fields=card_fields,
             card_reserved=card_reserved,
             on_card_truncated=on_card_truncated,
+            lapsed=lapsed,
+            waits_for_owner=waits_for_owner,
+            recheck=recheck,
         )
+
+    async def _card_target(self, call: _ApprovalCall) -> tuple[object, object]:
+        """卡片講的專案（含資料夾）與那一台 MCP 的設定：送審前讀一次，核准那一刻再比（C4）."""
+        project = await approval_flow.card_project(call.ctx, call.session_id)
+        return project, self._server_config(call.hook_call.mcp_server)
+
+    async def _card_recheck(self, call: _ApprovalCall, target: object) -> str | None:
+        """核准那一刻重算（C4）：專案與 MCP 沒換、角色還有授權，再重記帳本、重跑政策.
+
+        政策（底線、黑名單、隔離）只看變嚴：變成拒絕、或新變成「只有人能核准」就作廢。
+        只換會隨時間變的兩個隔離欄位，在場與模式照政策時（請求者本人按核准會先重新計時；
+        到點的情況在核准判斷的第一步處理）。
+        """
+        now = await self._card_target(call)
+        if now[0] is approval_flow.PROJECT_UNREAD or now != target:
+            return "project or MCP server"
+        server, bare = call.hook_call.mcp_server, call.hook_call.mcp_tool
+        if not _role_allows(call.identity, call.name, server, bare):
+            return "role"
+        level = await policy_level(  # 同時重記帳本：卡片的隔離紀錄、執行時的 grant 都是新的
+            call.identity, call.ctx, call.session_id, call.call_id,
+            tool=call.name, args=call.args, builtin=call.builtin,
+        )
+        if call.policy_context is None:
+            return "policy_missing"
+        changed = {"isolation": level.level, "isolation_refused": level.refused_reason}
+        environment = {**call.policy_context.environment, **changed}
+        decision = permission_service.evaluate_policy(
+            call.policy_context.model_copy(update={"environment": environment})
+        )
+        if decision.effect == "DENY":
+            return "policy_deny"
+        if decision.effect == "HUMAN_ONLY" and call.decision.effect != "HUMAN_ONLY":
+            return "human_only"
+        return None
 
     async def _clear_unless_stopped(self, call: _ApprovalCall) -> _Clearance:
         """核准段放行之後再看一次停止：還沒開始的工具不開始（ADR-0318 2026-12-16 修訂）。
 
         不管是誰放行的（審查員、人、YOLO）；之後到交給工具之間只剩參數檢查與查專案。
+        用在場的審查標準放行的呼叫（終端、git 寫入、派子代理等都算），到這裡已降級的也不跑
+        （ADR-0366）；靠「有人在場」才免審的只看不改指令也一樣（ADR-0371）。用沒人在場的標準審的
+        （心跳、``headless_terminal``）不受影響。
         """
         clearance = await self._clear_for_execution(call)
-        if clearance.blocked is not None or not own_turn_over(call.ctx):
+        if clearance.blocked is not None:
             return clearance
-        stopped = approval_flow.turn_stopped_error(
-            call.name, suggestion=_review_denied_suggestion(call.ctx)
+        if own_turn_over(call.ctx):  # 停止優先：和卡片收回同一個順序（ADR-0292）
+            stopped = approval_flow.turn_stopped_error(
+                call.name, suggestion=_review_denied_suggestion(call.ctx)
+            )
+            return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
+        attended_basis = (
+            clearance.reviewed_attended or _readonly_level(call, clearance) in AUTO_MODES
         )
-        return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
+        if attended_basis and turn_lapsed(call.ctx, get_current_epoch()):
+            lapsed = approval_flow.presence_lapsed_error(call.name, call.ctx)
+            blocked = await _emit_held(call, lapsed, PRESENCE_LAPSED)
+            await _note_waiting(call, PRESENCE_LAPSED)
+            return _Clearance(blocked=blocked)
+        _note_readonly_auto_allow(call, clearance)
+        return clearance
 
     async def _clear_for_execution(self, call: _ApprovalCall) -> _Clearance:
         """政策、hook 與預覽之後，決定這次呼叫能不能跑（審查員、審批卡、沒人在場的拒絕）。
@@ -710,7 +930,11 @@ class ToolExecutor:
                 and call.execution_class != ToolExecutionClass.SELF_APPROVING
             )
         )
-        interactive = is_human_present(call.ctx)
+        # 有人在場而且沒降級（ADR-0366）：降級後照沒人在場的規則
+        interactive = attended_now(call.ctx, get_current_epoch())
+        away = None if interactive else call.isolation.away  # 剛好回來就照在場的標準，不用許可
+        may_ask = interactive and (needs_human or decision.effect == "REVIEW")
+        target = await self._card_target(call) if may_ask else None
         review: ReviewOutcome | None = None
         escalated_reason: str | None = None  # 審查員轉人時的理由（ADR-0318）
         denied_text: str | None = None
@@ -736,6 +960,13 @@ class ToolExecutor:
         # ADR-0292：PermissionRequest hook——要跳卡之前（無人在場沒有卡，也不問 hook）。只能拒絕。
         if needs_human and interactive and denied_text is None:
             denied_text = await run_permission_request_hooks(call.ctx, call.hook_call)
+        if needs_human and denied_text is None and call.local and call.local.command:
+            # 不建立審批卡：網頁的核准對使用者電腦上的指令一律無效（ADR-0353、禁令 64 ②）。
+            # 看輸出、停止不是指令：hook 要人確認時照一般跳卡
+            return _Clearance(
+                escalated_reason=escalated_reason,
+                ask_in_helper=why_ask(decision, hook=pre_hooks.ask, reviewed=review is not None),
+            )
         if needs_human and denied_text is None:
             if interactive:
                 return await self._ask_human(
@@ -744,14 +975,24 @@ class ToolExecutor:
                     review=review,
                     approved_by=approved_by,
                     escalated_reason=escalated_reason,
+                    target=target,
                 )
             denied_text = _unattended_denial(call, review, human_only=human_only)
         if denied_text is not None:
             blocked = await _emit_held(
                 call, denied_text, review.code if review is not None else decision.reason
             )
+            await _note_waiting(
+                call,
+                lambda: waiting_list.waiting_reason(decision, hook=pre_hooks.ask, review=review),
+            )
             return _Clearance(blocked=blocked)
-        return _Clearance(approved_by=approved_by, escalated_reason=escalated_reason)
+        return _Clearance(
+            approved_by=approved_by,
+            escalated_reason=escalated_reason,
+            reviewed_attended=interactive and review is not None,
+            away_permit_id=(away.permit_id, away.absence) if away and approved_by else None,
+        )
 
     async def _run_auto_review(self, call: _ApprovalCall, interactive: bool) -> ReviewOutcome:
         """REVIEW 送 Auto 審查員；``interactive`` 由呼叫端在送審前算好（只算一次）。
@@ -759,11 +1000,26 @@ class ToolExecutor:
         窄開關打開的子代理（ADR-0333）：指令照樣送審（不看全域 ``headless_terminal``），費用記在
         派它的靈魂身上。擋下次數算在哪一格見 ``auto_reviewer.breaker_cell_for``（ADR-0354：
         子代理算在派它那一輪的另一格）；同一格前面還有審查在問時，先送一個等待審查的狀態。
-        能不能用新標準（預設放行、有風險才轉人）只在這裡問一次 ``attended_review``。
+        能不能用新標準（預設放行、有風險才轉人）只在這裡問一次 ``attended_review``；照離開許可審的
+        （ADR-0374）一律用平常的標準，不問。
         """
         args, session_id = call.args, call.session_id
+        # 在使用者電腦上跑的指令有自己的標準，看的是核對過的那一份（ADR-0353）
+        local = call.local.command if call.local is not None else None
+        is_local = local is not None
+        if local is not None:
+            args = local.shown()
+        away, ctx = None if interactive else call.isolation.away, call.ctx
+        user_intent, refused = ctx.get("user_intent"), False
+        if away:  # 離開之前在這一輪裡說的也要看得到，標準不變（ADR-0374）
+            said, refused = said_this_turn(session_id, ctx.get(TURN_STREAM_ID))
+            user_intent = away_permit_intent(away.goal, user_intent, said)
         facts = ActionFacts(call.name, args, builtin=call.builtin, terminal=call.is_terminal)
-        attended = await attended_context_for(call.ctx, facts, session_id)
+        attended = (
+            None
+            if is_local or away
+            else await attended_context_for(call.ctx, facts, session_id, now=get_current_epoch())
+        )
         cell = breaker_cell_for(call.ctx, unattended_breakers)
         if cell is not None and cell.lock.locked():
             await call.queue.put({"type": "touka_status", "status": f"waiting_review: {call.name}"})
@@ -776,16 +1032,21 @@ class ToolExecutor:
                 # 和 terminal._execute_core 共用：非 Windows 一律 bash
                 shell_kind=effective_shell(args.get("env")) if call.is_terminal else None,
                 human_present=interactive,
-                user_intent=call.ctx.get("user_intent"),
+                user_intent=user_intent,
                 session_id=session_id,
                 breaker=cell,
                 stopped=lambda: review_should_stop(call.ctx),
                 isolation=reviewer_level(call.name, call.isolation, builtin=call.builtin),
                 subagent_command=call.is_terminal and _subagent_commands(call.ctx),
+                away_permit_command=away is not None,
+                refused_this_turn=refused,
+                take_reset=lambda: away is not None and take_breaker_reset(ctx),
                 # E3：這一輪的專案（ctx 優先，子代理的 session_id 是 None；不看模型參數）；
                 # 讀不到時丟例外、由審查員轉人，不當成沒有專案
                 project_lookup=lambda: session_project_id_strict(call.ctx, session_id),
                 attended_context=attended,
+                is_local=is_local,
+                local=local.review if local is not None else None,
                 taken_back=lambda: words_taken_back(call.ctx, session_id),
             ),
         )
@@ -798,6 +1059,7 @@ class ToolExecutor:
         review: ReviewOutcome | None,
         approved_by: str | None,
         escalated_reason: str | None,
+        target: object,
     ) -> _Clearance:
         """跳審批卡等人決定；沒核准時送錯誤事件與結束記號（不送小提示）再發 PermissionDenied。"""
         name, args, ctx = call.name, call.args, call.ctx
@@ -827,6 +1089,10 @@ class ToolExecutor:
             card_fields=call.card_fields,
             card_reserved=call.card_reserved,
             on_card_truncated=card_truncated.append,
+            lapsed=lambda: turn_lapsed(ctx, get_current_epoch()),
+            # 小幫手的清單號碼 9 分鐘就過期（ADR-0317）：等更久的核准不算數，照舊逾時
+            waits_for_owner=call.preview is None and approval_flow.card_waits_for_owner(ctx),
+            recheck=lambda: self._card_recheck(call, target),
         )
         resolution = resolutions[-1] if resolutions else None
         if verdict == "approved":
@@ -838,8 +1104,11 @@ class ToolExecutor:
                 escalated_reason=escalated_reason,
                 resolution=resolution,
             )
-        result_text = approval_flow.approval_denied_error(
-            name, verdict, review_reason=escalated_reason
+        lapsed = verdict == approval_flow.PRESENCE_LAPSED_VERDICT
+        result_text = (
+            approval_flow.presence_lapsed_error(name, ctx)
+            if lapsed
+            else approval_flow.approval_denied_error(name, verdict, review_reason=escalated_reason)
         )
         logger.warning("🖐️ HITL %s: %s -> %s", verdict, call.identity.agent_id, name)
         await call.queue.put(
@@ -860,6 +1129,7 @@ class ToolExecutor:
         if verdict == "cancelled" and closer == approval_flow.STOPPED_RESOLVER:
             denied_reason = STOPPED_REASON
         notify_permission_denied(ctx, call.hook_call, denied_reason)
+        await _note_waiting(call, PRESENCE_LAPSED if lapsed else None)
         return _Clearance(blocked=result_text)
 
     async def execute_to_queue(
@@ -873,6 +1143,8 @@ class ToolExecutor:
         actually_used_tools: set[str] | None = None,
         *,
         for_model: bool = False,
+        images: ToolImages | None = None,
+        notices: list[str] | None = None,
     ) -> str:
         """執行工具並推送到隊列.
 
@@ -888,14 +1160,17 @@ class ToolExecutor:
             call_id: 調用 ID.
             actually_used_tools: 工具追蹤.
             for_model: 回傳給模型迴圈時為 True（太長的輸出只截這一份）.
+            images: 收圖盒；工具帶回的圖放進去，文字結果裡只有一行.
+            notices: 接上的背景指令通知也放一份進去；這個結果被清掉時留著（ADR-0368）.
 
         Returns:
             str: 最終回傳文字.
         """
         record_tool_usage(actually_used_tools, name, args)
+        bind_turn_spend(ctx)  # 審查員、互審、評分的花費記進這一輪（ADR-0372）
         model_text: str | None = None  # for_model 時給模型的那一份
 
-        call_id = call_id or _fallback_call_id()
+        call_id = call_id or fallback_call_id()
 
         # 提取身分實體 (Identity SSOT)
         identity: AgentIdentity | None = ctx.get("identity")
@@ -933,9 +1208,7 @@ class ToolExecutor:
         else:
             handler_source, resolved_handler = None, None
         is_native = handler_source in {"builtin", "memory"}
-        if is_native and not permission_service.resolve_grants(identity.agent_role).tools.allows(
-            name
-        ):
+        if is_native and not _role_allows(identity, name):
             result_text = tool_errors.build_tool_error(
                 tool_errors.PERMISSION_DENIED,
                 "Native tool is not granted to the verified role.",
@@ -977,7 +1250,7 @@ class ToolExecutor:
             )
             if self._enforce_advertised
             else None
-        )
+        ) or self._system_settings_denial(name, args, identity)
         if offer_denial is not None:
             await queue.put(
                 ToolCallEvent(
@@ -990,6 +1263,7 @@ class ToolExecutor:
                 ).to_result_sse()
             )
             await queue.put(None)
+            await waiting_list.note_early_refusal(ctx, name, args, offer_denial)
             return offer_denial
 
         # vault-jailed MCP（如 docgen）：不再交出任何根，工具在這裡就以固定原因拒絕、不送出；
@@ -1002,7 +1276,8 @@ class ToolExecutor:
                     tool_errors.PERMISSION_DENIED,
                     str(refused),
                     suggestion="Do not retry this tool; tell the user it is switched off for now. "
-                    'Plain-text files can be read with the read tool (scope "personal").',
+                    'Plain-text files, PDFs and images can be read with the read tool '
+                    '(scope "personal").',
                     denied_tool=name,
                     reason=refused.reason,
                 )
@@ -1023,8 +1298,8 @@ class ToolExecutor:
         # Gate 2a（ADR-0195 軸 B）：MCP 工具面 RBAC。模型迴圈裡廣告面（這一輪的清單）也是
         # 執行條件（上面的核對），但列出不等於有權限：角色授權仍在這裡獨立核對，執行面
         # 才是執法。
-        mcp_rbac_denied = bool(mcp_server) and not permission_service.is_mcp_tool_allowed(
-            mcp_server, mcp_tool_name or name, identity
+        mcp_rbac_denied = bool(mcp_server) and not _role_allows(
+            identity, name, mcp_server, mcp_tool_name
         )
 
         execution_class = (
@@ -1032,35 +1307,29 @@ class ToolExecutor:
             if handler_source == "builtin"
             else ToolExecutionClass.ORDINARY
         )
-        if execution_class == ToolExecutionClass.MISMATCH:
-            result_text = tool_errors.build_tool_error(
-                tool_errors.PERMISSION_DENIED,
-                "Registered handler does not match its trusted execution classification.",
-                suggestion="Report the registration mismatch; do not retry this call.",
-                denied_tool=name,
-                reason="execution_classification_mismatch",
-            )
+        action_param = permission_service.get_tool_action_param(name)
+        named = action_param or ("action" if name in ACTION_NOT_IN_POLICY else None)
+        verb_param = named if is_native else None
+        prepared = await _prepared_by_class(execution_class, name, args, ctx, model, verb_param)
+        if isinstance(prepared, str):
             await queue.put(
                 ToolCallEvent(
                     call_id=call_id,
                     tool_name=name,
                     arguments={},
                     status="error",
-                    error_class=tool_errors.PERMISSION_DENIED,
-                    result_text=result_text,
+                    error_class=tool_errors.extract_error_class(prepared),
+                    result_text=prepared,
                 ).to_result_sse()
             )
             await queue.put(None)
-            return result_text
+            await waiting_list.note_early_refusal(ctx, name, args, prepared)
+            return prepared
+        local: LocalCall | None = prepared
         is_terminal = execution_class == ToolExecutionClass.TERMINAL
 
         # 構建 PaC 上下文（聚合工具抽動詞進 tool_action——審計只記動詞、不記整包 args）
-        action_param = permission_service.get_tool_action_param(name)
         policy_action = args.get(action_param) if action_param else None
-        if is_native and name in PUBLIC_TOOL_CONTRACTS and not isinstance(policy_action, str):
-            # Malformed model actions use the existing conservative unknown risk;
-            # the public validator then returns a sanitized validation error.
-            policy_action = None
         # 隔離層級只由身分、ctx／session 的專案與 monitor 決定（args 只用來算同意 subject）
         isolation = await policy_level(
             identity,
@@ -1071,29 +1340,41 @@ class ToolExecutor:
             args=args,
             builtin=handler_source == "builtin",
         )
+        # 「在場」看最後一次操作（ADR-0366）：降級後 YOLO 封頂成 Auto，在場的判斷照沒人在場
+        now = get_current_epoch()
+        level = effective_auth_level(ctx, now)
         policy_context = PolicyContext(
             actor=identity,
             resource=args.get("command", name) if is_terminal else name,
             action="terminal_execute" if is_terminal else "tool_call",
             environment={
-                "auth_level": ctx.get("auth_level", "Manual"),
+                "auth_level": level,
                 "session_id": session_id,
                 "mcp_server": mcp_server,
+                "tool": name,
                 "tool_action": policy_action,
                 "floor_action": floor_tool_action(name, args),  # F5 動詞，不看設定檔
                 "isolation": isolation.level,
                 "isolation_refused": isolation.refused_reason,  # 專用空間（ADR-0332）
-                "human_present": is_human_present(ctx),
+                "human_present": attended_now(ctx, now),
                 "read_only_run": bool(ctx.get("subagent_read_only")),
-                # 子代理的指令（ADR-0333）：窄開關與派它的那一輪還在不在
+                # 子代理的指令（ADR-0333）：窄開關與派它的那一輪還在不在、有沒有降級
                 "subagent_run": ctx.get("subagent_run") is True,
                 "subagent_project_commands": ctx.get(SUBAGENT_PROJECT_COMMANDS) is True,
                 "parent_turn_active": parent_turn_active(ctx),
+                "parent_present": not presence_lapsed(ctx, now),
                 # Manual 下不跳卡的內部記帳（ADR-0354）：有人在場的聊天那一輪、只改自己的清單
                 "attended_turn": attended_turn(ctx),
+                # C 段的放寬（ADR-0371、ADR-0375）：可以放寬的這一輪與各自的開關（只由伺服器算）
+                RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
+                AWAY_PERMIT_COMMAND: isolation.away is not None,  # 這一條照離開許可（ADR-0374）
+                READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+                DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },
         )
+
+        policy_context = local.seen_by_policy(policy_context) if local else policy_context
 
         # 執行策略評估
         decision = permission_service.evaluate_policy(policy_context)
@@ -1242,6 +1523,8 @@ class ToolExecutor:
                 builtin=handler_source == "builtin",
                 card_fields=_card_fields(name, advertised, mcp_server, mcp_tool_name),
                 card_reserved=_card_reserved(mcp_server),
+                local=local,
+                policy_context=policy_context,
             )
         )
         if clearance.blocked is not None:
@@ -1250,6 +1533,12 @@ class ToolExecutor:
         card_complete = clearance.card_complete
         approved_by = clearance.approved_by
         escalated_reason = clearance.escalated_reason
+        local = local and local.cleared(
+            clearance.ask_in_helper,
+            approved_by,
+            escalated_reason,
+            allowed=decision.effect == "ALLOW",
+        )
 
         # ADR-0317：誰決定的只看這裡的可信值；回 None 的工具不送決定，小幫手改跳視窗
         if preview is not None:
@@ -1258,7 +1547,7 @@ class ToolExecutor:
                 hitl_preapproved=hitl_preapproved,
                 resolution=clearance.resolution,
                 approved_by=approved_by,
-                auth_level=ctx.get("auth_level", "Manual"),
+                auth_level=level,
             )
 
         # Validate only selected native public calls after policy/approval, before
@@ -1303,6 +1592,9 @@ class ToolExecutor:
             # 專案只來自系統（ctx 或 session 綁定的專案），不收模型在參數裡填的編號
             # （ADR-0304）；注入的 project_id 在 call_kwargs 裡蓋過 args
             project_id = await session_project_id(ctx, session_id)
+            # 核准可能等了很久：執行用的模式與在場重新算（ADR-0366）
+            now = get_current_epoch()
+            level = effective_auth_level(ctx, now)
 
             async def _emit_event(event: dict[str, Any]) -> None:
                 """供工具把結構化事件（tool_stream / 進度）推到本次 SSE 佇列。"""
@@ -1315,18 +1607,21 @@ class ToolExecutor:
                 project_id=project_id,
                 model=model,
                 is_toukasoul=is_toukasoul,
-                auth_level=ctx.get("auth_level", "Manual"),
+                auth_level=level,
                 # H2：統一 broker 已核准（互動會話 CONFIRM）——終端據此跳過自帶
                 # 審批（遺留 ToukaUI 通道）；其他工具照例忽略本 kwarg。request_review
                 # 不採用：verification_cmd 逐條跳卡（B2，approval_flow.CommandApprover）。
                 hitl_preapproved=hitl_preapproved,
                 # U2c-3：Auto 審查員放行 REVIEW 的可信標記（模型自帶的同名參數會被覆寫）
                 approved_by=approved_by,
+                away_permit_id=clearance.away_permit_id,
                 # ADR-0317：核准前的預覽與誰決定的（同上，模型送不進來）
                 tool_preview=preview,
+                local_call=local,
+                tool_images=images,
                 # ADR-0148：本 run 是否為互動會話（有人在場可回答審批）——自帶審批
                 # 的工具（request_skill_install）據此決定 headless fail-closed。
-                interactive=is_human_present(ctx),
+                interactive=attended_now(ctx, now),
                 # P2b/P2d：可選的事件 emit 通道（工具以 **kwargs 取用、不需要者忽略）
                 emit_event=_emit_event,
                 call_id=call_id,
@@ -1354,13 +1649,14 @@ class ToolExecutor:
                     # 補 agent_id 只放在送出去的複本：args 和寫回歷史的那份呼叫可能是同一個
                     # dict（Claude、Gemini），改它的話下一輪模型看到自己的呼叫多一個欄位
                     mcp_args = {**args, "agent_id": identity.agent_id}
-                    human_present = is_human_present(ctx)
+                    human_present = attended_now(ctx, now)
                     mcp_request_context = build_mcp_request_context(
                         ctx,
                         identity,
                         request_id=request_id,
                         installation_id=server_id,
                         policy_context=policy_context,
+                        auth_level=level,
                         # U2c-7：只有人類卡片核准、且卡上參數沒被截斷；審查員與 YOLO 放行不帶
                         human_approved=hitl_preapproved and card_complete,
                     )
@@ -1465,7 +1761,7 @@ class ToolExecutor:
                                 kind=McpErrorKind.TOOL_RESULT,
                             )
                         else:
-                            result_text = _render_mcp_complete(res_data)
+                            result_text = _render_mcp_complete(res_data, images)
                 else:
                     ran_tool = False
                     result_text = _unknown_tool_error(name)
@@ -1519,13 +1815,22 @@ class ToolExecutor:
                 reviewer=approved_by == APPROVED_BY_AUTO_REVIEWER,
                 review_reason=escalated_reason,
             )
+            # 靈魂第一次碰到的子資料夾：它的 AGENTS.md 接在截短之後（ADR-0363 PR 4）
+            rules = await rules_for_call(ctx, name, args, project_id, worked=is_success)
             if for_model:
-                model_text = attach_to_tool_result(
-                    approval_flow.with_approval_note(cap_tool_result(result_text), note),
-                    hook_outputs,
+                model_text = attach_rules(
+                    attach_to_tool_result(
+                        approval_flow.with_approval_note(cap_tool_result(result_text), note),
+                        hook_outputs,
+                    ),
+                    rules,
                 )
-            result_text = attach_to_tool_result(
-                approval_flow.with_approval_note(result_text, note), hook_outputs
+                result_text = cap_for_screen(name, result_text)
+            result_text = attach_rules(
+                attach_to_tool_result(
+                    approval_flow.with_approval_note(result_text, note), hook_outputs
+                ),
+                rules,
             )
 
             # 2. 發送 tool_result 事件（封套 SSOT：success/error 投影 ＋ additive
@@ -1590,4 +1895,10 @@ class ToolExecutor:
         finally:
             await queue.put(None)
 
-        return result_text if model_text is None else model_text
+        # 背景指令結束的通知只接在真的回給模型的那一份（ADR-0365）：取走與回傳之間沒有 await；
+        # 接上的那一段也交給呼叫端，這個結果被清掉時留著（ADR-0368）
+        return (
+            result_text
+            if model_text is None
+            else take_and_attach(model_text, identity, ctx, session_id, notices)
+        )

@@ -1,5 +1,7 @@
 # ADR-0054: Frontend TypeScript Type Check Guard
 
+> 修訂（2026-12-24）：`guard:typecheck` 在產品專案（`tsconfig.guard.json`）之後再跑一次 `npx tsc --noEmit`，涵蓋全部測試檔與瀏覽器測試；本文「排除測試」只適用第一段。`tests/lint/test_ci_pr_checks.py` 固定這兩段與 CI 的執行位置。取代 ADR-0056 決策 2 的測試。
+
 **狀態**：✅ 已接受  
 **日期**：2026-05-29  
 **影響範圍**：ToukaChat、scripts/guard_all.py  

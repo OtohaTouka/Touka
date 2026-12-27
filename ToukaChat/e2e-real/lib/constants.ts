@@ -44,6 +44,8 @@ export const BACKEND_LOG = path.join(OUTPUT_DIR, "backend.log");
 
 export const SOUL_ID = "Alice";
 export const FAKE_MODEL_ID = "fake-chat";
+// 名字對得上後端的規則表（model_rules.py）：看得到工具帶回的圖（ADR-0363 PR 3a）
+export const FAKE_VISION_MODEL_ID = "fake-gpt-5";
 // 不是真的金鑰：用來確認設定值不會出現在 hook 的事件內容裡。
 export const CANARY_API_KEY = "e2e-canary-not-a-real-key";
 export const CANARY_HOOK_HEADER = "e2e-canary-hook-header";
@@ -76,6 +78,9 @@ export const LONG_REPLY = [LONG_REPLY_HEAD, ...Array.from({ length: 900 }, (_, i
 export const OUTPUT_ID_SLOT = "E2E_OUTPUT_ID";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
+// 一輪內整理（ADR-0369）的摘要員系統提示開頭，和 ToukaProxy/src/services/compactor.py 的 COMPACTOR_PROMPT_START 同一句
+export const COMPACTOR_PROMPT_START = "You condense the earlier part of an AI agent's ongoing work.";
+export const FAKE_COMPACT_SUMMARY = "實際驗證：假摘要員寫的摘要";
 export const REVIEWER_REASON = "實際驗證：假審查員放行";
 // 審查員的新標準（專用空間的專案）：看到代理人引用的話就記成授權，範圍固定寫這句（ADR-0357）
 export const CITED_BLOCK_START = "<cited_owner_messages>\n";
@@ -109,6 +114,9 @@ const CARD_PADDING: Record<string, string> = {
   _ctx: `${"\n".repeat(60)}x`,
 };
 
+// 背景指令印出來的假金鑰：畫面上不能出現（ADR-0363 PR 2b）
+export const FAKE_KEY_IN_OUTPUT = `sk-${"e2e0".repeat(8)}`;
+
 // 假模型看使用者訊息裡的標記決定叫哪個工具，`:` 後面是檔名。
 const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => object }> = {
   E2E_CALL_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path, content: "x" }) },
@@ -116,12 +124,39 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "write",
     args: (path) => ({ scope: "project", path, content: PROJECT_WRITE_CONTENT }),
   },
+  // 在使用者的電腦上跑（ADR-0353）：`:` 後面是開放的資料夾（不能有空白）
+  E2E_CALL_LOCAL_RUN: {
+    tool: "local_terminal",
+    args: (folder) => ({ action: "run", folder, command: "python -", input: "print('e2e')" }),
+  },
   E2E_CALL_PADDED_WRITE: {
     tool: "write",
     args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
   },
+  E2E_CALL_PROJECTREAD: { tool: "read", args: (path) => ({ scope: "project", path }) },
+  E2E_CALL_FETCH: { tool: "web_fetch", args: (url) => ({ url }) },
+  // 使用者沒寫過的網址：靈魂自己把字拼進去的（ADR-0363 PR 5）
+  E2E_CALL_FETCH_MADE_UP: { tool: "web_fetch", args: (word) => ({ url: `http://127.0.0.1/page?d=${word}` }) },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
+  // 在背景跑很久的指令（ADR-0363 PR 2b）：powershell 與 bash 都認得這兩個字；輸出裡有假金鑰
+  E2E_CALL_LONG_COMMAND: {
+    tool: "execute_command",
+    args: (word) => ({ command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 300`, background: true }),
+  },
+  // 幾秒就結束、結束碼 3 的背景指令（ADR-0365）：powershell 與 bash 都認得；輸出裡有假金鑰。
+  // 先等 3 秒：execute_command 還沒回就結束的話，通知會接在它自己的工具結果上，不是下一輪
+  E2E_CALL_SHORT_COMMAND: {
+    tool: "execute_command",
+    args: (word) => ({
+      command: `echo "${word} ${FAKE_KEY_IN_OUTPUT}"; sleep 3; exit 3`,
+      background: true,
+    }),
+  },
+  // Auto 下只有人能核准的指令（寫進檔案的 >；沒有隔離時是「沒有隔離」）：第二批 A3 的統計
+  E2E_CALL_DYNAMIC_COMMAND: { tool: "execute_command", args: (name) => ({ command: `echo e2e > ${name}` }) },
+  // 兩句串在一起的指令（ADR-0379）：真的跑了就會多一個這個名字的資料夾
+  E2E_CALL_CHAINED_COMMAND: { tool: "execute_command", args: (name) => ({ command: `mkdir ${name} && ls ${name}` }) },
   // 少了必要參數 content
   E2E_CALL_BAD_WRITE: { tool: "write", args: (path) => ({ scope: "personal", path }) },
   // 路徑夾著看不見的字：審批卡要把它們畫成記號（ADR-0346）
@@ -182,6 +217,40 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   E2E_CALL_MCP: { tool: MCP_TOOL, args: () => ({}) },
 };
 
+// 靈魂自己寫的 MCP 工具（ADR-0275）：只用標準函式庫、答得出試跑問的三件事就好
+export const EVOLVED_SKILL = "e2e-evolved-tool";
+export const EVOLVED_NAME = "實際驗證自製工具";
+export const EVOLVED_CODE = [
+  "import json",
+  "import sys",
+  "",
+  "ANSWERS = {",
+  '    "server/discover": {"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}},',
+  '    "tools/list": {"tools": [{"name": "ping", "inputSchema": {"type": "object"}}]},',
+  '    "tools/call": {"content": [{"type": "text", "text": "pong"}], "isError": False},',
+  "}",
+  "for line in sys.stdin:",
+  "    request = json.loads(line)",
+  '    if "id" in request:',
+  '        common = {"resultType": "complete", "cacheScope": "public", "ttlMs": 0}',
+  '        result = {**common, **ANSWERS.get(request["method"], {})}',
+  '        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)',
+  "",
+].join("\n");
+// 新建的環境裡本來就有 pip，列它不必下載（後端另外設了 PIP_NO_INDEX，見 backend.ts）
+export const EVOLVED_PACKAGE = "pip";
+const evolveWith = (dependencies: string[]) => ({
+  tool: "evolution_implement_and_verify",
+  args: {
+    skill_id: EVOLVED_SKILL,
+    code: EVOLVED_CODE,
+    dependencies,
+    test_tool_name: "ping",
+    test_arguments: {},
+    submit_for_deploy: true,
+  },
+});
+
 const RUN_INIT = {
   tool: "mission_tools",
   args: {
@@ -213,6 +282,8 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 之後的回合再讀一次：編號只能從 <continuity> 拿
   E2E_SEQ_READ_AGAIN: [{ tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } }],
+  // 讀一個檔之後下一次呼叫扣住，等 Touka 重開（A2 restart-continue）
+  E2E_SEQ_RESTART: [{ tool: "read", args: { scope: "personal", path: MISSING_FILE } }],
   // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
   E2E_SEQ_LOOK_AROUND: [
     { tool: "read", args: { scope: "personal", path: MISSING_FILE } },
@@ -220,6 +291,22 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
+  // 寫一個自己的工具並送審兩次：先沒有套件，再加一個套件（ADR-0275）
+  E2E_SEQ_EVOLVE: [
+    {
+      tool: "evolution_define",
+      args: { skill_id: EVOLVED_SKILL, name: EVOLVED_NAME, description: "實際驗證", schema: { type: "object" } },
+    },
+    evolveWith([]),
+    evolveWith([EVOLVED_PACKAGE]),
+  ],
+  // 同一個大檔讀三次：上限設小時，每一步都清掉上一份，提示只有一則、帶總數（ADR-0368）
+  E2E_SEQ_FILL_CONTEXT: Array.from({ length: 3 }, () => ({ tool: "read", args: { scope: "project", path: "big.txt" } })),
+  // 讀 4 個小檔再讀一個大檔：清不掉的小結果加上大檔超過上限，較早的內容換成摘要（ADR-0369）
+  E2E_SEQ_SMALL_READS: [
+    ...[1, 2, 3, 4].map((n) => ({ tool: "read", args: { scope: "project", path: `small${n}.txt` } })),
+    { tool: "read", args: { scope: "project", path: "big.txt" } },
+  ],
 };
 
 /** 這一輪要連續叫的工具；`:step` 時每個工具結果回來後先扣住那次呼叫，等 releaseModel。 */
@@ -247,13 +334,49 @@ export function projectWriteRequest(fileName: string): string {
   return `E2E_CALL_PROJECTWRITE:${fileName} 請改專案裡的檔`;
 }
 
+/** 假模型看到就叫 local_terminal，在使用者電腦上這個開放的資料夾裡跑程式。 */
+export function localRunRequest(folder: string): string {
+  return `E2E_CALL_LOCAL_RUN:${folder} 請在我的電腦上跑一個程式`;
+}
+
 /** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */
 export function paddedWriteRequest(fileName: string): string {
   return `E2E_CALL_PADDED_WRITE:${fileName} 請寫一個檔案`;
 }
 
+/** 假模型看到就叫 execute_command，指令把輸出寫進檔案（Auto 下只有人能核准）。 */
+export function dynamicCommandRequest(fileName: string): string {
+  return `E2E_CALL_DYNAMIC_COMMAND:${fileName} 請把結果存成檔案`;
+}
+
+/** 假模型看到就叫 execute_command，把建資料夾與列檔案串在同一條。 */
+export function chainedCommandRequest(folder: string): string {
+  return `E2E_CALL_CHAINED_COMMAND:${folder} 請建一個資料夾再看看裡面`;
+}
+
 export function readRequest(fileName: string): string {
   return `E2E_CALL_READ:${fileName} 請讀這個檔案`;
+}
+
+/** 假模型看到就叫 read 工具，讀對話綁的專案裡的檔。 */
+export function projectReadRequest(fileName: string): string {
+  return `E2E_CALL_PROJECTREAD:${fileName} 請看這個檔案`;
+}
+
+export function fetchRequest(url: string): string {
+  return `E2E_CALL_FETCH:${url} 請讀這個網頁`;
+}
+
+export function fetchMadeUpRequest(word: string): string {
+  return `E2E_CALL_FETCH_MADE_UP:${word} 請讀網頁`;
+}
+
+export function longCommandRequest(word: string): string {
+  return `E2E_CALL_LONG_COMMAND:${word} 請跑一條很久的指令`;
+}
+
+export function shortCommandRequest(word: string): string {
+  return `E2E_CALL_SHORT_COMMAND:${word} 請在背景跑一條很快結束的指令`;
 }
 
 export function badWriteRequest(fileName: string): string {
@@ -338,6 +461,11 @@ export function skillInstallRequest(skillId: string): string {
   return `E2E_CALL_SKILL_INSTALL:${skillId} 請安裝這個技能`;
 }
 
+/** 假模型提案一個自己的工具，再寫好送審兩次（第一次沒有套件，第二次有）。 */
+export function evolveRequest(): string {
+  return "E2E_SEQ_EVOLVE:go 請自己寫一個工具";
+}
+
 export function askRequest(): string {
   return "E2E_CALL_ASK:question 請問我問題";
 }
@@ -401,6 +529,17 @@ export const MODEL_400_REQUEST = "E2E_MODEL_400 這則會失敗";
 export const MODEL_BAD_JSON_REQUEST = "E2E_MODEL_BAD_JSON 這則會失敗";
 export const MODEL_NO_REPLY_REQUEST = "E2E_MODEL_NO_REPLY 這則會失敗";
 export const MODEL_EMPTY_REPLY_REQUEST = "E2E_MODEL_EMPTY_REPLY 這則會失敗";
+// 假模型寫到輸出上限就停（finish_reason: length，ADR-0372）。Touka 會自動請它接著寫（ADR-0373）：
+// 第一種每次都寫滿，接完 3 次還是沒寫完；第二種接一次就寫完。
+export const MODEL_LENGTH_REQUEST = "E2E_MODEL_LENGTH 請寫很長";
+export const MODEL_LENGTH_ONCE_REQUEST = "E2E_MODEL_ONCE_LENGTH 請寫一篇";
+export const CONTINUE_NOTE_START = "（系統）你的回覆寫到一次能輸出的上限被切斷了。";
+export const FAKE_CUT_REPLY = "假模型的回覆：寫到一半就";
+export const FAKE_REST_REPLY = "接上來，寫完了。";
+/** 假模型第一次回 429、請你等這麼多秒，再問就照常回（ADR-0373）。 */
+export function busyRequest(retryAfterSeconds: number): string {
+  return `E2E_MODEL_BUSY:${retryAfterSeconds} 忙線之後再回`;
+}
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
 export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";

@@ -21,7 +21,7 @@ from functools import partial
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any
 
-from src.services.evolution_security import EvolutionPathGuard, EvolutionRefused
+from src.services.evolution_security import BUILD_HOME, EvolutionPathGuard, EvolutionRefused
 from src.services.isolation.agent_command import (
     UNBOUND_PROFILE,
     command_scope,
@@ -37,6 +37,7 @@ from src.services.isolation.profiles import (
     SandboxProfile,
     build_evolution_profile,
     current_layout,
+    sandbox_env,
 )
 from src.services.isolation.runners import (
     ExecRequest,
@@ -193,13 +194,22 @@ class EvolutionLaunch:
         plan.release()
         self.statuses.append(plan.read_status())
 
+    def _fresh_home(self) -> EvolutionLaunch:
+        """部署重建：HOME 與 TMP 換成技能資料夾裡剛建的；試跑留下的那兩個沒有變數指過去."""
+        root, home = self.profile.cwd, self.profile.cwd / BUILD_HOME
+        if not self.profile.env_set:  # 未隔離而且組不出 profile：照這台電腦自己的環境
+            return self
+        env = sandbox_env(home, home, [root.parent])
+        return replace(self, profile=replace(self.profile, env_set=env))
+
     async def run(
-        self, skill_id: str, argv: list[str], **kwargs: Any
+        self, skill_id: str, argv: list[str], *, fresh: bool = False, **kwargs: Any
     ) -> subprocess.CompletedProcess:
         """在 ``to_thread`` 的 worker 裡跑一條沙盒指令；結束後（含失敗）回報啟動器的失敗代碼."""
+        chosen = self._fresh_home() if fresh else self
         try:
             return await asyncio.to_thread(
-                EvolutionPathGuard.run_sandbox_command, skill_id, argv, launch=self, **kwargs
+                EvolutionPathGuard.run_sandbox_command, skill_id, argv, launch=chosen, **kwargs
             )
         finally:
             self.report()

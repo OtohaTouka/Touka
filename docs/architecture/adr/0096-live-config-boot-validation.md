@@ -3,6 +3,7 @@
 **狀態 (Status):** ✅ 已接受
 **日期 (Date):** 2026-06-16
 **決策者 (Deciders):** 維護者
+**修訂:** 已由 [ADR-0370](0370-card-waits-for-owner.md) 修訂（見文末 2026-12-22）
 
 ## 上下文 (Context)
 
@@ -68,3 +69,7 @@ gitignore 的，CI 全新 checkout 上根本不存在，無法靜態守衛。
    schema 型別錯 fail-fast、缺檔略過、不存在目錄回空、extra 鍵容忍）。
 4. [x] ADR-0096 ＋ `adr/README`；`README_HANDOVER`／`CHANGELOG`／`tests/README` 同步。冒煙
    17/17（真環境 bootstrap 啟用，已實跑驗證 validator 對真檔通過）；guard 34/34；後端全量綠。
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- `autonomy.json` 改用 `StoredAutonomyConfig` 驗：放寬類的開關（`relaxations`）寫錯型別、不是物件或有不認得的鍵時只當作關，不中止啟動。這一段的「關」就是原本的行為，寫錯時收緊就夠了；中止啟動反而讓容器一直重啟、設定頁打不開。其他欄位與壞 JSON 照舊 fail-fast。

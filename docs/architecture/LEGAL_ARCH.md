@@ -67,7 +67,9 @@
     - **`ToukaProxy/src/core/security.py`** `AuthSecretManager` — JWT 密鑰主權，無設定時 `secrets.token_hex(32)` 自動生成
     - **`ToukaProxy/src/utils/csrf_guard.py`** `verify_origin()` — CSRF Origin 標頭白名單驗證（名單來自 `ui_origin.py`）
     - **`ToukaProxy/src/utils/ui_origin.py`** `is_ui_origin()` — 哪些網頁算 Touka 自己的唯一判斷，CORS 與 `csrf_guard` 共用（ADR-0337）
-    - **`ToukaProxy/src/utils/rate_limiter.py`** `RateLimiter` — IP 滑動視窗速率限制
+    - **`ToukaProxy/src/utils/rate_limiter.py`** `RateLimiter`、`take()` — 一段時間內幾次的計數；好幾格要「都還沒滿才各記一次」用 `take()`，先記再做事（ADR-0380）
+    - **`ToukaProxy/src/utils/client_source.py`** `client_source()` — 登入與註冊的次數照哪個來源算的唯一判斷（ADR-0380）
+    - **`ToukaProxy/src/services/password_work.py`** `confirm_password()`、`run_password_work()`、`run_password_retry()` — 再打一次密碼的唯一入口（共用的次數、驗完重讀帳號），以及密碼運算用的執行緒（ADR-0380）
     - **`ToukaProxy/src/tools/terminal.py`** `_classify_command_strategy()` — Shell metachar 偵測與升級
     - **`ToukaProxy/src/tools/builtin/evolution.py`** `_build_jail_code()` — 演化沙箱用 `json.dumps()` 轉義動態程式碼
     - **`ToukaProxy/src/services/evolution_security.py`** `get_clean_env()` — 沙箱環境變數黑名單+顯式移除雙保險
@@ -90,15 +92,14 @@
 *   **verify_heartbeat_token SSOT** ⭐：`ToukaProxy/src/routers/heartbeat.py` — `/heartbeat/awaken` 的 service token 驗證唯一事實來源；其餘端點嚴禁重複實作 JWT/token 驗證邏輯（ADR-0034 SOLID-SRP）
 *   **跨身分分派代理與邊界防護** ⭐：`MissionManager` 中的 `can_supervise_dispatch` 校驗 — 系統嚴格執行物理路徑監獄。唯一合法的跨身分目錄讀寫，僅限於呼叫方 AgentIdentity 在 `identity_map.json` 中配置有 `"can_supervise_dispatch"` 能力且目標為 `DispatchAgent` 看板。任何其他未獲授權的跨身分存取皆會被 ResourceManager 阻斷。
 *   **端點驗證守衛（已補修代表）**：
-    - `routers/connections.py` `_require_connections_role()` — `/ui/connections` Owner/Debugger/admin only
-    - `routers/mcp.py` hub/install — Owner/admin only
-    - `routers/ui_sessions.py` project overview — Owner/Debugger/admin only（N10 IDOR fix）
+    - `routers/connections.py` `_require_connections_role()` — `/ui/connections` admin/Debugger only（ADR-0377）
+    - `routers/mcp.py` hub/install — admin only（ADR-0377）
+    - `routers/ui_sessions.py` project overview — 專案主人／admin／Debugger（N10 IDOR fix）
     - `routers/models.py` `_require_models_mgmt()` — refresh/patch/delete/health
-    - `routers/editor.py` `_require_editor_role()` — /files, /read
     - `routers/terminal.py` — history 端點認證 + None bypass 修復
 *   **安全常數 SSOT**（位於 `ToukaProxy/src/config.py` Pydantic Settings）：
     - `TOUKA_AUTH_SECRET`（C1）、`HEARTBEAT_TOKEN`（H5，預設空字串）
-    - `SECURE_COOKIES = True`（H1/P15，**預設生產安全**）、`AUTH_RATE_LIMIT_MAX = 10`、`AUTH_RATE_LIMIT_WINDOW_SEC = 900`（H2）
+    - `SECURE_COOKIES = True`（H1/P15，**預設生產安全**）、`AUTH_RATE_LIMIT_MAX = 10`（同一個來源對同一個信箱的登入次數；同一個來源的總量是 5 倍、每一處登入的續期是 10 倍，ADR-0380）、`AUTH_RATE_LIMIT_WINDOW_SEC = 900`（H2）
     - `MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024`（P19，請求體大小上限）
 *   **第三輪安全加固模組**（2026-05-21，P1~P29）：
     - **`ToukaProxy/src/middleware/security_headers.py`** `SecurityHeadersMiddleware` — 全域安全標頭注入（P11）

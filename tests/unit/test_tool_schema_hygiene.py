@@ -5,7 +5,7 @@
   2. identity/project_id 透明化——**描述層**明文「由系統自動注入」，刻意不進
      schema required（executor 注入永遠蓋過模型值；宣告 required 反而誘導模型編造）。
   3. 重疊工具描述補「何時用／何時不要用」邊界（project/vault/soul/research/bash）。
-  4. RBAC 門檻寫進描述（create_* 已有「限 Owner/admin」→ 回歸鎖）。
+  4. RBAC 門檻寫進描述（create_* 寫明「限主人全是管理員的靈魂」→ 回歸鎖）。
   5. mission_tools 巢狀壓平：tasks 項改 task_id/dependency_task_ids（runtime 雙收
      正規化、向後相容舊 id/dependencies）；schema 只廣告 artifact_refs（runtime 仍
      收 artifact_ref）。
@@ -210,6 +210,16 @@ def test_execute_command_boundary_notes():
     assert "read" in desc  # 檔案讀寫優先走統一檔案動詞
 
 
+def test_execute_command_says_which_syntax_only_a_human_can_approve():
+    """第二批 A3：說清楚 Auto 下哪些寫法只有人能核准、該改用什麼；核准卡在聊天裡，不是 ToukaUI."""
+    desc = _fn(EXECUTE_COMMAND_SCHEMA)["description"]
+    assert "只有人能核准" in desc
+    for hint in ("$", ">>", "反引號", "eval", "write", "background=true", "stop_command"):
+        assert hint in desc
+    assert "ToukaUI" not in desc
+    assert "核准卡" in desc
+
+
 def test_execute_command_describes_the_shell_it_really_runs():
     """開發者通道回報 #1：說明照 effective_shell 實際用的 shell 寫，舊名 shim 也一樣。"""
     note = shell_note(effective_shell())
@@ -244,7 +254,7 @@ def test_mission_tools_identity_note_and_intent():
 
 @pytest.mark.parametrize("schema", [CREATE_SKILL_SCHEMA, CREATE_MCP_SCHEMA, SCAFFOLD_MCP_SCHEMA])
 def test_creation_tools_rbac_marker(schema: dict[str, Any]):
-    assert "Owner/admin" in _fn(schema)["description"]
+    assert "主人全是管理員" in _fn(schema)["description"]
 
 
 # --------------------------------------------------------------------------- #

@@ -49,9 +49,20 @@ from src.utils.group_member_view import (
     peer_block,
     split_group_turn,
 )
-from src.utils.local_bridge_gate import local_files_allowed
+from src.utils.local_bridge_gate import (
+    LOCAL_TALK_KEY,
+    LOCAL_TURN_KEY,
+    LocalTalk,
+    LocalTurn,
+    Whose,
+    local_files_allowed,
+)
 from src.utils.mcp_request_identity import is_group_model, user_scoped_mcp_allowed
 from src.utils.permission_grants import NameGrant
+from src.utils.presence import TURN_PRESENCE
+from src.utils.time_utils import get_current_epoch
+
+from tests.support.presence import fresh
 
 GROUP_NAMES = ["ToukaGroup", "toukagroup", "TOUKAGROUP"]
 _SOUL = AgentIdentity.for_role(agent_id="Bot", role="Owner")
@@ -95,15 +106,19 @@ def _foreground() -> PipelineContext:
     ctx = PipelineContext(identity=_SOUL, agent_id=_SOUL.agent_id)
     ctx["is_toukasoul"] = True
     ctx["resumable_stream"] = True
+    ctx[TURN_PRESENCE] = fresh()
     ctx["human_principal_id"] = "human-a"
+    ctx[LOCAL_TALK_KEY] = LocalTalk("s", Whose.OWN, web=True)
     return ctx
 
 
 @pytest.mark.parametrize("model", GROUP_NAMES)
 def test_user_scoped_mcp_and_local_files_refuse_a_group_in_any_case(model: str) -> None:
-    assert user_scoped_mcp_allowed(_foreground()) is True
+    assert user_scoped_mcp_allowed(_foreground(), now=get_current_epoch()) is True
     assert local_files_allowed(_foreground()) is True
-    assert user_scoped_mcp_allowed(_foreground(), request_model=model) is False
+    assert user_scoped_mcp_allowed(
+        _foreground(), now=get_current_epoch(), request_model=model
+    ) is False
     assert local_files_allowed(_foreground(), request_model=model) is False
 
 
@@ -205,6 +220,7 @@ def _layer_ctx() -> PipelineContext:
     ctx = PipelineContext(identity=_SOUL, agent_id=_SOUL.agent_id)
     ctx["is_toukasoul"] = True
     ctx["resumable_stream"] = True
+    ctx[TURN_PRESENCE] = fresh()
     ctx["protocol_manager"] = _Protocols()
     ctx["memory_tools_schema"] = [dict(_MEMORY_TOOL)]
     return ctx
@@ -346,7 +362,7 @@ def _install(
     async def member_round(
         _m: str, request: Any, identity: Any, _rid: str, _t0: float, nested: Any, **kwargs: Any
     ) -> Any:
-        seen.append((request, kwargs))
+        seen.append((request, {**kwargs, "nested": nested}))
         failure = (fail or {}).get(identity.agent_id)
 
         async def gen() -> Any:
@@ -404,6 +420,20 @@ async def test_members_get_the_conversation_id_so_stop_reaches_them(
     seen = _install(monkeypatch, {"Alice": ["好"], "Bob": ["嗯"]})
     await _run([_user("@A @B 早")], PipelineContext(session_id="sess-g", identity=GROUP_ADMIN))
     assert [kwargs.get("session_id") for _request, kwargs in seen] == ["sess-g", "sess-g"]
+
+
+async def test_members_cannot_reach_the_persons_computer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """起點與對話是誰的，是這個人自己和靈魂聊天才算；成員的 ctx 從這一輪複製，要清掉."""
+    seen = _install(monkeypatch, {"Alice": ["好"], "Bob": ["嗯"]})
+    ctx = PipelineContext(identity=GROUP_ADMIN)
+    ctx[LOCAL_TURN_KEY] = turn = LocalTurn("group-admin", "a" * 64, "L" * 22)
+    ctx[LOCAL_TALK_KEY] = LocalTalk("s", Whose.OWN, web=True)
+    await _run([_user("@A @B 早")], ctx)
+    assert [kwargs["nested"][LOCAL_TURN_KEY] for _request, kwargs in seen] == [None, None]
+    assert [kwargs["nested"][LOCAL_TALK_KEY] for _request, kwargs in seen] == [None, None]
+    assert ctx[LOCAL_TURN_KEY] == turn
 
 
 async def test_the_factory_keeps_the_conversation_id_for_a_non_claude_member(

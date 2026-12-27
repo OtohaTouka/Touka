@@ -141,7 +141,7 @@
       "login_notice": "管理員密碼已更新，請用新密碼登入。如果還有沒設定完的項目，登入後會接續初次設定。"
     },
     "step3": {
-      "description": "至少填入一個供應商 API 金鑰即可開始使用 Touka。金鑰存於後端 .env；儲存後需重啟 ToukaProxy 才會生效。你也可以稍後在「設定 → API 金鑰」設定。",
+      "description": "至少填入一個供應商 API 金鑰即可開始使用 Touka。金鑰存於後端 .env，通常馬上生效；要等的時候會在這裡說明。你也可以稍後在「設定 → API 金鑰」設定。",
       "save_continue": "儲存並繼續",
       "continue": "繼續",
       "skip": "暫時略過",
@@ -171,7 +171,7 @@
       "default_warning": "⚠️ 目前使用開發者預設路徑 — 建議設定自訂路徑。",
       "path_label": "資料目錄路徑 (SANCTUARY_DATA_PATH)",
       "path_placeholder": "例如 C:/ToukaSanctuary/data",
-      "workspace_label": "工作區根目錄 (WORKSPACE_ROOT)",
+      "workspace_label": "Touka 的專案根目錄 (WORKSPACE_ROOT)",
       "workspace_placeholder": "例如 D:/MyProjects",
       "workspace_hint": "AI 代理人的檔案工具會在此目錄內讀寫你的專案檔案（對應容器內 /app/workspace）。",
       "restart_note": "以上為宿主（本機）目錄路徑，寫入 .env 後需執行 `docker compose up` 才會掛載生效；屆時 Touka 會取得該目錄的完整讀寫（CRUD）權限。",
@@ -246,7 +246,10 @@
       "save": "儲存變更",
       "cancel": "取消",
       "change_key_label": "更換 API Key",
-      "key_kept_hint": "保留現有金鑰（勾選上方以更換）"
+      "key_kept_hint": "保留現有金鑰（勾選上方以更換）",
+      "key_needed_hint": "網址換了，原本的金鑰不會跟過去。請填新網址要用的金鑰；不需要金鑰就留空。",
+      "proxy_needs_key_hint": "金鑰留空的話，存著的網址和金鑰都不會變。要換網址，請把金鑰一起重填，或刪掉這一筆再新增。",
+      "proxy_switch_hint": "存檔會換後端並登出（會先問你）。金鑰不會跟過去，用得到的話，換過去之後再填；其他改動也請再看一次。"
     }
   },
   "common": {
@@ -311,7 +314,7 @@
         "backup": "系統備份／還原",
         "backup_schedule": "自動備份排程",
         "config_snapshot": "設定匯入匯出（快照）",
-        "local_helper": "本機小幫手的配對",
+        "local_helper": "本機小幫手：配對、資料夾與跑程式",
         "dev_channel": "開發者通道的開關、憑證與回報"
       }
     },
@@ -407,10 +410,13 @@
       "new_value_placeholder": "輸入新金鑰以更換（留空則不變更）",
       "save": "儲存金鑰",
       "saved": "已儲存",
-      "restart_notice": "金鑰即時生效、無需重啟；存檔後會自動探測該供應商金鑰是否有效並回報。",
+      "restart_notice": "金鑰通常馬上生效，存檔後會自動試一次並回報；設定檔裡的網址也改過時，要重建容器才生效。",
       "probe_valid": "✓ 金鑰有效，已更新可用模型",
       "probe_invalid": "✗ 金鑰無效（{{code}}）",
-      "probe_cleared": "已清除",
+      "probe_cleared": "已清除。重建容器後才算真的清掉，只重開會再回來",
+      "probe_pending_restart": "已存檔，但還沒開始用：設定檔裡這一家的網址和現在用的不同。用 Docker 的話要重建容器（docker compose up -d；GHCR 安裝要加 -f docker-compose.ghcr.yml），只重新啟動不夠；直接在電腦上跑的，重新啟動 Touka 就好。網址不是寫在 .env 的話，請把同一個網址也寫進 .env。",
+      "probe_unverified": "已存檔。這個網址沒有模型清單可以查，或現在查不到，沒辦法在這裡確認金鑰；開一個對話試試看就知道。",
+      "probe_saved": "已存檔",
       "clear": "清除",
       "clear_confirm": "要移除 {{provider}} 的金鑰嗎？",
       "get_key_link": "取得金鑰 ↗"
@@ -438,6 +444,7 @@
         "no_digit": "密碼需包含一個數字。",
         "no_special": "密碼需包含一個特殊符號。",
         "current_incorrect": "目前密碼不正確。",
+        "too_many": "密碼打錯太多次了，請等 15 分鐘再試。記得密碼的話，登出再登入就能馬上繼續。不是你打錯的，請按「登出所有地方」。",
         "generic": "無法變更密碼，請再試一次。"
       }
     },
@@ -507,8 +514,8 @@
         "StopFailure": "一輪回覆因錯誤結束時（重試都用完才算），在背景通知。這一輪不跑 Stop。錯誤內容會先遮掉憑證與本機路徑；比對規則看錯誤類型。",
         "SubagentStart": "子代理開始前。可以補充說明給子代理（當資料），不能擋。內容不含派工目標。",
         "SubagentStop": "子代理結束後，在背景通知；不能叫它繼續。失敗或逾時時回覆是空的。",
-        "PreCompact": "滑動視窗剪裁前，在背景通知；不能擋，也不會拖住對話。",
-        "PostCompact": "滑動視窗剪裁存好後，在背景通知；內容含剪裁的摘要（有長度上限）。",
+        "PreCompact": "滑動視窗剪裁前，或一輪中整理較早的內容之前，在背景通知；內容多 pre_tokens（整理前的 token 數）；不能擋，也不會拖住對話。",
+        "PostCompact": "滑動視窗剪裁存好後，或一輪中整理好的內容換進去之後，在背景通知；內容含摘要（有長度上限）。",
         "TaskCreated": "任務看板建立時，每個任務各通知一次；不能擋。外部 AI 經派工伺服器的操作不觸發。",
         "TaskCompleted": "任務變成完成時，在背景通知；不能擋。外部 AI 經派工伺服器的操作不觸發。",
         "Elicitation": "MCP 工具用表單向人要資料、表單跳出之前。可以拒絕；不能替人回答，回 accept 或 content 時表單照樣跳。比對規則看 MCP 伺服器名稱。逾時最多 30 秒（和等人填表算在同一段時間）。",
@@ -905,6 +912,7 @@
     },
     "mcp_server_form": {
       "errors": {
+        "name_taken": "這個名稱已經有另一台 MCP 伺服器在用，請換一個名稱。",
         "invalid_env_json": "環境變數格式錯誤，請確保為正確的 JSON 物件 (例如: {\"KEY\": \"VAL\"})",
         "invalid_headers_json": "標頭格式錯誤，請確保為正確的 JSON 物件 (例如: {\"Authorization\": \"Bearer ${MY_TOKEN}\"})"
       },
@@ -927,6 +935,7 @@
       "headers_ph": "例如: {\"Authorization\": \"Bearer ${MY_TOKEN}\"}",
       "env_label": "環境變數 (Env JSON, 選填)",
       "env_ph": "例如: {\"API_KEY\": \"xxx\"}",
+      "keys_needed_hint": "你改了名稱、網址或連線方式。顯示成圓點的金鑰不會跟過去，請把圓點換成真的值再存。",
       "finish_edit_button": "完成編輯",
       "add_button": "手動加入",
       "cancel_button": "取消"
@@ -1085,11 +1094,45 @@
       "cost_cap_label": "成本上限",
       "cost_cap_desc": "啟用後，當代理人累計成本達到上限時，停止自主行動。",
       "cost_cap_enable_label": "啟用成本上限",
-      "cost_cap_limit_label": "成本上限（USD）"
+      "cost_cap_limit_label": "成本上限（USD）",
+      "turn_cap_label": "一輪的花費上限",
+      "turn_cap_desc": "一輪回覆花到這個金額就停下，可以按「繼續」接著做（重新算一份）。做完手上這一步才停，很長的對話可能多花幾美元；審查員、子代理、整理都算。只有管理員能改。",
+      "turn_cap_enable_label": "啟用一輪的花費上限",
+      "turn_cap_limit_label": "一輪最多花（USD）"
+    },
+    "relaxations": {
+      "title": "少按卡",
+      "description": "這幾項讓你少按幾次核准卡；只有人類管理員能改。直接讀 .env、推送這些照舊只有你能按。",
+      "save_button": "儲存開關",
+      "card_waits_for_owner": "核准卡等你回來",
+      "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
+      "readonly_commands": "只看不改的指令直接跑",
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員（YOLO 的串接看下面「YOLO 可以把指令串在一起跑」）。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。",
+      "dynamic_shell_review": "寫進專案的 > 與變數改交審查員",
+      "dynamic_shell_review_help": "關掉後，Auto 的指令裡有寫檔的 >、heredoc 或變數時，照舊每次都要你按；你開了離開許可離開時就不做。主要對專用空間的專案有效。",
+      "yolo_chains": "YOLO 可以把指令串在一起跑",
+      "yolo_chains_help": "關掉後，YOLO 裡用 &&、; 或 | 串起來的指令不會自己跑，靈魂要一條一條下；整條都只是查看的，要連上面的「只看不改的指令直接跑」一起關才會停。只在執行器裡、你在場的那一輪有效；看不懂的寫法本來就不跑。"
+    },
+    "away_permit": {
+      "title": "離開許可",
+      "description": "讓勾選的人在離開前，准許靈魂在自己的專案裡繼續跑指令；每一條都先給審查員看過。會花 API 費用。只有人類管理員能改。",
+      "enabled": "允許使用離開許可",
+      "enabled_help": "關掉並儲存後，現在開著的許可全部馬上結束。",
+      "accounts_title": "哪些帳號能用",
+      "accounts_help": "金額是一張許可最多能填多少，上限 US$1,000。取消勾選並儲存後，那個帳號開著的許可馬上結束。",
+      "admin_note": "管理員：不用勾，開關打開就能用，一張最多 US$1,000",
+      "limit_label": "{{name}} 一張最多（美元）",
+      "bad_amount": "請填大於 0、不超過 US$1,000 的金額，才能儲存。",
+      "load_failed": "讀不到離開許可的設定，請重新整理再試。",
+      "users_failed": "讀不到帳號清單，現在只能改開關。",
+      "no_reviewer": "還沒選 Auto 審查員的模型。這時開了許可，每一條指令都會被拒絕。",
+      "save_button": "儲存離開許可",
+      "saved": "離開許可已儲存",
+      "save_unsure": "不確定有沒有全部生效，請再按一次儲存。"
     },
     "auto_reviewer": {
       "title": "Auto 審查員",
-      "description": "Auto 模式下，代理人要跑指令或用高風險工具前，先交給這個模型判斷是否符合你的要求。",
+      "description": "Auto 模式下，代理人要跑指令（簡單的只看不改指令除外）或用高風險工具前，先交給這個模型判斷是否符合你的要求。",
       "model_label": "審查員模型",
       "unset_option": "未設定",
       "suggestion": "建議：Claude Haiku 5.5。不會自動幫你選。",
@@ -1249,6 +1292,7 @@
       "refresh_system_info": "刷新系統資訊",
       "empty_state": "尚未建立任何連線來源。",
       "saved": "連線已儲存",
+      "keys_missing": "已存檔，但這些連線沒有金鑰：{{names}}。用得到的話，請按編輯重新填。",
       "delete_confirm": "刪除連線「{{name}}」？已儲存的 API 金鑰會一併移除。",
       "delete_confirm_label": "刪除",
       "proxy_switch_confirm": "要把後端換成 {{url}} 嗎？確認後，這個帳號在目前後端的所有裝置都會登出，這個瀏覽器會回到登入頁。",
@@ -1348,25 +1392,27 @@
     },
     "local_helper_tab": {
       "heading": "本機小幫手",
-      "intro": "小幫手是裝在你電腦上的程式，讓靈魂能在你開放的資料夾裡看檔案、新建檔案和資料夾、整理檔案。開放資料夾可以在下面請小幫手，也可以在小幫手視窗裡加，都要你在電腦上按核准。靈魂有自己的工具清單時，要勾選這個工具才用得到；無痕對話不能用。",
+      "intro": "小幫手是裝在你電腦上的程式（只有 Windows），讓靈魂能在你開放的資料夾裡看檔案、新建檔案和資料夾、整理檔案；開了租約，還能在「可以跑程式」的資料夾裡跑程式。開放資料夾可以在下面請小幫手，也可以在小幫手視窗裡加，都要你在電腦上按核准；開放後還要選哪些靈魂可以用，或在專案頁把它放進專案。靈魂有自己的工具清單時，要勾選這些工具才用得到；無痕對話不能用。",
+      "install_help": "到 GitHub 的 ToukaLocal 頁面複製安裝指令，在你的 Windows 電腦上安裝，再回這裡產生配對碼。",
+      "cannot_run": "這一版小幫手還不能跑程式；有新版時，小幫手主視窗會出現更新。檔案的功能照常。",
       "status_unpaired": "還沒有配對",
-      "status_offline": "已配對，小幫手沒有開著",
+      "status_offline": "已配對，但小幫手沒有連上（例如沒有開著，或還沒貼上新的配對碼）",
       "status_online": "已連線（小幫手版本 {{version}}）",
       "load_failed": "讀不到小幫手的狀態，請稍後再試。",
       "pair": "產生配對碼",
       "rotate": "換一組配對碼",
-      "rotate_confirm": "換新後，舊的配對碼馬上失效，要把新的貼到小幫手。",
+      "rotate_confirm": "換新後，舊的配對碼馬上失效，要把新的貼到小幫手。貼上之後租約會結束，要重新開。在那之前，正在跑的程式最多還會跑 10 分鐘。",
       "revoke": "解除配對",
-      "revoke_confirm": "解除後小幫手馬上斷開，靈魂就碰不到你電腦上的檔案。",
+      "revoke_confirm": "解除後靈魂就碰不到你電腦上的檔案，也不能再開新的程式。正在跑的程式不會馬上停，最多還會跑 10 分鐘；要馬上停，先按右下角小幫手圖示裡的「全部停止並收回租約」。",
       "confirm": "確定",
       "cancel": "取消",
       "code_title": "配對碼（只顯示這一次）",
-      "code_help": "把它貼到小幫手視窗。離開這一頁後就看不到了。",
+      "code_help": "把它貼到小幫手視窗。貼之前先看 Touka 真的在跑（Docker Desktop 裡的容器），只貼自己在 Touka 設定頁產生的。離開這一頁後就看不到了。",
       "copy": "複製",
       "copied": "已複製",
       "action_failed": "操作失敗，請稍後再試。",
       "open_heading": "請小幫手開放資料夾",
-      "open_help": "在檔案總管的網址列複製資料夾路徑，貼到這裡。送出後小幫手會跳視窗，在那裡選權限、按核准。",
+      "open_help": "在檔案總管的網址列複製資料夾路徑，貼到這裡。送出後小幫手會跳視窗，在那裡選權限、按核准。可以跑程式的只能在小幫手主視窗開放。",
       "open_label": "資料夾路徑",
       "open_placeholder": "例如 D:\\相片",
       "open_submit": "請小幫手開放",
@@ -1401,12 +1447,39 @@
         "contained_separator": "、",
         "already_open": "已經在開放的「{{name}}」裡面（{{detail}}），小幫手沒有跳視窗。",
         "already_open_paused": "{{permission}}，暫停中",
-        "already_open_note": "裡面的 Git 專案、連結與受保護的名稱仍然用不了。"
+        "already_open_note": "裡面的 Git 專案、連結與受保護的名稱仍然用不了。",
+        "pick_souls": "接著看上面「開放中的資料夾」那一列（可能要等十幾秒才出現），用「選靈魂」確認哪些靈魂可以用，或在專案頁把它放進專案。"
       },
       "status_helper_older": "已配對，小幫手版本太舊：請在小幫手主視窗按「檢查更新」；沒有這個按鈕的話，請到 GitHub 的 ToukaLocal 頁面複製安裝指令重新安裝",
       "status_touka_older": "已配對，Touka 比小幫手舊：請更新 Touka",
+      "souls": {
+        "none": "還沒選靈魂，現在誰都不能用。",
+        "none_projects_unread": "還沒選靈魂；現在讀不到有沒有專案在用它。",
+        "quoted": "「{{name}}」",
+        "projects_too": "專案{{projects}}的對話也能用。",
+        "projects_only": "沒有另外挑靈魂，只有專案{{projects}}的對話能用。",
+        "projects_too_unread": "現在讀不到有沒有專案也在用它。",
+        "still_by_project": "{{souls}}在專案{{projects}}的對話裡還用得到它。",
+        "picked": "可以用的靈魂：{{names}}",
+        "pick": "選靈魂",
+        "pick_label": "選哪些靈魂可以用「{{name}}」",
+        "close": "收起",
+        "close_label": "收起「{{name}}」的靈魂名單",
+        "all": "全部勾選",
+        "shared": "（還有別的擁有者，不能用你的電腦）",
+        "gone": "（這個靈魂已經不在了）",
+        "missing_tool": "（它的能力沒有勾 {{tool}}，選了也用不到：靈魂核心 → 編輯靈魂 → 能力）",
+        "still_stopping": "已經拿掉。它在那裡跑的程式還有 {{count}} 個沒有確認停下來，Touka 會再送一陣子停止；請看上面的程式清單。",
+        "unseen": "已經拿掉。現在看不到小幫手在跑哪些程式：那個資料夾可以跑程式的話，它在那裡跑的可能還沒停，請到小幫手看。",
+        "unknown": "沒收到結果，不確定有沒有改。請看上面的名單。",
+        "unreadable": "選過的靈魂讀不出來：除了專案在用的，現在哪個靈魂都不能用這些資料夾。重新選一次就會換成新的名單。",
+        "remembered": "上面沒有列出來、但還記得給誰用的（沒有開放，或小幫手現在沒有回報它）。同一個位置再開放、再連上就照舊；不要的現在就可以清掉。",
+        "remembered_row": "「{{name}}」：{{names}}",
+        "forget": "清掉",
+        "forget_label": "清掉「{{name}}」記得的靈魂"
+      },
       "folders_heading": "開放中的資料夾",
-      "folders_help": "以小幫手主視窗為準。可以在這裡拿掉或改成只能看；要加回或改回可以改，請到小幫手主視窗：從桌面（或 %LOCALAPPDATA%\\ToukaLocal）開 ToukaLocal.cmd 就會叫出來。",
+      "folders_help": "開放後還要選哪些靈魂可以用，或在專案頁把它放進專案；選靈魂在這裡改就生效。資料夾以小幫手主視窗為準。可以在這裡拿掉或改成只能看（可以跑程式的只能拿掉）；要加回、改回可以改，或開放成可以跑程式，請到小幫手主視窗：從桌面（或 %LOCALAPPDATA%\\ToukaLocal）開 ToukaLocal.cmd 就會叫出來。",
       "folders_denied": "只有產生配對碼的人看得到開放中的資料夾。",
       "folders_failed": "讀不到開放中的資料夾，請稍後再試。",
       "folders_offline": "小幫手沒有連線，看不到目前開放的資料夾。",
@@ -1416,17 +1489,25 @@
       "folders_empty": "還沒有開放任何資料夾。",
       "folders_read_only": "只能看",
       "folders_writable": "可以改",
+      "folders_executable": "可以跑程式",
+      "folders_confirm_remove_program": "確定從開放名單拿掉「{{name}}」？檔案不會動，但裡面正在跑的程式會停，靈魂也用不到它了；資料夾的權限不會自動改回原本的。選過的靈魂也會清掉。要再開放，請到小幫手主視窗。",
+      "program_folder_rules": "可以跑程式的資料夾，請照這幾點用。隔離擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行。\n・不要用 VS Code 的信任模式打開它；TortoiseGit 這類外掛光是瀏覽就會跑 git，不要對它開。\n・重要的檔案不要放進去。\n・先拿掉這台電腦上任何指到它的開機啟動、排程工作、捷徑、程式的設定與環境變數。",
       "folders_paused": "暫停中",
-      "folders_omitted": "還有 {{count}} 個沒有列出，請看小幫手主視窗。",
+      "folders_omitted": "還有 {{count}} 個沒有列出，現在哪個靈魂都用不到。多半是名稱或路徑太長、有看不見的字，或開放太多個：在電腦上改短再重新開放，或拿掉幾個。",
       "folders_make_read_only": "改成只能看",
       "folders_make_read_only_label": "把「{{name}}」改成只能看",
       "folders_remove": "拿掉",
       "folders_remove_label": "拿掉「{{name}}」",
       "folders_confirm_read_only": "確定把「{{name}}」改成只能看？代理人就不能改裡面的東西；要改回可以改，請到小幫手主視窗。",
-      "folders_confirm_remove": "確定從開放名單拿掉「{{name}}」？代理人就用不到它了；要加回請到小幫手主視窗。",
+      "folders_confirm_remove": "確定從開放名單拿掉「{{name}}」？代理人就用不到它了，選過的靈魂也會清掉；要加回請到小幫手主視窗，再重新選靈魂。",
+      "folders_confirm_projects": "專案{{projects}}也不再用它；之後重新開放，要在專案裡再選一次。",
+      "folders_confirm_projects_unread": "現在讀不到有沒有專案在用它；有的話也不再用它，之後重新開放，要在專案裡再選一次。",
       "folders_revoke_waiting": "正在請小幫手改，最多等 30 秒。",
       "revoke_result": {
         "removed": "已從開放名單拿掉「{{name}}」。",
+        "removed_souls_kept": "已從開放名單拿掉「{{name}}」，但選過的靈魂沒清掉：再開放同一個位置，它們馬上又能用。請在下面按「清掉」。",
+        "projects_left": "專案{{projects}}也不再用它。",
+        "projects_kept": "專案那邊沒有清掉：再開放同一個位置，用它的專案馬上又能用。",
         "read_only": "已把「{{name}}」改成只能看。",
         "not_found": "名單已經變了，沒有改。請重新整理。",
         "helper_exposed": "小幫手為了安全停止服務中，沒有改。",
@@ -1440,6 +1521,99 @@
         "not_paired_human": "只有產生配對碼的人可以改，沒有改。",
         "not_paired": "還沒配對，沒有改。",
         "denied": "沒有權限，沒有改。"
+      },
+      "lease": {
+        "title": "租約（能不能在你的電腦上跑程式）",
+        "denied": "只有產生配對碼的人看得到租約和在跑的程式。",
+        "failed": "現在讀不到租約，等一下會再試。",
+        "none": "現在沒有租約，靈魂不能在你的電腦上跑程式。要開的話，在右下角小幫手圖示按右鍵選「開始租約」。",
+        "active": "租約開著，還剩 {{left}}。",
+        "paused": "租約暫停中，還剩 {{left}}：{{reason}}。暫停的時候不能開新的程式，正在跑的也可能會停。",
+        "ending": "已經要求結束，正在等小幫手說結束了。要馬上停，按右下角小幫手圖示裡的「全部停止並收回租約」。",
+        "unreadable": "小幫手的租約檔讀不到或刪不掉，暫時不讓靈魂跑程式。請到小幫手主視窗按「收回租約」。",
+        "unsaved": "租約結束了，但小幫手還沒把這件事存好，會一直重試；在那之前重開小幫手，租約可能又出現。說明在小幫手主視窗。",
+        "unknown": "看不到租約現在怎麼樣，也看不到有沒有結束：小幫手沒有連上，或沒有回報。請到小幫手看。",
+        "blocked": "現在不能開新的程式：{{reason}}。",
+        "asks_paused": "要你按的清單與指令暫停中，約 10 分鐘後恢復；要馬上恢復，到小幫手主視窗按「現在恢復」。",
+        "separator": "；",
+        "end": "結束租約",
+        "end_confirm": "結束後，正在跑的程式會一起停；正在搬移或刪除的那一批不會停。懷疑被入侵的話，改按右下角小幫手圖示裡的「全部停止並收回租約」。",
+        "end_changed": "Touka 找不到那個租約（可能換過、結束了，或小幫手剛好沒連上），這次沒有結束什麼。",
+        "end_failed": "不確定有沒有送到。請看上面的狀態，或到小幫手看。",
+        "why": {
+          "lease_exposed": "小幫手處在「被看見」的狀態，為了安全先停止",
+          "lease_no_contact": "小幫手現在沒連上 Touka",
+          "lease_touka_old": "這一版的 Touka 還不支援，請先更新 Touka",
+          "lease_account_unread": "Touka 暫時讀不到你的帳號資料（也可能正在還原備份），通常等一下就好",
+          "lease_folder": "Touka 資料夾的權限有問題，或還沒檢查完，看小幫手主視窗的說明",
+          "run_not_stopped": "有上次的程式還沒停乾淨，看小幫手主視窗的說明",
+          "run_crowded": "視窗資源快用完了，或小幫手現在查不到；關掉一些視窗再試",
+          "run_too": "跑太多了，等一下再試",
+          "helper_closing": "小幫手正在結束",
+          "other": "原因寫在小幫手主視窗"
+        },
+        "end_by": {
+          "expired": "上一個租約到期了。",
+          "clock": "電腦的時間被往回調過，為了安全，上一個租約結束了。",
+          "touka": "上一個租約是從 Touka 結束的。",
+          "pairing": "配對換了，上一個租約結束了。",
+          "account": "Touka 帳號改過密碼、登出過所有地方、還原過備份，或不能用了，上一個租約因此結束。不是你做的話，先改密碼；還原過備份的話，先登出所有地方。再開租約。",
+          "stopped": "上一個租約是在小幫手收回的。",
+          "other": "上一個租約結束了。"
+        }
+      },
+      "runs": {
+        "title": "在你電腦上跑的程式",
+        "failed": "現在讀不到在跑的程式，等一下會再試。",
+        "unseen": "看不到有沒有程式在跑：小幫手沒有連上，或沒有回報。有的話可能還在跑；連不上 Touka 超過 10 分鐘會自己停。要馬上停，按右下角小幫手圖示裡的「全部停止並收回租約」。",
+        "empty": "清單上沒有在跑的程式。",
+        "waiting": "小幫手的視窗正在等你決定，請到小幫手看。",
+        "stop_note": "按停止算你說不；只是想收掉用完的程式，請靈魂去停。",
+        "recent": "最近跑完的（小幫手重開或換配對就清空）",
+        "about": "{{soul}}・{{title}}・{{folder}}",
+        "state": "{{by}}・{{state}}",
+        "running": "已經跑了 {{time}}",
+        "starting": "還沒開始",
+        "ended": "{{time}}前結束：{{why}}",
+        "by": {
+          "helper_window": "你在小幫手按了核准",
+          "auto_review": "審查員放行",
+          "yolo": "YOLO 直接跑"
+        },
+        "answer": {
+          "stopped": "「{{command}}」：小幫手收到了，正在停。",
+          "asked": "「{{command}}」：已經去說了，但小幫手還沒確認，Touka 會再送一陣子。清單上還在跑的話，再按一次，或到小幫手按「停止」。",
+          "gone": "「{{command}}」：已經沒在跑了。",
+          "failed": "「{{command}}」：不確定停止有沒有送到。清單上還在跑的話，再按一次，或到小幫手按「停止」。"
+        },
+        "why": {
+          "done": "跑完了",
+          "code": "跑完了，但失敗（結束碼 {{code}}）",
+          "no_code": "跑完了，不知道結束碼",
+          "not_started": "沒有跑起來",
+          "stopped": "在小幫手停掉的（你按了停止，或它為了安全自己停）",
+          "withdrawn": "Touka 叫它停下",
+          "paused": "租約結束、暫停，或連不上 Touka，所以停了",
+          "folder": "它的資料夾不再開放跑程式，所以停了",
+          "screen": "它可能碰得到你的畫面，為了安全停掉了",
+          "crowded": "視窗資源快用完了，或小幫手查不到，所以停了",
+          "unwatched": "小幫手看不住它，所以停了",
+          "other": "停下了，原因寫在小幫手主視窗"
+        }
+      },
+      "steps": {
+        "title": "裝好之後你要做的",
+        "done": "（做完了）",
+        "lease": "開始租約：在右下角小幫手圖示按右鍵選「開始租約」，一次 7 天。",
+        "folder": "開放一個可以跑程式的資料夾：在小幫手主視窗按「新建空資料夾並開放成可以跑程式」或「開放成可以跑程式」。它問要不要放一份 Python 時，要跑 Python 就選要。開放好後，在下面「開放中的資料夾」那一列按「選靈魂」，勾要用它的靈魂，或在專案頁把它放進專案。",
+        "approval": "決定要不要每個都按：在小幫手主視窗勾選「照 Touka 的模式核准清單與靈魂的指令」，就照對話的模式核准；沒勾的話，每一個都要你在小幫手按。",
+        "soul": "讓靈魂用得到：靈魂核心 → 編輯靈魂 → 能力，勾選 local_terminal。一個工具都沒勾的靈魂不用改。靈魂如果還有別的擁有者，不能用你的電腦。"
+      },
+      "units": {
+        "days": "{{n}} 天",
+        "hours": "{{n}} 小時",
+        "minutes": "{{n}} 分",
+        "seconds": "{{n}} 秒"
       }
     },
     "dev_channel_tab": {
@@ -1580,10 +1754,12 @@
     },
     "interrupted_runs_notice": {
       "retrigger_success": "已重新觸發 {{agent}} 的背景任務",
-      "heading": "上次有 {{count}} 個未完成的背景任務",
+      "heading": "上次有 {{count}} 件沒做完的事",
       "unknown": "未知",
       "retrigger": "重新觸發",
-      "aborted_hint": "重啟後已中止，未自動續跑。"
+      "aborted_hint": "重啟後已中止，未自動續跑。",
+      "turn_label": "網頁對話做到一半",
+      "open": "開啟對話"
     },
     "feedback_log": {
       "empty_state": "尚無回饋紀錄",
@@ -1605,9 +1781,9 @@
       "memory_store_unreadable": "讀不到記憶庫：暫時查不到、也存不了記憶。請先找團隊。若團隊請你自己還原：先按「立即建立備份」存下現在的狀態，再選最近一份正常時的快照（對話和設定也會一起回到那時）。",
       "memory_upgrade_failed": "記憶庫升級沒有完成，目前停在舊版：記憶可以查，暫時不能新增。重新啟動 Touka 會再試一次；一直失敗請換回上一版 Touka 並告訴團隊。記憶庫沒有被改動，不需要還原。",
       "memory_new_store_beside_backups": "記憶庫是新的，但旁邊有升級前的備份。如果你剛還原過或改過資料路徑，記憶可能不在這裡；請先不要存新記憶，找團隊。",
-      "embedding_model_mismatch_name": "有 {{count}} 個靈魂的記憶索引是用「{{index_model}}」建的，和現在設定的嵌入模型「{{configured_model}}」不同：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把嵌入模型設定改回「{{index_model}}」後重新啟動 Touka（Docker 要重建容器；模型是用環境變數設定的，要改環境變數）；或在 Touka 停止時用重新嵌入工具以「{{configured_model}}」重建。",
-      "embedding_model_mismatch_length": "有 {{count}} 個靈魂的記憶索引向量長度是 {{index_dim}}，和現在設定的嵌入模型「{{configured_model}}」不同，是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把嵌入模型設定改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；模型是用環境變數設定的，要改環境變數）；或在 Touka 停止時用重新嵌入工具以「{{configured_model}}」重建。",
-      "embedding_model_mismatch_sample": "有 {{count}} 個靈魂的記憶索引和現在設定的嵌入模型「{{configured_model}}」對不上（抽查幾筆，算出來的向量不同），應該是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把嵌入模型設定改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；模型是用環境變數設定的，要改環境變數）；或在 Touka 停止時用重新嵌入工具以「{{configured_model}}」重建。",
+      "embedding_model_mismatch_name": "有 {{count}} 個靈魂的記憶索引是用「{{index_model}}」建的，和現在設定的嵌入模型「{{configured_model}}」不同：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把 .env 的 EMBEDDING_MODEL 改回「{{index_model}}」後重新啟動 Touka（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）；或在 Touka 停止時用重新嵌入工具重建，要加上 --model {{configured_model}}。",
+      "embedding_model_mismatch_length": "有 {{count}} 個靈魂的記憶索引向量長度是 {{index_dim}}，和現在設定的嵌入模型「{{configured_model}}」不同，是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把 .env 的 EMBEDDING_MODEL 改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）；或在 Touka 停止時用重新嵌入工具重建，要加上 --model {{configured_model}}。",
+      "embedding_model_mismatch_sample": "有 {{count}} 個靈魂的記憶索引和現在設定的嵌入模型「{{configured_model}}」對不上（抽查幾筆，算出來的向量不同），應該是用別的模型建的：這些記憶暫時用語意搜尋找不到（記憶本身沒有遺失）。要恢復：把 .env 的 EMBEDDING_MODEL 改回當初建索引的模型後重新啟動 Touka（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）；或在 Touka 停止時用重新嵌入工具重建，要加上 --model {{configured_model}}。",
       "warning_marker": "記憶系統有警告，詳情在右側欄"
     },
     "system_notice": {
@@ -1667,6 +1843,33 @@
         "by_review_code": "審查員轉人的原因",
         "reviews_by_verdict": "審查員判決",
         "reviews_by_code": "審查分類",
+        "by_human_only_detail": "只有人能核准的原因",
+        "human_only_detail": {
+          "F1": "底線 F1：Touka 的資料",
+          "F2": "底線 F2：金鑰",
+          "F3": "底線 F3：權限設定",
+          "F4": "底線 F4：Touka 原始碼",
+          "F5": "底線 F5：能力或身分",
+          "F6": "底線 F6：對外發言",
+          "F7": "底線 F7：系統破壞",
+          "F8": "底線 F8：推送或改寫 git 紀錄",
+          "unisolated": "沒有隔離環境",
+          "eval": "eval 或編碼指令",
+          "substitution": "反引號、$(…)",
+          "variable": "變數（$X、%X%）",
+          "write_redirect": "> 寫進檔案",
+          "other": "其他"
+        },
+        "blocks_by_code": "沒有跳卡就被擋（舊終端通道）",
+        "block": {
+          "yolo_chained": "YOLO 串接指令被擋",
+          "no_approval_channel": "沒有人能核准",
+          "legacy_unisolated": "沒有隔離，舊通道不能問"
+        },
+        "auto_allows_by_code": "不用問就跑",
+        "auto_allow": {
+          "readonly_command": "只看不改的指令（沒問審查員）"
+        },
         "grants_by_code": "授權清單的變動",
         "grant": {
           "grant_created": "記下一筆",
@@ -1686,6 +1889,8 @@
           "card_unshowable": "畫不出來",
           "isolation_unacknowledged": "沒確認隔離",
           "isolation_incomplete": "隔離不完整",
+          "lapsed": "沒人在場而收回",
+          "card_stale": "情況變了而作廢",
           "abandoned": "中途放棄",
           "other": "其他"
         },
@@ -1706,7 +1911,7 @@
         },
         "not_counted_surface": {
           "mcp_forms": "MCP 表單",
-          "async_terminal": "背景終端",
+          "async_terminal": "舊終端通道的核准（被擋的另外算）",
           "skill_install": "技能安裝",
           "mcp_creation": "MCP 建立",
           "ide": "IDE",
@@ -1793,6 +1998,103 @@
       "confirm_unset": "取消家",
       "keep": "先不要"
     },
+    "presence": {
+      "warning": "再 {{minutes}} 分鐘沒操作，就當你離開了：之後不再開始新的指令，刪檔、派子代理和要你核准的動作也直接不做；已經在跑的指令會繼續。",
+      "lapsed": "已改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）。",
+      "still_here": "我還在",
+      "leave": "我先離開",
+      "failed": "沒能送出，請再按一次。",
+      "attended_permit": "你在場，現在照平常的規則。要離開請按「我先離開」，不然要等 1 小時沒操作才會改照離開許可做。",
+      "warning_permit": "再 {{minutes}} 分鐘沒操作，就改照離開許可做。",
+      "lapsed_permit": "你離開了，正照離開許可繼續做。",
+      "warning_unsure": "再 {{minutes}} 分鐘沒操作，就當你離開了。現在讀不到離開許可，不確定之後是照許可繼續做，還是不再開始新的指令。",
+      "lapsed_unsure": "你離開了，或超過 1 小時沒有操作。現在讀不到離開許可，不確定它是照許可繼續做，還是已經不再開始新的指令。"
+    },
+    "away": {
+      "button": "離開時繼續工作…",
+      "title": "離開時讓它繼續工作",
+      "intro": "按下「開始，我先離開」之後，它會在這段對話的專案裡繼續做，不用等你；等著你按的核准卡會收回。沒有開成功的話，按這一下不算離開。這張許可在時間內對這段對話的每一輪都有效，換了工作請先結束再重開。",
+      "can": "可以做：讀檔、改檔案，在專案裡跑指令（包括測試）。每一條指令都先給審查員看過，放行才跑；用 > 寫進專案裡的檔案、用同一條指令裡設好的變數也一樣（管理員可能關掉）。改檔案不經過審查員，也不受你下面寫的話限制；只有指令會先審。",
+      "never": "不會做：提交或推送 git、用刪檔工具刪檔、派子代理、用你授權的外部工具（MCP）、碰你電腦上的指令和檔案、只有你能核准的動作，還有看不準會做什麼的指令（例如有 $(…)、用 > 寫到專案外面，或用了這條指令裡沒有設的變數）。這些和審查員沒放行的，都記在「等你回來」清單。",
+      "needs": "要先選好 Auto 審查員的模型，而且執行器要在跑，不然每條指令都會被拒絕。",
+      "caution": "指令本身也能刪檔或改壞檔案，審查員不保證每次都擋得住。離開前先提交一次 git 比較安全。",
+      "cost": "會花 API 費用。花到總額就停；手上那一步做完才停，可能多出一些。工具直接付給別家的錢（例如 research 的網路搜尋、外部工具、生圖）不算在總額裡。",
+      "ends": "什麼時候結束：時間到、錢花完、你按「結束許可」或「停止」、改成 Manual、換專案、改密碼或登出所有地方、管理員關掉或取消勾選。一輪最長 12 小時；步數用完、審查員連續擋下 3 次或一輪共擋下 20 次，這一輪會先收尾。",
+      "goal_label": "審查員照什麼判斷",
+      "goal_help": "這段話只給審查員看，它自己看不到；要交代工作，請先在對話裡跟它說。寫清楚哪些指令可以跑、哪些不要跑；它自己寫的程式，沒寫明可以跑的多半不會放行。要一直有效的限制也寫在這裡，它回覆到一半時你插的話只有那一輪算數。開始後不能改，要改就先結束再重開。",
+      "goal_placeholder": "例如：可以跑登入頁的測試和檢查；不要跑會動到資料庫或升級套件的指令。",
+      "budget_label": "最多花多少（美元）",
+      "budget_help": "必填，最多 {{max}}",
+      "hours_label": "多久（小時）",
+      "hours_help": "1～168",
+      "rounds_label": "每一輪最多做幾步",
+      "rounds_help": "1～1000；每一輪、每次離開都重新算",
+      "start": "開始，我先離開",
+      "starting": "開啟中…",
+      "cancel": "取消",
+      "close": "關閉",
+      "goal_hidden": "這段話裡有看不見的字元（有些組合的表情符號也算），請拿掉再試。",
+      "existing": "已經有一張開著的許可（最多 {{max}}，審查員照這段話判斷：{{goal}}），以那一張為準。你現在算不算離開，看輸入框上方的提示；要換內容，先結束那一張再開。",
+      "open_failed": "沒有開成功，請再試一次。",
+      "open_unsure": "連線中斷或出錯，不確定有沒有開成功。先不要再按；開成了的話，讀到最新狀態後會出現「離開許可開著」。",
+      "open_late": "等太久沒有回音，到現在還沒有開好，但也可能晚一點才開好：開好了會出現「離開許可開著」。一直沒有出現的話，再按一次。",
+      "running_title": "離開許可開著",
+      "unknown_title": "不確定離開許可還有沒有開著",
+      "unusable": "許可還在，但現在用不到：{{reason}}",
+      "time_hours": "還有 {{hours}} 小時 {{minutes}} 分",
+      "time_minutes": "還有 {{minutes}} 分",
+      "money": "已花 {{spent}}，最多 {{max}}（美元）",
+      "goal": "審查員照這段話判斷：{{goal}}",
+      "end": "結束許可",
+      "ending": "結束中…",
+      "end_hint": "結束後，你不在時它就不再跑指令。已經在跑的，要按「停止」才會停。",
+      "end_failed": "沒有結束掉，請再按一次；急的話按「停止」。",
+      "read_failed": "最後一次讀到是 {{time}}，會自動再試。",
+      "spent_total": "共花 {{spent}}（美元）。",
+      "seen": "知道了",
+      "blocked": {
+        "not_allowed": "這個帳號現在不能用離開許可。請管理員到「設定 → 安全設定 → 離開許可」打開並勾選。",
+        "needs_project": "這段對話要先連到你自己的專案，而且專案要放在專用空間裡。",
+        "needs_auto_mode": "這段對話現在是 Manual，每條指令都要你按。先把模式改成 Auto。",
+        "already_open": "這段對話已經有一張開著的許可，以那一張為準。",
+        "turn_started_manual": "這一輪開始的時候是 Manual，用不到許可。改成 Auto 之後，再傳一則訊息就可以。",
+        "turn_not_supported": "這一輪用不到離開許可（例如群聊、不是從網頁開始的，或中途換了靈魂）。再傳一則訊息試試。",
+        "reviewer_stopped": "審查員在這一輪已經擋下太多次，這一輪用不到。再傳一則訊息就會重新算。",
+        "no_active_turn": "它現在沒有在回覆。先傳訊息交代要做什麼，它開始回覆之後再按。"
+      },
+      "ended": {
+        "closed": "你結束了離開許可。",
+        "stopped": "這一輪被停止或剛好結束，離開許可跟著結束了。",
+        "expired": "時間到了，離開許可已經結束。",
+        "spent": "花到總額，或這次的花費算不出來，離開許可已經結束。",
+        "manual_mode": "這段對話改成 Manual 了，離開許可已經結束。",
+        "conversation_changed": "這段對話換了靈魂或主人，離開許可已經結束。",
+        "project_changed": "這段對話換了專案，或專案換了資料夾，離開許可已經結束。",
+        "account_changed": "你的帳號有變動（例如改密碼、登出所有地方），離開許可已經結束。",
+        "not_allowed": "管理員關掉了離開許可，或取消勾選這個帳號，許可已經結束。",
+        "other": "離開許可已經結束。"
+      }
+    },
+    "waiting": {
+      "title": "等你回來：{{count}} 件沒有做",
+      "note": "你不在的時候，它想做、但沒有做的事。要做的話，直接跟它說。",
+      "command": "指令",
+      "separator": "：",
+      "clear": "都看過了，清掉",
+      "clearing": "清除中…",
+      "clear_failed": "沒有清掉，請再按一次。",
+      "read_failed": "讀不到「等你回來」清單，會自動再試。",
+      "reason": {
+        "presence_lapsed": "你不在，或執行器當時沒在跑，所以沒做",
+        "human_only": "只有你能核准",
+        "hook": "管理員設定的檢查要人確認",
+        "breaker": "審查員擋下太多次，不再送審",
+        "review_denied": "審查員沒有放行",
+        "review_unavailable": "審查員沒設定或沒有回應，所以沒有做",
+        "review_escalated": "審查員要你自己決定",
+        "approval_required": "這個動作要你按核准"
+      }
+    },
     "turn_notice": {
       "summary": "系統提示（{{count}}）",
       "tool_finished": "{{tool}} 完成：{{time}}",
@@ -1813,6 +2115,15 @@
       "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。",
       "review_grant_created": "審查員記下了以後不用再問的事：{{scope}}",
       "review_grant_revoked": "審查員取消了一筆授權：{{scope}}",
+      "presence_lapsed": "改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）：要人核准的動作不跳卡，直接不做。",
+      "presence_restored": "你回來了，恢復有人在場的規則。",
+      "presence_rounds_exhausted": "改用沒人在場的規則後，沒人在場的 {{rounds}} 輪已用完，進行最後總結。",
+      "reviewer_stopped": "審查員擋下太多次，沒有人能按核准，這一輪先收尾。",
+      "context_trimmed": "已清掉較早的 {{count}} 個工具結果，騰出空間讓這一輪繼續做。",
+      "context_compacted": "較早的內容已整理（約 {{before_k}}K→{{after_k}}K token）",
+      "context_compaction_stuck": "整理過較早的內容仍然放不下，這一輪先停在這裡。",
+      "auto_continued": "寫到輸出上限，自動接著寫（{{n}}/{{max}}）",
+      "output_truncated": "回覆到了模型一次能寫的長度上限，後面被截斷。可以請它接著寫。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",
@@ -1820,11 +2131,29 @@
       "review_grant_denied": "只有專案主人和管理員看得到授權清單；專案刪掉之後也看不到。",
       "review_grant_unreadable": "讀不到授權清單，請稍後再試。"
     },
+    "provider_wait": "等廠商，約 {{time}} 後重試（第 {{attempt}}／{{max}} 次）",
+    "interrupted_turn": {
+      "heading": "Touka 重開，這一輪做到一半",
+      "heading_time_limit": "這一輪已經跑了 12 小時，先停在這裡",
+      "heading_spend_cap": "這一輪的花費到了上限，先停在這裡",
+      "heading_buffer_full": "這一輪的內容太多，先停在這裡",
+      "heading_provider_busy": "廠商一直忙線，先停在這裡",
+      "heading_provider_quota": "廠商的額度用完了，先停在這裡",
+      "heading_signed_out": "開這一輪的帳號登入失效、權限變了，或靈魂換了主人，先停在這裡",
+      "spent": "這一輪花了 {{cost}}，上限是 {{cap}}。",
+      "spent_estimated": "這個模型的價格是估的，可以在 model_pricing.json 填實際價格；免費的本機模型填 0。",
+      "unknown_steps": "這些步驟可能做了，也可能沒做：",
+      "continue": "繼續",
+      "continue_hint": "也可以直接打字。",
+      "continued_marker": "已按「繼續」",
+      "continue_failed": "沒辦法繼續：對話可能在別處改過，請重新整理後再試。"
+    },
     "message_item": {
       "copy_code": "複製代碼",
       "cancel": "取消",
       "save_and_resend": "儲存並重送",
       "generation_failed": "這一輪回覆失敗，沒有完成。",
+      "generation_stopped": "這一則停在這裡。",
       "delivery_failed": "這則回覆沒有送到 {{platform}}。",
       "delivery_failed_other": "這則回覆沒有送到外部平台。",
       "generation_failed_vendor_said": "廠商回覆：",
@@ -1835,7 +2164,8 @@
         "overloaded": "這一輪回覆失敗：廠商目前很忙。",
         "server_error": "這一輪回覆失敗：廠商那邊出錯了。",
         "model_not_found": "這一輪回覆失敗：找不到這個模型，可能已下架或名稱不對。",
-        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。"
+        "invalid_request": "這一輪回覆失敗：廠商拒絕了這次請求。",
+        "context_too_long": "這一輪回覆失敗：內容超過模型能讀的範圍。"
       },
       "save_edit": "儲存修改",
       "copy": "複製",
@@ -1863,6 +2193,7 @@
         "tools": "工具",
         "mission_awareness": "任務清單",
         "project_context": "專案",
+        "project_rules": "專案規則檔",
         "ide_context": "編輯器",
         "conversation_summary": "摘要",
         "soul_prelude": "前情",
@@ -1895,6 +2226,8 @@
       "round_interrupted_at_step": "第 {{step}} 步：這一輪被你打斷"
     },
     "chat_area": {
+      "home_keeps_soul": "這段是 {{name}} 的家對話，一直由 {{name}} 回覆。想用別的模型，請開一段新對話。",
+      "channel_keeps_soul": "這段是心跳或通知用的對話，一直由 {{name}} 回覆。想用別的模型，請開一段新對話。",
       "model_switched_style_may_change": "已切換至 {{model}} — 回應風格可能改變",
       "conversation_linked_project": "目前對話已關聯專案：<1>{{name}}</1>",
       "model_offline_history_only": "目前模型 <1>{{model}}</1> 處於離線狀態，僅供查看歷史紀錄。",
@@ -1930,7 +2263,8 @@
         "calling": "正在調用",
         "called": "已調用",
         "awaiting_approval": "等待審批",
-        "not_run": "沒有執行"
+        "not_run": "沒有執行",
+        "result_unknown": "結果不明"
       },
       "label_tool_separator": "：",
       "memory_used_title": "使用了記憶：{{access}}",
@@ -1941,6 +2275,25 @@
       "duration_s": "{{value}} 秒",
       "duration_min": "{{minutes}} 分 {{seconds}} 秒"
     },
+    "local_program": {
+      "waiting": "等你到小幫手按",
+      "folder": "你的電腦・隔離在「{{folder}}」",
+      "refused": {
+        "away": "你先離開了，或超過 1 小時沒有操作，所以沒有在你的電腦上跑。你送一則訊息後，再請靈魂跑一次。",
+        "no_lease": "現在沒有可以用的租約（沒開始、結束了，或暫停中），所以沒有跑。看「設定」的「本機小幫手」。",
+        "other_lease": "租約換過了，所以沒有跑。請靈魂再跑一次。",
+        "old_helper": "你的小幫手版本太舊，還不能跑程式。",
+        "no_folder": "還沒有可以跑程式的資料夾。看「設定」的「本機小幫手」。",
+        "shared_soul": "這個靈魂還有別的擁有者，不能用你的電腦。請換一個只有你擁有的靈魂。",
+        "folder_not_chosen": "你還沒讓這個靈魂用可以跑程式的資料夾，所以沒有跑。到「設定」的「本機小幫手」，在那個資料夾按「選靈魂」。",
+        "folder_taken": "那個資料夾不再給這個靈魂用了（你把它從那個資料夾拿掉了，或這段對話的專案改了），所以沒有跑，或不再給它看輸出。",
+        "folder_unclear": "Touka 剛好查不到這個靈魂能不能用那個資料夾，所以先不跑，或先不給它看輸出。已經在跑的程式沒有停。等一下再請靈魂試一次。",
+        "folder_paused": "資料夾現在用不到（暫停中，或小幫手沒列出來），所以沒有跑。原因寫在小幫手主視窗。",
+        "folders_unknown": "小幫手還沒說開放了哪些資料夾，所以沒有跑。等一下再請靈魂跑一次。",
+        "rejected": "你在小幫手按了拒絕，沒有跑。",
+        "no_answer": "時間到了，沒有人在小幫手按，沒有跑。"
+      }
+    },
     "tool_group": {
       "summary": "已調用 {{count}} 個工具：{{tools}}",
       "notes": "（{{notes}}）",
@@ -1948,9 +2301,11 @@
       "note": {
         "failed": "{{count}} 個失敗",
         "not_run": "{{count}} 個沒有執行",
+        "unknown": "{{count}} 個結果不明",
         "running": "{{count}} 個執行中",
         "awaiting": "{{count}} 個等待審批",
-        "form": "{{count}} 個等待填寫"
+        "form": "{{count}} 個等待填寫",
+        "at_helper": "{{count}} 個等你到小幫手按"
       }
     },
     "tool_approval_card": {
@@ -1958,6 +2313,7 @@
       "approve": "批准",
       "reject": "拒絕",
       "countdown": "{{seconds}} 秒後自動拒絕",
+      "waits_for_you": "會等你回來：你按停止、這一輪結束，或你先離開、超過 1 小時沒有操作才收回",
       "hook_ask": "管理員設定的 hook 要你確認這個動作。",
       "hook_reason": "管理員設定的 hook 要你確認：{{reason}}",
       "human_only": "只有你能核准",
@@ -1976,7 +2332,9 @@
         "cancelled": "已取消，沒有人決定",
         "timeout": "逾時，已自動拒絕",
         "isolation_unacknowledged": "沒有核准：核准時沒有確認卡上的隔離標示",
-        "isolation_incomplete": "不能核准：會未隔離執行，而卡上看不到完整的執行內容"
+        "isolation_incomplete": "不能核准：會未隔離執行，而卡上看不到完整的執行內容",
+        "lapsed": "改用沒人在場的規則，已收回，沒有執行",
+        "card_stale": "等待期間情況變了，卡片作廢，沒有執行"
       },
       "isolation": {
         "degraded_title": "隔離降級",
@@ -2100,10 +2458,22 @@
       "cancel": "取消",
       "submit": "送出回饋"
     },
+    "effort": {
+      "label": "思考強度",
+      "hint": "越高想得越久，輸出的花費也越多；會記在這段對話。",
+      "levels": {
+        "default": "思考：預設",
+        "low": "思考：低",
+        "medium": "思考：中",
+        "high": "思考：高",
+        "xhigh": "思考：很高",
+        "max": "思考：最高"
+      }
+    },
     "auth_switcher": {
       "levels": {
         "manual_desc": "唯讀以外，每項操作需你批准",
-        "auto_desc": "唯讀與低風險操作自動執行，指令與高風險操作先交給審查員，判斷不了才問你",
+        "auto_desc": "唯讀與低風險操作自動執行，指令（簡單的只看不改指令除外）與高風險操作先交給審查員，判斷不了才問你",
         "yolo_desc": "全自動執行 (黑名單與底線除外)"
       },
       "confirm": {
@@ -2128,6 +2498,7 @@
       "label": "技能"
     },
     "provider": {
+      "still_switching": "還在換模型，上一則馬上就送出。",
       "model_switched_to_default": "新對話已切換至預設模型 {{model}}"
     },
     "persistence": {
@@ -2163,6 +2534,21 @@
       "attachment": "附件：{{name}}",
       "file": "檔案",
       "empty": "（沒有文字）"
+    },
+    "commands": {
+      "title": "背景指令",
+      "count": "{{count}} 條指令還沒結束",
+      "running": "{{time}} 開始，還在跑",
+      "approval_pending": "{{time}} 送出，等核准",
+      "separator": "：",
+      "stop": "停止",
+      "stop_one": "停止指令：{{command}}",
+      "stopping": "正在停",
+      "stop_failed": "沒有停掉，請再按一次",
+      "recent_title": "最近結束的背景指令",
+      "succeeded": "{{time}} 結束，成功",
+      "failed_code": "{{time}} 結束，失敗（結束碼 {{code}}）",
+      "failed": "{{time}} 結束，沒跑成"
     },
     "subagent": {
       "card_label": "子代理",
@@ -2273,9 +2659,10 @@
       "stats_free": "可用空間 {{free}} MB",
       "download_backup_aria": "下載備份 {{filename}}",
       "download_title": "加密下載備份",
-      "download_body": "備份含 .env 與所有 API 金鑰。下載前請設定密碼短語加密（至少 12 字）；之後用 7-Zip / WinRAR 輸入此密碼即可開啟。請妥善保存此密碼——遺失將無法解開。",
+      "download_body": "備份含 .env 與所有 API 金鑰。下載前請設定密碼短語加密（至少 12 字）；之後用 7-Zip / WinRAR 輸入此密碼即可開啟。請妥善保存此密碼——遺失將無法解開。備份很大時，加密要等一下，開始下載後視窗會自己關。",
       "download_passphrase_label": "加密密碼短語",
       "download_passphrase_placeholder": "至少 12 個字元",
+      "download_password_label": "你的登入密碼",
       "download_action": "加密並下載",
       "download_success": "加密備份已開始下載",
       "download_failed": "加密下載失敗",
@@ -2300,7 +2687,7 @@
     },
     "settings_snapshot": {
       "title": "設定快照（匯入／匯出）",
-      "intro": "把系統的可調設定匯出成檔，或匯入到另一台機器／還原已知良好基線。僅含設定旋鈕——不含 API 金鑰、使用者資料或代理人靈魂（與系統備份／個資匯出區隔）。",
+      "intro": "把系統的可調設定匯出成檔，或匯入到另一台機器／還原已知良好基線。不含使用者資料或代理人靈魂；認得出來的金鑰與 MCP 的環境變數都會遮掉：換電腦要重填，同一台電腦匯入時維持現在的值（電腦壞掉請用系統備份還原）。認不出來的短金鑰可能還在，分享前請看一遍。",
       "export_heading": "匯出目前設定",
       "export_button": "匯出",
       "export_success": "設定快照已開始下載",
@@ -2324,7 +2711,7 @@
       "backup_made": "✅ 已自動建立匯入前備份（如需還原可至備份清單）",
       "applied_count": "涵蓋設定區：{{count}} 個",
       "requires_restart": "⚠️ 下列設定區需重啟才完全生效：{{sections}}",
-      "skipped_secrets": "下列機密未匯入、需手動補填：{{items}}"
+      "skipped_secrets": "下列設定值未匯入、需手動補填：{{items}}"
     },
     "vault_dashboard": {
       "health": {
@@ -2372,6 +2759,7 @@
     "soul_studio": {
       "config_broken": "這個靈魂的設定檔內容壞了，下面顯示的是預設值。存檔會用這裡的內容重建設定，請先重新選模型、重新勾選工具：一個工具都不勾就存檔，會變成全部工具都能用。",
       "config_locked": "這個靈魂的設定檔暫時打不開（可能正被別的程式使用），下面顯示的是預設值，現在不能存檔。請稍後重新整理頁面。",
+      "config_missing": "這個靈魂的設定檔不見了，下面顯示的是預設值。存檔會重建設定，以前的對話會留著；請先重新選模型、重新勾選工具：一個工具都不勾就存檔，會變成全部工具都能用。",
       "not_configured": "未配置",
       "no_core_soul_detected_short": "未偵測到系統核心靈魂...",
       "add_core": "新增核心",
@@ -2449,6 +2837,8 @@
       "loading": "正在載入模型工坊...",
       "create_new_model": "建立新模型",
       "new_custom_model_name": "新建自定義模型",
+      "config_broken": "這個自訂模型的設定檔內容壞了，名稱與下面顯示的都是預設值。存檔會用這裡的內容重建設定（壞的那份會留一份備份），請先重新選基礎引擎、重新勾選工具：一個工具都不勾就存檔，會變成全部工具都能用。",
+      "config_locked": "這個自訂模型的設定檔暫時打不開（可能正被別的程式使用），下面顯示的是預設值，現在不能存檔。請稍後重新整理頁面。",
       "toast": {
         "save_success": "設定已儲存至伺服器 (SSOT)"
       },
@@ -2516,9 +2906,11 @@
       "desc_writing_tool": "正在自主編寫工具：",
       "desc_acquiring_capability": "正在獲取能力：",
       "close": "關閉",
-      "intro_create": "Agent 識別出功能缺口，並已自主編寫了對應的工具源碼。核准後，系統將自動安裝依賴並掛載此工具。",
+      "intro_create": "Agent 識別出功能缺口，並已自主編寫了對應的工具源碼。核准後，系統會清掉試跑留下的檔案與環境，只用下面的源碼和套件清單重新安裝，再掛載此工具。可能要幾分鐘，結果會寫在對話裡。沒有指定版本的套件，會裝當時的最新版。",
       "intro_evolve": "Agent 發現目前的工具無法解決問題，並在市場中發現了此技能。核准後，系統將熱掛載 (Hot-swap) 此工具，無需重啟即可生效。",
       "source_code_heading": "自主編寫的工具源碼",
+      "deps_heading": "要安裝的 Python 套件",
+      "deps_none": "沒有要安裝的套件。",
       "step1_config_credentials": "Step 1: 配置 API 憑證",
       "step1_config_credentials_isolated": "Step 1: 配置 API 憑證 (安全隔離)",
       "input_placeholder": "輸入 {{req}}...",
@@ -2528,6 +2920,7 @@
       "dismiss": "下次再說",
       "confirm_install": "確認授權並安裝",
       "install_success": "安裝成功！能力已掛載並立即生效。",
+      "creation_approved": "已核准，正在重新安裝環境。完成或失敗都會寫在對話裡。",
       "admin_required": "只有管理員帳號能核准安裝。如果你是管理員，請重新登入後再請 AI 申請一次。",
       "request_expired": "這筆申請已過期，請再請 AI 申請一次。"
     },
@@ -2539,6 +2932,8 @@
       "security_warning_remote": "此為遠端伺服器：不會在本機執行任何程序，但 agent 連線時會<1>把你填入的憑證送到下列外部端點</1>。請確認你信任該端點的營運者。",
       "configure_api_credentials": "配置 API 憑證 (安全隔離)",
       "env_input_placeholder": "輸入 {{req}}...",
+      "credentials_dropped": "你已經裝過同名的伺服器。這個項目由社群提供，先前填的金鑰不會沿用；需要金鑰的話要重新填，不然更新後可能連不上。",
+      "credentials_moved": "這個項目的連線位置換了，先前填的金鑰不會沿用；需要金鑰的話要重新填，不然更新後可能連不上。",
       "command_review": "指令審核",
       "endpoint_review": "端點審核",
       "button_later": "下次再說",
@@ -2596,17 +2991,16 @@
       "save_failed": "儲存專案失敗，請確認權限與根目錄路徑後再試。",
       "delete_failed": "刪除專案失敗，請稍後再試。",
       "page_title": "專案管理",
-      "page_subtitle": "連結本機資料夾，賦予代理人空間意識與 CRUD 權限",
+      "page_subtitle": "把資料夾登記成專案，代理人就知道在哪裡做事、能用裡面的檔案",
       "add_project_button": "新增專案",
       "create_form_title": "建立新專案連結",
       "edit_form_title": "編輯專案連結",
       "field_name_label": "專案名稱",
       "field_name_placeholder": "例如：ToukaChat 重構",
-      "field_root_path_label": "本機根目錄路徑 (絕對路徑)",
+      "field_root_path_label": "Touka 裡的資料夾路徑 (絕對路徑)",
       "field_root_path_placeholder": "例如：D:/Projects/MyApp",
       "field_root_path_example": "例如：{{path}}",
       "project_space_hint": "這個 Touka 在 Docker 裡，專案請放在專用空間（{{space}}）的第一層。資料夾要先在容器裡建好再登記（用檔案總管建的，Touka 看不到），做法見 README_QUICKSTART 的「專用空間」一節。",
-      "folder_change_notice": "換資料夾之前，先等這個專案裡進行中的回覆和背景指令結束：已經在跑的指令還碰得到舊資料夾。換了之後：檔案不會搬過去，新的動作只會碰新的資料夾；「不用再問的事」和你之前說過的放行都不再算，換回來也不會恢復；在專用空間裡，新資料夾上次留下的工具暫存（HOME）會清掉。",
       "field_description_label": "專案描述 (選填)",
       "field_description_placeholder": "描述此專案的目標...",
       "cancel_button": "取消",
@@ -2620,14 +3014,14 @@
       "updated_at": "更新於: {{date}}",
       "open_session_button": "開啟專案對話",
       "about_title": "關於專案意識",
-      "about_description": "連結專案後，Touka 會在背後自動為代理人標註當前的工作目錄。這意味著代理人可以透過 Terminal 工具直接讀取或修改該目錄下的程式碼，無需你手動複製路徑。請確保提供的絕對路徑正確無誤。",
+      "about_description": "連結專案後，Touka 會在背後自動為代理人標註當前的工作目錄。這意味著代理人可以透過 Terminal 工具直接讀取或修改該目錄下的程式碼，無需你手動複製路徑。請確保提供的絕對路徑正確無誤。\n管理員也可以用自己電腦上的資料夾（要先裝小幫手）：代理人透過小幫手看檔案、跑程式，能做什麼由每個資料夾的設定決定。",
       "space_reasons": {
         "project_space_root": "不能把整個專用空間（touka-projects）登記成專案：請選它裡面的一個資料夾。",
         "project_not_top_level": "專用空間裡的專案必須是 touka-projects 底下第一層的資料夾，不能是更裡面的子資料夾。",
         "project_name_unsafe": "這個資料夾名稱不能用（開頭或結尾有空白，或是「.」「..」）。請改資料夾名稱再登記。",
         "project_linked": "路徑裡有捷徑（連結）或「..」：專用空間的專案要寫實際的資料夾路徑。",
         "project_space_unavailable": "這個 Touka 沒有設定專用空間（touka-projects），所以不能登記這個位置。專用空間只有 Docker 部署有；Docker 部署請照升級說明更新 compose 後再試。",
-        "project_path_form": "專用空間的專案要用工作區根目錄的寫法登記，例如「<工作區根目錄>/touka-projects/<資料夾>」。"
+        "project_path_form": "專用空間的專案要用 Touka 專案根目錄的寫法登記，例如「<專案根目錄>/touka-projects/<資料夾>」。"
       },
       "home_reasons": {
         "protected_location": "這個資料夾裡有像 Touka 資料或程式的東西（例如叫 soul 的資料夾，或 Touka 自己的程式碼），或路徑上有連結；為了保護 Touka，這裡的指令不會執行。請移走或改名後再登記。",
@@ -2642,6 +3036,7 @@
       "download_in_progress": "打包中…",
       "download_failed": "下載專案失敗，請稍後再試。",
       "download_not_allowed": "只有專案的主人可以下載這個專案（沒有主人的舊專案只限管理員）。",
+      "download_on_computer": "這個專案的檔案現在在電腦上，改回 Touka 裡才能下載。",
       "download_folder_missing": "專用空間裡找不到這個專案的資料夾。",
       "download_reasons": {
         "not_dedicated_space": "只有專用空間（touka-projects）裡的專案可以從網頁下載。",
@@ -2656,8 +3051,108 @@
         "too_many_files": "要下載的檔案或資料夾太多，超過下載的上限。",
         "too_large": "要下載的檔案太大，超過下載的上限。",
         "walk_too_large": "專案資料夾裡的項目太多或花太久，超過下載的上限。",
-        "outside_workspace": "這個專案不在工作區裡，不能下載。",
+        "outside_workspace": "這個專案不在 Touka 的專案根目錄裡，不能下載。",
         "scan_limit": "Touka 還沒檢查完這個專案的資料夾（可能還在背景檢查），請稍後再試。一直這樣的話，可能是專案太大，或裡面有資料夾的權限被改掉、讀不到：太大的話請縮小專案；權限的修法見 README_QUICKSTART 的「專用空間」一節。"
+      }
+    },
+    "place": {
+      "where_label": "資料夾在",
+      "touka": "Touka 裡",
+      "computer": "我的電腦上",
+      "reading": "正在讀這個專案的資料夾在哪裡…",
+      "read_again": "再讀一次",
+      "gone": "這個專案不在了，或你現在不能用它。",
+      "lost": "這個專案是很早以前建的，沒有記主人，也不知道資料夾在哪裡。填一個 Touka 裡的資料夾就能繼續用；留空就只改名稱和說明。",
+      "missing": {
+        "name": "請填專案名稱。",
+        "root": "請填資料夾路徑。",
+        "folders": "請至少勾一個資料夾。"
+      },
+      "folders_label": "用哪些資料夾",
+      "nothing_open": "小幫手還沒有開放任何資料夾，請先到小幫手主視窗開放。",
+      "folders_help": "在這個專案的對話裡，你的靈魂都用得到勾起來的資料夾，不用在設定裡另外選靈魂（和別人共用的靈魂不行）。清單裡沒有的，請先到小幫手主視窗開放。\n要寫 Python 程式或裝環境，請選可以跑程式的。需要 npm 或 git 的專案，現在請留在 Touka 裡。\n檔案留在電腦上：這裡看不到檔案清單、不能下載，也不能用 @ 帶檔案。",
+      "limit": "一個專案最多選 {{max}} 個。",
+      "main_label": "主要的",
+      "main_help": "你沒有特別說時，靈魂用主要的那個。",
+      "main_none": "還沒選主要的：靈魂會先問你用哪一個。",
+      "way": {
+        "read_only": "只能看文字檔",
+        "writable": "可以新建、搬移、刪除，不能改既有檔案的內容",
+        "executable": "可以跑 Python；npm 和 git 現在不行",
+        "paused": "暫停中，現在用不到",
+        "closed": "現在沒有開放，用不到"
+      },
+      "notice": {
+        "moved": "換資料夾之前，先等這個專案裡進行中的回覆和背景指令結束：已經在跑的指令還碰得到舊資料夾。換了之後：檔案不會搬過去，新的動作只會碰新的資料夾；「不用再問的事」和你之前說過的放行都不再算，換回來也不會恢復；在專用空間裡，新資料夾上次留下的工具暫存（HOME）會清掉。",
+        "to_computer": "Touka 裡的檔案不會搬過去，也不會刪；但改完之後這裡看不到也下載不了，改回來才拿得到。靈魂在這個專案裡不能再用容器的指令，正在跑的會停。「不用再問的事」和離開許可會作廢，改回來也不會恢復。",
+        "download_first": "要留一份的話，現在先下載（只有 git 追蹤的檔案；檔案太多或太大時下載不了，按了才知道）。",
+        "cannot_download": "現在不能從這裡下載：{{why}}",
+        "copy_yourself": "要留一份的話，請自己從登記的位置「{{root}}」複製。",
+        "copy_from_docker": "檔案在 Docker 的專用空間裡，檔案總管看不到。要留一份的話，照 README_QUICKSTART 的「專用空間」一節用 docker compose cp 拿出來。",
+        "leaving_unknown": "現在查不出能不能下載、有沒有靈魂的形象放在這個專案裡。關掉再按一次編輯會重查。",
+        "avatar": "「{{souls}}」的形象檔案放在這個專案裡：改完之後讀不到，形象會不見；改回原本的位置才會恢復。",
+        "to_touka": "電腦上的檔案不會搬過來，也不會刪。「不用再問的事」和離開許可會作廢，改回來也不會恢復。",
+        "stops": "靈魂在拿掉的資料夾裡跑的程式會停；那個資料夾另外有選給它用的，不會停。",
+        "none_left": "全部拿掉之後，要重新選資料夾才能用，不會變回 Touka 裡。"
+      },
+      "helper": {
+        "not_admin": "你現在不是管理員，看不到電腦上的資料夾現在能不能用。",
+        "not_paired": "還沒有配對小幫手，電腦上的資料夾用不到。請到設定的「本機小幫手」配對。"
+      },
+      "card": {
+        "theirs": "在專案主人的電腦上",
+        "nobodys": "不知道資料夾在哪裡，請到「專案管理」編輯這個專案，重新填",
+        "unread": "現在讀不到選了哪些資料夾",
+        "none": "在你的電腦上，但還沒選資料夾，請到「專案管理」編輯這個專案來選"
+      },
+      "no_chat": {
+        "theirs": "只有專案主人能用它開對話。",
+        "nobodys": "填好資料夾才能用它開對話。"
+      },
+      "lacks": {
+        "apart": "群聊和無痕對話用不到電腦上的資料夾",
+        "files_tool": "「{{soul}}」的能力沒有勾 local_files，用不到電腦上的檔案：靈魂核心 → 編輯靈魂 → 能力。",
+        "program_tool": "「{{soul}}」的能力沒有勾 local_terminal，不能在電腦上跑程式：靈魂核心 → 編輯靈魂 → 能力。",
+        "shared": "「{{soul}}」還有別的擁有者，不能用你的電腦。",
+        "lease_stuck": "租約現在不能用（暫停中，或看不到狀態），原因在設定的「本機小幫手」。",
+        "lease": "要跑程式，請先開租約：在右下角小幫手圖示按右鍵選「開始租約」。"
+      },
+      "open_settings": "打開「本機小幫手」設定（新分頁）",
+      "no_mention": "這個專案的檔案在電腦上，不能用 @ 帶進來。直接寫檔名，請靈魂自己去看。",
+      "no_mention_apart": "這個專案的檔案在電腦上，不能用 @ 帶進來；群聊和無痕對話的靈魂也用不到。",
+      "not_attached": "沒有附上：{{files}}。",
+      "menu_yours": "會用得到電腦上的資料夾",
+      "no_avatar": "形象的檔案要放在 Touka 裡的專案",
+      "moved_out": "已經移出。靈魂在那個專案的資料夾裡跑的程式會停；資料夾另外有選給這個靈魂、或新的專案也有選的，不會停。",
+      "refused": {
+        "project_has_no_owner": "不能把對話放進這個專案：它沒有記主人，也不知道資料夾在哪裡。",
+        "not_your_project": "不能把對話放進這個專案：資料夾在別人的電腦上，只有專案主人能用。",
+        "conversation_has_no_owner": "這段對話沒有記主人（很早以前開的，或 Touka 自己開的），不能放進電腦上的專案；請在專案裡開新對話。",
+        "not_your_conversation": "這段對話是別人的，不能放進電腦上的專案。",
+        "unlinked": "已改成一般對話。"
+      },
+      "delete_confirm": "確定要刪除此專案連結嗎？電腦上的檔案不會刪。靈魂因為這個專案才用得到資料夾的，在裡面跑的程式會停。",
+      "left": {
+        "still": "處理「{{name}}」之後，電腦上還有 {{n}} 個程式沒確認停下來，",
+        "unseen": "處理「{{name}}」之後，看不到電腦上的程式停了沒，",
+        "admin": "請到設定的「本機小幫手」看程式清單。",
+        "other": "請在你的電腦上打開小幫手主視窗，從那裡看、從那裡停。",
+        "owner": "請專案主人在他的電腦上打開小幫手主視窗，從那裡看、從那裡停。"
+      },
+      "reasons": {
+        "folder_required": "要選一個資料夾。",
+        "outside_workspace": "這個帳號只能用「Touka 的專案根目錄」裡面的位置，請換一個路徑。",
+        "not_your_project": "只有專案主人能把資料夾放到電腦上，或改電腦上的。",
+        "project_has_no_owner": "這個專案是很早以前建的，沒有記主人，不能放到電腦上；請新增一個專案。",
+        "folders_unknown": "現在看不到小幫手開放了哪些資料夾，請確認它開著，等一下再存。",
+        "left_for_computer": "有一個改到電腦上的專案原本放在這裡；把那個專案改到別處或刪掉，才能用這個資料夾。",
+        "place_unknown": "現在讀不到這個專案的資料夾在哪裡，所以還不能改，請稍後再試。"
+      },
+      "codes": {
+        "LOCAL_HELPER_FOLDER_NOT_LISTED": "有一個資料夾現在沒有開放，請重新勾選。",
+        "LOCAL_HELPER_NOT_PAIRED_HUMAN": "小幫手現在是和另一個人配對，這裡用不到你電腦上的資料夾，也不能加進專案。",
+        "PROJECT_PLACE_CHANGED": "這個專案的資料夾剛剛被改過，已經換成最新的，請看一次再存。",
+        "AUTH_STEP_UP_REQUIRED": "這個帳號打開了本人驗證，但網頁還沒有驗證視窗，所以現在做不了這個動作。"
       }
     },
     "review_grants": {
@@ -2680,7 +3175,7 @@
     },
     "reviewer_rules": {
       "title": "給審查員的規則",
-      "explain": "Auto 模式的審查員判斷可以直接放行時，會再對照這些規則檢查一次；可能違反就轉給你決定。規則只能讓審查變嚴，不會讓本來要問你的動作直接放行。規則只管會送審查員的動作（例如終端指令、刪除檔案）；在專案裡寫檔、改檔在 Auto 模式不經審查，規則管不到。",
+      "explain": "Auto 模式的審查員判斷可以直接放行時，會再對照這些規則檢查一次；可能違反就轉給你決定。規則只能讓審查變嚴，不會讓本來要問你的動作直接放行。規則只管會送審查員的動作（例如一般的終端指令、刪除檔案）；在專案裡寫檔、改檔，還有你在場時 ls、cat、grep 這類只看不改的指令，在 Auto 模式不經審查，規則管不到。要讓這類指令也送審，請管理員在安全設定的「少按卡」關掉「只看不改的指令直接跑」。",
       "field_label": "給審查員的規則",
       "placeholder": "例如：不要 git push；不要刪 build/ 以外的檔案。",
       "char_count": "{{n}} / {{max}} 字",
@@ -2700,7 +3195,6 @@
     "project_sidebar_view": {
       "no_project_linked": "目前的對話尚未關聯任何專案",
       "go_to_project_management": "請前往「專案管理」開啟或新增專案對話",
-      "loading": "讀取中...",
       "refresh_project_data": "重新整理專案資料",
       "file_tree_heading": "專案檔案樹 (預覽 4 層)",
       "empty_or_loading_directory": "空目錄或讀取中",
@@ -2715,7 +3209,7 @@
     },
     "workspace_settings": {
       "host_path_updated": "主機路徑設定已更新",
-      "section_title": "工作區設定 (Workspace Root)",
+      "section_title": "Touka 的專案根目錄",
       "host_absolute_path_label": "主機絕對路徑 (例如 D:/Projects)",
       "host_path_placeholder": "請輸入主機路徑...",
       "save_host_path_aria": "儲存主機路徑",
@@ -2793,7 +3287,6 @@
       "view_preview": "預覽",
       "view_code": "程式碼",
       "apply_to_project": "套用到專案",
-      "applying": "套用中…",
       "applied": "已套用",
       "retry": "重試"
     },
@@ -2822,11 +3315,8 @@
   },
   "ui": {
     "mention_input": {
-      "context": {
-        "codebase_desc": "全專案 RAG 檢索",
-        "terminal_desc": "最近的終端機輸出",
-        "git_desc": "目前的 Git 變更狀態"
-      }
+      "title": "附上檔案",
+      "codebase_desc": "請靈魂用搜尋工具看整個專案"
     },
     "tag_input": {
       "remove_tag_aria": "移除標籤 {{tag}}"
@@ -2883,10 +3373,15 @@
     },
     "use_chat_stream": {
       "select_agent_first": "請先選擇一個代理人（模型）後再開始對話。",
+      "files_not_attached": "沒有附上：{{files}}。可能是找不到、超過 64 KB、不是文字檔、不能看，或一則超過 5 個。",
       "models_loading": "模型清單還在載入，請稍等一下再送出。",
       "models_unavailable": "讀不到模型清單，請確認連線後重新整理。",
       "new_conversation_title": "新對話",
-      "background_limit_reached": "背景生成已達上限（同時最多 5 個對話），請先停止其中一個或稍候再試。"
+      "background_limit_reached": "背景生成已達上限（同時最多 5 個對話），請先停止其中一個或稍候再試。",
+      "stop_not_sent": "停止沒有送到，靈魂可能還在做。",
+      "still_stopping": "上一則還在收尾，請稍等一下再送。",
+      "stop_again": "再停一次",
+      "stop_sent": "已經停下來了。"
     },
     "use_agent_brain_notice": {
       "message": "這個代理人還沒設定主要模型，請選一個。",
@@ -2943,7 +3438,12 @@
       "tool_fallback": "工具",
       "tool_retry": "重試 {{attempt}}/{{max}}",
       "token_usage": "本回合 {{total}} tok · ${{cost}}",
-      "review_usage": "審查員 ${{cost}}"
+      "review_usage": "審查員 ${{cost}}",
+      "turn_spend": "本輪合計 {{cost}}",
+      "turn_spend_capped": "本輪合計 {{cost}}／{{cap}}",
+      "compaction_running": "正在整理較早的對話…",
+      "compaction_done": "已整理較早的對話",
+      "compaction_failed": "沒能整理較早的對話，這一輪照常繼續"
     }
   },
   "markdown": {
@@ -3032,7 +3532,10 @@
       "unreadable": "設定檔的內容讀不懂，所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
       "unreadable_at": "「{{file}}」的內容讀不懂（位置：{{where}}），所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
       "unavailable": "現在讀不到或寫不進設定檔（可能正被別的程式使用，或沒有權限），請稍後再試；一直這樣的話，看後端紀錄是哪個檔。",
-      "embedding_switch_needs_confirmation": "這樣換嵌入模型會讓既有記憶的語意搜尋失效，沒有存檔。請用首次設定精靈換（會先問你），或改設定檔的模型後重新啟動（Docker 要重建容器；用環境變數設模型的改環境變數）。"
+      "embedding_switch_needs_confirmation": "這樣換嵌入模型會讓既有記憶的語意搜尋失效，沒有存檔。請用首次設定精靈換（會先問你），或改 .env 的 EMBEDDING_MODEL 後重新啟動（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）。",
+      "value_rejected": "值不能有 $、空白後面的 #、換行，不能用引號或「# 」開頭，前後也不能有全形空白之類的特殊空白，所以沒有存檔。",
+      "secret_reentry": "網址、名稱或程式改了，存好的金鑰不會自動跟過去。請把金鑰重新填一次再存。這次沒有存檔。",
+      "secret_reentry_for": "「{{names}}」的網址、名稱或程式和原本的不同，存好的金鑰不會自動跟過去。請把金鑰重新填一次再存；如果你沒有改這些，請重新整理頁面再試。這次沒有存檔。"
     },
     "resource": {
       "not_found": "找不到請求的資源"
@@ -3047,6 +3550,11 @@
       "agent_brain_not_set": "這個代理人還沒設定主要模型，請到「靈魂核心」選一個。",
       "name_ambiguous": "有幾個模型的名字只差大小寫，無法判斷要用哪一個"
     },
+    "away_permit": {
+      "not_allowed": "這個帳號現在不能開離開許可",
+      "not_usable": "這段對話現在不能用離開許可",
+      "over_maximum": "金額超過這個帳號能用的上限"
+    },
     "session": {
       "not_found": "找不到工作階段",
       "stream_not_found": "此工作階段沒有可續傳的串流（可能已過期）",
@@ -3054,6 +3562,7 @@
       "save_failed": "儲存工作階段失敗",
       "scope_mismatch": "此對話無法用於指定的對象",
       "prompt_stopped": "這次回覆在開始前就被停止了",
+      "turn_running": "這段對話正在回覆，等它做完或按停止之後再試一次",
       "old_home_read_only": "這是以前的家，要繼續這段對話請先把它設為家",
       "old_home_not_deletable": "以前的家要等交接完成才能刪除",
       "interjection_queue_full": "這一則回覆的補充太多了",
@@ -3157,7 +3666,10 @@
       "not_paired_human": "只有產生配對碼的人可以請小幫手開放資料夾。",
       "needs_new_pairing": "小幫手的配對是舊版的，沒有鑰匙：請在這裡重新產生配對碼，貼到小幫手。",
       "bad_request": "小幫手送來的請求格式不對。",
-      "pairing_changed": "小幫手的配對已經換過，請把新的配對碼貼到小幫手。"
+      "pairing_changed": "小幫手的配對已經換過，請把新的配對碼貼到小幫手。",
+      "souls_not_saved": "哪些靈魂能用的名單現在存不了，沒有改。請稍後再試。",
+      "folder_not_listed": "小幫手現在的名單上沒有這個資料夾，沒有改。請看小幫手有沒有開著，再重新整理。",
+      "soul_not_allowed": "這個靈魂不能用你電腦上的資料夾：它還有別的擁有者，或已經不在了。"
     },
     "project": {
       "folder_taken": "這個資料夾已經登記成另一個專案；一個資料夾只能是一個專案。",
@@ -3169,7 +3681,9 @@
       "rules_file_too_large": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分。",
       "rules_hidden_characters": "規則裡有看不見的字元（例如零寬、改變文字方向，或從網頁複製帶進來的軟連字號），請刪掉再存。",
       "git_busy": "同時讀 git 的請求太多，請稍後再重新整理",
-      "git_unsupported": "讀不了這個專案的 git"
+      "git_unsupported": "讀不了這個專案的 git",
+      "on_computer": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
+      "place_changed": "這個專案的資料夾已經改過，請重新整理"
     }
   },
   "git": {
@@ -3193,6 +3707,7 @@
     "untracked_not_listed": "忽略規則太多，新檔不列",
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",
+    "on_computer": "在電腦上",
     "push_unknown": "看不出不帶參數的 git push 會推到哪裡",
     "run_warning": "在這個資料夾自己打 git 指令時，git 會照 repo 裡的設定執行程式（靈魂改得到）；推送前先檢查，或用乾淨的 clone。",
     "label_separator": "，",

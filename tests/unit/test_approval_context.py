@@ -11,7 +11,7 @@ import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from src.adapters.tool_schema import reorder_system_stable_first, to_cached_system
@@ -21,7 +21,9 @@ from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext, PolicyDecision
 from src.models.safety import AuthPoliciesConfig, SafetyRules, ToolRiskConfig
 from src.services import approval_flow
+from src.services.autonomy import autonomy_service
 from src.services.context_snapshot_service import BLOCK_META
+from src.services.isolation.status import isolation_monitor
 from src.services.permission_service import permission_service
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
@@ -30,14 +32,19 @@ from src.services.prompt_blocks import (
     STABLE_SYSTEM_TAGS,
     VALIDATION_PROTOCOL,
     VOLATILE_SYSTEM_TAGS,
+    YOLO_CHAIN_RULE,
     build_approval_context,
     build_harness_context,
     build_validation_protocol,
 )
 from src.services.tool_executor import ToolExecutor
 from src.tools import terminal as terminal_tool
+from src.utils.async_db import session_service
 from src.utils.permission_grants import NameGrant
-from src.utils.presence import blocked_call_suggestion, no_human_followup
+from src.utils.presence import PRESENCE_LAPSE_SECONDS, blocked_call_suggestion, no_human_followup
+
+from tests.support.isolation import pinned_snapshot
+from tests.support.presence import fresh
 
 _ACTOR = AgentIdentity.for_role(agent_id="ModeProbe", role="Owner", is_human=False)
 _SUBAGENT = {"subagent_run": True}
@@ -46,9 +53,14 @@ _PRESENT = {"resumable_stream": True}
 _OLD_ADVICE = ("Auto or YOLO", "open ToukaUI", "interactive chat")
 
 
-def _block(mode: str, present: bool, ctx: dict[str, Any] | None = None) -> str:
+def _block(
+    mode: str, present: bool, ctx: dict[str, Any] | None = None, *, relaxed: bool = False
+) -> str:
     return build_approval_context(
-        mode, human_present=present, followup=no_human_followup(ctx or {})
+        mode,
+        human_present=present,
+        followup=no_human_followup(ctx or {}),
+        attended_relaxation=relaxed,
     )
 
 
@@ -167,6 +179,35 @@ def test_yolo_mentions_that_chained_commands_are_not_auto_run() -> None:
     assert "chain or embed" not in _block("Auto", True)
 
 
+def test_with_the_relaxation_auto_says_read_only_commands_run() -> None:
+    text = _block("Auto", True, relaxed=True)
+    assert "simple read-only commands run directly" in text
+    assert "In the executor, while the person here is still active" in text
+    assert "read-only commands run" not in _block("Auto", True)
+    assert "read-only commands run" not in _block("Auto", False, relaxed=True)
+    assert _block("Manual", True, relaxed=True) == _block("Manual", True)
+
+
+def test_with_the_relaxation_yolo_says_which_chains_run() -> None:
+    """放寬開著、有人在場才換說法（ADR-0379）；被擋時的建議是同一段文字，兩處不會走散."""
+    text = _block("YOLO", True, relaxed=True)
+    assert YOLO_CHAIN_RULE in text
+    assert "chain or embed" not in text
+    for present, relaxed in ((True, False), (False, True), (False, False)):
+        other = _block("YOLO", present, relaxed=relaxed)
+        assert YOLO_CHAIN_RULE not in other
+        assert "chain or embed other commands" in other
+    assert _block("YOLO", False, relaxed=True) == _block("YOLO", False)
+    assert YOLO_CHAIN_RULE not in _block("Auto", True, relaxed=True)
+
+
+def test_the_yolo_rule_says_how_to_see_a_failure_before_a_pipe() -> None:
+    """``npm test | tail`` 的 EXIT_CODE 是 tail 的：不提醒，失敗看起來像成功（ADR-0379 限制）."""
+    assert "EXIT_CODE shows only the last program" in YOLO_CHAIN_RULE
+    assert "set -o pipefail" in YOLO_CHAIN_RULE
+    assert "tail, not head (head can make a good run look failed)" in YOLO_CHAIN_RULE
+
+
 def test_unknown_mode_is_described_as_manual() -> None:
     assert _effect("SafeAuto", "write", present=True) == "CONFIRM"
     assert _block("SafeAuto", True) == _block("Manual", True)
@@ -240,13 +281,21 @@ def _layer_ctx(**flags: Any) -> PipelineContext:
     return ctx
 
 
-async def _layer_system(allowed: list[str], ctx: PipelineContext) -> str:
+async def _layer_request(allowed: list[str], ctx: PipelineContext) -> SimpleNamespace:
     request = SimpleNamespace(
         tools=None, project_id=None, ide_context=None, system=None,
         messages=[{"role": "user", "content": "hi"}],
     )
     with patch("src.middleware.layers.tool.permission_service", _perm(allowed)):
         await ToolLayer().process(request, ctx)
+    return request
+
+
+async def _layer_system(allowed: list[str], ctx: PipelineContext) -> str:
+    return _system_of(await _layer_request(allowed, ctx))
+
+
+def _system_of(request: SimpleNamespace) -> str:
     parts = []
     for message in request.messages:
         is_dict = isinstance(message, dict)
@@ -261,6 +310,96 @@ async def test_read_only_tools_still_get_the_block() -> None:
     assert f"<{APPROVAL_CONTEXT}>" in text
     assert "Manual" in text
     assert "can answer approval cards" in text
+
+
+@pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
+async def test_the_listing_and_the_block_do_not_change_after_the_hour(mode: str) -> None:
+    """「在場」降級（ADR-0366）只換權限點：列的工具（含 ask_user）與 <approval_context> 照舊."""
+    allowed = ["research", "write", "ask_user", "execute_command"]
+    seen = []
+    for clock in (fresh(), fresh(idle=PRESENCE_LAPSE_SECONDS)):
+        ctx = _layer_ctx(resumable_stream=True, auth_level=mode, turn_presence=clock)
+        request = await _layer_request(allowed, ctx)
+        seen.append((json.dumps(request.tools, sort_keys=True, default=str), _system_of(request)))
+    assert seen[0] == seen[1]
+    assert "ask_user" in seen[0][0]
+    assert f"<{APPROVAL_CONTEXT}>" in seen[0][1]
+
+
+_WEB = {"resumable_stream": True, "session_id": "s-mode", "ui_authorized": True}
+
+
+@pytest.mark.parametrize(
+    ("switch", "fields", "told"),
+    [
+        (True, {}, True),
+        (False, {}, False),
+        (True, {"ui_authorized": None}, False),  # VS Code：不是網頁的那一輪
+        (True, {"incognito": True}, False),
+    ],
+    ids=["web", "switch-off", "vs-code", "incognito"],
+)
+async def test_the_soul_is_told_about_readonly_commands_only_when_they_run_directly(
+    monkeypatch, switch: bool, fields: dict[str, Any], told: bool
+) -> None:
+    monkeypatch.setitem(autonomy_service.config, "relaxations", {"readonly_commands": switch})
+    stored = {"agent_id": "DebugAgent", "auth_level": "Auto", "active_mcp_servers": []}
+    monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
+    text = await _layer_system(["execute_command"], _layer_ctx(**{**_WEB, **fields}))
+    assert f"<{APPROVAL_CONTEXT}>" in text
+    assert ("simple read-only commands run directly" in text) is told
+
+
+@pytest.mark.parametrize(
+    ("mode", "switches", "told"),
+    [
+        ("YOLO", {"yolo_chains": True, "readonly_commands": False}, True),
+        ("YOLO", {"yolo_chains": False, "readonly_commands": True}, False),
+        ("Auto", {"yolo_chains": True, "readonly_commands": False}, False),
+        ("Auto", {"yolo_chains": False, "readonly_commands": True}, True),
+    ],
+    ids=["yolo-on", "yolo-off", "auto-off", "auto-on"],
+)
+async def test_each_mode_follows_its_own_switch(
+    monkeypatch, mode: str, switches: dict[str, bool], told: bool
+) -> None:
+    monkeypatch.setitem(autonomy_service.config, "relaxations", switches)
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot("executor"))
+    stored = {"agent_id": "DebugAgent", "auth_level": mode, "active_mcp_servers": []}
+    monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
+    text = await _layer_system(["execute_command"], _layer_ctx(**_WEB))
+    assert f"Approval mode for this turn: {mode}." in text
+    expected = YOLO_CHAIN_RULE if mode == "YOLO" else "simple read-only commands run directly"
+    assert (expected in text) is told
+
+
+@pytest.mark.parametrize(
+    ("level", "told"), [("executor", True), ("landlock", False), ("none", True)]
+)
+async def test_without_an_executor_the_soul_is_told_to_split_as_before(
+    monkeypatch, level: str, told: bool
+) -> None:
+    """landlock：單一指令直接跑、串接都不跑，照舊勸它拆開；none 每條都要人按，拆開只會多跳卡."""
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot(level))
+    stored = {"agent_id": "DebugAgent", "auth_level": "YOLO", "active_mcp_servers": []}
+    monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
+    text = await _layer_system(["execute_command"], _layer_ctx(**_WEB))
+    assert (YOLO_CHAIN_RULE in text) is told
+    assert (_block("YOLO", True) in text) is not told
+
+
+@pytest.mark.parametrize(
+    "fields", [{"ui_authorized": None}, {"incognito": True}], ids=["vs-code", "incognito"]
+)
+async def test_other_yolo_turns_are_not_told_that_chains_run(
+    monkeypatch, fields: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot("executor"))
+    stored = {"agent_id": "DebugAgent", "auth_level": "YOLO", "active_mcp_servers": []}
+    monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
+    text = await _layer_system(["execute_command"], _layer_ctx(**{**_WEB, **fields}))
+    assert f"<{APPROVAL_CONTEXT}>" in text
+    assert YOLO_CHAIN_RULE not in text
 
 
 async def test_no_listed_tools_means_no_block() -> None:

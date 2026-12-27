@@ -9,6 +9,7 @@
 - 圖片端點：只給目前清單裡的名稱（略過的也不給）；``hash`` 不符 409，之後的清單拿到新編號
   （原地改寫再改回修改時間也一樣）；回應不讓瀏覽器猜類型、不快取。
 - 每次讀都重查專案：根檢查不過、兩次讀到的根不同、資料夾不見、被別的專案綁著都不用。
+- 專案頁說得出哪些靈魂的形象放在這個專案（ADR-0378）。
 - 失效：刪專案、刪使用者的專案（連那位人類的孤兒列）、專案換主人（同編號重建）、搬出專用空間、
   重置、同名重建、還原、刪靈魂（解除綁定）；換家不影響。刪靈魂前的檢查不數形象來源。
 - 同時數：清單每人同時一個、圖片每人同時 4 個，滿了 429。
@@ -436,6 +437,35 @@ async def test_reading_needs_the_same_owner(space: Path, identity: AgentIdentity
         assert _is(await _refused(call), ErrorCode.AUTH_PERMISSION_DENIED)
 
 
+async def _kept_in(project_id: str) -> list[str]:
+    """專案頁說改到電腦上之後形象會不見的靈魂（主人是管理員時）."""
+    owner = OWNER.model_copy(update={"human_role": "admin"})
+    place = await ui_sessions.get_project_place(project_id, owner)
+    assert place.leaving is not None
+    return place.leaving.avatar_of
+
+
+async def test_the_project_page_knows_whose_look_is_kept_in_the_project(space: Path):
+    """只說自己設的、還有效的、用這個專案的（ADR-0378）."""
+
+    async def sql(statement: str, *values: str) -> None:
+        async with get_async_db() as conn:
+            await conn.execute(statement, values)
+            await conn.commit()
+
+    assert await _kept_in(P) == []
+    await _set(CO_OWNER, P_CO)
+    await sql("UPDATE avatar_sources SET project_id = ?", P)  # 別人設的，專案後來換了主人
+    assert await _kept_in(P) == []
+    await sql("UPDATE projects SET owner_user_id = ?", OWNER.agent_id)
+    await _set(project_id=P_CO)
+    assert (await _kept_in(P), await _kept_in(P_CO)) == ([], [SOUL_ID])
+    await _set()
+    assert (await _kept_in(P), await _kept_in(P_CO)) == ([SOUL_ID], [])
+    await sql("UPDATE avatar_sources SET scope_version = 0")
+    assert await _kept_in(P) == []
+
+
 async def test_not_set_yet_and_cleared(space: Path):
     assert _is(
         await _refused(avatar.get_avatar(OWNER, agent=SOUL_ID)), ErrorCode.AVATAR_SOURCE_NOT_SET
@@ -565,6 +595,7 @@ async def test_a_project_moved_out_of_the_space_is_not_used(space: Path):
     error = await _refused(avatar.get_avatar(OWNER, agent=SOUL_ID))
     assert _is(error, ErrorCode.AVATAR_SOURCE_UNAVAILABLE)
     assert error.detail.get("reason") == "not_dedicated_space"
+    assert await _kept_in(P) == []  # 已經讀不到了，不說改到電腦上之後才會不見
 
 
 async def test_reset_purges_the_source_and_deleting_the_soul_does_not_wait_for_it(space: Path):

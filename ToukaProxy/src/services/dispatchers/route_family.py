@@ -5,8 +5,9 @@
 模型與備援模型的家族相同、且都判定得出來時才允許（跨廠商備援關閉）。
 
 ``resolve_model_route``＝「模型名→走哪一條路＋連線資訊」，factory 與 ``complete_once`` 共用
-（ADR-0244）。官方 OpenAI（非自訂連線）且規則表標 ``uses_responses_api`` 的模型走 Responses，
-目的地是固定常數（ADR-0248 裁定 2、附註 37）；自訂連線一律留在 Chat。
+（ADR-0244）。官方 OpenAI（非自訂連線、``OPENAI_BASE_URL`` 是官方網址）且規則表標
+``uses_responses_api`` 的模型走 Responses，目的地是固定常數（ADR-0248 裁定 2、附註 37）；
+自訂連線與中轉站一律留在 Chat。
 """
 
 from collections.abc import Callable
@@ -87,7 +88,8 @@ def resolve_model_route(
         # 家族名＝Provider Registry 的 provider id（anthropic／gemini）；即時金鑰（root-cause-B）
         return ModelRoute(family, api_key=registry.get_key_by_id(family))
     url, api_key, provider = provider_info(model_name)
-    if provider == _OFFICIAL_OPENAI and rules_for(model_name).uses_responses_api:
+    official = provider == _OFFICIAL_OPENAI and registry.is_official_openai(url)
+    if official and rules_for(model_name).uses_responses_api:
         return ModelRoute(RESPONSES_ROUTE, api_key=api_key, url=OPENAI_RESPONSES_BASE_URL,
                           provider=provider)
     return ModelRoute(OPENAI_ROUTE, api_key=api_key, url=url, provider=provider)
@@ -123,6 +125,13 @@ def route_family(model_name: str | None) -> str | None:
         return family
     spec = registry.resolve_provider(model_name)
     return spec.id if spec else None
+
+
+def effort_levels(model_name: str | None) -> tuple[str, ...]:
+    """這個模型收哪些思考強度，低到高（ADR-0363 PR 7）；只有走 Anthropic 原生介面的送得出去。"""
+    if not model_name or route_family(model_name) != ANTHROPIC_FAMILY:
+        return ()
+    return rules_for(model_name).effort_levels
 
 
 def is_selectable_brain(model_name: str, *, manager: RouteCatalog) -> bool:

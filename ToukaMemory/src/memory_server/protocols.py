@@ -31,6 +31,17 @@ class ISourceResolver(Protocol):
         ...
 
 
+class IImageSink(Protocol):
+    """讀檔時收圖、PDF 與 notebook 的地方（ADR-0363）；由 ToukaProxy 提供，引擎不管怎麼給模型."""
+
+    def take(self, name: str, raw: bytes) -> str | None:
+        """看得懂就收下，回給模型看的文字；不是這幾種回 None，引擎照一般檔案讀.
+
+        不收時要用 ``Error`` 開頭：引擎靠它判斷模型沒看到內容，不把這個檔記成看過。
+        """
+        ...
+
+
 class IContinuityEventRecorder(Protocol):
     """可信活動事件的記錄器：Proxy 實作並在啟動時登記（``services.event_recorder``）.
 
@@ -126,16 +137,20 @@ class IResourceProxy(IConversationReader, Protocol):
         """讀文字檔，不跟隨連結."""
         ...
 
-    def read_file_binary_no_follow(self, path: Any) -> bytes:
-        """讀二進位檔，不跟隨連結."""
+    def read_file_binary_no_follow(self, path: Any, size: int = -1) -> bytes:
+        """讀二進位檔（``size`` 給了只讀開頭），不跟隨連結."""
         ...
 
-    def write_file_text_no_follow(self, path: Any, content: str, encoding: str = "utf-8") -> None:
-        """原子寫入文字檔（受保護路徑拒絕），不跟隨連結."""
+    def write_file_text_no_follow(
+        self, path: Any, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """原子寫入文字檔（受保護路徑拒絕），不跟隨連結；``newline`` 空字串＝照原文寫."""
         ...
 
-    def append_file_text_no_follow(self, path: Any, content: str, encoding: str = "utf-8") -> None:
-        """追加文字（受保護路徑拒絕），不跟隨連結."""
+    def append_file_text_no_follow(
+        self, path: Any, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """追加文字（受保護路徑拒絕），不跟隨連結；``newline`` 同上."""
         ...
 
     def remove_file_no_follow(self, path: Any) -> None:
@@ -192,16 +207,24 @@ class IResourceProxy(IConversationReader, Protocol):
         """讀二進位檔（``size`` 給了只讀開頭）."""
         ...
 
-    def zone_write_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """原子寫入文字檔."""
+    def zone_open_read(self, zp: ZonePath) -> tuple[IO[bytes], os.stat_result]:
+        """開檔讀（呼叫端關），附開檔後的狀態."""
+        ...
+
+    def zone_write_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """原子寫入文字檔；``newline`` 空字串＝照原文寫."""
         ...
 
     def zone_write_binary(self, zp: ZonePath, content: bytes) -> None:
         """就地寫入二進位檔."""
         ...
 
-    def zone_append_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """追加文字."""
+    def zone_append_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """追加文字；``newline`` 同上."""
         ...
 
     def zone_make_dir(self, zp: ZonePath) -> None:

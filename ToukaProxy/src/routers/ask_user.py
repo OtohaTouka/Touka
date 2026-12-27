@@ -12,6 +12,7 @@ from src.models.identity import AgentIdentity  # noqa: TC001
 from src.services.ask_user_store import get_ask_user_store
 from src.services.authorization_gateway import require_authenticated
 from src.services.human_voice import human_spoke
+from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.ask_user_stop import is_blank_answer
 
 router = APIRouter(prefix="/ask_user", tags=["ask_user"])
@@ -42,6 +43,8 @@ async def submit_answer(
     store = get_ask_user_store()
     turn = store.turn_of(token)
     delivered = store.deliver_answer(token, req.answers)
+    if delivered:  # 提問那一輪的請求者本人回答（空白也算）：重新計時（ADR-0366）
+        stream_buffer_service.note_owner_action(*turn, _identity)
     # 回答也是人在這一輪進行中說的話；計數之前沒有 await，提問的工具醒來前就記好
     if delivered and not is_blank_answer(req.answers):
         await human_spoke(*turn)

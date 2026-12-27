@@ -1,158 +1,146 @@
-"""會被你的身分自動執行或載入的項目（ADR-0353 PR 3b）：開放成可以跑程式之前列給你看。"""
+"""會被你的身分自動執行或載入的檔（ADR-0353 PR 3b、4e）：開放前列給你看，之後定期比對。"""
 
 from __future__ import annotations
 
 import pytest
-from touka_local.rules import auto_run_sort_key, is_auto_run_entry
+from touka_local.rules import RANK_QUIET, RANK_REPO, auto_run_rank
 
 PATHEXT = (".COM", ".EXE", ".BAT", ".CMD", ".VBS", ".JS", ".WSF", ".MSC", ".PY")
 
 
-@pytest.mark.parametrize(
-    ("parts", "is_dir"),
-    [
-        ((".git",), True),
-        (("custom_nodes", "x", ".git"), True),
-        (("custom_nodes", "x", ".git"), False),
-        ((".gitmodules",), False),
-        ((".git", "hooks"), True),
-        ((".git", "hooks", "post-checkout"), False),
-        ((".git", "hooks", "pre-commit.sample"), False),
-        ((".git", "config"), False),
-        ((".git", "modules", "sub", "config"), False),
-        ((".git", "modules", "sub", "hooks", "pre-push"), False),
-        ((".vscode",), True),
-        (("a", ".idea"), True),
-        ((".claude",), True),
-        ((".codex",), True),
-        ((".agents",), True),
-        ((".devcontainer",), True),
-        ((".continue", "config.json"), False),
-        ((".zed",), True),
-        ((".mcp.json",), False),
-        (("CLAUDE.md",), False),
-        (("sub", "AGENTS.md"), False),
-        (("GEMINI.md",), False),
-        (("Directory.Build.props",), False),
-        (("src", "Directory.Build.targets"), False),
-        (("desktop.ini",), False),
-        (("Desktop.INI",), False),
-        (("autorun.inf",), False),
-        (("x", "link.lnk"), False),
-        (("site.url",), False),
-        (("a.website",), False),
-        (("e.scf",), False),
-        (("l.library-ms",), False),
-        (("s.searchConnector-ms",), False),
-        (("t.theme",), False),
-        (("t.themepack",), False),
-        (("git.exe",), False),
-        (("venv", "Scripts", "python.exe"), False),
-        (("python.bat",), False),
-        (("PIP.CMD",), False),
-        (("node.js",), False),
-        (("where.com",), False),
-        (("powershell.vbs",), False),
-        (("pwsh.wsf",), False),
-        (("py.py",), False),
-    ],
-)
-def test_items_your_identity_runs_by_itself(parts, is_dir) -> None:
-    assert is_auto_run_entry(parts, is_dir=is_dir, pathext=PATHEXT) is True
+def _rank(rel: str, pathext=PATHEXT) -> int | None:
+    return auto_run_rank(tuple(rel.split("\\")), pathext=pathext)
 
 
 @pytest.mark.parametrize(
-    ("parts", "is_dir"),
+    "rel",
     [
-        (("main.py",), False),
-        (("tool.exe",), False),
-        (("models", "x.safetensors"), False),
-        ((".git", "objects", "ab", "cdef"), False),
-        ((".git", "HEAD"), False),
-        (("git",), True),
-        (("git.txt",), False),
-        (("notes", "config"), False),
-        (("hooks", "pre-commit"), False),
-        (("python.ps1",), False),
+        # .git 是檔案：指到別的地方的倉庫
+        "custom_nodes\\x\\.git",
+        ".gitmodules",
+        ".git\\hooks\\post-checkout",
+        ".git\\config",
+        ".git\\modules\\sub\\config",
+        ".git\\modules\\sub\\hooks\\pre-push",
+        ".git\\modules\\a\\modules\\b\\hooks\\pre-push",
+        ".git\\modules\\libs\\foo\\hooks\\post-merge",
+        ".git\\config.worktree",
+        ".git\\worktrees\\w\\commondir",
+        ".vscode\\tasks.json",
+        ".claude\\settings.json",
+        "a\\.idea\\workspace\\x.xml",
+        ".gemini\\settings.json",
+        ".continue\\config.json",
+        ".vs\\x.json",
+        "x.code-workspace",
+        ".mcp.json",
+        "CLAUDE.md",
+        "claude.local.md",
+        "agent.md",
+        "agents.override.md",
+        "sub\\AGENTS.md",
+        "GEMINI.md",
+        "Directory.Build.props",
+        "src\\Directory.Build.targets",
+        "Directory.Build.rsp",
+        ".npmrc",
+        ".yarnrc.yml",
+        ".pnpmfile.cjs",
+        "profile.ps1",
+        "Microsoft.PowerShell_profile.ps1",
+        "Desktop.INI",
+        "autorun.inf",
+        "x\\link.lnk",
+        "site.url",
+        "a.website",
+        "e.scf",
+        "l.library-ms",
+        "s.searchConnector-ms",
+        "t.theme",
+        "t.themepack",
+        "git.exe",
+        "venv\\Scripts\\python.exe",
+        "python.bat",
+        "PIP.CMD",
+        "node.js",
+        "where.com",
+        "powershell.vbs",
+        "pwsh.wsf",
+        "py.py",
+        "claude.cmd",
+        "gh.exe",
+        "uvx.exe",
     ],
 )
-def test_ordinary_items_are_not_listed(parts, is_dir) -> None:
-    assert is_auto_run_entry(parts, is_dir=is_dir, pathext=PATHEXT) is False
+def test_files_your_identity_runs_by_itself(rel) -> None:
+    assert _rank(rel) is not None
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "main.py",
+        "tool.exe",
+        "models\\x.safetensors",
+        ".git\\objects\\ab\\cdef",
+        ".git\\HEAD",
+        # 範例 git 不會跑；改了名字就是新的一項
+        ".git\\hooks\\pre-commit.sample",
+        "git.txt",
+        "notes\\config",
+        "hooks\\pre-commit",
+        "commondir",
+        "python.ps1",
+        "skill.md",
+        "cmakelists.txt",
+    ],
+)
+def test_ordinary_files_are_not_listed(rel) -> None:
+    assert _rank(rel) is None
 
 
 def test_this_computers_pathext_is_added() -> None:
-    assert is_auto_run_entry(("git.foo",), is_dir=False, pathext=(".FOO",)) is True
-    assert is_auto_run_entry(("git.foo",), is_dir=False, pathext=()) is False
+    assert _rank("git.foo", (".FOO",)) is not None
+    assert _rank("git.foo", ()) is None
 
 
-def test_sample_hooks_are_shown_last() -> None:
-    names = ["pre-commit.sample", "post-checkout", "applypatch-msg.sample", "pre-push"]
-    rels = [f".git\\hooks\\{n}" for n in names]
-    assert sorted(rels, key=auto_run_sort_key) == [
-        ".git\\hooks\\post-checkout",
-        ".git\\hooks\\pre-push",
-        ".git\\hooks\\applypatch-msg.sample",
-        ".git\\hooks\\pre-commit.sample",
-    ]
-
-
-# --- 審查後補的（ADR-0353 PR 3b DEV-B）---
-
-
-@pytest.mark.parametrize(
-    ("parts", "is_dir"),
-    [
-        ((".vscode", "tasks.json"), False),
-        ((".claude", "settings.json"), False),
-        (("a", ".idea", "workspace", "x.xml"), False),
-        ((".cursor",), True),
-        ((".gemini", "settings.json"), False),
-        ((".windsurf",), True),
-        ((".git", "modules", "a", "modules", "b", "hooks", "pre-push"), False),
-        ((".git", "modules", "libs", "foo", "hooks", "post-merge"), False),
-        ((".git", "config.worktree"), False),
-        ((".git", "modules", "libs", "foo", "config"), False),
-    ],
-)
-def test_what_tools_read_inside_their_folders_is_listed(parts, is_dir) -> None:
-    """編輯器與 AI 工具資料夾裡的檔、任何深度的子模組 hooks 與 config 都列（要算雜湊）。"""
-    assert is_auto_run_entry(parts, is_dir=is_dir, pathext=PATHEXT)
+def _ordered(*rels: str) -> list[str]:
+    return sorted(rels, key=lambda rel: (_rank(rel), rel.casefold()))
 
 
 def test_git_and_command_named_items_come_before_shortcuts() -> None:
     """一類只列前 200 筆：放一堆捷徑也擠不掉真的 hook 與同名指令。"""
-    rels = ["!a.lnk", ".git\\hooks\\post-checkout", "git.exe", "b.url", ".git\\hooks\\x.sample"]
-    assert sorted(rels, key=auto_run_sort_key) == [
+    assert _ordered("!a.lnk", ".git\\hooks\\post-checkout", "git.exe", "b.url") == [
         ".git\\hooks\\post-checkout",
         "git.exe",
         "!a.lnk",
         "b.url",
-        ".git\\hooks\\x.sample",
     ]
 
 
 def test_real_hooks_and_config_of_any_repo_come_first() -> None:
-    """ComfyUI 的 custom_nodes 每個都是 git clone：巢狀 repo 真的 hook 與 config 也排最前，
-    不會被幾十個 clone 的 .git 資料夾與 venv 裡的 python.exe 擠到 200 筆之後（pi M2）。"""
-    clones = [f"custom_nodes\\n{i:03}\\.git" for i in range(300)]
-    real = [
-        "custom_nodes\\zz\\.git\\hooks\\post-checkout",
-        "custom_nodes\\zz\\.git\\config",
-    ]
-    noise = ["venv\\Scripts\\python.exe", "custom_nodes\\zz\\.git\\hooks", *clones]
-    ordered = sorted(
-        [*noise, *real, "custom_nodes\\zz\\.git\\hooks\\a.sample"], key=auto_run_sort_key
-    )
-    assert sorted(ordered[:2]) == sorted(real)
-    assert ordered[-1].endswith(".sample")
+    """巢狀 repo 真的 hook 與 config 也不會被一堆同名程式擠到 200 筆之後（pi M2）。"""
+    real = ["zz\\.git\\config", "zz\\.git\\hooks\\post-checkout"]
+    noise = ["git.exe", *(f"n{i:03}\\.git" for i in range(300))]
+    assert _ordered(*noise, *real)[:2] == real
 
 
 def test_the_top_repo_hooks_and_config_come_before_other_git_items() -> None:
     """一堆 git 不會讀的 config001 或巢狀 repo 的 hook，也擠不掉最上層 repo 自己的。"""
-    rels = [
-        ".git\\config001",
-        "!a\\.git\\hooks\\x",
-        ".git\\hooks\\post-checkout",
-        ".git\\config",
-    ]
-    assert sorted(rels, key=auto_run_sort_key)[:2] == [".git\\config", ".git\\hooks\\post-checkout"]
+    rels = [".git\\config001", "!a\\.git\\hooks\\x", ".git\\hooks\\post-checkout", ".git\\config"]
+    assert _ordered(*rels)[:2] == [".git\\config", ".git\\hooks\\post-checkout"]
+    assert _rank("!a\\.git\\hooks\\x") == RANK_REPO
+
+
+@pytest.mark.parametrize("folder", ["venv\\Scripts", "node\\bin", "node_modules\\.bin"])
+def test_command_names_where_tools_put_them_are_quiet(folder) -> None:
+    """每個 Python 環境都有 python.exe、pip.exe：只寫在那一列，不跳通知（ADR-0353 PR 4e）。"""
+    assert _rank(f"{folder}\\python.exe") == RANK_QUIET
+
+
+@pytest.mark.parametrize(
+    "rel", ["git.bat", "sub\\git.bat", ".vscode\\bin\\python.exe", "bin\\a.lnk"]
+)
+def test_the_same_names_anywhere_else_are_not_quiet(rel) -> None:
+    """在最上層打 git，先跑到的就是那裡的 git.bat。"""
+    assert _rank(rel) < RANK_QUIET

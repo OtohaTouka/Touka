@@ -259,18 +259,23 @@ _warned_unknown: set[str] = set()
 
 
 def _parse_rate(raw: object) -> Rate | None:
-    """防禦式解析單筆費率；缺欄／型別錯誤回 None（略過該項，不致命）。覆寫只有單一費率、不分檔。"""
+    """防禦式解析單筆費率；缺欄／型別錯誤回 None（略過該項，不致命）。覆寫只有單一費率、不分檔。
+
+    負的單價也略過：一輪的帳會往下走，上限永遠到不了。NaN 照收：帳算不出來就當成到了上限。
+    """
     if not isinstance(raw, dict):
         return None
     try:
         cr = raw.get("cache_read")
         cw = raw.get("cache_write")
-        return Rate(
+        rate = Rate(
             input=float(raw["input"]),
             output=float(raw["output"]),
             cache_read=None if cr is None else float(cr),
             cache_write=None if cw is None else float(cw),
         )
+        prices = (rate.input, rate.output, rate.cache_read or 0, rate.cache_write or 0)
+        return None if any(price < 0 for price in prices) else rate
     except (KeyError, TypeError, ValueError):
         return None
 

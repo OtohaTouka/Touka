@@ -9,7 +9,7 @@ from src.adapters import tool_schema
 from src.services.context_breakdown import _system_to_text, compute_context_breakdown
 from src.utils.progress_events import token_usage_event
 
-_MODEL = "claude-opus-4-8"  # window 200_000
+_MODEL = "claude-opus-4-5"  # window 200_000（4.6 以後是 1M，ADR-0369）
 
 
 def test_cached_system_block_list_flattens_same_as_str():

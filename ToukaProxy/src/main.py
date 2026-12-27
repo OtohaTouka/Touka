@@ -5,6 +5,10 @@
 
 from __future__ import annotations
 
+# 要比 memory_server 早：先記下環境原本有哪些鍵（ADR-0151 修訂）
+from src.core.bootstrap import STARTUP_ENV_KEYS  # noqa: F401
+
+# isort: split
 import importlib
 import os
 import sys
@@ -71,6 +75,7 @@ from .routers.ask_user import router as ask_user_router
 from .routers.auth import router as auth_router
 from .routers.autonomy import router as autonomy_router
 from .routers.avatar import router as avatar_router
+from .routers.away_permit import router as away_permit_router
 from .routers.bots import router as bots_router
 from .routers.chat_upload import router as chat_upload_router
 from .routers.config import router as config_router
@@ -80,7 +85,7 @@ from .routers.custom_models import router as custom_models_router
 from .routers.debug import router as debug_router
 from .routers.dev_channel import router as dev_channel_router
 from .routers.dispatch_callback import router as dispatch_callback_router
-from .routers.editor import router as editor_router
+from .routers.effort import router as effort_router
 from .routers.feedback import router as feedback_router
 from .routers.group_settings import router as group_settings_router
 from .routers.heartbeat import router as heartbeat_router
@@ -95,6 +100,7 @@ from .routers.models import router as models_router
 from .routers.observability import check_embedding_index_at_startup, collect_memory_notices
 from .routers.observability import router as observability_router
 from .routers.permissions import router as permissions_router
+from .routers.project_files import router as project_files_router
 from .routers.project_git import router as project_git_router
 from .routers.project_rules import router as project_rules_router
 from .routers.proxy import router as proxy_router
@@ -108,9 +114,11 @@ from .routers.subagent_runs import router as subagent_runs_router
 from .routers.system import router as system_router
 from .routers.terminal import router as terminal_router
 from .routers.tools_approval import router as tools_approval_router
+from .routers.ui_continue import router as ui_continue_router
 from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
-from .services import audit_service, avatar_service
+from .routers.waiting_list import router as waiting_list_router
+from .services import audit_service, avatar_service, compactor
 from .services.auth_service import AuthService
 from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
@@ -141,6 +149,7 @@ from .services.step_up_reset_service import apply_step_up_reset_requests
 from .services.subagent_outputs import prune_expired_outputs
 from .services.subagent_results import prune_expired_results
 from .services.subagent_runs import prune_expired_runs
+from .services.turn_checkpoints import merge_interrupted_turns
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
 from .utils.async_db import init_db_async, session_service
@@ -171,6 +180,7 @@ anthropic_client = _build_anthropic_client()
 
 # Auto 審查員經 complete_once（ADR-0246 U2c-3）；組裝根注入，避免工具模組循環 import
 auto_reviewer.set_completer(complete_once)
+compactor.set_completer(complete_once)  # 一輪內摘要整理（ADR-0369），同上
 
 
 def _configure_eval_judge(enabled: str | None, model: str | None) -> None:
@@ -576,6 +586,8 @@ async def _lifespan_runtime(
     spawn_logged(initialize_and_verify_models(), name="initialize_and_verify_models")
     await init_db_async()
     await session_service.recover_pending_restore()
+    # ADR-0364：上次重開時沒做完的一輪接回對話；開始服務之前做，不會和請求競爭、不丟例外
+    await merge_interrupted_turns()
     # ADR-0343：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
     await prepare_conversation_boards()
     resource_manager.bind_ui_conversation_reader(session_service)
@@ -784,9 +796,14 @@ CORE_ROUTERS = [
     project_rules_router,  # ADR-0340 E3：給審查員的專案規則
     review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
+    project_files_router,  # ADR-0363 PR 6：輸入框的 @檔案（只讀）
+    effort_router,  # ADR-0363 PR 7：思考強度選單（只讀）
     avatar_router,  # ADR-0351：靈魂的形象來源
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
+    ui_continue_router,
+    waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
+    away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,
     feedback_router,
     ask_user_router,
@@ -798,7 +815,6 @@ CORE_ROUTERS = [
 
 # 定義僅使用原路徑的業務路由器
 APP_ROUTERS = [
-    editor_router,
     terminal_router,
 ]
 

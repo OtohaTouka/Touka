@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 
+from src.utils.isolation_policy import LOCAL_EXECUTE_ACTION
 from src.utils.secrets import redact_secrets_from_content
 
 TERMINAL_ACTION = "terminal_execute"
@@ -60,7 +61,7 @@ def summarize_command_for_audit(command: str) -> str:
 
 def audit_resource_for(action: str, resource: str) -> str:
     """依動作挑寫進帳本的 resource；不改傳入的值。"""
-    if action == TERMINAL_ACTION:
+    if action in (TERMINAL_ACTION, LOCAL_EXECUTE_ACTION):
         return summarize_command_for_audit(resource)
     try:
         if not _TOOL_NAME_RE.fullmatch(resource):

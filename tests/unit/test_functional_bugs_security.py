@@ -25,14 +25,19 @@ from src.services.identity_router import get_verified_identity
 from src.tools.builtin.evolution import request_mcp_creation
 from src.utils.permission_grants import NameGrant
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 DEBUGGER = AgentIdentity.for_role(
     agent_id="DebugAgent", role="Debugger", is_human=True, capabilities=[]
 )
 
 
 class TestDA19RequestMcpCreation:
+    @pytest.mark.usefixtures("admins_own_souls")
     @pytest.mark.asyncio
-    async def test_request_approval_receives_identity_not_agent_id(self, monkeypatch):
+    async def test_request_approval_receives_identity_not_agent_id(
+        self, monkeypatch, zone_data_root
+    ):
         """The HITL approval call must pass `identity` (AgentIdentity), not `agent_id`,
         so request_approval no longer TypeErrors into a swallowed 'Error'."""
         captured: dict = {}
@@ -42,8 +47,8 @@ class TestDA19RequestMcpCreation:
             return (False, {})
 
         monkeypatch.setattr("src.tools.builtin.evolution.request_approval", _stub)
-        monkeypatch.setattr(EvolutionPathGuard, "tool_file_exists", lambda skill_id, fn: True)
-        monkeypatch.setattr(EvolutionPathGuard, "read_tool_file", lambda skill_id, fn: "{}")
+        for name, text in {"server.py": "x = 1", "requirements.txt": "", "spec.json": "{}"}.items():
+            EvolutionPathGuard.write_tool_file("myskill", name, text)
 
         # ADR-0149：request_mcp_creation 現於 headless fail-closed（自帶審批）；
         # DA19 驗的是「request_approval 收 identity 非 agent_id」——該通道只在互動路徑

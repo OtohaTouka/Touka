@@ -21,6 +21,7 @@ from src.routers.mcp import MCPServerItem
 from src.routers.terminal import pending_approvals
 from src.services.identity_router import get_verified_identity as global_get_verified_identity
 from src.utils.csrf_guard import verify_origin
+from src.utils.mcp_security import is_command_safe
 
 OWNER = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner", capabilities=[])
 # /terminal/approve 只收人類管理員本人（2026-11-24，外部審查第 12 項）。
@@ -141,8 +142,19 @@ def test_mcp_server_item_rejects_dollar_subshell():
         MCPServerItem(command="$(malicious)", args=[])
 
 
-def test_get_mcp_config_validates_through_pydantic(auth_client):
+@pytest.mark.parametrize(
+    "command", ["node & calc", "node && whoami", "node\nrm -rf /", "node\rcalc"]
+)
+def test_mcp_server_item_rejects_ampersand_and_newline_injection(command):
+    """'&' and CR/LF chain commands too; the SSOT blacklist and the model must both refuse them."""
+    assert not is_command_safe(command)
+    with pytest.raises(ValidationError, match="shell injection"):
+        MCPServerItem(command=command, args=[])
+
+
+def test_get_mcp_config_validates_through_pydantic(auth_client, mock_identity):
     """GET /mcp/ui/config must run config through Pydantic model_validate."""
+    app.dependency_overrides[global_get_verified_identity] = lambda: mock_identity(role="admin")
     malicious_data = {
         "mcpServers": {
             "evil": {
@@ -155,6 +167,7 @@ def test_get_mcp_config_validates_through_pydantic(auth_client):
     with patch("src.routers.mcp.resource_manager.read_json", return_value=malicious_data):
         resp = auth_client.get("/mcp/ui/config")
 
+    assert resp.status_code != 403  # reached the endpoint
     # The endpoint should either return empty mcpServers or a 422, NOT the malicious data
     if resp.status_code == 200:
         servers = resp.json().get("mcpServers", {})

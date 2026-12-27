@@ -12,13 +12,16 @@ from typing import TYPE_CHECKING, Any
 from memory_server.config_utils import get_resource_proxy
 from memory_server.services.personal_catalog import run_vault_action
 from memory_server.tools.core_file_ops import (
+    IN_PLACE,
     PathGuardError,
     core_delete,
     core_find,
     core_grep,
+    core_insert,
     core_list,
     core_read,
     core_str_replace,
+    core_undo,
     core_write,
     drive_target,
 )
@@ -97,6 +100,8 @@ VAULT_ACTIONS = {
     "write": core_write,
     "append": lambda **kw: core_write(mode="a", **kw),
     "str_replace": core_str_replace,
+    "insert": core_insert,
+    "undo": core_undo,
     "delete": core_delete,
     "list": core_list,
     "find": core_find,
@@ -157,6 +162,8 @@ async def vault_tools(vault: str, action: str, **kwargs: Any) -> Any:
             target = None
         return await run_vault_action(VAULT_ACTIONS[action], action, root_bound, target, kwargs)
     root = str(root_bound) if root_bound else ""
+    # 改靈魂檔的是 soul_io，不排檔案引擎的隊（ADR-0363）
+    kwargs["in_place"] = IN_PLACE if vault == "soul" else None
     return await VAULT_ACTIONS[action](root_bound=root, **kwargs)
 
 

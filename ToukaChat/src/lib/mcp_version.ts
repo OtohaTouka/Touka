@@ -23,6 +23,8 @@ export interface McpHubServerView {
   npm_package?: string | null;
   /** 徽章比對鍵＝後端 derive_server_key(name) 投影（ADR-0190）；缺席時後備用 id。 */
   server_key?: string | null;
+  /** 更新時舊金鑰能不能沿用，由後端決定（ADR-0361 修訂）；缺席當不能。 */
+  keeps_credentials?: boolean;
 }
 
 /** MCP Hub 伺服器相對於已裝設定的版本狀態（與 skill 版本追蹤對等）。 */
@@ -151,11 +153,30 @@ export function hubEntryConfigKey(hubSrv: McpHubServerView): string {
   return hubSrv.server_key ?? hubSrv.id;
 }
 
+/** 舊金鑰為什麼不能沿用：連線位置換了，或項目由社群提供；可以沿用（或沒有金鑰）回 null。 */
+function credentialsLost(
+  hubSrv: McpHubServerView,
+  existing: InstalledMcpConfig[string] | undefined,
+): "moved" | "community" | null {
+  if (Object.keys(existing?.env ?? {}).length === 0) return null;
+  if (!sameDestination(existing?.url, hubSrv.url)) return "moved"; // 本機與遠端互換也在這裡
+  return hubSrv.keeps_credentials ? null : "community";
+}
+
+/** 按「更新」後先前填的金鑰會不會不見、為什麼；會的話安裝視窗要提示重填。 */
+export function dropsOldCredentials(
+  hubSrv: McpHubServerView | null,
+  mcpConfig: InstalledMcpConfig,
+) {
+  return hubSrv && credentialsLost(hubSrv, mcpConfig[hubEntryConfigKey(hubSrv)]);
+}
+
 /**
  * 依 Hub 條目與使用者填入的憑證，組出要寫進 `server_config.json` 的條目。
  *
  * stdio 帶 command/args；remote（ADR-0192）帶 url/headers——headers 是 `${VAR}` 模板，
- * 憑證實值一律落在 env。既有 env 以新輸入覆蓋同名 key（更新時不清掉未重填的密鑰）。
+ * 憑證實值一律落在 env。既有 env 只有 `keeps_credentials` 而且連線位置沒換時才帶，並以新輸入覆蓋
+ * 同名 key：不同條目可能是同一個鍵，帶過去等於把金鑰交給別人（ADR-0361 修訂）。停用的照樣停用。
  *
  * 工具治理政策（ADR-0195 軸 A）亦自 `existing` 帶回：本函式重建整個條目，未列名的欄位
  * 一律消失，而 Hub「更新設定」會走這條路——不帶回等於按一次更新就把 `create_refund`
@@ -167,9 +188,11 @@ export function buildInstalledEntry(
   envVars: Record<string, string>,
   existing: InstalledMcpConfig[string] | undefined,
 ): InstalledMcpConfig[string] {
-  const mergedEnv = { ...(existing?.env ?? {}), ...envVars };
+  const kept = credentialsLost(hubSrv, existing) ? undefined : existing?.env;
+  const mergedEnv = { ...kept, ...envVars };
   const env = Object.keys(mergedEnv).length > 0 ? mergedEnv : undefined;
   const policy = {
+    enabled: existing?.enabled ?? true,
     enabled_tools: existing?.enabled_tools,
     disabled_tools: existing?.disabled_tools,
     cache_enabled: existing?.cache_enabled,
@@ -187,14 +210,12 @@ export function buildInstalledEntry(
         url: hubSrv.url,
         headers: hubSrv.headers ?? {},
         env,
-        enabled: true,
         ...policy,
       }
     : {
         command: hubSrv.command ?? undefined,
         args: hubSrv.args ?? [],
         env,
-        enabled: true,
         ...policy,
       };
 }
@@ -226,4 +247,5 @@ export function computeMcpStatus(
   const sameArgs = argsMatchRecipe(hubSrv.args ?? [], installed.args ?? []);
   return sameUrl && sameCommand && sameArgs ? "up_to_date" : "update_available";
 }
+import { sameDestination } from "@/lib/connectionEdit";
 import type { components } from "@/types/api";

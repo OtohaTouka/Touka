@@ -18,6 +18,7 @@ import { INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT } from './chat/interj
 import { TURN_NOTICE_EVENT } from './chat/turnNotices';
 import { TURN_FILES_EVENT } from './chat/turnFiles';
 import { TASK_LIST_EVENT } from './chat/taskListEvent';
+import { PRESENCE_TOUCHED_EVENT } from './chat/presence';
 import { isReasoning, sseTextDelta } from './chat/streamText';
 import type { ArtifactRenderReports } from './artifacts/renderCheck';
 import { validHealth } from './healthResponse';
@@ -171,7 +172,7 @@ function isAuthEndpoint(cleanPath: string): boolean {
 }
 
 // 批1 ①：single-flight refresh——並發的過期請求共用同一個 /auth/refresh，
-// 避免打爆後端速率限制（refresh 30 次/60s）。
+// 避免打爆後端速率限制（同一處 15 分鐘 100 次）。
 let _refreshPromise: Promise<string | null> | null = null;
 
 /**
@@ -289,6 +290,8 @@ export interface ChatOptions {
     deepResearch?: boolean;
     /** ADR-0161：MCP 動態掛載模式——觸發後端漸進揭露＋connect_mcp_server 工具。 */
     mcpDispatcher?: boolean;
+    /** ADR-0363 PR 7：思考強度；沒選就不送（廠商預設）。 */
+    effort?: string;
     /** ADR-0339：上一則回覆的成品預覽結果；只送給 Touka 後端。 */
     artifactChecks?: ArtifactRenderReports;
 }
@@ -679,11 +682,12 @@ export async function fetchChatStream(
                     auth_level,
                     incognito,
                     deep_research: deepResearch,
-                    mcp_dispatcher: mcpDispatcher
+                    mcp_dispatcher: mcpDispatcher,
+                    ...(options.effort && { output_config: { effort: options.effort } }),
                 };
             } else {
                 if (apiKey) headers["Authorization"] = "Bearer " + apiKey;
-                body = { model: model, messages, stream: true, project_id, session_id, auth_level, incognito, deep_research: deepResearch, mcp_dispatcher: mcpDispatcher };
+                body = { model: model, messages, stream: true, project_id, session_id, auth_level, incognito, deep_research: deepResearch, mcp_dispatcher: mcpDispatcher, effort: options.effort };
             }
             break;
         case "openai":
@@ -858,7 +862,7 @@ function dispatchSseLine(
         // skill_creation_approval_request（ADR-0149）：演化部署自帶審批卡（帶
         // source_code）。過去不在白名單 → 前端丟棄 → 後端空等 180s 逾時＝互動部署靜默
         // 失敗。與 skill_install_approval_request 同走 onSkillInstallRequest → EvolutionModal。
-        const customEventTypes = ["touka_status", "tool_start", "tool_result", "error", "loop_status", "skill_install_approval_request", "skill_creation_approval_request", "ask_user_request", "touka_progress", "tool_stream", "tool_approval_request", "tool_approval_resolved", "mcp_interaction_request", "mcp_interaction_resolved", ...INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT, TURN_NOTICE_EVENT, TURN_FILES_EVENT, TASK_LIST_EVENT];
+        const customEventTypes = ["touka_status", "tool_start", "tool_result", "error", "loop_status", "skill_install_approval_request", "skill_creation_approval_request", "ask_user_request", "touka_progress", "tool_stream", "tool_waiting", "tool_approval_request", "tool_approval_resolved", "mcp_interaction_request", "mcp_interaction_resolved", ...INTERJECTION_EVENT_TYPES, ROUND_INTERRUPTED_EVENT, TURN_NOTICE_EVENT, TURN_FILES_EVENT, TASK_LIST_EVENT, PRESENCE_TOUCHED_EVENT];
 
         if (json.type && customEventTypes.includes(json.type) && onEvent) {
             onEvent(json);

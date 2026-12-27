@@ -104,5 +104,10 @@ def make_command_reviewer(
     reviewer: AutoReviewer, identity: AgentIdentity, ctx: dict[str, Any], **fields: Any
 ) -> CommandReviewer:
     """互審驗證指令用的審查接縫；``session_id`` 沒給就用 ``ctx`` 裡的。"""
-    defaults = {"user_intent": None, "human_present": True, "session_id": ctx.get("session_id")}
+    defaults = {
+        "user_intent": None,
+        "human_present": True,
+        "session_id": ctx.get("session_id"),
+        "still_attended": lambda: True,  # 有人在場而且沒降級（ADR-0366）
+    }
     return reviewer.command_reviewer(identity, ctx=ctx, **{**defaults, **fields})

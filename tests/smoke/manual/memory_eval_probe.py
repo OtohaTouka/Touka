@@ -126,6 +126,7 @@ from src.handlers.adapters.stream_timeout import liveness_event_hooks  # noqa: E
 from src.main import build_base_context  # noqa: E402
 from src.services import dialogue_summarizer, proxy_service, telemetry  # noqa: E402
 from src.services.agent_service import agent_service  # noqa: E402
+from src.services.approval_stats import ApprovalStatsService  # noqa: E402
 from src.services.audit_service import PolicyAuditService  # noqa: E402
 from src.services.completion import (  # noqa: E402
     REASON_OVER_BUDGET,
@@ -554,8 +555,9 @@ async def run_memory_eval_probe(
 
 
 def _drain_policy_audit_writes() -> None:
-    """稽核紀錄由背景執行緒寫進沙盒 stats/：等它寫完，免得刪掉後又被建回來。"""
-    PolicyAuditService._executor.submit(int).result(timeout=_AUDIT_DRAIN_TIMEOUT_S)
+    """稽核與核准卡統計由背景執行緒寫進沙盒 stats/：等它們寫完，免得刪掉後又被建回來。"""
+    for writer in (PolicyAuditService, ApprovalStatsService):
+        writer._executor.submit(int).result(timeout=_AUDIT_DRAIN_TIMEOUT_S)
 
 
 def _drain_memory_worker() -> None:

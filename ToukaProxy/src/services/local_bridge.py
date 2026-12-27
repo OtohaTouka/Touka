@@ -36,25 +36,35 @@ from src.models.local_bridge import (
     LocalOpenResult,
     LocalPollResponse,
     LocalRevokeResult,
+    LocalRunDecision,
+    LocalRunEndedView,
+    LocalRunList,
+    LocalRunView,
 )
 from src.services.local_bridge_log import HelperConnectionLog
+from src.utils.command_preview import shown_command
+from src.utils.local_bridge_gate import MayUse, settled
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
+    run_digest,
     sign_open_request,
     sign_revoke,
+    sign_run,
     text_fingerprint,
 )
 from src.utils.time_utils import get_monotonic_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     from src.models.local_bridge import (
         LocalFolderEntry,
         LocalFolderReport,
         LocalLeaseReport,
         LocalRevokeRequest,
+        LocalRunReport,
     )
+    from src.services.local_folder_access import Seen
 
 MAX_PENDING_JOBS: Final = 8
 MAX_CANCELLED_IDS: Final = 32
@@ -66,6 +76,9 @@ DECISION_WAIT_SECONDS: Final = 600.0
 # 小幫手比 Touka 早放棄，才不會 Touka 回「沒核准」之後小幫手還按得下去
 HELPER_DECISION_MARGIN_SECONDS: Final = 60.0
 HELPER_EXECUTION_LIMIT_SECONDS: Final = 300.0
+# 跑程式（ADR-0353）：小幫手最多等人 540 秒；誰決定的都給一樣久，小幫手自己也可能改成要人按
+RUN_DECISION_SECONDS: Final = 540.0
+RUN_WAIT_SECONDS: Final = 630.0
 # 比小幫手的執行上限寬，結果才送得回來
 EXECUTION_WAIT_SECONDS: Final = 330.0
 # Docker 預設 10 秒就強殺，輪詢結束後還要留時間給關機清理
@@ -84,11 +97,24 @@ CODE_NO_DECISION: Final = "no_decision"
 CODE_TIMED_OUT: Final = "timed_out"
 CODE_RESULT_UNKNOWN: Final = "result_unknown"
 CODE_PAIRING_CHANGED: Final = "pairing_changed"
+# 等的時候，這個靈魂被拿掉了那個資料夾（ADR-0376）；一定什麼都沒做
+CODE_FOLDER_TAKEN: Final = "folder_taken"
+# 現在查不到還能不能用（資料庫剛好忙，ADR-0378）；一定什麼都沒做，稍後可以再試
+CODE_FOLDER_UNCLEAR: Final = "folder_unclear"
+_WHY_NOT: Final = {MayUse.NO: CODE_FOLDER_TAKEN, MayUse.UNKNOWN: CODE_FOLDER_UNCLEAR}
+# 還沒送出去、查不到的：每隔這麼久再看，超過這麼久就不等了（等到工作的期限會變成沒有人決定）
+UNCLEAR_LOOK_SECONDS: Final = 0.5
+UNCLEAR_SECONDS: Final = 10.0
 
 ACTION_NEEDING_CONFIRM: Final = "propose"
 ACTION_PREVIEW: Final = "preview"
 ACTION_REQUEST_OPEN: Final = "request_open"
 ACTION_REVOKE: Final = "revoke"
+ACTION_RUN: Final = "run"
+ACTION_RUN_OUTPUT: Final = "run_output"
+ACTION_RUN_STOP: Final = "run_stop"
+ACTION_RUN_PRESENCE: Final = "run_presence"
+_NEEDING_CONFIRM: Final = frozenset({ACTION_NEEDING_CONFIRM, ACTION_RUN})
 # 交給小幫手之後就可能已經做了（開放請求是人在小幫手視窗按的、縮小名單驗章就做，都不經
 # confirm；ADR-0320、ADR-0330）
 _MUTATING_WITHOUT_CONFIRM: Final = frozenset(
@@ -148,6 +174,7 @@ _TOUKA_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS,
     ACTION_PREVIEW: PREVIEW_WAIT_SECONDS,
     ACTION_REQUEST_OPEN: OPEN_WAIT_SECONDS,
+    ACTION_RUN: RUN_WAIT_SECONDS,
 }
 _HELPER_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS - HELPER_DECISION_MARGIN_SECONDS,
@@ -178,6 +205,19 @@ _REVOKE_TOUKA_CODES: Final = frozenset(
 )
 
 
+@dataclass(frozen=True)
+class RunTicket:
+    """跑一個程式另外要帶的：一次性號碼，與小幫手問「還要不要」時 Touka 怎麼查（ADR-0353）。
+
+    ``check`` 把要等的（讀檔、讀資料庫）做完，回一個馬上就有答案的函式，None 是不要。那個函式收工作
+    編號，答應的同時登記這件工作；它和通道自己的檢查一口氣做完，中間沒有別的事插得進來。
+    """
+
+    nonce: str
+    check: Callable[[], Awaitable[Callable[[str], bool] | None]]
+    decide_within: float = RUN_DECISION_SECONDS
+
+
 @dataclass
 class _Job:
     id: str
@@ -185,8 +225,12 @@ class _Job:
     args: dict[str, Any]
     requester: str
     deadline: float
-    decision: LocalDecision | None = None
+    decision: LocalDecision | LocalRunDecision | None = None
+    run: RunTicket | None = None
+    guard: Callable[..., MayUse] | None = None  # 這個靈魂還能不能用那個資料夾
+    unclear_since: float | None = None
     sent: bool = False
+    asked: bool = False  # 小幫手問過了：跑程式只回答一次
     confirmed: bool = False
     result: LocalJobResult | None = field(default=None)
 
@@ -194,6 +238,12 @@ class _Job:
     def may_have_run(self) -> bool:
         """小幫手可能已經動手了，失敗時不能說沒事。"""
         return self.confirmed or (self.sent and self.action in _MUTATING_WITHOUT_CONFIRM)
+
+    def standing(self, *seen: Seen) -> MayUse:
+        """靈魂還能不能用那個資料夾；可能已經動手的照舊等結果，不再問。"""
+        if self.guard is None or self.may_have_run:
+            return MayUse.YES
+        return self.guard(*seen)
 
 
 @dataclass(frozen=True)
@@ -206,6 +256,14 @@ class _FolderReport:
     exposed: bool
     folders: tuple[LocalFolderEntry, ...]
     omitted: int
+    received_at: float
+
+
+@dataclass(frozen=True)
+class _RunReport:
+    """小幫手最近一次回報的租約與程式，指令已經遮過；只在記憶體。"""
+
+    told: LocalRunReport
     received_at: float
 
 
@@ -231,6 +289,8 @@ class LocalBridge:
         # 開放名單與版本不符（ADR-0330），都只在記憶體；換配對時清掉
         self._report: _FolderReport | None = None
         self._mismatch: tuple[float, int] | None = None
+        # 租約與程式現在怎麼樣（ADR-0353 PR 7a），只拿來顯示
+        self._run_report: _RunReport | None = None
         # 小幫手回報的租約（編號, 用 Touka 時鐘算的到期時間）與「要結束哪個」，只在記憶體。
         # 只供參考：真正決定能不能跑的是小幫手；有權杖的人也能假造回報。
         self._lease: tuple[str, float] | None = None
@@ -277,23 +337,71 @@ class LocalBridge:
         """小幫手在線、回報有租約、還沒到期。
 
         只反映小幫手的回報（配對的帳號不能用時路由不記租約）。PR 6 的閘門用它之外，派工當下
-        還要另外嚴格查帳號，並把帳號標記與租約編號綁進工作的章（ADR-0353「之後的 PR」）。
+        還要另外嚴格查帳號，並把帳號標記與租約編號綁進工作的章（ADR-0353）。
         """
         lease = self._lease
         return self.online and lease is not None and self._clock() < lease[1]
 
-    def lease_status(self) -> LocalLeaseStatus:
-        """設定頁看的租約狀態（只給配對的人）。"""
+    def lease_for_run(self) -> str | None:
+        """現在可以拿來跑程式的租約編號。配對的人要結束、小幫手還沒回報的，就算沒有了。"""
         lease = self._lease
-        if lease is None or not self.lease_active():
-            return LocalLeaseStatus(state="none")
-        remaining = math.ceil(lease[1] - self._clock())
-        return LocalLeaseStatus(state="active", lease_id=lease[0], remaining_seconds=remaining)
+        if lease is None or not self.lease_active() or self._end_lease is not None:
+            return None
+        return lease[0]
+
+    def lease_replaced(self, lease_id: str) -> bool:
+        """小幫手回報的是別的租約了。沒有回報不算：暫停中、剛重開、離線時都不回報。"""
+        return self._lease is not None and self._lease[0] != lease_id
+
+    @property
+    def generation(self) -> int | None:
+        """現在的配對世代；換過就不是同一個小幫手了。"""
+        return self._generation
+
+    def lease_seconds_left(self) -> int:
+        """租約還剩幾秒；只看 poll 回報的，沒有是 0。"""
+        lease = self._lease
+        return math.ceil(lease[1] - self._clock()) if lease and self.lease_active() else 0
+
+    def _held_lease(self) -> tuple[str, float] | None:
+        """現在開著的租約：poll 帶的，沒帶就看回報（暫停中的不帶）。只給人看、只能要求結束。"""
+        if self.lease_active():
+            return self._lease
+        fresh = self._fresh_run_report()
+        if fresh is None or fresh.told.lease.id is None:
+            return None
+        end = fresh.received_at + (fresh.told.lease.remaining_seconds or 0)
+        return (fresh.told.lease.id, end) if self.online and self._clock() < end else None
+
+    def lease_view(self) -> LocalLeaseStatus:
+        """設定頁看的租約狀態（只給配對的人）。poll 說有就有；它沒說時，回報才說得出是哪一種。"""
+        if not self.online:
+            return LocalLeaseStatus(state="unknown")
+        fresh, held, polled = self._fresh_run_report(), self._held_lease(), self.lease_active()
+        seen = None if fresh is None else fresh.told.lease
+        asked = None if self._end_lease is None else self._end_lease[0]
+        status = LocalLeaseStatus(
+            state="unknown",
+            last_end=None if seen is None else seen.last_end,
+            blocked=[] if fresh is None else list(fresh.told.blocked),
+        )
+        # 手上可能還是上一次 poll 的租約：小幫手說結束了，就不能又說有效。檔案還沒寫好、
+        # 讀不到的不算結束；已經又開了一個的要看得到新的
+        if seen and seen.state == "none" and seen.last_end and seen.last_end.id == asked:
+            status.state, status.lease_id = "ended", asked
+        elif held is not None and (polled or (seen is not None and seen.state == "paused")):
+            status.state = "ending" if asked == held[0] else "active" if polled else "paused"
+            status.lease_id = held[0]
+            status.remaining_seconds = math.ceil(held[1] - self._clock())
+            status.paused = [] if polled or seen is None else list(seen.paused)
+        elif seen is not None and seen.id is None:
+            status.state = seen.state
+        return status
 
     def request_end_lease(self, lease_id: str) -> bool:
-        """配對的人要小幫手結束這個租約。不是目前有效的那個就不記，回 False。"""
-        lease = self._lease
-        if lease is None or lease[0] != lease_id or not self.lease_active():
+        """配對的人要小幫手結束這個租約（暫停中的也可以）。不是目前這一個就不記，回 False。"""
+        lease = self._held_lease()
+        if lease is None or lease[0] != lease_id:
             return False
         if self._end_lease is None:
             self.log.write("was asked to end lease %.6s from the settings page", lease_id)
@@ -324,14 +432,7 @@ class LocalBridge:
 
     def accept_report(self, generation: int, report: LocalFolderReport) -> None:
         """收下小幫手回報的開放名單。別的配對的、同一次啟動裡較舊的都不收。"""
-        if generation != self._generation:
-            return
-        current = self._report
-        if (
-            current is not None
-            and current.instance == report.instance
-            and report.revision < current.revision
-        ):
+        if generation != self._generation or _is_older(report, self._report):
             return
         self._report = _FolderReport(
             generation=generation,
@@ -355,6 +456,47 @@ class LocalBridge:
         return LocalFolderList(
             state="ok", exposed=report.exposed, folders=list(report.folders), omitted=report.omitted
         )
+
+    def accept_run_report(self, generation: int, report: LocalRunReport) -> None:
+        """收下回報的租約與程式（指令要先遮過）。不收的和 ``accept_report`` 一樣。
+
+        只和還沒過時的比：假造一份次數很大的，最多擋到它過時。
+        """
+        current = self._fresh_run_report()
+        if generation != self._generation or _is_older(report, current.told if current else None):
+            return
+        self._run_report = _RunReport(report, self._clock())
+
+    def _fresh_run_report(self) -> _RunReport | None:
+        """這個配對的、沒有過時的回報。"""
+        report = self._run_report
+        if report is None or self._clock() - report.received_at > FOLDER_REPORT_MAX_AGE_SECONDS:
+            return None
+        return report
+
+    @property
+    def waiting_job(self) -> str | None:
+        """小幫手的視窗正在等人按的工作編號。只影響畫面，不能當成有沒有核准。"""
+        fresh = self._fresh_run_report()
+        return None if fresh is None else fresh.told.waiting
+
+    def run_list(self) -> LocalRunList:
+        """設定頁看的程式：離線、還沒回報、太久沒回報都不給清單。"""
+        if not self.online:
+            return LocalRunList(state="offline")
+        if self._run_report is None:
+            return LocalRunList(state="waiting")
+        fresh = self._fresh_run_report()
+        if fresh is None:
+            return LocalRunList(state="stale")
+        passed = int(self._clock() - fresh.received_at)
+        running = [LocalRunView(**row.model_dump()) for row in fresh.told.running]
+        recent = [LocalRunEndedView(**row.model_dump()) for row in fresh.told.recent]
+        for row in running:
+            row.seconds += passed
+        for row in recent:
+            row.ended_seconds_ago += passed
+        return LocalRunList(state="ok", waiting=fresh.told.waiting, running=running, recent=recent)
 
     def _notify(self) -> None:
         for waiter in self._waiters:
@@ -419,6 +561,7 @@ class LocalBridge:
         self._last_poll = None
         self._helper_version = None
         self._report = None
+        self._run_report = None
         self._mismatch = None
         self._lease = None
         self._end_lease = None
@@ -431,12 +574,25 @@ class LocalBridge:
         self._notify()
 
     def _next_job(self) -> _Job | None:
-        while self._queue:
+        """能送的第一件。查不到能不能用的留在原來的位置，後面的先送；太久就不等了。"""
+        unclear, found = [], None
+        while self._queue and found is None:
             job = self._queue.popleft()
-            if job.id in self._jobs:
-                job.sent = True
-                return job
-        return None
+            if job.id not in self._jobs:
+                continue
+            answer = job.standing()
+            if answer is MayUse.YES:
+                job.sent, found = True, job
+                continue
+            if job.unclear_since is None:
+                job.unclear_since = self._clock()
+            waited = self._clock() - job.unclear_since
+            if answer is MayUse.UNKNOWN and waited < UNCLEAR_SECONDS:
+                unclear.append(job)
+            else:  # 名單剛改、還沒叫收回的也在這裡
+                self._refuse(job, answer)
+        self._queue.extendleft(reversed(unclear))
+        return found
 
     def _drain_cancelled(self) -> list[str]:
         cancelled = list(self._cancelled)
@@ -450,7 +606,7 @@ class LocalBridge:
             action=job.action,
             args=job.args,
             requester=job.requester,
-            decide_within=_helper_wait(job.action),
+            decide_within=job.run.decide_within if job.run else _helper_wait(job.action),
             decision=job.decision,
         )
 
@@ -500,7 +656,7 @@ class LocalBridge:
                     cancelled=cancelled,
                     end_lease=end_lease,
                 )
-            await self._wait(remaining)
+            await self._wait(min(remaining, UNCLEAR_LOOK_SECONDS) if self._queue else remaining)
 
     async def submit(
         self,
@@ -508,16 +664,25 @@ class LocalBridge:
         args: dict[str, Any],
         requester: str,
         *,
-        signer: Callable[[str], LocalDecision] | None = None,
+        signer: Callable[[str], LocalDecision | LocalRunDecision] | None = None,
+        run: RunTicket | None = None,
+        guard: Callable[..., MayUse] | None = None,
     ) -> LocalJobResult:
         """交一件工作給小幫手，等結果。呼叫端被取消時，小幫手下次輪詢會知道。
 
-        ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。
+        ``signer`` 拿到這件工作的編號後蓋章（ADR-0317）；鑰匙不進通道。``run`` 只有跑程式才有。
+        ``guard`` 說這個靈魂還能不能用那個資料夾（ADR-0376），不能等別的；查不到時在這裡稍等再問。
+        停止程式不受件數限制，也排在最前面。
         """
+        stopping = action == ACTION_RUN_STOP
+        # 查過之後、送到這裡之前可能被拿掉。先等完這一個，下面到排進去之前都沒有 await
+        allowed = await settled(guard) if guard is not None else MayUse.YES
         if not self.online:
             return _failure(CODE_OFFLINE)
-        if len(self._jobs) >= MAX_PENDING_JOBS:
+        if len(self._jobs) >= MAX_PENDING_JOBS and not stopping:
             return _failure(CODE_BUSY)
+        if allowed is not MayUse.YES:
+            return _failure(_WHY_NOT[allowed])
         job_id = secrets.token_urlsafe(16)
         job = _Job(
             id=job_id,
@@ -526,28 +691,45 @@ class LocalBridge:
             requester=requester[:MAX_REQUESTER_CHARS],
             deadline=self._clock() + _touka_wait(action),
             decision=signer(job_id) if signer is not None else None,
+            run=run,
+            guard=guard,
         )
         self._jobs[job.id] = job
-        self._queue.append(job)
+        (self._queue.appendleft if stopping else self._queue.append)(job)
         self._notify()
         try:
-            return await self._await_outcome(job)
+            result = await self._await_outcome(job)
         except asyncio.CancelledError:
             self._abandon(job)
             raise
+        if result.status != "ok":
+            return result
+        after = await settled(job.standing)  # 等的時候被拿掉了：看到的內容不給
+        return result if after is MayUse.YES else _failure(_WHY_NOT[after])
 
     def _abandon(self, job: _Job) -> None:
         if self._jobs.pop(job.id, None) is not None and job.sent:
             self._cancelled.append(job.id)
             self._notify()
 
+    def withdraw_refused(self, *seen: Seen) -> bool:
+        """名單改了：還沒動手、靈魂已經不能用的收回來；可能做了的、查不到的照舊等。回有沒有查不到的。"""
+        answers = [(job, job.standing(*seen)) for job in self._jobs.values()]
+        for job, answer in answers:
+            if answer is MayUse.NO:
+                self._refuse(job, answer)
+        return any(answer is MayUse.UNKNOWN for _job, answer in answers)
+
+    def _refuse(self, job: _Job, answer: MayUse) -> None:
+        job.result = _failure(_WHY_NOT[answer])
+        self._abandon(job)
+        self._notify()
+
     def _stalled_outcome(self, job: _Job) -> LocalJobResult | None:
         if self._clock() >= job.deadline:
             if job.may_have_run:
                 return _failure(CODE_RESULT_UNKNOWN)
-            return _failure(
-                CODE_NO_DECISION if job.action == ACTION_NEEDING_CONFIRM else CODE_TIMED_OUT
-            )
+            return _failure(CODE_NO_DECISION if job.action in _NEEDING_CONFIRM else CODE_TIMED_OUT)
         if not self.online:
             return _failure(CODE_RESULT_UNKNOWN if job.may_have_run else CODE_OFFLINE)
         return None
@@ -563,32 +745,103 @@ class LocalBridge:
 
     def confirm(self, job_id: str, generation: int) -> bool:
         """人按了核准。只有還等得到結果的搬移、刪除清單才回 True，回 False 就不能動手。"""
+        job = self._waiting(job_id, generation, ACTION_NEEDING_CONFIRM)
+        if job is None:
+            return False
+        answer = job.standing()
+        if answer is not MayUse.YES:
+            self._refuse(job, answer)
+            return False
+        self._confirmed(job)
+        return True
+
+    async def settle(self, job_id: str) -> None:
+        """``confirm`` 之前叫：人剛按的核准，不因為資料庫忙一下就作廢。"""
+        job = self._jobs.get(job_id)
+        if job is not None:
+            await settled(job.standing)
+
+    def is_run(self, job_id: str) -> bool:
+        """這件工作是不是跑程式；確認的問法與回法不同。"""
+        job = self._jobs.get(job_id)
+        return job is not None and job.action == ACTION_RUN
+
+    async def confirm_run(self, job_id: str, generation: int, nonce: str) -> bool:
+        """小幫手要啟動程式了，還要不要（ADR-0353）。只回答一次，有一樣不對就是不要。"""
+        job = self._waiting(job_id, generation, ACTION_RUN)
+        if job is None or job.run is None or job.asked:
+            return False
+        if not secrets.compare_digest(job.run.nonce, nonce):
+            return False
+        job.asked = True
+        final = await job.run.check()
+        # 從這裡到回答之間沒有 await：等的時候被撤回、過期、換配對的都不算
+        if final is None or self._waiting(job_id, generation, ACTION_RUN) is not job:
+            return False
+        if not final(job_id):
+            return False
+        self._confirmed(job)
+        return True
+
+    def _waiting(self, job_id: str, generation: int, action: str) -> _Job | None:
+        """還在等確認的那件工作。"""
         job = self._jobs.get(job_id)
         if (
             job is None
             or generation != self._generation
-            or job.action != ACTION_NEEDING_CONFIRM
+            or job.action != action
             or not job.sent
             or job.confirmed
             or self._clock() >= job.deadline
         ):
-            return False
+            return None
+        return job
+
+    def _confirmed(self, job: _Job) -> None:
         job.confirmed = True
         job.deadline = self._clock() + EXECUTION_WAIT_SECONDS
         self._notify()
-        return True
 
     def deliver(self, job_id: str, generation: int, result: LocalJobResult) -> bool:
-        """小幫手回報結果。清單沒有經過 confirm 就不能回報成功。"""
+        """小幫手回報結果。清單與程式沒有經過 confirm 就不能回報成功。"""
         job = self._jobs.get(job_id)
         if job is None or generation != self._generation or not job.sent:
             return False
-        if job.action == ACTION_NEEDING_CONFIRM and result.status == "ok" and not job.confirmed:
+        if job.action in _NEEDING_CONFIRM and result.status == "ok" and not job.confirmed:
             return False
         job.result = result
         del self._jobs[job_id]
         self._notify()
         return True
+
+
+def _is_older(
+    report: LocalFolderReport | LocalRunReport, current: _FolderReport | LocalRunReport | None
+) -> bool:
+    """同一次啟動裡，比手上這份舊。"""
+    return (
+        current is not None
+        and current.instance == report.instance
+        and report.revision < current.revision
+    )
+
+
+def shown_run_report(report: LocalRunReport) -> LocalRunReport:
+    """指令換成給人看的開頭（遮過金鑰、沒有怪字元）：收下之前就換，原文不留。可能慢，放執行緒。"""
+
+    def shown(command: str) -> str:
+        return _UNSAFE_NAME_CHAR.sub(" ", shown_command(command)) or " "
+
+    return report.model_copy(
+        update={
+            "running": [
+                row.model_copy(update={"command": shown(row.command)}) for row in report.running
+            ],
+            "recent": [
+                row.model_copy(update={"command": shown(row.command)}) for row in report.recent
+            ],
+        }
+    )
 
 
 def open_request_signer(key: bytes, path: str) -> Callable[[str], LocalDecision]:
@@ -603,6 +856,25 @@ def open_request_signer(key: bytes, path: str) -> Callable[[str], LocalDecision]
             shown=fingerprint,
             decided_by=DECIDED_BY_OPEN_REQUEST,
             signature=sign_open_request(key, job_id=job_id, nonce=nonce, path=path),
+        )
+
+    return sign
+
+
+def run_signer(
+    key: bytes, args: Mapping[str, str], nonce: str, decided_by: str
+) -> Callable[[str], LocalRunDecision]:
+    """跑一個程式的章（ADR-0353）：拿到工作編號後才蓋。號碼由呼叫端產生，確認時要對同一個。"""
+    digest = run_digest(args)
+
+    def sign(job_id: str) -> LocalRunDecision:
+        return LocalRunDecision(
+            nonce=nonce,
+            digest=digest,
+            decided_by=decided_by,
+            signature=sign_run(
+                key, job_id=job_id, nonce=nonce, digest=digest, decided_by=decided_by
+            ),
         )
 
     return sign

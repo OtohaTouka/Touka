@@ -21,6 +21,14 @@ from src.tools import terminal as terminal_module
 from src.tools.builtin import evolution as evolution_module
 from src.tools.builtin import system as system_module
 from src.tools.builtin import tool_registry
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTITY = AgentIdentity.for_role(agent_id="ClassificationProbe", role="Owner")
@@ -70,6 +78,7 @@ def _ctx(level: str, interactive: bool = False) -> dict[str, Any]:
         "auth_level": level,
         "project_id": "sandbox-project",
         "resumable_stream": interactive,
+        TURN_PRESENCE: fresh(),  # 剛操作過（ADR-0366）
     }
 
 
@@ -137,6 +146,7 @@ async def test_real_write_waits_for_one_human_decision(
             await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name",
@@ -290,6 +300,7 @@ async def test_terminal_denial_precedes_approval_and_execution(
     assert approval_service.pending_count() == 0
 
 
+@pytest.mark.usefixtures("admins_own_souls", "zone_data_root")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "name", ["request_skill_install", "request_mcp_creation", "evolution_implement_and_verify"]
@@ -317,9 +328,9 @@ async def test_actual_self_approving_handler_retains_its_own_human_gate(
     monkeypatch.setattr(system_module, "request_approval", own_approval)
     monkeypatch.setattr(evolution_module, "config_utils", config)
     monkeypatch.setattr(evolution_module, "request_approval", own_approval)
-    monkeypatch.setattr(evolution_module.EvolutionPathGuard, "tool_file_exists", lambda *_: True)
-    monkeypatch.setattr(evolution_module.EvolutionPathGuard, "read_tool_file", lambda *_: "{}")
-    monkeypatch.setattr(evolution_module.resource_manager, "read_file_binary", lambda *_: b"{}")
+    # 送審前會核對磁碟上的草稿和送來的一樣（ADR-0275 的 2026-12-25 修訂）：給一份真的
+    for file, text in {"server.py": "pass", "requirements.txt": "", "spec.json": "{}"}.items():
+        evolution_module.EvolutionPathGuard.write_tool_file("synthetic", file, text)
     build = AsyncMock(return_value="Success")
     monkeypatch.setattr(evolution_module, "write_mcp_implementation", build)
     monkeypatch.setattr(

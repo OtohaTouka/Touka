@@ -3,6 +3,7 @@
 import React, { useMemo } from 'react';
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Folder } from "lucide-react";
+import { toast } from "sonner";
 import { useAuth } from '@/contexts/AuthContext';
 import { useSessionActions } from '@/hooks/useSessionActions';
 import { useSessionGroups } from '@/hooks/useSessionGroups';
@@ -14,6 +15,7 @@ import { useProjects } from '@/lib/providers/ProjectProvider';
 import { useSessionActivity } from '@/lib/providers/SessionActivityProvider';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { isBusyStatus, mostUrgentStatus, type SessionWorkStatus } from '@/lib/session_activity';
+import { isSaved } from '@/lib/session_persistence';
 import { buildSessionTree, canSetHome, formerAgentName, previewChildren, sessionSortTime } from '@/lib/session_tree';
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { useHomeConfirm } from '@/hooks/useHomeConfirm';
@@ -109,6 +111,12 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
   const sessionActions = useSessionActions();
   const { isCollapsed, setCollapsed, isShowingAll, showAll } = useSessionTreeState(userId);
   const { sessionGroups } = useSessionGroups({ sessions, projects });
+
+  const setProject = async (id: string, projectId: string | null) => {
+    const from = projects.find(project => project.id === sessions.find(session => session.id === id)?.project_id);
+    const result = await handleSetProject(id, projectId);
+    if (from?.owned_by === 'you' && from.id !== projectId && isSaved(result)) toast.info(t('projects.place.moved_out'));
+  };
 
   const showingProjects = activeMode === 'projects';
   const waitingForSouls = !showingProjects && agentsStatus === 'loading';
@@ -240,7 +248,7 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
       onSplitExport={sessionActions.handleSplitExport}
       onSetHome={home.askSetHome}
       onUnsetHome={home.askUnsetHome}
-      onSetProject={handleSetProject}
+      onSetProject={(id, projectId) => void setProject(id, projectId)}
       {...extra}
     />
   );

@@ -33,7 +33,7 @@ from src.models.session_persistence import SavedResult, SessionChanges
 from src.services import destructive_ops, soul_prelude_merge, soul_prelude_service
 from src.services.dialogue_summarizer import summarize_dialogue
 from src.services.hooks.lifecycle import notify_post_compact, notify_pre_compact
-from src.services.models.context_window_registry import get_context_window
+from src.services.models.context_window_registry import get_home_window
 from src.services.sliding_window_config import load_sliding_window_config
 from src.utils.async_db import SessionPersistenceError, session_service
 from src.utils.history_manager import TreeMessageManager, count_rounds_from_linear
@@ -415,7 +415,7 @@ class SlidingWindowService:
 
         # ── 2. 計算 context 占用百分比（token）─────────────────────────────
         model = self._resolve_model(linear)
-        window = get_context_window(model)
+        window = get_home_window(model)  # 家對話另有上限（ADR-0369）
 
         # 換模型冷卻：剛換模型本輪不剪，下輪 model 相符才剪。
         if self._check_model_cooldown(session_id, model):
@@ -460,7 +460,7 @@ class SlidingWindowService:
         if destructive_ops.disturbed(identity, since):
             logger.info("SlidingWindow: %s is being reset or deleted; not trimming", agent_id)
             return False
-        notify_pre_compact(identity, session_id)
+        notify_pre_compact(identity, session_id, pre_tokens=current_total)
 
         # ── 4. ACID-A: 歸檔進舊對話庫（先於 session 更新；失敗就不剪）──────
         label = f"{agent_id}_sw_{int(get_current_epoch())}.json"

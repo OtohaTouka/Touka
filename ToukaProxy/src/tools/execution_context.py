@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, TypedDict
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
+    from src.services.local_execution import LocalCall
+    from src.services.tool_images import ToolImages
     from src.services.tool_previews import ToolPreview
 
 EventEmitter = Callable[[dict[str, Any]], Awaitable[None]]
@@ -28,8 +30,14 @@ class ToolExecutionContextKwargs(TypedDict):
     auth_level: str
     _hitl_preapproved: bool
     _approved_by: str | None
+    # 照哪一張離開許可、主人哪一次離開審的（ADR-0374）；不是照許可放行的是 None
+    _away_permit_id: tuple[str, int] | None
     # 核准前的預覽與誰決定的（ADR-0317）；沒有預覽時是 None
     _tool_preview: ToolPreview | None
+    # 核對過的本機指令（ADR-0353 PR 6a）；只有 ``local_terminal`` 有
+    _local_call: LocalCall | None
+    # 收圖盒（ADR-0363 PR 3a）；不是給模型迴圈用的呼叫是 None
+    _tool_images: ToolImages | None
     _interactive: bool
     _emit_event: EventEmitter
     _call_id: str
@@ -54,7 +62,10 @@ def build_execution_context_kwargs(
     call_id: str,
     context: dict[str, Any],
     approved_by: str | None = None,
+    away_permit_id: tuple[str, int] | None = None,
     tool_preview: ToolPreview | None = None,
+    local_call: LocalCall | None = None,
+    tool_images: ToolImages | None = None,
 ) -> ToolExecutionContextKwargs:
     """建立 ToolExecutor 注入的完整中繼 kwargs。"""
     return {
@@ -67,7 +78,10 @@ def build_execution_context_kwargs(
         "auth_level": auth_level,
         "_hitl_preapproved": hitl_preapproved,
         "_approved_by": approved_by,
+        "_away_permit_id": away_permit_id,
         "_tool_preview": tool_preview,
+        "_local_call": local_call,
+        "_tool_images": tool_images,
         "_interactive": interactive,
         "_emit_event": emit_event,
         "_call_id": call_id,

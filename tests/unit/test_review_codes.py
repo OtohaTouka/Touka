@@ -4,21 +4,28 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from src.services import completion
 from src.services.approval_flow import CARD_UNSHOWABLE, STOPPED_RESOLVER
 from src.services.approval_service import APPROVAL_VERDICTS
 from src.utils import review_codes
+from src.utils.command_safety import DynamicShellKind
+from src.utils.hard_floor import FloorCategory
 from src.utils.review_codes import (
     ASKED_MODEL,
+    BLOCK_CODES,
     CARD_OUTCOMES,
     FAILURE_CODES,
+    HUMAN_ONLY_DETAILS,
+    HUMAN_ONLY_KEY,
     NOT_ASKED,
     REVIEW_CODES,
     asked_model,
     card_outcome,
     card_reason,
+    human_only_detail,
     is_stats_tool_name,
     normalize_review_code,
     stats_tool_name,
@@ -32,6 +39,7 @@ EXPECTED_FAILURES = {
     "timeout": ("failed_timeout", True),
     "unparseable": ("failed_unparseable", True),
     "max_tokens": ("failed_other", True),
+    "context_too_long": ("failed_other", True),  # 收到回應之後才失敗（ADR-0368）
     "refusal": ("failed_other", True),
     "safety": ("failed_other", True),
     "unknown_stop": ("failed_other", True),
@@ -242,3 +250,44 @@ def test_stats_tool_name(name: object, expected: str) -> None:
 )
 def test_card_reason_priority(human_only: bool, hook: bool, reviewed: bool, expected: str) -> None:
     assert card_reason(human_only=human_only, hook=hook, reviewed=reviewed) == expected
+
+
+# ── 只有人能核准的原因（第二批 A3）───────────────────────────────────────────
+
+
+def test_human_only_details_cover_floors_isolation_and_dynamic_shell() -> None:
+    assert HUMAN_ONLY_DETAILS[:8] == get_args(FloorCategory)
+    assert HUMAN_ONLY_DETAILS[8] == "unisolated"
+    assert HUMAN_ONLY_DETAILS[9:-1] == get_args(DynamicShellKind)
+    assert HUMAN_ONLY_DETAILS[-1] == "other"
+    assert len(set(HUMAN_ONLY_DETAILS)) == len(HUMAN_ONLY_DETAILS)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({HUMAN_ONLY_KEY: "F8"}, "F8"),
+        ({HUMAN_ONLY_KEY: "unisolated", "hard_floor": "F5"}, "unisolated"),  # 只看這個鍵
+        ({HUMAN_ONLY_KEY: "write_redirect"}, "write_redirect"),
+        ({HUMAN_ONLY_KEY: "eval"}, "eval"),
+        ({"hard_floor": "F1"}, "other"),  # 沒寫原因：不從別的鍵推
+        ({HUMAN_ONLY_KEY: "F9"}, "other"),
+        ({HUMAN_ONLY_KEY: "other"}, "other"),
+        ({HUMAN_ONLY_KEY: ["F1"]}, "other"),
+        ({HUMAN_ONLY_KEY: None}, "other"),
+        ({}, "other"),
+    ],
+)
+def test_human_only_detail(metadata: dict[str, object], expected: str) -> None:
+    assert human_only_detail(metadata) == expected
+
+
+def test_block_codes() -> None:
+    assert BLOCK_CODES == ("yolo_chained", "no_approval_channel", "legacy_unisolated")
+    assert "block" in review_codes.STATS_KINDS
+
+
+def test_auto_allow_codes_and_stats_kinds() -> None:
+    """沒問審查員就放行的列（ADR-0371）；統計檔的列種類逐一釘住."""
+    assert review_codes.AUTO_ALLOW_CODES == ("readonly_command",)
+    assert review_codes.STATS_KINDS == ("review", "card", "grant", "block", "auto_allow")

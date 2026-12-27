@@ -53,7 +53,7 @@ from tests.support.isolation import FixedBroker, fixed_interpreter, match_state_
 FAKE_API_KEY = "sk-test-upstream-fake-0123456789"
 ANY_V4 = ".".join("0000")  # 0.0.0.0（寫成字面值會被當成 bind 所有介面）
 UPSTREAM = 4100  # 使用者自己的本機模型閘道（不在任何預設裡）
-OWNER = AgentIdentity.for_role(agent_id="OwnerUser", role="Owner", is_human=True, capabilities=[])
+ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 
 # --- 純函式：非公網判斷、上游埠、核心 B ------------------------------------------------
 
@@ -291,7 +291,7 @@ def test_saved_connection_is_blocked_before_any_refresh_or_discovery(tmp_path, m
     real_b = _real_singleton_b(monkeypatch)
     assert UPSTREAM not in real_b("executor")
     item = _gateway(apiKey=FAKE_API_KEY, protocol="openai", enabled=True)
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     resp = TestClient(app).post("/v1/ui/connections", json=[item])
     assert resp.status_code == 200, resp.text
     assert UPSTREAM in real_b("executor") and UPSTREAM in real_b("proxy")

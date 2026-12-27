@@ -1,10 +1,12 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getSystemEpoch } from '../lib/time_utils';
 import { toast } from 'sonner';
 import { getActiveConnection, getActiveProxyUrl, captureRequestScope, isRequestScopeCurrent } from '../lib/connections';
-import { resolveMentions } from '../lib/mentions';
-import { lastVisibleId, migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
+import { effortOf } from '@/lib/effort';
+import { noFilesText, resolveMentions } from '../lib/mentions';
+import { migrateFlatToTree, type TreeHistory } from '../lib/tree_history';
+import { typedParentOf } from '../lib/chat/interruptedTurn';
 import type { ChatAttachment } from '../lib/chat/attachment';
 import { Session, BackendProtocol, SkillInstallRequest, AskUserRequest } from '../lib/types';
 import { useModels } from '../lib/providers/ModelProvider';
@@ -50,26 +52,32 @@ export function useChatStream({
     if (activeSessionId) stopStream(activeSessionId);
   }, [activeSessionId, stopStream]);
 
+  const readingFor = useRef(new Set<string>()); // 這些對話正在讀 `@檔案`，還沒開始送
+
   const handleSendStream = useCallback(async (
     textToSend: string,
     attachment: ChatAttachment | null,
     parentIdOverride?: string | null,
     onSuccessResetInput?: () => void,
     onHookBlocked?: (sessionId: string) => void,
-    // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）
-    source: TurnSource = {},
+    // 這一輪那則怎麼來的：打字、改了哪一則、重新產生沿用哪一則（ADR-0357）、點成品框（ADR-0348 修訂 B2）；
+    // `model`：這一輪用哪個靈魂，沒給就照模型選單（「繼續」用對話綁的，ADR-0367）
+    source: TurnSource & { model?: string } = {},
   ) => {
+    const { model: chosenModel, ...turnSource } = source;
+    const model = chosenModel || selectedModel;
     const scope = captureRequestScope();
     let sessionId = activeSessionId;
     // 已存的對話以清單裡最新的那份為準（startStream 也用它）：心跳或別的視窗寫進來的訊息只更新清單
     const stored = sessionId ? getSession(sessionId) : undefined;
     const baseTree: TreeHistory = stored ? migrateFlatToTree(stored.messages)
       : sessionId ? staticHistory : { messages: {}, currentId: null };
-    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : lastVisibleId(baseTree);
+    // 「繼續」的提示沒送成時，打字接在被打斷那則底下（ADR-0367）
+    const finalParentId = parentIdOverride !== undefined ? parentIdOverride : typedParentOf(baseTree);
 
     // 還不知道要用哪個模型就不送（不管有沒有開著對話）：剛載入時清單還沒回來、剛開的新對話也還沒綁模型。
     // 不建對話、不寫回空白模型、不清輸入框；提示照清單狀態說清楚是哪一種。
-    if (!selectedModel) {
+    if (!model) {
       toast.warning(modelsStatus === 'loading' ? t('hooks.use_chat_stream.models_loading')
         : modelsStatus === 'failed' ? t('hooks.use_chat_stream.models_unavailable')
         : t('hooks.use_chat_stream.select_agent_first'));
@@ -81,7 +89,7 @@ export function useChatStream({
       const newId = `session-${getSystemEpoch()}`;
       const newSess: Session = {
         id: newId, title: textToSend.slice(0, 20) || t('hooks.use_chat_stream.new_conversation_title'), messages: [],
-        updatedAt: getSystemEpoch(), agent_id: selectedModel,
+        updatedAt: getSystemEpoch(), agent_id: model,
       };
       setActiveSessionId(newId);
       if (!isSaved(await syncSession(newSess)) || !isRequestScopeCurrent(scope)) return;
@@ -91,14 +99,14 @@ export function useChatStream({
       if (!current && isIncognitoSession?.(sessionId)) {
         // 誕生登記只可重建記憶體無痕，不能據缺席一般 session 自動重建遠端資料。
         const restored: Session = { id: sessionId, title: '無痕對話', messages: baseTree,
-          updatedAt: getSystemEpoch(), incognito: true, agent_id: selectedModel };
+          updatedAt: getSystemEpoch(), incognito: true, agent_id: model };
         if (!isSaved(await syncSession(restored))) return;
         current = getSession(sessionId);
       }
       if (!current) { toast.error(errorMsg('SESSION_SAVE_FAILED')); return; }
       if (!current.agent_id) {
         const updatedAt = getSystemEpoch();
-        if (!isSaved(await updateSession(sessionId, session => ({ ...session, agent_id: selectedModel, updatedAt })))) return;
+        if (!isSaved(await updateSession(sessionId, session => ({ ...session, agent_id: model, updatedAt })))) return;
       }
     }
     if (!isRequestScopeCurrent(scope)) return;
@@ -106,11 +114,22 @@ export function useChatStream({
     const conn = getActiveConnection();
     const proxyUrl = getActiveProxyUrl();
     const protocol = (conn?.protocol as BackendProtocol) || 'openai';
-    const resolvedInput = await resolveMentions(textToSend);
+    // 只有你寫的字才去讀檔：點成品框送出的、複製靈魂的話重送的都不算
+    const yours = !turnSource.origin && (turnSource.typed || turnSource.editedFrom || turnSource.reuseUserId);
+    const readingId = sessionId;
+    if (readingFor.current.has(readingId)) return; // 前一則還在讀檔：這次不送，字留在輸入框
+    readingFor.current.add(readingId);
+    const mentions = await resolveMentions(textToSend, yours ? getSession(sessionId)?.project_id : null)
+      .finally(() => readingFor.current.delete(readingId));
     if (!isRequestScopeCurrent(scope)) return;
+    if (mentions.notAttached.length) {
+      const files = mentions.notAttached.join(', ');
+      toast.warning(mentions.onComputer
+        ? `${t('projects.place.not_attached', { files })}${noFilesText(t, { ...getSession(sessionId), agent_id: model })}`
+        : t('hooks.use_chat_stream.files_not_attached', { files }));
+    }
 
-    const currentSess = getSession(sessionId);
-    const projectId = currentSess?.project_id;
+    const currentSess = getSession(sessionId); // 讀檔時可能改了模式或技能：用現在的
     const authLevel = currentSess?.auth_level || "Manual";
     const activeSkills = currentSess?.active_skills ?? [];
     // HAX G17：無痕旗標出口＝清單 ∪ 誕生登記（⑤a：清單被 refreshSessions 整批覆蓋
@@ -122,7 +141,7 @@ export function useChatStream({
     const onBeforeSend = async (payload: Record<string, unknown>) => {
       setLastRequestPayload(payload);
       // DebugAgent：攔截真實連線、改走模擬模式
-      if (selectedModel === "DebugAgent") {
+      if (model === "DebugAgent") {
         setIsSimulationMode(true);
         return false;
       }
@@ -130,9 +149,9 @@ export function useChatStream({
 
     const sentSessionId = sessionId;
     const started = await startStream({
-      sessionId, baseTree, userText: textToSend, resolvedInput, attachment, parentId: finalParentId,
-      model: selectedModel, protocol, proxyUrl, projectId: projectId ?? undefined, authLevel, activeSkills,
-      onBeforeSend, incognito, deepResearch, mcpDispatcher, ...source,
+      sessionId, baseTree, userText: textToSend, resolvedInput: mentions.text, attachment, parentId: finalParentId,
+      model, protocol, proxyUrl, authLevel, activeSkills,
+      onBeforeSend, incognito, deepResearch, mcpDispatcher, effort: effortOf(sessionId), ...turnSource,
       onSkillInstallRequest: request => enqueueInstall(sentSessionId, request),
       onAskUser: request => enqueueAsk(sentSessionId, request),
       onHookBlocked: onHookBlocked ? () => onHookBlocked(sentSessionId) : undefined,

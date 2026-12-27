@@ -9,6 +9,7 @@ import json
 import logging
 import secrets
 import threading
+import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -27,8 +28,11 @@ from src.core.exceptions import ErrorCode, ToukaException, load_error_definition
 from src.core.security import AuthSecretManager
 from src.models.user import RefreshSession, User
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import running_commands
+from src.services.stream_buffer_service import stream_buffer_service
 from src.utils import step_up_policy
 from src.utils.time_utils import get_current_epoch
+from src.utils.user_access import access_snapshot, lost_access
 
 load_error_definitions()  # Trigger loading of errors.json in case it was cached
 
@@ -39,6 +43,12 @@ logger = logging.getLogger(__name__)
 # asyncio.Lock) because _read_users/_write_users are synchronous and may be
 # called from a thread-pool worker in FastAPI's sync-to-async bridge.
 _users_file_lock: threading.Lock = threading.Lock()
+# 只包住「換檔」與「讀檔」那一下，讓兩者錯開：從 Windows 掛進容器的資料夾，換檔的瞬間檔案會看成不在
+# （ADR-0380 決定 12）。可以在拿著 _users_file_lock 時再拿這把，反過來不行
+_users_swap_lock: threading.Lock = threading.Lock()
+# 讀到過帳號的使用者檔：之後檔案不在就是出錯，不是首次安裝。整個程式共用，因為幾乎每次查帳號都是
+# 新的 AuthService；重新啟動就忘記，所以刪掉檔案再重新啟動仍是首次安裝
+_files_with_users: set[Path] = set()
 
 # 修復 0（2026-07-11 空密碼事故）：伺服器端密碼策略 SSOT。與前端表單／自助改密碼
 # 端點的 pydantic min_length=8 同值；服務層為最終防線，涵蓋所有寫入呼叫者
@@ -50,6 +60,8 @@ REFRESH_TOKEN_TTL_SEC = 30 * 24 * 3600
 # 每個帳號最多同時登入幾處（每處一筆 RefreshSession）；超過時最久沒用的那處要重新登入。
 MAX_REFRESH_SESSIONS = 10
 _INVALID_REFRESH_MSG = "Invalid credentials or password"
+# 沒有這個信箱時拿來比的雜湊（輪數和 hash_password 一樣）：有沒有帳號都算一次 bcrypt，回應時間才一樣
+_NO_ACCOUNT_HASH = "$2b$12$zxNupYaD1HQYKSFBthbRqef7gD0OzHNKnQZe.RhzzXlFEr2Zo6npm"
 
 
 @dataclass
@@ -302,6 +314,19 @@ def _decode_refresh_token(refresh_token: str) -> dict[str, Any]:
     return payload
 
 
+def refresh_token_place(refresh_token: str) -> str | None:
+    """這張續期卡是哪一處登入（續期次數照它算，ADR-0380）；簽章不對、過期、不是續期卡回 None.
+
+    同一處換過卡 ``sid`` 不變，次數接著算；升級前沒有 ``sid`` 的舊卡用使用者編號。
+    """
+    try:
+        payload = _decode_refresh_token(refresh_token)
+    except ToukaException:
+        return None
+    sid = payload.get("sid")
+    return f"sid:{sid}" if isinstance(sid, str) else f"user:{payload.get('sub')}"
+
+
 def _token_pair(user_id: str, now_sec: int, session: RefreshSession) -> dict[str, str]:
     """發一組卡。兩張都帶這處的 sid；refresh token 另帶 jti 與 exp。
 
@@ -371,6 +396,18 @@ def access_token_is_stale(payload: dict[str, Any], user: User) -> bool:
     return iat < watermark
 
 
+def require_unchanged(card: dict[str, Any] | None, checked: User, now: User | None) -> User:
+    """驗完密碼再比一次：帳號被刪、停權、換了密碼，或這張卡登出了就 401；回最新的那一份."""
+    if (
+        now is None
+        or not now.is_active
+        or now.hashed_password != checked.hashed_password
+        or access_token_is_stale(card or {}, now)
+    ):
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
+    return now
+
+
 def _users_snapshot(users: list[User]) -> list[dict[str, Any]]:
     """比對有沒有改動用（和寫檔同一份欄位）."""
     return [u.model_dump(mode="json") for u in users]
@@ -394,25 +431,41 @@ class AuthService:
             self.users_file_path = Path(users_file_path)
         else:
             self.users_file_path = Path(CONFIG_DIR) / "users.json"
-            
+
     def _read_users(self) -> list[User]:
         """Read and deserialize users from users.json.
 
         Distinguishes two cases:
-        - File does not exist: fresh install, legitimately empty → return [].
-        - File exists but unreadable/corrupt: raise ToukaException(PERSISTENCE_ERROR)
-          so _atomic_users_write never proceeds to _write_users and silently
-          overwrites with {"users": []}.
+        - File does not exist and this process never read a user from it: fresh install → return [].
+        - Anything else (unreadable, corrupt, gone after users were read): raise
+          ToukaException(PERSISTENCE_ERROR) so _atomic_users_write never proceeds to
+          _write_users and silently overwrites with {"users": []}, and a file that is
+          missing for a moment never looks like a fresh install.
         """
-        if not self.users_file_path.exists():
-            return []
         try:
-            content = self.users_file_path.read_bytes().decode("utf-8")
+            # 寫入在密碼的執行緒裡，會和這裡同時發生，所以和換檔錯開；別的程式正在動它時稍等再讀
+            for wait in (0.005, 0.01, 0.02, 0.04, None):
+                try:
+                    with _users_swap_lock:
+                        seen = self.users_file_path in _files_with_users
+                        if not seen and not self.users_file_path.exists():
+                            return []
+                        content = self.users_file_path.read_bytes().decode("utf-8")
+                    break
+                except OSError:
+                    if wait is None:
+                        raise
+                    time.sleep(wait)
             data = json.loads(content)
-            return [User(**u) for u in data.get("users", [])]
+            users = [User(**u) for u in data.get("users", [])]
         except Exception:
-            logger.exception("Failed to read users.json — file may be corrupted")
+            logger.exception(
+                "users.json is missing or unreadable; if you deleted it on purpose, restart Touka"
+            )
             raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from None
+        if users:
+            _files_with_users.add(self.users_file_path)
+        return users
 
     def _write_users(self, users: list[User]) -> None:
         """Persist users list to users.json using atomic temp-file rename.
@@ -450,11 +503,11 @@ class AuthService:
             resource_manager.write_file_binary(tmp_file, json_data)
             
             # Windows 平台併發取代重試防禦
-            import time
             retries = 5
             for attempt in range(retries):
                 try:
-                    resource_manager.move_file(tmp_file, self.users_file_path)
+                    with _users_swap_lock:
+                        resource_manager.move_file(tmp_file, self.users_file_path)
                     break
                 except PermissionError as e:
                     if attempt == retries - 1:
@@ -484,14 +537,22 @@ class AuthService:
 
         Returns:
             Whatever mutate_fn returns.
+
+        ADR-0363：這裡是改使用者檔的唯一入口，所以寫完、放掉鎖之後，在這裡叫停失去存取的人開的指令
+        （刪除、停權、登出所有地方、偵測到登入卡重用、改密碼），以及換了主人的靈魂的指令。
         """
         with _users_file_lock:
             users = self._read_users()
+            access = access_snapshot(users)
             before = _users_snapshot(users) if skip_unchanged else None
             result = mutate_fn(users)
             if before is None or _users_snapshot(users) != before:
                 self._write_users(users)
-            return result
+            lost = lost_access(access, access_snapshot(users))
+        if lost:
+            running_commands.stop_soon(lost)
+            stream_buffer_service.end_turns_soon(lost)  # 他開的輪也停，做過的事照存（ADR-0372）
+        return result
 
     def hash_password(self, password: str) -> str:
         """Hash a password using SHA256 pre-hashing + bcrypt."""
@@ -620,7 +681,8 @@ class AuthService:
         換成新的這筆（一個瀏覽器一張卡；被複製走的舊卡也跟著失效）。
         """
         user = self.get_user_by_email(email)
-        if not user or not self.verify_password(password, user.hashed_password):
+        matches = self.verify_password(password, user.hashed_password if user else _NO_ACCOUNT_HASH)
+        if user is None or not matches:
             msg = "Invalid credentials or password"
             raise ToukaException(ErrorCode.AUTH_INVALID_CREDENTIALS, detail_override=msg)
         # DA23: a suspended account must not obtain new tokens. Checked AFTER the
@@ -687,7 +749,8 @@ class AuthService:
             if target is not None and _refresh_allowed(target, payload.get("iat")):
                 _rotate_refresh(target, payload, now_sec, outcome)
 
-        self._atomic_users_write(_mutate_refresh)
+        # 沒改到就不寫檔：作廢的卡一直送來，不會每次都重寫使用者檔
+        self._atomic_users_write(_mutate_refresh, skip_unchanged=True)
         if outcome.reuse:
             raise ToukaException(ErrorCode.AUTH_REFRESH_TOKEN_REUSE)
         if outcome.session is None or not isinstance(user_id, str):
@@ -727,7 +790,7 @@ class AuthService:
                 _log_out_place(target, place)
             revoked.append(True)
 
-        self._atomic_users_write(_mutate)
+        self._atomic_users_write(_mutate, skip_unchanged=True)
         if revoked:
             scope = "every session" if everywhere else "this session"
             logger.info(f"🛡️ Tokens revoked for user {user_id} ({scope})")

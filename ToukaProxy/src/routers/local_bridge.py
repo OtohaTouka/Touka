@@ -2,8 +2,9 @@
 
 - 配對、解除、狀態：只給人類管理員（admin 代打不算）。
 - 請小幫手開放資料夾：只給配對的人本人，一定要帶信任的 Origin（ADR-0320）。
-- 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。
-- 輪詢、確認、回報結果、回報開放名單：只給帶權杖的小幫手。
+- 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。看程式、停程式也是
+  （ADR-0353 PR 7a）。
+- 輪詢、確認、回報結果、回報開放名單、回報租約與程式：只給帶權杖的小幫手。
   權杖只代表這條通道，不會變成任何身分（禁令 16）。
 - 協議第 5 版：小幫手送權杖之前先打招呼，Touka 用配對鑰匙推導的鑰匙蓋章回去；poll 回覆原文
   也蓋章（標頭 ``X-Touka-Local-Signature``），小幫手核對過才照做。
@@ -13,9 +14,10 @@
 
 import asyncio
 import hmac
-from typing import Annotated, Final
+from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Request, Response
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from src.config import settings
@@ -27,7 +29,6 @@ from src.models.local_bridge import (
     MAX_JOB_RESULT_BYTES,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
-    LocalFolderList,
     LocalFolderReport,
     LocalHelloRequest,
     LocalHelloResponse,
@@ -45,8 +46,22 @@ from src.models.local_bridge import (
     LocalPollResponse,
     LocalRevokeRequest,
     LocalRevokeResult,
+    LocalRunAnswer,
+    LocalRunConfirm,
+    LocalRunList,
+    LocalRunReport,
+    LocalRunStopRequest,
+    LocalRunStopResult,
     helper_reads_account,
+    helper_reports_runs,
+    helper_runs_commands,
 )
+from src.models.local_folder_souls import (
+    LocalFolderPage,
+    LocalFolderSoulsRequest,
+    LocalFolderSoulsResult,
+)
+from src.services import local_folder_settings
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_bridge import (
     ACTION_REQUEST_OPEN,
@@ -59,32 +74,31 @@ from src.services.local_bridge import (
     open_result_from,
     revoke_result_from,
     revoke_signer,
+    shown_run_report,
 )
 from src.services.local_bridge_log import Refusal
 from src.services.local_bridge_pairing import get_local_pairing_store
+from src.services.local_folder_access import pairing_of
+from src.services.local_folder_recheck import look_again_soon
+from src.services.local_folder_souls import folder_key, get_local_folder_souls
 from src.services.local_lease_signal import read_paired_account
+from src.services.local_runs import get_local_runs
+from src.services.project_workspaces import projects_using, take_out
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
-from src.utils.local_bridge_signing import decision_key_from_hex, key_id, sign_hello, sign_poll
+from src.utils.local_bridge_signing import (
+    decision_key_from_hex,
+    key_id,
+    sign_hello,
+    sign_poll,
+    sign_run_confirm,
+)
 
 router = APIRouter(prefix="/local-bridge", tags=["local-bridge"])
 
 _require_admin_human = require_admin_human
 # 開放名單有完整路徑（含使用者名稱），瀏覽器與中間的快取都不留（ADR-0330）
 _NO_STORE: Final = "no-store"
-
-
-def _pairing_of(admin: AgentIdentity) -> LocalPairingRecord:
-    """配對紀錄，而且這個人就是產生配對碼的那位（ADR-0312 決定 5）。
-
-    人和鑰匙只讀這一次，不會一個來自舊配對、一個來自新配對。
-    """
-    record = get_local_pairing_store().current()
-    if record is None:
-        raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED)
-    if record.human_id != admin.agent_id:
-        raise ToukaException(ErrorCode.LOCAL_HELPER_NOT_PAIRED_HUMAN)
-    return record
 
 
 async def _require_local_helper_token(
@@ -107,6 +121,8 @@ async def create_pairing(
     """產生配對碼；已經有配對時舊的立刻失效。"""
     verify_origin(request)
     store = get_local_pairing_store()
+    # 先清別人配對時挑的靈魂，清不掉就不換（ADR-0376）；同一個人換配對碼時留著
+    await get_local_folder_souls().keep_only(admin.agent_id)
     created = await store.create(admin.agent_id)
     bridge, generation = get_local_bridge(), store.generation()
     bridge.invalidate(generation)
@@ -136,23 +152,53 @@ async def helper_status(
 ) -> LocalHelperStatus:
     """設定頁顯示的狀態。"""
     bridge = get_local_bridge()
+    version = bridge.helper_version
     return LocalHelperStatus(
         paired=get_local_pairing_store().current() is not None,
         online=bridge.online,
-        helper_version=bridge.helper_version,
+        helper_version=version,
         version_problem=bridge.version_problem,
+        runs_programs=helper_runs_commands(version),
+        reports_runs=helper_reports_runs(version),
     )
 
 
-@router.get("/folders", response_model=LocalFolderList)
+@router.get("/folders", response_model=LocalFolderPage)
 async def list_folders(
     response: Response,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
-) -> LocalFolderList:
-    """配對的人本人看小幫手開放了哪些資料夾（ADR-0330）。以小幫手主視窗為準。"""
-    _pairing_of(admin)
+) -> LocalFolderPage:
+    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。"""
+    using = await projects_using(admin.agent_id)
+    pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
-    return get_local_bridge().folder_list()
+    listed = get_local_bridge().folder_list()
+    return await asyncio.to_thread(local_folder_settings.folder_page, admin.agent_id, listed, using)
+
+
+@router.post("/folders/souls", response_model=LocalFolderSoulsResult)
+async def add_folder_souls(
+    body: LocalFolderSoulsRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalFolderSoulsResult:
+    """配對的人本人讓這些靈魂也能用這個資料夾（ADR-0376）。放寬，所以要當下驗證。"""
+    require_trusted_origin(request)
+    pairing_of(admin)
+    await local_folder_settings.let_use(admin.agent_id, body.id, body.souls)
+    return LocalFolderSoulsResult()
+
+
+@router.post("/folders/souls/remove", response_model=LocalFolderSoulsResult)
+async def remove_folder_souls(
+    body: LocalFolderSoulsRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalFolderSoulsResult:
+    """配對的人本人不讓這些靈魂用這個資料夾；它們在那裡跑的停掉。只能縮小，不要求本人驗證。"""
+    require_trusted_origin(request)
+    pairing_of(admin)
+    return await local_folder_settings.take_away(admin.agent_id, body.id, body.souls)
 
 
 @router.post("/folders/revoke", response_model=LocalRevokeResult)
@@ -166,7 +212,7 @@ async def revoke_folder(
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
     require_trusted_origin(request)
-    record = _pairing_of(admin)
+    record = pairing_of(admin)
     key = decision_key_from_hex(record.decision_key)
     if key is None:
         return LocalRevokeResult(status="error", code=CODE_NEEDS_NEW_PAIRING)
@@ -180,6 +226,15 @@ async def revoke_folder(
     revoked, stamp = revoke_result_from(result)
     if stamp is not None:
         bridge.apply_revoke(record.generation, body, stamp, removed=revoked.removed is True)
+    if revoked.removed is True:
+        # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0376）
+        try:
+            await get_local_folder_souls().drop(admin.agent_id, folder_key(body.path), None)
+        except ToukaException:  # 已經寫日誌；資料夾真的拿掉了，不能說成沒有改
+            revoked.souls_kept = True
+        names = await take_out(admin.agent_id, folder_key(body.path))
+        revoked.projects, revoked.projects_kept = names or [], names is None
+        look_again_soon()  # 收回等人按的；在跑的程式小幫手收回時自己先停了
     return revoked
 
 
@@ -191,7 +246,7 @@ async def request_open(
 ) -> LocalOpenResult:
     """配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。"""
     require_trusted_origin(request)
-    record = _pairing_of(admin)
+    record = pairing_of(admin)
     key = decision_key_from_hex(record.decision_key)
     if key is None:
         return LocalOpenResult(status="refused", code=CODE_NEEDS_NEW_PAIRING)
@@ -302,9 +357,9 @@ async def lease_status(
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalLeaseStatus:
     """配對的人本人看小幫手回報的租約。只供參考：真正決定能不能跑的是小幫手。"""
-    _pairing_of(admin)
+    pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
-    return get_local_bridge().lease_status()
+    return get_local_bridge().lease_view()
 
 
 @router.post("/lease/end", response_model=LocalLeaseEndResult)
@@ -315,7 +370,7 @@ async def end_lease(
 ) -> LocalLeaseEndResult:
     """配對的人本人要小幫手結束租約。只能縮小，所以不要求本人驗證（上層計畫「收回租約不驗」）。"""
     require_trusted_origin(request)
-    _pairing_of(admin)
+    pairing_of(admin)
     ending = get_local_bridge().request_end_lease(body.lease_id)
     return LocalLeaseEndResult(status="ending" if ending else "changed")
 
@@ -332,15 +387,84 @@ async def report_folders(
     return LocalJobAck()
 
 
-@router.post("/jobs/{job_id}/confirm", response_model=LocalJobAck)
+@router.post("/run-report", response_model=LocalJobAck)
+async def report_runs(
+    report: LocalRunReport,
+    pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
+) -> LocalJobAck:
+    """小幫手回報租約與程式（ADR-0353 PR 7a）。指令先遮再收，只放記憶體；較舊的照樣回成功、不存。"""
+    if report.protocol != PROTOCOL_VERSION:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
+    shown = await asyncio.to_thread(shown_run_report, report)
+    # 遮的時候可能換了配對、更新的那份先到：收下的這一刻才比
+    get_local_bridge().accept_run_report(pairing.generation, shown)
+    return LocalJobAck()
+
+
+@router.get("/runs", response_model=LocalRunList)
+async def list_runs(
+    response: Response,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalRunList:
+    """配對的人本人看正在跑的與最近跑完的程式（ADR-0353 PR 7a）。以小幫手主視窗為準。"""
+    pairing_of(admin)
+    response.headers["Cache-Control"] = _NO_STORE
+    return get_local_runs().listed(admin.agent_id)
+
+
+@router.post("/runs/stop", response_model=LocalRunStopResult)
+async def stop_run(
+    body: LocalRunStopRequest,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalRunStopResult:
+    """配對的人本人停掉一個程式。只能停，所以不要求本人驗證；沒確認的在背景重送。"""
+    require_trusted_origin(request)
+    generation = pairing_of(admin).generation
+    status = await get_local_runs().stop_from_page(body.id, admin.agent_id, generation)
+    return LocalRunStopResult(status=status)
+
+
+@router.post("/jobs/{job_id}/confirm", response_model=LocalJobAck | LocalRunAnswer)
 async def confirm_job(
     job_id: str,
     pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
-) -> LocalJobAck:
-    """人按了核准，問 Touka 還要不要做。不是 200 小幫手就不動手。"""
-    if not get_local_bridge().confirm(job_id, pairing.generation):
+    body: Annotated[dict[str, Any] | None, Body()] = None,
+) -> Any:
+    """要動手了，問 Touka 還要不要做。不是 200 小幫手就不動手。
+
+    本體只有跑程式才看（ADR-0353 PR 6a），回覆原文蓋章。搬移與刪除不看：舊的小幫手送 ``{}``，
+    照舊回 ``LocalJobAck``。
+    """
+    bridge = get_local_bridge()
+    if bridge.is_run(job_id):
+        return await _answer_run(job_id, pairing, body)
+    await bridge.settle(job_id)
+    if not bridge.confirm(job_id, pairing.generation):
         raise ToukaException(ErrorCode.LOCAL_HELPER_JOB_GONE)
     return LocalJobAck()
+
+
+async def _answer_run(
+    job_id: str, pairing: LocalPairingRecord, body: dict[str, Any] | None
+) -> Response:
+    """小幫手要啟動程式了：Touka 現在再看一次，蓋章回「要」或「不要」。"""
+    key = decision_key_from_hex(pairing.decision_key)
+    try:
+        asked = LocalRunConfirm.model_validate(body or {})
+    except ValidationError:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_BAD_REQUEST) from None
+    if key is None:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_NEEDS_NEW_PAIRING)
+    start = await get_local_bridge().confirm_run(job_id, pairing.generation, asked.nonce)
+    raw = LocalRunAnswer(
+        job=job_id, nonce=asked.nonce, helper_nonce=asked.helper_nonce, start=start
+    ).raw()
+    return Response(
+        content=raw,
+        media_type="application/json",
+        headers={SIGNATURE_HEADER: sign_run_confirm(key, nonce=asked.helper_nonce, body=raw)},
+    )
 
 
 @router.post("/jobs/{job_id}/result", response_model=LocalJobAck)

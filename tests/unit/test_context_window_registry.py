@@ -7,9 +7,12 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
 from src.services.models.context_window_registry import (
     _DEFAULT_WINDOW,
+    CLAUDE_HOME_WINDOW,
     get_context_window,
+    get_home_window,
 )
 
 _PATCH_TARGET = "src.utils.config_utils.read_config_json"
@@ -20,7 +23,8 @@ _PATCH_TARGET = "src.utils.config_utils.read_config_json"
 
 def test_builtin_claude():
     with patch(_PATCH_TARGET, return_value=None):
-        assert get_context_window("claude-opus-4-8") == 200_000
+        assert get_context_window("claude-opus-4-8") == 1_000_000  # 官方表 2026-12-22（ADR-0369）
+        assert get_context_window("claude-opus-4-5") == 200_000
 
 
 def test_one_million_marker_overrides_substring():
@@ -70,9 +74,9 @@ def test_json_custom_default_for_unknown():
 
 def test_json_invalid_values_ignored():
     # 非正數／非數值的覆蓋應被忽略，退回內建表。
-    cfg = {"windows": {"claude-opus-4-8": -1, "gemini": "huge"}}
+    cfg = {"windows": {"claude-opus-4-5": -1, "gemini": "huge"}}
     with patch(_PATCH_TARGET, return_value=cfg):
-        assert get_context_window("claude-opus-4-8") == 200_000
+        assert get_context_window("claude-opus-4-5") == 200_000
         assert get_context_window("gemini-2.5-flash") == 1_048_576
 
 
@@ -82,7 +86,7 @@ def test_json_invalid_values_ignored():
 def test_read_failure_degrades_to_builtin():
     with patch(_PATCH_TARGET, side_effect=OSError("disk error")):
         # 讀檔失敗不可拋例外，仍回內建表值。
-        assert get_context_window("claude-opus-4-8") == 200_000
+        assert get_context_window("claude-opus-4-5") == 200_000
         assert get_context_window("unknown") == _DEFAULT_WINDOW
 
 
@@ -145,3 +149,46 @@ def test_builtin_table_representative_values():
         }
         for model, window in expected.items():
             assert get_context_window(model) == window, f"{model} 內建值漂移"
+
+
+# ── Claude 1M 列與家對話上限（ADR-0369；官方模型表 2026-12-22）─────────────────
+
+
+@pytest.mark.parametrize("model", [
+    "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6",
+    "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1",
+    "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2", "claude-opus-4-8-thinking",
+    "claude-sonnet-4-6-20260301", "anthropic.claude-opus-5-5", "claude-opus-5",
+])
+def test_claude_1m_rows(model: str):
+    with patch(_PATCH_TARGET, return_value=None):
+        assert get_context_window(model) == 1_000_000
+        assert get_home_window(model) == CLAUDE_HOME_WINDOW == 200_000
+
+
+@pytest.mark.parametrize("model", [
+    "claude-opus-4-5", "claude-sonnet-4-5", "claude-haiku-4-5", "claude-3-7-sonnet",
+    "claude-mythos-preview", "claude-sonnet-6", "claude-opus-4.8",
+])
+def test_claude_45_and_older_and_unknown_stay_200k(model: str):
+    with patch(_PATCH_TARGET, return_value=None):
+        assert get_context_window(model) == 200_000
+        assert get_home_window(model) == 200_000
+
+
+def test_home_window_caps_claude_1m_only():
+    with patch(_PATCH_TARGET, return_value=None):
+        assert get_home_window("gemini-2.5-pro") == 1_048_576
+        assert get_home_window("gpt-4.1") == 1_047_576
+        assert get_home_window("claude-opus-4-8[1m]") == 1_000_000  # 使用者明確選 1M
+    cfg = {"windows": {"claude-opus-4-8": 500_000}}
+    with patch(_PATCH_TARGET, return_value=cfg):  # 覆蓋是使用者設的：家對話也照它
+        assert get_home_window("claude-opus-4-8") == 500_000
+        assert get_home_window("claude-opus-4-8-thinking") == 500_000
+
+
+def test_get_home_window_never_raises():
+    with patch(_PATCH_TARGET, side_effect=OSError("disk error")):
+        assert get_home_window("claude-opus-4-8") == 200_000
+        assert get_home_window(None) == _DEFAULT_WINDOW
+        assert get_home_window("") == _DEFAULT_WINDOW

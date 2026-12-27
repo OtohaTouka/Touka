@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import ssl
 from typing import TYPE_CHECKING
 
@@ -46,8 +47,8 @@ def redact_http_headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 
 def redact_http_url(url: object) -> str:
-    """Drop query/fragment so credentials and raw resource parameters never enter logs."""
-    return str(url).partition("?")[0].partition("#")[0]
+    """Drop login/query/fragment so credentials and raw resource parameters never enter logs."""
+    return re.sub(r"(?<=://)[^/]*@", "", str(url).partition("?")[0].partition("#")[0])
 
 
 class McpRedirectRefusedError(httpx2.TransportError):

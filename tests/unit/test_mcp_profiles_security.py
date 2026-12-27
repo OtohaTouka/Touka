@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from src.models.mcp_isolation import MAX_SANDBOX_PATHS
 from src.services.isolation import mcp_profiles, profiles
 from src.services.isolation.mcp_profiles import (
     HOME_OR_ROOT,
@@ -551,10 +552,16 @@ async def test_only_the_first_sixteen_sandbox_paths_are_looked_at(layout, monkey
 
     monkeypatch.setattr(mcp_profiles, "authorize_derived_path", _allow)
     base = layout.install_root / "workspace"
-    grants = [Grant(str(base / f"d{i}"), "ro") for i in range(MAX_MCP_SANDBOX_PATHS + 1)]
+    # 寫字面值：用常數組的話，常數被放寬時測試會跟著變
+    grants = [Grant(str(base / f"d{i}"), "ro") for i in range(17)]
     launch = await _third(layout, Entry(command="uvx"), sandbox_paths=grants)
-    assert len(calls) == MAX_MCP_SANDBOX_PATHS
+    assert len(calls) == 16
     assert launch.profile.ungranted == (SANDBOX_PATHS_OVERFLOW,)
+
+
+def test_launch_sandbox_path_cap_matches_the_stored_cap():
+    """啟動時看幾筆和存檔時收幾筆是同一個上限（16），不能一邊放寬。"""
+    assert MAX_MCP_SANDBOX_PATHS == MAX_SANDBOX_PATHS == 16
 
 
 # --- scaffold ---------------------------------------------------------------------------

@@ -1,18 +1,29 @@
 import type { components, operations } from '@/types/api';
 
+export type EffortLevels = components['schemas']['EffortLevels'];
 export type HeartbeatSchedule = components['schemas']['HeartbeatSchedule'];
 export type SaveResult = components['schemas']['SaveResult'];
 export type SessionActivity = components['schemas']['SessionActivityResponse'];
+export type BackgroundCommand = components['schemas']['BackgroundCommand'];
+export type BackgroundCommandsResponse = components['schemas']['BackgroundCommandsResponse'];
+export type AwayPermitConfig = components['schemas']['AwayPermitConfig'];
+export type AwayPermitStatus = components['schemas']['AwayPermitStatus'];
+export type AwayPermitView = components['schemas']['AwayPermitView'];
+export type AwayPermitOpenRequest = components['schemas']['AwayPermitOpenRequest'];
+export type WaitingListResponse = components['schemas']['WaitingListResponse'];
 export type RunningSubagentActivity = components['schemas']['RunningSubagentActivity'];
 export type SubagentRunResponse = components['schemas']['SubagentRunResponse'];
 export type SubagentOutputResponse = components['schemas']['SubagentOutputResponse'];
 export type SessionSaveResponse = components['schemas']['SessionSaveResponse'];
+export type ContinueTurnResponse = components['schemas']['ContinueTurnResponse'];
 export type StreamStartedEvent = components['schemas']['StreamStartedEvent'];
 export type StreamTerminalEvent = components['schemas']['StreamTerminalEvent'];
 export type UiPersistence = components['schemas']['UiPersistence'];
 export type SessionSnapshot = components['schemas']['PresentSessionSnapshot'] | components['schemas']['AbsentSessionSnapshot'];
 export type BufferedStreamState = components['schemas']['BufferedStreamState'];
 export type Interjection = components['schemas']['Interjection'];
+// 「我還在」的回應（ADR-0366）
+export type PresenceTouchResponse = components['schemas']['PresenceTouchResponse'];
 export type ReviewerRulesView = components['schemas']['ReviewerRulesView'];
 export type ReviewerRulesImport = components['schemas']['ReviewerRulesImport'];
 export type ReviewGrantView = components['schemas']['ReviewGrantView'];
@@ -40,10 +51,22 @@ export type LocalHelperStatus = components['schemas']['LocalHelperStatus'];
 export type LocalPairingCreated = components['schemas']['LocalPairingCreated'];
 export type LocalOpenRequest = components['schemas']['LocalOpenRequest'];
 export type LocalOpenResult = components['schemas']['LocalOpenResult'];
-export type LocalFolderList = components['schemas']['LocalFolderList'];
+export type LocalFolderPage = components['schemas']['LocalFolderPage'];
+export type LocalFolderView = components['schemas']['LocalFolderView'];
+export type LocalFolderRemembered = components['schemas']['LocalFolderRemembered'];
+export type LocalSoulChoice = components['schemas']['LocalSoulChoice'];
+export type LocalFolderSoulsRequest = components['schemas']['LocalFolderSoulsRequest'];
+export type LocalFolderSoulsResult = components['schemas']['LocalFolderSoulsResult'];
 export type LocalRevokeRequest = components['schemas']['LocalRevokeRequest'];
 export type LocalRevokeResult = components['schemas']['LocalRevokeResult'];
-export type LocalFolderEntry = components['schemas']['LocalFolderEntry'];
+export type LocalLeaseStatus = components['schemas']['LocalLeaseStatus'];
+export type LocalLeaseEndRequest = components['schemas']['LocalLeaseEndRequest'];
+export type LocalLeaseEndResult = components['schemas']['LocalLeaseEndResult'];
+export type LocalRunList = components['schemas']['LocalRunList'];
+export type LocalRunView = components['schemas']['LocalRunView'];
+export type LocalRunEndedView = components['schemas']['LocalRunEndedView'];
+export type LocalRunStopRequest = components['schemas']['LocalRunStopRequest'];
+export type LocalRunStopResult = components['schemas']['LocalRunStopResult'];
 
 // ADR-0335：開發者通道設定頁
 export type DevChannelStatus = components['schemas']['DevChannelStatus'];
@@ -142,6 +165,7 @@ export interface McpServerStatus {
 }
 
 export type McpHubServer = components["schemas"]["MCPHubServerItem"];
+export type ConnectionsSaved = components["schemas"]["ConnectionsSaved"];
 export type McpConfigSaveResponse = components["schemas"]["McpConfigSaveResponse"];
 export type InvalidMcpServer = components["schemas"]["InvalidMcpServer"];
 export type McpIsolationView = components["schemas"]["McpIsolationView"];
@@ -216,15 +240,25 @@ export interface Session {
     mcpDispatcher?: boolean;
 }
 
+export type ProjectFolder = components["schemas"]["ProjectFolder"];
+export type ProjectPlaceView = components["schemas"]["ProjectPlaceView"];
+export type ProjectPlaceWish = components["schemas"]["ProjectPlaceWish"];
+
 export interface Project {
     id: string;
     name: string;
     root_path: string;
     description: string;
     updatedAt: number;
+    /** 資料夾在專案主人的電腦上（ADR-0378）；Touka 看不出來時沒有這一欄。 */
+    on_computer?: boolean;
+    /** 只有 `on_computer` 時有。 */
+    owned_by?: 'you' | 'someone_else' | 'nobody';
+    /** 只有自己的才有：空的是要重新選；沒有這一欄是現在讀不到。 */
+    computer_folders?: ProjectFolder[];
 }
 
-export type AutonomyConfig = components["schemas"]["AutonomyConfigModel"];
+export type AutonomyConfig = components["schemas"]["AutonomyConfigModel-Input"];
 export type ReviewerModelOption = components["schemas"]["ReviewerModelOption"];
 export type SlidingWindowConfig = components["schemas"]["SlidingWindowConfig"];
 
@@ -295,13 +329,14 @@ export interface SkillInstallRequest {
     name: string;
     description: string;
     command: string;
-    // 演化部署（skill_creation_approval_request，is_creation=true）僅帶 source_code，
+    // 演化部署（skill_creation_approval_request，is_creation=true）僅帶 source_code 與 dependencies，
     // 不含 args／permissions／env_requirements（launch command 於核准後才組出）——故三者
     // 對安裝事件必填、對部署事件為選填。
     args?: string[];
     permissions?: string[];
     env_requirements?: string[];
     source_code?: string;
+    dependencies?: string; // 部署時要裝的套件清單全文；空字串＝沒有
     is_creation?: boolean;
 }
 
@@ -333,4 +368,7 @@ export type CardReason = components['schemas']['CardReasonCount']['code'];
 export type CardSurface = components['schemas']['CardSurfaceCount']['code'];
 export type ReviewVerdict = components['schemas']['ReviewVerdictCount']['code'];
 export type GrantCode = components['schemas']['GrantCodeCount']['code'];
+export type HumanOnlyDetail = components['schemas']['HumanOnlyDetailCount']['code'];
+export type BlockCode = components['schemas']['BlockCodeCount']['code'];
+export type AutoAllowCode = components['schemas']['AutoAllowCodeCount']['code'];
 export type NotCountedSurface = ApprovalStatsResponse['not_counted'][number];

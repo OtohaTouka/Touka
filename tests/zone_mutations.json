@@ -332,6 +332,20 @@
     "note": "前綴與長度仍對；第二次搬移撞名，重試到上限後 _busy"
   },
   {
+    "id": "r6_read_file_binary_no_follow_follows",
+    "rule": [
+      "R6"
+    ],
+    "file": "ToukaProxy/src/services/resource_manager.py",
+    "old": "        return read_bytes_no_follow(_plain(path, \"read_file_binary_no_follow\"), size)",
+    "new": "        return Path(_plain(path, \"read_file_binary_no_follow\")).read_bytes()",
+    "tests": [
+      "tests/unit/test_file_ops_no_follow_security.py::test_file_ops_refuse_a_directory_swapped_to_a_link_after_the_check"
+    ],
+    "posix_only": false,
+    "note": "proxy 參數的 read 紅；ADR 歸 R6（*_no_follow 一律不跟隨），任務說明列在 R9"
+  },
+  {
     "id": "r6_read_file_text_no_follow_follows",
     "rule": [
       "R6"
@@ -340,10 +354,10 @@
     "old": "        return read_text_no_follow(_plain(path, \"read_file_text_no_follow\"), encoding=encoding)",
     "new": "        return Path(_plain(path, \"read_file_text_no_follow\")).read_text(encoding=encoding)",
     "tests": [
-      "tests/unit/test_file_ops_no_follow_security.py::test_file_ops_refuse_a_directory_swapped_to_a_link_after_the_check"
+      "tests/unit/test_mission_board_links_security.py::test_a_linked_board_folder_is_refused"
     ],
     "posix_only": false,
-    "note": "proxy 參數的 read 紅；ADR 歸 R6（*_no_follow 一律不跟隨），任務說明列在 R9"
+    "note": "檔案動詞改讀位元組（ADR-0363）後，文字版只剩看板等呼叫端；ADR 歸 R6（*_no_follow 一律不跟隨），任務說明列在 R9"
   },
   {
     "id": "r6_posix_dir_flags_follow",
@@ -634,13 +648,13 @@
       "R11"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "    if identity is not None and destructive_ops.is_held(identity):\n        error: Exception = AgentBusyError()",
-    "new": "    if False:\n        error: Exception = AgentBusyError()",
+    "old": "    if identity is not None and destructive_ops.is_held(identity):\n        return AgentBusyError()",
+    "new": "    if False:\n        return AgentBusyError()",
     "tests": [
       "tests/unit/test_terminal_agent_stop.py::test_a_reset_that_starts_during_spawn_stops_the_command"
     ],
     "posix_only": false,
-    "note": "old 帶下一行，只對到登記後那一處（_end_if_called_off）"
+    "note": "old 帶下一行，只對到登記後那一處（_called_off）"
   },
   {
     "id": "r11_entry_ignores_hold",
@@ -774,8 +788,8 @@
       "R14"
     ],
     "file": "ToukaProxy/src/tools/terminal.py",
-    "old": "    key = identity.agent_id.casefold()\n    for record in _ASYNC_RESULTS.values():",
-    "new": "    resource_manager.agent_drive(identity)\n    key = identity.agent_id.casefold()\n    for record in _ASYNC_RESULTS.values():",
+    "old": "    await running_commands.stop_agent(identity, error if error is not None else AgentBusyError())",
+    "new": "    resource_manager.agent_drive(identity)\n    await running_commands.stop_agent(identity, error if error is not None else AgentBusyError())",
     "tests": [
       "tests/lint/test_zone_path_guard.py::test_tests_do_not_replace_zone_producers_or_the_data_root"
     ],
@@ -831,8 +845,8 @@
       "Z6"
     ],
     "file": "ToukaMemory/src/memory_server/tools/core_file_ops.py",
-    "old": "            resource_proxy.zone_remove_file(safe_path, missing_ok=False)",
-    "new": "            for _p in sorted(Path(resource_proxy._zone_target(safe_path, \"zone_remove_file\")).rglob(\"*\"), reverse=True):\n                _p.unlink() if _p.is_file() else _p.rmdir()",
+    "old": "        resource_proxy.zone_remove_file(safe_path, missing_ok=False)",
+    "new": "        for _p in sorted(Path(resource_proxy._zone_target(safe_path, \"zone_remove_file\")).rglob(\"*\"), reverse=True):\n            _p.unlink() if _p.is_file() else _p.rmdir()",
     "tests": [
       "tests/unit/test_personal_drive_links_security.py::test_deleting_a_link_removes_only_the_link"
     ],
@@ -1247,7 +1261,7 @@
     ],
     "target": "src.services.evolution_security:EvolutionPathGuard.write_tool_file",
     "file": "ToukaProxy/src/services/evolution_security.py",
-    "old": "            resource_manager.zone_write_text(tool.child(filename), content)",
+    "old": "            resource_manager.zone_write_text(tool.child(filename), content, newline=\"\\n\")",
     "new": "            with open(os.path.join(cls.get_tool_root(skill_id), filename), \"w\", encoding=\"utf-8\") as fh:\n                fh.write(content)",
     "tests": [
       "tests/unit/test_evolution_links_security.py::test_methods_refuse_a_linked_skill"
@@ -1262,7 +1276,7 @@
     ],
     "target": "src.services.evolution_security:EvolutionPathGuard.write_tool_file",
     "file": "ToukaProxy/src/services/evolution_security.py",
-    "old": "            resource_manager.zone_write_text(tool.child(filename), content)",
+    "old": "            resource_manager.zone_write_text(tool.child(filename), content, newline=\"\\n\")",
     "new": "            with open(os.path.join(cls.get_tool_root(skill_id), filename), \"w\", encoding=\"utf-8\") as fh:\n                fh.write(content)",
     "tests": [
       "tests/unit/test_evolution_links_security.py::test_write_refuses_a_linked_file"
@@ -1299,6 +1313,21 @@
     ],
     "posix_only": false,
     "note": "#4"
+  },
+  {
+    "id": "r2_delete_tool_tree_follows",
+    "rule": [
+      "R2"
+    ],
+    "target": "src.services.evolution_security:EvolutionPathGuard.delete_tool_tree",
+    "file": "ToukaProxy/src/services/evolution_security.py",
+    "old": "                resource_manager.zone_remove_dir(target)",
+    "new": "                __import__(\"shutil\").rmtree(os.path.join(cls.get_tool_root(skill_id), *names[:1]), ignore_errors=True)",
+    "tests": [
+      "tests/unit/test_evolution_links_security.py::test_deleting_the_environment_does_not_go_through_a_linked_skill"
+    ],
+    "posix_only": false,
+    "note": "部署重建與清單換了時的刪除（ADR-0275 2026-12-25 修訂）：中間段 <skill> 是連結"
   },
   {
     "id": "r2_read_tool_file_follows",
@@ -2610,14 +2639,29 @@
     ],
     "target": "src.tools.builtin.evolution:_save_deployment",
     "file": "ToukaProxy/src/tools/builtin/evolution.py",
-    "old": "    if not digest or digest != _approval_digest(_deployment_files(skill_id)):",
+    "old": "    data = _still_approved(skill_id, digest)",
+    "new": "    data = _deployment_config(skill_id)",
+    "tests": [
+      "tests/unit/test_evolution_deployed_freeze_security.py::test_a_change_during_the_rebuild_is_not_deployed"
+    ],
+    "posix_only": false,
+    "note": "TF 接收函式：重建之後、寫部署條目前不再核對一次核准的內容"
+  },
+  {
+    "id": "p4_approval_check_skips_the_digest",
+    "rule": [
+      "P4"
+    ],
+    "target": "src.tools.builtin.evolution:_still_approved",
+    "file": "ToukaProxy/src/tools/builtin/evolution.py",
+    "old": "    if digest != _approval_digest(_deployment_files(skill_id)):",
     "new": "    if not digest:",
     "tests": [
       "tests/unit/test_evolution_deployed_freeze_security.py::test_changed_approval_content_is_not_deployed",
       "tests/unit/test_evolution_deployed_freeze_security.py::test_approval_hash_preserves_line_endings"
     ],
     "posix_only": false,
-    "note": "TF 接收函式：寫部署條目前不核對核准時的內容"
+    "note": "問人前、重建前與寫部署條目前都經它核對：不核對核准時的內容"
   },
   {
     "id": "p4_venv_python_wrong_folder",

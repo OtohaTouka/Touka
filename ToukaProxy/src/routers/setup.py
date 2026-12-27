@@ -109,6 +109,9 @@ async def apply_setup(
     except ValueError as e:
         # 宿主目錄驗證失敗（原生模式路徑不存在等）→ 乾淨的在地化 422，避免未捕捉例外變 500。
         raise ToukaException(ErrorCode.VALIDATION_ERROR, detail_override=str(e)) from e
+    except OSError as e:
+        logger.exception("Setup could not save the settings file")
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     notify_config_change("setup")
     return {"status": "ok"}
 

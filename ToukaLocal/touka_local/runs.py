@@ -20,10 +20,11 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 
 from touka_local.cage_launch import Order
 from touka_local.errors import Refused
+from touka_local.protocol import MAX_REPORTED_COMMAND_CHARS, MAX_REPORTED_ENDED
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -67,6 +68,8 @@ _SETTLE_STEP_SECONDS: Final = 0.2
 _WAIT_SECONDS: Final = 10.0
 # 這次登入的視窗資源 Windows 最多給 65,536 個，全部的程式共用：快用完就停，不然人按不到停止
 _MAX_SCREEN_OBJECTS: Final = 45_000
+# 這麼多下問不到，就當成太多
+_COUNT_LASTS_BEATS: Final = 10
 # 按了停止這麼久 Job 還不空：核心的 I/O 收不完
 _STUCK_SECONDS: Final = 30.0
 # 剛好用 259 結束的，Windows 說它還在跑；Job 空了就知道不是
@@ -111,6 +114,9 @@ class Approved:
     deadline: float
     # 寫進紀錄的其他欄位
     details: Mapping[str, str]
+    # 名單上的名稱，與送來這件工作的配對：告訴 Touka 時用，不寫進紀錄
+    name: str
+    pairing: str
 
 
 class Output(NamedTuple):
@@ -128,6 +134,17 @@ class Unclean(NamedTuple):
 
     cage: str
     programs: tuple[str, ...]
+
+
+class Running(NamedTuple):
+    """給主視窗列出來的一個：跑了幾秒、是不是正在停、是不是還沒開始（在等上一個收乾淨）。"""
+
+    id: str
+    command: str
+    place: str
+    seconds: float
+    stopping: bool
+    starting: bool = False
 
 
 class JobApi(Protocol):
@@ -181,6 +198,7 @@ class RunTools:
 class _Run:
     id: str
     approved: Approved
+    at: float
     # 建立還沒回來：只標記，不收尾
     starting: bool = True
     # 還在等同一個籠子的上一個收乾淨，什麼都還沒開
@@ -192,6 +210,7 @@ class _Run:
     why: str = ""
     stopped_at: float = 0.0
     running: bool = True
+    ended: float = 0.0
     # 真的恢復執行過：只有這種的輸出有人會來拿
     began: bool = False
     code: int | None = None
@@ -203,6 +222,22 @@ class _Run:
     stopper_at: float | None = None
     rounds: int = 0
     wake: threading.Event = field(default_factory=threading.Event)
+
+
+def _seen(run: _Run, until: float) -> dict[str, Any]:
+    """告訴 Touka 的一個，跑了多久算到 ``until``。"""
+    approved, details = run.approved, run.approved.details
+    return {
+        "job": approved.job,
+        "run": run.id,
+        "soul": details["soul"],
+        "conversation": details["conversation"],
+        "decided_by": details["decided_by"],
+        "folder": approved.name,
+        "subfolder": details["subfolder"],
+        "command": approved.command[:MAX_REPORTED_COMMAND_CHARS],
+        "seconds": int(until - run.at),
+    }
 
 
 class Runs:
@@ -226,6 +261,8 @@ class Runs:
         self._lock = threading.Lock()
         self._runs: dict[str, _Run] = {}
         self._starts: collections.deque[float] = collections.deque()
+        # 每個籠子跑完過幾個（定期檢查用，ADR-0353 PR 4e）
+        self._ended: collections.Counter[str] = collections.Counter()
         # 跑完的程式的權杖：收乾淨的時候關
         self._tokens: list[int] = []
         self._stops = 0
@@ -233,6 +270,7 @@ class Runs:
         self._beats = 0.0
         self._window = 0.0
         self._crowded = False
+        self._counted = 0.0
         self._stopper_at: float | None = None
         # 上一圈結束不了的原因
         self._not_ended: BaseException | None = None
@@ -284,6 +322,48 @@ class Runs:
         with self._lock:
             return len(self._active())
 
+    def running(self) -> list[Running]:
+        """現在的每一個程式，先開始的在前面。"""
+        with self._lock:
+            return [
+                Running(
+                    run.id,
+                    run.approved.command,
+                    run.approved.place,
+                    self._clock() - run.at,
+                    bool(run.why),
+                    not run.began,
+                )
+                for run in self._active()
+            ]
+
+    def told_to(self, pairing: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """告訴 Touka 的（正在跑的、最近跑完的，新的在前）。只有這個配對送來的；不含輸入內容。"""
+        with self._lock:
+            now = self._clock()
+            mine = [run for run in self._runs.values() if run.approved.pairing == pairing]
+            running = [
+                {**_seen(run, now), "stopping": bool(run.why), "starting": not run.began}
+                for run in mine
+                if run.running
+            ]
+            ended = [run for run in reversed(mine) if not run.running][:MAX_REPORTED_ENDED]
+            recent = [
+                {
+                    **_seen(run, run.ended),
+                    "code": run.code,
+                    "why": run.why,
+                    "ended_seconds_ago": int(now - run.ended),
+                }
+                for run in ended
+            ]
+        return running, recent
+
+    def used(self, cage: str) -> tuple[bool, int]:
+        """這個籠子裡現在有沒有程式，與跑完過幾個：很短的程式也數得到。"""
+        with self._lock:
+            return any(run.approved.cage == cage for run in self._active()), self._ended[cage]
+
     def at_rest(self) -> bool:
         """沒有程式，也沒有要收的：現在結束小幫手，不會留東西給下次。"""
         return not (self.count() or self._records.unsettled or self._records.station)
@@ -295,6 +375,10 @@ class Runs:
     def check_room(self, place: str) -> None:
         """現在收不收新的、要跑的位置在不在；真的佔位置在 ``start``。"""
         self._tools.place(place)
+        self.check_new()
+
+    def check_new(self) -> None:
+        """現在收不收新的，不看要跑的位置。"""
         if self._unclean:
             raise Refused("run_not_stopped")
         if self._crowded:
@@ -318,10 +402,10 @@ class Runs:
 
     def start(self, approved: Approved, last_look: Callable[[], None]) -> str:
         """照核對過的開始，回執行編號。``last_look`` 在恢復執行前的鎖裡叫：只能讀記憶體。"""
-        run = _Run(secrets.token_urlsafe(16), approved)
+        run = _Run(secrets.token_urlsafe(16), approved, self._clock())
         with self._lock:
             self._check_room()
-            self._starts.append(self._clock())
+            self._starts.append(run.at)
             run.looked = self._beats
             self._runs[run.id] = run
         try:
@@ -417,15 +501,18 @@ class Runs:
         self._guarded("stopping all", self._end_where_needed)
         self._until.changed.set()
 
-    def stop_one(self, *, run: str = "", job: str = "", why: str = STOPPED) -> bool:
-        """停一個，用執行編號或 Touka 的工作編號找；已經結束或沒有這個回 False。"""
+    def stop_one(self, *, run: str = "", job: str = "", why: str = STOPPED) -> str | None:
+        """停一個，用執行編號或 Touka 的工作編號找；已經結束或沒有這個回 None。
+
+        回它為什麼停的：先來的算，人剛按過就還是人。
+        """
         with self._lock:
             found = [
                 one for one in self._active() if one.id == run or (job and one.approved.job == job)
             ]
             for one in found:
                 self._mark(one, why)
-        return bool(found)
+            return found[0].why if found else None
 
     def watch_once(self) -> None:
         """停止那條執行緒的一圈：有人停下來就馬上醒，不然每秒一次。"""
@@ -442,7 +529,10 @@ class Runs:
         self._guarded("counting the windows of", self._count_screen_objects)
 
     def _count_screen_objects(self) -> None:
+        if self._beats - self._counted > _COUNT_LASTS_BEATS:
+            self._crowded = True
         self._crowded = self._api.screen_objects() > _MAX_SCREEN_OBJECTS
+        self._counted = self._beats
 
     def _tell_not_ended(self) -> None:
         failed, self._not_ended = self._not_ended, None
@@ -460,8 +550,13 @@ class Runs:
         approved = run.approved
         if self._stops != approved.stops:
             return STOPPED
-        stuck = self._beats - self._window > _WINDOW_LASTS_BEATS
-        if stuck or self._until.look() != approved.window:
+        now, then = self._until.look(), approved.window
+        if run.starting:
+            # 還沒恢復執行：很短的暫停也算，重新送一次就好
+            fine = now.allowed and now.stops == then.stops
+        else:
+            fine = now.going and now.cuts == then.cuts
+        if not fine or self._beats - self._window > _WINDOW_LASTS_BEATS:
             return PAUSED
         if self._until.cages.number(approved.cage) != approved.cage_number:
             return FOLDER
@@ -529,7 +624,8 @@ class Runs:
         self._tools.log.end(run.id, code=run.code, why=why)
         with self._lock:
             # 先算結束：把手關了之後，不能再有人拿來問
-            run.why, run.running = why, False
+            run.why, run.running, run.ended = why, False, self._clock()
+            self._ended[run.approved.cage] += 1
             for handle in filter(None, (*run.handles, run.job)):
                 self._api.close(handle)
             if run.launched is not None:

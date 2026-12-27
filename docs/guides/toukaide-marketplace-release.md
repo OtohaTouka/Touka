@@ -6,7 +6,7 @@
 
 ## 1. 來源與提交前驗證
 
-exact Node.js **24.22.3**／npm **11.19.1**／repo-local `@vscode/vsce@3.9.2`；先核對實際CLI與package／lock／devEngines。
+exact Node.js **24.22.3**／npm **11.19.1**／repo-local `@vscode/vsce@4.1.1`；先核對實際CLI與package／lock／devEngines。
 從ToukaIDE目錄串行執行：
 
 ```powershell

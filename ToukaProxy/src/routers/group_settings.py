@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
+from src.services.authorization_gateway import require_admin_authority
 from src.services.group_router import drop_legacy_sections
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.identity_router import get_verified_identity
@@ -17,6 +19,7 @@ from src.services.resource_manager import resource_manager
 from src.utils.config_document import BadShapeError, first_problem, read_for_update, require_any_key
 
 router = APIRouter(prefix="/group", tags=["Group Chat Settings"])
+logger = logging.getLogger(__name__)
 
 
 class GroupWhitelist(BaseModel):
@@ -80,13 +83,8 @@ async def update_whitelist(
     data: GroupWhitelist,
     identity: AgentIdentity | None = Depends(get_verified_identity),  # noqa: B008
 ) -> dict:
-    """更新群聊白名單 (僅限 Owner)."""
-    if not identity:
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    # RBAC 權限校驗 (SOLID - Gate 2)：人類 admin（users.json 角色）與 RBAC Owner 皆可管理群聊白名單
-    # （擁有者決策；對齊 admin.py require_admin 的人類角色檢查）。
-    if not identity.is_owner_or_admin():
-        raise ToukaException(ErrorCode.AUTH_OWNER_REQUIRED)
+    """更新群聊白名單（僅限管理員）."""
+    require_admin_authority(identity)  # 在函式裡查：本文格式錯時照舊先回 422
 
     path = _get_whitelist_path()
     aligned_dump = _align_ids_with_ssot(data)
@@ -96,7 +94,8 @@ async def update_whitelist(
         resource_manager.make_dir(Path(path).parent)
         resource_manager.write_json(path, aligned_dump, indent=2)
     except Exception as e:
-        raise ToukaException(ErrorCode.CONFIG_SAVE_FAILED, error_output=str(e)) from e
+        logger.exception("Failed to save the group whitelist")
+        raise ToukaException(ErrorCode.CONFIG_SAVE_FAILED) from e
     else:
         notify_config_change("group_whitelist")
         return {"message": "Group whitelist updated and aligned with SSOT."}

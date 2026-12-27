@@ -20,11 +20,13 @@ from memory_server.tools import diag
 from memory_server.tools.contracts import public_parameters
 from src.models.identity import AgentIdentity
 from src.services.creation.models import CommitResult, CreationResult, ValidationReport
+from src.services.review.review_loop import ReviewOutcome
 from src.services.tool_executor import ToolExecutor
 from src.tools import editor, mission_tools, subagent_tools
 from src.tools.builtin import creation, evolution, memory, system
 from src.tools.contracts import PUBLIC_TOOL_CONTRACTS
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.zone_roots import point_zone_roots
 
 if TYPE_CHECKING:
@@ -374,9 +376,7 @@ async def _mission_observation(
     monkeypatch.setattr(mission_tools, "get_callback_store", lambda: callbacks)
     monkeypatch.setattr("src.services.subagent_results.read_result", lambda *_: None)
     review = AsyncMock(
-        return_value=SimpleNamespace(
-            review_status="APPROVED", note="reviewed", evidence_digest="digest"
-        )
+        return_value=ReviewOutcome("APPROVED", None, evidence_digest="digest", note="reviewed")
     )
     monkeypatch.setattr("src.services.review.review_loop.run_review_round", review)
     result = await _execute(monkeypatch, "mission_tools", mission_tools.mission_tools, args)
@@ -524,6 +524,7 @@ async def _other_observation(
     return {"subtasks": group.await_args.kwargs["subtasks"]}
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("name", "arguments"), CASES)
 async def test_every_public_field_reaches_real_adapter_backend(
@@ -705,6 +706,7 @@ async def test_real_verifier_clamps_raw_quota_once_only(
     deploy.assert_not_called()
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("author", [None, ""])
 async def test_create_skill_author_omitted_or_empty_uses_identity_metadata(

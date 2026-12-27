@@ -35,14 +35,24 @@ from src.services import continuity_events
 from src.services.approval_flow import CommandApprover
 from src.services.auto_reviewer import auto_reviewer
 from src.services.autonomy import autonomy_service
+from src.services.command_ownership import call_owner
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.hooks.tool_hooks import STOPPED_REASON
-from src.services.isolation.policy import session_project_id_strict, session_project_root
+from src.services.isolation.policy import (
+    PROJECT_NOT_YOURS,
+    project_refusal,
+    refusal_error,
+    session_project_id,
+    session_project_id_strict,
+    session_project_root,
+)
 from src.services.mission_conversation import ConversationLookupError, board_conversation
 from src.services.mission_status import PLAIN_PROGRESS_WORDS, board_text, task_status_parts
 from src.services.parent_turn import review_should_stop
+from src.services.project_place import PROJECT_ON_COMPUTER
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import running_commands
 from src.services.subagent_registry import subagent_registry
 from src.services.tool_errors import (
     INTERNAL_ERROR,
@@ -57,8 +67,9 @@ from src.tools.contracts import (
     native_parameters,
 )
 from src.tools.execution_context import EventEmitter
-from src.utils.presence import is_human_present
+from src.utils.presence import attended_now, effective_auth_level, is_human_present
 from src.utils.task_list_events import task_list_event
+from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
 
@@ -318,8 +329,23 @@ def _review_approver(call: MissionCall, kwargs: dict[str, Any]) -> CommandApprov
     )
 
 
+def _not_checked_reply(task_id: str, review_status: str) -> str:
+    """專案在使用者的電腦上（ADR-0378）：不算過也不算失敗，請代理人告訴使用者."""
+    return build_tool_error(
+        PERMISSION_DENIED,
+        f"Task '{task_id}' was not checked: its files are on the project owner's computer, where "
+        "Touka cannot run or read anything by itself. It now waits for a person.",
+        suggestion="Tell the user what was done and how they can check it. Do not say it passed.",
+        reason=PROJECT_ON_COMPUTER,
+        review_status=review_status,
+        review_locked=False,
+    )
+
+
 def _human_gate_reply(task_id: str, outcome: Any) -> str:
     """B1：卡在人類這一關——不叫代理人自己繞去跑指令；與永鎖（一般審查結果）區分."""
+    if outcome.human_gate == PROJECT_ON_COMPUTER:
+        return _not_checked_reply(task_id, outcome.review_status)
     what = "was not run"
     if outcome.human_gate == "human_rejected_command":
         suggestion = (
@@ -337,6 +363,11 @@ def _human_gate_reply(task_id: str, outcome: Any) -> str:
             "show (a line break other than LF, or a '#' or line-end backslash next to an "
             "invisible, emoji or full-width character); it has to be rewritten before "
             "request_review can run it. Do not run the command another way."
+        )
+    elif outcome.human_gate == "approval_card_stale":  # C4：人按了核准，但情況變了
+        suggestion = (
+            "Run request_review once more so a new card shows the current situation. "
+            "Do not run the command another way."
         )
     else:
         suggestion = (
@@ -361,6 +392,7 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
     request_review；BLOCKED_FOR_HUMAN→human-ack）。已做完的步驟在蒐證、跑驗證指令、呼叫審查
     模型之前就擋（不先花錢才失敗；ADR-0343 PR 2）。
     """
+    since = running_commands.mark()  # 讀專案之前（ADR-0363）
     task_id = kwargs.get("task_id")
     if not task_id:
         return ActionOutcome("Error: 'task_id' is required for request_review.")
@@ -406,7 +438,25 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
         ctx=run_ctx,  # 擋下次數和這一輪的工具呼叫同一格（ADR-0354）
         # E3：驗證指令在這一輪的專案根跑，也照專案規則檢查（讀不到就轉人）
         project_lookup=lambda: session_project_id_strict(run_ctx, session_id),
+        still_attended=lambda: attended_now(run_ctx, get_current_epoch()),
     )
+
+    # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
+    project_id = await session_project_id(run_ctx, session_id)
+    project_root = await session_project_root(run_ctx, session_id)
+    # 讀完才問，同終端；不改在個人空間跑（ADR-0377、0378）。在電腦上就等人確認；別人的專案沒有要跑
+    # 驗證指令時照常審；讀不到時不審
+    found = (project_id, project_root)
+    refused = await project_refusal(run_ctx, session_id, found=found)
+    goes_on = refused == PROJECT_ON_COMPUTER or (
+        refused == PROJECT_NOT_YOURS and not task.verification_cmd
+    )
+    if refused and not goes_on:
+        return ActionOutcome(refusal_error(refused, run_ctx))
+    owner = call_owner(call.identity, run_ctx, session_id, project_id, project_root, since)
+
+    def _stopped() -> bool:
+        return review_should_stop(run_ctx) or running_commands.called_off(owner) is not None
 
     outcome = None
     try:
@@ -430,13 +480,18 @@ async def _request_review(call: MissionCall, kwargs: dict[str, Any]) -> ActionOu
             auth_level=kwargs.get("auth_level", "Manual"),
             approver=approver,
             reviewer=reviewer,
-            # 驗證指令的專案根只來自 session（不讀 project_id kwarg）
-            project_root=await session_project_root(run_ctx, session_id),
+            project_root=project_root,
+            on_computer=refused == PROJECT_ON_COMPUTER,
             # 讀和寫審查結論用同一組「目標＋對話」（ADR-0343）
             target_agent_id=call.target_agent_id,
             conversation=call.conversation,
             session_id=session_id,
-            stopped=lambda: review_should_stop(run_ctx),
+            stopped=_stopped,
+            # 在場與模式逐條重算（ADR-0366）：開始後才降級的驗證指令照沒人在場的規則
+            still_attended=lambda: attended_now(run_ctx, get_current_epoch()),
+            mode=lambda: effective_auth_level(
+                run_ctx, get_current_epoch(), level=kwargs.get("auth_level", "Manual")
+            ),
         )
     finally:
         # 核准後審查若中途拋例外，已開的 verify 步驟以 internal_error 收尾
@@ -661,8 +716,14 @@ def _error_result(exc: Exception) -> str:
     if isinstance(exc, TaskListRuleError):  # 規則擋下（模型可修正），不是程式錯誤（禁令 59）
         logger.info("mission_tools refused by a task list rule")
         return build_tool_error(VALIDATION_ERROR, str(exc), suggestion=RULE_REFUSED_SUGGESTION)
+    if isinstance(exc, PermissionError) and exc.errno is None:  # 我們自己擋的；系統的有 errno
+        logger.warning("mission_tools refused: %s", exc)
+        return build_tool_error(
+            PERMISSION_DENIED, str(exc),
+            suggestion="Do not retry. Go on without it, or tell the user what is not allowed.",
+        )
     logger.exception("🔥 Error in mission_tools logic execution")
-    return f"Error executing mission operation: {exc!s}"
+    return f"Error: executing mission operation: {exc!s}"
 
 
 def _with_note(text: str, note: str) -> str:

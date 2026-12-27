@@ -1,6 +1,6 @@
 # ADR-0099: Provider Registry SSOT 與供應商系統統一（含 Parity Guard #36）
 
-**狀態**：✅ 已接受
+**狀態**：✅ 已接受（2026-12-25 修訂決策 5：網址也換了的新金鑰等重開才用，見文末）
 **日期**：2026-06-18
 **影響範圍**：ToukaProxy（registry／dispatchers／models／routers／config）、ToukaChat（providerKeys）、scripts/（守衛）
 **關鍵字**：Provider Registry, SSOT, 硬編碼消除, 路由, 動態發現, 健康檢查, 金鑰遮罩, SSRF, 即時金鑰（免重啟）, 探測, Guard #36, parity, DeepSeek
@@ -55,3 +55,12 @@
 
 ### 建基於
 - 呼應 **ADR-0090/0091**（研究供應商鏈）、**ADR-0030**（NOQA Registry doc-vs-reality 同步精神）；與 **ADR-0097/0098** 同屬靜態守衛防線族。
+
+## 2026-12-25 修訂：新金鑰即時生效的例外（大審查第 4 批）
+
+決策 5「金鑰即時生效」多一個例外：設定檔裡這一家的網址和執行中的不同時（OpenAI、LiteLLM、DeepSeek），新金鑰只存檔，
+等重開才用，也不拿去試，`key_probe` 回 `pending_restart`。新金鑰是給新網址的，先送去現在的網址就送錯地方了。清空
+金鑰照舊立刻生效。做法見 [ADR-0151](0151-env-persistence-anchor-decouple.md) 的 2026-12-25 修訂。
+
+模型清單與探測問的是設定的那個網址，不再固定問官方：設了 OpenAI 中轉站而它沒有模型清單時回 `unverified`，見
+[ADR-0248](0248-model-layer-stage-3b.md) 的同日修訂。

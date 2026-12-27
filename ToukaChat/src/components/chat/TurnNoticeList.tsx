@@ -27,11 +27,23 @@ export function TurnNoticeList({ notices, stepIds }: TurnNoticeListProps) {
   const { t } = useTranslation();
   // 串流中清單會變長：沒按過就照目前內容決定；按過就照使用者的
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const { toolNotes, grants, warnings } = splitNotices(notices, stepIds ?? NO_STEPS);
+  const { toolNotes, grants, dividers, warnings } = splitNotices(notices, stepIds ?? NO_STEPS);
   const open = chosen ?? toolNotes.some(n => n.kind !== 'tool_finished');
-  if (toolNotes.length === 0 && grants.length === 0 && warnings.length === 0) return null;
+  if (toolNotes.length + grants.length + dividers.length + warnings.length === 0) return null;
   return (
     <div data-testid="turn-notice-list" className="my-2 flex flex-col gap-1.5 text-xs">
+      {dividers.map((notice, index) => (
+        <div
+          key={index}
+          role="separator"
+          data-testid="turn-compaction-divider"
+          className="flex items-center gap-2 text-muted-foreground"
+        >
+          <span className="h-px flex-1 bg-border" />
+          <span>{t(`chat.turn_notice.${notice.kind}`, notice.params)}</span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
+      ))}
       {warnings.length > 0 && (
         <ul
           data-testid="turn-warning-list"

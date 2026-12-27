@@ -86,6 +86,7 @@ def test_a_different_model_runs_with_a_warning(
     assert "--model" in out
     assert "[WARN]" in out
     assert MINILM in out
+    assert "TOUKA_ENV_FILE" in out  # 這時 Touka 用的是 .env 的模型，不是這裡讀到的
 
 
 def test_the_same_model_in_another_spelling_has_no_warning(

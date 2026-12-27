@@ -7,7 +7,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from touka_local.approval import APPROVE_DELAY_SECONDS, ApprovalGate
+from touka_local import service as service_module
+from touka_local.approval import APPROVE_DELAY_SECONDS, REJECT_COOLDOWN_SECONDS, ApprovalGate
 from touka_local.connection import (
     AuthLost,
     ConnectionLost,
@@ -28,6 +29,7 @@ from touka_local.lease import (
     REASON_PAIRING,
     REASON_TOUKA,
     AccountUnknown,
+    LeaseTold,
 )
 from touka_local.operations import Operations
 from touka_local.protocol import (
@@ -38,6 +40,7 @@ from touka_local.protocol import (
     PollResponse,
     ProtocolError,
 )
+from touka_local.run_until import HOLD_SECONDS
 from touka_local.service import (
     CONTACT_LIMIT_SECONDS,
     MAX_JOB_THREADS,
@@ -86,6 +89,9 @@ class _Client:
         self.results.append((job_id, payload))
         return self.deliver_answer
 
+    def report_runs(self, _payload: dict[str, Any]) -> int:
+        return 200
+
     def report_folders(self, _payload: dict[str, Any]) -> bool:
         return True
 
@@ -98,6 +104,14 @@ def _response(
     job: Job | None = None, cancelled: tuple[str, ...] = (), mounts: tuple[str, ...] = ()
 ) -> PollResponse:
     return PollResponse(job=job, cancelled=cancelled, host_mount_roots=mounts)
+
+
+class _CannotTell(_Client):
+    """回報結果時連線出錯。"""
+
+    def result(self, job_id: str, payload: dict[str, Any]) -> bool:
+        super().result(job_id, payload)
+        raise ProtocolError
 
 
 @pytest.fixture
@@ -202,6 +216,15 @@ def test_os_error_is_reported_without_the_path(service, client, fs, monkeypatch)
     assert payload["status"] == "error"
     assert payload["code"] == "io_error"
     assert "D:\\" not in payload["message"]
+
+
+def test_a_result_that_cannot_be_sent_is_not_called_a_failure(service, client, fs) -> None:
+    """已經做了，只是送不出去：不能再告訴 Touka「出錯了」，靈魂會再做一次（PR 4d）。"""
+    lost = _CannotTell()
+    service.replace_client(lost)
+    _run(service, lost, _response(_job("create_folder", {"path": "Open/New"})))
+    assert fs.exists("D:\\Open\\New")
+    assert [payload["status"] for _job_id, payload in lost.results] == ["ok"]
 
 
 def test_unexpected_error_is_reported_and_loop_survives(service, client, monkeypatch) -> None:
@@ -468,6 +491,9 @@ class _Lease:
     def report(self) -> tuple[str, int] | None:
         return self.reported
 
+    def tell(self, _pairing: str) -> LeaseTold:
+        return LeaseTold("none")
+
     def recheck(self) -> None:
         self._order.append("recheck")
 
@@ -647,6 +673,42 @@ def test_a_reply_without_a_usable_mark_stops_programs(service, client, account) 
     _run(service, client, _marked())
     assert _may_run(service)
     assert service.until.contact.look().stops == 1
+
+
+@pytest.mark.parametrize("account", [None, ACCOUNT_BLOCKED])
+def test_an_old_touka_or_a_blocked_account_stops_what_is_running(service, client, account) -> None:
+    _run(service, client, _marked())
+    _run(service, client, replace(_response(), account=account))
+    assert not service.until.contact.look().going
+
+
+def test_what_is_running_waits_two_minutes_for_the_account(service, client, clock) -> None:
+    """Touka 剛重開、正在還原備份：說暫時讀不到帳號。"""
+    _run(service, client, _marked())
+    before = service.until.contact.look()
+    for _ in range(3):
+        _run(service, client, replace(_response(), account=ACCOUNT_UNKNOWN))
+        assert service.until.contact.look().going
+        clock.now += HOLD_SECONDS / 3
+    assert not service.until.contact.look().going
+    _run(service, client, _marked())
+    assert service.until.contact.look().cuts == before.cuts + 1
+
+
+@pytest.mark.parametrize("how", ["old", "turned away", "exposed"])
+def test_something_worse_after_an_unread_account_stops_at_once(
+    service, client, book, monkeypatch, how: str
+) -> None:
+    _run(service, client, _marked())
+    _run(service, client, replace(_response(), account=ACCOUNT_UNKNOWN))
+    if how == "old":
+        _run(service, client, _response())
+    elif how == "turned away":
+        _run(service, client, LeaseNotAccepted())
+    else:
+        monkeypatch.setattr(book, "helper_is_exposed", lambda: True)
+        _run(service, client, replace(_response(), account=ACCOUNT_UNKNOWN))
+    assert not service.until.contact.look().going
 
 
 @pytest.mark.parametrize("account", [None, ACCOUNT_UNKNOWN, ACCOUNT_BLOCKED])
@@ -1372,6 +1434,160 @@ def test_exposed_helper_drops_what_is_waiting(
     assert gate.current is not None
     service.poll_once()
     assert gate.current is None
+
+
+def _taken_away(service: HelperService, client: _Client, clock, how: str, job_id: str) -> None:
+    """Touka 讓等人按的清單自己關掉，然後馬上又好了。"""
+    causes = {
+        "taken back": _response(cancelled=(job_id,)),
+        "401": AuthLost(),
+        "seen": _response(mounts=EXPOSED_MOUNTS),
+    }
+    _run(service, client, causes[how])
+    _run(service, client, _response())
+    clock.now += REJECT_COOLDOWN_SECONDS
+
+
+DELETE_ONE = _propose_args()["items"]
+
+
+@pytest.mark.parametrize("how", ["taken back", "401", "seen"])
+def test_touka_cannot_keep_a_list_window_flashing(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, clock, how: str
+) -> None:
+    """送了又撤不計次的話，置頂的視窗每 5 秒跳一次，也一直佔住關卡（ADR-0353 PR 4d 發現）。"""
+    fs.add_file("D:\\Open\\a.txt")
+    for job_id in ("j1", "j2", "j3"):
+        _propose(service, client, DELETE_ONE, job_id)
+        assert gate.current is not None
+        _taken_away(service, client, clock, how, job_id)
+    _propose(service, client, DELETE_ONE, "j4")
+    assert gate.current is None
+    assert client.results == [("j4", client.results[0][1])]
+    assert client.results[0][1]["code"] == "asks_paused"
+    service.resume_requests()
+    _propose(service, client, DELETE_ONE, "j5")
+    assert gate.current is not None
+
+
+@pytest.mark.parametrize("how", ["reject", "nobody"])
+def test_lists_a_person_had_time_for_are_not_counted(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, clock, how: str
+) -> None:
+    """拒絕之後靈魂照著改、再送一份是平常的事。"""
+    fs.add_file("D:\\Open\\a.txt")
+    for job_id in ("j1", "j2", "j3", "j4"):
+        _propose(service, client, DELETE_ONE, job_id)
+        assert gate.current is not None
+        if how == "reject":
+            service.reject(job_id)
+        else:
+            clock.now += 540
+            service.tick()
+        clock.now += REJECT_COOLDOWN_SECONDS
+    assert service.asks_paused_until is None
+
+
+def test_approving_a_list_starts_the_count_again(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, clock
+) -> None:
+    for round_ in ("a", "b"):
+        fs.add_file("D:\\Open\\a.txt")
+        for n in range(2):
+            _propose(service, client, DELETE_ONE, f"{round_}{n}")
+            _taken_away(service, client, clock, "taken back", f"{round_}{n}")
+        _propose(service, client, DELETE_ONE, round_)
+        _approve(service, gate, clock, round_)
+    assert [payload["status"] for _job_id, payload in client.results] == ["ok", "ok"]
+
+
+def test_a_list_window_is_not_opened_for_a_moment(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs
+) -> None:
+    """時間到不算次數，所以只給幾秒的不跳。"""
+    fs.add_file("D:\\Open\\a.txt")
+    job = replace(_job("propose", _propose_args()), decide_within=59.0)
+    _run(service, client, _response(job))
+    assert gate.current is None
+    assert client.results[0][1]["code"] == "bad_request"
+
+
+def test_another_pairing_does_not_get_what_an_old_job_read(
+    service: HelperService, client: _Client, fs, monkeypatch
+) -> None:
+    """讀到一半換了配對：內容不能送給新的 Touka（ADR-0353 PR 4d 發現）。"""
+    other, real = _Client(fingerprint="fp-2"), service._operations.read
+    fs.add_file("D:\\Open\\a.txt", b"hi")
+
+    def read_then_change(args: dict[str, Any]) -> Any:
+        service.replace_client(other)
+        return real(args)
+
+    monkeypatch.setattr(service._operations, "read", read_then_change)
+    _run(service, client, _response(_job("read", {"path": "Open/a.txt"})))
+    assert (client.results, other.results) == ([], [])
+
+
+@pytest.mark.parametrize("how", ["reject", "nobody", "approve"])
+def test_another_pairing_hears_nothing_about_an_old_list(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, trash, clock, how: str
+) -> None:
+    """視窗留著讓人決定，但不問、也不告訴新的 Touka；沒有人可以問，所以按了核准也不動手。"""
+    fs.add_file("D:\\Open\\a.txt")
+    _propose(service, client, DELETE_ONE)
+    other = _Client(fingerprint="fp-2")
+    service.replace_client(other)
+    if how == "reject":
+        service.reject("j1")
+    elif how == "approve":
+        _approve(service, gate, clock)
+    else:
+        clock.now += 540
+        service.tick()
+    assert gate.current is None
+    assert (other.confirmed, other.results, trash.sent) == ([], [], [])
+
+
+def test_another_pairing_does_not_get_a_list_that_was_under_way(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, trash, clock, monkeypatch
+) -> None:
+    """舊的 Touka 說好、動手途中換了配對：做完不告訴新的，只在這邊說沒送到。"""
+    other, real = _Client(fingerprint="fp-2"), service._operations.apply
+
+    def change_then_apply(*args: Any, **kwargs: Any) -> Any:
+        service.replace_client(other)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(service._operations, "apply", change_then_apply)
+    fs.add_file("D:\\Open\\a.txt")
+    _propose(service, client, DELETE_ONE)
+    _approve(service, gate, clock)
+    assert (client.confirmed, len(trash.sent)) == (["j1"], 1)
+    assert (client.results, other.results) == ([], [])
+    assert service.notice == service_module.NOTICE_NOT_DELIVERED
+
+
+def test_another_port_of_the_same_pairing_still_gets_the_answer(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, clock
+) -> None:
+    fs.add_file("D:\\Open\\a.txt")
+    _propose(service, client, DELETE_ONE)
+    moved = _Client(fingerprint=client.fingerprint)
+    service.replace_client(moved)
+    _approve(service, gate, clock)
+    assert [payload["status"] for _job_id, payload in moved.results] == ["ok"]
+
+
+def test_who_sent_a_job_is_forgotten_once_answered(
+    service: HelperService, client: _Client, gate: ApprovalGate, fs, monkeypatch
+) -> None:
+    """回過的忘掉；沒有回的（撤回）只留最近的幾件，不會一直長。"""
+    monkeypatch.setattr(service_module, "REMEMBERED_JOBS", 3)
+    _run(service, client, _response(_job("list", {"path": "Open"})))
+    assert service._senders == {}
+    for n in range(5):
+        service._remember_sender(f"j{n}", "fp-1")
+    assert list(service._senders) == ["j2", "j3", "j4"]
 
 
 def test_helper_serves_again_once_the_mount_is_gone(

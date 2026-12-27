@@ -104,7 +104,7 @@ class _DoneProc:
     def __init__(self) -> None:
         self.stdout = self
 
-    async def readline(self) -> bytes:
+    async def read(self, _size: int = -1) -> bytes:
         return b""
 
     async def communicate(self) -> tuple[bytes, None]:

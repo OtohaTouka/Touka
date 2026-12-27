@@ -9,18 +9,32 @@
  */
 import { TreeHistory, MessageNode, ToolStep, ToolStepApproval, ToolStepIsolation, ToolStepPreview } from './tree_history';
 import { isReviewCode } from './review_codes';
-import { reduceProgress } from '@/hooks/useProgress';
+import { GENERATION_FAILURE_KIND, reduceProgress } from '@/hooks/useProgress';
 import type { ChatAttachment } from '@/lib/chat/attachment';
 import type { Interjection } from '@/lib/types';
 import { ROUND_INTERRUPTED_EVENT, parseRoundInterruptedEvent } from '@/lib/chat/interjections';
+import { endedStep, isSystemEnd, markTurnEnded } from '@/lib/chat/interruptedTurn';
 import { TURN_NOTICE_EVENT, addNotice, parseTurnNoticeEvent } from '@/lib/chat/turnNotices';
 import { CHANGED_FILES_FIELD, TURN_FILES_EVENT, parseTurnFiles } from '@/lib/chat/turnFiles';
+import { waitsAtHelper } from '@/lib/chat/localProgram';
 import { getSystemEpoch } from './time_utils';
 
-/** 這一輪有核准卡或外掛工具的表單還在等人回應；決定送出後要等工具開始跑才換狀態，所以看 decision。 */
+/** 這一輪有核准卡、外掛工具的表單或小幫手的視窗還在等人；決定送出後要等工具開始跑才換狀態，所以看 decision。 */
 export function hasPendingApproval(tree: TreeHistory, assistantId: string): boolean {
   return (tree.messages[assistantId]?.steps ?? []).some(step =>
-    step.status === 'awaiting_approval' && !step.approval?.decision);
+    (step.status === 'awaiting_approval' && !step.approval?.decision && !step.notRun) || waitsAtHelper(step));
+}
+
+/** 不再等小幫手的視窗：整個欄位拿掉，存檔的內容才和後端一樣。 */
+function notWaiting({ waitingAtHelper: _previous, ...step }: ToolStep): ToolStep {
+  return step;
+}
+
+/** 串流不管怎麼結束都要叫：後端「不等了」的事件收不到了。 */
+export function stopWaiting(tree: TreeHistory, assistantId: string): TreeHistory {
+  const node = tree.messages[assistantId];
+  if (!node?.steps) return tree;
+  return { ...tree, messages: { ...tree.messages, [assistantId]: { ...node, steps: node.steps.map(notWaiting) } } };
 }
 
 function flagNode(tree: TreeHistory, assistantId: string, flag: 'generationFailed' | 'generationStopped'): TreeHistory {
@@ -34,9 +48,16 @@ export function markGenerationFailed(tree: TreeHistory, assistantId: string): Tr
   return flagNode(tree, assistantId, 'generationFailed');
 }
 
-/** 使用者停止了這一輪：在那則回覆記下，下一輪送給模型時帶記號（ADR-0318）。 */
-export function markGenerationStopped(tree: TreeHistory, assistantId: string): TreeHistory {
-  return flagNode(tree, assistantId, 'generationStopped');
+/**
+ * 使用者按了停止：在那則回覆記下，下一輪送給模型時帶記號（ADR-0318）。
+ * `markStep`：沒做完的步驟怎麼標，真的停了就和系統結束的一樣；還不知道停了沒有給 null，核准卡可能還在等人按。
+ */
+export function markGenerationStopped(tree: TreeHistory, assistantId: string,
+  markStep: ((step: ToolStep) => ToolStep) | null = endedStep): TreeHistory {
+  const marked = flagNode(tree, assistantId, 'generationStopped');
+  const node = marked.messages[assistantId];
+  if (!markStep || !node?.steps) return marked;
+  return { ...marked, messages: { ...marked.messages, [assistantId]: { ...node, steps: node.steps.map(markStep) } } };
 }
 
 export interface BuildStreamNodesParams {
@@ -351,10 +372,13 @@ export function applyEventToTree(
 
   if (event.type === 'touka_progress') {
     const newProgress = reduceProgress(node.progress, event);
-    return {
+    const next = {
       ...tree,
       messages: { ...tree.messages, [assistantMsgId]: { ...node, progress: newProgress } },
     };
+    // 系統結束了這一輪（ADR-0372）：和 Touka 重開一樣標成停在一半，另外記原因
+    return event.kind === GENERATION_FAILURE_KIND && isSystemEnd(event.error_type)
+      ? markTurnEnded(next, assistantMsgId, event.error_type) : next;
   }
 
   // ADR-0322 PR 2b：小提示存在節點上（有上限），不進回覆文字
@@ -419,7 +443,9 @@ export function applyEventToTree(
       approval: {
         execId: (event.id as string) || '',
         risk: event.risk as string | undefined,
-        timeout: event.timeout as number | undefined,
+        timeout: typeof event.timeout === 'number' ? event.timeout : undefined,
+        // C4：等到你回來的卡（timeout 是 null）
+        ...(event.waits_for_owner === true ? { waitsForOwner: true } : {}),
         // ADR-0246：只在有值時帶；非預期型別一律不顯示
         ...(typeof event.review_reason === 'string' ? { reviewReason: event.review_reason } : {}),
         // ADR-0355：只收已知的分類碼；其他一律當沒有碼（卡上寫中性的第一句）
@@ -493,7 +519,7 @@ export function applyEventToTree(
     newSteps = newSteps.map(s => {
       if (s.id !== event.id) return s;
       // ADR-0319：工具紀錄寫「失敗（種類）」用；跟著這次的結果，事件沒帶就不留舊的
-      const { errorClass: _previous, ...step } = s;
+      const { errorClass: _previous, ...step } = notWaiting(s);
       return { ...withTimes(step, event), status: event.status === 'error' ? 'error' : 'success', result: event.result,
         ...(typeof event.error_class === 'string' ? { errorClass: event.error_class } : {}) };
     });
@@ -503,9 +529,15 @@ export function applyEventToTree(
         ? { ...s, result: (typeof s.result === 'string' ? s.result : '') + ((event.chunk as string) || '') }
         : s,
     );
+  } else if (event.type === 'tool_waiting') {
+    newSteps = newSteps.map(s =>
+      s.id !== event.id || s.status !== 'running'
+        ? s
+        : { ...notWaiting(s), ...(event.waiting === true && { waitingAtHelper: true }) },
+    );
   } else if (event.type === 'error') {
     newSteps = newSteps.map(s =>
-      s.id === event.id ? { ...withTimes(s, event), status: 'error', result: event.message } : s,
+      s.id === event.id ? { ...withTimes(notWaiting(s), event), status: 'error', result: event.message } : s,
     );
   } else {
     // 非樹更新類事件（如 skill_install_approval_request）：不動樹

@@ -173,7 +173,7 @@ def _always() -> bool:
 
 def _openai_is_official() -> bool:
     """``OPENAI_BASE_URL`` 被改過時金鑰多半是中轉站的，不能送去官方；中轉站的回應也不是官方標示。"""
-    return _config.OPENAI_BASE_URL.rstrip("/") == _config.OPENAI_RESPONSES_BASE_URL
+    return registry.is_official_openai(_config.OPENAI_BASE_URL)
 
 
 @dataclass(frozen=True, slots=True)

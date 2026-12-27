@@ -215,30 +215,59 @@ def run_cleanup_steps(*steps: Callable[[], None]) -> None:
         raise first_error
 
 
-def enable_smoke_sandbox(name: str = "smoke", *, allow_external_network: bool = False) -> str:
+def _given_root(raw: str, name: str) -> Path:
+    """呼叫端自己建、自己清的沙盒：系統暫存底下、這個名字的前綴、已經存在."""
+    root = _validated_temp_root(Path(raw))
+    if not root.name.startswith(f"touka_smoke_{name}_") or not root.is_dir():
+        message = f"Given smoke sandbox is not an existing touka_smoke_{name}_ folder: {root}"
+        raise SmokeSandboxError(message)
+    return root
+
+
+def enable_smoke_sandbox(
+    name: str = "smoke",
+    *,
+    allow_external_network: bool = False,
+    root: str | None = None,
+    resume: bool = False,
+) -> str:
     """建立暫存 sandbox 並注入隔離環境變數；回傳 sandbox 根目錄，程序結束時自動清除。
 
     種入確定性的 identity_map.json（DebugAgent→Debugger），並複製生產 permissions
     設定。P4 fallback 對 Debugger 刻意 fail-closed；正常 smoke 不應誤用異常降級模式。
     預設封鎖外部網路；``allow_external_network=True`` 只限已取得人類同意的人工 live script。
+
+    ``root``：用呼叫端建好的資料夾（e2e 重開後端用），結束時不清，由呼叫端清。``resume``：同一個
+    ``root`` 再起一次，只設網路防護與環境變數，這裡不再洗設定、不寫 identity_map.json 與 .env；
+    呼叫端自己寫的設定檔（例如 e2e 的 ``serve_real_backend.py`` 每次起都重寫連線、MCP 與審查員模型）
+    照它自己的做法。
     """
+    if resume and root is None:
+        message = "Resuming a smoke sandbox needs the root it was first started in"
+        raise SmokeSandboxError(message)
+    inherited_root = os.environ.get(SMOKE_ROOT_ENV)
+    if root is not None and inherited_root:
+        message = "A given smoke root cannot be combined with an inherited one"
+        raise SmokeSandboxError(message)
     if not allow_external_network:
         network_guard.install()
         atexit.register(_fail_on_network_violations_at_exit)
-    inherited_root = os.environ.get(SMOKE_ROOT_ENV)
     owner = os.environ.get(SMOKE_OWNER_ENV)
-    standalone_owned = not inherited_root
+    standalone_owned = not inherited_root and root is None
     if inherited_root:
-        root = _validated_temp_root(Path(inherited_root))
+        sandbox = _validated_temp_root(Path(inherited_root))
         if owner != _RUNNER_OWNER:
             message = "Inherited smoke root is missing the runner ownership marker"
             raise SmokeSandboxError(message)
-        root.mkdir(parents=True, exist_ok=True)
+        sandbox.mkdir(parents=True, exist_ok=True)
+    elif root is not None:
+        sandbox = _given_root(root, name)
+        owner = _STANDALONE_OWNER
     else:
-        root = Path(tempfile.mkdtemp(prefix=f"touka_smoke_{name}_")).resolve()
+        sandbox = Path(tempfile.mkdtemp(prefix=f"touka_smoke_{name}_")).resolve()
         owner = _STANDALONE_OWNER
 
-    sanitized_env = build_smoke_environment(root, os.environ, owner=owner)
+    sanitized_env = build_smoke_environment(sandbox, os.environ, owner=owner)
     for key in set(os.environ) - set(sanitized_env):
         os.environ.pop(key, None)
     os.environ.update(sanitized_env)
@@ -248,12 +277,14 @@ def enable_smoke_sandbox(name: str = "smoke", *, allow_external_network: bool = 
     root_logger = logging.getLogger()
     if not root_logger.handlers:
         root_logger.addHandler(logging.NullHandler())
+    if resume:
+        return str(sandbox)
 
-    config_dir = root / "config"
+    config_dir = sandbox / "config"
     config_dir.mkdir(parents=True, exist_ok=True)
-    (root / "data" / "soul").mkdir(parents=True, exist_ok=True)
-    (root / "cache").mkdir(parents=True, exist_ok=True)
-    (root / ".env").write_text(
+    (sandbox / "data" / "soul").mkdir(parents=True, exist_ok=True)
+    (sandbox / "cache").mkdir(parents=True, exist_ok=True)
+    (sandbox / ".env").write_text(
         "# standalone smoke: provider credentials intentionally absent\n",
         encoding="utf-8",
     )
@@ -262,5 +293,5 @@ def enable_smoke_sandbox(name: str = "smoke", *, allow_external_network: bool = 
 
     (config_dir / "identity_map.json").write_text(json.dumps(_SEED_IDENTITY_MAP), encoding="utf-8")
     if standalone_owned:
-        atexit.register(_cleanup_standalone_at_exit, root)
-    return str(root)
+        atexit.register(_cleanup_standalone_at_exit, sandbox)
+    return str(sandbox)

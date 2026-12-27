@@ -37,6 +37,7 @@ from src.services import git_write
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep
 from src.services.isolation.consent import ExecutionGrant
+from src.services.isolation.executor_client import stop_owner
 from src.services.isolation.profiles import (
     build_agent_command_profile,
     build_project_command_profile,
@@ -362,6 +363,23 @@ async def check_orphans(session: Session) -> bool:
     return emit("orphans_reaped", ok, output=outcome.output.strip())
 
 
+async def check_stop_owner(session: Session, ipc: Path) -> bool:
+    """清 HOME 之前請執行器停掉一個 owner（ADR-0363）：回「乾淨」時，逃出群組的行程也不在了."""
+    beat = session.drive(OWNER) / "stopped"
+    loop = _COUNTER.format(name=beat.name)
+    hidden = f"env -i PATH=/usr/bin:/bin setsid sh -c '{loop}'"  # 脫離群組、清空環境
+    script = f"{hidden} </dev/null >/dev/null 2>&1 & sleep {int(COMMAND_SECONDS)}"
+    running = asyncio.create_task(run_agent(session, ("sh", "-c", script)))
+    async with asyncio.timeout(COMMAND_SECONDS / 2):
+        while not beat.exists():
+            await asyncio.sleep(0.1)
+    clean = await stop_owner(ipc, session.monitor.block_ports("executor"), "agents", OWNER)
+    frozen = await _frozen(beat)
+    outcome = await running
+    ok = clean and frozen and outcome.code not in {None, 0}
+    return emit("stop_owner", ok, clean=clean, frozen=frozen, code=outcome.code)
+
+
 async def check_git(session: Session) -> bool:
     script = "git init -q repo && git -C repo status --short --branch && echo git-ok"
     outcome = await run_agent(session, ("sh", "-c", script))
@@ -596,6 +614,7 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_disconnect(session),
         lambda: check_max_seconds(session),
         lambda: check_orphans(session),
+        lambda: check_stop_owner(session, args.ipc),
         lambda: check_git(session),
         lambda: check_git_write(session),
         lambda: check_git_hardened_prefix(session),

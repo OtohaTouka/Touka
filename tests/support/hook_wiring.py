@@ -24,8 +24,10 @@ from src.services.hooks.service import HookService
 from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.tool_executor import ToolExecutor
+from src.utils.presence import TURN_PRESENCE
 from src.utils.user_intent import chat_intent
 
+from tests.support.presence import attended
 from tests.support.review import REVIEW_ALLOW, CountingCompleter
 
 if TYPE_CHECKING:
@@ -165,6 +167,8 @@ async def run_tool(
     }
     if present:
         ctx["resumable_stream"] = True
+        if TURN_PRESENCE not in ctx:  # 有人在場＝剛操作過（ADR-0366）；要降級的自己帶時鐘
+            attended(ctx)
     queue: asyncio.Queue = asyncio.Queue()
     async with asyncio.timeout(WAIT_S):
         task = asyncio.create_task(

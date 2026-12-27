@@ -1,6 +1,8 @@
 # ADR-0323：群聊沒有工具、心跳先檢查再寫、家知道去過哪、工具結果有上限（可視性第五批）
 
 - 狀態：✅ 已實作（PR 1 群聊、PR 2 心跳、PR 3 家與子代理、PR 4 工具資訊與網頁以外的路，2026-11-19）
+- Amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：心跳遇到這段對話有一輪正在跑時略過（原因 `busy`），不寫進對話、不扣配額。
+- 2026-12-23 補記（決定 17）：讀檔的結果給畫面也有上限；搜尋來源沒有回應時說清楚。相關：[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md) 2026-12-23 修訂。
 - 日期：2026-11-19
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 90 項回「甲：照第 2.1 版做」；工具結果上限 4 萬字、子代理結果檔可偽造移出這批，是計畫裡寫明的「我自己定的兩件」）
 - 相關：[ADR-0322](0322-who-said-it-and-which-conversation.md)（第四批：群聊成員發言、對話種類）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（這一輪的工具清單）、[ADR-0276](0276-heartbeat-session-scope.md)（SNS 外人不能驅動有工具的靈魂）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（區塊分組）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（`<continuity>`）
@@ -115,6 +117,7 @@
 
 - 新增 `utils/tool_result_cap.py`：`MAX_TOOL_RESULT_CHARS = 40_000`；超過時留開頭與結尾各 2 萬字，中間換成一行固定說明（原本幾字、略去幾字、需要時用 view_range、背景執行或縮小範圍再查）。
 - 只截給模型的那份：`execute_to_queue(..., for_model=True)` 只有 ReAct 迴圈傳。成功判定、hook、畫面的工具卡（`tool_result` 事件）與 `/debug/execute` 都拿完整版，存檔照舊（本來就只存每個結果的前 2,000 字，`MAX_STORED_RESULT_CHARS`）；核准說明與 `<hook_output>` 接在截過的輸出後面，不會被截掉。內建、記憶、外掛、MCP 工具都經過這一點。只處理文字。
+- 2026-12-23 補記：讀檔的結果很大時（超過 `MAX_SCREEN_CHARS`＝20 萬字）畫面那份也只留頭尾，模型那份不變（[ADR-0363](0363-soul-basic-tools.md) 2026-12-23 修訂）；搜尋分得出「查了沒有資料」和「來源沒有回應」，後者全部沒回應時回 `upstream_error`。
 
 ### 18. 非串流 API 被停時照標準格式回
 

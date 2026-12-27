@@ -28,10 +28,14 @@ export function ProjectBranchChip() {
   const { sessions } = useSessionList();
   const { projects } = useProjects();
   const projectId = sessions.find((s) => s.id === activeSessionId)?.project_id ?? null;
-  const head = useProjectGitHead(projectId, useTurnEndKey());
+  const listed = projects.find((p) => p.id === projectId);
+  // 資料夾在電腦上的，Touka 讀不到 git（ADR-0378）
+  const onComputer = listed?.on_computer === true;
+  const saysComputer = onComputer && listed.owned_by !== 'nobody'; // 沒有主人的，不知道在哪裡
+  const head = useProjectGitHead(onComputer ? null : projectId, useTurnEndKey());
   if (!projectId) return null;
 
-  const project = shownGitName(projects.find((p) => p.id === projectId)?.name ?? projectId);
+  const project = shownGitName(listed?.name ?? projectId);
   const branch = branchText(head);
   const worktrees = head?.state === "ok" ? head.worktrees ?? [] : [];
   const pushToMain = head?.state === "ok" && head.push_to_main === true;
@@ -41,6 +45,7 @@ export function ProjectBranchChip() {
     ...(worktrees.length > 0 ? [t("git.worktrees", { count: worktrees.length })] : []),
     ...(pushToMain ? [t("git.push_to_main")] : []),
     ...(pushUnknown ? [t("git.push_unknown")] : []),
+    ...(saysComputer ? [t("git.on_computer")] : []),
   ].join(t("git.label_separator"));
 
   return (
@@ -49,6 +54,7 @@ export function ProjectBranchChip() {
       <span className="truncate">
         {project}
         {branch && <span className="font-mono text-foreground">・{branch}</span>}
+        {saysComputer && <span>・{t("git.on_computer")}</span>}
       </span>
       {worktrees.length > 0 && (
         <span

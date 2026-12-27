@@ -3,6 +3,7 @@
 **狀態 (Status):** ✅ 已接受
 **日期 (Date):** 2026-06-13
 **決策者 (Deciders):** 維護者
+**修訂 (Amended by):** [ADR-0377](0377-soul-is-not-an-administrator.md)（2026-12-24）：看所有人的回饋（`/feedback/recent`）改成只有管理員，靈魂身分不行。
 
 ## 上下文 (Context)
 

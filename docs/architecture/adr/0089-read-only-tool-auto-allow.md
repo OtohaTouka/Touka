@@ -8,6 +8,8 @@
 
 > 🔧 **「全等級（含 ReadOnly）ALLOW」已被 [ADR-0246](0246-model-layer-stage-2b-2c.md)（Manual／Auto／YOLO 三模式）修訂**：ReadOnly 已退役，read_only 類改為三種模式都 ALLOW、免 HITL，語意不變。
 
+> 📝 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md)（2026-12-22）註記：回歸鎖不變；只看不改的指令是另一條分支，不走本 ADR 三種模式都放行的路（見文末）。
+
 ## 上下文 (Context)
 
 網路搜尋（`research` 工具）在現行安全策略下體驗有摩擦：`AuthPoliciesConfig.evaluate()`
@@ -51,3 +53,7 @@
 3. [x] 擴充 Guard #32 驗證 `read_only_tools` ⊆ `tool_registry`。
 4. [x] TDD：`test_security_policies.py`（research 四等級 ALLOW、非唯讀工具仍 CONFIRM/DENY）＋ `test_guard_permissions_registry.py`（read_only_tools 打錯字→違規）。
 5. [x] ADR-0089 ＋ `adr/README`；`README_HANDOVER`／`CHANGELOG`／`tests/README` 同步；guard 32/32＋全量測試綠。
+
+## 2026-12-22 註記（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
+
+- 回歸鎖不變：終端指令一律算 `dangerous`，指令剛好叫 `research` 也不吃 read_only 豁免。ADR-0371 的「只看不改的指令」是另一條分支（只限執行器裡、可放寬的一輪、Auto／YOLO，Manual 照舊跳卡），不走這裡三種模式都放行的路；`research` 也不在它的程式名單裡（`test_readonly_command_policy_security.py` 釘住）。

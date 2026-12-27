@@ -51,9 +51,12 @@ from src.tools import terminal
 from src.tools.execution_policy import ToolExecutionClass
 from src.utils import isolation_policy as policy
 from src.utils.hard_floor import classify_hard_floor
+from src.utils.presence import TURN_PRESENCE
 
 from tests.support.isolation import PinnedMonitor, pinned_snapshot
+from tests.support.presence import fresh, never_lapses
 from tests.support.review import FakeCompleter, make_command_reviewer, review_request
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 if TYPE_CHECKING:
     from src.services.auto_reviewer import ReviewRequest
@@ -292,7 +295,10 @@ async def _run(executor: ToolExecutor, name: str, args: dict[str, Any], ctx: dic
         return await executor.execute_to_queue(name, dict(args), "req-iso", ctx, queue, "call-iso")
 
 
-@pytest.mark.parametrize(("flags", "present"), [({}, False), ({"resumable_stream": True}, True)])
+@pytest.mark.parametrize(
+    ("flags", "present"),
+    [({}, False), ({"resumable_stream": True, TURN_PRESENCE: never_lapses()}, True)],
+)
 async def test_executor_environment_ignores_model_args(
     monkeypatch, agent_level_none, flags, present
 ):
@@ -449,6 +455,7 @@ async def test_mcp_tool_named_like_an_isolation_action_skips_the_ledger(monkeypa
     assert (isolation.fallback if isolation else None) == card
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("name", ["evolution_implement_and_verify", "create_mcp"])
 async def test_builtin_isolation_action_still_records_the_ledger(monkeypatch, name):
     seen = _deny_everything(monkeypatch)
@@ -594,17 +601,25 @@ def test_hard_floor_and_isolation_stack():
     floor = _evaluate("YOLO", "reboot", isolation="none", terminal=True)
     assert floor.effect == "HUMAN_ONLY"
     assert floor.reason.startswith("Hard floor F7")
-    assert floor.metadata == {"hard_floor": "F7", "isolation": "none"}
+    # human_only：只有人能核准的原因（第二批 A3，給核准卡統計）；底線優先
+    assert floor.metadata == {"hard_floor": "F7", "isolation": "none", "human_only": "F7"}
     # 隔離可用時只有底線
     assert _evaluate("YOLO", "reboot", isolation="landlock", terminal=True).metadata == {
-        "hard_floor": "F7"
+        "hard_floor": "F7",
+        "human_only": "F7",
     }
     # F5 在 YOLO 本來放行；沒有隔離時改成只有人能核准，底線標記照留
     evolution = _evaluate("YOLO", "evolution_implement_and_verify", isolation="none")
     assert evolution.effect == "HUMAN_ONLY"
-    assert evolution.metadata == {"hard_floor": "F5", "isolation": "none"}
+    # 真正的原因是沒有隔離（YOLO 下 F5 本身不是只有人能核准）
+    assert evolution.metadata == {
+        "hard_floor": "F5",
+        "isolation": "none",
+        "human_only": "unisolated",
+    }
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("tool", ["create_mcp", "scaffold_mcp"])
 async def test_isolated_creation_tool_is_allowed_in_yolo(monkeypatch, tool):
     """已接 runner 且有隔離時，YOLO 的能力擴張可以執行。"""
@@ -617,6 +632,7 @@ async def test_isolated_creation_tool_is_allowed_in_yolo(monkeypatch, tool):
     assert len(recorder.calls) == 1
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("tool", ["unwired_probe", "scaffold_mcp"])
 @pytest.mark.parametrize("human_present", [False, True])
 async def test_unwired_or_local_none_is_human_only_in_yolo(
@@ -636,6 +652,7 @@ async def test_unwired_or_local_none_is_human_only_in_yolo(
     ctx = {
         "identity": _ACTOR, "auth_level": "YOLO", "session_id": "s-yolo-none",
         "resumable_stream": human_present,
+        TURN_PRESENCE: fresh(),
     }
     result = await _run(executor, tool, {"name": "x"}, ctx)
     assert seen_policy[0].environment["isolation"] == "none"
@@ -709,7 +726,10 @@ async def _rejecting_approver_calls(
         calls.append(human_only)
         return "rejected"
 
-    gate = policy_command_gate(_ACTOR, approver=_approver, **gate_kwargs)
+    gate = policy_command_gate(
+        _ACTOR, approver=_approver, **gate_kwargs,
+        still_attended=lambda: True,
+    )
     return await gate(command), calls
 
 

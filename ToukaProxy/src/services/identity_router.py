@@ -16,6 +16,7 @@ from src.services.agent_service import agent_service
 from src.services.auth_service import AuthService
 from src.services.identity_service import identity_service, ldh_identity
 from src.services.permission_service import permission_service
+from src.services.running_commands import running_commands
 from src.services.soul_service import soul_service
 from src.services.step_up_core import is_step_up_enrolled
 from src.utils.rate_limiter import RateLimiter
@@ -82,6 +83,8 @@ async def get_optional_identity(
 
     # 1. 如果有 Token，執行驗證
     if token:
+        # 驗卡之前先記下起點：驗過之後才登出所有地方、改密碼或停權的，這一輪不能再開指令（ADR-0363）
+        request.state.command_turn_mark = running_commands.mark()
         identity = identity_service.verify_token(token)
         if not identity:
             # ADR-0131（LDH 收斂）：帶卡但卡失效（過期/簽章不符）→ 一律 401 fail-loud，
@@ -133,9 +136,11 @@ async def get_optional_identity(
                                 is_human=False,  # 身分切換為代理人模式執行
                                 capabilities=caps,
                             )
+                        # 靈魂可能被指派成 Debugger；那個角色過得了全系統設定的閘門，一般帳號
+                        # 切進去照 Owner 算（ADR-0377）。工具面不變：Debugger 繼承 Owner
                         return AgentIdentity.for_role(
                             header_agent_id,
-                            assumed_role,
+                            "Owner" if assumed_role == "Debugger" else assumed_role,
                             is_human=False,  # 身分切換為代理人模式執行
                             capabilities=caps,
                         )

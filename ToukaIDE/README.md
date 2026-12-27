@@ -65,7 +65,7 @@ npm run package
 
 `compile`／`package`共用`dist/`，必須串行。F5可啟動擴充開發主機；source建置不會自行安裝或發布。
 正式候選由`ToukaIDE/scripts/build_marketplace_candidate.py`在clean、`v0.3.0`錨定的來源建立，使用repo-local
-`@vscode/vsce@3.9.2`、10-member allowlist、root MIT LICENSE及create-only SHA-256 manifest；不上傳、不登入、不使用npx。
+`@vscode/vsce@4.1.1`、10-member allowlist、root MIT LICENSE及create-only SHA-256 manifest；不上傳、不登入、不使用npx。
 正式發行須另驗隔離Windows Stable smoke與Marketplace回讀，不因本機runtime映像成功而通過。
 
 以下是GitHub上的來源與進階文件；Marketplace安裝不要求取得原始碼：

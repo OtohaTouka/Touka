@@ -37,7 +37,7 @@ from memory_server.utils.no_follow import ZoneLinkRefusedError
 from memory_server.utils.zone_paths import HandoffKind, ZoneSegmentError
 
 from src.services import destructive_ops
-from src.services.approval_flow import CARD_UNSHOWABLE
+from src.services.approval_flow import CARD_STALE, CARD_UNSHOWABLE
 from src.services.auto_reviewer import CODE_STOPPED
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
@@ -107,14 +107,25 @@ DENIED_BY_REVIEWER = "denied by the Auto reviewer"
 # 輪到 Auto 審查時這一輪已按停止或已結束（ADR-0354）：不問人、不跑
 STOPPED_BEFORE_REVIEW = "not run: this turn was stopped or has ended before the review"
 # 準備、等人核准、執行中或剛跑完時這一輪停止或結束了（ADR-0318 2026-12-16 修訂）：不送審
-STOPPED_BEFORE_FINISH = "this turn was stopped or has ended before the verification finished"
+STOPPED_BEFORE_FINISH = (
+    "this turn was stopped or has ended, or the project, the soul or the account it works for "
+    "changed"
+)
 NO_ISOLATED_ENVIRONMENT = "requires an isolated execution environment, but none is available"
 AGENT_BUSY = "not run: this agent is being reset or deleted"  # ADR-0293 R11
 CARD_UNSHOWABLE_COMMAND = (  # ADR-0346：人在場，但卡片畫不出 shell 的讀法，沒有問人
     "the approval card cannot show this command the way the shell reads it"
 )
+CARD_STALE_COMMAND = (  # C4：人按了核准，但等卡期間專案、隔離或政策變了，什麼都沒執行
+    "the project, the isolation or the policy changed while the card was waiting, so the "
+    "approval no longer matches what the card showed"
+)
 # 審批卡的結果（核准以外）對到的理由；其他（逾時、佇列滿、取消）都是沒等到人的決定
-_VERDICT_REASONS = {"rejected": REJECTED_BY_HUMAN, CARD_UNSHOWABLE: CARD_UNSHOWABLE_COMMAND}
+_VERDICT_REASONS = {
+    "rejected": REJECTED_BY_HUMAN,
+    CARD_UNSHOWABLE: CARD_UNSHOWABLE_COMMAND,
+    CARD_STALE: CARD_STALE_COMMAND,
+}
 
 # no-op 假考卷：整條等於／或以這些前綴開頭（正規化小寫後比對）。
 _NOOP_EXACT = frozenset({"true", ":", "exit 0"})
@@ -142,6 +153,38 @@ def _noop_reason(cmd: str) -> str | None:
     return None
 
 
+# 要問人的政策結果；ALLOW 直接放行，其他（DENY、未知）一律拒絕
+_ASKS_HUMAN = frozenset({"CONFIRM", "HUMAN_ONLY", "REVIEW"})
+
+
+def _denied_by_policy(strategy: str | None) -> str:
+    return f"denied by command policy ({strategy or 'unknown'})"
+
+
+async def _command_strategy(
+    cmd: str, identity: AgentIdentity, project_root: Path | None, level: str, *, attended: bool
+) -> str | None:
+    """這條指令現在的政策結果；專用空間拒絕時是 ``NO_ISOLATED_ENVIRONMENT``."""
+    decision = await command_decision(identity, project_root, attended=attended)
+    if decision.refused:
+        return NO_ISOLATED_ENVIRONMENT
+    return permission_service.classify_command(cmd, identity, level, isolation=decision.level)
+
+
+def _voided(now: str | None, asked: str) -> str | None:
+    """人核准之後重判（C4）：比問人時嚴就回不執行的理由；沒變嚴回 None."""
+    if now == NO_ISOLATED_ENVIRONMENT:
+        return now
+    if now == "HUMAN_ONLY" and asked != now:
+        return CARD_STALE_COMMAND
+    return None if now == "ALLOW" or now in _ASKS_HUMAN else _denied_by_policy(now)
+
+
+def _not_attended() -> bool:
+    """``still_attended`` 沒給時：當成沒人在場（ADR-0366；讀不到就不放寬）。"""
+    return False
+
+
 def policy_command_gate(
     identity: AgentIdentity,
     *,
@@ -149,6 +192,8 @@ def policy_command_gate(
     approver: CommandApprover | None = None,
     reviewer: CommandReviewer | None = None,
     project_root: Path | None = None,
+    still_attended: Callable[[], bool] = _not_attended,
+    mode: Callable[[], str] | None = None,
 ) -> CommandGate:
     """verification_cmd 的政策閘：與 ``execute_command`` 相同的終端指令政策.
 
@@ -160,16 +205,22 @@ def policy_command_gate(
     問人時卡上帶審查員轉人的理由；HUMAN_ONLY 的卡標「只有人能核准」。分類用這條指令有看
     專案的隔離層級（``project_root`` 只來自 session），不用全域預設；有 approver 才算有人在場。
     專用空間的專案被拒絕（ADR-0332）時回 ``NO_ISOLATED_ENVIRONMENT``，不問人。
+    在場與模式每一條指令重算（ADR-0366）：``still_attended`` 不成立時當成沒有 approver（沒給＝
+    沒人在場，忘了傳不會放寬）；``mode`` 給降級後封頂的模式，沒給用 ``auth_level``。審查員用
+    在場的標準放行、放行時已降級的，照沒人在場收掉（和執行器的終端一樣）。
+    人核准之後再判一次（C4，ADR-0370）：等卡期間黑名單可能重新載入過，變成拒絕或新
+    變成「只有人能核准」就不執行；只看變嚴。
     """
-    attended = approver is not None
+
+    async def _judge(cmd: str, attended: bool) -> str | None:
+        level = mode() if mode is not None else auth_level
+        return await _command_strategy(cmd, identity, project_root, level, attended=attended)
 
     async def _gate(cmd: str) -> str | None:
-        decision = await command_decision(identity, project_root, attended=attended)
-        if decision.refused:
-            return NO_ISOLATED_ENVIRONMENT
-        strategy = permission_service.classify_command(
-            cmd, identity, auth_level, isolation=decision.level
-        )
+        attended = approver is not None and still_attended()
+        strategy = await _judge(cmd, attended)
+        if strategy == NO_ISOLATED_ENVIRONMENT:
+            return strategy
         if strategy == "ALLOW":
             return None
         review_reason: str | None = None
@@ -177,7 +228,8 @@ def policy_command_gate(
         if strategy == "REVIEW" and reviewer is not None:
             outcome = await reviewer(cmd)
             if outcome.verdict == "allow":
-                return None
+                # 審查員想的時候到了 1 小時：在場的標準不再適用（ADR-0366）
+                return AWAITING_HUMAN_APPROVAL if attended and not still_attended() else None
             if outcome.verdict == "deny":
                 return DENIED_BY_REVIEWER
             if outcome.code == CODE_STOPPED:
@@ -186,8 +238,8 @@ def policy_command_gate(
             review_code = outcome.code
         # HUMAN_ONLY（硬地板，ADR-0246）同樣逐條問人；approver 只能是人類審批卡，
         # 審查員核准（U2c-3）不得滿足 HUMAN_ONLY（HUMAN_ONLY 根本不送審）。
-        if strategy in ("CONFIRM", "HUMAN_ONLY", "REVIEW"):
-            if approver is None:
+        if strategy in _ASKS_HUMAN:
+            if approver is None or not attended:
                 return AWAITING_HUMAN_APPROVAL
             verdict = await approver(
                 cmd,
@@ -196,11 +248,13 @@ def policy_command_gate(
                 review_code=review_code,
             )
             if verdict == "approved":
+                if (voided := _voided(await _judge(cmd, still_attended()), strategy)) is not None:
+                    return voided
                 if review_reason is not None and reviewer is not None:
                     reviewer.human_approved()  # 審查員轉人的卡被人核准：連續次數歸零（ADR-0354）
                 return None
             return _VERDICT_REASONS.get(verdict, NO_HUMAN_DECISION)
-        return f"denied by command policy ({strategy or 'unknown'})"
+        return _denied_by_policy(strategy)
 
     return _gate
 
@@ -216,6 +270,7 @@ async def _run_cmd(
     consent: ConsentTaker | None = None,
     session_id: str | None = None,
     stopped: Callable[[], bool] = lambda: False,
+    still_attended: Callable[[], bool] = _not_attended,
 ) -> CmdResult:
     """執行一條 verification_cmd（與 terminal 同一套執行邊界，經 ExecutionBroker）.
 
@@ -250,8 +305,9 @@ async def _run_cmd(
     with resource_manager.zone_handoff(artifact_root, kind) as cwd:
         try:
             grant = consent(cmd) if consent is not None else None
-            # review_loop 只在有人能回卡時給 consent：有它＝這次有人在場（ADR-0332）
-            attended = consent is not None
+            # review_loop 只在有人能回卡時給 consent：有它＝這次有人在場（ADR-0332）；
+            # 在場在執行當下重算（ADR-0366）
+            attended = consent is not None and still_attended()
             scope = (
                 None
                 if identity is None
@@ -334,6 +390,7 @@ async def collect_evidence(
     consent: ConsentTaker | None = None,
     session_id: str | None = None,
     stopped: Callable[[], bool] = lambda: False,
+    still_attended: Callable[[], bool] = _not_attended,
 ) -> EvidenceBundle:
     """對一個 task 做全部客觀蒐證，回 EvidenceBundle（非阻塞、確定性）.
 
@@ -354,6 +411,7 @@ async def collect_evidence(
             consent=consent,
             session_id=session_id,
             stopped=stopped,
+            still_attended=still_attended,
         )
         if stopped():
             result = CmdResult(cmd=verification_cmd, rejected_reason=STOPPED_BEFORE_FINISH)

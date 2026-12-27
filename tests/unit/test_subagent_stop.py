@@ -292,7 +292,9 @@ def test_dispatch_tools_are_tied_to_the_turn():
 async def test_a_subagent_loop_takes_all_its_tools_down_with_it(subagent_run, cancelled):
     """子代理的迴圈被收掉時，它還在跑的工具一起取消；主代理只收綁在這一輪的工具。"""
     task = asyncio.create_task(asyncio.sleep(3600))
-    react_core._cancel_turn_bound_tools([("c1", "research", task, False)], everything=subagent_run)
+    react_core._cancel_turn_bound_tools(
+        [("c1", "research", task, False)], {"subagent_run": subagent_run}
+    )
     await asyncio.sleep(0)
     assert task.cancelled() is cancelled
     task.cancel()

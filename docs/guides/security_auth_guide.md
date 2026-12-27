@@ -13,7 +13,8 @@
 - **機制**: 使用者密碼經過 `SHA256 -> Bcrypt` 雙重雜湊處理。
 - **令牌**: 成功後回傳 `access_token` (短期) 與 `refresh_token` (長期，存於 HttpOnly Cookie)。
 - **Cookie Secure 旗標 (H1) ⭐**：Cookie 的 `secure` 旗標由環境變數 `SECURE_COOKIES` 控制，生產環境（HTTPS）必須設為 `True`。
-- **速率限制 (H2) ⭐**：採 IP 滑動視窗（10 次/15 分），超限回 HTTP 429。成功登入後計數歸零。
+- **登入次數 (H2、ADR-0380) ⭐**：同一個來源對同一個信箱 15 分鐘 10 次，打對只清自己這一格；同一個來源全部加起來 15 分鐘 50 次，打對也算。滿了回 HTTP 429。先記次數再驗密碼，密碼在專用的執行緒上算，不會讓別人的對話停住。
+- **續期次數 (ADR-0380)**：照登入的那一處算，15 分鐘 100 次，和別人用不用同一個網路無關。
 - **Token Rotation (H6) ⭐**：每次呼叫 `/auth/refresh` 同時簽發新 access + 新 refresh token，舊 token 立即失效。
 
 ### 1.2 本地動態握手 (LDH - Local Dynamic Handshake)
@@ -42,11 +43,13 @@ LDH 只服務「系統尚未被人類認領」的首裝窗口：
     - `verify_token`（中央 Bearer 閘）：停權→token 立即失效（回 `None`）。
     - `get_current_user`（舊閘）：停權→拒絕。
     - `refresh_access_token`：停權→不換發、且不誤觸 replay 撤銷。
+- **帳號刪掉也一樣（ADR-0380）**：登入卡馬上失效，不會被當成代理人的卡；同一個信箱重新建帳號，舊卡也不會復活。
 - **效果**：停權後既有 access/refresh token 一併失效；停權與解除停權都撤銷全部登入並設水位，解除後要重新登入，之前的卡不會復活（ADR-0334 修訂）。修復前 `status` 欄位形同虛設（無任何路徑讀取）。
 
 ### 1.5 自助改密碼 (DA25) ⭐
 - **端點**：`POST /v1/auth/change-password`（`get_current_user`，僅能改自己）。
 - **流程**：驗當前密碼 → 設新密碼（`Field(min_length=8)`）→ 清 `is_temp_password` → 撤銷 refresh token（強制重新登入）→ 刪除 bootstrap 一次性密碼檔。
+- **次數（ADR-0380）**：和清除／匯出我的資料、重置、改靈魂、刪靈魂、還原、匯入設定、下載備份共用。同一處登入 15 分鐘內連錯 10 次，或共 50 次，就先不驗、回 429；登出再登入就能馬上繼續。
 - **動機**：修復前臨時/一般密碼使用者**無自助改密通道**（`is_temp_password` 憑證可無限期沿用），且 `update_user_profile` 不處理密碼。
 
 ---
@@ -95,8 +98,8 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 | 模式 | 說明 | 決策邏輯 |
 | :--- | :--- | :--- |
 | **Manual** | 人工確認 | 唯讀類工具直接放行，其餘工具與指令都要使用者確認 (`CONFIRM`)。 |
-| **Auto** | 審查員把關 | 唯讀與 safe 類放行；終端與高風險工具先交審查員（`REVIEW`），轉人或失敗時問人，無人在場拒絕；F5、F6 與動態 shell 寫法只有人能核准。 |
-| **YOLO** | 全自動執行 | 除核心黑名單 (`critical_blacklist`) 與底線外，其餘操作皆自動執行。 |
+| **Auto** | 審查員把關 | 唯讀與 safe 類放行；終端與高風險工具先交審查員（`REVIEW`；例外：執行器裡、有人在場的網頁那一輪，整條只看不改的指令直接跑，ADR-0371），轉人或失敗時問人，無人在場拒絕；F5、F6 與動態 shell 寫法只有人能核准（執行器裡、有人在場的網頁那一輪，看得懂的動態 shell 改交審查員，ADR-0375）。主人離開前開了離開許可時，許可的專案裡、執行器中的終端指令在主人不在時也逐條交審查員，放行才跑，看得懂的動態 shell 也算（ADR-0374）。 |
+| **YOLO** | 全自動執行 | 除核心黑名單 (`critical_blacklist`) 與底線外，其餘操作皆自動執行。用 `;`、`&&`、`\|` 這類串在一起的終端指令不自動跑；例外：執行器裡、有人在場的網頁那一輪，整條只看不改的（ADR-0371），以及和一句一句分開下一樣的（ADR-0379）直接跑。 |
 
 三種模式都受程式常數底線約束：刪改 Touka 資料、讀金鑰、改權限設定、改原始碼、系統破壞（F1–F4、F7），以及終端裡的推送、開 PR 與改 git 紀錄、分支或設定（F8，ADR-0341）只有人能核准（`HUMAN_ONLY`），設定檔關不掉（禁令 64，ADR-0246）。舊值讀取時對照：`ReadOnly`、`SafeAuto` 當 `Manual`，`FullYOLO` 當 `YOLO`。無痕對話一律 `Manual`。
 
@@ -139,8 +142,10 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 | 守衛模組 | 對應弱點 | 用途 |
 |---------|---------|------|
 | [`utils/csrf_guard.py`](../../ToukaProxy/src/utils/csrf_guard.py) `verify_origin()` | M1 | 終端機審核端點的 CSRF Origin 標頭白名單驗證 |
-| [`utils/rate_limiter.py`](../../ToukaProxy/src/utils/rate_limiter.py) `RateLimiter` | H2 | `/auth/login` IP 滑動視窗速率限制 |
-| `tools/terminal.py` `_classify_command_strategy()` | C5 | Shell metachar 偵測；ALLOW 遇串接字元升級為 CONFIRM（三種模式下只在 YOLO 碰得到） |
+| [`utils/rate_limiter.py`](../../ToukaProxy/src/utils/rate_limiter.py) `RateLimiter`、`take()` | H2 | 登入、註冊、續期與重打密碼的次數（ADR-0380） |
+| [`utils/client_source.py`](../../ToukaProxy/src/utils/client_source.py) `client_source()` | H2 | 登入與註冊的次數照哪個來源算 |
+| [`services/password_work.py`](../../ToukaProxy/src/services/password_work.py) `confirm_password()` | 大審查第 5 批 | 再打一次密碼的唯一入口：共用的次數上限，驗完重讀帳號 |
+| `tools/terminal.py` `_classify_command_strategy()` | C5 | Shell metachar 偵測；ALLOW 遇串接字元升級為 CONFIRM（三種模式下只在 YOLO 碰得到；執行器裡、可放寬的一輪，整條只看不改的，與和一句一句分開下一樣的串接不升級，ADR-0371、0379） |
 | `tools/builtin/evolution.py` `_build_jail_code()` | C6 | 演化沙箱動態程式碼用 `json.dumps()` 轉義 |
 | `services/sns_gateway.py` `_warn_if_unverified()` + `_guard_content_length()` | C7, M3 | SNS event 來源驗證 + 內容長度上限 |
 | `routers/mcp.py` `MCPServerItem.command` validator | M4 | MCP config 反序列化拒絕 shell 注入字元 |
@@ -164,9 +169,8 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 |---------|------|-------------|---------|
 | `get_verified_identity()` | 有效 token（無效回 401） | `AUTH_INVALID_TOKEN` | — |
 | `require_authenticated` | 已登入 | `AUTH_PERMISSION_DENIED` | `_require_authenticated` |
-| `require_privileged` | Owner／Debugger／admin | `AUTH_PERMISSION_DENIED` | `_require_mcp_role`、`_require_editor_role`、`_require_models_mgmt`、`_require_connections_role` |
-| `require_owner_or_admin` | Owner／admin | `AUTH_PERMISSION_DENIED` | `_require_creation_role`、`_require_bots_role` |
-| `require_admin_authority` | admin | `AUTH_ADMIN_REQUIRED` | `require_admin`、`_require_admin_role`、`_require_config_role` |
+| `require_privileged` | admin（含代打）／Debugger | `AUTH_PERMISSION_DENIED` | `_require_mcp_role`、`_require_models_mgmt`、`_require_connections_role` |
+| `require_admin_authority` | admin | `AUTH_ADMIN_REQUIRED` | `require_admin`、`_require_admin_role`、`_require_config_role`、`_require_creation_role`、`_require_bots_role` |
 | `require_admin_human` | 人類 admin（不含代打） | `AUTH_ADMIN_REQUIRED` | MCP OAuth 管理、Hook 設定、本機小幫手、舊的終端核准與事件串流（`/terminal/*`）等 |
 | `verify_heartbeat_token()` | service JWT 或 HEARTBEAT_TOKEN | — | `/heartbeat/awaken` |
 

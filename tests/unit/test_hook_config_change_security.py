@@ -52,14 +52,15 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "proxy.proxy_anthropic_messages", "proxy.proxy_chat_completions",
         "chat_upload.upload_chat_file", "ui_sessions.set_home_session",
         "ui_sessions.save_session", "ui_sessions.downgrade_session_to_manual",
-        "ui_sessions.stop_session_tasks",
+        "ui_sessions.stop_session_tasks", "ui_sessions.stop_session_command",
         "ui_sessions.delete_session", "ui_sessions.export_legacy", "ui_sessions.save_project",
         "ui_sessions.delete_project", "project_rules.save_reviewer_rules",
         "review_grants.delete_review_grant",
         "avatar.put_avatar_source", "avatar.delete_avatar_source",
-        "ui_interjections.add_interjection",
+        "ui_interjections.add_interjection", "ui_continue.continue_interrupted_turn",
         "ui_interjections.retract_interjection", "feedback.submit_feedback",
         "stats.trigger_legacy_sync",
+        "waiting_list.clear_waiting_items",  # 清掉看過的「等你回來」（ADR-0374）
     },
     "本人驗證（帳號自己的驗證方式與單次票，不是系統設定，ADR-0352 PR 2a 掛上）": {
         "step_up.step_up_totp_begin", "step_up.step_up_totp_confirm", "step_up.step_up_verify",
@@ -72,6 +73,9 @@ _NOT_SETTINGS: dict[str, set[str]] = {
     },
     "審批、回答與派工回呼（一次性的動作）": {
         "ask_user.submit_answer", "terminal.approve_command", "terminal.reject_command",
+        "ui_interjections.confirm_presence", "ui_interjections.leave_for_now",
+        # 離開許可（ADR-0374）：一段對話的一次性許可，不是設定
+        "away_permit.open_away_permit", "away_permit.end_away_permit",
         "tools_approval.approve_tool_call", "tools_approval.reject_tool_call",
         "tools_approval.cancel_tool_interaction", "dispatch_callback.receive_dispatch_callback",
     },
@@ -95,6 +99,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "local_bridge.create_pairing", "local_bridge.delete_pairing", "local_bridge.poll",
         "local_bridge.confirm_job", "local_bridge.submit_result",
         "local_bridge.report_folders",  # 小幫手回報開放名單，只放記憶體（ADR-0330）
+        "local_bridge.report_runs",  # 小幫手回報租約與程式，只放記憶體、只給人看（ADR-0353 PR 7a）
         "local_bridge.hello",  # 送權杖之前確認對方是 Touka，不改任何狀態（協議第 5 版）
     },
     "請小幫手開放資料夾（人在小幫手視窗核准，改的是小幫手的名單，不是 Touka 設定，ADR-0320）": {
@@ -103,6 +108,11 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "local_bridge.revoke_folder",
         # 要小幫手結束租約：只能縮小，狀態在小幫手，不是 Touka 設定（協議第 5 版）
         "local_bridge.end_lease",
+        # 停掉一個程式：只能縮小，停的是小幫手那邊的程式（ADR-0353 PR 7a）
+        "local_bridge.stop_run",
+    },
+    "電腦上的資料夾給哪些靈魂用（和配對放在一起、綁配對的人，不在設定檔，ADR-0376）": {
+        "local_bridge.add_folder_souls", "local_bridge.remove_folder_souls",
     },
     "開發者通道（暫時功能；開關與憑證是通道狀態、不在設定檔，回報與公告是通道資料，ADR-0335）": {
         "dev_channel.set_switch", "dev_channel.create_credential",
@@ -274,9 +284,7 @@ async def test_a_settings_import_preview_fires_nothing(hooks, monkeypatch):
 async def test_a_hub_entry_that_could_not_be_installed_fires_nothing(hooks, monkeypatch):
     hub = MagicMock(install=AsyncMock(return_value={"status": "invalid_entry", "hub_id": "x"}))
     monkeypatch.setattr(mcp_router, "MCPHubService", lambda **_kwargs: hub)
-    response = await mcp_router.install_mcp_from_hub(
-        MagicMock(hub_id="x", env_vars={}), MagicMock(is_owner_or_admin=lambda: True)
-    )
+    response = await mcp_router.install_mcp_from_hub(MagicMock(hub_id="x", env_vars={}), _ADMIN)
     assert response.status_code == 422
     await asyncio.sleep(0.05)
     assert hooks.http.calls == []

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,9 @@ logger = logging.getLogger(__name__)
 
 TOP_LEVEL = "top level"
 """最外層就不對時的位置。"""
+MAX_PAGE_DEPTH = 64
+"""設定頁送得出去的最大巢狀層數；真的設定只有幾層。"""
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")  # 半個字元：轉不成 UTF-8，回應送不出去
 
 
 class BadShapeError(ValueError):
@@ -53,11 +57,15 @@ def first_problem(error: ValidationError) -> tuple[str, str]:
     return place(found["loc"]), found["type"]
 
 
+def _label(path: Path | str) -> str:
+    """紀錄裡怎麼稱呼一個檔：帶上一層資料夾，才看得出是哪一個靈魂或模型的 ``config.json``."""
+    return "/".join(Path(path).parts[-2:])
+
+
 def unreadable(path: Path | str, where: str) -> ToukaException:
     """固定的「這個檔的內容讀不懂」錯誤."""
-    name = Path(path).name
-    logger.warning("AUDIT: %s cannot be understood (%s); refusing to rewrite it", name, where)
-    return ToukaException(ErrorCode.CONFIG_UNREADABLE, file=name, where=where)
+    logger.warning("AUDIT: %s cannot be understood (%s)", _label(path), where)
+    return ToukaException(ErrorCode.CONFIG_UNREADABLE, file=Path(path).name, where=where)
 
 
 def read_for_update(
@@ -71,8 +79,7 @@ def read_for_update(
     except UnicodeDecodeError:
         raise unreadable(path, TOP_LEVEL) from None
     except OSError as exc:
-        name = Path(path).name
-        logger.warning("AUDIT: %s exists but cannot be read; refusing to rewrite it", name)
+        logger.warning("AUDIT: %s exists but cannot be read; leaving it alone", _label(path))
         raise ToukaException(ErrorCode.PERSISTENCE_ERROR) from exc
     try:
         document = json.loads(text)
@@ -88,6 +95,49 @@ def read_for_update(
         except BadShapeError as exc:
             raise unreadable(path, exc.where) from None
     return document
+
+
+def set_aside(path: Path | str) -> None:
+    """要重建之前，先把壞掉的檔留成 ``<檔名>.bak``."""
+    broken = Path(path)
+    resource_manager.copy_file(broken, broken.with_name(f"{broken.name}.bak"))
+
+
+def read_or_start_over(path: Path | str) -> dict[str, Any]:
+    """給壞了也要能繼續用的檔：內容讀不懂時先留 ``.bak`` 再從空的開始；暫時讀不到照樣丟例外."""
+    try:
+        return read_for_update(path)
+    except ToukaException as exc:
+        if exc.code is not ErrorCode.CONFIG_UNREADABLE:
+            raise
+        set_aside(path)
+        return {}
+
+
+def read_for_page(path: Path | str) -> tuple[dict[str, Any], str | None]:
+    """設定頁用：內容，和讀不出來的原因（靈魂與自訂模型共用）.
+
+    ``broken``：內容壞了，頁面提醒後存檔就重建。``locked``：暫時打不開，檔案可能好好的，不給存。
+    """
+    try:
+        document = read_for_update(path)
+    except ToukaException as exc:
+        return {}, "broken" if exc.code is ErrorCode.CONFIG_UNREADABLE else "locked"
+    if _too_deep(document) or _LONE_SURROGATE.search(json.dumps(document, ensure_ascii=False)):
+        logger.warning("AUDIT: %s cannot be sent to the page", _label(path))
+        return {}, "broken"
+    return document, None
+
+
+def _too_deep(document: dict[str, Any]) -> bool:
+    """巢狀深到回應轉不成 JSON：一份太深，整份清單都會送不出去."""
+    level: list[Any] = [document]
+    for _ in range(MAX_PAGE_DEPTH):
+        inner = (item.values() if isinstance(item, dict) else item for item in level)
+        level = [child for items in inner for child in items if isinstance(child, dict | list)]
+        if not level:
+            return False
+    return True
 
 
 def require_any_key(document: dict[str, Any], keys: Sequence[str]) -> None:

@@ -62,7 +62,7 @@ def run_guard(project_root: Path | None = None) -> tuple[bool, str]:
 
     result = subprocess.run(
         [
-            "ruff", "check", *targets,
+            "ruff", "check", "--no-cache", *targets,
             "--select", BANNED_API_RULE,
             "--config", str(RUFF_CONFIG),
             "--output-format", "concise",

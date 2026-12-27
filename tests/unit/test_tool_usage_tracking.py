@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -123,6 +123,7 @@ def test_blocked_call_is_not_reported_as_a_hallucination():
 class _Decision:
     effect: str
     reason: str = "test"
+    metadata: dict = field(default_factory=dict)  # 和 PolicyDecision 同形（執行器會讀）
 
 
 @pytest.fixture

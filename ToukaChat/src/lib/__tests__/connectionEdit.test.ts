@@ -6,7 +6,7 @@
  * 勾「更換金鑰」（changeKey=true）才採用 draft 的新值。
  */
 import { describe, it, expect } from 'vitest';
-import { applyConnectionEdit, type ConnectionDraft } from '../connectionEdit';
+import { applyConnectionEdit, sameDestination, type ConnectionDraft } from '../connectionEdit';
 import type { Connection } from '../types';
 
 const base: Connection = {
@@ -26,6 +26,39 @@ const draft: ConnectionDraft = {
   protocol: 'anthropic',
   apiKey: 'secret-new-key',
 };
+
+describe('sameDestination（要不要先提醒重填金鑰）', () => {
+  it.each([
+    ['https://a.test/v1', 'https://a.test/v1/'],
+    ['https://a.test', 'https://a.test/'],
+    ['https://A.Test/v1', 'HTTPS://a.test/v1'],
+    ['https://a.test:443/v1', 'https://a.test/v1'],
+    ['http://a.test:80', 'http://a.test'],
+    ['  https://a.test/v1 ', 'https://a.test/v1'],
+    ['https://user:pw@a.test/v1', 'https://a.test/v1'],
+    ['看不懂的網址', '看不懂的網址'],
+    ['', undefined],
+    [null, ''],
+  ])('%s 和 %s 相同', (a, b) => {
+    expect(sameDestination(a, b)).toBe(true);
+    expect(sameDestination(b, a)).toBe(true);
+  });
+
+  it.each([
+    ['https://a.test/v1', 'http://a.test/v1'],
+    ['https://a.test/v1', 'https://b.test/v1'],
+    ['https://a.test/v1', 'https://a.test:8443/v1'],
+    ['https://a.test/v1', 'https://a.test/v2'],
+    ['https://a.test/v1', 'https://a.test/V1'],
+    ['https://a.test/v1', 'https://a.test/v1?x=1'],
+    ['https://a.test/v1', ''],
+    [undefined, 'https://a.test/v1'],
+    ['看不懂的網址', '另一個看不懂的'],
+  ])('%s 和 %s 不同', (a, b) => {
+    expect(sameDestination(a, b)).toBe(false);
+    expect(sameDestination(b, a)).toBe(false);
+  });
+});
 
 describe('applyConnectionEdit（編輯連線；金鑰保留邏輯 SSOT）', () => {
   it('changeKey=false → 保留既有金鑰（永不從表單覆寫）', () => {

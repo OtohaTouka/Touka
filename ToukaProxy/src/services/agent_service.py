@@ -290,7 +290,7 @@ class AgentService:
         for c_id in custom_ids:
             temp_c_identity = AgentIdentity(agent_id=c_id, agent_role="System")
             _, config = custom_model_service.get_model_data(temp_c_identity)
-            if config and isinstance(config, dict):  # 一個寫壞，不能讓靈魂全部從清單消失
+            if config:
                 agents_map[c_id] = {
                     "id": c_id,
                     "name": config.get("name", c_id),
@@ -304,7 +304,8 @@ class AgentService:
         if models_data:
             try:
                 for model in models_data.get("models", []):
-                    m_id = model.get("id")
+                    # 一筆寫壞時編號是空的，下面都對不上；後面的照樣處理
+                    m_id = str(model.get("id") or "") if isinstance(model, dict) else ""
                     if m_id == "ToukaGroup":
                         agents_map[m_id] = {
                             "id": m_id,

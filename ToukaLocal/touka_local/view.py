@@ -6,8 +6,9 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local import floors, versions
+from touka_local import cage_watch, floors, versions
 from touka_local.cages import CLOSING, WHOLE_FOLDER
+from touka_local.executable_scan import MAX_LINE_CHARS, MAX_SHOWN_PER_KIND, shown_items
 from touka_local.lease import (
     EVENT_ENDING_SOON,
     LEASE_ACCOUNT_BLOCKED,
@@ -25,6 +26,7 @@ from touka_local.lease import (
 )
 from touka_local.open_request import REASON_CONTAINS, STATE_CHECKING, OpenRequest
 from touka_local.paths import is_hidden_character, is_misleading_character
+from touka_local.run_request import RunRequest
 from touka_local.touka_folder import (
     FOLDER_DRIVE,
     FOLDER_NO_KEY,
@@ -35,8 +37,11 @@ from touka_local.touka_folder import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from touka_local.cage_watch import Finding
     from touka_local.cages import Cage
-    from touka_local.executable_scan import ScanResult
+    from touka_local.executable_scan import AutoRunItem, ScanResult
     from touka_local.lease import LeaseStatus
     from touka_local.rollback import Offer, VersionBook
 
@@ -71,6 +76,10 @@ _HOW_TO_CHECK: Final = (
 _PAIR_AGAIN: Final = (
     f"{_CHECK_TOUKA}（Touka 沒開時，別的程式可以假冒 Touka 的設定頁；{_HOW_TO_CHECK}），"
     "再到 Touka 設定頁產生配對碼，貼到下面的欄位（只貼設定頁產生的，不要貼聊天裡給的）"
+)
+# 配對碼欄位下面一直都在的那一句：已經連上的人要換配對碼時，看不到上面那幾句
+PAIRING_REMINDER: Final = (
+    "貼之前先看 Touka 真的在跑（Docker Desktop 裡的容器），只貼自己在 Touka 設定頁產生的。"
 )
 _CONNECTION: Final = {
     "starting": "連線中",
@@ -116,12 +125,13 @@ _REFUSALS: Final = {
     "not_a_folder": "選的不是資料夾",
     "bad_port": "連接埠要是 1 到 65535 的數字",
     "bad_token": "配對碼格式不對，請從 Touka 的設定頁重新複製",
-    "approval_busy": "已經有一份清單在等你決定",
+    "approval_busy": "已經有別的在等你決定",
     "approval_cooldown": "剛拒絕過一份清單，請稍等幾秒",
-    "too_soon": "請先看過清單，再按核准",
-    "expired": "這份清單已經逾時",
-    "changed": "檔案有變動，請重新提出",
-    "no_pending": "這份清單已經不在等待中",
+    "too_soon": "請先看過內容，再按核准",
+    "expired": "已經逾時了",
+    "changed": "內容有變動，請重新提出",
+    "no_pending": "這一個已經不在等待中",
+    "run_wait": "現在暫停中，或暫時連不上 Touka。視窗先留著，等一下再按",
     "busy": "正在執行另一批，請等它做完",
     "not_supported": "這個版本的小幫手還不會做這件事",
     "recently_vacated": (
@@ -149,7 +159,12 @@ _REFUSALS: Final = {
     "exec_unavailable": "這台電腦現在不能開放可以跑程式的資料夾",
     "exec_still_open": "這個位置現在還可以跑程式，要先拿掉",
     "hard_link": "裡面有硬連結（或讀不到連結數），為了安全不能開放",
-    "too_many": "裡面的項目太多，請新建一個資料夾",
+    "too_many": "裡面的項目太多（上限 20 萬項），請先刪掉一些，或新建一個資料夾",
+    # 開放之前與定期檢查（ADR-0353 PR 4e）
+    "too_deep": "資料夾包得太深（上限 128 層）",
+    "too_much": "會自動執行的檔、名稱特別的或開放給別人的太多，列不完",
+    "too_big": "會自動執行的檔或 git 設定太大，看不完",
+    "too_slow": "看了 30 分鐘還沒看完：檔案太多、太大，或有程式占著不放",
     "cancelled": "已取消",
     "scan_changed": "檢查的時候裡面的東西變了，請再檢查一次",
     "records_readable": (
@@ -157,6 +172,10 @@ _REFUSALS: Final = {
     ),
     "not_real_place": "這個路徑不是資料夾實際所在的位置（例如 subst 的磁碟代號），請改選實際位置",
     "exists": "已經有同名的檔案或資料夾",
+    "python_copy": (
+        "Python 放不進去：磁碟滿了、讀不到，或裡面有上次沒放完的 touka-python 暫存資料夾"
+        "（刪掉它再試）"
+    ),
     "mkdir_failed": "建不了這個資料夾（可能沒有權限）",
     "open_failed": "小幫手現在開不了新的工作，沒有開放，細節在紀錄檔",
     # 籠子與資料夾的權限（ADR-0353 PR 4b）
@@ -167,11 +186,9 @@ _REFUSALS: Final = {
     "in_use": "有程式正開著裡面的檔案，請先關掉那個程式",
     "folder_busy": "設權限的時候裡面的東西又變了，請先關掉正在用這個資料夾的程式",
     "list_changed": "這段時間開放名單變了（例如在 Touka 拿掉了）",
-    "already_executable": (
-        "這個資料夾已經開放成可以跑程式，不用再開一次；寫「暫停」的話，先看小幫手連上 Touka 沒有"
-    ),
+    "already_executable": "這個資料夾已經開放成可以跑程式，不用再開一次",
     "cage_busy": "這個位置（含上層與裡面）正在開放，或拿掉之後還沒整理完，請等它做完",
-    "cage_failed": "Windows 建不了籠子，或改不了權限，細節在紀錄檔",
+    "cage_failed": "Windows 建不了隔離環境，或改不了權限，細節在紀錄檔",
     "cage_not_stopped": (
         "這個資料夾裡上次的程式還沒停乾淨，等一下再試；一直這樣就登出 Windows 再登入"
     ),
@@ -249,6 +266,11 @@ _OPEN_PAUSED: Final = (
     "從 Touka 送來的開放請求連續 3 次沒有核准，暫停接收，約 {minutes} 分鐘後恢復。"
     "可以按「現在恢復」，或按「結束小幫手」再重新開啟。"
 )
+_ASKS_PAUSED: Final = (
+    "上次核准之後，要你按的清單或指令有 3 次還沒按就被收掉（指令被你拒絕也算），"
+    "暫停跳視窗，約 {minutes} 分鐘後恢復；照模式核准的照做。"
+    "可以按「現在恢復」。"
+)
 # 主視窗常駐的說明：按 × 收起來還是縮到工作列，看叫不叫得出來
 _CLOSE_HINT_HIDE: Final = (
     "按右上角 × 只會收起來，小幫手會在背景繼續服務；要完全結束請按「結束小幫手」。"
@@ -310,17 +332,26 @@ EXEC_SCAN_TITLE: Final = "開放成可以跑程式之前，先看看裡面有什
 EXEC_SCAN_TITLE_PLAIN: Final = "開放之前，先看看裡面有什麼"
 EXEC_CONFIRM_LABEL: Final = "確認開放成可以跑程式"
 EXEC_STOPPING: Final = "正在停下來…"
+STILL_TIDYING: Final = "還沒整理完"
 EXEC_RESTORE_HINT: Final = (
     "要讓權限變回和上一層一樣，照 README「可以跑程式的資料夾」的步驟做；裡面有硬連結的話要先刪掉。"
 )
 EXEC_INTERRUPTED: Final = f"上次有資料夾開放到一半就結束了，沒有開放。{EXEC_RESTORE_HINT}"
 EXEC_LEFT_TITLE: Final = "知道了就把這一列拿掉嗎？"
-EXEC_LEFT_NOTICE: Final = "拿掉的資料夾有東西要你看一下。在名單上選那一列按「拿掉」，看是哪些。"
+EXEC_LEFT_NOTICE: Final = (
+    "停用或拿掉的資料夾有東西要你看一下。在名單上選名稱空白的那一列按「拿掉」，看是哪些。"
+)
 EXEC_CLOSE_WARNING: Final = "有資料夾正在開放：現在結束就不會開放，已經改的權限不會改回去。"
+STARTER_ASK: Final = (
+    "要順便放一份 Python 到這個資料夾嗎？\n\n"
+    "放了，靈魂才能在裡面跑 Python、裝套件（放在 touka-python 裡，檔案不少，要等一下）。"
+    "裡面已經有能用的程式就不用。沒有開成的話會拿掉。"
+)
+STARTER_TIDYING: Final = "上一次放進去的 Python 還在收拾，等幾秒再試。"
+STARTER_LEAVING: Final = "正在拿掉放進去的 Python，拿掉就結束……"
+STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
 EXEC_NAME_LABEL: Final = "新資料夾的名稱："
-# 每一類最多列出這麼多筆，其他寫「另有 N 筆」
-MAX_SHOWN_PER_KIND: Final = 200
 _EXEC_KINDS: Final = (
     (
         "auto_run",
@@ -333,8 +364,8 @@ _EXEC_KINDS: Final = (
     ("odd_names", "名稱有看不見或容易看錯的字元的（顯示成 ⍰）"),
 )
 EXEC_CONFIRM_RULES: Final = (
-    "按確認之後，這個資料夾只有你、系統和籠子能用；拿掉之後也不會自動改回原本的權限。\n"
-    "開放之後請照這幾點做，籠子擋得住籠子裡的程式，擋不住你自己去執行它寫的檔案：\n"
+    "按確認之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
+    "開放之後請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
     "・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；"
     "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
     "・不要用 VS Code 的信任模式打開這個資料夾；"
@@ -354,31 +385,66 @@ def _listed(values: list[str]) -> list[str]:
     return shown
 
 
+def _auto_run_lines(items: Iterable[AutoRunItem]) -> list[str]:
+    """會自動執行的檔，與 git 設定裡不常見的行；內容是裡面的程式寫的。"""
+    lines = []
+    for item in items:
+        lines.append(f"  {_framed(item.rel, MAX_LINE_CHARS)}")
+        for text, beyond in item.lines:
+            mark = "（看不懂或看不到它指到哪裡，那裡變了不會提醒）" if beyond else ""
+            lines.append(f"      {_framed(text, MAX_LINE_CHARS)}{mark}")
+        if item.more:
+            lines.append(
+                f"      這份設定長得不正常，至少還有 {item.more:,} 行沒有列出來。"
+                "刪掉多的行，或拿掉這個資料夾。"
+            )
+    return lines or ["  沒有"]
+
+
 def exec_scan_text(scan: ScanResult) -> str:
     """走訪結果：資料夾、看過幾項，四類各自列出（每類最多 ``MAX_SHOWN_PER_KIND`` 筆）。"""
+    shown = shown_items(scan.auto_run)
+    auto_run = _auto_run_lines(shown)
+    if more := len(scan.auto_run) - len(shown):
+        auto_run.append(f"  …另有 {more:,} 筆沒有列出來")
     groups = {
-        "auto_run": [item.rel for item in scan.auto_run],
-        "secrets": list(scan.secrets),
-        "special_acl": list(scan.special_acl),
-        "odd_names": list(scan.odd_names),
+        "auto_run": auto_run,
+        "secrets": _listed(list(scan.secrets)),
+        "special_acl": _listed(list(scan.special_acl)),
+        "odd_names": _listed(list(scan.odd_names)),
     }
     lines = [f"資料夾：{display_safe(scan.path)}", f"已看過 {scan.entries_seen:,} 項。", ""]
     for key, heading in _EXEC_KINDS:
-        lines.append(f"{heading}：")
-        lines.extend(_listed(groups[key]))
-        lines.append("")
+        lines += [f"{heading}：", *groups[key], ""]
     return "\n".join(lines).rstrip("\n")
 
 
-def _framed(name: str) -> str:
+def _framed(name: str, limit: int = 80) -> str:
     """資料夾裡的名稱，可能是裡面的程式取的：框起來、太長的留頭尾，裡面的框線換掉。"""
-    return f"⟦{shortened(name).replace('⟧', _VISIBLE_MARK)}⟧"
+    return f"⟦{shortened(name, limit).replace('⟧', _VISIBLE_MARK)}⟧"
+
+
+def _reason(code: str, detail: str) -> str:
+    """原因，加上第一個遇到的相對路徑。"""
+    return refusal_text(code) + (f"（第一個遇到的是 {_framed(detail)}）" if detail else "")
 
 
 def scan_refused_text(code: str, detail: str) -> str:
-    """走訪或開放被拒絕：原因，加上第一個遇到的相對路徑。"""
-    where = f"（第一個遇到的是 {_framed(detail)}）" if detail else ""
-    return f"沒有開放：{refusal_text(code)}{where}"
+    """走訪或開放被拒絕。"""
+    return f"沒有開放：{_reason(code, detail)}"
+
+
+def starter_progress_text(count: int) -> str:
+    """正在把 Python 複製進去。"""
+    return f"正在放 Python：{count:,} 項。放完就檢查整個資料夾。"
+
+
+def starter_left_text(place: str) -> str:
+    """沒開成，放進去的 Python 卻拿不乾淨。"""
+    return (
+        "沒有開放，但放進去的 Python 沒有拿乾淨，或那個位置被換成了別的東西（可能是連結），"
+        f"小幫手沒有再動它。請先看清楚再處理；是連結的話只刪連結本身：{_framed(place)}"
+    )
 
 
 def opening_text(changed: int, where: str) -> str:
@@ -403,7 +469,7 @@ def exec_reopen_text(name: str) -> str:
 def cage_state_text(cage: Cage) -> str | None:
     """名單上多列的一行：拿掉之後還沒整理完，或有要人留意的；沒事就是 None。"""
     if cage.state == CLOSING:
-        return "還沒整理完"
+        return STILL_TIDYING
     if cage.left_count == WHOLE_FOLDER:
         return "沒有整理"
     return f"{cage.left_count:,} 項要看一下" if cage.left_count else None
@@ -427,8 +493,81 @@ def cage_left_text(cage: Cage) -> str:
         )
     return (
         f"{display_safe(cage.path)}\n{what}\n"
-        f"籠子已經作廢，但這台電腦別的帳號或 App 可能還碰得到。\n{EXEC_RESTORE_HINT}"
+        f"隔離環境已經作廢，但這台電腦別的帳號或 App 可能還碰得到。\n{EXEC_RESTORE_HINT}"
     )
+
+
+# --- 定期檢查（ADR-0353 PR 4e）---
+
+WATCH_TITLE: Final = "可以跑程式的資料夾：檢查結果"
+WATCH_LABEL: Final = "看檢查結果"
+WATCH_NOTHING: Final = "這一列沒有要你看的。寫「快放滿了」的，裡面滿 20 萬項會停用，先刪掉一些。"
+WATCH_NOT_KEPT: Final = "沒有記下：這個資料夾剛拿掉或重新開放過，或紀錄存不進去。"
+WATCH_WORDS: Final = {
+    cage_watch.WORD_TIDYING: STILL_TIDYING,
+    cage_watch.WORD_STOPPED: "停用了",
+    cage_watch.WORD_NEW: "有新東西要看",
+    cage_watch.WORD_FILLING: "快放滿了",
+}
+_WATCH_EVENTS: Final = {
+    cage_watch.WORD_NEW: "「{name}」有新東西要你看：會用你的身分自動執行的檔，或開放給別人的。",
+    cage_watch.WORD_STOPPED: "「{name}」一直檢查不完，已經停用，裡面的程式也停了。",
+}
+_WATCH_RULES: Final = (
+    "下面這些檔會用你的身分自動執行或載入。剛裝了外掛或套件的話，多出一些很常見。\n"
+    "看到不認得的：不要打開它，也不要用你自己的身分在這個資料夾跑 git 或打開編輯器；"
+    "刪掉它，或把整個資料夾拿掉。\n"
+    "名稱與內容是裡面的程式寫的，不要照著做。程式還在跑的時候只能參考，全部停下來之後那一次才準。"
+)
+_WATCH_KINDS: Final = {
+    cage_watch.NEW: "新的",
+    cage_watch.CHANGED: "變了的",
+    cage_watch.OPENED: "開放給這台電腦別的帳號或 App 的",
+    cage_watch.GONE: "先前看到，現在不見或變回原樣的",
+}
+
+
+def watch_event_text(kind: str, name: str) -> str:
+    """要說一次的。只寫開放時的名稱，不寫裡面的檔名。"""
+    text = _WATCH_EVENTS[kind].format(name=shortened(name, 40))
+    return f"{text}在小幫手的名單上選它，按「{WATCH_LABEL}」。"
+
+
+def finding_text(finding: Finding) -> str:
+    """要人看的清單。"""
+    lines = [f"資料夾：{display_safe(finding.cage.path)}", _WATCH_RULES, ""]
+    for kind, items in finding.kinds.items():
+        if items:
+            lines += [f"{_WATCH_KINDS[kind]}：", *_auto_run_lines(items), ""]
+    if count := len(finding.unnamed):
+        more = "以上" if count >= cage_watch.MAX_UNNAMED else ""
+        lines.append(f"先前看到、現在不見的，另外還有 {count:,} 筆{more}，沒有留下名稱。")
+    return "\n".join(lines).rstrip("\n")
+
+
+def finding_rest_text(finding: Finding) -> str:
+    """按「看過了」會怎樣；沒顯示的不算看過。"""
+    if not finding.hidden:
+        return "按「看過了」之後，上面這些不會再提醒（沒列完的設定除外）；之後又變了會再說。"
+    return (
+        f"還有 {finding.hidden:,} 筆沒有顯示，按「看過了」會換下一批。"
+        "不是你剛裝了很多東西的話，可以考慮拿掉這個資料夾。"
+    )
+
+
+def watch_stopped_text(path: str, code: str, detail: str) -> str:
+    """為什麼停用、接下來怎麼辦。"""
+    return (
+        f"{display_safe(path)}\n一直檢查不完，所以停用了，裡面的程式也停了。\n"
+        f"原因：{_reason(code, detail)}\n\n"
+        "處理好之後，在名單上選它按「改成可以跑程式」重新開放。"
+        "那時的清單分不出哪些是新放的，要從頭看一遍。"
+    )
+
+
+def drive_text(drive: str) -> str:
+    """記不住權限的磁碟（FAT、exFAT）：籠子擋不住。"""
+    return f"{drive} 記不住權限（隨身碟常這樣），靈魂的程式可能讀寫它。不想的話先拔掉，或收回租約。"
 
 
 def exec_progress_text(seen: int) -> str:
@@ -724,6 +863,7 @@ _TRAY_SHORT: Final = {
     "upgrade_needed": "版本對不上",
     "exposed": "為了安全已停止服務",
     "open_paused": "開放請求暫停中",
+    "asks_paused": "要你按的清單與指令暫停中",
     "records_unreadable": "有紀錄檔讀不懂",
     "touka_folder": "Touka 資料夾的權限要處理",
 }
@@ -736,6 +876,7 @@ _TRAY_ORDER: Final = (
     "upgrade_needed",
     "exposed",
     "open_paused",
+    "asks_paused",
     "records_unreadable",
     "touka_folder",
 )
@@ -774,12 +915,21 @@ def tray_notice(reasons: frozenset[str]) -> str:
 
 def open_paused_text(remaining_seconds: float) -> str:
     """開放請求停收中的提示。"""
-    minutes = max(1, int(-(-remaining_seconds // 60)))
-    return _OPEN_PAUSED.format(minutes=minutes)
+    return _OPEN_PAUSED.format(minutes=_minutes_left(remaining_seconds))
+
+
+def asks_paused_text(remaining_seconds: float) -> str:
+    """要人按的清單與指令停收中的提示。"""
+    return _ASKS_PAUSED.format(minutes=_minutes_left(remaining_seconds))
+
+
+def _minutes_left(seconds: float) -> int:
+    return max(1, int(-(-seconds // 60)))
 
 
 WINDOW_PLAN: Final = "plan"
 WINDOW_OPEN: Final = "open"
+WINDOW_RUN: Final = "run"
 
 
 def approval_window_kind(plan: Any) -> str | None:
@@ -789,7 +939,7 @@ def approval_window_kind(plan: Any) -> str | None:
     """
     if isinstance(plan, OpenRequest):
         return None if plan.state == STATE_CHECKING else WINDOW_OPEN
-    return WINDOW_PLAN
+    return WINDOW_RUN if isinstance(plan, RunRequest) else WINDOW_PLAN
 
 
 # --- 租約（ADR-0353 PR 3c-1、3c-2） ---
@@ -797,8 +947,9 @@ def approval_window_kind(plan: Any) -> str | None:
 LEASE_CONFIRM_TITLE: Final = "開始租約（7 天）"
 _LEASE_CONFIRM: Final = (
     "要開始 7 天的租約嗎？\n\n"
-    "開了之後，之後的版本會讓 Touka 在你開放成「可以跑程式」的資料夾裡跑程式，"
+    "開了之後，靈魂可以透過 Touka，在你開放成「可以跑程式」的資料夾裡跑程式，"
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
+    "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
     "・上網，包括把那個資料夾裡的東西傳出去\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
@@ -819,7 +970,9 @@ _LEASE_CONFIRM_VARIABLES: Final = (
 )
 _LEASE_CONFIRM_NO_NAMES: Final = "\n\n讀不到環境變數的名稱，請自己看一下裡面有沒有金鑰。"
 _LEASE_CONFIRM_NAME_CHARS: Final = 40
-_LEASE_CONFIRM_REPLACES: Final = "\n\n現在開著的租約會換成新的，重新算 7 天。"
+_LEASE_CONFIRM_REPLACES: Final = (
+    "\n\n現在開著的租約會換成新的，重新算 7 天。靈魂正在跑的程式會全部停掉，不會自己接著跑。"
+)
 _LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
@@ -828,9 +981,14 @@ _NOT_STOPPED: Final = (
     "{path} 裡的程式還沒停乾淨{names}。先不跑新的，也不能開租約。小幫手會一直再試；"
     "一直停不掉就登出 Windows 再登入，還是不行就重開機。"
 )
-LEASE_STOPPED_TEXT: Final = "已全部停止：租約收回了，靈魂的程式和正在做的這批也停下了。"
+LEASE_STOPPED_TEXT: Final = (
+    "租約收回了，已經叫靈魂的程式和正在做的這批停下。還沒停乾淨的，主視窗會寫。"
+)
 _LEASE_EVENTS: Final = {
-    EVENT_ENDING_SOON: "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」。",
+    EVENT_ENDING_SOON: (
+        "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」；"
+        "那時正在跑的程式也會停，先等它做完。"
+    ),
     REASON_EXPIRED: "租約到期了。",
     REASON_CLOCK: "電腦的時間被往回調過，為了安全租約已經結束。",
     REASON_TOUKA: "Touka 結束了租約。",
@@ -841,6 +999,7 @@ _LEASE_EVENTS: Final = {
     ),
 }
 _LEASE_NONE: Final = "租約：沒有。"
+_LEASE_HOW: Final = f"要開的話，在右下角小幫手圖示按右鍵選「{TRAY_LEASE_LABEL}」。"
 _LEASE_OPEN: Final = "租約：還剩 {left}"
 _LEASE_PAUSED: Final = "。暫停中：{reason}"
 _MINUTE: Final = 60
@@ -936,9 +1095,9 @@ def _time_left(seconds: int) -> str:
     return " ".join(f"{amount} {unit}" for amount, unit in parts if amount)
 
 
-def programs_text(running: int, unclean: list[tuple[str, tuple[str, ...]]]) -> str:
-    """靈魂的程式：正在跑幾個，與停不掉的在哪裡。沒有要說的是空的。"""
-    lines = [f"靈魂的程式正在跑：{running} 個。"] if running else []
+def programs_text(unclean: list[tuple[str, tuple[str, ...]]]) -> str:
+    """靈魂的程式停不掉的在哪裡。沒有要說的是空的。"""
+    lines = []
     for path, programs in unclean:
         # 名稱是籠子裡的程式自己取的：截短、框起來，才不會看起來像小幫手說的話
         names = "".join(f"「{shortened(name, _PROGRAM_NAME_CHARS)}」" for name in programs)
@@ -946,10 +1105,13 @@ def programs_text(running: int, unclean: list[tuple[str, tuple[str, ...]]]) -> s
     return "\n".join(lines)
 
 
-def lease_status_text(status: LeaseStatus | None) -> str:
-    """主視窗的租約列。只用剩下的時間，不換算成當地時鐘（小幫手載入不到時間的 SSOT）。"""
+def lease_status_text(status: LeaseStatus | None, *, broken: bool = False) -> str:
+    """主視窗的租約列。只用剩下的時間，不換算成當地時鐘（小幫手載入不到時間的 SSOT）。
+
+    ``broken`` 是租約檔有問題，這時開不了，不說在哪裡開。
+    """
     if status is None:
-        return _LEASE_NONE
+        return _LEASE_NONE if broken else _LEASE_NONE + _LEASE_HOW
     text = _LEASE_OPEN.format(left=_time_left(status.remaining))
     if not status.paused:
         return text

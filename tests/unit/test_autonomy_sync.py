@@ -32,7 +32,7 @@ def client(tmp_path, monkeypatch):
     autonomy_service.reload_all()
     
     # 模擬管理員身分認證
-    identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
+    identity = AgentIdentity.for_role(agent_id="sync-admin", role="admin", is_human=True)
     app.dependency_overrides[get_verified_identity] = lambda: identity
     
     with TestClient(app) as c:

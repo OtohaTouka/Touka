@@ -7,9 +7,10 @@
 """
 from __future__ import annotations
 
+import copy
 import sys
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -19,6 +20,7 @@ if str(PROXY_DIR) not in sys.path:
     sys.path.insert(0, str(PROXY_DIR))
 
 from src.models.identity import AgentIdentity  # noqa: E402
+from src.services.models import manager as manager_module  # noqa: E402
 from src.services.models.manager import ModelManager  # noqa: E402
 
 
@@ -58,3 +60,45 @@ def test_merge_models_absorbs_save_failure():
     assert any(m["id"] == "gpt-5" for m in mgr._models_cache), (
         "_merge_models 必須在 save 失敗後仍保留模型於記憶體"
     )
+
+
+# ── 存檔失敗時，正在用的清單也維持原樣（ADR-0361 修訂）──────────────────────────────
+
+_SOUL = {"id": "ToukaSoulKeep", "owned_by": "touka"}
+_CHANGES = {
+    "settings": lambda mgr: mgr.patch_model_settings(
+        AgentIdentity(agent_id="gpt-4o"), {"enabled": False, "temperature": 0.3}
+    ),
+    "delete": lambda mgr: mgr.delete_model(AgentIdentity(agent_id="gpt-4o")),
+    "register": lambda mgr: mgr.register_soul_model("New"),
+    "unregister": lambda mgr: mgr.unregister_soul_model("Keep"),
+}
+
+
+@pytest.mark.parametrize("change", _CHANGES)
+def test_a_change_that_cannot_be_saved_is_not_used_either(change):
+    """畫面說沒存成，重開之後也真的是舊的；中間這段時間不能已經照新的做."""
+    mgr = _make_manager([{"id": "gpt-4o", "owned_by": "openai", "enabled": True}, _SOUL])
+    before = copy.deepcopy(mgr._models_cache)
+    unregister = MagicMock(return_value=True)
+    with (
+        patch(
+            "src.services.models.manager.config_utils.save_config_json",
+            side_effect=OSError("disk full"),
+        ),
+        patch.object(manager_module.agent_service, "delete_agent_registration", unregister),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        _CHANGES[change](mgr)
+    assert mgr._models_cache == before
+    unregister.assert_not_called()
+
+
+@pytest.mark.parametrize("change", _CHANGES)
+def test_the_same_change_is_used_once_it_is_saved(change):
+    mgr = _make_manager([{"id": "gpt-4o", "owned_by": "openai", "enabled": True}, _SOUL])
+    before = copy.deepcopy(mgr._models_cache)
+    with patch("src.services.models.manager.config_utils.save_config_json") as save:
+        _CHANGES[change](mgr)
+    assert mgr._models_cache != before
+    assert save.call_args.args[1] == {"models": mgr._models_cache}

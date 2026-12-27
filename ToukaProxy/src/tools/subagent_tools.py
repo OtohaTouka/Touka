@@ -64,12 +64,23 @@ from src.services.dispatch_callback_store import get_callback_store
 from src.services.dispatchers.factory import get_stream_generator
 from src.services.hooks.lifecycle import notify_subagent_stop, run_subagent_start_hooks
 from src.services.hooks.stopping import stopped_since_start
-from src.services.isolation.policy import session_project_id
+from src.services.isolation.policy import (
+    PROJECT_OWNER_UNREAD,
+    project_refusal,
+    session_project_id,
+)
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.model_manager import model_manager
 from src.services.models.model_rules import claude_rules
 from src.services.parent_turn import ParentTurnEndedError, current_stream_id, turn_active
+from src.services.project_place import (
+    PARENT_REFUSAL,
+    PROJECT_ON_COMPUTER,
+    PROJECT_PLACE_UNREAD,
+)
+from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
+from src.services.prompt_blocks import PROJECT_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.services.subagent_outputs import save_output
@@ -81,6 +92,7 @@ from src.services.subagent_registry import (
 )
 from src.services.subagent_report import REPORT_INSTRUCTION, parse_subagent_report
 from src.services.subagent_runs import abandon_run, finish_run, open_run
+from src.services.turn_spend import TURN_SPEND, turn_spend
 from src.tools.contracts import (
     MAX_SUBAGENT_GROUP,
     SUBAGENT_GROUP_CONCURRENCY,
@@ -89,12 +101,15 @@ from src.tools.contracts import (
 )
 from src.tools.terminal import stop_agent_commands
 from src.utils.auth_mode import enforce_incognito_manual
+from src.utils.away_permit import AWAY_PERMIT
 from src.utils.brain_persistence import get_active_brain
+from src.utils.local_bridge_gate import LOCAL_TALK_KEY, LOCAL_TURN_KEY
 from src.utils.model_text import single_line
 from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import (
     PARENT_BREAKER_SCOPE,
     PARENT_IDENTITY,
+    PARENT_PRESENCE,
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
     RUN_BREAKER_SCOPE,
@@ -102,10 +117,13 @@ from src.utils.presence import (
     SUBAGENT_PROJECT_COMMANDS,
     SUBAGENT_ROLE,
     TURN_BREAKER_SCOPE,
+    TURN_PRESENCE,
+    clock_for_subagent,
     is_human_present,
     subagent_project_commands,
     subagent_writes_held,
 )
+from src.utils.progress_events import TURN_SPEND_CAP
 from src.utils.secret_text import sanitize_error_text
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
@@ -188,14 +206,29 @@ PROJECT_WRITE_NOTE = "要交回的檔案寫在專案裡；子代理不能寫個�
 READ_ONLY_NOTE = "你只能查看，不能修改任何檔案；發現的問題請寫在回報裡。"
 # 對話沒綁專案時（第 144 項甲，ADR-0309 修訂）：取代 READ_ONLY_NOTE，不重複
 NO_PROJECT_NOTE = (
-    "派你的那段對話沒有綁專案：你只能查看，不能寫檔或做其他修改（這種情況寫的檔只會留在你自己的"
-    "暫存空間，誰都看不到，所以不開放）。要交回的內容請全部寫在回報裡。"
+    "派你的那段對話這次沒有可以用的專案：你只能查看，不能寫檔或做其他修改（這種情況寫的檔只會留在"
+    "你自己的暫存空間，誰都看不到，所以不開放）。要交回的內容請全部寫在回報裡。"
 )
+# 專案的資料夾在使用者電腦上時（ADR-0378）：一樣取代 READ_ONLY_NOTE
+ON_COMPUTER_NOTE = (
+    "這段對話的專案在專案主人的電腦上，不在 Touka 裡：你碰不到那個資料夾，也不能寫檔或做其他修改。"
+    "任務裡沒有附上需要的檔案內容時，請在回報裡說缺了什麼，由派你的主代理貼給你。"
+)
+PLACE_UNREAD_NOTE = (
+    "現在查不到這段對話的專案：你碰不到它，也不能寫檔或做其他修改。請在回報裡說明，"
+    "由派你的主代理過一會兒再試。"
+)
+_ELSEWHERE_NOTES = {
+    PROJECT_ON_COMPUTER: ON_COMPUTER_NOTE,
+    PROJECT_PLACE_UNREAD: PLACE_UNREAD_NOTE,
+    PROJECT_OWNER_UNREAD: PLACE_UNREAD_NOTE,
+}
 # 窄開關打開時（ADR-0333）：怎麼在專案裡跑指令、什麼情況會被拒
 COMMANDS_NOTE = (
     "這個專案裡可以用 execute_command 跑指令：指令從專案根目錄開始，路徑用相對路徑，子資料夾用"
-    "工具自己的參數（例如 pytest web/tests、npm --prefix web test）；前景指令最多 30 秒，跑測試"
-    "這類長指令加 background=true，再用 get_command_result（可帶 wait_seconds）取結果。"
+    "工具自己的參數（例如 pytest web/tests、npm --prefix web test）；指令沒給 timeout_seconds 時"
+    "最多 120 秒，跑測試這類久一點的自己給（最多 600），或加 background=true（也最多 600 秒），"
+    "再用 get_command_result（可帶 wait_seconds）取結果。"
     "Auto 模式每條指令都先送審查員，被拒絕不要重試，寫進回報交給派你的主代理；"
     "不要用 $(...)、反引號、$變數、> 寫檔，也不要用 ;、|、&& 串接指令。"
     "派你的那一輪結束後就不能再跑指令。"
@@ -225,6 +258,8 @@ class SubagentScope:
     read_only: bool = False
     project_commands: bool = False
     parent_stream_id: str | None = None
+    rules: ProjectRules | None = None  # 派它那一輪可以帶的專案規則（ADR-0363 PR 4）
+    elsewhere: str | None = None  # 專案不能在 Touka 裡用的原因（ADR-0378）
 
 
 _NO_SCOPE = SubagentScope()
@@ -327,7 +362,8 @@ def _subagent_user_prompt(
 ) -> str:
     """子代理的自包含任務指示（子代理看不到主對話上下文）。"""
     # 只能看的子代理只放一句：沒綁專案的寫「沒有專案、交回寫在回報裡」，取代一般那句
-    read_only_note = READ_ONLY_NOTE if scope.has_project else NO_PROJECT_NOTE
+    without_project = _ELSEWHERE_NOTES.get(scope.elsewhere or "", NO_PROJECT_NOTE)
+    read_only_note = READ_ONLY_NOTE if scope.has_project else without_project
     notes = [
         *([PROJECT_NOTE] if scope.has_project else []),
         *([PROJECT_WRITE_NOTE] if scope.has_project and not scope.read_only else []),
@@ -368,15 +404,24 @@ def _mark_subagent_run(
     ctx["user_intent"] = subagent_intent(base_ctx.get("user_intent"))
     # 審查員的新標準只給有人在場的那一輪：子代理的 ctx 從父 ctx 複製，這個鍵（含原意）要清掉
     ctx[SENT_STATE_KEY] = None
+    # 子代理碰不到使用者的電腦：不能跑程式（ADR-0353），也看不到檔案
+    ctx[LOCAL_TURN_KEY] = ctx[LOCAL_TALK_KEY] = None
     # 專案只來自對話的綁定，不收模型填的值；工具清單（組裝）與權限判定（執行）都讀這裡
     ctx["project_id"] = scope.project_id
+    # 子代理沒有自己的對話，查不到綁的專案：不寫的話工具會說沒有專案，和提示不一樣（ADR-0378）
+    ctx[PARENT_REFUSAL] = scope.elsewhere if scope.elsewhere in _ELSEWHERE_NOTES else None
     ctx["subagent_read_only"] = scope.read_only
+    ctx[PROJECT_RULES_KEY] = scope.rules.fresh() if scope.rules else None  # 不和父代理共用
     # 窄開關（ADR-0333）：每次都覆寫，不從父 ctx 繼承；記帳身分只收真的身分物件
     parent_identity = base_ctx.get("identity")
     ctx[SUBAGENT_PROJECT_COMMANDS] = scope.project_commands
     ctx[PARENT_SESSION_ID] = base_ctx.get("session_id")
     ctx[PARENT_STREAM_ID] = scope.parent_stream_id
     ctx[PARENT_IDENTITY] = parent_identity if isinstance(parent_identity, AgentIdentity) else None
+    # 「在場」（ADR-0366）：看派它那一輪的同一個時鐘，自己那一格清掉（不從父 ctx 繼承）
+    ctx[PARENT_PRESENCE] = clock_for_subagent(base_ctx)
+    ctx[TURN_PRESENCE] = None
+    ctx[AWAY_PERMIT] = None  # 離開許可只給主對話（ADR-0374）；花費仍記同一本帳（下面的 TURN_SPEND）
     # 審查員擋下次數（ADR-0354）：算在派它那一輪（或那次沒人在場的執行）的子代理那一格，同一輪的
     # 子代理合算；父 ctx 還沒有就先建在父 ctx 上。自己的兩個鍵清掉，不從父 ctx 繼承
     ctx[PARENT_BREAKER_SCOPE] = breaker_scope_for(base_ctx, unattended_breakers)
@@ -388,6 +433,7 @@ def _mark_subagent_run(
     ctx["model_error_type"] = None
     ctx["final_stop_reason"] = None  # 主代理那份不帶過來，不然正常做完也像被切斷
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE  # 審查員花費從零算，不帶父代理那份（ADR-0342 PR C）
+    ctx[TURN_SPEND] = turn_spend(base_ctx)  # 和派它的那一輪同一本帳、同一個上限（ADR-0372）
     # 主代理的看板不給子代理（子代理的任務已寫在派工情境裡；看板只由 ToolLayer 讀自己的身分注入）
     ctx["mission_awareness"] = None
 
@@ -434,6 +480,9 @@ async def _assemble_subagent_request(
     request = _subagent_request(
         (model or "").strip() or sub_identity.agent_id, prompt + started.text
     )
+    # 專案自己的 AGENTS.md 放在系統提示，和主代理一樣（ADR-0363 PR 4）：檔案裡仿不出【任務】
+    if scope.rules and (rules := await scope.rules.root_block()):
+        request.system = wrap_block(PROJECT_CONTEXT, rules)
 
     ctx = _derive_context(base_ctx)
     ctx.identity = sub_identity
@@ -662,15 +711,34 @@ async def _subagent_scope(
     project_id = await session_project_id(base_ctx, base_ctx.get("session_id"))
     # 對話的 project_id 可能只是佔位值（心跳建的家是 "default"）：解析得到路徑才算有專案
     root = await resource_manager.get_project_path(project_id, identity) if project_id else None
+    found = (project_id, root)
+    elsewhere = await project_refusal(
+        base_ctx, base_ctx.get("session_id"), found=found, caller=identity
+    )
+    usable_id, root = found if elsewhere is None else (None, None)
     # 沒綁專案（路徑解析不到，含佔位值與一時讀不到）一律只能看：寫的檔只會落在子代理自己的
     # 臨時身分，靈魂和使用者都看不到（第 144 項甲，ADR-0309 修訂）；先算好再判斷能不能跑指令
     read_only = read_only or not root
     # 專用空間裡被拒的形狀（路上有連結、第二層以下…）不打開：每條指令都會被拒
     usable = bool(root) and structural_scope(Path(root), configured_projects_root()).kind == "ok"
     commands = subagent_project_commands(
-        base_ctx, dedicated=usable, read_only=read_only, stream_id=parent_stream_id
+        base_ctx,
+        dedicated=usable,
+        read_only=read_only,
+        stream_id=parent_stream_id,
+        now=get_current_epoch(),
     )
-    return SubagentScope(project_id, bool(root), read_only, commands, parent_stream_id)
+    rules = base_ctx.get(PROJECT_RULES_KEY)
+    same = bool(root) and isinstance(rules, ProjectRules) and rules.project_id == project_id
+    return SubagentScope(
+        usable_id,
+        bool(root),
+        read_only,
+        commands,
+        parent_stream_id,
+        rules if same else None,
+        elsewhere=elsewhere,
+    )
 
 
 def _turn_commands(
@@ -873,6 +941,8 @@ def _failure_reason(exc: BaseException) -> str:
     if isinstance(exc, SubagentTimeoutError):
         return f"逾時：超過約 {_limit_minutes()} 分鐘沒做完，已中止。"
     if isinstance(exc, SubagentModelError):
+        if exc.error_type == TURN_SPEND_CAP:  # 寫明是哪一輪：不讓模型以為是現在這一輪滿了
+            return "派它的那一輪花費到了上限，子代理跟著停下，沒有做完。"
         return f"模型錯誤（{exc.error_type}）：子代理沒有做完。"
     if isinstance(exc, SubagentCutOffError):
         return SUBAGENT_CUT_OFF

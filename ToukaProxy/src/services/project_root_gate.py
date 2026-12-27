@@ -11,6 +11,8 @@
   呼叫端用；檔案工具不帶，行為不變）。
 
 只解析一次：有沒有連結和是不是受保護的地方，看的是同一次的結果。
+
+資料夾在使用者電腦上的專案（ADR-0378）沒有專案根：誰來問都拒絕，原因是 ``project_place`` 的那一個。
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from src.services.isolation.project_space import (
     PROJECT_SPACE_UNAVAILABLE,
     structural_scope,
 )
+from src.services.project_place import PLACE_REFUSALS, place_of
 from src.services.resource_manager import bypasses_project_jail, resource_manager
 from src.utils import async_db
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION
@@ -85,7 +88,8 @@ async def check_project_root(
     # identity 缺漏時 get_project_path 退回 System 身分 → 受限（fail-safe）
     root = await resource_manager.get_project_path(project_id, identity)
     if not root:
-        return ProjectRootVerdict(None, agent, ROOT_NOT_FOUND)
+        elsewhere = (await place_of(project_id)).refusal
+        return ProjectRootVerdict(None, agent, elsewhere or ROOT_NOT_FOUND)
     try:
         real = Path(root).resolve()
     except (OSError, RuntimeError):  # 連結迴圈：當成拒絕
@@ -132,6 +136,8 @@ async def root_refusal(project_id: str, verdict: ProjectRootVerdict) -> RootRefu
     （``_resolve_project_path`` 因此拒絕）時說碰不到、請使用者把專案搬進來，不說「找不到」
     （開發者通道回報 #2）。訊息不帶路徑（A-fix）。
     """
+    if verdict.reason in PLACE_REFUSALS:
+        return RootRefusal(*PLACE_REFUSALS[verdict.reason], verdict.reason)
     if verdict.root is not None:
         return _reason_refusal(project_id, verdict.reason) if verdict.reason else None
     registered = await async_db.get_project_root_path(project_id)

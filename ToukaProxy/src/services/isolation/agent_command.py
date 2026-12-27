@@ -120,6 +120,12 @@ async def command_level(
     return (await command_decision(identity, project_root, attended=attended)).level
 
 
+def _in_project_space(project_root: Path | None) -> bool:
+    return project_root is not None and (
+        structural_scope(project_root, current_layout().projects_root).dedicated
+    )
+
+
 async def command_scope(
     identity: AgentIdentity,
     project_root: Path | None,
@@ -127,11 +133,18 @@ async def command_scope(
     *,
     attended: bool = False,
 ) -> CommandScope:
-    """沒有取回 grant（沒經過政策或卡片）就照現在的層級、沒有同意。"""
+    """沒有取回 grant（沒經過政策或卡片）就照現在的層級、沒有同意.
+
+    ``attended`` 是執行當下的在場（呼叫端用 ``get_current_epoch()`` 重算），沒給也算沒人在場。
+    專用空間的專案要有人在場才在執行器跑（ADR-0332）：政策當下記下 executor、之後才降級的
+    （審查員想的時候到點，ADR-0366）在這裡降成 ``none``，不沿用政策當下的層級。
+    """
     if grant is None:
         grant = ExecutionGrant(await command_level(identity, project_root, attended=attended))
     else:
         await isolation_monitor.ensure_ready()  # 等人核准期間狀態可能變了：spawn 前重看
+        if grant.policy_level == "executor" and not attended and _in_project_space(project_root):
+            grant = ExecutionGrant("none")
     return CommandScope(identity, grant, project_root)
 
 

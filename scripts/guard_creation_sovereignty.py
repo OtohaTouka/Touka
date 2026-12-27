@@ -2,7 +2,7 @@
 """Creation Sovereignty Guard — 第 29 道守衛（ADR-0069 Phase D）.
 
 強制三條創建主權不變量：
-  1. ``routers/creation.py`` 每個端點都以 ``_require_creation_role`` 把關（Owner/admin）。
+  1. ``routers/creation.py`` 每個端點都以 ``_require_creation_role`` 把關（管理員）。
   2. ``services/creation/`` 以外的模組不得直呼 ``.update_skill(`` / ``.register_server(``
      （必須走創建引擎；allowlist：定義處 + 既有合法呼叫者 routers/skills.py）——防繞過引擎
      直寫、保 CREATE 不覆寫不變量。

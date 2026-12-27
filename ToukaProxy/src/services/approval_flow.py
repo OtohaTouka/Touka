@@ -14,6 +14,10 @@
 卡上的字（ADR-0346）：看不見的字畫成 ``⟨U+XXXX⟩``（``utils.card_text``）；卡片畫不出執行端讀法的
 呼叫（各執行端看法不一的換行字、會被執行的欄位裡的假註解與被打斷的續行）不跳卡，
 回 ``card_unshowable``。
+
+卡片等到這一輪結束（C4，ADR-0370）：有人在場的網頁那一輪（``card_waits_for_owner``），卡片不設時限，
+等到人按、按停止、這一輪結束或降級；核准那一刻重算（``_approved_verdict``），等待期間參數、專案、
+授權、政策或隔離變了就作廢（``card_stale``），什麼都不執行。
 """
 
 from __future__ import annotations
@@ -25,26 +29,34 @@ import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ErrorCode
-from src.services import tool_errors
+from src.models.safety import TASK_LIST_TOOL
+from src.services import tool_errors, waiting_list
 from src.services.approval_service import (
     APPROVAL_VERDICTS,
     DEFAULT_TIMEOUT_S,
     approval_service,
 )
 from src.services.approval_stats import CardStatsTag, approval_stats, skip_for
+from src.services.autonomy import autonomy_service
 from src.services.hooks.events import neutralize_hook_text
 from src.services.hooks.notifications import notify_approval_card
 from src.services.hooks.stopping import request_stopped
 from src.services.hooks.tool_hooks import STOPPED_REASON
-from src.services.human_voice import human_spoke, remember_spoken
+from src.services.human_voice import human_refused, remember_spoken
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
-from src.services.isolation.policy import policy_level
+from src.services.isolation.policy import (
+    policy_level,
+    session_project_id_strict,
+    usable_project,
+)
 from src.services.isolation.profiles import authorize_derived_path, current_layout
 from src.services.isolation.status import isolation_monitor
-from src.services.parent_turn import own_turn_over
+from src.services.parent_turn import on_web_stream, own_turn_over
+from src.services.permission_service import permission_service
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils import card_text
 from src.utils.isolation_policy import (
@@ -54,8 +66,16 @@ from src.utils.isolation_policy import (
     VERIFY_ACTION,
 )
 from src.utils.model_text import single_line
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import (
+    PRESENCE_LAPSED,
+    TURN_STREAM_ID,
+    attended_turn,
+    no_human_followup,
+    turn_lapsed,
+)
+from src.utils.project_rules_db import read_project_generation
 from src.utils.review_codes import card_outcome, card_reason, normalize_review_code
+from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import (
     ToolCallEvent,
     tool_approval_request_event,
@@ -69,7 +89,7 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
     from src.services.approval_service import ApprovalResolution
     from src.services.isolation.consent import ExecutionGrant, Fallback
-    from src.services.isolation.status import IsolationSnapshot
+    from src.services.isolation.status import IsolationSnapshot, LevelDecision
     from src.services.tool_previews import ToolPreview
     from src.utils.isolation_policy import IsolationLevel
 
@@ -478,6 +498,37 @@ MAX_REVIEW_REASON_CHARS: Final = 300
 # 這一輪被停止時，還在等人的卡多久看一次（ADR-0318 決定 11）
 APPROVAL_STOP_CHECK_SECONDS: Final = 0.5
 STOPPED_RESOLVER: Final = "touka:turn-stopped"
+# 超過 1 小時沒操作而收回的卡（ADR-0366）：不算人說「不」，統計記 lapsed，和停止分開
+LAPSED_RESOLVER: Final = "touka:presence-lapsed"
+PRESENCE_LAPSED_VERDICT: Final = "lapsed"  # 等於核准卡統計的結局 ``lapsed``
+# 等卡期間情況變了（C4）：核准的不再是卡上那條，什麼都不執行；原因碼 ``approval_card_stale``
+CARD_STALE: Final = "card_stale"
+# 對話的專案讀不到（C4）：和任何專案都不相等，核准時一定作廢
+PROJECT_UNREAD: Final = object()
+
+
+def card_waits_for_owner(ctx: Mapping[str, Any]) -> bool:
+    """C4：有人在場的網頁那一輪，卡片等到人按、停止、這一輪結束或降級；其他照舊 180 秒.
+
+    心跳、派工、子代理、沒有回覆串流的請求不算（``attended_turn``）；舊路徑（IDE）沒有入口能重新
+    計時，也不算（``on_web_stream``）。開關關掉或讀不到時照舊。
+    """
+    switch = autonomy_service.relaxations().card_waits_for_owner
+    return switch and attended_turn(ctx) and on_web_stream(ctx)
+
+
+async def card_project(ctx: Mapping[str, Any], session_id: str | None) -> object:
+    """這一輪的專案，連世代與資料夾；沒有專案是 None，讀不到回 ``PROJECT_UNREAD``（C4）.
+
+    只比編號不夠：專案可以改指別的資料夾、編號不變，核准的動作會在新的資料夾執行。安全判斷也
+    不能用出錯回 None 的查詢：讀不到和「沒有專案」要分開。
+    """
+    try:
+        project_id = await usable_project(ctx, await session_project_id_strict(ctx, session_id))
+        return await read_project_generation(project_id) if project_id else None
+    except Exception:
+        logger.warning("The conversation's project could not be read for an approval card")
+        return PROJECT_UNREAD
 
 
 def escalation_note(reason: str | None) -> str | None:
@@ -527,14 +578,30 @@ _CARD_UNSHOWABLE_DETAIL: Final = (
 )
 
 
+_DENIED_SUGGESTION: Final = (
+    "Do not retry the same call; explain the situation to the user or propose a safer alternative."
+)
+# 依結局另給的建議（C4）：逾時是沒人回答、作廢是情況變了，其他照共用的說法
+_DENIED_SUGGESTIONS: Final[dict[str, str]] = {
+    "timeout": (
+        "Do something else or wrap up the turn; do not rephrase or split the call to get "
+        "around the approval."
+    ),
+    CARD_STALE: (
+        "If it is still needed, call it once more so a new card shows the current situation; "
+        "do not change the call to get around the approval."
+    ),
+}
+
+
 def approval_denied_error(
     name: str, verdict: str, review_reason: str | None = None, *, detail: str | None = None
 ) -> str:
     """審批未通過的模型面結構化錯誤.
 
-    verdict ∈ rejected/cancelled/timeout/queue_full/isolation_*/card_unshowable；審查員轉人時附上
-    它的理由（ADR-0318）。``detail`` 換掉預設說明：審批卡以外的核准畫面（演化部署、技能安裝）
-    畫不出來時，要改的不是這次呼叫的參數（ADR-0347）。
+    verdict ∈ rejected/cancelled/timeout/queue_full/isolation_*/card_unshowable/card_stale；
+    審查員轉人時附上它的理由（ADR-0318）。``detail`` 換掉預設說明：審批卡以外的核准畫面
+    （演化部署、技能安裝）畫不出來時，要改的不是這次呼叫的參數（ADR-0347）。
     """
     detail = detail or {
         "rejected": "The user rejected this tool call.",
@@ -542,7 +609,7 @@ def approval_denied_error(
             "The approval was cancelled before anyone decided (the card was closed or the turn "
             "was stopped)."
         ),
-        "timeout": "The approval request timed out with no human decision.",
+        "timeout": "The approval request timed out with no human decision: nobody answered.",
         "queue_full": "The approval queue is full; the call was auto-rejected.",
         ISOLATION_UNACKNOWLEDGED: (
             "The approval did not confirm the isolation shown on the card, so it does not "
@@ -554,6 +621,11 @@ def approval_denied_error(
             "be approved."
         ),
         CARD_UNSHOWABLE: _CARD_UNSHOWABLE_DETAIL,
+        CARD_STALE: (
+            "While the card was waiting, the conversation's project, the tool's permission or "
+            "server, the isolation, or the policy result changed, so this approval no longer "
+            "matches what the card showed; nothing ran."
+        ),
     }.get(verdict, "Approval was not granted.")
     escalation = escalation_note(review_reason)
     if escalation:
@@ -561,12 +633,25 @@ def approval_denied_error(
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
         f"Tool '{name}' was not approved: {detail}",
-        suggestion=(
-            "Do not retry the same call; explain the situation to the user "
-            "or propose a safer alternative."
-        ),
+        suggestion=_DENIED_SUGGESTIONS.get(verdict, _DENIED_SUGGESTION),
         denied_tool=name,
         reason=f"approval_{verdict}",
+    )
+
+
+def presence_lapsed_error(name: str, ctx: Mapping[str, Any]) -> str:
+    """這一輪降級（你先離開了，或超過 1 小時沒有操作；ADR-0366、C4）：改用沒人在場的規則.
+
+    不是使用者拒絕；使用者下一次操作就恢復。建議照沒人在場的說法（子代理交回派它的主代理）。
+    """
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        f"Tool '{name}' was not run: the user stepped away, or has not done anything in this "
+        "conversation for over an hour, so this turn now follows the rules for when nobody is "
+        "present.",
+        suggestion=f"Do not retry or work around this call; {no_human_followup(ctx)}.",
+        denied_tool=name,
+        reason=PRESENCE_LAPSED,
     )
 
 
@@ -685,8 +770,11 @@ async def await_human_approval(
     card_fields: tuple[str, ...] | None = None,
     card_reserved: frozenset[str] = NATIVE_CARD_RESERVED,
     on_card_truncated: Callable[[bool], None] | None = None,
+    lapsed: Callable[[], bool] | None = None,
+    waits_for_owner: bool = False,
+    recheck: Callable[[], Awaitable[str | None]] | None = None,
 ) -> str:
-    """回 "approved"|"rejected"|"cancelled"|"timeout"|"queue_full"|"card_unshowable"。
+    """回 "approved" 或沒核准的原因（``approval_denied_error`` 的 verdict，或 "lapsed"）。
 
     卡片畫不出執行端讀法時（``CardArguments.unshowable``，ADR-0346）不登記、不推卡，直接回
     ``card_unshowable``，和佇列滿一樣。
@@ -702,9 +790,18 @@ async def await_human_approval(
 
     每張卡的結局記進核准卡統計（``stats`` 必填：為什麼跳卡、哪一種卡、無痕略過；ADR-0355）。
     推卡之後被取消記 ``abandoned``；推卡之前被取消不記。統計本身從不往外丟。
+
+    ``lapsed`` 說這一輪超過 1 小時沒操作（ADR-0366）：一開始就成立時不登記、不推卡、不記統計，
+    回 ``lapsed``；等著的卡在成立那一刻收回（解算者 ``LAPSED_RESOLVER``），也回 ``lapsed``。
+
+    ``waits_for_owner``（``card_waits_for_owner`` 的結果，C4）：同時有 ``stopped`` 與 ``lapsed``
+    兩個出口、這段對話長等的卡還沒滿時，卡片不設時限。``recheck`` 在核准那一刻重算（執行器重記帳本、
+    重跑政策），回原因代碼就作廢（``card_stale``）。
     """
     if stopped is not None and stopped():
         return "cancelled"
+    if lapsed is not None and lapsed():
+        return PRESENCE_LAPSED_VERDICT
     trace = _CardTrace()
     try:
         verdict = await _card_round_trip(
@@ -727,6 +824,9 @@ async def await_human_approval(
             on_card_truncated=on_card_truncated,
             review_code=stats.review_code,
             trace=trace,
+            lapsed=lapsed,
+            waits_for_owner=waits_for_owner,
+            recheck=recheck,
         )
     except BaseException as exc:
         if trace.shown:
@@ -762,6 +862,9 @@ async def _card_round_trip(
     on_card_truncated: Callable[[bool], None] | None,
     review_code: str | None,
     trace: _CardTrace,
+    lapsed: Callable[[], bool] | None = None,
+    waits_for_owner: bool = False,
+    recheck: Callable[[], Awaitable[str | None]] | None = None,
 ) -> str:
     """登記、推卡、等人決定（``await_human_approval`` 的本體）。"""
     default = card_arguments(args, tool=name, fields=card_fields, reserved=card_reserved)
@@ -769,6 +872,7 @@ async def _card_round_trip(
         return CARD_UNSHOWABLE
     exec_id = f"appr_{uuid.uuid4().hex[:10]}"
     key = ConsentKey(agent_id, session_id or "", call_id)
+    digest = consent_subject(name, args)  # 核准的一定是卡上那條（C4）
     isolation = await card_isolation(key, name)
     unisolated = isolation is not None and isolation.fallback == "direct"
     shown = (
@@ -793,6 +897,9 @@ async def _card_round_trip(
     )
     if not registered:
         return "queue_full"
+    # 兩個出口缺一個就不長等，免得卡片永遠等下去（C4）
+    exits = stopped is not None and lapsed is not None
+    long_wait = waits_for_owner and exits and await approval_service.claim_long_wait(exec_id)
 
     await emit(
         tool_approval_request_event(
@@ -802,13 +909,14 @@ async def _card_round_trip(
             args_preview=preview,
             agent_id=agent_id,
             risk=risk,
-            timeout_s=DEFAULT_TIMEOUT_S,
+            timeout_s=None if long_wait else DEFAULT_TIMEOUT_S,
             review_reason=review_reason,
             hook_reason=hook_reason,
             human_only=human_only,
             isolation=isolation.event_field() if isolation else None,
             preview=tool_preview.card_field() if tool_preview is not None else None,
             review_code=review_code,
+            waits_for_owner=long_wait,
         )
     )
     trace.shown = True
@@ -816,17 +924,60 @@ async def _card_round_trip(
         on_card_shown()
     await emit({"type": "touka_status", "status": f"awaiting_approval: {name}"})
 
-    resolution = await _resolution_unless_stopped(exec_id, stopped)
+    resolution = await _resolution_unless_stopped(exec_id, stopped, lapsed)
     trace.resolver_id = resolution.resolver_id
     if on_resolved is not None:
         await on_resolved(resolution)
     verdict = APPROVAL_VERDICTS[resolution.decision]
-    if verdict == "approved" and isolation is not None:
-        verdict = _isolation_verdict(key, isolation, resolution.response_payload)
+    if resolution.resolver_id == LAPSED_RESOLVER:
+        verdict = PRESENCE_LAPSED_VERDICT
+    if verdict == "approved":
+        verdict = await _approved_verdict(
+            key=key,
+            name=name,
+            args=args,
+            digest=digest,
+            isolation=isolation,
+            payload=resolution.response_payload,
+            recheck=recheck,
+            lapsed=lapsed,
+        )
     await emit(
         tool_approval_resolved_event(exec_id=exec_id, call_id=call_id, tool=name, decision=verdict)
     )
     return verdict
+
+
+async def _approved_verdict(
+    *,
+    key: ConsentKey,
+    name: str,
+    args: dict[str, Any],
+    digest: str,
+    isolation: CardIsolation | None,
+    payload: dict[str, Any] | None,
+    recheck: Callable[[], Awaitable[str | None]] | None,
+    lapsed: Callable[[], bool] | None,
+) -> str:
+    """C4：核准那一刻重算；參數、專案、政策、隔離和跳卡時一樣，才照卡上的那樣記同意.
+
+    到點那一刻別人按的核准照降級收回（請求者本人按會先重新計時，不會走到這裡）。``recheck`` 重記過
+    帳本，這裡讀到的是新紀錄：執行器掉線、降級去處變了、紀錄過期而沒人重記，都作廢。
+    """
+    if lapsed is not None and lapsed():
+        return PRESENCE_LAPSED_VERDICT
+    if consent_subject(name, args) != digest:
+        return CARD_STALE
+    if recheck is not None and (why := await recheck()) is not None:
+        label = single_line(name)[:_FOLDED_LOG_NAME_CHARS]
+        logger.warning("Approval card for %s is void: %s changed while it waited", label, why)
+        return CARD_STALE
+    if isolation is None:
+        return "approved"
+    now = await card_isolation(key, name)
+    if now is None or (now.level, now.fallback) != (isolation.level, isolation.fallback):
+        return CARD_STALE
+    return _isolation_verdict(key, isolation, payload)
 
 
 async def note_human_rejection(
@@ -840,25 +991,38 @@ async def note_human_rejection(
     """
     if resolution.decision not in ("declined", "cancelled"):
         return
+    if resolution.resolver_id == LAPSED_RESOLVER:  # 超過 1 小時沒操作而收回：沒有人說「不」
+        return
     stopped = resolution.resolver_id == STOPPED_RESOLVER
     if stopped and not request_stopped(ctx):
         return
-    await (remember_spoken if stopped else human_spoke)(session_id, ctx.get(TURN_STREAM_ID))
+    await (remember_spoken if stopped else human_refused)(session_id, ctx.get(TURN_STREAM_ID))
 
 
 async def _resolution_unless_stopped(
-    exec_id: str, stopped: Callable[[], bool] | None
+    exec_id: str,
+    stopped: Callable[[], bool] | None,
+    lapsed: Callable[[], bool] | None = None,
 ) -> ApprovalResolution:
-    """等人決定；這一輪被停止時把卡收成「已取消」，不再空等到逾時。"""
-    if stopped is None:
+    """等人決定；這一輪被停止時把卡收成「已取消」，不再空等到逾時。
+
+    超過 1 小時沒操作（``lapsed``，ADR-0366）也收回，解算者另記 ``LAPSED_RESOLVER``；停止優先。
+    """
+    if stopped is None and lapsed is None:
         return await approval_service.wait_for_resolution(exec_id)
     waiter = asyncio.create_task(approval_service.wait_for_resolution(exec_id))
     try:
         while not waiter.done():
             await asyncio.wait({waiter}, timeout=APPROVAL_STOP_CHECK_SECONDS)
-            if not waiter.done() and stopped():
+            if waiter.done():
+                break
+            if stopped is not None and stopped():
                 await approval_service.resolve(
                     exec_id, resolver=STOPPED_RESOLVER, decision="cancelled"
+                )
+            elif lapsed is not None and lapsed():
+                await approval_service.resolve(
+                    exec_id, resolver=LAPSED_RESOLVER, decision="cancelled"
                 )
         return waiter.result()
     finally:
@@ -926,17 +1090,14 @@ class CommandApprover:
         self._asked += 1
         call_id = f"{self._parent_call_id}:verify:{self._asked}"
         args = {"command": cmd}
+        recheck: Callable[[], Awaitable[str | None]] | None = None
         if self._identity is not None:
             # 政策時：記下這條指令的層級與 subject（卡片據此標示隔離，核准時記同意）
-            await policy_level(
-                self._identity,
-                self._ctx,
-                self._session_id,
-                call_id,
-                tool=VERIFY_ACTION,
-                args=args,
-            )
+            decision = await self._level(self._identity, call_id, args)
             self._consent_keys[cmd] = ConsentKey.of(self._identity, self._session_id, call_id)
+            project = await card_project(self._ctx, self._session_id)
+            before = (decision.level, decision.refused_reason, project)
+            recheck = partial(self._recheck, self._identity, call_id, args, before)
         reviewed = review_code is not None
         verdict = await await_human_approval(
             stats=CardStatsTag(
@@ -957,14 +1118,45 @@ class CommandApprover:
             on_card_shown=lambda: notify_approval_card(self._ctx, self.tool_name),
             on_resolved=lambda done: note_human_rejection(self._ctx, self._session_id, done),
             stopped=lambda: own_turn_over(self._ctx),
+            lapsed=lambda: turn_lapsed(self._ctx, get_current_epoch()),
+            waits_for_owner=card_waits_for_owner(self._ctx),
+            recheck=recheck,
         )
         if verdict == "approved":
             self._open.append((call_id, cmd))
             await self._emit(tool_start_event(call_id=call_id, tool=self.tool_name, args=args))
             return verdict
-        denied = approval_denied_error(self.tool_name, verdict)
+        denied = (
+            presence_lapsed_error(self.tool_name, self._ctx)
+            if verdict == PRESENCE_LAPSED_VERDICT
+            else approval_denied_error(self.tool_name, verdict)
+        )
         await self._emit(self._result(call_id, cmd, tool_errors.PERMISSION_DENIED, denied))
+        if verdict == PRESENCE_LAPSED_VERDICT:
+            await waiting_list.note(self._ctx, tool=self.tool_name, code=PRESENCE_LAPSED, args=args)
         return verdict
+
+    async def _level(
+        self, identity: AgentIdentity, call_id: str, args: dict[str, Any]
+    ) -> LevelDecision:
+        return await policy_level(
+            identity, self._ctx, self._session_id, call_id, tool=VERIFY_ACTION, args=args
+        )
+
+    async def _recheck(
+        self, identity: AgentIdentity, call_id: str, args: dict[str, Any], before: tuple[Any, ...]
+    ) -> str | None:
+        """核准那一刻（C4）：專案沒換、角色還能用互審，重記帳本並重算層級；政策由互審的閘接著重跑."""
+        project = await card_project(self._ctx, self._session_id)
+        if project is PROJECT_UNREAD or project != before[2]:
+            return "project"
+        if not permission_service.resolve_grants(identity.agent_role).tools.allows(TASK_LIST_TOOL):
+            return "role"
+        # 同時重記帳本，take_consent 之後拿得到
+        decision = await self._level(identity, call_id, args)
+        if (decision.level, decision.refused_reason) != before[:2]:
+            return "isolation"
+        return None
 
     def take_consent(self, cmd: str) -> ExecutionGrant | None:
         """執行前取回這條指令的 grant（subject 綁指令本身；只能一次）。"""

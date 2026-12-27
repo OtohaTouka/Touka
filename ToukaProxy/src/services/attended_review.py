@@ -19,10 +19,11 @@ from src.services.isolation.project_space import structural_scope
 from src.services.review_grants import GrantDesk
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import session_service
+from src.utils.interrupted_turn import CONTINUE_TURN_KEY
 from src.utils.isolation_policy import GIT_WRITE_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage, SentState, latest_usable
-from src.utils.presence import TURN_STREAM_ID, attended_turn
+from src.utils.presence import TURN_STREAM_ID, attended_turn, presence_lapsed, turn_lapsed
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -61,8 +62,8 @@ class AttendedContext:
     desk: GrantDesk
 
 
-def _own_web_turn(ctx: Any) -> bool:
-    """你本人從網頁開始、有人在場的那一輪；群聊、無痕的不算（是不是你的對話見 ``_full_intent``）."""
+def own_web_turn(ctx: Any) -> bool:
+    """你本人從網頁開始、有人在場的那一輪；群聊、無痕的不算（是不是你的對話見 ``full_intent``）."""
     requester = ctx.get("ui_requester")
     return (
         attended_turn(ctx)
@@ -75,16 +76,37 @@ def _own_web_turn(ctx: Any) -> bool:
     )
 
 
-def _full_intent(ctx: Any) -> AttendedIntent | None:
+def own_web_turn_present(ctx: Any, now: float) -> bool:
+    """``own_web_turn``，而且還沒超過 1 小時沒操作（ADR-0366）."""
+    return own_web_turn(ctx) and not presence_lapsed(ctx, now)
+
+
+def full_intent(ctx: Any) -> AttendedIntent | None:
     """開始這一輪時算好的原意，而且這一輪那則看得到全文；不是你的對話、點擊送出的沒有原意.
 
-    沒有那則、太長或中間有附件標記也不用新標準。
+    沒有那則、太長或中間有附件標記也不用新標準。按「繼續」開始的一輪一律不用（ADR-0367）：那則是
+    伺服器寫的提示，送出紀錄本來就沒有，這裡再擋一次。
     """
+    if ctx.get(CONTINUE_TURN_KEY):
+        return None
     sent = ctx.get(SENT_STATE_KEY)
     intent = sent.intent if isinstance(sent, SentState) else None
     if intent is None or intent.latest_missing or intent.latest_truncated:
         return None
     return intent
+
+
+def own_latest(ctx: Any, sent: SentState, text: str) -> OwnMessage:
+    """這一輪那則，寫成和較早的話同一種型別."""
+    return OwnMessage(
+        node_id=ctx["source_message_id"],
+        root_node_id=sent.edit_root_node_id,
+        seq=sent.seq,
+        project_id=sent.project_id,
+        scope_token=sent.scope_token,
+        text=text,
+        has_attachment=sent.has_attachment,
+    )
 
 
 def _default_model(spec: Any, model: str) -> bool:
@@ -124,10 +146,13 @@ async def _turn_project(ctx: Any, session_id: str | None) -> ProjectScope:
 
 
 async def attended_context_for(
-    ctx: Any, facts: ActionFacts, session_id: str | None
+    ctx: Any, facts: ActionFacts, session_id: str | None, *, now: float
 ) -> AttendedContext | None:
-    """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審."""
-    if not _covered_action(facts, _turn_model(ctx)):
+    """條件全部成立才回 ``AttendedContext``；其他情況回 None，照原本的標準審.
+
+    這一輪超過 1 小時沒操作（ADR-0366）時不用新標準。
+    """
+    if turn_lapsed(ctx, now) or not _covered_action(facts, _turn_model(ctx)):
         return None
     return await attended_turn_context(ctx, session_id)
 
@@ -139,8 +164,8 @@ def _turn_model(ctx: Any) -> str | None:
 
 async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedContext | None:
     """不看動作，只看這一輪能不能用新標準；請審查員看較早的話（``owner_citation``）也用這個."""
-    intent = _full_intent(ctx)
-    if intent is None or not _own_web_turn(ctx):
+    intent = full_intent(ctx)
+    if intent is None or not own_web_turn(ctx):
         return None
     try:
         scope = await _turn_project(ctx, session_id)
@@ -163,15 +188,7 @@ async def attended_turn_context(ctx: Any, session_id: str | None) -> AttendedCon
 
     if session_id is None or intent.latest is None or not await still_owned():
         return None
-    latest = OwnMessage(
-        node_id=ctx["source_message_id"],
-        root_node_id=sent.edit_root_node_id,
-        seq=sent.seq,
-        project_id=sent.project_id,
-        scope_token=sent.scope_token,
-        text=intent.latest,
-        has_attachment=sent.has_attachment,
-    )
+    latest = own_latest(ctx, sent, intent.latest)
     stream_id = ctx.get(TURN_STREAM_ID)
 
     def human_inputs() -> int | None:

@@ -205,6 +205,25 @@ describe('設定檔讀不出來或有幾台看不懂（ADR-0361）', () => {
   });
 });
 
+describe('useMcpSettings 換了去處要重填金鑰（ADR-0361 決定 14 修訂）', () => {
+  it('後端拒絕：說出是哪幾台，回 false，畫面上的設定不變', async () => {
+    vi.clearAllMocks();
+    const old = { mail: { url: 'https://a.test/mcp', env: { K: '••••••••' } } };
+    const { result } = await loaded({ mcpServers: old });
+    const detail = { code: 'SECRET_REENTRY_REQUIRED', names: 'mail, notes' };
+    mockFetch.mockImplementation(
+      async () => new Response(JSON.stringify({ detail }), { status: 409 }));
+
+    let ok = true;
+    const moved = { mail: { ...old.mail, url: 'https://b.test/mcp' } };
+    await act(async () => { ok = await result.current.saveMcpConfig(moved); });
+
+    expect(ok).toBe(false);
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('「mail, notes」'));
+    expect(result.current.mcpConfig).toEqual(old);
+  });
+});
+
 describe('useMcpSettings 失敗回饋（P2）', () => {
   beforeEach(() => vi.clearAllMocks());
 

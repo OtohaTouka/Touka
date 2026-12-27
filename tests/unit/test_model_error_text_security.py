@@ -173,7 +173,7 @@ def test_masking_twice_changes_nothing_after_a_real_cut(text: str) -> None:
 
 def test_replacing_other_fields_keeps_the_masked_text() -> None:
     error = RoundError(f"OpenAI API Error (429)\n\n`{LEAKY}`")
-    wrapped = retry.on_status(error, 429, {}, "OpenAI busy (429)")
+    wrapped = retry.on_status(error, 429, {}, "OpenAI busy (429)", streaming=True)
     assert wrapped.user_message == error.user_message
     assert_clean(wrapped.user_message)
 

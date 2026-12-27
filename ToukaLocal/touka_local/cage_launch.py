@@ -226,8 +226,15 @@ class Desks:
                 acl.allow(cage_sid(cage), CAGE_DESK_RIGHTS),
             ]
             desk = self._api.make_desk(name, acl.descriptor(self._user, acl.table(rows)))
-            if _rows_of(self._api.desk_security(desk)) != rows:
-                self._api.close_desk(desk)
+            same = False
+            try:
+                same = _rows_of(self._api.desk_security(desk)) == rows
+            finally:
+                # 不一樣或讀不到都不用它；它不在名單上，之後沒有人會關
+                if not same:
+                    with contextlib.suppress(OSError):
+                        self._api.close_desk(desk)
+            if not same:
                 raise Refused("run_desktop")
             self._open[cage] = (name, desk)
         return self._open[cage]

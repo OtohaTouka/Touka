@@ -168,7 +168,17 @@ def _key_for(method: str, path: str) -> str:
         ("PUT", "/hooks", StepUpLevel.FRESH),
         ("POST", "/terminal/approve/{exec_id}", StepUpLevel.FRESH),
         ("POST", "/ui/sessions/{session_id}/stop", StepUpLevel.NONE),
+        ("POST", "/ui/sessions/{session_id}/commands/{execution_id}/stop", StepUpLevel.NONE),
+        ("GET", "/ui/sessions/{session_id}/commands", StepUpLevel.VIEW),
+        ("GET", "/ui/sessions/{session_id}/waiting", StepUpLevel.VIEW),  # ADR-0374
+        # 刪對話也會刪掉這份清單：兩條路要一樣新
+        ("DELETE", "/ui/sessions/{session_id}/waiting", StepUpLevel.ACTION),
+        ("GET", "/ui/sessions/{session_id}/away-permit", StepUpLevel.VIEW),
+        ("POST", "/ui/sessions/{session_id}/away-permit", StepUpLevel.FRESH),
+        ("DELETE", "/ui/sessions/{session_id}/away-permit", StepUpLevel.NONE),
         ("POST", "/ui/sessions/{session_id}/manual", StepUpLevel.NONE),
+        ("POST", "/local-bridge/folders/souls", StepUpLevel.FRESH),
+        ("POST", "/local-bridge/folders/souls/remove", StepUpLevel.NONE),
         # ADR-0357：刪授權是往嚴的方向，不必驗證；看照預設
         ("DELETE", "/ui/projects/{project_id}/review-grants/{grant_id}", StepUpLevel.NONE),
         ("GET", "/ui/projects/{project_id}/review-grants", StepUpLevel.VIEW),
@@ -176,17 +186,18 @@ def _key_for(method: str, path: str) -> str:
         ("GET", "/v1/system/restore/status", StepUpLevel.NONE),
         ("GET", "/models", StepUpLevel.PUBLIC),
         ("GET", "/v1/users/{user_id}/avatar", StepUpLevel.PUBLIC),
-        ("WS", "/ws/events", StepUpLevel.PUBLIC),
         ("POST", "/v1/internal/dispatch/callback", StepUpLevel.PUBLIC),
         ("GET", "/auth/step-up/status", StepUpLevel.SELF),
         ("POST", "/ui/sessions/{session_id}", StepUpLevel.ACTION),
+        # ADR-0367：按「繼續」會開始一輪，和送聊天同級
+        ("POST", "/ui/sessions/{session_id}/continue", StepUpLevel.ACTION),
         ("POST", "/heartbeat/schedules", StepUpLevel.FRESH),
         ("GET", "/ui/sessions", StepUpLevel.VIEW),
         ("GET", "/v1/stats/approvals", StepUpLevel.VIEW),  # ADR-0355：只讀統計，預設等級
     ],
 )
 def test_real_app_paths_map_to_the_expected_level(method, path, level):
-    assert level_for(method if method != "WS" else "GET", _key_for(method, path)) is level
+    assert level_for(method, _key_for(method, path)) is level
 
 
 def test_unlisted_get_is_view_and_unlisted_mutation_is_none():

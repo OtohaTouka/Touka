@@ -24,8 +24,10 @@ from touka_local.presence import NativeDialogs
 from touka_local.touka_folder import FOLDER_OPEN, FOLDER_UNCHECKED
 from touka_local.view import (
     LEASE_CONFIRM_TITLE,
+    TRAY_LEASE_LABEL,
     lease_confirm_text,
     lease_revoke_pending_text,
+    lease_status_text,
     refusal_text,
 )
 
@@ -248,12 +250,15 @@ def test_revoking_stops_the_programs_first(setup) -> None:
 def test_what_runs_is_said_next_to_the_lease(setup) -> None:
     setup.programs = "靈魂的程式正在跑：2 個。"
     setup.panel.tick()
-    assert setup.panel._lease_label.cget("text") == "租約：沒有。\n靈魂的程式正在跑：2 個。"
+    text = setup.panel._lease_label.cget("text")
+    assert text == f"{lease_status_text(None)}\n靈魂的程式正在跑：2 個。"
 
 
 def test_without_a_lease_there_is_nothing_to_revoke(setup) -> None:
     setup.panel.tick()
-    assert setup.panel._lease_label.cget("text") == "租約：沒有。"
+    text = setup.panel._lease_label.cget("text")
+    assert text == lease_status_text(None)
+    assert f"「{TRAY_LEASE_LABEL}」" in text, "說得出在哪裡開"
     assert str(setup.panel._revoke.cget("state")) == "disabled"
 
 
@@ -264,6 +269,7 @@ def test_an_unreadable_lease_file_is_named_and_can_be_revoked(setup, monkeypatch
     setup.panel.tick()
     text = setup.panel._lease_label.cget("text")
     assert "租約檔讀不到" in text
+    assert TRAY_LEASE_LABEL not in text, "這時開不了"
     assert "where-the-lease-file-is" in text
     assert str(setup.panel._revoke.cget("state")) == "normal"
     setup.panel._revoke.invoke()

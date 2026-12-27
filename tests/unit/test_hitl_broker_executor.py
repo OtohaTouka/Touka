@@ -26,6 +26,14 @@ from src.services.approval_service import approval_service
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
 from src.tools import terminal as terminal_tool
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _IDENTITY = AgentIdentity.for_role(agent_id="BrokerProbe", role="Owner", is_human=False)
 
@@ -78,6 +86,7 @@ def _ctx(*, interactive: bool) -> dict[str, Any]:
     }
     if interactive:
         ctx["resumable_stream"] = True
+        ctx[TURN_PRESENCE] = fresh()
     return ctx
 
 
@@ -264,6 +273,7 @@ async def test_terminal_headless_falls_through_to_legacy(monkeypatch):
 # ── ADR-0148：自帶審批工具（request_skill_install）跳過 broker，不雙重審批 ────────
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 async def test_self_approving_tool_skips_broker_interactive(monkeypatch):
     """request_skill_install 在互動 CONFIRM 下**不**彈 broker 卡（自帶 EvolutionModal
@@ -290,6 +300,7 @@ async def test_self_approving_tool_skips_broker_interactive(monkeypatch):
     assert approval_service.pending_count() == 0
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.asyncio
 async def test_self_approving_tool_headless_passes_interactive_false(monkeypatch):
     """headless CONFIRM 下 request_skill_install 同樣跳過 broker（不在 executor

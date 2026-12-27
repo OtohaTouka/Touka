@@ -52,7 +52,7 @@ export default function LoginPage() {
 
   return (
     // WCAG（A5 axe）：頁面需 main 地標＋skip link 錨點
-    <main id="main-content" className="flex items-center justify-center min-h-screen bg-background">
+    <main id="main-content" className="flex w-full items-center justify-center min-h-screen bg-background">
       <Card className="w-full max-w-md">
         <CardHeader>
           {/* WCAG 2.4.6：頁面需有真實標題元素（CardTitle 是 div）；樣式比照 CardTitle 保持視覺不變 */}

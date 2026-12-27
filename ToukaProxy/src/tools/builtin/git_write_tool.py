@@ -16,11 +16,12 @@ from typing import TYPE_CHECKING, Any
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyContext
 from src.services import destructive_ops
-from src.services.approval_flow import approval_card_incomplete
+from src.services.approval_flow import approval_card_incomplete, presence_lapsed_error
+from src.services.command_ownership import call_owner
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep, GitWriteRefused, commit, new_branch
 from src.services.isolation.agent_command import command_scope, prepare_command, take_grant
-from src.services.isolation.policy import session_project_id
+from src.services.isolation.policy import project_refusal, refusal_told, session_project_id
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import structural_scope
 from src.services.isolation.runners import (
@@ -37,6 +38,7 @@ from src.services.process_registry import (
     terminate_process_tree,
 )
 from src.services.project_root_gate import check_project_root
+from src.services.running_commands import running_commands
 from src.services.tool_errors import (
     PERMISSION_DENIED,
     UPSTREAM_ERROR,
@@ -47,7 +49,8 @@ from src.services.tool_errors import (
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils.git_command import GIT_SEARCH_PATH, GIT_STEP_SECONDS
 from src.utils.isolation_policy import GIT_WRITE_TOOL, NOT_IN_PROJECT_SPACE
-from src.utils.presence import is_human_present
+from src.utils.presence import attended_now, turn_lapsed
+from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -57,6 +60,10 @@ if TYPE_CHECKING:
 
 ACTIONS = frozenset({"commit", "new_branch"})
 MAX_GIT_OUTPUT = 64 * 1024  # 一次 git 的輸出最多留這麼多（其餘讀掉不留）
+
+
+class _PresenceLapsedError(Exception):
+    """這一輪已降級（ADR-0366）：說超過 1 小時沒操作，不說沒核准、也不說執行器不可用."""
 
 
 def _agent_busy() -> GitWriteRefused:
@@ -158,7 +165,12 @@ def _approved(
             "characters the card cannot show (form feed, a lone carriage return, U+2028).",
         )
     reviewer = effect == "REVIEW" and kwargs.get("_approved_by") == APPROVED_BY_AUTO_REVIEWER
-    return effect == "ALLOW" or human or reviewer
+    approved = effect == "ALLOW" or human or reviewer
+    if not approved and effect != "DENY" and turn_lapsed(
+        kwargs.get("_ctx") or {}, get_current_epoch()
+    ):  # YOLO 放行後才降級：模式封頂成 Auto、沒審過
+        raise _PresenceLapsedError
+    return approved
 
 
 def _caller(kwargs: dict[str, Any], action: str, public: dict[str, Any]) -> AgentIdentity:
@@ -180,10 +192,17 @@ def _caller(kwargs: dict[str, Any], action: str, public: dict[str, Any]) -> Agen
 
 async def _project_root(kwargs: dict[str, Any], identity: AgentIdentity) -> Path:
     """專案只來自 ctx 或 session 綁的專案；要過共用閘門，而且在專用空間裡."""
-    project_id = await session_project_id(kwargs.get("_ctx") or {}, kwargs.get("session_id"))
+    ctx, session_id = kwargs.get("_ctx") or {}, kwargs.get("session_id")
+    project_id = await session_project_id(ctx, session_id)
     verdict = None
     if project_id:
         verdict = await check_project_root(project_id, identity, structural=True)
+    if verdict is None or not verdict.root:
+        # 核准之後才換掉的、或剛好讀不到：說對原因，不說成沒有專案（ADR-0378）
+        why = await project_refusal(ctx, session_id, found=(project_id, None))
+        if why:
+            message, suggestion = refusal_told(why)
+            raise GitWriteRefused(PERMISSION_DENIED, why, message, suggestion=suggestion)
     if verdict is None or verdict.reason or not verdict.root:
         raise GitWriteRefused(
             PERMISSION_DENIED, "no_project", "This conversation has no project git_write can use."
@@ -206,8 +225,11 @@ async def _runner(
         identity, kwargs.get("session_id"), kwargs.get("_call_id"), tool=GIT_WRITE_TOOL, args=public
     )
     ctx = kwargs.get("_ctx") or {}
-    scope = await command_scope(identity, root, grant, attended=is_human_present(ctx))
+    now = get_current_epoch()  # 在場在執行當下重算：降級後層級變 none（ADR-0366）
+    scope = await command_scope(identity, root, grant, attended=attended_now(ctx, now))
     if scope.grant.policy_level != "executor":
+        if turn_lapsed(ctx, now):
+            raise _PresenceLapsedError
         raise IsolationUnavailableError(ISOLATION_UNAVAILABLE)
     return root, ExecutorGit(scope, root)
 
@@ -221,15 +243,18 @@ async def git_write(action: str = "", **kwargs: Any) -> str:
         "paths": kwargs.get("paths"),
     }
     branch = str(public["branch"] or "")
+    since = running_commands.mark()  # 讀專案之前（ADR-0363）
     if action not in ACTIONS:
         return build_tool_error(VALIDATION_ERROR, "Use commit or new_branch.", reason="bad_action")
     try:
         identity = _caller(kwargs, action, public)
         root, runner = await _runner(kwargs, identity, public)
-        ctx = kwargs.get("_ctx") or {}
+        ctx, session_id = kwargs.get("_ctx") or {}, kwargs.get("session_id")
+        project_id = await session_project_id(ctx, session_id)
+        owner = call_owner(identity, ctx, session_id, project_id, root, since)
 
         def stopped() -> bool:
-            return own_turn_over(ctx)
+            return own_turn_over(ctx) or running_commands.called_off(owner) is not None
 
         if action == "new_branch":
             await new_branch(str(root), runner, identity, branch=branch, stopped=stopped)
@@ -244,6 +269,8 @@ async def git_write(action: str = "", **kwargs: Any) -> str:
         )
     except GitWriteRefused as exc:
         return exc.tool_error
+    except _PresenceLapsedError:
+        return presence_lapsed_error(GIT_WRITE_TOOL, kwargs.get("_ctx") or {})
     except IsolationUnavailableError as exc:
         return build_tool_error(
             UPSTREAM_ERROR,

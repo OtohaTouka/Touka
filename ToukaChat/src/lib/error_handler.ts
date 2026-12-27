@@ -63,10 +63,17 @@ export async function getCollisionMessage(res: Response): Promise<string | undef
   return id ? i18n.t("error.agent_id.collection_collision_with", { id }) : undefined;
 }
 
-/** 設定檔讀不出來：說出哪個檔、哪裡要修；暫時讀不到也說清楚。其他錯誤回 undefined（交給一般訊息，ADR-0361）。 */
+/**
+ * 設定檔讀不出來：說出哪個檔、哪裡要修；暫時讀不到也說清楚。換了去處要重填金鑰：說出是哪幾個。
+ * 其他錯誤回 undefined（交給一般訊息，ADR-0361）。
+ */
 export async function getConfigProblem(res: Response): Promise<string | undefined> {
   const code = await getResponseErrorCode(res);
   if (code === "PERSISTENCE_ERROR") return i18n.t("error.config.unavailable");
+  if (code === "SECRET_REENTRY_REQUIRED") {
+    const names = await getResponseDetailString(res, "names");
+    return names ? i18n.t("error.config.secret_reentry_for", { names }) : errorMsg(code);
+  }
   if (code !== "CONFIG_UNREADABLE") return undefined;
   const file = await getResponseDetailString(res, "file");
   const where = await getResponseDetailString(res, "where");
@@ -155,6 +162,19 @@ export async function getErrorMessage(error: unknown, fallbackCode: ErrorCode = 
 
   // 3. 保底回傳 SSOT 定義的在地化訊息
   return errorMsg(fallbackCode);
+}
+
+/**
+ * 設定值沒存進 .env 時的說明。值被擋下時 FastAPI 的 detail 是清單，裡面有送出的值（可能是金鑰），
+ * 而且放上畫面會讓 React 整頁空白：改說規則。不是寫 .env 的地方規則不同，用 listText 給自己的字。
+ */
+export function envSaveError(
+  body: unknown, fallback: string, listText = i18n.t("error.config.value_rejected"),
+): string {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (Array.isArray(detail)) return listText;
+  const message = typeof detail === "string" ? detail : (detail as { message?: unknown } | undefined)?.message;
+  return typeof message === "string" ? message : fallback;
 }
 
 /**

@@ -43,7 +43,7 @@ degraded／recovery_required，不能以空排程或新 token 覆蓋原件。由
 
 管理 API、手動 trigger、ProxyClient 共用 TokenProvider。shared setting 非空才允許 outbound；
 持久 fallback／產品生成可供本機管理，不能推論另一服務接受。未 ready 時 task／HTTP 都不建立。
-更新憑證需重啟兩服務以載入同一持久 .env；沒有 hot rotation。請不要把真 token 放在命令列或回報中。
+更新憑證需重建兩個容器（`docker compose up -d`，GHCR 安裝要加 `-f docker-compose.ghcr.yml`；不用 Docker 時重啟兩服務）以載入同一持久 .env；沒有 hot rotation。請不要把真 token 放在命令列或回報中。
 
 Chat 排程改走 Proxy 真人權限橋接，一般 user 限 owned agents，admin 全域；更新需 If-Match，
 衝突須重新讀取，timeout 表示結果未知，成功但刷新失敗不能重送。詳[介面](../docs/architecture/HEARTBEAT_INTERFACE.md)。
@@ -101,7 +101,7 @@ Chat 排程改走 Proxy 真人權限橋接，一般 user 限 owned agents，admi
 
 此行為由 `ToukaProxy/config/sliding_window.json` 控制（預設 `enabled: false`）。詳見 ADR-0035。
 
-> **ADR-0078（當機復原可見化）**：`_process_heartbeat_loop` 起點於 `autonomy_log.json` 落盤 `heartbeat_in_flight` 標記、`finally` 清除；`ToukaProxy` 啟動掃描殘留標記 → `GET /v1/stats` 的 `interrupted_runs` → 前端「上次有 N 個未完成的背景任務」通知，可一鍵 `POST /v1/heartbeat/retrigger`（人類擁有者驗證、強制 Auto，**非**本服務的 service-token 排程路徑）重跑中斷的背景脈衝。
+> **ADR-0078（當機復原可見化）**：`_process_heartbeat_loop` 起點於 `autonomy_log.json` 落盤 `heartbeat_in_flight` 標記（每次心跳一個鍵，只清自己那一鍵，ADR-0364）、`finally` 清除；`ToukaProxy` 啟動掃描殘留標記 → `GET /v1/stats` 的 `interrupted_runs` → 前端「上次有 N 件沒做完的事」通知，心跳那幾筆可一鍵 `POST /v1/heartbeat/retrigger`（人類擁有者驗證、強制 Auto，**非**本服務的 service-token 排程路徑）重跑中斷的背景脈衝。
 
 - **工作分派中心協作**：虛擬中介 `DispatchAgent` 雖不參與定時排程，但其被 Supervisor Agent 喚醒時的脈衝執行依然受到 `verify_heartbeat_token()` 與 `AutonomyService` 剩餘預算的監控，確保分派任務時的系統穩定性。
 

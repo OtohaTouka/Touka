@@ -31,9 +31,9 @@ class BearerKind(StrEnum):
     """一張 Bearer 卡是什麼（ADR-0352 PR 2a D3-1）."""
 
     HUMAN = "human"  # 人類的 access token（使用者還在、啟用中、沒被撤銷）
-    AGENT = "agent"  # 其他有效的卡（代理卡；含被刪帳號留下的 access 卡）
+    AGENT = "agent"  # 其他有效的卡（代理卡，沒有 type）
     LDH = "ldh"  # 首裝卡，系統還沒認領
-    INVALID = "invalid"  # 解不開、沒有 sub、type 不對、停權、已撤銷、系統已認領的首裝卡
+    INVALID = "invalid"  # 解不開、沒有 sub、type 不對、帳號不在、停權、已撤銷、已認領的首裝卡
 
 
 @dataclass(frozen=True)
@@ -57,8 +57,8 @@ def classify_bearer(payload: dict[str, Any] | None, users: list[User]) -> Bearer
     """把解開的卡分類（ADR-0352 PR 2a D3-1）；``verify_token`` 與本人驗證的閘道共用.
 
     照 ``verify_token`` 原本的順序：沒有 ``sub``、``type`` 不是 None 或 access → 無效；``sub``
-    是使用者時，要是 access、啟用中、沒被撤銷才是人類；首裝卡只在系統還沒認領時有效；其他都是
-    代理卡（含被刪帳號留下的 access 卡）。純函式：users 由呼叫端讀。
+    是使用者時，要是 access、啟用中、沒被撤銷才是人類；access 卡的帳號不在了（被刪）就無效；
+    首裝卡只在系統還沒認領時有效；其他都是代理卡。純函式：users 由呼叫端讀。
     """
     if payload is None:
         return BearerClass(BearerKind.INVALID)
@@ -78,6 +78,8 @@ def classify_bearer(payload: dict[str, Any] | None, users: list[User]) -> Bearer
         return BearerClass(
             BearerKind.HUMAN, user=user, sid=sid if isinstance(sid, str) and sid else None
         )
+    if card_type == "access":  # 只有人領得到這種卡：帳號被刪，卡就跟著失效
+        return BearerClass(BearerKind.INVALID)
     if payload.get("src") == LDH_CARD_SOURCE:
         claimed = auth_service_module.users_claimed(users)
         return BearerClass(BearerKind.INVALID if claimed else BearerKind.LDH)

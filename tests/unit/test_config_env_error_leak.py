@@ -21,7 +21,7 @@ def test_config_env_write_failure_does_not_leak_exception(monkeypatch, tmp_path)
     monkeypatch.setenv("TOUKA_ENV_FILE", str(bad))
     try:
         with TestClient(app) as client:
-            resp = client.post("/v1/config/env", json={"settings": {"LOG_LEVEL": "DEBUG"}})
+            resp = client.post("/v1/config/env", json={"settings": {"TAVILY_API_KEY": "v"}})
         assert resp.status_code >= 500
         body = resp.text
         assert "SECRETLEAK" not in body, "raw exception path leaked to client"

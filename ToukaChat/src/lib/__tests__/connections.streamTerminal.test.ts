@@ -26,7 +26,7 @@ function response(text: string, fragmented = false) {
 }
 function options(): ChatOptions {
   return { provider: 'proxy', baseUrl: 'http://x', model: 'test', session_id: 's',
-    ui_persistence: { mode: 'persistent', revision: 'r1', user_parent_id: 'u', assistant_node_id: 'a' },
+    ui_persistence: { mode: 'persistent', revision: 'r1', user_parent_id: 'u', assistant_node_id: 'a', typed: false },
     requestScope: captureRequestScope() };
 }
 async function consume(text: string, resume = false, fragmented = false) {

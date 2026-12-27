@@ -10,7 +10,7 @@ import ast
 import re
 from pathlib import Path
 
-from src.utils import user_intent
+from src.utils import interrupted_turn, user_intent
 
 _ROOT = Path(__file__).resolve().parents[2]
 _FRONTEND = _ROOT / "ToukaChat" / "src" / "lib" / "chat" / "messageNavigation.ts"
@@ -49,3 +49,14 @@ def test_heartbeat_writes_nudges_with_the_shared_name() -> None:
         assert isinstance(value, ast.Attribute)
         assert isinstance(value.value, ast.Name)
         assert (value.value.id, value.attr) == ("user_intent", "SYSTEM_SPEAKER")
+
+
+_CONTINUE_FRONTEND = _ROOT / "ToukaChat" / "src" / "lib" / "chat" / "interruptedTurn.ts"
+
+
+def test_frontend_continue_origin_matches_backend() -> None:
+    """「繼續」提示那則的來源標記（ADR-0367）：前端靠它畫成一行小字、不給編輯."""
+    source = _CONTINUE_FRONTEND.read_text(encoding="utf-8")
+    match = re.search(r'export const CONTINUE_ORIGIN = "([^"]*)";', source)
+    assert match is not None
+    assert match.group(1) == interrupted_turn.CONTINUE_ORIGIN

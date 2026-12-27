@@ -56,7 +56,7 @@
 - 動態生成程式碼（如 evolution jail）**必須**用 `json.dumps()` 轉義所有外部輸入。
 - 反序列化來自磁碟的設定檔**必須**透過 Pydantic `model_validate()` 並含 `field_validator`。
 
-**SSOT**：[`ToukaProxy/src/routers/editor.py`](../../../ToukaProxy/src/routers/editor.py)、[`ToukaProxy/src/tools/terminal.py`](../../../ToukaProxy/src/tools/terminal.py) `_classify_command_strategy()`、[`ToukaProxy/src/tools/builtin/evolution.py`](../../../ToukaProxy/src/tools/builtin/evolution.py) `_build_jail_code()`
+**SSOT**：`ToukaProxy/src/routers/editor.py`（ADR-0363 PR 6 已刪）、[`ToukaProxy/src/tools/terminal.py`](../../../ToukaProxy/src/tools/terminal.py) `_classify_command_strategy()`、[`ToukaProxy/src/tools/builtin/evolution.py`](../../../ToukaProxy/src/tools/builtin/evolution.py) `_build_jail_code()`
 
 ### 4. 統一安全守衛層 (Unified Security Guards)
 
@@ -127,6 +127,15 @@ C8 的 `/terminal/approve`、`/terminal/reject` 原本只看 `is_privileged()`�
 - 核准與拒絕改用 `require_trusted_origin()`（ADR-0320），一定要帶信任的 Origin。
 - 只會收緊。網頁上只有登入的管理員能核准，一般使用者會被拒（403）；本機開發卡打這幾個端點也會被拒，但網頁要登入才進得了聊天頁，不會遇到（2026-11-26 更正：原本寫「首次安裝前沒登入、只靠本機開發卡就不能核准技能安裝」）。被拒或申請過期時，確認視窗說出原因（2026-11-26）。
 - 測試：`tests/unit/test_terminal_approval_human_security.py`；SECURITY.md 一筆。
+
+## 修訂（2026-12-25，[ADR-0380](0380-sign-in-limits-and-password-work.md)）
+
+登入、註冊、續期的次數限制（H2、P6）改了算法：
+
+- **登入**：以前同一個來源只有一格，驗完密碼才記，任何人登入成功就整格歸零。現在分兩格（來源加信箱 10 次、來源全部加起來 50 次），先記再驗，成功只清自己那一格。
+- **續期**：以前照來源算，家用 Docker 全部的人共用 30 次。現在照登入的那一處算，100 次。
+- **來源**：`CLOUD_MODE` 開著時照網頁代理寫的位址，不再全部算成代理那一個。
+- 再打一次密碼的動作也有共用的上限。
 
 ## 一致性紀錄
 

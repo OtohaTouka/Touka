@@ -47,7 +47,7 @@ from src.tools.builtin import tool_registry
 from src.utils.async_db import SessionSnapshot
 from src.utils.history_manager import TreeMessageManager
 from src.utils.permission_grants import NameGrant
-from src.utils.presence import is_human_present
+from src.utils.presence import TURN_PRESENCE, is_human_present
 from src.utils.user_intent import (
     HEARTBEAT_INIT_NOTE,
     HEARTBEAT_INIT_PREFIX,
@@ -55,6 +55,8 @@ from src.utils.user_intent import (
     chat_intent,
     retrigger_intent,
 )
+
+from tests.support.presence import never_lapses
 
 _OWNER = AgentIdentity.for_role(agent_id="IntentProbe", role="Owner", is_human=False)
 _SUB = AgentIdentity.for_role(agent_id="__subagent_probe__", role="Subagent", is_human=False)
@@ -537,7 +539,7 @@ class _FakeProtocolManager:
 @pytest.mark.parametrize(
     ("flags", "kind", "sink_bound"),
     [
-        ({"resumable_stream": True}, "foreground", True),
+        ({"resumable_stream": True, TURN_PRESENCE: never_lapses()}, "foreground", True),
         ({"heartbeat_run": True}, "heartbeat", False),
         ({"resumable_stream": True, "subagent_run": True, "dispatch_run": True}, "dispatch", False),
         ({"heartbeat_run": True, "subagent_run": True, "dispatch_run": True}, "dispatch", False),

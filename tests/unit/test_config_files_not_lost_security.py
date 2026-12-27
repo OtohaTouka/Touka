@@ -28,11 +28,12 @@ from src.tools.builtin import system as system_tools
 from src.utils import config_utils
 
 from tests.support.locked_file import lock
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-OWNER = AgentIdentity.for_role(agent_id="OwnerUser", role="Owner", is_human=True)
+ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 SOUL = AgentIdentity.for_role(agent_id="Installer", role="Owner", is_human=False)
 HIDDEN = "sk-very-secret-key"
 """放進每個壞檔裡的字；任何錯誤訊息都不能出現它。"""
@@ -111,7 +112,7 @@ def client(box: Path) -> TestClient:
     app = FastAPI()
     for module in (bots, connections, group_settings, mcp):
         app.include_router(module.router)
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -312,6 +313,7 @@ def test_a_failed_hub_sync_says_which_file(box: Path, client: TestClient) -> Non
     assert reply.json()["detail"]["file"] == "mcp_hub.json"
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("how", BROKEN)
 async def test_a_soul_is_refused_before_the_owner_is_asked(
     box: Path, monkeypatch: pytest.MonkeyPatch, how: str
@@ -333,6 +335,7 @@ async def test_a_soul_is_refused_before_the_owner_is_asked(
     assert HIDDEN not in result
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_a_file_broken_while_the_owner_was_deciding_is_still_kept(
     box: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -515,7 +518,6 @@ LOOSE_ON_PURPOSE = {
     "routers/souls.py:_update_agents_registry": "讀不出來就不寫",
     "services/autonomy.py:scan_and_clear_interrupted": "讀不出來就跳過那個代理人",
     "services/mcp_hub_service.py:install": "寬鬆讀的是 Hub 清單，寫的是另一個檔",
-    "services/telemetry.py:accumulate_token_usage": "用量統計，不是設定（ADR-0361 已知限制）",
     "utils/skill_mcp_wiring.py:migrate_stale_server_keys": "讀不出來就沒有東西要改名，不寫",
 }
 

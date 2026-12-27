@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import src.config as _config
+from src.utils.stored_credentials import same_destination
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,18 @@ def chat_completions_url(spec: ProviderSpec) -> str:
     POST 到基底而非 chat 端點 → 供應商回 API Error。此函式統一補出正確端點。
     """
     return normalize_chat_url(get_route_url(spec))
+
+
+def models_list_url(spec: ProviderSpec) -> str:
+    """模型清單的網址：和對話送去同一個地方，金鑰才不會送錯（查詢字串留著）。"""
+    base, mark, query = chat_completions_url(spec).partition("?")
+    return f"{base.removesuffix('/chat/completions')}/models{mark}{query}"
+
+
+def is_official_openai(url: str) -> bool:
+    """是不是 OpenAI 官方網址；不是的話，那把金鑰多半是中轉站的，不能送去官方。"""
+    official = normalize_chat_url(_config.OPENAI_RESPONSES_BASE_URL)
+    return same_destination(normalize_chat_url(url), official)
 
 
 def resolve_provider(model_name: str) -> ProviderSpec | None:

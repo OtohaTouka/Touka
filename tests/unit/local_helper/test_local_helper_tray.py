@@ -14,8 +14,13 @@ from itertools import combinations
 
 import pytest
 from touka_local import tray, view
-from touka_local.lease import LEASE_NO_CONTACT, LeaseStatus
-from touka_local.presence import REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, attention_reasons
+from touka_local.lease import EVENT_ENDING_SOON, LEASE_NO_CONTACT, LeaseStatus
+from touka_local.presence import (
+    REASON_ASKS_PAUSED,
+    REASON_OPEN_PAUSED,
+    REASON_RECORDS_UNREADABLE,
+    attention_reasons,
+)
 from touka_local.service import (
     STATE_EXPOSED,
     STATE_NEEDS_NEW_PAIRING,
@@ -51,6 +56,7 @@ from touka_local.view import (
     close_hint_text,
     connection_text,
     lease_confirm_text,
+    lease_event_text,
     tray_notice,
     tray_tooltip,
 )
@@ -75,7 +81,11 @@ def _attention() -> tuple[str, ...]:
     found: set[str] = set()
     for state in STATES:
         found |= attention_reasons(
-            state=state, open_paused=True, records_readable=False, folder_problem=True
+            state=state,
+            open_paused=True,
+            asks_paused=True,
+            records_readable=False,
+            folder_problem=True,
         )
     return tuple(sorted(found))
 
@@ -315,7 +325,9 @@ def test_long_states_get_a_short_tooltip(state: str, short: str) -> None:
     assert tray_tooltip(state, frozenset({state})) == f"{TRAY_TITLE}：{short}"
 
 
-@pytest.mark.parametrize("reason", [REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE])
+@pytest.mark.parametrize(
+    "reason", [REASON_OPEN_PAUSED, REASON_RECORDS_UNREADABLE, REASON_ASKS_PAUSED]
+)
 @pytest.mark.parametrize("state", [STATE_ONLINE, STATE_UPGRADE_NEEDED])
 def test_other_conditions_ask_for_a_look(state: str, reason: str) -> None:
     own = frozenset({state}) if state in ATTENTION else frozenset()
@@ -361,8 +373,10 @@ def test_the_lease_confirm_names_the_folders() -> None:
     text = lease_confirm_text([(f"Work/Run{i}", True) for i in range(7)], [], replacing=True)
     assert "・Work/Run4\n・另外還有 2 個\n" in text
     assert "Run5" not in text
-    assert "會換成新的，重新算 7 天" in text
+    assert "會換成新的，重新算 7 天。靈魂正在跑的程式會全部停掉" in text
+    assert "正在跑的程式也會停" in (lease_event_text(EVENT_ENDING_SOON) or "")
     assert "會換成新的" not in lease_confirm_text([], [], replacing=False)
+    assert "之後的版本" not in text, "這一版就會跑"
 
 
 def test_the_lease_confirm_keeps_its_buttons_on_the_screen() -> None:

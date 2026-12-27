@@ -85,11 +85,6 @@ vi.mock('@/hooks/useArtifacts', () => ({
   }
 }));
 
-// Mock mentions
-vi.mock('@/lib/mentions', () => ({
-  resolveMentions: vi.fn((text) => Promise.resolve(text))
-}));
-
 // Mock parsers
 vi.mock('@/lib/parsers/artifact-extractor', () => ({
   extractArtifacts: vi.fn(() => [])

@@ -381,7 +381,11 @@ _EXPECTED_POLICY_CONTEXTS = sorted(
     ]
 )
 # update 不是字面字典的 model_copy：看不出改了哪些欄位，人看過才列進來。
-_EXPECTED_OPAQUE_MODEL_COPIES = ["services/interjection_queue.py: item"]
+_EXPECTED_OPAQUE_MODEL_COPIES = [
+    "services/interjection_queue.py: item",
+    # 本機指令（ADR-0353）：動作是 ``local_execute``、resource 是指令；帳本只記程式名稱與長度
+    "services/local_execution.py: context",
+]
 _GUARDED_FIELDS = {"resource", "action"}
 _ALTERNATE_CONSTRUCTORS = {"model_validate", "model_validate_json", "model_construct"}
 

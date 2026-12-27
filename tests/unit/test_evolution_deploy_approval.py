@@ -38,6 +38,14 @@ from src.services.permission_service import permission_service
 from src.services.tool_executor import _SELF_APPROVING_TOOLS, ToolExecutor
 from src.tools.builtin import evolution
 from src.tools.builtin.evolution import request_mcp_creation
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db", "admins_own_souls")
 
 _IDENTITY = AgentIdentity.for_role(agent_id="Evolver", role="Owner", is_human=False)
 
@@ -147,6 +155,7 @@ def _ctx(*, interactive: bool) -> dict[str, Any]:
     }
     if interactive:
         ctx["resumable_stream"] = True
+        ctx[TURN_PRESENCE] = fresh()
     return ctx
 
 

@@ -8,7 +8,7 @@ import { useArtifacts } from "@/hooks/useArtifacts";
 import { useModels, ModelInfo } from "./ModelProvider";
 import { pickDefaultModel } from "../default_model";
 import { useSessionList } from "./SessionListProvider";
-import { canonicalSoulId } from "../session_tree";
+import { canonicalSoulId, fixedSoulOf } from "../session_tree";
 import { Session, SkillInstallRequest, AskUserRequest, SaveResult } from "../types";
 import { getSystemEpoch } from "../time_utils";
 import { useArtifactExtractor } from "@/hooks/useArtifactExtractor";
@@ -16,6 +16,9 @@ import { useChatSignalSync } from "@/hooks/useChatSignal";
 import { useChatStream } from "@/hooks/useChatStream";
 import { resetTouchStreak, useChatTouchPortSync } from "@/hooks/useChatTouchPort";
 import { useAvatarSync } from "@/hooks/useAvatarSync";
+import { useContinueTurn } from "@/hooks/useContinueTurn";
+import { CONTINUE_ORIGIN, canContinue, danglingContinue, isContinuePrompt } from "@/lib/chat/interruptedTurn";
+import type { ErrorCode } from "@/lib/error_codes";
 import { usePendingRequestQueue } from "@/hooks/usePendingRequestQueue";
 import { useStreamRegistry, type TurnSource } from "./StreamRegistryProvider";
 import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
@@ -45,10 +48,12 @@ interface ChatContextType {
   handleDeleteMessage: (id: string) => void;
   handleSwitchMessage: (id: string) => void;
   handleRegenerate: (id: string) => void;
+  /** 按「繼續」被打斷的那一輪（ADR-0367）；`id` 是被打斷那則或沒送成的提示那則。無痕對話沒有存檔，不提供。 */
+  handleContinue?: (id: string) => Promise<void>;
   /** `openedWith`：打開編輯框時看到的原文。 */
   handleEditMessage: (id: string, newContent: string, openedWith: string) => void;
   handleUpdateSessionMessages: (id: string, newMessages: MessageNode[], expectedBase?: Session) => Promise<SaveResult>;
-  handleSetProject: (sessionId: string, projectId: string | null) => Promise<void>;
+  handleSetProject: (sessionId: string, projectId: string | null) => Promise<SaveResult>;
   authLevel: string;
   /** 無痕對話無法追溯，後端一律以 Manual 執行（ADR-0246 U2c-9）。 */
   isIncognito: boolean;
@@ -74,7 +79,8 @@ const isEmptySession = (sess?: Session) => Object.keys(migrateFlatToTree(sess?.m
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const { availableModels, selectedModel, setSelectedModel } = useModels();
-  const { sessions, setSessions, applySavedHome, syncSession, updateSession, refreshSessions } = useSessionList();
+  const { sessions, setSessions, applySavedHome, syncSession, updateSession, refreshSessions, prepareResume } = useSessionList();
+  const requestContinue = useContinueTurn();
 
   const { getStream, streamingSessionIds, checkSessionStream } = useStreamRegistry();
 
@@ -120,15 +126,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }
 
   // 僅保留外部 Provider 的連動 (如 ModelProvider)，因為在渲染階段修改外部狀態是不安全的
-  useEffect(() => {
-    if (activeSessionId && sessions.length > 0) {
-      const sess = sessions.find(s => s.id === activeSessionId);
-      // 還沒有訊息的對話不拉回：第一句前換模型要算數（R-2c ②）
-      if (sess?.agent_id && !isEmptySession(sess)) {
-        setSelectedModel(sess.agent_id);
-      }
-    }
-  }, [activeSessionId, sessions, setSelectedModel]);
+  // 還沒有訊息的對話不拉回：第一句前換模型要算數（R-2c ②）；家和內部頻道不能換綁，空的也拉回
+  const fixedSoul = fixedSoulOf(storedSession);
+  const boundAgent = storedSession?.agent_id && (fixedSoul || !isEmptySession(storedSession)) ? canonicalSoulId(storedSession.agent_id) : null;
+  useEffect(() => { // 只看這段綁的對象：清單為了別的事更新時，選好還沒送的模型要留著
+    if (boundAgent) setSelectedModel(boundAgent);
+  }, [activeSessionId, boundAgent, fixedSoul, setSelectedModel]);
   const [inputValue, _setInputValue] = useState("");
   const inputValueRef = useRef("");
   const selectedModelRef = useRef(selectedModel);
@@ -175,6 +178,34 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     staticHistory, activeSessionId, setActiveSessionId, enqueueInstall, enqueueAsk,
     isIncognitoSession,
   });
+  // 換了模型：先重綁 agent_id 再送，讓後端照新的 agent 重驗模式，畫面顯示存下的模式（R-2c ②）。已有訊息的也要：
+  // 後端認不出模型名稱時照對話綁的靈魂認人，等這一輪結束才改綁的話，這一則仍由原本的靈魂回
+  const activeIdRef = useRef(activeSessionId);
+  useEffect(() => { activeIdRef.current = activeSessionId; }, [activeSessionId]);
+  const rebindingRef = useRef(new Set<string>());
+  const sendBound = useCallback(async (...turn: Parameters<typeof handleSendStream>) => {
+    const id = activeSessionId;
+    if (rebindingRef.current.has(id)) { // 上一次送出還在重綁：這次不送，字留在輸入框
+      toast.info(t('chat.provider.still_switching'));
+      return;
+    }
+    const sess = sessions.find(s => s.id === id);
+    if (sess?.agent_id && selectedModel && !isIncognito && canonicalSoulId(sess.agent_id) !== canonicalSoulId(selectedModel)) {
+      rebindingRef.current.add(id);
+      try {
+        const updatedAt = getSystemEpoch();
+        const saved = await updateSession(id, current => ({ ...current, agent_id: selectedModel, updatedAt }));
+        if (saved.status !== 'saved') return;
+        const level = (await refreshSessions()).find(s => s.id === id)?.auth_level || 'Manual';
+        if (activeIdRef.current === id) setAuthLevel(level);
+        const { deepResearch, mcpDispatcher } = sess; // 這兩個只在記憶體裡，重讀清單會洗掉；這一則還要用
+        if (deepResearch || mcpDispatcher) setSessions(prev => prev.map(s => s.id === id ? { ...s, deepResearch, mcpDispatcher } : s));
+      } finally {
+        rebindingRef.current.delete(id);
+      }
+    }
+    return handleSendStream(...turn);
+  }, [sessions, activeSessionId, selectedModel, isIncognito, updateSession, refreshSessions, setSessions, setAuthLevel, handleSendStream, t]);
   // ADR-0348 修訂 B2：成品框點擊的送出口；打字送出經 trackSend（送出進行中旗標）
   const trackSend = useChatTouchPortSync({ sessionId: activeSessionId, session: storedSession, selectedModel, authLevel,
     incognito: isIncognito, isSending, sendStream: handleSendStream });
@@ -200,33 +231,25 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeStream, activeSessionId, isSending, sessions, processStreamChunk, finalizeStream]);
 
-  const activeIdRef = useRef(activeSessionId);
-  useEffect(() => { activeIdRef.current = activeSessionId; }, [activeSessionId]);
-
   const sendTurn = useCallback(async (source: TurnSource, customText?: string, parentIdOverride?: string | null) => {
     const textToSend = customText ?? inputValueRef.current;
     if ((!textToSend.trim() && !attachment) || isSending) return;
     
     useArtifacts.getState().setManuallyClosed(false);
 
-    // 空對話第一句前換了模型：先重綁 agent_id，讓後端照新的 agent 重驗模式，畫面顯示存下的模式（R-2c ②）
-    const sess = sessions.find(s => s.id === activeSessionId);
-    if (sess?.agent_id && selectedModel && sess.agent_id !== selectedModel && !isIncognito && isEmptySession(sess)) {
-      const updatedAt = getSystemEpoch();
-      const saved = await updateSession(activeSessionId, current => ({ ...current, agent_id: selectedModel, updatedAt }));
-      if (saved.status !== 'saved') return;
-      setAuthLevel((await refreshSessions()).find(s => s.id === activeSessionId)?.auth_level || 'Manual');
-    }
-    return handleSendStream(textToSend, attachment, parentIdOverride, () => {
+    return sendBound(textToSend, attachment, parentIdOverride, () => {
         resetTouchStreak(); // 你自己送出了一則：連續點擊次數歸零（ADR-0348 修訂 B2）
-        if (!customText) setInputValue("");
-        setAttachment(null);
+        if (!customText) { // 讀檔要一點時間：那時又打的字不清掉；切走了就清那段對話留著的草稿
+          if (inputValueRef.current === textToSend) setInputValue("");
+          const draft = draftsRef.current.get(activeSessionId);
+          if (draft?.text === textToSend) draft.text = "";
+        }
+        setAttachment(current => (current === attachment ? null : current));
     }, sessionId => {
         // hook 擋下（ADR-0292）：文字放回還在這個對話、而且還空著的輸入框
         if (!customText && activeIdRef.current === sessionId && !inputValueRef.current) setInputValue(textToSend);
     }, source);
-  }, [isSending, attachment, sessions, activeSessionId, selectedModel, isIncognito, updateSession,
-      refreshSessions, setAuthLevel, handleSendStream, setInputValue]);
+  }, [isSending, attachment, activeSessionId, sendBound, setInputValue]);
   const handleSend = useCallback((customText?: string, parentIdOverride?: string | null) =>
     trackSend(() => sendTurn({ typed: true }, customText, parentIdOverride)), [trackSend, sendTurn]);
 
@@ -372,7 +395,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   const handleSetProject = useCallback(async (sessionId: string, projectId: string | null) => {
     const updatedAt = getSystemEpoch();
-    await updateSession(sessionId, current => ({ ...current, project_id: projectId, updatedAt }));
+    return updateSession(sessionId, current => ({ ...current, project_id: projectId, updatedAt }));
   }, [updateSession]);
 
   // 遞迴收集所有子孫 ID (含分支)
@@ -453,13 +476,57 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!parentMsg || isSending) return;
     if (parentMsg.role === 'user') { // 沿用原本那則（ADR-0357）：文字、附件照那則的，不動輸入框
       useArtifacts.getState().setManuallyClosed(false);
-      void trackSend(() => handleSendStream(parentMsg.content, parentMsg.attachment ?? null, parentMsg.parentId,
+      void trackSend(() => sendBound(parentMsg.content, parentMsg.attachment ?? null, parentMsg.parentId,
         resetTouchStreak, undefined, { reuseUserId: parentId }));
       return;
     }
     // 上一則不是你的訊息（例如靈魂連續說了兩則）：照舊複製成新的一則，不算你打的字
     void trackSend(() => sendTurn({ origin: parentMsg.origin }, parentMsg.content, msg.parentId));
-  }, [history, isSending, trackSend, handleSendStream, sendTurn]);
+  }, [history, isSending, trackSend, sendBound, sendTurn]);
+
+  // 按「繼續」（ADR-0367）：先讀存檔拿版本（清單沒有版本），請伺服器接好提示，再讀一次、照重新產生
+  // 沿用那則送出；`id` 是被打斷那則，或上次沒送成的提示那則（只做最後一步）
+  const continuingRef = useRef(false);
+  const handleContinue = useCallback(async (id: string) => {
+    const sessionId = activeSessionId;
+    if (!sessionId || isSending || continuingRef.current) return;
+    if (rebindingRef.current.has(sessionId)) { // 上一次送出還在換綁：等它換好
+      toast.info(t('chat.provider.still_switching'));
+      return;
+    }
+    continuingRef.current = true;
+    const fail = (code: ErrorCode = 'SESSION_SAVE_FAILED') => {
+      toast.error(code === 'SESSION_SAVE_FAILED' ? t('chat.interrupted_turn.continue_failed') : errorMsg(code));
+    };
+    try {
+      let stored = await prepareResume(sessionId);
+      if (!stored) return fail();
+      let promptId = id;
+      const before = migrateFlatToTree(stored.messages);
+      if (isContinuePrompt(before, id)) {
+        // 上次沒送成的提示再按：這條不經端點，409 管不到，先看別處有沒有正在跑的一輪（有就接上，不送）；
+        // 沒有也要在查完之後再讀一次：那一輪可能剛好在第一次讀和查之間做完
+        if (await checkSessionStream(sessionId, { recheck: true })) return;
+      } else {
+        if (!stored.revision || !canContinue(before, id)) return fail();
+        const asked = await requestContinue(sessionId, stored.revision, id);
+        if (!asked.ok) return fail(asked.code);
+        promptId = asked.userParentId;
+      }
+      stored = await prepareResume(sessionId);
+      // 重讀的存檔裡，目前位置要是這則提示、底下還沒有東西：別的分頁接著做了就不再送
+      const tree = stored && migrateFlatToTree(stored.messages);
+      if (!stored || !tree || !danglingContinue(tree) || tree.currentId !== promptId || activeIdRef.current !== sessionId) return fail();
+      const prompt = tree.messages[promptId];
+      // 帶 origin：不是你打的字，不讀 `@檔案`；不帶 hook 擋下的處理：提示不倒回輸入框。
+      // 用這段對話綁的靈魂接手，不看模型選單、不換綁（被打斷的事由原本的靈魂做完）
+      const soul = stored.agent_id ? canonicalSoulId(stored.agent_id) : undefined;
+      await trackSend(() => handleSendStream(prompt.content, null, prompt.parentId, resetTouchStreak, undefined,
+        { reuseUserId: prompt.id, origin: CONTINUE_ORIGIN, model: soul }));
+    } finally {
+      continuingRef.current = false;
+    }
+  }, [activeSessionId, isSending, prepareResume, requestContinue, checkSessionStream, trackSend, handleSendStream, t]);
 
   const handleEditMessage = useCallback((id: string, newContent: string, openedWith: string) => {
     const msg = history.messages[id];
@@ -479,12 +546,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       messages: changeTree(migrateFlatToTree(current.messages)), updatedAt }));
   }, [history, isSending, trackSend, sendTurn, activeSessionId, updateSession, setHistory]);
 
+  const continueHere = isIncognito ? undefined : handleContinue;
   const value = React.useMemo(() => ({
     activeSessionId, setActiveSessionId, history, setHistory, 
     isSending, isWaiting, inputValue, setInputValue, attachment, setAttachment,
     handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleEditMessage,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue: continueHere, handleEditMessage,
     handleUpdateSessionMessages, handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,
@@ -493,7 +561,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     activeSessionId, history, isSending, isWaiting, inputValue, attachment, setInputValue, setHistory,
     setAttachment, handleSend, handleStopGeneration, handleNewSession, handleSwitchSession,
     handleSetHome, handleUnsetHome,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleEditMessage,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, continueHere, handleEditMessage,
     handleUpdateSessionMessages, handleSetProject,
     authLevel, isIncognito, handleSetAuthLevel, pendingInstall, dismissPendingInstall,
     pendingAsk, dismissPendingAsk, pendingRequestSessionIds,

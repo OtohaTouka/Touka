@@ -1,0 +1,301 @@
+"""Touka 和小幫手兩邊真的接起來跑一個程式（ADR-0353 PR 6a）.
+
+Touka 這邊是真的執行器、工具、通道與端點；小幫手那邊是真的連線程式、服務、核對與核准視窗的規則，
+只有「開程式」和「人在不在」是假的。中間不開連接埠，直接把請求交給端點。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import io
+import urllib.error
+import urllib.request
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import pytest
+from src.main import app
+from src.routers import local_bridge as router_module
+from src.services import local_execution as execution_module
+from src.services.hooks.stopping import stop_baseline
+from src.services.local_execution import begin_local_turn
+from src.services.local_folder_access import by_name
+from src.services.local_folder_recheck import Taken, look_again
+from src.services.local_folder_souls import folder_key
+from src.services.rhythm_service import rhythm_service
+from src.utils import async_db
+from touka_local import __version__
+from touka_local.connection import ToukaClient
+from touka_local.runs import Output
+
+from tests.support.hook_wiring import SOUL
+from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig, run_row
+from tests.support.project_in_use import PROJECT, add_chat, add_project, change, look_it_up
+from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from pathlib import Path
+
+    from tests.support.local_turn import LocalRig
+
+NAME = "ComfyUI"
+CODE = "print('你好')"
+
+
+class _Reply(io.BytesIO):
+    def __init__(self, answer: httpx.Response) -> None:
+        super().__init__(answer.content)
+        self.status, self.headers = answer.status_code, answer.headers
+
+
+class _StraightToTouka:
+    """取代小幫手的連線：請求原文交給 Touka 的端點，回覆原文交回去."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.loop = loop
+        self.http = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 5000)),
+            follow_redirects=False,
+        )
+
+    def open(self, request: urllib.request.Request, timeout: float) -> Any:
+        sent = self.http.post(request.full_url, content=request.data, headers=dict(request.headers))
+        answer = asyncio.run_coroutine_threadsafe(sent, self.loop).result(timeout)
+        if answer.status_code != 200:
+            raise urllib.error.HTTPError(
+                request.full_url, answer.status_code, "", answer.headers, _Reply(answer)
+            )
+        return _Reply(answer)
+
+
+class _Both:
+    def __init__(self, rig: LocalRig, helper: _Helper) -> None:
+        self.rig, self.helper = rig, helper
+        self.printed, self.running, self.why = "好了\n".encode(), False, "ended"
+        helper.runs.output = self._output  # type: ignore[method-assign]
+        helper.runs.stop_one = self._stop  # type: ignore[method-assign]
+
+    def _output(self, _run: str, start: int, _lease: str) -> Output:
+        ended = not self.running
+        why = self.why if ended else ""
+        code = 0 if ended else None
+        return Output(self.printed[start:], running=self.running, code=code, why=why, cut=False)
+
+    def _stop(self, *, run: str = "", job: str = "", why: str = "stopped") -> str:
+        self.helper.runs.stopped.append((run, job, why))
+        self.running, self.why = False, why
+        return why
+
+    async def serve(self) -> None:
+        while True:
+            await asyncio.to_thread(self.helper.service.poll_once)
+
+    async def run(self, command: str = PLAIN, **how: Any) -> str:
+        return await self.rig.run(command, folder=NAME, **how)
+
+    async def press(self, *, yes: bool) -> None:
+        """人看到小幫手的視窗，按了核准或拒絕."""
+        async with asyncio.timeout(5):
+            while self.helper.gate.current is None:
+                await asyncio.sleep(TICK)
+        asked = self.helper.gate.current.plan
+        self.helper.clock.now += 2
+        if yes:
+            await asyncio.to_thread(self.helper.press, asked)
+        else:
+            await asyncio.to_thread(self.helper.service.reject, asked.job.id)
+
+
+@pytest.fixture
+async def both(
+    fs: Any, trash: Any, clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[_Both]:
+    async with local_rig(tmp_path, monkeypatch) as rig:
+        rig.helper.gone = True  # 假的小幫手下線，換真的
+        store = execution_module.get_local_pairing_store()
+        code = (await store.create(PERSON)).code
+        rig.bridge.invalidate(store.generation())
+        monkeypatch.setattr(router_module, "get_local_bridge", lambda: rig.bridge)
+        monkeypatch.setattr(router_module, "get_local_pairing_store", lambda: store)
+        monkeypatch.setattr(router_module, "read_paired_account", lambda _who: rig.mark)
+        monkeypatch.setattr(router_module, "get_local_runs", execution_module.get_local_runs)
+        monkeypatch.setattr(router_module, "POLL_HOLD_SECONDS", 0.02)
+        token, _, key_text = code.partition(".")
+        key = base64.urlsafe_b64decode(key_text + "=")
+        helper = await asyncio.to_thread(_Helper, fs, trash, clock, tmp_path / "helper")
+        fs.add_file(ARGS["path"] + PLAIN.split(" ", 1)[0].removeprefix("."))
+        road = _StraightToTouka(asyncio.get_running_loop())
+        client = ToukaClient(
+            port=8000, token=token, key=key, helper_version=__version__, opener=road
+        )
+        helper.pairing_key = key
+        helper.service._client = client
+        helper.service._reporter.connection_lost()  # 換了配對，名單要重送
+        await asyncio.to_thread(helper.service.poll_once)
+        helper.watch.tick()  # Touka 回的掛載位置換了，要重看一次
+        await asyncio.to_thread(helper.start_lease)
+        made = _Both(rig, helper)
+        serving = asyncio.create_task(made.serve())
+        try:
+            async with asyncio.timeout(5):
+                while rig.bridge.lease_for_run() is None or not rig.bridge.folder_list().folders:
+                    await asyncio.sleep(TICK)
+            for folder in rig.bridge.folder_list().folders:  # 小幫手真的回報的位置（ADR-0376）
+                await rig.souls.add(PERSON, folder_key(folder.path), folder.name, [SOUL.agent_id])
+            rig.ctx |= stop_baseline(SESSION)
+            await begin_local_turn(rig.ctx, rig.ctx["ui_requester"], PERSON)
+            yield made
+        finally:
+            serving.cancel()
+            await asyncio.sleep(0.1)
+            await road.http.aclose()
+            rhythm_service.reload_all()
+
+
+async def test_the_mode_lets_it_run(both: _Both) -> None:
+    text = await both.run(input=CODE, mode="YOLO")
+    (approved,) = both.helper.runs.started
+    assert (approved.command, approved.given) == (PLAIN, CODE)
+    assert (approved.folder, approved.place) == (ARGS["path"], ARGS["path"])
+    assert approved.lease == both.rig.ctx["local_turn"].lease
+    assert "好了" in text
+    assert "exit code 0" in text
+
+
+@pytest.mark.parametrize("yes", [True, False])
+async def test_the_person_decides_in_the_window(both: _Both, *, yes: bool) -> None:
+    asked = asyncio.create_task(both.run(input=CODE, mode="Manual"))
+    await both.press(yes=yes)
+    text = await asked
+    assert len(both.helper.runs.started) == yes
+    assert ("pressed approve" in text) is yes
+    assert ("rejected" in text or "refused" in text) is not yes
+
+
+async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:
+    both.running = True
+    assert "still running" in await both.run(input=CODE)
+    rhythm_service.interrupt_session(SESSION)
+    async with asyncio.timeout(5):
+        while not both.helper.runs.stopped:
+            await asyncio.sleep(TICK)
+    (approved,) = both.helper.runs.started
+    assert both.helper.runs.stopped[0][:2] == ("run-1", approved.job)
+
+
+async def test_the_mode_switch_is_off_in_the_helper(both: _Both) -> None:
+    """Touka 說可以，小幫手的開關關著：照樣要人按；靈魂知道是人按的."""
+    both.helper.following = False
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    await both.press(yes=True)
+    assert "pressed approve" in await asked
+
+
+async def test_another_password_stops_everything(both: _Both) -> None:
+    assert both.rig.mark == MARK
+    both.rig.mark = "b" * 64
+    assert "start_over" in await both.run(input=CODE)
+    assert both.helper.runs.started == []
+
+
+async def test_the_helper_has_the_last_word_about_the_folder(both: _Both) -> None:
+    """Touka 手上的名單還說可以，小幫手自己看到籠子不對：不跑，靈魂讀得到原因."""
+    both.helper.cage_ready = False
+    text = await both.run(input=CODE)
+    assert both.helper.runs.started == []
+    assert "error_class" in text
+    assert "folder" in text
+
+
+async def test_the_person_left_after_touka_asked(
+    both: _Both, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Touka 問的時候人還在、指令到小幫手時已經不在：小幫手自己再看，YOLO 也要人按."""
+    looks = [False, True]
+    monkeypatch.setattr(_Helper, "away", property(lambda _self: looks.pop(0)), raising=False)
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    await both.press(yes=True)
+    assert "pressed approve" in await asked
+    assert looks == []
+
+
+async def test_a_person_stopping_it_counts_as_a_no(both: _Both) -> None:
+    """人在小幫手按了停止：靈魂下一個指令要他按，不照模式跑."""
+    both.running = True
+    assert "still running" in await both.run(input=CODE, mode="YOLO")
+    both._stop(run="run-1")
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    await both.press(yes=False)
+    await asked
+    assert len(both.helper.runs.started) == 1
+
+
+async def test_the_page_sees_the_program_and_stops_it(both: _Both) -> None:
+    """小幫手真的回報、Touka 真的收：看得到租約、是哪段對話，按停止真的送到小幫手."""
+    both.running = True
+    assert "still running" in await both.run(input=CODE)
+    (approved,) = both.helper.runs.started
+    rows = [run_row(approved.job, command=approved.command, folder=approved.name)]
+    both.helper.runs.programs[approved.pairing] = (rows, [])
+    runs = execution_module.get_local_runs()
+    async with asyncio.timeout(5):
+        while not runs.listed(PERSON).running:
+            await asyncio.sleep(TICK)
+    (row,) = runs.listed(PERSON).running or []
+    assert (row.job, row.session_id, row.folder) == (approved.job, SESSION, NAME)
+    seen = both.rig.bridge.lease_view()
+    assert (seen.state, seen.lease_id) == ("active", approved.lease)
+    assert await runs.stop_from_page(row.job, PERSON, both.rig.bridge.generation) == "stopped"
+    assert both.helper.runs.stopped == [("run-1", approved.job, "withdrawn")]
+
+
+async def test_a_projects_folder_runs_only_for_its_own_conversations(
+    both: _Both, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """沒有挑這個靈魂：專案的對話跑得動，搬走就停；同一個靈魂的別段對話不行（ADR-0378）."""
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "projects.db")
+    await async_db.init_db_async()
+    folder = by_name(both.rig.bridge.folder_list().folders or [], NAME)
+    assert folder is not None
+    await both.rig.souls.drop(PERSON, folder_key(folder.path), None)
+    look_it_up(monkeypatch)
+    await add_project(PROJECT, folder.name, at=folder.path)
+    await add_chat(SESSION, None)
+    refused = await both.run(input=CODE, mode="YOLO")
+    assert (both.helper.runs.started, "error_class" in refused) == ([], True)
+    await add_chat(SESSION, PROJECT)
+    both.running = True
+    assert "still running" in await both.run(input=CODE, mode="YOLO")
+    await change("DELETE FROM project_local_folders")
+    left = await look_again([Taken(PERSON, folder_key(folder.path), folder.name)])
+    assert left.still_stopping == 0
+    (approved,) = both.helper.runs.started
+    assert both.helper.runs.stopped == [("run-1", approved.job, "withdrawn")]
+
+
+async def test_the_page_knows_which_window_is_waiting(both: _Both) -> None:
+    both.helper.following = False
+    asked = asyncio.create_task(both.run(input=CODE, mode="YOLO"))
+    async with asyncio.timeout(5):
+        while both.rig.bridge.waiting_job is None:
+            await asyncio.sleep(TICK)
+    assert both.helper.gate.current is not None
+    assert both.rig.bridge.waiting_job == both.helper.gate.current.plan.job.id
+    await both.press(yes=False)
+    await asked
+
+
+async def test_ending_from_the_page_is_told_back(both: _Both) -> None:
+    """設定頁按結束：小幫手真的結束、說是 Touka 要的，畫面從「結束中」變成「已結束」."""
+    lease = both.rig.bridge.lease_for_run()
+    assert lease is not None
+    assert both.rig.bridge.request_end_lease(lease)
+    async with asyncio.timeout(5):
+        while both.rig.bridge.lease_view().state != "ended":
+            assert both.rig.bridge.lease_view().state == "ending"
+            await asyncio.sleep(TICK)
+    seen = both.rig.bridge.lease_view()
+    assert seen.last_end is not None
+    assert (seen.last_end.id, seen.last_end.reason) == (lease, "touka")

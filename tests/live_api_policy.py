@@ -192,6 +192,11 @@ LIVE_API_OPERATIONS: tuple[LiveApiOperation, ...] = (
         metered_api=True,
     ),
     LiveApiOperation(
+        operation_id="manual_local_reviewer_probe",
+        entrypoint="tests/smoke/manual/local_reviewer_probe.py",
+        metered_api=True,
+    ),
+    LiveApiOperation(
         operation_id="scorecard_cli",
         entrypoint="scripts/run_scorecard.py",
         metered_api=True,

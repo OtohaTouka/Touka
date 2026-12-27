@@ -10,6 +10,7 @@ import type { TreeHistory } from '../../tree_history';
 import {
   MAX_NOTICE_CHARS, MAX_NOTICES_PER_NODE, TURN_NOTICE_EVENT, parseTurnNoticeEvent, splitNotices, stripLegacyLogLines,
 } from '../turnNotices';
+import type { TurnNotice } from '../turnNotices';
 import goldenCases from './legacyLogLines.golden.json';
 
 const notice = (kind: string, params: unknown = {}) => ({ type: TURN_NOTICE_EVENT, kind, params, text: '顯示用' });
@@ -50,7 +51,7 @@ describe('applyEventToTree with notices', () => {
       next = applyEventToTree(next, 'reply', notice('tool_finished', { tool: 'read' }));
     }
     next = applyEventToTree(next, 'reply', notice('made_up'));
-    next = applyEventToTree(next, 'reply', notice('interrupted'));
+    next = applyEventToTree(next, 'reply', notice('tool_failed', { tool: 'late' }));
     expect(next.messages.reply.content).toBe('回覆');
     expect(next.messages.reply.notices).toHaveLength(MAX_NOTICES_PER_NODE);
     expect(new Set(next.messages.reply.notices?.map((n) => n.kind))).toEqual(new Set(['tool_finished']));
@@ -86,6 +87,34 @@ describe('a full list of notices', () => {
     expect(kinds?.slice(0, 2)).toEqual(['interrupted', 'tool_finished']);
     expect(kinds?.slice(-2)).toEqual(['review_grant_created', 'review_grant_revoked']);
   });
+
+  it.each(['output_truncated', 'context_compacted', 'presence_lapsed'])('still takes %s, which is about the whole turn (ADR-0372)', kind => {
+    const start: TreeHistory = {
+      messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
+      currentId: 'reply',
+    };
+    const events = [...Array.from({ length: MAX_NOTICES_PER_NODE }, () => notice('tool_finished', { tool: 'read' })), notice(kind)];
+    const kinds = events.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices?.map((n) => n.kind);
+    expect(kinds).toHaveLength(MAX_NOTICES_PER_NODE);
+    expect(kinds?.at(-1)).toBe(kind);
+  });
+});
+
+describe('clearing earlier tool results many times in one turn (ADR-0368)', () => {
+  it('keeps one notice: a later one replaces the earlier in place, even when the list is full', () => {
+    const start: TreeHistory = {
+      messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
+      currentId: 'reply',
+    };
+    const events = [notice('context_trimmed', { count: 1 }), notice('tool_finished', { tool: 'read' }), notice('context_trimmed', { count: 3 })];
+    const notices = events.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices;
+    expect(notices).toEqual([{ kind: 'context_trimmed', params: { count: 3 } }, { kind: 'tool_finished', params: { tool: 'read' } }]);
+    const full = [notice('context_trimmed', { count: 1 }), ...Array.from({ length: MAX_NOTICES_PER_NODE - 1 }, () => notice('tool_finished', { tool: 'read' })),
+      notice('context_trimmed', { count: 2 })];
+    const kept = full.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices ?? [];
+    expect(kept).toHaveLength(MAX_NOTICES_PER_NODE);
+    expect(kept[0]).toEqual({ kind: 'context_trimmed', params: { count: 2 } });
+  });
 });
 
 describe('turn_notice passes the SSE event whitelist', () => {
@@ -115,11 +144,21 @@ describe('turn_notice passes the SSE event whitelist', () => {
 describe('splitNotices (chat-readability A2)', () => {
   const kinds = (list: { kind: string }[]) => list.map(n => n.kind);
 
+  it('puts condensed-content notices in dividers, the stuck one stays a warning (ADR-0369)', () => {
+    const notices: TurnNotice[] = [
+      { kind: 'context_compacted', params: { before_k: 9, after_k: 3 } },
+      { kind: 'context_compaction_stuck', params: {} },
+    ];
+    const { dividers, warnings } = splitNotices(notices, new Set());
+    expect(kinds(dividers)).toEqual(['context_compacted']);
+    expect(kinds(warnings)).toEqual(['context_compaction_stuck']);
+  });
+
   it('hides a per-tool notice only when a step with the same call id is shown', () => {
-    const notices = [
-      { kind: 'tool_finished' as const, params: { tool: 'read', time: '10:00', call_id: 'c1' } },
-      { kind: 'review_denied' as const, params: { tool: 'exec', call_id: 'gone' } },
-      { kind: 'tool_failed' as const, params: { tool: 'old' } },
+    const notices: TurnNotice[] = [
+      { kind: 'tool_finished', params: { tool: 'read', time: '10:00', call_id: 'c1' } },
+      { kind: 'review_denied', params: { tool: 'exec', call_id: 'gone' } },
+      { kind: 'tool_failed', params: { tool: 'old' } },
     ];
     const { toolNotes, warnings, byStep } = splitNotices(notices, new Set(['c1']));
     expect(kinds(toolNotes)).toEqual(['review_denied', 'tool_failed']);
@@ -130,15 +169,23 @@ describe('splitNotices (chat-readability A2)', () => {
   });
 
   it('keeps every turn-wide warning apart from the tool notes, in order', () => {
-    const notices = [
-      { kind: 'rounds_exhausted' as const, params: { rounds: 3 } },
-      { kind: 'tool_blocked' as const, params: { tool: 'x' } },
-      { kind: 'interrupted' as const, params: {} },
+    const notices: TurnNotice[] = [
+      { kind: 'rounds_exhausted', params: { rounds: 3 } },
+      { kind: 'tool_blocked', params: { tool: 'x' } },
+      { kind: 'interrupted', params: {} },
     ];
     const { toolNotes, warnings } = splitNotices(notices, new Set());
     expect(kinds(toolNotes)).toEqual(['tool_blocked']);
     expect(kinds(warnings)).toEqual(['rounds_exhausted', 'interrupted']);
   });
+
+  it.each(['presence_lapsed', 'presence_restored', 'presence_rounds_exhausted'])(
+    'accepts the presence kind %s and keeps it apart from the tool notes (ADR-0366)', (kind) => {
+      const parsed = parseTurnNoticeEvent(notice(kind, { rounds: 50 }));
+      expect(parsed).toEqual({ kind, params: { rounds: 50 } });
+      expect(splitNotices([parsed!], new Set()).warnings).toEqual([parsed]);
+    },
+  );
 
   it('accepts the reviewer-denied kind from the stream', () => {
     expect(parseTurnNoticeEvent(notice('review_denied', { tool: 'exec', call_id: 'c9' }))).toEqual({

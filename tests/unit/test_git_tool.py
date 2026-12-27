@@ -500,15 +500,16 @@ async def test_states_busy_and_bad_requests_become_tool_errors(repo, tmp_path, m
 
 async def test_one_soul_reads_one_at_a_time(repo, monkeypatch):
     """畫面與工具共用 2 個名額：同時跑的子代理不能把它們佔滿（每個靈魂同時一個）."""
-    real, release = git_read.status, asyncio.Event()
+    real, release, started = git_read.status, asyncio.Event(), asyncio.Event()
 
     async def held(root: str) -> Any:
+        started.set()
         await release.wait()
         return await real(root)
 
     monkeypatch.setattr(git_read, "status", held)
     first = asyncio.ensure_future(_run("status"))
-    await asyncio.sleep(0)
+    await asyncio.wait_for(started.wait(), 5)  # 先查專案在哪裡，才輪到它佔名額
     assert _error(await asyncio.wait_for(_run("status"), 5))["reason"] == "busy"
     other = AgentIdentity.for_role("soulY", "Owner", is_human=False, capabilities=[])
     ctx = {"project_id": "p1"}
@@ -528,16 +529,17 @@ def _subagent(name: str, parent: AgentIdentity) -> tuple[AgentIdentity, dict]:
 
 async def test_subagents_of_one_soul_share_its_one_read(repo, monkeypatch):
     """子代理每次派出都有新的 agent_id：要算在派它的靈魂頭上，不然同時跑的子代理會佔滿名額."""
-    real, release = git_read.status, asyncio.Event()
+    real, release, started = git_read.status, asyncio.Event(), asyncio.Event()
 
     async def held(root: str) -> Any:
+        started.set()
         await release.wait()
         return await real(root)
 
     monkeypatch.setattr(git_read, "status", held)
     first_id, first_ctx = _subagent("aaaaaaaa", SOUL)
     first = asyncio.ensure_future(git_tool.git("status", identity=first_id, _ctx=first_ctx))
-    await asyncio.sleep(0)
+    await asyncio.wait_for(started.wait(), 5)  # 先查專案在哪裡，才輪到它佔名額
     second_id, second_ctx = _subagent("bbbbbbbb", SOUL)
     second = git_tool.git("status", identity=second_id, _ctx=second_ctx)
     assert _error(await asyncio.wait_for(second, 5))["reason"] == "busy"

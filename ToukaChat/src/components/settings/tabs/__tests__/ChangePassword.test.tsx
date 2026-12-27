@@ -68,6 +68,26 @@ describe('ChangePassword（自助修改密碼）', () => {
         expect(mockLogout).not.toHaveBeenCalled();
     });
 
+    it('打錯太多次（429 AUTH_RATE_LIMITED）→ 說要等多久、怎麼馬上繼續，不登出', async () => {
+        const { id } = ERRORS.AUTH_RATE_LIMITED;
+        mockChangePassword.mockResolvedValue(
+            Response.json({ detail: { code: 'AUTH_RATE_LIMITED', id } }, { status: 429 }),
+        );
+        render(<ChangePassword />);
+        fill('oldpass', 'NewPass1!', 'NewPass1!');
+        submit();
+        const message = await screen.findByText(/^密碼打錯太多次了，請等 15 分鐘再試。/);
+        expect(message.textContent).toContain('登出再登入');
+        // 叫人按的那一項，名字要和選單上的一樣
+        const menuItem = 'sidebar.navigation_area.logout_everywhere';
+        expect(message.textContent).toContain(`「${i18n.t(menuItem)}」`);
+        expect(screen.queryByText(i18n.t('settings.change_password.errors.generic'))).toBeNull();
+        expect(mockLogout).not.toHaveBeenCalled();
+        const inEnglish = { lng: 'en' };
+        expect(i18n.t('settings.change_password.errors.too_many', inEnglish))
+            .toContain(`"${i18n.t(menuItem, inEnglish)}"`);
+    });
+
     it('其他 403（例如權限）不說成密碼錯誤', async () => {
         const { id } = ERRORS.AUTH_PERMISSION_DENIED;
         mockChangePassword.mockResolvedValue(

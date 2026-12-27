@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2 } from 'lucide-react';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError } from '@/lib/error_handler';
+import { envSaveError, logSSOTError } from '@/lib/error_handler';
 import type { SetupStatus } from '@/hooks/useSetupStatus';
 
 interface Props {
@@ -66,7 +66,8 @@ export function Step2AdminPassword({ status, onNext, onPasswordChanged }: Props)
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        setError(d.detail ?? t("setup.step2.errors.update_failed"));
+        const failed = t("setup.step2.errors.update_failed");
+        setError(envSaveError(d, failed, failed));
         return;
       }
       onPasswordChanged(me.id);

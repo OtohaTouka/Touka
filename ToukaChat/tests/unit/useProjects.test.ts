@@ -52,30 +52,30 @@ describe('useProjects save/delete（修復 D：誠實回傳成敗）', () => {
     await act(async () => {
       ret = await result.current.saveProject(draft);
     });
-    expect(ret).toEqual({ ok: true });
+    expect(ret).toMatchObject({ ok: true });
   });
 
-  it('deleteProject：後端 403 → 回傳 false（不再佯裝成功）', async () => {
+  it('deleteProject：後端 403 → 不是 ok（不再佯裝成功）', async () => {
     mockFetch.mockImplementation((_url: string, path: string) =>
       path === '/v1/ui/projects/p1'
         ? Promise.resolve({ ok: false, status: 403 })
         : Promise.resolve({ ok: true, status: 200, json: async () => [] }),
     );
     const { result } = renderHook(() => useProjects());
-    let ret: boolean | undefined;
+    let ret: ProjectSaveResult | undefined;
     await act(async () => {
       ret = await result.current.deleteProject('p1');
     });
-    expect(ret).toBe(false);
+    expect(ret).toMatchObject({ ok: false });
   });
 
-  it('deleteProject：成功 → 回傳 true', async () => {
+  it('deleteProject：成功 → ok', async () => {
     mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => [] });
     const { result } = renderHook(() => useProjects());
-    let ret: boolean | undefined;
+    let ret: ProjectSaveResult | undefined;
     await act(async () => {
       ret = await result.current.deleteProject('p1');
     });
-    expect(ret).toBe(true);
+    expect(ret).toMatchObject({ ok: true });
   });
 });

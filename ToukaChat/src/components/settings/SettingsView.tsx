@@ -6,7 +6,11 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { McpInstallModal } from "@/components/modals/McpInstallModal";
 import { useModels } from "@/lib/providers/ModelProvider";
-import { buildInstalledEntry, hubEntryConfigKey } from "@/lib/mcp_version";
+import {
+  buildInstalledEntry,
+  dropsOldCredentials,
+  hubEntryConfigKey,
+} from "@/lib/mcp_version";
 import { McpHubServer } from "@/lib/types";
 import { EnvSettings } from "@/components/dashboard/EnvSettings";
 import {
@@ -572,8 +576,10 @@ export function SettingsView() {
 
         {/* MCP Install Modal */}
         <McpInstallModal
+          key={selectedHubServer?.id} // 換一個項目就重來：填過的金鑰不能帶到別的程式
           isOpen={selectedHubServer !== null}
           server={selectedHubServer}
+          dropsCredentials={dropsOldCredentials(selectedHubServer, mcpConfig)}
           onClose={() => setSelectedHubServer(null)}
           onConfirm={handleInstallHubServer}
         />

@@ -17,8 +17,12 @@ from src.models.identity import AgentIdentity
 from src.tools.builtin import system
 from src.tools.builtin.system import request_skill_install
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 if TYPE_CHECKING:
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
 
 _IDENTITY = AgentIdentity.for_role(agent_id="Installer", role="Owner", is_human=False)
 

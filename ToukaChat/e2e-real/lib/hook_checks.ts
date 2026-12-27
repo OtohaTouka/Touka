@@ -17,7 +17,7 @@ const EXPECTED_KEYS: Record<string, string[]> = {
   StopFailure: [...SHARED_KEYS, "error", "error_details"],
   SubagentStart: [...SHARED_KEYS, "agent_type"],
   SubagentStop: [...SHARED_KEYS, "agent_type", "last_assistant_message"],
-  PreCompact: [...CONVERSATION_KEYS, "trigger"],
+  PreCompact: [...CONVERSATION_KEYS, "pre_tokens", "trigger"],
   PostCompact: [...CONVERSATION_KEYS, "compact_summary", "trigger"],
   TaskCreated: [...SHARED_KEYS, ...TASK_KEYS],
   TaskCompleted: [...SHARED_KEYS, ...TASK_KEYS],

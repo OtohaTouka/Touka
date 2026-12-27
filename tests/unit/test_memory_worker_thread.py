@@ -49,7 +49,8 @@ RELEASE_AFTER_S = 0.05  # 主迴圈多久後放行
 MEET_TIMEOUT_S = 0.5  # 兩條執行緒互等多久；有鎖時第二條進不來，等完各走各的
 JOB_TIMEOUT_S = 5.0
 SOUL = AgentIdentity(agent_id="WorkerSoul")
-OWNER = AgentIdentity.for_role(agent_id="WorkerSoul", role="Owner")  # 記憶列表、切換模型要特權
+# 記憶列表、切換嵌入模型要管理員
+ADMIN = AgentIdentity.for_role(agent_id="worker-admin", role="admin", is_human=True)
 _MARK: contextvars.ContextVar[str] = contextvars.ContextVar("memory_worker_mark", default="unset")
 
 
@@ -360,7 +361,7 @@ async def test_memory_list_endpoint_runs_off_the_event_loop(store: Any, gate: _G
     store.save_fact(SOUL, "a fact to list")
     store.query_all_facts = _gated(gate, "list", store.query_all_facts)
     gate.arm()
-    result = await asyncio.wait_for(observability_router.get_memory_list(OWNER), timeout=10)
+    result = await asyncio.wait_for(observability_router.get_memory_list(ADMIN), timeout=10)
     assert [memory["content"] for memory in result["memories"]] == ["a fact to list"]
     _assert_off_loop_on_one_thread(gate)
 
@@ -386,7 +387,7 @@ async def test_embedding_switch_runs_off_the_event_loop(
     gate.arm()
     body = setup_router.EmbeddingSwitchRequest(model="another-model")
     result = await asyncio.wait_for(
-        setup_router.switch_embedding_model(body, bare_request(), OWNER), timeout=10
+        setup_router.switch_embedding_model(body, bare_request(), ADMIN), timeout=10
     )
     assert result["status"] == "ok"
     assert {label for _, label, _ in gate.events} == {"evaluate", "apply"}
@@ -410,7 +411,7 @@ async def test_embedding_switch_detects_and_applies_in_one_job(
     monkeypatch.setattr(embedding_service, "apply_switch", lambda _model: order.append("apply"))
     body = setup_router.EmbeddingSwitchRequest(model="another-model")
     switch = asyncio.ensure_future(
-        setup_router.switch_embedding_model(body, bare_request(), OWNER)
+        setup_router.switch_embedding_model(body, bare_request(), ADMIN)
     )
     assert await asyncio.to_thread(evaluating.wait, JOB_TIMEOUT_S)
     other = asyncio.ensure_future(memory_worker.run_memory_job(order.append, "other"))

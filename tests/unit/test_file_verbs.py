@@ -89,10 +89,21 @@ def test_verb_schema_shape(verb: str):
     assert "oneOf" not in params
 
 
-def test_grep_has_no_path_param():
-    """引擎 core_grep 不支援 path 過濾——schema 不廣告做不到的參數。"""
-    props = _schema_by_name("grep")["function"]["parameters"]["properties"]
-    assert "path" not in props
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["grep", "find"])
+async def test_every_advertised_search_param_reaches_the_engine(verb: str):
+    """schema 列給模型的選填參數都要交到引擎手上（不廣告做不到的參數）。"""
+    props = _schema_by_name(verb)["function"]["parameters"]["properties"]
+    args = {name: f"<{name}>" for name in props if name != "scope"}
+    assert {"path", "limit", "offset"} <= args.keys()
+    engine = AsyncMock(return_value="ok")
+    with patch("src.tools.project_tools.check_project_root", new=AsyncMock(
+        return_value=SimpleNamespace(root="root", agent=True, reason=None)
+    )), patch(f"src.tools.project_tools.core_{verb}", new=engine):
+        await getattr(file_verbs, f"verb_{verb}")(scope="project", project_id="p1", **args)
+    sent = engine.call_args
+    assert sent.args == (args.pop("query" if verb == "grep" else "pattern"), "root")
+    assert sent.kwargs == {**args, "root_is_real": True}
 
 
 def test_write_mode_enum():
@@ -221,107 +232,20 @@ async def test_write_mode_mapping():
 
 
 @pytest.mark.asyncio
-async def test_write_create_only_refuses_existing():
-    # 探測讀成功（引擎回內容標頭）→ 檔案已存在 → 結構化 validation_error、不寫入
-    probe = "--- Read x.txt (Lines 1 to 1 of 1) ---\nhello"
+async def test_write_create_only_is_decided_by_the_engine():
+    """存不存在由引擎在寫之前看：先讀一次再寫，中間可能被別的動作建出來。"""
     with patch.object(
-        file_verbs, "project_tools", new=AsyncMock(return_value=probe)
+        file_verbs, "project_tools", new=AsyncMock(return_value="Success: Wrote to x.txt")
     ) as proj:
-        result = await file_verbs.verb_write(
+        await file_verbs.verb_write(
             scope="project", path="x.txt", content="hi", mode="create_only"
         )
-    assert tool_errors.is_tool_error(result)
-    assert json.loads(result)["error_class"] == tool_errors.VALIDATION_ERROR
-    # 只有探測讀、沒有寫入
-    assert all(c.kwargs.get("action") == "read" for c in proj.call_args_list)
+    proj.assert_called_once()
+    assert proj.call_args.kwargs["action"] == "write"
+    assert proj.call_args.kwargs["create_only"] is True
 
 
-@pytest.mark.asyncio
-async def test_write_create_only_writes_when_missing():
-    responses = ["Error: File not found or is a directory: x.txt", "Success: Wrote to x.txt"]
-    mock = AsyncMock(side_effect=responses)
-    with patch.object(file_verbs, "project_tools", new=mock):
-        result = await file_verbs.verb_write(
-            scope="project", path="x.txt", content="hi", mode="create_only"
-        )
-    assert result == "Success: Wrote to x.txt"
-    assert mock.call_args_list[1].kwargs["action"] == "write"
-
-
-@pytest.mark.asyncio
-async def test_edit_then_undo_restores_previous_content():
-    file_verbs.reset_undo_for_test()
-    store = {"note.txt": "old content"}
-
-    async def fake_vault(**kwargs: Any) -> str:
-        action = kwargs["action"]
-        path = kwargs["path"]
-        if action == "read":
-            body = store.get(path)
-            if body is None:
-                return f"Error: File not found or is a directory: {path}"
-            return f"--- Read {path} (Lines 1 to 1 of 1) ---\n{body}"
-        if action == "str_replace":
-            store[path] = store[path].replace(kwargs["old_str"], kwargs["new_str"])
-            return f"Success: Modified {path}"
-        if action == "write":
-            store[path] = kwargs["content"]
-            return f"Success: Wrote to {path}"
-        return f"Error: Unknown action '{action}'"
-
-    with patch.object(file_verbs, "vault_tools", new=AsyncMock(side_effect=fake_vault)):
-        edited = await file_verbs.verb_edit(
-            scope="personal", path="note.txt", old_str="old", new_str="new",
-            agent_id="DebugAgent",
-        )
-        assert tool_errors.is_tool_success(edited)
-        assert store["note.txt"] == "new content"
-        # P2a-2：回傳變更後片段（帶行號），模型免重讀即可驗證
-        assert "new content" in json.loads(edited)["preview"]
-
-        undone = await file_verbs.verb_undo(
-            scope="personal", path="note.txt", agent_id="DebugAgent"
-        )
-        assert "Success" in undone  # undo 不 echo 內容、維持原字串
-        assert store["note.txt"] == "old content"
-    file_verbs.reset_undo_for_test()
-
-
-@pytest.mark.asyncio
-async def test_undo_without_history_is_legible():
-    file_verbs.reset_undo_for_test()
-    result = await file_verbs.verb_undo(
-        scope="personal", path="never-edited.txt", agent_id="DebugAgent"
-    )
-    assert tool_errors.is_tool_error(result)
-    assert json.loads(result)["error_class"] == tool_errors.RESOURCE_NOT_FOUND
-
-
-@pytest.mark.asyncio
-async def test_insert_places_text_at_line():
-    file_verbs.reset_undo_for_test()
-    store = {"a.txt": "line1\nline2\n"}
-
-    async def fake_vault(**kwargs: Any) -> str:
-        action = kwargs["action"]
-        path = kwargs["path"]
-        if action == "read":
-            return f"--- Read {path} (Lines 1 to 2 of 2) ---\n{store[path]}"
-        if action == "write":
-            store[path] = kwargs["content"]
-            return f"Success: Wrote to {path}"
-        return "Error: unexpected"
-
-    with patch.object(file_verbs, "vault_tools", new=AsyncMock(side_effect=fake_vault)):
-        result = await file_verbs.verb_insert(
-            scope="personal", path="a.txt", line=2, text="inserted",
-            agent_id="DebugAgent",
-        )
-    assert tool_errors.is_tool_success(result)
-    assert store["a.txt"] == "line1\ninserted\nline2\n"
-    # P2a-2：回傳含插入行的變更後片段
-    assert "inserted" in json.loads(result)["preview"]
-    file_verbs.reset_undo_for_test()
+# edit、insert、undo 走真的引擎測：test_file_edit_safety.py
 
 
 def test_applied_hunk_numbers_and_marks_change_line():
@@ -466,3 +390,15 @@ async def test_vault_bridge_injects_resource_proxy_and_anchors_agent_id(monkeypa
     assert captured["resource_proxy"] is resource_manager  # DI 注入（記憶引擎唯一路徑源）
     assert captured["agent_id"] == "RealVaultAgent"  # 呼叫者傳入的偽 agent_id 被驗證身分蓋掉
     assert captured["vault"] == "personal" and captured["action"] == "list"
+
+@pytest.mark.parametrize("action", ["insert", "undo", "write", "str_replace", "delete"])
+async def test_old_vault_shim_never_changes_the_soul_folder(monkeypatch, action):
+    """soul 唯讀在引擎之前就擋：ADR-0363 搬進引擎的 insert、undo 也一樣。"""
+    engine = AsyncMock(return_value="Success")
+    monkeypatch.setattr(vault_bridge, "memory_vault_impl", engine)
+    ident = AgentIdentity.for_role(agent_id="RealVaultAgent", role="Base")
+    res = await vault_bridge.vault_tools(
+        vault="soul", action=action, path="soul.md", line=1, text="x", identity=ident
+    )
+    assert "read-only" in res
+    engine.assert_not_awaited()

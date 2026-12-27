@@ -87,7 +87,8 @@ def test_what_cannot_be_read_means_every_cage(tmp_path: Path, text: str) -> None
     (tmp_path / CAGE_RUNS_FILE).write_text(text, encoding="utf-8")
     runs = _runs(tmp_path, ONE, TWO)
     assert runs.unsettled == {ONE, TWO}
-    assert not runs.station
+    # 也不知道那一條是不是我們加的：當成是，不然會一直留到登出
+    assert runs.station
     runs.settle([ONE, TWO])
     assert _runs(tmp_path, ONE).unsettled == frozenset()
 

@@ -30,12 +30,12 @@ def sandbox_ruff_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RUFF_CACHE_DIR", str(tmp_path / "ruff-cache"))
 
 
-def test_guard_child_uses_owned_sandbox_cache(tmp_path):
-    """Keep the actual guard subprocess and its writes inside the test sandbox."""
+def test_guard_child_leaves_no_cache(tmp_path):
+    """The guard often runs beside the test suite, which reports new files in the root."""
     cache = Path(get_full_env()["RUFF_CACHE_DIR"])
     assert cache.is_relative_to(tmp_path)
     test_guard_catches_synthetic_banned_call(tmp_path)
-    assert cache.is_dir()
+    assert not cache.exists()
 
 
 def test_real_source_tree_has_no_banned_api():

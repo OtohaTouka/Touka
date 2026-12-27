@@ -135,6 +135,7 @@ def test_restart_without_a_body_is_unchanged(restart_api: Callable[..., Any]) ->
 def test_manual_start_requires_a_human_requester(
     restart_api: Callable[..., Any], identity: AgentIdentity
 ) -> None:
+    """Debugger 過得了角色閘門，由「要真的人」那一道擋；靈魂在角色閘門就擋（ADR-0377）."""
     starter = _Starter(_LANDLOCK)
 
     response, manager = restart_api(identity, _ack(), starter)

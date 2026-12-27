@@ -192,6 +192,19 @@ def test_consent_valid_just_before_expiry(ledger: ConsentLedger, clock: _Clock):
     assert ledger.take(KEY, subject="s") is not None
 
 
+@pytest.mark.parametrize("level", ["executor", "landlock", "none"])
+def test_re_recording_a_live_entry_starts_the_ten_minutes_again(
+    ledger: ConsentLedger, clock: _Clock, level
+):
+    """核准那一刻重記還沒過期的紀錄（C4）：從現在重新算，執行時取得到。"""
+    ledger.record_policy(KEY, level=level, subject="s")
+    clock.now += CONSENT_TTL_SECONDS - 5
+    ledger.record_policy(KEY, level=level, subject="s")
+    clock.now += 10
+    grant = ledger.take(KEY, subject="s")
+    assert grant is not None and grant.policy_level == level and grant.consent is None
+
+
 def test_keys_are_isolated_per_agent_and_call(ledger: ConsentLedger):
     ledger.record_policy(KEY, level="none", subject="s")
     ledger.grant(KEY, fallback="direct")

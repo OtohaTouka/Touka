@@ -23,12 +23,17 @@ from src.models.subagent_origin import ORIGIN_FILE, SubagentOrigin
 from src.services.activity_registry import activity_registry
 from src.services.agent_service import agent_service
 from src.services.approval_stats import approval_stats
-from src.services.authorization_gateway import can_access_session, require_admin_human
+from src.services.authorization_gateway import (
+    can_access_session,
+    require_admin_human,
+    require_own_soul,
+)
 from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
 from src.services.models.pricing_status import pricing_status
 from src.services.resource_manager import resource_manager
 from src.services.telemetry import cache_hit_rates
+from src.services.turn_checkpoints import interrupted_turns_for
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.home_handover_db import list_failed_handovers
 from src.utils.presence import SUBAGENT_ID_PREFIX
@@ -153,10 +158,11 @@ async def get_touka_stats(
         if _can_see(record_agent(record))
     }
 
-    # P5c：上次未完成的背景任務（當機復原可見化），供 UI「⚠️ 上次有 N 個未完成」通知
+    # P5c：上次沒做完的事（當機復原可見化），供系統面板「上次沒做完的事」通知；
+    # 網頁那一輪（kind=turn，ADR-0364）只給那一輪的請求者本人看
     stats_data["interrupted_runs"] = [
         run for run in autonomy_service.get_interrupted_runs() if _can_see(record_agent(run))
-    ]
+    ] + await interrupted_turns_for(identity)
 
     # 交接失敗的紀錄（ADR-0307）：舊家留在唯讀、會自動重試，要看得到
     stats_data["failed_handovers"] = [
@@ -190,6 +196,7 @@ async def get_legacy_sync_stats(
     await asyncio.to_thread(agent_service.check_known_target, target, identity)
     if not resource_manager.is_owner(target, identity):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_own_soul(identity, target)
     try:
         from memory_server.services.manager import MemoryManager
 
@@ -231,6 +238,7 @@ async def trigger_legacy_sync(
     await asyncio.to_thread(agent_service.check_known_target, target, identity)
     if not resource_manager.is_owner(target, identity):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    require_own_soul(identity, target)
     try:
         from memory_server.services.manager import MemoryManager
 

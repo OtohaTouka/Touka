@@ -142,7 +142,7 @@ def _terminal(chunks: list[str]) -> dict:
     ({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, 12.0),
     ({"retry-after": "soon"}, None),
     ({"retry-after": "nan"}, None),
-    ({"retry-after": "9999"}, 30.0),
+    ({"retry-after": "9999"}, 9999.0),
     ({"retry-after": "-3"}, 0.0),
     ({}, None),
     (None, None),
@@ -154,7 +154,7 @@ def test_retry_after_parsing(monkeypatch, headers, seconds):
 
 def test_classification_rules():
     error = RoundError("x")
-    assert [retry.on_status(error, code, None, "busy").retry_note
+    assert [retry.on_status(error, code, None, "busy", streaming=True).retry_note
             for code in (400, 401, 404, 408, 409, 429, 500, 501, 502, 503, 504, 529)] == [
         None, None, None, "busy", "busy", "busy", "busy", "busy", "busy", "busy", "busy",
         "busy"]

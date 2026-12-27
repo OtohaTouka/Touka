@@ -41,8 +41,10 @@ from src.services.permission_service import permission_service
 from src.services.review.budget import _reset_review_ledger
 from src.services.tool_executor import ToolExecutor
 from src.utils.ide_human_approval import build_human_approval_meta
+from src.utils.presence import TURN_PRESENCE
 from src.utils.user_intent import chat_intent
 
+from tests.support.presence import fresh
 from tests.support.review import CountingCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
 
@@ -207,6 +209,7 @@ async def _run(
         "auth_level": mode,
         "session_id": "s-ide",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "user_intent": chat_intent([{"role": "user", "content": "幫我開 diff"}]),
     }
     queue: asyncio.Queue = asyncio.Queue()

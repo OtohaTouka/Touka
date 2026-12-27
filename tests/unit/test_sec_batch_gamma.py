@@ -78,9 +78,10 @@ def test_connections_lock_exists():
     )
 
 
-def test_save_connections_concurrent_no_corruption(auth_client):
+def test_save_connections_concurrent_no_corruption(auth_client, mock_identity):
     """Concurrent POST /connections calls must not corrupt the file."""
-    errors: list[Exception] = []
+    app.dependency_overrides[get_verified_identity] = lambda: mock_identity(role="admin")
+    errors: list[BaseException] = []
 
     def call_save() -> None:
         try:
@@ -90,8 +91,8 @@ def test_save_connections_concurrent_no_corruption(auth_client):
                        "url": "http://localhost:8000/v1", "enabled": True,
                        "apiKey": None}],
             )
-            assert resp.status_code in (200, 201, 400, 422, 403, 404, 500)
-        except Exception as e:
+            assert resp.status_code == 200, resp.text
+        except (Exception, AssertionError) as e:
             errors.append(e)
 
     threads = [threading.Thread(target=call_save) for _ in range(5)]

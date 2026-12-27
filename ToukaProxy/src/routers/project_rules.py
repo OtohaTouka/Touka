@@ -27,6 +27,7 @@ from src.services.authorization_gateway import (
     can_edit_project_reviewer_rules,
     require_authenticated,
 )
+from src.services.project_place import refuse_if_on_computer
 from src.services.resource_manager import resource_manager
 from src.utils import project_rules_file as rules_file
 from src.utils.async_db import session_service
@@ -134,6 +135,7 @@ async def import_reviewer_rules(
     await _refuse_unless_editor(identity, project_id)
     root = await resource_manager.get_project_path(project_id, identity)
     if not root:
+        await refuse_if_on_computer(project_id)
         raise ToukaException(ErrorCode.SESSION_NOT_FOUND, detail_override=_PROJECT_NOT_FOUND)
     try:
         status, data = await asyncio.to_thread(

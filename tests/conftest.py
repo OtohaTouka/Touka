@@ -142,22 +142,26 @@ from src import config as runtime_config  # noqa: E402
 from src.core.logging_config import close_sandbox_log_handlers  # noqa: E402
 from src.main import app, protocol_manager  # noqa: E402
 from src.models.identity import AgentIdentity  # noqa: E402
+from src.routers import auth as auth_router  # noqa: E402
 from src.services import (  # noqa: E402
     approval_stats,
     destructive_ops,
     home_handover,
+    password_work,
     subagent_outputs,
     subagent_runs,
 )
 from src.services.audit_service import PolicyAuditService  # noqa: E402
 from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
+from src.services.command_notices import command_notices  # noqa: E402
 from src.services.identity_router import get_verified_identity  # noqa: E402
 from src.services.identity_service import identity_service  # noqa: E402
 from src.services.models import model_manager  # noqa: E402
 from src.services.permission_service import permission_service  # noqa: E402
 from src.services.resource_manager import resource_manager  # noqa: E402
 from src.services.rhythm_service import rhythm_service  # noqa: E402
+from src.services.running_commands import running_commands  # noqa: E402
 from src.services.skill_service import skill_service  # noqa: E402
 from src.services.step_up_service import clear_restore_running  # noqa: E402
 from src.services.subagent_registry import subagent_registry  # noqa: E402
@@ -167,6 +171,8 @@ from src.utils.async_db import session_service  # noqa: E402
 isolation_support = importlib.import_module("tests.support.isolation")
 # 權限自癒的全域掛鉤（iso-c2 U2n）：autouse fixture 每個測試前後重設。
 permission_repair = importlib.import_module("src.utils.permission_repair")
+# 「讀到過帳號的使用者檔」（ADR-0380 決定 12）：autouse fixture 每個測試前清掉。
+auth_service_module = importlib.import_module("src.services.auth_service")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")
 zone_roots = importlib.import_module("tests.support.zone_roots")
@@ -223,6 +229,12 @@ def _drain_memory_worker() -> None:
     _drain_executor(memory_worker._executor)
 
 
+def _stop_password_work() -> None:
+    """登入與改密碼在執行緒裡寫 users.json：全部做完才能刪沙盒（ADR-0380）。"""
+    for pool in (password_work.sign_in_pool, password_work.retry_pool):
+        pool.shutdown(wait=True)
+
+
 def _close_qdrant_clients() -> None:
     """Qdrant 本機模式握著 vault/_qdrant_db/.lock；只有載入過向量模組才可能有 client。
 
@@ -233,11 +245,12 @@ def _close_qdrant_clients() -> None:
         vector_module.VectorStore.close_all_clients()
 
 
-# 刪沙盒前依序釋放握住它的東西；新的 handle 來源加在這裡（單元測試釘住這五步）。
+# 刪沙盒前依序釋放握住它的東西；新的 handle 來源加在這裡（單元測試釘住這六步）。
 SANDBOX_RELEASE_STEPS.extend(
     [
         ("drain_policy_audit_writes", _drain_policy_audit_writes),
         ("drain_memory_worker", _drain_memory_worker),
+        ("stop_password_work", _stop_password_work),
         ("close_qdrant_clients", _close_qdrant_clients),
         ("close_sqlite_connections", FactualStore.close_all_connections),
         ("close_log_handlers", partial(close_sandbox_log_handlers, SESSION_TMP_DATA_ROOT)),
@@ -503,6 +516,12 @@ def _reset_permission_repair():
     permission_repair.set_permission_repair(None)
 
 
+@pytest.fixture(autouse=True)
+def _forget_files_with_users():
+    """測試共用同一個設定資料夾，有些檔案收尾時會刪掉 users.json；下一個測試要從沒讀到過開始."""
+    auth_service_module._files_with_users.clear()
+
+
 class _FormatOnly(logging.Handler):
     """只格式化、不輸出：``logger.debug("%s", zp)`` 這類延遲格式化也會呼叫 ``__str__``（R13）."""
 
@@ -531,6 +550,20 @@ def _zone_refusal_records(request):
             target.setLevel(level)
     if mine:
         pytest.fail("未宣告的區例外（ADR-0293 R13）：\n" + zone_records.describe(mine))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_password_counts():
+    """登入、註冊、續期、重打密碼的次數記在行程裡、測試共用同一個來源：每個測試從零開始."""
+    for limiter in (
+        auth_router.login_rate_limiter,
+        auth_router.login_source_limiter,
+        auth_router.register_rate_limiter,
+        auth_router.refresh_rate_limiter,
+        password_work.password_attempts,
+        password_work.password_place_total,
+    ):
+        limiter._attempts.clear()
 
 
 @pytest.fixture
@@ -672,6 +705,8 @@ def setup_test_environment(global_test_sandbox):
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()
+    running_commands.reload_all()  # 叫停的紀錄與「還原中」（ADR-0363）
+    command_notices.reset_for_test()  # 背景指令結束的通知（ADR-0365）
 
     # 5. 還原依賴覆寫狀態，防止 Mock 洩漏且不影響其他隔離 Mock (SSOT)
     app.dependency_overrides.clear()

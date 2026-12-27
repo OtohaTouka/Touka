@@ -24,7 +24,9 @@ import pytest
 
 PACKAGE = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local"
 
-ALLOWED_DLLS = frozenset({"kernel32", "shell32", "user32", "shcore", "ole32", "advapi32"})
+ALLOWED_DLLS = frozenset(
+    {"kernel32", "shell32", "user32", "shcore", "ole32", "advapi32", "wtsapi32"}
+)
 ALLOWED_FUNCTIONS = frozenset(
     {
         # ADR-0312 起
@@ -55,10 +57,22 @@ ALLOWED_FUNCTIONS = frozenset(
         "OpenProcessToken",
         "GetTokenInformation",
         "GetVolumeInformationW",
+        # ADR-0353 PR 4e：看磁碟代號時空的讀卡機不跳錯誤框，只影響那條執行緒
+        "SetThreadErrorMode",
         # ADR-0353 PR 4c-1：只讀（使用者環境變數的名稱，不讀值）
         "RegOpenKeyExW",
         "RegEnumValueW",
         "RegCloseKey",
+        # ADR-0353 PR 4d：只讀（醒著的時間，睡眠不算）
+        "QueryUnbiasedInterruptTime",
+        # ADR-0353 PR 6b：只讀（多久沒碰滑鼠鍵盤、收鍵盤的是哪個桌面、這次登入有沒有鎖）
+        "GetLastInputInfo",
+        "GetTickCount",
+        "OpenInputDesktop",
+        "GetUserObjectInformationW",
+        "CloseDesktop",
+        "WTSQuerySessionInformationW",
+        "WTSFreeMemory",
     }
 )
 CAGE_DLLS = frozenset({"kernel32", "advapi32", "userenv", "ntdll"})
@@ -67,6 +81,8 @@ CAGE_FUNCTIONS = frozenset(
         "NtOpenFile",
         "RtlNtStatusToDosError",
         "CloseHandle",
+        # ADR-0353 PR 4e：只讀（定期檢查從把手讀內容）
+        "ReadFile",
         "GetFileInformationByHandle",
         "GetFileInformationByHandleEx",
         "GetFinalPathNameByHandleW",

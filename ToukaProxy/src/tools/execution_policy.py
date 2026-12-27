@@ -16,6 +16,7 @@ class ToolExecutionClass(StrEnum):
     ORDINARY = "ordinary"
     TERMINAL = "terminal"
     SELF_APPROVING = "self_approving"
+    LOCAL = "local"  # runs on the user's own computer (ADR-0353); no approval card
     MISMATCH = "mismatch"
 
 

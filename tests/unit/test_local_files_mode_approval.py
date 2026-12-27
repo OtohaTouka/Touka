@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.models.safety import AuthPoliciesConfig
 from src.services import approval_flow
 from src.services import tool_executor as executor_module
@@ -27,11 +27,21 @@ from src.services.tool_executor import ToolExecutor
 from src.services.tool_previews import PREVIEW_ACK_FIELD, ToolPreview
 from src.tools.builtin import local_helper as tool_module
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.local_turn import OWN_TALK, given
+from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 REPO = Path(__file__).resolve().parents[2]
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
 PAIRED = MagicMock(human_id="Owner", generation=1)
 KEY = bytes(range(32))
+# 這個檔的測試不看是哪個資料夾；誰能用哪個在 ``test_local_folder_access_security.py``
+FOLDERS = [LocalFolderEntry(name="下載", path="Disk/下載", writable=True, usable=True)]
 ITEMS = [{"op": "delete", "path": "下載/a.txt"}]
 ARGS = {"action": "propose", "items": ITEMS, "reason": "清"}
 PREVIEW_DATA = {
@@ -63,6 +73,7 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         monkeypatch.setattr(module, "get_local_bridge", lambda: bridge)
         monkeypatch.setattr(module, "get_local_pairing_store", lambda: store)
         monkeypatch.setattr(module, "has_another_owner", lambda *_args: False)
+    given(monkeypatch, FOLDERS)
     shipped = json.loads(
         (REPO / "ToukaProxy" / "config" / "auth_policies.json.example").read_text(encoding="utf-8")
     )
@@ -91,9 +102,11 @@ def _ctx(mode: str) -> dict[str, Any]:
         "auth_level": mode,
         "session_id": "sess-local",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "is_toukasoul": True,
         "human_principal_id": "Owner",
         "model": "Soul",
+        **OWN_TALK,
     }
 
 

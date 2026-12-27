@@ -27,7 +27,7 @@ from src.services.models.routes import (
 )
 from src.utils.brain_persistence import get_active_brain, set_active_brain
 
-AGENT_ID = "DebugAgent"
+AGENT_ID = "BrainSoul"
 _STEPUP_PW = "BrainNotSetPass123!"
 _PAYLOADS = {
     "/v1/chat/completions": {"model": AGENT_ID, "messages": [{"role": "user", "content": "hi"}]},
@@ -79,10 +79,6 @@ def _soul(sandbox: str) -> Path:
     return soul_dir
 
 
-def _save(client, config: dict):
-    return client.post(f"/v1/souls/{AGENT_ID}", json={"config": config})
-
-
 def _seed_models(*model_ids: str) -> None:
     model_manager.set_models([{"id": model_id, "owned_by": "anthropic"} for model_id in model_ids])
 
@@ -129,11 +125,11 @@ def test_human_changing_base_model_switches_brain(global_test_sandbox):
     assert get_active_brain(AgentIdentity(agent_id=AGENT_ID)) == "claude-new"
 
 
-def test_saving_without_base_model_does_not_set_brain(auth_client, global_test_sandbox):
+def test_saving_without_base_model_does_not_set_brain(global_test_sandbox):
     """存檔沒帶 base_model：不呼叫 set_active_brain。"""
     _soul(global_test_sandbox)
     with patch("src.routers.souls.set_active_brain") as setter:
-        saved = _save(auth_client, {})
+        saved = _human_save({})
     assert saved.status_code == 200, saved.text
     setter.assert_not_called()
 

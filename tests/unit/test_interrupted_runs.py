@@ -25,21 +25,51 @@ def _identity(agent_id: str) -> AgentIdentity:
 
 
 def test_mark_then_clear_in_flight(patched_data_dir):
-    """落盤標記後可讀到；清除後標記消失。"""
+    """落盤標記後可讀到（每次心跳一個鍵，ADR-0364）；清除後標記消失。"""
     svc = AutonomyService()
     identity = _identity("MarkerAgent")
     svc.mark_heartbeat_in_flight(
         identity,
+        "run-1",
         {"session_id": "s1", "agent": "MarkerAgent", "total": 3, "started_at": 100.0},
     )
     log_file = patched_data_dir / "stats" / "MarkerAgent" / "autonomy_log.json"
     data = resource_manager.read_json(log_file)
-    assert data["heartbeat_in_flight"]["total"] == 3
-    assert data["heartbeat_in_flight"]["session_id"] == "s1"
+    assert data["heartbeat_in_flight"]["run-1"]["total"] == 3
+    assert data["heartbeat_in_flight"]["run-1"]["session_id"] == "s1"
 
-    svc.clear_heartbeat_in_flight(identity)
+    svc.clear_heartbeat_in_flight(identity, "run-1")
     data2 = resource_manager.read_json(log_file)
     assert "heartbeat_in_flight" not in data2
+
+
+def test_two_parallel_heartbeats_keep_each_others_marker(patched_data_dir):
+    """同一個靈魂並行兩次心跳：一個結束，另一個的標記還在，重開時掃得到."""
+    svc = AutonomyService()
+    identity = _identity("TwinAgent")
+    svc.mark_heartbeat_in_flight(identity, "run-a", {"session_id": "home", "total": 2})
+    svc.mark_heartbeat_in_flight(identity, "run-b", {"session_id": "child", "total": 1})
+    log_file = patched_data_dir / "stats" / "TwinAgent" / "autonomy_log.json"
+    assert set(resource_manager.read_json(log_file)["heartbeat_in_flight"]) == {"run-a", "run-b"}
+    svc.clear_heartbeat_in_flight(identity, "run-a")
+    svc.clear_heartbeat_in_flight(identity, "run-a")  # 清兩次不出錯、不動別人的
+    assert set(resource_manager.read_json(log_file)["heartbeat_in_flight"]) == {"run-b"}
+    found = svc.scan_and_clear_interrupted()
+    assert [(run["session_id"], run["kind"]) for run in found] == [("child", "heartbeat")]
+
+
+def test_a_new_mark_replaces_an_old_shaped_marker(patched_data_dir):
+    """掃描失敗時留下的舊形狀（整格就是一次），再標記時先換成空的，不會被當成新形狀."""
+    svc = AutonomyService()
+    identity = _identity("OldAgent")
+    log_file = patched_data_dir / "stats" / "OldAgent" / "autonomy_log.json"
+    resource_manager.write_json(
+        log_file, {"heartbeat_in_flight": {"session_id": "old", "total": 1}}
+    )
+    svc.mark_heartbeat_in_flight(identity, "run-new", {"session_id": "new", "total": 2})
+    assert resource_manager.read_json(log_file)["heartbeat_in_flight"] == {
+        "run-new": {"session_id": "new", "total": 2}
+    }
 
 
 def test_mark_preserves_existing_quota_fields(patched_data_dir):
@@ -50,10 +80,10 @@ def test_mark_preserves_existing_quota_fields(patched_data_dir):
     resource_manager.write_json(
         log_file, {"daily_count": 7, "last_used_time": "2026-06-09T10:00:00"}
     )
-    svc.mark_heartbeat_in_flight(identity, {"session_id": "s9", "total": 1})
+    svc.mark_heartbeat_in_flight(identity, "run-9", {"session_id": "s9", "total": 1})
     data = resource_manager.read_json(log_file)
     assert data["daily_count"] == 7
-    assert data["heartbeat_in_flight"]["session_id"] == "s9"
+    assert data["heartbeat_in_flight"]["run-9"]["session_id"] == "s9"
 
 
 def test_clear_preserves_other_fields(patched_data_dir):
@@ -63,9 +93,9 @@ def test_clear_preserves_other_fields(patched_data_dir):
     log_file = patched_data_dir / "stats" / "KeepAgent" / "autonomy_log.json"
     resource_manager.write_json(
         log_file,
-        {"daily_count": 4, "heartbeat_in_flight": {"session_id": "sx", "total": 2}},
+        {"daily_count": 4, "heartbeat_in_flight": {"run-x": {"session_id": "sx", "total": 2}}},
     )
-    svc.clear_heartbeat_in_flight(identity)
+    svc.clear_heartbeat_in_flight(identity, "run-x")
     data = resource_manager.read_json(log_file)
     assert "heartbeat_in_flight" not in data
     assert data["daily_count"] == 4
@@ -83,8 +113,8 @@ def test_scan_detects_and_clears_stale_markers(patched_data_dir):
         },
     )
     resource_manager.write_json(
-        stats_root / "Bob" / "autonomy_log.json",
-        {"heartbeat_in_flight": {"session_id": "sb", "total": 2}},  # 無 agent 欄位
+        stats_root / "Bob" / "autonomy_log.json",  # 新形狀（每次一個鍵）、無 agent 欄位
+        {"heartbeat_in_flight": {"run-b": {"session_id": "sb", "total": 2}}},
     )
     resource_manager.write_json(
         stats_root / "Carol" / "autonomy_log.json",
@@ -96,6 +126,11 @@ def test_scan_detects_and_clears_stale_markers(patched_data_dir):
     assert len(found) == 2
     agents = {e.get("agent") for e in found}
     assert agents == {"Alice", "Bob"}  # Bob 缺 agent → 由目錄名補上
+    # 舊形狀（Alice）照樣掃得到；兩種都攤平成每次一筆、標 kind
+    assert {(e["session_id"], e["kind"]) for e in found} == {
+        ("sa", "heartbeat"),
+        ("sb", "heartbeat"),
+    }
 
     # stale 標記已清除，但其他欄位保留
     a = resource_manager.read_json(stats_root / "Alice" / "autonomy_log.json")

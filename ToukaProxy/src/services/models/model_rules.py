@@ -21,8 +21,14 @@ claude-api skill（2026-10-06 快取）；GPT-6 兩列取自模型層研究 [S36
 - ``stream``：主迴圈走上游串流（3b，ADR-0248 D6）；要關＝改本表＋重建映像，不是執行期開關。
   相容 Chat 另外只限 ``COMPAT_STREAM_PROVIDERS``，自訂連線一律不串流（裁定 5）。
 - ``effort_levels``：收的 ``output_config.effort``，低到高；空＝一律不送（r55，只列 5.5 三型號）。
+- ``sees_tool_images``：工具帶回的圖給不給它看（ADR-0363 PR 3a）；放在請求的哪裡由各 adapter
+  決定。官方寫明看得到圖的才列（2026-12-20 查證），認不出的一律不給。
 - ``thinking_off_mode``：怎麼關思考——disabled（Haiku 5.5）、between_tools（Sonnet 5.5，只收這個）、
   unsupported（Opus 5.5 關不掉）；None＝Touka 不調整。關思考都要 effort ≤ high（官方 2026-10-16）。
+- ``binds_thinking``：思考區塊的簽章綁著它之前的整段對話（Claude 5.5 三型號、Fable／Mythos
+  5.1、5.2）；一輪內改了較早的內容（換成摘要、清掉結果、換掉圖）後，之後的思考區塊要拿掉，
+  不然可能 400（ADR-0369）。5.6 以後與認不出的照這張表的慣例保守處理（不拿）；之後的型號
+  很可能也綁定，加新型號的列時要對照官方的 preserved thinking 名單決定這一欄。
 
 context window 不在本表：沿用 ``context_window_registry``（含使用者覆蓋），避免兩個來源。
 """
@@ -84,6 +90,8 @@ class ModelRules:
     stream: bool = False
     effort_levels: tuple[str, ...] = ()
     thinking_off_mode: ThinkingOffMode | None = None
+    sees_tool_images: bool = False
+    binds_thinking: bool = False
 
 
 @dataclass(frozen=True)
@@ -101,6 +109,7 @@ _NO_BUDGET = frozenset({"budget_tokens"})
 _CLAUDE = ModelRules(
     thinking="budget", default_max_output=8_192,
     nonstreaming_max_tokens=CLAUDE_NONSTREAMING_MAX_TOKENS, cache_min_tokens=1_024, stream=True,
+    sees_tool_images=True,
 )
 _CLAUDE_5 = replace(  # 5.x、Fable、Mythos：不帶參數也思考，故不能強制工具
     _CLAUDE,
@@ -114,11 +123,12 @@ _CLAUDE_5 = replace(  # 5.x、Fable、Mythos：不帶參數也思考，故不能
 _CLAUDE_ADAPTIVE = replace(  # 4.6～4.8
     _CLAUDE, thinking="adaptive", default_max_output=CLAUDE_MAX_OUTPUT_128K)
 _CLAUDE_5_MAX = replace(_CLAUDE_5, default_max_output=CLAUDE_MAX_OUTPUT_128K)  # 官方表上的 5.x
-_CLAUDE_5_5 = replace(_CLAUDE_5_MAX, effort_levels=CLAUDE_EFFORT_LEVELS)
+_CLAUDE_5_5 = replace(_CLAUDE_5_MAX, effort_levels=CLAUDE_EFFORT_LEVELS, binds_thinking=True)
 
 # (版本下限, 系列〔None＝任一〕, 規則)：由上而下取第一個符合的列。
 _CLAUDE_ROWS: tuple[tuple[tuple[int, int], str | None, ModelRules], ...] = (
     ((5, 6), None, _CLAUDE_5),  # 5.6 以後等查過官方再加，先照舊（不送 effort、不改寫 disabled）
+    # ↑ 加 5.6 以後的列時也要查 binds_thinking（官方 preserved thinking 名單）
     ((5, 5), "opus", replace(_CLAUDE_5_5, thinking_off_mode="unsupported")),
     ((5, 5), "sonnet", replace(_CLAUDE_5_5, thinking_off_mode="between_tools")),
     ((5, 5), "haiku", replace(_CLAUDE_5_5, thinking_off_mode="disabled")),
@@ -150,6 +160,7 @@ _ALWAYS_THINKING_LINES = ("fable", "mythos")
 # Fable／Mythos 只有官方表上的版本用官方上限，之後的版本照舊（認不出不猜）
 _ALWAYS_THINKING_VERSION = re.compile(r"(?:fable|mythos)-(\d+)(?:[-.](\d{1,2})(?!\d))?(?!\d)")
 _LISTED_ALWAYS_THINKING = frozenset({(5, 0), (5, 1), (5, 2)})
+_BINDS_THINKING_ALWAYS = frozenset({(5, 1), (5, 2)})  # 5.1 起思考區塊綁定歷史（ADR-0369）
 # prompt-caching 門檻 2,048；不在官方中途 system 支援名單（M9-R1a，見 ADR-0249）
 _MYTHOS_PREVIEW = replace(_CLAUDE_5, cache_min_tokens=2_048, mid_conversation_system=False)
 _CLAUDE_LINES = ("opus", "sonnet", "haiku")
@@ -158,14 +169,22 @@ _FAMILY_FIRST = re.compile(r"claude-(?:opus|sonnet|haiku)-(\d+)(?:[-.](\d{1,2})(
 # 舊命名 claude-M[-m]-系列（如 claude-3-5-sonnet-20241022）。
 _VERSION_FIRST = re.compile(r"claude-(\d+)(?:[-.](\d{1,2})(?!\d))?(?!\d)")
 
-_GEMINI = ModelRules(stream=True)  # 送出時不補輸出上限、不調思考；門檻未確認；主迴圈串流
+# 送出時不補輸出上限、不調思考；門檻未確認；主迴圈串流。工具結果帶圖要 Gemini 3 以後
+_GEMINI = ModelRules(stream=True, sees_tool_images=True)
+_GEMINI_BEFORE_3 = replace(_GEMINI, sees_tool_images=False)
+_GEMINI_OLD = re.compile(r"gemini-[12](?!\d)")
 # 相容 Chat 走串流的已知廠商（route.provider＝Provider Registry 的 label；其餘照非串流）。
 COMPAT_STREAM_PROVIDERS = frozenset({"OpenAI", "DeepSeek", "Grok"})
 # OpenAI 家族（樣式，容許日期等尾碼）：[S36] 這兩組帶工具時的規則。
 _OPENAI_ROWS: tuple[tuple[re.Pattern[str], ModelRules], ...] = (
-    (re.compile(r"gpt-6-astra|gpt-6\.1-sol"), ModelRules(uses_responses_api=True, stream=True)),
+    (re.compile(r"gpt-6-astra|gpt-6\.1-sol"),
+     ModelRules(uses_responses_api=True, stream=True, sees_tool_images=True)),
     (re.compile(r"gpt-6-(?:sol|luna)"),
-     ModelRules(required_params_with_tools=(("reasoning_effort", "none"),), stream=True)),
+     ModelRules(required_params_with_tools=(("reasoning_effort", "none"),), stream=True,
+                sees_tool_images=True)),
+    # 相容 Chat：圖放進 user 訊息（tool 訊息只收文字）
+    (re.compile(r"gpt-(?:4o|4\.1|5)|grok-4\.[67]|deepseek-flash"),
+     ModelRules(stream=True, sees_tool_images=True)),
 )
 _GENERIC = ModelRules(stream=True)  # 相容 Chat 預設串流（仍受廠商清單與自訂連線限制）
 
@@ -184,6 +203,8 @@ def _always_thinking_rules(name: str) -> ModelRules:
         return _MYTHOS_PREVIEW
     match = _ALWAYS_THINKING_VERSION.search(name)
     version = (int(match.group(1)), int(match.group(2) or 0)) if match else None
+    if version in _BINDS_THINKING_ALWAYS:
+        return replace(_CLAUDE_5_MAX, binds_thinking=True)
     return _CLAUDE_5_MAX if version in _LISTED_ALWAYS_THINKING else _CLAUDE_5
 
 
@@ -208,7 +229,7 @@ def rules_for(model: str) -> ModelRules:
     if "claude" in name:
         return claude_rules(name)
     if "gemini" in name:
-        return _GEMINI
+        return _GEMINI_BEFORE_3 if _GEMINI_OLD.search(name) else _GEMINI
     return next((rules for pattern, rules in _OPENAI_ROWS if pattern.search(name)), _GENERIC)
 
 

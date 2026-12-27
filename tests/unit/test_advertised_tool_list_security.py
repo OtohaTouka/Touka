@@ -18,7 +18,7 @@ import ast
 import asyncio
 import inspect
 import json
-from dataclasses import FrozenInstanceError, dataclass
+from dataclasses import FrozenInstanceError, dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -47,6 +47,7 @@ from src.routers import heartbeat
 from src.services import approval_flow, proxy_service
 from src.services import tool_executor as executor_module
 from src.services.auto_reviewer import auto_reviewer
+from src.services.identity_router import get_verified_identity
 from src.services.isolation.consent import consent_ledger
 from src.services.permission_service import permission_service
 from src.services.soul_service import SoulService
@@ -55,6 +56,7 @@ from src.tools import subagent_tools
 from src.tools.builtin import LEGACY_ADVERTISED_SUCCESSORS, builtin_tools_schema, tool_registry
 from src.utils.async_db import SessionSnapshot
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.tool_eval import live_episode
 from tests.tool_eval.cases import EvalCase
 
@@ -154,7 +156,9 @@ def test_context_field_accepts_instance_and_defaults_to_none():
 
 # --- 2. 舊名工具的後繼對應表（C7） ------------------------------------------
 
-_FILE_VERBS = frozenset({"read", "list", "find", "grep", "write", "edit", "delete"})
+_FILE_VERBS = frozenset(
+    {"read", "list", "find", "grep", "write", "edit", "insert", "undo", "delete"}
+)
 
 
 def test_legacy_successors_are_pinned():
@@ -520,6 +524,7 @@ async def test_c9_fallback_brain_shares_context_and_list(monkeypatch):
 class _Decision:
     effect: str
     reason: str = "test"
+    metadata: dict = field(default_factory=dict)  # 和 PolicyDecision 同形（執行器會讀）
 
 
 @pytest.fixture
@@ -707,6 +712,7 @@ _LEGACY_VALID_ARGS: dict[str, dict[str, Any]] = {
 }
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize(("name", "missing"), _LEGACY_CASES)
 async def test_b7_legacy_name_needs_every_successor_listed(gates, ordinary_bindings, name, missing):
     handler = AsyncMock(return_value="done")
@@ -1079,7 +1085,7 @@ async def test_b14_same_round_runs_only_the_listed_call(gates, quiet_loop):
     read.assert_awaited_once()
     write.assert_not_awaited()
     sent_back = adapter.append_tool_results.await_args.args[1]
-    results = {call_id: text for call_id, _name, text in sent_back}
+    results = {call_id: text for call_id, _name, text, *_images in sent_back}
     assert json.loads(results["c2"])["reason"] == "not_advertised"
 
 
@@ -1087,8 +1093,11 @@ async def test_b14_same_round_runs_only_the_listed_call(gates, quiet_loop):
 
 
 async def test_c6_debug_execute_runs_unlisted_tools_with_the_switch_explicitly_off(
-    auth_client, gates, monkeypatch
+    auth_client, mock_identity, gates, monkeypatch
 ):
+    # 這個端點只收管理員與 Debugger（ADR-0377）
+    overrides = auth_client.app.dependency_overrides
+    overrides[get_verified_identity] = lambda: mock_identity(role="Debugger")
     created: list[dict] = []
 
     def _spy(*args: Any, **kwargs: Any) -> ToolExecutor:
@@ -1184,6 +1193,8 @@ _FIELD_RULES: dict[str, tuple[str, ...]] = {  # 白名單：每個檔恰好這�
     _EXECUTOR_MODULE: ("get-read",),
     # ADR-0335：開發者通道的提醒層讀一次，只用來決定要不要附公告提醒（不寫、不影響核對）
     "ToukaProxy/src/middleware/layers/dev_channel.py": ("get-read",),
+    # ADR-0376：本機資料夾的名單層讀一次，只用來決定要不要附、附哪幾個（不寫、不影響核對）
+    "ToukaProxy/src/middleware/layers/local_folders.py": ("get-read",),
     _LIVE_EPISODE: ("subscript-store",),
 }
 

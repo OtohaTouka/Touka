@@ -37,9 +37,10 @@ class _FakeManager:
 
 
 @pytest.fixture
-def owner_client():
+def admin_client():
+    """列出所有人的記憶：只收管理員與 Debugger（ADR-0377）."""
     app.dependency_overrides[get_verified_identity] = lambda: AgentIdentity.for_role(
-        agent_id="owner-test", role="Owner"
+        agent_id="admin-test", role="admin", is_human=True
     )
     with TestClient(app) as client:
         yield client
@@ -59,12 +60,12 @@ def _make_rows(n: int):
     ]
 
 
-def test_memory_list_not_truncated_at_200(owner_client):
+def test_memory_list_not_truncated_at_200(admin_client):
     """超過 200 筆時應全數回傳（修復前會被砍到 200）。"""
     rows = _make_rows(250)
     fake = _FakeFactual(rows)
     with patch("memory_server.tools.get_manager", return_value=_FakeManager(fake)):
-        resp = owner_client.get("/v1/memory/list")
+        resp = admin_client.get("/v1/memory/list")
     assert resp.status_code == 200
     memories = resp.json()["memories"]
     assert len(memories) == 250
@@ -72,12 +73,12 @@ def test_memory_list_not_truncated_at_200(owner_client):
     assert fake.captured_limit == MEMORY_LIST_LIMIT
 
 
-def test_memory_list_timestamp_in_milliseconds(owner_client):
+def test_memory_list_timestamp_in_milliseconds(admin_client):
     """timestamp 應為毫秒（created_at 秒值 ×1000）。"""
     rows = [
         {"content": "c", "created_at": 1780569921, "tags": [], "agent_id": "Alice"}
     ]
     with patch("memory_server.tools.get_manager", return_value=_FakeManager(_FakeFactual(rows))):
-        resp = owner_client.get("/v1/memory/list")
+        resp = admin_client.get("/v1/memory/list")
     assert resp.status_code == 200
     assert resp.json()["memories"][0]["timestamp"] == 1780569921000

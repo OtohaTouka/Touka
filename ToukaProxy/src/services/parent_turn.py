@@ -18,7 +18,9 @@ from src.utils.presence import (
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
     SUBAGENT_PROJECT_COMMANDS,
+    TURN_PRESENCE,
     TURN_STREAM_ID,
+    TurnPresence,
     attended_turn,
 )
 
@@ -38,6 +40,16 @@ def turn_active(session_id: str | None, stream_id: str | None) -> bool:
     return stream_buffer_service.is_stream_active(session_id, stream_id)
 
 
+def on_web_stream(ctx: Any) -> bool:
+    """這一輪是網頁那條串流：串流上掛的必須就是 ctx 裡這一個時鐘（C4、C1 的放寬共用）.
+
+    舊路徑（VS Code）也有串流與時鐘，但沒有入口能重新計時或按「我先離開」，所以不算。
+    """
+    clock = ctx.get(TURN_PRESENCE)
+    tracked = stream_buffer_service.owner_clock(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
+    return isinstance(clock, TurnPresence) and tracked is clock
+
+
 def parent_turn_active(ctx: Any) -> bool:
     """窄開關打開、而且派它的那一輪還在回覆（政策環境與開指令前共用）."""
     if ctx.get(SUBAGENT_PROJECT_COMMANDS) is not True:
@@ -53,7 +65,7 @@ def subagent_turn_over(ctx: Any) -> bool:
 def own_turn_over(ctx: Any) -> bool:
     """這一輪自己按了停止或已經結束：還沒開始的動作不要開始（ADR-0318 2026-12-16 修訂）.
 
-    有人在場的聊天那一輪看自己的串流還在不在（被取代、超時清掉、輸出超過上限之後都不在）。不看派
+    有人在場的聊天那一輪看自己的串流還在不在（被取代、被系統結束、輸出超過上限之後都不在）。不看派
     子代理的那一輪：它結束後子代理只有指令被收，其他工具照常，報告才寫得完（ADR-0333）。
     """
     if request_stopped(ctx):

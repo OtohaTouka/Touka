@@ -15,7 +15,7 @@ from starlette.background import BackgroundTask
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
-from src.services.authorization_gateway import require_owner_or_admin, require_privileged
+from src.services.authorization_gateway import require_admin_authority, require_privileged
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.resource_manager import resource_manager
 from src.services.skill_catalog_service import SkillCatalogService
@@ -24,12 +24,12 @@ from src.utils.isolation_policy import is_skill_segment
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
-# Require Owner/Debugger/admin to read or modify skills.
+# Require admin/Debugger to read or modify skills.
 _require_skills_role = require_privileged
 
 
-# Require Owner/admin to sync from external skill sources.
-_require_owner_role = require_owner_or_admin
+# Require admin to sync from external skill sources (ADR-0377; alias keeps its old name).
+_require_owner_role = require_admin_authority
 
 
 class InvalidSkillIdError(ValueError):
@@ -83,7 +83,7 @@ async def export_skill(
     skill_id: str,
     _identity: AgentIdentity = Depends(_require_skills_role),  # noqa: B008
 ) -> FileResponse:
-    """打包技能目錄為 .skill 檔下載。需 Owner/Debugger/admin。"""
+    """打包技能目錄為 .skill 檔下載。需 admin/Debugger。"""
     path = skill_service.package_skill(skill_id)
     return FileResponse(
         path,
@@ -98,7 +98,7 @@ async def install_skill(
     request: SkillInstallRequest,
     _identity: AgentIdentity = Depends(_require_owner_role),  # noqa: B008
 ) -> dict:
-    """從受信任 URL 下載 .skill 並安裝。需 Owner/admin 權限。"""
+    """從受信任 URL 下載 .skill 並安裝。需管理員權限。"""
     skill_id = await skill_service.install_skill_from_url(request.url)
     notify_config_change("skills")
     return {"status": "success", "skill_id": skill_id}
@@ -129,7 +129,7 @@ async def install_catalog_skill(
     request: SkillCatalogInstallRequest,
     _identity: AgentIdentity = Depends(_require_owner_role),  # noqa: B008
 ) -> dict:
-    """從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需 Owner/admin 權限。"""
+    """從策展目錄安裝真技能（逐檔釘 commit raw 抓取）。需管理員權限。"""
     skill_id = await skill_service.install_skill_from_catalog(request.catalog_id)
     notify_config_change("skills")
     return {"status": "success", "skill_id": skill_id}

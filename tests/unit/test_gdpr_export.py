@@ -25,8 +25,21 @@ from src.models.user import User
 from src.routers.auth import get_current_user
 from src.services import gdpr_export_service as gx
 from src.services.auth_service import AuthService
+from src.utils import project_folders_db
 
 from tests.support.links import LINK_FOLLOWED, make_dir_link
+from tests.support.project_places import (
+    BLANK,
+    BOTH,
+    HOME_BEFORE,
+    IN_TOUKA,
+    LISTED,
+    MAIN,
+    MORE,
+    PERSON,
+    break_one_read,
+)
+from tests.support.project_places import projects as projects
 
 _PHRASE = "passphrase-123456"  # ≥12 字
 
@@ -161,6 +174,57 @@ async def test_create_encrypted_export_roundtrip(zone_data_root, monkeypatch):
             assert manifest["counts"]["facts"] == 2
     finally:
         enc.unlink(missing_ok=True)
+
+
+async def _projects_exported(monkeypatch) -> tuple[list[dict], list[dict]]:
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    user = User(id=PERSON.agent_id, email="p@touka.io", hashed_password="h", owned_agents=[])
+
+    async def no_facts(_identity):
+        return None
+
+    export = await gx._collect(user, facts_fn=no_facts)
+    return json.loads(export.text_entries["projects.json"]), export.state["skipped"]
+
+
+async def test_export_says_what_is_on_the_computer(projects, zone_data_root, monkeypatch):
+    """本人的資料夾名稱要給；指紋、原本的位置、專案世代不給（ADR-0378）."""
+    mine, skipped = await _projects_exported(monkeypatch)
+    shown = {one["id"]: (one["on_computer"], one.get("computer_folders")) for one in mine}
+    assert shown == {
+        IN_TOUKA: (False, None), BLANK: (True, None), BOTH: (True, None),
+        LISTED: (True, ["ComfyUI", "models"]),
+    }
+    assert not [one for one in (MAIN, MORE, HOME_BEFORE, "scope_") if one in json.dumps(mine)]
+    assert "project_folders_unavailable" not in [one["reason"] for one in skipped]
+
+
+@pytest.mark.parametrize("failing", [{1}, {2}, {1, 2}])
+async def test_export_says_when_folders_are_unreadable(
+    projects, zone_data_root, monkeypatch, failing
+):
+    """專案本身照樣給，不能變成一份空的卻不說；讀兩次，哪一次失敗都要說."""
+    real, times = project_folders_db.listed_rows, []
+
+    async def flaky(db):
+        times.append(1)
+        if len(times) in failing:
+            raise OSError
+        return await real(db)
+
+    monkeypatch.setattr(project_folders_db, "listed_rows", flaky)
+    mine, skipped = await _projects_exported(monkeypatch)
+    assert len(mine) == 4 and len(times) == 2
+    assert ("computer_folders" in json.dumps(mine)) == (2 not in failing)
+    assert [one["reason"] for one in skipped].count("project_folders_unavailable") == 1
+
+
+async def test_export_says_when_the_projects_are_unreadable(projects, zone_data_root, monkeypatch):
+    """整份專案讀不到：不能看起來像 Touka 沒有存他的專案."""
+    with monkeypatch.context() as patch:
+        break_one_read(patch, 2)  # 第一次是對話，第二次是專案
+        mine, skipped = await _projects_exported(monkeypatch)
+    assert mine == [] and [one["reason"] for one in skipped] == ["projects_unavailable"]
 
 
 async def test_export_includes_owner_user_id_bare_model_conversations(zone_data_root, monkeypatch):

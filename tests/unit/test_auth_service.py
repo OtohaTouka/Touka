@@ -17,6 +17,16 @@ def test_password_hashing():
     assert auth_service.verify_password(plain_password, hashed) is True
     assert auth_service.verify_password("wrong_password", hashed) is False
 
+@pytest.mark.parametrize("broken", ["", "not-a-bcrypt-hash", "$2b$12$short", None])
+def test_verify_password_fails_closed_on_a_broken_hash(tmp_path, caplog, broken):
+    """雜湊壞掉（空字串、格式不對、太短、不是字串）時 bcrypt 會丟例外：一律當成密碼不對。
+
+    caplog 那行確認真的走到出錯那條路，而不是 bcrypt 自己回 False。
+    """
+    auth_service = AuthService(users_file_path=str(tmp_path / "users.json"))
+    assert auth_service.verify_password("anything", broken) is False
+    assert "Password verification failed" in caplog.text
+
 def test_long_password_handling():
     auth_service = AuthService(users_file_path="dummy_long.json")
     # 100 characters, exceeds bcrypt's 72 bytes limit

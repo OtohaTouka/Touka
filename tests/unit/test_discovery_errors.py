@@ -154,8 +154,8 @@ def test_provider_key_status(monkeypatch):
 # --- POST /refresh 回報 errors + env_audit ---
 
 def test_refresh_response_includes_errors_and_env_audit(monkeypatch):
-    owner = AgentIdentity.for_role(agent_id="O", role="Owner", is_human=True, capabilities=[])
-    app.dependency_overrides[get_verified_identity] = lambda: owner
+    admin = AgentIdentity.for_role(agent_id="A", role="admin", is_human=True)
+    app.dependency_overrides[get_verified_identity] = lambda: admin
     monkeypatch.setattr(model_manager, "refresh_all_dynamic_models", AsyncMock(return_value=0))
     monkeypatch.setattr(
         model_manager, "get_discovery_errors",

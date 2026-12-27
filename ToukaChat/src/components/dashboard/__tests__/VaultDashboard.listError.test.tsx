@@ -35,7 +35,7 @@ vi.mock('@/components/settings/tabs/LegacyMonitorTab', () => ({
     LegacyMonitorTab: () => null,
 }));
 
-const vault = (zhTW as { dashboard: { vault_dashboard: Record<string, string> } }).dashboard.vault_dashboard;
+const vault = zhTW.dashboard.vault_dashboard;
 const sidebarHint = vault.list_failed.split('）')[1];
 
 describe('VaultDashboard 列表讀取失敗', () => {

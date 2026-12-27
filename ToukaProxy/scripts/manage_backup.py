@@ -12,6 +12,7 @@ env-aware 多-.env（ADR-0052）：選真正含 SANCTUARY_DATA_PATH 的那份 .e
 """
 import argparse
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -534,6 +535,29 @@ def _write_atomically(dst: Path, data: bytes) -> None:
     finally:
         with contextlib.suppress(FileNotFoundError):
             tmp.unlink()
+
+
+def _env_with_data_path(content: bytes, new_data_path: str) -> bytes:
+    """``.env`` 的內容，資料路徑換成新的；其他位元照舊."""
+    value = new_data_path.replace(os.sep, "/").encode("utf-8")
+    keys = rb"^(SANCTUARY_DATA_PATH|MEMORY_APP_DATA_DIR)=[^\r\n]*"
+    return re.sub(keys, lambda line: line[1] + b"=" + value, content, flags=re.MULTILINE)
+
+
+def _replace_env(env_path: Path, content: bytes) -> None:
+    """整份換掉 ``.env``：中途出錯時原檔不變（ADR-0361 修訂）.
+
+    資料夾不讓人建新檔時（主機上只放寬了這個檔）才就地寫；換檔那一步失敗照樣丟出去。
+    """
+    target = env_path.resolve()
+    try:
+        tempfile.TemporaryFile(dir=target.parent).close()
+    except OSError as exc:
+        if exc.errno not in {errno.EACCES, errno.EPERM, errno.EROFS}:
+            raise
+        target.write_bytes(content)
+    else:
+        _write_atomically(target, content)
 
 
 def _users_member(member: str) -> bool:
@@ -1390,25 +1414,15 @@ class RestoreEngine:
             target_data_path = self.resolver.get_restored_data_path(zipf, new_data_path)
             marker.place(Path(target_data_path))
             # 1. Restore .env first（寫回 resolver 的 .env 位置；Proxy 呼叫時是參數給的那份）
-            Path(self.resolver.get_env_path()).write_bytes(zipf.read(".env"))
-
-            # 2. If new data path provided, update .env
+            # 有新的資料路徑就先換好，只寫一次
+            env_content = zipf.read(".env")
             if new_data_path:
                 shown = safe_text(Path(new_data_path).as_posix(), path=True)
                 print(f"# Updating SANCTUARY_DATA_PATH to: {shown}")
-                env_path = self.resolver.get_env_path()
-                with Path(env_path).open(encoding="utf-8") as f:
-                    lines = f.readlines()
-                with Path(env_path).open("w", encoding="utf-8") as f:
-                    for line in lines:
-                        if line.startswith("SANCTUARY_DATA_PATH="):
-                            f.write(f"SANCTUARY_DATA_PATH={new_data_path.replace(os.sep, '/')}\n")
-                        elif line.startswith("MEMORY_APP_DATA_DIR="):
-                            f.write(f"MEMORY_APP_DATA_DIR={new_data_path.replace(os.sep, '/')}\n")
-                        else:
-                            f.write(line)
+                env_content = _env_with_data_path(env_content, new_data_path)
+            _replace_env(env_path, env_content)
 
-            # 3. Restore Configs
+            # 2. Restore Configs
             report = WalkReport()
             for member in zipf.namelist():
                 if member.startswith("config/proxy/"):

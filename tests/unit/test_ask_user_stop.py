@@ -240,7 +240,7 @@ async def _run(
         call_id: str | None = None,
         actually_used_tools: Any = None,
         *,
-        for_model: bool = False,
+        for_model: bool = False, images: Any = None, notices: Any = None,
     ) -> str:
         record_tool_executed(actually_used_tools, name, args)
         result = await tools[name](**args, _emit_event=_emit, _ctx=ctx)
@@ -267,6 +267,7 @@ async def _run(
     request = MagicMock()
     request.model = "claude-3-5-sonnet"
     request.max_tokens = None
+    request.effort = None
     request.pulse_slots = None
     request.model_dump.return_value = {
         "model": "claude-3-5-sonnet",

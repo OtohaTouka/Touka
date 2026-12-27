@@ -153,7 +153,11 @@ class VectorStore:
         """延遲載入 Embedding 模型以節省啟動時間."""
         if self._model is None:
             logger.info(f"📥 [Vector] Loading embedding model: {self.model_name}")
-            self._model = SentenceTransformer(self.model_name, trust_remote_code=False)
+            # transformers 5.25 起 from_pretrained 預設載入 Hub kernels（可能下載原生程式，部分帶
+            # trust_remote_code）；嵌入模型用 PyTorch 原本的實作就好，明確關掉。
+            self._model = SentenceTransformer(
+                self.model_name, trust_remote_code=False, model_kwargs={"use_kernels": False}
+            )
             hook, self._on_model_loaded = self._on_model_loaded, None  # 只跑一次，不會遞迴
             if hook is not None:
                 try:

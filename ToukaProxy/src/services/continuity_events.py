@@ -89,10 +89,12 @@ HeartbeatEnd = Literal[
     "error",
     "cancelled",
     "crashed",
+    "busy",
 ]
 # 心跳在入口被擋的原因（固定列舉，ADR-0318）：沒設大腦、擁有者登入過期
 # no_model、quota、budget：寫初始提示之前先檢查（ADR-0323）
-HeartbeatSkip = Literal["no_brain", "no_model", "quota", "budget", "owner_login_expired"]
+# busy：這段對話有一輪正在跑，這次不寫進去（ADR-0372）；全部脈衝都因此略過時結束原因也是它
+HeartbeatSkip = Literal["no_brain", "no_model", "quota", "budget", "owner_login_expired", "busy"]
 # 無痕、子代理、派工：不記
 _SKIP_FLAGS = ("incognito", "subagent_run", "dispatch_run")
 # 模型寫的 id（任務 id）只保留這種短字串，其他換成雜湊
@@ -346,7 +348,7 @@ def record_heartbeat_finished(
 def record_heartbeat_skipped(
     identity: AgentIdentity, reason: HeartbeatSkip, *, session_id: str | None
 ) -> None:
-    """心跳在入口被擋；同一原因連續被擋只記第一次（寫入時比對最新一筆心跳事件）."""
+    """心跳在入口被擋，或這個脈衝略過；同一原因連續被擋只記第一次（寫入時比對最新一筆心跳事件）."""
     recorder.record(
         identity, "heartbeat_skipped", reason, {"reason": reason}, session_id=session_id
     )

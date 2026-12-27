@@ -43,11 +43,14 @@ from src.utils.owner_citation import (
     MAX_CITATIONS_PER_TURN,
     MAX_CITE_ATTEMPTS_PER_TURN,
     MAX_QUOTE_CHARS,
+    MIN_QUOTE_CHARS,
     find_quote,
 )
 from src.utils.owner_message import SENT_STATE_KEY, OwnMessage
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import TURN_PRESENCE, TURN_STREAM_ID
+from src.utils.time_utils import get_current_epoch
 
+from tests.support.presence import fresh, lapse
 from tests.support.review import FakeCompleter, answered, review_request
 from tests.support.review_grants import (
     PROJECT,
@@ -110,6 +113,30 @@ def test_words_that_do_not_match(quote: str, text: str) -> None:
     assert find_quote(quote, [_own(text)]) == []
 
 
+def test_limits_match_adr_0357() -> None:
+    """上下限寫成字面值：常數被改了，跟著常數走的測試照樣會綠."""
+    assert (
+        MIN_QUOTE_CHARS,
+        MAX_QUOTE_CHARS,
+        MAX_CITATIONS_PER_TURN,
+        MAX_CITE_ATTEMPTS_PER_TURN,
+    ) == (8, 200, 3, 10)
+
+
+@pytest.mark.parametrize(
+    ("quote", "text", "found"),
+    [
+        ("專案都不用再問我", "以後這個專案都不用再問我", True),  # 剛好 8 字
+        ("案都不用再問我", "以後這個專案都不用再問我", False),  # 7 字
+        ("以後" * 100, "以後" * 100, True),  # 剛好 200 字
+    ],
+    ids=["shortest", "one-short", "longest"],
+)
+def test_quote_length_limits_are_inclusive(quote: str, text: str, found: bool) -> None:
+    said = _own(text)
+    assert find_quote(quote, [said]) == ([said] if found else [])
+
+
 def test_more_than_one_match_returns_all_of_them() -> None:
     both = [_own("以後跑 npm test 都不用問我"), _own("說過了，以後跑 npm test 都不用問", "u2")]
     assert find_quote("以後跑 npm test", both) == both
@@ -170,7 +197,7 @@ class _Chat:
 
     async def review(self) -> tuple[Any, list[dict[str, Any]]]:
         """送審一個動作；回結果與審查員看到的引用."""
-        context = await attended_context_for(self.ctx, _TERMINAL, "chat")
+        context = await attended_context_for(self.ctx, _TERMINAL, "chat", now=get_current_epoch())
         assert context is not None
         reviewer = AutoReviewer(
             self.completer,
@@ -233,6 +260,7 @@ async def open_chat(scope_db: object) -> AsyncIterator[Open]:
             auth_level="Auto",
             session_id="chat",
             resumable_stream=True,
+            turn_presence=fresh(),
             human_principal_id=HUMAN.agent_id,
             ui_authorized=True,
             ui_requester=HUMAN,
@@ -300,10 +328,22 @@ async def test_a_message_citing_twice_is_listed_once(open_chat: Open) -> None:
 async def test_what_was_listed_for_one_review_does_not_grow(open_chat: Open) -> None:
     """審查看的是送審當下的那幾則，之後才引用的給下一個動作."""
     chat = await open_chat(STANDING_TEXT)
-    before = await attended_context_for(chat.ctx, _TERMINAL, "chat")
+    before = await attended_context_for(chat.ctx, _TERMINAL, "chat", now=get_current_epoch())
     await chat.cite("在這個專案跑 npm test")
     assert before is not None
     assert before.desk.cited == ()
+
+
+async def test_after_the_hour_the_reviewer_loses_the_attended_standard_but_citing_still_works(
+    open_chat: Open,
+) -> None:
+    """「在場」降級（ADR-0366）：寬鬆標準不用了，同一輪的引用照樣找得到."""
+    chat = await open_chat(STANDING_TEXT)
+    now = get_current_epoch()
+    assert await attended_context_for(chat.ctx, _TERMINAL, "chat", now=now) is not None
+    lapse(chat.ctx.get(TURN_PRESENCE))
+    assert await attended_context_for(chat.ctx, _TERMINAL, "chat", now=get_current_epoch()) is None
+    assert (await chat.cite("在這個專案跑 npm test"))["ok"] is True
 
 
 # --- 找不到的 -------------------------------------------------------------------
@@ -896,9 +936,9 @@ async def test_an_unreadable_list_is_unavailable_not_missing(
 async def test_three_messages_then_no_more(
     open_chat: Open, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, MAX_CITATIONS_PER_TURN + 2)]
+    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, 5)]  # 寫死 4 則：上限是 3
     chat = await open_chat(*said)
-    for text in said[:MAX_CITATIONS_PER_TURN]:
+    for text in said[:3]:
         assert (await chat.cite(text))["ok"] is True
     read = AsyncMock()
     monkeypatch.setattr(async_db.session_service, "project_scope_now", read)
@@ -908,11 +948,11 @@ async def test_three_messages_then_no_more(
 
 async def test_four_at_the_same_time_still_stop_at_three(open_chat: Open) -> None:
     """同一則回覆的工具同時跑：等資料庫的時候別的引用可能先記滿."""
-    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, MAX_CITATIONS_PER_TURN + 2)]
+    said = [f"第 {n} 件事以後都不用再問我" for n in range(1, 5)]
     chat = await open_chat(*said)
     answers = await asyncio.gather(*(chat.cite(text) for text in said))
     assert [_refused(answer, "full") for answer in answers].count(True) == 1
-    assert len(_cited(chat)) == MAX_CITATIONS_PER_TURN
+    assert len(_cited(chat)) == 3
 
 
 async def test_the_conversation_is_never_read_again_and_attempts_are_limited(
@@ -922,7 +962,7 @@ async def test_the_conversation_is_never_read_again_and_attempts_are_limited(
     read = AsyncMock(wraps=async_db._strict_session_row)
     monkeypatch.setattr(async_db, "_strict_session_row", read)
     await chat.review()
-    for _ in range(MAX_CITE_ATTEMPTS_PER_TURN):
+    for _ in range(10):  # 寫死：上限是 10 次
         assert _refused(await chat.cite("完全沒有說過的一句話"), "not_found")
     assert _refused(await chat.cite(STANDING_TEXT), "too_many_attempts")
     read.assert_not_awaited()
@@ -966,11 +1006,17 @@ def test_the_schema_limits_the_quote() -> None:
     (schema,) = (
         s["function"]
         for s in offered_builtin_schemas(
-            PipelineContext(auth_level="Auto", resumable_stream=True, project_authorized=True),
+            PipelineContext(
+                auth_level="Auto",
+                resumable_stream=True,
+                turn_presence=fresh(),
+                project_authorized=True,
+            ),
             type("Request", (), {"project_id": PROJECT})(),
         )
         if s["function"]["name"] == CITE_TOOL
     )
     quote = schema["parameters"]["properties"]["quote"]
-    assert quote["maxLength"] == MAX_QUOTE_CHARS
+    assert quote["maxLength"] == MAX_QUOTE_CHARS == 200
+    assert quote["minLength"] == MIN_QUOTE_CHARS == 8
     assert schema["parameters"]["required"] == ["quote"]

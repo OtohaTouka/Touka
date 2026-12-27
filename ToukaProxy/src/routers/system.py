@@ -35,13 +35,18 @@ from src.services.authorization_gateway import (
     require_authenticated,
     require_fresh_now,
 )
+from src.services.autonomy import autonomy_service
+from src.services.away_permits import away_permits
 from src.services.backup_crypto import encrypt_backup_zip
 from src.services.backup_scheduler_service import load_schedule_config, persist_policy
 from src.services.execution_broker import run_sync
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.memory_scrub import in_progress as memory_scrub_in_progress
 from src.services.models import model_manager
+from src.services.password_work import SignInCard, confirm_password  # noqa: TC001
+from src.services.process_registry import process_registry, terminate_processes
 from src.services.resource_manager import resource_manager
+from src.services.running_commands import EVERYTHING, running_commands
 from src.services.settings_snapshot_service import (
     apply_snapshot,
     build_snapshot,
@@ -162,6 +167,7 @@ class BackupDownloadRequest(BaseModel):
 
     # 此加密檔含全系統機密（.env／所有金鑰）→ 密碼短語下限拉高到 12（強過一般 8）。
     passphrase: str = Field(..., min_length=12, description="加密下載的密碼短語（≥12 字）")
+    current_password: str = Field(..., min_length=1, description="操作者密碼")
 
 
 # 即時加密為 CPU＋暫存磁碟密集；限制同時加密數，避免（admin 誤觸/併發）執行緒與暫存磁碟暴衝。
@@ -227,6 +233,22 @@ def _record_restore(state: Literal["running", "failed"]) -> None:
     )
 
 
+async def _stop_commands_for_restore() -> None:
+    """先標上「還原中」再停掉全部指令（ADR-0363）：還在跑的會一邊還原一邊寫，跑完重開也收不到結果.
+
+    標記到程序重啟為止；還原失敗時由 ``_execute_restore`` 放開。停的過程被打斷就不還原。
+    """
+    running_commands.hold_everything()
+    try:
+        await running_commands.stop({EVERYTHING})
+        # 驗證指令與 git 寫入只登記在行程表
+        await asyncio.to_thread(terminate_processes, process_registry.pop_all(), "restore")
+    except BaseException:
+        running_commands.release_everything()
+        _record_restore("failed")
+        raise
+
+
 def _execute_restore(script_path: Path, zip_path: Path) -> None:
     """背景執行系統還原，並於完成後結束進程以利 Docker 重啟服務。"""
     # 給前端一點時間接收 Response
@@ -261,6 +283,7 @@ def _execute_restore(script_path: Path, zip_path: Path) -> None:
         logger.exception("Restore CRITICAL failure")
         _record_restore("failed")
         clear_restore_running()
+        running_commands.release_everything()
         model_manager.reload_connections()
 
 
@@ -271,6 +294,7 @@ async def run_restore(
     http_request: Request,
     current_user: User = Depends(get_current_user),  # noqa: B008
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+    card: SignInCard = None,
 ) -> dict[str, Any]:
     """執行系統還原 (警告：這會導致服務重啟)。
 
@@ -283,8 +307,9 @@ async def run_restore(
         raise ToukaException(ErrorCode.AUTH_ADMIN_REQUIRED)
     # ADR-0352：還原會蓋掉所有人的資料；有人打開了本人驗證，執行者自己也要打開
     check_global_change(auth_service.get_all_users(), current_user.id)
-    if not auth_service.verify_password(request.current_password, current_user.hashed_password):
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    password = request.current_password
+    await confirm_password(card, current_user, password, auth_service=auth_service, admin=True)
+    # 下面到 _record_restore 之間不能有 await：這樣重置與清除不會在檢查之後才開始
     if memory_scrub_in_progress():  # 清除進行中還原，會把清掉的記憶寫回並中途殺掉清除
         raise ToukaException(ErrorCode.MEMORY_SCRUB_IN_PROGRESS)
     if reset_in_progress():  # 重置進行中還原，會被重置中途改掉一半（反過來也一樣擋）
@@ -300,6 +325,7 @@ async def run_restore(
         raise ToukaException(ErrorCode.MCP_OAUTH_RESTORE_CONFLICT)
 
     _record_restore("running")  # 蓋掉上一次的失敗，前端不會誤判這一次
+    await _stop_commands_for_restore()
     background_tasks.add_task(_execute_restore, script_path, zip_path)
     # 還原完行程就重啟，沒有「成功之後」可發：在接受還原時通知（ADR-0292 決定 17）
     notify_config_change("restore")
@@ -371,18 +397,23 @@ async def download_backup(
     filename: str,
     request: BackupDownloadRequest,
     http_request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
     _identity: AgentIdentity = Depends(_require_admin),  # noqa: B008
+    card: SignInCard = None,
 ) -> FileResponse:
     """以密碼短語把備份即時加密成 WinZip-AES-256 zip 後串流下載（ADR-0108）。
 
     伺服器端明文 zip 永不以明文出網；下載產物可被 7-Zip/WinRAR 以密碼開啟。admin only。
     備份裡有認證金鑰與 users.json（能偽造登入卡、解開別人的驗證碼 App）：有人打開了本人驗證，
-    下載的管理員自己也要打開（ADR-0352）。
+    下載的管理員自己也要打開（ADR-0352）。另要重打登入密碼，驗的是登入的本人（ADR-0108 修訂）。
     """
     verify_origin(http_request)
     check_global_change(
         AuthService().get_all_users(), await acting_user_id(http_request, _identity)
     )
+    password = request.current_password
+    await confirm_password(card, current_user, password, auth_service=auth_service, admin=True)
     backup_dir = _get_backup_dir()
     zip_path = system_backup.is_listed_snapshot(filename, backup_dir)
     # 同 delete：只接受清單上的檔名、不得逃出 backups/。
@@ -391,7 +422,7 @@ async def download_backup(
     # CPU 密集（重壓縮＋加密）→ 移出事件迴圈，避免阻塞其他請求；並以號誌限制同時加密數。
     async with _DOWNLOAD_ENCRYPT_SEMAPHORE:
         enc_path = await run_in_threadpool(encrypt_backup_zip, zip_path, request.passphrase)
-    logger.warning("AUDIT: admin %s downloaded encrypted backup %s", _identity.agent_id, filename)
+    logger.warning("AUDIT: admin %s downloaded encrypted backup %s", current_user.id, filename)
     return FileResponse(
         enc_path,
         media_type="application/zip",
@@ -433,14 +464,17 @@ async def export_settings(
     http_request: Request,
     identity: AgentIdentity = Depends(_require_admin),  # noqa: B008
 ) -> Any:
-    """匯出可攜設定快照（admin）。零機密、零使用者資料（ADR-0112）。
+    """匯出可攜設定快照（admin）；不含使用者資料（ADR-0112）。
 
     預設回傳明文 JSON（可 git diff／審閱）；``encrypt=true`` 時以密語封成 AES-256 zip 串流下載。
-    唯讀、不洩漏機密（MCP env／連線金鑰已遮罩），故無密碼閘；POST 仍經 CSRF Origin 守衛。
+    唯讀、無密碼閘；POST 仍經 CSRF Origin 守衛。認得出來的金鑰都遮掉；認不出來的短字串可能還在，
+    分享前請看一遍。
     """
     verify_origin(http_request)
-    snapshot = build_snapshot(exported_by_user_id=identity.agent_id)
+    user_id = await acting_user_id(http_request, identity)  # 切成靈魂代打時也記本人
+    snapshot = build_snapshot(exported_by_user_id=user_id)
     if not request.encrypt:
+        logger.warning("AUDIT: admin %s exported settings snapshot (plain)", user_id)
         return snapshot
     if not request.passphrase:
         raise ToukaException(ErrorCode.VALIDATION_ERROR, detail_override="加密需提供密語（≥12 字）")
@@ -448,7 +482,7 @@ async def export_settings(
         enc_path = await run_in_threadpool(
             package_encrypted_snapshot, snapshot, request.passphrase,
         )
-    logger.warning("AUDIT: admin %s exported settings snapshot (encrypted)", identity.agent_id)
+    logger.warning("AUDIT: admin %s exported settings snapshot (encrypted)", user_id)
     return FileResponse(
         enc_path,
         media_type="application/zip",
@@ -463,6 +497,7 @@ async def import_settings(
     http_request: Request,
     current_user: User = Depends(get_current_user),  # noqa: B008
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+    card: SignInCard = None,
 ) -> dict[str, Any]:
     """匯入設定快照（admin）。破壞性 → 套用時採密碼重輸（DA25）＋匯入前自動備份。
 
@@ -486,8 +521,9 @@ async def import_settings(
 
     # 套用：當下驗證（PR 2a）→ 密碼重輸（DA25）→ 序列化（防併發競態）→ 還原點備份 → 套用。
     await require_fresh_now(http_request)
-    if not auth_service.verify_password(request.current_password, current_user.hashed_password):
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+    password = request.current_password
+    await confirm_password(card, current_user, password, auth_service=auth_service, admin=True)
+    permit_config = autonomy_service.away_permit()
     async with _settings_import_lock:
         pre_import_backup = await run_backup_job(create_backup)  # 與排程備份共用執行鎖
         # 先記錄還原點——即使後續套用中途失敗，admin 仍可由 log 找到備份手動還原。
@@ -506,6 +542,11 @@ async def import_settings(
         "AUDIT: admin %s imported settings snapshot (mode=%s, applied=%s)",
         current_user.id, request.mode, result.get("applied"),
     )
+    if autonomy_service.away_permit() != permit_config:
+        logger.warning("AUDIT: admin %s changed the away permit settings (import)", current_user.id)
+    # 匯入關掉的、取消勾選的馬上結束（ADR-0374）；設定已經套用，查不到也要給結果與備份
+    if not await away_permits.end_not_allowed():
+        result["warnings"].append("離開許可沒有全部查完：不再符合的，下一次用到時才會結束")
     return result
 
 

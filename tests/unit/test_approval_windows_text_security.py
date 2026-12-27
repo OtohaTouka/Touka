@@ -28,8 +28,12 @@ from src.tools.builtin.system import MARKET_FILENAME, request_skill_install
 from src.utils import approval_window, tool_events
 from src.utils.config_utils import MCP_CONFIG_FILENAME
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+pytestmark = pytest.mark.usefixtures("admins_own_souls")
 
 _IDENTITY = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
 
@@ -395,7 +399,8 @@ async def test_deploy_refusal_reaches_the_model_through_implement_and_verify(
     zone_data_root, monkeypatch
 ):
     """``submit_for_deploy=True`` 把部署的回傳以文字接進結果：拒絕的原因照樣看得到."""
-    _seed_skill(("x = 1" + FF + LF).encode())
+    code = "x = 1" + FF + LF
+    _seed_skill(code.encode())
     monkeypatch.setattr(
         evolution, "write_mcp_implementation", AsyncMock(return_value="Development Success")
     )
@@ -405,7 +410,7 @@ async def test_deploy_refusal_reaches_the_model_through_implement_and_verify(
     approval = AsyncMock(return_value=(True, {}))
     monkeypatch.setattr(evolution, "request_approval", approval)
     result = await evolution.evolution_implement_and_verify(
-        _SKILL, "pass", "ping", {}, submit_for_deploy=True, identity=_IDENTITY, _interactive=True
+        _SKILL, code, "ping", {}, submit_for_deploy=True, identity=_IDENTITY, _interactive=True
     )
     assert "approval_card_unshowable" in result
     approval.assert_not_awaited()
@@ -620,6 +625,9 @@ async def test_legacy_channel_refuses_commands_it_cannot_show(legacy_channel, co
     core.assert_not_awaited()
 
 
+_STOPS = "\n# Stops after 120 seconds."  # 人也要看得到會跑多久（ADR-0363）
+
+
 async def test_legacy_channel_shows_the_drawn_command_and_runs_the_raw_one(legacy_channel):
     command = "rm -rf a" + NBSP + "b"
     approval = AsyncMock(return_value=(True, {}))
@@ -633,7 +641,7 @@ async def test_legacy_channel_shows_the_drawn_command_and_runs_the_raw_one(legac
         )
         exec_id = json.loads(result)["execution_id"]
         await terminal.get_command_result(execution_id=exec_id, wait_seconds=3, identity=_IDENTITY)
-    assert approval.call_args.args[2] == "rm -rf a" + _mark(NBSP) + "b"
+    assert approval.call_args.args[2] == "rm -rf a" + _mark(NBSP) + "b" + _STOPS
     assert core.call_args.args[0] == command
 
 
@@ -649,8 +657,9 @@ async def test_legacy_channel_event_and_history_carry_the_drawn_command(legacy_c
             await _until(lambda: exec_id in terminal_router.pending_approvals)
             events = [queue.get_nowait() for _ in range(queue.qsize())]
             (event,) = [e for e in events if e["type"] == "bash_approval_request"]
-            assert event["command"] == "rm -rf a" + _mark(ZWSP)
-            assert terminal_router.terminal_history[-1]["command"] == "rm -rf a" + _mark(ZWSP)
+            shown = "rm -rf a" + _mark(ZWSP) + _STOPS
+            assert event["command"] == shown
+            assert terminal_router.terminal_history[-1]["command"] == shown
             terminal_router.approval_results[exec_id] = "rejected"
             terminal_router.pending_approvals[exec_id].set()
             await terminal.get_command_result(

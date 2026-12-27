@@ -238,7 +238,7 @@ async def test_a_tied_await_is_cancelled_with_the_turn() -> None:
     waiting = asyncio.create_task(asyncio.sleep(3600))
     board = asyncio.create_task(asyncio.sleep(3600))
     react_core._cancel_turn_bound_tools(
-        [("c1", "mission_tools", waiting, True), ("c2", "mission_tools", board, False)]
+        [("c1", "mission_tools", waiting, True), ("c2", "mission_tools", board, False)], {}
     )
     await asyncio.sleep(0)
     assert waiting.cancelled()

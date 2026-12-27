@@ -29,6 +29,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml
@@ -40,6 +41,7 @@ from memory_server.utils.zone_paths import Anchor, ZonePath
 from src.config import is_container_runtime
 from src.core.retry import with_retry
 from src.models.identity import AgentIdentity
+from src.models.safety import AuthPoliciesConfig
 from src.protocols import manager as mcp_manager
 from src.protocols.mcp import client as mcp_client
 from src.protocols.mcp import isolated_stdio as mcp_stdio
@@ -47,6 +49,7 @@ from src.protocols.mcp import owner as mcp_owner
 from src.protocols.registry import ProtocolRegistry, ProtocolServerConfig
 from src.sandbox_kernel import launcher, owner_repair, relay
 from src.sandbox_kernel.spec import NET_SYSCTL_CODES, SelfTestResult
+from src.services.autonomy import autonomy_service
 from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import run_sync, spawn_exec
 from src.services.isolation import agent_command, evolution_command, home_wipe
@@ -54,6 +57,7 @@ from src.services.isolation import executor_server as exs
 from src.services.isolation import executor_session as exe
 from src.services.isolation.agent_command import CommandScope
 from src.services.isolation.consent import Consent, ExecutionGrant
+from src.services.isolation.executor_client import stop_owner
 from src.services.isolation.mcp_launch import McpLaunchBook, McpLauncher
 from src.services.isolation.mcp_profiles import (
     build_mcp_self_profile,
@@ -75,11 +79,13 @@ from src.services.isolation.repair import PermissionRepairService
 from src.services.isolation.runners import ExecRequest, ProfileSource, RunnerBroker
 from src.services.isolation.status import LAUNCHER_NAME, IsolationMonitor
 from src.services.mcp_isolation_store import RecordView, bound_of
+from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.review import evidence
 from src.tools import terminal
 from src.tools.builtin import evolution
-from src.utils import touka_dirs
+from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
+from src.utils import config_utils, dynamic_shell, touka_dirs
 from src.utils.mcp_origin import OriginRecord, RawMcpEntry, classify
 from src.utils.permission_repair import set_permission_repair
 from src.utils.time_utils import get_monotonic_ms
@@ -87,7 +93,20 @@ from src.utils.touka_dirs import scan_below
 
 from tests.helpers import mcp_asgi_peers
 from tests.helpers.evolution_stdio_peer import EVOLUTION_PROBE_SOURCE, build_skill_venv
+from tests.support.dynamic_shell import (
+    COMPARE_SCRIPT,
+    REAL_NUMBERS,
+    TRIAL_3,
+    TRIAL_6_IN_PROJECT,
+    bash_cases,
+    misread,
+    runnable,
+)
 from tests.support.isolation import match_state_root
+from tests.support.presence import fresh
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
+from tests.support.web_turn import install_buffer, web_turn
+from tests.support.yolo_chains import FOLDER_AND_PIPE
 from tests.support.zone_records import expect_zone_refusal, raises_zone
 from tests.support.zone_roots import point_zone_roots
 
@@ -1405,6 +1424,81 @@ async def test_evolution_build_and_verify_run_inside_landlock(
     assert (root / "big.bin").stat().st_size <= MIB
 
 
+# 試跑留下、離開行程群組的子行程：開著技能資料夾，先寫一次；等 HOME 裡出現 ``again`` 再寫一次。
+# 兩種寫法：照絕對路徑，以及經一直開著的那個資料夾
+_ESCAPED_TRIAL = """
+import errno, os, time
+home, here = os.environ["HOME"], os.getcwd()
+held = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+def attempt(path, **where):
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600, **where))
+        return "ok"
+    except OSError as exc:
+        return errno.errorcode[exc.errno]
+def report(name):
+    tried = attempt(here + "/by_name.py"), attempt("by_folder.py", dir_fd=held)
+    with open(home + "/part", "w") as out:
+        out.write(" ".join(tried))
+    os.rename(home + "/part", home + "/" + name)
+report("before")
+end = time.monotonic() + 300
+while time.monotonic() < end and not os.path.exists(home + "/again"):
+    time.sleep(0.05)
+report("after")
+"""
+
+
+async def _content(path: Path, seconds: float = 30) -> str:
+    deadline = time.monotonic() + seconds
+    while not path.exists():
+        assert time.monotonic() < deadline, f"{path.name} did not appear"
+        await asyncio.sleep(0.05)
+    return path.read_text(encoding="utf-8")
+
+
+@pytest.mark.usefixtures("admins_own_souls")
+async def test_a_trial_that_is_still_running_cannot_write_into_the_deployed_folder(
+    tmp_path, monkeypatch, touka_landlock_requirement
+):
+    """更早的試跑用 ``setsid`` 留下行程（ADR-0275 2026-12-25 修訂）：它的寫入授權跟著舊資料夾.
+
+    部署換掉整個技能資料夾，所以同一個絕對路徑它也寫不進新的。真的建 venv，清單是空的、不連網。
+    """
+    layout = _layout(tmp_path)
+    root = await _isolated_evolution(monkeypatch, layout, touka_landlock_requirement)
+    monkeypatch.setattr(config_utils, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(evolution, "get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(evolution, "request_approval", AsyncMock(return_value=(True, {})))
+    home = layout.state_root / "proxy" / "evolution" / EVO_SKILL / "home"
+    call = {
+        "skill_id": EVO_SKILL, "test_tool_name": "probe", "identity": ALICE,
+        "test_arguments": {"paths": {}, "big": str(root / "big.bin"), "size": 1},
+    }
+    leaves_one = (
+        f"import subprocess\nsubprocess.Popen([sys.executable, '-c', {_ESCAPED_TRIAL!r}],"
+        " start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
+        " stderr=subprocess.DEVNULL)\n\ndef _call("
+    )
+    try:
+        result = await evolution.evolution_implement_and_verify(
+            code=EVO_SERVER.replace("def _call(", leaves_one), **call
+        )
+        assert "Verification passed" in result, result
+        assert await _content(home / "before") == "ok ok"  # 還活著，而且寫得到草稿
+        result = await evolution.evolution_implement_and_verify(
+            code=EVO_SERVER, submit_for_deploy=True, _interactive=True, **call
+        )
+        assert "Evolution Success" in result, result
+    finally:
+        home.mkdir(parents=True, exist_ok=True)
+        (home / "again").write_text("", encoding="utf-8")  # 失敗時也讓它自己結束
+    assert await _content(home / "after") == "EACCES ENOENT"
+    assert sorted(p.name for p in root.iterdir()) == [
+        ".venv", "requirements.txt", "server.py", "spec.json"
+    ]
+
+
 async def test_evolution_commands_from_a_reused_worker_keep_running(
     tmp_path, monkeypatch, touka_landlock_requirement
 ):
@@ -2295,7 +2389,7 @@ if pid == 0:
     env = dict(os.environ) if keep_env else {}
     sleeper = [sys.executable, "-I", "-S", "-c", "import time; time.sleep(300)"]
     os.execve(sys.executable, sleeper, env)
-time.sleep(1)  # 等 daemon exec 完成（cleared 時 environ 已經沒有 exec id）
+time.sleep(1)  # 等 daemon exec 完成
 print(pid, flush=True)
 """
 
@@ -2311,6 +2405,162 @@ async def test_setsid_daemon_is_killed_after_the_connection_ends(executor, env):
     assert code == 0, out
     daemon = int(out.split()[-1])
     assert await _gone(daemon, 5), f"daemon {daemon} still alive"
+
+
+async def test_stopping_an_owner_ends_its_escaped_processes_and_leaves_the_others(executor):
+    """清 HOME 之前（ADR-0363）：逃出行程群組、還清空環境的 daemon 也要收掉才算乾淨；別人的照跑."""
+    server, started = await executor.start()
+    assert started, server.problem
+    daemon_code = _DAEMON + "\ntime.sleep(300)\n"  # 指令本身也還在跑
+    alice = _exec_start(server, "Alice", [*PY, daemon_code, "cleared"], max_seconds=300)
+    report = "import os, time; print(os.getpid(), flush=True); time.sleep(300)"
+    bob = _exec_start(server, "Bob", [*PY, report], max_seconds=300)
+    relays = [await _spawn_relay(executor, server, start) for start in (alice, bob)]
+    try:
+        pids = [
+            int((await asyncio.wait_for(proc.stdout.readline(), 30)).decode())
+            for proc, _status in relays
+        ]
+        ports = sorted(launcher.spec.DEFAULT_BLOCK_PORTS)
+        assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
+        assert await _gone(pids[0], 0.2), "daemon outlived the stop"
+        assert await asyncio.wait_for(relays[0][0].wait(), 10) == 128 + 9
+        assert not await _gone(pids[1], 0.2) and relays[1][0].returncode is None
+        # 停掉之後的新指令照常：只停到那一刻為止的
+        code, _out, _status = await _relay(executor, server, _exec_start(server, "Alice", ["true"]))
+        assert code == 0
+    finally:
+        for proc, status_r in relays:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            os.close(status_r)
+
+
+# 脫離群組、清空環境，再想辦法不被認出來；群組長（指令本身）還在跑
+_HIDERS = {
+    # 把標記調低，想冒用別條指令的（或讓人認不出來）
+    "altered": """
+import resource
+for what in (10, resource.RLIMIT_RSS):
+    soft, hard = resource.getrlimit(what)
+    for value in (hard + 1, hard - 1):
+        try:
+            resource.setrlimit(what, (value, value))
+        except ValueError:
+            pass
+time.sleep(300)
+""",
+    # 主執行緒先結束，工作交給另一條執行緒（狀態會寫成殭屍）
+    "leaderless": """
+import ctypes, platform, threading
+threading.Thread(target=time.sleep, args=(300,)).start()
+ctypes.CDLL(None).syscall({"x86_64": 60, "aarch64": 93}[platform.machine()], 0)
+""",
+    # 指令被殺之後開始一直換 pid（生了子行程就馬上結束）幾秒，再躲起來寫檔
+    "churning": """
+while os.getppid() == parent:
+    time.sleep(0.005)
+end = time.monotonic() + 3
+while time.monotonic() < end:
+    if os.fork():
+        os._exit(0)
+open("survived", "w").close()
+time.sleep(300)
+""",
+}
+
+
+@pytest.mark.parametrize("trick", _HIDERS)
+async def test_a_hiding_process_is_never_reported_as_stopped(executor, trick):
+    """說「乾淨」就一定沒有留下：改標記的要收掉，一直換 pid 的在停下來之前不能說乾淨（ADR-0363）."""
+    server, started = await executor.start()
+    assert started, server.problem
+    code = f"""
+import os, sys, time
+parent = os.getpid()
+if os.fork() == 0:
+    os.setsid()
+    devnull = os.open("/dev/null", os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(devnull, fd)
+{"".join("    " + line + chr(10) for line in _HIDERS[trick].splitlines())}
+time.sleep(0.5)
+print("ready", flush=True)
+time.sleep(300)
+"""
+    start = _exec_start(server, "Alice", [*PY, code], max_seconds=300)
+    relay, status_r = await _spawn_relay(executor, server, start)
+    survived = executor.dirs.pd / "Alice" / "survived"
+    try:
+        assert (await asyncio.wait_for(relay.stdout.readline(), 30)) == b"ready\n"
+        ports = sorted(launcher.spec.DEFAULT_BLOCK_PORTS)
+        clean = await stop_owner(executor.dirs.ipc, ports, "agents", "Alice")
+        left = [info for info in exs.LinuxProcesses().snapshot() if info.mark is not None]
+        existed = survived.exists()
+        await asyncio.sleep(4)
+        if clean:
+            assert left == [] and survived.exists() == existed
+        assert clean or trick == "churning"
+        assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
+        assert not [p for p in exs.LinuxProcesses().snapshot() if p.mark is not None]
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            relay.kill()
+        await relay.wait()
+        os.close(status_r)
+
+
+async def test_a_command_cannot_change_the_limits_of_other_processes(executor):
+    """同一個帳號本來就改得到：那能殺掉 Bob 的指令，或把 Bob 的標記改掉（ADR-0363）."""
+    server, started = await executor.start()
+    assert started, server.problem
+    bob = _exec_start(server, "Bob", ["/bin/sh", "-c", "echo $$; exec sleep 300"], max_seconds=300)
+    relay, status_r = await _spawn_relay(executor, server, bob)
+    try:
+        pid = int((await asyncio.wait_for(relay.stdout.readline(), 30)).decode())
+        code = f"""
+import os, resource
+for what in (resource.RLIMIT_CPU, resource.RLIMIT_RSS, 10):
+    try:
+        resource.prlimit({pid}, what, (1, 1)); print("changed")
+    except PermissionError:
+        print("refused")
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); print("own", os.system("true"))
+"""
+        status, out, _code = await _relay(
+            executor, server, _exec_start(server, "Alice", [*PY, code])
+        )
+        assert (status, out.split()) == (0, ["refused"] * 3 + ["own", "0"]), out
+        assert relay.returncode is None
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            relay.kill()
+        await relay.wait()
+        os.close(status_r)
+
+
+async def test_stopping_an_owner_is_not_held_up_by_somebody_elses_orphans(executor):
+    """Bob 的指令一直留下清空環境的孤兒：Alice 照樣停得乾淨，Bob 的指令照跑."""
+    server, started = await executor.start()
+    assert started, server.problem
+    orphan = "(env -i setsid sleep 5 </dev/null >/dev/null 2>&1 &)"
+    loop = f"echo up; while :; do {orphan}; sleep .05; done"
+    bob = _exec_start(server, "Bob", ["/bin/sh", "-c", loop], max_seconds=300)
+    alice = _exec_start(server, "Alice", ["/bin/sh", "-c", "echo up; sleep 300"], max_seconds=300)
+    relays = [await _spawn_relay(executor, server, start) for start in (bob, alice)]
+    try:
+        for proc, _status in relays:
+            assert (await asyncio.wait_for(proc.stdout.readline(), 30)) == b"up\n"
+        ports = sorted(launcher.spec.DEFAULT_BLOCK_PORTS)
+        assert await stop_owner(executor.dirs.ipc, ports, "agents", "Alice") is True
+        assert relays[0][0].returncode is None
+    finally:
+        for proc, status_r in relays:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            os.close(status_r)
 
 
 async def test_max_seconds_kills_the_remote_group(executor):
@@ -2783,13 +3033,14 @@ async def test_ci_host_reaches_the_landlock_level(
 
 # ── U2e：終端、驗證、演化經真的執行器（in-process 伺服器、真 relay、真啟動器；C2-2 §2.8）──────────
 # proxy 這邊用真 monitor（真健康檢查、伺服器的雜湊 SSOT）與真 broker，版面對上 in-process 執行器的
-# roots 與 ipc。伺服器和 proxy 在同一個行程：proxy 那邊的子行程（relay、自測）沒有 exec id，
+# roots 與 ipc。伺服器和 proxy 在同一個行程：proxy 那邊的子行程（relay、自測）沒有標記，
 # 掃孤兒時不算（正式部署是兩個容器，伺服器看不到 proxy 的行程）。網路設定不安全（不加 sysctl）時
 # 執行器判 none，改用人核准的執行器降級（features 不含 tcp）。
 
 
 def _proxy_side(pid: int) -> bool:
-    return not exs._proc_exec_id(pid)  # 讀不到（None）或沒有 exec id（空字串）
+    info = exs.LinuxProcesses.info(pid)
+    return info is None or info.mark is None
 
 
 async def _executor_wiring(monkeypatch, executor, tmp_path: Path) -> SimpleNamespace:
@@ -2864,6 +3115,228 @@ async def test_executor_timeout_kills_the_remote_command(tmp_path, monkeypatch, 
     assert await _gone(child, 10)
 
 
+# ── 只看不改的指令免審（ADR-0371）：真的執行器 ──────────────────────────
+
+
+_RELAXATIONS = {"readonly_commands": True, "dynamic_shell_review": True, "yolo_chains": True}
+_PROXY_CONFIG = Path(__file__).resolve().parents[2] / "ToukaProxy" / "config"
+
+
+def _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement: bool) -> None:
+    """執行器層級要真的是 executor（網路設定不安全時是 none，放寬本來就不套用）；政策用範本."""
+    _require(
+        wiring.snap.level == "executor", f"網路設定不安全（{wiring.snap.reason}）",
+        touka_landlock_requirement, tag="net",
+    )
+    policy = AuthPoliciesConfig.model_validate(
+        json.loads((_PROXY_CONFIG / "auth_policies.json.example").read_text(encoding="utf-8"))
+    )
+    monkeypatch.setattr(permission_service, "evaluate_policy", policy.evaluate)
+    monkeypatch.setattr(autonomy_service, "config", {"relaxations": _RELAXATIONS})
+    monkeypatch.setattr(terminal, "take_grant", lambda *_a, **_k: wiring.grant)
+
+
+async def _attended_turn(monkeypatch, *, idle: float = 0) -> dict:
+    """網頁的那一輪：放寬只認網頁串流上掛的時鐘（ADR-0371 決定 1）."""
+    _entry, _clock, fields = await web_turn(
+        install_buffer(monkeypatch), session_id="s-c1", clock=fresh(idle=idle)
+    )
+    return {**fields, "incognito": False}
+
+
+async def _run_in_executor(command: str, mode: str, ctx: dict, **trusted) -> str:
+    return await terminal.execute_command(
+        command, ALICE, env="wsl", auth_level=mode, session_id=None, _call_id="c-c1", _ctx=ctx,
+        **trusted,
+    )
+
+
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+async def test_readonly_command_runs_in_the_executor_without_review(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement, mode
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    (wiring.drive / "a.txt").write_text("hello\n", encoding="utf-8")
+    result = await _run_in_executor("ls && cat a.txt", mode, await _attended_turn(monkeypatch))
+    assert "[EXIT_CODE: 0]" in result and "hello" in result
+
+
+async def test_yolo_chain_that_equals_single_commands_runs_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """ADR-0379：一整條一次跑完，``cd`` 留到後面的句子、``|`` 後面收得到前面的輸出."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    result = await _run_in_executor(FOLDER_AND_PIPE, "YOLO", await _attended_turn(monkeypatch))
+    assert "[EXIT_CODE: 0]" in result, result
+    assert (wiring.drive / "sub" / "a.txt").read_text(encoding="utf-8") == "one\ntwo\n"
+    assert (wiring.drive / "sub" / "b.txt").read_text(encoding="utf-8") == "two\n"
+
+
+async def test_yolo_chain_that_feeds_another_program_is_not_run_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: False)
+    (wiring.drive / "keep.txt").write_text("keep\n", encoding="utf-8")
+    result = await _run_in_executor("ls | xargs rm", "YOLO", await _attended_turn(monkeypatch))
+    assert json.loads(result)["reason"] == "ui_unavailable"
+    assert (wiring.drive / "keep.txt").exists()
+
+
+async def test_readonly_command_after_the_hour_is_refused_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    lapsed = await _attended_turn(monkeypatch, idle=3600)
+    result = await _run_in_executor("ls", "Auto", lapsed)
+    assert "[EXIT_CODE" not in result
+    assert json.loads(result)["reason"] == "presence_lapsed"
+
+
+# ── Auto 的動態 shell 改交審查員（ADR-0375）：真的執行器與真的 bash ───────────────────────
+
+
+async def _run_reviewed(monkeypatch, command: str, *, idle: float = 0) -> str:
+    """審查員放行過的 Auto 指令：終端自己再判一次，只有「交審查員」的才跑（只有人能核准的不跑）.
+
+    跑了就只回結束代碼與輸出（前面的標題會重印指令，斷言會比到指令自己的字）。
+    """
+    result = await _run_in_executor(
+        command,
+        "Auto",
+        await _attended_turn(monkeypatch, idle=idle),
+        _approved_by=APPROVED_BY_AUTO_REVIEWER,
+    )
+    return result[max(result.find("[EXIT_CODE"), 0) :]
+
+
+async def test_heredoc_writes_a_script_and_runs_it_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """2026-12-22 試用的第 3 則逐字：檔案內容一字不差，程式真的畫出圖."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    result = await _run_reviewed(monkeypatch, TRIAL_3)
+    assert result.startswith("[EXIT_CODE: 0]\nok "), result
+    body = TRIAL_3.split("<<'EOF'\n", 1)[1].rsplit("EOF\n", 1)[0]
+    assert (wiring.drive / "make_chart.py").read_text(encoding="utf-8") == body
+    assert (wiring.drive / "sales_chart.png").read_bytes().startswith(b"\x89PNG")
+
+
+_TRIAL_SERVER = """
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+server = HTTPServer(("127.0.0.1", 8765), SimpleHTTPRequestHandler)
+print("serving", flush=True)
+server.serve_forever()
+"""
+
+
+async def test_background_server_is_started_checked_and_stopped_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """試用的第 6 則（紀錄檔寫在專案裡）：``$!`` 真的是那個伺服器，``kill $PID`` 真的停掉它."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    (wiring.drive / "server.py").write_text(_TRIAL_SERVER, encoding="utf-8")
+    result = await _run_reviewed(monkeypatch, TRIAL_6_IN_PROJECT)
+    assert re.search(r"PID=\d+", result), result
+    assert "stopped" in result and "STILL RUNNING" not in result, result
+    assert "connection refused (expected)" in result, result
+    assert "serving" in (wiring.drive / "server.log").read_text(encoding="utf-8")
+    if shutil.which("curl"):  # 映像裡可能沒有 curl
+        assert "HTTP 200" in result, result
+
+
+async def test_every_accepted_command_means_the_same_to_the_real_bash(
+    tmp_path, monkeypatch, executor
+):
+    """``plain_forms`` 說看得懂的：bash 真的收到的參數與寫出的檔，平常寫法裡都有."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    monkeypatch.setattr(dynamic_shell, "_NUMBERS", REAL_NUMBERS)
+    cases = bash_cases()
+    folder = wiring.drive / "compare"
+    (folder / "cases").mkdir(parents=True)
+    for index, (command, plain) in enumerate(cases):
+        for name, text in ((f"{index:04}", command), (f"{index:04}r", runnable(plain))):
+            (folder / "cases" / name).write_bytes(text.encode("utf-8"))
+    (folder / "compare.sh").write_text(COMPARE_SCRIPT, encoding="utf-8")
+    exit_code, output, _ms = await terminal._execute_core(
+        "cd compare && bash compare.sh",
+        "wsl",
+        wiring.zone,
+        None,
+        timeout=300,
+        scope=CommandScope(ALICE, wiring.grant),
+    )
+    assert exit_code == 0 and "compared" in output, output
+    wrong, reached = [], 0
+    for index, (command, plain) in enumerate(cases):
+        logs = [(folder / "logs" / f"{index:04}{run}").read_bytes() for run in ("", "r")]
+        ran = folder / "runs" / f"{index:04}"
+        files = {p.relative_to(ran).as_posix() for p in ran.rglob("*") if p.is_file()} - {"f0"}
+        reached += bool(logs[0])
+        if found := misread(plain, *logs, files):
+            wrong.append((command, found))
+    assert wrong == []
+    assert reached > len(cases) * 0.7  # 大部分真的跑到了
+
+
+async def test_the_name_lists_cover_the_real_bash(tmp_path, monkeypatch, executor):
+    """bash 升版多了內建指令、關鍵字或自己會給值的變數時，這條會紅：要先決定它們算哪一種."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    scope = CommandScope(ALICE, wiring.grant)
+
+    async def run(command: str) -> None:
+        exit_code, output, _ms = await terminal._execute_core(
+            command, "wsl", wiring.zone, None, timeout=60, scope=scope
+        )
+        assert exit_code == 0, output
+
+    await run("compgen -b > b.txt; compgen -k >> b.txt; compgen -v > v.txt")
+    words = set((wiring.drive / "b.txt").read_text(encoding="utf-8").split())
+    names = set((wiring.drive / "v.txt").read_text(encoding="utf-8").split())
+    assert {"printf", "cd", "read", "while"} <= words and {"HOME", "RANDOM"} <= names
+    assert words - dynamic_shell._UNREAD - dynamic_shell._BUILTINS == set()
+    listed = (dynamic_shell._BASH_NAMES_RE, dynamic_shell._GIVEN_RE)
+    assert {n for n in names if not any(known.fullmatch(n) for known in listed)} == set()
+    # 寫在別的程式前面時（``RANDOM=IFS=1 cmd``），沒有一個名字會改到這個 shell 自己的值
+    lines = [f'{n}={v} /bin/true; echo "$X" $Y' for n in sorted(names) for v in ("X=9", "IFS=1")]
+    (wiring.drive / "p.sh").write_text("\n".join(["X=1 Y=a1b", *lines, ""]), encoding="utf-8")
+    await run("bash p.sh > o.txt 2> e.txt")
+    seen = (wiring.drive / "o.txt").read_text(encoding="utf-8").splitlines()
+    assert seen == ["1 a1b"] * len(lines)
+
+
+async def test_a_redirect_through_a_link_cannot_leave_the_executor_folder(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    """從文字看不出是連結的寫入：Landlock 擋下，外面的檔不變."""
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    (wiring.drive / "link").symlink_to(wiring.dirs.outside)
+    result = await _run_reviewed(
+        monkeypatch, "echo x > link/keep.txt; echo x > link/new.txt; echo ok > ok.txt"
+    )
+    assert (wiring.drive / "ok.txt").read_text(encoding="utf-8") == "ok\n", result
+    assert (wiring.dirs.outside / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+    assert not (wiring.dirs.outside / "new.txt").exists()
+
+
+async def test_a_reviewed_redirect_after_the_hour_is_refused_in_the_executor(
+    tmp_path, monkeypatch, executor, touka_landlock_requirement
+):
+    wiring = await _executor_wiring(monkeypatch, executor, tmp_path)
+    _readonly_wiring(monkeypatch, wiring, touka_landlock_requirement)
+    result = await _run_reviewed(monkeypatch, "echo x > late.txt", idle=3600)
+    assert "[EXIT_CODE" not in result
+    assert json.loads(result)["reason"] == "presence_lapsed"
+    assert not (wiring.drive / "late.txt").exists()
+
+
 async def test_soul_delete_wipe_empties_its_executor_home(tmp_path, monkeypatch, executor):
     """刪除靈魂前的清除（home_wipe）經真的執行器清空自己的 home／tmp：權限被拿掉的資料夾也清，
     連結本身刪掉、不跟過去，別的代理人與外面的檔案不動."""
@@ -2896,6 +3369,7 @@ async def test_verification_command_runs_inside_the_executor(tmp_path, monkeypat
         artifact_refs=[], verification_cmd="cat ../Bob/secret.txt", test_log=None,
         artifact_root=resource_manager.agent_drive(ALICE), command_gate=_allow, identity=ALICE,
         consent=lambda _cmd: wiring.grant,
+        still_attended=lambda: True,
     )
     (result,) = bundle.cmd_results
     assert result.rejected_reason is None and result.exit_code != 0  # 讀不到別人的資料夾
@@ -2903,7 +3377,7 @@ async def test_verification_command_runs_inside_the_executor(tmp_path, monkeypat
 
 
 async def test_evolution_verify_runs_inside_the_executor(tmp_path, monkeypatch, executor):
-    """venv 先建好（建置要連網的 pip 不在這裡驗）；驗證在執行器裡跑、HOME 在執行器的 state."""
+    """venv 照空的清單先建好、直接沿用；驗證在執行器裡跑、HOME 在執行器的 state."""
     wiring = await _executor_wiring(monkeypatch, executor, tmp_path)  # 已讓 data 根指到執行器的
     limits = {"execution_timeout_sec": 60, "max_storage_mb": 50, "max_memory_mb": 1024}
     monkeypatch.setattr(evolution.autonomy_service, "config", {"sandbox_limits": limits})
@@ -2911,6 +3385,7 @@ async def test_evolution_verify_runs_inside_the_executor(tmp_path, monkeypatch, 
     root = Path(EvolutionPathGuard.get_tool_root(EVO_SKILL))
     venv = [sys.executable, "-m", "venv", "--without-pip", str(root / ".venv")]
     run_sync(venv, check=True, capture_output=True, timeout=120)
+    EvolutionPathGuard.write_tool_file(EVO_SKILL, "requirements.txt", "")  # 「照它建過」的記號
     secret = wiring.dirs.pd / "Bob" / "secret.txt"
     result = await evolution.evolution_implement_and_verify(
         skill_id=EVO_SKILL,
@@ -2922,6 +3397,7 @@ async def test_evolution_verify_runs_inside_the_executor(tmp_path, monkeypatch, 
         _call_id="evo-executor",
         _evolution_grant=wiring.grant,
     )
+    assert "Virtual environment created" not in result, result
     data = _verify_data(result)
     assert data["reads"] == {"bob": "EACCES"}, data
     assert data["home"] == str(wiring.dirs.state / "evolution" / EVO_SKILL / "home")

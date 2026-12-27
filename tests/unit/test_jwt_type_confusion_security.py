@@ -19,6 +19,8 @@ from src.services.auth_service import AuthService
 from src.services.identity_service import identity_service
 from src.utils.time_utils import get_current_epoch
 
+from tests.helpers.step_up_users import isolated_users
+
 ALG = "HS256"
 
 
@@ -38,9 +40,13 @@ def test_verify_token_rejects_service_token():
     assert identity_service.verify_token(_mint(sub="heartbeat", type="service")) is None
 
 
-def test_verify_token_accepts_access_token():
-    ident = identity_service.verify_token(_mint(sub="SomeAgent", type="access"))
-    assert ident is not None and ident.agent_id == "SomeAgent"
+def test_verify_token_accepts_only_a_real_accounts_access_token():
+    """只有人領得到 access 卡：帳號不在了，卡就跟著失效（ADR-0380）。"""
+    with isolated_users():
+        user = AuthService().create_user("jwt-access@example.com", "pw-12345678")
+        ident = identity_service.verify_token(_mint(sub=user.id, type="access"))
+        assert ident is not None and ident.is_human and ident.agent_id == user.id
+        assert identity_service.verify_token(_mint(sub="SomeAgent", type="access")) is None
 
 
 def test_verify_token_accepts_untyped_agent_token():

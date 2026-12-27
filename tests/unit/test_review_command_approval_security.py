@@ -26,7 +26,15 @@ from src.models.identity import AgentIdentity
 from src.services.approval_flow import CommandApprover
 from src.services.approval_service import approval_service
 from src.services.review.budget import _reset_review_ledger
+from src.services.running_commands import TURN_MARK_KEY, running_commands, user_scope
 from src.tools import mission_tools as mt
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _PY = sys.executable
 _VERIFY_ID = "call-r1:verify:1"
@@ -84,7 +92,8 @@ def _collector() -> tuple[list[dict[str, Any]], Any]:
 
 
 async def _review(identity: AgentIdentity, **extra: Any) -> str:
-    call = {"_ctx": None, **extra}
+    # 這一輪有人在場、剛操作過（ADR-0366：互審每條指令重算在場）；_interactive 決定有沒有 approver
+    call = {"_ctx": {"resumable_stream": True, TURN_PRESENCE: fresh()}, **extra}
     return str(
         await mt.mission_tools(action="request_review", task_id="t1", identity=identity, **call)
     )
@@ -117,6 +126,22 @@ def _verify_trail(
         for e in events
         if step_id in (e.get("id"), e.get("call_id"))
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("called_off", [False, True])
+async def test_a_verification_command_is_not_started_once_called_off(called_off: bool):
+    """登出所有地方之後，同一輪不能再靠 request_review 開一條自選指令（ADR-0363）."""
+    identity = AgentIdentity.for_role(agent_id="B2CalledOff", role="Owner")
+    await _board(identity, _marker_cmd())
+    ctx = {TURN_MARK_KEY: running_commands.mark(), "human_principal_id": "u1"}
+    if called_off:
+        running_commands.call_off({user_scope("u1")})
+    try:
+        await _review(identity, _ctx=ctx, auth_level="YOLO")
+    finally:
+        running_commands.reload_all()
+    assert _ran(identity) is not called_off
 
 
 async def _resolve_next(*, approved: bool) -> None:
@@ -302,7 +327,7 @@ async def test_review_failure_after_approval_closes_the_verify_step(monkeypatch)
         _call_id="call-r1",
     )
 
-    assert result == "Error executing mission operation: review_crashed"
+    assert result == "Error: executing mission operation: review_crashed"
     assert _verify_trail(events) == [
         ("tool_approval_request", None),
         ("tool_approval_resolved", "approved"),

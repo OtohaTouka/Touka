@@ -19,6 +19,7 @@ Pins the shape the design requires so a later edit cannot quietly weaken it:
 from __future__ import annotations
 
 import ast
+import json
 import re
 import shlex
 from fnmatch import fnmatchcase
@@ -29,6 +30,29 @@ import yaml
 from src.services.isolation.executor_server import EXECUTOR_CODE_FILES
 
 ROOT = Path(__file__).resolve().parents[2]
+# 公開的 0.1.6 裡 Subagent 角色的工具；發布新版後換成那一版的
+SUBAGENT_TOOLS_IN_016 = frozenset(
+    [
+        "research",
+        "read",
+        "list",
+        "find",
+        "grep",
+        "write",
+        "edit",
+        "insert",
+        "undo",
+        "delete",
+        "project_tools",
+        "vault_tools",
+        "ide_open_diff",
+        "execute_command",
+        "get_command_result",
+        "stop_command",
+        "dev_channel",
+        "git",
+    ]
+)
 WORKFLOW = ROOT / ".github/workflows/isolation.yml"
 CI = ROOT / ".github/workflows/native-tool-contracts.yml"
 LINUX_MODULE = "tests/integration/test_isolation_linux.py"
@@ -582,6 +606,51 @@ def test_container_job_starts_the_proxy_on_settings_left_by_an_older_release() -
     command = re.search(r'exec -T touka-proxy (python -c "[^"]*auth_policies[^"]*")', text)
     assert command is not None
     assert command[1] in (ROOT / "README_QUICKSTART.md").read_text(encoding="utf-8")
+
+
+def test_container_job_also_starts_the_proxy_on_the_settings_of_the_release_in_use() -> None:
+    """現在公開的是 0.1.6：這次升級的人手上就是這一份，只試 0.1.5 看不到它有沒有問題."""
+    job = _job("container")
+    index, step = _named_step(job, "Settings left by 0.1.6")
+    assert index > _named_step(job, "Settings left by 0.1.5")[0]
+    text = step["run"]
+    # 0.1.6 是從 main 的這個 commit 發布的，不是 dev
+    assert "fetch --depth=1 origin 3503d8112b697bae57fc02e8b15dded69d0a2945" in text
+    assert "archive" in text and "ToukaProxy/config" in text
+    seed = next(argv for argv in _commands(step) if argv[:2] == ["docker", "run"])
+    assert "touka-iso-old-016_proxy-config:/seed" in seed
+    assert "$RUNNER_TEMP/old-016/ToukaProxy/config:/old:ro" in seed
+    ups = [line.strip() for line in text.splitlines() if " up " in line]
+    assert len(ups) == 1 and "-p touka-iso-old-016 " in ups[0] and "--wait " in ups[0]
+    # 容器裡讀到的真的是 0.1.6 的範本：0.1.5 沒有前一個碼，這一版才有後一個碼
+    marks = re.search(r"assert '(\w+)' in codes and '(\w+)' not in codes", text)
+    assert marks is not None
+    now = json.loads((ROOT / "ToukaProxy/config/errors.json.example").read_text(encoding="utf-8"))
+    assert marks[1] == "DEV_CHANNEL_OFF" and marks[2] in now
+    assert "r['status'] == 'healthy'" in text
+
+
+def test_each_upgrade_check_removes_its_container() -> None:
+    """compose 檔寫死了容器名稱：只停掉不移除，下一個用別的專案名稱起的會撞名、起不來."""
+    proxy = _compose_doc("docker-compose.ghcr.yml")["services"]["touka-proxy"]
+    assert proxy["container_name"] == "touka-proxy"
+    steps = [
+        step
+        for step in _job("container")["steps"]
+        if step.get("name", "").startswith("Settings left by")
+    ]
+    assert len(steps) == 2
+    assert [_commands(step)[-1][-1] for step in steps] == ["down", "down"]  # 不帶 -v
+
+
+def test_the_upgrade_guide_names_each_tool_the_subagent_role_got_since_the_last_release() -> None:
+    """GHCR 的設定資料夾不跟著映像更新：角色表新加的工具，要寫進升級說明才有人知道要勾."""
+    shipped = ROOT / "ToukaProxy/config/permissions.json.example"
+    role = json.loads(shipped.read_text(encoding="utf-8"))["roles"]["Subagent"]
+    added = set(role["allowed_tools"]) - SUBAGENT_TOOLS_IN_016
+    guide = (ROOT / "README_QUICKSTART.md").read_text(encoding="utf-8")
+    after = guide.partition("從 0.1.6 升級")[2].partition("從原始碼跑、用 git 更新")[0]
+    assert {tool for tool in added if f"`{tool}`" not in after} == set()
 
 
 def test_container_job_runs_touka_init_on_a_real_kernel_with_the_image_it_built() -> None:

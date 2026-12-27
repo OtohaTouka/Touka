@@ -11,7 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from src.config import get_config_dir, is_bootstrap_enabled
+from src.models.autonomy import AwayPermitConfig, RelaxationsConfig, TurnCapConfig
 from src.models.identity import AgentIdentity
 from src.services.resource_manager import resource_manager
 from src.utils.time_utils import get_current_taipei_iso
@@ -33,7 +36,7 @@ class AutonomyConfigHealth:
     reason: str = ""
 
 
-def _read_config_file(target: Path) -> Any | None:
+def _read_config_file(target: Path) -> dict[str, Any] | None:
     """讀設定檔：不存在或壞檔回 None（同 read_json）；存在卻讀不到時拋 OSError。"""
     if not resource_manager.exists(target):
         return None
@@ -42,7 +45,23 @@ def _read_config_file(target: Path) -> Any | None:
     except ValueError:
         logger.warning("⚠️ Corrupt JSON detected at %s; treating as empty.", target)
         return None
+    if not isinstance(data, dict):
+        logger.warning("⚠️ %s does not hold a JSON object; treating as empty.", target)
+        return None
     return data
+
+
+def _in_flight_runs(marker: Any) -> list[dict[str, Any]]:
+    """殘留標記攤平成每次心跳一筆：舊形狀（整格就是一次）與新形狀（run key → 一次）都認."""
+    if not isinstance(marker, dict):
+        runs: list[Any] = [{"raw": marker}]
+    elif "session_id" in marker:
+        runs = [marker]
+    else:
+        runs = list(marker.values())
+    return [
+        {**(run if isinstance(run, dict) else {"raw": run}), "kind": "heartbeat"} for run in runs
+    ]
 
 
 class AutonomyService:
@@ -65,6 +84,19 @@ class AutonomyService:
     def config_health(self) -> AutonomyConfigHealth:
         """autonomy.json 讀取健康快照：讀不到時 degraded，自主執行停止。"""
         return self._config_health
+
+    def relaxations(self) -> RelaxationsConfig:
+        """實際生效的放寬開關：讀不到（degraded）、整份壞掉或這一段寫壞時全關（§11）。"""
+        if self._config_health.degraded:
+            return RelaxationsConfig.all_off()
+        return RelaxationsConfig.effective(self.config.get("relaxations", {}))
+
+    def away_permit(self) -> AwayPermitConfig | None:
+        """離開許可的開關與名單；讀不到、整份壞掉或這一段寫壞是 ``None``＝不知道（ADR-0374）.
+
+        沒有這一段是確定的「關」，會永久結束許可；載入時整份一次換上，別的執行緒才不會看成關。
+        """
+        return AwayPermitConfig.effective(self.config.get("away_permit", {}))
 
     def _load_config(self, config_file: Path | None = None) -> None:
         """從物理檔案載入自主權配置並正規化為新制形狀 (SSOT).
@@ -90,6 +122,7 @@ class AutonomyService:
                 "react_loop": {"max_tool_rounds": 1},
                 "cap": {"enabled": True, "max_total_cost_usd": 0.0},
                 "self_repair": {"enabled": False},
+                "away_permit": None,  # 不知道，不是關（ADR-0374）
             }
             self._config_health = AutonomyConfigHealth(
                 degraded=True, reason="autonomy_config_unreadable"
@@ -107,16 +140,34 @@ class AutonomyService:
         self._config_health = AutonomyConfigHealth()
         if data is None:
             # 預設保底配置（新制形狀）
-            self.config = {
+            config: dict[str, Any] = {
                 "quota": {"daily_max": 50, "reset_hour": 0},
                 "react_loop": {"max_tool_rounds": 0},
                 # 總量上限閘（opt-in，預設關閉）：累計成本超過上限即停自主行動。
                 "cap": {"enabled": False, "max_total_cost_usd": None},
             }
+            if resource_manager.exists(target):
+                # 壞檔：不知道管理員有沒有關掉，放寬的開關全關（不退回較寬的預設，ADR-0370）
+                config["relaxations"] = RelaxationsConfig.all_off().model_dump()
+                config["away_permit"] = None
+            self.config = config
             return
 
         migrated = self._normalize_config(data)
         self.config = data
+        relaxations = self.relaxations()
+        if relaxations.model_dump(exclude_unset=True) != data.get("relaxations", {}):
+            logger.warning(
+                "AUDIT: the relaxations section of the autonomy config has a value that is not "
+                "true or false, or a key this version does not know; in effect until a human "
+                "admin saves it again: %s",
+                relaxations.model_dump(),
+            )
+        if self.away_permit() is None:
+            logger.warning(
+                "AUDIT: the away_permit section of the autonomy config makes no sense; away "
+                "permits cannot be used until a human admin saves it again."
+            )
         if migrated and config_file is None and is_bootstrap_enabled():
             try:
                 resource_manager.write_json(CONFIG_FILE, self.config)
@@ -238,9 +289,9 @@ class AutonomyService:
                 return 0.0
             return round(
                 sum(
-                    p.get("total_cost_usd", 0.0)
+                    p["total_cost_usd"]
                     for p in data.values()
-                    if isinstance(p, dict)
+                    if isinstance(p, dict) and isinstance(p.get("total_cost_usd"), int | float)
                 ),
                 6,
             )
@@ -273,6 +324,18 @@ class AutonomyService:
         """
         limit = self._cap_limit()
         return limit is not None and self.get_total_cost_usd(identity) + worst_usd > limit
+
+    def turn_cap_usd(self) -> float | None:
+        """一輪花費上限（USD，ADR-0372）；關掉回 None.
+
+        沒有這段（舊設定）、設定檔讀不到或值不合法都用預設（開、US$5）：讀不到時不設 0，不然連純文字
+        聊天都送不出。
+        """
+        try:
+            cap = TurnCapConfig.model_validate(self.config.get("turn_cap") or {})
+        except ValidationError:
+            cap = TurnCapConfig()
+        return cap.max_cost_usd if cap.enabled else None
 
     def consume_quota(
         self,
@@ -321,35 +384,46 @@ class AutonomyService:
     # --- [P5c 當機復原可見化：背景迴圈 in-flight 標記] ---
 
     def mark_heartbeat_in_flight(
-        self, identity: AgentIdentity, info: dict[str, Any]
+        self, identity: AgentIdentity, run_key: str, info: dict[str, Any]
     ) -> None:
         """背景多脈衝迴圈起點：落盤 in-flight 標記 (Identity SSOT).
 
         當機/被強制關閉時，此標記會殘留在 autonomy_log.json，供下次啟動掃描偵測
         「上次有未跑完的背景任務」。正常結束時由 clear_heartbeat_in_flight 清除。
-        以 _autonomy_lock 串行化、不覆蓋既有配額欄位。
+        以 _autonomy_lock 串行化、不覆蓋既有配額欄位。每次心跳一個鍵（ADR-0364）：同一個靈魂
+        並行的兩次心跳，一個結束不會清掉另一個；舊形狀（整格就是一次）先換成空的。
 
         Args:
             identity (AgentIdentity): 經驗證的身分對象。
+            run_key (str): 這次心跳的鍵（``heartbeat_run_key``）。
             info (dict[str, Any]): 標記內容（如 session_id/agent/total/started_at）。
         """
         with _autonomy_lock:
             agent_logs = self._load_logs(identity)
-            agent_logs["heartbeat_in_flight"] = info
+            runs = agent_logs.get("heartbeat_in_flight")
+            if not isinstance(runs, dict) or "session_id" in runs:
+                runs = {}
+            runs[run_key] = info
+            agent_logs["heartbeat_in_flight"] = runs
             self._save_logs(identity, agent_logs)
 
-    def clear_heartbeat_in_flight(self, identity: AgentIdentity) -> None:
-        """背景迴圈結束（finally）：清除 in-flight 標記 (Identity SSOT).
+    def clear_heartbeat_in_flight(self, identity: AgentIdentity, run_key: str) -> None:
+        """背景迴圈結束（finally）：只清掉自己這次的標記 (Identity SSOT).
 
-        只移除 heartbeat_in_flight 一個鍵，其餘欄位（daily_count 等）保留。
+        都清完才移除 heartbeat_in_flight 這個鍵，其餘欄位（daily_count 等）保留。
 
         Args:
             identity (AgentIdentity): 經驗證的身分對象。
+            run_key (str): 這次心跳的鍵（``heartbeat_run_key``）。
         """
         with _autonomy_lock:
             agent_logs = self._load_logs(identity)
-            if agent_logs.pop("heartbeat_in_flight", None) is not None:
-                self._save_logs(identity, agent_logs)
+            runs = agent_logs.get("heartbeat_in_flight")
+            if not isinstance(runs, dict) or runs.pop(run_key, None) is None:
+                return
+            if not runs:
+                agent_logs.pop("heartbeat_in_flight")
+            self._save_logs(identity, agent_logs)
 
     def scan_and_clear_interrupted(self) -> list[dict[str, Any]]:
         """啟動掃描：找出所有 agent 殘留的 in-flight 標記並清除 (Crash Recovery 可見化).
@@ -359,7 +433,8 @@ class AutonomyService:
         範圍＝偵測＋顯示＋清 stale（非自動續跑）。
 
         Returns:
-            list[dict[str, Any]]: 偵測到的未完成背景任務清單。
+            list[dict[str, Any]]: 偵測到的未完成背景任務清單（每次心跳一筆，``kind`` 是
+            ``heartbeat``；網頁那一輪的在 ``turn_checkpoints``，ADR-0364）。
         """
         interrupted: list[dict[str, Any]] = []
         stats_root = Path(resource_manager.get_base_path()) / "stats"
@@ -378,9 +453,9 @@ class AutonomyService:
                 marker = data.get("heartbeat_in_flight")
                 if not marker:
                     continue
-                entry = dict(marker) if isinstance(marker, dict) else {"raw": marker}
-                entry.setdefault("agent", agent_dir.name)
-                interrupted.append(entry)
+                for entry in _in_flight_runs(marker):
+                    entry.setdefault("agent", agent_dir.name)
+                    interrupted.append(entry)
                 # 清除 stale 標記（其餘欄位保留），失敗不影響其他 agent 的掃描
                 data.pop("heartbeat_in_flight", None)
                 try:
@@ -483,13 +558,13 @@ class AutonomyService:
         Returns:
             bool: 若成功儲存則回傳 True。
         """
-        self.config = new_config
         try:
-            resource_manager.write_json(CONFIG_FILE, self.config)
+            resource_manager.write_json(CONFIG_FILE, new_config)
         except Exception:
             logger.exception("Failed to save updated config")
             return False
         else:
+            self.config = new_config  # 寫成功才換：回報失敗時舊設定照舊生效
             self._config_health = AutonomyConfigHealth()
             logger.info("⚙️ [Autonomy] Configuration updated and saved.")
             return True

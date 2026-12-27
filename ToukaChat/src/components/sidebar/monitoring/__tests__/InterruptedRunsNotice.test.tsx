@@ -22,7 +22,7 @@ describe('InterruptedRunsNotice', () => {
     ];
     render(<InterruptedRunsNotice runs={runs} />);
     expect(screen.getByTestId('interrupted-runs-notice')).toBeInTheDocument();
-    expect(screen.getByText(/2 個未完成/)).toBeInTheDocument();
+    expect(screen.getByText(/2 件沒做完/)).toBeInTheDocument();
     expect(screen.getByText('Alice')).toBeInTheDocument();
   });
 
@@ -88,5 +88,28 @@ describe('InterruptedRunsNotice', () => {
     });
     // 失敗 → 該筆仍在
     expect(screen.getByTestId('interrupted-runs-notice')).toBeInTheDocument();
+  });
+
+  // A2（ADR-0367）：網頁那一輪沒有「重新觸發」，改成打開那段對話
+  it('offers to open the chat for an interrupted web turn instead of re-triggering it', () => {
+    const onOpenSession = vi.fn();
+    render(<InterruptedRunsNotice runs={[{ kind: 'turn', session_id: 't1', agent: 'Alice' }]} onOpenSession={onOpenSession} />);
+    expect(screen.getByText(/網頁對話做到一半/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /重新觸發/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /開啟對話/ }));
+    expect(onOpenSession).toHaveBeenCalledWith('t1');
+    expect(connections.fetchTouka).not.toHaveBeenCalled();
+  });
+
+  it('keeps a heartbeat run and a web turn of the same chat apart', async () => {
+    const runs: InterruptedRun[] = [
+      { kind: 'heartbeat', session_id: 's1', agent: 'Alice', total: 2 },
+      { kind: 'turn', session_id: 's1', agent: 'Alice' },
+    ];
+    render(<InterruptedRunsNotice runs={runs} onOpenSession={vi.fn()} />);
+    expect(screen.getByText(/2 件沒做完/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /重新觸發/ }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /重新觸發/ })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /開啟對話/ })).toBeInTheDocument();
   });
 });

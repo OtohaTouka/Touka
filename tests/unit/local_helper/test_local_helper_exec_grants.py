@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from touka_local import exec_records as records_module
@@ -21,12 +22,11 @@ from touka_local.exec_records import (
     ExecRecords,
     RecordsUnreadable,
 )
-from touka_local.executable_scan import AutoRunItem, ScanResult
+from touka_local.executable_scan import ScanResult, accepted
 from touka_local.grants import SCAN_VALID_SECONDS, Environment, Grant, GrantBook
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 USER = "C:\\Users\\Me"
 TOUKA = "D:\\Touka"
@@ -120,7 +120,7 @@ def _make(book: GrantBook, scan: ScanResult) -> Grant:
     cage = Cage(new_cage_name(), path, 1, 1)
     before, _old = book.start_reopening(path)
     book.begin_executable(cage, scan, before)
-    book._exec_records.save_baseline(scan)
+    book._exec_records.save_baseline(scan.path, accepted(scan.auto_run))
     return book.finish_executable(cage.name, before)
 
 
@@ -211,9 +211,9 @@ def test_opening_records_the_location_before_the_list_is_saved(fs, book, records
         order.append("remember")
         original_remember(path)
 
-    def baseline(scan: ScanResult) -> None:
+    def baseline(path: str, seen: Any) -> None:
         order.append("baseline")
-        original_baseline(scan)
+        original_baseline(path, seen)
 
     records.remember = remember  # type: ignore[method-assign]
     records.save_baseline = baseline  # type: ignore[method-assign]
@@ -716,17 +716,71 @@ def test_names_with_lone_surrogates_are_written_safely(records, tmp_path) -> Non
     odd = "D:\\AI\\\udc80x"
     records.reset([odd])
     assert records.paths() == (odd,)
-    item = AutoRunItem(rel=".vscode\\\udc80", dir=False, size=1, mtime_ns=1, sha256=None)
-    scan = ScanResult(
-        path=odd,
-        finished_at=1.0,
-        entries_seen=1,
-        auto_run=(item,),
-        secrets=(),
-        special_acl=(),
-        odd_names=(),
-    )
-    records.save_baseline(scan)
+    seen = {(".vscode\\\udc80", False): "a", ("x", True): "b"}
+    records.save_baseline(odd, seen)
     saved = list((tmp_path / "exec" / BASELINE_FOLDER).glob("*.json"))
     assert len(saved) == 1
-    assert json.loads(saved[0].read_text(encoding="ascii"))["entries"][0]["rel"] == item.rel
+    assert saved[0].read_bytes().isascii()
+    assert records.load_baseline(odd) == seen
+
+
+# --- 基準（ADR-0353 PR 4e）---
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "{", "[]", "{}", '{"entries": 1}', '{"entries": [1]}', '{"entries": [{"rel": "a"}]}', "["],
+)
+def test_a_baseline_that_makes_no_sense_means_nothing_was_seen(records, tmp_path, text) -> None:
+    """往多列一次的方向，不當成沒事。"""
+    records.save_baseline(COMFY, {("a", False): "x"})
+    (file,) = (tmp_path / "exec" / BASELINE_FOLDER).iterdir()
+    file.write_text(text * (100_000 if text == "[" else 1), encoding="utf-8")
+    assert records.load_baseline(COMFY) == {}
+
+
+def test_a_baseline_that_cannot_be_read_right_now_is_not_empty(records, monkeypatch) -> None:
+    records.save_baseline(COMFY, {("a", False): "x"})
+
+    def busy(_path: Any) -> str:
+        raise PermissionError
+
+    monkeypatch.setattr(records_module, "read_durable_text", busy)
+    with pytest.raises(OSError):
+        records.load_baseline(COMFY)
+
+
+def test_writing_the_baseline_again_never_looks_like_taking_it_back(records, monkeypatch) -> None:
+    """「看過了」在程式正在跑的時候寫：每一步之間都要說基準還在。"""
+    records.save_baseline(COMFY, {})
+    seen: list[bool] = []
+    rename = Path.rename
+
+    def watched(self: Path, target: Any) -> Any:
+        seen.append(records.has_baseline(COMFY))
+        done = rename(self, target)
+        seen.append(records.has_baseline(COMFY))
+        return done
+
+    monkeypatch.setattr(Path, "rename", watched)
+    records.save_baseline(COMFY, {("a", False): "x"})
+    assert seen == [True] * 4
+
+
+@pytest.mark.parametrize("stuck", [".old", ".new", ".json"])
+def test_taking_back_works_even_if_one_file_cannot_be_deleted(records, monkeypatch, stuck) -> None:
+    """換下來的或暫存的刪不掉，照樣算收回過；正式檔刪不掉才不算（還有根目錄的權限那一層）。"""
+    records.save_baseline(COMFY, {})
+    file = records._baseline_file(COMFY)
+    for extra in (".old", ".new"):
+        file.with_name(file.name + extra).write_text("{}", encoding="utf-8")
+    unlink = Path.unlink
+
+    def refuse(self: Path, **options: Any) -> None:
+        if self.name.endswith(stuck):
+            raise PermissionError
+        unlink(self, **options)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    records.drop_baseline(COMFY)
+    assert records.has_baseline(COMFY) is (stuck == ".json")

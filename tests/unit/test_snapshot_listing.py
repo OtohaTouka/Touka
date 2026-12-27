@@ -241,13 +241,18 @@ def test_e13_delete_and_download_reject_names_outside_the_list(
     _zip(backups / ".hidden.zip")
     (backups / "notes.txt").write_text("x")
     (backups / "dir.zip").mkdir()
+    user = AuthService().create_user(
+        f"zz-download-{abs(hash(filename))}@touka.io", "correct_pw_123", role="admin"
+    )
     app.dependency_overrides[get_verified_identity] = _admin
+    app.dependency_overrides[get_current_user] = lambda: user
     try:
         with patch("src.routers.system._get_backup_dir", return_value=backups):
             client = TestClient(app, raise_server_exceptions=False)
             deleted = client.delete(f"/system/backups/{filename}")
             downloaded = client.post(
-                f"/system/backups/{filename}/download", json={"passphrase": "x" * 16}
+                f"/system/backups/{filename}/download",
+                json={"passphrase": "x" * 16, "current_password": "correct_pw_123"},
             )
     finally:
         app.dependency_overrides.clear()

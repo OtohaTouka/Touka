@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import os
+import struct
 from typing import Protocol
 
 # 三個 syscall 在所有使用統一編號表的架構上相同
@@ -23,6 +24,12 @@ RULE_PATH_BENEATH = 1
 RULE_NET_PORT = 2
 PR_SET_PDEATHSIG = 1
 PR_SET_NO_NEW_PRIVS = 38
+PR_SET_SECCOMP, _SECCOMP_MODE_FILTER = 22, 2
+# 核心報的架構、``prlimit64`` 的號碼（Touka 出映像的兩種機器）
+_PRLIMIT = {"x86_64": (0xC000003E, 302), "aarch64": (0xC00000B7, 261)}
+_X32 = 0x40000000  # x86_64 的另一套號碼從這裡起
+_LOAD, _IF_EQUAL, _IF_AT_LEAST, _RETURN = 0x20, 0x15, 0x35, 0x06  # BPF 指令
+_REFUSE, _ALLOW = 0x00050000 | errno.EPERM, 0x7FFF0000
 SIGKILL = 9
 
 # 檔案系統權利（ABI 1：EXECUTE..MAKE_SYM；2：REFER；3：TRUNCATE；5：IOCTL_DEV）
@@ -106,6 +113,28 @@ def ruleset_attr_size(net: int, scoped: int) -> int:
     if scoped:
         return _ATTR_SIZE_SCOPED
     return _ATTR_SIZE_NET if net else _ATTR_SIZE_FS
+
+
+def limits_filter(machine: str) -> bytes:
+    """系統呼叫過濾（seccomp 的 BPF）：``prlimit64`` 只准改自己（pid 0），別種架構的呼叫一律拒絕.
+
+    同一個帳號的行程能改彼此的資源上限，Landlock 管不到：指令可以靠它殺掉別人的指令、弄壞執行器，
+    或改掉執行器認行程用的標記（ADR-0363）。不認得的機器拋 OSError。
+    """
+    if machine not in _PRLIMIT:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    arch, prlimit = _PRLIMIT[machine]
+    program = (  # （指令、成立跳幾行、不成立跳幾行、值）；位移：0 號碼、4 架構、16 第一個參數
+        (_LOAD, 0, 0, 4), (_IF_EQUAL, 0, 5, arch),
+        (_LOAD, 0, 0, 0), (_IF_AT_LEAST, 3, 0, _X32), (_IF_EQUAL, 0, 3, prlimit),
+        (_LOAD, 0, 0, 16), (_IF_EQUAL, 1, 0, 0),
+        (_RETURN, 0, 0, _REFUSE), (_RETURN, 0, 0, _ALLOW),
+    )  # fmt: skip
+    return b"".join(struct.pack("HBBI", *line) for line in program)
+
+
+class _FilterProgram(ctypes.Structure):
+    _fields_ = (("len", ctypes.c_ushort), ("filter", ctypes.c_void_p))
 
 
 class _RulesetAttr(ctypes.Structure):
@@ -192,9 +221,18 @@ class LinuxLandlock:
         except OSError:
             return 0
 
+    def install_filter(self, program: bytes) -> None:
+        """裝上系統呼叫過濾；要先設 ``NO_NEW_PRIVS``，裝上就拿不掉，子行程也帶著。"""
+        code = ctypes.create_string_buffer(program, len(program))
+        header = _FilterProgram(len(program) // 8, ctypes.addressof(code))
+        self._prctl(PR_SET_SECCOMP, _SECCOMP_MODE_FILTER, ctypes.addressof(header))
+
     def prctl(self, option: int, value: int) -> None:
         """``prctl(option, value, 0, 0, 0)``，失敗拋 OSError。"""
-        if self._libc.prctl(option, value, 0, 0, 0) != 0:
+        self._prctl(option, value, 0)
+
+    def _prctl(self, option: int, value: int, address: int) -> None:
+        if self._libc.prctl(option, value, address, 0, 0) != 0:
             code = ctypes.get_errno()
             raise OSError(code, os.strerror(code))
 

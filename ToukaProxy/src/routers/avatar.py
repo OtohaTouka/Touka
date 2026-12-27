@@ -40,6 +40,7 @@ from src.services.avatar_source import AvatarUnavailableError
 from src.services.isolation import project_binding, project_space
 from src.services.project_download import NOT_DEDICATED_SPACE
 from src.services.project_images import ProjectImageError
+from src.services.project_place import PROJECT_ON_COMPUTER, place_of
 from src.services.project_root_gate import check_project_root
 from src.services.resource_manager import resource_manager
 from src.utils import avatar_sources_db
@@ -94,6 +95,8 @@ async def _dedicated_root(identity: AgentIdentity, project_id: str, *, reading: 
     owner = await session_service.get_project_owner(project_id)
     if not owner or owner != identity.agent_id:
         refuse(ErrorCode.AUTH_PERMISSION_DENIED, NOT_YOUR_PROJECT)
+    if (await place_of(project_id)).refusal == PROJECT_ON_COMPUTER:
+        refuse(ErrorCode.PROJECT_ON_COMPUTER, PROJECT_ON_COMPUTER)
     root_path = await get_project_root_path(project_id)
     scope = await project_binding.project_scope(root_path)
     if scope.kind != "ok":

@@ -120,6 +120,7 @@ async def test_claude_handler_emits_react_slots_progress():
     request = MagicMock()
     request.model = "claude-3-5-sonnet"
     request.max_tokens = None  # 真實請求的預設（3a 起轉換器會讀）
+    request.effort = None
     request.pulse_slots = None
     request.model_dump.return_value = {
         "model": "claude-3-5-sonnet",
@@ -161,7 +162,7 @@ async def test_tool_executor_emits_repair_progress(monkeypatch):
     # 放行 Gate 2（本測試聚焦 repair emit，不測權限），並避免觸碰 DB
     monkeypatch.setattr(
         "src.services.tool_executor.permission_service.evaluate_policy",
-        lambda ctx: type("D", (), {"effect": "ALLOW", "reason": "ok"})(),
+        lambda ctx: type("D", (), {"effect": "ALLOW", "reason": "ok", "metadata": {}})(),
     )
     monkeypatch.setattr(
         "src.utils.async_db.session_service.get_session_by_id",
@@ -308,6 +309,7 @@ async def test_claude_handler_emits_token_usage():
     request = MagicMock()
     request.model = "claude-3-5-sonnet"
     request.max_tokens = None  # 真實請求的預設（3a 起轉換器會讀）
+    request.effort = None
     request.pulse_slots = None
     request.model_dump.return_value = {
         "model": "claude-3-5-sonnet",

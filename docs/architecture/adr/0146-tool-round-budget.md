@@ -2,6 +2,10 @@
 
 ## 狀態
 
+> 2026-12-23 [ADR-0373](0373-wait-when-busy-and-write-on.md) 修訂：部分恢復純文字續圈，只限真的寫到輸出上限的回覆、一次執行最多 3 次；沒人在場或已降級時每次扣一個工具輪。
+
+> 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md)：一輪的花費上限（預設 US$5）和工具輪上限並列；到了就停、不做最後總結，按「繼續」接著做。
+
 ✅ 已接受（07-11 認證事故餘波清單 #4-Q1；維護者逐點決定）（實作位置修訂 by [ADR-0156](0156-react-core-extraction.md)：§4 保險絲/優雅著陸原「三 handler 同構」三份實作收斂為單一 react_core；行為決策不變、僅實作拓撲）
 
 > **2026-11-19 修訂（[ADR-0322](0322-who-said-it-and-which-conversation.md) PR 3）**：心跳的
@@ -95,3 +99,7 @@
 - [ADR-0143](0143-hitl-unification.md)（HITL——互動煞車的另一半）
 - 診斷全文：當時 HANDOVER 的「07-11 事故餘波」節（現在只留在開源前的私人歷史）；業界對照見對話（Claude Agent SDK／
   LangGraph／Anthropic long-running agents）
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 有人在場、不限輪數的一輪，降級後從那一刻起最多再跑 `HEADLESS_FALLBACK_ROUNDS`（50）輪：`consume_round(..., lapse_cap=)` 在不限輪數的判斷之前檢查，原本的額度照扣；恢復就清掉，再降級重新給。用完時的提示是 `presence_rounds_exhausted`。

@@ -28,6 +28,7 @@ from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
 from src.utils.git_command import MAX_COMMIT_MESSAGE_CHARS, MAX_COMMIT_PATHS
 from src.utils.git_diff import MAX_DIFF_LINES
 from src.utils.git_refs import MAX_REF_NAME
+from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS
 from src.utils.owner_citation import MAX_QUOTE_CHARS, MIN_QUOTE_CHARS
 from src.utils.repo_paths import MAX_REPO_PATH_BYTES
 
@@ -36,6 +37,8 @@ SUBAGENT_GROUP_CONCURRENCY = 4
 # 子代理跑多久就中止（subagent_tools 執行、mission_tools 的等候說明都讀這裡；放在合約檔，
 # 避免 mission_tools 匯入 subagent_tools 造成啟動時循環匯入）
 SUBAGENT_TIMEOUT_SECONDS = 600.0
+# 一次最多等多久。站內子代理的憑證可以再等一次；外部派工的憑證逾時就作廢，接通時要一起處理
+MAX_AWAIT_SECONDS = 2 * SUBAGENT_TIMEOUT_SECONDS
 
 
 def limit_minutes(seconds: float) -> int:
@@ -54,6 +57,8 @@ MAX_LOCAL_FILE_CHARS = 256 * 1024
 MAX_LOCAL_PROPOSE_ITEMS = 200
 MAX_LOCAL_REASON_CHARS = 300
 MAX_LOCAL_LIST_DEPTH = 3
+MAX_LOCAL_INPUT_CHARS = 16 * 1024  # 小幫手連指令一起算，最多 16 KB
+MAX_LOCAL_RUN_WAIT_SECONDS = 60
 
 
 class MissionTaskInput(PublicToolInput):
@@ -160,7 +165,7 @@ class MissionAwaitInput(PublicToolInput):
 
     action: Literal["await_dispatch_result"]
     callback_token: str = Field(description="dispatch_subagent 或 initialize 回傳的回呼憑證")
-    timeout: float = Field(300.0, description="等待超時秒數")
+    timeout: float = Field(300.0, ge=0, le=MAX_AWAIT_SECONDS, description="等待超時秒數")
 
 
 class MissionFinalizeInput(MissionTargetInput):
@@ -380,7 +385,9 @@ class LocalListInput(PublicToolInput):
 
     action: Literal["list"]
     path: str = Field(
-        "", max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱/相對路徑；省略時列出開放的資料夾"
+        "",
+        max_length=MAX_LOCAL_PATH_CHARS,
+        description="開放名稱/相對路徑；省略時列出你能用的資料夾",
     )
     depth: int = Field(1, ge=1, le=MAX_LOCAL_LIST_DEPTH, description="往下列幾層")
 
@@ -449,6 +456,50 @@ class LocalProposeInput(PublicToolInput):
     reason: str = Field(
         min_length=1, max_length=MAX_LOCAL_REASON_CHARS, description="一句話說明為什麼要這樣做"
     )
+
+
+class LocalRunInput(PublicToolInput):
+    """Public input model for LocalRun（ADR-0353 PR 6a）."""
+
+    action: Literal["run"]
+    folder: str = Field(
+        "", max_length=MAX_LOCAL_PATH_CHARS, description="開放名稱；省略時只列出可以用的，不會跑"
+    )
+    command: str = Field(
+        min_length=1,
+        max_length=MAX_LOCAL_COMMAND_CHARS,
+        description="一行指令，從資料夾裡的程式開始，例如 .\\.venv\\Scripts\\python.exe -",
+    )
+    input: str = Field(
+        "",
+        max_length=MAX_LOCAL_INPUT_CHARS,
+        description="送進那個程式的標準輸入（UTF-8），例如 Python 程式碼；連 command 最多 16 KB",
+    )
+    subfolder: str = Field(
+        "",
+        max_length=MAX_LOCAL_PATH_CHARS,
+        description="從哪個子資料夾開始，寫成 a/b；省略是最上層",
+    )
+
+
+class LocalResultInput(PublicToolInput):
+    """Public input model for LocalResult（ADR-0353 PR 6a）."""
+
+    action: Literal["result"]
+    run: str = Field(min_length=1, max_length=64, description="run 回的執行編號")
+    start: int | None = Field(
+        None, ge=0, description="從第幾個位元組往後看一頁；省略是看最後面的"
+    )
+    wait_seconds: int = Field(
+        0, ge=0, le=MAX_LOCAL_RUN_WAIT_SECONDS, description="還沒跑完時最多等幾秒"
+    )
+
+
+class LocalStopInput(PublicToolInput):
+    """Public input model for LocalStop（ADR-0353 PR 6a）."""
+
+    action: Literal["stop"]
+    run: str = Field(min_length=1, max_length=64, description="run 回的執行編號")
 
 
 class DevReportInput(PublicToolInput):
@@ -572,6 +623,14 @@ class ReadSubagentOutputInput(PublicToolInput):
     offset: int = Field(0, ge=0, description="從第幾個字開始；接著讀就給上一次的 next_offset")
 
 
+class WebFetchInput(PublicToolInput):
+    """Public input model for WebFetch."""
+
+    url: str = Field(min_length=1, max_length=2000, description="完整網址，照出現過的寫法抄")
+    offset: int = Field(0, ge=0, description="從第幾個字開始；接著讀就給上一次結果寫的數字")
+    pages: str | None = Field(None, description="只用在 PDF：第幾頁，例如 3 或 5-12")
+
+
 class GitBranchesInput(PublicToolInput):
     """Public input model for GitBranches."""
 
@@ -602,6 +661,13 @@ LOCAL_FILES_ACTION_CONTRACTS = {
 }
 
 
+LOCAL_TERMINAL_ACTION_CONTRACTS = {
+    "run": LocalRunInput,
+    "result": LocalResultInput,
+    "stop": LocalStopInput,
+}
+
+
 PUBLIC_TOOL_CONTRACTS = {
     "memory_tools": MEMORY_ACTION_CONTRACTS,
     "mission_tools": MISSION_ACTION_CONTRACTS,
@@ -611,11 +677,13 @@ PUBLIC_TOOL_CONTRACTS = {
     "edit_soul": SOUL_ACTION_CONTRACTS,
     "dispatch_subagent_group": SubagentGroupInput,
     "local_files": LOCAL_FILES_ACTION_CONTRACTS,
+    "local_terminal": LOCAL_TERMINAL_ACTION_CONTRACTS,
     "dev_channel": DEV_CHANNEL_ACTION_CONTRACTS,
     "git_write": GIT_WRITE_ACTION_CONTRACTS,
     "git": GIT_ACTION_CONTRACTS,
     "cite_owner_message": CiteOwnerMessageInput,
     "read_subagent_output": ReadSubagentOutputInput,
+    "web_fetch": WebFetchInput,
 }
 
 # 不廣告的舊名工具也照後繼工具的共同欄位驗證（不算 typed、不產生 schema；ADR-0228 修訂）。

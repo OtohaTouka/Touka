@@ -17,6 +17,14 @@ def mock_request():
     req.state = MagicMock()
     return req
 
+
+@pytest.fixture
+def admin_client(auth_client, mock_identity):
+    """同一個 client 換成管理員：角色對應表與名單不給靈魂身分看（ADR-0377）."""
+    app.dependency_overrides[get_verified_identity] = lambda: mock_identity(role="admin")
+    return auth_client
+
+
 @pytest.mark.asyncio
 async def test_get_verified_identity_with_valid_token(mock_request):
     """驗證有效 Token 的情況"""
@@ -78,43 +86,42 @@ async def test_get_verified_identity_local_handshake(mock_request):
         # 應自動簽發新 Token 並存入 request.state
         assert mock_request.state.new_auth_token == "new_token"
 
-def test_post_identity_map_no_op_returns_200(auth_client, mock_identity):
+def test_post_identity_map_no_op_returns_200(admin_client):
     """POST /v1/identity is admin-only (DA2); same-data round-trip is a no-op → 200."""
-    current = auth_client.get("/v1/identity").json()
-    app.dependency_overrides[get_verified_identity] = lambda: mock_identity(
-        agent_id="DebugAgent", role="admin"
-    )
-    resp = auth_client.post("/v1/identity", json=current)
+    current = admin_client.get("/v1/identity").json()
+    resp = admin_client.post("/v1/identity", json=current)
     assert resp.status_code != 500
     assert resp.status_code == 200
     assert resp.json()["status"] == "success"
 
 
-def test_post_identity_map_owner_denied(auth_client):
-    """DA2: a non-admin Owner must NOT be able to write the identity map."""
-    current = auth_client.get("/v1/identity").json()  # auth_client is Owner
-    resp = auth_client.post("/v1/identity", json=current)
+def test_post_identity_map_owner_denied(admin_client, mock_identity):
+    """DA2: a non-admin Owner must NOT be able to write the identity map (or read it)."""
+    current = admin_client.get("/v1/identity").json()
+    app.dependency_overrides[get_verified_identity] = lambda: mock_identity()  # Owner
+    assert admin_client.get("/v1/identity").status_code == 403
+    resp = admin_client.post("/v1/identity", json=current)
     assert resp.status_code == 403
 
 
-def test_get_identity_agents_returns_200(auth_client):
+def test_get_identity_agents_returns_200(admin_client):
     """GET /v1/identity/agents 應回傳 200 且為有效 JSON"""
-    resp = auth_client.get("/v1/identity/agents")
+    resp = admin_client.get("/v1/identity/agents")
     assert resp.status_code != 500
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("application/json")
 
 
-def test_get_identity_agents_returns_list(auth_client):
+def test_get_identity_agents_returns_list(admin_client):
     """GET /v1/identity/agents 回傳資料應為 list"""
-    resp = auth_client.get("/v1/identity/agents")
+    resp = admin_client.get("/v1/identity/agents")
     assert resp.status_code == 200
     assert isinstance(resp.json(), list)
 
 
-def test_get_identity_map_returns_200_with_structure(auth_client):
+def test_get_identity_map_returns_200_with_structure(admin_client):
     """GET /v1/identity 應回傳 200 且包含 tag_rules, agent_overrides, default_role"""
-    resp = auth_client.get("/v1/identity")
+    resp = admin_client.get("/v1/identity")
     assert resp.status_code == 200
     data = resp.json()
     assert "tag_rules" in data
@@ -122,9 +129,9 @@ def test_get_identity_map_returns_200_with_structure(auth_client):
     assert "default_role" in data
 
 
-def test_get_identity_map_returns_valid_json(auth_client):
+def test_get_identity_map_returns_valid_json(admin_client):
     """回傳的 JSON 結構應可被正確解析，不應有 500 錯誤"""
-    resp = auth_client.get("/v1/identity")
+    resp = admin_client.get("/v1/identity")
     assert resp.status_code != 500
     assert resp.headers["content-type"].startswith("application/json")
 

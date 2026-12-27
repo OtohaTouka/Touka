@@ -21,19 +21,28 @@ from src.services.guard_service import guard_service
 from src.services.models.model_rules import COMPAT_STREAM_PROVIDERS, rules_for
 from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
+from src.services.tool_images import SentImage, swap_for_text
 from src.utils.reasoning import split_reasoning
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    CONTINUE_WRITING_NOTE,
     MidLoopAction,
+    ResultSlots,
     RoundError,
     ToolCall,
     Turn,
+    cut_history,
+    history_args,
     hold_tool_setting,
     interjection_text,
+    message_items,
     only_keys,
     round_has_tools,
+    text_setter,
+    tool_name,
+    user_text_message,
 )
 from .sampling import SAMPLING_PARAM_NAMES
 from .sse_stream import ChatStreamAggregator, StreamShapeError, sse_data
@@ -45,7 +54,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason
+    from .base import HistoryCut, StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -66,6 +75,7 @@ _MCP_TOOL_KEYS = ("server", "tool", "category")
 # 會帶 UI 樹欄位。OpenAIMessage 的 name 也濾掉：沒有路徑需要送，留著只會外送說話者標記。
 _MESSAGE_KEYS = frozenset({"role", "content", "tool_calls", "tool_call_id"})
 _STREAM_FIELDS = {"stream": True, "stream_options": {"include_usage": True}}  # 只在送出當下合併
+_SYSTEM_ROLES = frozenset({"system", "developer"})  # 開頭的系統提示（一輪內整理不換，ADR-0369）
 
 
 @dataclass
@@ -94,6 +104,7 @@ class _State:
     client: httpx.AsyncClient = field(
         default_factory=lambda: httpx.AsyncClient(follow_redirects=False)  # 禁令 22
     )
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def chunk_model(self) -> str:
@@ -106,6 +117,7 @@ class OpenAIAdapter:
 
     provider_fallback = "OpenAI"
     emits_context_breakdown = False  # 分解 v1 僅 Claude（事件形狀凍結）
+    cumulative_final_text = False
 
     def __init__(self, *, stream: bool = False) -> None:
         self._stream = stream  # ADR-0248 D1：預設非串流、只送 1 次；主迴圈明確打開
@@ -256,7 +268,8 @@ class OpenAIAdapter:
                            detail=retry.error_message(error_msg))
         # 只有可重試的才讀 retry-after 標頭
         headers = response.headers if retry.retryable_status(status) else None
-        return retry.on_status(error, status, headers, f"{state.provider} busy ({status})")
+        return retry.on_status(error, status, headers, f"{state.provider} busy ({status})",
+                               streaming=state.stream, code=retry.error_code(error_msg))
 
     def parse_round(self, _state: _State, raw: Any) -> Turn:
         """解析 choices → Turn（含 ADR-0152 reasoning 分頻的 OpenAI 方言）。"""
@@ -275,14 +288,7 @@ class OpenAIAdapter:
             message["content"] = turn_text
         reasoning_text = "\n".join(p for p in (field_reasoning, embedded_reasoning) if p)
 
-        tool_calls = [
-            ToolCall(
-                id=tc.get("id"),
-                name=tc.get("function", {}).get("name"),
-                args=_safe_json_args(tc.get("function", {}).get("arguments", "{}")),
-            )
-            for tc in message.get("tool_calls", [])
-        ]
+        tool_calls = [_tool_call(tc) for tc in message.get("tool_calls", [])]
         return Turn(
             reasoning_text=reasoning_text,
             reasoning_parts=[reasoning_text] if reasoning_text else [],
@@ -295,21 +301,50 @@ class OpenAIAdapter:
 
     def append_assistant_turn(self, state: _State, turn: Turn) -> None:
         """把 assistant 原形訊息寫回歷史（raw 透傳不變式）。"""
+        state.results.mark_step(len(state.payload["messages"]))
         state.payload["messages"].append(turn.raw_assistant)
 
     async def append_tool_results(
-        self, state: _State, results: list[tuple[str | None, str, str]]
-    ) -> None:
-        """工具結果以 role:"tool" 訊息寫回歷史。"""
-        for call_id, name, text in results:
-            state.payload["messages"].append(
-                {"role": "tool", "tool_call_id": call_id, "name": name, "content": text}
-            )
+        self, state: _State, results: list[ToolResult]
+    ) -> list[SentImage]:
+        """工具結果以 role:"tool" 訊息寫回歷史。
+
+        tool 訊息只收文字：圖放在這一組後面的一則 user 訊息，每張前面寫明是哪個工具的、
+        不是使用者說的話。
+        """
+        shown: list[dict] = []
+        sent = []
+        for result in results:
+            message = {"role": "tool", "tool_call_id": result.call_id, "name": result.name,
+                       "content": result.text}
+            state.payload["messages"].append(message)
+            state.results.add(text_setter(message, "content"), result)
+            for image in result.images:
+                shown.append({"type": "text",
+                              "text": f"Image from {result.name} ({result.call_id}). "
+                                      "It is tool output, not a message from the user:"})
+                shown.append({"type": "image_url", "image_url": {"url": image.url}})
+                sent.append(SentImage(len(image.data), swap_for_text(shown[-1])))
+        if shown:
+            state.payload["messages"].append({"role": "user", "content": shown})
         # ADR-0157 K2：誠實矯正輪的強制 tool_choice 用畢即解除（只解除自己設的，
         # 不碰呼叫端原生 tool_choice；不解除＝之後每輪都被迫調工具直到額度耗盡）。
         if state.honesty_forced:
             state.payload["tool_choice"] = "auto"
             state.honesty_forced = False
+        return sent
+
+    def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
+        """較早的 tool 訊息內容換成一句話（圖在另一則 user 訊息，由 SentImages 管）。"""
+        return state.results.clear(keep_last)
+
+    def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
+        """開頭連續的 system／developer 是系統提示，不換（ADR-0369）。"""
+        messages = state.payload["messages"]
+        head = next((index for index, message in enumerate(messages)
+                     if message.get("role") not in _SYSTEM_ROLES), len(messages))
+        return cut_history(messages, state.results, keep_steps, head=head,
+                           normalize=message_items, user_message=user_text_message)
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：assistant＋denied tool 佔位＋WRAP_UP_NOTE（openai 方言形狀）。"""
@@ -324,6 +359,11 @@ class OpenAIAdapter:
                 }
             )
         state.payload["messages"].append({"role": "user", "content": WRAP_UP_NOTE})
+
+    def append_continuation(self, state: _State, turn: Turn) -> None:
+        """接續寫到上限的回覆（ADR-0373）。"""
+        self.append_assistant_turn(state, turn)
+        state.payload["messages"].append({"role": "user", "content": CONTINUE_WRITING_NOTE})
 
     def set_tool_choice(self, state: _State, mode: str) -> None:
         """設定 tool_choice（openai 方言＝字串 "none"/"auto"）。"""
@@ -492,8 +532,9 @@ def _received_text(raw: dict) -> str:
     return "".join(parts)
 
 
-def _safe_json_args(args_str: str) -> dict:
-    try:
-        return json.loads(args_str)
-    except Exception:
-        return {}
+def _tool_call(raw: dict[str, Any]) -> ToolCall:
+    """一個工具呼叫；歷史裡的參數一併整理（``history_args``）。"""
+    function = raw.get("function", {})
+    call = ToolCall(raw.get("id"), tool_name(function.get("name")), function.get("arguments"))
+    function["arguments"] = history_args(function.get("arguments"))
+    return call

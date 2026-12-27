@@ -3,6 +3,7 @@
 - 狀態：✅ 已實作（PR 1：第 1～5 點；PR 2：第 6～9 點，2026-11-16 補記）。一頁計畫由維護者核准（2026-11-16）。
 - 補註（2026-11-17）：決定 8 的同步派工按停止會跟著停；`await_dispatch_result` 逾時後再等會接著等（[ADR-0318](0318-stop-timeout-failure-made-clear.md) 決定 5、7）。
 - 補註（2026-11-19）：決定 7 子代理不再帶主代理的看板（`mission_awareness`）（[ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 3）。
+- 補註（2026-12-25）：決定裡 YOLO「串接不會自動跑」的說法多一種情況，見文末（[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)）。
 - 日期：2026-11-16
 - 決策者：維護者
 - 相關：[ADR-0092](0092-context-window-token-sliding-window.md)（區塊標籤）、[ADR-0139](0139-harness-context-block.md)（`<harness_context>` 與 Guard #40）、[ADR-0246](0246-model-layer-stage-2b-2c.md)（三種模式、在場判斷）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（決定 4：YOLO 沒人時的危險 MCP 工具）、[ADR-0133](0133-context-snapshot-real-assembly-rewrite.md)（快照與 Guard #39）
@@ -93,3 +94,12 @@
 - `tests/unit/test_approval_context.py`：三種模式 × 有沒有人與看不懂的值，說法和同一組條件跑出的實際判斷一致（YOLO 串接指令實際跑一次終端被擋）；只有唯讀工具也有區塊、沒列工具就沒有；區塊分類全覆蓋；只有不變說明時 system 只佔一個快取斷點；四處被擋建議依子代理與心跳各自的說法，不再出現「Auto or YOLO」「open ToukaUI」。
 - 故意改壞（保留邏輯、各模式說法、注入條件、四處建議、分類）都有對應測試變紅；Guard #40 在核准句被拿掉時 FAIL。
 - PR 2：`tests/unit/test_mission_board_status.py`（五種狀態、原因的來源與截斷、跳脫、get_board）、`tests/unit/test_subagent_dispatch_visibility.py`（派工情境三種說法與時限、同步分支與失敗、照舊回憑證的兩種情況、外部派工說明與兩段等候訊息）；`test_harness_context.py` 那條拆成有沒有 `mission_tools` 兩條。
+
+## 2026-12-22 補註（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
+
+- Auto、有人在場的網頁那一輪、開關開著時，`<approval_context>` 多說「執行器裡、在場的人還在操作時，簡單的只看不改指令直接跑」；沒人在場或開關關掉時照舊。YOLO 的說法不變：串接與嵌入不會自動跑（整條只看不改的串接其實會跑，沒有另外寫）。
+
+## 2026-12-25 補註（[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)）
+
+- YOLO、有人在場的網頁那一輪、開關 `yolo_chains` 開著時，`<approval_context>` 改說哪些串接在執行器裡會直接跑（用 `;`、`&&`、`||` 接起來的平常指令，`|` 後面只能是 `tail`、`grep` 這類），其他的怎麼拆成一次一條。沒人在場、開關關掉，或隔離層級是 `landlock`（沒有執行器，串接都不會自己跑）時，照舊說「不會自動跑」、勸它拆開。
+- 終端拒絕串接時的 `suggestion`：在執行器裡而且上面的條件都符合時，用同一段文字，不再叫靈魂「不要重試、去問使用者」；其他情況照舊。`error_class`、`reason` 與拒絕本身不變。

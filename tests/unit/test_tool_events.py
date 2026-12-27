@@ -15,10 +15,12 @@ from src.utils.tool_events import (
     TOOL_RESULT,
     TOOL_START,
     TOOL_STREAM,
+    TOOL_WAITING,
     ToolCallEvent,
     tool_error_event,
     tool_start_event,
     tool_stream_event,
+    tool_waiting_event,
 )
 
 
@@ -28,6 +30,7 @@ def test_wire_type_constants():
     assert TOOL_STREAM == "tool_stream"
     assert TOOL_RESULT == "tool_result"
     assert TOOL_ERROR == "error"
+    assert TOOL_WAITING == "tool_waiting"
 
 
 def test_tool_start_event_shape():
@@ -43,6 +46,11 @@ def test_tool_start_event_shape():
 def test_tool_stream_event_shape():
     ev = tool_stream_event(call_id="c1", chunk="line\n")
     assert ev == {"type": "tool_stream", "id": "c1", "chunk": "line\n"}
+
+
+def test_tool_waiting_event_shape():
+    ev = tool_waiting_event(call_id="c1", waiting=True)
+    assert ev == {"type": "tool_waiting", "id": "c1", "waiting": True}
 
 
 def test_tool_error_event_shape():

@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.system_restore import RestoreStatus
+from src.models.user import User
 from src.routers import admin as A
 from src.routers import debug as debug_router
 from src.routers import system as system_router
@@ -71,6 +72,9 @@ def _rejected(caplog: pytest.LogCaptureFixture) -> list[str]:
 def _auth(ok: bool = True) -> Mock:
     auth = Mock()
     auth.verify_password.return_value = ok
+    auth.get_user_by_id.side_effect = lambda user_id: User(  # 驗完密碼會重讀一次
+        id=user_id, email="admin@example.com", role="admin", hashed_password="h"
+    )
     auth.get_all_users.return_value = []  # 沒有人打開本人驗證（ADR-0352 帳號之間的規則放行）
     return auth
 

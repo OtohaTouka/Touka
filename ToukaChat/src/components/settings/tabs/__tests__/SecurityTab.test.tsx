@@ -52,6 +52,15 @@ vi.mock('@/hooks/settings/useAutoReviewSettings', () => ({
   useAutoReviewSettings: () => ({ models: [], loadFailed: false, selectedModel: '', editable: false, setReviewerModel: vi.fn() }),
 }));
 
+// 離開許可那一塊自己讀設定、帳號與有沒有審查員：不連線（ADR-0374）
+const { useAwayPermitSettings } = vi.hoisted(() => ({
+  useAwayPermitSettings: vi.fn((_othersSaving: boolean) => ({
+    config: { enabled: false, accounts: {} }, users: [], loading: false, draft: { accounts: {} }, hasReviewer: false,
+    setEnabled: vi.fn(), setAccount: vi.fn(), saving: false, save: vi.fn(),
+  })),
+}));
+vi.mock('@/hooks/settings/useAwayPermitSettings', () => ({ useAwayPermitSettings }));
+
 // Mock ResizeObserver for Radix UI
 global.ResizeObserver = vi.fn().mockImplementation(() => ({
     observe: vi.fn(),
@@ -192,6 +201,18 @@ describe('SecurityTab (Baseline)', () => {
     const saveBtn = screen.getByText(/儲存權限配置/i);
     fireEvent.click(saveBtn);
     expect(mockProps.savePermissions).toHaveBeenCalled();
+  });
+
+  it('renders the away permit section after the relaxation switches; an unsaved reviewer model does not hide its warning', () => {
+    const autonomyConfig = { ...mockProps.autonomyConfig, auto_review: { model: 'just-picked', max_tokens: 512, timeout_s: 60, headless_terminal: false } };
+    const { rerender } = render(<SecurityTab {...mockProps} autonomyConfig={autonomyConfig} />);
+    const relaxations = screen.getByRole('heading', { name: '少按卡' });
+    const permit = screen.getByRole('heading', { name: '離開許可' });
+    expect(relaxations.compareDocumentPosition(permit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText(/還沒選 Auto 審查員的模型/)).toBeTruthy();
+    expect(useAwayPermitSettings).toHaveBeenLastCalledWith(false);
+    rerender(<SecurityTab {...mockProps} autonomyConfig={autonomyConfig} isSavingAutonomy />); // 別的卡片在存
+    expect(useAwayPermitSettings).toHaveBeenLastCalledWith(true);
   });
 
   it('renders the Auto reviewer section after the autonomy budget', () => {

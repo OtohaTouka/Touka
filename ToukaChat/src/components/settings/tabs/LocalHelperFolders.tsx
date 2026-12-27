@@ -1,17 +1,22 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useLocalFolderRevoke, type RevokeOutcome } from "@/hooks/settings/useLocalFolderRevoke";
-import { useLocalHelperFolders, type LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
+import { useLocalFolderSouls } from "@/hooks/settings/useLocalFolderSouls";
+import type { LocalHelperFolders as Folders } from "@/hooks/settings/useLocalHelperFolders";
 import type { ErrorCode } from "@/lib/error_codes";
-import type { LocalFolderEntry, LocalFolderList, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
+import type { LocalFolderPage, LocalFolderView, LocalHelperStatus, LocalRevokeRequest } from "@/lib/types";
+import { LocalFolderSouls, LocalSoulsNotice } from "./LocalFolderSouls";
 import { LocalHelperFolderRow } from "./LocalHelperFolderRow";
+import { LocalRememberedFolders } from "./LocalRememberedFolders";
+import { quoted, toolFor } from "./local_folder_words";
 
 const PREFIX = "settings.local_helper_tab.";
 const RESULT_PREFIX = `${PREFIX}revoke_result.`;
 
 // 清單以外的狀態各說一句；只有 ok 才有清單（ADR-0330）
-const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderList["state"], "ok">, string> = {
+const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderPage["state"], "ok">, string> = {
     offline: "folders_offline",
     waiting: "folders_waiting",
     stale: "folders_stale",
@@ -43,55 +48,100 @@ interface Message {
 function notice(folders: Folders): string | null {
     if (folders.kind === "denied") return "folders_denied";
     if (folders.kind === "failed") return "folders_failed";
-    if (folders.kind === "loaded" && folders.list.state !== "ok") return LIST_STATE_MESSAGES[folders.list.state];
+    if (folders.kind === "loaded" && folders.data.state !== "ok") return LIST_STATE_MESSAGES[folders.data.state];
     return null;
 }
 
-function revokeMessage(outcome: RevokeOutcome): Message {
+function revokeMessages(outcome: RevokeOutcome, t: TFunction): Message[] {
     if (outcome.kind === "denied") {
-        return { key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" };
+        return [{ key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" }];
     }
-    if (outcome.kind === "failed") return { key: "unknown" };
-    const { status, code, name, removed } = outcome.result;
-    if (status === "done") return { key: removed ? "removed" : "read_only", values: { name: name ?? "" } };
-    return { key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" };
+    if (outcome.kind === "failed") return [{ key: "unknown" }];
+    const { status, code, name, removed, souls_kept, projects, projects_kept } = outcome.result;
+    if (status !== "done") return [{ key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" }];
+    const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : "read_only";
+    const said: Message[] = [{ key, values: { name: name ?? "" } }];
+    if (projects?.length) said.push({ key: "projects_left", values: { projects: quoted(t, projects) } });
+    if (projects_kept) said.push({ key: "projects_kept" });
+    return said;
 }
 
 interface Asking {
-    folder: LocalFolderEntry;
+    folder: LocalFolderView;
     change: LocalRevokeRequest["change"];
 }
 
 interface LocalHelperFoldersProps {
     status: LocalHelperStatus;
+    folders: Folders;
+    /** 改好了，要重讀名單。 */
+    onChanged: () => void;
 }
 
 /**
  * 小幫手開放了哪些資料夾（ADR-0330）：完整路徑只給配對的人看，以小幫手主視窗為準。
  * 這裡只能縮小（拿掉、改成只能讀，2b），按了先確認；加回或改回可以改要到主視窗。
- * 配對了、小幫手開著時才顯示；送出中或已有結果時，小幫手斷線也繼續顯示結果。
+ * 配對了就顯示：小幫手沒連上時看不到開放了哪些，但看得到還記得給哪些靈魂用、可以先拿掉（ADR-0376）。
  */
-export function LocalHelperFolders({ status }: LocalHelperFoldersProps) {
+export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
-    const visible = status.paired && status.online;
-    const [refresh, setRefresh] = useState(0);
     const [asking, setAsking] = useState<Asking | null>(null);
-    const folders = useLocalHelperFolders(visible, refresh);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
+    const souls = useLocalFolderSouls();
+    const [outdated, setOutdated] = useState<Folders | null>(null);
+    const [taken, setTaken] = useState<string[]>([]); // 最近一次拿掉的靈魂
+    const latest = useRef(folders);
+    useEffect(() => {
+        latest.current = folders;
+    }, [folders]);
 
-    // 送出中或已有結果時，小幫手斷線也繼續顯示，結果才看得到；清單與確認只在連線時顯示
-    if (!visible && !pending && outcome === null) return null;
+    if (!status.paired) return null;
 
-    const message = visible ? notice(folders) : null;
-    const list = visible && folders.kind === "loaded" && folders.list.state === "ok" ? folders.list : null;
+    const read = folders.kind === "loaded" ? folders.data : null;
+    // 剛斷線、還沒重讀的那幾秒，手上的清單不算
+    const list = status.online && read?.state === "ok" ? read : null;
+    const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
-    const result = outcome ? revokeMessage(outcome) : null;
+    const results = outcome ? revokeMessages(outcome, t) : [];
+    // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
+    const soulsPending = souls.pending || outdated === folders;
+
+    const question = ({ folder, change }: Asking) => {
+        if (change === "read_only") return "folders_confirm_read_only";
+        return folder.executable ? "folders_confirm_remove_program" : "folders_confirm_remove";
+    };
+
+    /** 拿掉資料夾時，用它的專案會怎樣（照最新的名單）；讀不到不能當成沒有。 */
+    const projectsWarning = ({ folder, change }: Asking) => {
+        if (change !== "remove") return null;
+        const now = shown.find((one) => one.id === folder.id) ?? folder;
+        const names = (now.projects ?? []).map((one) => one.name);
+        if (names.length) return t(`${PREFIX}folders_confirm_projects`, { projects: quoted(t, names) });
+        return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
+    };
+
+    /** 剛拿掉的靈魂，從專案還用得到這個資料夾（共有的、不在了的、能力沒勾的，專案的也用不到）。 */
+    const stillByProject = (folder: LocalFolderView) => {
+        const able = (list?.choices ?? []).filter((soul) => !soul.shared && !soul.missing_tools?.includes(toolFor(folder)));
+        const names = taken.filter((id) => able.some((soul) => soul.id === id));
+        if (souls.outcome?.kind !== "done" || !names.length || !folder.projects?.length) return "";
+        const projects = quoted(t, folder.projects.map((one) => one.name));
+        return t(`${PREFIX}souls.still_by_project`, { souls: quoted(t, names), projects });
+    };
 
     const confirm = async (ask: Asking) => {
         setAsking(null);
         const next = await revoke({ name: ask.folder.name, path: ask.folder.path }, ask.change);
-        if (next.kind === "result" && next.result.status === "done") setRefresh((value) => value + 1);
+        if (next.kind === "result" && next.result.status === "done") onChanged();
     };
+
+    const changeSouls = async (id: string, names: string[], give: boolean) => {
+        setTaken(give ? [] : names);
+        await souls.change(id, names, give);
+        setOutdated(latest.current);
+        onChanged();
+    };
+    const soulsNotice = <LocalSoulsNotice outcome={souls.outcome} />;
 
     return (
         <div className="space-y-2">
@@ -99,31 +149,52 @@ export function LocalHelperFolders({ status }: LocalHelperFoldersProps) {
             <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_help`)}</p>
             {message && <p className="text-sm text-muted-foreground">{t(`${PREFIX}${message}`)}</p>}
             {list?.exposed && <p className="text-sm text-destructive">{t(`${PREFIX}folders_exposed`)}</p>}
+            {read?.souls_unreadable && <p className="text-sm text-destructive">{t(`${PREFIX}souls.unreadable`)}</p>}
             {list && shown.length === 0 && <p className="text-sm text-muted-foreground">{t(`${PREFIX}folders_empty`)}</p>}
             {list && shown.length > 0 && (
                 <ul className="space-y-2">
-                    {shown.map((folder, index) => (
+                    {shown.map((folder) => (
                         <LocalHelperFolderRow
-                            key={`${index}:${folder.path}`}
+                            key={folder.id}
                             folder={folder}
                             canChange={!list.exposed}
                             disabled={pending}
                             onAsk={(change) => setAsking({ folder, change })}
-                        />
+                        >
+                            <LocalFolderSouls
+                                folder={folder}
+                                choices={list.choices ?? []}
+                                projectsUnread={list.projects_unread}
+                                soulsUnreadable={list.souls_unreadable}
+                                pending={soulsPending}
+                                onChange={(names, give) => void changeSouls(folder.id, names, give)}
+                            >
+                                {souls.target === folder.id && (
+                                    <LocalSoulsNotice outcome={souls.outcome} also={stillByProject(folder)} />
+                                )}
+                            </LocalFolderSouls>
+                        </LocalHelperFolderRow>
                     ))}
                 </ul>
+            )}
+            {shown.some((folder) => folder.executable) && (
+                <p className="text-xs text-muted-foreground whitespace-pre-line">{t(`${PREFIX}program_folder_rules`)}</p>
             )}
             {list && list.omitted > 0 && (
                 <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_omitted`, { count: list.omitted })}</p>
             )}
-            {visible && asking && (
+            <LocalRememberedFolders
+                remembered={read?.remembered ?? []}
+                pending={soulsPending}
+                onForget={(folder) => void changeSouls(folder.id, folder.souls, false)}
+            />
+            {folders.kind !== "denied" && !shown.some((folder) => folder.id === souls.target) && soulsNotice}
+            {list && asking && (
                 <div className="space-y-2">
                     <p className="text-sm text-foreground">
-                        {t(
-                            `${PREFIX}${asking.change === "remove" ? "folders_confirm_remove" : "folders_confirm_read_only"}`,
-                            { name: asking.folder.name },
-                        )}
+                        {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}
                     </p>
+                    {projectsWarning(asking) && <p className="text-sm text-foreground">{projectsWarning(asking)}</p>}
                     <div className="flex gap-2">
                         <Button size="sm" disabled={pending} onClick={() => void confirm(asking)}>
                             {t(`${PREFIX}confirm`)}
@@ -135,9 +206,9 @@ export function LocalHelperFolders({ status }: LocalHelperFoldersProps) {
                 </div>
             )}
             {pending && <p className="text-sm text-foreground">{t(`${PREFIX}folders_revoke_waiting`)}</p>}
-            {!pending && result && (
-                <p className="text-sm text-foreground">{t(`${RESULT_PREFIX}${result.key}`, result.values)}</p>
-            )}
+            {!pending && results.map(({ key, values }) => (
+                <p key={key} className="text-sm text-foreground">{t(`${RESULT_PREFIX}${key}`, values)}</p>
+            ))}
         </div>
     );
 }

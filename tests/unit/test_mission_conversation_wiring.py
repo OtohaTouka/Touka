@@ -397,6 +397,8 @@ async def test_the_review_round_reads_and_writes_the_same_board() -> None:
         critic_model=None,
         producer_model=None,
         review_depth=99,  # 深度超出：只記一筆就結束
+        still_attended=lambda: False,
+        mode=lambda: "Manual",
         target_agent_id="DispatchAgent",
         conversation="c1",
     )
@@ -428,6 +430,8 @@ async def test_a_real_review_round_records_on_this_conversations_board(
         critic_model=None,
         producer_model=None,
         review_depth=99,  # 深度超出：只記一筆就結束
+        still_attended=lambda: False,
+        mode=lambda: "Manual",
         conversation="c1",
     )
     assert outcome.review_status == "BLOCKED_FOR_HUMAN"

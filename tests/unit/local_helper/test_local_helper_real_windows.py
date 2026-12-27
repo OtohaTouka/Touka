@@ -17,12 +17,16 @@ if sys.platform == "win32":
 
     # 視窗程式會載入 tkinter，CI 的 Linux 上不一定有，不能在收集測試時就載入
     from touka_local import app as app_module
+    from touka_local import watch_panel as watch_panel_module
     from touka_local.app import ApprovalWindow, MainWindow, OpenRequestWindow, _setup_display
+    from touka_local.run_window import RunRequestWindow
 
 import base64
 import logging
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import PureWindowsPath
 from types import SimpleNamespace
@@ -32,13 +36,23 @@ from test_local_helper_update_desk import Desk
 from touka_local import grants as grants_module
 from touka_local import settings as settings_module
 from touka_local import tray as tray_module
+from touka_local import winapi as winapi_module
 from touka_local.approval import ApprovalGate, PendingApproval
 from touka_local.cage_folder import new_cage_name
-from touka_local.cages import CLOSING, MAKING, SPENT, Cage, OpenStopped
+from touka_local.cage_watch import (
+    GONE,
+    NEW,
+    WORD_FILLING,
+    WORD_NEW,
+    WORD_STOPPED,
+    WORD_TIDYING,
+    Finding,
+)
+from touka_local.cages import CLOSING, MAKING, READY, SPENT, Cage, OpenStopped
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations
-from touka_local.executable_scan import scan_folder
+from touka_local.executable_scan import AutoRunItem, scan_folder
 from touka_local.fsops import RealFs
 from touka_local.grants import LIST_BROKEN, LIST_UNREADABLE, Environment, Grant, GrantBook
 from touka_local.lease import (
@@ -51,10 +65,27 @@ from touka_local.lease import (
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE, checking
 from touka_local.operations import ApplyLimits, Operations, Plan, PlanItem
 from touka_local.presence import REASON_TOUKA_FOLDER, AttentionTracker
+from touka_local.protocol import RUN_FIELDS, Decision, Job
 from touka_local.rollback import VersionBook
-from touka_local.run_until import RunUntil
-from touka_local.service import CLOSE_BLOCKED, CLOSE_WAIT, STATE_UNPAIRED, HelperService
+from touka_local.run_request import (
+    RUN_ASKING,
+    RUN_NOT_TOLD,
+    RUN_STARTED,
+    WHY_SWITCH,
+    RunRequest,
+)
+from touka_local.run_text import run_notice_text
+from touka_local.run_until import RunUntil, RunWindow
+from touka_local.runs import Running
+from touka_local.service import (
+    CLOSE_BLOCKED,
+    CLOSE_NOW,
+    CLOSE_WAIT,
+    STATE_UNPAIRED,
+    HelperService,
+)
 from touka_local.settings import ModeSwitches, Settings, load_settings
+from touka_local.starter_python import PYTHON_FOLDER, Starter
 from touka_local.touka_folder import (
     FOLDER_OPEN,
     FOLDER_UNCHECKED,
@@ -72,11 +103,17 @@ from touka_local.view import (
     LEASE_REVOKE_PENDING_NOTICE,
     LEASE_STOPPED_TEXT,
     QUIT_LABEL,
+    STARTER_ASK,
+    STARTER_LEAVING,
+    STARTER_THERE,
+    STARTER_TIDYING,
     TRAY_TITLE,
     close_hint_text,
     connection_text,
     lease_close_warning,
     lease_revoke_pending_text,
+    starter_left_text,
+    starter_progress_text,
     tray_notice,
     tray_tooltip,
 )
@@ -86,6 +123,7 @@ from touka_local.winapi import (
     consume_show_event,
     create_show_event,
     drive_type,
+    drives_without_permissions,
     environment_names,
     expand_environment,
     file_access,
@@ -615,6 +653,57 @@ class _Cages:
         return "venv\\a\u200b.py"
 
 
+class _Watch:
+    """代替 ``CageWatch``：什麼時候看、怎麼比在 test_local_helper_cage_watch.py。"""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str]] = []
+        self.words: dict[str, str] = {}
+        self.stops: dict[str, tuple[str, str]] = {}
+        self.findings: list[Finding] = []
+        self.accepted: list[Finding] = []
+        self.asked_why: list[str] = []
+        self.answer: bool | Exception = True
+        self.ticks = 0
+        self.mark = False
+
+    def tick(self) -> list[tuple[str, str]]:
+        self.ticks += 1
+        events, self.events = self.events, []
+        return events
+
+    def wants_you(self) -> bool:
+        return self.mark
+
+    def word(self, path: str) -> str | None:
+        return self.words.get(path)
+
+    def why_stopped(self, path: str) -> tuple[str, str] | None:
+        self.asked_why.append(path)
+        return self.stops.get(path)
+
+    def finding(self, path: str) -> Finding | None:
+        return next((one for one in self.findings if one.cage.path == path), None)
+
+    def accept(self, finding: Finding) -> bool:
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        self.accepted.append(finding)
+        self.findings.remove(finding)
+        return self.answer
+
+
+class _Drives:
+    def __init__(self) -> None:
+        self.found: list[str] = []
+        self.leased: list[bool] = []
+
+    def tick(self, *, leased: bool) -> list[str]:
+        self.leased.append(leased)
+        found, self.found = self.found, []
+        return found
+
+
 def _build_main_window(
     real,
     tmp_path: Path,
@@ -671,6 +760,8 @@ def _build_main_window(
         folder_watch=FolderWatch(
             look=look, mounts=book.mount_roots, clock=clock, spawn=lambda work: work()
         ),
+        watch=_Watch(),
+        drives=_Drives(),
         updates=update_desk,
     )
     return window, switches, tmp_path / "helper", requests
@@ -993,13 +1084,13 @@ def test_quitting_still_asks_first(shown_window, monkeypatch) -> None:
     window, _requests = shown_window
     asked: list[str] = []
 
-    def answer(title: str, _text: str, **_kwargs: object) -> bool:
-        asked.append(title)
+    def answer(_title: str, text: str, **_kwargs: object) -> bool:
+        asked.append(text)
         return False
 
     monkeypatch.setattr(app_module.messagebox, "askokcancel", answer)
     window._quit_button.invoke()
-    assert asked
+    assert ["正在跑的程式也會全部停掉" in text for text in asked] == [True]
     assert window._root.winfo_exists()
 
 
@@ -1021,10 +1112,146 @@ def test_every_round_says_that_stop_can_still_be_pressed(main_window) -> None:
     window, _switches, _helper = main_window
     said: list[bool] = []
     window._service._runs = SimpleNamespace(
-        window_alive=lambda: said.append(True), count=lambda: 0, unclean=list
+        window_alive=lambda: said.append(True), running=list, unclean=list
     )
     window._tick()
     assert said == [True]
+
+
+def test_the_main_window_lists_what_is_running_and_stops_the_one_pressed(main_window) -> None:
+    window, _switches, _helper = main_window
+    stopped: list[str] = []
+    window._service._runs = SimpleNamespace(
+        window_alive=lambda: None,
+        running=lambda: [Running("r1", "python a.py", "D:\\AI", 5, stopping=False)],
+        unclean=list,
+        stop_one=lambda *, run: stopped.append(run),
+    )
+    window._refresh()
+    slot = window._programs_panel.slots[0]
+    assert "python a.py" in slot.label.cget("text")
+    slot.button.invoke()
+    assert stopped == ["r1"]
+
+
+def _run_waits(window) -> RunRequest:
+    """一個要人按的指令在等。"""
+    request = RunRequest(
+        job=Job(id="r1", action="run", args={}, requester="", decide_within=540.0),
+        args={**dict.fromkeys(RUN_FIELDS, ""), "command": "python a.py", "folder": "AI"},
+        decision=Decision(nonce="n", digest="d", shown="", decided_by="yolo", signature="s"),
+        why=WHY_SWITCH,
+        place="D:\\AI",
+        window=RunWindow(allowed=True, stops=0, going=True, cuts=0),
+        stops=0,
+        cage="c",
+        cage_number=1,
+    )
+    window._gate.offer("r1", request, 540)
+    return request
+
+
+def test_a_command_gets_its_own_window_and_button(main_window, monkeypatch) -> None:
+    window, _switches, _helper = main_window
+    pressed: list[tuple[str, str]] = []
+    monkeypatch.setattr(window._service, "approve_run", lambda *args: pressed.append(args))
+    request = _run_waits(window)
+    window._sync_approval()
+    shown = window._approval
+    assert isinstance(shown, RunRequestWindow)
+    shown.approve.configure(state="normal")
+    for _round in range(3):
+        window._sync_approval()
+    assert pressed == []
+    shown.approve.invoke()
+    assert pressed == [("r1", request.digest)]
+    window._gate.reject("r1")
+    window._sync_approval()
+    assert window._approval is None
+    assert not shown.window.winfo_exists()
+
+
+def test_the_same_job_again_gets_a_new_window(main_window) -> None:
+    """編號、內容都一樣也是另一件：留著舊的話，「核准」已經可以按，按了會再跑一次（DEV-B）。"""
+    window, _switches, _helper = main_window
+    _run_waits(window)
+    window._sync_approval()
+    old = window._approval
+    old.approve.configure(state="normal")
+    # 一按核准，關卡就空了；主視窗下一輪之前，同一件又來
+    window._gate._pending = None
+    _run_waits(window)
+    window._sync_approval()
+    assert window._approval is not old
+    assert not old.window.winfo_exists()
+    assert str(window._approval.approve.cget("state")) == "disabled"
+
+
+def test_a_press_that_has_to_wait_says_so_and_keeps_the_window(main_window) -> None:
+    window, _switches, _helper = main_window
+    _run_waits(window)
+    window._sync_approval()
+    window._service._run_jobs.gone = lambda _request: None
+    window._approval.approve.configure(state="normal")
+    window._approval.approve.invoke()
+    assert "等一下再按" in window._notice.cget("text")
+    assert "等一下再按" in window._approval.hint.cget("text")
+    window._sync_approval()
+    assert window._approval is not None
+
+
+def test_what_became_of_a_command_is_said_and_only_bad_news_is_notified(main_window) -> None:
+    window, _switches, _helper = main_window
+    before = len(window._tray.notices)
+    for kind, loud in (
+        (RUN_ASKING, 0),
+        (RUN_STARTED, 0),
+        ("run_stopped", 1),
+        (RUN_NOT_TOLD, 2),
+        ("run_no_answer", 3),
+    ):
+        window._service.run_notices.append((kind, "AI"))
+        window._refresh_runs()
+        assert window._notice.cget("text") == run_notice_text(kind, "AI")
+        assert len(window._tray.notices) - before == loud
+    assert not window._service.run_notices
+
+
+def test_one_button_resumes_both_kinds(main_window) -> None:
+    window, _switches, _helper = main_window
+    for pause in (window._service._open_pause, window._service._ask_pause):
+        for _ in range(3):
+            pause.missed(time.monotonic())
+    window._refresh_open_requests()
+    text = window._pause_label.cget("text")
+    assert "開放請求" in text
+    assert "照模式核准的照做" in text
+    assert window._resume.winfo_manager() == "pack"
+    window._resume.invoke()
+    assert window._pause_label.cget("text") == ""
+    assert window._service.asks_paused_until is None
+    assert window._resume.winfo_manager() == ""
+
+
+def test_the_stop_buttons_are_never_pushed_out(shown_window, monkeypatch) -> None:
+    """提醒全部都在、四個程式都在跑：每一個「停止」都還按得到。"""
+    window, _requests = shown_window
+    for name in ("open_paused_until", "asks_paused_until"):
+        later = property(lambda _self: time.monotonic() + 300)
+        monkeypatch.setattr(HelperService, name, later)
+    window._service.state = "touka_older"
+    running = [
+        Running(f"r{n}", "python a.py " * 9, "D:\\AI\\" + "x" * 90, 5, stopping=False)
+        for n in range(4)
+    ]
+    monkeypatch.setattr(window._service, "running_programs", lambda: running)
+    monkeypatch.setattr(window._programs_panel, "_programs", lambda: running)
+    window._refresh()
+    window._root.update()
+    bottom = window._root.winfo_rooty() + window._root.winfo_height()
+    for slot in window._programs_panel.slots:
+        assert slot.button.winfo_ismapped()
+        assert slot.button.winfo_rooty() + slot.button.winfo_height() <= bottom
 
 
 def test_the_switch_is_saved_when_ticked(main_window) -> None:
@@ -1367,8 +1594,48 @@ def test_stopping_everything_stops_the_programs_before_anything_else(
 def test_no_new_lease_while_something_is_not_stopped(main_window, monkeypatch) -> None:
     window, _switches, _helper = main_window
     assert window._look_before_a_lease() is None
-    monkeypatch.setattr(window._service, "programs", lambda: (0, [("D:\\AI", ())]))
+    monkeypatch.setattr(window._service, "not_stopped", lambda: [("D:\\AI", ())])
     assert window._look_before_a_lease() == "run_not_stopped"
+
+
+@pytest.mark.parametrize("reader", ["load_settings", "ModeSwitches"])
+def test_files_that_stay_in_use_do_not_open_the_helper(monkeypatch, tmp_path, reader: str) -> None:
+    """當成沒有配對開下去的話，租約會被結束，人還去重新配對。"""
+    said: list[str] = []
+
+    def in_use(_file: Path) -> None:
+        raise PermissionError(13, "in use", str(tmp_path / "the-file"))
+
+    monkeypatch.setattr(app_module.winapi, "acquire_single_instance", lambda: True)
+    monkeypatch.setattr(app_module.winapi, "create_show_event", lambda: None)
+    monkeypatch.setattr(app_module, "load_settings", lambda _file: Settings())
+    monkeypatch.setattr(
+        app_module, "load_environment", lambda *_given: SimpleNamespace(helper_dir=str(tmp_path))
+    )
+    monkeypatch.setattr(app_module, reader, in_use)
+    monkeypatch.setattr(app_module.messagebox, "showerror", lambda _title, text: said.append(text))
+    assert app_module.main() == 1
+    (text,) = said
+    assert "「the-file」" in text
+    # 訊息開著時再開一次，第二個只會安靜結束
+    assert "先關掉這個訊息，再打開一次" in text
+
+
+def test_a_file_another_program_really_holds_is_waited_for(tmp_path: Path) -> None:
+    """真的不分享地打開它，像掃描中的防毒：放開就讀得到，不會變成沒有配對。"""
+    settings_module.save_settings(tmp_path / "settings.json", Settings(token="t"))
+    settings_module.save_decision_key(tmp_path / "decision_key", b"k" * 32)
+    held = [
+        _winapi.CreateFile(str(tmp_path / name), 0x80000000, 0, _winapi.NULL, 3, 0, _winapi.NULL)
+        for name in ("settings.json", "decision_key")
+    ]
+    with pytest.raises(PermissionError):
+        (tmp_path / "settings.json").read_bytes()
+    letting_go = threading.Timer(0.5, lambda: [_winapi.CloseHandle(one) for one in held])
+    letting_go.start()
+    assert load_settings(tmp_path / "settings.json").token == "t"
+    assert ModeSwitches(tmp_path).decision_key() == b"k" * 32
+    letting_go.join()
 
 
 def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypatch) -> None:
@@ -1381,6 +1648,7 @@ def test_stopping_everything_ends_the_lease_and_the_batch(main_window, monkeypat
     assert window._lease.status() is None
     assert stops == [True]
     assert window._notice.cget("text") == LEASE_STOPPED_TEXT
+    assert "已經叫" in LEASE_STOPPED_TEXT, "這時候還不知道停乾淨了沒"
     assert (TRAY_TITLE, LEASE_STOPPED_TEXT) in window._tray.notices
 
 
@@ -1506,6 +1774,36 @@ def test_variables_are_expanded_and_missing_ones_are_left_as_is() -> None:
     assert windows.is_absolute()
     assert windows.name.casefold() == "windows"
     assert expand_environment("%TOUKA_NO_SUCH_VARIABLE%") == "%TOUKA_NO_SUCH_VARIABLE%"
+
+
+def test_drives_that_keep_no_permissions_are_found(monkeypatch) -> None:
+    kinds = {
+        "C:\\": "fixed",
+        "D:\\": "cdrom",
+        "E:\\": "removable",
+        "F:\\": "removable",
+        "N:\\": "remote",
+    }
+    asked: list[str] = []
+
+    def keeps(drive: str) -> bool:
+        asked.append(drive)
+        if drive == "F:\\":
+            # 空的讀卡機
+            raise OSError(21, drive)
+        return drive == "C:\\"
+
+    monkeypatch.setattr(winapi_module.os, "listdrives", lambda: list(kinds))
+    monkeypatch.setattr(winapi_module, "drive_type", kinds.get)
+    monkeypatch.setattr(winapi_module, "keeps_permissions", keeps)
+    assert drives_without_permissions() == ["E:\\"]
+    assert asked == ["C:\\", "E:\\", "F:\\"]
+
+
+def test_the_system_drive_of_this_computer_keeps_permissions() -> None:
+    assert PureWindowsPath(expand_environment("%WINDIR%")).anchor not in (
+        drives_without_permissions()
+    )
 
 
 def test_the_real_location_follows_a_junction(tmp_path: Path) -> None:
@@ -1673,6 +1971,165 @@ def test_cancelling_waits_so_it_can_say_how_much_changed(opening) -> None:
     assert window._scan_window is None
 
 
+@contextmanager
+def _held(path: str):
+    """代替 ``CageKeeper.held``。"""
+    info = os.lstat(path)
+    yield SimpleNamespace(is_dir=True, tag=0, volume=info.st_dev, file=info.st_ino)
+
+
+def test_a_python_is_offered_only_where_it_can_go(main_window, monkeypatch, tmp_path) -> None:
+    """安裝程式放的那一份才有得放；已經有的不動；正在用的籠子裡不放（ADR-0353 PR 6b）。"""
+    window, _switches, _helper = main_window
+    folder = tmp_path / "Comfy"
+    folder.mkdir()
+    asked: list[str] = []
+    answers = [False, True]
+
+    def ask(_title: str, text: str, **_options: object) -> bool:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(app_module.messagebox, "askyesno", ask)
+    assert window._ask_starter(str(folder)) is None
+    window._cages.held = _held
+    window._own_python = tmp_path / "python"
+    assert window._ask_starter(str(folder)) is None
+    assert isinstance(window._ask_starter(str(folder)), Starter)
+    assert asked == [STARTER_ASK, STARTER_ASK]
+    monkeypatch.setattr(window._grants, "cage_at", lambda _path: "cage")
+    assert window._ask_starter(str(folder)) is None
+    monkeypatch.setattr(window._grants, "cage_at", lambda _path: None)
+    (folder / PYTHON_FOLDER).mkdir()
+    assert window._ask_starter(str(folder)) is None
+    assert str(window._notice["text"]) == STARTER_THERE
+    assert len(asked) == 2
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_the_python_stays_only_if_the_folder_opened(
+    main_window, monkeypatch, tmp_path, opened: bool
+) -> None:
+    window, _switches, _helper = main_window
+    source, folder = tmp_path / "python", tmp_path / "Comfy"
+    for made in (source, folder):
+        made.mkdir()
+    (source / "python.exe").write_bytes(b"MZ")
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    checked: list[object] = []
+
+    def scan(path: str, *, prepare, **options):
+        prepare(path, cancelled=options["cancelled"], progress=options["progress"])
+        return window._grants.scan(path, **options)
+
+    def make(_scan, *, verify, **_options):
+        checked.append(verify(lambda: False))
+        if not opened:
+            raise OpenStopped("cage_failed", "", 0)
+        return Grant("Comfy", str(folder), writable=True, executable=True)
+
+    window._cages.scan, window._cages.open_executable = scan, make
+    starter = Starter(source, _held)
+    window._scan_then(str(folder), executable=True, starter=starter)
+    shown = window._scan_window
+    starter.copying = True
+    shown._poll()
+    assert str(shown._status["text"]) == starter_progress_text(0)
+    works.pop(0)()
+    assert starter.copying is False
+    shown._poll()
+    assert (folder / PYTHON_FOLDER / "python.exe").exists()
+    shown._confirmed()
+    works.pop(0)()
+    shown._poll()
+    if not opened:
+        (folder / PYTHON_FOLDER / "mine.txt").write_bytes(b"mine")
+        shown.close()
+    works.pop(0)()
+    window._refresh_cages()
+    assert checked == [None]
+    assert (folder / PYTHON_FOLDER / "python.exe").exists() is opened
+    assert ("沒有拿乾淨" in str(window._notice["text"])) is not opened
+
+
+@pytest.mark.parametrize("left", [False, True])
+def test_quitting_takes_the_python_away_first(
+    main_window, monkeypatch, tmp_path, left: bool
+) -> None:
+    """人還在看清單就結束小幫手：拿掉它；拿不乾淨就說留在哪裡。"""
+    window, _switches, _helper = main_window
+    source, folder = tmp_path / "python", tmp_path / "Comfy"
+    for made in (source, folder):
+        made.mkdir()
+    (source / "python.exe").write_bytes(b"MZ")
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+
+    def scan(path: str, *, prepare, **options):
+        prepare(path, cancelled=options["cancelled"], progress=options["progress"])
+        return window._grants.scan(path, **options)
+
+    window._cages.scan = scan
+    window._scan_then(str(folder), executable=True, starter=Starter(source, _held))
+    works.pop(0)()
+    if left:
+        (folder / PYTHON_FOLDER / "mine.txt").write_bytes(b"mine")
+    said: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "showwarning", lambda _title, text, **_options: said.append(text)
+    )
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", lambda *_a, **_k: True)
+    monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_NOW)
+    gone: list[bool] = []
+    monkeypatch.setattr(window._root, "destroy", lambda: gone.append(True))
+    window._close()
+    assert gone == [True]
+    assert (folder / PYTHON_FOLDER).exists() is left
+    assert said == ([starter_left_text(str(folder / PYTHON_FOLDER))] if left else [])
+    assert str(window._notice["text"]) == STARTER_LEAVING
+    # 已經收過的不再收、不再說
+    said.clear()
+    window._say("")
+    window._close()
+    assert (said, str(window._notice["text"])) == ([], "")
+
+
+def test_the_last_python_is_tidied_up_before_another_folder(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    """每一條開放的路都等上一份收完；不放 Python 的開放也不會忘掉它（一般複查）。"""
+    window, _switches, _helper = main_window
+    last = Starter(tmp_path / "python", _held)
+    window._starter = last
+    asked: list[str] = []
+    monkeypatch.setattr(window._grants, "check_can_add_executable", asked.append)
+    window._check_then_scan(str(tmp_path))
+    assert (str(window._notice["text"]), asked) == (STARTER_TIDYING, [])
+    window._say("")
+    window._scan_then(str(tmp_path), executable=False)
+    assert (str(window._notice["text"]), window._scan_window) == (STARTER_TIDYING, None)
+    last.take_away()
+    monkeypatch.setattr(app_module, "_spawn", lambda _work: None)
+    window._scan_then(str(tmp_path), executable=False)
+    assert window._scan_window is not None
+    assert window._starter is last
+
+
+def test_a_python_is_still_taken_away_without_a_thread(
+    main_window, monkeypatch, tmp_path
+) -> None:
+    window, _switches, _helper = main_window
+    starter = Starter(tmp_path / "python", _held)
+
+    def no_thread(_work) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(app_module, "_spawn", no_thread)
+    window._scan_closed(starter)
+    assert starter.over is True
+
+
 def test_a_second_close_does_not_wait(opening) -> None:
     """有東西卡住停不下來時，視窗還是關得掉。"""
     window, shown, _works, confirm = opening
@@ -1706,13 +2163,232 @@ def test_one_without_a_cage_has_to_be_opened_again(main_window, monkeypatch) -> 
     window._grant_table.selection_set(running.name)
     window._make_exec()
     assert started == [running.path]
+    # 沒連上 Touka：不說「已經開放」，開放前的檢查會說是為什麼
     monkeypatch.setattr(book, "needs_reopening", lambda _grant: False)
+    monkeypatch.setattr(book, "is_usable", lambda _grant: False)
     window._refresh_grants()
     assert _rows(window)[0][3] == "暫停"
     window._grant_table.selection_set(running.name)
     window._make_exec()
-    assert started == [running.path]
+    assert started == [running.path] * 2
+    monkeypatch.setattr(book, "is_usable", lambda _grant: True)
+    window._make_exec()
+    assert started == [running.path] * 2
     assert "不用再開一次" in str(window._notice["text"])
+
+
+@pytest.mark.parametrize("button", ["_remove", "_toggle"])
+def test_a_folder_that_runs_programs_is_only_removed_after_asking(
+    main_window, monkeypatch, button: str
+) -> None:
+    window, _switches, _helper = main_window
+    book = window._grants
+    running = replace(book.grants()[0], executable=True)
+    monkeypatch.setattr(book, "grants", lambda: [running])
+    removed: list[str] = []
+    monkeypatch.setattr(book, "remove", removed.append)
+    asked: list[str] = []
+    answers = iter([False, True])
+
+    def ask(_title: str, text: str, *, default: str) -> bool:
+        asked.append(text)
+        return default == "no" and next(answers)
+
+    monkeypatch.setattr(app_module.messagebox, "askyesno", ask)
+    for kept in (True, False):
+        window._grant_table.selection_set(running.name)
+        getattr(window, button)()
+        assert removed == ([] if kept else [running.name])
+    said = f"拿掉「{running.name}」的話，靈魂在裡面正在跑的程式會停"
+    assert [said in text for text in asked] == [True, True]
+
+
+# --- 定期檢查的結果（ADR-0353 PR 4e）---
+
+WATCHED = "D:\\AI\\Comfy"
+
+
+def _seen(rel: str, **changes) -> AutoRunItem:
+    return AutoRunItem(rel, "x", **changes)
+
+
+def _finding(*rels: str, hidden: int = 0) -> Finding:
+    cage = Cage("n", WATCHED, 1, 1, READY)
+    return Finding(cage, {NEW: list(map(_seen, rels)), GONE: []}, frozenset(), hidden)
+
+
+@pytest.fixture
+def watched(main_window, monkeypatch):
+    """名單上有一個可以跑程式的資料夾，選著它。"""
+    window, _switches, _helper = main_window
+    grant = Grant("Comfy", WATCHED, writable=True, executable=True)
+    monkeypatch.setattr(window._grants, "grants", lambda: [grant])
+    monkeypatch.setattr(window._grants, "paused_names", lambda: ["Comfy"])
+    # 沒有別的事要提醒：圖示變了就是因為檢查結果
+    monkeypatch.setattr(app_module, "attention_reasons", lambda **_options: frozenset())
+    window._refresh()
+    assert window._tray.updates[-1][1] != ICON_ALERT
+    window._refresh_grants()
+    window._grant_table.selection_set("Comfy")
+    return window, window._watch_panel._watch
+
+
+@pytest.mark.parametrize("shown", ["normal", "iconic", "withdrawn"])
+def test_something_to_look_at_is_said_once_wherever_the_window_is(watched, shown) -> None:
+    window, watch = watched
+    window._root.state(shown)
+    window._tray.notices.clear()
+    watch.words[WATCHED] = WORD_NEW
+    watch.mark = True
+    watch.events = [(WORD_NEW, "Comfy")]
+    before = window._root.state()
+    window._refresh()
+    (notice,) = window._tray.notices
+    assert "「Comfy」有新東西要你看" in notice[1]
+    assert notice[1] == str(window._notice["text"])
+    # 那一列馬上變，選的還是它；圖示有記號，但不叫出主視窗
+    assert _rows(window)[0][3] == "有新東西要看"
+    assert window._selected(window._grant_table) == "Comfy"
+    assert window._tray.updates[-1][1] == ICON_ALERT
+    assert window._root.state() == before
+    window._refresh()
+    assert len(window._tray.notices) == 1
+
+
+def test_quiet_findings_only_change_the_row(watched) -> None:
+    window, watch = watched
+    window._tray.notices.clear()
+    watch.words[WATCHED] = WORD_NEW
+    calm = window._tray.updates[-1][1]
+    window._refresh()
+    window._refresh_grants_status()
+    assert _rows(window)[0][3] == "有新東西要看"
+    assert (window._tray.notices, window._tray.updates[-1][1]) == ([], calm)
+
+
+def test_every_word_has_its_own_text_on_the_row(watched) -> None:
+    window, watch = watched
+    said = []
+    for word in (None, WORD_FILLING, WORD_NEW, WORD_STOPPED, WORD_TIDYING):
+        watch.words = {} if word is None else {WATCHED: word}
+        window._refresh_grants()
+        said.append(_rows(window)[0][3])
+    # 沒有要先寫的才寫原本那幾種；先後在 test_local_helper_cage_watch.py
+    words = ["快放滿了", "有新東西要看", "停用了", "還沒整理完"]
+    assert said == ["暫停", *words]
+
+
+def test_a_drive_without_permissions_is_said(watched) -> None:
+    window, _watch = watched
+    window._tray.notices.clear()
+    window._watch_panel._drives.found = ["E:\\"]
+    window._refresh()
+    assert "E:\\ 記不住權限" in window._tray.notices[0][1]
+    assert window._watch_panel._drives.leased[-1] is False
+
+
+def test_nothing_to_look_at_says_so(watched) -> None:
+    window, _watch = watched
+    for selected in ("Comfy", ""):
+        window._say("")
+        window._grant_table.selection_set(*([selected] if selected else []))
+        window._show_findings()
+        assert "沒有要你看的" in str(window._notice["text"])
+        assert window._watch_panel.shown is None
+
+
+def test_why_it_was_stopped_is_shown(watched, monkeypatch) -> None:
+    window, watch = watched
+    watch.stops[WATCHED] = ("link", "models\u200b")
+    said: list[str] = []
+
+    def show(_title, text, **_options) -> None:
+        said.append(text)
+
+    monkeypatch.setattr(watch_panel_module.messagebox, "showinfo", show)
+    window._show_findings()
+    assert "連結" in said[0]
+    assert "⟦models⍰⟧" in said[0]
+    # 問了原因就算看過：只有按了才問
+    assert watch.asked_why == [WATCHED]
+
+
+def _enabled(shown) -> bool:
+    return str(shown.seen["state"]) == "normal"
+
+
+def _wait_until_it_can_be_pressed(window, shown) -> None:
+    deadline = time.monotonic() + 5
+    while not _enabled(shown) and time.monotonic() < deadline:
+        window._root.update()
+        time.sleep(0.02)
+    assert _enabled(shown)
+
+
+def test_seen_goes_through_one_screen_at_a_time(watched) -> None:
+    window, watch = watched
+    first, second = _finding("a.lnk", hidden=1), _finding("b.lnk")
+    watch.findings = [first, second]
+    window._show_findings()
+    shown = window._watch_panel.shown
+    text = shown.list.get("1.0", "end")
+    assert "⟦a.lnk⟧" in text
+    assert "還有 1 筆" in str(shown.status["text"])
+    # 剛出現時不能按：連點兩下不會把下一批也算進去
+    assert not _enabled(shown)
+    _wait_until_it_can_be_pressed(window, shown)
+    shown.seen.invoke()
+    assert watch.accepted == [first]
+    assert "⟦a.lnk⟧" not in shown.list.get("1.0", "end")
+    assert "⟦b.lnk⟧" in shown.list.get("1.0", "end")
+    assert not _enabled(shown)
+    shown.seen.invoke()
+    assert watch.accepted == [first]
+    _wait_until_it_can_be_pressed(window, shown)
+    shown.seen.invoke()
+    assert watch.accepted == [first, second]
+    assert not shown.window.winfo_exists()
+
+
+@pytest.mark.parametrize("answer", [bool, OSError])
+def test_seen_that_was_not_kept_says_so(watched, answer) -> None:
+    window, watch = watched
+    watch.findings = [_finding("a.lnk")]
+    # 每次做新的：共用的例外丟過之後，會一直拿著那次的視窗
+    watch.answer = answer()
+    window._show_findings()
+    shown = window._watch_panel.shown
+    shown._accept()
+    assert "沒有記下" in str(shown.status["text"])
+    assert shown.window.winfo_exists()
+
+
+def test_closing_the_list_right_away_leaves_no_error_behind(watched) -> None:
+    window, watch = watched
+    watch.findings = [_finding("a.lnk")]
+    window._show_findings()
+    first = window._watch_panel.shown
+    # 再按一次換成最新的；不會留下兩個
+    window._show_findings()
+    assert not first.window.winfo_exists()
+    window._watch_panel.shown.window.destroy()
+    errors: list[object] = []
+    window._root.report_callback_exception = lambda *details: errors.append(details)
+    deadline = time.monotonic() + app_module.APPROVE_DELAY_SECONDS + 0.5
+    while time.monotonic() < deadline:
+        window._root.update()
+        time.sleep(0.02)
+    assert errors == []
+
+
+def test_the_list_opens_while_a_folder_is_being_opened(opening, monkeypatch) -> None:
+    window, shown, _works, _confirm = opening
+    watch = window._watch_panel._watch
+    watch.findings = [_finding("a.lnk")]
+    window._watch_panel.show(WATCHED)
+    assert window._scan_window is shown
+    assert window._watch_panel.shown.window.winfo_exists()
+    window._watch_panel.shown.window.destroy()
 
 
 def _with_cages(window, *cages: Cage) -> None:

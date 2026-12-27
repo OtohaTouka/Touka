@@ -151,8 +151,9 @@ class SavedResult(PersistenceModel):
 class SkippedResult(PersistenceModel):
     """刻意不寫，不得表示成已保存。
 
-    generation_failed：基底與 scope 都驗過之後模型失敗，後端沒寫這一輪的回覆（ADR-0231 決定 2）。
-    生成中工具改過這段對話（例如啟用技能）時版本已不同，畫面以原版本存會被擋下。
+    generation_failed：基底與 scope 都驗過之後模型失敗，後端想存失敗那則，但版本已經對不上，沒寫
+    （ADR-0364 修訂 ADR-0231 決定 2）；畫面以原版本存一次。生成中工具改過這段對話（例如啟用技能）
+    時就是這種，畫面以原版本存也會被擋下。
     """
 
     status: Literal["skipped"]
@@ -185,6 +186,21 @@ class SessionSaveResponse(PersistenceModel):
     status: Literal["success"] = "success"
     session_id: str = Field(min_length=1)
     persistence: SaveResult
+
+
+class ContinueTurnRequest(PersistenceModel):
+    """按「繼續」：只帶基底；不收文字、模式或其他欄位（``extra=forbid``）."""
+
+    revision: str = Field(min_length=1)
+    interrupted_node_id: str = Field(min_length=1)
+
+
+class ContinueTurnResponse(PersistenceModel):
+    """伺服器接好的提示那則；畫面再讀一次存檔，沿用這則開始一般的網頁串流."""
+
+    session_id: str = Field(min_length=1)
+    user_parent_id: str = Field(min_length=1)
+    persistence: SavedResult
 
 
 class StreamCoordinates(PersistenceModel):
@@ -220,6 +236,11 @@ class BufferedStreamState(PersistenceModel):
     started_at: float
     started: StreamStartedEvent | None = None
     terminal: StreamTerminalEvent | None = None
+    # 「在場」倒數（ADR-0366）：還有幾秒降級、時鐘記過幾次；沒有時鐘的串流不帶
+    lapse_in_seconds: float | None = None
+    presence_touch: int | None = None
+    # 伺服器現在的時間（毫秒 epoch）：重播的倒數據此扣掉兩邊時鐘的差（ADR-0373）
+    server_now_ms: int | None = None
 
 
 class SessionStreamStateResponse(PersistenceModel):

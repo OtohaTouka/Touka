@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import functools
 import json
@@ -24,9 +25,11 @@ from src.services.dispatchers.utils import strip_redundant_labels
 from src.services.group_router import make_alias_resolver, parse_group_roster
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
+from src.services.project_rules_context import PROJECT_RULES_KEY
 from src.services.prompt_blocks import IDE_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
+from src.services.turn_spend import turn_spend
 from src.utils.ask_user_stop import UNANSWERED_KEY
 from src.utils.brain_persistence import get_active_brain, record_working_brain
 from src.utils.group_member_view import (
@@ -39,9 +42,10 @@ from src.utils.group_member_view import (
     member_messages,
     neutralize_system_markers,
 )
+from src.utils.local_bridge_gate import LOCAL_TALK_KEY, LOCAL_TURN_KEY
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import SENT_STATE_KEY
-from src.utils.progress_events import group_event
+from src.utils.progress_events import TURN_SPEND_CAP, group_event
 from src.utils.sns_reach import sns_may_reach
 from src.utils.time_utils import get_current_epoch
 
@@ -118,6 +122,7 @@ async def dispatch_group_stream(
     context: PipelineContext,
 ) -> AsyncGenerator[str]:
     """Multi-agent group chat dispatcher (members are souls only, ADR-0245)."""
+    turn_spend(context)  # 先開帳：成員複製 ctx 時共用同一本（ADR-0372）
     registry_path = get_config_dir() / "agents_registry.json"
     data = resource_manager.read_json(str(registry_path))
     registry = data if data else {}  # fallback: empty registry (no agents configured)
@@ -262,6 +267,9 @@ async def dispatch_group_stream(
         # 成員的 ctx 看起來和直接跟靈魂聊天一樣：標成群聊，執行器才不讓它用使用者各自授權的 MCP
         nested_ctx[GROUP_MEMBER_FLAG] = True
         nested_ctx[SENT_STATE_KEY] = None  # 人的話是對整個群聊說的，成員不拿來當授權依據
+        # 成員碰不到使用者的電腦：不能跑程式（ADR-0353），也看不到檔案
+        nested_ctx[LOCAL_TURN_KEY] = nested_ctx[LOCAL_TALK_KEY] = None
+        nested_ctx[PROJECT_RULES_KEY] = None  # 專案的 AGENTS.md 不進群聊（ADR-0363 PR 4）
         # 失敗句不混進成員的話：由這裡補給外面，下一位只看到「這一輪出錯」（ADR-0322）
         nested_ctx["caller_sends_failure_text"] = True
 
@@ -277,45 +285,47 @@ async def dispatch_group_stream(
         )
         sns = bool(context.get("sns_source"))
 
-        async for chunk in stream_gen:
-            if chunk.strip() == "data: [DONE]":
-                tail = member.finish(_failure_text(nested_ctx, alias_name, sns=sns))
-                if tail:
-                    yield _text_chunk(tail, native=member.native)
-                yield chunk
-                continue
+        # 這一輪被系統結束時外面關掉的是這一層：成員的生成也要馬上關（ADR-0372）
+        async with contextlib.aclosing(stream_gen):
+            async for chunk in stream_gen:
+                if chunk.strip() == "data: [DONE]":
+                    tail = member.finish(_failure_text(nested_ctx, alias_name, sns=sns))
+                    if tail:
+                        yield _text_chunk(tail, native=member.native)
+                    yield chunk
+                    continue
 
-            if chunk.startswith("data: "):
-                try:
-                    data = json.loads(chunk[6:])
-                    text_delta, is_tool_call = _delta_of(data)
+                if chunk.startswith("data: "):
+                    try:
+                        data = json.loads(chunk[6:])
+                        text_delta, is_tool_call = _delta_of(data)
 
-                    if not text_delta and not is_tool_call:
-                        yield chunk
-                        continue
+                        if not text_delta and not is_tool_call:
+                            yield chunk
+                            continue
 
-                    member.native = "choices" not in data
-                    if is_tool_call:
-                        released = member.before_tool_call()
-                        if released:
+                        member.native = "choices" not in data
+                        if is_tool_call:
+                            released = member.before_tool_call()
+                            if released:
+                                yield _text_chunk(released, native=member.native)
+                            member.full += text_delta
+                            yield chunk
+                            continue
+
+                        released = member.text(text_delta)
+                        if released == text_delta:
+                            yield chunk  # 沒有留字也沒有改字：原樣轉送（保留片段的其他欄位）
+                        elif released:
                             yield _text_chunk(released, native=member.native)
-                        member.full += text_delta
-                        yield chunk
+                        continue
+                    except Exception:
+                        if member.started:
+                            yield chunk
                         continue
 
-                    released = member.text(text_delta)
-                    if released == text_delta:
-                        yield chunk  # 沒有留字也沒有改字：原樣轉送（保留片段的其他欄位）
-                    elif released:
-                        yield _text_chunk(released, native=member.native)
-                    continue
-                except Exception:
-                    if member.started:
-                        yield chunk
-                    continue
-
-            if member.started or not chunk.startswith("data: "):
-                yield chunk
+                if member.started or not chunk.startswith("data: "):
+                    yield chunk
 
         tail = member.finish(_failure_text(nested_ctx, alias_name, sns=sns))
         if tail:
@@ -325,8 +335,9 @@ async def dispatch_group_stream(
         if not nested_ctx.get("model_failed"):
             note_group_member_spoke(context, target_identity)
 
-        # 這位成員問的問題沒等到回答：整輪停下，下一位成員不再呼叫模型（ADR-0308）
-        if nested_ctx.get(UNANSWERED_KEY):
+        # 這位成員問的問題沒等到回答，或這一輪花到上限：整輪停下，下一位成員不再呼叫模型
+        #（ADR-0308、ADR-0372）
+        if nested_ctx.get(UNANSWERED_KEY) or nested_ctx.get("model_error_type") == TURN_SPEND_CAP:
             record_working_brain(target_identity, brain_model)  # 這位的模型呼叫是成功的
             break
 

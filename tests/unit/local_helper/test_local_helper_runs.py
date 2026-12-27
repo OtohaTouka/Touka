@@ -11,13 +11,19 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.models.local_bridge import LocalRunEnded, LocalRunSeen
 from touka_local import runs as runs_module
 from touka_local.cage_launch import Launched, Order, Started
 from touka_local.cage_sweep import Swept
 from touka_local.errors import Refused
+from touka_local.protocol import (
+    MAX_REPORTED_COMMAND_CHARS,
+    RUN_ENDED_FIELDS,
+    RUN_SEEN_FIELDS,
+)
 from touka_local.run_records import CAGE_RUNS_FILE, RUNS_FOLDER, CageRuns, RunLog
-from touka_local.run_until import RunUntil
-from touka_local.runs import Approved, Runs, RunTools
+from touka_local.run_until import HOLD_SECONDS, RunUntil
+from touka_local.runs import Approved, Running, Runs, RunTools
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -212,7 +218,17 @@ class World:
             command="python -V",
             given="1\n",
             deadline=self.clock() + 60,
-            details={"command": "python -V"},
+            details={
+                "job": f"job-{self.made}",
+                "subfolder": "out/one",
+                "command": "python -V",
+                "input": "secret words",
+                "decided_by": "auto_review",
+                "soul": "soul",
+                "conversation": "c-1",
+            },
+            name="ComfyUI",
+            pairing="fp-1",
         )
         return replace(made, **changes)
 
@@ -286,6 +302,142 @@ def test_a_program_runs_and_everything_is_put_away(world: World) -> None:
     assert world.windows.open == {}
     assert world.windows.desks[-1] == set()
     assert world.windows.ended == []
+
+
+def test_the_window_can_list_what_is_running(world: World) -> None:
+    first = world.start(command="python a.py", place="D:\\AI\\x")
+    world.clock.now += 65
+    world.runs.watch_once()
+    second = world.start(TWO)
+    world.runs.stop_one(run=second)
+    assert world.runs.running() == [
+        Running(first, "python a.py", "D:\\AI\\x", 65, stopping=False),
+        Running(second, "python -V", FOLDER, 0, stopping=True),
+    ]
+    world.step()
+    assert [one.id for one in world.runs.running()] == [first]
+
+
+# --- 告訴 Touka 的（ADR-0353 PR 7a） ---
+
+
+def _ended(world: World, code: int = 0, **changes: Any) -> str:
+    run = world.start(**changes)
+    world.job(run).alive.clear()
+    world.job(run).code = code
+    world.step()
+    world.runs.settle_once()
+    return run
+
+
+def test_touka_is_told_what_runs_and_what_ended(world: World) -> None:
+    ended = _ended(world, 3221225477)
+    world.clock.now += 40
+    world.runs.watch_once()
+    began = world.clock.now
+    run = world.start()
+    world.clock.now += 2.9
+    running, recent = world.runs.told_to("fp-1")
+    same = {
+        "soul": "soul",
+        "conversation": "c-1",
+        "decided_by": "auto_review",
+        "folder": "ComfyUI",
+        "subfolder": "out/one",
+        "command": "python -V",
+    }
+    going = {"stopping": False, "starting": False}
+    assert running == [{"job": "job-2", "run": run, **same, "seconds": 2, **going}]
+    assert set(running[0]) == RUN_SEEN_FIELDS
+    (old,) = recent
+    assert set(old) == RUN_ENDED_FIELDS
+    LocalRunSeen.model_validate(running[0])
+    LocalRunEnded.model_validate(old)
+    assert (old["run"], old["code"], old["why"]) == (ended, 3221225477, "ended")
+    assert 40 <= old["ended_seconds_ago"] <= world.clock.now - began + 41
+    assert old["seconds"] == 0, "跑了多久算到結束為止"
+    world.runs.stop_one(run=run)
+    assert world.runs.told_to("fp-1")[0][0]["stopping"] is True
+
+
+def test_one_that_has_not_started_is_told_as_such(world: World, monkeypatch: Any) -> None:
+    """在等同一個資料夾的上一個收乾淨：列得出來、停得掉，但不能說已經在跑。"""
+    seen: list[tuple[bool, bool]] = []
+    create = world.windows.create
+
+    def look(*given: Any) -> Any:
+        ((told,), _done) = world.runs.told_to("fp-1")
+        seen.append((world.runs.running()[0].starting, told["starting"]))
+        return create(*given) if given else None
+
+    monkeypatch.setattr(world.windows, "create", look)
+    world.start()
+    look()
+    assert seen == [(True, True), (False, False)]
+
+
+def test_one_that_could_not_start_never_says_it_ran(world: World, monkeypatch: Any) -> None:
+    """沒開成、還在收尾的那一下也不說「跑了幾秒」。"""
+
+    def full(*_given: Any) -> None:
+        raise OSError(28, "disk full")
+
+    monkeypatch.setattr(world.windows, "create", full)
+    with pytest.raises(Refused):
+        world.start()
+    ((told,), _done) = world.runs.told_to("fp-1")
+    assert (world.runs.running()[0].starting, told["starting"]) == (True, True)
+
+
+def test_only_the_last_ones_are_told_and_the_newest_comes_first(world: World) -> None:
+    done = [_ended(world) for _ in range(12)]
+    assert [one["run"] for one in world.runs.told_to("fp-1")[1]] == done[:1:-1]
+
+
+def test_another_pairing_is_told_nothing(world: World) -> None:
+    """換了配對的 Touka 看不到上一個人跑過什麼，正在停的也一樣；換回來的看得到。"""
+    _ended(world)
+    world.start()
+    world.runs.stop_all()
+    assert world.runs.told_to("fp-2") == ([], [])
+    running, recent = world.runs.told_to("fp-1")
+    assert (len(running), len(recent)) == (1, 1)
+
+
+def test_a_program_of_an_unknown_pairing_is_told_to_nobody(world: World) -> None:
+    world.start(pairing="")
+    assert world.runs.told_to("fp-1") == ([], [])
+
+
+def test_a_long_command_is_cut_only_after_what_touka_reads(world: World) -> None:
+    """Touka 要看得出「後面還有」才遮得掉切到一半的金鑰，所以多送一個字。"""
+    world.start(command="x" * 4500)
+    ((told,), _recent) = world.runs.told_to("fp-1")
+    assert told["command"] == "x" * MAX_REPORTED_COMMAND_CHARS
+    assert MAX_REPORTED_COMMAND_CHARS == 4001
+
+
+def test_what_never_began_is_not_told(world: World) -> None:
+    world.windows.during = world.runs.stop_all
+    assert _refused(world.start) == "run_stopped"
+    world.step()
+    assert world.runs.told_to("fp-1") == ([], [])
+
+
+def test_why_nothing_new_may_start_has_a_code(world: World) -> None:
+    world.runs.check_new()
+    for _ in range(4):
+        world.start()
+    assert _refused(world.runs.check_new) == "run_too_many"
+
+
+def test_the_check_is_told_what_runs_and_how_many_have_ended(world: World) -> None:
+    """定期檢查問的（ADR-0353 PR 4e）：每個籠子各算各的，停掉的也算跑完。"""
+    run = world.start()
+    assert (world.runs.used(ONE), world.runs.used(TWO)) == ((True, 0), (False, 0))
+    world.runs.stop_one(run=run)
+    world.step()
+    assert (world.runs.used(ONE), world.runs.used(TWO)) == ((False, 1), (False, 0))
 
 
 def test_it_is_written_down_before_anything_starts(world: World) -> None:
@@ -365,6 +517,38 @@ def test_either_thread_alone_notices(
     assert world.ends() == [(why, 1)]
 
 
+@pytest.mark.parametrize("who", ["stopper", "follower"])
+def test_a_hold_does_not_stop_what_is_already_running(world: World, who: str) -> None:
+    """Touka 剛重開、資料夾正在重看（PR 4d）：等它連回來；兩分鐘沒恢復才停。"""
+    look = world.runs.watch_once if who == "stopper" else world.step
+    run = world.start()
+    job = world.job(run)
+    world.until.contact.hold()
+    look()
+    assert job.alive
+    assert _refused(world.start) == "run_paused"
+    world.until.contact.allow_for(600)
+    look()
+    assert job.alive
+    world.until.folder.hold()
+    world.clock.now += HOLD_SECONDS
+    look()
+    assert job.alive == set()
+    world.step()
+    assert ("paused", 1) in world.ends()
+
+
+def test_a_hold_that_is_already_over_still_stops_one_about_to_start(world: World) -> None:
+    """還沒恢復執行的照舊嚴格：核對與恢復之間暫停過又好了，也不跑。"""
+
+    def blink() -> None:
+        world.until.contact.hold()
+        world.until.contact.allow_for(600)
+
+    world.windows.during = blink
+    assert _refused(world.start) == "run_paused"
+
+
 def test_the_first_reason_is_the_one_that_is_told(world: World) -> None:
     world.start()
     world.until.cages.withdraw([ONE])
@@ -401,16 +585,18 @@ def test_it_is_ended_again_until_nothing_is_left(world: World) -> None:
 
 def test_one_run_is_stopped_by_either_number(world: World) -> None:
     first, second = world.start(), world.start()
-    assert world.runs.stop_one(run=first)
+    assert world.runs.stop_one(run=first) == "stopped"
+    # 還沒收完，Touka 也叫停：先來的算
+    assert world.runs.stop_one(run=first, why="withdrawn") == "stopped"
     assert world.job(first).alive == set()
     assert world.job(second).alive
-    assert world.runs.stop_one(job="job-2", why="withdrawn")
+    assert world.runs.stop_one(job="job-2", why="withdrawn") == "withdrawn"
     assert world.job(second).alive == set()
     world.step()
     assert world.ends() == [("stopped", 1), ("withdrawn", 1)]
     for run in (first, "nothing", ""):
-        assert not world.runs.stop_one(run=run)
-    assert not world.runs.stop_one()
+        assert world.runs.stop_one(run=run) is None
+    assert world.runs.stop_one() is None
 
 
 def test_not_being_looked_at_for_too_long_stops_it(world: World) -> None:
@@ -479,6 +665,42 @@ def test_using_up_the_windows_of_the_session_stops_it(world: World) -> None:
     world.windows.objects = 8_000
     world.tick()
     world.start()
+
+
+def test_not_knowing_the_windows_of_the_session_for_long_stops_it(world: World) -> None:
+    """快用完的時候可能剛好問不到：一兩次不算，問不到 10 秒就當成太多。"""
+    run = world.start()
+    job = world.job(run)
+    world.windows.objects = -1
+    for _ in range(10):
+        world.tick()
+        assert job.alive
+    world.tick()
+    world.tick()
+    assert job.alive == set()
+    world.step()
+    assert world.ends() == [("crowded", 1)]
+    assert _refused(world.start) == "run_crowded"
+    world.step()
+    world.windows.objects = 8_000
+    world.tick()
+    world.start()
+
+
+def test_counting_that_works_never_looks_like_too_many(world: World, monkeypatch: Any) -> None:
+    """跑很久、每次都問得到：問的那一刻也不能是「太多」，跟著程式的那條看到就會停掉它。"""
+    run = world.start()
+    seen: list[bool] = []
+
+    def count() -> int:
+        seen.append(world.runs._crowded)
+        return 8_000
+
+    monkeypatch.setattr(world.windows, "screen_objects", count)
+    for _ in range(15):
+        world.tick()
+    assert (len(seen), any(seen)) == (15, False)
+    assert world.job(run).alive
 
 
 def test_reaching_the_screen_stops_it_at_once(world: World) -> None:

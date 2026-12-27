@@ -13,6 +13,7 @@ from src.models.identity import AgentIdentity
 from src.models.sliding_window import SlidingWindowConfig
 from src.services import mainline_service
 from src.utils import async_db
+from src.utils.session_scope import channel_session_id
 
 from tests.support.session_scope import (
     ADMIN,
@@ -73,6 +74,19 @@ async def test_agent_cannot_clear_or_replace_binding_through_conditional_save(ta
     await seed()
     before = await raw_row()
     result = await cas(agent_id=target)
+    assert await raw_row() == before
+    assert_scope_denied(result)
+
+
+async def test_home_flag_without_owner_is_not_an_ordinary_conversation():
+    # 矛盾的家列（is_home 但沒有家主）不能當普通對話續寫；只能用 raw SQL 造出來
+    await seed()
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET is_home = 1 WHERE id = ?", ("chat",))
+        await db.commit()
+    before = await raw_row()
+    assert before["home_for_agent"] is None
+    result = await cas(identity=A, title="changed")
     assert await raw_row() == before
     assert_scope_denied(result)
 
@@ -223,6 +237,23 @@ async def test_retired_conversation_refuses_ui_save(sid):
     assert_scope_denied(getattr(result, "persistence", result))
 
 
+@pytest.mark.parametrize(
+    "sid",
+    [channel_session_id("heartbeat", A.agent_id), channel_session_id("sns", A.agent_id, "p", "c")],
+    ids=["heartbeat", "sns"],
+)
+async def test_ui_cannot_rebind_existing_internal_channel(sid):
+    # 已存在的內部頻道只有 can_rebind_session 在擋換綁；用 raw SQL 改名避開建立閘
+    await seed()
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE user_sessions SET id = ? WHERE id = ?", (sid, "chat"))
+        await db.commit()
+    before = await raw_row(sid)
+    result = await attempt(ui_save(sid, agent_id=B))
+    assert await raw_row(sid) == before
+    assert_scope_denied(getattr(result, "persistence", result))
+
+
 async def test_human_needs_access_to_both_old_binding_and_new_soul():
     await seed(identity=C)
     async with async_db.get_async_db() as db:
@@ -308,6 +339,15 @@ async def test_human_identity_alone_does_not_authorize_non_ui_rebind():
     result = await cas(identity=HUMAN, agent_id=B)
     assert await raw_row() == before
     assert_scope_denied(result)
+
+
+async def test_human_ui_cannot_clear_binding_to_null():
+    # 人類的 UI 換綁也不能經 NULL 中轉，把對話變成沒有綁定的孤兒列
+    await seed()
+    before = await raw_row()
+    result = await attempt(ui_save(agent_id=None))
+    assert await raw_row() == before
+    assert_scope_denied(getattr(result, "persistence", result))
 
 
 async def test_debugger_ui_request_cannot_use_human_switch_exception():

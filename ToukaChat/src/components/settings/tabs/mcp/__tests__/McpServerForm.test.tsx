@@ -127,6 +127,108 @@ describe('McpServerForm remote 形狀（ADR-0194）', () => {
   });
 });
 
+describe('McpServerForm 圓點金鑰不會跟過去時先提醒（ADR-0361 決定 14 修訂）', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const DOTS = '••••••••';
+  const CONFIG = {
+    local: { command: 'npx', args: ['-y', 'pkg'], env: { API_KEY: DOTS } },
+    remote: { url: 'https://acme.example/mcp', headers: { Authorization: DOTS } },
+    plain: { command: 'npx', args: ['-y', 'pkg'], env: { DEBUG: '1' } },
+  };
+  const HINT = '你改了名稱、網址或連線方式。顯示成圓點的金鑰不會跟過去，請把圓點換成真的值再存。';
+  const hint = () => screen.queryByText(HINT);
+  const fill = (box: number, value: string) =>
+    fireEvent.change(screen.getAllByRole('textbox')[box], { target: { value } });
+  const edit = (key: keyof typeof CONFIG | null) =>
+    render(
+      <McpServerForm mcpConfig={CONFIG} editingMcpKey={key} onSave={vi.fn()} onCancel={vi.fn()} />,
+    );
+
+  it('剛打開、只改指令或參數：不提醒', () => {
+    edit('local');
+    expect(hint()).toBeNull();
+    fill(1, 'uvx');
+    fill(2, '-y, pkg@2');
+    expect(hint()).toBeNull();
+  });
+
+  it('改名稱：提醒；改回來就不見', () => {
+    edit('local');
+    fill(0, 'renamed');
+    expect(hint()).not.toBeNull();
+    fill(0, 'local');
+    expect(hint()).toBeNull();
+  });
+
+  it('換遠端網址：提醒；只差結尾斜線不提醒', () => {
+    edit('remote');
+    fill(1, 'https://acme.example/mcp/');
+    expect(hint()).toBeNull();
+    fill(1, 'https://other.example/mcp');
+    expect(hint()).not.toBeNull();
+  });
+
+  it('換連線方式：提醒；切回來就不見', () => {
+    edit('local');
+    fireEvent.click(screen.getByRole('button', { name: '遠端 (HTTP)' }));
+    expect(hint()).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '本機 (stdio)' }));
+    expect(hint()).toBeNull();
+  });
+
+  it('遠端換本機：標頭本來就不會存，環境變數沒有圓點就不提醒', () => {
+    edit('remote');
+    fireEvent.click(screen.getByRole('button', { name: '本機 (stdio)' }));
+    expect(hint()).toBeNull();
+  });
+
+  it('把圓點換成真的值：提醒不見', () => {
+    edit('local');
+    fill(0, 'renamed');
+    fill(3, '{"API_KEY":"typed-value"}');
+    expect(hint()).toBeNull();
+  });
+
+  it('沒有任何圓點，或是新增：不提醒', () => {
+    const { unmount } = edit('plain');
+    fill(0, 'renamed');
+    expect(hint()).toBeNull();
+    unmount();
+    edit(null);
+    fill(0, 'brand-new');
+    fill(3, `{"K":"${DOTS}"}`);
+    expect(hint()).toBeNull();
+  });
+});
+
+describe('McpServerForm 名稱已經有別台在用', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const CONFIG = { work: { command: 'npx' }, home: { command: 'uvx' } };
+  const TAKEN = '這個名稱已經有另一台 MCP 伺服器在用，請換一個名稱。';
+
+  it.each([['改名', 'work'], ['新增', null]])('%s：說出來、不存，不會蓋掉那一台', (_, key) => {
+    const onSave = vi.fn();
+    render(
+      <McpServerForm mcpConfig={CONFIG} editingMcpKey={key} onSave={onSave} onCancel={vi.fn()} />,
+    );
+    const save = (name: string) => {
+      const [nameBox, command] = screen.getAllByRole('textbox');
+      fireEvent.change(nameBox, { target: { value: name } });
+      fireEvent.change(command, { target: { value: 'npx' } });
+      fireEvent.click(screen.getByRole('button', { name: /完成|手動加入/ }));
+    };
+
+    save('home');
+    expect(toast.error).toHaveBeenCalledWith(TAKEN);
+    expect(mockConfirm).not.toHaveBeenCalled();
+
+    save('unused');
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('McpServerForm 工具治理欄位保全（ADR-0195 軸 A）', () => {
   beforeEach(() => vi.clearAllMocks());
 

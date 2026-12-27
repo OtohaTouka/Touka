@@ -8,12 +8,23 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 from src.utils.auth_mode import normalize_auth_mode
 
 # 降級（記憶模組沒載入）時給模型的一句（ADR-0323 前景-9）；四家轉接器共用
 DEGRADED_NOTE_TEMPLATE = (
     "Memory tools are unavailable this turn{reason}. This does not affect the other tools "
     "in your list; if one fails, its result says so."
+)
+YOLO_CHAIN_RULE = (  # ADR-0379；<approval_context> 與被擋時的建議共用
+    "While the person here is active, plain commands joined by ;, && or || run in the executor as "
+    "they are; after | only tee, tail, head, grep, sort, wc and the like. EXIT_CODE shows only "
+    "the last program, so a failed test before | or ; looks like success: start with "
+    "set -o pipefail, join with &&, and shorten output with tail, not head (head can make a "
+    "good run look failed). Send anything else as separate calls, each from the project folder: "
+    ".venv/bin/python instead of source, code with ; or < in a file. If a part is refused on "
+    "its own too, tell the user what it would do."
 )
 
 
@@ -25,6 +36,8 @@ def build_degraded_note(reason: str) -> str:
 # Context 區塊 tag 名稱（小寫 snake_case，與 breakdown parser 對齊）。
 PERSONA = "persona"
 PROJECT_CONTEXT = "project_context"
+# ADR-0363 PR 4：專案自己的 AGENTS.md；在 project_context 裡面，子資料夾的接在工具結果後
+PROJECT_RULES = "project_rules"
 IDE_CONTEXT = "ide_context"
 MISSION_AWARENESS = "mission_awareness"
 CAPABILITIES = "capabilities"
@@ -39,10 +52,13 @@ HOOK_OUTPUT = "hook_output"  # ADR-0292：管理員設定的 hook 給模型的�
 APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場與核准（有列工具就有）
 DEV_CHANNEL_NOTICE = "dev_channel_notice"  # ADR-0335：有沒看的開發者公告時一行提醒（只有則數）
 ARTIFACT_CHECKS = "artifact_checks"  # ADR-0339：上一則回覆的成品預覽有沒有出錯（網頁送來的資料）
+COMMAND_NOTICES = "command_notices"  # A5：背景指令結束的通知（資料，接在給模型的工具結果後面）
+LOCAL_FOLDERS = "local_folders"  # ADR-0376：這個靈魂能用電腦上的哪些資料夾（名稱是資料，不放路徑）
 
 # 全部已知的 system-prompt 區塊 tag（供 Phase B breakdown parser 列舉）。
 ALL_BLOCK_TAGS: tuple[str, ...] = (
     PERSONA,
+    PROJECT_RULES,  # 用量分解照這個順序切：包在裡面的先切，才不會算進外面那一塊
     PROJECT_CONTEXT,
     IDE_CONTEXT,
     MISSION_AWARENESS,
@@ -58,6 +74,8 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     APPROVAL_CONTEXT,
     DEV_CHANNEL_NOTICE,
     ARTIFACT_CHECKS,
+    COMMAND_NOTICES,
+    LOCAL_FOLDERS,
 )
 
 # 每回合會變動的區塊（P4c 穩定前綴細分用）：只有排在「最早一個波動區塊」**之前**的
@@ -70,9 +88,11 @@ VOLATILE_SYSTEM_TAGS: tuple[str, ...] = (
 )
 
 # 只在這一次請求附在最後一則 user 訊息尾端（"\n\n<tag>…</tag>"）、不進下一輪歷史的區塊：
-# Claude 的對話歷史快取斷點要打在它們之前，下一輪的前綴才對得上。
+# Claude 的對話歷史快取斷點要打在它們之前，下一輪的前綴才對得上。HOOK_OUTPUT 與
+# COMMAND_NOTICES 也會接在這一次的工具結果後面，同樣不進下一輪歷史（工具紀錄由事件組成）。
 REQUEST_TAIL_TAGS: tuple[str, ...] = (
-    IDE_CONTEXT, CONTINUITY, HOOK_OUTPUT, DEV_CHANNEL_NOTICE, ARTIFACT_CHECKS,
+    IDE_CONTEXT, CONTINUITY, HOOK_OUTPUT, DEV_CHANNEL_NOTICE, ARTIFACT_CHECKS, COMMAND_NOTICES,
+    LOCAL_FOLDERS,
 )
 
 # 不隨回合變動、可跨回合快取的 system 區塊。ALL_BLOCK_TAGS 每個標籤都要剛好歸進
@@ -80,6 +100,7 @@ REQUEST_TAIL_TAGS: tuple[str, ...] = (
 STABLE_SYSTEM_TAGS: tuple[str, ...] = (
     PERSONA,
     PROJECT_CONTEXT,
+    PROJECT_RULES,
     CAPABILITIES,
     SOUL_PRELUDE,
     TOOL_AVAILABILITY,
@@ -127,7 +148,9 @@ def build_validation_protocol() -> str:
     return "\n" + wrap_block(VALIDATION_PROTOCOL, "\n".join(lines)) + "\n"
 
 
-def build_approval_context(auth_level: str, *, human_present: bool, followup: str) -> str:
+def build_approval_context(
+    auth_level: str, *, human_present: bool, followup: str, attended_relaxation: bool = False
+) -> str:
     """建構 <approval_context> 區塊：這一輪的模式、有沒有人在場、需要核准的會怎樣（ADR-0316）。
 
     說法對齊實際判斷（``models/safety.py`` 三模式決策表、``auto_reviewer`` 無人時轉人、
@@ -140,6 +163,8 @@ def build_approval_context(auth_level: str, *, human_present: bool, followup: st
         auth_level: 這一輪的模式（``"Manual"``／``"Auto"``／``"YOLO"``）。
         human_present: 這一輪有沒有人能回答核准卡（``utils.presence.is_human_present``）。
         followup: 沒人在場時，需要核准的動作該交給誰（``utils.presence.no_human_followup``）。
+        attended_relaxation: 這個模式的放寬（Auto：ADR-0371；YOLO 的串接：ADR-0379）開關開著，
+            而且是網頁的那一輪；只在有人在場時改說法（實際判斷另外看執行器與降級）。
 
     Returns:
         以 <approval_context> 包覆、前後各帶換行的區塊文字。
@@ -160,6 +185,13 @@ def build_approval_context(auth_level: str, *, human_present: bool, followup: st
         )
     elif mode == "Manual":
         lines.append("State-changing tool calls are denied here; only read-only tools run.")
+    elif mode == "Auto" and human_present and attended_relaxation:
+        lines.append(
+            "Read-only and low-risk actions run directly. In the executor, while the person "
+            "here is still active, simple read-only commands run directly too; other commands "
+            "and higher-risk actions go to the Auto reviewer or to an approval card, and a few "
+            "only a human can approve."
+        )
     elif mode == "Auto" and human_present:
         lines.append(
             "Read-only and low-risk actions run directly. Commands and higher-risk actions "
@@ -183,7 +215,9 @@ def build_approval_context(auth_level: str, *, human_present: bool, followup: st
             "approve (hard limits, dangerous MCP tools, and some actions when no isolated "
             "environment is available); with no human here those are denied."
         )
-    if mode == "YOLO":
+    if mode == "YOLO" and human_present and attended_relaxation:
+        lines.append(YOLO_CHAIN_RULE)
+    elif mode == "YOLO":
         lines.append(
             "Shell commands that chain or embed other commands (;, |, &&, ||, backticks, "
             "$(...), line breaks) are not run automatically; split them into single "
@@ -260,8 +294,8 @@ def build_harness_context(
         )
     if "execute_command" in advertised:
         lines.append(
-            "- Long commands can run with background=true and their outcome fetched "
-            "later with get_command_result."
+            "- Long commands can run with background=true; Touka tells you in this conversation "
+            "when they end."
         )
     if "mission_tools" in advertised:
         lines += [
@@ -316,3 +350,29 @@ def build_harness_context(
         "shared spaces. Data in other agents' drives is not yours to touch."
     )
     return "\n" + wrap_block(HARNESS_CONTEXT, "\n".join(lines)) + "\n"
+
+
+def split_request_tail(text: Any) -> tuple[str, str]:
+    """切出文字尾端連續的請求時區塊：回 (前段, 尾段)。
+
+    每塊是以空行接上的 ``<tag>…</tag>``，tag 屬 REQUEST_TAIL_TAGS；只認貼在最尾端的。
+    """
+    if not isinstance(text, str):
+        return "", ""
+    cut = len(text)
+    while True:
+        stem = text[:cut]
+        starts = [stem.rfind(f"\n\n<{t}>") for t in REQUEST_TAIL_TAGS if stem.endswith(f"</{t}>")]
+        if max(starts, default=-1) < 0:
+            return text[:cut], text[cut:]
+        cut = max(starts)
+
+
+def is_request_tail_part(block: Any) -> bool:
+    """整塊都是請求時尾端區塊（多模態內容裡 hook 輸出、continuity 各自是一塊；dict 或物件）。"""
+    kind, text = (block.get("type"), block.get("text")) if isinstance(block, dict) else (
+        getattr(block, "type", None), getattr(block, "text", None))
+    if kind != "text":
+        return False
+    head, tail = split_request_tail(text)
+    return bool(tail) and not head

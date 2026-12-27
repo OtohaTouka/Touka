@@ -9,6 +9,7 @@ pytest ``tmp_path`` 裡，不碰 ``data/``。
 from __future__ import annotations
 
 import errno
+import fnmatch
 import os
 import stat
 import sys
@@ -16,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from memory_server.services.personal_catalog import CATALOG_SKIP_FILE_GLOBS
 from memory_server.tools import core_file_ops as cfo
 from memory_server.utils import no_follow
 from memory_server.utils.no_follow import (
@@ -121,6 +123,13 @@ async def test_list_find_grep_do_not_enter_links(layout, proxy):
     assert "guard.py" not in listing
     assert found == "No files found matching '*.py'."
     assert grep == "No occurrences of 'SECRET' found."
+    # 直接把連結當起點：解析後在根外面，一樣拒絕
+    for result in (
+        await cfo.core_find("*.py", str(root), resource_proxy=proxy, path="peek"),
+        await cfo.core_grep("SECRET", str(root), resource_proxy=proxy, path="peek"),
+    ):
+        assert result.startswith("Error"), result
+        assert "guard.py" not in result
     # 根裡的一般檔案照常
     assert "notes.txt" in listing
     assert "- sub/notes.txt" in await cfo.core_find("*.txt", str(root), resource_proxy=proxy)
@@ -471,11 +480,12 @@ class _HealingProxy:
     def ensure_no_links(self, path: str) -> None:
         self.calls.append(("ensure_no_links", path))
 
-    def read_file_text_no_follow(self, path: str) -> str:
+    def read_file_binary_no_follow(self, path: str, _size: int = -1) -> bytes:
         self.calls.append(("read", path))
-        return "healed\n"
+        return b"healed\n"
 
-    def write_file_text_no_follow(self, path: str, _content: str) -> None:
+    def write_file_text_no_follow(self, path: str, _content: str, *, newline: str) -> None:
+        assert newline == ""  # 換行照原文寫
         self.calls.append(("write", path))
 
     def remove_file_no_follow(self, path: str) -> None:
@@ -536,14 +546,14 @@ async def test_walks_check_links_through_the_proxy(layout, walk):
 
 @pytest.mark.parametrize("walk", ["find", "grep"])
 async def test_find_and_grep_stop_walking_at_the_limit(layout, monkeypatch, walk):
-    """找到 50 筆就停，不先走完整棵樹."""
+    """找到 50 筆、知道後面還有（第 51 筆）就停，不先走完整棵樹."""
     root, _outside = layout
     hit = root / "hit.txt"
     hit.write_text("needle\n", encoding="utf-8")
 
     def endless(_root: Path, _skipped: frozenset[str]):
         for _ in range(51):
-            yield "hit.txt", hit
+            yield "hit.txt", hit.stat().st_size
         pytest.fail("walked past the limit")
 
     monkeypatch.setattr(cfo, "iter_regular_files", endless)
@@ -552,3 +562,28 @@ async def test_find_and_grep_stop_walking_at_the_limit(layout, monkeypatch, walk
     else:
         result = await cfo.core_grep("needle", str(root))
     assert result.startswith("Found 50+"), result
+
+
+@pytest.mark.parametrize("proxy", [None, resource_manager], ids=["direct", "proxy"])
+async def test_a_file_with_the_longest_possible_name_can_be_saved(tmp_path, proxy):
+    """暫存檔的名字不能比原檔長：檔名 255 位元組（系統上限）時照樣存得了."""
+    root = tmp_path.resolve()
+    if sys.platform == "win32":  # 路徑總長超過 260 時要這樣寫
+        root = Path("\\\\?\\" + str(root))
+    name = "n" * 251 + ".txt"
+    replace_text_no_follow(root / name, "one")
+    assert (root / name).read_text(encoding="utf-8") == "one"
+    assert [p.name for p in root.iterdir()] == [name]
+    if sys.platform != "win32":
+        written = await cfo.core_write(name, str(root), "two", resource_proxy=proxy)
+        assert written.startswith("Success")
+        assert (root / name).read_text(encoding="utf-8") == "two"
+
+
+def test_the_temporary_name_is_one_the_catalog_skips(tmp_path, monkeypatch):
+    names: list[str] = []
+    monkeypatch.setattr(os, "fsync", lambda _fd: names.extend(p.name for p in tmp_path.iterdir()))
+    replace_text_no_follow(tmp_path / "secret-plan.txt", "x")
+    (name,) = names
+    assert any(fnmatch.fnmatch(name, glob) for glob in CATALOG_SKIP_FILE_GLOBS)
+    assert "secret-plan" not in name

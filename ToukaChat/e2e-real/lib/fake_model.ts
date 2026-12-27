@@ -3,16 +3,24 @@ import {
   ARTIFACT_REPLIES,
   CANARY_API_KEY,
   CITED_BLOCK_START,
+  COMPACTOR_PROMPT_START,
+  FAKE_COMPACT_SUMMARY,
   FAKE_AFTER_TOOL_REPLY,
   FAKE_BEFORE_TOOL_TEXT,
+  FAKE_CUT_REPLY,
   FAKE_MODEL_ID,
   FAKE_TEXT_REPLY,
+  FAKE_VISION_MODEL_ID,
   LONG_REPLY,
   LONG_REPLY_REQUEST,
   MODEL_400_REQUEST,
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
   MODEL_HOLD_REQUEST,
+  CONTINUE_NOTE_START,
+  FAKE_REST_REPLY,
+  MODEL_LENGTH_ONCE_REQUEST,
+  MODEL_LENGTH_REQUEST,
   MODEL_NO_REPLY_REQUEST,
   OUTPUT_ID_SLOT,
   REVIEW_ESCALATE_REQUEST,
@@ -41,6 +49,12 @@ export interface ModelCall {
   toolResults: number;
   /** Auto 審查員的呼叫（系統提示是審查員的、沒帶工具）。 */
   reviewer: boolean;
+  /** 一輪內整理的摘要員（系統提示是摘要員的、沒帶工具；ADR-0369）。 */
+  compactor: boolean;
+  /** 已經叫過的工具編號最大是幾（較早的內容換成摘要之後，最後一則 user 之後的結果數會變少）。 */
+  lastCallNumber: number;
+  /** 同樣的最後一則 user 之前問過幾次（重試時會大於 0）。 */
+  askedBefore: number;
 }
 
 interface ChatMessage {
@@ -86,10 +100,11 @@ function toolCallReply(tool: string, args: string, id: string): AssistantMessage
 function assistantReply(call: ModelCall): AssistantMessage {
   const sequence = toolSequenceIn(call.turnText);
   if (sequence) {
-    const step = sequence.steps[call.toolResults];
+    const done = Math.max(call.toolResults, call.lastCallNumber);
+    const step = sequence.steps[done];
     if (step && call.tools.includes(step.tool)) {
       const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "");
-      return toolCallReply(step.tool, args, `call_${call.toolResults + 1}`);
+      return toolCallReply(step.tool, args, `call_${done + 1}`);
     }
   }
   if (call.lastRole === "tool") return { role: "assistant", content: FAKE_AFTER_TOOL_REPLY };
@@ -107,7 +122,7 @@ function assistantReply(call: ModelCall): AssistantMessage {
   return { role: "assistant", content: FAKE_TEXT_REPLY };
 }
 
-function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage, usage: Usage = USAGE): void {
+function writeStream(res: http.ServerResponse, model: string, message: AssistantMessage, usage: Usage, textFinish: string): void {
   const base = { id: "c1", object: "chat.completion.chunk", created: 1, model };
   const send = (body: object) => res.write(`data: ${JSON.stringify(body)}\n\n`);
   res.writeHead(200, { "content-type": "text/event-stream" });
@@ -118,7 +133,7 @@ function writeStream(res: http.ServerResponse, model: string, message: Assistant
     send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage });
   } else {
     send({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: message.content } }] });
-    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage });
+    send({ ...base, choices: [{ index: 0, delta: {}, finish_reason: textFinish }], usage });
   }
   res.end("data: [DONE]\n\n");
 }
@@ -128,14 +143,17 @@ function writeJson(res: http.ServerResponse, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-function writeReply(res: http.ServerResponse, call: ModelCall, message: AssistantMessage, usage: Usage = USAGE): void {
-  if (call.stream) return writeStream(res, call.model, message, usage);
+/** `textFinish`：純文字回覆的停止原因；`length` 是寫到輸出上限。 */
+function writeReply(
+  res: http.ServerResponse, call: ModelCall, message: AssistantMessage, usage: Usage = USAGE, textFinish = "stop",
+): void {
+  if (call.stream) return writeStream(res, call.model, message, usage, textFinish);
   return writeJson(res, {
     id: "c1",
     object: "chat.completion",
     created: 1,
     model: call.model,
-    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : "stop" }],
+    choices: [{ index: 0, message, finish_reason: "tool_calls" in message ? "tool_calls" : textFinish }],
     usage,
   });
 }
@@ -166,18 +184,42 @@ function grantFields(call: ModelCall, escalate: boolean): object {
   };
 }
 
-/** OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。 */
-export function createFakeModel(): http.Server {
+/** 重開後端做到哪（`/_backend/restart/state`）。 */
+export interface BackendRestartState {
+  state: "idle" | "running" | "done" | "failed";
+  error?: string;
+}
+
+/**
+ * OpenAI 相容的假模型。後端每輪一次拿完整回覆（一般 JSON），串流也支援。`/_calls` 給測試核對。
+ * `/_backend/restart`：測試行程拿不到 global-setup 起的後端，經這裡請它重開（A2，同一個沙盒）；
+ * 馬上回答；做完了沒，問 `/_backend/restart/state`。
+ */
+export function createFakeModel(options: { onRestartBackend?: () => Promise<void> } = {}): http.Server {
   let calls: ModelCall[] = [];
   // 「第幾次呼叫才等」：心跳的 init_prompt 只進第一輪，第二輪之後認不出來，只能數次數
   let holdAtCall = 0;
   let held: { res: http.ServerResponse; call: ModelCall }[] = [];
+  let restarting: BackendRestartState = { state: "idle" };
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
     req.on("end", () => {
       const url = req.url ?? "";
       if (url === "/_calls") return writeJson(res, calls);
+      // 重開最久要好幾分鐘，比 fetch 等回應標頭的上限還久：先回「開始了」，測試再問 /_backend/restart/state
+      if (url === "/_backend/restart") {
+        const restart = options.onRestartBackend;
+        if (!restart) return writeJson(res, { ok: false, error: "no backend to restart" });
+        if (restarting.state === "running") return writeJson(res, { ok: false, error: "a restart is already running" });
+        restarting = { state: "running" };
+        void restart().then(
+          () => { restarting = { state: "done" }; },
+          (error: unknown) => { restarting = { state: "failed", error: String(error) }; },
+        );
+        return writeJson(res, { ok: true });
+      }
+      if (url === "/_backend/restart/state") return writeJson(res, restarting);
       if (url === "/_reset") {
         // 上一條留下的「第幾次才扣」也清掉，不然會扣到這一條的呼叫。還扣著的直接斷線：
         // 後端對讀到一半斷線不重試，那一輪馬上結束；回應的話那一輪會接著跑、再呼叫模型。
@@ -200,7 +242,7 @@ export function createFakeModel(): http.Server {
         return writeJson(res, {});
       }
       if (url.endsWith("/models")) {
-        return writeJson(res, { object: "list", data: [{ id: FAKE_MODEL_ID, object: "model" }] });
+        return writeJson(res, { object: "list", data: [FAKE_MODEL_ID, FAKE_VISION_MODEL_ID].map((id) => ({ id, object: "model" })) });
       }
       if (!url.endsWith("/chat/completions")) {
         res.statusCode = 404;
@@ -210,6 +252,7 @@ export function createFakeModel(): http.Server {
       const messages = body.messages ?? [];
       const last = messages.at(-1) ?? {};
       const lastUser = messages.findLastIndex((message) => message.role === "user");
+      const turnText = lastUser >= 0 ? contentText(messages[lastUser].content) : "";
       const call: ModelCall = {
         model: body.model ?? "",
         stream: Boolean(body.stream),
@@ -218,13 +261,20 @@ export function createFakeModel(): http.Server {
         allText: (body.messages ?? []).map((message) => contentText(message.content)).join("\n"),
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
         toolText: (body.tools ?? []).map((tool) => tool.function?.description ?? "").join("\n"),
-        turnText: lastUser >= 0 ? contentText(messages[lastUser].content) : "",
+        turnText,
         toolResults: messages.slice(lastUser + 1).filter((message) => message.role === "tool").length,
         reviewer: !body.tools?.length && messages.some(
           (message) => message.role === "system" && contentText(message.content).includes(REVIEWER_PROMPT_START),
         ),
+        compactor: !body.tools?.length && messages.some(
+          (message) => message.role === "system" && contentText(message.content).includes(COMPACTOR_PROMPT_START),
+        ),
+        lastCallNumber: Math.max(0, ...JSON.stringify(messages.slice(lastUser + 1)).match(/"call_(\d+)"/g)?.map(
+          (id) => Number(id.slice(6, -1))) ?? []),
+        askedBefore: calls.filter((earlier) => earlier.turnText === turnText).length,
       };
       calls.push(call);
+      if (call.compactor) return writeReply(res, call, { role: "assistant", content: FAKE_COMPACT_SUMMARY });
       // 審查員看得到使用者的話（可能帶扣住的觸發字），排在扣住判斷前面
       if (call.reviewer) return answerReview(res, call);
       const waiting = calls.length === holdAtCall
@@ -244,14 +294,14 @@ export function createFakeModel(): http.Server {
 /**
  * 最後一則 user 裡最新的那一段。沒有標記的空白回覆（例如網路錯誤那則）送出前會被拿掉，前後兩則
  * user 用空行併成一則（ADR-0231 決定 6；被停止或出錯的那則帶記號、會保留，ADR-0318），尾端還附著
- * Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容、開發者公告提醒、成品預覽結果）；
+ * Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容、開發者公告提醒、成品預覽結果、電腦上的資料夾）；
  * 先去掉這些區塊，再照最新那一段的要求回，不照上一則失敗的。測試訊息本身不含空行。
  * 工具與扣住的觸發字仍看整段（目前沒有測試在失敗後接著送這兩種）：失敗後同一段再送一則時兩則 user
  * 會併成一則，上一則含扣住的觸發字的話，這一則也會被扣。
  */
 function newestUserText(call: ModelCall): string {
   if (call.lastRole !== "user") return "";
-  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context|dev_channel_notice|artifact_checks)>/)[0];
+  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context|dev_channel_notice|artifact_checks|local_folders)>/)[0];
   return body.trimEnd().split("\n\n").at(-1) ?? "";
 }
 
@@ -282,6 +332,22 @@ function answer(res: http.ServerResponse, call: ModelCall): void {
       }],
       usage: USAGE,
     });
+  }
+  const busy = newest.match(/E2E_MODEL_BUSY:(\d+)/);
+  if (busy && call.askedBefore === 0) {
+    res.statusCode = 429;
+    res.setHeader("retry-after", busy[1]);
+    return writeJson(res, { error: { type: "rate_limit_error", message: "slow down" } });
+  }
+  const goingOn = newest.startsWith(CONTINUE_NOTE_START); // 接著寫的那次：要求在前面那則
+  if (newest.includes(MODEL_LENGTH_ONCE_REQUEST)) {
+    return writeReply(res, call, { role: "assistant", content: FAKE_CUT_REPLY }, USAGE, "length");
+  }
+  if (goingOn && call.allText.includes(MODEL_LENGTH_ONCE_REQUEST)) {
+    return writeReply(res, call, { role: "assistant", content: FAKE_REST_REPLY });
+  }
+  if (newest.includes(MODEL_LENGTH_REQUEST) || (goingOn && call.allText.includes(MODEL_LENGTH_REQUEST))) {
+    return writeReply(res, call, { role: "assistant", content: FAKE_CUT_REPLY }, USAGE, "length");
   }
   return writeReply(res, call, assistantReply(call));
 }

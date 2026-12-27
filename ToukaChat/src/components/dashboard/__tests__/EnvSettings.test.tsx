@@ -195,39 +195,158 @@ describe('EnvSettings 軌1 Phase 2 — 加密下載（ADR-0108）', () => {
     URL.revokeObjectURL = vi.fn();
   });
 
-  it('P2: 下載確認鈕在密碼短語 <8 字前停用、≥8 後啟用', async () => {
+  /** 打開下載視窗，回傳兩個欄位與下載鈕。 */
+  async function openDownload() {
     render(<EnvSettings />);
     fireEvent.click(await screen.findByLabelText(
       t('dashboard.env_settings.download_backup_aria', { filename: 'backup_1.zip' }),
     ));
-    const dlBtn = (await screen.findByText(t('dashboard.env_settings.download_action'))).closest('button')!;
-    expect(dlBtn.disabled).toBe(true);
-    fireEvent.change(
-      screen.getByPlaceholderText(t('dashboard.env_settings.download_passphrase_placeholder')),
-      { target: { value: 'short' } },
-    );
-    expect(dlBtn.disabled).toBe(true); // 5 字仍停用
-    fireEvent.change(
-      screen.getByPlaceholderText(t('dashboard.env_settings.download_passphrase_placeholder')),
-      { target: { value: 'long-enough-pass' } },
-    );
-    expect(dlBtn.disabled).toBe(false);
+    return {
+      passphrase: (await screen.findByLabelText(
+        t('dashboard.env_settings.download_passphrase_label'))) as HTMLInputElement,
+      login: screen.getByLabelText(
+        t('dashboard.env_settings.download_password_label')) as HTMLInputElement,
+      button: screen.getByText(t('dashboard.env_settings.download_action')).closest('button')!,
+    };
+  }
+
+  const type = (input: HTMLInputElement, value: string) =>
+    fireEvent.change(input, { target: { value } });
+
+  const downloads = () => vi.mocked(fetchTouka).mock.calls
+    .filter(c => c[1] === '/v1/system/backups/backup_1.zip/download');
+
+  /** 下一次下載回什麼；其他請求照舊。 */
+  function answerDownload(reply: () => Promise<Response>) {
+    const base = vi.mocked(fetchTouka).getMockImplementation()!;
+    vi.mocked(fetchTouka).mockImplementation((...args) =>
+      args[1].endsWith('/download') ? reply() : base(...args));
+    return () => { vi.mocked(fetchTouka).mockImplementation(base); };
+  }
+
+  it('P2: 密語滿 12 字、而且填了登入密碼，才能按下載', async () => {
+    const { passphrase, login, button } = await openDownload();
+    expect(button.disabled).toBe(true);
+    type(login, 'my-login');
+    type(passphrase, 'eleven-char');
+    expect(button.disabled).toBe(true); // 11 字仍停用
+    type(passphrase, 'long-enough-pass');
+    expect(button.disabled).toBe(false);
+    type(login, '');
+    expect(button.disabled).toBe(true); // 沒填登入密碼
   });
 
-  it('P2: 確認後 POST 帶 passphrase 並觸發 blob 下載', async () => {
-    render(<EnvSettings />);
+  it('兩個密碼欄分開標：密語是新的，登入密碼是現在的', async () => {
+    const { passphrase, login } = await openDownload();
+    expect(passphrase.autocomplete).toBe('new-password');
+    expect(login.autocomplete).toBe('current-password');
+    expect(login.type).toBe('password');
+  });
+
+  it('核對密碼與加密時不能再按也不能關；開始傳就關，不等整個檔案傳完', async () => {
+    let finish!: (res: Response) => void;
+    const restore = answerDownload(() => new Promise<Response>(resolve => { finish = resolve; }));
+    try {
+      const { passphrase, login, button } = await openDownload();
+      type(passphrase, 'long-enough-pass');
+      type(login, 'my-login');
+      fireEvent.click(button);
+      await waitFor(() => expect(button.disabled).toBe(true));
+      fireEvent.click(button);
+      expect(downloads()).toHaveLength(1);
+      const cancel = screen.getByText(t('dashboard.env_settings.cancel')).closest('button')!;
+      expect(cancel.disabled).toBe(true);
+      fireEvent.keyDown(passphrase, { key: 'Escape' });
+      expect(screen.queryByText(t('dashboard.env_settings.download_title'))).toBeTruthy();
+
+      let sendFile!: (file: Blob) => void;
+      const slow = new Response();
+      slow.blob = () => new Promise<Blob>(resolve => { sendFile = resolve; });
+      await act(async () => { finish(slow); });
+      await waitFor(() =>
+        expect(screen.queryByText(t('dashboard.env_settings.download_title'))).toBeNull());
+      expect(toast.success).not.toHaveBeenCalled();
+
+      // 檔案還在傳的時候可以再打開，剛打的字不會被前一次清掉
+      fireEvent.click(screen.getByLabelText(
+        t('dashboard.env_settings.download_backup_aria', { filename: 'backup_1.zip' }),
+      ));
+      const again = (await screen.findByLabelText(
+        t('dashboard.env_settings.download_password_label'))) as HTMLInputElement;
+      type(again, 'my-login');
+      await act(async () => { sendFile(new Blob(['enc-bytes'])); });
+      await waitFor(() => expect(toast.success).toHaveBeenCalled());
+      expect(again.value).toBe('my-login');
+    } finally {
+      restore();
+    }
+  });
+
+  it('密碼打錯：視窗還在、登入密碼清掉、密語還在', async () => {
+    const reauth = { detail: { code: 'AUTH_REAUTH_FAILED', id: ERRORS.AUTH_REAUTH_FAILED.id } };
+    const restore = answerDownload(() => Promise.resolve(Response.json(reauth, { status: 403 })));
+    try {
+      const { passphrase, login, button } = await openDownload();
+      type(passphrase, 'long-enough-pass');
+      type(login, 'WRONG');
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(t(ERRORS.AUTH_REAUTH_FAILED.i18n)));
+      await waitFor(() => expect(login.value).toBe(''));
+      expect(passphrase.value).toBe('long-enough-pass');
+      expect(button.disabled).toBe(true); // 要重打才能再試
+      expect(toast.success).not.toHaveBeenCalled();
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      type(login, 'my-login');
+      expect(button.disabled).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it('連不上：一樣留著視窗，只清登入密碼', async () => {
+    const restore = answerDownload(() => Promise.reject(new TypeError('offline')));
+    try {
+      const { passphrase, login, button } = await openDownload();
+      type(passphrase, 'long-enough-pass');
+      type(login, 'my-login');
+      fireEvent.click(button);
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      await waitFor(() => expect(login.value).toBe(''));
+      expect(passphrase.value).toBe('long-enough-pass');
+    } finally {
+      restore();
+    }
+  });
+
+  it('畫面很矮（手機橫放）時視窗裡可以捲動，按得到最下面的按鈕', async () => {
+    await openDownload();
+    expect(screen.getByRole('dialog').className).toContain('max-h-[85vh] overflow-y-auto');
+  });
+
+  it('關掉再打開：兩個欄位都是空的', async () => {
+    const { passphrase, login } = await openDownload();
+    type(passphrase, 'long-enough-pass');
+    type(login, 'my-login');
+    fireEvent.click(screen.getByText(t('dashboard.env_settings.cancel')));
     fireEvent.click(await screen.findByLabelText(
       t('dashboard.env_settings.download_backup_aria', { filename: 'backup_1.zip' }),
     ));
-    fireEvent.change(
-      screen.getByPlaceholderText(t('dashboard.env_settings.download_passphrase_placeholder')),
-      { target: { value: 'long-enough-pass' } },
-    );
-    fireEvent.click(await screen.findByText(t('dashboard.env_settings.download_action')));
-    await waitFor(() => {
-      const call = vi.mocked(fetchTouka).mock.calls.find(c => c[1] === '/v1/system/backups/backup_1.zip/download');
-      expect(call).toBeTruthy();
-      expect(JSON.parse((call![2] as { body: string }).body).passphrase).toBe('long-enough-pass');
+    const again = [
+      await screen.findByLabelText(t('dashboard.env_settings.download_passphrase_label')),
+      screen.getByLabelText(t('dashboard.env_settings.download_password_label')),
+    ] as HTMLInputElement[];
+    expect(again.map(input => input.value)).toEqual(['', '']);
+  });
+
+  it('P2: 確認後 POST 帶 passphrase 與登入密碼，並觸發 blob 下載', async () => {
+    const { passphrase, login, button } = await openDownload();
+    type(passphrase, 'long-enough-pass');
+    type(login, 'my-login');
+    fireEvent.click(button);
+    await waitFor(() => expect(downloads()).toHaveLength(1));
+    expect(JSON.parse((downloads()[0][2] as { body: string }).body)).toEqual({
+      passphrase: 'long-enough-pass', current_password: 'my-login',
     });
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
     await waitFor(() => expect(toast.success).toHaveBeenCalled());

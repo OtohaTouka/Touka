@@ -35,7 +35,7 @@ class _Proc:
         self.reading = asyncio.Event()
         self.stdout = self
 
-    async def readline(self) -> bytes:
+    async def read(self, _size: int = -1) -> bytes:
         self.reading.set()
         await asyncio.Event().wait()
         return b""

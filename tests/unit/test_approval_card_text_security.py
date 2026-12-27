@@ -46,6 +46,10 @@ from src.utils import card_text
 from src.utils.card_text import plainly_visible, problems, render
 from src.utils.hidden_text import IGNORABLE_RANGES, has_hidden_characters, is_hidden_character
 from src.utils.model_text import LINE_BREAK_MARK
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 # 直接呼叫核准函式的測試：統計標成略過，不寫檔（ADR-0355）
 TEST_CARD_STATS = CardStatsTag(reason="policy", surface="tool", skip=True)
@@ -708,6 +712,7 @@ async def _never_called(**kwargs: Any) -> str:
     raise AssertionError(kwargs)  # 畫不出來的呼叫不得執行
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize(
     ("tool", "args"),
     [
@@ -741,6 +746,7 @@ async def test_executor_refuses_a_fake_comment_without_running_it(monkeypatch, t
         "auth_level": "Manual",
         "session_id": "sess-card-text",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "advertised_tools": AdvertisedTools.from_schemas(schemas),
     }
     queue: asyncio.Queue = asyncio.Queue()

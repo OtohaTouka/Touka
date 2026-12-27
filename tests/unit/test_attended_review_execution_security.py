@@ -45,6 +45,7 @@ from src.utils.owner_message import SENT_STATE_KEY
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.user_intent import chat_intent, chat_intent_attended
 
+from tests.support.presence import fresh
 from tests.support.review import FakeCompleter, answered, make_command_reviewer
 from tests.support.review_grants import STANDING, verdict_text
 from tests.support.sent_messages import ScopeNow, sent_state
@@ -141,6 +142,7 @@ async def turn(
         auth_level="Auto",
         session_id=_SID,
         resumable_stream=True,
+        turn_presence=fresh(),  # 剛操作過（ADR-0366）
         human_principal_id="human",
         ui_authorized=True,
         ui_requester=_HUMAN,

@@ -27,11 +27,12 @@ from src.services.agent_reset.delete_guard import (
 )
 from src.services.agent_reset.orchestrator import destructive_op, refuse_linked_drive
 from src.services.auth_service import AuthService
-from src.services.authorization_gateway import shares_human_owner
+from src.services.authorization_gateway import require_own_soul
 from src.services.dispatchers.route_family import is_selectable_brain
 from src.services.identity_router import get_verified_identity
 from src.services.isolation.home_wipe import HomeWipeError, wipe_agent_homes
 from src.services.models import model_manager
+from src.services.password_work import SignInCard, confirm_password  # noqa: TC001
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
@@ -59,12 +60,13 @@ _UNDELETABLE_SOULS = frozenset({"DebugAgent"})
 _UNDELETABLE_FOLDED = frozenset(name.casefold() for name in _UNDELETABLE_SOULS)
 
 
-def _verify_admin_stepup(
+async def _verify_admin_stepup(
     identity: AgentIdentity,
     password: str,
     action: str,
     target: str,
     *,
+    card: SignInCard = None,
     refuse_during_restore: bool = False,
 ) -> None:
     """Admin 步升重驗（ADR-0142 D2）：呼叫者須為**登入的人類 admin** 且重新提供密碼。
@@ -73,8 +75,8 @@ def _verify_admin_stepup(
     session 無法靜默摧毀靈魂資料。只有 is_human 的真人有密碼可驗（assumed-admin 代打／
     agent 一律過不了）。成功／失敗皆留 AUDIT log（不記密碼本身）。
 
-    ``refuse_during_restore``：還原中回 409，放在身分檢查之後、驗密碼之前（ADR-0304，
-    和重置一樣）。呼叫端到取破壞性操作鎖之間不能有 await。
+    ``refuse_during_restore``：還原中回 409（ADR-0304，和重置一樣）。驗密碼在執行緒裡，這段時間
+    還原可能開始了，所以驗之前、驗之後各查一次；呼叫端到取破壞性操作鎖之間不能有 await。
     """
     if not identity.is_human or identity.human_role != "admin":
         raise ToukaException(ErrorCode.AUTH_ADMIN_REQUIRED)
@@ -82,11 +84,17 @@ def _verify_admin_stepup(
         raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
     auth_service = AuthService()
     user = auth_service.get_user_by_id(identity.agent_id)
-    if user is None or not auth_service.verify_password(password, user.hashed_password):
+    if user is None:  # 認完身分之後帳號被刪了
+        raise ToukaException(ErrorCode.AUTH_INVALID_TOKEN)
+    try:
+        await confirm_password(card, user, password, auth_service=auth_service, admin=True)
+    except ToukaException:
         logger.warning(
             "AUDIT: soul %s step-up FAILED for admin %s on %s", action, identity.agent_id, target
         )
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+        raise
+    if refuse_during_restore and restore_in_progress():
+        raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
     logger.warning(
         "AUDIT: admin %s performed soul %s on %s (step-up ok)", identity.agent_id, action, target
     )
@@ -258,23 +266,25 @@ async def create_soul(
     return {"status": "success", "agent_id": agent_id}
 
 
-def _stored_config(path: Path) -> tuple[dict[str, Any], str | None]:
-    """靈魂已存的設定，和讀不出來的原因（ADR-0361）。
+def _stored_config(soul_dir: Path) -> tuple[dict[str, Any], str | None]:
+    """靈魂已存的設定，和讀不出來的原因（ADR-0361）：``broken``、``locked`` 見 ``read_for_page``。
 
-    ``broken``：內容壞了，頁面提醒後存檔就重建。``locked``：暫時打不開，檔案可能好好的，不給存。
+    ``missing``：登記過的靈魂，資料夾還在、設定檔不見了；沒登記的分不出來，照舊當成還不是靈魂。
     """
-    try:
-        return config_document.read_for_update(path), None
-    except ToukaException as exc:
-        return {}, "broken" if exc.code == ErrorCode.CONFIG_UNREADABLE else "locked"
+    path = soul_dir / "config.json"
+    config, problem = config_document.read_for_page(path)
+    gone = problem is None and soul_dir.is_dir() and not resource_manager.exists(path)
+    if gone and model_manager.has_soul_model(AgentIdentity(agent_id=soul_dir.name)):
+        problem = "missing"
+    return config, problem
 
 
-def _config_before_save(path: Path) -> tuple[dict[str, Any], bool]:
-    """存檔前的設定，和「這次是重建」；暫時打不開就不存。"""
-    stored, problem = _stored_config(path)
+def _config_before_save(soul_dir: Path) -> tuple[dict[str, Any], str | None]:
+    """存檔前的設定，和讀不出來的原因；暫時打不開就不存。"""
+    stored, problem = _stored_config(soul_dir)
     if problem == "locked":
         raise ToukaException(ErrorCode.PERSISTENCE_ERROR)
-    return stored, problem == "broken"
+    return stored, problem
 
 
 @router.get("")
@@ -291,6 +301,8 @@ async def list_souls(
         if not soul_dir.is_dir():
             return {"souls": []}
 
+        # 一般使用者看到自己擁有的；靈魂只看到自己（ADR-0377）
+        visible = identity.owned_agents if identity.is_human else [identity.agent_id]
         souls = []
         for folder_path in soul_dir.iterdir():
             if not folder_path.is_dir():
@@ -298,13 +310,8 @@ async def list_souls(
 
             folder = folder_path.name
 
-            # RBAC 過濾 (Gate 2 — 資料存取主權)
-            # 1. 管理員或擁有者 (不論是否為人類)：允許存取全部
-            # 2. 一般人類使用者：僅允許存取 owned_agents 清單中的靈魂
-            # 3. 其他非人類 Agent：一律不允許枚舉
-            if identity.is_privileged():
-                pass
-            elif not identity.is_human or folder not in identity.owned_agents:
+            # RBAC 過濾 (Gate 2 — 資料存取主權)：管理員與 Debugger 看全部
+            if not identity.is_admin_or_debugger() and folder not in visible:
                 continue
             persona_path = folder_path / "soul.md"
             persona = ""
@@ -316,7 +323,7 @@ async def list_souls(
             except Exception:
                 logger.exception("Error reading persona for %s", folder)
 
-            config, config_problem = _stored_config(folder_path / "config.json")
+            config, config_problem = _stored_config(folder_path)
 
             # 沒設或讀取出錯都回 null，畫面自己翻譯「未配置」（ADR-0250 A4）
             try:
@@ -336,7 +343,7 @@ async def list_souls(
             )
     except Exception as e:
         logger.exception("Critical error in list_souls")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(e)) from e
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
     else:
         return {"souls": souls}
 
@@ -346,6 +353,7 @@ async def update_soul(
     soul_id: str,  # noqa: IDENTITY_SSOT
     data: SoulUpdateRequest,
     verified: Annotated[AgentIdentity, Depends(get_verified_identity)],
+    card: SignInCard = None,
 ) -> dict[str, str]:
     """更新靈魂的設定與 Persona (Identity SSOT).
 
@@ -357,7 +365,8 @@ async def update_soul(
     # ADR-0142 D3：人類編輯靈魂資料一律步升重驗密碼；agent（含自我演化）走原本的
     # 角色＋擁有權閘、不受步升影響（agent 無密碼可打，自我演化另由 edit_soul 工具管控）。
     if verified.is_human:
-        _verify_admin_stepup(verified, data.admin_password or "", "update", soul_id)
+        password = data.admin_password or ""
+        await _verify_admin_stepup(verified, password, "update", soul_id, card=card)
     else:
         if not verified.is_privileged():
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
@@ -373,16 +382,7 @@ async def update_soul(
                 "🚫 Cross-owner soul update denied: %s → %s", verified.agent_id, soul_id
             )
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-        # ADR-0303：切成靈魂的使用者（Owner 角色）只能改同一位人類擁有者的靈魂，沒有擁有者的不行
-        if (
-            verified.agent_role == "Owner"
-            and verified.agent_id != soul_id
-            and not shares_human_owner(target, verified)
-        ):
-            logger.warning(
-                "🚫 Soul update outside the owner's souls: %s → %s", verified.agent_id, soul_id
-            )
-            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        require_own_soul(verified, target)  # ADR-0303、ADR-0377：沒有擁有者的也不行
     # Use an Owner identity for vault access (permission already decided above).
     identity = AgentIdentity(agent_id=soul_id, agent_role="Owner")
     # 名稱是單一段、soul/<id> 不是別名（sec-9 PR 1b）：先於任何路徑操作。
@@ -403,17 +403,19 @@ async def update_soul(
 
     # 主要模型兩欄（ADR-0250 A1）：寫入前先讀出已存的「你指定的」與目前在用的主要模型；
     # 要換時先驗證，不能用就 404，config.json 與 soul.md 都不寫。
-    stored, repairing = _config_before_save(agent_dir / "config.json")
+    stored, problem = _config_before_save(agent_dir)
     old_model = stored.get("base_model")
     config_data = data.config.model_dump() if data.config is not None else None
 
     was_soul = stored.get("is_toukasoul", stored.get("is_soul", False))
     # 設定壞了但資料夾還在：是在修同一個靈魂，不是新建；舊對話照樣是它的（ADR-0361）
     creating_soul = bool(
-        config_data and config_data["is_toukasoul"] and not was_soul and not repairing
+        config_data and config_data["is_toukasoul"] and not was_soul and problem != "broken"
     )
     # 名稱已確認不是別名，exists() 就是逐字的結果
     new_dir = not agent_dir.exists()
+    # 舊對話失效：新的資料夾，或把不是靈魂的資料夾變成靈魂。只是設定檔不見的，還是同一個靈魂
+    drops_sessions = new_dir or (creating_soul and problem != "missing")
     # ADR-0303：非人類只能編輯逐字存在、已標成靈魂的資料夾；建立、轉換只有重新輸入密碼的管理員能做。
     # 先於模型驗證：被拒的請求不會因為模型不能用先回 404
     if not verified.is_human and (new_dir or not was_soul or creating_soul):
@@ -453,7 +455,7 @@ async def update_soul(
         if unclaimed:
             await agent_leftovers.clear_for_new_soul(identity)
         await mission_boards.prepare_new_board(identity, refuse_claimed=False, unclaimed=unclaimed)
-    if creating_soul:
+    if drops_sessions:
         await session_service.invalidate_agent_sessions(identity)
     # 先換模型再建資料夾、寫設定檔：換不成時「你指定的」還是舊值，再存一次才會真的再換（ADR-0361）。
     if switch_to is not None:
@@ -466,7 +468,7 @@ async def update_soul(
         config_data["base_model"] = new_model
         if not soul_io.write_soul_json(identity, "config.json", config_data):
             raise ToukaException(ErrorCode.SOUL_WRITE_FAILED)
-        if creating_soul:
+        if creating_soul and drops_sessions:
             try:
                 await session_service.invalidate_agent_sessions(identity)
             except Exception:
@@ -492,6 +494,7 @@ async def delete_soul(
     soul_id: str,  # noqa: IDENTITY_SSOT
     req: SoulDeleteRequest,
     verified: Annotated[AgentIdentity, Depends(get_verified_identity)],
+    card: SignInCard = None,
 ) -> dict[str, Any]:
     """刪除靈魂及其全部 SSOT 面（ADR-0142 D2/D4/D5）：admin 步升＋冪等清除。
 
@@ -499,16 +502,17 @@ async def delete_soul(
     brain_settings／各使用者 owned_agents／identity_map override（兩種寫法）＋任務看板
     （ADR-0325）＋統計 ``data/stats/<id>``＋還綁著它的舊對話（取消註冊之後、鎖內解除綁定，自己的
     頻道刪掉；ADR-0326 決定 10）＋綁著它的 SNS 機器人（放開鎖之後關掉、停掉，不看名字有沒有人用）
-    ＋心跳排程（放開鎖之後；ADR-0326）；統計、對話、機器人、排程沒清成的列進 skipped
-    （``stats``、``sessions``、``bots``、``schedules``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
+    ＋心跳排程（放開鎖之後；ADR-0326）＋它在電腦上能用的資料夾（ADR-0376）；統計、對話、機器人、
+    排程、資料夾沒清成的列進 skipped（``stats``、``sessions``、``bots``、
+    ``schedules``、``local_folders``）。**冪等**——孤兒（空目錄、零註冊）照清、清完
     agent_id 可重用（直解「建立失敗連清都清不掉」）。記憶 vault 與聊天 sessions 本身由既有的
     per-agent 破壞性重置清（刪除前要求記憶已清，用過的靈魂一定先重置；重置會刪掉它的對話）。
 
     舊審查報告丙-4（ADR-0287）：從檢查到取消註冊整段持有破壞性操作鎖並標記目標（和重置、
     清除互斥，期間心跳不開跑）；還有心跳在跑就叫它停下、回 409，什麼都不清。
     """
-    _verify_admin_stepup(
-        verified, req.admin_password, "delete", soul_id, refuse_during_restore=True
+    await _verify_admin_stepup(
+        verified, req.admin_password, "delete", soul_id, card=card, refuse_during_restore=True
     )
     # 任何大小寫都算（不分大小寫的檔案系統上 debugagent 就是 DebugAgent 的資料夾；sec-9 PR 1b）
     if soul_id.casefold() in _UNDELETABLE_FOLDED:
@@ -559,6 +563,7 @@ async def delete_soul(
             raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
         # 統計（ADR-0326）：刪不掉不擋，列進 skipped；建立同名靈魂時會再清一次
         stats_removed = agent_leftovers.remove_stats_on_soul_delete(identity)
+        folders_forgotten = await agent_leftovers.forget_folders_on_soul_delete(identity)
         storage = soul_io.purge_soul_storage(soul_id)
         failed = _unregister_soul(identity)
         # 舊對話（ADR-0326 決定 10）：取消註冊之後、還在鎖內，只動本機資料庫。正常流程下重置已經
@@ -572,6 +577,8 @@ async def delete_soul(
     skipped = [f"{base}:{status}" for base, status in storage.items() if status != "removed"]
     if not stats_removed:
         skipped.append("stats")
+    if not folders_forgotten:
+        skipped.append("local_folders")
     if not sessions_released:
         skipped.append("sessions")
     skipped.extend(after_delete)

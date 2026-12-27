@@ -128,6 +128,11 @@ def _legacy_card(svc: AuthService, jti: str, iat: int | None = None) -> str:
     return _signed({**claims, "jti": jti})
 
 
+def _no_iat_card(svc: AuthService, jti: str) -> str:
+    """沒有 sid、刻意不帶 iat 的續期卡（簽章正確、還沒到期）。"""
+    return _signed({"sub": _user(svc).id, "type": "refresh", "exp": BASE + 30 * DAY, "jti": jti})
+
+
 # --- 停權與解除停權 ---------------------------------------------------------------
 
 
@@ -257,6 +262,44 @@ def test_revoking_never_lowers_an_existing_watermark(tmp_path):
     _set(svc, tokens_revoked_at=BASE + 500)
     _admin_update(svc, 10, {"status": "suspended"})
     assert _user(svc).tokens_revoked_at == BASE + 500
+
+
+# --- 沒有 iat 的卡遇到水位（P3：fail-closed） --------------------------------------
+
+
+def test_card_without_iat_still_converts_when_no_watermark_is_set(tmp_path):
+    """對照組：水位沒設時，對得上舊欄位的無 iat 舊卡照常轉換、續期（升級相容）。"""
+    svc = _service(tmp_path)
+    _set(svc, refresh_token_jti="old-1", refresh_token_exp=BASE + 30 * DAY)
+    assert _refresh(svc, _no_iat_card(svc, "old-1"), 10)
+    assert len(_user(svc).refresh_sessions) == 1
+
+
+def test_card_without_iat_is_refused_once_a_watermark_is_set(tmp_path):
+    """水位已設時，沒有 iat 的卡說不出自己簽在水位之後：續期只回無效、登出也不算數。"""
+    svc = _service(tmp_path)
+    legacy_jti = "old-1"
+    _set(svc, refresh_token_jti=legacy_jti, refresh_token_exp=BASE + 30 * DAY,
+         tokens_revoked_at=BASE + 5)
+    card = _no_iat_card(svc, legacy_jti)
+    assert _error(svc, card, 10) == ErrorCode.AUTH_INVALID_TOKEN
+    assert _user(svc).refresh_sessions == []
+    assert _logout(svc, card, 11) is False
+    assert _user(svc).refresh_token_jti == legacy_jti
+
+
+def test_card_without_iat_after_password_change_does_not_revoke_everything(tmp_path):
+    """轉換過、改過密碼的帳號：拿沒有 iat 的卡來續期只回無效，不會被當成重用把人登出所有地方。"""
+    svc = _service(tmp_path)
+    _set(svc, legacy_converted_at=BASE)
+    with at(5):
+        UserService(svc).change_own_password(_user(svc).id, PASSWORD, "NewPassword456!")
+    with at(10):
+        svc.authenticate_user(EMAIL, "NewPassword456!")
+    assert len(_user(svc).refresh_sessions) == 1
+    card = _no_iat_card(svc, "stolen-old")
+    assert _error(svc, card, 20) == ErrorCode.AUTH_INVALID_TOKEN
+    assert len(_user(svc).refresh_sessions) == 1
 
 
 # --- 登出要驗卡 -------------------------------------------------------------------

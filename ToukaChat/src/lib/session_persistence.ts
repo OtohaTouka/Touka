@@ -18,6 +18,20 @@ export const isSaved = (result: PersistenceState): boolean =>
 export const isOldHomeRefused = (result: PersistenceState): boolean =>
   result.status === 'failed' && result.error_code === ERRORS.SESSION_OLD_HOME_READ_ONLY.id;
 
+/** 不能把對話放進電腦上的專案，再存幾次都一樣（ADR-0378）；`projects.place.refused` 底下有說明。 */
+const PROJECT_REFUSALS: ReadonlySet<unknown> = new Set([
+  'project_has_no_owner', 'not_your_project', 'conversation_has_no_owner', 'not_your_conversation',
+]);
+type ProjectRefused = { status: 'failed'; error_code: number; refused: string };
+
+export function parseProjectRefused(httpStatus: number, body: unknown): ProjectRefused | null {
+  const reason = (body as { detail?: { reason?: unknown } } | null)?.detail?.reason;
+  if (httpStatus !== 403 || typeof reason !== 'string' || !PROJECT_REFUSALS.has(reason)) return null;
+  return { status: 'failed', error_code: ERRORS.AUTH_PERMISSION_DENIED.id, refused: reason };
+}
+export const projectRefusedReason = (result: SaveResult): string | null =>
+  'refused' in result && typeof result.refused === 'string' ? result.refused : null;
+
 /** 不接受額外欄位，尤其不將伺服器的原始 detail／輸入反射到 UI。 */
 export function parseSaveResult(value: unknown): SaveResult | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;

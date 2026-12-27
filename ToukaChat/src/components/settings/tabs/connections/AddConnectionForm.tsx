@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { PlusCircle, Save } from "lucide-react";
+import { Loader2, PlusCircle, Save } from "lucide-react";
 import { Connection } from "@/lib/types";
 import { PROVIDER_CATALOG, PROVIDER_IDS, resolvePrefillUrl, type ProviderKey } from "@/lib/providerCatalog";
-import { type ConnectionDraft } from "@/lib/connectionEdit";
+import { sameDestination, type ConnectionDraft } from "@/lib/connectionEdit";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -23,13 +23,15 @@ interface Props {
   onAdd: (conn: Omit<Connection, 'id'>) => void;
   /** 編輯中的連線（null/未傳＝新增模式）。安全：永不帶入既有 apiKey。 */
   editing?: Connection | null;
-  /** 儲存編輯（changeKey=false 時保留既有金鑰，見 applyConnectionEdit）。 */
-  onSave?: (id: string, draft: ConnectionDraft, changeKey: boolean) => void;
+  /** 儲存編輯（changeKey=false 時保留既有金鑰，見 applyConnectionEdit）；有結果之前按鈕不能按。 */
+  onSave?: (id: string, draft: ConnectionDraft, changeKey: boolean) => Promise<void>;
   /** 取消編輯（回到新增模式）。 */
   onCancelEdit?: () => void;
+  /** 存這份草稿會不會換後端；由有整份清單的那一層照存檔的算法算，這裡不猜。 */
+  switchesBackend?: (draft: ConnectionDraft) => boolean;
 }
 
-export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Props) {
+export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit, switchesBackend }: Props) {
   const { t } = useTranslation();
   const isEditing = !!editing;
   // 由 editing 初始化欄位；父層以 key={editing.id} 重掛載本元件，故切換編輯目標時會帶入新值。
@@ -41,10 +43,29 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Prop
   const [newConnProtocol, setNewConnProtocol] = useState<string>(editing?.protocol ?? "openai");
   // 編輯模式才用：是否更換金鑰。未勾＝保留既有（表單永不持有既有金鑰）。
   const [changeKey, setChangeKey] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  // 換了去處，後端不會把原本的金鑰帶過去：金鑰欄自己打開；網址改回來就收起。
+  const urlMoved = !!editing?.apiKey && !sameDestination(editing.url, newConnUrl);
+  const replacesKey = changeKey || urlMoved;
+  // 同後端留住金鑰的條件（routers/connections.py）：供應商沒改，而且供應商或 id 是 proxy
+  const isTouka = newConnProvider === editing?.provider && [editing.provider, editing.id].includes('proxy');
   // P5-#4 請求逾時（以「秒」輸入、存 ms）。空＝不限。
   const [newConnTimeout, setNewConnTimeout] = useState(
     editing?.requestTimeoutMs ? String(editing.requestTimeoutMs / 1000) : "",
   );
+
+  // 秒 → ms；空白/非正數＝不限（undefined）。
+  const sec = Number(newConnTimeout);
+  const draft: ConnectionDraft = {
+    name: newConnName,
+    url: newConnUrl,
+    provider: newConnProvider,
+    protocol: newConnProtocol,
+    apiKey: newConnApiKey,
+    requestTimeoutMs:
+      newConnTimeout.trim() !== "" && Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : undefined,
+  };
+  const switches = !!switchesBackend?.(draft);
 
   // C5：未存草稿守衛——編輯態比對原值（含換金鑰勾選）；新增態任一非預設欄位即 dirty。
   const isDirty = isEditing && editing
@@ -63,35 +84,17 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Prop
     setNewConnUrl((prev) => resolvePrefillUrl(next, prev));
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!newConnUrl) return;
-    // 秒 → ms；空白/非正數＝不限（undefined）。
-    const sec = Number(newConnTimeout);
-    const requestTimeoutMs =
-      newConnTimeout.trim() !== "" && Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : undefined;
     if (isEditing && editing && onSave) {
-      onSave(
-        editing.id,
-        {
-          name: newConnName,
-          url: newConnUrl,
-          provider: newConnProvider,
-          protocol: newConnProtocol,
-          apiKey: newConnApiKey,
-          requestTimeoutMs,
-        },
-        changeKey,
-      );
+      setIsSaving(true);
+      await onSave(editing.id, draft, replacesKey).finally(() => setIsSaving(false));
       return;
     }
     onAdd({
+      ...draft,
       name: newConnName || (newConnProvider === 'proxy' ? "Touka Proxy" : "New Connection"),
-      url: newConnUrl,
-      apiKey: newConnApiKey,
-      provider: newConnProvider,
-      protocol: newConnProtocol,
       enabled: true,
-      requestTimeoutMs,
     });
     setNewConnName("");
     setNewConnUrl("");
@@ -199,14 +202,15 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Prop
           {isEditing && (
             <label className="flex items-center gap-2 pl-1 text-xs font-medium text-muted-foreground cursor-pointer">
               <Checkbox
-                checked={changeKey}
+                checked={replacesKey}
+                disabled={urlMoved}
                 onCheckedChange={(c) => setChangeKey(!!c)}
                 className="w-4 h-4 rounded border-primary/20 data-[state=checked]:bg-primary data-[state=checked]:border-primary"
               />
               {t('connections.edit.change_key_label')}
             </label>
           )}
-          {(!isEditing || changeKey) ? (
+          {(!isEditing || replacesKey) ? (
             <Input
               type="password"
               placeholder="sk-..."
@@ -214,23 +218,32 @@ export function AddConnectionForm({ onAdd, editing, onSave, onCancelEdit }: Prop
               onChange={e => setNewConnApiKey(e.target.value)}
               className="bg-background border border-border rounded-xl px-4 py-2.5 text-sm h-11"
             />
-          ) : (
+          ) : !switches && (
             <p className="text-xs text-muted-foreground italic pl-1">{t('connections.edit.key_kept_hint')}</p>
+          )}
+          {(urlMoved || switches) && (
+            <p role="note" className="text-xs text-status-warning pl-1">
+              {switches ? t('connections.edit.proxy_switch_hint')
+                : t(isTouka ? 'connections.edit.proxy_needs_key_hint' : 'connections.edit.key_needed_hint')}
+            </p>
           )}
         </div>
 
         <div className="flex gap-2 mt-2">
           <Button
             onClick={handleSubmit}
+            disabled={isSaving}
             className="flex-1 py-6 bg-primary-button text-white rounded-xl text-sm font-bold hover:opacity-90 shadow-lg shadow-primary/20 transition-all flex items-center justify-center gap-2"
           >
-            {isEditing ? <Save size={16}/> : <PlusCircle size={16}/>}
+            {isSaving ? <Loader2 size={16} className="animate-spin"/>
+              : isEditing ? <Save size={16}/> : <PlusCircle size={16}/>}
             {isEditing ? t('connections.edit.save') : t('settings.add_connection_form.add_button')}
           </Button>
           {isEditing && (
             <Button
               variant="outline"
               onClick={onCancelEdit}
+              disabled={isSaving}
               className="py-6 px-6 rounded-xl text-sm font-bold"
             >
               {t('connections.edit.cancel')}

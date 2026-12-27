@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.routers.admin import get_user_service
-from unittest.mock import patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 @pytest.fixture
 def client():
@@ -31,10 +31,19 @@ def test_admin_access_users_success(client):
         response = client.get("/v1/admin/users", headers={"Authorization": "Bearer admin_token"})
         assert response.status_code == 200
 
-def test_admin_delete_user_clears_owned_projects(client):
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_admin_delete_user_clears_owned_projects(client, monkeypatch, unreadable):
     """F-fix: deleting a user must also remove that user's owned project rows
     (mirrors self-service clear_my_data), else owner_user_id dangles and the
-    projects become inaccessible to non-admins."""
+    projects become inaccessible to non-admins.
+
+    Also when Touka cannot read where those projects were: the account is already
+    gone, so nobody could come back and clear them later (ADR-0378)."""
+    if unreadable:
+        monkeypatch.setattr(
+            "src.services.isolation.project_binding.project_folders_db.listed_rows",
+            AsyncMock(side_effect=OSError),
+        )
     admin_identity = AgentIdentity.for_role(
         agent_id="admin-id", role="admin", is_human=True, capabilities=["heartbeat_awakening"]
     )

@@ -15,18 +15,24 @@ from src.models.identity import AgentIdentity
 from src.models.session_persistence import SavedResult, SessionChanges
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
-from src.services import tool_errors
-from src.services.approval_flow import turn_stopped_error, window_unshowable
+from src.services import tool_errors, waiting_list
+from src.services.approval_flow import (
+    presence_lapsed_error,
+    turn_stopped_error,
+    window_unshowable,
+)
 from src.services.mcp_isolation_store import McpIsolationStore, assign, bound_of
 from src.services.models import model_manager
 from src.services.parent_turn import own_turn_over
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_service import skill_service
+from src.tools.builtin.creation import system_tool_refusal
 from src.utils import approval_window, config_document, config_utils, mcp_tool_policy, soul_io
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain, set_active_brain
 from src.utils.config_utils import MCP_CONFIG_FILENAME
+from src.utils.presence import turn_lapsed
 from src.utils.time_utils import get_current_epoch
 
 logger = logging.getLogger(__name__)
@@ -177,6 +183,15 @@ def _soul_content_problem(
     return None
 
 
+def _with_line(data: str, line: int, text: str) -> str:
+    """在第 ``line`` 行後面插入一行；接在最後而最後一行沒有換行時先補，不黏在一起。"""
+    lines = data.splitlines(keepends=True)
+    if line >= len(lines) and lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    lines.insert(min(len(lines), max(0, line)), text + "\n")
+    return "".join(lines)
+
+
 def _save_soul_file(identity: AgentIdentity, filename: str, content: str, done: str) -> str:
     """三種改法共用的最後一步：查內容，過了才寫."""
     if problem := _soul_content_problem(identity, filename, content):
@@ -288,10 +303,9 @@ async def update_my_soul(
             if data is None:
                 return f"Error: {target_filename} 不存在。"
             
-            lines = data.splitlines(keepends=True)
-            lines.insert(min(len(lines), max(0, insert_line)), new_str + "\n")
             done = f"Success: Inserted content into {target_filename}."
-            return _save_soul_file(identity, target_filename, "".join(lines), done)
+            text = _with_line(data, insert_line, new_str)
+            return _save_soul_file(identity, target_filename, text, done)
 
         if action == "undo_edit":
             if not target_filename:
@@ -309,7 +323,7 @@ async def update_my_soul(
 
     except Exception as e:
         logger.exception("🔥 Soul Update Exception")
-        return f"Error executing {action}: {str(e)}"
+        return f"Error: executing {action}: {str(e)}"
 
     return "Error: Invalid action."
 
@@ -548,7 +562,8 @@ async def search_skill_market(
             res += f"  Permissions: {', '.join(s.get('permissions', []))}\n"
             res += "  ----\n"
         
-        res += "\n[Evolution]: 若符合需求，請發起『安裝申請』(request_skill_install)。"
+        res += "\n[Evolution]: 若符合需求，請發起『安裝申請』(request_skill_install)；"
+        res += "主人不全是管理員的靈魂不能用，請使用者找管理員安裝。"
     except Exception as e:
         logger.exception("🔥 Skill Market Search Error")
         return f"Error: {str(e)}"
@@ -635,14 +650,17 @@ async def request_skill_install(
         str: 申請狀態與安裝結果文字.
     """
     identity = kwargs.get("identity")
-    if not identity:
-        return "Error: Missing identity in request_skill_install."
+    if refused := system_tool_refusal(identity):  # 沒有身分也擋
+        return refused
 
     # ADR-0148（Bug A）：本工具自帶 EvolutionModal 審批（收 env 輸入），已於
     # tool_executor 標記為 _SELF_APPROVING_TOOLS 跳過 broker 雙重審批。互動會話走
     # 下方自帶審批卡；headless（heartbeat/派工，無人可填 env 也無人可批）→ 立即
     # fail-closed，不呼叫 request_approval 空等 180s（H1 headless 語意保持）。
     if not kwargs.get("_interactive", False):
+        await waiting_list.note(  # Manual 下你離開之後才叫的；心跳、派工不記
+            kwargs.get("_ctx") or {}, tool="request_skill_install", code="approval_required"
+        )
         return (
             "Error: Skill installation requires an interactive session (a human to "
             "approve and provide credentials); it cannot run in an unattended "
@@ -672,10 +690,15 @@ async def request_skill_install(
             # 但過去只推 /terminal/stream＝沒人聽 → 空等 180s 後拒絕）
             emit=kwargs.get("_emit_event"),
             extra_data=window,
-            stopped=lambda: own_turn_over(ctx),
+            stopped=lambda: own_turn_over(ctx) or turn_lapsed(ctx, get_current_epoch()),
+            session_id=kwargs.get("session_id"),
         )
         if own_turn_over(ctx):  # 停止之後才按的核准不算（ADR-0318 2026-12-16 修訂）
             return turn_stopped_error("request_skill_install")
+        if turn_lapsed(ctx, get_current_epoch()):  # 等卡時超過 1 小時沒操作（ADR-0366）
+            return presence_lapsed_error("request_skill_install", ctx)
+        if refused := system_tool_refusal(identity):  # 等視窗時主人可能換過
+            return refused
         
         if not approved:
             return f"Rejected: User denied the installation of skill '{skill_id}'."
@@ -706,8 +729,9 @@ async def request_skill_install(
             pm = ctx.get("protocol_manager")
             started = bool(pm and await pm.add_server(skill_id, ProtocolServerConfig(**entry)))
         except Exception as e:
-            logger.warning(f"Hot-swap failed but config saved: {e}")
-            return f"Success: Installed, but needs manual restart. Error: {e}"
+            kind = type(e).__name__  # 例外文字裡可能有剛才填的值
+            logger.warning("Hot-swap failed but config saved: %s", kind)
+            return f"Success: Installed, but not started ({kind}). The MCP page shows its status."
 
     except ToukaException as exc:
         if exc.code is not ErrorCode.CONFIG_UNREADABLE:

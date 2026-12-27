@@ -35,18 +35,25 @@ from src.services.models.model_lifecycle import model_lifecycle_service, parse_g
 from src.services.models.model_rules import rules_for
 from src.services.prompt_blocks import build_degraded_note
 from src.services.rhythm_service import WRAP_UP_NOTE, build_denied_tool_result
+from src.services.tool_images import SentImage
 from src.utils.sse import sse_line
 from src.utils.turn_notices import NOTICE_HONESTY, turn_notice_event
 
 from . import retry
 from .base import (
+    CONTINUE_WRITING_NOTE,
+    HistoryItem,
     MidLoopAction,
+    ResultSlots,
     RoundError,
     ToolCall,
     Turn,
+    cut_history,
     hold_tool_setting,
     interjection_text,
     round_has_tools,
+    text_setter,
+    tool_name,
 )
 from .sse_stream import GeminiStreamAggregator, StreamShapeError, sse_data
 from .stream_timeout import FIRST_EVENT_TIMEOUT_S, RoundClock
@@ -57,7 +64,7 @@ if TYPE_CHECKING:
 
     from src.models.interjection import Interjection
 
-    from .base import StopReason
+    from .base import HistoryCut, StopReason, ToolResult
     from .usage import PartialUsage
 
 logger = logging.getLogger(__name__)
@@ -113,6 +120,7 @@ class _State:
     client: httpx.AsyncClient = field(
         default_factory=lambda: httpx.AsyncClient(follow_redirects=False)  # 禁令 22
     )
+    results: ResultSlots = field(default_factory=ResultSlots)  # 這一輪接進去的工具結果（ADR-0368）
 
     @property
     def chunk_model(self) -> str:
@@ -144,10 +152,45 @@ def _note_model_status(state: _State, raw: Any) -> None:
         model_lifecycle_service.record(status)
 
 
+def _part_swapper(answer: dict[str, Any], part: dict[str, Any]) -> Callable[[str], None]:
+    """拿掉 functionResponse 裡的一張圖、把話接在文字結果後面（``parts`` 裡不能放文字）。"""
+
+    def replace(note: str) -> None:
+        answer["parts"] = [kept for kept in answer["parts"] if kept is not part]
+        if not answer["parts"]:
+            del answer["parts"]
+        answer["response"]["result"] += "\n" + note
+
+    return replace
+
+
+def _content_items(content: dict[str, Any]) -> list[HistoryItem]:
+    """一則 contents 攤平（ADR-0369）：思考 part 不收，圖只記張數."""
+    role = "assistant" if content.get("role") == "model" else "user"
+    texts, files, calls = [], 0, []
+    for part in content.get("parts") or []:
+        call, answer = part.get("functionCall"), part.get("functionResponse")
+        if part.get("thought"):
+            continue
+        if isinstance(part.get("text"), str):
+            texts.append(part["text"])
+        elif isinstance(call, dict):
+            calls.append(HistoryItem("assistant", "", call.get("name"), call.get("args")))
+        elif isinstance(answer, dict):
+            result = (answer.get("response") or {}).get("result")
+            text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+            calls.append(HistoryItem("tool", text, answer.get("name"),
+                                     attachments=len(answer.get("parts") or [])))
+        files += "inlineData" in part or "inline_data" in part  # 歷史裡的圖用後者
+    head = [HistoryItem(role, "\n".join(texts), attachments=files)] if texts or files else []
+    return head + calls
+
+
 class GeminiAdapter:
     """Gemini wire adapter（契約：tests/unit/test_adapter_contract.py）。"""
 
     emits_context_breakdown = False  # 分解 v1 僅 Claude（事件形狀凍結）
+    cumulative_final_text = True
 
     def __init__(self, *, stream: bool = False) -> None:
         self._stream = stream  # ADR-0248 D1：預設非串流（complete_once）；主迴圈明確打開
@@ -221,7 +264,7 @@ class GeminiAdapter:
         error = RoundError(f"API Error ({code})\n\n`{text}`", detail=retry.error_message(text))
         if state.main_loop and isinstance(code, int):
             error = retry.on_status(error, code, state.error_headers, f"Gemini busy ({code})",
-                                    body=text)
+                                    body=text, streaming=state.stream)
         elif state.main_loop and state.stream:  # 還沒收到 200 就斷才可重試（R-3b ② M1）
             error = retry.on_connect(error, opened, "Gemini connection error")
         elif state.main_loop and failure is not None:  # 非串流：只有連不上可重試（N1）
@@ -300,9 +343,11 @@ class GeminiAdapter:
                 state.call_seq += 1  # C5（D7）：合成穩定 call_id
                 tool_calls.append(ToolCall(
                     id=f"gcall_{state.call_tag}_{state.call_seq}",
-                    name=p["functionCall"]["name"],
-                    args=p["functionCall"].get("args", {}),
+                    name=tool_name(p["functionCall"].get("name")),
+                    args=p["functionCall"].get("args"),
                 ))
+                if not isinstance(p["functionCall"].get("args", {}), dict):  # 同 claude_adapter
+                    p["functionCall"]["args"] = tool_calls[-1].args
 
         return Turn(
             reasoning_text="\n".join(reasoning_parts),
@@ -318,21 +363,36 @@ class GeminiAdapter:
         state.last_parts = turn.raw_assistant  # type: ignore[attr-defined]
 
     async def append_tool_results(
-        self, state: _State, results: list[tuple[str | None, str, str]]
-    ) -> None:
+        self, state: _State, results: list[ToolResult]
+    ) -> list[SentImage]:
         """Model parts＋functionResponse 寫回＋條件式 AUTO 重置。"""
         parts = getattr(state, "last_parts", [])
+        state.results.mark_step(len(state.payload["contents"]))
         state.payload["contents"].append({"role": "model", "parts": parts})
-        state.payload["contents"].append({
-            "role": "user",
-            "parts": [
-                {"functionResponse": {"name": name, "response": {"result": text}}}
-                for _cid, name, text in results
-            ],
-        })
+        answers, sent = [], []
+        for result in results:
+            answer: dict[str, Any] = {"name": result.name, "response": {"result": result.text}}
+            state.results.add(text_setter(answer["response"], "result"), result)
+            for image in result.images:
+                part = {"inlineData": {"mimeType": image.media_type, "data": image.data}}
+                answer.setdefault("parts", []).append(part)
+                sent.append(SentImage(len(image.data), _part_swapper(answer, part)))
+            answers.append({"functionResponse": answer})
+        state.payload["contents"].append({"role": "user", "parts": answers})
         # 條件式 AUTO 重置（僅曾設 tool_config 才重置——強制工具語意保持）
         if "tool_config" in state.payload:
             state.payload["tool_config"] = {"function_calling_config": {"mode": "AUTO"}}
+        return sent
+
+    def clear_old_tool_results(self, state: _State, keep_last: int) -> int:
+        """較早的 functionResponse 結果換成一句話（插話是另外的 text part，不受影響）。"""
+        return state.results.clear(keep_last)
+
+    def replace_history(self, state: _State, keep_steps: int) -> HistoryCut | None:
+        """系統提示在 system_instruction；保留步驟的 thought signature 原樣（ADR-0369）。"""
+        return cut_history(state.payload["contents"], state.results, keep_steps, head=0,
+                           normalize=_content_items,
+                           user_message=lambda text: {"role": "user", "parts": [{"text": text}]})
 
     def build_denied_turn(self, state: _State, turn: Turn, reason: str) -> None:
         """耗盡輪：model parts＋denied functionResponse＋WRAP_UP text part。"""
@@ -348,6 +408,13 @@ class GeminiAdapter:
         denied_parts.append({"text": WRAP_UP_NOTE})
         state.payload["contents"].append({"role": "model", "parts": turn.raw_assistant})
         state.payload["contents"].append({"role": "user", "parts": denied_parts})
+
+    def append_continuation(self, state: _State, turn: Turn) -> None:
+        """接續寫到上限的回覆（ADR-0373）；``append_assistant_turn`` 有工具結果才寫，這裡直接寫。"""
+        contents = state.payload["contents"]
+        state.results.mark_step(len(contents))
+        contents.append({"role": "model", "parts": turn.raw_assistant})
+        contents.append({"role": "user", "parts": [{"text": CONTINUE_WRITING_NOTE}]})
 
     def set_tool_choice(self, state: _State, mode: str) -> None:
         """Gemini 方言：tool_config.function_calling_config.mode（NONE/ANY/AUTO）。"""

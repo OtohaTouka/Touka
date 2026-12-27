@@ -122,10 +122,14 @@ class _DownloadProgress:
     """把下載進度按位元組寫進狀態（ADR-0314）。
 
     排除用不到的格式後，e5 幾乎只剩一個約 1.1GB 的權重檔，只按檔數算會一直停在 0%。
-    實例直接當 `hf_hub_download` 的 `tqdm_class`：它只用到「呼叫建立、context manager、update」，
+    實例直接當 `hf_hub_download` 的 `tqdm_class`：它用到「呼叫建立、context manager、update」，
     一般下載與 Xet 下載都一樣。同一次下載裡的重試沿用同一個物件；伺服器不接受續傳時 `update`
     會收到負數扣回。Xet 的回呼由背景計時呼叫，可能在下載結束後才到，所以結束時先 `stop()`，
     之後的回報不再寫狀態。
+
+    huggingface_hub 2.x 另外會呼叫 `set_postfix_str`、`update_transfer`、`set_transfer_postfix_str`
+    （Xet 下載的 `XetDownloadProgressReporter` 與一般下載都會）。有 `update_transfer` 時 hub 把網路
+    與寫入兩條進度併進同一個物件；這裡只算 `update` 回報的寫入位元組，其他三個方法什麼都不做。
     """
 
     def __init__(self, model_name: str, total: int) -> None:
@@ -159,7 +163,7 @@ class _DownloadProgress:
             self._stopped = True
 
     def __call__(self, *, initial: int = 0, **_kwargs: object) -> _DownloadProgress:
-        """每次開始傳一個檔時建立；initial 是已有的位元組（huggingface_hub 1.21 一律是 0）。"""
+        """每次開始傳一個檔時建立；initial 是已有的位元組（huggingface_hub 1.21、2.8 一律是 0）。"""
         self._in_file = 0
         if initial:
             self.update(initial)
@@ -174,6 +178,15 @@ class _DownloadProgress:
     def update(self, n: int = 1) -> None:
         self._in_file += n
         self.publish(self._finished + min(self._in_file, self._file_size))
+
+    def update_transfer(self, *_args: object, **_kwargs: object) -> None:
+        """網路收到的位元組（壓縮、去重後和檔案大小對不上），不算進度。"""
+
+    def set_postfix_str(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+    def set_transfer_postfix_str(self, *_args: object, **_kwargs: object) -> None:
+        return None
 
     def close(self) -> None:
         return None

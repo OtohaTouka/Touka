@@ -232,6 +232,9 @@ class _Client:
     def result(self, _job_id: str, _payload: dict[str, Any]) -> bool:
         return True
 
+    def report_runs(self, _payload: dict[str, Any]) -> int:
+        return 200
+
     def report_folders(self, payload: dict[str, Any]) -> bool:
         self.reports.append(payload)
         if isinstance(self.report_answer, Exception):

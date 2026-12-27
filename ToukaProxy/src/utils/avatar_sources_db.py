@@ -27,6 +27,10 @@ _GET = (
     "SELECT project_id, updated_at FROM avatar_sources "
     "WHERE agent_id = ? AND owner_user_id = ? AND scope_version = 1"
 )
+_SHOWING = (
+    "SELECT agent_id FROM avatar_sources "
+    "WHERE project_id = ? AND owner_user_id = ? AND scope_version = 1 ORDER BY agent_id"
+)
 _OWNS_PROJECT = "SELECT 1 FROM projects WHERE id = ? AND owner_user_id = ?"
 _HAS_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'avatar_sources'"
 _LIST_PERSON = (
@@ -70,6 +74,15 @@ async def get_source(agent_id: str, owner_user_id: str) -> AvatarSource | None:
     if row is None:
         return None
     return AvatarSource(agent_id, owner_user_id, row["project_id"], int(row["updated_at"]))
+
+
+async def souls_showing(project_id: str, owner_user_id: str) -> list[str]:
+    """這位人類把這個專案設成哪些靈魂的形象來源（有效的）."""
+    async with (
+        get_async_db() as db,
+        db.execute(_SHOWING, (project_id, owner_user_id)) as cursor,
+    ):
+        return [row["agent_id"] for row in await cursor.fetchall()]
 
 
 async def clear_source(agent_id: str, owner_user_id: str) -> bool:

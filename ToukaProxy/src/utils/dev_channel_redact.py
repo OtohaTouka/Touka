@@ -1,8 +1,9 @@
 """開發者通道存下前遮掉像金鑰的內容（ADR-0335；禁令 18、23）.
 
-依序：高信心的金鑰形狀 → 紀錄專用的 ``"鍵": "值"``（同 ``tool_records._field``）→ 帳密、``key=``、
-``password:``、網址裡的 ``user:pass@`` → 逐行「金鑰樣名稱＝值」（``.env`` 的寫法）。保留換行，
-回報才讀得懂；最後照 code point 截斷。只掃前面一段（``MAX_SCAN_CHARS``），成本有上限。純函式。
+依序：高信心的金鑰形狀（私鑰從開頭標記遮到最後；沒掃完就整段不給）→ 紀錄專用的
+``"鍵": "值"``（同 ``tool_records._field``）→ 帳密、``key=``、``password:``、網址裡的
+``user:pass@`` → 逐行「金鑰樣名稱＝值」（``.env`` 的寫法）。保留換行，回報才讀得懂；最後照
+code point 截斷。只掃前面一段（``MAX_SCAN_CHARS``），成本有上限。純函式。
 """
 
 from __future__ import annotations
@@ -14,9 +15,10 @@ from src.services import tool_errors
 from src.utils.secret_text import redact_credentials
 from src.utils.secrets import (
     MASK,
+    SecretScanIncompleteError,
     is_secret_key,
+    mask_found_secrets,
     mask_record_key_values,
-    redact_secrets_from_content,
 )
 from src.utils.tool_records import MAX_SCAN_CHARS
 
@@ -52,7 +54,10 @@ def _mask_env_line(match: re.Match[str]) -> str:
 
 def redact_report_text(text: str, limit: int) -> str:
     """遮掉像金鑰的片段後截到 ``limit`` 個字（超過時最後一個字換成「…」）。"""
-    redacted = redact_secrets_from_content(text[: limit + MAX_SCAN_CHARS])[0]
+    try:
+        redacted = mask_found_secrets(text[: limit + MAX_SCAN_CHARS])
+    except SecretScanIncompleteError:
+        return MASK
     redacted = redact_credentials(mask_record_key_values(redacted))
     redacted = _ENV_LINE.sub(_mask_env_line, redacted)
     if len(redacted) <= limit:

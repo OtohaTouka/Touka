@@ -24,7 +24,7 @@ IDE_ROOT = REPO_ROOT / "ToukaIDE"
 SCRIPT_PATH = IDE_ROOT / "scripts" / "build_marketplace_candidate.py"
 PACKAGE_PATH = IDE_ROOT / "package.json"
 LOCK_PATH = IDE_ROOT / "package-lock.json"
-VSCE_VERSION = "3.9.2"
+VSCE_VERSION = "4.1.1"
 SOURCE_COMMIT = "a" * 40
 ROOT_LICENSE = (REPO_ROOT / "LICENSE").read_bytes()
 

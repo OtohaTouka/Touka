@@ -548,7 +548,7 @@ def trim_service(legacy_archive, monkeypatch):
     monkeypatch.setattr(service, "_resolve_model", lambda _linear: "synthetic-model")
     monkeypatch.setattr(service, "_check_model_cooldown", lambda *_args: False)
     monkeypatch.setattr(service, "_current_total_tokens", lambda *_args: 100)
-    monkeypatch.setattr(sliding, "get_context_window", lambda _model: 100)
+    monkeypatch.setattr(sliding, "get_home_window", lambda _model: 100)
     monkeypatch.setattr(
         service,
         "compute_split_by_tokens",

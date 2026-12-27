@@ -4,6 +4,7 @@
 
 - 沙盒與外連封鎖由 ``enable_smoke_sandbox`` 負責，必須在匯入任何 ``src`` 之前。
 - 標準輸入關閉就正常結束：atexit 清沙盒、把外連違規變成非 0 結束碼，所以測試要看結束碼。
+  帶 ``--sandbox-root`` 時沙盒由 harness 建、harness 清（可以帶 ``--resume`` 在同一個沙盒重開）。
 """
 
 from __future__ import annotations
@@ -35,12 +36,16 @@ parser.add_argument("--web-origin", required=True)
 parser.add_argument("--fake-mcp-port", type=int, required=True)
 parser.add_argument("--heartbeat-token", required=True)
 parser.add_argument("--reviewer-model", required=True)
+# 重開後端（A2）：harness 建好、自己清的沙盒；第二次起帶 --resume，沙盒的設定不再洗，
+# 但下面這幾個 e2e 自己的設定檔（連線、精選 MCP、MCP 伺服器、審查員模型）每次起都照樣重寫
+parser.add_argument("--sandbox-root")
+parser.add_argument("--resume", action="store_true")
 args = parser.parse_args()
 
-sandbox_root = Path(enable_smoke_sandbox("e2e_real"))
+sandbox_root = Path(enable_smoke_sandbox("e2e_real", root=args.sandbox_root, resume=args.resume))
 # 專用空間（ADR-0332）：放在這裡的專案才走得到審查員的新標準；沒有執行器，指令照樣跑不了
 projects_dir = sandbox_root.resolve() / "workspace" / "touka-projects"
-projects_dir.mkdir()
+projects_dir.mkdir(parents=True, exist_ok=True)
 os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產品之前
     {
         # 沙盒預設關掉模型探索；假模型要靠它進選單，連線又只有本機假模型（ADR-0295）
@@ -95,10 +100,15 @@ import proactor_close_fix  # noqa: E402
 import uvicorn  # noqa: E402
 from src.config import get_app_data_dir, get_config_dir  # noqa: E402
 from src.main import app  # noqa: E402
+from src.services.approval_stats import approval_stats  # noqa: E402
 
 for resolved in (Path(get_app_data_dir()), get_config_dir()):
     if not resolved.resolve().is_relative_to(sandbox_root):
         sys.exit(f"Refusing to serve: {resolved} is outside the sandbox {sandbox_root}")
+
+# 只看不改的指令免審（ADR-0371）只在執行器裡、有人在場時發生，這個沙盒沒有執行器，真的走不到：
+# 先在沙盒的統計檔記一列，統計頁那一段才有東西可看（判斷本身由 pytest 與 Linux 整合測試驗）
+approval_stats.record_auto_allow("execute_command", "readonly_command", skip=False)
 
 
 # uvicorn 預設閒置 5 秒就關連線；測試兩次請求剛好隔 5 秒時，會拿正在關的連線送出
@@ -106,8 +116,15 @@ for resolved in (Path(get_app_data_dir()), get_config_dir()):
 KEEP_ALIVE_S = 3600
 
 
+# harness 的管線只留給這個行程。子行程（系統備份的腳本）也拿到同一條的話，Windows 上它一啟動就會等
+# 下面那個執行緒讀完，備份永遠做不完。
+stop_pipe = os.dup(sys.stdin.fileno())
+os.dup2(os.open(os.devnull, os.O_RDONLY), sys.stdin.fileno())
+
+
 def _stop_when_stdin_closes(server: uvicorn.Server) -> None:
-    sys.stdin.buffer.read()
+    while os.read(stop_pipe, 1024):
+        pass
     server.should_exit = True
 
 
@@ -130,7 +147,8 @@ uvicorn_server = uvicorn.Server(
 )
 threading.Thread(target=_stop_when_stdin_closes, args=(uvicorn_server,), daemon=True).start()
 uvicorn_server.run()
-# atexit 先清沙盒；Windows 上開著的記錄檔與還沒回收的資料庫連線會讓清除失敗，所以先關掉。
+# 沙盒由 harness 清（帶 --sandbox-root 時；沒帶時由 atexit 清）；Windows 上開著的記錄檔與還沒回收的
+# 資料庫連線會讓清除失敗，所以先關掉。
 logging.shutdown()
 gc.collect()
 if not uvicorn_server.started:

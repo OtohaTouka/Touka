@@ -24,7 +24,10 @@ from src.services.authorization_gateway import (
     require_admin_authority,
     require_admin_human,
 )
+from src.services.away_permits import away_permits
 from src.services.isolation.project_binding import clear_owned_projects
+from src.services.local_folder_settings import forget_shared
+from src.services.password_work import SignInCard, confirm_password
 from src.services.user_service import UserService
 from src.utils.csrf_guard import verify_origin
 
@@ -116,6 +119,7 @@ async def update_user(
     user_service: UserService = Depends(get_user_service),  # noqa: B008
 ) -> User:
     """Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。"""
+    had = set(user_service.get_user(user_id).owned_agents)
     updated = user_service.admin_update_user(
         user_id,
         data.model_dump(exclude_unset=True),
@@ -127,6 +131,10 @@ async def update_user(
         updated.email,
         updated.role,
     )
+    # 降級、停權：離開許可馬上結束（ADR-0374）；人已經改好了，查不到只記錄，下次用到再查
+    await away_permits.end_not_allowed()
+    if not had.issuperset(updated.owned_agents):
+        await forget_shared()
     return updated
 
 
@@ -146,7 +154,8 @@ async def delete_user(
     # a cleanup hiccup must not fail the request (mirrors delete_user's avatar cleanup);
     # failures are logged, not silent.
     try:
-        cleared = await clear_owned_projects(user_id)  # 專用空間的另外盡力清 HOME
+        # 專用空間的另外盡力清 HOME
+        cleared = await clear_owned_projects(user_id, account_gone=True)
         logger.info("Cleared %d owned project(s) for deleted user %s", cleared, user_id)
     except Exception:
         logger.exception("Failed to clear owned projects for deleted user %s", user_id)
@@ -175,6 +184,21 @@ def _scrub_rejected(actor: AgentIdentity, target: str, reason: str) -> None:
     scrub_rejected(actor.agent_id, target, reason)
 
 
+# 重打密碼沒過的稽核原因；其他（驗的時候帳號或登入變了）都是 access_changed
+_PASSWORD_REJECTED = {
+    ErrorCode.AUTH_REAUTH_FAILED: "bad_password",
+    ErrorCode.AUTH_RATE_LIMITED: "rate_limited",
+}
+
+
+def _refuse_during_restore(actor: AgentIdentity, target: str, *, scrub: bool) -> None:
+    """還原會整個蓋掉資料：勾不勾清除都不能同時重置."""
+    if restore_in_progress():
+        if scrub:
+            _scrub_rejected(actor, target, "restore_in_progress")
+        raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
+
+
 @router.post("/agents/{target}/reset", response_model=AgentResetResponse)
 async def reset_agent(
     target: str,
@@ -183,6 +207,7 @@ async def reset_agent(
     actor: AgentIdentity = Depends(require_admin),  # noqa: B008
     current_user: User = Depends(get_current_user),  # noqa: B008
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
+    card: SignInCard = None,
 ) -> dict:
     """ADR-0113：破壞性重置**單一 agent** 累積的執行期資料（保留身分/註冊），**admin only**。
 
@@ -215,14 +240,16 @@ async def reset_agent(
         if not payload.scrub_acknowledged:
             _scrub_rejected(actor, target, "not_acknowledged")
             raise ToukaException(ErrorCode.MEMORY_SCRUB_NOT_ACKNOWLEDGED)
-    if restore_in_progress():  # 還原會整個蓋掉資料：勾不勾清除都不能同時重置
+    _refuse_during_restore(actor, target, scrub=scrub)
+    password = payload.current_password
+    try:
+        await confirm_password(card, current_user, password, auth_service=auth_service, admin=True)
+    except ToukaException as exc:
         if scrub:
-            _scrub_rejected(actor, target, "restore_in_progress")
-        raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
-    if not auth_service.verify_password(payload.current_password, current_user.hashed_password):
-        if scrub:
-            _scrub_rejected(actor, target, "bad_password")
-        raise ToukaException(ErrorCode.AUTH_REAUTH_FAILED)
+            _scrub_rejected(actor, target, _PASSWORD_REJECTED.get(exc.code, "access_changed"))
+        raise
+    # 驗的時候還原可能開始了；從這裡到取鎖之間不能有 await
+    _refuse_during_restore(actor, target, scrub=scrub)
     logger.warning(
         "⚠️ AUDIT: agent-reset requested actor=%r target=%r scrub=%s（備份優先）",
         actor.agent_id,

@@ -99,6 +99,18 @@ def _parse(path: Path) -> Source:
     return Source(rel, module_name(rel), ast.parse(path.read_text(encoding="utf-8"), filename=rel))
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _release_the_parsed_sources() -> Iterator[None]:
+    """這個檔測完就放掉語法樹（約 550 萬個物件）.
+
+    留著的話，之後每次完整的記憶體整理要停 4～6 秒，剛好碰到的計時測試會無故變紅。
+    """
+    yield
+    for value in list(globals().values()):
+        if hasattr(value, "cache_clear"):
+            value.cache_clear()
+
+
 @cache
 def product_sources() -> tuple[Source, ...]:
     found = []
@@ -2368,6 +2380,10 @@ G1_TEXT_SITES: dict[str, tuple[dict[str, int], str]] = {
         {"src.services.isolation.agent_command:unbound_or_refuse": 1},
         _TF_UNBOUND,
     ),
+    f"{_EVO}:EvolutionLaunch._fresh_home": (
+        {f"{_PROFILES}:sandbox_env": 1},
+        _TF_PROFILE,
+    ),
     f"{_EVO}:acquire_evolution_launch": (
         {_GET_TOOL_ROOT: 1, f"{_EVO}:_profile_for": 1},
         _TF_EVOLUTION,
@@ -2540,7 +2556,7 @@ G1_TEXT_SITES: dict[str, tuple[dict[str, int], str]] = {
         {f"{_EVOLUTION}:_save_deployment": 1, f"{_EVOLUTION}:_venv_python": 1},
         _TF_EVOLUTION,
     ),
-    f"{_EVOLUTION}:write_mcp_implementation": (
+    f"{_EVOLUTION}:_build_environment": (
         {f"{_EVOLUTION}:_venv_python": 1},
         _TF_EVOLUTION,
     ),
@@ -3660,6 +3676,8 @@ LINT_SSOT_WHITELIST = frozenset(
         "test_local_helper_run_jobs.py",  # ADR-0353 PR 4c-1
         "test_local_helper_cage_launch.py",  # ADR-0353 PR 4c-2
         "test_local_helper_runs.py",  # ADR-0353 PR 4c-2
+        "test_local_helper_cage_watch.py",  # ADR-0353 PR 4e
+        "test_local_helper_git_files.py",  # ADR-0353 PR 4e
         "config.py",
         "bootstrap.py",
         "time_utils.py",
@@ -3790,6 +3808,8 @@ LINT_SSOT_SINGLE_PATHS = frozenset(
         "tests/unit/local_helper/test_local_helper_run_jobs.py",
         "tests/unit/local_helper/test_local_helper_cage_launch.py",
         "tests/unit/local_helper/test_local_helper_runs.py",
+        "tests/unit/local_helper/test_local_helper_cage_watch.py",
+        "tests/unit/local_helper/test_local_helper_git_files.py",
         "ToukaProxy/src/utils/time_utils.py",
         "scripts/update_docs.py",
         "ToukaProxy/src/scripts/export_schema.py",

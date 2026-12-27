@@ -32,7 +32,7 @@ async def test_bash_registers_and_unregisters_process(monkeypatch):
         def __init__(self):
             self._sent = False
 
-        async def readline(self):
+        async def read(self, _size=-1):
             if not self._sent:
                 # 執行期間應已登記（供 /stop 找到並終止）
                 seen["during"] = process_registry.count(sid)
@@ -92,6 +92,7 @@ async def test_claude_handler_stops_before_llm_when_interrupted():
         request = MagicMock()
         request.model = "claude-3-5-sonnet"
         request.max_tokens = None  # 真實請求的預設（3a 起轉換器會讀）
+        request.effort = None
         request.pulse_slots = None
         request.model_dump.return_value = {
             "model": "claude-3-5-sonnet",
@@ -144,7 +145,7 @@ async def test_bash_emits_tool_stream(monkeypatch):
         def __init__(self):
             self._lines = [b"line1\n", b"line2\n"]
 
-        async def readline(self):
+        async def read(self, _size=-1):
             return self._lines.pop(0) if self._lines else b""
 
     class _FakeProc:

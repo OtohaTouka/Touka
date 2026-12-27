@@ -212,6 +212,9 @@ async def test_cancel_on_loopback_server_disconnects_and_pool_still_works(monkey
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
                  "all_proxy", "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
+    # 這裡驗的是取消與重用，不是時限；真連線在忙的機器上停一下就會超過縮小後的 0.2 秒
+    for limit in ("FIRST_EVENT_TIMEOUT_S", "IDLE_TIMEOUT_S", "ROUND_TIMEOUT_S"):
+        monkeypatch.setattr(stream_timeout, limit, _GUARD_S)
     first_open = asyncio.Event()
     disconnected = asyncio.Event()
     served: list[int] = []

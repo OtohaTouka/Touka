@@ -8,6 +8,9 @@
 修補後：session 綁的 agent（正式 ID）等於這次要注入的靈魂、而且呼叫者能驅動那個靈魂，
 才注入前情摘要、才在舊串流路徑寫回；不符合就略過（不注入、不寫入）。
 
+ADR-0377 起聊天入口先擋：帶別人的對話編號直接 403，不送模型。後面這兩道照舊留著，所以下面也把
+入口那一道拿掉再測一次（``no_entry_check``）。
+
 全部離線：上游以假的串流取代；session 只寫在測試沙盒的資料庫。
 """
 
@@ -25,6 +28,10 @@ from src.middleware.layers.soul import SoulLayer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.sns import SNSIncomingEvent
+from src.models.user import User
+from src.routers import proxy as proxy_router
+from src.services.auth_service import AuthService
+from src.services.dispatcher import _persist_assistant_turn
 from src.services.identity_router import get_verified_identity
 from src.services.sns_gateway import SNSGatewayService
 from src.services.soul_service import soul_service
@@ -70,14 +77,33 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 @pytest.fixture
-def client() -> Any:
+def client(monkeypatch: pytest.MonkeyPatch) -> Any:
     owner_of_bob = AgentIdentity.for_role(
         "u2x-bob-owner", "normal", is_human=True, owned_agents=[BOB]
+    )
+    # 對話能不能用，看的是使用者名單上他擁有哪些靈魂（``is_owner``），不是登入卡上寫的
+    account = User(
+        id=owner_of_bob.agent_id,
+        email="u2x-bob-owner@example.com",
+        hashed_password="unused",
+        owned_agents=[BOB],
+    )
+    real = AuthService.get_user_by_id
+    monkeypatch.setattr(
+        AuthService,
+        "get_user_by_id",
+        lambda self, user_id: account if user_id == account.id else real(self, user_id),
     )
     app.dependency_overrides[get_verified_identity] = lambda: owner_of_bob
     with TestClient(app, raise_server_exceptions=False) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def no_entry_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """拿掉聊天入口的對話編號檢查（ADR-0377）：只看後面兩道擋不擋得住."""
+    monkeypatch.setattr(proxy_router, "_authorize_request_session", AsyncMock())
 
 
 async def _make_session(sid: str, soul: str, summary: str) -> None:
@@ -115,10 +141,44 @@ def _victim_sid(kind: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 修補前會紅：別人的 session
+# 聊天入口：別人的 session 直接拒絕，不送模型（ADR-0377）
 # --------------------------------------------------------------------------- #
 
 
+def _assert_refused(resp: Any, probe: dict[str, Any]) -> None:
+    assert (resp.status_code, resp.json()["detail"]["code"]) == (403, "AUTH_PERMISSION_DENIED")
+    assert probe["requests"] == []
+
+
+@pytest.mark.parametrize("kind", ["ui", "sns"])
+@pytest.mark.parametrize("path", _PATHS)
+async def test_other_souls_session_is_refused_before_the_model(
+    path: str, kind: str, probe: dict[str, Any], client: TestClient
+) -> None:
+    sid = _victim_sid(kind)
+    await _make_session(sid, ALICE, "ALICE-SECRET-SUMMARY")
+    before = await session_service.get_session_by_id(sid)
+    _assert_refused(_chat(client, path, sid), probe)
+    assert await session_service.get_session_by_id(sid) == before
+
+
+@pytest.mark.parametrize("path", _PATHS)
+async def test_someone_elses_plain_session_is_refused_before_the_model(
+    path: str, probe: dict[str, Any], client: TestClient
+) -> None:
+    sid = f"u2x-plain-refused-{uuid.uuid4().hex[:8]}"
+    await _make_plain_session(sid, "u2x-someone-else")
+    before = await session_service.get_session_by_id(sid)
+    _assert_refused(_plain_chat(client, path, sid), probe)
+    assert await session_service.get_session_by_id(sid) == before
+
+
+# --------------------------------------------------------------------------- #
+# 後面兩道（入口拿掉之後）：不注入別人的摘要、不寫進別人的 session
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.usefixtures("no_entry_check")
 @pytest.mark.parametrize("kind", ["ui", "sns"])
 @pytest.mark.parametrize("path", _PATHS)
 async def test_other_souls_session_summary_is_not_injected(
@@ -133,6 +193,7 @@ async def test_other_souls_session_summary_is_not_injected(
     assert "ALICE-SECRET-SUMMARY" not in probe["requests"][0]
 
 
+@pytest.mark.usefixtures("no_entry_check")
 @pytest.mark.parametrize("kind", ["ui", "sns"])
 @pytest.mark.parametrize("path", _PATHS)
 async def test_reply_is_not_written_into_other_souls_session(
@@ -236,6 +297,7 @@ def _plain_chat(client: TestClient, path: str, sid: str) -> Any:
     return client.post(path, json=body)
 
 
+@pytest.mark.usefixtures("no_entry_check")
 @pytest.mark.parametrize("path", _PATHS)
 async def test_plain_model_reply_is_not_written_into_someone_elses_session(
     path: str, probe: dict[str, Any], client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -252,6 +314,23 @@ async def test_plain_model_reply_is_not_written_into_someone_elses_session(
     assert after is not None
     assert REPLY not in json.dumps(after["messages"], ensure_ascii=False)
     assert trim.called is False
+
+
+@pytest.mark.parametrize("kind", ["plain", "soul"])
+async def test_the_write_back_refuses_before_it_reaches_the_save(
+    kind: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """寫回那一道自己就擋：存檔另有一道檢查，只看結果的話這一道壞了也看不出來。"""
+    sid = f"u2x-writeback-{uuid.uuid4().hex[:8]}"
+    if kind == "plain":
+        await _make_plain_session(sid, "u2x-someone-else")
+    else:
+        await _make_session(sid, ALICE, "ALICE-SECRET-SUMMARY")
+    save = AsyncMock()
+    monkeypatch.setattr(session_service, "conditional_save_session", save)
+    caller = AgentIdentity.for_role("u2x-bob-owner", "normal", is_human=True, owned_agents=[BOB])
+    assert await _persist_assistant_turn(sid, REPLY, PLAIN, caller) is False
+    save.assert_not_awaited()
 
 
 @pytest.mark.parametrize("path", _PATHS)

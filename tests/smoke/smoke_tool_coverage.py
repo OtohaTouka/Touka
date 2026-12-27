@@ -63,6 +63,7 @@ WIRED_ONLY: dict[str, str] = {
     "read_subagent_output": "讀子代理留下的完整結果（smoke 沒有派過；行為由 pytest 沙盒覆蓋）",
     "cite_owner_message": "只在網頁回合、專用空間的專案能用（行為由 pytest 沙盒覆蓋）",
     "local_files": "需要已配對的小幫手，會碰使用者電腦",
+    "local_terminal": "需要已配對的小幫手，會在使用者電腦上跑程式（行為由 pytest 沙盒覆蓋）",
     "dev_channel": "會寫入開發者通道（smoke 不做實寫；行為由 pytest 沙盒覆蓋）",
     "git": "讀這段對話的專案的 git（smoke 沒有專案；行為由 pytest 沙盒的真 repo 覆蓋）",
     "git_write": "在執行器裡寫 git（要核准、要隔離；行為由 pytest 沙盒覆蓋）",
@@ -92,6 +93,7 @@ WIRED_ONLY: dict[str, str] = {
     "evolution_implement_and_verify": "演化（產生程式碼＋執行子程序）",
     "ide_open_diff": "需 IDE bridge；非核心系統功能",
     "research": "真實網路搜尋（耗費 API credit）",
+    "web_fetch": "真實連外",
 }
 
 # schema 由 memory_tools_schema 提供或動態注入（dispatcher-gated），不在 builtin_tools_schema。

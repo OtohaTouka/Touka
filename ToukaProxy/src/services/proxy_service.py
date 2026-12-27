@@ -10,6 +10,7 @@ from typing import Any
 from src.core.exceptions import ErrorCode, ToukaException
 from src.middleware.layers.dev_channel import DevChannelLayer
 from src.middleware.layers.hooks import HookLayer
+from src.middleware.layers.local_folders import LocalFoldersLayer
 from src.middleware.layers.monitor import turn_session_id
 from src.models.identity import AgentIdentity
 from src.services import human_voice
@@ -46,6 +47,7 @@ pipeline = ProxyPipeline([
     SoulLayer(),        # Level 1 靈魂注入
     SkillLayer(),
     ToolLayer(),
+    LocalFoldersLayer(),  # ADR-0376：這個靈魂能用電腦上的哪些資料夾
     DevChannelLayer(),  # ADR-0335：有沒看的開發者公告時附一行提醒（暫時功能）
 ])
 
@@ -84,7 +86,9 @@ async def process_proxy_request(
     requester = ctx.get("ui_requester")
     session_id = getattr(request, "session_id", None)
     waiting = (
-        stream_buffer_service.pending_request(session_id, requester)
+        stream_buffer_service.pending_request(
+            session_id, requester, incognito=bool(ctx.get("incognito"))
+        )
         if isinstance(requester, AgentIdentity) and isinstance(session_id, str) and session_id
         else nullcontext()
     )
@@ -154,10 +158,13 @@ async def _run_request(request: Any, ctx: PipelineContext, is_anthropic: bool) -
             record_working_brain(identity, model_name)
         return response
     except ValueError as ve:
-        raise ToukaException(ErrorCode.SYSTEM_ERROR, error_output=str(ve)) from ve
+        logger.exception("Request to %s failed", model_name)
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from ve
     except Exception as e:
-        if isinstance(e, ToukaException) and e.code is ErrorCode.PROMPT_STOPPED:
-            raise  # 使用者按了停止，不是模型失敗：不記錯誤、不換備援（ADR-0292）
+        if isinstance(e, ToukaException) and e.code in (
+            ErrorCode.PROMPT_STOPPED, ErrorCode.AUTH_PERMISSION_DENIED,
+        ):
+            raise  # 按了停止（ADR-0292）、失去存取（ADR-0372）：不記錯誤、不換備援
         logger.exception(f"⚠️ Primary brain ({model_name}) failed")
         if is_toukasoul and identity:
             fallback_model = get_last_working_brain(identity)

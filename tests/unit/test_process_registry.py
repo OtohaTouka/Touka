@@ -78,9 +78,14 @@ def test_reload_all_clears():
     reg = ProcessRegistry()
     reg.register("s1", _FakeProc())
     reg.register(None, _FakeProc(), agent_id="Alice")
+    stopped = _FakeProc()
+    reg.register("s2", stopped)
+    reg.pop_session("s2")
+    assert reg.stopped_by_session(stopped)
     reg.reload_all()
     assert reg.count("s1") == 0
     assert reg.terminate_agent(ALICE) == 0
+    assert not reg.stopped_by_session(stopped)  # 停止的標記也清掉（ADR-0365）
 
 
 def test_terminate_agent_kills_its_procs_across_sessions():

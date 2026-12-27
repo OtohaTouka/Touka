@@ -64,6 +64,9 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** 只要重抓清單的地方用；外面沒有 `ProjectProvider` 時是 `undefined`。 */
+export const useRefreshProjects = () => useContext(ProjectContext)?.refreshProjects;
+
 export function useProjects() {
   const context = useContext(ProjectContext);
   if (!context) throw new Error("useProjects must be used within ProjectProvider");

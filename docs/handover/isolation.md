@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **指令可以跑久（2026-12-20，ADR-0363 PR 2a；在 `dev`，等下一版）**：前景最長 10 分鐘、背景最長 8 小時；刪專案、換資料夾、刪對話、登出所有地方、改密碼、停權、靈魂換主人、系統還原時會真的停掉。新增會讓人、對話、靈魂或專案失去資格的入口時，要先改好狀態再呼叫 `running_commands.stop`（改 `users.json` 的不用，經 `_atomic_users_write` 就算）。新增不經聊天端點就開工的入口時，要在讀帳號之前把 `running_commands.mark()` 放進 ctx 的 `TURN_MARK_KEY`。新的清 HOME 方式要先過 `home_wipe._stop_running`。更新時 Touka 與執行器要一起重建。
 - **子代理在專用空間的專案裡跑指令（2026-11-26，ADR-0333；在 `dev`，等下一版）**：有人在場、Auto 或 YOLO 的聊天派出的子代理，專案在專用空間而且不是只能看時，能在執行器裡跑指令（Auto 送審查員），只在派它的那一輪還在回覆時；靈魂一律等它做完。權限檔兩份一起改，更新 Docker 後就生效、不用自己勾；要關掉時切 Manual（不要在設定頁改權限表，會弄髒被追蹤的檔）。未解限制：Auto 審查員預設會擋「跑代理人自己寫的程式」，子代理跑測試可能被擋、3 次後整段對話跳卡，要不要調整待維護者決定；子代理整趟 10 分鐘、前景指令 30 秒夠不夠跑測試，第 7 項驗收時看；子代理自己的模型費用仍記在臨時身分上（候選）。
 - **新的不跟隨搬移與退役資料夾（2026-11-21，ADR-0328；在 `dev`，等下一版）**：`no_follow.move_entry_no_follow` 跨資料夾搬（`rename_entry_no_follow` 改成呼叫它）；`data/retired` 是受保護路徑，只有建立靈魂時搬殘留封存的 `retire_legacy_dir` 寫。`soul_io._remove_soul_drive` 改名 `remove_soul_drive`。
 - **代理人資料夾不跟隨連結 PR 2（2026-10-30，ADR-0293）**：演化的工具資料夾（`data/mcp_servers/managed`）、文件輸出（`data/temp/docgen_output`）與 sandbox state 也只經區內方法讀寫，路上有連結就以固定原因拒絕（演化回 `skill_changed`，清除沙盒 home 回 `proxy_state_link`）；計分卡只讀輸出區裡的產出檔；靈魂檔名只能是單層；還原只寫回備份會寫的 data 資料夾。執行器改成只掛 `data/mcp_servers/managed`：**GHCR 安裝升級前先建好這個資料夾**（擁有者與 `data` 相同），`docker-compose.yml` 的 `touka-init` 會自動建；單獨開發用的 `ToukaProxy/docker-compose.yml` 沒有 `touka-init`，Linux 上也要先建（擁有者 1001；這份 compose 的資料夾是 `${MEMORY_APP_DATA_DIR:-./data}`，相對於 `ToukaProxy/`）。技能名稱不能再用執行器保留的 7 個名字（`soul`、`personal_drive` 等，見 ADR-0293「PR 2」的後果）。測試多了 TF、G3、G4 三道靜態檢查。ADR-0292 的「暫時不要啟用 command hook」解除。
@@ -22,7 +23,7 @@
   - 手動啟動已接線：確認內容綁定去處、features、generation 與 bound，取得連線鎖後重驗；同意只用一次。隔離設定存檔後背景重連，缺 manager 時在寫入前拒絕。
   - MCP 清單顯示等待／暫停與手動啟動資訊；暫時性探測故障等滿 660 秒才算暫停，`probe_pending` 不計時。`/isolation` 回互斥計數；失聯健康檢查保留原始原因，診斷遮罩解析後的環境值。重啟忙碌有兩語提示。
   - 創建試跑已接 runner：SMOKE／EVAL 共用一次授權，scaffold 看本機層級；有隔離時 YOLO 依層級執行，none 仍只有人能核准，Auto 仍受 F5 約束。HTTP 沒有降級同意，none 不試跑；來源由程式路徑決定。
-  - 演化已拒絕修改部署中的能力，涵蓋巢狀路徑、Windows 尾點／空白與實體別名；技能名稱改收 ASCII 白名單並拒絕保留名稱。部署審批綁定身分、持鎖，只核對 `server.py` 與 `requirements.txt` 的原始位元組雜湊；目錄其餘內容未綁定，設定頁並行存檔仍有競爭（見 `SECURITY.md`）。驗證走 MCP 協定，子程序用精簡 traceback 保留有界診斷中的錯誤原因。
+  - 演化已拒絕修改部署中的能力，涵蓋巢狀路徑、Windows 尾點／空白與實體別名；技能名稱改收 ASCII 白名單並拒絕保留名稱。部署審批綁定身分、持鎖，核對 `server.py` 與 `requirements.txt` 的原始位元組雜湊；2026-12-25 起核准後刪掉整個技能資料夾、只用核准的內容重建（ADR-0275 文末），部署會多花幾分鐘。設定頁並行存檔仍有競爭（見 `SECURITY.md`）。驗證走 MCP 協定，子程序用精簡 traceback 保留有界診斷中的錯誤原因。
   - MCP 設定頁已接隔離徽章、依原因顯示的恢復說明與常駐「啟動…」確認入口；重啟等待有專屬提示。側欄顯示未隔離／等待／暫停台數，預期為 none 時不計未隔離台數，無效計數不影響其他警告。執行器關掉本機 relay 後遠端群組回收是非同步的，見 `PROXY_INTERFACE.md` 的隔離連線說明。
   - 升級要重建隔離核心與執行器；步驟及給部署者的完整告知見 `README_QUICKSTART.md`。第三方首次下載快取會變慢；需要專案的 Git MCP 須在人類設定頁加資料夾授權。包住的 env 名稱只收英數與底線且首字不能是數字，不符會以 `spec_invalid` 拒絕啟動。
   - none 下自建每次開機／重啟都要重新同意；降級 Landlock 失聯後回等隔離。原生 Windows 不因第三方未隔離台數顯示 MCP 橫幅，但自建等待仍提示。

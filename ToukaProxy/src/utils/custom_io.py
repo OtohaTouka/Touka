@@ -145,10 +145,13 @@ def custom_path_exists(model_id: str) -> bool:
     return validate_no_symlink_escape(path, base) and path.exists()
 
 
+def custom_file_path(identity: AgentIdentity, filename: str) -> Path | None:
+    """自定義模型檔案的路徑；不在它自己的資料夾裡回 None。"""
+    target_dir = get_custom_dir(identity)
+    return _safe_target(target_dir, filename) if target_dir else None
+
+
 def custom_file_exists(identity: AgentIdentity, filename: str) -> bool:
     """檢查自定義模型檔案是否存在。"""
-    target_dir = get_custom_dir(identity)
-    if not target_dir:
-        return False
-    target = _safe_target(target_dir, filename)
+    target = custom_file_path(identity, filename)
     return target is not None and target.exists()

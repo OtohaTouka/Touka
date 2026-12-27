@@ -62,12 +62,16 @@ export interface FailedHandover {
   updated_at?: number;
 }
 
-// P5c：上次未完成的背景任務（當機/被強制關閉時殘留的 in-flight 標記）。
+// P5c：上次沒做完的事：當機/被強制關閉時殘留的背景心跳 in-flight 標記，與被重開打斷的網頁那一輪（ADR-0364）。
 export interface InterruptedRun {
+  /** heartbeat＝背景心跳；turn＝網頁那一輪（ADR-0364；只給那一輪的請求者本人，對話刪了、看不到了不列）。 */
+  kind?: 'heartbeat' | 'turn';
   session_id?: string;
   agent?: string;
   total?: number;
   started_at?: number;
+  /** 網頁那一輪：重開時結果不明的步數。 */
+  steps_unknown?: number;
 }
 
 export interface SystemStats {
@@ -156,7 +160,8 @@ export function useSystemMonitoring(isActive: boolean) {
         newStats.pricing = data.pricing || null;
         newStats.dailyQuota = data.daily_quota || null;
         newStats.backgroundActivity = data.background_activity || {};
-        newStats.interruptedRuns = data.interrupted_runs || [];
+        // 網頁那一輪（kind=turn）也列：通知對它顯示「開啟對話」，不是心跳的「重新觸發」（ADR-0367）
+        newStats.interruptedRuns = (data.interrupted_runs || []) as InterruptedRun[];
         newStats.failedHandovers = data.failed_handovers || [];
       }
 

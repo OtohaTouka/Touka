@@ -36,6 +36,7 @@ describe('parseSessionActivity：看不懂的回應當成查詢失敗', () => {
     streams: ['s1'],
     background: [{ session_id: 'b1', kind: 'heartbeat', current: 2, total: 5 }],
     finished: [{ session_id: 'f1', finished_at: 10 }],
+    commands: ['s1'],
     subagents: [
       { call_id: 'call_1', session_id: 's1', label: 'look-1', goal_preview: '看一下 a.py', started_at: 5 },
       { call_id: null, session_id: 's1', label: 'secret', goal_preview: null, started_at: 6 },
@@ -45,6 +46,10 @@ describe('parseSessionActivity：看不懂的回應當成查詢失敗', () => {
 
   it('接受合約裡的形狀', () => {
     expect(parseSessionActivity(valid)).toEqual(valid);
+  });
+
+  it.each([['舊後端沒給', undefined], ['不是陣列', 's1'], ['不是編號', [1]]])('背景指令%s：當成沒有，其他照用', (_name, commands) => {
+    expect(parseSessionActivity({ ...valid, commands })).toEqual({ ...valid, commands: [] });
   });
 
   it('舊後端沒有 subagents：當成沒有子代理在跑', () => {

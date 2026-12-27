@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { InstalledMcpConfig } from "@/lib/mcp_version";
+import { sameDestination } from "@/lib/connectionEdit";
+import { SECRET_MASK } from "@/lib/secretMask";
 import { useDirtyGuard } from "@/components/settings/SettingsDirtyContext";
 
 interface Props {
@@ -46,6 +48,13 @@ export function McpServerForm({ mcpConfig, editingMcpKey, onSave, onCancel }: Pr
     : !!(newMcpName || newMcpCommand || newMcpArgs || newMcpEnv || newMcpUrl || newMcpHeaders);
   useDirtyGuard("mcp-server-form", isDirty);
 
+  // 圓點只有在名稱、網址、連線方式都沒變時，後端才會換回真的金鑰；先說，不擋（擋的是後端）。
+  const keysNeeded = !!_editCfg
+    && (newMcpEnv + (isRemote ? newMcpHeaders : "")).includes(SECRET_MASK)
+    && (newMcpName !== editingMcpKey
+        || isRemote !== !!_editCfg.url
+        || (isRemote && !sameDestination(_editCfg.url, newMcpUrl)));
+
   useEffect(() => {
     if (editingMcpKey && mcpConfig[editingMcpKey]) {
       const cfg = mcpConfig[editingMcpKey];
@@ -72,6 +81,11 @@ export function McpServerForm({ mcpConfig, editingMcpKey, onSave, onCancel }: Pr
 
   const handleSaveLocal = () => {
     if (!newMcpName || (isRemote ? !newMcpUrl : !newMcpCommand)) return;
+    // 沿用別台的名稱會蓋掉那一台，還會接到它存著的金鑰。
+    if (newMcpName !== editingMcpKey && mcpConfig[newMcpName]) {
+        toast.error(t("settings.mcp_server_form.errors.name_taken"));
+        return;
+    }
 
     let parsedEnv = undefined;
     if (newMcpEnv) {
@@ -215,6 +229,12 @@ export function McpServerForm({ mcpConfig, editingMcpKey, onSave, onCancel }: Pr
             className="bg-background border border-border rounded-xl px-4 py-2.5 text-xs font-mono h-11"
           />
         </div>
+
+        {keysNeeded && (
+          <p role="note" className="text-xs text-status-warning pl-1">
+            {t("settings.mcp_server_form.keys_needed_hint")}
+          </p>
+        )}
 
         <div className="flex items-center gap-3 pt-2">
           <Button 

@@ -40,7 +40,7 @@ def setup_logging():
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         handlers=[logging.StreamHandler(), sys_handler],
     )
-    pin_sdk_loggers()  # openai／httpx2 釘在 WARNING（ADR-0248 D4）
+    pin_sdk_loggers()  # openai／httpx2／httpx 釘在 WARNING（ADR-0248 D4）
 
     return logging.getLogger("ToukaProxy")
 

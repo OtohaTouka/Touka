@@ -24,6 +24,7 @@ import pytest
 from memory_server.models.mission import TaskStatus
 from memory_server.services.mission_manager import MissionManager
 from src.models.identity import AgentIdentity
+from src.services import approval_flow
 from src.services.approval_service import approval_service
 from src.services.completion import CompletionResult
 from src.services.permission_service import permission_service
@@ -31,6 +32,13 @@ from src.services.review import evidence
 from src.services.review.budget import _reset_review_ledger, get_review_ledger
 from src.services.review.reviewer import CmdResult, EvidenceBundle
 from src.tools import mission_tools as mt
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 _PY = sys.executable
 _COMPLETE = "src.services.review.review_loop.complete_once"
@@ -111,7 +119,8 @@ def _chat() -> tuple[list[dict[str, Any]], dict[str, Any]]:
     async def _emit(event: dict[str, Any]) -> None:
         events.append(event)
 
-    chat = {"auth_level": "Manual", "session_id": "sess-b1", "_interactive": True}
+    chat = {"auth_level": "Manual", "session_id": "sess-b1", "_interactive": True,
+            "_ctx": {"resumable_stream": True, TURN_PRESENCE: fresh()}}  # 剛操作過（ADR-0366）
     return events, {**chat, "_emit_event": _emit, "_call_id": "call-r1"}
 
 
@@ -280,6 +289,35 @@ async def test_command_the_card_cannot_show_tells_the_model_why(critic_calls):
     assert "execute_command" not in result
 
 
+async def test_a_void_card_tells_the_model_to_review_again(monkeypatch, critic_calls):
+    """人按了核准、但等卡期間專案換了（C4）：不跑、不送審；不是「沒等到人的決定」."""
+    projects = iter(["proj-1", "proj-2"])
+
+    async def _project(_ctx: Any, _session_id: Any) -> str:
+        return next(projects)
+
+    monkeypatch.setattr(approval_flow, "session_project_id_strict", _project)
+    identity = AgentIdentity.for_role(agent_id="B1Stale", role="Owner")
+    manager = await _board(identity)
+    events, chat = _chat()
+
+    pending = asyncio.create_task(_review(identity, **chat))
+    await _resolve_next(approved=True)
+    result = await pending
+
+    assert not _ran(identity)
+    await _assert_round_cost_nothing(manager, identity, critic_calls)
+    payload = json.loads(result)
+    assert (payload["error_class"], payload["reason"]) == (
+        "permission_denied",
+        "approval_card_stale",
+    )
+    assert "no human decision" not in payload["message"]
+    assert "Run request_review once more" in payload["suggestion"]
+    assert "Wait for the human" not in payload["suggestion"]
+    assert ("tool_approval_resolved", "card_stale") in _trail(events)
+
+
 async def test_approved_then_rejected_commands_skip_critic(monkeypatch, critic_calls):
     """兩條指令先准後拒：不送審；核准那條的步驟照常收尾、被拒那條以錯誤結束."""
     identity = AgentIdentity.for_role(agent_id="B1Two", role="Owner")
@@ -343,6 +381,7 @@ async def test_attempt_cap_lock_reads_differently(critic_calls):
         ("queue_full", "requires human approval, but no human decision arrived"),
         ("rejected", "rejected by the human"),
         ("card_unshowable", evidence.CARD_UNSHOWABLE_COMMAND),
+        ("card_stale", evidence.CARD_STALE_COMMAND),
         ("approved", None),
     ],
 )
@@ -355,7 +394,8 @@ async def test_gate_reason_follows_the_approval_verdict(monkeypatch, verdict, re
         return verdict
 
     gate = evidence.policy_command_gate(
-        identity, auth_level="Manual", approver=None if verdict is None else _approver
+        identity, auth_level="Manual", approver=None if verdict is None else _approver,
+        still_attended=lambda: True,
     )
 
     assert await gate("pytest -q") == reason

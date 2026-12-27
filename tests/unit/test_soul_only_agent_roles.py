@@ -24,6 +24,7 @@ from src.services.agent_service import agent_service
 from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
 from src.services.permission_service import PermissionService, permission_service
+from src.services.soul_service import soul_service
 
 _REPO = Path(__file__).resolve().parents[2]
 _EXAMPLE_MAP = _REPO / "ToukaProxy" / "config" / "identity_map.json.example"
@@ -169,6 +170,22 @@ async def test_admin_cannot_assume_non_soul(target):
         await _assume(ADMIN_DRIVER, target)
     assert exc.value.status_code == 403
     assert exc.value.code.value == "AUTH_PERMISSION_DENIED"
+
+
+@pytest.mark.parametrize("name", ["DebugAgent", "DispatchAgent"])
+async def test_a_folder_does_not_make_a_system_agent_a_soul(zone_data_root, monkeypatch, name):
+    """ADR-0377：升級前就有同名的靈魂資料夾也一樣，不能切成系統代理人、拿到它的角色."""
+    monkeypatch.setattr(soul_service, "_soul_names", None)
+    _make_soul_dir(name)
+    _make_soul_dir("PlainSoul")
+    assert soul_service.is_toukasoul("PlainSoul") is True  # 對照組：資料夾真的讀得到
+    assert soul_service.is_toukasoul(name) is False
+    assert soul_service.is_toukasoul(AgentIdentity.for_role(name, "Debugger")) is False
+    assert soul_service.is_toukasoul(AgentIdentity.for_role(name, "Owner")) is True  # 照舊看角色
+    for driver in (ADMIN_DRIVER, OWNER_DRIVER.model_copy(update={"owned_agents": [name]})):
+        with pytest.raises(ToukaException) as exc:
+            await _assume(driver, name)
+        assert exc.value.code.value == "AUTH_PERMISSION_DENIED"
 
 
 @pytest.mark.asyncio

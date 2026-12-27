@@ -8,6 +8,8 @@
 import logging
 from typing import Any
 
+from src.services.isolation.policy import project_error
+from src.services.project_place import REQUESTED_PROJECT
 from src.services.project_root_gate import check_project_root, root_refusal
 from src.utils.async_db import add_project_event
 
@@ -19,15 +21,55 @@ try:
         core_delete,
         core_find,
         core_grep,
+        core_insert,
         core_list,
         core_read,
         core_str_replace,
+        core_undo,
         core_write,
     )
 except ImportError:
     # 避免單行賦值過長
-    core_delete = core_find = core_grep = None
-    core_list = core_read = core_str_replace = core_write = None
+    core_delete = core_find = core_grep = core_insert = None
+    core_list = core_read = core_str_replace = core_undo = core_write = None
+
+# 改動類動作 → 專案審計事件的（種類, 說明的開頭）；不在這裡的動作只讀
+_CHANGE_EVENTS = {
+    "write": ("write", "Wrote to"),
+    "append": ("append", "Appended to"),
+    "str_replace": ("replace", "Replaced content in"),
+    "insert": ("write", "Wrote to"),
+    "undo": ("write", "Wrote to"),
+    "delete": ("delete", "Deleted"),
+}
+FIND_OPTIONS = ("path", "limit", "offset")
+GREP_OPTIONS = ("regex", "case_sensitive", "glob", "context", *FIND_OPTIONS)
+
+
+def given(kwargs: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
+    """有給的選填參數（範圍與型別由引擎檢查）；沒給的用引擎的預設."""
+    return {name: kwargs[name] for name in names if kwargs.get(name) is not None}
+
+
+async def _run_change(
+    action: str, path: str | None, root: str, agent: bool, kwargs: dict[str, Any]
+) -> str:
+    """改動類動作（``_CHANGE_EVENTS`` 的鍵）."""
+    common = {"root_is_real": agent, "journal": kwargs.get("journal")}
+    if action in {"write", "append"}:
+        mode = "a" if action == "append" else "w"
+        common |= given(kwargs, ("create_only",))
+        return await core_write(path, root, content=kwargs.get("content"), mode=mode, **common)
+    if action == "str_replace":
+        common |= given(kwargs, ("replace_all",))
+        old_str, new_str = kwargs.get("old_str"), kwargs.get("new_str")
+        return await core_str_replace(path, root, old_str=old_str, new_str=new_str, **common)
+    if action == "insert":
+        line, text = kwargs.get("line"), kwargs.get("text")
+        return await core_insert(path, root, line=line, text=text, **common)
+    if action == "undo":
+        return await core_undo(path, root, **common)
+    return await core_delete(path, root, **common)
 
 
 async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> Any:
@@ -36,7 +78,8 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
     受專案路徑沙盒保護，僅能在指定的 project_id 根目錄下執行檔案操作.
 
     Args:
-        action (str): 執行動作 (read, write, append, str_replace, list, find, grep, delete).
+        action (str): 執行動作 (read, write, append, str_replace, insert, undo, list, find, grep,
+            delete).
         path (str | None): 相對於專案根目錄的路徑.
         **kwargs (Any): 動作所需參數 (如 content, old_str, new_str, query, pattern 等).
                        必須包含 'project_id' 以定位沙盒.
@@ -50,8 +93,15 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
     project_id = kwargs.get("project_id")
     identity = kwargs.get("identity")
 
-    if not project_id:
-        return "Error: No project selected."
+    # 這一輪請求的專案和綁的不同時兩個都要問：請求的在電腦上，也不能動 Touka 裡那個（ADR-0378）。
+    # 同一個就由下面的閘門問：多查一次，同一則回覆裡先讀再刪的順序就更容易顛倒（ADR-0363）
+    ctx = kwargs.get("_ctx") or {}
+    asked = ctx.get(REQUESTED_PROJECT)
+    if not project_id or (asked and asked != project_id):
+        found = None if project_id else (None, None)
+        refused = await project_error(ctx, kwargs.get("session_id"), found=found)
+        if refused or not project_id:
+            return refused or "Error: No project selected."
 
     # 獲取專案路徑沙盒 (SSOT - Resource Sovereignty)：共用專案根閘門（連結、受保護的位置）。
     # A-fix: 傳入呼叫者身分，使 _resolve_project_path 對非 admin/Debugger 套用工作區
@@ -61,64 +111,37 @@ async def project_tools(action: str, path: str | None = None, **kwargs: Any) -> 
         refusal = await root_refusal(project_id, verdict)
         if refusal is not None:
             return refusal.as_tool_error()
-        return f"Error: Project root for '{project_id}' not found."
+        unread = await project_error(ctx, kwargs.get("session_id"), found=(project_id, None))
+        return unread or f"Error: Project root for '{project_id}' not found."
     root_bound, agent = verdict.root, verdict.agent
     # 代理人的根上面查過就是真實路徑：core ops 再解析時變成別的地方，就是查過之後才換成連結，
     # 拒絕（root_is_real，ADR-0292 決定 12）
     try:
         # --- [分發邏輯：Core Ops Mapping] ---
-        res: Any = None
-
+        if action in _CHANGE_EVENTS:
+            res = await _run_change(action, path, root_bound, agent, kwargs)
+            if res.startswith("Success") and identity:
+                kind, done = _CHANGE_EVENTS[action]
+                await add_project_event(project_id, identity, kind, f"{done} {path}")
+            return res
         if action == "read":
             return await core_read(path, root_bound, root_is_real=agent, **kwargs)
-
-        if action == "write":
-            content = kwargs.get("content")
-            res = await core_write(path, root_bound, content=content, mode="w", root_is_real=agent)
-            if res.startswith("Success") and identity:
-                await add_project_event(project_id, identity, "write", f"Wrote to {path}")
-
-        elif action == "append":
-            content = kwargs.get("content")
-            res = await core_write(path, root_bound, content=content, mode="a", root_is_real=agent)
-            if res.startswith("Success") and identity:
-                await add_project_event(project_id, identity, "append", f"Appended to {path}")
-
-        elif action == "str_replace":
-            old_str = kwargs.get("old_str")
-            new_str = kwargs.get("new_str")
-            res = await core_str_replace(
-                path, root_bound, old_str=old_str, new_str=new_str, root_is_real=agent
-            )
-            if res.startswith("Success") and identity:
-                await add_project_event(
-                    project_id, identity, "replace", f"Replaced content in {path}"
-                )
-
-        elif action == "list":
+        if action == "list":
             return await core_list(
                 path or ".", root_bound, max_depth=kwargs.get("max_depth", 2), root_is_real=agent
             )
-
-        elif action == "find":
-            return await core_find(kwargs.get("pattern", "*"), root_bound, root_is_real=agent)
-
-        elif action == "grep":
-            return await core_grep(kwargs.get("query", ""), root_bound, root_is_real=agent)
-
-        elif action == "delete":
-            res = await core_delete(path, root_bound, root_is_real=agent)
-            if res.startswith("Success") and identity:
-                await add_project_event(project_id, identity, "delete", f"Deleted {path}")
-
-        else:
-            return f"Error: Unknown action '{action}' for project_tools."
-
+        if action == "find":
+            options = given({**kwargs, "path": path}, FIND_OPTIONS)
+            pattern = kwargs.get("pattern", "*")
+            return await core_find(pattern, root_bound, root_is_real=agent, **options)
+        if action == "grep":
+            options = given({**kwargs, "path": path}, GREP_OPTIONS)
+            query = kwargs.get("query", "")
+            return await core_grep(query, root_bound, root_is_real=agent, **options)
     except Exception as e:
         logger.exception("🔥 Error in project_tools execution")
-        return f"Error executing {action}: {str(e)}"
-    else:
-        return res
+        return f"Error: executing {action}: {str(e)}"
+    return f"Error: Unknown action '{action}' for project_tools."
 
 
 # --- Schema Definition ---

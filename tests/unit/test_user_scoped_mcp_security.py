@@ -50,7 +50,10 @@ from src.utils.mcp_request_identity import (
     user_scoped_mcp_allowed,
 )
 from src.utils.owner_message import SENT_STATE_KEY
+from src.utils.presence import TURN_PRESENCE
+from src.utils.time_utils import get_current_epoch
 
+from tests.support.presence import fresh
 from tests.support.sent_messages import sent_state
 
 _SOUL = AgentIdentity.for_role(agent_id="ScopeSoul", role="Owner")
@@ -64,6 +67,7 @@ def _foreground(**extra: Any) -> PipelineContext:
     ctx["headers"] = {}
     ctx["is_toukasoul"] = True
     ctx["resumable_stream"] = True
+    ctx[TURN_PRESENCE] = fresh()
     ctx["human_principal_id"] = "human-a"
     for key, value in extra.items():
         ctx[key] = value
@@ -74,7 +78,7 @@ def _foreground(**extra: Any) -> PipelineContext:
 
 
 def test_foreground_soul_with_a_human_present_is_allowed():
-    assert user_scoped_mcp_allowed(_foreground()) is True
+    assert user_scoped_mcp_allowed(_foreground(), now=get_current_epoch()) is True
 
 
 @pytest.mark.parametrize(
@@ -94,11 +98,13 @@ def test_foreground_soul_with_a_human_present_is_allowed():
     ],
 )
 def test_every_other_run_is_refused(change):
-    assert user_scoped_mcp_allowed(_foreground(**change)) is False
+    assert user_scoped_mcp_allowed(_foreground(**change), now=get_current_epoch()) is False
 
 
 def test_group_request_is_refused():
-    assert user_scoped_mcp_allowed(_foreground(), request_model=GROUP_MODEL) is False
+    assert user_scoped_mcp_allowed(
+        _foreground(), now=get_current_epoch(), request_model=GROUP_MODEL
+    ) is False
 
 
 def test_request_context_comes_from_the_verified_ctx():
@@ -624,6 +630,7 @@ async def test_group_members_are_marked_so_the_executor_refuses_user_scoped_mcp(
     )
     ctx = PipelineContext(identity=AgentIdentity.for_role("group-admin", "admin", is_human=True))
     ctx["resumable_stream"] = True
+    ctx[TURN_PRESENCE] = fresh()
     ctx[SENT_STATE_KEY] = sent_state()
 
     async for _chunk in group.dispatch_group_stream(request, "req-g", 0.0, ctx):

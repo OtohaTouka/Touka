@@ -39,6 +39,7 @@ vi.mock('@/hooks/useArtifacts', () => ({
 vi.mock('@/hooks/useArtifactExtractor', () => ({
   useArtifactExtractor: () => ({ processStreamChunk: vi.fn(), finalizeStream: vi.fn() }),
 }));
+vi.mock('@/hooks/useAvatarSync', () => ({ useAvatarSync: () => {} }));
 vi.mock('@/hooks/useChatStream', () => ({
   useChatStream: () => ({ handleSendStream, handleStopGeneration: vi.fn() }),
 }));
@@ -237,7 +238,7 @@ describe('ChatProvider auth_level 前端持久化鏈（P4/ADR-0143 H1）', () =>
   });
 });
 
-describe('ChatProvider 空對話換模型後送出（R-2c ② 第 3 次複審）', () => {
+describe('ChatProvider 換模型後送出（R-2c ② 第 3 次複審；12/20 起已有訊息的也先改綁）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     replay = false;
@@ -246,7 +247,11 @@ describe('ChatProvider 空對話換模型後送出（R-2c ② 第 3 次複審）
     sessions = [{ id: 's1', title: 's1', messages: {}, updatedAt: 1, auth_level: 'Auto', agent_id: 'Alice' }];
   });
 
-  it('還沒有訊息、綁的是別的 agent：先重綁並顯示後端存下的模式，再送出', async () => {
+  const talked = { messages: { u: { id: 'u', parentId: null, childrenIds: ['a'], role: 'user', content: 'x' },
+    a: { id: 'a', parentId: 'u', childrenIds: [], role: 'assistant', content: 'y' } }, currentId: 'a' };
+
+  it.each([['還沒有訊息', {}], ['已有訊息', { messages: talked }]])('%s、綁的是別的 agent：先重綁並顯示後端存下的模式，再送出', async (_label, patch) => {
+    sessions[0] = { ...sessions[0], ...patch };
     refreshSessions.mockResolvedValueOnce([{ ...sessions[0], agent_id: 'gpt-x', auth_level: 'Manual' }]);
     const { result } = renderHook(() => useChat(), { wrapper });
     act(() => { result.current.setActiveSessionId('s1'); });
@@ -263,11 +268,112 @@ describe('ChatProvider 空對話換模型後送出（R-2c ② 第 3 次複審）
     act(() => { result.current.setActiveSessionId('s1'); });
     await act(async () => { await result.current.handleSend('hi'); });
     expect(handleSendStream).not.toHaveBeenCalled();
+    await act(async () => { await result.current.handleSend('hi'); }); // 這次存得成：照常送
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('重新產生也先重綁再送', async () => {
+    sessions[0] = { ...sessions[0], messages: talked };
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { result.current.handleRegenerate('a'); });
+    expect(syncSession).toHaveBeenCalledWith(expect.objectContaining({ id: 's1', agent_id: 'gpt-x' }));
+    expect(syncSession.mock.invocationCallOrder[0]).toBeLessThan(handleSendStream.mock.invocationCallOrder[0]);
+  });
+
+  it.each([['深入研究', { deepResearch: true }], ['MCP 動態掛載', { mcpDispatcher: true }]])('這一則開了%s：重綁後重讀清單，旗標還在，別的對話沒有', async (_label, flag) => {
+    const other = { id: 's2', title: 's2', messages: {}, updatedAt: 1 };
+    sessions = [{ ...sessions[0], messages: talked, ...flag }, other];
+    refreshSessions.mockImplementationOnce(async () => { // 後端的清單沒有這兩個只在記憶體裡的旗標
+      sessions = [{ id: 's1', title: 's1', messages: talked, updatedAt: 2, auth_level: 'Auto', agent_id: 'gpt-x' }, other];
+      return sessions;
+    });
+    handleSendStream.mockImplementationOnce(() => { expect(sessions[0]).toMatchObject(flag); expect(sessions[1]).toEqual(other); });
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { await result.current.handleSend('hi'); });
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('重綁期間切到別的對話：不改那一段顯示的模式', async () => {
+    sessions.push({ id: 's2', title: 's2', messages: {}, updatedAt: 1, auth_level: 'YOLO' });
+    let release: (value: typeof sessions) => void = () => {};
+    refreshSessions.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { void result.current.handleSend('hi'); });
+    act(() => { result.current.setActiveSessionId('s2'); });
+    await act(async () => { release([{ ...sessions[0], auth_level: 'Manual' }, sessions[1]]); });
+    expect(result.current.authLevel).toBe('YOLO');
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('重綁還沒完又送一次：只送一次（第二次看到的已經是新綁定），說明在等什麼；別的對話照常送', async () => {
+    sessions.push({ id: 's2', title: 's2', messages: {}, updatedAt: 1, agent_id: 'gpt-x' });
+    let release: (value: typeof sessions) => void = () => {};
+    refreshSessions.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { result, rerender } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { void result.current.handleSend('hi'); });
+    rerender();
+    expect(sessions[0].agent_id).toBe('gpt-x');
+    await act(async () => { await result.current.handleSend('hi'); });
+    expect(handleSendStream).not.toHaveBeenCalled();
+    expect(toast.info).toHaveBeenCalledWith('chat.provider.still_switching');
+    act(() => { result.current.setActiveSessionId('s2'); });
+    await act(async () => { await result.current.handleSend('別的對話'); });
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+    await act(async () => { release(sessions); });
+    expect(handleSendStream).toHaveBeenCalledTimes(2);
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { await result.current.handleSend('下一則'); }); // 重綁完了就照常送
+    expect(handleSendStream).toHaveBeenCalledTimes(3);
+  });
+
+  it('無痕對話不重綁（它不存檔），直接送出', async () => {
+    sessions[0] = { ...sessions[0], incognito: true };
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    await act(async () => { await result.current.handleSend('hi'); });
+    expect(updateSession).not.toHaveBeenCalled();
+    expect(handleSendStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('選好別的模型還沒送：清單更新不拉回；換對話再回來、別的視窗換了綁定、設成家才拉回', () => {
+    sessions = [{ ...sessions[0], messages: talked }, { id: 's2', title: 's2', messages: talked, updatedAt: 1, agent_id: 'Alice' }];
+    const { result, rerender } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId('s1'); });
+    expect(setSelectedModel).toHaveBeenLastCalledWith('Alice');
+    setSelectedModel.mockClear();
+    sessions = sessions.map(s => ({ ...s, updatedAt: 9 })); // 別的對話回完、切模式、開深入研究都會換掉清單
+    rerender();
+    expect(setSelectedModel).not.toHaveBeenCalled();
+    sessions = sessions.map(s => ({ ...s, agent_id: 'ToukaSoulAlice' })); // 同一個靈魂的舊名字：不算換了
+    rerender();
+    expect(setSelectedModel).not.toHaveBeenCalled();
+    act(() => { result.current.setActiveSessionId('s2'); });
+    expect(setSelectedModel).toHaveBeenCalledTimes(1);
+    act(() => { result.current.setActiveSessionId('s1'); });
+    expect(setSelectedModel).toHaveBeenCalledTimes(2);
+    sessions = sessions.map(s => ({ ...s, agent_id: 'Bob' }));
+    rerender();
+    expect(setSelectedModel).toHaveBeenLastCalledWith('Bob');
+    expect(setSelectedModel).toHaveBeenCalledTimes(3);
+    sessions = sessions.map(s => ({ ...s, is_home: true }));
+    rerender();
+    expect(setSelectedModel).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([['家', { is_home: true }], ['心跳頻道', { id: 'touka.hb.v1.abc' }]])('空的%s：選的模型拉回它的靈魂（不能換綁）', (_label, patch) => {
+    sessions[0] = { ...sessions[0], ...patch };
+    const { result } = renderHook(() => useChat(), { wrapper });
+    act(() => { result.current.setActiveSessionId(String(sessions[0].id)); });
+    expect(setSelectedModel).toHaveBeenCalledWith('Alice');
   });
 
   it.each([
-    ['已有訊息', { messages: { messages: { u: { id: 'u', parentId: null, childrenIds: [], role: 'user', content: 'x' } }, currentId: 'u' } }],
     ['綁的就是選的模型', { agent_id: 'gpt-x' }],
+    ['綁的是同一個靈魂的舊名字', { agent_id: 'ToukaSoulgpt-x' }],
   ])('%s：不重綁，直接送出', async (_label, patch) => {
     sessions[0] = { ...sessions[0], ...patch };
     const { result } = renderHook(() => useChat(), { wrapper });

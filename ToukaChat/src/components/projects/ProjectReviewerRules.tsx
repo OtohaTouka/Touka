@@ -14,7 +14,11 @@ import { useProjectReviewerRules, type ReviewerRulesFailure } from '@/hooks/useP
  * 專案的「給審查員的規則」（ADR-0340 E3）：Auto 審查員判放行時，另外對照這些規則檢查一次。
  * 只有人類的專案主人或管理員能改；匯入只把 AGENTS.md 的內容放進欄位，按儲存才寫入。
  */
-export default function ProjectReviewerRules({ projectId }: { projectId: string }) {
+export default function ProjectReviewerRules({ projectId, canImport = true }: {
+    projectId: string;
+    /** 檔案在電腦上的專案讀不到 AGENTS.md（ADR-0378）。 */
+    canImport?: boolean;
+}) {
     const { t } = useTranslation();
     const { view, isLoading, save, importFromAgentsFile } = useProjectReviewerRules(projectId);
     // 還沒改過時是 null（顯示存著的規則）；改了或匯入之後才有自己的內容
@@ -94,10 +98,10 @@ export default function ProjectReviewerRules({ projectId }: { projectId: string 
                 </span>
                 {view.can_edit && (
                     <div className="flex gap-2">
-                        <Button size="sm" variant="outline" onClick={handleImport} disabled={busy !== null}>
+                        {canImport && <Button size="sm" variant="outline" onClick={handleImport} disabled={busy !== null}>
                             {busy === 'import' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
                             {t('projects.reviewer_rules.import')}
-                        </Button>
+                        </Button>}
                         <Button size="sm" onClick={handleSave} disabled={busy !== null || tooLong || !changed}>
                             {busy === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                             {t('projects.reviewer_rules.save')}

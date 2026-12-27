@@ -1,5 +1,7 @@
 # ADR-0074: Skill 探索中心真技能策展目錄與釘版安裝（Curated Real-Skill Catalog & Pinned Install）
 
+> 🔧 **[ADR-0377](0377-soul-is-not-an-administrator.md) 修訂（2026-12-24）**：安裝技能的兩個端點改成只有管理員能用，靈魂身分不行。
+
 ## 狀態
 
 ✅ 已接受（Phase A 後端＋Phase B 前端 UI＋Phase C 策展內容/工具 皆已實作；2026-06-07 新增「版本追蹤」擴充，見下節）

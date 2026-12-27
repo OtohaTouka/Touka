@@ -18,6 +18,7 @@ import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
+from src.utils.away_permits_db import DROP_TRIGGER as AWAY_PERMITS_DROP_TRIGGER
 from src.utils.owner_message import (
     OwnMessage,
     ProjectScopeNow,
@@ -25,7 +26,17 @@ from src.utils.owner_message import (
     content_fingerprint,
 )
 from src.utils.time_utils import get_current_epoch_ms
-from src.utils.user_intent import TOUCH_ORIGIN, chat_intent_attended, said_in, said_whole
+from src.utils.turn_checkpoints_db import DROP_TRIGGER as TURN_CHECKPOINT_DROP_TRIGGER
+from src.utils.user_intent import (
+    ATTENDED_MAX_MESSAGES,
+    ATTENDED_TOTAL_CHARS,
+    TOUCH_ORIGIN,
+    chat_intent_attended,
+    names_a_file,
+    said_in,
+    said_whole,
+)
+from src.utils.waiting_items_db import DROP_TRIGGER as WAITING_ITEMS_DROP_TRIGGER
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -65,6 +76,12 @@ KNOWN_TRIGGERS: Final = {
     "human_sent_messages_follow_session": (
         "DROP TRIGGER IF EXISTS human_sent_messages_follow_session"
     ),
+    # 回合存檔點（ADR-0364）：重建在 turn_checkpoints_db.forget_all
+    "turn_checkpoints_follow_session": TURN_CHECKPOINT_DROP_TRIGGER,
+    # 「等你回來」清單（ADR-0374）：重建在 waiting_items_db.forget_all
+    "waiting_items_follow_session": WAITING_ITEMS_DROP_TRIGGER,
+    # 離開許可（ADR-0374）：重建在 away_permits_db.forget_all
+    "away_permits_follow_session": AWAY_PERMITS_DROP_TRIGGER,
 }
 _PLAIN_OBJECT = re.compile(r"CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s")
 
@@ -75,9 +92,10 @@ _INSERT_RECORD = (
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 _RECORDS_OF_AUTHOR = "SELECT * FROM human_sent_messages WHERE session_id = ? AND author_user_id = ?"
+# IS：沒有專案的對話存的是 NULL，用 = 永遠比不到
 _STILL_SENT = (
     "SELECT 1 FROM human_sent_messages WHERE session_id = ? AND node_id = ? "
-    "AND author_user_id = ? AND project_id = ? AND scope_token = ? AND seq = ? "
+    "AND author_user_id = ? AND project_id IS ? AND scope_token IS ? AND seq = ? "
     "AND edit_root_node_id = ?"
 )
 # 沿用同一張表：刪對話、還原失效、退回舊版都不用另外處理
@@ -180,9 +198,9 @@ async def _fill_missing_scopes(db: aiosqlite.Connection) -> None:
 
 
 async def scope_for_write(
-    db: aiosqlite.Connection, project_id: str, root_path: str
+    db: aiosqlite.Connection, project_id: str, root_path: str, *, renew: bool = False
 ) -> tuple[str, str]:
-    """寫專案時該存的 (記號, 記號的資料夾)：新專案、換了資料夾就換新記號.
+    """寫專案時該存的 (記號, 記號的資料夾)：新專案、換了資料夾就換新記號（``renew`` 是一定換）.
 
     和 ``scope_root`` 比，不和舊的 ``root_path`` 比：在沒有這個功能的舊版本換過資料夾的專案，
     兩者已經不同，重新存檔才會回到一致。
@@ -191,7 +209,7 @@ async def scope_for_write(
         "SELECT scope_token, scope_root FROM projects WHERE id = ?", (project_id,)
     )
     row = await cursor.fetchone()
-    if row is None or not row[0] or row[1] != root_path:
+    if renew or row is None or not row[0] or row[1] != root_path:
         return new_scope_token(), root_path
     return row[0], row[1]
 
@@ -284,6 +302,7 @@ async def _record_turn(
         session.get("owner_user_id") == author_id and nodes[node_id].get("origin") != TOUCH_ORIGIN
     )
     line = list(_line_up(nodes, node_id)) if own_words else []
+    unbroken, missing = _in_full_view(nodes, records, line, await last_spoke(db, session_id))
     return SentState(
         author_user_id=author_id,
         content_matches=now is not None and record["content_sha256"] == now,
@@ -293,9 +312,11 @@ async def _record_turn(
         edit_root_node_id=record["edit_root_node_id"],
         written_now=written,
         is_latest=all(other["seq"] <= record["seq"] for other in records.values()),
-        has_attachment=bool(nodes[node_id].get("attachment")),
+        has_attachment=_has_more_than_words(nodes[node_id]),
         intent=chat_intent_attended([nodes[key] for key in reversed(line)]) if line else None,
         earlier=tuple(_said_earlier(nodes, records, line)),
+        unbroken=unbroken,
+        missing_earlier=missing,
     )
 
 
@@ -367,17 +388,65 @@ def _said_earlier(
     sound = _unbroken_line(nodes, records, line)
     hidden = _hidden_since(records, sound)
     for key in sound[1:]:
-        record, text = records[key], said_whole(nodes[key])
-        if text is not None and record["seq"] > hidden:
-            yield OwnMessage(
-                node_id=key,
-                root_node_id=record["edit_root_node_id"],
-                seq=record["seq"],
-                project_id=record["project_id"],
-                scope_token=record["scope_token"],
-                text=text,
-                has_attachment=bool(nodes[key].get("attachment")),
-            )
+        message = _own_message(key, nodes[key], records[key])
+        if message is not None and message.seq > hidden:
+            yield message
+
+
+def _has_more_than_words(node: dict[str, Any]) -> bool:
+    """那則不全是他寫的字：夾了附件，或用 ``@檔案`` 提到檔（ADR-0363 PR 6）.
+
+    檔的內容審查員看不到，檔名也可能是代理人取的。
+    """
+    return bool(node.get("attachment")) or names_a_file(said_in(node))
+
+
+def _own_message(key: str, node: dict[str, Any], record: Any) -> OwnMessage | None:
+    """有紀錄的一則；看不到全文回 ``None``."""
+    text = said_whole(node)
+    if text is None:
+        return None
+    return OwnMessage(
+        node_id=key,
+        root_node_id=record["edit_root_node_id"],
+        seq=record["seq"],
+        project_id=record["project_id"],
+        scope_token=record["scope_token"],
+        text=text,
+        has_attachment=_has_more_than_words(node),
+    )
+
+
+def _in_full_view(
+    nodes: dict[str, Any], records: dict[str, Any], line: list[str], spoke: int
+) -> tuple[tuple[OwnMessage, ...] | None, bool]:
+    """這一輪那則之前，他說過的話全部看得到的那一段（新的在前），和更早還有沒有沒列的.
+
+    給審查本機指令用（ADR-0353）。往前碰到第一個審查員看不到的就停：少給一句「不要動那個資料夾」，看
+    起來就像沒說過。``spoke`` 比這一輪那則還新（插過話再按重新產生），整段都不能用，回 ``None``。
+    """
+    if not line or spoke > (now := records[line[0]])["seq"]:
+        return None, True
+    sound = _unbroken_line(nodes, records, line)
+    hidden = max(_hidden_since(records, sound), spoke)
+    said: list[OwnMessage] = []
+    total = len(said_in(nodes[line[0]]))
+    for key in sound[1:]:
+        message = _own_message(key, nodes[key], records[key])
+        if (
+            message is None
+            or message.seq <= hidden
+            or (message.project_id, message.scope_token) != (now["project_id"], now["scope_token"])
+        ):
+            break
+        total += len(message.text)
+        if len(said) + 2 > ATTENDED_MAX_MESSAGES or total > ATTENDED_TOTAL_CHARS:
+            break
+        said.append(message)
+    before = [nodes[key] for key in line[1:]]
+    unseen = any(node.get("interjections") for node in before)
+    asked = sum(node.get("role") == "user" for node in before)
+    return tuple(said), hidden > 0 or unseen or asked > len(said)
 
 
 def _unbroken_line(nodes: dict[str, Any], records: dict[str, Any], line: list[str]) -> list[str]:

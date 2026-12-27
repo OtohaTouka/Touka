@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import ctypes
+import os
 from contextlib import contextmanager
 from ctypes import wintypes
-from pathlib import Path
+from itertools import islice
 from typing import TYPE_CHECKING, Any, Final
 
-from touka_local.cage_folder import CHANGE, CHECK, HOLD, LOOK
+from touka_local.cage_folder import CHANGE, CHECK, HOLD, LOOK, READ
 from touka_local.errors import InUse
 
 if TYPE_CHECKING:
@@ -26,21 +27,29 @@ FILE_READ_DATA: Final = 0x0001
 SHARE_READ: Final = 1
 SHARE_WRITE: Final = 2
 SHARE_DELETE: Final = 4
-# 打開方式 →（要求的權限、准別人同時做什麼）。沒有一種要求寫內容
+_SHARE_ALL: Final = SHARE_READ | SHARE_WRITE | SHARE_DELETE
+# 打開的是連結本身，不是它指到的東西
+_ITSELF: Final = 0x00200000
+# 一段一段讀的把手：少了這個選項或這個權利，讀的時候會錯誤 87（2026-12-20 實測）
+_READ_IN_ORDER: Final = 0x00000020
+SYNCHRONIZE: Final = 0x00100000
+_LOOK: Final = READ_CONTROL | FILE_READ_ATTRIBUTES
+# 打開方式 →（要求的權限、准別人同時做什麼、選項）。沒有一種要求寫內容
 OPEN_MODES: Final = {
     # 只看編號與權限：不碰內容，別人拿著這個資料夾不放也不會讓它停在那裡等（主視窗會叫）
-    LOOK: (READ_CONTROL | FILE_READ_ATTRIBUTES, SHARE_READ | SHARE_WRITE | SHARE_DELETE),
+    LOOK: (_LOOK, _SHARE_ALL, _ITSELF),
     # 拿著根目錄：整段期間它和上層都改不了名
-    HOLD: (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA, SHARE_READ | SHARE_WRITE),
+    HOLD: (_LOOK | FILE_READ_DATA, SHARE_READ | SHARE_WRITE, _ITSELF),
     # 核對：不准別人同時開著寫，有人先開著就會失敗
-    CHECK: (READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_READ_DATA, SHARE_READ | SHARE_DELETE),
-    CHANGE: (
-        READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
-        SHARE_READ | SHARE_WRITE | SHARE_DELETE,
+    CHECK: (_LOOK | FILE_READ_DATA, SHARE_READ | SHARE_DELETE, _ITSELF),
+    CHANGE: (_LOOK | WRITE_DAC, _SHARE_ALL, _ITSELF),
+    # 讀內容（定期檢查，ADR-0353 PR 4e）：籠子裡的程式還在跑，不擋它
+    READ: (
+        FILE_READ_ATTRIBUTES | FILE_READ_DATA | SYNCHRONIZE,
+        _SHARE_ALL,
+        _ITSELF | _READ_IN_ORDER,
     ),
 }
-# 打開的是連結本身，不是它指到的東西
-OPEN_OPTIONS: Final = 0x00200000
 _CASE_INSENSITIVE: Final = 0x40
 _OWNER: Final = 0x00000001
 _OWNER_AND_DACL: Final = _OWNER | 0x00000004
@@ -52,6 +61,8 @@ _SDDL_REVISION: Final = 1
 # 代替轉不成文字的權限表：和哪一張都不相同，也看不出給了誰
 _UNREADABLE_TABLE: Final = "D:(?)"
 _ERROR_SHARING_VIOLATION: Final = 32
+# 正在刪、但還有人開著：換成一般的錯誤碼會變成「拒絕存取」，和真的沒權限分不出來
+_DELETE_PENDING: Final = 0xC0000056
 _LONG_PREFIX: Final = "\\\\?\\"
 _NT_PREFIX: Final = "\\??\\"
 _MAX_NAME_BYTES: Final = 0xFFFE
@@ -130,6 +141,7 @@ class WindowsCageApi:
         declare(ntdll.RtlNtStatusToDosError, number, ctypes.c_long)
         declare(kernel32.CloseHandle, flag, handle)
         declare(kernel32.LocalFree, block, block)
+        declare(kernel32.ReadFile, flag, handle, block, number, block, block)
         declare(kernel32.GetFileInformationByHandle, flag, handle, block)
         declare(kernel32.GetFileInformationByHandleEx, flag, handle, ctypes.c_int, block, number)
         declare(kernel32.GetFinalPathNameByHandleW, number, handle, wintypes.LPWSTR, number, number)
@@ -181,18 +193,21 @@ class WindowsCageApi:
         擁有者這時只剩看權限與改權限，多要的那一個就會讓它打不開、整理不到。
         """
         kernel32, ntdll = self.kernel32, self.ntdll
-        access, share = OPEN_MODES[how]
+        access, share, options = OPEN_MODES[how]
         size = len((_NT_PREFIX + path).encode("utf-16-le", "surrogatepass"))
         if size > _MAX_NAME_BYTES:
-            raise ctypes.WinError(_ERROR_NAME_TOO_LONG)
+            # 不用 WinError：這個代碼會變成「找不到」，被當成剛好不見了
+            raise OSError(_ERROR_NAME_TOO_LONG, "the path is too long")
         name = _UnicodeString(size, size, _NT_PREFIX + path)
         wanted = _ObjectAttributes(
             ctypes.sizeof(_ObjectAttributes), None, ctypes.pointer(name), _CASE_INSENSITIVE
         )
         handle, outcome = wintypes.HANDLE(), (ctypes.c_void_p * 2)()
         status = ntdll.NtOpenFile(
-            ctypes.byref(handle), access, ctypes.byref(wanted), outcome, share, OPEN_OPTIONS
+            ctypes.byref(handle), access, ctypes.byref(wanted), outcome, share, options
         )
+        if status & _HRESULT_MASK == _DELETE_PENDING:
+            raise FileNotFoundError(path)
         if status < 0:
             code = ntdll.RtlNtStatusToDosError(status)
             raise InUse(code, path) if code == _ERROR_SHARING_VIOLATION else ctypes.WinError(code)
@@ -201,9 +216,11 @@ class WindowsCageApi:
         finally:
             kernel32.CloseHandle(handle)
 
-    def children(self, path: str) -> list[str]:
+    def children(self, path: str, limit: int | None = None) -> list[str]:
         """資料夾裡的名稱。加了前綴，超長的路徑、結尾是點的名稱都照原樣。"""
-        return [child.name for child in Path(_LONG_PREFIX + path).iterdir()]
+        with os.scandir(_LONG_PREFIX + path) as found:
+            # 只留名稱：每一項都帶著完整路徑的話，籠子做得出讓記憶體撐爆的資料夾
+            return [child.name for child in islice(found, limit)]
 
     # --- 權限的文字 ---
 
@@ -252,6 +269,7 @@ class WindowsItem:
         self.is_dir = bool(found.dwFileAttributes & _FILE_ATTRIBUTE_DIRECTORY)
         self.volume = int(found.dwVolumeSerialNumber)
         self.file = int(found.nFileIndexHigh) << 32 | int(found.nFileIndexLow)
+        self.size = int(found.nFileSizeHigh) << 32 | int(found.nFileSizeLow)
         if found.dwFileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT:
             read_tag = kernel32.GetFileInformationByHandleEx
             size = ctypes.sizeof(tag)
@@ -267,6 +285,13 @@ class WindowsItem:
         done = kernel32.GetFileInformationByHandle(self._handle, ctypes.byref(found))
         check(done, "information")
         return found
+
+    def read(self, count: int) -> bytes:
+        """接著讀下一段。"""
+        kernel32, buffer = self._api.kernel32, ctypes.create_string_buffer(count)
+        got = wintypes.DWORD()
+        check(kernel32.ReadFile(self._handle, buffer, count, ctypes.byref(got), None), "read")
+        return buffer.raw[: got.value]
 
     def links(self) -> int:
         """現在的硬連結數。"""

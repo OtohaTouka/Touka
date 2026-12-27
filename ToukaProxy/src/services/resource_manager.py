@@ -32,6 +32,7 @@ from memory_server.utils.no_follow import (
     ZoneLinkRefusedError,
     ensure_no_links,
     kind_no_follow,
+    list_tree,
     lstat_no_follow,
     make_dirs_no_follow,
     move_entry_no_follow,
@@ -41,7 +42,6 @@ from memory_server.utils.no_follow import (
     remove_no_follow,
     remove_tree_no_follow,
     rename_entry_no_follow,
-    render_tree,
     replace_text_no_follow,
     rglob_match,
     walk_no_follow,
@@ -873,31 +873,44 @@ class ResourceManager:
         return read_text_no_follow(_plain(path, "read_file_text_no_follow"), encoding=encoding)
 
     @permission_repair(retry=True)
-    def read_file_binary_no_follow(self, path: Path | str) -> bytes:
-        """讀二進位檔；路上任何一段是 symlink 或 junction 就丟 ``LinkRefusedError``."""
-        return read_bytes_no_follow(_plain(path, "read_file_binary_no_follow"))
+    def read_file_binary_no_follow(self, path: Path | str, size: int = -1) -> bytes:
+        """讀二進位檔（``size`` 給了只讀開頭）；路上任何一段是連結就丟 ``LinkRefusedError``."""
+        return read_bytes_no_follow(_plain(path, "read_file_binary_no_follow"), size)
 
     @permission_repair(retry=False)
     def write_file_text_no_follow(
-        self, path: Path | str, content: str, encoding: str = "utf-8"
+        self,
+        path: Path | str,
+        content: str,
+        encoding: str = "utf-8",
+        *,
+        newline: str | None = None,
     ) -> None:
-        """同 ``write_file_text``（受保護路徑拒絕、原子寫入、0600），路上有連結就拒絕."""
+        """同 ``write_file_text``（受保護路徑拒絕、原子寫入、0600），路上有連結就拒絕.
+
+        ``newline`` 給空字串時照原文寫（檔案動詞用）；不給時 Windows 會把 LF 寫成 CRLF。
+        """
         text = _plain(path, "write_file_text_no_follow")
         if self.is_protected_path(text):
             msg = "Soul Protection Error: Automated modification of protected files is prohibited."
             raise PermissionError(msg)
-        replace_text_no_follow(text, content, encoding=encoding)
+        replace_text_no_follow(text, content, encoding=encoding, newline=newline)
 
     @permission_repair(retry=False)
     def append_file_text_no_follow(
-        self, path: Path | str, content: str, encoding: str = "utf-8"
+        self,
+        path: Path | str,
+        content: str,
+        encoding: str = "utf-8",
+        *,
+        newline: str | None = None,
     ) -> None:
-        """同 ``append_file_text``，路上有連結就拒絕."""
+        """同 ``append_file_text``，路上有連結就拒絕（``newline`` 同上）."""
         text = _plain(path, "append_file_text_no_follow")
         if self.is_protected_path(text):
             msg = "Soul Protection Error: Cannot append to a protected path."
             raise PermissionError(msg)
-        write_text_no_follow(text, content, encoding=encoding, append=True)
+        write_text_no_follow(text, content, encoding=encoding, append=True, newline=newline)
 
     @permission_repair(retry=False)
     def remove_file_no_follow(self, path: Path | str) -> None:
@@ -953,13 +966,18 @@ class ResourceManager:
             return open_read_no_follow(target)
 
     @permission_repair(retry=False)
-    def zone_write_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """原子寫入（同資料夾暫存檔、fsync 後改名，0600），需要時建上層資料夾；連結就拒絕."""
+    def zone_write_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """原子寫入（同資料夾暫存檔、fsync 後改名，0600），需要時建上層資料夾；連結就拒絕.
+
+        ``newline`` 同 ``write_file_text_no_follow``。
+        """
         target = self._zone_target(zp, "zone_write_text", create=True)
         with zone_errors(zp.display()):
             if kind_no_follow(target) == "link":  # 改名會蓋掉連結本身；照表拒絕
                 raise ZoneLinkRefusedError(zp.display(), str(target))
-            replace_text_no_follow(target, content, encoding=encoding)
+            replace_text_no_follow(target, content, encoding=encoding, newline=newline)
 
     # retry=True 的前提同 write_file_binary：權限錯誤只在建資料夾或開檔時、截斷之前
     @permission_repair(retry=True)
@@ -970,11 +988,15 @@ class ResourceManager:
             write_bytes_no_follow(target, content)
 
     @permission_repair(retry=False)
-    def zone_append_text(self, zp: ZonePath, content: str, encoding: str = "utf-8") -> None:
-        """追加文字（需要時建上層資料夾）；連結就拒絕."""
+    def zone_append_text(
+        self, zp: ZonePath, content: str, encoding: str = "utf-8", *, newline: str | None = None
+    ) -> None:
+        """追加文字（需要時建上層資料夾）；連結就拒絕（``newline`` 同上）."""
         target = self._zone_target(zp, "zone_append_text", create=True)
         with zone_errors(zp.display()):
-            write_text_no_follow(target, content, encoding=encoding, append=True)
+            write_text_no_follow(
+                target, content, encoding=encoding, append=True, newline=newline
+            )
 
     @permission_repair(retry=True)
     def zone_make_dir(self, zp: ZonePath) -> None:
@@ -1078,20 +1100,11 @@ class ResourceManager:
                 raise ZoneLinkRefusedError(zp.display(), str(target))
             if kind != "dir":
                 return [f"Error: Directory not found: {target}"]
-            entries = (
-                list(
-                    walk_no_follow(
-                        target,
-                        report,
-                        skip_dir=lambda parts: parts[-1] in hidden,
-                        show_links=True,
-                        list_depth=max_depth,
-                    )
-                )
-                if max_depth >= 1
-                else []
+            walk = walk_no_follow(
+                target, report, skip_dir=lambda parts: parts[-1] in hidden,
+                show_links=True, list_depth=max_depth,
             )
-        return [f"📁 {target}:", *render_tree(entries, report, hidden, max_depth)]
+            return [f"📁 {target}:", *list_tree(walk, report, hidden, max_depth)]
 
     def zone_rel_from_abs(self, base: ZonePath, text: str) -> ZonePath | None:
         """檔案動詞的絕對路徑：照字面（先消掉 ``..``、不解析連結）在 ``base`` 底下才回子路徑.
@@ -1710,15 +1723,25 @@ class ResourceManager:
         return lstat_no_follow(_repo_path(root, parts, "project_lstat"))
 
     @permission_repair(retry=True)
-    def read_project_rules_file(self, root: Path | str, max_bytes: int) -> tuple[str, bytes]:
-        """讀專案根的 ``AGENTS.md``（給審查員的規則「從 AGENTS.md 匯入」，ADR-0340 E3）.
+    def read_project_rules_file(
+        self,
+        root: Path | str,
+        max_bytes: int,
+        *,
+        folder: tuple[str, ...] = (),
+        name: str = rules_file.PROJECT_RULES_FILE,
+        head: bool = False,
+    ) -> tuple[str, bytes]:
+        """讀專案裡的一份規則檔，預設是根的 ``AGENTS.md``（審查員的規則匯入、自動帶給靈魂）.
 
         只看這一個檔：路徑在區裡就拒絕，但專案根含有區（例如 Touka 自己的資料夾）照樣能讀。
         根不解析、不跟隨連結。回（狀態, 內容），``ok`` 才有內容；其他狀態：``missing``、
-        ``not_file``（連結、資料夾或其他）、``too_large``（超過 ``max_bytes``）。路上是連結、
-        或檢查之後才被換成連結，丟 ``LinkRefusedError``。
+        ``not_file``（連結、資料夾或其他）、``too_large``（超過 ``max_bytes``；``head`` 時仍給
+        開頭那一段）。路上是連結、或檢查之後才被換成連結，丟 ``LinkRefusedError``。
         """
-        path = Path(_plain(Path(root) / rules_file.PROJECT_RULES_FILE, "read_project_rules_file"))
+        if not all(is_safe_part(part) for part in (*folder, name)):  # 有一段能跳出專案根
+            return rules_file.RULES_FILE_NOT_FILE, b""
+        path = Path(_plain(Path(root, *folder, name), "read_project_rules_file"))
         kind = kind_no_follow(path)
         if kind != "file":
             status = rules_file.RULES_FILE_MISSING
@@ -1727,11 +1750,11 @@ class ResourceManager:
             return status, b""
         handle, info = open_read_no_follow(path)
         with handle:
-            if info.st_size > max_bytes:
+            if info.st_size > max_bytes and not head:
                 return rules_file.RULES_FILE_TOO_LARGE, b""
             data = handle.read(max_bytes + 1)
         if len(data) > max_bytes:
-            return rules_file.RULES_FILE_TOO_LARGE, b""
+            return rules_file.RULES_FILE_TOO_LARGE, data[:max_bytes] if head else b""
         return rules_file.RULES_FILE_OK, data
 
     @permission_repair_exempt(category="generator", reason="走訪時才開檔，開不了的記進統計")
@@ -2015,20 +2038,11 @@ class ResourceManager:
             return [f"Error: Directory not found: {path}"]
         hidden = LIST_HIDDEN | exclude
         report = WalkReport()
-        entries = (
-            list(
-                _walk_plain(
-                    Path(text).resolve(),
-                    report,
-                    skip_dir=lambda parts: parts[-1] in hidden,
-                    show_links=True,
-                    list_depth=max_depth,
-                )
-            )
-            if max_depth >= 1
-            else []
+        walk = _walk_plain(
+            Path(text).resolve(), report, skip_dir=lambda parts: parts[-1] in hidden,
+            show_links=True, list_depth=max_depth,
         )
-        return [f"📁 {path or '/'}:", *render_tree(entries, report, hidden, max_depth)]
+        return [f"📁 {path or '/'}:", *list_tree(walk, report, hidden, max_depth)]
 
     @permission_repair(retry=True)
     def glob_search(

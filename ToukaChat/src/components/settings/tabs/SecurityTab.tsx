@@ -4,6 +4,8 @@ import { RbacMatrix } from "./security/RbacMatrix";
 import { IdentityMapping } from "./security/IdentityMapping";
 import { AutonomyBudget } from "./security/AutonomyBudget";
 import { AutoReviewerSettings } from "./security/AutoReviewerSettings";
+import { RelaxationSwitches } from "./security/RelaxationSwitches";
+import { AwayPermitSettings } from "./security/AwayPermitSettings";
 
 interface Props {
     permissions: PermissionConfig | null;
@@ -71,6 +73,17 @@ export function SecurityTab({
                 isSavingAutonomy={isSavingAutonomy}
                 saveAutonomy={saveAutonomy}
             />
+
+            {/* 5. 「少按卡」：放寬類的開關（ADR-0370） */}
+            <RelaxationSwitches
+                autonomyConfig={autonomyConfig}
+                setAutonomyConfig={setAutonomyConfig}
+                isSavingAutonomy={isSavingAutonomy}
+                saveAutonomy={saveAutonomy}
+            />
+
+            {/* 6. 離開許可（ADR-0374）：自己讀、自己存 */}
+            <AwayPermitSettings othersSaving={isSavingAutonomy} />
         </div>
     );
 }

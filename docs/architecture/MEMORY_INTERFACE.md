@@ -236,17 +236,29 @@ proxy.write_file_text(path, content)
 - **說明**: 提供物理隔離的實體檔案存取介面。其**物理引擎已下沉至 Memory 端**實作。
 - **輸入參數**:
     - `vault`: "personal" (私有磁碟), "legacy" (舊紀錄), "soul" (靈魂腳本)。
-    - `action`: "read", "write", "append", "str_replace", "list", "find", "grep", "delete"。
+    - `action`: "read", "write", "append", "str_replace", "insert", "undo", "list", "find", "grep", "delete"。
     - `path`: 目錄相對路徑。
     - `content`: (write/append) 寫入內容。
-    - `old_str`: (str_replace) 欲替換的舊字串。
+    - `old_str`: (str_replace) 欲替換的舊字串；不是剛好出現一次就拒絕，除非 `replace_all`。
+    - `replace_all`: (str_replace) 每一處都換。
+    - `line`／`text`: (insert) 插入後文字所在的行號與內容。
     - `new_str`: (str_replace) 替換後的新字串。
-    - `query`: (grep) 搜尋關鍵字。
+    - `query`: (grep) 要找的文字；`regex` 為真時是規則式（逐行比對）。另有 `case_sensitive`、`glob`、`context`（0～5 行）。
     - `pattern`: (find) 檔名匹配模式。
+    - `path`／`limit`（1～200，預設 50）／`offset`: (grep/find) 只找這個資料夾（grep 也可以是一個檔）、最多幾筆、略過前幾筆。
+    - `journal`: 只由檔案動詞給的 `FileJournal`；其他型別不看。
+    - `images`（`read`）: 只由檔案動詞給的收圖盒（`protocols.IImageSink`，ADR-0363 PR 3a）：是看得懂的圖就收下、回它寫的那一行；沒給時圖片照舊是二進位檔。
     - `max_depth`: (list/find) 目錄遞迴深度。
+- **改檔與搜尋的規則（ADR-0363）**：
+    - 讀、比對、寫、記帳在 `core_file_ops` 的同一個函式裡做完，中間不 `await`；要改檔的新動作照這個寫法，不要在呼叫端先讀再寫。寫入類的新動作要同時進 `personal_catalog._WRITE_ACTIONS` 與 `project_tools._CHANGE_EVENTS`。
+    - 換行與編碼的判斷只在 `tools/file_text.py`：整檔 CRLF 就寫 CRLF、混用照原文、BOM 保留；不是 UTF-8 的檔可以讀、不能改；二進位檔拒絕。寫檔一律帶 `newline=""`。
+    - 讀進來處理的檔最多 `MAX_READ_BYTES`（50 MB），一律經 `_read_whole`，超過就拒絕、不動原檔；`list` 最多 `no_follow.MAX_LIST_ENTRIES`（5,000）項，三條路都經 `no_follow.list_tree`。`read` 與 `list` 在另一個執行緒跑；`read` 同時最多 `MAX_PARALLEL_READS`（2）個、其他排隊，同一個檔的讀和改照叫的順序一個一個來（`_queue`）：讀占著到記完帳，要改檔的動作用 `_place_in_turn` 取得目標（不要直接用 `_place`），拿到之後不 `await`。帳本只在事件迴圈這一邊記（`FileJournal.saw` 收的是 `digest`）。
+    - `tools/file_journal.py` 記每段對話看過哪一版（覆寫前比對）與最近一次改動（復原）；只在記憶體，鍵是解析後的檔案。
+    - `tools/file_search.py` 管規則式的限制、時間上限（一行 0.25 秒、一檔 1 秒、整次 20 秒）、翻頁與排版；搜尋在另一個執行緒跑。
+    - 新的錯誤是 `FileOpError`（字串，另帶 `kind`、`hint`），檔案動詞換成結構化錯誤。
 - **個人空間目錄 (`.touka/catalog.json`，ADR-0255)**：`memory_server.services.personal_catalog` 為每個個人空間維護檔案目錄，只放能由檔案系統重建的 metadata（相對路徑、類型、大小、`mtime_ns`、≤1 MiB 檔的 SHA-256、Markdown 標題），不含摘要。
     - **只當快取、讀時以實際檔案為準**：只信任本行程最後一次自己寫出的內容；被終端機等其他方式改過、壞掉、不存在或行程剛啟動時整份重算。實際不存在的項目丟掉、大小或 `mtime_ns` 對不上的重算、不認得的欄位忽略。
-    - **更新時機**：personal 的 write／append／str_replace／delete 成功後；根目錄 `list` 時（並附一行「目錄可用：N 個檔，read .touka/catalog.json」）；`read .touka/catalog.json` 時先重建再讀。每個個人空間一把鎖、原子寫入。重置（`agent_reset`）時整個刪掉，下次讀時重建。
+    - **更新時機**：personal 的 write／append／str_replace／insert／undo／delete 成功後；根目錄 `list` 時（並附一行「目錄可用：N 個檔，read .touka/catalog.json」）；`read .touka/catalog.json` 時先重建再讀。每個個人空間一把鎖、原子寫入。重置（`agent_reset`）時整個刪掉，下次讀時重建。
     - **範圍**：不列任何深度的 `.touka`／`.git`／`node_modules`／`__pycache__`，根目錄的 `missions`／`dispatch_results`，以及 `.*.tmp`、`*.lock`；不跟隨 symlink／junction（走訪中途才換成連結時的界線見 ADR-0292「已知的界線」）；上限 2000 筆（超過標 `truncated`）。上傳檔（`outputs/uploads/`）照列並標類型。
     - **權限**：personal 的寫入類動作只要解析後路徑有一段是 `.touka`（不分大小寫）就拋 `CatalogPathDeniedError`，不寫入；Proxy vault 橋接層把它對應成 `build_tool_error(permission_denied)`（只記一行 warning）；`list`／`find`／`grep` 由系統強制隱藏 `.touka`（呼叫端帶的 `exclude` 一律丟棄）。終端機仍寫得進去，所以只靠「讀時以實際檔案為準」防假目錄。根目錄的 `missions/`（`SYSTEM_ROOT_DIRS`，名稱共用 `mission_manager.MISSIONS_DIR_NAME`）也一樣拒寫，拋 `SystemFolderDeniedError`，橋接層回 `permission_denied` 並建議改用 mission_tools（ADR-0324）。
     - **I/O**：全部經 `IResourceProxy` 的區內方法（`zone_stat_files`、`zone_read_binary`、`zone_read_text`、`zone_write_text`、`zone_kind`；ADR-0293）；個人空間用 `agent_drive(identity)` 交出的 `ZonePath`。`list_directory`／`glob_search` 的 `exclude` 為選填，預設行為不變。
@@ -356,14 +368,14 @@ index／cache／lock 都算**寫入**。
 
 1.  **下載 (DOWNLOAD)** — 僅將模型檔案抓入 HF 快取（背景任務 + 輪詢狀態；逐檔 `hf_hub_download` byte 進度；已有快取則 `snapshot_download(local_files_only=...)` 跳過）。只抓 sentence-transformers 用得到的檔（`select_download_files`，ADR-0314）：排除 `onnx/`、`openvino/` 與 `.h5`、`.ot`、`.msgpack`，最上層有 safetensors 時不抓 `pytorch_model*.bin`；斷詞檔與模組資料夾（如 `2_Dense/`）裡的權重保留。進度按位元組回報（e5 幾乎只剩一個 1.1GB 的檔）；上次下載失敗的，重試時不看快取。精靈選的就是目前的模型時也會先呼叫下載（已下載的直接回完成），失敗可以先略過，第一次用記憶時再下載。**加法式（additive）**：永不 `force_download`、永不刪除任何既有模型，**完全不動向量與事實**，是安全操作。
 2.  **切換 (SWITCH)** — 寫入 `EMBEDDING_MODEL` 並呼叫 **`MemoryManager.reset_singletons()`**，達成**免重啟**即時生效。`evaluate_switch` **預設要使用者確認**（`force` 旗標）：只有目標就是目前生效的模型，或在記憶工作者上即時評估（`embedding_index.evaluate_target`）是「沒有記憶／有記憶但沒有語意索引／有記憶的索引全部相符」才不用；有不符、判斷不了、事實庫或 `meta.json` 讀不到（含不存在）都要確認（ADR-0315 判定表）。回傳多帶記憶實際用的模型 `index_model`、向量長度 `index_dim` 與判定 `index_outcome`，精靈警告用它們、不用目前設定。換成功後把側欄的比對結果標成過期。
-3.  **重新嵌入 (RE-EMBED)** — 僅離線維運腳本 `reembed_memory.py`，**絕不自動觸發**。沒給 `--model` 時用設定的模型（`config_utils.get_embedding_model_and_source`），開跑印出模型與來源，給了和設定不同的照跑並印警告（ADR-0315）。其只重建向量索引，**只讀事實、不升級記憶庫結構（版本落後就拒絕執行）**：事實（facts）是**無損 SSOT**，向量僅為**衍生索引（derived index）**，可隨時由事實重建。
+3.  **重新嵌入 (RE-EMBED)** — 僅離線維運腳本 `reembed_memory.py`，**絕不自動觸發**。沒給 `--model` 時用設定的模型（`config_utils.get_embedding_model_and_source`），開跑印出模型與來源，給了和設定不同的照跑並印警告（ADR-0315）。這裡「設定的」是環境變數；有設 `TOUKA_ENV_FILE` 的 Proxy 以 `.env` 為準（ADR-0151 修訂），兩邊不同時要給 `--model`。其只重建向量索引，**只讀事實、不升級記憶庫結構（版本落後就拒絕執行）**：事實（facts）是**無損 SSOT**，向量僅為**衍生索引（derived index）**，可隨時由事實重建。
 
 *   **新安裝的預設（ADR-0314）**：範例設定寫 `EMBEDDING_MODEL=intfloat/multilingual-e5-base`；程式內建預設仍是 `all-MiniLM-L6-v2`，設定檔還在的舊安裝不受影響。設定檔不見、照新範例重建時，原本用英文模型、已經有記憶的安裝要把這一行改回原本的模型。
 *   **記憶的語意索引用哪個模型（ADR-0315）**：新建（`VectorStore._ensure_collection`）與重建（`reembed_agent`）的 collection 在 Qdrant metadata 記 `touka_embedding_model`、`touka_embedding_dim`，既有的不補記。比對規則在 `memory_server/utils/embedding_index.py`：有記號比名稱；沒記號比長度（長度不同＝不符，相同且已知長度表只有一個模型是這個長度才算相符；這種只靠長度的相符不算換模型的證據）；模型第一次載入後（只經 `MemoryManager.get_vector_store` 掛上）對還判斷不了或只靠長度判相符的抽查最多 3 筆（`services/index_check.py`）。只看有記憶的靈魂，孤兒 collection 不算。`GET /v1/memory` 有不符時加警告級提示 `embedding_model_mismatch`（欄位 `count`、`basis`＝`name`／`length`／`sample`、`configured_model`、`index_model`、`index_dim`），啟動時也記一行 warning；兩者都不建構事實庫、讀不到保留上一次結果、失敗不擋啟動。`POST /v1/config/env` 與 `POST /v1/admin/setup/apply` 用和精靈同一條確認規則，只在這次寫入真的改了設定檔裡的模型時評估，要確認的整筆拒絕（`EMBEDDING_MODEL_SWITCH_NEEDS_CONFIRMATION`，409）、設定檔不變。
 *   **對應端點**（admin）：`POST /v1/admin/setup/embedding/download`、`GET /v1/admin/setup/embedding/download-status`、`POST /v1/admin/setup/embedding/switch {model, force}`。
 *   **HF 快取持久化**：`docker-compose.yml` 以具名 volume `hf-cache` 掛載於 touka-proxy 的 `/app/hf_cache`，並設 `HF_HOME=/app/hf_cache`（同一變數同時涵蓋**精靈下載**與 `vector.py` 執行期 `SentenceTransformer` 載入，兩者共用 HF hub 快取）。`touka-init` 掛載同 volume 並將 `/app/hf_cache` chown 至 `1001:1001`（新 volume 預設 root 擁有，appuser 需 chown 後才可寫，ADR-0038）。已下載模型可跨 `docker compose up --build` 保留；`docker compose down -v` 才會清除。
 
-*   **模型程式碼載入限制（安全修補候選）**：`vector.py` 明示傳入 `trust_remote_code=False`；workspace 將 Sentence Transformers 固定於 6.0 修正版線。遠端或本機模型要求執行自訂 Python module 時均須拒絕，不能因模型已在本機快取就放行。相容驗證使用 sandbox 的本機小模型與 CPU，涵蓋單一字串／字串列表的浮點向量；不讀使用者本機的模型快取、不重新嵌入既有資料。來源／依賴驗證與實際產品發布分別驗收。
+*   **模型程式碼載入限制（安全修補候選）**：`vector.py` 明示傳入 `trust_remote_code=False`；workspace 將 Sentence Transformers 固定於 6.2 修正版線（2026-12-22 為 transformers CVE-2026-145808 從 6.0 升上來），並傳 `model_kwargs={"use_kernels": False}`，不載入 transformers 5.25 起預設開啟的 Hub kernels（可能下載原生程式，部分帶 trust_remote_code）。遠端或本機模型要求執行自訂 Python module 時均須拒絕，不能因模型已在本機快取就放行。相容驗證使用 sandbox 的本機小模型與 CPU，涵蓋單一字串／字串列表的浮點向量；不讀使用者本機的模型快取、不重新嵌入既有資料。來源／依賴驗證與實際產品發布分別驗收。
 
 ## 4. 錯誤處理 (Error Handling)
 當記憶系統未正確掛載或整合失敗時：

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import ntpath
+import os
 import re
 import sys
 from ctypes import wintypes
@@ -35,6 +37,7 @@ EXPECTED_STRUCTURE_SIZE: Final = 56
 
 _DRIVE_KINDS: Final = {2: "removable", 3: "fixed", 4: "remote", 5: "cdrom", 6: "ramdisk"}
 _ERROR_ALREADY_EXISTS: Final = 183
+SEM_FAILCRITICALERRORS: Final = 0x0001
 _MUTEX_NAME: Final = "Local\\ToukaLocalHelper"
 # 第二個小幫手用它叫出第一個的主視窗（ADR-0312 修訂，2026-11）；同一個登入工作階段才看得到
 SHOW_EVENT_NAME: Final = "Local\\ToukaLocalHelperShow"
@@ -310,6 +313,10 @@ TOKEN_QUERY: Final = 0x0008
 _TOKEN_USER_CLASS: Final = 1
 # 這顆磁碟記得住權限（NTFS 有，FAT、exFAT 沒有）
 FILE_PERSISTENT_ACLS: Final = 0x00000008
+_DESKTOP_READOBJECTS: Final = 0x0001
+_OBJECT_NAME: Final = 2
+_THIS_SESSION: Final = 0xFFFFFFFF
+_SESSION_INFO_EX: Final = 25
 
 
 class _AclSizeInformation(ctypes.Structure):
@@ -514,12 +521,129 @@ def keeps_permissions(anchor: str) -> bool:
     return bool(flags.value & FILE_PERSISTENT_ACLS)
 
 
+def awake_seconds() -> float | None:
+    """這台電腦醒著多久了，睡眠與休眠不算；問不到是 None（ADR-0353 PR 4d）。
+
+    不往外丟：停止程式那條執行緒每一圈都問，丟出去的話別的停止條件那一圈也不看了。
+    """
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    except (OSError, MemoryError):
+        return None
+    kernel32.QueryUnbiasedInterruptTime.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
+    kernel32.QueryUnbiasedInterruptTime.restype = ctypes.c_int
+    # 一格是 100 奈秒
+    ticks = ctypes.c_ulonglong()
+    if not kernel32.QueryUnbiasedInterruptTime(ctypes.byref(ticks)):
+        return None
+    return ticks.value / 10_000_000
+
+
+class _LastInput(ctypes.Structure):
+    _fields_ = (("size", wintypes.UINT), ("ticks", wintypes.DWORD))
+
+
+def idle_seconds() -> float | None:
+    """多久沒碰滑鼠和鍵盤；問不到是 None。程式模擬的也算碰過，籠子裡的程式送不了。"""
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    user32.GetLastInputInfo.argtypes = (ctypes.POINTER(_LastInput),)
+    user32.GetLastInputInfo.restype = wintypes.BOOL
+    kernel32.GetTickCount.restype = wintypes.DWORD
+    last = _LastInput(size=ctypes.sizeof(_LastInput))
+    if not user32.GetLastInputInfo(ctypes.byref(last)):
+        return None
+    # 兩個都是 32 位元的毫秒數，49.7 天繞一圈
+    return ((kernel32.GetTickCount() - last.ticks) & 0xFFFFFFFF) / 1000
+
+
+class _SessionInfo(ctypes.Structure):
+    """``WTSINFOEXW`` 開頭到 ``SessionFlags``；後面的用不到。"""
+
+    _fields_ = (
+        ("level", wintypes.DWORD),
+        ("gap", wintypes.DWORD),
+        ("session", wintypes.ULONG),
+        ("state", ctypes.c_int),
+        ("flags", wintypes.LONG),
+    )
+
+
+def session_state() -> tuple[int, int, int] | None:
+    """這次登入的（版本、連線狀態、有沒有鎖），照 Windows 的數字；問不到是 None。"""
+    wtsapi32 = ctypes.WinDLL("wtsapi32")
+    wtsapi32.WTSQuerySessionInformationW.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    wtsapi32.WTSQuerySessionInformationW.restype = wintypes.BOOL
+    wtsapi32.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+    wtsapi32.WTSFreeMemory.restype = None
+    found, size = ctypes.c_void_p(), wintypes.DWORD()
+    if not wtsapi32.WTSQuerySessionInformationW(
+        None, _THIS_SESSION, _SESSION_INFO_EX, ctypes.byref(found), ctypes.byref(size)
+    ):
+        return None
+    try:
+        if size.value < ctypes.sizeof(_SessionInfo):
+            return None
+        info = ctypes.cast(found, ctypes.POINTER(_SessionInfo)).contents
+        return info.level, info.state, info.flags
+    finally:
+        wtsapi32.WTSFreeMemory(found)
+
+
+def usual_desk_is_open() -> bool:
+    """現在收鍵盤的是平常的桌面；輸入密碼、問系統管理員的那一層打不開，或名稱不同。"""
+    user32 = ctypes.WinDLL("user32")
+    user32.OpenInputDesktop.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    user32.OpenInputDesktop.restype = wintypes.HANDLE
+    user32.GetUserObjectInformationW.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    user32.GetUserObjectInformationW.restype = wintypes.BOOL
+    user32.CloseDesktop.argtypes = (wintypes.HANDLE,)
+    desk = user32.OpenInputDesktop(0, False, _DESKTOP_READOBJECTS)
+    if not desk:
+        return False
+    try:
+        name, needed = ctypes.create_unicode_buffer(64), wintypes.DWORD()
+        size = ctypes.sizeof(name)
+        done = user32.GetUserObjectInformationW(
+            desk, _OBJECT_NAME, name, size, ctypes.byref(needed)
+        )
+        return bool(done) and name.value.casefold() == "default"
+    finally:
+        user32.CloseDesktop(desk)
+
+
 def drive_type(anchor: str) -> str:
     """磁碟的種類。"""
     kernel32 = ctypes.WinDLL("kernel32")
     kernel32.GetDriveTypeW.argtypes = (wintypes.LPCWSTR,)
     kernel32.GetDriveTypeW.restype = wintypes.UINT
     return drive_kind_name(kernel32.GetDriveTypeW(anchor))
+
+
+def drives_without_permissions() -> list[str]:
+    """記不住權限的磁碟代號。網路磁碟不看：可能卡住，籠子也沒有那個網路的權利；光碟寫不進去。"""
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.SetThreadErrorMode.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    kernel32.SetThreadErrorMode.restype = wintypes.BOOL
+    # 空的讀卡機不跳 Windows 的錯誤框；只影響這條執行緒
+    kernel32.SetThreadErrorMode(SEM_FAILCRITICALERRORS, None)
+    found = []
+    for drive in os.listdrives():
+        with contextlib.suppress(OSError):
+            if drive_type(drive) not in ("remote", "cdrom") and not keeps_permissions(drive):
+                found.append(drive)
+    return found
 
 
 class RecycleBin:

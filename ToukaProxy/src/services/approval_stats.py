@@ -19,6 +19,8 @@ from src.services.audit_service import audit_service
 from src.services.resource_manager import resource_manager
 from src.utils.approval_stats_rows import (
     HEADERS,
+    auto_allow_row,
+    block_row,
     card_row,
     grant_row,
     minute_of,
@@ -36,10 +38,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from src.utils.review_codes import (
+        AutoAllowCode,
+        BlockCode,
         CardOutcome,
         CardReason,
         CardSurface,
         GrantCode,
+        HumanOnlyDetail,
         ReviewCode,
     )
 
@@ -55,12 +60,13 @@ NOT_COUNTED: Final = get_args(NotCountedSurface)  # 單一來源是回應模型�
 
 @dataclass(frozen=True)
 class CardStatsTag:
-    """一張卡的統計分類：為什麼跳卡、哪一種卡、要不要略過（無痕）、審查員的碼."""
+    """一張卡的統計分類：為什麼跳卡、哪一種卡、要不要略過（無痕）、審查員的碼、只有人能核准的原因."""
 
     reason: CardReason
     surface: CardSurface
     skip: bool
     review_code: ReviewCode | None = None
+    detail: HumanOnlyDetail | None = None
 
 
 def skip_for(ctx: object) -> bool:
@@ -117,6 +123,7 @@ class ApprovalStatsService:
                 surface=tag.surface,
                 review_code=tag.review_code,
                 outcome=outcome,
+                detail=tag.detail,
             )
             self._executor.submit(self._append, row)
         except Exception:
@@ -129,6 +136,26 @@ class ApprovalStatsService:
             self._executor.submit(self._append, row)
         except Exception:
             logger.warning("Approval stats: a grant change was not recorded", exc_info=True)
+
+    def record_block(self, tool: object, code: BlockCode, *, skip: bool) -> None:
+        """記一次沒有跳卡就被擋（舊終端通道，ADR-0355 第二批 A3）；無痕不記、任何錯誤只記警告."""
+        try:
+            if skip:
+                return
+            row = block_row(minute_of(get_current_epoch()), tool, code)
+            self._executor.submit(self._append, row)
+        except Exception:
+            logger.warning("Approval stats: a block was not recorded", exc_info=True)
+
+    def record_auto_allow(self, tool: object, code: AutoAllowCode, *, skip: bool) -> None:
+        """記一次沒問審查員就放行（ADR-0371）；無痕不記、任何錯誤只記警告."""
+        try:
+            if skip:
+                return
+            row = auto_allow_row(minute_of(get_current_epoch()), tool, code)
+            self._executor.submit(self._append, row)
+        except Exception:
+            logger.warning("Approval stats: an auto allow was not recorded", exc_info=True)
 
     def _append(self, row: list[str]) -> None:
         try:

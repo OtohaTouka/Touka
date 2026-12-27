@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
+import sqlite3
 import uuid
+import weakref
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,7 +37,15 @@ from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
 from src.services.ui_conversation_reader import conversation_page, project_conversation
 
-from . import home_transitions, review_grants_db, sent_messages_db
+from . import (
+    away_permits_db,
+    home_transitions,
+    project_folders_db,
+    review_grants_db,
+    sent_messages_db,
+    turn_checkpoints_db,
+    waiting_items_db,
+)
 from .agent_spellings import LEGACY_SOUL_PREFIX, legacy_spellings
 from .auth_mode import normalize_auth_mode
 from .history_manager import (
@@ -42,6 +53,14 @@ from .history_manager import (
     count_rounds_from_linear,
     get_linear_messages_from_tree,
 )
+from .interrupted_turn import (
+    CONTINUE_ORIGIN,
+    CONTINUE_PROMPT,
+    continuable,
+    interrupted_node_fields,
+    is_continue_prompt,
+)
+from .mcp_request_identity import is_group_model
 from .session_scope import (
     can_be_home,
     can_rebind_session,
@@ -56,15 +75,18 @@ from .session_scope import (
 )
 from .time_utils import get_current_epoch, get_current_epoch_ms
 from .tool_records import RECORD_BRIEF, annotate_history
+from .user_intent import SYSTEM_SPEAKER
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
     from src.models.review_grants import ReviewGrantView
     from src.models.session_persistence import PersistedStreamAdmission, SaveResult
+    from src.models.waiting_list import WaitingItem, WaitingReason
 
     from .grant_evidence import GrantState
-    from .owner_message import ProjectScopeNow, SentState
+    from .owner_message import OwnMessage, ProjectScopeNow, SentState
+    from .turn_checkpoints_db import CheckpointRow
 
     # 和對話列同一個交易裡的額外寫入（剪裁寫前情段落，ADR-0305）
     type AfterWrite = Callable[[aiosqlite.Connection], Awaitable[object]]
@@ -106,11 +128,43 @@ def _refuse_during_restore() -> None:
         raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
 
 
+class ReleasingConnection(sqlite3.Connection):
+    """關閉時把還沒讀完的查詢一起收掉，鎖才會馬上放開.
+
+    讀到一半被取消的那一輪（按停止）不會馬上從記憶體消失，它的例外還抓著查詢；sqlite 要等查詢
+    不見才真的關閉，這段時間誰都存不進去，多久不一定（要等 Python 回收）。
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """記得開過、還在的查詢."""
+        super().__init__(*args, **kwargs)
+        self._cursors: weakref.WeakSet[sqlite3.Cursor] = weakref.WeakSet()
+
+    def cursor(self, *args: Any, **kwargs: Any) -> Any:
+        """開一個查詢，記下來."""
+        cursor = super().cursor(*args, **kwargs)
+        self._cursors.add(cursor)
+        return cursor
+
+    def execute(self, *args: Any) -> Any:
+        """原本的 ``execute`` 自己開查詢，不經過 ``cursor``，會漏記."""
+        return self.cursor().execute(*args)
+
+    def close(self) -> None:
+        """先收查詢，再關；再關一次也沒事."""
+        try:
+            for cursor in list(self._cursors):
+                cursor.close()
+            self._cursors.clear()
+        finally:
+            super().close()
+
+
 @asynccontextmanager
 async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
     """提供 aiosqlite 的非同步連線內容管理器。"""
     get_db_dir()
-    db = await aiosqlite.connect(str(get_db_path()))
+    db = await aiosqlite.connect(str(get_db_path()), factory=ReleasingConnection)
     db.row_factory = aiosqlite.Row
     try:
         yield db
@@ -119,8 +173,8 @@ async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
 
 
 @asynccontextmanager
-async def _grants_db() -> AsyncIterator[aiosqlite.Connection]:
-    """授權清單的讀寫都走這裡：還原還沒收尾時丟例外，不當成沒有.
+async def guarded_db() -> AsyncIterator[aiosqlite.Connection]:
+    """授權清單、「等你回來」清單與離開許可的讀寫都走這裡：還原還沒收尾時丟例外，不當成沒有.
 
     前後各看一次標記：前面擋還原到一半，後面擋做到一半資料庫被換掉（寫進去的可能被備份蓋掉）。
     """
@@ -157,11 +211,15 @@ class SessionSnapshot:
     """內部快照保留 owner 供既有授權判斷；公開路由須移除該欄。
 
     ``sent``：只有開始一輪（``admit_ui_stream``）時有，這一輪那則的送出紀錄狀態。
+    ``checkpoint``：同上，這一輪存檔點的 token（ADR-0364）；沒建就是 None。
+    ``continued``：同上，這一輪那則是「繼續」的提示（ADR-0367）；這時 ``sent`` 一定是 None。
     """
 
     session: dict[str, Any] | None
     revision: str
     sent: SentState | None = None
+    checkpoint: str | None = None
+    continued: bool = False
 
 
 @dataclass(frozen=True)
@@ -277,6 +335,7 @@ async def _write_session_row(db: aiosqlite.Connection, row: dict[str, Any]) -> N
             row["session_scope_version"],
         ),
     )
+    await away_permits_db.end_if_changed(db, row)  # 離開許可（ADR-0374）：改回來也不復活
 
 
 def _apply_session_changes(
@@ -449,6 +508,8 @@ _INVALIDATE_AGENT_SQL = {
     ),
     # 形象來源（ADR-0351）：同名的新靈魂、還原後都要重新設
     "avatar_sources": "UPDATE avatar_sources SET scope_version = 0 WHERE agent_id IN (?, ?)",
+    # 離開許可（ADR-0374）：同名的新靈魂不接手；還原後另外整張表清空
+    "away_permits": "DELETE FROM away_permits WHERE agent_id IN (?, ?)",
 }
 # 形象來源跟著專案走：刪專案、刪使用者的專案時刪列（ADR-0351）
 _FORGET_PROJECT_AVATAR_SQL = "DELETE FROM avatar_sources WHERE project_id = ?"
@@ -499,7 +560,7 @@ _LIST_HOME_RECORDS_SQL = {
         "SELECT * FROM avatar_sources WHERE agent_id IN (?, ?) ORDER BY owner_user_id"
     ),
 }
-_SCOPED_SOUL_TABLES = tuple(_INVALIDATE_AGENT_SQL)
+_SCOPED_SOUL_TABLES = tuple(_INVALIDATE_ALL_SQL)
 _HOME_RECORD_TABLES = tuple(_PURGE_HOME_RECORDS_SQL)
 _CREATE_AVATAR_SOURCES_SQL = (
     "CREATE TABLE IF NOT EXISTS avatar_sources ("
@@ -538,6 +599,35 @@ def new_home_after_write(identity: AgentIdentity, session_id: str) -> AfterWrite
     return _after_write
 
 
+def _owned_by(row: dict[str, Any] | None, requester: AgentIdentity) -> dict[str, Any]:
+    """這段對話存在、而且是請求者本人的（「繼續」只限主人，ADR-0367）；否則 404／403.
+
+    沒有主人的（心跳自己建的家與頻道）看綁的靈魂是不是他自己的，不看管理員身分（ADR-0372）。
+    """
+    if row is None:
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+    owner, soul = row["owner_user_id"], _canonical_session_agent(row["agent_id"])
+    if owner != requester.agent_id and (owner or soul not in requester.owned_agents):
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return row
+
+
+async def _on_a_computer(db: aiosqlite.Connection) -> set[str] | None:
+    """選過電腦上資料夾的專案；讀不到是 ``None``，專案清單照樣列得出來."""
+    try:
+        return {row["project_id"] for row in await project_folders_db.listed_rows(db)}
+    except Exception:
+        logger.exception("Could not read which projects are on a computer")
+        return None
+
+
+def _said_where(row: aiosqlite.Row, listed: set[str] | None) -> dict[str, bool]:
+    if listed is None and (row["root_path"] or "").strip():
+        return {}  # 可能兩邊都有值：不確定就不說
+    there = project_folders_db.on_computer(row["root_path"], listed=row["id"] in (listed or ()))
+    return {"on_computer": there}
+
+
 def _get_session_lock(session_id: str) -> asyncio.Lock:
     if session_id not in _session_locks:
         _session_locks[session_id] = asyncio.Lock()
@@ -555,6 +645,75 @@ def _remember_ui_save(
         _fresh_saves[after["id"]] = sent_messages_db.fresh_save(
             before, after, saver.agent_id, revision
         )
+
+
+async def _open_turn_checkpoint(
+    db: aiosqlite.Connection,
+    session: dict[str, Any],
+    admission: PersistedStreamAdmission,
+    requester_id: str,
+    turn_model: str | None,
+) -> str | None:
+    """開始一輪時建存檔點（ADR-0364）：沒帶模型（舊呼叫端）或還原還沒收尾時不建.
+
+    還原收尾前建的列會在重開後被合併進還原回來的對話，所以不建。
+    """
+    if turn_model is None or resource_manager.exists(get_restore_pending_path()):
+        return None
+    return await turn_checkpoints_db.open_checkpoint(
+        db, session, admission, requester_id, turn_model
+    )
+
+
+async def _checkpoint_write(write: Callable[[aiosqlite.Connection], Awaitable[object]]) -> None:
+    """存檔點的一次寫入；失敗只記 log，這一輪照常（ADR-0364）."""
+    try:
+        async with get_async_db() as db:
+            await write(db)
+            await db.commit()
+    except Exception:
+        logger.warning("A turn checkpoint write failed; the turn goes on", exc_info=True)
+
+
+def _same_scope(session: dict[str, Any], row: CheckpointRow) -> bool:
+    """擁有者、綁的靈魂與範圍版本都和開始那一輪時一樣（換綁、解除綁定、失效都不合併）."""
+    return (
+        session["owner_user_id"] == row.owner_user_id
+        and session["agent_id"] == row.agent_id
+        and session["session_scope_version"] == row.scope_version
+    )
+
+
+async def _merged_session(db: aiosqlite.Connection, row: CheckpointRow) -> dict[str, Any] | None:
+    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None."""
+    if not row.began or row.node_fields is None:
+        return None
+    session = await _strict_session_row(db, row.session_id)
+    if (
+        session is None
+        or not _same_scope(session, row)
+        or not is_ui_turn_base(session, row.user_parent_id, row.assistant_node_id)
+        or await home_transitions.is_old_home(db, row.session_id)
+        or await home_transitions.handover_started(db, row.session_id)
+    ):
+        return None
+    tree = TreeMessageManager.append_node(
+        session["messages"],
+        "assistant",
+        row.content,
+        name=row.model_name,
+        parent_id=row.user_parent_id,
+        node_id=row.assistant_node_id,
+    )
+    TreeMessageManager.add_new_fields(
+        tree, row.assistant_node_id, interrupted_node_fields(row.node_fields)
+    )
+    try:
+        TreeHistory.model_validate(tree)
+    except ValueError:
+        logger.warning("A turn checkpoint would make the conversation unreadable; dropped")
+        return None
+    return {**session, "messages": tree, "updatedAt": get_current_epoch_ms()}
 
 
 class SessionService:
@@ -668,8 +827,13 @@ class SessionService:
         admission: PersistedStreamAdmission,
         requester: AgentIdentity,
         target: AgentIdentity | None,
+        *,
+        turn_model: str | None = None,
     ) -> SessionSnapshot | SaveResult:
-        """同一交易驗證生成基底與換綁，回傳提交的精確快照。"""
+        """同一交易驗證生成基底與換綁，回傳提交的精確快照。
+
+        ``turn_model``：帶了就在同一個交易建這一輪的存檔點（ADR-0364），快照帶它的 token。
+        """
         if not requester.is_human:
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         try:
@@ -698,11 +862,26 @@ class SessionService:
                     await _move_report_mark(db, updated, turn.get("parentId"))
                 else:
                     updated = row
+                continued = is_continue_prompt(updated["messages"], admission.user_parent_id)
+                # 「繼續」的提示不是人打的：一律不寫送出紀錄；沒有紀錄的一輪照舊記開過口
+                # （模型看到的是瀏覽器組的請求本文，伺服器不核對，ADR-0367）
+                plain = (
+                    admission.model_copy(update={"typed": False, "edited_from": None})
+                    if continued
+                    else admission
+                )
                 sent = await sent_messages_db.record_turn(
-                    db, updated, admission, requester.agent_id, _fresh_saves.get(session_id)
+                    db, updated, plain, requester.agent_id, _fresh_saves.get(session_id)
+                )
+                checkpoint = await _open_turn_checkpoint(
+                    db, updated, admission, requester.agent_id, turn_model
                 )
                 result = SessionSnapshot(
-                    updated, _session_revision(session_id, updated, requester), sent
+                    updated,
+                    _session_revision(session_id, updated, requester),
+                    None if continued else sent,
+                    checkpoint,
+                    continued=continued,
                 )
                 await db.commit()
                 return result
@@ -710,6 +889,124 @@ class SessionService:
             raise
         except Exception:
             return _persistence_unknown()
+
+    @staticmethod
+    async def continue_interrupted_turn(
+        session_id: str, expected_revision: str, node_id: str, requester: AgentIdentity
+    ) -> SessionSnapshot | SaveResult:
+        """在被打斷那則底下接「繼續」的提示（ADR-0367）；只限對話主人本人，同一交易驗基底.
+
+        擁有權先判（不給版本對不對的提示）；版本、目前位置、群聊不符回 failed（409），舊家回唯讀。
+        不記成網頁存檔、不建存檔點：那一輪照一般網頁串流開始，``admit_ui_stream`` 認得出這則。
+        """
+        if not requester.is_human:
+            raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+        try:
+            async with _get_session_lock(session_id), get_async_db() as db:
+                await db.execute("BEGIN IMMEDIATE")
+                row = _owned_by(await _strict_session_row(db, session_id), requester)
+                if (
+                    expected_revision != _session_revision(session_id, row, requester)
+                    or is_group_model(row["agent_id"])
+                    or not continuable(row["messages"], node_id)
+                ):
+                    return _persistence_rejected()
+                if await home_transitions.is_old_home(db, session_id):
+                    return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_READ_ONLY)
+                tree = TreeMessageManager.append_node(
+                    copy.deepcopy(row["messages"]),
+                    "user",
+                    CONTINUE_PROMPT,
+                    name=SYSTEM_SPEAKER,
+                    parent_id=node_id,
+                    node_id=str(uuid.uuid4()),
+                )
+                TreeMessageManager.add_new_fields(
+                    tree, tree["currentId"], {"origin": CONTINUE_ORIGIN}
+                )
+                TreeHistory.model_validate(tree)
+                updated = {**row, "messages": tree, "updatedAt": get_current_epoch_ms()}
+                _check_session_write(row, updated, requester, ui=True)
+                await _write_session_row(db, updated)
+                result = SessionSnapshot(
+                    updated, _session_revision(session_id, updated, requester)
+                )
+                await db.commit()
+                return result
+        except ToukaException:
+            raise
+        except Exception:
+            logger.exception("The continue prompt could not be confirmed")
+            return _persistence_unknown()
+
+    @staticmethod
+    async def mark_turn_began(session_id: str, node_id: str, token: str) -> None:
+        """這一輪開始生成了（ADR-0364）；失敗只記 log."""
+        await _checkpoint_write(
+            lambda db: turn_checkpoints_db.mark_began(db, session_id, node_id, token)
+        )
+
+    @staticmethod
+    async def save_turn_progress(
+        session_id: str, node_id: str, token: str, content: str, node_fields: dict[str, Any]
+    ) -> None:
+        """寫這一輪到目前的內容（ADR-0364）；失敗只記 log."""
+        await _checkpoint_write(
+            lambda db: turn_checkpoints_db.save_progress(
+                db, session_id, node_id, token, content, node_fields
+            )
+        )
+
+    @staticmethod
+    async def discard_turn_checkpoint(session_id: str, node_id: str, token: str) -> None:
+        """刪掉這一輪的存檔點（ADR-0364）；失敗只記 log，留到重開時由合併條件處理."""
+        await _checkpoint_write(
+            lambda db: turn_checkpoints_db.discard(db, session_id, node_id, token)
+        )
+
+    @staticmethod
+    def turn_checkpoint_after_write(session_id: str, node_id: str, token: str) -> AfterWrite:
+        """存這一輪的同一個交易裡刪存檔點（``conditional_save_session(after_write=...)``）."""
+        return turn_checkpoints_db.discard_with(session_id, node_id, token)
+
+    @staticmethod
+    async def turn_checkpoints() -> list[CheckpointRow]:
+        """重開時要合併的存檔點，新的先；還原還沒收尾或沒有資料庫時是空的."""
+        if resource_manager.exists(get_restore_pending_path()) or not resource_manager.exists(
+            get_db_path()
+        ):
+            return []
+        async with get_async_db() as db:
+            return await turn_checkpoints_db.all_checkpoints(db)
+
+    @staticmethod
+    async def merge_turn_checkpoint(row: CheckpointRow) -> bool:
+        """把重開前沒做完的一輪接回原本那段對話（ADR-0364），回傳有沒有寫.
+
+        對話鎖底下、一個交易：重開後版本號全換了，改成在交易裡核對內容（擁有者、靈魂、範圍版本、
+        基底、舊家）；不合的就丟。寫入和刪列一起提交，啟動兩次也只合一次。對話列本身讀不了（strict
+        讀取的 ``SessionPersistenceError``、JSON 或驗證錯誤）也丟，記一句固定的 warning、不附例外
+        （驗證錯誤的字串會帶對話內容片段）；其他讀寫錯誤（資料庫鎖住、磁碟）列留著，下次啟動再試。
+        不剪裁、不排交接、不寫活動事件。
+        """
+        try:
+            async with _get_session_lock(row.session_id), get_async_db() as db:
+                await db.execute("BEGIN IMMEDIATE")
+                try:
+                    merged = await _merged_session(db, row)
+                except (SessionPersistenceError, ValueError):
+                    logger.warning("A turn checkpoint's conversation could not be read; dropped")
+                    merged = None
+                if merged is not None:
+                    await _write_session_row(db, merged)
+                await turn_checkpoints_db.discard(
+                    db, row.session_id, row.assistant_node_id, row.token
+                )
+                await db.commit()
+                return merged is not None
+        except Exception:
+            logger.warning("A turn checkpoint could not be merged; it stays", exc_info=True)
+            return False
 
     @staticmethod
     async def read_persistence_snapshot(
@@ -1028,21 +1325,28 @@ class SessionService:
         return None if resource_manager.exists(get_restore_pending_path()) else scope
 
     @staticmethod
+    async def still_sent(session_id: str, author_id: str, message: OwnMessage) -> bool:
+        """這一則的送出紀錄還在，也沒有還沒收尾的還原（先讀再看標記）；讀不到時丟例外."""
+        async with get_async_db() as db:
+            found = await sent_messages_db.still_sent(db, session_id, author_id, message)
+        return found and not resource_manager.exists(get_restore_pending_path())
+
+    @staticmethod
     async def current_review_grants(project_id: str) -> list[ReviewGrantView]:
         """這個專案現在有效的授權清單（ADR-0357）."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             return await review_grants_db.list_current(db, project_id)
 
     @staticmethod
     async def review_grants_said_by(user_id: str) -> list[dict[str, Any]]:
         """依這個人說的話記下的授權（個人資料匯出）."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             return await review_grants_db.said_by(db, user_id)
 
     @staticmethod
     async def revoke_review_grant(project_id: str, grant_id: str, revoked_by: str) -> bool:
         """撤銷一筆；沒有這一筆回 False."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             found = await review_grants_db.revoke_one(
                 db, project_id, grant_id, revoked_by, by_human=True
@@ -1051,15 +1355,51 @@ class SessionService:
             return found
 
     @staticmethod
+    async def note_waiting(
+        session_id: str, tool: str, preview: str, reason_code: WaitingReason
+    ) -> None:
+        """「等你回來」清單記一列（ADR-0374）；沒有這段對話、或它沒有主人時不寫."""
+        async with guarded_db() as db:
+            await waiting_items_db.add_item(db, session_id, tool, preview, reason_code)
+            await db.commit()
+
+    @staticmethod
+    async def waiting_items(session_id: str, owner_user_id: str) -> list[WaitingItem]:
+        """這個人的這段對話的「等你回來」清單，新的在前；過期的順手刪掉.
+
+        讀不到丟 ``SessionPersistenceError``；還原還沒收尾照樣丟 ``SYSTEM_RESTORE_IN_PROGRESS``。
+        """
+        try:
+            async with guarded_db() as db:
+                items = await waiting_items_db.list_items(db, session_id, owner_user_id)
+                await waiting_items_db.drop_expired(db)
+                return items
+        except aiosqlite.Error:
+            raise SessionPersistenceError from None
+
+    @staticmethod
+    async def clear_waiting(session_id: str, owner_user_id: str, through_id: int) -> int:
+        """主人清掉看過的（編號到 ``through_id`` 為止），回清了幾列；例外同 ``waiting_items``."""
+        try:
+            async with guarded_db() as db:
+                cleared = await waiting_items_db.clear_items(
+                    db, session_id, owner_user_id, through_id
+                )
+                await db.commit()
+                return cleared
+        except aiosqlite.Error:
+            raise SessionPersistenceError from None
+
+    @staticmethod
     async def any_review_grant_revoked(session_id: str) -> bool:
         """這段對話的話記下的授權，有沒有被撤銷過的."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             return await review_grants_db.any_revoked(db, session_id)
 
     @staticmethod
     async def review_grant_state(session_id: str, latest_node_id: str) -> GrantState | None:
         """審查員送審前看的：這段對話的專案世代、有效的清單與撤銷，同一個讀交易."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN")
             return await review_grants_db.read_state(db, session_id, latest_node_id)
 
@@ -1069,7 +1409,7 @@ class SessionService:
 
         呼叫端還不知道說話的是不是這段對話的主人時給 ``speaker_id``，不是就不記。
         """
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             if speaker_id is None or await sent_messages_db.owns(db, session_id, speaker_id):
                 await sent_messages_db.note_spoke(db, session_id)
@@ -1085,7 +1425,7 @@ class SessionService:
         new: review_grants_db.NewGrant | None,
     ) -> tuple[list[str], str | None]:
         """審查員的撤銷與建立，同一個交易；回（真的撤銷的, 新的編號，沒建立是 None）."""
-        async with _grants_db() as db:
+        async with guarded_db() as db:
             await db.execute("BEGIN IMMEDIATE")
             done = await review_grants_db.settle(
                 db, project_id, session_id, owner_id, latest_node_id, revoke, new
@@ -1094,8 +1434,11 @@ class SessionService:
             return done
 
     @staticmethod
-    async def get_all_projects() -> list[dict[str, Any]]:
-        """獲取所有專案（依更新時間排序）；專案世代的欄位只給伺服器用，不帶出去。"""
+    async def get_all_projects() -> list[dict[str, Any]] | None:
+        """獲取所有專案（依更新時間排序），讀不到是 ``None``；專案世代的欄位只給伺服器用，不帶出去。
+
+        ``on_computer``：資料夾在專案主人的電腦上（ADR-0378）；不確定時沒有這一欄。
+        """
         internal = sent_messages_db.PROJECT_INTERNAL_COLUMNS
         try:
             async with (
@@ -1103,10 +1446,15 @@ class SessionService:
                 db.execute("SELECT * FROM projects ORDER BY updatedAt DESC") as cursor,
             ):
                 rows = await cursor.fetchall()
-            return [{k: v for k, v in dict(row).items() if k not in internal} for row in rows]
+                listed = await _on_a_computer(db)
+            return [
+                {k: v for k, v in dict(row).items() if k not in internal}
+                | _said_where(row, listed)
+                for row in rows
+            ]
         except Exception:
             logger.exception("Error listing projects")
-            return []
+            return None
 
     @staticmethod
     async def get_project_agent_ids(project_id: str) -> list[str]:
@@ -1149,7 +1497,8 @@ class SessionService:
 
         用於區分「建立新專案」(id 尚未持久化) 與「操作既有孤兒專案」(無 owner、無
         session 的遺留列)——後者不可由非 admin 修改/刪除。get_project_owner 回 None
-        無法區分此二者 (無列 vs 列存在但 owner 為 NULL)，故另設此述詞。
+        無法區分此二者 (無列 vs 列存在但 owner 為 NULL)，故另設此述詞。讀不到時丟
+        ``SYSTEM_ERROR``：當成新專案的話，一次讀取失敗就能讓別人刪掉遺留列。
         """
         if not project_id:
             return False
@@ -1159,9 +1508,9 @@ class SessionService:
                 db.execute("SELECT 1 FROM projects WHERE id = ? LIMIT 1", (project_id,)) as cursor,
             ):
                 return await cursor.fetchone() is not None
-        except Exception:
+        except Exception as exc:
             logger.exception("Error checking project existence for %s", project_id)
-            return False
+            raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
 
     @staticmethod
     async def clear_projects_owned_by(user_id: str) -> int:
@@ -1187,7 +1536,9 @@ class SessionService:
                 # 刪除專案設定列（不觸碰 root_path 實體資料夾）
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
+                await project_folders_db.forget(db, pid)
                 await review_grants_db.revoke_project(db, pid, review_grants_db.PROJECT_DELETED)
+                await away_permits_db.forget_project(db, pid)  # 離開許可（ADR-0374）
             if await _has_table(db, "avatar_sources"):  # ADR-0351：這位人類設的形象來源
                 await db.execute(_FORGET_PERSON_AVATAR_SQL, (user_id,))
             await db.commit()
@@ -1377,9 +1728,9 @@ class SessionService:
                     (target, alias, target, alias),
                 )
                 # 舊前情與換家紀錄不給同名的新靈魂看（ADR-0305、0306）
-                for table in _SCOPED_SOUL_TABLES:
+                for table, sql in _INVALIDATE_AGENT_SQL.items():
                     if await _has_table(db, table):
-                        await db.execute(_INVALIDATE_AGENT_SQL[table], (target, alias))
+                        await db.execute(sql, (target, alias))
                 await db.commit()
         except Exception:
             raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
@@ -1418,7 +1769,7 @@ class SessionService:
                     await db.execute(_FORGET_AGENT_MARKS_SQL, (target, alias))
                 if await _has_table(db, "avatar_sources"):  # 靈魂刪掉了，形象來源不留
                     await db.execute(_FORGET_AGENT_AVATAR_SQL, (target, alias))
-                for table in ("soul_prelude_segments", "soul_home_transitions"):
+                for table in ("soul_prelude_segments", "soul_home_transitions", "away_permits"):
                     if await _has_table(db, table):
                         await db.execute(_INVALIDATE_AGENT_SQL[table], (target, alias))
                 await db.commit()
@@ -1450,6 +1801,9 @@ class SessionService:
                             await db.execute(_INVALIDATE_ALL_SQL[table])
                     await sent_messages_db.forget_all(db)
                     await review_grants_db.forget_all(db)  # 存了序號，要跟序號一起重來
+                    await turn_checkpoints_db.forget_all(db)  # 備份帶回來的半截內容不信
+                    await waiting_items_db.forget_all(db)  # 「等你回來」清單也不信
+                    await away_permits_db.forget_all(db)  # 備份帶回來的離開許可一律不算
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -1722,20 +2076,45 @@ async def get_project_context(project_id: str) -> str:
         return ""
 
 
+async def read_project_place(project_id: str) -> aiosqlite.Row | None:
+    """專案的名稱、根目錄，和它在使用者電腦上的資料夾（ADR-0378）；讀不到時丟例外.
+
+    解讀只在 ``services/project_place.py``。``listed`` 是 NULL＝沒有選過電腦上的資料夾。
+    """
+    if not get_db_path().exists():
+        return None
+    async with get_async_db() as db:
+        return await project_folders_db.read_place(db, project_id)
+
+
+def conversation_project(session_id: str) -> sqlite3.Row | None:
+    """這段對話、它的專案和專案選的電腦資料夾，直接讀一次；沒有選過的專案是 ``None``（ADR-0378）.
+
+    開始跑程式前的最後一次確認中間不能等別的，所以是同步的，也不等鎖：寫的那邊要靠同一個事件迴圈才
+    寫得完。讀不到（忙、還原中、索引或表還沒建）一律丟例外，呼叫端當成不知道。
+    """
+    db = sqlite3.connect(f"{get_db_path().resolve().as_uri()}?mode=ro", uri=True, timeout=0)
+    try:
+        db.row_factory = sqlite3.Row
+        row = db.execute(project_folders_db.OF_CONVERSATION, (session_id,)).fetchone()
+    finally:
+        db.close()
+    _refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
+    return row
+
+
 async def get_project_root_path(project_id: str) -> str | None:
-    """獲取特定專案的物理根目錄路徑 (SSOT)。"""
-    if not project_id or not get_db_path().exists():
+    """獲取特定專案的物理根目錄路徑 (SSOT)；資料夾在使用者電腦上的專案沒有（ADR-0378）。"""
+    if not project_id:
         return None
     try:
-        async with (
-            get_async_db() as db,
-            db.execute("SELECT root_path FROM projects WHERE id = ?", (project_id,)) as cursor,
-        ):
-            row = await cursor.fetchone()
-            return row["root_path"] if row else None
+        row = await read_project_place(project_id)
     except Exception:
         logger.exception("Error fetching project root path for %s", project_id)
         return None
+    if row is None or row["listed"] is not None:
+        return None
+    return row["root_path"] if (row["root_path"] or "").strip() else ""
 
 
 async def list_project_root_paths() -> list[str]:
@@ -1900,6 +2279,8 @@ async def init_db_async() -> None:
         )
         # 靈魂的形象來源（ADR-0351）：讀寫在 utils/avatar_sources_db.py；範圍版本和對話一起失效
         await db.execute(_CREATE_AVATAR_SOURCES_SQL)
+        # 專案在使用者電腦上的資料夾（ADR-0378）
+        await project_folders_db.prepare(db)
         await db.commit()
 
         # Migration: Add missing columns
@@ -1935,6 +2316,7 @@ async def init_db_async() -> None:
         # 解除綁定時綁的是誰（ADR-0326 決定 10）：只由 release_agent_sessions 寫，存檔不寫
         if "former_agent_id" not in columns:
             await db.execute("ALTER TABLE user_sessions ADD COLUMN former_agent_id TEXT")
+        await db.execute(project_folders_db.CREATE_PLACE_INDEX)  # 欄位都補完才建得了
 
         # 換家交接紀錄與子對話回報位置（3d PR 2a，ADR-0306）：升級時既有子對話的回報位置
         # 設在當下內容，不補寫歷史；之後新建的子對話沒有位置（全部算新內容）。
@@ -1957,6 +2339,11 @@ async def init_db_async() -> None:
             await db.execute("ALTER TABLE projects ADD COLUMN reviewer_rules TEXT")
         await sent_messages_db.prepare_tables(db)  # 送出紀錄與專案世代（ADR-0357）
         await review_grants_db.create_table(db)
+        await turn_checkpoints_db.create_table(db)  # 回合存檔點（ADR-0364）
+        await waiting_items_db.create_table(db)  # 「等你回來」清單（ADR-0374）
+        await away_permits_db.create_table(db)  # 離開許可（ADR-0374）
 
         await db.commit()
+        await waiting_items_db.drop_expired(db)
+        await away_permits_db.drop_expired(db)
     logger.info("📁 Async Database initialized at %s", get_db_path())

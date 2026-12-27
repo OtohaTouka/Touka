@@ -148,6 +148,22 @@ def test_gemini_cache_read_has_its_own_price(monkeypatch):
     assert flash.cost_usd(500_000, 0, cache_read_tokens=500_000) == 0.165
 
 
+@pytest.mark.parametrize("field", ["input", "output", "cache_read", "cache_write"])
+def test_a_negative_price_in_the_file_is_ignored(monkeypatch, field):
+    """負的單價會讓一輪的帳往下走、上限永遠到不了：那一筆略過，用內建的；0 是合法的免費。"""
+    bad = {"input": 1.0, "output": 1.0, field: -0.01}
+    _patch_override(monkeypatch, {"_default": bad, "pricing": {"claude-opus-4-8": bad}})
+    assert resolve("claude-opus-4-8") == (Rate(5.0, 25.0, cache_read=0.50, cache_write=6.25), "builtin")
+    assert get_pricing("nobody-knows-this-one") == pricing._DEFAULT
+
+
+def test_a_price_that_is_not_a_number_still_stops_the_turn(monkeypatch):
+    """NaN 不當成免費也不悄悄換掉：帳算不出來就當成到了上限（``TurnSpend.reached``）。"""
+    _patch_override(monkeypatch, {"pricing": {"m": {"input": float("nan"), "output": 1.0}}})
+    cost = get_pricing("m").cost_usd(1_000, 0)
+    assert cost != cost  # noqa: PLR0124
+
+
 def test_local_model_marked_free_via_override(monkeypatch):
     """使用者可於 model_pricing.json 將自架本地模型顯式標 0（合法的免費）。"""
     _patch_override(monkeypatch, {"pricing": {"llama3.1": {"input": 0.0, "output": 0.0}}})

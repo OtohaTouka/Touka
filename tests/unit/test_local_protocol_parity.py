@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import ast
+import importlib
+import json
 import re
 from pathlib import Path
 from typing import get_args
 
 import pytest
+from pydantic import ValidationError
 from src.core.exceptions import ErrorCode
 from src.models.local_bridge import (
     ACCOUNT_BLOCKED,
@@ -18,13 +21,17 @@ from src.models.local_bridge import (
     MAX_LEASE_SECONDS,
     MAX_OPEN_NAME_CHARS,
     MAX_OPEN_PATH_CHARS,
+    MAX_REPORTED_COMMAND_CHARS,
+    MAX_REPORTED_ENDED,
     MAX_REPORTED_FOLDERS,
     MAX_REPORTED_PATH_CHARS,
+    MAX_REPORTED_RUNS,
     MAX_REQUESTER_CHARS,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
     UNSAFE_TEXT_PATTERN,
     DecidedByMode,
+    DecidedByRun,
     LocalAction,
     LocalDecision,
     LocalEndLease,
@@ -35,11 +42,18 @@ from src.models.local_bridge import (
     LocalJob,
     LocalJobResult,
     LocalLeaseReport,
+    LocalLeaseSeen,
     LocalPollRequest,
     LocalPollResponse,
     LocalRevokeRequest,
+    LocalRunDecision,
+    LocalRunEnded,
+    LocalRunReport,
+    LocalRunSeen,
     RevokeChange,
     helper_reads_account,
+    helper_reports_runs,
+    helper_runs_commands,
 )
 from src.services.local_bridge import (
     CODE_ALREADY_OPEN,
@@ -49,18 +63,29 @@ from src.services.local_bridge import (
     MAX_PENDING_JOBS,
     OPEN_DECISION_SECONDS,
     OPEN_WAIT_SECONDS,
+    RUN_DECISION_SECONDS,
 )
+from src.services.local_runs import MAX_OUTPUT_BYTES, OUTPUT_PART_BYTES, STOPPED_IN_HELPER
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
+from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
+from src.utils import local_command
+from src.utils.command_preview import READ_CHARS
 from src.utils.local_bridge_signing import (
     ACT_REQUEST_OPEN,
     ACT_REVOKE,
     DECIDED_BY_MODES,
     DECIDED_BY_OPEN_REQUEST,
 )
+from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS
 from touka_local import __version__ as helper_version
-from touka_local.protocol import parse_poll_response
+from touka_local.lease import LeaseTold
+from touka_local.protocol import DECIDED_BY_RUN, parse_poll_response
+from touka_local.run_report import run_news
 
+from tests.unit.test_local_run_channel_security import ARGS as RUN_ARGS
+
+run_tool_module = importlib.import_module("src.tools.builtin.local_terminal")
 _EMPTY_REPLY = {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None}
 HELPER = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local"
 
@@ -99,12 +124,66 @@ def test_version_and_limits_match() -> None:
 
 
 def test_actions_match() -> None:
-    assert _constants("protocol.py")["ACTIONS"] == get_args(LocalAction)
+    helper = _constants("protocol.py")
+    assert (*helper["ACTIONS"], *helper["RUN_ACTIONS"]) == get_args(LocalAction)
+    assert helper_runs_commands(helper_version)
 
 
-def test_touka_does_not_send_run_jobs_yet() -> None:
-    """跑程式的三個動作先只有小幫手看得懂；Touka 到 PR 6 才加（ADR-0353 PR 4c-1）。"""
-    assert not set(_constants("protocol.py")["RUN_ACTIONS"]) & set(get_args(LocalAction))
+def test_both_read_a_command_with_the_same_file() -> None:
+    """看不看得懂，兩邊是同一份程式（ADR-0353 PR 6b）：改一邊要一起改。"""
+    touka = Path(local_command.__file__).read_bytes().replace(b"\r\n", b"\n")
+    assert (HELPER / "local_command.py").read_bytes().replace(b"\r\n", b"\n") == touka
+
+
+def test_run_fields_and_ways_to_decide_match() -> None:
+    helper = _constants("protocol.py")
+    assert helper["RUN_FIELDS"] == frozenset(RUN_ARGS)
+    assert helper["RUN_DECISION_FIELDS"] == frozenset(LocalRunDecision.model_fields)
+    assert get_args(DecidedByRun) == DECIDED_BY_RUN
+    assert helper["RUN_CONFIRM"] == touka_signing.ACT_RUN_CONFIRM
+    assert _constants("signing.py")["ACT_RUN"] == touka_signing.ACT_RUN
+
+
+def test_run_limits_match() -> None:
+    assert _constants("approval.py")["MAX_DECISION_SECONDS"] == RUN_DECISION_SECONDS
+    runs = _constants("runs.py")
+    assert runs["MAX_OUTPUT_BYTES"] == MAX_OUTPUT_BYTES
+    assert runs["OUTPUT_PART_BYTES"] == OUTPUT_PART_BYTES
+    cage = _constants("cage_boot.py")
+    assert cage["MAX_COMMAND_CHARS"] == MAX_LOCAL_COMMAND_CHARS
+    assert cage["MAX_COMMAND_BYTES"] == MAX_LOCAL_INPUT_CHARS
+    # 沒人按之後給的時間，要短到小幫手不會再開視窗
+    assert _constants("run_request.py")["MIN_ASK_SECONDS"] > run_tool_module._TOO_SHORT_TO_ASK
+
+
+def test_every_reason_a_program_stopped_is_explained() -> None:
+    """``runs.py`` 裡停下來的原因每一個都有說法；``ended`` 是正常結束。"""
+    runs = _constants("runs.py")
+    names = ("NOT_STARTED", "STOPPED", "WITHDRAWN", "PAUSED", "FOLDER", "SCREEN", "CROWDED")
+    reasons = {runs[name] for name in (*names, "UNWATCHED")}
+    assert reasons == set(run_tool_module._STOPPED_BECAUSE)
+    assert runs["ENDED"] not in reasons
+    assert runs["STOPPED"] == STOPPED_IN_HELPER
+
+
+def test_the_settings_page_explains_every_reason() -> None:
+    """設定頁對每一個停下來、租約結束的原因都有一句話；沒有的只會說「看小幫手主視窗」。"""
+    texts = HELPER.parents[1] / "ToukaChat" / "src" / "locales" / "zh-TW" / "translation.json"
+    page = json.loads(texts.read_text(encoding="utf-8"))["settings"]["local_helper_tab"]
+    assert set(run_tool_module._STOPPED_BECAUSE) <= set(page["runs"]["why"])
+    assert set(page["runs"]["by"]) == set(
+        get_args(LocalRunSeen.model_fields["decided_by"].annotation)
+    )
+    lease = _constants("lease.py")
+    ends = {value for name, value in lease.items() if name.startswith("REASON_")}
+    assert ends | {"other"} == set(page["lease"]["end_by"])
+    pauses = ("LEASE_EXPOSED", "LEASE_NO_CONTACT", "LEASE_TOUKA_OLD", "LEASE_ACCOUNT_UNREAD")
+    assert {lease[name] for name in pauses} <= set(page["lease"]["why"])
+
+
+def test_a_program_near_the_screen_is_not_blamed_on_a_locked_screen() -> None:
+    """``screen`` 是隔離檢查沒過（``cage_launch.py`` 的 look_again），不是使用者鎖了螢幕。"""
+    assert "lock" not in run_tool_module._STOPPED_BECAUSE["screen"]
 
 
 def test_fields_match() -> None:
@@ -172,6 +251,65 @@ def test_folder_report_matches() -> None:
     assert helper["MAX_REPORTED_PATH_CHARS"] == MAX_REPORTED_PATH_CHARS
     assert helper["MAX_REPORTED_NAME_CHARS"] == MAX_OPEN_NAME_CHARS
     assert helper["UNSAFE_TEXT_PATTERN"] == UNSAFE_TEXT_PATTERN
+
+
+def test_run_report_matches() -> None:
+    """租約與程式的回報（ADR-0353 PR 7a）：欄位與上限兩邊相同，不然整份被拒、設定頁什麼都看不到。"""
+    helper = _constants("protocol.py")
+    assert helper["RUN_REPORT_FIELDS"] == frozenset(LocalRunReport.model_fields)
+    assert helper["RUN_REPORT_LEASE_FIELDS"] == frozenset(LocalLeaseSeen.model_fields)
+    assert helper["RUN_SEEN_FIELDS"] == frozenset(LocalRunSeen.model_fields)
+    assert helper["RUN_ENDED_FIELDS"] == frozenset(LocalRunEnded.model_fields)
+    assert helper["MAX_REPORTED_RUNS"] == MAX_REPORTED_RUNS
+    assert helper["MAX_REPORTED_ENDED"] == MAX_REPORTED_ENDED
+    assert helper["MAX_REPORTED_COMMAND_CHARS"] == MAX_REPORTED_COMMAND_CHARS == READ_CHARS + 1
+    assert _constants("runs.py")["MAX_RUNNING"] == MAX_REPORTED_RUNS
+
+
+def test_only_helpers_that_report_are_said_to() -> None:
+    assert helper_reports_runs(helper_version), "現在這一版小幫手會回報"
+    assert helper_reports_runs("0.18.0")
+    assert not any(map(helper_reports_runs, (None, "0.17.9", "1.0", "e2e", "")))
+
+
+@pytest.mark.parametrize(
+    "told",
+    [
+        LeaseTold("active", "L" * 22, 604_800),
+        LeaseTold("paused", "L" * 22, 1, ("account", "exposed"), ("M" * 22, "touka")),
+        LeaseTold("none", last_end=("L" * 22, "expired")),
+        LeaseTold("unreadable"),
+        LeaseTold("unsaved", last_end=("L" * 22, "stopped")),
+    ],
+    ids=lambda told: told.state,
+)
+def test_what_the_helper_says_about_the_lease_is_accepted(told: LeaseTold) -> None:
+    news = run_news(lease=told, blocked=["run_too_many"], waiting=None, running=[], recent=[])
+    head = {"protocol": PROTOCOL_VERSION, "instance": "I" * 22, "revision": 1}
+    assert LocalRunReport.model_validate({**head, **news}).lease.state == told.state
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"state": "active", "id": None},
+        {"state": "active", "remaining_seconds": None},
+        {"state": "active", "paused": ["account"]},
+        {"state": "paused", "paused": []},
+        {"state": "none"},
+        {"remaining_seconds": 604_801},
+        {"remaining_seconds": 0},
+        {"state": "ended"},
+    ],
+    ids=repr,
+)
+def test_a_lease_that_contradicts_itself_is_refused(wrong: dict[str, object]) -> None:
+    good = {
+        "state": "active", "id": "L" * 22, "remaining_seconds": 5, "paused": [], "last_end": None,
+    }  # fmt: skip
+    LocalLeaseSeen.model_validate(good)
+    with pytest.raises(ValidationError):
+        LocalLeaseSeen.model_validate(good | wrong)
 
 
 def test_revoke_and_open_answers_match() -> None:

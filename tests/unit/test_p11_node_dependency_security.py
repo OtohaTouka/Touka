@@ -36,8 +36,18 @@ SECURITY_FLOORS = {
     "@modelcontextprotocol/node": "2.1.0",
     "@azure/msal-node": "7.1.0",
     "dompurify": "3.5.0",
+    "parse5": "8.1.1",
+    "es-toolkit": "1.53.1",
+    "domutils": "4.1.0",
 }
-IDE_ONLY_PACKAGES = ("@modelcontextprotocol/client", "@modelcontextprotocol/node", "@azure/msal-node")
+IDE_ONLY_PACKAGES = (
+    "@modelcontextprotocol/client",
+    "@modelcontextprotocol/node",
+    "@azure/msal-node",
+    "domutils",
+)
+# No longer brought in; coming back below the floor still fails.
+IDE_RETIRED_PACKAGES = ("ip-address", "js-yaml", "undici", "domutils")
 PROJECT_PACKAGES = {
     "ToukaChat": tuple(name for name in SECURITY_FLOORS if name not in IDE_ONLY_PACKAGES),
     "ToukaIDE": (
@@ -58,6 +68,8 @@ PROJECT_PACKAGES = {
         "body-parser",
         "@azure/msal-node",
         "cross-spawn",
+        "parse5",
+        "domutils",
     ),
 }
 
@@ -102,7 +114,7 @@ def test_every_locked_occurrence_meets_captured_security_floor(project: str, nam
         lock,
         name,
         SECURITY_FLOORS[name],
-        allow_absent=(project, name) == ("ToukaIDE", "ip-address"),
+        allow_absent=project == "ToukaIDE" and name in IDE_RETIRED_PACKAGES,
     )
 
 

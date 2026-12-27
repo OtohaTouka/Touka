@@ -28,6 +28,7 @@ from src.models.agent_reset import AgentResetResponse, LastResetStatus
 from src.models.identity import AgentIdentity
 from src.models.memory_scrub import MemoryScrubReport, ScrubCategoryResult, ScrubItemResult
 from src.models.system_restore import RestoreStatus
+from src.models.user import User
 from src.routers import system as system_router
 from src.routers.auth import get_auth_service, get_current_user
 from src.services import destructive_ops, memory_collection_guard, memory_scrub, system_backup
@@ -456,9 +457,11 @@ def test_o12_unexpected_failure_still_returns_200_with_a_report(
     auth = Mock()
     auth.verify_password.return_value = True
     app.dependency_overrides[get_verified_identity] = lambda: ADMIN
-    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
-        role="admin", hashed_password="h", id=ADMIN.agent_id
+    user = User(
+        id=ADMIN.agent_id, email="admin@example.com", role="admin", hashed_password="h"
     )
+    auth.get_user_by_id.return_value = user  # 驗完密碼會重讀一次
+    app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[get_auth_service] = lambda: auth
     body = {
         "confirm": True,

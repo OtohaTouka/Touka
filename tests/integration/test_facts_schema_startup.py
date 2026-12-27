@@ -34,7 +34,7 @@ sqlite = fm.sqlite3
 
 AGENT = "StartupProbe"
 IDENTITY = AgentIdentity.for_role(agent_id=AGENT, role="Owner")
-OWNER = AgentIdentity.for_role(agent_id="owner-test", role="Owner")
+ADMIN = AgentIdentity.for_role(agent_id="admin-test", role="admin", is_human=True)
 GARBAGE = b"this is not a sqlite database " * 64
 STARTUP_MUST_NOT_BUILD_MANAGER = "startup must not build the memory manager"
 SCHEMA_NOTICE_CODES = {
@@ -104,7 +104,7 @@ def _call_gateway(action: str, **kwargs: Any) -> str:
 @pytest.fixture
 def startup_vault(zone_data_root: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     MemoryManager.reset_singletons()
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     yield zone_data_root / "vault"
     MemoryManager.reset_singletons()
 

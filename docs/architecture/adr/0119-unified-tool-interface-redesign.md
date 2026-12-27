@@ -8,6 +8,8 @@ Tier 2 的「Anthropic 原樣保留」一句已由 ADR-0266 修訂：送給 Clau
 
 Tier 3 第 6 點「雙軌遷移」與「後果」的「舊名呼叫經 shim 完全相容」已由 ADR-0269 修訂為有條件相容：模型迴圈裡叫舊名時，它的後繼正式工具要全部列在這一輪的清單上才放行，否則回 `not_advertised`；shim 本身、舊名的角色權限與 `/debug/execute` 不變。
 
+Tier 3 的檔案動詞已由 ADR-0363 修訂：`edit` 真的檢查唯一並多了 `replace_all`，`insert`、`undo`、`create_only` 搬進引擎，`grep`、`find` 多了規則式、範圍與翻頁；九顆動詞、`scope` 與權限不變。
+
 ## 日期
 
 2026-07-04

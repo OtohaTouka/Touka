@@ -1,6 +1,8 @@
 # ADR-0081: 游標續傳可恢復串流（生成與連線解耦 ＋ 伺服器端串流緩衝）
 
 **狀態**: ✅ 已接受（身分語意修訂 by [ADR-0132](0132-session-owner-attribution.md)：_persist_assistant_turn 人類呼叫者改 upsert identity=None＋owner_user_id（修 human UUID 污染 agent_id）；游標續傳串流機制本身不變）
+
+> 2026-12-23 [ADR-0372](0372-turn-limits-and-spend-cap.md) 修訂：孤兒保險改成看工作還在不在（還在做的最久 12 小時）、保活行不存進緩衝、另有 64 MiB 位元組上限；系統結束先給原因，存好才送終態。
 **日期**: 2026-06-11
 **影響範圍**: ToukaProxy（dispatcher/串流緩衝/UI 端點）＋ ToukaChat（resume 接回）
 **關鍵字**: StreamBufferService, resumable stream, 游標續傳, starting_after, producer 解耦, 重整恢復
@@ -58,7 +60,7 @@ ADR-0080 達成「同分頁切走背景續跑」，但**重整/關閉分頁會�
 - 後端生成不再受前端連線生死影響——真正的伺服器端背景生成。
 
 ### 已知限制（誠實揭露）
-- 緩衝 in-memory：**server 重啟**＝進行中生成與緩衝俱滅（生成本就隨進程死亡，非倒退）；完成後保留 10 分鐘，過期靠已持久化歷史（結果不丟，只是不重播）。
+- 緩衝 in-memory：**server 重啟**＝進行中生成與緩衝俱滅（生成本就隨進程死亡，非倒退）；完成後保留 10 分鐘，過期靠已持久化歷史（結果不丟，只是不重播）。〔[ADR-0364](0364-turn-checkpoints.md) 修訂，2026-12-22〕網頁持久對話的一輪另有存檔點（工具邊界、至少每 30 秒寫一次），重開時已寫出的文字與做完的工具步驟合併回對話、標成被打斷；串流本身仍不能接回。
 - 前端從未接回的完成串流：持久化為純文字（無 steps 富資訊）。
 - 直連供應商串流（瀏覽器直打 ollama/openai）與 DebugAgent 模擬：無後端經手，不在恢復範圍（維持 ADR-0080 行為）。
 

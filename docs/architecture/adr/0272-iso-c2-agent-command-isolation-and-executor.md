@@ -4,6 +4,18 @@
 
 > ADR-0332 補註：專用空間（`touka-projects`）第一層的專案現在在執行器裡跑（kind `project`、執行器的 `--project-root`、proxy 的 `TOUKA_PROJECTS_DIR`），檢查沒過一律拒絕、不降級。本文「綁了專案一律不在執行器範圍、每條要人核准」只適用於專用空間以外的專案。
 
+> ADR-0363 補註（2026-12-20）：`max_seconds` 沒給時照舊 900；kind `agents`／`project` 的指令可以明確要求到 28,830。控制通道的 HELLO 多一種 `stop`：停掉一個代理人或專案的全部行程並回報是否收乾淨，清 HOME 前先送；frame 格式沒變。收孤兒改成看啟動器打的標記（兩個資源硬上限），不再看 `TOUKA_EXEC_ID`（行程自己改得掉）；變數還在，只供對照。啟動器另外裝系統呼叫過濾：不准改別的行程的資源上限、不准 32 位元的呼叫（執行器與本機 Landlock 都有）。
+
+> ADR-0353 補註（2026-12-20）：在使用者電腦上跑的指令（`local_terminal`）不走本文的啟動器與執行器，由使用者電腦上的小幫手在籠子裡啟動；條件見禁令 66 ⑪。
+
+> [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) 補註（2026-12-22）：「有隔離不放寬任何規則」多一項例外，只在層級 `executor`、可放寬的一輪、開關開著時（見文末）。
+>
+> [ADR-0375](0375-dynamic-shell-to-reviewer.md) 補註（2026-12-23）：再多一項例外，看得懂的動態 shell 在 Auto 改交審查員（條件相同，見文末）。
+>
+> [ADR-0374](0374-away-permit-and-waiting-list.md) 補註（2026-12-24）：上一項例外多一種情況，主人不在、照離開許可跑的那一條也適用（見文末）。
+>
+> [ADR-0379](0379-yolo-chains-same-as-one-by-one.md) 補註（2026-12-25）：再多一項例外，和一句一句分開下一樣的串接在 YOLO 直接跑（條件同第一項，見文末）。
+
 - 狀態：✅ 已接受（隔離第二批（iso-c2）第一、二段；維護者 2026-10-15 核准隔離計畫第二批；2026-10-16 決定 C2-1＋C2-2 合成這一個 PR，C2-3〔MCP 伺服器的隔離〕另開 PR、另一份 ADR、另做一次對抗式審查。本 ADR 只寫這個 PR 合併後的實際行為：C2-3 合併前，MCP 伺服器〔Hub 第三方、自建、演化部署的〕和合併前一樣沒有隔離，見「已知限制」）
 - 日期：2026-10-15（C2-2：2026-10-16）
 - 決策者：維護者（2026-10-15 核准隔離計畫第二批的五項決定〔見「背景」〕與 C2 細部設計的第 2～8 項，第 8 項是第 2 次對抗式複審的問題全部修好；C2-2 的行數上限 2026-10-15 放寬、2026-10-16 定為約 7,100；2026-10-16 同意在 AGENTS §11 加一句，並決定 C2-1＋C2-2 合成一個 PR、C2-3 另開 PR）；C2-2 的做法取捨在已核准範圍內經審查裁定（執行器維持和 proxy 同一個 uid 1001 加權限自癒、網路設定不安全時判 `none`、封鎖埠從連線推導且讀不到 fail-closed、自癒白名單、路由快照接上）
@@ -88,7 +100,7 @@
 - 決定 2：要隔離的動作在層級 `none`（缺值、看不懂也算）時，Auto、YOLO 改成 HUMAN_ONLY（`AuthPoliciesConfig.evaluate` 的最後一步，程式常數）；審查員與 YOLO 都不能放行，無人在場拒絕；Manual 照舊；DENY 不放寬；底線已是 HUMAN_ONLY 時保留底線的理由。
 - 同意帳本（`services/isolation/consent.py`，記憶體）：政策評估時以（代理人、對話、call_id）記下層級與 subject（正規化參數的 canonical JSON 的 sha256，例如終端是指令加實際 shell）；人核准層級 `none` 的卡時，請求的 `payload.isolation_ack` 必須等於卡上的降級去處才記同意（端點 422；`approval_flow` 再核一次，不符就是 `approval_isolation_unacknowledged`）；執行前用自己的參數重算 subject 取回。只能用一次、10 分鐘過期、同一個鍵出現不同 subject 兩筆都作廢、同一個鍵重新記錄時清掉舊的同意、最多 4,096 筆。
 - `RunnerBroker.acquire`：政策層級不是 `none` 時只能用同一層級，層級掉了就拒絕；`none` 有同意時用當下最強、不弱於卡片的方式（本機 Landlock 與 ST 都可用、kernel 雜湊一致〔`kernel_outdated` 或讀不到 kernel 時舊啟動器會拒絕新的 spec 鍵，一律當用不了〕、需要的路徑都能授權就用 Landlock；卡片寫「未隔離」才直接執行；卡片寫「隔離降級」但現在用不了就拒絕）；`none` 沒同意一律拒絕，回 `upstream_error`、原因 `isolation_unavailable`。終端的舊 ToukaUI 審批通道標不出隔離，`none` 時直接拒絕。profile 組不出來（ST 沒設或寫不進去）時，只有同意是 `direct` 才改用不需要 ST、標成不完整的 profile（broker 只會給 `DirectRunner`），所以沒重建時人核准「未隔離」就能跑；其他照舊拒絕，`isolation_reason` 帶真正原因 `sandbox_state_unconfigured`。
-- 有隔離不放寬任何規則：審查員看得到層級，prompt 寫明只供參考。審查員看的層級由 `reviewer_level` 給：只有經 runner 的內建工具（`ISOLATION_WIRED_ACTIONS`）給政策層級，其餘（含所有 MCP 工具）一律 `none`，決策表的層級不變；給 `none` 而不拿掉欄位，因為 `ReviewRequest` 的預設就是 `none`，也和缺值當 `none` 一致。
+- 有隔離不放寬任何規則（例外只有 [ADR-0371](0371-readonly-commands-and-yolo-chaining.md) ：執行器裡、可放寬的一輪，整條只看不改的指令在 Auto 不送審、在 YOLO 串起來也照跑；與 [ADR-0375](0375-dynamic-shell-to-reviewer.md)：同樣的條件，看得懂的動態 shell 在 Auto 改交審查員，照離開許可跑的那一條也是，[ADR-0374](0374-away-permit-and-waiting-list.md)；與 [ADR-0379](0379-yolo-chains-same-as-one-by-one.md)：同樣的條件，和一句一句分開下一樣的串接在 YOLO 直接跑）：審查員看得到層級，prompt 寫明只供參考。審查員看的層級由 `reviewer_level` 給：只有經 runner 的內建工具（`ISOLATION_WIRED_ACTIONS`）給政策層級，其餘（含所有 MCP 工具）一律 `none`，決策表的層級不變；給 `none` 而不拿掉欄位，因為 `ReviewRequest` 的預設就是 `none`，也和缺值當 `none` 一致。
 
 ### 決策表與決定 4
 
@@ -409,3 +421,27 @@ scaffold 在隔離試跑時將 APPDATA 參數對映到 personal_drive 根，與�
 - ADR-0254（第 4 次複審審查者①②要求必做）：「缺口 2（第三方 MCP 讀得到 `.env` 檔）寫的『第二批』指的是 MCP 的隔離（C2-3，另一份 ADR）；ADR-0272 只隔離代理人指令，這個缺口在 C2-3 合併前仍在」。理由：ADR-0254 寫「要等第二批的隔離執行環境」，讀者會以為本 ADR 已經補上。
 
 索引：`adr/README.md` 新增一列。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 層級的在場（`commands_attended`）要這一輪沒降級，並在執行當下重算：專用空間的專案降級後是 `none`；同意帳本裡政策當下記的是 `executor` 也一樣（`agent_command.command_scope`）。
+
+## 2026-12-22 修訂（[ADR-0370](0370-card-waits-for-owner.md)）
+
+- 核准那一刻重記帳本（`policy_level`）：長等的卡不受 10 分鐘有效期影響，同意照卡上的 features 記。重記後的 `(level, fallback)` 和卡上不同（執行器掉線、降級去處變了）就作廢，不記同意。
+
+## 2026-12-22 修訂（[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)）
+
+- 「有隔離不放寬任何規則」多一項例外，只在層級是 `executor`、可放寬的一輪、開關開著時：整條只看不改的指令在 Auto 不送審，在 YOLO 串起來時終端不升級；其他串接照舊升級。`landlock`、`none` 照舊。
+
+## 2026-12-23 修訂（[ADR-0375](0375-dynamic-shell-to-reviewer.md)）
+
+- 「有隔離不放寬任何規則」再多一項例外：看得懂的動態 shell（寫進專案的 `>`、有引號的 heredoc、值已知的變數）在 Auto 由只有人能核准改成交審查員。條件同上一項：層級 `executor`、可放寬的一輪、開關 `relaxations.dynamic_shell_review` 開著。
+
+## 2026-12-24 修訂（[ADR-0374](0374-away-permit-and-waiting-list.md)，D4c）
+
+- 上一項例外的「可放寬的一輪」多一種：主人離開前開了離開許可，照那張許可跑的那一條。一樣要層級 `executor`、開關開著，改成的一樣是交審查員，不是直接放行。只看不改的指令免審（ADR-0371）不跟著適用。
+
+## 2026-12-25 修訂（[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)）
+
+- 「有隔離不放寬任何規則」再多一項例外：YOLO 的串接，拆成一句一句分開下做的事一樣、而且每一句單獨下今天就會直接跑的，終端不升級。條件同 ADR-0371 那一項：層級 `executor`、可放寬的一輪、開關 `relaxations.yolo_chains` 開著。`landlock`、`none` 照舊；離開許可期間不適用。

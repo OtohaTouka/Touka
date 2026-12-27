@@ -25,6 +25,7 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
   tools: 'chat.context_meter.categories.tools',
   mission_awareness: 'chat.context_meter.categories.mission_awareness',
   project_context: 'chat.context_meter.categories.project_context',
+  project_rules: 'chat.context_meter.categories.project_rules',
   ide_context: 'chat.context_meter.categories.ide_context',
   conversation_summary: 'chat.context_meter.categories.conversation_summary',
   soul_prelude: 'chat.context_meter.categories.soul_prelude',

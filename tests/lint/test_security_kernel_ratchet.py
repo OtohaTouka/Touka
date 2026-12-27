@@ -89,7 +89,6 @@ def test_gateway_exports_the_shared_primitives() -> None:
     }
     assert {
         "require_privileged",
-        "require_owner_or_admin",
         "require_admin_authority",
         "require_authenticated",
         "require_admin_human",

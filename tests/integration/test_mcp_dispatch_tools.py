@@ -24,7 +24,7 @@ def setup_identity_map():
         },
         "agent_overrides": {
             "DebugAgent": {
-                "role": "Owner",
+                "role": "Debugger",  # /debug/execute 只收管理員與 Debugger（ADR-0377）
                 "capabilities": ["heartbeat_awakening", "can_supervise_dispatch"]
             },
             "MockUnauthorizedAgent": {

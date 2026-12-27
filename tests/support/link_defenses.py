@@ -84,8 +84,8 @@ _OPS = (
     "被換掉的項目、讀不到或一直長出來，再交回原函式；測防線拒絕或照實回報（不放寬判斷）"
 )
 _VENV = (
-    "測部署與安裝用的 venv Python 路徑（P4）：EPG 的檔案動作換成不碰磁碟的替身、"
-    "``run_sandbox_command`` 只記下指令；不是連結測試（連結由 evolution 的連結測試照實測）"
+    "測部署與安裝用的 venv Python 路徑（P4）：``run_sandbox_command`` 只記下指令，檔案照實"
+    "讀寫；不是連結測試（連結由 evolution 的連結測試照實測）"
 )
 # 「測試模組:函式」→（靜態掃描的次數, 理由, 替換目標）；靜態掃描比對次數與目標，執行期核對看做替換的
 # 程式有沒有列名、換的名稱在不在目標裡（綁不到哪個測試用它）
@@ -149,17 +149,15 @@ LINK_SCAN_ALLOWED: dict[str, tuple[int, str, frozenset[str]]] = {
         frozenset({"resource"}),
     ),
     "tests.unit.test_evolution_venv_python:commands": (
-        4,
+        1,
         _VENV,
-        frozenset(
-            {"delete_tool_file", "run_sandbox_command", "tool_file_exists", "write_tool_file"}
-        ),
+        frozenset({"run_sandbox_command"}),
     ),
     "tests.unit.test_evolution_venv_python:"
     "test_deploy_command_is_the_python_the_build_step_created": (
-        3,
-        _VENV + "；平台照參數切換",
-        frozenset({"is_windows", "read_tool_file", "tool_file_exists"}),
+        1,
+        _PLATFORM,
+        frozenset({"is_windows"}),
     ),
     "tests.unit.test_evolution_venv_python:test_local_verification_uses_the_absolute_venv_python": (
         1,

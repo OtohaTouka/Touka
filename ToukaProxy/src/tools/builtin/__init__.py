@@ -50,6 +50,7 @@ from .git_tool import git as git
 from .git_write_tool import git_write as git_write
 from .interaction import ask_user as ask_user
 from .local_helper import local_files as local_files
+from .local_terminal import local_terminal as local_terminal
 from .memory import memory_tools as memory_tools
 from .research import research as research
 from .schemas import (
@@ -80,6 +81,7 @@ from .system import (
 from .system import (
     update_my_soul as update_my_soul,
 )
+from .web_fetch import web_fetch as web_fetch
 
 # --- 映射表 ---
 # 注意：一律用「字面鍵」——Guard #32（permissions↔registry）以 AST 靜態抽取鍵名。
@@ -105,10 +107,12 @@ tool_registry = {
     "update_my_soul": update_my_soul,
     "agent_control": agent_control,
     "research": research,
+    "web_fetch": web_fetch,
     "ask_user": ask_user,
     "cite_owner_message": cite_owner_message,
     "read_subagent_output": read_subagent_output,
     "local_files": local_files,
+    "local_terminal": local_terminal,
     "dev_channel": dev_channel,
     "vault_tools": vault_tools,
     "project_tools": project_tools,
@@ -160,7 +164,9 @@ tool_registry = {
 
 # 舊名（雙軌 shim，不再列給模型）對應的後繼正式工具：模型叫舊名時，後繼工具要**全部**
 # 在這一輪清單上才放行（不看 action）。鍵＝Guard #45 基準的 legacy_tools。
-_FILE_VERBS = frozenset({"read", "list", "find", "grep", "write", "edit", "delete"})
+_FILE_VERBS = frozenset(
+    {"read", "list", "find", "grep", "write", "edit", "insert", "undo", "delete"}
+)
 LEGACY_ADVERTISED_SUCCESSORS = MappingProxyType(
     {
         "bash": frozenset({"execute_command"}),
@@ -197,6 +203,9 @@ BUILTIN_EXECUTION_BINDINGS = MappingProxyType(
             "request_mcp_creation",
             tool_registry["request_mcp_creation"],
             ToolExecutionClass.SELF_APPROVING,
+        ),
+        "local_terminal": ExecutionBinding(
+            "local_terminal", tool_registry["local_terminal"], ToolExecutionClass.LOCAL
         ),
     }
 )

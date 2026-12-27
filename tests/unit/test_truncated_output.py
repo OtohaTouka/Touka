@@ -28,6 +28,7 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.services import tool_errors
 from src.tools import subagent_tools as st
+from src.utils.tool_usage import ToolUsage
 
 from tests.helpers.claude_stream import delegate_stream_to_create
 from tests.helpers.stream_transport import FakeUpstream, stream_reply
@@ -145,7 +146,9 @@ async def _main_loop(replies: list[MagicMock], request_id: str) -> tuple[list[st
 # ── 主迴圈 ──────────────────────────────────────────────────────────────────
 
 
-async def test_the_cut_off_last_call_is_not_run(executed):
+async def test_the_cut_off_last_call_is_not_run(monkeypatch, executed):
+    used = ToolUsage()
+    monkeypatch.setattr(react_core, "ToolUsage", lambda: used)
     first = _reply(
         [_text("先改兩處。"), _tool("c1", "edit", _FULL_EDIT), _tool("c2", "edit", _CUT_EDIT)],
         "max_tokens",
@@ -160,6 +163,7 @@ async def test_the_cut_off_last_call_is_not_run(executed):
     (event,) = [e for e in _events(chunks) if e.get("type") == "tool_result" and e["id"] == "c2"]
     assert (event["tool"], event["status"]) == ("edit", "error")
     assert event["error_class"] == tool_errors.VALIDATION_ERROR
+    assert not used  # 不算試過（這裡的假執行器不記，執行過的那個也不在）
 
 
 async def test_calls_run_when_the_round_ended_normally(executed):
@@ -169,6 +173,24 @@ async def test_calls_run_when_the_round_ended_normally(executed):
     )
     await _main_loop([first, _reply([_text("好了")], "end_turn")], "cut-2")
     assert executed == [("edit", "c1"), ("edit", "c2")]
+
+
+@pytest.mark.parametrize(
+    ("replies", "said"),
+    [
+        ([_reply([_text("寫到一半")], "max_tokens")], 1),
+        ([_reply([_thinking()], "max_tokens")], 1),
+        ([_reply([_text("好了")], "end_turn")], 0),
+        # 工具呼叫被切斷：模型自己重寫，不提示
+        ([_reply([_tool("c1", "edit", _CUT_EDIT)], "max_tokens"),
+          _reply([_text("好了")], "end_turn")], 0),
+    ],
+    ids=["text", "only-thinking", "finished", "tool"],
+)
+async def test_plain_text_cut_at_the_limit_says_so(executed, replies, said):
+    chunks, _ctx, _client = await _main_loop(replies, "cut-text")
+    kinds = [e["kind"] for e in _events(chunks) if e.get("type") == "turn_notice"]
+    assert kinds.count("output_truncated") == said
 
 
 @pytest.mark.parametrize(

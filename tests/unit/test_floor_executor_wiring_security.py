@@ -32,7 +32,14 @@ from src.services.auto_reviewer import ReviewOutcome
 from src.services.permission_service import permission_service
 from src.services.tool_executor import ToolExecutor
 from src.tools import terminal as terminal_tool
+from src.utils.presence import TURN_PRESENCE
 from src.utils.user_intent import chat_intent
+
+from tests.support.presence import fresh
+from tests.support.session_db import empty_session_db as empty_session_db
+
+# 核准那一刻要讀這一輪的專案（C4，ADR-0370）：沙盒預設的資料庫單獨跑時還沒有表，讀不到會作廢卡片
+pytestmark = pytest.mark.usefixtures("empty_session_db")
 
 if TYPE_CHECKING:
     from src.protocols.mcp.canonical import McpRequestContext
@@ -241,6 +248,7 @@ async def _approve_ide_call(monkeypatch, args: dict[str, Any]) -> _FakeProtocolM
         "auth_level": "Manual",
         "session_id": "s-ide-trunc",
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "user_intent": chat_intent([{"role": "user", "content": "open the diff"}]),
     }
     queue: asyncio.Queue = asyncio.Queue()

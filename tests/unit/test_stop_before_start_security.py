@@ -55,13 +55,17 @@ from src.utils.presence import (
     PARENT_SESSION_ID,
     PARENT_STREAM_ID,
     SUBAGENT_PROJECT_COMMANDS,
+    TURN_PRESENCE,
     TURN_STREAM_ID,
 )
 from src.utils.user_intent import chat_intent
 
 from tests.support.hook_wiring import group, install_hooks
+from tests.support.isolation import record_evolution_build
+from tests.support.presence import fresh
 from tests.support.review import FakeCompleter
 from tests.support.session_db import empty_session_db as empty_session_db
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -136,6 +140,7 @@ async def _turn(mode: str, **extra: Any) -> dict[str, Any]:
         "auth_level": mode,
         "session_id": _SESSION,
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "human_principal_id": "owner-1",
         TURN_STREAM_ID: entry.stream_id,
         "user_intent": chat_intent([{"role": "user", "content": "跑一下測試"}]),
@@ -389,7 +394,8 @@ async def test_a_real_turn_still_runs_its_tools(monkeypatch):
     monkeypatch.setattr(dispatcher_module, "get_stream_generator", generator)
     ctx = PipelineContext(session_id=_SESSION, identity=_SOUL)
     ctx.update(
-        {"resumable_stream": True, "human_principal_id": "owner-1", "auth_level": "YOLO",
+        {"resumable_stream": True, TURN_PRESENCE: fresh(),
+         "human_principal_id": "owner-1", "auth_level": "YOLO",
          **stop_baseline(_SESSION)}
     )  # fmt: skip
     request = SimpleNamespace(stream=True, incognito=False, ui_persistence=None)
@@ -464,7 +470,10 @@ class _Launch:
 
 
 def _command_ctx(**extra: Any) -> dict[str, Any]:
-    return {"identity": _SOUL, "session_id": _SESSION, **stop_baseline(_SESSION), **extra}
+    return {
+        "identity": _SOUL, "session_id": _SESSION, **stop_baseline(_SESSION),
+        "resumable_stream": True, TURN_PRESENCE: fresh(), **extra,
+    }  # fmt: skip
 
 
 async def _command(ctx: dict[str, Any], **kwargs: Any) -> str:
@@ -765,6 +774,27 @@ async def test_a_verification_card_closes_when_its_turn_was_replaced(
 # ── 自帶核准的工具與演化 ────────────────────────────────────────────────────────
 
 
+async def test_a_command_stopped_while_it_waits_takes_its_card_back(monkeypatch):
+    """從清單停掉等核准的指令：申請一起收掉，按核准會說過期，也不會佔著名額（ADR-0363 PR 2b）."""
+    monkeypatch.setattr(terminal_router, "require_trusted_origin", lambda _request: None)
+    shown = asyncio.Event()
+
+    async def emit(_event: dict[str, Any]) -> None:
+        shown.set()
+
+    waiting = asyncio.create_task(terminal_router.request_approval("cmd_x", _SOUL, "ls", emit=emit))
+    async with asyncio.timeout(_WAIT_S):
+        await shown.wait()
+        assert "cmd_x" in terminal_router.pending_approvals
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+    assert "cmd_x" not in terminal_router.pending_approvals
+    with pytest.raises(ToukaException) as refused:
+        await terminal_router.approve_command("cmd_x", MagicMock(), identity=_SOUL)
+    assert refused.value.code == ErrorCode.TERMINAL_APPROVAL_NOT_FOUND
+
+
 async def test_stop_withdraws_an_approval_window(monkeypatch):
     """視窗上的申請收掉：之後按核准拿到「申請已過期」，不會說成功（畫面照這個回應寫）."""
     monkeypatch.setattr(terminal_router, "STOP_CHECK_SECONDS", 0.01)
@@ -807,6 +837,7 @@ async def test_an_approval_window_still_waits_for_the_person(monkeypatch):
     assert approved is True
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("stopped", [True, False])
 async def test_a_skill_is_not_installed_after_stop(monkeypatch, stopped):
     skill = {
@@ -841,6 +872,7 @@ def _seed_skill() -> None:
         guard.write_tool_file(_SKILL, name, text)
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("stopped", [True, False])
 async def test_an_evolved_tool_is_not_deployed_after_stop(monkeypatch, drive, stopped):
     _seed_skill()
@@ -848,16 +880,18 @@ async def test_an_evolved_tool_is_not_deployed_after_stop(monkeypatch, drive, st
         evolution, "request_approval", _approved_after_stop if stopped else _approved
     )
     monkeypatch.setattr(evolution, "McpIsolationStore", MagicMock())
+    built = record_evolution_build(monkeypatch)
     save = MagicMock()
     monkeypatch.setattr(evolution.config_utils, "save_config_json", save)
     result = await evolution.request_mcp_creation(
         _SKILL, identity=_SOUL, _interactive=True, _ctx=_command_ctx()
     )
-    assert save.called is (not stopped)
+    assert save.called is bool(built) is (not stopped)
     if stopped:
         assert json.loads(result)["reason"] == "stopped_by_user"
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("stage", ["build", "verify", ""])
 async def test_evolution_stops_before_its_next_stage(monkeypatch, drive, stage):
     """寫好環境之後、驗證之後各看一次：停止後不再跑產生的程式、不跳部署卡."""

@@ -274,6 +274,11 @@ def test_execution_binding_metadata_follows_actual_registry_reference() -> None:
         ('tool_registry["bash"]', 'tool_registry["write"]'),
         ('"execute_command", tool_registry["bash"]', '"invented", tool_registry["bash"]'),
         ("ToolExecutionClass.TERMINAL", "ToolExecutionClass.ORDINARY"),
+        # 不跳網頁審批卡的那一類只給一個工具，它也不能換成別的類（ADR-0353）
+        ("ToolExecutionClass.TERMINAL", "ToolExecutionClass.LOCAL"),
+        ("ToolExecutionClass.SELF_APPROVING", "ToolExecutionClass.LOCAL"),
+        ("ToolExecutionClass.LOCAL", "ToolExecutionClass.TERMINAL"),
+        ("ToolExecutionClass.LOCAL", "ToolExecutionClass.SELF_APPROVING"),
     ],
 )
 def test_execution_binding_rejects_invalid_actual_wiring(before: str, after: str) -> None:

@@ -1,7 +1,6 @@
 """Unit/integration tests for Grandfather Batch-3 auth fixes (TDD).
 
 Covers third-priority endpoints from the grandfather list:
-  - editor.py   : GET /editor/files
   - models.py   : POST /models/refresh, PATCH /models/{id}/settings,
                   DELETE /models/{id}, POST /models/{id}/health
   - terminal.py : GET /terminal/history, GET /terminal/stream
@@ -47,24 +46,6 @@ def _as_owner():
 
 
 # ---------------------------------------------------------------------------
-# /editor endpoints
-# ---------------------------------------------------------------------------
-
-def test_editor_files_requires_auth():
-    c = _no_auth()
-    resp = c.get("/editor/files")
-    _clear()
-    assert resp.status_code in (401, 403), f"Got {resp.status_code}"
-
-
-def test_editor_files_owner_passes():
-    c = _as_owner()
-    resp = c.get("/editor/files")
-    _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
-
-
-# ---------------------------------------------------------------------------
 # /models write endpoints
 # ---------------------------------------------------------------------------
 
@@ -96,8 +77,9 @@ def test_models_health_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_models_refresh_owner_passes():
-    c = _as_owner()
+def test_models_refresh_admin_passes():
+    _override(ADMIN)
+    c = TestClient(app, raise_server_exceptions=False)
     with patch.object(
         _model_manager_singleton,
         "refresh_all_dynamic_models",

@@ -72,3 +72,18 @@ async def test_successful_op_records_audit(monkeypatch, tmp_path):
     )
     assert res.startswith("Success")
     assert len(events) == 1  # a real success still records exactly one audit event
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("action", "args"), [("insert", {"line": 1, "text": "x"}), ("undo", {})])
+async def test_insert_and_undo_are_audited_as_writes(monkeypatch, tmp_path, action, args):
+    """ADR-0363 moved insert/undo into the engine; they used to go through "write"."""
+    events: list = []
+    _patch_common(monkeypatch, tmp_path, "", events)
+
+    async def _done(*_args, **_kwargs):
+        return "Success: done"
+
+    monkeypatch.setattr(f"src.tools.project_tools.core_{action}", _done)
+    await pt.project_tools(action, path="foo.py", project_id="p1", identity=ADMIN, **args)
+    assert events == [("p1", ADMIN, "write", "Wrote to foo.py")]

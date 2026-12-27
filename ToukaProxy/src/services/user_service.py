@@ -13,7 +13,12 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
 from src.models.user import User  # noqa: TC001
 from src.services import avatar_service
-from src.services.auth_service import AuthService, revoke_all_sessions, validate_new_password
+from src.services.auth_service import (
+    AuthService,
+    require_unchanged,
+    revoke_all_sessions,
+    validate_new_password,
+)
 from src.services.resource_manager import resource_manager
 from src.services.step_up_service import check_global_change
 from src.utils.time_utils import get_current_epoch
@@ -112,14 +117,15 @@ class UserService:
         return result[0]
 
     def change_own_password(
-        self, user_id: str, current_password: str, new_password: str
+        self, user_id: str, current_password: str, new_password: str, card: dict | None = None
     ) -> None:
         """Self-service password change (DA25).
 
         Verifies the caller's CURRENT password (so a stolen access token alone cannot
         rotate the password), sets the new one, clears the temp-password flag, and
         revokes existing refresh tokens (forces re-login on other sessions). bcrypt is
-        computed outside the write lock (CPU-bound). Used by POST /auth/change-password.
+        computed outside the write lock (CPU-bound). Used by POST /auth/change-password,
+        which passes the caller's sign-in card.
         """
         user = self.auth_service.get_user_by_id(user_id)
         if not user or not self.auth_service.verify_password(
@@ -135,17 +141,18 @@ class UserService:
         new_hashed_password = self.auth_service.hash_password(new_password)
 
         def _mutate(users: list[User]) -> None:
-            target = next((u for u in users if u.id == user_id), None)
-            if target is not None:
-                target.hashed_password = new_hashed_password
-                target.is_temp_password = False
-                target.step_up.temp_password_set_at = None  # ADR-0352 PR 2a D13
-                target.refresh_token_exp = None  # revoke existing refresh tokens
-                target.refresh_sessions = []  # 每個裝置的續期卡也一起作廢
-                # 修復 1：連既有 access token 一併撤銷（iat < 此戳記＝拒絕）。時間戳
-                # 在鎖內取（而非 bcrypt 前），把「舊密碼並發登入搶到不死 token」的
-                # 競態窗從數百 ms 縮到鎖粒度。
-                target.password_changed_at = int(get_current_epoch())
+            # 驗舊密碼在鎖外：這段時間被停權、登出或重設了密碼，就不能照舊寫下去
+            found = next((u for u in users if u.id == user_id), None)
+            target = require_unchanged(card, user, found)
+            target.hashed_password = new_hashed_password
+            target.is_temp_password = False
+            target.step_up.temp_password_set_at = None  # ADR-0352 PR 2a D13
+            target.refresh_token_exp = None  # revoke existing refresh tokens
+            target.refresh_sessions = []  # 每個裝置的續期卡也一起作廢
+            # 修復 1：連既有 access token 一併撤銷（iat < 此戳記＝拒絕）。時間戳
+            # 在鎖內取（而非 bcrypt 前），把「舊密碼並發登入搶到不死 token」的
+            # 競態窗從數百 ms 縮到鎖粒度。
+            target.password_changed_at = int(get_current_epoch())
 
         self.auth_service._atomic_users_write(_mutate)  # noqa: SLF001
         # DA21/DA25: rotating the admin's password makes the bootstrap file obsolete.

@@ -40,6 +40,17 @@ describe('stream_tree — tool approval events (H3)', () => {
     });
   });
 
+  it('a card that waits for the owner (C4): timeout null, no countdown, waitsForOwner set', () => {
+    const { tree, aid } = baseTreeWithAssistant();
+    const next = applyEventToTree(tree, aid, { ...approvalEvent('ex2', 'c2'), timeout: null, waits_for_owner: true });
+    const approval = next.messages[aid].steps![0].approval!;
+    expect(approval.timeout).toBeUndefined();
+    expect(approval.waitsForOwner).toBe(true);
+    // 沒帶這個鍵、或不是 true：不算
+    const plain = applyEventToTree(tree, aid, { ...approvalEvent('ex3', 'c3'), waits_for_owner: 'yes' });
+    expect(plain.messages[aid].steps![0].approval).not.toHaveProperty('waitsForOwner');
+  });
+
   it('approved flow: resolved sets decision, tool_start upgrades in place (no duplicate row)', () => {
     const { tree, aid } = baseTreeWithAssistant();
     let t = applyEventToTree(tree, aid, approvalEvent('ex1', 'c1'));

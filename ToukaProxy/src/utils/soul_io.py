@@ -24,7 +24,7 @@ from memory_server.utils.zone_paths import (
 )
 
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.identity import AgentIdentity
+from src.models.identity import SYSTEM_AGENT_IDS, AgentIdentity
 from src.services.resource_manager import resource_manager
 from src.utils.path_security import validate_no_symlink_escape
 
@@ -39,11 +39,13 @@ _SOUL_STORAGE_BASES = ("soul", "legacy", "personal_drive")
 _AGENT_FOLDER_BASES = ("soul", "legacy", "custom", "stats")
 # Windows 8.3 短檔名的標記：新的代理人 ID 不收
 _SHORT_NAME_MARK = "~"
+_RESERVED_NAMES = frozenset(name.casefold() for name in SYSTEM_AGENT_IDS)
 
 
 def check_new_agent_name(identity: AgentIdentity, *, renamed_from: str | None = None) -> None:
     """新的代理人 ID 能不能用：建立靈魂、用編輯建立或轉換靈魂、建立或改名自訂模型（sec-9 PR 1b）.
 
+    - 系統代理人的名稱不收，不分大小寫，改名也一樣（ADR-0377）：同名靈魂會拿到它的角色。
     - ``renamed_from``：自我改名只差 ASCII 大小寫時，在不分大小寫的檔案系統上指的就是自己的資料夾，
       不查別名（升級前就有、含 ``~`` 的 ID 也能這樣改）。其他 Unicode 的大小寫對應（例如開氏符號 K）
       不算：檔案系統不把它們當成同一個字。
@@ -51,6 +53,9 @@ def check_new_agent_name(identity: AgentIdentity, *, renamed_from: str | None = 
       某個短檔名，之後建立的代理人在別的資料夾被配到同一個短檔名，就會指到不同代理人的資料夾。
     - 代理人資料夾所在的四個位置和個人空間都查，規則見 ``_check_folder_names``。
     """
+    if identity.agent_id.casefold() in _RESERVED_NAMES:
+        logger.warning("🚫 New agent ID is a system agent's name: %r", identity.agent_id)
+        raise ToukaException(ErrorCode.VALIDATION_ERROR)
     if renamed_from is not None and _differs_only_by_ascii_case(identity.agent_id, renamed_from):
         _check_folder_names(identity, (), personal=False)
         return

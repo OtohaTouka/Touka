@@ -23,7 +23,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import Request
-from src.core.exceptions import ToukaException
+from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.models.user import User
 from src.services.auth_service import AuthService
@@ -136,6 +136,26 @@ async def test_ldh_refused_once_claimed():
 
     assert ident is None
     assert not hasattr(req.state, "new_auth_token"), "已認領絕不得再鑄降級卡"
+
+
+@pytest.mark.asyncio
+async def test_ldh_refused_when_the_accounts_file_is_gone_for_a_moment():
+    """已認領，別的程式（還原備份）正在換使用者檔：請求失敗，不當成首裝發卡（ADR-0380 決定 12）。"""
+    auth = AuthService()
+    _wipe_users(auth)
+    auth.create_user("claimed-e@test.com", REAL_PW)
+    assert auth.any_claimed_user()
+    saved = auth.users_file_path.read_bytes()
+    auth.users_file_path.unlink()
+    req = _mk_request(host="127.0.0.76")
+    try:
+        with pytest.raises(ToukaException) as exc:
+            await get_optional_identity(req, None)
+    finally:
+        auth.users_file_path.write_bytes(saved)
+
+    assert exc.value.code == ErrorCode.PERSISTENCE_ERROR
+    assert not hasattr(req.state, "new_auth_token")
 
 
 @pytest.mark.asyncio

@@ -206,7 +206,7 @@ def test_elicitation_hooks_get_no_path_to_the_model():
 )
 def test_http_status_maps_to_the_claude_code_error_names(status, error_type):
     assert retry.error_type_for_status(status) == error_type
-    tagged = retry.on_status(RoundError("boom"), status, {}, "busy")
+    tagged = retry.on_status(RoundError("boom"), status, {}, "busy", streaming=True)
     assert tagged.error_type == error_type
 
 
@@ -852,7 +852,7 @@ def _trim_service(monkeypatch, *, saved: Any, summary: str | None = None) -> Sli
     manager = MagicMock()
     manager.get_legacy_sync_service.return_value.archive_payload.return_value = 2
     monkeypatch.setattr(sliding_window_service, "get_manager", lambda: manager)
-    monkeypatch.setattr(sliding_window_service, "get_context_window", lambda _model: 10)
+    monkeypatch.setattr(sliding_window_service, "get_home_window", lambda _model: 10)
     monkeypatch.setattr(
         sliding_window_service, "summarize_dialogue", AsyncMock(return_value=summary)
     )
@@ -874,7 +874,8 @@ async def test_trimming_fires_pre_then_post_compact(monkeypatch, hooks):
     assert await svc.check_and_trim(_SOUL, "s-trim") is True
     await until(lambda: len(hooks.http.calls) == 2)
     pre, post = hooks.http.calls
-    assert (pre["hook_event_name"], _extra(pre)) == ("PreCompact", {"trigger"})
+    assert (pre["hook_event_name"], _extra(pre)) == ("PreCompact", {"trigger", "pre_tokens"})
+    assert isinstance(pre["pre_tokens"], int) and pre["pre_tokens"] > 0
     assert post["hook_event_name"] == "PostCompact"
     assert _extra(post) == {"trigger", "compact_summary"}
     assert (pre["trigger"], post["trigger"]) == ("auto", "auto")

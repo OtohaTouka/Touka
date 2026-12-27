@@ -30,6 +30,9 @@ from src.utils.ssrf_guard import (
         "https://api.deepseek.com/v1",       # 公網
         "http://[::1]:11434",                # IPv6 loopback
         "http://[fd00::1]:8000",             # IPv6 私網（ULA）
+        "http://my_model:4000/v1",           # 容器名稱可以有底線
+        "http://模型.example:8000/v1",       # 中文網域
+        "http://localhost:/v1",              # 冒號後面沒寫埠號：用預設的
     ],
 )
 def test_allows_legitimate_targets(url):
@@ -129,3 +132,22 @@ async def test_fetch_openai_compatible_rejects_unsafe_base_url():
             "http://169.254.169.254", "key", "custom", lambda _x: False
         )
 
+
+# --- 格式壞掉的網址：說網址不對，不是整個當掉，也不會存起來等聊天時才出錯 ---
+
+BROKEN = [
+    "http://[::1", "http://::1]/v1", "http://[not-an-address]/v1",
+    "http://host:abc/v1", "http://host:99999/v1", "http://host:-1/v1", "http://host:80:80/v1",
+    "http://ho st/v1", "http://ho\u3000st/v1", "http://ho\tst/v1", "http://host/v\x011",
+    "http://xn--/v1",
+]
+
+
+@pytest.mark.parametrize("url", BROKEN)
+def test_a_malformed_url_is_refused_without_repeating_it(url):
+    with pytest.raises(UnsafeUrlError) as caught:
+        validate_outbound_url(url)
+    assert str(caught.value) == "網址格式不正確"
+    error = caught.value
+    assert error.__cause__ is None and (error.__suppress_context__ or error.__context__ is None)
+    assert is_safe_outbound_url(url) is False

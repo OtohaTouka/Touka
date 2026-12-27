@@ -10,21 +10,25 @@ import time
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
 logger = logging.getLogger(__name__)
 DOCKER_APP_DATA_DIR = "/app/data"
+# 沒設 TOUKA_ENV_FILE 時最先讀的 .env：Proxy 的設定頁寫另一個檔時，換不掉它給的值（ADR-0151）
+FIRST_ENV_FILES: set[Path] = set()
 
 
 def bootstrap_env() -> None:
     """優先載入顯式環境來源；未指定時保留既有向上搜尋。"""
     explicit = os.environ.get("TOUKA_ENV_FILE")
     if explicit:
-        load_dotenv(dotenv_path=Path(explicit))
+        load_dotenv(dotenv_path=Path(explicit), encoding="utf-8-sig")
         return
 
     # 1. 優先嘗試載入當前工作目錄的 .env
-    load_dotenv()
+    if found := find_dotenv():  # 空的檔也記：開著時才寫進去的值，重開後一樣先讀到
+        FIRST_ENV_FILES.add(Path(found).resolve())
+    load_dotenv(encoding="utf-8-sig")
 
     # 2. 如果沒有關鍵變數，則向上搜尋 .env (最多三層)
     if not os.environ.get("MEMORY_APP_DATA_DIR"):
@@ -32,7 +36,7 @@ def bootstrap_env() -> None:
         for _ in range(3):
             env_file = current / ".env"
             if env_file.exists():
-                load_dotenv(dotenv_path=env_file)
+                load_dotenv(dotenv_path=env_file, encoding="utf-8-sig")
                 if os.environ.get("MEMORY_APP_DATA_DIR"):
                     logger.info("SSOT: Loaded environment from %s", env_file)
                     break

@@ -37,6 +37,7 @@ from src.utils import config_utils, mcp_tool_policy
 from src.utils.mcp_origin import personal_drive_root
 from src.utils.skill_mcp_wiring import migrate_stale_server_keys
 
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.unit.test_mcp_server_config_format_security import (
     prepare_evolution_deploy,
     prepare_save,
@@ -78,6 +79,7 @@ def _servers(tmp_path: Path) -> dict[str, Any]:
 # ── Hub 安裝 ───────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize("started", [False, True, None])
 async def test_skill_install_reports_actual_start(monkeypatch, tmp_path, started):
     prepare_skill_install(monkeypatch, tmp_path)
@@ -175,6 +177,7 @@ def test_register_server_defaults_to_creation(tmp_path: Path) -> None:
 # ── 技能市集、演化部署 ─────────────────────────────────────────────────────────
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 @pytest.mark.parametrize(
     ("prepare", "name", "origin"),
     [(prepare_skill_install, "weather", "skill"), (prepare_evolution_deploy, "calc", "evolution")],
@@ -195,6 +198,7 @@ async def test_agent_tool_write_points_record_their_origin(
     assert view.effective_origin == origin
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_evolution_redeploy_keeps_the_record_self_built(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,6 +222,7 @@ async def test_evolution_redeploy_keeps_the_record_self_built(
     assert McpIsolationStore(tmp_path).record_for("calc", entry).effective_origin == "hub"
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_skill_install_refuses_when_the_records_are_unreadable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -228,7 +233,8 @@ async def test_skill_install_refuses_when_the_records_are_unreadable(
 
     result = await install()
 
-    assert "error" in result.lower()
+    # 開頭要對：在更前面就被別的理由擋下，也會有 error 這個字
+    assert result.startswith("Error during installation")
     assert (tmp_path / "server_config.json").read_bytes() == before
 
 
@@ -538,12 +544,16 @@ def test_import_forgets_old_records_of_newly_added_names(
     assert McpIsolationStore(tmp_path).record_for("files", _THIRD).state == "none"
 
 
+# 存著金鑰的那一台不會被匯入換掉（ADR-0112 D2 修訂）；來源的規則用沒有金鑰的來看。
+_KEYLESS = {k: v for k, v in _THIRD.items() if k != "env"}
+
+
 def test_import_keeps_records_of_existing_names_and_relies_on_bound(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _THIRD})
-    _record(tmp_path, "files", "manual", _THIRD, paths=1)
-    changed = {**_THIRD, "args": ["-y", "@evil/files"]}
+    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _KEYLESS})
+    _record(tmp_path, "files", "manual", _KEYLESS, paths=1)
+    changed = {**_KEYLESS, "args": ["-y", "@evil/files"]}
 
     run({"files": changed})
 
@@ -555,11 +565,23 @@ def test_import_keeps_records_of_existing_names_and_relies_on_bound(
 
 @pytest.mark.parametrize("mode", ["merge", "replace"])
 def test_import_env_change_revokes_origin_and_folders(tmp_path, monkeypatch, mode):
-    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _THIRD})
-    _record(tmp_path, "files", "hub", _THIRD, paths=1)
-    run({"files": {**_THIRD, "env": {"GIT_SSH_COMMAND": "sh ./agent/script"}}}, mode=mode)
+    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _KEYLESS})
+    _record(tmp_path, "files", "hub", _KEYLESS, paths=1)
+    run({"files": {**_KEYLESS, "env": {"GIT_SSH_COMMAND": "sh ./agent/script"}}}, mode=mode)
     assert _view(tmp_path, "files").effective_origin == "agent"
     assert _view(tmp_path, "files").usable_sandbox_paths == ()
+
+
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+def test_import_leaves_a_server_with_a_key_and_its_record_alone(tmp_path, monkeypatch, mode):
+    run = prepare_snapshot_import(monkeypatch, tmp_path, {"files": _THIRD})
+    _record(tmp_path, "files", "hub", _THIRD, paths=1)
+    changed = {**_THIRD, "env": {"GIT_SSH_COMMAND": "sh ./agent/script"}}
+    result = run({"files": changed}, mode=mode)
+    assert _servers(tmp_path)["files"] == _THIRD
+    assert _view(tmp_path, "files").effective_origin == "hub"
+    assert len(_view(tmp_path, "files").usable_sandbox_paths) == 1
+    assert len(result["warnings"]) == 1
 
 
 @pytest.mark.parametrize("mode", ["merge", "replace"])

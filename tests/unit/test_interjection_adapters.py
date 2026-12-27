@@ -17,14 +17,14 @@ from unittest.mock import MagicMock
 
 import pytest
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
-from src.handlers.adapters.base import Turn
+from src.handlers.adapters.base import ToolResult, Turn
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
 from src.models.interjection import Interjection
 
-_RESULTS = [("call_1", "vault_tools", "a.txt")]
+_RESULTS = [ToolResult("call_1", "vault_tools", "a.txt")]
 _TOOLS = [{"type": "function", "function": {"name": "vault_tools", "description": "列出檔案",
            "parameters": {"type": "object", "properties": {}}}}]
 _NOTE_B = "使用者在工具執行期間補充：先看 b"

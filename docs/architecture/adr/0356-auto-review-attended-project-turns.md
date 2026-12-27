@@ -1,6 +1,7 @@
 # ADR-0356：人在場、在專用空間的專案裡做事時，Auto 審查員改成預設放行
 
 - 狀態：✅ 已接受（第二批 PR-A）。[ADR-0357](0357-sent-message-records.md) 修訂第 1 點的條件（這一輪那則要有本人的送出紀錄）、第 4 點多一個轉人碼 `scope_changed`，並修掉下面標「已修」的兩條限制；2026-12-16（PR-B2a）第 2、3 點多授權清單：清單裡的一筆（動作同時落在原話與範圍裡）也算明確要求過，審查員多看到清單、判決改成七個欄位；同日（PR-B2b）第 3 點的來源改成開始那一輪時存下的對話。
+- 修訂（2026-12-22，[ADR-0367](0367-continue-interrupted-turn.md)）：按「繼續」被打斷的那一輪不適用這裡的標準（`full_intent` 看到 `CONTINUE_TURN_KEY` 回 None），照一般標準審；`own_web_turn` 不變。
 - 日期：2026-12-15
 - 決策者：維護者。
   - 12/10「我希望auto是有審查的YOLO，不是減少人工審查的manual」。
@@ -46,7 +47,7 @@
 - 心跳第一次跑時自動建的家沒有擁有者，所以在家裡綁專案工作一直是原本的標準，畫面上不會說明。只會偏嚴；ADR-0357 沒有放寬這一條。
 - 人離開後，那一輪還沒做完的部分照樣適用。
 - 管不到：審查結束、已經放行之後才到的插話；用原本標準審查中的、已放行而正在啟動的終端指令或 `git_write` 步驟，按停止後仍可能在背景跑完（原本就有；2026-12-16 已修，[ADR-0318](0318-stop-timeout-failure-made-clear.md) 修訂）。
-- MCP 工具自己跳出來問人的（elicitation）、審批卡以外的核准畫面不算開口。
+- MCP 工具自己跳出來問人的（elicitation）、審批卡以外的核准畫面不算開口。例外：在小幫手視窗按拒絕算（ADR-0353 PR 6a）。
 - 插話與回答提問的內容審查員看不到，這一輪剩下的靠第 4 點回到原本的標準；**下一輪又是新標準**，審查員仍看不到先前插話說的限制。要一直有效的限制要寫成一則訊息或放進專案規則（[ADR-0357](0357-sent-message-records.md) PR-B2b 只擋住「代理人引用插話之前的話」）。
 - 同一則回覆同時送出提問和動作時，動作不等人回答就審（工具本來就同時跑）。
 - 連續 3 次的熔斷變得很少碰到：一般動作多半放行、放行會把連續次數歸零；剩下每一輪累計 20 次的上限。
@@ -60,3 +61,7 @@
 `test_user_intent_attended_security`、`test_attended_intent_wiring_security`、`test_mid_turn_human_input_security`、`test_attended_review_selection_security`、`test_attended_reviewer_security`、`test_attended_review_execution_security`；前端 `stream_tree.origin`、`ChatProvider.touchPort`、`StreamRegistryProvider.toolRecords`；`e2e-real/auto-review-notice.spec.ts`。全部用假模型。
 
 回復：撤掉 `_run_auto_review` 裡的 `attended_context` 就回到原本的標準，其餘新鍵沒有人讀。
+
+## 2026-12-22 修訂（[ADR-0366](0366-presence-lapse.md)）
+
+- 新標準多一個條件：這一輪沒降級（`attended_context_for` 在 `turn_lapsed` 時回 None）。`attended_turn_context`（`cite_owner_message` 也用）不變；「我還在」與按核准不算人又說了話（`note_owner_action` 和 `note_human_input` 分開）。

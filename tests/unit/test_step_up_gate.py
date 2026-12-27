@@ -363,16 +363,16 @@ def test_agent_card_passes_view_and_action_but_not_fresh_once_an_admin_enrolled(
     assert _step_up(client.delete("/fresh-nobody", headers=_bearer(card)))["level"] == "fresh"
 
 
-def test_deleted_users_access_card_is_an_agent_card(client):
+def test_deleted_users_access_card_is_refused(client):
     gone_id, _, gone_token = _login("gone@test.com")
     other_id, _, _ = _login("on@test.com", role="admin")
     _enroll(other_id)
     AuthService()._atomic_users_write(
         lambda users: users.__setitem__(slice(None), [u for u in users if u.id != gone_id])
     )
-    resp = client.delete("/fresh-nobody", headers=_bearer(gone_token))
-    assert resp.status_code == 403
-    assert _code(resp) == "AUTH_STEP_UP_REQUIRED"
+    for method, path in (("GET", "/view"), ("POST", "/action"), ("DELETE", "/fresh-nobody")):
+        resp = client.request(method, path, headers=_bearer(gone_token))
+        assert (resp.status_code, _code(resp)) == (401, "AUTH_INVALID_TOKEN")
 
 
 def test_first_install_card_is_refused_once_anyone_enrolled(client):
@@ -515,7 +515,7 @@ def test_classify_bearer_matches_verify_token():
     secret = AuthSecretManager.get_secret()
     cases = {
         "human": (token, BearerKind.HUMAN),
-        "deleted user": (gone_token, BearerKind.AGENT),
+        "deleted user": (gone_token, BearerKind.INVALID),
         "suspended": (susp_token, BearerKind.INVALID),
         "agent": (_agent_card(), BearerKind.AGENT),
         "untyped naming a user": (_agent_card(user_id), BearerKind.INVALID),

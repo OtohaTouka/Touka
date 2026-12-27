@@ -30,15 +30,18 @@ from src.models.session_persistence import (
 from src.routers import proxy as proxy_router
 from src.services import dispatcher as dispatcher_mod
 from src.services import proxy_service
+from src.services.auto_reviewer import BreakerScope
+from src.services.away_permits import away_permits
 from src.services.chat_trim_wait import closing_saves
 from src.services.dispatchers import factory
 from src.services.identity_router import get_verified_identity
 from src.services.models.routes import CustomRouteDisposition
 from src.services.stream_buffer_service import PendingRequest, StreamBufferService
 from src.utils.async_db import SessionSnapshot, get_async_db, init_db_async, session_service
+from src.utils.away_permit import AWAY_PERMIT, AwayTurn
 from src.utils.history_manager import TreeMessageManager
 from src.utils.owner_message import SENT_STATE_KEY, SentState
-from src.utils.presence import TURN_STREAM_ID
+from src.utils.presence import TURN_BREAKER_SCOPE, TURN_STREAM_ID
 
 UI_OWNER = AgentIdentity.for_role(agent_id="synthetic-owner", role="normal", is_human=True)
 UI_TREE = {
@@ -348,11 +351,10 @@ async def test_producer_compare_rejects_writer_change_during_generation(
     events = await _response_events(await _ui_dispatch(request))
     terminal = next(event for event in events if event.get("type") == "touka_stream_terminal")
     assert terminal["generation"] == "completed" and terminal["persistence"]["status"] == "failed"
+    # 只改了標題：這一輪接在新的存檔上，仍回被拒（ADR-0372）
     saved = await session_service.read_persistence_snapshot("ui", UI_OWNER)
-    assert (
-        saved.session["title"] == "newer writer"
-        and "assistant" not in saved.session["messages"]["messages"]
-    )
+    assert saved.session["title"] == "newer writer"
+    assert saved.session["messages"]["messages"]["assistant"]["content"] == "old response"
     trim.assert_not_awaited()
 
 
@@ -440,7 +442,7 @@ async def _ui_seed(sid):
     )
 
 
-async def _ui_dispatch(request, pending=None):
+async def _ui_dispatch(request, pending=None, **extra):
     ctx = PipelineContext(
         session_id=request.session_id, identity=UI_OWNER, incognito=request.incognito
     )
@@ -448,6 +450,7 @@ async def _ui_dispatch(request, pending=None):
     ctx["ui_requester"] = UI_OWNER
     ctx["ui_authorized"] = True
     ctx["ui_pending"] = pending
+    ctx.update(extra)
     return await dispatcher_mod.dispatch_request(
         "test-model", request, UI_OWNER, "ui-request", 0.0, ctx
     )
@@ -547,17 +550,20 @@ async def test_ui_failure_never_reports_saved_or_trims_partial(
         (event for event in events if event.get("type") == "touka_stream_terminal"), None
     )
     assert terminal is not None
+    after = await session_service.read_persistence_snapshot("ui", UI_OWNER)
     if fault.startswith("generation"):
-        # 基底與 scope 都驗過才開始生成；生成失敗時後端什麼都沒寫（ADR-0231 決定 2）
+        # 基底與 scope 都驗過才開始生成；生成失敗時後端存失敗那則（ADR-0364 修訂 ADR-0231 決定 2）
         assert terminal["generation"] == "error"
-        assert terminal["persistence"] == {"status": "skipped", "reason": "generation_failed"}
+        assert terminal["persistence"]["status"] == "saved"
+        assert after.revision == terminal["persistence"]["revision"]
+        node = after.session["messages"]["messages"]["assistant"]
+        assert node["generationFailed"] is True
+        assert node["content"] == ("partial" if fault == "generation_iter" else "")
     else:
         assert terminal["generation"] == "completed"
         assert terminal["persistence"]["status"] == "unknown"
+        assert after.revision == before.revision
     assert "synthetic-secret" not in json.dumps(events)
-    assert (
-        await session_service.read_persistence_snapshot("ui", UI_OWNER)
-    ).revision == before.revision
     trim.assert_not_awaited()
 
 
@@ -582,18 +588,18 @@ async def _pump_directly(buffer, sid, gen, admission, *, execution=None):
 @pytest.mark.parametrize(
     ("fault", "generation", "persistence"),
     [
-        ("model_error", "error", {"status": "skipped", "reason": "generation_failed"}),
+        ("model_error", "error", "saved"),
         ("cancelled", "cancelled", None),
         ("base_read", "error", None),
         ("scope", "error", None),
     ],
 )
 @pytest.mark.asyncio
-async def test_only_a_failed_generation_after_checked_base_reports_nothing_written(
+async def test_only_a_failed_generation_after_checked_base_is_saved_by_the_backend(
     sandbox_db, fresh_buffer, monkeypatch, fault, generation, persistence
 ):
-    """模型失敗（react_core 丟 UiGenerationStopped）才回「生成失敗、沒寫」；
-    按停止、讀基底失敗、scope 不對都不知道寫到哪，照舊是不確定。"""
+    """模型失敗（react_core 丟 UiGenerationStopped）才由後端存失敗那則（ADR-0364）；
+    按停止、讀基底失敗、scope 不對都不知道寫到哪，照舊是不確定、什麼都沒寫。"""
     await _ui_seed("ui")
     read_back = session_service.read_persistence_snapshot
     before = await read_back("ui", UI_OWNER)
@@ -626,9 +632,12 @@ async def test_only_a_failed_generation_after_checked_base_reports_nothing_writt
     assert terminal["generation"] == generation
     if persistence is None:
         assert terminal["persistence"]["status"] == "unknown"
+        assert (await read_back("ui", UI_OWNER)).revision == before.revision
     else:
-        assert terminal["persistence"] == persistence
-    assert (await read_back("ui", UI_OWNER)).revision == before.revision
+        assert terminal["persistence"]["status"] == persistence
+        after = await read_back("ui", UI_OWNER)
+        assert after.revision == terminal["persistence"]["revision"] != before.revision
+        assert after.session["messages"]["messages"]["assistant"]["generationFailed"] is True
     trim.assert_not_awaited()
 
 
@@ -930,6 +939,32 @@ async def test_a_ui_turn_records_its_own_stream_id(sandbox_db, fresh_buffer, mon
     response = await _ui_dispatch(request)
     await _response_events(response)
     assert seen and seen[0] == fresh_buffer.get_state("ui-turn")["stream_id"]
+
+
+@pytest.mark.parametrize("has_handle", [True, False])
+@pytest.mark.asyncio
+async def test_a_ui_turn_leaves_its_away_permit_facts_on_the_stream(
+    sandbox_db, fresh_buffer, monkeypatch, has_handle
+):
+    """離開許可（ADR-0374）：開啟的端點看的是這一輪開始時的事實；沒有許可物件的一輪沒有."""
+    await _ui_seed("ui-turn")
+    request = await _ui_request("ui-turn")
+    breaker, seen = BreakerScope(), []
+
+    async def capture(*_args, **_kw):
+        stream_id = fresh_buffer.get_state("ui-turn")["stream_id"]
+        seen.append(fresh_buffer.away_turn("ui-turn", stream_id))
+        return _fake_gen()
+
+    monkeypatch.setattr(dispatcher_mod, "get_stream_generator", capture)
+    monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
+    monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", AsyncMock())
+    extra = {"auth_level": "YOLO", TURN_BREAKER_SCOPE: breaker}
+    if has_handle:
+        extra[AWAY_PERMIT] = away_permits.handle("ui-turn", UI_OWNER.agent_id)
+    await _response_events(await _ui_dispatch(request, **extra))
+    (turn,) = seen
+    assert turn == (AwayTurn("YOLO", breaker, UI_OWNER.agent_id) if has_handle else None)
 
 
 @pytest.mark.asyncio

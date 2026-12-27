@@ -44,6 +44,7 @@ from src.services.isolation.profiles import (
 )
 from src.services.isolation.runners import IsolationUnavailableError
 from src.tools.builtin import evolution
+from src.utils import config_utils
 
 from tests.support.isolation import (
     REAL_EVOLUTION_PROFILE,
@@ -52,6 +53,7 @@ from tests.support.isolation import (
     match_state_root,
     pinned_snapshot,
 )
+from tests.support.soul_owners import admins_own_souls as admins_own_souls
 from tests.support.zone_roots import point_zone_roots
 
 SKILL = "probe_skill"
@@ -403,6 +405,7 @@ async def test_direct_consent_keeps_the_rlimit_preexec(
     assert dict(calls) == {"FSIZE": (5 * MB, 5 * MB), "CPU": (17, 18), "AS": (64 * MB, 64 * MB)}
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_none_without_consent_never_spawns(monkeypatch, tmp_path, evolution_env, spawned):
     _isolation(monkeypatch, tmp_path, NONE)
     deploy, verify = AsyncMock(), AsyncMock()
@@ -415,6 +418,7 @@ async def test_none_without_consent_never_spawns(monkeypatch, tmp_path, evolutio
     deploy.assert_not_awaited()
 
 
+@pytest.mark.usefixtures("admins_own_souls")
 async def test_isolation_lost_before_verify_stops_without_running_it(
     monkeypatch, tmp_path, evolution_env, spawned
 ):
@@ -433,6 +437,42 @@ async def test_isolation_lost_before_verify_stops_without_running_it(
     assert len(spawned.calls) == 2
     deploy.assert_not_awaited()
     assert not EvolutionPathGuard.tool_file_exists(SKILL, "test_wrapper.py")
+
+
+@pytest.mark.usefixtures("admins_own_souls")
+@pytest.mark.parametrize("fallback", [None, "direct"])
+async def test_deployment_rebuilds_with_the_grant_of_the_same_call(
+    monkeypatch, tmp_path, evolution_env, spawned, fallback
+):
+    """部署前的重建沿用這次呼叫的那一次核准（含「未隔離」）；有隔離時 HOME 換成新的.
+
+    未隔離時試跑與重建都用這台電腦自己的 HOME（直接執行不看 profile），ADR-0275 列為限制。
+    """
+    monitor = LANDLOCK if fallback is None else NONE_WITHOUT_LANDLOCK
+    _isolation(monkeypatch, tmp_path, monitor)
+    layout = replace(
+        _layout(tmp_path), data_root=evolution_env.parents[1],
+        kernel_dir=fake_kernel_layout(tmp_path).kernel_dir,
+    )
+    point_zone_roots(monkeypatch, layout.data_root, layout.state_root)
+    monkeypatch.setattr(evolution_command, "current_layout", lambda: layout)
+    monkeypatch.setattr(evolution_command, "evolution_profile", REAL_EVOLUTION_PROFILE)
+    monkeypatch.setattr(config_utils, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(evolution, "request_approval", AsyncMock(return_value=(True, {})))
+    await _record_policy("evolution_implement_and_verify", MERGED_ARGS, fallback=fallback)
+    result = await _merged(submit_for_deploy=True, _interactive=True)
+    assert "Evolution Success" in result
+    assert (tmp_path / "server_config.json").exists()
+    assert len(spawned.calls) == 5  # 試跑：venv、pip、驗證；重建：venv、pip
+    assert ["venv" in spawned.original(3), "pip" in spawned.original(4)] == [True, True]
+    old = spawned.calls[0].kwargs["env"]["HOME"]
+    for call in spawned.calls[3:]:
+        home = call.kwargs["env"]["HOME"]
+        if fallback == "direct":
+            assert (call.spec, home) == (None, old)
+            continue
+        assert Path(home) == Path(call.kwargs["cwd"]) / ".build"
+        assert not any(old in value for value in call.kwargs["env"].values())
 
 
 @pytest.mark.parametrize(

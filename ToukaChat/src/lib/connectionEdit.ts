@@ -15,6 +15,23 @@ export interface ConnectionDraft {
 }
 
 /**
+ * 兩個網址是不是同一個去處。只決定要不要先提醒重填金鑰；
+ * 真正擋下來的是後端（`ToukaProxy/src/utils/stored_credentials.py`）。
+ */
+export function sameDestination(a?: string | null, b?: string | null): boolean {
+  const [x, y] = [a, b].map((raw) => {
+    const text = (raw ?? '').trim();
+    try {
+      const { protocol, host, pathname, search } = new URL(text);
+      return `${protocol}//${host}${pathname.replace(/\/+$/, '')}${search}`;
+    } catch {
+      return text;
+    }
+  });
+  return x === y;
+}
+
+/**
  * 套用編輯到既有連線。
  *
  * 安全核心：`apiKey` 只有在 `changeKey === true` 時採用 `draft.apiKey`，否則**保留
@@ -35,4 +52,11 @@ export function applyConnectionEdit(
     apiKey: changeKey ? draft.apiKey : existing.apiKey,
     requestTimeoutMs: draft.requestTimeoutMs,
   };
+}
+
+/** 清單裡的那一筆套上草稿。存檔和「這樣存會不會換後端」的說明都用這一份，兩邊才不會不同。 */
+export function editInList(
+  conns: Connection[], id: string, draft: ConnectionDraft, changeKey: boolean,
+): Connection[] {
+  return conns.map(c => c.id === id ? applyConnectionEdit(c, draft, changeKey) : c);
 }

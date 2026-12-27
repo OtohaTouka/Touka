@@ -7,8 +7,8 @@
 - **函式內呼叫形式**（debug scorecard run／reset）：body 先驗證，失敗即 **422**，
   根本走不到函式內的角色閘；body 合法時才由閘回 403。
 
-另釘 skills ``_require_owner_role``（Owner/admin，排除 Debugger）兩個安裝端點的閘：
-被拒角色 403＋AUTH_PERMISSION_DENIED；放行角色只驗證閘通過（安裝服務以 mock 取代，
+另釘 skills ``_require_owner_role``（別名沿用舊名；ADR-0377 起只收管理員）兩個安裝端點的閘：
+被拒角色（含靈魂）403＋AUTH_ADMIN_REQUIRED；管理員只驗證閘通過（安裝服務以 mock 取代，
 不做真實下載／安裝）。
 """
 
@@ -105,30 +105,31 @@ def test_inline_gate_loses_to_invalid_body(as_identity, path, body):
 
 
 @pytest.mark.parametrize(
-    ("path", "body"),
+    ("path", "body", "expected_code"),
     [
-        pytest.param("/v1/debug/scorecard/run", {"model": "m"}, id="scorecard-valid-body"),
+        pytest.param("/v1/debug/scorecard/run", {"model": "m"}, _PD, id="scorecard-valid-body"),
         pytest.param(
             "/v1/debug/reset",
             {"confirm": True, "confirm_agent_id": "DebugAgent"},
+            _ADM,
             id="reset-valid-body",
         ),
     ],
 )
-def test_inline_gate_denies_once_body_is_valid(as_identity, path, body):
-    """body 合法時才輪到函式內的角色閘：Base → 403 AUTH_PERMISSION_DENIED。"""
+def test_inline_gate_denies_once_body_is_valid(as_identity, path, body, expected_code):
+    """body 合法時才輪到函式內的角色閘：Base → 403，錯誤碼依閘家族而定。"""
     resp = as_identity(BASE).post(path, json=body)
     assert resp.status_code == 403
-    assert _error_code(resp) == _PD
+    assert _error_code(resp) == expected_code
 
 
 def test_reset_gate_excludes_debugger(as_identity):
-    """reset 的 {Owner,admin} 閘排除 Debugger（合法 body 下仍 403）。"""
+    """reset 只收管理員：Debugger 不行（合法 body 下仍 403）。"""
     resp = as_identity(DEBUGGER).post(
         "/v1/debug/reset", json={"confirm": True, "confirm_agent_id": "DebugAgent"}
     )
     assert resp.status_code == 403
-    assert _error_code(resp) == _PD
+    assert _error_code(resp) == _ADM
 
 
 # ── skills._require_owner_role：兩個安裝端點 ──────────────────────────────────
@@ -165,6 +166,7 @@ def mocked_installers(monkeypatch) -> dict[str, AsyncMock]:
 @pytest.mark.parametrize(
     "identity",
     [
+        pytest.param(OWNER, id="owner"),
         pytest.param(DEBUGGER, id="debugger"),
         pytest.param(BASE, id="base"),
         pytest.param(HUMAN_NORMAL, id="human-normal"),
@@ -174,26 +176,19 @@ def mocked_installers(monkeypatch) -> dict[str, AsyncMock]:
 def test_skill_install_owner_gate_denies(
     as_identity, mocked_installers, path, body, service_method, identity
 ):
-    """Debugger／Base／一般人類／未認證 → 403 AUTH_PERMISSION_DENIED，且服務未被呼叫。"""
+    """靈魂（Owner）／Debugger／Base／一般人類／未認證 → 403 AUTH_ADMIN_REQUIRED，服務未被呼叫。"""
     resp = as_identity(identity).post(path, json=body)
     assert resp.status_code == 403
-    assert _error_code(resp) == _PD
+    assert _error_code(resp) == _ADM
     mocked_installers[service_method].assert_not_awaited()
 
 
 @pytest.mark.parametrize(("path", "body", "service_method"), _SKILL_INSTALL_CASES)
-@pytest.mark.parametrize(
-    "identity",
-    [
-        pytest.param(OWNER, id="owner"),
-        pytest.param(HUMAN_ADMIN, id="human-admin"),
-    ],
-)
 def test_skill_install_owner_gate_allows(
-    as_identity, mocked_installers, path, body, service_method, identity
+    as_identity, mocked_installers, path, body, service_method
 ):
-    """Owner／人類 admin 通過閘（只驗證閘；安裝服務為 mock）。"""
-    resp = as_identity(identity).post(path, json=body)
+    """人類 admin 通過閘（只驗證閘；安裝服務為 mock）。"""
+    resp = as_identity(HUMAN_ADMIN).post(path, json=body)
     assert resp.status_code == 200
     assert resp.json() == {"status": "success", "skill_id": "mock-skill"}
     mocked_installers[service_method].assert_awaited_once()

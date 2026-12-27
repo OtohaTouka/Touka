@@ -183,3 +183,13 @@ def test_standard_local_transformer_reload_preserves_string_float_embeddings(
     assert len(first) == 8 and np.isfinite(first).all()
     np.testing.assert_allclose(first, singles[0], rtol=1e-5, atol=1e-6)
     assert store.get_embedding(texts[0]) is first
+
+
+def test_vector_store_turns_off_hub_kernels(
+    tiny_local_transformer: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """transformers 5.25+ defaults to Hub kernels, some of which run trusted remote code."""
+    store = _sandbox_store(monkeypatch, tmp_path / "store", tiny_local_transformer)
+    auto_model = store.model[0].auto_model
+    assert auto_model.use_kernels is False
+    assert store.get_embedding("alpha beta")

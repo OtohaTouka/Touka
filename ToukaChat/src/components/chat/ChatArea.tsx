@@ -12,6 +12,7 @@ declare global {
 }
 import { Button } from '@/components/ui/button';
 import { MentionInput } from '@/components/ui/MentionInput';
+import { EffortSelector } from '@/components/chat/EffortSelector';
 import Image from 'next/image';
 import { ChatFooter, ChatFooterContext } from "./ChatFooter";
 import { useTaskListSync } from "@/hooks/useTaskList";
@@ -39,7 +40,6 @@ import {
 } from 'lucide-react';
 import { classifyUpload, formatBytes, MAX_PASTE_INLINE_CHARS } from '@/lib/chat/uploadClassify';
 import { uploadChatFile } from '@/lib/chat/uploadFile';
-import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
 import { 
   getLinearMessages 
 } from '@/lib/tree_history';
@@ -52,7 +52,9 @@ import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { RunningSubagentsScope } from './RunningSubagentsContext';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { bridgeApplyArtifact } from '@/lib/bridge';
+import { canonicalSoulId, fixedSoulOf } from '@/lib/session_tree';
 import { logSSOTError } from '@/lib/error_handler';
+import { noFilesText } from '@/lib/mentions';
 import { toast } from 'sonner';
 import {
   Select,
@@ -88,7 +90,7 @@ export function ChatArea({
     attachment, setAttachment,
     isSending,
     handleSend, handleStopGeneration,
-    handleDeleteMessage, handleSwitchMessage, handleRegenerate,
+    handleDeleteMessage, handleSwitchMessage, handleRegenerate, handleContinue,
     handleEditMessage, activeSessionId
   } = useChat();
 
@@ -112,10 +114,11 @@ export function ChatArea({
     () => [...linearMessages].reverse().find((msg) => msg.role === 'user')?.id ?? null,
     [linearMessages],
   );
-  const footer = React.useMemo(
-    () => ({ sessionId: activeSessionId || '', lastUserMessageId, isIDE }),
-    [activeSessionId, lastUserMessageId, isIDE],
-  );
+  const [noticeArea, setNoticeArea] = React.useState<HTMLDivElement | null>(null);
+  const footer = React.useMemo(() => ({
+    sessionId: activeSessionId || '', lastUserMessageId, isIDE, noticeArea,
+    revision: currentSession?.revision, incognito: currentSession?.incognito === true,
+  }), [activeSessionId, lastUserMessageId, isIDE, noticeArea, currentSession?.revision, currentSession?.incognito]);
   // 對話左側的訊息導覽列：手機版與 IDE 不顯示（捲動範圍照收、不重繪）
   const isMobile = useIsMobile();
   const navEnabled = !isIDE && !isMobile;
@@ -202,21 +205,8 @@ export function ChatArea({
     }
   }, [setAttachment, t]);
 
-  const handleApplyCode = React.useCallback(async (code: string, language?: string) => {
-    try {
-      return await bridgeApplyArtifact({
-        content: code,
-        title: `inline_code_${getSystemEpoch()}`,
-        type: 'code',
-        language: language || 'txt',
-        proxyUrl: getActiveProxyUrl(),
-        fetchTouka
-      });
-    } catch (e) {
-      logSSOTError(e, "ChatArea:handleApplyCode");
-      return false;
-    }
-  }, []);
+  const handleApplyCode = React.useCallback(async (code: string) =>
+    bridgeApplyArtifact({ content: code, title: `inline_code_${getSystemEpoch()}`, type: 'code' }), []);
 
   const virtuosoRef = React.useRef<VirtuosoHandle>(null);
 
@@ -228,15 +218,18 @@ export function ChatArea({
     if (isSending && virtuosoRef.current) {
       virtuosoRef.current.scrollToIndex({
         index: linearMessages.length - 1,
+        align: 'end', // 停在開頭的話，回覆長過畫面就不在底部，之後不再跟著新內容
         behavior: 'auto',
       });
     }
   }, [messagesCount, isSending]);
 
-  // 組件掛載時滾動到底部
+  // 組件掛載時滾動到底部；回覆中由上面那段捲（這裡捲到的是最後一則的開頭）
+  const sendingNow = React.useRef(isSending);
+  React.useEffect(() => { sendingNow.current = isSending; }, [isSending]);
   React.useEffect(() => {
     const timer = setTimeout(() => {
-      virtuosoRef.current?.scrollToIndex({
+      if (!sendingNow.current) virtuosoRef.current?.scrollToIndex({
         index: linearMessages.length - 1,
         behavior: 'auto',
       });
@@ -272,14 +265,22 @@ export function ChatArea({
   const composer = useInterjectionComposer({
     sessionId: activeSessionId, isSending, disabled: isModelOffline, inputValue, setInputValue,
     send: handleSend, stop: handleStopGeneration, oldHome: !!currentSession?.is_old_home,
+    lastMessage,
   });
 
+  // 家和內部頻道綁著它的靈魂，換了存不進去：說明原因、不換
+  const fixedSoul = fixedSoulOf(currentSession);
+  const isHome = !!currentSession?.is_home;
   // HAX G14（H3）：切換模型即提示「回應風格可能改變」——讓行為變動對使用者透明（謹慎更新）。
   const handleModelChange = React.useCallback((id: string) => {
+    if (fixedSoul && canonicalSoulId(id) !== fixedSoul) {
+      toast.warning(t(isHome ? 'chat.chat_area.home_keeps_soul' : 'chat.chat_area.channel_keeps_soul', { name: fixedSoul }));
+      return;
+    }
     setSelectedModel(id);
     const m = availableModels.find(x => x.id === id);
     toast.info(t('chat.chat_area.model_switched_style_may_change', { model: m?.name || id }));
-  }, [setSelectedModel, availableModels, t]);
+  }, [fixedSoul, isHome, setSelectedModel, availableModels, t]);
 
   // ADR-0087：深入研究切換＝**逐則**（per-message）語意——旗標僅存於記憶體內的
   // 當前 session（切走／重整歸零），語意上每則昂貴的多步研究都由使用者顯式開關。
@@ -320,6 +321,10 @@ export function ChatArea({
         ref={virtuosoRef}
         data={linearMessages}
         atBottomStateChange={handleScroll}
+        // followOutput 只在訊息變長時跟；下面的區塊變高（例如任務清單出現）也要跟，人往上捲了就不動
+        totalListHeightChanged={() => {
+          if (isSending && !showScrollBottom) virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+        }}
         rangeChanged={messageNav.onRangeChanged}
         initialTopMostItemIndex={Math.max(0, linearMessages.length - 1)}
         followOutput={(isAtBottom) => {
@@ -331,7 +336,8 @@ export function ChatArea({
         )}
         components={{
           Header: () => (
-            <div className="flex flex-col gap-4 mb-4">
+            // 間隔放裡面（pb）：外距量不到，捲動會停在離底部差一截的地方，之後就不跟著新內容
+            <div className="flex flex-col gap-4 pb-4">
               {currentProject && (
                 <div className="flex items-center gap-2 p-3 bg-primary/5 border border-primary/20 rounded-xl text-primary font-medium text-sm">
                   <Folder size={18} />
@@ -386,6 +392,7 @@ export function ChatArea({
               openedWith={openedWith}
               handleDeleteMessage={handleDeleteMessage}
               handleRegenerate={handleRegenerate}
+              handleContinue={handleContinue}
               handleSwitchMessage={handleSwitchMessage}
               handleApplyCode={handleApplyCode}
               groupChat={isGroupChat}
@@ -433,6 +440,7 @@ export function ChatArea({
         "bg-transparent shrink-0",
         isIDE ? "p-3" : "p-6"
       )}>
+        <div ref={setNoticeArea} className="mb-2 empty:hidden" />
         <div className="flex justify-end mb-1 px-1">
           <ContextMeter messages={linearMessages} />
         </div>
@@ -443,7 +451,7 @@ export function ChatArea({
              isModelOffline ? "opacity-10" : "opacity-20 group-focus-within:opacity-40"
           )}></div>
           <div className={cn(
-            "relative border border-border rounded-2xl bg-background overflow-hidden transition-all",
+            "relative border border-border rounded-2xl bg-background transition-all", // 不能切掉超出的部分：@檔案 的清單往上開
             isModelOffline ? "opacity-60 cursor-not-allowed" : "focus-within:border-primary"
           )}>
             {attachment && (
@@ -480,6 +488,8 @@ export function ChatArea({
               onChange={e => !isModelOffline && setInputValue(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={composer.onKeyDown}
+              projectId={currentSession?.project_id ?? undefined}
+              noFiles={currentProject?.on_computer ? noFilesText(t, { ...currentSession, agent_id: selectedModel }) : undefined}
               placeholder={isModelOffline ? t('chat.chat_area.placeholder_model_offline') : isSending ? t('chat.interjection.generating_hint') : (isIDE ? t('chat.chat_area.placeholder_enter_command') : t('chat.chat_area.placeholder_enter_command_or_chat'))}
               disabled={isModelOffline}
               className={cn(
@@ -488,8 +498,8 @@ export function ChatArea({
                 isModelOffline && "cursor-not-allowed"
               )}
             />
-            <div className="flex items-center justify-between px-3 py-2 bg-transparent border-t border-border/30">
-              <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between px-3 py-2 bg-transparent border-t border-border/30 overflow-hidden">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*,text/*,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yml,.yaml,.toml,.ini,.html,.css,.js,.jsx,.ts,.tsx,.py,.go,.rs,.java,.sh,.sql,.vue,.svelte,.pdf,.docx,.xlsx,.pptx" onChange={handleFileChange} />
                 <Button 
                   variant="ghost" 
@@ -553,7 +563,7 @@ export function ChatArea({
                 <div className="w-px h-4 bg-border/60 mx-1"></div>
                 
                 <Select value={selectedModel} onValueChange={handleModelChange}>
-                  <SelectTrigger aria-label={t('chat.chat_area.select_model')} className="h-8 bg-transparent border-none text-xs font-bold uppercase focus:ring-0 focus:ring-offset-0 cursor-pointer text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all shadow-none px-2 w-auto gap-2">
+                  <SelectTrigger aria-label={t('chat.chat_area.select_model')} className="h-8 max-w-full bg-transparent border-none text-xs font-bold uppercase focus:ring-0 focus:ring-offset-0 cursor-pointer text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all shadow-none px-2 w-auto gap-2">
                     <SelectValue placeholder={t('chat.chat_area.select_model')} />
                   </SelectTrigger>
                   <SelectContent className="bg-popover border-border">
@@ -571,9 +581,10 @@ export function ChatArea({
                     ))}
                   </SelectContent>
                 </Select>
+                <EffortSelector session={currentSession} model={selectedModel} />
               </div>
               
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 {/* WCAG 4.1.3：串流開始/完成的 sr-only 宣告器——逐 token 不轟炸 SR，
                     僅在狀態切換時宣告（aria-live 不唸初始渲染、只唸後續變化） */}
                 <div role="status" className="sr-only">

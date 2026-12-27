@@ -368,6 +368,24 @@ async def test_a_ui_request_counts_as_waiting_until_its_stream_exists(monkeypatc
     assert isinstance(handle, PendingRequest) and handle.requester == _REQUESTER
 
 
+@pytest.mark.parametrize("incognito", [True, False])
+async def test_an_incognito_request_in_the_queue_is_marked(monkeypatch, incognito):
+    """等在 hook 裡的無痕請求不擋心跳（ADR-0372）；一般的照樣擋."""
+    buffer = StreamBufferService()
+    monkeypatch.setattr(proxy_service, "stream_buffer_service", buffer)
+    seen: list[bool] = []
+
+    async def fake_execute(*_args: Any) -> None:
+        seen.append(buffer.is_busy("s-ui", incognito=False))
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(proxy_service.pipeline, "execute", fake_execute)
+    ctx = PipelineContext(ui_requester=_REQUESTER, incognito=incognito)
+    with pytest.raises(asyncio.CancelledError):
+        await proxy_service.process_proxy_request(_UiRequest("hi", "s-ui"), ctx)
+    assert seen == [not incognito]
+
+
 @pytest.mark.parametrize("session_id", [None, "s-ui"])
 async def test_only_ui_requests_with_a_conversation_count_as_waiting(monkeypatch, session_id):
     buffer = StreamBufferService()

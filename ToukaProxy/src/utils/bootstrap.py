@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 
 from src.config import CONFIG_DIR, get_config_dir
-from src.models.autonomy import AutonomyConfigModel
+from src.models.autonomy import StoredAutonomyConfig
 from src.models.hooks import HooksConfig
 from src.models.identity import IdentityMapConfig
 from src.models.permissions import PermissionsConfig
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 # 與 test_config_examples.py（Guard #34，守「範本 .example」）互補：此處守「live 真檔」
 # ——live 檔 gitignore、CI 上不存在無法靜態守衛，故改在每次啟動時驗證。
 _LIVE_MODELED: dict[str, type] = {
-    "autonomy.json": AutonomyConfigModel,
+    "autonomy.json": StoredAutonomyConfig,
     "permissions.json": PermissionsConfig,
     "identity_map.json": IdentityMapConfig,
     "auth_policies.json": AuthPoliciesConfig,

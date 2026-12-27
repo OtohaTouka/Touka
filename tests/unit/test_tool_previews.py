@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import ANY, AsyncMock, MagicMock
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalFolderEntry, LocalJobResult
 from src.services import local_bridge as bridge_module
 from src.services import tool_previews as previews_module
 from src.services.approval_service import ApprovalResolution
@@ -19,9 +19,15 @@ from src.services.tool_previews import (
     decide,
     tool_preview,
 )
+from src.utils.presence import TURN_PRESENCE
+
+from tests.support.local_turn import OWN_TALK, given
+from tests.support.presence import fresh
 
 SOUL = AgentIdentity.for_role(agent_id="Soul", role="Owner")
 PAIRED = MagicMock(human_id="Owner", generation=1)
+# 這個檔的測試不看是哪個資料夾；誰能用哪個在 ``test_local_folder_access_security.py``
+FOLDERS = [LocalFolderEntry(name="下載", path="Disk/下載", writable=True, usable=True)]
 ITEMS = [{"op": "delete", "path": "下載/a.txt"}]
 ARGS = {"action": "propose", "items": ITEMS, "reason": "清"}
 GOOD = {
@@ -41,7 +47,9 @@ def _ctx(**overrides: Any) -> dict[str, Any]:
         "agent_id": "Soul",
         "is_toukasoul": True,
         "resumable_stream": True,
+        TURN_PRESENCE: fresh(),
         "human_principal_id": "Owner",
+        **OWN_TALK,
     }
     ctx.update(overrides)
     return ctx
@@ -57,6 +65,7 @@ def bridge(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(previews_module, "get_local_bridge", lambda: bridge)
     monkeypatch.setattr(previews_module, "get_local_pairing_store", lambda: store)
     monkeypatch.setattr(previews_module, "has_another_owner", lambda *_args: False)
+    given(monkeypatch, FOLDERS)
     return bridge
 
 
@@ -79,7 +88,7 @@ async def test_a_list_is_previewed_before_anyone_approves(bridge: MagicMock) -> 
     assert preview.decided_by is None
     assert preview.helper_window is False
     bridge.submit.assert_awaited_once_with(
-        bridge_module.ACTION_PREVIEW, {"items": ITEMS, "reason": "清"}, "Soul"
+        bridge_module.ACTION_PREVIEW, {"items": ITEMS, "reason": "清"}, "Soul", guard=ANY
     )
 
 

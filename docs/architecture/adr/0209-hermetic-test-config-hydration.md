@@ -29,6 +29,8 @@ P8-B 供應鏈 RED gate 必須在 immutable、read-only、network-none runner �
    - 已存在目標永不覆寫；
    - 迭代順序固定，結果可重現。
 2. Production `ensure_system_bootstrap()` 以同一 config 目錄同時作來源與目標，維持原有自癒語意。
+   `.env` 只在真正在用的那份（`resolve_env_file_path()`）不存在時，才從範本複製到根目錄
+   （2026-12-24，ADR-0151 修訂）。
 3. Root `tests/conftest.py` 在匯入其他 `src.*` 前，將 tracked examples hydration 到 session temp
    config；所有寫入只落測試沙盒，不回寫 repository 或 `data/`。
 4. `TOUKA_BOOTSTRAP_ENABLED=false` 是 import-time 寫入的硬閘；停用時 `_trigger_bootstrap()` 不得

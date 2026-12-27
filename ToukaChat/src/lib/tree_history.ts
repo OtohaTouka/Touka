@@ -32,8 +32,10 @@ export interface ToolStepApproval {
   execId?: string;                                  // approve/reject 端點的解算鍵；後端存的步驟（心跳、SNS、ADR-0319）沒有
   risk?: string;                                    // read_only | safe | dangerous
   timeout?: number;                                 // 逾時秒數（倒數顯示用）
+  waitsForOwner?: boolean;                          // 等到你回來、不倒數（C4）
   // 解算結果（含逾時自動拒；isolation_* 是核准沒算數的兩種隔離結果，approval_flow 的 verdict）
-  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete';
+  // lapsed：改用沒人在場的規則而收回（ADR-0366）；card_stale：等待期間情況變了而作廢（C4）
+  decision?: 'approved' | 'rejected' | 'cancelled' | 'timeout' | 'isolation_unacknowledged' | 'isolation_incomplete' | 'lapsed' | 'card_stale';
   reviewReason?: string;                            // Auto 審查員轉人的理由（ADR-0246）
   reviewCode?: ReviewCode;                          // 審查員分類碼：卡上第一句依它寫（ADR-0355）
   hookReason?: string;                              // 管理員設定的 hook 要人確認（可為空字串，ADR-0292）
@@ -69,6 +71,12 @@ export interface ToolStep {
   finishedAt?: number;
   durationMs?: number;
   blocked?: boolean;
+  /** 這一輪停下時（Touka 重開 ADR-0364、系統結束 ADR-0372）這一步正在跑：可能做了，也可能沒做。 */
+  resultUnknown?: boolean;
+  /** 這一輪停下時這一步還在等核准（同上）：核准卡隨著結束、沒有執行。 */
+  notRun?: boolean;
+  /** 小幫手的視窗正在等人按（ADR-0353 PR 7b）；只給畫面看、不存檔，不等了就拿掉，不留 false。 */
+  waitingAtHelper?: boolean;
   approval?: ToolStepApproval;
   interaction?: ToolStepInteraction;
 }
@@ -83,7 +91,7 @@ export interface ContextBreakdown {
 
 // 結構化進度（touka_progress）：Agent 複數行動的可觀察狀態，依 kind 收斂。
 export interface AgentProgress {
-  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | review_usage | generation_failure
+  kind: string;            // react_slots | repair | group | creation_stage | tool_retry | token_usage | review_usage | turn_spend | compaction | provider_wait | generation_failure
   current?: number;
   total?: number;
   attempt?: number;
@@ -95,9 +103,13 @@ export interface AgentProgress {
   tool?: string;
   target_kind?: string;
   cost?: number;
+  cap?: number | null;             // turn_spend：這一輪的上限（美元）；關掉是 null
+  estimated?: boolean;             // turn_spend：有任何一筆的價格是估的
   usage_pct?: number;              // ADR-0092 Phase B：context window 占用百分比
   context_breakdown?: ContextBreakdown; // 分類別 token 分解（Claude 路徑提供）
   error_type?: string;             // generation_failure：失敗類型
+  state?: string;                  // compaction：running | done | failed（ADR-0369）；provider_wait：waiting | done
+  deadline?: number;               // provider_wait：等到什麼時候（本機時鐘，前端加的；ADR-0373）
 }
 
 // 以 kind 為鍵的進度表（每種機制只保留最新狀態）。
@@ -123,16 +135,22 @@ export interface MessageNode {
    *  隨樹進 session 持久化（後端 MessageNode extra:allow 原樣收存），
    *  MessageItem 以摺疊區塊顯示（預設收合）。 */
   thinking?: string;
-  /** 使用者訊息不是打字送出的：點成品框送出（'touch'）。後端原樣收存，那一輪的審查不放寬；
+  /** 使用者訊息不是打字送出的：點成品框送出（'touch'），或按「繼續」時伺服器寫的提示（'continue'，ADR-0367）。後端原樣收存，那一輪的審查不放寬；
    *  重新產生、編輯重送時照抄。打字送出的沒有這個欄位。 */
-  origin?: 'touch';
+  origin?: 'touch' | 'continue';
   /** ADR-0249：這一回合中已送達的插話（第 N 步）；不算回合，組歷史時加成標註。 */
   interjections?: Interjection[];
   /** ADR-0249 第 4b 段：這一回合被 Ctrl+Enter 打斷的那幾輪（第 N 步）。 */
   interruptions?: RoundInterruption[];
   /** ADR-0292：串流以錯誤結束；畫面標「這一輪回覆失敗」，組歷史時加記號（ADR-0318；後端原樣收存）。 */
   generationFailed?: boolean;
-  /** ADR-0318：使用者停止了這一輪；畫面不變，組歷史時加記號（後端原樣收存）。 */
+  /** ADR-0364：這一輪被 Touka 重開打斷，重開時由後端合併回來（同時有 generationFailed）；畫面在那則上方標示、可以按「繼續」（InterruptedTurnNotice，ADR-0367）。 */
+  interrupted?: boolean;
+  /** ADR-0372：系統結束這一輪的原因（interruptedTurn.ts 的 SYSTEM_ENDS，同時有 interrupted）；Touka 重開打斷的沒有。 */
+  endedBy?: string;
+  /** 後端存的步驟太多時，沒記下的步數。 */
+  stepsDropped?: number;
+  /** ADR-0318：這一輪被停止；畫面寫「這一則停在這裡」，組歷史時加記號（後端原樣收存）。 */
   generationStopped?: boolean;
   /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有送到」，組歷史時加記號。 */
   deliveryFailed?: boolean;

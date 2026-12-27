@@ -30,9 +30,10 @@ def test_flags_tool_start_and_stream_literals():
     src = (
         'a = {"type": "tool_start", "id": c, "tool": n, "args": {}}\n'
         'b = {"type": "tool_stream", "id": c, "chunk": t}\n'
+        'c = {"type": "tool_waiting", "id": c, "waiting": True}\n'
     )
     types = {v.event_type for v in guard.find_tool_event_literals(src)}
-    assert types == {"tool_start", "tool_stream"}
+    assert types == {"tool_start", "tool_stream", "tool_waiting"}
 
 
 def test_does_not_flag_anthropic_tool_result_block():

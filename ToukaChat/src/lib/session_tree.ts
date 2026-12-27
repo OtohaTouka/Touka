@@ -36,6 +36,10 @@ export function formerAgentName(session: Session): string | null {
 const isChannel = (id: string): boolean =>
   id.startsWith('touka.') || id.startsWith('sns_') || id === 'pulse_channel_default';
 
+/** 這段對話固定由哪個靈魂回：家和內部頻道後端不准換綁（`can_rebind_session`），其他的回 null。 */
+export const fixedSoulOf = (session?: Session): string | null =>
+  session?.agent_id && (session.is_home || session.home_for_agent || isChannel(session.id)) ? canonicalSoulId(session.agent_id) : null;
+
 /** 這段對話能不能設為家。後端只收正式靈魂 ID，其他的按了只會被拒絕，所以不給選。 */
 export function canSetHome(session: Session, agents: AgentInfo[]): boolean {
   if (session.incognito || !session.agent_id || isChannel(session.id)) return false;

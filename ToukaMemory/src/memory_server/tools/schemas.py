@@ -38,7 +38,7 @@ VAULT_TOOLS_SCHEMA = {
                 },
                 "path": {"type": "string", "description": "目標相對路徑 (例如 config.json)"},
                 "content": {"type": "string", "description": "write/append: 欲寫入或附加的內容"},
-                "old_str": {"type": "string", "description": "str_replace: 欲替換的舊字串"},
+                "old_str": {"type": "string", "description": "str_replace: 舊字串（需唯一）"},
                 "new_str": {"type": "string", "description": "str_replace: 替換後的新字串"},
                 "query": {"type": "string", "description": "grep: 搜尋關鍵字"},
                 "pattern": {"type": "string", "description": "find: 檔名匹配模式"},

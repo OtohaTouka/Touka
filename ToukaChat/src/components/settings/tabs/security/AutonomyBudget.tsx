@@ -7,6 +7,7 @@ import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
+import { TurnCapCard } from "./TurnCapCard";
 
 interface Props {
   autonomyConfig: AutonomyConfig | null;
@@ -42,7 +43,8 @@ export function AutonomyBudget({
         <Button
           onClick={async () => {
             if (!autonomyConfig) return;
-            await saveAutonomy(autonomyConfig);
+            // 不送放寬開關：舊分頁手上的值會把別處關掉的又打開；沒送的後端沿用現值
+            await saveAutonomy({ ...autonomyConfig, relaxations: undefined });
           }}
           disabled={isSavingAutonomy || !autonomyConfig}
           className="bg-primary-button text-white rounded-xl text-xs font-bold hover:opacity-90 transition-all shadow-lg shadow-primary/20"
@@ -165,6 +167,11 @@ export function AutonomyBudget({
           )}
         </CardContent>
       </Card>
+
+      <TurnCapCard
+        cap={autonomyConfig.turn_cap}
+        onChange={turnCap => setAutonomyConfig({ ...autonomyConfig, turn_cap: turnCap })}
+      />
     </section>
   );
 }

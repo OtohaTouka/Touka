@@ -26,11 +26,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 打開一項的四種方式（要求哪些權限在 cage_api.py）
+# 打開一項的五種方式（要求哪些權限在 cage_api.py）
 LOOK: Final = "look"
 HOLD: Final = "hold"
 CHECK: Final = "check"
 CHANGE: Final = "change"
+READ: Final = "read"
 # 代表別的名稱的重新剖析點（junction、符號連結都是）：不往裡面走
 NAME_SURROGATE: Final = 0x20000000
 MAX_LEFT_NAMES: Final = 20
@@ -55,6 +56,10 @@ class Item(Protocol):
     tag: int
     volume: int
     file: int
+    size: int
+
+    def read(self, count: int) -> bytes:
+        """接著讀下一段（用 ``READ`` 打開的才行）。"""
 
     def links(self) -> int:
         """現在的硬連結數。"""
@@ -78,8 +83,8 @@ class CageApi(Protocol):
     def open_item(self, path: str, how: str) -> AbstractContextManager[Item]:
         """打開一項，不跟隨連結。"""
 
-    def children(self, path: str) -> list[str]:
-        """資料夾裡的名稱；名稱再長、結尾是點的也列得到。"""
+    def children(self, path: str, limit: int | None = None) -> list[str]:
+        """資料夾裡的名稱，最多 ``limit`` 個；名稱再長、結尾是點的也列得到。"""
 
     def canonical(self, text: str) -> str:
         """SDDL 的標準寫法，才能逐字比對。"""
@@ -149,7 +154,7 @@ def permission_table(user: str, name: str | None, canonical: Callable[[str], str
     )
 
 
-def _walk(folder: str, visit: Callable[[str, str], list[str]]) -> None:
+def walk(folder: str, visit: Callable[[str, str], list[str]]) -> None:
     """由上往下看每一項；``visit``（路徑, 相對路徑）回傳要再看的裡面的名稱。
 
     只留名稱，路徑用到才組：籠子能做出又深又多的檔，全部的路徑都留著會撐爆記憶體。
@@ -228,7 +233,14 @@ def lock_folder(api: CageApi, folder: str, table: Table, progress: Progress) -> 
         except OSError as exc:
             raise Refused("unreadable", rel) from exc
 
-    _walk(folder, visit)
+    walk(folder, visit)
+
+
+def given_to_others(text: str, opened: Table) -> bool:
+    """開放給使用者、系統、這個籠子以外的誰；看不懂的寫法也算。``opened`` 是能用時該有的權限。"""
+    known = {*_ENTRY.findall(opened.root), "OW", "CO"}
+    rest = _ENTRY.sub(lambda found: "" if found[1] in known else found[0], text)
+    return "(" in rest or "NO_ACCESS_CONTROL" in rest
 
 
 @dataclass
@@ -251,17 +263,11 @@ class _Tidy:
         if len(self.names) < MAX_LEFT_NAMES:
             self.names.append(rel[:_MAX_LEFT_CHARS])
 
-    def opened_up(self, text: str) -> bool:
-        """曾經開放給使用者、系統、這個籠子以外的誰；看不懂的寫法也算。"""
-        known = {*_ENTRY.findall(self.opened.root), "OW", "CO"}
-        rest = _ENTRY.sub(lambda found: "" if found[1] in known else found[0], text)
-        return "(" in rest or "NO_ACCESS_CONTROL" in rest
-
     def close(self, item: Item, rel: str) -> None:
         """改成收回版。連結改的是它自己；指到別處的、開放過給別人的（可能還拿著把手）要說。"""
         before = item.permissions()
         item.set_permissions(self.closed.of(root=not rel, is_dir=item.is_dir))
-        if item.tag & NAME_SURROGATE or self.opened_up(before):
+        if item.tag & NAME_SURROGATE or given_to_others(before, self.opened):
             self.leave(rel)
 
     def visit(self, path: str, rel: str) -> list[str]:
@@ -311,9 +317,9 @@ def tidy_folder(
     那種照樣往裡面走。
     """
     tidy = _Tidy(api=api, opened=opened, closed=closed)
-    _walk(folder, tidy.visit)
+    walk(folder, tidy.visit)
     if tidy.linked:
-        _walk(folder, tidy.visit_linked)
+        walk(folder, tidy.visit_linked)
         # 第二次沒有走到的：名稱不知道搬去哪了
         tidy.count += sum(seen > 0 for seen in tidy.linked.values())
     return tuple(tidy.names), tidy.count

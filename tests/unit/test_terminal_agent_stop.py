@@ -48,7 +48,7 @@ class _Proc:
         self._loop = asyncio.get_running_loop()
         self._done = asyncio.Event()
 
-    async def readline(self) -> bytes:
+    async def read(self, _size: int = -1) -> bytes:
         await self._done.wait()
         return b""
 
@@ -137,22 +137,23 @@ async def test_background_and_pending_commands_are_cancelled_and_marked(procs, m
 
     monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: True)
     monkeypatch.setattr(terminal_router, "request_approval", _request_approval)
-    monkeypatch.setattr(terminal, "_MAX_ASYNC_RESULTS", 1)  # 第二筆把待審批的擠出結果存放區
+    monkeypatch.setattr(terminal, "_MAX_ASYNC_RESULTS", 1)  # 滿了也不淘汰還沒結束的（ADR-0363）
     pending = json.loads(await _execute(_hitl_preapproved=False, _call_id="c1"))
     assert pending["status"] == "approval_pending"
     running = json.loads(await _execute(background=True, _call_id="c2"))
     assert running["status"] == "running"
     await _until(lambda: procs["spawned"])
-    assert pending["execution_id"] not in terminal._ASYNC_RESULTS
+    assert pending["execution_id"] in terminal._ASYNC_RESULTS
 
     await terminal.stop_agent_commands(ALICE)
     approval_gate.set()  # 已取消：核准回來也不會開始
     await asyncio.sleep(WAIT_STEP_SECONDS * 5)
     assert len(procs["spawned"]) == 1
     assert procs["killed"] == [procs["spawned"][0]["proc"]]
-    record = terminal._ASYNC_RESULTS[running["execution_id"]]
-    assert record["status"] == "stopped"
-    _assert_busy(record["result"])
+    for handle in (pending, running):
+        record = terminal._ASYNC_RESULTS[handle["execution_id"]]
+        assert record["status"] == "stopped"
+        _assert_busy(record["result"])
 
 
 async def test_other_agents_commands_keep_running(procs):

@@ -76,6 +76,13 @@ def _install_manager(monkeypatch, tmp_path, *, session: Any, policy: dict[str, A
 
 
 @pytest.fixture
+def admin_client(auth_client, mock_identity):
+    """管理員身分的 TestClient（這個端點只收管理員與 Debugger，ADR-0377）."""
+    app.dependency_overrides[get_verified_identity] = lambda: mock_identity(role="admin")
+    return auth_client
+
+
+@pytest.fixture
 def _unprivileged_client():
     """非特權身分（Base agent）的 TestClient——用來證明 403 閘真的擋得住。"""
     base = AgentIdentity.for_role(agent_id="BaseProbe", role="Base")
@@ -89,7 +96,7 @@ def _unprivileged_client():
 
 
 def test_unprivileged_identity_gets_403(_unprivileged_client, monkeypatch, tmp_path):
-    """非 Owner/Debugger/admin → 403。
+    """非 Debugger/admin → 403。
 
     工具清單會揭露一台伺服器的完整能力面（含 `create_refund` 這類金流動詞），不是公開資訊。
     """
@@ -98,33 +105,33 @@ def test_unprivileged_identity_gets_403(_unprivileged_client, monkeypatch, tmp_p
     assert resp.status_code == 403
 
 
-def test_privileged_identity_gets_200(auth_client, monkeypatch, tmp_path):
-    """陽性對照：Owner 拿得到——防「全擋式假綠」。"""
+def test_privileged_identity_gets_200(admin_client, monkeypatch, tmp_path):
+    """陽性對照：管理員拿得到——防「全擋式假綠」。"""
     _install_manager(monkeypatch, tmp_path, session=_FakeSession(), policy={})
-    assert auth_client.get("/v1/mcp/stripe/tools").status_code == 200
+    assert admin_client.get("/v1/mcp/stripe/tools").status_code == 200
 
 
 # ── 未知伺服器 ────────────────────────────────────────────────────────────
 
 
-def test_unknown_server_returns_422_not_500_nor_empty_200(auth_client, monkeypatch, tmp_path):
+def test_unknown_server_returns_422_not_500_nor_empty_200(admin_client, monkeypatch, tmp_path):
     """打錯名字要說「找不到」，不能靜默回一份空清單讓人以為伺服器壞了。"""
     _install_manager(monkeypatch, tmp_path, session=_FakeSession(), policy={})
-    resp = auth_client.get("/v1/mcp/no-such-server/tools")
+    resp = admin_client.get("/v1/mcp/no-such-server/tools")
     assert resp.status_code == 422
 
 
-def test_disabled_server_is_also_unknown(auth_client, monkeypatch, tmp_path):
+def test_disabled_server_is_also_unknown(admin_client, monkeypatch, tmp_path):
     """`enabled:false` 者不進 runtime registry（ADR-0188）→ 對本端點等同不存在。"""
     _install_manager(monkeypatch, tmp_path, session=_FakeSession(), policy={"enabled": False})
-    assert auth_client.get("/v1/mcp/stripe/tools").status_code == 422
+    assert admin_client.get("/v1/mcp/stripe/tools").status_code == 422
 
 
 # ── 未連線 ────────────────────────────────────────────────────────────────
 
 
 def test_not_connected_returns_200_with_empty_tools_but_keeps_policy(
-    auth_client, monkeypatch, tmp_path
+    admin_client, monkeypatch, tmp_path
 ):
     """未連線＝非錯誤：回 200＋空 tools，但政策欄位必須原樣回傳。
 
@@ -133,7 +140,7 @@ def test_not_connected_returns_200_with_empty_tools_but_keeps_policy(
     _install_manager(
         monkeypatch, tmp_path, session=None, policy={"disabled_tools": ["create_refund"]}
     )
-    resp = auth_client.get("/v1/mcp/stripe/tools")
+    resp = admin_client.get("/v1/mcp/stripe/tools")
     assert resp.status_code == 200
     body = resp.json()
     assert body["tools"] == []
@@ -144,7 +151,7 @@ def test_not_connected_returns_200_with_empty_tools_but_keeps_policy(
 # ── 未過濾的完整工具面（本端點存在的理由）────────────────────────────────
 
 
-def test_response_is_unfiltered_and_marks_disabled_tools(auth_client, monkeypatch, tmp_path):
+def test_response_is_unfiltered_and_marks_disabled_tools(admin_client, monkeypatch, tmp_path):
     """被關掉的工具**仍在清單裡**，只是 `enabled=false`。
 
     若改用廣告面的 `get_all_tools`，`create_refund` 會整筆消失 → 使用者取消勾選後就再也
@@ -153,7 +160,7 @@ def test_response_is_unfiltered_and_marks_disabled_tools(auth_client, monkeypatc
     _install_manager(
         monkeypatch, tmp_path, session=_FakeSession(), policy={"disabled_tools": ["create_refund"]}
     )
-    body = auth_client.get("/v1/mcp/stripe/tools").json()
+    body = admin_client.get("/v1/mcp/stripe/tools").json()
 
     by_name = {t["name"]: t for t in body["tools"]}
     assert set(by_name) == set(_TOOLS), "清單必須是全集，不得依政策濾除"
@@ -162,7 +169,7 @@ def test_response_is_unfiltered_and_marks_disabled_tools(auth_client, monkeypatc
     assert by_name["create_refund"]["description"] == "desc-create_refund"
 
 
-def test_allowlist_marks_unlisted_tools_disabled(auth_client, monkeypatch, tmp_path):
+def test_allowlist_marks_unlisted_tools_disabled(admin_client, monkeypatch, tmp_path):
     """白名單形態同理：未列名者 `enabled=false`，但仍在清單中。"""
     _install_manager(
         monkeypatch,
@@ -170,7 +177,7 @@ def test_allowlist_marks_unlisted_tools_disabled(auth_client, monkeypatch, tmp_p
         session=_FakeSession(),
         policy={"enabled_tools": ["list_customers"]},
     )
-    body = auth_client.get("/v1/mcp/stripe/tools").json()
+    body = admin_client.get("/v1/mcp/stripe/tools").json()
 
     by_name = {t["name"]: t for t in body["tools"]}
     assert set(by_name) == set(_TOOLS)
@@ -179,10 +186,10 @@ def test_allowlist_marks_unlisted_tools_disabled(auth_client, monkeypatch, tmp_p
     assert body["enabled_tools"] == ["list_customers"]
 
 
-def test_unset_policy_marks_everything_enabled(auth_client, monkeypatch, tmp_path):
+def test_unset_policy_marks_everything_enabled(admin_client, monkeypatch, tmp_path):
     """未設政策＝全開（`enabled_tools` 為 null，不是空陣列）。"""
     _install_manager(monkeypatch, tmp_path, session=_FakeSession(), policy={})
-    body = auth_client.get("/v1/mcp/stripe/tools").json()
+    body = admin_client.get("/v1/mcp/stripe/tools").json()
     assert body["enabled_tools"] is None
     assert all(t["enabled"] for t in body["tools"])
 
@@ -190,7 +197,7 @@ def test_unset_policy_marks_everything_enabled(auth_client, monkeypatch, tmp_pat
 # ── 例外吞噬的邊界 ────────────────────────────────────────────────────────
 
 
-def test_list_failure_degrades_to_empty_not_500(auth_client, monkeypatch, tmp_path):
+def test_list_failure_degrades_to_empty_not_500(admin_client, monkeypatch, tmp_path):
     """列工具失敗（連線半死）→ 200＋空清單，不得退化成靜默 500；政策欄位仍須回傳。"""
     _install_manager(
         monkeypatch,
@@ -198,7 +205,7 @@ def test_list_failure_degrades_to_empty_not_500(auth_client, monkeypatch, tmp_pa
         session=_ExplodingSession(),
         policy={"disabled_tools": ["create_refund"]},
     )
-    resp = auth_client.get("/v1/mcp/stripe/tools")
+    resp = admin_client.get("/v1/mcp/stripe/tools")
     assert resp.status_code == 200
     assert resp.json()["tools"] == []
     assert resp.json()["disabled_tools"] == ["create_refund"]

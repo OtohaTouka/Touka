@@ -503,7 +503,7 @@ test("模型失敗之後重新整理：不用按恢復，失敗標示還在，�
   expect(await savedUserTexts(id)).toContain("失敗之後的下一則");
 });
 
-test("模型失敗前另一個裝置先改過這段對話：照舊提示，失敗那則不硬存", async ({ page }, info) => {
+test("模型失敗前另一個裝置先改過名字：失敗那則接在新名字上存下來，不用核對", async ({ page }, info) => {
   // 只扣這一則（看內容，不數第幾次）：別條留下的代理人多呼叫一次模型時，才不會扣錯
   await sendMessage(page, `${MODEL_HOLD_REQUEST} ${MODEL_400_REQUEST}`);
   await modelHolding();
@@ -512,10 +512,35 @@ test("模型失敗前另一個裝置先改過這段對話：照舊提示，失�
   await releaseModel();
 
   await expectLastReplyMarkedFailed(page);
-  await expect(page.getByRole("button", { name: "重新核對保存結果" })).toBeVisible();
+  await expect
+    .poll(async () => (await savedMessages(adminToken, id)).some((message) => message.generationFailed))
+    .toBe(true);
+  await turnEnded(page);
+  await expectNoSaveNotice(page);
   await shot(page, info, "failed-after-other-device");
-  expect((await savedMessages(adminToken, id)).some((message) => message.generationFailed)).toBe(false);
   expect((await savedSnapshot(adminToken, id)).session.title).toBe("另一個裝置改過名");
+});
+
+test("模型失敗時分頁已經關了：後端照樣存下失敗那則", async ({ page, context }, info) => {
+  // 只扣這一則（看內容）；放行後假模型照最新那段回 400。分頁不在，失敗那則由後端存（ADR-0364）
+  await sendMessage(page, `${MODEL_HOLD_REQUEST} ${MODEL_400_REQUEST}`);
+  await modelHolding();
+  const id = await latestSessionId(adminToken);
+  await page.close();
+  await releaseModel();
+
+  await expect
+    .poll(async () => (await savedMessages(adminToken, id)).some((message) => message.generationFailed))
+    .toBe(true);
+  expect(JSON.stringify(await savedMessages(adminToken, id))).not.toContain("bad request"); // 廠商原文不存檔
+  const title = (await savedSnapshot(adminToken, id)).session.title;
+
+  const next = await context.newPage();
+  await openChat(next);
+  await clickChatInList(next, title);
+  await expectLastReplyMarkedFailed(next);
+  await expectNoSaveNotice(next);
+  await shot(next, info, "failed-reply-saved-by-backend");
 });
 
 // e2e-hooks-flake：輸入框比模型清單先出現；清單還沒回來就送，不送出、說清楚在等清單，文字留著。

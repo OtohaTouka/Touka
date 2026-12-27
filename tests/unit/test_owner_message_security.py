@@ -101,7 +101,7 @@ def _calls(name: str, *, imports: bool = True) -> set[str]:
 
 def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
     """守衛：狀態只在算紀錄的地方建立；寫紀錄只從開始一輪進來；清空只從還原失效進來."""
-    assert len(fields(SentState)) == 11
+    assert len(fields(SentState)) == 13
     assert _calls("SentState", imports=False) == {"utils/sent_messages_db.py"}
     # 開始一輪的入口。多了新的要先決定：主人的話寫送出紀錄，還是經 human_voice 留記號（ADR-0357）
     # SNS 是外人、計分卡與心跳不是人說話；網頁與其他路徑都走 proxy_service 的共同入口
@@ -120,8 +120,11 @@ def test_only_the_turn_admission_creates_a_state_or_a_record() -> None:
         "services/approval_service.py", "tools/builtin/evolution.py",
         "tools/builtin/interaction.py", "tools/builtin/system.py", "tools/terminal.py",
     }  # fmt: skip
-    # 審查員看到的話只有一個來源：開始那一輪時存下的對話
-    assert _calls("chat_intent_attended") == {"utils/sent_messages_db.py"}
+    # 審查員看到的話只有一個來源：開始那一輪時存下的對話。一輪內整理（ADR-0369）只借同一套挑選規則，
+    # 挑出來的只放進送給模型的那一份，不進審查員（test_in_turn_compaction 釘住審查員不碰 compactor）
+    assert _calls("chat_intent_attended") == {
+        "services/compactor.py", "utils/sent_messages_db.py",
+    }  # fmt: skip
     assert _calls("record_turn") == {"utils/async_db.py"}
     assert _calls("forget_all") == {"utils/async_db.py"}
     source = (_SRC / "utils" / "async_db.py").read_text(encoding="utf-8")

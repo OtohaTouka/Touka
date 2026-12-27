@@ -100,11 +100,11 @@ def test_identity_post_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_identity_get_owner_passes_auth():
-    c = _as_owner()
+def test_identity_get_admin_passes_auth():
+    c = _as_admin()
     resp = c.get("/identity")
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code not in (401, 403), f"Admin must pass, got {resp.status_code}"
 
 
 # ---------------------------------------------------------------------------
@@ -197,11 +197,11 @@ def test_autonomy_post_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_autonomy_get_owner_passes_auth():
-    c = _as_owner()
+def test_autonomy_get_admin_passes_auth():
+    c = _as_admin()
     resp = c.get("/autonomy")
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code not in (401, 403), f"Admin must pass, got {resp.status_code}"
 
 
 # ---------------------------------------------------------------------------
@@ -229,11 +229,11 @@ def test_skills_delete_requires_auth():
     assert resp.status_code in (401, 403), f"Got {resp.status_code}"
 
 
-def test_skills_list_owner_passes_auth():
-    c = _as_owner()
+def test_skills_list_admin_passes_auth():
+    c = _as_admin()
     resp = c.get("/skills/list")
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code not in (401, 403), f"Admin must pass, got {resp.status_code}"
 
 
 # ---------------------------------------------------------------------------

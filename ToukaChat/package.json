@@ -42,7 +42,7 @@
     "guard:eventSource": "npx tsx scripts/guard_eventSource.ts",
     "guard:console": "npx tsx scripts/guard_console.ts",
     "guard:orphaned-tests": "npx tsx scripts/guard_orphaned_tests.ts",
-    "guard:typecheck": "npx tsc --project tsconfig.guard.json --noEmit",
+    "guard:typecheck": "npx tsc --project tsconfig.guard.json --noEmit && npx tsc --noEmit",
     "guard:prune": "node --import ./scripts/knip-no-cache.mjs ./node_modules/knip/bin/knip.js --no-gitignore --reporter compact",
     "guard:i18n": "npx tsx scripts/guard_i18n.ts",
     "guard:audit": "npm audit --audit-level=high --omit=dev",

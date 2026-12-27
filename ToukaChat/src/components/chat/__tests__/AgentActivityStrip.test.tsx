@@ -62,6 +62,36 @@ describe('AgentActivityStrip', () => {
     expect(chips).toEqual(['工具輪 2/5', '本回合 1,200 tok · $0.0036', '審查員 $0.0012']);
   });
 
+  it('整輪合計排在最後，有上限就一起寫；關掉上限只寫金額；不到一分錢不寫成 0（ADR-0372）', () => {
+    const chips = (progress: ProgressMap) => {
+      const { container, unmount } = render(<AgentActivityStrip progress={progress} />);
+      const texts = Array.from(container.querySelectorAll('span')).map(chip => chip.textContent);
+      unmount();
+      return texts;
+    };
+    expect(chips({
+      turn_spend: { kind: 'turn_spend', cost: 0.42, cap: 5, estimated: false },
+      review_usage: { kind: 'review_usage', cost: 0.0012 },
+      token_usage: { kind: 'token_usage', total: 1200, cost: 0.0036 },
+    })).toEqual(['本回合 1,200 tok · $0.0036', '審查員 $0.0012', '本輪合計 $0.42／$5.00']);
+    expect(chips({ turn_spend: { kind: 'turn_spend', cost: 1.5, cap: null } })).toEqual(['本輪合計 $1.50']);
+    expect(chips({ turn_spend: { kind: 'turn_spend', cost: 0.0000184, cap: 0.00001 } })).toEqual(['本輪合計 $0.000018／$0.00001']);
+  });
+
+  it.each([
+    ['running', '正在整理較早的對話…'],
+    ['done', '已整理較早的對話'],
+    ['failed', '沒能整理較早的對話，這一輪照常繼續'],
+  ])('一輪內整理較早的對話：%s（ADR-0369）', (state, text) => {
+    render(<AgentActivityStrip progress={{ compaction: { kind: 'compaction', state } }} />);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it.each([['running', 0], ['done', 1]])('這一輪已經停了：整理狀態是 %s 時畫幾顆', (state, count) => {
+    render(<AgentActivityStrip ended progress={{ compaction: { kind: 'compaction', state } }} />);
+    expect(screen.queryAllByText(/整理.*較早的對話/)).toHaveLength(count);
+  });
+
   it('只有審查員的花費（本回合的還沒到）也照樣顯示', () => {
     render(<AgentActivityStrip progress={{ review_usage: { kind: 'review_usage', total: 10, cost: 0.0001 } }} />);
     expect(screen.getByText('審查員 $0.0001')).toBeInTheDocument();

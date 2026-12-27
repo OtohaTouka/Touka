@@ -3,7 +3,7 @@
 Covers the P1-A backend-security trio surfaced by the settings UX review:
   - S2: path-traversal hardening on POST /system/restore/run (filename param)
   - S3: CSRF Origin guard on POST /system/restore/run and POST /system/backup/run
-  - S4: SNS bots role tightened to {Owner, admin} (Debugger removed)
+  - S4: SNS bots role is admin only (Debugger removed; souls removed by ADR-0377)
 
 ⚠️ The restore endpoint schedules a BackgroundTask that runs `os._exit(0)`.
 In Starlette's TestClient background tasks execute synchronously after the
@@ -135,12 +135,18 @@ def test_delete_blocks_path_traversal():
     assert resp.json().get("status") != "deleted"
 
 
+def _client_download(email):
+    """下載要管理員身分，也要登入的本人與他的密碼。"""
+    _override(ADMIN)
+    return _client_pw(email)
+
+
 def test_download_rejects_untrusted_origin():
     """ADR-0108：加密下載端點同受 CSRF Origin 守衛保護。"""
-    c = _client(ADMIN)
+    c = _client_download("dl_origin@touka.io")
     resp = c.post(
         "/system/backups/whatever.zip/download",
-        json={"passphrase": "pass-phrase-123"},
+        json={"passphrase": "pass-phrase-123", "current_password": _RESTORE_PW},
         headers=_EVIL_ORIGIN,
     )
     _clear()
@@ -149,9 +155,10 @@ def test_download_rejects_untrusted_origin():
 
 def test_download_blocks_path_traversal():
     """加密下載的 filename 同樣不得逃出 backups/（404）。"""
-    c = _client(ADMIN)
+    c = _client_download("dl_trav@touka.io")
     resp = c.post(
-        "/system/backups/..%2f..%2fevil.zip/download", json={"passphrase": "pass-phrase-123"}
+        "/system/backups/..%2f..%2fevil.zip/download",
+        json={"passphrase": "pass-phrase-123", "current_password": _RESTORE_PW},
     )
     _clear()
     assert resp.status_code == 404, f"traversal must be blocked, got {resp.status_code}"
@@ -177,7 +184,7 @@ def test_restore_no_origin_passes_csrf_then_404_on_missing():
 
 
 # ---------------------------------------------------------------------------
-# S4 — SNS bots role tightened to {Owner, admin} (Debugger removed)
+# S4 — SNS bots role is admin only (Debugger removed; souls removed by ADR-0377)
 # ---------------------------------------------------------------------------
 
 def test_bots_post_debugger_forbidden():
@@ -201,11 +208,11 @@ def test_bots_post_admin_passes():
     assert resp.status_code not in (401, 403), f"admin must pass, got {resp.status_code}"
 
 
-def test_bots_post_owner_passes():
+def test_bots_post_owner_forbidden():
     c = _client(OWNER)
     resp = c.post("/bots", json={"discord": [], "telegram": []})
     _clear()
-    assert resp.status_code not in (401, 403), f"Owner must pass, got {resp.status_code}"
+    assert resp.status_code == 403, f"a soul must be forbidden, got {resp.status_code}"
 
 
 def test_bots_post_normal_forbidden():

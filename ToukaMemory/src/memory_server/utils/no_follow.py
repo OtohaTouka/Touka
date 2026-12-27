@@ -273,9 +273,11 @@ def open_no_follow(
     return fd
 
 
-def _require_regular(fd: int, path: Path | str) -> None:
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
+def _require_regular(fd: int, path: Path | str) -> os.stat_result:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
         raise IsADirectoryError(errno.EISDIR, "Not a regular file", str(path))
+    return info
 
 
 def read_text_no_follow(path: Path | str, encoding: str = "utf-8", errors: str = "strict") -> str:
@@ -290,8 +292,10 @@ def read_bytes_no_follow(path: Path | str, size: int = -1) -> bytes:
     """讀二進位檔（``size`` 給了就只讀開頭這麼多）；路上有連結就拒絕。"""
     fd = open_no_follow(path, os.O_RDONLY | _NONBLOCK)
     with os.fdopen(fd, "rb") as f:
-        _require_regular(f.fileno(), path)
-        return f.read(size)
+        # 一次要多少就開多大的緩衝區：照檔案大小要，中途變長才再讀剩下的
+        want = min(size, _require_regular(f.fileno(), path).st_size + 1)
+        data = f.read(want)
+        return data + f.read(size - want) if len(data) == want < size else data
 
 
 def open_read_no_follow(path: Path | str) -> tuple[IO[bytes], os.stat_result]:
@@ -412,25 +416,36 @@ def move_entry_no_follow(
 
 
 def write_text_no_follow(
-    path: Path | str, text: str, encoding: str = "utf-8", *, append: bool = False
+    path: Path | str,
+    text: str,
+    encoding: str = "utf-8",
+    *,
+    append: bool = False,
+    newline: str | None = None,
 ) -> None:
-    """就地寫入或追加文字（需要時建上層資料夾）；路上有連結就拒絕，不截斷任何檔案。"""
+    """就地寫入或追加文字（需要時建上層資料夾）；路上有連結就拒絕，不截斷任何檔案。
+
+    ``newline`` 同 ``open``：給空字串時照原文寫，不給時 Windows 會把 LF 寫成 CRLF。
+    """
     flags = os.O_WRONLY | os.O_CREAT | _NONBLOCK | (os.O_APPEND if append else 0)
     fd = open_no_follow(path, flags, make_parents=True)
-    with os.fdopen(fd, "a" if append else "w", encoding=encoding) as f:
+    with os.fdopen(fd, "a" if append else "w", encoding=encoding, newline=newline) as f:
         _require_regular(f.fileno(), path)
         if not append:
             f.truncate(0)
         f.write(text)
 
 
-def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8") -> None:
+def replace_text_no_follow(
+    path: Path | str, text: str, encoding: str = "utf-8", *, newline: str | None = None
+) -> None:
     """原子寫入：同資料夾的暫存檔寫完、fsync 後改名蓋過去；路上有連結就拒絕。
 
-    和 ``ResourceManager.write_file_text`` 一樣，寫出的檔案權限是 0600。
+    和 ``ResourceManager.write_file_text`` 一樣，寫出的檔案權限是 0600。``newline`` 見
+    ``write_text_no_follow``。
     """
     p = Path(path)
-    tmp_name = f".{p.name}.{secrets.token_hex(6)}.tmp"
+    tmp_name = f".{secrets.token_hex(12)}.tmp"  # 不帶原檔名：加長之後會超過檔名的上限
     if _POSIX_DIR_FD:
         tmp = p.parent / tmp_name
         parent = _open_parent(p, make_parents=True)
@@ -445,7 +460,7 @@ def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8")
             except OSError as exc:
                 raise _with_paths(exc, tmp) from None
             try:
-                _write_synced(fd, text, encoding)
+                _write_synced(fd, text, encoding, newline)
                 os.replace(tmp_name, p.name, src_dir_fd=parent, dst_dir_fd=parent)
             except BaseException as exc:
                 with contextlib.suppress(OSError):
@@ -462,7 +477,7 @@ def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8")
     # 暫存檔開檔前後都查：開在連結另一端時寫入內容前就擋下
     fd = open_no_follow(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        _write_synced(fd, text, encoding)
+        _write_synced(fd, text, encoding, newline)
         ensure_no_links(p)
         tmp.replace(p)
     except BaseException:
@@ -471,8 +486,8 @@ def replace_text_no_follow(path: Path | str, text: str, encoding: str = "utf-8")
         raise
 
 
-def _write_synced(fd: int, text: str, encoding: str) -> None:
-    with os.fdopen(fd, "w", encoding=encoding) as f:
+def _write_synced(fd: int, text: str, encoding: str, newline: str | None) -> None:
+    with os.fdopen(fd, "w", encoding=encoding, newline=newline) as f:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
@@ -1081,6 +1096,11 @@ def walk_pruned(
 
 # 列檔案時預設不顯示的名稱（任何深度）
 LIST_HIDDEN = frozenset({".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache"})
+MAX_LIST_ENTRIES = 5000  # 一次最多列幾項（ADR-0363 2026-12-23 修訂）
+LIST_CUT_NOTE = (
+    "... (stopped after {limit} entries; every level that ends with ... may have more. "
+    "List a subfolder, use a smaller depth, or use find.)"
+)
 
 
 def render_tree(
@@ -1104,7 +1124,8 @@ def render_tree(
             return [f"{prefix}... (max depth {max_depth} reached)"]
         if parts in unreadable:
             return [f"{prefix}└── [Permission Denied]"]
-        items = sorted(children.get(parts, []), key=lambda item: os.path.normcase(item[0]))
+        items = sorted(children.get(parts, []),
+                       key=lambda item: (item[0] == "...", os.path.normcase(item[0])))
         lines: list[str] = []
         for i, (name, kind) in enumerate(items):
             last = i == len(items) - 1
@@ -1124,6 +1145,26 @@ def render_tree(
     return build((), 1, "")
 
 
+def list_tree(
+    walk: Iterator[WalkEntry], report: WalkReport, hidden: frozenset[str], max_depth: int
+) -> list[str]:
+    """走訪並排成樹狀文字，最多 ``MAX_LIST_ENTRIES`` 項；還有的話停下來.
+
+    資料夾排在同一層的檔案後面才走到，所以停的那一層和上面每一層都可能沒列完，最後都標 ``...``。
+    """
+    entries: list[WalkEntry] = []
+    cut = False
+    with contextlib.closing(walk):
+        for entry in walk if max_depth >= 1 else ():
+            if cut := len(entries) == MAX_LIST_ENTRIES:
+                entries += [WalkEntry((*entry.parts[:level], "..."), "other", entry.info)
+                            for level in range(len(entry.parts))]
+                break
+            entries.append(entry)
+    lines = render_tree(entries, report, hidden, max_depth)
+    return [*lines, LIST_CUT_NOTE.format(limit=MAX_LIST_ENTRIES)] if cut else lines
+
+
 def tree_lines(root: Path, max_depth: int, hidden: frozenset[str]) -> list[str]:
     """``root`` 底下的樹狀文字（專案的列檔案，ADR-0332）：同 ``walk_pruned``，連結只列名稱.
 
@@ -1134,8 +1175,7 @@ def tree_lines(root: Path, max_depth: int, hidden: frozenset[str]) -> list[str]:
         root, current_roots(), report, skip_dir=lambda parts: parts[-1] in hidden,
         show_links=True, list_depth=max_depth,
     )
-    entries = list(walk) if max_depth >= 1 else []
-    return render_tree(entries, report, hidden, max_depth)
+    return list_tree(walk, report, hidden, max_depth)
 
 
 def walk_open_pruned(
@@ -1239,8 +1279,8 @@ def rglob_match(rel: str, pattern: str) -> bool:
 
 def iter_regular_files(
     root: Path, exclude_names: frozenset[str] = frozenset()
-) -> Iterator[tuple[str, Path]]:
-    """遞迴列出 ``root`` 底下的一般檔案（相對 POSIX 路徑, 路徑），同層依名稱排序。
+) -> Iterator[tuple[str, int]]:
+    """遞迴列出 ``root`` 底下的一般檔案（相對 POSIX 路徑, 位元組數），同層依名稱排序。
 
     建在 ``walk_pruned`` 上：不進入、也不列出 symlink 與 junction，讀不到的資料夾（含根）不進入，
     代理人資料夾剪掉；``exclude_names`` 依資料夾名稱在任何深度剪除。根或上層是連結照樣拒絕。
@@ -1251,7 +1291,7 @@ def iter_regular_files(
     try:
         for entry in walk:
             if entry.kind == "file":
-                yield "/".join(entry.parts), root.joinpath(*entry.parts)
+                yield "/".join(entry.parts), entry.info.st_size
     except LinkRefusedError:
         raise
     except OSError:

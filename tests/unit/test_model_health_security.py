@@ -16,12 +16,12 @@ from src.main import app
 from src.models.identity import AgentIdentity
 from src.services.identity_router import get_verified_identity
 
-OWNER = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner", capabilities=[])
+ADMIN = AgentIdentity.for_role(agent_id="AdminUser", role="admin", is_human=True)
 FAKE_GEMINI_KEY = "sk-fake-gemini-SECRET-9f8e7d"
 
 
 def _client() -> TestClient:
-    app.dependency_overrides[get_verified_identity] = lambda: OWNER
+    app.dependency_overrides[get_verified_identity] = lambda: ADMIN
     return TestClient(app, raise_server_exceptions=False)
 
 

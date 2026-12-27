@@ -38,9 +38,11 @@ from src.sandbox_kernel.spec import (
 )
 from src.services.isolation.executor_session import (
     IO_MODES,
+    LONG_MAX_SECONDS,
     MAX_SECONDS,
     MCP_KIND,
     PROJECT_KIND,
+    seconds_limit,
 )
 from src.services.isolation.profiles import (
     EXECUTOR_KINDS,
@@ -326,20 +328,23 @@ def launcher_spec(
 
 
 def executor_max_seconds(local_timeout: float | None) -> int:
-    """執行器 START 的 ``max_seconds``：本機逾時＋30 秒，1～900；沒有本機逾時就用上限."""
+    """執行器 START 的 ``max_seconds``：本機逾時＋30 秒；沒有本機逾時就用 900.
+
+    這裡只夾在最長的 ``LONG_MAX_SECONDS``；各 kind 自己的上限在 ``_start_seconds``（ADR-0363）。
+    """
     if local_timeout is None:
         return MAX_SECONDS
-    return max(1, min(MAX_SECONDS, math.ceil(local_timeout) + EXECUTOR_GRACE_SECONDS))
+    return max(1, min(LONG_MAX_SECONDS, math.ceil(local_timeout) + EXECUTOR_GRACE_SECONDS))
 
 
-def _start_seconds(kind: str, requested: int | None) -> int:
-    """START 的 ``max_seconds``：有給就夾在 1～900；沒給時 kind ``mcp`` 是 0，其他用上限.
+def _start_seconds(kind: str, io: str, requested: int | None) -> int:
+    """START 的 ``max_seconds``：有給就夾在這個 kind 的上限；沒給時 kind ``mcp`` 是 0，其他 900.
 
     0 是常駐 MCP 伺服器的「沒有時限」，伺服器只准它配 stdio。
     """
     if not requested:
         return 0 if kind == MCP_KIND else MAX_SECONDS
-    return max(1, min(MAX_SECONDS, requested))
+    return max(1, min(seconds_limit(kind, io), requested))
 
 
 def executor_env(env: Mapping[str, str], profile: SandboxProfile) -> dict[str, str]:
@@ -509,7 +514,7 @@ class ExecutorRunner:
             "kind": kind,
             "owner": profile.owner,
             "io": request.io,
-            "max_seconds": _start_seconds(kind, request.max_seconds),
+            "max_seconds": _start_seconds(kind, request.io, request.max_seconds),
         }
         text = json.dumps(start, ensure_ascii=False, separators=(",", ":"))
         if len(text.encode("utf-8")) > MAX_START_BYTES:

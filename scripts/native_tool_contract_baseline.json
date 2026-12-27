@@ -23,9 +23,12 @@
         "update_my_soul": "Name(id='update_my_soul', ctx=Load())",
         "agent_control": "Name(id='agent_control', ctx=Load())",
         "research": "Name(id='research', ctx=Load())",
+        "web_fetch": "Name(id='web_fetch', ctx=Load())",
         "ask_user": "Name(id='ask_user', ctx=Load())",
         "cite_owner_message": "Name(id='cite_owner_message', ctx=Load())",
+        "read_subagent_output": "Name(id='read_subagent_output', ctx=Load())",
         "local_files": "Name(id='local_files', ctx=Load())",
+        "local_terminal": "Name(id='local_terminal', ctx=Load())",
         "dev_channel": "Name(id='dev_channel', ctx=Load())",
         "vault_tools": "Name(id='vault_tools', ctx=Load())",
         "project_tools": "Name(id='project_tools', ctx=Load())",
@@ -53,8 +56,7 @@
         "request_mcp_creation": "Name(id='request_mcp_creation', ctx=Load())",
         "create_skill": "Name(id='create_skill', ctx=Load())",
         "create_mcp": "Name(id='create_mcp', ctx=Load())",
-        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())",
-        "read_subagent_output": "Name(id='read_subagent_output', ctx=Load())"
+        "scaffold_mcp": "Name(id='scaffold_mcp', ctx=Load())"
       },
       "imports": [
         "ImportFrom(module='types', names=[alias(name='MappingProxyType')], level=0)",
@@ -78,6 +80,7 @@
         "ImportFrom(module='git_write_tool', names=[alias(name='git_write', asname='git_write')], level=1)",
         "ImportFrom(module='interaction', names=[alias(name='ask_user', asname='ask_user')], level=1)",
         "ImportFrom(module='local_helper', names=[alias(name='local_files', asname='local_files')], level=1)",
+        "ImportFrom(module='local_terminal', names=[alias(name='local_terminal', asname='local_terminal')], level=1)",
         "ImportFrom(module='memory', names=[alias(name='memory_tools', asname='memory_tools')], level=1)",
         "ImportFrom(module='research', names=[alias(name='research', asname='research')], level=1)",
         "ImportFrom(module='schemas', names=[alias(name='UPDATE_MY_SOUL_SCHEMA', asname='UPDATE_MY_SOUL_SCHEMA')], level=1)",
@@ -89,7 +92,8 @@
         "ImportFrom(module='system', names=[alias(name='edit_soul', asname='edit_soul')], level=1)",
         "ImportFrom(module='system', names=[alias(name='request_skill_install', asname='request_skill_install')], level=1)",
         "ImportFrom(module='system', names=[alias(name='search_skill_market', asname='search_skill_market')], level=1)",
-        "ImportFrom(module='system', names=[alias(name='update_my_soul', asname='update_my_soul')], level=1)"
+        "ImportFrom(module='system', names=[alias(name='update_my_soul', asname='update_my_soul')], level=1)",
+        "ImportFrom(module='web_fetch', names=[alias(name='web_fetch', asname='web_fetch')], level=1)"
       ]
     },
     "ToukaMemory/src/memory_server/tools/__init__.py": {
@@ -104,7 +108,7 @@
         "ImportFrom(module='typing', names=[alias(name='TYPE_CHECKING'), alias(name='Any')], level=0)",
         "ImportFrom(module='memory_server.config_utils', names=[alias(name='get_resource_proxy')], level=0)",
         "ImportFrom(module='memory_server.services.personal_catalog', names=[alias(name='run_vault_action')], level=0)",
-        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_write'), alias(name='drive_target')], level=0)",
+        "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='IN_PLACE'), alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_insert'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_undo'), alias(name='core_write'), alias(name='drive_target')], level=0)",
         "ImportFrom(module='memory_server.tools.diag', names=[alias(name='manage_duplicate_memories'), alias(name='memory_diagnostics'), alias(name='reindex_memories')], level=0)",
         "ImportFrom(module='memory_server.tools.legacy_vault', names=[alias(name='search_conversations')], level=0)",
         "ImportFrom(module='memory_server.tools.recall', names=[alias(name='random_recall')], level=0)",
@@ -159,7 +163,9 @@
     "verify_mcp_locally": "legacy",
     "write": "existing_public",
     "write_mcp_implementation": "legacy",
-    "read_subagent_output": "typed"
+    "read_subagent_output": "typed",
+    "web_fetch": "typed",
+    "local_terminal": "typed"
   },
   "legacy_tools": [
     "bash",
@@ -861,6 +867,26 @@
       "parameters": true
     },
     {
+      "source": "ToukaProxy/src/tools/builtin/local_terminal.py",
+      "function": "local_terminal",
+      "models": [
+        "LocalRunInput",
+        "LocalResultInput",
+        "LocalStopInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
       "source": "ToukaProxy/src/tools/builtin/dev_channel_tool.py",
       "function": "dev_channel",
       "models": [
@@ -943,6 +969,24 @@
       "function": "read_subagent_output",
       "models": [
         "ReadSubagentOutputInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaProxy/src/tools/builtin/web_fetch.py",
+      "function": "web_fetch",
+      "models": [
+        "WebFetchInput"
       ],
       "aliases": {},
       "trusted": [
@@ -2183,6 +2227,10 @@
           ],
           [
             "kwargs",
+            "in_place"
+          ],
+          [
+            "kwargs",
             "manager"
           ],
           [
@@ -2272,16 +2320,6 @@
         "reads": [],
         "dynamic": []
       },
-      "_read": {
-        "parameters": [
-          "target",
-          "resource_proxy",
-          "errors"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_write": {
         "parameters": [
           "target",
@@ -2310,7 +2348,10 @@
           "offset",
           "limit",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "journal",
+          "images",
+          "in_place"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2323,7 +2364,9 @@
           "content",
           "mode",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "journal",
+          "create_only"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2336,7 +2379,9 @@
           "old_str",
           "new_str",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "replace_all",
+          "journal"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2347,7 +2392,8 @@
           "path",
           "root_bound",
           "resource_proxy",
-          "root_is_real"
+          "root_is_real",
+          "journal"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2372,7 +2418,10 @@
           "root_bound",
           "resource_proxy",
           "exclude",
-          "root_is_real"
+          "root_is_real",
+          "path",
+          "limit",
+          "offset"
         ],
         "kwargs": "_kwargs",
         "reads": [],
@@ -2384,9 +2433,277 @@
           "root_bound",
           "resource_proxy",
           "exclude",
-          "root_is_real"
+          "root_is_real",
+          "path"
+        ],
+        "kwargs": "options",
+        "reads": [],
+        "dynamic": []
+      },
+      "_read_bytes": {
+        "parameters": [
+          "target",
+          "resource_proxy",
+          "size"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_missing_file": {
+        "parameters": [
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_refuse_stale": {
+        "parameters": [
+          "log",
+          "target",
+          "raw",
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_addition": {
+        "parameters": [
+          "path",
+          "before",
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_replacement": {
+        "parameters": [
+          "before",
+          "content"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_change_file": {
+        "parameters": [
+          "path",
+          "target",
+          "resource_proxy",
+          "journal",
+          "change"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_line_of": {
+        "parameters": [
+          "text",
+          "index"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_match_lines": {
+        "parameters": [
+          "text",
+          "old"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_replaced": {
+        "parameters": [
+          "path",
+          "text",
+          "old_str",
+          "new_str",
+          "everywhere"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_inserted": {
+        "parameters": [
+          "text",
+          "line",
+          "addition"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "core_insert": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "line",
+          "text",
+          "resource_proxy",
+          "root_is_real",
+          "journal"
         ],
         "kwargs": "_kwargs",
+        "reads": [],
+        "dynamic": []
+      },
+      "core_undo": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "resource_proxy",
+          "root_is_real",
+          "journal"
+        ],
+        "kwargs": "_kwargs",
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.__init__": {
+        "parameters": [
+          "self",
+          "root_bound",
+          "path",
+          "skipped",
+          "resource_proxy",
+          "root_is_real"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea._prefix": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.files": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.read": {
+        "parameters": [
+          "self",
+          "rel",
+          "size"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_search": {
+        "parameters": [
+          "work"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_reason": {
+        "parameters": [
+          "error"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_explained": {
+        "parameters": [
+          "doing"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "path"
+          ]
+        ],
+        "dynamic": [
+          "Name(id='kwargs', ctx=Load())"
+        ]
+      },
+      "_SearchArea._is_missing": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea._file_size": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_listed": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "max_depth",
+          "resource_proxy",
+          "exclude",
+          "root_is_real"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shown": {
+        "parameters": [
+          "path",
+          "target",
+          "offset",
+          "limit",
+          "resource_proxy",
+          "images"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_read_whole": {
+        "parameters": [
+          "path",
+          "target",
+          "resource_proxy"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_queue": {
+        "parameters": [
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_place_in_turn": {
+        "parameters": [
+          "path",
+          "root_bound",
+          "root_is_real",
+          "resource_proxy"
+        ],
+        "kwargs": null,
         "reads": [],
         "dynamic": []
       }
@@ -2448,6 +2765,514 @@
         "dynamic": []
       }
     },
+    "ToukaMemory/src/memory_server/tools/file_journal.py": {
+      "JournalStore.clear": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.__init__": {
+        "parameters": [
+          "self",
+          "store",
+          "conversation"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal._key": {
+        "parameters": [
+          "self",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal._note_seen": {
+        "parameters": [
+          "self",
+          "target",
+          "version"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.saw": {
+        "parameters": [
+          "self",
+          "target",
+          "version"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.changed_elsewhere": {
+        "parameters": [
+          "self",
+          "target",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.wrote": {
+        "parameters": [
+          "self",
+          "target",
+          "before",
+          "after",
+          "whole"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.changed": {
+        "parameters": [
+          "self",
+          "target",
+          "raw",
+          "change"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.undoable": {
+        "parameters": [
+          "self",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.changed_since_edit": {
+        "parameters": [
+          "self",
+          "target",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.undone": {
+        "parameters": [
+          "self",
+          "target",
+          "before",
+          "after"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileJournal.forget": {
+        "parameters": [
+          "self",
+          "target"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "as_journal": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "digest": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaMemory/src/memory_server/tools/file_op_args.py": {
+      "FileOpError.__new__": {
+        "parameters": [
+          "cls",
+          "message",
+          "kind",
+          "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileOpRefusedError.__init__": {
+        "parameters": [
+          "self",
+          "message",
+          "kind",
+          "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "refuse": {
+        "parameters": [
+          "message",
+          "kind",
+          "hint"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "as_flag": {
+        "parameters": [
+          "value"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "whole_number": {
+        "parameters": [
+          "name",
+          "value",
+          "low",
+          "high"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaMemory/src/memory_server/tools/file_search.py": {
+      "Window.of": {
+        "parameters": [
+          "cls",
+          "limit",
+          "offset"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_check_pattern": {
+        "parameters": [
+          "pattern"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Matcher.__init__": {
+        "parameters": [
+          "self",
+          "query",
+          "is_regex",
+          "case_sensitive"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Matcher.find": {
+        "parameters": [
+          "self",
+          "line",
+          "seconds"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_hit_text": {
+        "parameters": [
+          "line",
+          "pos",
+          "keep_indent"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_context_text": {
+        "parameters": [
+          "line"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.wanted": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page._put": {
+        "parameters": [
+          "self",
+          "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.take": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.add_hits": {
+        "parameters": [
+          "self",
+          "rel",
+          "lines",
+          "hits"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.add_file": {
+        "parameters": [
+          "self",
+          "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Page.render": {
+        "parameters": [
+          "self",
+          "what",
+          "nothing",
+          "notes"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Skipped.notes": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep.of": {
+        "parameters": [
+          "cls",
+          "query",
+          "options"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "options",
+            "case_sensitive"
+          ],
+          [
+            "options",
+            "context"
+          ],
+          [
+            "options",
+            "glob"
+          ],
+          [
+            "options",
+            "limit"
+          ],
+          [
+            "options",
+            "offset"
+          ],
+          [
+            "options",
+            "regex"
+          ]
+        ],
+        "dynamic": []
+      },
+      "Grep._wants": {
+        "parameters": [
+          "self",
+          "rel"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep._lines": {
+        "parameters": [
+          "self",
+          "read",
+          "rel",
+          "size"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep._hits": {
+        "parameters": [
+          "self",
+          "rel",
+          "lines",
+          "wanted"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "Grep.run": {
+        "parameters": [
+          "self",
+          "files",
+          "read",
+          "stop"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "run_find": {
+        "parameters": [
+          "pattern",
+          "window",
+          "files",
+          "stop"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_expanded_chars": {
+        "parameters": [
+          "bare"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_while_allowed": {
+        "parameters": [
+          "files",
+          "stop",
+          "skipped"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaMemory/src/memory_server/tools/file_text.py": {
+      "is_binary": {
+        "parameters": [
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "refuse_binary": {
+        "parameters": [
+          "path",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.decode": {
+        "parameters": [
+          "cls",
+          "raw"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.shown": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.windows": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.mixed": {
+        "parameters": [
+          "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.fit": {
+        "parameters": [
+          "self",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.with_body": {
+        "parameters": [
+          "self",
+          "body"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "FileText.refuse_lossy": {
+        "parameters": [
+          "self",
+          "path"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "line_window": {
+        "parameters": [
+          "text",
+          "start",
+          "stop"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
     "ToukaMemory/src/memory_server/tools/legacy_vault.py": {
       "search_conversations": {
         "parameters": [
@@ -2491,6 +3316,28 @@
     "ToukaMemory/src/memory_server/tools/schemas.py": {},
     "ToukaProxy/src/tools/builtin/__init__.py": {},
     "ToukaProxy/src/tools/builtin/creation.py": {
+      "writes_system_settings": {
+        "parameters": [
+          "name",
+          "args"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "args",
+            "submit_for_deploy"
+          ]
+        ],
+        "dynamic": []
+      },
+      "system_tool_refusal": {
+        "parameters": [
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "_gate": {
         "parameters": [
           "identity"
@@ -2648,7 +3495,8 @@
     "ToukaProxy/src/tools/builtin/evolution.py": {
       "_evolution_refused": {
         "parameters": [
-          "reason"
+          "reason",
+          "note"
         ],
         "kwargs": null,
         "reads": [],
@@ -2717,7 +3565,9 @@
       "_isolation_unavailable": {
         "parameters": [
           "skill_id",
-          "reason"
+          "reason",
+          "note",
+          "hint"
         ],
         "kwargs": null,
         "reads": [],
@@ -2877,6 +3727,10 @@
           ],
           [
             "kwargs",
+            "_evolution_submitted"
+          ],
+          [
+            "kwargs",
             "_interactive"
           ],
           [
@@ -2886,6 +3740,10 @@
           [
             "kwargs",
             "identity"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ],
           [
             "spec",
@@ -2927,7 +3785,16 @@
           "submit_for_deploy"
         ],
         "kwargs": "kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ]
+        ],
         "dynamic": [
           "Name(id='clean', ctx=Load())"
         ]
@@ -2936,7 +3803,8 @@
         "parameters": [
           "skill_id",
           "spec",
-          "source_code"
+          "source_code",
+          "requirements"
         ],
         "kwargs": null,
         "reads": [
@@ -2947,6 +3815,70 @@
           [
             "spec",
             "name"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_built_with": {
+        "parameters": [
+          "skill_id",
+          "listed"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_build_environment": {
+        "parameters": [
+          "skill_id",
+          "listed",
+          "grant",
+          "ctx",
+          "fresh"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_still_approved": {
+        "parameters": [
+          "skill_id",
+          "digest"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_deploy_gate": {
+        "parameters": [
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_tidy_build": {
+        "parameters": [
+          "skill_id",
+          "built"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_rebuild_for_deploy": {
+        "parameters": [
+          "skill_id",
+          "files",
+          "grant",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "files",
+            "requirements.txt"
           ]
         ],
         "dynamic": []
@@ -2997,16 +3929,22 @@
       }
     },
     "ToukaProxy/src/tools/builtin/local_helper.py": {
-      "propose_result_note": {
+      "_denied": {
         "parameters": [
-          "decided_by"
+          "message",
+          "reason"
         ],
         "kwargs": null,
         "reads": [],
         "dynamic": []
       },
-      "_not_offered": {
-        "parameters": [],
+      "await_with_waiting_hint": {
+        "parameters": [
+          "submission",
+          "emit",
+          "call_id",
+          "hint"
+        ],
         "kwargs": null,
         "reads": [],
         "dynamic": []
@@ -3015,17 +3953,6 @@
         "parameters": [
           "preview",
           "key"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "_await_with_waiting_hint": {
-        "parameters": [
-          "submission",
-          "emit",
-          "call_id",
-          "hint"
         ],
         "kwargs": null,
         "reads": [],
@@ -3040,6 +3967,10 @@
           [
             "ctx",
             "agent_id"
+          ],
+          [
+            "ctx",
+            "session_id"
           ],
           [
             "data",
@@ -3086,6 +4017,14 @@
             "reason"
           ]
         ],
+        "dynamic": []
+      },
+      "propose_result_note": {
+        "parameters": [
+          "decided_by"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -3329,6 +4268,10 @@
         "reads": [
           [
             "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
             "_emit_event"
           ],
           [
@@ -3341,9 +4284,37 @@
           ],
           [
             "normalized",
+            "failed"
+          ],
+          [
+            "normalized",
             "items"
           ]
         ],
+        "dynamic": []
+      },
+      "_remember_urls": {
+        "parameters": [
+          "ctx",
+          "items"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "item",
+            "url"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_nothing_found": {
+        "parameters": [
+          "source",
+          "silent",
+          "answered"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -3606,6 +4577,10 @@
             "identity"
           ],
           [
+            "kwargs",
+            "session_id"
+          ],
+          [
             "payload",
             "env_vars"
           ]
@@ -3712,6 +4687,16 @@
           ]
         ],
         "dynamic": []
+      },
+      "_with_line": {
+        "parameters": [
+          "data",
+          "line",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/editor.py": {
@@ -3749,7 +4734,10 @@
           "call_id",
           "context",
           "approved_by",
-          "tool_preview"
+          "away_permit_id",
+          "tool_preview",
+          "local_call",
+          "tool_images"
         ],
         "kwargs": null,
         "reads": [],
@@ -3805,39 +4793,6 @@
         ],
         "dynamic": []
       },
-      "_undo_key": {
-        "parameters": [
-          "scope",
-          "path",
-          "kwargs"
-        ],
-        "kwargs": null,
-        "reads": [
-          [
-            "kwargs",
-            "agent_id"
-          ],
-          [
-            "kwargs",
-            "identity"
-          ],
-          [
-            "kwargs",
-            "project_id"
-          ]
-        ],
-        "dynamic": []
-      },
-      "_read_raw": {
-        "parameters": [
-          "scope",
-          "path",
-          "kwargs"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_applied_hunk": {
         "parameters": [
           "content",
@@ -3852,10 +4807,16 @@
         "parameters": [
           "scope",
           "path",
-          "view_range"
+          "view_range",
+          "pages"
         ],
         "kwargs": "kwargs",
-        "reads": [],
+        "reads": [
+          [
+            "kwargs",
+            "_tool_images"
+          ]
+        ],
         "dynamic": []
       },
       "verb_list": {
@@ -3902,11 +4863,14 @@
           "scope",
           "path",
           "old_str",
-          "new_str"
+          "new_str",
+          "replace_all"
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_insert": {
         "parameters": [
@@ -3917,7 +4881,9 @@
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": []
+        "dynamic": [
+          "Name(id='kept', ctx=Load())"
+        ]
       },
       "verb_undo": {
         "parameters": [
@@ -3985,6 +4951,53 @@
         ],
         "kwargs": null,
         "reads": [],
+        "dynamic": []
+      },
+      "_journal": {
+        "parameters": [
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "agent_id"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_preview": {
+        "parameters": [
+          "journal"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_where_kept": {
+        "parameters": [
+          "scope",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ]
+        ],
         "dynamic": []
       }
     },
@@ -4444,6 +5457,15 @@
           ]
         ],
         "dynamic": []
+      },
+      "_not_checked_reply": {
+        "parameters": [
+          "task_id",
+          "review_status"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/project_tools.py": {
@@ -4456,7 +5478,7 @@
         "reads": [
           [
             "kwargs",
-            "content"
+            "_ctx"
           ],
           [
             "kwargs",
@@ -4465,14 +5487,6 @@
           [
             "kwargs",
             "max_depth"
-          ],
-          [
-            "kwargs",
-            "new_str"
-          ],
-          [
-            "kwargs",
-            "old_str"
           ],
           [
             "kwargs",
@@ -4485,11 +5499,64 @@
           [
             "kwargs",
             "query"
+          ],
+          [
+            "kwargs",
+            "session_id"
           ]
         ],
         "dynamic": [
-          "Name(id='kwargs', ctx=Load())"
+          "Name(id='kwargs', ctx=Load())",
+          "Name(id='options', ctx=Load())"
         ]
+      },
+      "_run_change": {
+        "parameters": [
+          "action",
+          "path",
+          "root",
+          "agent",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "content"
+          ],
+          [
+            "kwargs",
+            "journal"
+          ],
+          [
+            "kwargs",
+            "line"
+          ],
+          [
+            "kwargs",
+            "new_str"
+          ],
+          [
+            "kwargs",
+            "old_str"
+          ],
+          [
+            "kwargs",
+            "text"
+          ]
+        ],
+        "dynamic": [
+          "Name(id='common', ctx=Load())"
+        ]
+      },
+      "given": {
+        "parameters": [
+          "kwargs",
+          "names"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/subagent_tools.py": {
@@ -5208,7 +6275,8 @@
           "command",
           "identity",
           "auth_level",
-          "isolation"
+          "isolation",
+          "relaxation"
         ],
         "kwargs": null,
         "reads": [],
@@ -5236,15 +6304,6 @@
         "reads": [],
         "dynamic": []
       },
-      "_tail": {
-        "parameters": [
-          "text",
-          "limit"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "reset_async_state_for_test": {
         "parameters": [],
         "kwargs": null,
@@ -5256,31 +6315,13 @@
         ],
         "dynamic": []
       },
-      "_track_task": {
-        "parameters": [
-          "identity",
-          "task"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "stop_agent_commands": {
         "parameters": [
           "identity",
           "error"
         ],
         "kwargs": null,
-        "reads": [
-          [
-            "record",
-            "agent_id"
-          ],
-          [
-            "record",
-            "command"
-          ]
-        ],
+        "reads": [],
         "dynamic": []
       },
       "_remember_result": {
@@ -5289,7 +6330,16 @@
           "record"
         ],
         "kwargs": null,
-        "reads": [],
+        "reads": [
+          [
+            "kept",
+            "_soul"
+          ],
+          [
+            "record",
+            "_soul"
+          ]
+        ],
         "dynamic": []
       },
       "_pending_payload": {
@@ -5305,7 +6355,8 @@
       "_running_handle_payload": {
         "parameters": [
           "exec_id",
-          "command"
+          "command",
+          "seconds"
         ],
         "kwargs": null,
         "reads": [],
@@ -5341,10 +6392,6 @@
           ],
           [
             "record",
-            "output"
-          ],
-          [
-            "record",
             "started_at"
           ]
         ],
@@ -5367,11 +6414,11 @@
           ],
           [
             "record",
-            "output"
+            "started_at"
           ],
           [
             "record",
-            "started_at"
+            "time_limit"
           ]
         ],
         "dynamic": []
@@ -5380,7 +6427,8 @@
         "parameters": [
           "proc",
           "identity",
-          "marks"
+          "marks",
+          "running"
         ],
         "kwargs": null,
         "reads": [],
@@ -5397,8 +6445,9 @@
           "timeout",
           "record",
           "scope",
-          "parts",
-          "marks"
+          "output",
+          "marks",
+          "running"
         ],
         "kwargs": null,
         "reads": [],
@@ -5426,7 +6475,10 @@
           "drive",
           "session_id",
           "scope",
-          "marks"
+          "marks",
+          "seconds",
+          "running",
+          "lapsed"
         ],
         "kwargs": null,
         "reads": [
@@ -5447,19 +6499,33 @@
           "session_id",
           "dangerous",
           "scope",
-          "marks"
+          "marks",
+          "running"
         ],
         "kwargs": null,
         "reads": [
           [
             "record",
-            "output"
+            "status"
           ],
           [
             "record",
-            "status"
+            "time_limit"
           ]
         ],
+        "dynamic": []
+      },
+      "_policy_refusal": {
+        "parameters": [
+          "command",
+          "ctx",
+          "now",
+          "strategy",
+          "covered",
+          "void"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       },
       "execute_command": {
@@ -5468,17 +6534,22 @@
           "identity",
           "env",
           "background",
-          "save_output"
+          "save_output",
+          "timeout_seconds"
         ],
         "kwargs": "kwargs",
         "reads": [
           [
             "ctx",
-            "subagent_run"
+            "incognito"
           ],
           [
             "kwargs",
             "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_away_permit_id"
           ],
           [
             "kwargs",
@@ -5516,7 +6587,19 @@
         "reads": [
           [
             "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
             "identity"
+          ],
+          [
+            "kwargs",
+            "session_id"
+          ],
+          [
+            "record",
+            "_notify"
           ],
           [
             "record",
@@ -5541,27 +6624,7 @@
           ],
           [
             "record",
-            "_proc"
-          ],
-          [
-            "record",
-            "_save"
-          ],
-          [
-            "record",
-            "_task"
-          ],
-          [
-            "record",
             "agent_id"
-          ],
-          [
-            "record",
-            "command"
-          ],
-          [
-            "record",
-            "output"
           ],
           [
             "record",
@@ -5624,7 +6687,8 @@
           "exit_code",
           "output",
           "duration_ms",
-          "dangerous"
+          "dangerous",
+          "owner"
         ],
         "kwargs": null,
         "reads": [],
@@ -5715,6 +6779,319 @@
           [
             "record",
             "_saving"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_output_so_far": {
+        "parameters": [
+          "record"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "output"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_in_background": {
+        "parameters": [
+          "exec_id",
+          "record",
+          "running",
+          "work"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_too_many_running": {
+        "parameters": [
+          "owner"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "command"
+          ],
+          [
+            "record",
+            "started_at"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_kept": {
+        "parameters": [
+          "output",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_called_off": {
+        "parameters": [
+          "identity",
+          "marks",
+          "running"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_collect": {
+        "parameters": [
+          "proc",
+          "output",
+          "record",
+          "send"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shell_argv": {
+        "parameters": [
+          "shell",
+          "command",
+          "cwd"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_refused_at_start": {
+        "parameters": [
+          "command",
+          "ctx",
+          "owner",
+          "background"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_lapsed": {
+        "parameters": [
+          "command",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
+          ]
+        ],
+        "dynamic": []
+      },
+      "listed_commands": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_shown_in"
+          ]
+        ],
+        "dynamic": []
+      },
+      "stop_recorded": {
+        "parameters": [
+          "execution_id",
+          "record",
+          "message"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_proc"
+          ],
+          [
+            "record",
+            "_save"
+          ],
+          [
+            "record",
+            "_task"
+          ],
+          [
+            "record",
+            "command"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_still_listed": {
+        "parameters": [
+          "record",
+          "now"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "finished_at"
+          ],
+          [
+            "record",
+            "outcome"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_soul_key": {
+        "parameters": [
+          "identity",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_record_base": {
+        "parameters": [
+          "identity",
+          "ctx",
+          "session_id",
+          "command"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_on_finished": {
+        "parameters": [
+          "exec_id",
+          "record",
+          "running"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_notify"
+          ],
+          [
+            "record",
+            "_seen"
+          ],
+          [
+            "record",
+            "exit_code"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_outcome": {
+        "parameters": [
+          "record",
+          "running"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_notify_stop"
+          ],
+          [
+            "record",
+            "_proc"
+          ],
+          [
+            "record",
+            "exit_code"
+          ],
+          [
+            "record",
+            "result"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_evict_finished": {
+        "parameters": [
+          "keys",
+          "count"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_no_result": {
+        "parameters": [
+          "execution_id",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_wait_until_settled": {
+        "parameters": [
+          "record",
+          "ctx",
+          "identity",
+          "wait_seconds"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_finishing": {
+        "parameters": [
+          "record"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "record",
+            "_task"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_evict_over_budget": {
+        "parameters": [],
+        "kwargs": null,
+        "reads": [
+          [
+            "kept",
+            "result"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_interjection_waiting": {
+        "parameters": [
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_legacy_channel_refusal": {
+        "parameters": [
+          "command",
+          "scope",
+          "ctx",
+          "auth_level"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "subagent_run"
           ]
         ],
         "dynamic": []
@@ -5965,6 +7342,10 @@
           [
             "kwargs",
             "_approved_by"
+          ],
+          [
+            "kwargs",
+            "_ctx"
           ],
           [
             "kwargs",
@@ -6311,6 +7692,265 @@
         ],
         "dynamic": []
       }
+    },
+    "ToukaProxy/src/tools/builtin/web_fetch.py": {
+      "_kept": {
+        "parameters": [
+          "key"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_keep": {
+        "parameters": [
+          "key",
+          "page"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_shown": {
+        "parameters": [
+          "page",
+          "offset",
+          "pages"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "web_fetch": {
+        "parameters": [
+          "url",
+          "offset",
+          "pages"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "agent_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_nothing": {
+        "parameters": [
+          "page",
+          "offset"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_same_place": {
+        "parameters": [
+          "access",
+          "wanted",
+          "url"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
+    },
+    "ToukaProxy/src/tools/builtin/local_terminal.py": {
+      "local_terminal": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "_call_id"
+          ],
+          [
+            "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
+            "_local_call"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_Screen.__init__": {
+        "parameters": [
+          "self",
+          "emit",
+          "call_id"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Screen.show": {
+        "parameters": [
+          "self",
+          "text"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_Screen.waiting": {
+        "parameters": [
+          "self",
+          "on"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_watch_window": {
+        "parameters": [
+          "sent",
+          "screen",
+          "asking"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_run": {
+        "parameters": [
+          "command",
+          "ctx",
+          "screen"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "data",
+            "decided_by"
+          ],
+          [
+            "data",
+            "run"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_look_again": {
+        "parameters": [
+          "command",
+          "ctx",
+          "hooked"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_send": {
+        "parameters": [
+          "command",
+          "ctx",
+          "key",
+          "screen",
+          "hurry"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "ctx",
+            "agent_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_is_a_no": {
+        "parameters": [
+          "result"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_did_not_start": {
+        "parameters": [
+          "result",
+          "check",
+          "ctx",
+          "hurry"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_who_allowed": {
+        "parameters": [
+          "command",
+          "decided_by",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_count_stop": {
+        "parameters": [
+          "run",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_stop": {
+        "parameters": [
+          "run",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_kept_back": {
+        "parameters": [
+          "run"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_result": {
+        "parameters": [
+          "call",
+          "run",
+          "ctx",
+          "screen"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_describe": {
+        "parameters": [
+          "run",
+          "seen",
+          "notes"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      }
     }
   },
   "execution_bindings": {
@@ -6333,6 +7973,11 @@
       "canonical_name": "request_mcp_creation",
       "registry_name": "request_mcp_creation",
       "kind": "SELF_APPROVING"
+    },
+    "local_terminal": {
+      "canonical_name": "local_terminal",
+      "registry_name": "local_terminal",
+      "kind": "LOCAL"
     }
   }
 }

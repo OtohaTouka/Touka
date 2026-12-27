@@ -8,7 +8,7 @@ Covers:
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 from src.main import app
@@ -19,6 +19,7 @@ from src.services import avatar_service
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.user_service import UserService
+from src.utils import project_folders_db
 from src.utils.async_db import SessionService, get_async_db, init_db_async
 
 _MSGS = {"messages": {}, "currentId": None}
@@ -129,6 +130,20 @@ def test_clear_my_data_happy_path(monkeypatch, tmp_path):
     updated = AuthService().get_user_by_id(user.id)
     assert updated.display_name == ""
     assert updated.bio == ""
+
+
+def test_clear_my_data_stops_when_the_projects_cannot_be_read(monkeypatch, tmp_path):
+    """讀不到專案在哪裡：什麼都不清，本人可以再試（刪帳號才照樣刪，ADR-0378）."""
+    monkeypatch.setattr(avatar_service, "avatars_dir", lambda: tmp_path / "avatars")
+    user = AuthService().create_user("clr_unread@touka.io", "correct_pw_123", role="normal")
+    UserService().update_user_profile(user.id, {"display_name": "Name", "bio": "Bio"})
+    app.dependency_overrides[get_current_user] = lambda: user
+    with TestClient(app, raise_server_exceptions=False) as c:
+        monkeypatch.setattr(project_folders_db, "listed_rows", AsyncMock(side_effect=OSError))
+        resp = c.post("/auth/clear-my-data", json={"current_password": "correct_pw_123"})
+    _clear()
+    assert resp.status_code == 500
+    assert AuthService().get_user_by_id(user.id).display_name == "Name"
 
 
 def test_clear_my_data_avatar_failure_does_not_block_profile_clear(monkeypatch, tmp_path):

@@ -70,7 +70,10 @@ function isTrimOf(stored: Session, storedTree: TreeHistory, base: Session, baseT
   if (!kept.length || kept[0].parentId !== null || Object.keys(storedTree.messages).length !== kept.length ||
       !matchesSessionContent(otherFields, stored)) return false;
   const last = kept[kept.length - 1];
-  const textReply = !baseTree.messages[last.id] && localTree.messages[last.id]?.role === 'assistant';
+  const mine = localTree.messages[last.id];
+  const textReply = !baseTree.messages[last.id] && mine?.role === 'assistant';
+  // 按停止時後端其實已經寫完、存好了：畫面上停下來的那份不能蓋掉它
+  if (textReply && mine.generationStopped) return false;
   const shared = textReply ? kept.slice(0, -1) : kept;
   const basePath = trunk(baseTree);
   const offset = basePath.length - shared.length;

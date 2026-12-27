@@ -58,10 +58,11 @@ HEARTBEAT_TOKEN 自生、HF 快取 named volume；心跳映像已烤 `awaken.py`
   ＝既定選配、本 ADR 不含；④repo 開源是另一件事——公開映像≈公開程式碼內容物，
   repo 轉公開前仍需 git 歷史秘密稽核；⑤`down -v` 會刪 proxy-config／hf-cache
   （文件已警示）；⑥proxy-config named volume 的映像播種只發生在**空 volume 首跑**，
-  升級映像不會刷新已播種內容（skills 更新靠 bootstrap 自癒與應用層機制）。
+  升級映像不會刷新已播種內容（只有兩個系統調度員的技能說明會在啟動時重新產生）。
   所以程式載入時就要用到的出貨資料不能放在這個資料夾：錯誤碼清單原本從這裡的範本讀，0.1.5 的安裝升到
   0.1.6 會少 40 個碼、一載入就出錯（2026-12-19 發布前找到），改讀跟著程式走的
-  `src/core/error_definitions.json`；`isolation.yml` 的容器 job 另用 0.1.5 的設定資料夾起 proxy。
+  `src/core/error_definitions.json`；`isolation.yml` 的容器 job 另用 0.1.5 與 0.1.6 的設定資料夾起 proxy
+  （2026-12-25 加 0.1.6；發布新版後，下一版前要再加一次）。內建技能的說明也不會跟著更新。
 - **驗收**：`docker compose -f docker-compose.ghcr.yml config` 通過；workflow YAML
   結構驗證通過；guard_all 40/40＋pytest＋vitest 全綠（本 ADR 零 Python／前端碼改動）。
 

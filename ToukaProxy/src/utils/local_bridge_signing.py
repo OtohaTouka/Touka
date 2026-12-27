@@ -12,7 +12,10 @@ import hmac
 import json
 import re
 import secrets
-from typing import Final
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 DECISION_KEY_BYTES: Final = 32
 SIGNATURE_VERSION: Final = 2
@@ -21,11 +24,13 @@ PAIRING_CODE_SEPARATOR: Final = "."
 ACT_PROPOSE: Final = "propose"
 ACT_REQUEST_OPEN: Final = "request_open"
 ACT_REVOKE: Final = "revoke"
+ACT_RUN: Final = "run"
 # 協議第 5 版：小幫手先確認對方是 Touka（打招呼），poll 回覆的原文蓋章。
 # 用配對鑰匙推導出的通道鑰匙蓋：打招呼沒驗證身分、誰都能叫 Touka 蓋任意隨機數，
 # 蓋出來的章不能當上面三種章用。標籤永久不改（打招呼的格式之後的版本也不變）。
 ACT_HELLO: Final = "hello"
 ACT_POLL: Final = "poll"
+ACT_RUN_CONFIRM: Final = "run_confirm"
 CHANNEL_KEY_LABEL: Final = "touka-local/v5/channel"
 KEY_ID_LABEL: Final = "touka-local/key-id"
 KEY_ID_CHARS: Final = 16
@@ -37,6 +42,9 @@ DECIDED_BY_YOLO: Final = "yolo"
 DECIDED_BY_MODES: Final = (DECIDED_BY_CARD, DECIDED_BY_REVIEWER, DECIDED_BY_YOLO)
 # 開放請求的章（ADR-0320）：只證明是 Touka 送的，小幫手一定跳視窗
 DECIDED_BY_OPEN_REQUEST: Final = "owner_request"
+
+# 跑程式要人在小幫手的視窗按（ADR-0353）
+DECIDED_BY_HELPER_PROMPT: Final = "helper_prompt"
 
 # 和 tools/execution_context.APPROVED_BY_AUTO_REVIEWER 相同（utils 不往上匯入服務層，測試釘住）
 _APPROVED_BY_AUTO_REVIEWER: Final = "auto_reviewer"
@@ -68,13 +76,14 @@ def text_fingerprint(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _canonical(fields: Mapping[str, object]) -> bytes:
+    return json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode(
+        "ascii"
+    )
+
+
 def _sign(key: bytes, fields: dict[str, object]) -> str:
-    message = json.dumps(
-        {**fields, "v": SIGNATURE_VERSION},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-    ).encode("ascii")
+    message = _canonical({**fields, "v": SIGNATURE_VERSION})
     return hmac.new(key, message, hashlib.sha256).hexdigest()
 
 
@@ -131,6 +140,19 @@ def sign_revoke(key: bytes, *, job_id: str, nonce: str, name: str, path: str, ch
     )
 
 
+def run_digest(args: Mapping[str, str]) -> str:
+    """一件 ``run`` 全部內容的指紋（ADR-0353）。"""
+    return hashlib.sha256(_canonical(args)).hexdigest()
+
+
+def sign_run(key: bytes, *, job_id: str, nonce: str, digest: str, decided_by: str) -> str:
+    """跑一個程式的章（ADR-0353）。``act`` 不同，和清單、開放請求的章都不能互用。"""
+    return _sign(
+        key,
+        {"act": ACT_RUN, "by": decided_by, "digest": digest, "job": job_id, "nonce": nonce},
+    )
+
+
 def _channel_key(key: bytes) -> bytes:
     return hmac.new(key, CHANNEL_KEY_LABEL.encode("ascii"), hashlib.sha256).digest()
 
@@ -145,12 +167,19 @@ def sign_hello(key: bytes, *, nonce: str, protocol: int) -> str:
     return _sign(_channel_key(key), {"act": ACT_HELLO, "hn": nonce, "protocol": protocol})
 
 
+def _sign_body(key: bytes, act: str, nonce: str, body: bytes) -> str:
+    fields = {"act": act, "body": hashlib.sha256(body).hexdigest(), "hn": nonce}
+    return _sign(_channel_key(key), fields)
+
+
 def sign_poll(key: bytes, *, nonce: str, body: bytes) -> str:
     """Poll 回覆原文的章。綁這次 poll 的隨機數，錄下來的舊回覆核對不過。"""
-    return _sign(
-        _channel_key(key),
-        {"act": ACT_POLL, "body": hashlib.sha256(body).hexdigest(), "hn": nonce},
-    )
+    return _sign_body(key, ACT_POLL, nonce, body)
+
+
+def sign_run_confirm(key: bytes, *, nonce: str, body: bytes) -> str:
+    """啟動程式前那次確認的回覆原文的章（ADR-0353）；和 poll 的章不能互用。"""
+    return _sign_body(key, ACT_RUN_CONFIRM, nonce, body)
 
 
 def derive_decided_by(

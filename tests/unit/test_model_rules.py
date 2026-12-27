@@ -413,10 +413,11 @@ _RULES_MODULE = ("src", "services", "models", "model_rules")
 # 只有整備送出內容的模組讀規則表：openai_to_claude（OpenAI 形狀請求轉 Claude：思考參數、
 # max_tokens）、claude_adapter（思考參數正規化、可否強制 tool_choice）、openai_adapter（3b-U2：
 # 串流開關、帶工具必送參數、禁送參數、預設輸出上限、可否強制 tool_choice）、subagent_tools（子代理
-# 請求的輸出上限，和主代理一樣用規則表預設；ADR-0254 2026-12-10 修訂）。
+# 請求的輸出上限，和主代理一樣用規則表預設；ADR-0254 2026-12-10 修訂）、react_core（工具帶回的圖
+# 給不給這個模型；ADR-0363 PR 3a）。
 _RULES_IMPORTERS = {"src.adapters.openai_to_claude", "src.handlers.adapters.claude_adapter",
                     "src.handlers.adapters.gemini_adapter", "src.handlers.adapters.openai_adapter",
-                    "src.handlers.adapters.responses_adapter",
+                    "src.handlers.adapters.responses_adapter", "src.handlers.react_core",
                     "src.services.dispatchers.route_family", "src.tools.subagent_tools"}
 # 模型發現、健康檢查與模型管理：不得匯入規則表，也不得匯入上述模組來間接取得它的符號。
 _DISCOVERY = [
@@ -665,3 +666,23 @@ async def test_honesty_guard_still_forces_on_legacy_model():
     state, action = await _honesty("claude-3-5-sonnet")
     assert action is not None
     assert state.kwargs["tool_choice"] == {"type": "any"}
+
+
+# ── 思考區塊綁定歷史（ADR-0369）：換掉較早的歷史後，保留的思考區塊要拿掉 ─────────────
+
+
+@pytest.mark.parametrize("model", [
+    "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1",
+    "claude-fable-5-2", "claude-mythos-5-1", "claude-mythos-5-2", "claude-opus-5-5-20261101",
+])
+def test_binds_thinking_models(model):
+    assert claude_rules(model).binds_thinking
+    assert rules_for(model).binds_thinking
+
+
+@pytest.mark.parametrize("model", [
+    "claude-fable-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-4-6",
+    "claude-mythos-preview", "claude-opus-5-6", "claude-sonnet-5", "gpt-6-luna", "gemini-3-pro",
+])
+def test_other_models_keep_thinking(model):
+    assert not rules_for(model).binds_thinking

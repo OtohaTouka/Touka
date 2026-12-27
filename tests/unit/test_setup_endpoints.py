@@ -1,11 +1,14 @@
 """TDD: Setup status and apply endpoints (Phase 2)."""
 
+import os
 import secrets
 
 import pytest
+from dotenv import dotenv_values
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.routers.setup import get_setup_service
 from src.services import embedding_service as es
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
@@ -328,6 +331,71 @@ def test_setup_apply_no_partial_write_on_second_field_failure(tmp_path):
         svc.apply(dispatch_token=secrets.token_urlsafe(32), auth_secret="  ")
 
     assert "original_marker" in env_file.read_text()
+
+
+@pytest.fixture
+def failing_replace(monkeypatch):
+    """第 ``first`` 次起換檔都失敗；``set_key`` 與 ``Path.replace`` 最後都呼叫 ``os.replace``."""
+    real = os.replace
+
+    def install(first: int) -> None:
+        calls = []
+
+        def replace(src, dst, **kwargs):
+            calls.append(dst)
+            if len(calls) >= first:
+                raise OSError(28, "No space left on device")
+            return real(src, dst, **kwargs)
+
+        monkeypatch.setattr(os, "replace", replace)
+
+    return install
+
+
+@pytest.mark.parametrize("first", [1, 2])
+def test_setup_apply_writes_every_field_or_none(tmp_path, failing_replace, first):
+    """存到一半失敗時，不會只有前面的欄位寫進去."""
+    env_file = tmp_path / ".env"
+    before = {"DISPATCH_TOKEN": "old-token", "TOUKA_AUTH_SECRET": "old-secret", "KEEP": "1"}
+    env_file.write_text("".join(f"{k}={v}\n" for k, v in before.items()), encoding="utf-8")
+    original = env_file.read_bytes()
+    failing_replace(first)
+    fields = {"dispatch_token": "new-token", "auth_secret": "new-secret"}
+
+    try:
+        SetupService(env_file_path=str(env_file)).apply(**fields)
+    except OSError:
+        assert env_file.read_bytes() == original
+    else:
+        assert dotenv_values(env_file) == {
+            "DISPATCH_TOKEN": "new-token", "TOUKA_AUTH_SECRET": "new-secret", "KEEP": "1"
+        }
+
+
+def test_setup_apply_reports_a_failed_save(tmp_path, failing_replace):
+    """寫不進設定檔時回錯誤碼，內容不帶路徑."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("DISPATCH_TOKEN=old-token\n", encoding="utf-8")
+    app.dependency_overrides[get_verified_identity] = lambda: _make_admin_identity()
+    app.dependency_overrides[get_setup_service] = lambda: SetupService(env_file_path=str(env_file))
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            failing_replace(1)
+            response = client.post("/v1/admin/setup/apply", json={"dispatch_token": "new-token"})
+    finally:
+        app.dependency_overrides.pop(get_verified_identity, None)
+        app.dependency_overrides.pop(get_setup_service, None)
+    assert response.status_code == 500
+    assert response.json()["detail"]["code"] == "SYSTEM_ERROR"
+    assert tmp_path.name not in response.text
+    assert env_file.read_text(encoding="utf-8") == "DISPATCH_TOKEN=old-token\n"
+
+
+def test_setup_apply_without_values_does_not_create_the_file(tmp_path):
+    """空檔會讓下次啟動以為已經有設定檔、不複製範本."""
+    env_file = tmp_path / ".env"
+    SetupService(env_file_path=str(env_file)).apply()
+    assert not env_file.exists()
 
 
 # ---------------------------------------------------------------------------

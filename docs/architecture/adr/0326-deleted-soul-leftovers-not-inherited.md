@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作（PR 0 排程頁連線、PR 1 排程、身分設定、統計與用編輯建立、PR 2 SNS 機器人、PR 3a 舊對話、PR 3b 封存與個人空間〔另立 [ADR-0328](0328-retired-archives-for-reused-soul-names.md)〕）
 - 日期：2026-11-20
+- 補註（2026-12-24）：[ADR-0376](0376-choose-souls-for-each-local-folder.md)：刪除靈魂、建立同名的新靈魂時，也把它從「電腦上能用的資料夾」拿掉；刪除時清不掉列進 `skipped`（`local_folders`），建立時清不掉就不建。
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 96 項回「①甲 ②甲」：照 2.1 版做，四個 PR 依序；統計一起刪、心跳服務連不上時刪除照做而建立不建、自訂模型不處理統計、用編輯建立時名字還在擁有清單或模型清單就當修復，是計畫裡寫明的「我自己定的」）
 - 相關：[ADR-0325](0325-mission-board-system-folder.md)（看板與「不屬於任何代理人」的判斷）、[ADR-0230](0230-heartbeat-transaction-and-credential-contracts.md)（排程橋）、[ADR-0303](0303-soul-names-and-who-can-create-souls.md)（靈魂名稱與建立權限）、[ADR-0147](0147-soul-role-type-binding.md)（靈魂與人類帳號不能撞名）、[ADR-0142](0142-soul-crud-repair-and-admin-stepup.md)（刪除範圍）、[ADR-0262](0262-consistent-snapshots-and-soul-delete-memory-check.md)（刪除前的記憶檢查）
 - 修訂 ADR-0303（用編輯建立與轉換也擋和人類帳號、自訂模型同名）、修訂 ADR-0142 與 ADR-0262（刪除範圍多了排程、統計，身分設定寫不進去照實回報；PR 3a 多了舊對話）、修訂 ADR-0306 與 ADR-0307（PR 3a：解除綁定時回報位置刪掉、換家紀錄設失效）、修訂 ADR-0107 與 ADR-0132（PR 3a：解除綁定的列只剩 `owner_user_id` 那位與管理員）、修訂 ADR-0230（排程橋多了系統清理用途）、修訂 ADR-0325（用編輯建立判定為修復時看板不清）、修訂 ADR-0327（PR 2：閘道最前面多一道「機器人已停用」的檢查）

@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -20,6 +21,7 @@ from touka_local.touka_folder import (
     tighten_command,
 )
 from touka_local.winapi import (
+    awake_seconds,
     current_user_sid,
     drive_type,
     expand_environment,
@@ -191,3 +193,14 @@ def test_reading_permissions_of_something_missing(tmp_path: Path) -> None:
     assert keeps_permissions(str(tmp_path.anchor))
     with pytest.raises(OSError, match="nope"):
         keeps_permissions("nope")
+
+
+def test_the_time_awake_moves_and_leaves_out_sleep() -> None:
+    """正在跑的程式用它算期限（PR 4d）。``monotonic`` 在 Windows 上含睡眠，不會比它少。"""
+    before = awake_seconds()
+    assert before is not None
+    time.sleep(0.1)
+    after = awake_seconds()
+    assert after is not None
+    assert 0.05 < after - before < 60
+    assert after <= time.monotonic() + 1

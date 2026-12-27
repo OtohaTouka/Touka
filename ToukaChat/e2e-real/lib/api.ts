@@ -1,5 +1,8 @@
 import path from "node:path";
-import type { ApprovalStatsResponse, McpServerStatus, SessionActivity } from "@/lib/types";
+import type {
+  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, LocalFolderPage, McpServerStatus, SessionActivity, WaitingListResponse,
+} from "@/lib/types";
+import type { components } from "@/types/api";
 import {
   API_ORIGIN,
   ENV_EMAIL,
@@ -11,6 +14,8 @@ import {
   SOUL_ID,
   WEB_ORIGIN,
 } from "./constants";
+
+type ProjectPlaceView = components["schemas"]["ProjectPlaceView"];
 
 export interface HookRunRow {
   at: number;
@@ -61,12 +66,14 @@ export const SOUL_TOOLS = ["read", "write", "list", "ask_user", "dispatch_subage
  * 新靈魂預設 Base 沒有工具，要指定 Owner 才看得到工具。工具清單有 `mission_tools` 時派子代理走背景，
  * 沒有就等它做完。
  */
-export async function createSoul(token: string, soulId: string = SOUL_ID, tools: readonly string[] = SOUL_TOOLS): Promise<void> {
+export async function createSoul(
+  token: string, soulId: string = SOUL_ID, tools: readonly string[] = SOUL_TOOLS, model: string = FAKE_MODEL_ID,
+): Promise<void> {
   await call("POST", "/v1/souls", token, {
     agent_id: soulId,
     name: soulId,
     persona: "實際驗證用",
-    config: { base_model: FAKE_MODEL_ID, enabled_tools: tools },
+    config: { base_model: model, enabled_tools: tools },
   });
   const identity = await call<{ agent_overrides?: Record<string, unknown> }>("GET", "/v1/identity", token);
   await call("POST", "/v1/identity", token, {
@@ -78,9 +85,11 @@ export async function createSoul(token: string, soulId: string = SOUL_ID, tools:
   });
 }
 
-/** 新的一般帳號，擁有這些靈魂。回傳帳號 ID。 */
-export async function createUser(adminToken: string, email: string, password: string, ownedAgents: string[]): Promise<string> {
-  const user = await call<{ id: string }>("POST", "/v1/admin/users", adminToken, { email, password, role: "normal" });
+/** 新帳號（沒說就是一般帳號），擁有這些靈魂。回傳帳號 ID。 */
+export async function createUser(
+  adminToken: string, email: string, password: string, ownedAgents: string[], role: "normal" | "admin" = "normal",
+): Promise<string> {
+  const user = await call<{ id: string }>("POST", "/v1/admin/users", adminToken, { email, password, role });
   await call("PATCH", `/v1/admin/users/${user.id}`, adminToken, { owned_agents: ownedAgents });
   return user.id;
 }
@@ -113,15 +122,38 @@ export async function setChatHome(token: string, sessionId: string, agentId: str
   await call("POST", "/v1/ui/sessions/set_home", token, { session_id: sessionId, agent_id: agentId, is_home: true });
 }
 
-/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名）：相對路徑會落到後端的工作目錄。 */
+/** 換工作區的位置（只有管理員），回傳原本的；用完要換回去，後端是整批案例共用的。 */
+export async function switchWorkspace(adminToken: string, root: string): Promise<string> {
+  const before = await call<{ workspace_root: string }>("GET", "/v1/ui/settings/workspace", adminToken);
+  await call("POST", "/v1/ui/settings/workspace", adminToken, { workspace_root: root });
+  return before.workspace_root;
+}
+
+/** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名，或另外建的暫存資料夾的完整路徑）：相對路徑會落到後端的工作目錄。 */
 export async function createProject(token: string, id: string, name: string, folder = "e2e-real-project"): Promise<void> {
   const sandboxRoot = process.env[ENV_SANDBOX_ROOT];
   if (!sandboxRoot) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
   await call("POST", "/v1/ui/projects/save", token, {
     id,
     name,
-    root_path: path.join(sandboxRoot, folder),
+    root_path: path.resolve(sandboxRoot, folder),
     description: "實際驗證用",
+  });
+}
+
+/** 改既有專案的資料夾在哪裡（ADR-0378）：你電腦上開放中的這幾個（第一個是主要的），或沙盒裡的 `touka`。 */
+export async function placeProject(
+  token: string, id: string, name: string, to: { computer: string[] } | { touka: string },
+): Promise<{ still_stopping: number; unseen: boolean }> {
+  const { seen } = await call<ProjectPlaceView>("GET", `/v1/ui/projects/${id}/place`, token);
+  if ("touka" in to) {
+    const root = path.resolve(process.env[ENV_SANDBOX_ROOT] ?? "", to.touka);
+    return call("POST", "/v1/ui/projects/save", token, { id, name, root_path: root, place: { seen, to: "touka" } });
+  }
+  const { folders } = await call<LocalFolderPage>("GET", "/v1/local-bridge/folders", token);
+  const chosen = to.computer.map((folder) => folders?.find((one) => one.name === folder)?.id ?? `${folder} is not open`);
+  return call("POST", "/v1/ui/projects/save", token, {
+    id, name, root_path: "", place: { seen, to: "computer", folders: chosen, main: chosen[0] },
   });
 }
 
@@ -135,6 +167,19 @@ export function restartMcp(token: string, name: string): Promise<{ status: strin
   return call("POST", `/v1/mcp/${name}/restart`, token);
 }
 
+/** 照現在的連線設定重讀模型清單：直接改過沙盒的 ``connections.json`` 之後用。 */
+export async function refreshModels(token: string): Promise<void> {
+  await call("POST", "/v1/models/refresh", token);
+}
+
+/** 刪掉一台 MCP 伺服器，和設定頁一樣整份存回去；後端會把其他的重新連上。沒有這台就不動。 */
+export async function removeMcpServer(token: string, name: string): Promise<void> {
+  const { mcpServers: servers } = await call<{ mcpServers: Record<string, unknown> }>("GET", "/v1/mcp/ui/config", token);
+  if (!(name in servers)) return;
+  const kept = Object.fromEntries(Object.entries(servers).filter(([each]) => each !== name));
+  await call("POST", "/v1/mcp/ui/config", token, { mcpServers: kept });
+}
+
 export async function disableHooks(token: string): Promise<void> {
   const current = await call<{ health: { revision: string | null } }>("GET", "/v1/hooks", token);
   await call("PUT", "/v1/hooks", token, {
@@ -146,6 +191,33 @@ export async function disableHooks(token: string): Promise<void> {
 export async function hooksEnabled(token: string): Promise<boolean> {
   const body = await call<{ config: { enabled: boolean } }>("GET", "/v1/hooks", token);
   return body.config.enabled;
+}
+
+/** 一輪的花費上限（ADR-0372）：整份設定讀回來只換這一段。 */
+export async function setTurnCap(token: string, cap: { enabled: boolean; max_cost_usd: number }): Promise<void> {
+  const current = await call<object>("GET", "/v1/autonomy", token);
+  await call("POST", "/v1/autonomy", token, { ...current, turn_cap: cap });
+}
+
+/** 「少按卡」的一個開關（ADR-0370）；整份設定讀回來只換這一欄。 */
+export async function setRelaxation(token: string, key: keyof NonNullable<AutonomyConfig["relaxations"]>, on: boolean): Promise<void> {
+  const current = await autonomyConfig(token);
+  await call("POST", "/v1/autonomy", token, { ...current, relaxations: { ...current.relaxations, [key]: on } });
+}
+
+/** 離開許可的開關與名單（ADR-0374）；整份設定讀回來只換這一段。 */
+export async function setAwayPermit(token: string, config: NonNullable<AutonomyConfig["away_permit"]>): Promise<void> {
+  const current = await call<object>("GET", "/v1/autonomy", token);
+  await call("POST", "/v1/autonomy", token, { ...current, away_permit: config });
+}
+
+/** 這段對話能不能開離開許可，和目前或上一張（ADR-0374）。 */
+export function awayPermit(token: string, sessionId: string): Promise<AwayPermitStatus> {
+  return call("GET", `/v1/ui/sessions/${encodeURIComponent(sessionId)}/away-permit`, token);
+}
+
+export async function waitingItems(token: string, sessionId: string): Promise<WaitingListResponse["items"]> {
+  return (await call<WaitingListResponse>("GET", `/v1/ui/sessions/${encodeURIComponent(sessionId)}/waiting`, token)).items;
 }
 
 export async function setSlidingWindow(token: string, config: object): Promise<void> {
@@ -173,6 +245,11 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
     init_prompt: options.initPrompt ?? "實際驗證：心跳",
     ...(options.sessionId ? { session_id: options.sessionId } : {}),
   });
+}
+
+/** 自主行為設定（生效中的值，ADR-0370）。 */
+export function autonomyConfig(token: string): Promise<AutonomyConfig> {
+  return call("GET", "/v1/autonomy", token);
 }
 
 /** 核准卡統計（ADR-0355，只給人類管理員）。 */
@@ -241,6 +318,9 @@ export interface SavedMessage {
   steps?: unknown[];
   generationFailed?: boolean;
   origin?: string;
+  name?: string;
+  interrupted?: boolean;
+  endedBy?: string;
 }
 
 /** 存檔裡這段對話的訊息節點（不是畫面上的）。 */

@@ -120,7 +120,7 @@ def test_guard44_runs_exactly_this_command(monkeypatch: pytest.MonkeyPatch) -> N
     assert guard_ruff_banned_api.run_guard()[0]
     root = guard_ruff_banned_api.PROJECT_ROOT
     targets = [str(root / name) for name in guard_ruff_banned_api.SCAN_DIRS]
-    expected = ["ruff", "check", *targets, "--select", "TID251"]
+    expected = ["ruff", "check", "--no-cache", *targets, "--select", "TID251"]
     assert calls == [[*expected, "--config", str(root / "ruff.toml"), "--output-format", "concise"]]
 
 

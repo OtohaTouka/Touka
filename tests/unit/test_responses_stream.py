@@ -285,6 +285,14 @@ async def test_failed_response_is_round_error(monkeypatch):
                              '"message": "boom"}`')
 
 
+async def test_a_refused_image_is_a_problem_with_the_request(monkeypatch):
+    """200 之後才說圖不行：核心看這個類型決定拿掉圖再送一次（ADR-0363 PR 3a）。"""
+    failed = _final("failed", error={"code": "image_too_large", "message": "too big"})
+    raw, _, _ = await _round(monkeypatch, [_ev("response.failed", sequence_number=0,
+                                               response=failed)])
+    assert raw.error_type == "invalid_request"
+
+
 async def test_error_key_in_data_is_round_error(monkeypatch):
     raw, _, _ = await _round(monkeypatch, [b'data: {"error": {"message": "bad stream"}}\n\n'])
     assert raw == RoundError("OpenAI API Error (200)\n\n`bad stream`")

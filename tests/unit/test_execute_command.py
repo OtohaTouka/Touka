@@ -211,7 +211,9 @@ async def test_no_ui_compat_mode_is_structured():
     assert tool_errors.is_tool_error(result)
     payload = json.loads(result)
     assert payload["error_class"] == tool_errors.PERMISSION_DENIED
-    assert "ToukaUI" in (payload.get("suggestion") or "") + payload["message"]
+    # 第二批 A3：不再叫人去開 ToukaUI（網頁聊天沒有那個通道）；說清楚這一輪沒有核准卡
+    assert "ToukaUI" not in (payload.get("suggestion") or "") + payload["message"]
+    assert "no approval card" in payload["message"]
 
 
 # --------------------------------------------------------------------------- #

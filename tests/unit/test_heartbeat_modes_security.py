@@ -31,6 +31,7 @@ from src.models.user import User
 from src.routers import heartbeat as hb
 from src.services import auto_reviewer as reviewer_module
 from src.services import tool_executor as executor_module
+from src.services import web_access
 from src.services.approval_service import approval_service
 from src.services.auth_service import AuthService
 from src.services.auto_reviewer import AutoReviewer
@@ -40,6 +41,7 @@ from src.services.soul_service import SoulService
 from src.services.tool_executor import ToolExecutor
 from src.utils.async_db import SessionSnapshot
 from src.utils.permission_grants import NameGrant
+from src.utils.public_url import parse_public_url
 
 from tests.support.review import RecordingCompleter
 
@@ -210,6 +212,20 @@ async def test_safe_heartbeat_runs_safe_tools_and_refuses_terminal_without_revie
     assert refused_terminal["reason"] == "auto_review_headless_terminal"
     assert refused_delete["reason"] == "auto_review_escalated"
     assert completer.calls == []  # 審查員沒被呼叫
+
+
+async def test_addresses_found_in_one_pulse_can_be_read_in_the_next(auth_client, monkeypatch):
+    """``web_fetch``（ADR-0363 PR 5）：心跳也有清單，排程提示裡的網址不算人打的."""
+    addresses = web_access._CONVERSATIONS
+    monkeypatch.setattr(web_access, "_CONVERSATIONS", type(addresses)())
+    ctx = _awaken(auth_client, monkeypatch, "safe")
+    first = web_access.web_access_of((await _pulse(monkeypatch, ctx, stored_mode="Auto"))["context"])
+    found = parse_public_url("https://example.com/a")
+    assert found is not None
+    assert found not in first.known
+    first.known.add([found.text])
+    again = web_access.web_access_of((await _pulse(monkeypatch, ctx, stored_mode="Auto"))["context"])
+    assert found in again.known
 
 
 # ── full → YOLO：非地板指令會跑，地板指令仍拒絕 ─────────────────────────────────

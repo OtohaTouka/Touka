@@ -16,7 +16,8 @@ interface CodeBlockProps {
   /** 記住展開狀態用（訊息 id 加區塊位置，不含內容）；沒有就不記。 */
   foldKey?: string;
   onCopy: (text: string) => void;
-  onApply: (code: string, language?: string) => Promise<boolean>;
+  /** 套用到專案：只有 VS Code 裡有，沒給就不顯示按鈕。 */
+  onApply?: (code: string, language?: string) => Promise<boolean>;
 }
 
 /** 對話裡的程式碼區塊（codeblock-collapse）：很長的預設只顯示開頭幾行，複製、套用一律用全文。 */
@@ -46,7 +47,7 @@ export function CodeBlock({ code, children, language, className, foldKey, onCopy
           >
             <Copy size={12} />
           </button>
-          <ApplyButton code={code} language={language} onApply={onApply} />
+          {onApply && <ApplyButton code={code} language={language} onApply={onApply} />}
         </div>
       </div>
       <pre id={preId} className="p-4 overflow-x-auto custom-scrollbar !bg-transparent !m-0 font-mono text-sm font-bold leading-relaxed">
