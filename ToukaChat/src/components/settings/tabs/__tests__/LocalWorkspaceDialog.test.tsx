@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '@/lib/i18n';
+import en from '@/locales/en/translation.json';
 import type { LocalWorkspaces, WorkspaceRefusal } from '@/hooks/settings/useLocalWorkspace';
 import type { LocalFolderView, LocalSoulChoice, LocalWorkspaceWish } from '@/lib/types';
 import { LocalWorkspaceAdd, LocalWorkspaceDialog } from '../LocalWorkspaceDialog';
@@ -148,6 +149,10 @@ describe('新增', () => {
     it('打開上網會停掉在跑的程式、沒勾的靈魂會先拿掉：接在那一格上', () => {
         widen({ writable: true, executable: true, network: false });
         expect(tick('可以上網')).toHaveAccessibleDescription(/同一個網路的其他裝置.*裡面的東西也就傳得出去。 打開時，正在這個資料夾裡跑的程式會停。/);
+    });
+
+    it('英文也說可能連得到同一個網路的其他裝置', () => {
+        expect(en.settings.local_helper_tab.workspace.network_help).toContain('other devices on the same network');
     });
 
     it('新增時沒勾的靈魂會先拿掉：接在那一組上', () => {
