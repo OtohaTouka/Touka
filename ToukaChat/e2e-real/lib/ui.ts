@@ -144,6 +144,12 @@ export async function setChatAsHome(page: Page, title?: string): Promise<void> {
   await confirmHomeChange(page, "設為家");
 }
 
+/** 側欄這段的選單裡的「切分」；結果看提示。 */
+export async function splitFromSidebar(page: Page, title: string): Promise<void> {
+  await sessionOptions(page, title).click();
+  await page.getByRole("menuitem", { name: /^切分/ }).click();
+}
+
 export async function unsetChatHome(page: Page, title: string): Promise<void> {
   await sessionOptions(page, title).click();
   await page.getByRole("menuitem", { name: "取消家對話" }).click();

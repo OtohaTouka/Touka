@@ -6,13 +6,20 @@ import { adminLogin, disableHooks, savedMessages, setChatHome, setSlidingWindow,
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { archivedMessages, archivedUnder } from "./lib/control";
 import { answered, asked, distanceToBottom, longHistory, topSpot, trackSpot, visibleSpots, walkUp, wheelUntil } from "./lib/history";
-import { clickChatInList, composer, expectNoSaveNotice, loginInBrowser, reloadAndSettle, sendMessage, shot } from "./lib/ui";
+import {
+  clickChatInList, composer, expectNoSaveNotice, loginInBrowser, reloadAndSettle, sendMessage, shot, splitFromSidebar,
+} from "./lib/ui";
 
-// ADR-0264：對話大到存不進去時說得出是太大，字和照片都留著；按「切分」由後端把較早的搬進舊對話庫，再送就成功。
+// 存檔只送有變的（ADR-0387）：對話長過一次請求的上限照樣說得下去，只有一則自己就太大才存不進去；側欄的「切分」
+// 由後端把較早的搬進舊對話庫（ADR-0264）。伺服器是不認得差異的舊版時送整棵，那時才會說「這段對話太大」。
 // 前端和後端不同埠：413 沒帶 CORS 標頭的話，瀏覽器只會說連線異常，單元測試看不到。
 const ROUNDS = 8;
+const TITLE = "很多照片的對話";
 const TOO_LARGE = "這段對話太大了，這則沒有送出";
+const ONE_TOO_LARGE = "這次要存的內容太大，存不進伺服器（一次最多 10 MB）。照片請縮小再傳。";
 const TYPED = "這張也幫我看看";
+const REQUEST_LIMIT = 10 * 1024 * 1024; // 後端 `MAX_REQUEST_BODY_BYTES`
+const SESSION_SAVE_URL = /\/v1\/ui\/sessions\/[^/?]+$/;
 
 /** 壓不小的真圖片：畫面照樣畫得出來。 */
 function photo(bytes: number): Buffer {
@@ -60,33 +67,37 @@ function heavyChat() {
   return { messages, currentId: last };
 }
 
-/** 建好帳號與對話、打開它，附上一張照片送出去，等畫面說太大。回傳核對要用的東西。 */
-async function sendOneTooMany(page: Page, name: string) {
+/** 建好帳號與約 8 MB 的對話、打開它。回傳核對要用的東西。 */
+async function openHeavyChat(page: Page, name: string) {
   const admin = await adminLogin();
   await disableHooks(admin);
   const soul = `Split${name}`;
   const { email, token } = await newSoulAccount(admin, `split-${name}`, [soul]);
   const id = `split-${name}`;
   const tree = heavyChat();
-  await seedChats(token, [{ id, title: "很多照片的對話", agentId: soul, messages: tree }]);
+  await seedChats(token, [{ id, title: TITLE, agentId: soul, messages: tree }]);
   const before = await savedMessages(token, id);
   await loginInBrowser(page, email, PASSWORD);
-  await clickChatInList(page, "很多照片的對話");
+  await clickChatInList(page, TITLE);
   if ((page.viewportSize()?.width ?? 0) < 768) await page.keyboard.press("Escape"); // 手機第一次進來抽屜是開的
   await expect(page.getByText(`第 ${ROUNDS} 則回覆`, { exact: true })).toBeVisible();
-  await page.locator('input[type="file"]').setInputFiles({ name: "one-more.png", mimeType: "image/png", buffer: photo(2_600_000) });
-  await expect(page.getByAltText("preview")).toBeVisible();
-  await composer(page).fill(TYPED);
-  await composer(page).press("Enter");
-  await expect(page.getByText(TOO_LARGE)).toBeVisible();
   return { soul, token, id, tree, before };
 }
 
-/** 沒送出去：字和照片都還在輸入框，畫面和存檔都沒有多一則，也沒有說成連線或保存失敗。 */
-async function expectNothingLost(page: Page, sent: { token: string; id: string; before: SavedMessage[] }) {
-  await expect(composer(page)).toHaveValue(TYPED);
+/** 附上一張照片、打好字，還沒送。回傳照片的 data URL。 */
+async function attach(page: Page, bytes: number, text: string): Promise<string> {
+  const buffer = photo(bytes);
+  await page.locator('input[type="file"]').setInputFiles({ name: "one-more.png", mimeType: "image/png", buffer });
   await expect(page.getByAltText("preview")).toBeVisible();
-  await expect(page.locator(".group\\/msg").filter({ hasText: TYPED })).toHaveCount(0);
+  await composer(page).fill(text);
+  return `data:image/png;base64,${buffer.toString("base64")}`;
+}
+
+/** 沒送出去：字和照片都還在輸入框，畫面和存檔都沒有多一則，也沒有說成連線或保存失敗。 */
+async function expectNothingLost(page: Page, sent: { token: string; id: string; before: SavedMessage[] }, typed = TYPED) {
+  await expect(composer(page)).toHaveValue(typed);
+  await expect(page.getByAltText("preview")).toBeVisible();
+  await expect(page.locator(".group\\/msg").filter({ hasText: typed.slice(0, 100) })).toHaveCount(0);
   await expect(page.getByText(/連線異常|網路/)).toHaveCount(0);
   await expect(page.getByText("儲存工作階段失敗")).toHaveCount(0);
   await page.getByRole("button", { name: "傳送", exact: true }).click({ trial: true }); // 提示不會自己消失，不能擋在「傳送」上
@@ -94,7 +105,7 @@ async function expectNothingLost(page: Page, sent: { token: string; id: string; 
 }
 
 /** 切好了：存檔裡的加舊對話庫裡的，等於切之前的全部，搬走的一欄不少。 */
-async function expectAllKept({ soul, token, id, tree, before }: Awaited<ReturnType<typeof sendOneTooMany>>) {
+async function expectAllKept({ soul, token, id, tree, before }: Awaited<ReturnType<typeof openHeavyChat>>) {
   const kept = (await savedMessages(token, id)).map((message) => message.id);
   const moved = archivedMessages(soul);
   expect([...kept, ...Object.keys(moved)].sort()).toEqual(before.map((message) => message.id).sort());
@@ -121,39 +132,97 @@ async function sendAgain(page: Page, sent: { token: string; id: string }, kept: 
   expect(after.find((message) => message.content === TYPED)).toMatchObject({ attachment: { type: "image", name: "one-more.png" } });
 }
 
-test("對話太大送不出去：說得出原因，按切分再送就成功，搬走的一則不少", async ({ page }, info) => {
-  const sent = await sendOneTooMany(page, "Desk");
-  await expectNothingLost(page, sent);
-  await shot(page, info, "1-too-large");
+/** 這一頁送出的每一次存檔有多大（位元組）。 */
+function saveSizes(page: Page): number[] {
+  const sizes: number[] = [];
+  page.on("request", (one) => {
+    if (one.method() === "POST" && SESSION_SAVE_URL.test(one.url())) sizes.push(one.postDataBuffer()?.length ?? NaN);
+  });
+  return sizes;
+}
 
-  await page.locator("[data-sonner-toast]").getByRole("button", { name: "切分", exact: true }).click();
-  await expect(page.getByText(/切分好了：較早的 \d+ 輪搬進舊對話庫/)).toBeVisible();
-  await expect(page.getByText(TOO_LARGE)).toHaveCount(0);
-  await expect(composer(page)).toHaveValue(TYPED);
-  await expect(page.getByAltText("preview")).toBeVisible();
-  const kept = await expectAllKept(sent);
-  await shot(page, info, "2-split");
+test("對話長過一次請求的上限：接著傳照片都送得出去，每次只存有變的；從側欄按切分，一則不少", async ({ page }, info) => {
+  test.setTimeout(300_000);
+  const { soul, token, id, tree } = await openHeavyChat(page, "Desk");
+  const sizes = saveSizes(page);
+  const urls: Record<string, string> = {};
+  for (let n = 1; n <= 5; n++) {
+    const said = `〔再傳${n}〕`;
+    urls[said] = await attach(page, 2_600_000, said);
+    await composer(page).press("Enter");
+    // 說話前、回覆完成後各存一次：前一次是這張照片，後一次是那則回覆
+    await expect.poll(() => sizes.length).toBe(2 * n);
+    await expect(composer(page)).toHaveValue("");
+    await expect(page.getByTitle("停止", { exact: true })).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    await expectNoSaveNotice(page);
+    const [asking, closing] = sizes.slice(-2);
+    expect(asking).toBeGreaterThan(urls[said].length);
+    expect(asking).toBeLessThan(urls[said].length + 100_000);
+    expect(closing).toBeLessThan(100_000);
+  }
+  await expect(page.getByText(/太大/)).toHaveCount(0);
 
-  await sendAgain(page, sent, kept);
-  await shot(page, info, "3-sent");
-
+  // 存檔已經比一次請求的上限大：一則不少，照片原樣；重新整理後都看得到
+  const before = await savedMessages(token, id) as (SavedMessage & { attachment?: { url: string } })[];
+  expect(JSON.stringify(before).length).toBeGreaterThan(2 * REQUEST_LIMIT);
+  expect(before).toHaveLength(Object.keys(tree.messages).length + 10);
+  for (const [said, url] of Object.entries(urls)) expect(before.find((one) => one.content === said)?.attachment?.url === url).toBe(true);
   await reloadAndSettle(page);
-  await expect(page.getByText(TYPED, { exact: true })).toBeVisible();
-  await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
-  await expect(page.getByText("第 1 句話", { exact: true })).toHaveCount(0);
+  for (const said of Object.keys(urls).reverse()) {
+    await wheelUntil(page, async () => (await visibleSpots(page)).some((spot) => spot.mark === said));
+    const picture = page.locator("[data-item-index]").filter({ hasText: said }).getByAltText("Uploaded");
+    await expect.poll(() => picture.evaluate((one) => (one as HTMLImageElement).naturalWidth)).toBe(512);
+  }
+  await shot(page, info, "1-reloaded");
+
+  await splitFromSidebar(page, TITLE);
+  await expect(page.getByText(/切分好了：較早的 \d+ 輪搬進舊對話庫/)).toBeVisible();
+  await shot(page, info, "2-split");
+  const kept = (await savedMessages(token, id)).map((message) => message.id);
+  const moved = archivedMessages(soul);
+  expect([...kept, ...Object.keys(moved)].sort()).toEqual(before.map((message) => message.id).sort());
+  expect(kept.length).toBeLessThan(before.length);
+  for (const [key, stored] of Object.entries(moved)) {
+    const { childrenIds: _childrenIds, ...seeded } = tree.messages[key] ?? {};
+    const later = before.find((message) => message.id === key)!;
+    const original = tree.messages[key] ? seeded : { content: later.content, ...(later.attachment && { attachment: later.attachment }) };
+    expect(stored).toMatchObject({ ...original, archived_whole: true, archived_cut: "split" });
+  }
+
+  await sendMessage(page, "切分之後再說");
+  await expect.poll(async () => (await savedMessages(token, id)).length).toBe(kept.length + 2);
+  await page.waitForLoadState("networkidle");
   await expectNoSaveNotice(page);
-  await shot(page, info, "4-reloaded");
+  expect(sizes.at(-1)).toBeLessThan(100_000);
 });
 
-test("拿掉照片改送文字：送得出去，太大的提示跟著收掉", async ({ page }, info) => {
-  await sendOneTooMany(page, "Small");
-  await page.getByAltText("preview").locator("xpath=..").getByRole("button").click();
-  await composer(page).fill("先不傳照片");
+test("一則自己就太大：說得出原因，切分幫不上忙就不給；改短再送就成功，提示跟著收掉", async ({ page }, info) => {
+  const sent = await openHeavyChat(page, "Alone");
+  const long = "a".repeat(800_000); // 照片一張最多 7 MB，光照片過得了
+  await attach(page, 7_300_000, long);
   await composer(page).press("Enter");
-  await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
-  await expect(page.locator("[data-sonner-toast]").filter({ hasText: TOO_LARGE })).toHaveCount(0);
-  await expectNoSaveNotice(page);
-  await shot(page, info, "1-sent");
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: ONE_TOO_LARGE });
+  await expect(toast).toBeVisible();
+  await expect(page.getByRole("button", { name: "切分", exact: true })).toHaveCount(0);
+  await expectNothingLost(page, sent, long);
+  await shot(page, info, "1-one-too-large");
+  // 提示關掉之後，聊天區上方說的一樣；對話沒有存壞，不說成衝突
+  await toast.getByRole("button", { name: /close/i }).click();
+  await expect(toast).toHaveCount(0);
+  const bar = page.getByRole("status").filter({ hasText: ONE_TOO_LARGE });
+  await expect(bar).toBeVisible();
+  await expect(page.getByText(/衝突/)).toHaveCount(0);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
+    await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
+    await shot(page, info, `2-notice-${theme}`);
+  }
+
+  await composer(page).fill(TYPED);
+  await sendAgain(page, sent, sent.before.length);
+  await expect(page.getByText(ONE_TOO_LARGE)).toHaveCount(0);
+  await shot(page, info, "3-sent");
 });
 
 test("家對話剪過又切分：提示說往上滑還看得到，正在看的不動，一路往上一則不少、不重複", async ({ page }, info) => {
@@ -161,8 +230,8 @@ test("家對話剪過又切分：提示說往上滑還看得到，正在看的�
   const admin = await adminLogin();
   await disableHooks(admin);
   const { email, token } = await newSoulAccount(admin, "split-home", ["SplitHome"]);
-  const image = () => `data:image/png;base64,${photo(740_000).toString("base64")}`;
-  const messages = longHistory(name, rounds, { withImage: [28, 29, 31, 33, 35, 37, 39, 40], image }); // 約 8 MB
+  const image = () => `data:image/png;base64,${photo(920_000).toString("base64")}`;
+  const messages = longHistory(name, rounds, { withImage: [28, 29, 31, 33, 35, 37, 39, 40], image }); // 近 10 MB：超過 8 MB 才切
   await seedChats(token, [{ id: "split-home", title: "很大的家", agentId: "SplitHome", messages }]);
   await setChatHome(token, "split-home", "SplitHome");
   const inChat = async () => (await savedMessages(token, "split-home")).map(({ id }) => id);
@@ -184,17 +253,13 @@ test("家對話剪過又切分：提示說往上滑還看得到，正在看的�
   const sees = (mark: string) => async () => (await visibleSpots(page)).some((spot) => spot.mark === mark);
   await wheelUntil(page, sees(asked(name, 20)));
 
-  await page.locator('input[type="file"]').setInputFiles({ name: "one-more.png", mimeType: "image/png", buffer: photo(2_600_000) });
-  await expect(page.getByAltText("preview")).toBeVisible();
-  await composer(page).fill(TYPED);
-  await composer(page).press("Enter");
-  await expect(page.getByText(TOO_LARGE)).toBeVisible();
+  await attach(page, 2_600_000, TYPED); // 還沒送：切分不動輸入框裡的
   const before = await inChat();
   // 停在還在對話裡、等一下會被切走的那張照片
-  await wheelUntil(page, async () => (await topSpot(page)).mark === asked(name, 29));
+  await wheelUntil(page, async () => (await topSpot(page)).mark === asked(name, 29), 250);
   const watching = await topSpot(page);
   const still = trackSpot(page, watching.mark, 3_000);
-  await page.locator("[data-sonner-toast]").getByRole("button", { name: "切分", exact: true }).click();
+  await splitFromSidebar(page, "很大的家");
   await expect(page.getByText(/切分好了：較早的 \d+ 輪搬進舊對話庫.*你往上滑還看得到/)).toBeVisible();
   const kept = await inChat();
   expect(kept.length).toBeLessThan(before.length);
@@ -234,8 +299,16 @@ test("家對話剪過又切分：提示說往上滑還看得到，正在看的�
 test.describe("手機寬度", () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
-  test("手機：提示關掉之後，聊天區上方還按得到切分", async ({ page }, info) => {
-    const sent = await sendOneTooMany(page, "Phone");
+  test("手機、舊版伺服器只收整棵：說得出是整段太大；提示關掉之後，聊天區上方還按得到切分", async ({ page }, info) => {
+    const sent = await openHeavyChat(page, "Phone");
+    // 拿掉差異，後端看到兩個都沒帶就回 422，和不認得它的舊版一樣；網頁改送整棵，得到真的 413
+    await page.route(SESSION_SAVE_URL, async (route) => {
+      const { message_patch: patch, ...rest } = route.request().postDataJSON() ?? {};
+      await route.continue(patch ? { postData: JSON.stringify(rest) } : {});
+    });
+    await attach(page, 2_600_000, TYPED);
+    await composer(page).press("Enter");
+    await expect(page.getByText(TOO_LARGE)).toBeVisible();
     await expectNothingLost(page, sent);
     const toast = page.locator("[data-sonner-toast]").filter({ hasText: TOO_LARGE });
     const inToast = await toast.getByRole("button", { name: "切分", exact: true }).boundingBox();
