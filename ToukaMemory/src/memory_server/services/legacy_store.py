@@ -63,7 +63,9 @@ _STORED_IDS = "SELECT id FROM messages WHERE id IN (SELECT value FROM json_each(
 # 補成整則只換這一欄；不可以用 REPLACE：列會排到最後面，對話的先後就亂了
 _MESSAGE_FILL = "UPDATE messages SET metadata = ? WHERE id = ?"
 # 往上滑看剪掉的對話（ADR-0302 修訂）：先列一段對話的編號，挑好了才讀那幾則的全部
-_SESSION_LINKS = "SELECT id, parent_id, role FROM messages WHERE session_id = ? ORDER BY rowid"
+_SESSION_LINKS = (
+    "SELECT id, parent_id, role FROM messages WHERE session_id = ? AND rowid > ? ORDER BY rowid"
+)
 _MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
 # 有沒有新存的：只新增不刪，最後一列沒變就是沒變
 _LAST_ROW = "SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = ?"
@@ -468,15 +470,15 @@ class LegacyStore:
             ).fetchone()
         return dict(row) if row else None
 
-    def session_links(self, session_id: str) -> list[tuple[str, str | None, str]]:
+    def session_links(self, session_id: str, after: int = 0) -> list[tuple[str, str | None, str]]:
         """一段對話存過的每一列 ``(列編號, 上一則, 角色)``，照寫入先後；不含內容（ADR-0302 修訂）.
 
-        只讀：沒有資料庫回空清單、不建檔；讀取失敗往上拋。
+        ``after``：只要這個列號（``last_row``）之後存的。沒有資料庫回空清單、不建檔；讀取失敗往上拋。
         """
         if not self._db_exists():
             return []
         with contextlib.closing(self._read_only()) as conn:
-            return conn.execute(_SESSION_LINKS, (session_id,)).fetchall()
+            return conn.execute(_SESSION_LINKS, (session_id, after)).fetchall()
 
     def last_row(self, session_id: str) -> int:
         """這段對話存過的最後一列的列號：沒變就不用重讀；沒有資料庫回 0."""

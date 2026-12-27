@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import aiosqlite
 from memory_server.models.conversation_search import ConversationPage, ConversationSearchError
+from memory_server.tools import get_manager
 
 from src.core.exceptions import ErrorCode, ToukaException, raise_error
 from src.models.history import TreeHistory
@@ -96,6 +97,17 @@ logger = logging.getLogger(__name__)
 
 # 可信活動紀錄的起點（system_settings 的鍵）：第一次建活動事件表時寫入，之後不改。
 TRUSTED_TIMELINE_EPOCH_KEY = "trusted_timeline_epoch"
+
+# 編號會重用的對話：舊對話庫裡哪一列之後的才是它的（ADR-0385；system_settings 的鍵，後面接編號）。
+# 沒記的全部都算；建立時讀不到舊對話庫，記成比任何列號都大的（SQLite 整數上限），一列都不算。
+ARCHIVE_START_KEY = "archive_start:"
+_UNKNOWN_START = 2**63 - 1
+_GET_SETTING = "SELECT value FROM system_settings WHERE key = ?"
+_FORGET_SETTING = "DELETE FROM system_settings WHERE key = ?"
+_SET_SETTING = (
+    "INSERT INTO system_settings (key, value) VALUES (?, ?) "
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+)
 
 # 心跳建家時對話綁的佔位專案編號：沒有真的專案。聊天請求與檔案工具一律當成沒有專案，
 # 專案頁也不能建立或刪除它（搶建的列不會被使用；ADR-0304 2026-11-16 補記）。
@@ -187,10 +199,16 @@ async def guarded_db() -> AsyncIterator[aiosqlite.Connection]:
 
 
 _session_locks: dict[str, asyncio.Lock] = {}
+_trim_locks: dict[str, asyncio.Lock] = {}
 # 每段對話最後一次網頁存檔（單一行程，ADR-0207）；開始一輪時核對「這則是他剛存的」
 _fresh_saves: dict[str, sent_messages_db.FreshSave] = {}
 _persistence_epoch = uuid.uuid4().hex
 _persistence_generations: dict[str, int] = {}
+
+
+def trim_lock(session_id: str) -> asyncio.Lock:
+    """往舊對話庫搬這一段的（剪裁、切分、換家），和重建它的，輪流做；順序見 ``soul_locks``."""
+    return _trim_locks.setdefault(session_id, asyncio.Lock())
 
 
 def session_generation(session_id: str) -> int:
@@ -402,11 +420,35 @@ async def _move_report_mark(
         node,
         get_current_epoch_ms(),
     )
+    # 記的是原本那個靈魂的列號，在新的這個裡沒有意義
+    await db.execute(_FORGET_SETTING, (ARCHIVE_START_KEY + session["id"],))
 
 
 def canonical_agent_id(identity: AgentIdentity) -> str:
     """靈魂的正式 ID（別名換成註冊名）；和對話歸屬、家歸屬同一條規則."""
     return _canonical_session_agent(identity.agent_id) or identity.agent_id
+
+
+def _last_archived_row(session_id: str, identity: AgentIdentity) -> int:
+    """舊對話庫裡這個編號現在的最後一列；讀不到是「不知道」，不當成沒有."""
+    try:
+        soul = AgentIdentity(agent_id=canonical_agent_id(identity))
+        store = get_manager().get_legacy_sync_service().get_store(soul)
+        path = Path(store.db_path)
+        # 連到別處、另一頭不在（磁碟沒接上）的，也是讀不到：往上第一個還在的要走得通
+        there = next(p for p in (path, *path.parents) if p.exists(follow_symlinks=False))
+        there.resolve(strict=True)
+        return store.last_row(session_id)
+    except Exception:
+        logger.warning("Archived rows of %s are unknown for now", session_id, exc_info=True)
+        return _UNKNOWN_START
+
+
+async def archive_start(db: aiosqlite.Connection, session_id: str) -> int:
+    """舊對話庫裡這個列號之後的才是這段對話的；讀取失敗往上拋，不當成沒記."""
+    cursor = await db.execute(_GET_SETTING, (ARCHIVE_START_KEY + session_id,))
+    row = await cursor.fetchone()
+    return int(row["value"]) if row else 0
 
 
 def _session_agent_candidates(identity: AgentIdentity) -> tuple[str, str]:
@@ -813,20 +855,38 @@ class SessionService:
     ) -> str:
         """內部頻道只能建立由可信身分與完整座標計算出的 ID。"""
         sid = channel_session_id(kind, _canonical_session_agent(identity.agent_id), *coordinates)
-        snapshot = await SessionService.read_execution_snapshot(sid, identity)
-        if snapshot.session is None:
+        changes = SessionChanges(
+            title=title, messages=TreeMessageManager.create_empty_tree(), agent_id=identity
+        )
+        await SessionService.open_reused_session(sid, changes, identity, channel_id=sid)
+        return sid
+
+    @staticmethod
+    async def open_reused_session(
+        sid: str, changes: SessionChanges, identity: AgentIdentity, *, channel_id: str | None = None
+    ) -> None:
+        """編號會重用的對話：不在就建，同一個交易記下舊對話庫裡以前的到哪一列（ADR-0385）."""
+        key = ARCHIVE_START_KEY + sid
+        found = await SessionService.read_execution_snapshot(sid, identity)
+        if found.session is not None and await get_system_setting(key) != str(_UNKNOWN_START):
+            return
+        # 切分先存進舊對話庫才存回：等它做完再看最後一列，不然以前的會排在後面、算成新的
+        async with trim_lock(sid):
+            found = await SessionService.read_execution_snapshot(sid, identity)
+            last = str(await asyncio.to_thread(_last_archived_row, sid, identity))
+            if found.session is not None:  # 建的時候讀不到：到現在為止的都不算，之後的照常
+                await set_system_setting(key, last)
+                return
             result = await SessionService._save_session(
                 sid,
-                SessionChanges(
-                    title=title, messages=TreeMessageManager.create_empty_tree(), agent_id=identity
-                ),
+                changes,
                 identity,
-                expected_revision=snapshot.revision,
-                channel_id=sid,
+                expected_revision=found.revision,
+                channel_id=channel_id,
+                after_write=lambda db: db.execute(_SET_SETTING, (key, last)),
             )
-            if not isinstance(result, SavedResult):
-                raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
-        return sid
+        if not isinstance(result, SavedResult):
+            raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
 
     @staticmethod
     async def admit_ui_stream(
@@ -2175,7 +2235,7 @@ async def get_system_setting(key: str, default: Any = None) -> Any:
     try:
         async with (
             get_async_db() as db,
-            db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor,
+            db.execute(_GET_SETTING, (key,)) as cursor,
         ):
             row = await cursor.fetchone()
             return row["value"] if row else default
@@ -2187,12 +2247,7 @@ async def set_system_setting(key: str, value: str) -> bool:
     """設置系統設定；寫不進去時記 log、回 False。"""
     try:
         async with get_async_db() as db:
-            await db.execute(
-                "INSERT INTO system_settings (key, value) "
-                "VALUES (?, ?) ON CONFLICT(key) DO UPDATE "
-                "SET value=excluded.value",
-                (key, value),
-            )
+            await db.execute(_SET_SETTING, (key, value))
             await db.commit()
     except Exception:
         logger.exception("Error setting system setting %s", key)
