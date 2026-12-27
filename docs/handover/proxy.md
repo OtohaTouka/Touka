@@ -108,9 +108,10 @@
   - 還沒做：真機驗收（和 B1a 的一起，會花 API 額度）；斷線後停在「不確定」排進 B3；心跳遇到對話忙目前是略過，D1 改成排隊（單次排程撞到就不會再跑，一起處理）；**SNS「在家模式」來訊息時不看對話忙不忙**：長回合存檔時會插在外人的訊息之前（`dispatcher._late_follower`），不會丟；忙時怎麼回外人要先問維護者，也放 D1；Touka 在這時重開仍合不進去（ADR 已知限制）。
   - 看「這段對話忙不忙」時先想要不要算無痕：會寫進對話、怕移走基底的用 `is_busy(…, incognito=False)`；換家、聊天後的剪裁這種要等所有人結束的用預設。
 - **「在場」改看最後一次操作（2026-12-22，ADR-0366，第二批 B1a；分支 `b2-b1a`）**：權限點一律用 `utils/presence.attended_now`／`turn_lapsed`（`now` 由呼叫端用 `get_current_epoch()` 取），模式用 `effective_auth_level`；不要改 `is_human_present`（它也管這一輪結束了沒與擋下計數）。新開「一輪」的入口（例如之後的「繼續」）要在 ctx 放 `TURN_PRESENCE`，`test_presence_clock_security.py` 的 AST 守衛會擋漏放的。互審接縫的 `still_attended`、`mode` 在 `run_review_round`、`command_reviewer` 是必填，底下的 `policy_command_gate`、`collect_evidence` 沒給就當沒人在場。1 小時牆已拆（ADR-0372），真機驗收和 B1b 的一起做；「我先離開」（`note_owner_left`、`/presence/leave`）等 C4。
-- **回合存檔點（2026-12-22，ADR-0364，第二批 A1；在 `dev`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列要不要刪（完成沒存成也要刪，不然重開時被當成被打斷）。更新 Docker 後才生效。
+- **回合存檔點（2026-12-22，ADR-0364，第二批 A1；在 `dev`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列怎麼收（下一點）。
   - A2（ADR-0367，分支 `claude/b2-a2-resume-interrupted`）已做：`POST /v1/ui/sessions/{id}/continue`（`routers/ui_continue.py`，只限對話主人）接固定提示，那一輪照一般網頁串流；`admit_ui_stream` 認出提示（`utils/interrupted_turn.is_continue_prompt`）就不寫送出紀錄、快照 `continued`；dispatcher 換原意（`_mark_continue_turn`）、`full_intent` 排除；`interrupted_turns_for` 改 async、查存取。新的「開始一輪」入口要想清楚算不算人話。AGENTS.md §11 已改。
-  - 已知限制：關機時 uvicorn 會等開著的 SSE 連線、Docker 10 秒強殺，關機那次最後寫入多半寫不到（最多丟 30 秒的文字，工具步驟一定在）；「上次未完成」只在記憶體（A2 起對話刪了、看不到就不列）；VS Code 與 SNS 沒有存檔點；分頁關著時存下的失敗那則沒有廠商原因；admit 後沒開始的列到重開才清；重置做到一半當機時那一輪仍可能被合併；按停止後緊接著關機，那一輪可能被當成被打斷合併回來；`turn_checkpoints` 表壞掉時完成的一輪都回 unknown。
+  - **沒走完的也留下（2026-12-28，ADR-0364 修訂；分支 `claude/keep-unfinished-replies`）**：心跳的脈衝也有存檔點；按停止、做完或失敗但沒存成的把內容定稿（`TurnCheckpoint.keep`、`keep_stopped`），60 秒後或重開時沒有人存就接回。存對話一律經 `_save_session`，它在同一個交易刪掉已經在對話裡的那一則的列（`follow_save`）；**另寫存法時要自己呼叫一次、傳存完之後的整棵樹**，不然同一則會變兩則。只刪列、不定稿的只剩沒有東西可存的。沒送達的插話存成 `undelivered`，不送給模型。更新 Docker 後才生效。
+  - 已知限制：關機時 uvicorn 會等開著的 SSE 連線、Docker 10 秒強殺，關機那次最後寫入多半寫不到（最多丟 30 秒的文字，工具步驟一定在）；「上次未完成」只在記憶體（A2 起對話刪了、看不到就不列）；VS Code 與 SNS 沒有存檔點；分頁關著時存下的失敗那則沒有廠商原因；admit 後沒開始的列到重開才清；重置做到一半當機時那一輪仍可能被合併；按停止後緊接著關機、還沒定稿時，那一輪會被當成被打斷合併回來；`turn_checkpoints` 表壞掉時對話存不進去（不見了的話重開會重建）。
   - Docker 更新後還沒重整的舊分頁：生成失敗時收到 `error`＋`saved`，會多跳一次「保存不明」（舊前端走 `unknownSave()`）；重整後就沒有。
 
 - **設定檔讀不出來時不蓋掉（2026-12-19，ADR-0361；#300 與分支 `wt/soul-files`）**：新的「讀出來、改一點、整份寫回」一律用 `utils/config_document.read_for_update`，不要 `read_json(...) or {}`。更新 Docker 後才生效。整份存回的設定頁另外用 `require_any_key` 擋打錯字的主要欄位。靈魂改自己的檔要新增動作時，走 `tools/builtin/system.py` 的 `_save_soul_file`。
@@ -216,8 +217,8 @@
 - **模型溝通層第 4a 段：工具邊界插話（2026-10-13，ADR-0249）**：
   - AI 工作中可以插話：Enter 排隊、Ctrl／Cmd+Enter 優先、Esc 停止；排隊中的訊息可收回或修改；回合正常結束時沒送達的自動當成下一則送出，停止或出錯時放回輸入框。
   - 佇列 `services/interjection_queue.py`（只在記憶體、鍵 (session_id, stream_id)、10 則／4,000 字／600 秒）；端點 `/v1/ui/sessions/{id}/interjections`（只收人類，admin 代打可以；沿用停止端點的授權，admin 不是串流發起者也 403）；錯誤碼 1216～1219。
-  - AI 在下一個工具步驟之間收到（`append_tool_results` 之後，只在 UI 對話）；下一輪送出成功才算送達並送 `interjection_delivered`，回合結束時送一次 `interjection_undelivered`；urgent 讓下一輪不用工具。四家格式各自實作，OpenAI 相容、Gemini、Responses 與 Claude 中途 system 訊息待實測（backlog L6、L7）。
-  - 插話存在那一則 AI 回覆的 `interjections[]`、不算回合；下一輪的歷史（前端，以及伺服器的心跳、家對話、摘要三處）在 content 前加同一個標註。
+  - AI 在下一個工具步驟之間收到（`append_tool_results` 之後，只在 UI 對話）；下一輪送出成功才算送達並送 `interjection_delivered`，回合結束時送一次 `interjection_undelivered`（帶原文，停止時也送）；urgent 讓下一輪不用工具。四家格式各自實作，OpenAI 相容、Gemini、Responses 與 Claude 中途 system 訊息待實測（backlog L6、L7）。
+  - 插話存在那一則 AI 回覆的 `interjections[]`（沒送達的標 `undelivered`、只給人看）、不算回合；下一輪的歷史（前端，以及伺服器的心跳、家對話、摘要三處）在 content 前加同一個標註。
   - AGENTS.md：§3 補一句、新增禁令 65；§2 的閘道函式清單已補上 `require_human_requester`（2026-10-13）。ADR-0249 已改為已接受。已知限制見 ADR-0249。
 - **模型溝通層第 4b 段：Ctrl+Enter 中斷（2026-10-13，ADR-0249）**：
   - urgent 插話在上游串流接收中直接打斷那一輪：取消、丟掉半截文字／思考／工具呼叫、不重試、不算一步，串流那一輪計費照廠商回報、沒有就估（只在事件與日誌標估計），非串流那一輪被打斷時不記也不估（已知限制）；請求沒有工具時不送 `tool_choice`、Claude 連續中途 system 併成一則（M9-R1a）；先送排隊的插話（urgent 優先、打斷範本句），下一輪不用工具。
