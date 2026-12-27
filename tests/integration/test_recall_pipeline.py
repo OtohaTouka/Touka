@@ -166,6 +166,18 @@ async def test_what_he_asks_about_and_what_was_never_said(talks, web):
     assert "> 你還記得" not in third  # 上一次也這樣問過的那一句，不是他要找的
 
 
+async def test_asking_again_in_the_same_conversation(talks, web):
+    """第一次沒拿到（這裡是逾時）或回得不對：同一段再問，用同一句或換個說法都拿得到."""
+    asked = "你還記得我對蝦子過敏嗎？"
+    with web.patch.context() as patch:
+        patch.setattr(recall_service, "RECALL_SECONDS", 0)
+        assert OPENED not in await web.ask("new", asked)
+    for again in (asked, "再想想，你真的不記得我對蝦子過敏嗎？"):
+        lines = (await web.ask("new", again)).splitlines()
+        assert [one for one in lines if one.startswith("> ")] == [f"> {ALLERGY}"]  # 沒有前面問過的
+        assert web.notices[0]["params"]["session_1"] == "old"
+
+
 async def test_his_words_are_known_as_his_when_a_soul_is_shared(talks, web, scope_db):
     """真的送出紀錄：共同擁有的靈魂，字和送出時一樣的才寫「他送的訊息」."""
     scope_db.users[1].owned_agents = [A.agent_id]

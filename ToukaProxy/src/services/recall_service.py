@@ -66,7 +66,10 @@ _NOTHING: Final = (
     "wording may have been different; if it matters, search again yourself with other words."
 )
 _WHO: Final = {HIM: "他送的訊息", PASTED: "他貼的", UNSURE: "不確定誰說的"}
-_NOT_IN_NAMES: Final = re.compile(r"[「」〔〕|\[\]#]")  # 標頭用的符號：名稱裡有就能偽造標頭
+# 標頭用的符號：名稱裡有就能偽造標頭；左右方向的記號：會讓那一行後面的字倒著顯示
+_NOT_IN_NAMES: Final = re.compile(r"[「」〔〕|\[\]#\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# 一句問話；前後的字集要一樣，很長的一段才不會每個字都從頭試一次
+_ASKED: Final = re.compile("(?<![^。！？!?；;\n嗎吗])[^。！？!?；;\n嗎吗]++[？?嗎吗]")
 
 _indexes: dict[tuple[str, str], RecallIndex] = {}  # 最近用的排最後
 
@@ -122,11 +125,16 @@ async def _find(
     ask = recall_select.plan(*said)
     if index is None or ask is None:
         return None, None
-    view = request_text(request)
+    view = told = request_text(request)
     if ask.asking:  # 他在問以前說過的話：那幾個字就在他這一句裡，這一句不算「已經在眼前」
         view = "\n".join(view.rsplit(said[0], 1))
-    look = index.look(ask, lambda text: text[:KNOWN_CHARS].strip() in view, now)
-    found, nothing = await _until(end, look)
+        told = _ASKED.sub("\n", view)  # 他前面問過的那幾句也一樣，不然這次沒拿到，再問也拿不到
+
+    def shown(text: str) -> bool:
+        short = len(text) <= KNOWN_CHARS and not _ASKED.search(text)  # 本身是問話的照原樣比
+        return text[:KNOWN_CHARS].strip() in (told if short else view)
+
+    found, nothing = await _until(end, index.look(ask, shown, now))
     items = await _until(end, _checked(index, viewer, found.hits))
     if ask.asking:
         items.sort(key=lambda item: item.line.at)

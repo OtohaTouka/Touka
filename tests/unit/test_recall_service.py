@@ -229,6 +229,8 @@ async def test_found_nothing_is_only_said_when_everything_was_read(conversation_
 @pytest.mark.parametrize(("fact", "asked"), [
     (ALLERGY, "我之前是不是說過我對蝦子過敏？"),
     (ALLERGY, "你還記得我對蝦子過敏嗎？"),
+    (ALLERGY, "我對蝦子過敏。這件事我之前說過嗎？"),
+    (ALLERGY, "記得我說過我對蝦子過敏是哪一天"),
     ("我不吃香菜", "我上次有跟你說我不吃香菜嗎？"),
     ("小滿的生日是三月九日", "我之前說過小滿的生日是三月九日對吧？"),
 ])
@@ -245,9 +247,54 @@ async def test_asking_whether_he_said_it_brings_it_up_with_its_day(conversation_
     assert "found nothing" in await say("上次說的鯨魚標本室在哪？")
 
 
+@pytest.mark.parametrize(("fact", "first", "again"), [
+    (ALLERGY, "你還記得我對蝦子過敏嗎？", "你還記得我對蝦子過敏嗎？"),
+    (ALLERGY, "你還記得我對蝦子過敏嗎？謝謝", "再想想，你真的不記得我對蝦子過敏嗎？"),
+    (ALLERGY, "我對蝦子過敏，你還有印象嗎", "你還記得我對蝦子過敏嗎？"),
+    ("我不吃香菜", "你知道我不吃香菜嗎？", "你還記得我不吃香菜嗎？"),
+])
+async def test_an_earlier_question_is_not_the_answer(conversation_db, fact, first, again):
+    """第一次沒拿到（索引還沒建好、換個說法問）：前面那句問話裡有那幾個字，不能害他再問也拿不到."""
+    await conversation_db.ui("s", "", messages=tree_of(
+        node("u1", "user", fact, T0), node("a1", "assistant", "好", T0 + 1)))
+    asked = SimpleNamespace(role="user", content=first)
+    reply = SimpleNamespace(role="assistant", content="我沒有印象")
+    block = await say(again, history=(asked, reply))
+    assert f"> {fact}" in block
+    assert "[2025-10-09 " in block
+    told = SimpleNamespace(role="assistant", content=f"有，你說過「{fact}」。")  # 靈魂引過原話了
+    assert await say(again, history=(asked, told)) == ""
+
+
+@pytest.mark.parametrize("earlier", [
+    "我不吃香菜這件事，你知道嗎？",
+    "我不吃香菜這件事\n你知道嗎？\n麵店那次也是",
+    "我不吃香菜這件事，" + "那天在麵店又說了一次，" * 100 + "你知道嗎？",  # 切成兩塊，前一塊沒問號
+], ids=["one line", "several lines", "long"])
+async def test_a_question_still_in_view_is_not_repeated(conversation_db, earlier):
+    """他前面問的那一則自己還在眼前：不能當成以前的話又放一次."""
+    await conversation_db.ui("s", "", messages=tree_of(node("u1", "user", earlier, T0)))
+    asked = "上次說的香菜那件事是怎樣？"
+    assert "不吃香菜這件事" in await say(asked)
+    in_view = SimpleNamespace(role="user", content=earlier)
+    assert await say(asked, history=(in_view,)) == ""
+
+
+@pytest.mark.parametrize("big", ["嗎" * 400_000, "蝦子" * 200_000, "蝦子嗎？" * 100_000],
+                         ids=["marks", "no mark", "questions"])
+async def test_a_huge_history_does_not_stop_everyone_when_he_asks(conversation_db, big):
+    await conversation_db.ui("s", "", messages=allergic())
+    asked = "你還記得我對蝦子過敏嗎？"
+    assert ALLERGY in await say(asked)
+    history = (SimpleNamespace(role="user", content=big),)
+    block, pause = await longest_pause(say(asked, history=history, wait=False))
+    assert f"> {ALLERGY}" in block
+    assert pause < 1
+
+
 async def test_a_short_question_does_not_erase_the_same_words_elsewhere(conversation_db):
     """拿掉的只有他這一句：前面的對話裡一樣的字還在，照樣算已經在眼前."""
-    long = "結果呢？那次面試的結果呢？後來有沒有通知"
+    long = "上次面試的結果呢？他們說下週會打電話來"
     await conversation_db.ui("s", "", messages=tree_of(
         node("u1", "user", "面試那天下大雨，結果他們改約下週", T0),
         node("u2", "user", long, T0 + 1)))

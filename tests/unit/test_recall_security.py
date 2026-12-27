@@ -33,6 +33,7 @@ from tests.support.recall import (
     longest_pause,
     node,
     say,
+    say_and_see,
     sent,
     settle,
     tree_of,
@@ -289,6 +290,25 @@ def test_no_part_of_a_key_is_shown(before):
         for at in (0, before // 2, len(text) - 1):
             shown = recall_service._cut(text, at, size)
             assert not [i for i in range(len(key) - 6) if key[i : i + 6] in shown], shown
+
+
+async def test_a_key_in_a_name_is_hidden(conversation_db):
+    """名稱會送給模型，也存進小提示、畫在頁面上."""
+    key = "sk-ant-" + "Zq9Xw7Lm" * 8
+    await conversation_db.ui("s", "", title=key, messages=allergic())
+    block, notice = await say_and_see(DINNER)
+    assert notice["params"]["title_1"] == "<redacted>"
+    assert "對話「<redacted>」" in block
+    assert key[:10] not in block + json.dumps(notice)
+
+
+async def test_a_name_cannot_turn_the_line_around(conversation_db):
+    """名稱裡的左右方向記號：會讓那一行後面的字倒著顯示."""
+    marks = "\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+    await conversation_db.ui("s", "", title=f"祕{marks}密", messages=allergic())
+    block, notice = await say_and_see(DINNER)
+    assert not {*marks} & {*block, *notice["params"]["title_1"]}
+    assert notice["params"]["title_1"].split() == ["祕", "密"]
 
 
 @pytest.mark.parametrize(("start", "end"), [
