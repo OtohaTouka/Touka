@@ -29,7 +29,7 @@ from src.utils.tool_step_collector import TRUNCATED_NOTE
 from src.utils.turn_notices import MAX_NOTICE_CHARS
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 _Span = tuple[int, int, str]
 SCAN_FAILED_NOTE: Final = "（這段沒有顯示：檢查金鑰時沒有做完）"
@@ -150,14 +150,14 @@ def mask_text(text: str) -> str:
     return masked.encode("utf-8", "replace").decode("utf-8")
 
 
-def mask_strings(value: Any) -> Any:
-    """裡面的每個字串（含鍵名）都經過 ``mask_text``；其他值原樣。"""
+def mask_strings(value: Any, mask: Callable[[str], str] = mask_text) -> Any:
+    """裡面的每個字串（含鍵名）都經過 ``mask``；其他值原樣。"""
     if isinstance(value, str):
-        return mask_text(value)
+        return mask(value)
     if isinstance(value, dict):
-        return {mask_text(str(key)): mask_strings(item) for key, item in value.items()}
+        return {mask(str(key)): mask_strings(item, mask) for key, item in value.items()}
     if isinstance(value, list):
-        return [mask_strings(item) for item in value]
+        return [mask_strings(item, mask) for item in value]
     return value
 
 

@@ -1155,6 +1155,8 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
 - **小提示 `output_truncated`（ADR-0372）**：純文字寫到輸出上限，沒有參數；網頁與心跳是接完還沒寫完、或不能接時才有。
 - **小提示 `reviewer_stopped`（ADR-0374）**：照離開許可做事時審查員擋下太多次，這一輪先收尾；沒有參數，收尾前送一次。
 - **小提示 `auto_continued`（ADR-0373）**：寫到輸出上限，自動接著寫；參數 `n`、`max`，一則回覆只留最新的一則。
+- **小提示 `record_not_kept`（ADR-0382）**：這一輪的完整紀錄可能沒有存齊（沒寫成、少了一欄、收尾時還沒寫完，或對話在這一輪中途才建立、少了之前的）；沒有參數，在這一輪結束前送，一輪最多一則。
+- **完整紀錄（ADR-0382）**：每一步工具、每一段想的、每個子代理交回的話，在縮短之前遮掉金鑰、壓縮，存進 `ui_sessions.db` 的 `turn_records`，掛在助理節點的編號底下（`node_id`；子代理的另外帶 `run_id`＝派它那一步的工具編號）。網頁、舊串流、心跳、社群私訊都有；無痕、沒有對話編號的請求、社群群聊沒有；對話在這一輪中途才建立的（舊串流），從建立之後開始存。心跳、社群與舊串流的助理節點編號改成在開始前就定好（`append_node` 的 `reply_id`）。刪對話、重置靈魂時一起刪；資料下載（GDPR）寫明不含。**目前沒有讀的入口**：沒有端點、沒有工具、不進模型的輸入；之後要做時照 ADR-0382 決定 16。
 - **等廠商（ADR-0373）**：`touka_progress{kind:"provider_wait"}`，只在真人的網頁串流送，每次等待兩則：`{state:"waiting", seconds, until_ms, attempt, max}` 與 `{state:"done"}`。接回串流時事件從頭重播，用 `/stream/state`、`/streams/active` 狀態裡的 `server_now_ms`（伺服器現在的時間，毫秒）換算還有幾秒。
 - **廠商等不到、額度用完（ADR-0373）**：網頁與心跳的那一輪以 `error_type` 為 `turn_provider_busy`／`turn_provider_quota` 停下，節點與「繼續」和花費上限相同；`StopFailure` hook 仍收到 `rate_limit`／`overloaded`／`billing_error`。
 

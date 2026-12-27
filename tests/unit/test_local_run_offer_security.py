@@ -54,7 +54,9 @@ async def _started(
     read = AsyncMock(return_value=snapshot)
     monkeypatch.setattr(proxy_router.session_service, "read_persistence_snapshot", read)
     monkeypatch.setattr(proxy_router, "_can_access_session", lambda *_who: True)
-    admission = SimpleNamespace(mode="persistent", revision="r1", user_parent_id="m1")
+    admission = SimpleNamespace(
+        mode="persistent", revision="r1", user_parent_id="m1", assistant_node_id="a1"
+    )
     request = SimpleNamespace(
         session_id=SESSION, ui_persistence=admission, model=SOUL.agent_id
     )
