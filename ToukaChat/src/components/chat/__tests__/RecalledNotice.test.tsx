@@ -3,7 +3,7 @@
  * 參數來自存檔（瀏覽器寫的樹）：壞掉的只少那一點，不能讓整段對話畫不出來。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import i18n from '@/lib/i18n';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { TurnNoticeList } from '../TurnNoticeList';
@@ -101,11 +101,53 @@ describe('RecalledNotice', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
   });
 
+  it('says so when it was only something the soul had noted itself', () => {
+    show({ count: 0, noted: 1, noted_1: DAY, ...often });
+    expect(toggle()).toHaveTextContent('想起了自己記下的 1 件事');
+    fireEvent.click(toggle());
+    expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+      '2026/9/12 靈魂自己記下的事', '以前提過「小滿」47 次最早 2026/9/12、最近 2026/9/13']);
+  });
+
+  it('names the project, and lists what it noted after what he said', () => {
+    list = { sessions: [{ id: 'old', title: '週末' }, { id: 'b', title: '看醫生' }], listLoaded: true };
+    show({
+      count: 2, ...one, project_1: '甲站', session_2: 'b', title_2: '看醫生', at_2: DAY, project_2: '',
+      noted: 2, noted_1: DAY, noted_2: DAY + 86_400_000,
+    });
+    expect(toggle()).toHaveTextContent(/^想起了 2 則以前說過的話$/); // 收合時只寫一件
+    fireEvent.click(toggle());
+    expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+      '2026/9/12週末（專案「甲站」）', '2026/9/12看醫生',
+      '2026/9/12 靈魂自己記下的事', '2026/9/13 靈魂自己記下的事']);
+    expect(screen.getByRole('button', { name: '打開對話「週末」' })).toBeInTheDocument();
+  });
+
+  it.each([9e18, 0, -5])('still counts something it noted on a day it cannot read: %s', (at) => {
+    show({ count: 0, noted: 1, noted_1: at });
+    expect(toggle()).toHaveTextContent('想起了自己記下的 1 件事');
+    fireEvent.click(toggle());
+    expect(screen.getByRole('listitem')).toHaveTextContent(/^靈魂自己記下的事$/);
+  });
+
+  it('leaves out only the part it cannot read', () => {
+    show({ count: 1, ...one, project_1: 7, noted: 'x', noted_1: '明天', noted_2: DAY });
+    fireEvent.click(toggle());
+    expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+      '2026/9/12週末', '2026/9/12 靈魂自己記下的事']);
+  });
+
   it('counts in English too', async () => {
     await i18n.changeLanguage('en');
     try {
       show({ count: 1, ...one });
       expect(toggle()).toHaveTextContent('Brought back 1 earlier message');
+      cleanup();
+      show({ count: 0, noted: 1, noted_1: DAY });
+      expect(toggle()).toHaveTextContent('Remembered 1 thing it had noted');
+      cleanup();
+      show({ count: 0, noted: 2, noted_1: DAY, noted_2: DAY });
+      expect(toggle()).toHaveTextContent('Remembered 2 things it had noted');
     } finally {
       await i18n.changeLanguage('zh-TW');
     }
@@ -114,6 +156,7 @@ describe('RecalledNotice', () => {
   it.each([
     ['nothing at all', undefined], ['text', 'x'], ['a list', [1]], ['empty', {}],
     ['only a count', { count: 4 }], ['ids that are not text', { count: 1, session_1: 7, title_1: 'x' }],
+    ['only how many it noted', { count: 0, noted: 2 }], ['a day it noted that is not a number', { noted_1: '明天' }],
     ['times that are not a number', { ...often, times: '47' }], ['a word that is not text', { ...often, word: 7 }],
   ])('draws nothing for params that are %s', (_name, params) => {
     show(params);
