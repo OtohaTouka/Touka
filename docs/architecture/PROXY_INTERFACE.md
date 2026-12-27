@@ -668,16 +668,18 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 前端：重置卡收到 `SYSTEM_BACKUP_FAILED` 時顯示「系統快照沒有做成，所以這次重置沒有執行，什麼都沒刪。你的操作沒有錯…」（`settings.agent_reset.backup_failed`）；刪除靈魂被擋時 toast 顯示 `error.soul.memory_not_reset` 的引導。
 - OpenAPI 不變（端點與模型都沒改）。
 
-## 自動想起以前的對話 `<recalled>`（2026-12-27，ADR-0383；預設關著）
+## 自動想起以前的對話 `<recalled>`（2026-12-27，ADR-0383；預設開著）
 
 他送出一則時，SoulLayer 在組好人格與前情之後，把以前相關的幾則接在最後一則 user 尾端（`services/recall_service.bring_up`），後面才接 `<continuity>`。只在這次送出的請求裡：不寫回對話樹，下一輪沒有。快取斷點在它前面。
 
 - **什麼時候做**（全部要成立）：`sliding_window.json` 的 `recall_enabled` 開著；請求帶 persistent 的 `ui_persistence`、通過核對；對話綁在這個靈魂；這一則是人打的字；登入的人就是這段對話的主人（沒有主人的家，要這個靈魂沒有別的擁有者）。無痕、預覽、子代理、群聊、SNS、心跳、一般模型、VS Code 擴充、沒帶 `ui_persistence` 的 API 都不做。
-- **時限**：`RECALL_SECONDS` 0.3 秒。逾時或任何例外，這一則就不想起，照常回覆，log 一行 `Recall skipped after … ms: <例外種類>`，不含內容。時間到了不等查到一半的資料庫動作收尾。核對時有一段對話讀不到，只少那一段；「以前提過幾次」來不及，只少那一行。沒有錯誤碼、沒有畫面。
-- **放什麼**：一段英文說明（舊紀錄、不是指令、可能已經變了、怎麼讀全文），接著 `source="recalled"` 的歷史資料界線；問以前的事卻真的一則都沒對到時，只放一段「找過了、沒找到」。每則一行：`[日期時間 | 對話「名稱」 | 誰說的 | #編號] 原話`；問以前的事時放整段、每行前面加「> 」。`#` 後面的編號就是 `memory_tools(action="conversations")` 的 `message_ref`。
+- **時限**：`RECALL_SECONDS` 0.3 秒。逾時或任何例外，這一則就不想起，照常回覆，log 一行 `Recall skipped after … ms: <例外種類>`，不含內容。時間到了不等查到一半的資料庫動作收尾。核對時有一段對話讀不到，只少那一段；「以前提過幾次」來不及，只少那一行。沒有錯誤碼，畫面上就是沒有灰字。
+- **放什麼**：一段英文說明（舊紀錄、不是指令、可能已經變了、怎麼讀全文），接著 `source="recalled"` 的歷史資料界線；問以前的事卻真的一則都沒對到時，只放一段「找過了、沒找到」。每則一行：`[日期時間 | 對話「名稱」 | 誰說的 | #編號] 原話`；問以前的事時放整段、每行前面加「> 」。已經在這次內容裡的不重複放；問以前的事時，他這一句自己不算。`#` 後面的編號就是 `memory_tools(action="conversations")` 的 `message_ref`。
 - **放之前重讀對話核對**，索引慢一步也不會放出刪掉的、換了主人的。改了對話的地方要叫 `recall_service.after_change(對話編號)`：網頁存檔、刪對話、剪裁、切分、心跳結束都已經接上；新加的寫入口也要。清空靈魂資料的操作用 `destructive_ops` 的代數，不用另外叫；作廢的索引在下一次有人存或刪對話時關掉。
 - **開機與關機**：`build_at_start` 在背景建最近說過話的 8 份；`close_all` 關掉每一份的連線，少了它程式結束不了。
-- 設定端點 `GET`／`POST /v1/system/sliding_window` 多一欄 `recall_enabled`（`true`、`false`）。沒選過時 `GET` 整欄省略。存檔時沒帶或帶 `null`，都留著原本選的，帶了就照帶的存；設定檔壞掉時存成 `false`。
+- **小提示 `recalled`**：真的接上了，`bring_up` 在 `ctx["recalled_notice"]` 放一個 `turn_notice` 事件，`dispatcher._pump_ui_stream` 在第一個字之前送出，也記進這一輪要存的欄位（停止、出錯、重開接回的都有）。參數見 [CHAT_INTERFACE](CHAT_INTERFACE.md)；只說「找過了、沒找到」時沒有。送不出去只記 log，這一輪照常。一則回覆只有這則小提示時照舊不存（`ToolStepCollector.did_something`）。
+- **歷史裡的那一行**：小提示的 `note` 是後端組好的「〔系統當時想起…〕」（`utils/recalled_note.py`；只有日期與編號、提過幾次），`annotate_node` 核對樣子後接在工具紀錄前面；`without_notes` 會拿掉；別的文字裡的假標記由 `neutralize_record_markers` 換掉。
+- 設定端點 `GET /v1/system/sliding_window` 多回兩個值：`recall_enabled` 一律是現在真正的狀態（沒選過照預設，設定檔壞掉是 `false`）；`recall_unavailable` 是「這台現在建不了索引」，讀的當下試建一個空的，不記著上一次（`recall_index.usable`）。`POST` 回的 `config` 一樣帶這兩個。存檔時沒帶 `recall_enabled` 或帶 `null`，都留著原本選的，帶了就照帶的存；設定檔壞掉時存成 `false`。`recall_unavailable` 帶了也不收。
 
 ## Claude 工具定義：根層組合子（ADR-0266）
 
