@@ -14,6 +14,7 @@ from memory_server.models.conversation_search import base_message_id
 from src.core.exceptions import ToukaException
 from src.models.identity import AgentIdentity
 from src.services import recall_talks
+from src.services.earlier_messages import Trims
 from src.utils import async_db
 from src.utils.owner_message import content_fingerprint
 from src.utils.recalled_note import Shown, recalled_notice
@@ -58,7 +59,7 @@ def _read(talk, known=None, only=None, authors=None, *, shared=False, mark=1):
     row = {"id": HOME, "title": "t", "messages": tree, "session_scope_version": mark}
     viewer = recall_talks.Viewer(A, ME, shared=shared)
     return recall_talks._talk(
-        viewer, row, authors or {}, talk.store, list(talk.cuts), known, only)
+        viewer, row, authors or {}, talk.store, Trims(0, list(talk.cuts)), known, only)
 
 
 def _names(talk):
@@ -157,7 +158,7 @@ async def test_the_moved_part_is_not_read_again_until_it_changes(talk, monkeypat
     assert await talk.trim(keep=2)
     first = _read(talk)
     with monkeypatch.context() as patch:
-        patch.setattr(recall_talks, "trimmed_trunk", lambda *_: pytest.fail("computed twice"))
+        patch.setattr(recall_talks, "read_trunk", lambda *_: pytest.fail("computed twice"))
         again = _read(talk, first.moved)
         assert again.moved is first.moved
         assert not any(line.moved for line in again.lines)

@@ -20,7 +20,7 @@ from src.services.recall_talks import read_talk, recallable_sessions, viewer_of
 from src.utils import recall_select
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Collection, Iterable
 
     from src.models.identity import AgentIdentity
     from src.services.recall_talks import Line, Moved, Viewer
@@ -195,7 +195,8 @@ class RecallIndex:
         await self._db.commit()
 
     async def look(
-        self, ask: recall_select.Ask, shown: Callable[[str], bool], now: str = ""
+        self, ask: recall_select.Ask, shown: Callable[[str], bool], now: str = "",
+        first: Collection[str] = (),
     ) -> tuple[recall_select.Found, bool]:
         """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分.
 
@@ -218,6 +219,14 @@ class RecallIndex:
             for row in await self._db.execute_fetchall(_POOL, (query, now, most))
         ]
         found = await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
+        if first:  # 這幾段（同一個專案）的先占一半的位子，其他照原本的名次
+            most = recall_select.PASSAGES if ask.asking else recall_select.LINES
+            near = [one for one in pool if one.key[0] in first]
+            here = await asyncio.to_thread(recall_select.choose, ask, weights, near, shown)
+            hits: dict[tuple[str, str], recall_select.Hit] = {}
+            for hit in (*here.hits[: most // 2], *found.hits):
+                hits.setdefault(hit.piece.key, hit)
+            found = replace(found, hits=tuple(hits.values())[:most])
         if found.hits or not (ask.asking and complete):
             return found, False
         anyway = replace(ask, query=""), weights, pool, lambda _text: False

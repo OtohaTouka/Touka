@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import pytest_asyncio
+from memory_server.models.source_ref import SourceKind, SourceRef
 from src.services import recall_service
 from src.utils.owner_message import content_fingerprint
 from src.utils.user_intent import said_just_now
 
-from tests.support.session_scope import HUMAN, A
+from tests.support.session_scope import HUMAN, A, B
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -59,6 +60,22 @@ def allergic(at: Any = T0) -> dict[str, Any]:
     return tree_of(node("u1", "user", ALLERGY, at))
 
 
+def source(session_id: str, message_id: str = "u1", said: str = "早安") -> SourceRef:
+    """``said``：靈魂記下的那時候，那一則寫的是什麼."""
+    return SourceRef(kind=SourceKind.CONVERSATION, session_id=session_id, message_id=message_id,
+                     captured_at=1, content_sha256=content_fingerprint(said))
+
+
+def remember(db, text: str, *sources: SourceRef, at: int = T0, who=A, flags=None):
+    """靈魂記下一件事；``at`` 是記下的時間（毫秒），來源可以有好幾個."""
+    store = db.manager.get_factual_store()
+    record = store._new_record(text, None, None, None, None, flags)
+    record["created_at"] = at // 1000
+    record["sources"] = [one.model_dump(mode="json") for one in sources] or None
+    store._insert_record(who, record)
+    return record["id"]
+
+
 def connection_threads() -> int:
     """還開著幾條資料庫連線的執行緒（不是背景執行緒，剩一條程式就結束不了）."""
     return sum("_connection_worker_thread" in one.name for one in threading.enumerate())
@@ -84,6 +101,17 @@ async def recall_on(monkeypatch):
     await recall_service.close_all()
     await settle()
     await threads_down_to(before)
+
+
+@pytest.fixture
+def no_notes(conversation_db):
+    """兩個靈魂還沒記下任何事：事實庫是整個測試程序共用的一個檔，用前用後都清掉它們的."""
+    store = conversation_db.manager.get_factual_store()
+    for soul in (A, B):
+        store.delete_agent_facts(soul)
+    yield store
+    for soul in (A, B):
+        store.delete_agent_facts(soul)
 
 
 async def settle() -> None:
@@ -132,10 +160,11 @@ async def say_and_see(
     owner: str | None = ME,
     history: tuple[Any, ...] = (),
     wait: bool = True,
+    project: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
     """他說一句：（送給模型的多了什麼, 給他看的小提示）；沒有是空字串、None."""
     messages = [*history, SimpleNamespace(role="user", content=said)]
-    request = SimpleNamespace(system="", messages=messages)
+    request = SimpleNamespace(system="", messages=messages, project_id=project)
     ctx = {"human_principal_id": person, "said_just_now": said_just_now(messages)}
     if wait:  # 第一次用到才開始建：先等它建完
         recall_service._index_for(A, person)

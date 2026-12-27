@@ -1,7 +1,8 @@
 """本機小幫手的端點（ADR-0312、ADR-0320、ADR-0330）.
 
 - 配對、解除、狀態：只給人類管理員（admin 代打不算）。
-- 請小幫手開放資料夾：只給配對的人本人，一定要帶信任的 Origin（ADR-0320）。
+- 請小幫手開放資料夾、照一整份設定開放：只給配對的人本人，一定要帶信任的 Origin
+  （ADR-0320、ADR-0384）。
 - 看開放名單（含完整路徑）、拿掉或改成只能讀：只給配對的人本人（ADR-0330）。看程式、停程式也是
   （ADR-0353 PR 7a）。
 - 輪詢、確認、回報結果、回報開放名單、回報租約與程式：只給帶權杖的小幫手。
@@ -38,6 +39,7 @@ from src.models.local_bridge import (
     LocalLeaseEndRequest,
     LocalLeaseEndResult,
     LocalLeaseStatus,
+    LocalNetworkReport,
     LocalOpenRequest,
     LocalOpenResult,
     LocalPairingCreated,
@@ -55,13 +57,16 @@ from src.models.local_bridge import (
     helper_reads_account,
     helper_reports_runs,
     helper_runs_commands,
+    helper_sets_workspaces,
 )
 from src.models.local_folder_souls import (
     LocalFolderPage,
     LocalFolderSoulsRequest,
     LocalFolderSoulsResult,
+    LocalWorkspaceProgress,
+    LocalWorkspaceWish,
 )
-from src.services import local_folder_settings
+from src.services import local_folder_settings, local_workspaces
 from src.services.authorization_gateway import require_admin_human
 from src.services.local_bridge import (
     ACTION_REQUEST_OPEN,
@@ -83,6 +88,7 @@ from src.services.local_folder_recheck import look_again_soon
 from src.services.local_folder_souls import folder_key, get_local_folder_souls
 from src.services.local_lease_signal import read_paired_account
 from src.services.local_runs import get_local_runs
+from src.services.local_workspace_wishes import get_local_workspace_wishes
 from src.services.project_workspaces import projects_using, take_out
 from src.utils.csrf_guard import require_trusted_origin, verify_origin
 from src.utils.local_bridge_host import is_loopback_host
@@ -126,6 +132,7 @@ async def create_pairing(
     created = await store.create(admin.agent_id)
     bridge, generation = get_local_bridge(), store.generation()
     bridge.invalidate(generation)
+    get_local_workspace_wishes().clear()
     bridge.log.write("pairing %d created; any earlier pairing stopped working", generation)
     return LocalPairingCreated(code=created.code)
 
@@ -142,6 +149,7 @@ async def delete_pairing(
     # 等鎖時可能有別的請求改過，這裡讀當下最新的世代號，兩步之間沒有 await
     bridge = get_local_bridge()
     bridge.invalidate(store.generation())
+    get_local_workspace_wishes().clear()
     bridge.log.write("pairing removed")
     return LocalJobAck()
 
@@ -168,12 +176,21 @@ async def list_folders(
     response: Response,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalFolderPage:
-    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。"""
+    """配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+
+    送出去的工作區設定做到哪裡也在這裡（ADR-0384）。
+    """
     using = await projects_using(admin.agent_id)
     pairing_of(admin)
     response.headers["Cache-Control"] = _NO_STORE
-    listed = get_local_bridge().folder_list()
-    return await asyncio.to_thread(local_folder_settings.folder_page, admin.agent_id, listed, using)
+    bridge, person = get_local_bridge(), admin.agent_id
+    listed, version = bridge.folder_list(), bridge.helper_version
+    # 和名單同一刻拿：說「做好了」的時候，這一頁一定有它，之後才讀的名單檔也有靈魂
+    workspace = local_workspaces.progress_for(person)
+    page = await asyncio.to_thread(local_folder_settings.folder_page, person, listed, using)
+    page.workspace = workspace
+    page.sets_workspaces = None if version is None else helper_sets_workspaces(version)
+    return page
 
 
 @router.post("/folders/souls", response_model=LocalFolderSoulsResult)
@@ -186,6 +203,7 @@ async def add_folder_souls(
     require_trusted_origin(request)
     pairing_of(admin)
     await local_folder_settings.let_use(admin.agent_id, body.id, body.souls)
+    get_local_workspace_wishes().chosen_again(body.id)
     return LocalFolderSoulsResult()
 
 
@@ -207,7 +225,7 @@ async def revoke_folder(
     request: Request,
     admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalRevokeResult:
-    """配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+    """配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
 
     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
     """
@@ -225,7 +243,7 @@ async def revoke_folder(
     )
     revoked, stamp = revoke_result_from(result)
     if stamp is not None:
-        bridge.apply_revoke(record.generation, body, stamp, removed=revoked.removed is True)
+        bridge.apply_revoke(record.generation, body, stamp, revoked)
     if revoked.removed is True:
         # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0376）
         try:
@@ -257,6 +275,20 @@ async def request_open(
         signer=open_request_signer(key, body.path),
     )
     return open_result_from(result)
+
+
+@router.post("/workspaces", response_model=LocalWorkspaceProgress)
+async def request_workspace(
+    body: LocalWorkspaceWish,
+    request: Request,
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+) -> LocalWorkspaceProgress:
+    """配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。
+
+    送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
+    """
+    require_trusted_origin(request)
+    return await local_workspaces.ask_helper(admin, body)
 
 
 @router.post("/hello", response_model=LocalHelloResponse)
@@ -384,6 +416,20 @@ async def report_folders(
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_report(pairing.generation, report)
+    local_workspaces.note_report()
+    return LocalJobAck()
+
+
+@router.post("/network-report", response_model=LocalJobAck)
+async def report_network(
+    report: LocalNetworkReport,
+    pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
+) -> LocalJobAck:
+    """小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。"""
+    if report.protocol != PROTOCOL_VERSION:
+        raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
+    get_local_bridge().accept_network(pairing.generation, report)
+    local_workspaces.note_report()
     return LocalJobAck()
 
 
@@ -477,5 +523,6 @@ async def submit_result(
     if len(result.model_dump_json().encode("utf-8")) > MAX_JOB_RESULT_BYTES:
         raise ToukaException(ErrorCode.LOCAL_HELPER_RESULT_TOO_LARGE)
     if not get_local_bridge().deliver(job_id, pairing.generation, result):
+        local_workspaces.late_answer(job_id, result)
         raise ToukaException(ErrorCode.LOCAL_HELPER_JOB_GONE)
     return LocalJobAck()

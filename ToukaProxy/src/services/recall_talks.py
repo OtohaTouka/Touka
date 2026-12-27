@@ -19,21 +19,32 @@ from memory_server.utils.legacy_time import to_epoch_ms
 from src.models.identity import AgentIdentity
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
-from src.services.earlier_messages import trimmed_trunk
-from src.utils.async_db import get_async_db, refuse_during_restore, soul_session_agents
+from src.services.earlier_messages import read_trims, read_trunk
+from src.utils.async_db import (
+    PLACEHOLDER_PROJECT_ID,
+    get_async_db,
+    refuse_during_restore,
+    soul_session_agents,
+)
 from src.utils.history_manager import get_linear_messages_from_tree
 from src.utils.interjection_notes import without_notes
 from src.utils.owner_message import content_fingerprint
 from src.utils.sent_messages_db import authors_of
-from src.utils.session_scope import is_searchable_session, is_sns_channel, made_here
-from src.utils.soul_prelude_db import list_trim_cuts
+from src.utils.session_scope import (
+    is_retired_session,
+    is_searchable_session,
+    is_sns_channel,
+    made_here,
+)
 from src.utils.turn_notices import NOTICE_RECALLED
 from src.utils.user_intent import said_in
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Iterator
+    from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
     from memory_server.services.legacy_store import LegacyStore
+
+    from src.services.earlier_messages import Trims
 
 HIM, PASTED, UNSURE, SOUL = "he", "pasted", "unsure", "you"  # 誰說的：他、他貼的、不確定、靈魂
 REPLY = "reply"  # 主人打開的舊對話裡的回覆：可能是別的靈魂或一般模型說的
@@ -52,8 +63,17 @@ _PAIRS: Final = (
     "GROUP BY agent_id, owner_user_id ORDER BY MAX(COALESCE(last_activity_at, updatedAt)) DESC"
 )
 _SESSION: Final = (
-    "SELECT id, title, messages, owner_user_id, session_scope_version FROM user_sessions "
-    "WHERE id = ? AND agent_id IN (?, ?)"
+    "SELECT s.id, s.title, s.messages, s.owner_user_id, s.session_scope_version, "
+    "p.id AS project_id, p.name AS project FROM user_sessions s "
+    "LEFT JOIN projects p ON p.id = s.project_id AND p.id != ? "
+    "AND (p.owner_user_id IS NULL OR p.owner_user_id = ?) "  # 別人的專案他看不到，當成沒有專案
+    "WHERE s.id = ? AND s.agent_id IN (?, ?)"
+)
+_IN_PROJECT: Final = "SELECT id FROM user_sessions WHERE project_id = ?"
+# 不看綁在哪個靈魂：對話換綁了，仍要知道它的主人是誰
+_SOURCES: Final = (
+    "SELECT id, owner_user_id, session_scope_version FROM user_sessions "
+    "WHERE id IN (SELECT value FROM json_each(?))"
 )
 
 
@@ -103,7 +123,7 @@ class Moved:
     """剪掉的主幹算到哪：之後沒有新存的、剪點沒變、當時還在對話裡的也都在，就不用重算（家可能有好幾萬則）."""
 
     last: int  # 舊對話庫裡這段的最後一列
-    cuts: list[str]  # 每次剪到的最後一則
+    trims: Trims  # 從哪一列開始算、每次剪到哪一則
     beside: frozenset[str]  # 存過、對話裡也還有的
     rows: dict[str, str]  # 列編號 → 它在哪一則 user 底下；由舊到新
 
@@ -116,6 +136,8 @@ class Talk:
     title: str
     lines: tuple[Line, ...]
     moved: Moved
+    project_id: str | None = None  # 現在屬於他看得到的哪個專案；專案刪掉以後就是沒有
+    project: str = ""  # 專案現在的名稱
 
 
 async def recallable_sessions(viewer: Viewer, among: Iterable[str] | None = None) -> list[str]:
@@ -126,6 +148,46 @@ async def recallable_sessions(viewer: Viewer, among: Iterable[str] | None = None
     async with get_async_db() as db:
         rows = await db.execute_fetchall(*found)
     return [row["id"] for row in rows if viewer.may_see(dict(row))]
+
+
+async def sessions_in(project_id: str) -> set[str]:
+    """這個專案的對話；只拿來排先後，能不能放另外核對."""
+    async with get_async_db() as db:
+        return {row["id"] for row in await db.execute_fetchall(_IN_PROJECT, (project_id,))}
+
+
+async def may_bring_up(
+    viewer: Viewer, notes: Mapping[str, Sequence[Sequence[Mapping[str, Any]] | None]]
+) -> set[str]:
+    """靈魂記下的事（編號 → 每一版的來源）裡，能放給這個人看的：每一版的每一個來源都要能放.
+
+    來源要是能放給他看的對話，而且叫它記的那一則不是別人親手送的。分不出是誰的（沒有來源、那段對話
+    已經刪掉、那一則沒有送出紀錄、記的時候字已經不是他送出的），和主人不明的對話一樣，這個靈魂沒有別的
+    擁有者才放。
+    """
+    refuse_during_restore()
+    told = [sources for versions in notes.values() for sources in versions]
+    named = {one["session_id"] for sources in told for one in sources or ()}
+    async with get_async_db() as db:
+        rows = await db.execute_fetchall(_SOURCES, (json.dumps([*named]),))
+        talks = {row["id"]: dict(row) for row in rows if viewer.may_see(dict(row))}
+        gone = named - {row["id"] for row in rows}
+        authors = {key: await authors_of(db, key) for key in talks}
+
+    def his(source: Mapping[str, Any]) -> bool:
+        key = source["session_id"]
+        if key in gone:
+            return viewer.owns(None) and not (is_sns_channel(key) or is_retired_session(key))
+        node_id = base_message_id(source["message_id"])
+        author, words = authors.get(key, {}).get(node_id, (None, None))
+        if author == viewer.person and words != source["content_sha256"]:
+            author = None  # 他送出以後字被改過：和決定 6 一樣，分不出是誰說的
+        return key in talks and viewer.owns(author)
+
+    return {
+        key for key, versions in notes.items()
+        if all(all(map(his, one)) if one else viewer.owns(None) for one in versions)
+    }
 
 
 async def recent_pairs(most: int) -> list[tuple[AgentIdentity, str]]:
@@ -155,14 +217,16 @@ async def read_talk(
     """
     refuse_during_restore()
     async with get_async_db() as db:
-        cursor = await db.execute(_SESSION, (session_id, *soul_session_agents(viewer.soul)))
+        agents = soul_session_agents(viewer.soul)
+        asked = (PLACEHOLDER_PROJECT_ID, viewer.person, session_id, *agents)
+        cursor = await db.execute(_SESSION, asked)
         row = await cursor.fetchone()
         if row is None or not viewer.may_see(dict(row)):
             return None
         authors = await authors_of(db, session_id)
-    cuts = await list_trim_cuts(session_id)  # 對話先讀好才讀：剛好在剪的時候最多重複，不會漏
+    trims = await read_trims(session_id)
     store = get_manager().get_legacy_sync_service().get_store(viewer.soul)
-    return await asyncio.to_thread(_talk, viewer, dict(row), authors, store, cuts, known, only)
+    return await asyncio.to_thread(_talk, viewer, dict(row), authors, store, trims, known, only)
 
 
 def _under(messages: Iterable[tuple[str, Any]], asked: str = "") -> dict[str, str]:
@@ -175,16 +239,15 @@ def _under(messages: Iterable[tuple[str, Any]], asked: str = "") -> dict[str, st
 
 
 def _moved(
-    store: LegacyStore, session_id: str, in_tree: list[str], cuts: list[str], known: Moved | None
+    store: LegacyStore, session_id: str, in_tree: list[str], trims: Trims, known: Moved | None
 ) -> Moved:
     last, here = store.last_row(session_id), set(in_tree)
-    if known and (known.last, known.cuts) == (last, cuts) and known.beside <= here:
+    if known and (known.last, known.trims) == (last, trims) and known.beside <= here:
         return known
-    links = store.session_links(session_id)
-    roles = {row_id: role for row_id, _, role in links}
-    trunk = reversed(trimmed_trunk(links, in_tree, cuts))
+    trunk, roles = read_trunk(store, session_id, in_tree, trims)
     beside = here.intersection(map(base_message_id, roles))
-    return Moved(last, cuts, frozenset(beside), _under((row, roles[row]) for row in trunk))
+    under = _under((row, roles[row]) for row in reversed(trunk))
+    return Moved(last, trims, frozenset(beside), under)
 
 
 def _talk(
@@ -192,12 +255,12 @@ def _talk(
     row: dict[str, Any],
     authors: dict[str, tuple[str, str]],
     store: LegacyStore,
-    cuts: list[str],
+    trims: Trims,
     known: Moved | None,
     only: Collection[str] | None,
 ) -> Talk:
     session_id, tree = row["id"], json.loads(row["messages"] or "{}")
-    moved = _moved(store, session_id, [*(tree.get("messages") or ())], cuts, known)
+    moved = _moved(store, session_id, [*(tree.get("messages") or ())], trims, known)
     if only is not None:
         wanted = [row_id for row_id in moved.rows if row_id in only]
     else:
@@ -212,7 +275,8 @@ def _talk(
         for node in nodes
         for line in _lines(viewer, session_id, node, authors, under, gone=gone, soul=soul)
     ]
-    return Talk(session_id, row["title"] or "", tuple(lines), moved)
+    of = row.get("project_id"), row.get("project") or ""
+    return Talk(session_id, row["title"] or "", tuple(lines), moved, *of)
 
 
 def _dicts(node: dict[str, Any], key: str) -> list[dict[str, Any]]:

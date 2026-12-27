@@ -25,7 +25,22 @@ from src.utils.async_db import session_service
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.conversation_search import denied, search, success
-from tests.support.recall import ALLERGY, DINNER, OTHER, T0, allergic, node, say, settle, tree_of
+from tests.support.recall import (
+    ALLERGY,
+    DINNER,
+    ME,
+    OTHER,
+    T0,
+    allergic,
+    node,
+    remember,
+    say,
+    sent,
+    settle,
+    source,
+    tree_of,
+)
+from tests.support.recall import no_notes as no_notes
 from tests.support.recall import recall_on as recall_on
 from tests.support.recall_web import OPENED
 from tests.support.recall_web import web as web
@@ -75,6 +90,27 @@ async def test_opening_brings_an_old_talk_back(conversation_db, bound):
     success(await search(query="過敏"), 1)
     assert await ready() == []
     assert await opened("old") == 0  # 再按一次沒有事
+
+
+@pytest.mark.usefixtures("no_notes")
+async def test_what_the_soul_noted_there_comes_back_with_it(conversation_db, scope_db):
+    """靈魂在那段記下的事（ADR-0385 決定 5-1）跟著打開；共同擁有時，確定是他送的才放."""
+    talk = tree_of(node("u1", "user", "早安", T0), node("u2", "user", "嗨", T0 + 1))
+    await conversation_db.ui("old", "", marker=0, messages=talk)
+    await conversation_db.execute(*sent("old", "u1", ME, "早安"))
+    his = "他對蝦子過敏，吃了會喘不過氣"
+    unknown = "蝦子要去腸泥"
+    remember(conversation_db, his, source("old"))
+    remember(conversation_db, unknown, source("old", "u2", "嗨"))
+    assert await say(DINNER) == ""
+    await opened("old")
+    shown = await say(DINNER)
+    assert his in shown
+    assert unknown in shown
+    scope_db.users[1].owned_agents = [A.agent_id]
+    shown = await say(DINNER)
+    assert his in shown
+    assert unknown not in shown
 
 
 async def test_what_he_says_afterwards_counts_too(conversation_db):

@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Final
+from pathlib import PureWindowsPath
+from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
-from src.models.local_bridge import MAX_OPEN_NAME_CHARS, LocalFolderEntry, LocalFolderList
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+from src.models.local_bridge import (
+    MAX_OPEN_NAME_CHARS,
+    MAX_OPEN_PATH_CHARS,
+    LocalFolderList,
+    LocalFolderSeen,
+    LocalWorkspaceRequest,
+)
 
 MAX_SOULS_PER_FOLDER: Final = 500
 MAX_SOUL_CHARS: Final = 200
@@ -64,7 +78,7 @@ class LocalFolderProject(BaseModel):
     name: str
 
 
-class LocalFolderView(LocalFolderEntry):
+class LocalFolderView(LocalFolderSeen):
     """設定頁的一列：小幫手回報的，加上誰能用."""
 
     id: FolderKey
@@ -89,6 +103,49 @@ class LocalSoulChoice(BaseModel):
     missing_tools: list[str] = Field(default_factory=list)
 
 
+class LocalWorkspaceWish(LocalWorkspaceRequest):
+    """設定頁新增（``adding``）或放寬一個工作區；五格設定的規則和 ``LocalWorkspaceRequest`` 一樣.
+
+    ``souls``：做好之後給哪些靈魂用；``project``：從哪個專案的表單送的，只給人看。放寬不改靈魂.
+    """
+
+    adding: bool
+    souls: list[_Soul] = Field(max_length=MAX_SOULS_PER_FOLDER)
+    project: str | None = Field(default=None, max_length=MAX_SOUL_CHARS)
+
+    @field_validator("path")
+    @classmethod
+    def _as_the_helper_writes_it(cls, path: str) -> str:
+        """照小幫手的寫法整理，才對得上名單；整理後可能多一個字."""
+        tidy = str(PureWindowsPath(path))
+        if len(tidy) > MAX_OPEN_PATH_CHARS:
+            msg = "the path is too long"
+            raise ValueError(msg)
+        return tidy
+
+    @model_validator(mode="after")
+    def _only_when_adding(self) -> LocalWorkspaceWish:
+        if not self.adding and (self.souls or self.project is not None):
+            msg = "souls and project are only for a new workspace"
+            raise ValueError(msg)
+        return self
+
+
+class LocalWorkspaceProgress(BaseModel):
+    """送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.
+
+    ``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑.
+    """
+
+    ticket: str
+    state: Literal["asking", "checking", "done", "not_done", "unsure"]
+    code: str | None = None
+    id: FolderKey
+    name: str
+    adding: bool
+    souls_saved: bool | None = None
+
+
 class LocalFolderPage(LocalFolderList):
     """設定頁看的：開放名單、誰能用、還能挑誰."""
 
@@ -99,3 +156,6 @@ class LocalFolderPage(LocalFolderList):
     souls_unreadable: bool = False
     # 讀不到有哪些專案在用；不能說成沒有
     projects_unread: bool = False
+    # 這個人送出去的工作區設定；小幫手收不收得下（``None``：沒連上，不知道）
+    workspace: LocalWorkspaceProgress | None = None
+    sets_workspaces: bool | None = None

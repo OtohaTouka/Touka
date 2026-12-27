@@ -145,12 +145,15 @@ class Web:
         self.heard = response.text
         return response
 
-    async def ask(
-        self, sid: str, text: str, *, who: AgentIdentity = HUMAN, model: str = A.agent_id,
+    async def ask(self, sid: str, text: str, *, who: AgentIdentity = HUMAN, **more: Any) -> str:
+        """在一段對話裡說一句；回模型收到的最後一則."""
+        return await self.answer(sid, await self.write(sid, text, who), who=who, **more)
+
+    async def answer(
+        self, sid: str, key: str, *, who: AgentIdentity = HUMAN, model: str = A.agent_id,
         **extra: Any,
     ) -> str:
-        """在一段對話裡說一句；回模型收到的最後一則."""
-        key = await self.write(sid, text, who)
+        """讓靈魂回答已經存好的這一則（要是目前位置）；回模型收到的最後一則."""
         snapshot = await session_service.read_persistence_snapshot(sid, who)
         assert snapshot.session is not None
         history = [  # 網頁組的歷史和後端一字不差（``toolRecords.golden.json``）

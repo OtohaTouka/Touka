@@ -528,7 +528,7 @@ class _Flow:
     def open(self, during: Callable[[int], None] = lambda _seen: None) -> None:
         options = {"pathext": (), "special_acl": acl_is_special, "cancelled": lambda: False}
         scan = self.keeper.scan(str(self.work), progress=lambda _seen: None, **options)
-        self.keeper.open_executable(scan, progress=during, **options)
+        self.keeper.open_executable(scan, online=True, progress=during, **options)
 
     def settle(self) -> None:
         for _ in range(3):
@@ -616,7 +616,7 @@ def test_only_this_account_gets_in_while_a_python_is_put(flow, starter) -> None:
 def test_a_folder_opens_with_a_python_in_it(flow, starter) -> None:
     options = {"pathext": (), "special_acl": acl_is_special, **_FREE}
     scan = flow.keeper.scan(str(flow.work), prepare=starter.put, **options)
-    flow.keeper.open_executable(scan, verify=starter.check, **options)
+    flow.keeper.open_executable(scan, online=True, verify=starter.check, **options)
     (cage,) = flow.book.cages()
     opened = permission_table(flow.user, cage.name, flow.api.canonical)
     assert flow.text(flow.work / PYTHON_FOLDER / "python.exe") == opened.file

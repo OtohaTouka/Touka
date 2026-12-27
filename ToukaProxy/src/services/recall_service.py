@@ -18,6 +18,7 @@ from src.adapters.content_normalize import append_to_last_user, request_text
 from src.services import destructive_ops
 from src.services.prompt_blocks import ALL_BLOCK_TAGS, RECALLED, wrap_block
 from src.services.recall_index import RecallIndex
+from src.services.recall_notes import notes_about
 from src.services.recall_talks import (
     HIM,
     PASTED,
@@ -26,6 +27,7 @@ from src.services.recall_talks import (
     read_talk,
     recallable_sessions,
     recent_pairs,
+    sessions_in,
     viewer_of,
 )
 from src.services.sliding_window_config import recall_enabled
@@ -43,6 +45,7 @@ if TYPE_CHECKING:
 
     from src.models.context import PipelineContext
     from src.models.identity import AgentIdentity
+    from src.services.recall_notes import Note
     from src.services.recall_talks import Line, Talk, Viewer
 
 logger = logging.getLogger(__name__)
@@ -53,7 +56,7 @@ LINE_CHARS: Final = 120  # 一則一行時放幾個字
 PASSAGE_CHARS: Final = 600  # 問過去時一則放幾個字
 HEAD_CHARS: Final = 20  # 摘的不是開頭時，先放開頭這麼多字：「幫我看這封信」不能不見
 KNOWN_CHARS: Final = 200  # 開頭這麼多字已經在這次要送的內容裡，就不放
-NAME_CHARS: Final = 20  # 對話名稱、「提過」的詞
+NAME_CHARS: Final = 20  # 對話名稱、專案名稱、「提過」的詞
 
 _INTRO: Final = (
     "Lines the system found in your earlier conversations because they may relate to this message. "
@@ -66,6 +69,7 @@ _NOTHING: Final = (
     "The system searched your earlier conversations for this message and found nothing. The "
     "wording may have been different; if it matters, search again yourself with other words."
 )
+_NOTED: Final = " Lines marked 「你記下的」 are memories you saved, in your own words, not his."
 _WHO: Final = {HIM: "他送的訊息", PASTED: "他貼的", UNSURE: "不確定誰說的", REPLY: "那時的回覆"}
 # 標頭用的符號：名稱裡有就能偽造標頭；左右方向的記號：會讓那一行後面的字倒著顯示
 _NOT_IN_NAMES: Final = re.compile(r"[「」〔〕|\[\]#\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -105,15 +109,27 @@ async def bring_up(
 
 
 async def _until[T](end: float, work: Coroutine[Any, Any, T]) -> T:
-    """等到 ``end`` 就不等了：查到一半的 SQL 要跑完才取消得掉，資料庫鎖住時不能讓他陪著等."""
-    task = spawn_logged(work, name="recall-ask")
+    """等到 ``end`` 就不等了：查到一半的 SQL 要跑完才取消得掉，資料庫鎖住時不能讓他陪著等.
+
+    出錯照樣丟給呼叫的地方，由它記一行；不讓 ``spawn_logged`` 看到，它會連例外的內容一起記。
+    """
+
+    async def outcome() -> T | Exception:
+        try:
+            return await work
+        except Exception as exc:
+            return exc
+
+    task = spawn_logged(outcome(), name="recall-ask")
     try:
         await asyncio.wait({task}, timeout=(end - get_monotonic_ms()) / 1000)
     finally:
         task.cancel()
     if not task.done():
         raise TimeoutError
-    return task.result()
+    if isinstance(result := task.result(), Exception):
+        raise result
+    return result
 
 
 async def _find(
@@ -136,22 +152,48 @@ async def _find(
         short = len(text) <= KNOWN_CHARS and not _ASKED.search(text)  # 本身是問話的照原樣比
         return text.strip()[:KNOWN_CHARS] in (told if short else view)
 
-    found, nothing = await _until(end, index.look(ask, shown, now))
+    project = getattr(request, "project_id", None)
+    near = await _until(end, sessions_in(project)) if project else ()
+    found, nothing = await _until(end, index.look(ask, shown, now, near))
     items = await _until(end, _checked(index, viewer, found.hits))
     if ask.asking:
         items.sort(key=lambda item: item.line.at)
-    rows = await _until(end, asyncio.to_thread(_rows, items, whole=ask.asking))
-    often = await _often(index, viewer, found.often, now, end) if found.often else None
-    if often is not None:
-        rows.append(_often_row(often))
-    if rows:
-        body = blank_control_chars("\n".join(rows))
-        text = f"{_INTRO}\n{wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)}"
-        shown = [Shown(one.talk.session_id, _name(one.talk), one.line.at, one.line.ref)
-                 for one in items]
-        return text, recalled_notice(shown, often)
-    # 找到一半又有變動的，也不說沒有
-    return _NOTHING if nothing and ask.asking and index.complete else None, None
+    items.sort(key=lambda item: _away(item.talk, project))
+    rows = await _until(end, asyncio.to_thread(_rows, items, project, whole=ask.asking))
+    notes, often = await asyncio.gather(  # 同時做：一個來不及，另一個照放
+        _or_none(end, notes_about(viewer, ask, shown), "the soul's own notes"),
+        _or_none(end, _often(index, viewer, found.often, now), "the mention count"),
+    )
+    notes = notes or []
+    rows += [_note_row(one, whole=ask.asking) for one in notes]
+    rows += [_often_row(often)] if often else []
+    if not rows:  # 找到一半又有變動的，也不說沒有
+        return _NOTHING if nothing and ask.asking and index.complete else None, None
+    body = blank_control_chars("\n".join(rows))
+    listed = [
+        Shown(one.talk.session_id, _name(one.talk.title), one.line.at, one.line.ref,
+              _name(one.talk.project))
+        for one in items
+    ]
+    return (
+        f"{_INTRO}{_NOTED * bool(notes)}\n"
+        f"{wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)}",
+        recalled_notice(listed, often, [one.made for one in notes]),
+    )
+
+
+async def _or_none[T](end: float, work: Coroutine[Any, Any, T], what: str) -> T | None:
+    """做不完、做不成只少這一塊，已經核對好的照放."""
+    try:
+        return await _until(end, work)
+    except Exception as exc:
+        logger.warning("Recall left out %s: %s", what, type(exc).__name__)
+        return None
+
+
+def _away(talk: Talk, project: str | None) -> int:
+    """同一個專案 0、沒有專案的 1、別的專案 2；他現在不在專案裡就都算 0."""
+    return 0 if project in (None, talk.project_id) else 1 + (talk.project_id is not None)
 
 
 async def _checked(
@@ -185,16 +227,12 @@ async def _checked(
     return items
 
 
-async def _often(
-    index: RecallIndex, viewer: Viewer, word: str, now: str, end: float
-) -> Often | None:
-    """「提過幾次」只算現在還能放給他看的對話；做不完只少這一行，已經核對好的照放."""
-    try:
-        rows = await _until(end, index.often(word, now))
-        usable = set(await _until(end, recallable_sessions(viewer, [row[0] for row in rows])))
-    except Exception as exc:
-        logger.warning("Recall left out the mention count: %s", type(exc).__name__)
+async def _often(index: RecallIndex, viewer: Viewer, word: str | None, now: str) -> Often | None:
+    """「提過幾次」只算現在還能放給他看的對話."""
+    if word is None:
         return None
+    rows = await index.often(word, now)
+    usable = set(await recallable_sessions(viewer, [row[0] for row in rows]))
     rows = [row for row in rows if row[0] in usable]
     times = sum(row[1] for row in rows)
     if times < recall_select.MENTION_COUNT:
@@ -240,23 +278,36 @@ def _cut(text: str, at: int, size: int) -> str:
     return head + _part(text, start, size) + ("…" if start + size < len(text) else "")
 
 
-def _name(talk: Talk) -> str:
-    return _NOT_IN_NAMES.sub(" ", _part(single_line(talk.title), 0, NAME_CHARS)).strip()
+def _name(text: str) -> str:
+    return _NOT_IN_NAMES.sub(" ", _part(single_line(text), 0, NAME_CHARS)).strip()
 
 
-def _rows(items: list[_Item], *, whole: bool) -> list[str]:
-    """每則：日期、對話名稱、誰說的、編號，接著原話.
+def _title(talk: Talk, project: str | None) -> str:
+    """對話名稱；屬於某個專案、又不是他現在這個的，前面寫是哪個專案（可能同名，所以寫「另一個」）."""
+    far = talk.project_id not in (None, project)
+    of = f"{'另一個' * bool(project)}專案「{_name(talk.project)}」的" if far else ""
+    return f"{of}對話「{_name(talk.title)}」"
+
+
+def _note_row(note: Note, *, whole: bool) -> str:
+    text = _cut(note.text, note.at, PASSAGE_CHARS if whole else LINE_CHARS)
+    return f"[{_day(note.made)} | 你記下的] {single_line(text)}"
+
+
+def _rows(items: list[_Item], project: str | None, *, whole: bool) -> list[str]:
+    """每則：日期、對話名稱、誰說的、編號，接著原話；別的專案的只放一行.
 
     整段放時每一行前面都加「> 」：真的標頭一定在行首，舊話裡照樣子寫的假標頭不會。
     """
     rows = []
     for talk, line, at in items:
         head = (
-            f"[{_day(line.at, with_time=True)} | 對話「{_name(talk)}」 | "
+            f"[{_day(line.at, with_time=True)} | {_title(talk, project)} | "
             f"{_WHO.get(line.who, '你說的')} | #{line.ref}]"
         )
-        text = _cut(line.text, at, PASSAGE_CHARS if whole else LINE_CHARS)
-        if whole:
+        full = whole and _away(talk, project) < 2
+        text = _cut(line.text, at, PASSAGE_CHARS if full else LINE_CHARS)
+        if full:
             rows += [head, *(f"> {one}" for one in text.splitlines())]
         else:
             rows.append(f"{head} {single_line(text)}")

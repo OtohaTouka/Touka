@@ -7885,6 +7885,8 @@ export interface paths {
         /**
          * List Folders
          * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+         *
+         *     送出去的工作區設定做到哪裡也在這裡（ADR-0384）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
@@ -7946,7 +7948,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -7971,6 +7973,28 @@ export interface paths {
          * @description 配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。
          */
         post: operations["request_open_v1_local_bridge_open_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Workspace
+         * @description 配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。
+         *
+         *     送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
+         */
+        post: operations["request_workspace_v1_local_bridge_workspaces_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8075,6 +8099,26 @@ export interface paths {
          * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_folders_v1_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/network-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Network
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_network_v1_local_bridge_network_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8238,6 +8282,8 @@ export interface paths {
         /**
          * List Folders
          * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+         *
+         *     送出去的工作區設定做到哪裡也在這裡（ADR-0384）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
@@ -8299,7 +8345,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -8324,6 +8370,28 @@ export interface paths {
          * @description 配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。
          */
         post: operations["request_open_local_bridge_open_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Workspace
+         * @description 配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。
+         *
+         *     送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
+         */
+        post: operations["request_workspace_local_bridge_workspaces_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8428,6 +8496,26 @@ export interface paths {
          * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_folders_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/network-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Network
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_network_local_bridge_network_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12481,6 +12569,9 @@ export interface components {
              * @default false
              */
             projects_unread: boolean;
+            workspace?: components["schemas"]["LocalWorkspaceProgress"] | null;
+            /** Sets Workspaces */
+            sets_workspaces?: boolean | null;
         };
         /**
          * LocalFolderProject
@@ -12570,6 +12661,8 @@ export interface components {
              * @default false
              */
             executable: boolean;
+            /** Network */
+            network?: boolean | null;
             /** Id */
             id: string;
             /** Souls */
@@ -12638,7 +12731,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "run" | "run_output" | "run_stop" | "run_presence";
+            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "request_workspace" | "run" | "run_output" | "run_stop" | "run_presence";
             /** Args */
             args: {
                 [key: string]: unknown;
@@ -12761,6 +12854,31 @@ export interface components {
             blocked?: string[];
         };
         /**
+         * LocalNetworkEntry
+         * @description 一個可以跑程式的資料夾能不能上網；``path`` 和開放名單的那一筆相同。
+         */
+        LocalNetworkEntry: {
+            /** Path */
+            path: string;
+            /** Network */
+            network: boolean;
+        };
+        /**
+         * LocalNetworkReport
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。
+         */
+        LocalNetworkReport: {
+            /** Protocol */
+            protocol: number;
+            /** Instance */
+            instance: string;
+            /** Revision */
+            revision: number;
+            /** Folders */
+            folders: components["schemas"]["LocalNetworkEntry"][];
+            workspace: components["schemas"]["LocalWorkspaceSeen"] | null;
+        };
+        /**
          * LocalOpenRequest
          * @description 設定頁請小幫手開放的資料夾路徑（ADR-0320）。路徑規則都由小幫手判斷，這裡只擋控制字元與長度。
          */
@@ -12836,7 +12954,7 @@ export interface components {
         };
         /**
          * LocalRevokeRequest
-         * @description 設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
          */
@@ -12849,14 +12967,15 @@ export interface components {
              * Change
              * @enum {string}
              */
-            change: "remove" | "read_only";
+            change: "remove" | "read_only" | "no_network";
         };
         /**
          * LocalRevokeResult
          * @description 縮小名單的結果。
          *
-         *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+         *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``、關掉上網的帶 ``network``；
+         *     ``error`` 只有代碼，前端照代碼說有沒有改。
+         *     ``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
          *     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
          */
         LocalRevokeResult: {
@@ -12873,6 +12992,8 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+            /** Network */
+            network?: boolean | null;
             /**
              * Souls Kept
              * @default false
@@ -13120,6 +13241,65 @@ export interface components {
             shared: boolean;
             /** Missing Tools */
             missing_tools?: string[];
+        };
+        /**
+         * LocalWorkspaceProgress
+         * @description 送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.
+         *
+         *     ``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑.
+         */
+        LocalWorkspaceProgress: {
+            /** Ticket */
+            ticket: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "asking" | "checking" | "done" | "not_done" | "unsure";
+            /** Code */
+            code?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Adding */
+            adding: boolean;
+            /** Souls Saved */
+            souls_saved?: boolean | null;
+        };
+        /**
+         * LocalWorkspaceSeen
+         * @description 小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。
+         */
+        LocalWorkspaceSeen: {
+            /** Job */
+            job: string;
+            /** Working */
+            working: boolean;
+        };
+        /**
+         * LocalWorkspaceWish
+         * @description 設定頁新增（``adding``）或放寬一個工作區；五格設定的規則和 ``LocalWorkspaceRequest`` 一樣.
+         *
+         *     ``souls``：做好之後給哪些靈魂用；``project``：從哪個專案的表單送的，只給人看。放寬不改靈魂.
+         */
+        LocalWorkspaceWish: {
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Executable */
+            executable: boolean;
+            /** Network */
+            network: boolean;
+            /** Python */
+            python: boolean;
+            /** Adding */
+            adding: boolean;
+            /** Souls */
+            souls: string[];
+            /** Project */
+            project?: string | null;
         };
         /**
          * LoginRequest
@@ -29890,6 +30070,39 @@ export interface operations {
             };
         };
     };
+    request_workspace_v1_local_bridge_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalWorkspaceWish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalWorkspaceProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     hello_v1_local_bridge_hello_post: {
         parameters: {
             query?: never;
@@ -30023,6 +30236,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LocalFolderReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_network_v1_local_bridge_network_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalNetworkReport"];
             };
         };
         responses: {
@@ -30422,6 +30670,39 @@ export interface operations {
             };
         };
     };
+    request_workspace_local_bridge_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalWorkspaceWish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalWorkspaceProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     hello_local_bridge_hello_post: {
         parameters: {
             query?: never;
@@ -30555,6 +30836,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LocalFolderReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_network_local_bridge_network_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalNetworkReport"];
             };
         };
         responses: {

@@ -86,13 +86,15 @@ export function removeSandboxConfig(fileName: string): void {
   fs.rmSync(path.join(root, "config", fileName), { force: true });
 }
 
-function sessionDatabase(): string {
+function sandboxDatabase(name: string): string {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
-  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === "ui_sessions.db");
-  if (found.length !== 1) throw new Error(`expected one ui_sessions.db, found ${found.length}`);
+  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === name);
+  if (found.length !== 1) throw new Error(`expected one ${name}, found ${found.length}`);
   return path.join(root, found[0]);
 }
+
+const sessionDatabase = () => sandboxDatabase("ui_sessions.db");
 
 export interface SentRecord {
   node_id: string;
@@ -198,6 +200,20 @@ export function addReviewGrant(grant: { id: string; projectId: string; sessionId
           "SELECT ?, id, scope_token, 1, 1790000000000, owner_user_id, ?, ?, ?, ?, ?, 'fake', 'fake' FROM projects WHERE id = ?",
       )
       .run(grant.id, grant.sessionId, grant.id, grant.id, grant.quote, grant.scope, grant.projectId);
+    expect(added.changes).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+/** 靈魂在那段對話、那一則之後記下的一件事：真的存要載入嵌入模型（會下載），所以直接寫沙盒的記憶庫。 */
+export function addMemory(soulId: string, text: string, sessionId: string, messageId: string, at: number): void {
+  const source = { kind: "conversation", session_id: sessionId, message_id: messageId, request_id: null, captured_at: 1, content_sha256: "0".repeat(64) };
+  const db = new DatabaseSync(sandboxDatabase("core_memory.db"), { timeout: 5_000 });
+  try {
+    const added = db
+      .prepare("INSERT INTO facts (id, agent_id, content, tags, created_at, updated_at, sources) VALUES (?, ?, ?, '[]', ?, ?, ?)")
+      .run(`fact_e2e_${messageId}`, soulId, text, at / 1000, at / 1000, JSON.stringify([source]));
     expect(added.changes).toBe(1);
   } finally {
     db.close();

@@ -993,21 +993,13 @@ async def awaken_agent(
         else:
             if final_session_id.startswith("touka."):
                 raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
-            snapshot = await session_service.read_execution_snapshot(final_session_id, identity)
-            if snapshot.session is None:
-                result = await session_service.conditional_save_session(
-                    final_session_id,
-                    snapshot.revision,
-                    SessionChanges(
-                        title=f"Pulse: {agent_id}",
-                        messages=TreeMessageManager.create_empty_tree(),
-                        agent_id=identity,
-                        project_id=PLACEHOLDER_PROJECT_ID,
-                    ),
-                    identity,
-                )
-                if not isinstance(result, SavedResult):
-                    raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+            changes = SessionChanges(
+                title=f"Pulse: {agent_id}",
+                messages=TreeMessageManager.create_empty_tree(),
+                agent_id=identity,
+                project_id=PLACEHOLDER_PROJECT_ID,
+            )
+            await session_service.open_reused_session(final_session_id, changes, identity)
 
     # 4.5 舊家不能開新的一輪（家模式讀到家之後才被換走、頻道、指定對話都一樣）；新家這一輪
     #     就是開始用（ADR-0306）

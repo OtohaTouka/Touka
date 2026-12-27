@@ -3,9 +3,10 @@
  * 靈魂才查得到依據。這裡只核對樣子，不組字；存檔的樹是瀏覽器寫的，不是後端寫得出來的樣子就不加。
  * 和後端 utils/recalled_note.py 同一條樣式（__tests__/toolRecords.golden.json 的 recalled 鎖住）。
  */
-const ONE = '(?:[0-9]{4}/[0-9]{2}/[0-9]{2}|日期不明) #[0-9a-f]{16}';
+const DATE = '(?:[0-9]{4}/[0-9]{2}/[0-9]{2}|日期不明)';
+const NEXT = '(?:；(?!〕)|(?=〕))';
 const WORD = '提過「(?:[㐀-鿿]{2}|[a-z0-9_]{2,20}|[0-9]{1,2}(?:月|/[0-9]{1,2}))」[0-9]{1,7} 次';
-const NOTE_RE = new RegExp(`^〔系統當時想起（系統附加，回覆時不要寫這段）：(?:${ONE}(?:；${ONE}){0,3}(?:；${WORD})?|${WORD})〕$`, 'u');
+const NOTE_RE = new RegExp(`^〔系統當時想起（系統附加，回覆時不要寫這段）：(?!〕)(?:${DATE} #[0-9a-f]{16}${NEXT}){0,4}(?:你記下的 ${DATE}${NEXT}){0,2}(?:${WORD})?〕$`, 'u');
 
 /** 這則回覆的那一行；沒有、或樣子不對回空字串。 */
 export function recalledNote(notices: unknown): string {

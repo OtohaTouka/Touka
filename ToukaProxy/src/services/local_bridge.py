@@ -30,6 +30,7 @@ from src.models.local_bridge import (
     LocalDecision,
     LocalEndLease,
     LocalFolderList,
+    LocalFolderSeen,
     LocalJob,
     LocalJobResult,
     LocalLeaseStatus,
@@ -40,16 +41,19 @@ from src.models.local_bridge import (
     LocalRunEndedView,
     LocalRunList,
     LocalRunView,
+    LocalWorkspaceResult,
+    helper_sets_workspaces,
 )
 from src.services.local_bridge_log import HelperConnectionLog
 from src.utils.command_preview import shown_command
 from src.utils.local_bridge_gate import MayUse, settled
 from src.utils.local_bridge_signing import (
     DECIDED_BY_OPEN_REQUEST,
-    run_digest,
+    args_digest,
     sign_open_request,
     sign_revoke,
     sign_run,
+    sign_workspace,
     text_fingerprint,
 )
 from src.utils.time_utils import get_monotonic_ms
@@ -61,8 +65,10 @@ if TYPE_CHECKING:
         LocalFolderEntry,
         LocalFolderReport,
         LocalLeaseReport,
+        LocalNetworkReport,
         LocalRevokeRequest,
         LocalRunReport,
+        LocalWorkspaceSeen,
     )
     from src.services.local_folder_access import Seen
 
@@ -97,6 +103,8 @@ CODE_NO_DECISION: Final = "no_decision"
 CODE_TIMED_OUT: Final = "timed_out"
 CODE_RESULT_UNKNOWN: Final = "result_unknown"
 CODE_PAIRING_CHANGED: Final = "pairing_changed"
+# 正在連線的小幫手看不懂這件工作；沒有交給它
+CODE_HELPER_TOO_OLD: Final = "helper_too_old"
 # 等的時候，這個靈魂被拿掉了那個資料夾（ADR-0376）；一定什麼都沒做
 CODE_FOLDER_TAKEN: Final = "folder_taken"
 # 現在查不到還能不能用（資料庫剛好忙，ADR-0378）；一定什麼都沒做，稍後可以再試
@@ -110,21 +118,26 @@ ACTION_NEEDING_CONFIRM: Final = "propose"
 ACTION_PREVIEW: Final = "preview"
 ACTION_REQUEST_OPEN: Final = "request_open"
 ACTION_REVOKE: Final = "revoke"
+ACTION_REQUEST_WORKSPACE: Final = "request_workspace"
 ACTION_RUN: Final = "run"
 ACTION_RUN_OUTPUT: Final = "run_output"
 ACTION_RUN_STOP: Final = "run_stop"
 ACTION_RUN_PRESENCE: Final = "run_presence"
 _NEEDING_CONFIRM: Final = frozenset({ACTION_NEEDING_CONFIRM, ACTION_RUN})
-# 交給小幫手之後就可能已經做了（開放請求是人在小幫手視窗按的、縮小名單驗章就做，都不經
-# confirm；ADR-0320、ADR-0330）
+# 交給小幫手之後就可能已經做了（開放請求、工作區設定是人在小幫手視窗按的，縮小名單驗章就做，
+# 都不經 confirm；ADR-0320、ADR-0384、ADR-0330）
 _MUTATING_WITHOUT_CONFIRM: Final = frozenset(
-    {"create_folder", "create_file", ACTION_REQUEST_OPEN, ACTION_REVOKE}
+    {"create_folder", "create_file", ACTION_REQUEST_OPEN, ACTION_REQUEST_WORKSPACE, ACTION_REVOKE}
 )
 
 # 開放請求（ADR-0320）：小幫手視窗開這麼久（小幫手自己也定同一個值，parity 測試核對），
 # Touka 多等 30 秒給加名單與回報
 OPEN_DECISION_SECONDS: Final = 120.0
 OPEN_WAIT_SECONDS: Final = 150.0
+# 一整份工作區設定（ADR-0384）：使用守則長，要看得到最後才按得下去
+WORKSPACE_DECISION_SECONDS: Final = 300.0
+WORKSPACE_WAIT_SECONDS: Final = 330.0
+WORKSPACE_OK_CODES: Final = frozenset({"accepted", "no_change"})
 CODE_NEEDS_NEW_PAIRING: Final = "needs_new_pairing"
 CODE_BAD_RESULT: Final = "bad_result"
 CODE_UNKNOWN: Final = "unknown"
@@ -135,7 +148,16 @@ _ALREADY_OPEN_FIELDS: Final = frozenset({"name", "writable", "usable"})
 _CONTAINS_FIELDS: Final = frozenset({"contains"})
 # 縮小名單（ADR-0330 2b）：小幫手回的錯誤代碼只認這幾個，其他一律當成不確定有沒有改
 _REVOKE_HELPER_CODES: Final = frozenset(
-    {"not_found", "helper_exposed", "bad_signature", CODE_NEEDS_NEW_PAIRING, "io_error"}
+    {
+        "not_found",
+        "helper_exposed",
+        "bad_signature",
+        CODE_NEEDS_NEW_PAIRING,
+        "io_error",
+        # 改不成「關掉上網」：名單已經變了；和「停掉了，但小幫手沒存成」（ADR-0383）
+        "run_not_executable",
+        "stopped_not_saved",
+    }
 )
 _REVOKE_STAMP_FIELDS: Final = frozenset({"name", "instance", "revision"})
 _INSTANCE: Final = re.compile(INSTANCE_PATTERN)
@@ -174,12 +196,14 @@ _TOUKA_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS,
     ACTION_PREVIEW: PREVIEW_WAIT_SECONDS,
     ACTION_REQUEST_OPEN: OPEN_WAIT_SECONDS,
+    ACTION_REQUEST_WORKSPACE: WORKSPACE_WAIT_SECONDS,
     ACTION_RUN: RUN_WAIT_SECONDS,
 }
 _HELPER_WAITS: Final = {
     ACTION_NEEDING_CONFIRM: DECISION_WAIT_SECONDS - HELPER_DECISION_MARGIN_SECONDS,
     ACTION_PREVIEW: PREVIEW_WAIT_SECONDS,
     ACTION_REQUEST_OPEN: OPEN_DECISION_SECONDS,
+    ACTION_REQUEST_WORKSPACE: WORKSPACE_DECISION_SECONDS,
 }
 
 
@@ -257,6 +281,18 @@ class _FolderReport:
     folders: tuple[LocalFolderEntry, ...]
     omitted: int
     received_at: float
+    # 小幫手自己說的次數；``revision`` 在 Touka 縮小名單時會先往後調
+    told: int
+
+
+@dataclass(frozen=True)
+class _NetworkReport:
+    """哪些資料夾能上網（路徑 → 能不能）、最後一份有人同意的設定做到哪裡，只在記憶體。"""
+
+    instance: str
+    revision: int
+    folders: Mapping[str, bool]
+    workspace: LocalWorkspaceSeen | None
 
 
 @dataclass(frozen=True)
@@ -288,6 +324,7 @@ class LocalBridge:
         self._helper_version: str | None = None
         # 開放名單與版本不符（ADR-0330），都只在記憶體；換配對時清掉
         self._report: _FolderReport | None = None
+        self._network: _NetworkReport | None = None
         self._mismatch: tuple[float, int] | None = None
         # 租約與程式現在怎麼樣（ADR-0353 PR 7a），只拿來顯示
         self._run_report: _RunReport | None = None
@@ -442,7 +479,45 @@ class LocalBridge:
             folders=tuple(report.folders),
             omitted=report.omitted,
             received_at=self._clock(),
+            told=report.revision,
         )
+
+    def accept_network(self, generation: int, report: LocalNetworkReport) -> None:
+        """收下小幫手回報的能不能上網（ADR-0383）。不收的和 ``accept_report`` 一樣。"""
+        if generation != self._generation or _is_older(report, self._network):
+            return
+        folders = {entry.path: entry.network for entry in report.folders}
+        self._network = _NetworkReport(report.instance, report.revision, folders, report.workspace)
+
+    def workspace_seen(self, job_id: str | None) -> bool | None:
+        """有人按了同意的這一件還在不在做；做完了（``False``）的，手上的名單一定已經有結果。
+
+        ``None`` 是不知道：沒提到這一件、名單還沒跟上或是別次啟動的、太久沒回報（ADR-0384）。
+        """
+        report, known = self._report, self._network
+        if self.folder_list().state != "ok" or report is None or known is None:
+            return None
+        if known.workspace is None or known.workspace.job != job_id:
+            return None
+        if report.instance != known.instance:
+            return None
+        if known.workspace.working:
+            return True
+        return None if report.told < known.revision else False
+
+    @property
+    def helper_start(self) -> str | None:
+        """小幫手現在是哪一次啟動；兩份回報還不是同一次送的，是 ``None``。"""
+        report, known = self._report, self._network
+        same = report is not None and known is not None and report.instance == known.instance
+        return known.instance if same and known is not None else None
+
+    def _network_as_of(self, report: _FolderReport) -> Mapping[str, bool]:
+        """和這份名單對得上的；比名單舊、別次啟動的都不算，當成不確定。"""
+        known = self._network
+        if known is None or known.instance != report.instance or known.revision < report.revision:
+            return {}
+        return known.folders
 
     def folder_list(self) -> LocalFolderList:
         """設定頁看的開放名單：離線、還沒回報、太久沒回報都不給清單。"""
@@ -453,8 +528,13 @@ class LocalBridge:
             return LocalFolderList(state="waiting")
         if self._clock() - report.received_at > FOLDER_REPORT_MAX_AGE_SECONDS:
             return LocalFolderList(state="stale")
+        network = self._network_as_of(report)
+        folders = [
+            LocalFolderSeen(**entry.model_dump(), network=network.get(entry.path))
+            for entry in report.folders
+        ]
         return LocalFolderList(
-            state="ok", exposed=report.exposed, folders=list(report.folders), omitted=report.omitted
+            state="ok", exposed=report.exposed, folders=folders, omitted=report.omitted
         )
 
     def accept_run_report(self, generation: int, report: LocalRunReport) -> None:
@@ -517,13 +597,12 @@ class LocalBridge:
         generation: int,
         request: LocalRevokeRequest,
         stamp: tuple[str, int],
-        *,
-        removed: bool,
+        done: LocalRevokeResult,
     ) -> None:
         """縮小名單成功後，記憶體裡的清單跟著改（ADR-0330 2b），設定頁重新讀就是新的。
 
-        照小幫手**回報**做了什麼改（``removed``），不照請求的改法：可以跑程式的資料夾
-        兩種改法都會被整筆拿掉（ADR-0353 PR 3b）。
+        照小幫手**回報**做了什麼改（``done``），不照請求的改法：可以跑程式的資料夾要改成只能讀，
+        也是整筆拿掉（ADR-0353 PR 3b）。
 
         ``stamp`` 是小幫手存檔後的（啟動編號, 修改次數）：縮小之前就在路上的舊回報晚到時會被
         丟掉。啟動編號和手上那份不同（小幫手剛重開、新的回報還沒到）就不改，直接清掉。手上那份
@@ -541,8 +620,10 @@ class LocalBridge:
         same = [
             entry.name == request.name and entry.path == request.path for entry in report.folders
         ]
-        if removed:
+        if done.removed:
             folders = tuple(e for e, hit in zip(report.folders, same, strict=True) if not hit)
+        elif done.network is False:
+            folders = report.folders
         else:
             # 改成只能讀時一併不可執行（可以跑程式的資料夾一定可寫）
             folders = tuple(
@@ -550,6 +631,14 @@ class LocalBridge:
                 for e, hit in zip(report.folders, same, strict=True)
             )
         self._report = replace(report, folders=folders, revision=revision)
+        known = self._network
+        if known is None or known.instance != instance or known.revision >= revision:
+            return
+        # 中間還有別的改動：別的資料夾能不能上網要等下一份回報才知道
+        network = dict(known.folders) if known.revision == revision - 1 else {}
+        if done.network is False:
+            network[request.path] = False
+        self._network = replace(known, revision=revision, folders=network)
 
     def invalidate(self, generation: int) -> None:
         """換權杖或解除配對：掛著的輪詢作廢、工作全部失敗、上線狀態清掉。
@@ -561,6 +650,7 @@ class LocalBridge:
         self._last_poll = None
         self._helper_version = None
         self._report = None
+        self._network = None
         self._run_report = None
         self._mismatch = None
         self._lease = None
@@ -579,6 +669,11 @@ class LocalBridge:
         while self._queue and found is None:
             job = self._queue.popleft()
             if job.id not in self._jobs:
+                continue
+            if job.action == ACTION_REQUEST_WORKSPACE and not helper_sets_workspaces(
+                self._helper_version
+            ):  # 看正在輪詢的這一個：排進來之後可能換回舊的，它收到看不懂的工作會斷線
+                self._fail(job, CODE_HELPER_TOO_OLD)
                 continue
             answer = job.standing()
             if answer is MayUse.YES:
@@ -721,7 +816,10 @@ class LocalBridge:
         return any(answer is MayUse.UNKNOWN for _job, answer in answers)
 
     def _refuse(self, job: _Job, answer: MayUse) -> None:
-        job.result = _failure(_WHY_NOT[answer])
+        self._fail(job, _WHY_NOT[answer])
+
+    def _fail(self, job: _Job, code: str) -> None:
+        job.result = _failure(code)
         self._abandon(job)
         self._notify()
 
@@ -816,7 +914,8 @@ class LocalBridge:
 
 
 def _is_older(
-    report: LocalFolderReport | LocalRunReport, current: _FolderReport | LocalRunReport | None
+    report: LocalFolderReport | LocalNetworkReport | LocalRunReport,
+    current: _FolderReport | _NetworkReport | LocalRunReport | None,
 ) -> bool:
     """同一次啟動裡，比手上這份舊。"""
     return (
@@ -865,7 +964,7 @@ def run_signer(
     key: bytes, args: Mapping[str, str], nonce: str, decided_by: str
 ) -> Callable[[str], LocalRunDecision]:
     """跑一個程式的章（ADR-0353）：拿到工作編號後才蓋。號碼由呼叫端產生，確認時要對同一個。"""
-    digest = run_digest(args)
+    digest = args_digest(args)
 
     def sign(job_id: str) -> LocalRunDecision:
         return LocalRunDecision(
@@ -953,14 +1052,45 @@ def revoke_signer(key: bytes, name: str, path: str, change: str) -> Callable[[st
     return sign
 
 
+def workspace_signer(key: bytes, args: Mapping[str, object]) -> Callable[[str], LocalDecision]:
+    """工作區設定的章（ADR-0384）：路徑、每一格設定、靈魂名單都綁進去，每次一個新的一次性號碼。"""
+    digest = args_digest(args)
+
+    def sign(job_id: str) -> LocalDecision:
+        nonce = secrets.token_urlsafe(16)
+        return LocalDecision(
+            nonce=nonce,
+            digest=digest,
+            shown=digest,
+            decided_by=DECIDED_BY_OPEN_REQUEST,
+            signature=sign_workspace(key, job_id=job_id, nonce=nonce, digest=digest),
+        )
+
+    return sign
+
+
+def workspace_result_from(result: LocalJobResult) -> LocalWorkspaceResult:
+    """小幫手的回報換成設定頁看的結果。看不懂的都是不確定，不會說成同意了或沒有改。
+
+    格式對、只是沒看過的代碼照樣轉出去，由畫面說「不確定」（ADR-0384「給 W4 的規則」）。
+    """
+    code = result.code or ""
+    if result.data is None:
+        if result.status != "ok" and _RESULT_CODE.fullmatch(code):
+            return LocalWorkspaceResult(status=result.status, code=code)
+        if result.status == "ok" and code in WORKSPACE_OK_CODES:
+            return LocalWorkspaceResult(status=code)
+    return LocalWorkspaceResult(status="error", code=CODE_BAD_RESULT)
+
+
 _BAD_REVOKE_RESULT: Final = LocalRevokeResult(status="error", code=CODE_BAD_RESULT)
 
 
 def _revoke_done(data: object) -> tuple[LocalRevokeResult, tuple[str, int]] | None:
     """成功的回報，格式不對回 None。
 
-    名稱、拿掉（removed 是 True）或改成只能讀（writable 是 False）擇一，加上存檔後的啟動編號
-    與修改次數。
+    名稱，拿掉（removed 是 True）、改成只能讀（writable 是 False）、關掉上網（network 是 False）
+    擇一，加上存檔後的啟動編號與修改次數。
     """
     if not isinstance(data, dict) or not _shown_name(data.get("name")):
         return None
@@ -977,6 +1107,8 @@ def _revoke_done(data: object) -> tuple[LocalRevokeResult, tuple[str, int]] | No
         done = LocalRevokeResult(status="done", name=data["name"], removed=True)
     elif keys == _REVOKE_STAMP_FIELDS | {"writable"} and data["writable"] is False:
         done = LocalRevokeResult(status="done", name=data["name"], writable=False)
+    elif keys == _REVOKE_STAMP_FIELDS | {"network"} and data["network"] is False:
+        done = LocalRevokeResult(status="done", name=data["name"], network=False)
     else:
         return None
     return done, (instance, revision)

@@ -10,7 +10,7 @@ import pytest
 from touka_local.protocol import DECIDED_BY_MODES, DECIDED_BY_RUN, Decision
 from touka_local.signing import (
     run_confirm_signature_ok,
-    run_digest,
+    args_digest,
     run_signature_ok,
     sign_decision,
     sign_poll,
@@ -55,8 +55,8 @@ def _by_hand(key: bytes, fields: dict[str, object]) -> str:
 
 def test_the_digest_and_the_stamp_match_the_shared_vectors() -> None:
     text = json.dumps(ARGS, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
-    assert run_digest(ARGS) == hashlib.sha256(text.encode("ascii")).hexdigest() == DIGEST
-    assert run_digest(dict(reversed(ARGS.items()))) == DIGEST
+    assert args_digest(ARGS) == hashlib.sha256(text.encode("ascii")).hexdigest() == DIGEST
+    assert args_digest(dict(reversed(ARGS.items()))) == DIGEST
     stamp = sign_run(KEY, job_id="job-1", nonce=NONCE, digest=DIGEST, decided_by="auto_review")
     fields = {"act": "run", "by": "auto_review", "digest": DIGEST, "job": "job-1", "nonce": NONCE}
     assert stamp == _by_hand(KEY, {**fields, "v": 2}) == SIGNATURE
@@ -71,7 +71,7 @@ def test_every_part_of_the_job_is_under_the_stamp(field: str) -> None:
     changed = {**ARGS, field: ARGS[field] + "x"}
     assert not run_signature_ok(KEY, "job-1", changed, _decision())
     # 連雜湊一起改，章就不對
-    assert not run_signature_ok(KEY, "job-1", changed, _decision(digest=run_digest(changed)))
+    assert not run_signature_ok(KEY, "job-1", changed, _decision(digest=args_digest(changed)))
 
 
 @pytest.mark.parametrize(
