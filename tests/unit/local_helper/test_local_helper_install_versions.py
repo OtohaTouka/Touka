@@ -226,9 +226,19 @@ def test_an_installed_version_that_is_busy_is_looked_at_again(
             installer.install_version(machine.helper, machine.app, package)
         assert len(waits) == 2
         busy[0] = 10_000
-        with pytest.raises(installer.InstallRefused, match="看不出能不能裝"):
+        with pytest.raises(installer.InstallRefused, match="看不出能不能裝") as refused:
             installer.install_version(machine.helper, machine.app, package)
+        assert str(machine.helper / versions.POINTER_FILE) in str(refused.value)
     assert _states(machine) == before
+
+
+def test_the_same_version_is_put_back_without_comparing(machine: Machine) -> None:
+    """清單一直讀不到時（這裡是變成資料夾），重裝同一版要修得好。"""
+    digest = machine.install("a")
+    manifest = machine.helper / versions.folder_name(digest) / versions.MANIFEST_FILE
+    manifest.unlink()
+    manifest.mkdir()
+    assert machine.install("a") == machine.opens()
 
 
 def test_a_version_with_a_newer_format_is_installed(machine: Machine) -> None:

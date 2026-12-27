@@ -232,15 +232,17 @@ def _next_pointer(before: str, digest: str) -> versions.Pointer:
     return versions.Pointer(digest, old.previous if old.current == digest else old.current)
 
 
-def _installed_manifest(pointer_file: Path, before: str) -> versions.Manifest | None:
-    """裝好那一版的清單；檔案不見或讀不懂，比不出來，就是 None。
+def _other_manifest(pointer_file: Path, before: str, digest: str) -> versions.Manifest | None:
+    """裝好的不是 ``digest`` 時，那一版的清單；同一版不用比，檔案不見或讀不懂比不出來，都是 None。
 
     不核對那一版的檔：需要重裝時多半就是檔案壞了。
     """
     problem: OSError | None = None
     try:
-        digest = versions.parse_pointer(before.encode()).current
-        file = pointer_file.parent / versions.folder_name(digest) / versions.MANIFEST_FILE
+        installed = versions.parse_pointer(before.encode()).current
+        if installed == digest:
+            return None
+        file = pointer_file.parent / versions.folder_name(installed) / versions.MANIFEST_FILE
         for attempt in range(_READ_TRIES):
             if attempt:
                 time.sleep(_RETRY_SECONDS)
@@ -254,21 +256,23 @@ def _installed_manifest(pointer_file: Path, before: str) -> versions.Manifest | 
         return None
     msg = (
         f"讀不到裝好的那一版（{problem}），看不出能不能裝，可能被防毒或備份程式占住。"
-        "請等一下再安裝一次。"
+        "請等一下再安裝一次；一直這樣，而且這一行不是比較舊的版本，"
+        f"就刪掉 {pointer_file} 再安裝。"
     )
     raise InstallRefused(msg)
 
 
 def _refuse_older_records(pointer_file: Path, before: str, package: Package) -> None:
     """要裝的舊版可能讀不懂現在的紀錄：什麼都還沒動就停下來。"""
-    mine = _installed_manifest(pointer_file, before)
+    mine = _other_manifest(pointer_file, before, package.digest)
     new = versions.parse_manifest(package.files[versions.MANIFEST_FILE])
     if mine is not None and new.state_format < mine.state_format:
         msg = (
             f"要裝的 {new.version} 比裝好的 {mine.version} 舊，可能讀不懂現在的紀錄；"
             "裝了的話，開放過的資料夾可能要全部重新設定。\n"
             f"請改用 {mine.version} 或更新的那一行。真的要裝 {new.version}：小幫手打得開的話，"
-            f"先在主視窗拿掉可以跑程式的資料夾，再刪掉 {pointer_file}，然後重裝。"
+            "先在主視窗拿掉可以跑程式的資料夾，等「還沒整理完」消失再結束小幫手；"
+            f"然後刪掉 {pointer_file} 重裝。"
         )
         raise OlderVersion(msg)
 
