@@ -262,6 +262,7 @@ class RunJobs:
             place=self._place(grant, args),
             command=args["command"],
             given=args["input"],
+            network=grant.network,
             deadline=deadline,
             details={
                 "job": job.id,

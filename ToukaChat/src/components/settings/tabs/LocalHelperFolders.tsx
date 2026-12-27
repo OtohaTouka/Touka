@@ -22,13 +22,15 @@ const LIST_STATE_MESSAGES: Record<Exclude<LocalFolderPage["state"], "ok">, strin
     stale: "folders_stale",
 };
 
-// 拿掉或改成只能讀失敗時的說法（ADR-0330 2b）；不認得的一律說「不確定有沒有改」
+// 拿掉、改成只能讀或關掉上網失敗時的說法（ADR-0330 2b、ADR-0383）；不認得的一律說「不確定有沒有改」
 const REVOKE_CODE_MESSAGES: Record<string, string> = {
     not_found: "not_found",
     helper_exposed: "helper_exposed",
     bad_signature: "bad_signature",
     needs_new_pairing: "needs_new_pairing",
     io_error: "io_error",
+    run_not_executable: "not_found",
+    stopped_not_saved: "stopped_not_saved",
     helper_offline: "helper_offline",
     helper_busy: "helper_busy",
     timed_out: "not_sent",
@@ -52,23 +54,29 @@ function notice(folders: Folders): string | null {
     return null;
 }
 
-function revokeMessages(outcome: RevokeOutcome, t: TFunction): Message[] {
+interface Asking {
+    folder: LocalFolderView;
+    change: LocalRevokeRequest["change"];
+}
+
+/** 上次請小幫手改的結果。``sent`` 是按了確定的那一次：停了但沒存成時，拿掉的要說靈魂還記著。 */
+function revokeMessages(outcome: RevokeOutcome, sent: Asking | null, t: TFunction): Message[] {
     if (outcome.kind === "denied") {
         return [{ key: (outcome.code && REVOKE_DENIED_MESSAGES[outcome.code]) || "denied" }];
     }
     if (outcome.kind === "failed") return [{ key: "unknown" }];
-    const { status, code, name, removed, souls_kept, projects, projects_kept } = outcome.result;
+    const { status, code, name, removed, network, souls_kept, projects, projects_kept } = outcome.result;
+    // 改成只能讀的，剛好變成可以跑程式時小幫手是整筆拿掉
+    if (code === "stopped_not_saved" && sent && sent.change !== "no_network") {
+        return [{ key: "removed_not_saved", values: { name: sent.folder.name } }];
+    }
     if (status !== "done") return [{ key: (code && REVOKE_CODE_MESSAGES[code]) || "unknown" }];
-    const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : "read_only";
+    const changed = network === false ? "no_network" : "read_only";
+    const key = souls_kept ? "removed_souls_kept" : removed ? "removed" : changed;
     const said: Message[] = [{ key, values: { name: name ?? "" } }];
     if (projects?.length) said.push({ key: "projects_left", values: { projects: quoted(t, projects) } });
     if (projects_kept) said.push({ key: "projects_kept" });
     return said;
-}
-
-interface Asking {
-    folder: LocalFolderView;
-    change: LocalRevokeRequest["change"];
 }
 
 interface LocalHelperFoldersProps {
@@ -80,12 +88,15 @@ interface LocalHelperFoldersProps {
 
 /**
  * 小幫手開放了哪些資料夾（ADR-0330）：完整路徑只給配對的人看，以小幫手主視窗為準。
- * 這裡只能縮小（拿掉、改成只能讀，2b），按了先確認；加回或改回可以改要到主視窗。
+ * 這裡只能縮小（拿掉、改成只能讀、關掉上網，2b），按了先確認；加回或改回可以改要到主視窗。
  * 配對了就顯示：小幫手沒連上時看不到開放了哪些，但看得到還記得給哪些靈魂用、可以先拿掉（ADR-0376）。
  */
 export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFoldersProps) {
     const { t } = useTranslation();
     const [asking, setAsking] = useState<Asking | null>(null);
+    // 按了確定的那一次，和收到結果時的清單（還在等是 null）；next 是之後的第一份，可能是改之前就在路上的
+    const [sent, setSent] = useState<(Asking & { seen: Folders | null; next?: Folders }) | null>(null);
+    const [undone, setUndone] = useState<RevokeOutcome | null>(null);
     const { pending, outcome, revoke } = useLocalFolderRevoke();
     const souls = useLocalFolderSouls();
     const [outdated, setOutdated] = useState<Folders | null>(null);
@@ -102,20 +113,35 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
     const list = status.online && read?.state === "ok" ? read : null;
     const message = !status.online && read ? LIST_STATE_MESSAGES.offline : notice(folders);
     const shown = list?.folders ?? [];
-    const results = outcome ? revokeMessages(outcome, t) : [];
+    const latestOf = (folder: LocalFolderView) => shown.find((one) => one.id === folder.id) ?? folder;
+    // 「已關掉」說到它從清單拿掉，或第二份以後的清單寫又可以上網為止（都是重新開放過），之後不再說
+    const turnedOff = outcome?.kind === "result" && outcome.result.network === false && outcome !== undone;
+    if (turnedOff && sent?.seen && sent.seen !== folders) {
+        const now = shown.find((one) => one.id === sent.folder.id);
+        if (list && (!now || (now.network && sent.next && sent.next !== folders))) setUndone(outcome);
+        else if (!sent.next) setSent({ ...sent, next: folders });
+    }
+    const results = outcome && outcome !== undone ? revokeMessages(outcome, sent, t) : [];
     // 改完、還沒重讀好：畫面上還是改之前的，先不能再勾
     const soulsPending = souls.pending || outdated === folders;
 
+    // 問題照最新的清單問；清單上已經是那樣、或會變成別的動作（可以跑程式的改成只能看是整筆拿掉），就收起來
+    const ask = asking && { ...asking, folder: latestOf(asking.folder) };
+    const moot =
+        (ask?.change === "no_network" && !ask.folder.network) ||
+        (ask?.change === "read_only" && (ask.folder.executable || !ask.folder.writable));
+    if (moot) setAsking(null);
+
     const question = ({ folder, change }: Asking) => {
         if (change === "read_only") return "folders_confirm_read_only";
+        if (change === "no_network") return "folders_confirm_no_network";
         return folder.executable ? "folders_confirm_remove_program" : "folders_confirm_remove";
     };
 
     /** 拿掉資料夾時，用它的專案會怎樣（照最新的名單）；讀不到不能當成沒有。 */
     const projectsWarning = ({ folder, change }: Asking) => {
         if (change !== "remove") return null;
-        const now = shown.find((one) => one.id === folder.id) ?? folder;
-        const names = (now.projects ?? []).map((one) => one.name);
+        const names = (folder.projects ?? []).map((one) => one.name);
         if (names.length) return t(`${PREFIX}folders_confirm_projects`, { projects: quoted(t, names) });
         return read?.projects_unread ? t(`${PREFIX}folders_confirm_projects_unread`) : null;
     };
@@ -131,7 +157,9 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
 
     const confirm = async (ask: Asking) => {
         setAsking(null);
+        setSent({ ...ask, seen: null });
         const next = await revoke({ name: ask.folder.name, path: ask.folder.path }, ask.change);
+        setSent({ ...ask, seen: latest.current });
         if (next.kind === "result" && next.result.status === "done") onChanged();
     };
 
@@ -189,14 +217,17 @@ export function LocalHelperFolders({ status, folders, onChanged }: LocalHelperFo
                 onForget={(folder) => void changeSouls(folder.id, folder.souls, false)}
             />
             {folders.kind !== "denied" && !shown.some((folder) => folder.id === souls.target) && soulsNotice}
-            {list && asking && (
+            {list && ask && !moot && (
                 <div className="space-y-2">
                     <p className="text-sm text-foreground">
-                        {t(`${PREFIX}${question(asking)}`, { name: asking.folder.name })}
+                        {t(`${PREFIX}${question(ask)}`, { name: ask.folder.name })}
                     </p>
-                    {projectsWarning(asking) && <p className="text-sm text-foreground">{projectsWarning(asking)}</p>}
+                    {ask.change === "remove" && ask.folder.executable && ask.folder.network === false && (
+                        <p className="text-sm text-foreground">{t(`${PREFIX}folders_confirm_reopens_online`)}</p>
+                    )}
+                    {projectsWarning(ask) && <p className="text-sm text-foreground">{projectsWarning(ask)}</p>}
                     <div className="flex gap-2">
-                        <Button size="sm" disabled={pending} onClick={() => void confirm(asking)}>
+                        <Button size="sm" disabled={pending} onClick={() => void confirm(ask)}>
                             {t(`${PREFIX}confirm`)}
                         </Button>
                         <Button variant="outline" size="sm" onClick={() => setAsking(null)}>

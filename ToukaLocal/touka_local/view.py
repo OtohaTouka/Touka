@@ -193,7 +193,9 @@ _REFUSALS: Final = {
         "這個資料夾裡上次的程式還沒停乾淨，等一下再試；一直這樣就登出 Windows 再登入"
     ),
     "run_not_stopped": "有靈魂的程式還沒停乾淨，看主視窗的說明",
-    "stopped_not_saved": "已經停用了，但名單存不進去（磁碟可能滿了），會再試",
+    "stopped_not_saved": (
+        "已經停用了，但名單存不進去（磁碟可能滿了），會再試；重開小幫手之後，請再看一次名單"
+    ),
     "list_unreadable": "開放名單現在讀不到，請重開小幫手；在那之前不能改名單",
     "list_broken": "開放名單讀不懂，當成空的（原本的檔改名留著），請重新開放",
     # 租約（ADR-0353 PR 3c-2）：開不了、或開著卻暫停的原因，兩邊用同一句
@@ -249,6 +251,7 @@ _OPEN_FAILED: Final = "核准了，但沒有開放：{reason}"
 _TOUKA_CHANGES: Final = {
     "touka_removed": "Touka 設定頁拿掉了「{name}」。",
     "touka_read_only": "Touka 設定頁把「{name}」改成只能看。",
+    "touka_no_network": "Touka 設定頁關掉了「{name}」裡的程式上網，正在跑的會停下。",
 }
 _CONTAINS_OPEN: Final = (
     "這一層包住了已經開放的{names}；要開放這一層，至少要先拿掉它們（在 Touka 設定頁或主視窗）"
@@ -363,17 +366,31 @@ _EXEC_KINDS: Final = (
     ("special_acl", "權限特殊的（不沿用上層，或明確開放給所有人）"),
     ("odd_names", "名稱有看不見或容易看錯的字元的（顯示成 ⍰）"),
 )
-EXEC_CONFIRM_RULES: Final = (
+_EXEC_RULES: Final = (
     "按確認之後，這個資料夾只有你、系統和隔離環境裡的程式能用；拿掉之後也不會自動改回原本的權限。\n"
     "開放之後請照這幾點做，隔離環境擋得住裡面的程式，擋不住你自己去執行它寫的檔案：\n"
     "・裡面的東西（.bat、腳本、Python、git 指令）不要用你自己的身分執行；"
     "你原本自己在用的程式（例如自己裝的 ComfyUI）要改成交給靈魂跑。\n"
     "・不要用 VS Code 的信任模式打開這個資料夾；"
     "TortoiseGit 這類外掛光是瀏覽就會跑 git，不要對它開。\n"
-    "・重要的檔案不要放進去。\n"
+    "・{network}\n"
     "・先拿掉這台電腦上任何指到這個資料夾的開機啟動、排程工作、捷徑、程式的設定與環境變數，"
     "不然你登入或用那些程式時，就會用你的身分跑裡面的東西。"
 )
+# 這一次開放之後能不能上網（ADR-0383）
+_EXEC_ONLINE: Final = (
+    "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。不需要的話，開放後在 Touka "
+    "設定頁關掉。"
+)
+_EXEC_OFFLINE: Final = (
+    "這個資料夾現在是關掉上網的，開放後裡面的程式還是不能上網。要打開的話，開放後先拿掉，再開放一次。"
+    "重要的檔案還是不要放進去：靈魂看得到程式印出來的內容。"
+)
+
+
+def exec_confirm_rules(*, online: bool) -> str:
+    """確認開放成可以跑程式之前要知道的事。"""
+    return _EXEC_RULES.format(network=_EXEC_ONLINE if online else _EXEC_OFFLINE)
 
 
 def _listed(values: list[str]) -> list[str]:
@@ -951,7 +968,7 @@ _LEASE_CONFIRM: Final = (
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
     "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
-    "・上網，包括把那個資料夾裡的東西傳出去\n"
+    "・上網，包括把那個資料夾裡的東西傳出去（標「不能上網」的除外）\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
     "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
     "（例如最近開過的檔案、「執行」打過的指令）\n"
@@ -975,6 +992,7 @@ _LEASE_CONFIRM_REPLACES: Final = (
 )
 _LEASE_CONFIRM_LINES: Final = 5
 _LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
+_LEASE_CONFIRM_OFFLINE: Final = "（不能上網）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
 _PROGRAM_NAME_CHARS: Final = 40
 _NOT_STOPPED: Final = (
@@ -1062,13 +1080,18 @@ def _first_few(lines: list[str]) -> str:
 
 
 def lease_confirm_text(
-    folders: list[tuple[str, bool]], variables: list[str] | None, *, replacing: bool
+    folders: list[tuple[str, bool, bool]], variables: list[str] | None, *, replacing: bool
 ) -> str:
     """開租約的確認框：固定的字，加上可以跑程式的資料夾、像金鑰的環境變數（太長的截短）。
 
-    ``folders`` 是（路徑、現在能不能用）；``variables`` 是全部的名稱，讀不到是 None。
+    ``folders`` 是（路徑、現在能不能用、能不能上網）；``variables`` 是全部的名稱，讀不到是 None。
     """
-    lines = [f"{shortened(path)}{'' if ok else _LEASE_CONFIRM_PAUSED}" for path, ok in folders]
+    lines = [
+        shortened(path)
+        + ("" if network else _LEASE_CONFIRM_OFFLINE)
+        + ("" if usable else _LEASE_CONFIRM_PAUSED)
+        for path, usable, network in folders
+    ]
     text = _LEASE_CONFIRM.format(
         folders=_first_few(lines) or "（目前沒有）", variables=_key_like_text(variables)
     )

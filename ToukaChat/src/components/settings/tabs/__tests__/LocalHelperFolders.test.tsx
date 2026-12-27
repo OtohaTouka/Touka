@@ -151,10 +151,14 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         await act(async () => finish());
         const box = () => screen.getByRole('checkbox', { name: /Yuki/ });
         const forget = () => screen.getByRole('button', { name: '清掉「Old」記得的靈魂' });
-        expect([box(), forget()].map((one) => one.hasAttribute('disabled'))).toEqual([true, true]);
+        // 打勾的地方只標成不能按：真的停用會丟掉鍵盤的位置
+        expect([box().getAttribute('aria-disabled'), forget().hasAttribute('disabled')]).toEqual(['true', true]);
+        souls.change.mockClear();
+        fireEvent.click(box());
+        expect(souls.change).not.toHaveBeenCalled();
         state.folders = listed({ choices, remembered: [{ id: 'b2', name: 'Old', souls: ['Hana'] }] });
         rerender(<Shown status={ONLINE} />);
-        expect([box(), forget()].map((one) => one.hasAttribute('disabled'))).toEqual([false, false]);
+        expect([box().getAttribute('aria-disabled'), forget().hasAttribute('disabled')]).toEqual(['false', false]);
     });
 
     it('結果顯示在改的那一列；前面的資料夾不見了，打開的名單還開著', () => {
@@ -315,8 +319,8 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     });
 
     it.each([
-        ['waiting', '正在等小幫手回報開放中的資料夾。'],
-        ['stale', '小幫手一陣子沒有回報，看不到目前開放的資料夾。'],
+        ['waiting', '正在等小幫手回報開放中的資料夾。等很久的話，請看小幫手主視窗。'],
+        ['stale', '小幫手一陣子沒有回報，看不到目前開放的資料夾。原因請看小幫手主視窗。'],
         ['offline', '小幫手沒有連線，看不到目前開放的資料夾。'],
     ])('%s：不顯示舊清單', (listState, text) => {
         state.folders = { kind: 'loaded', data: { state: listState, exposed: false, folders: null, omitted: 0 } };
@@ -359,6 +363,185 @@ describe('LocalHelperFolders（ADR-0330）', () => {
 
     describe('可以跑程式的資料夾（ADR-0353 PR 7b）', () => {
         const program = { id: 'g1', souls: [], name: 'Game', path: 'D:\\Game', writable: true, executable: true, usable: true };
+
+        it.each([
+            [true, '可以上網'],
+            [false, '不能上網'],
+            [null, null],
+            [undefined, null],
+        ])('能不能上網照小幫手說的（%s）；沒說就寫看不到，也不能關', (network, text) => {
+            state.folders = listed({ folders: [{ ...program, network }] });
+            render(<Shown status={ONLINE} />);
+            const said = screen.queryByText(/(可以|不能)上網$/);
+            expect(said?.textContent?.replace(/^\W*· /, '') ?? null).toBe(text);
+            const button = screen.queryByRole('button', { name: '關掉「Game」上網' });
+            expect(button !== null).toBe(network === true);
+            expect(screen.queryByText(/現在看不到能不能上網.*0\.19\.0/) !== null).toBe(network == null);
+        });
+
+        it('不能跑程式的資料夾不提上網', () => {
+            state.folders = listed({ folders: [{ ...program, executable: false, network: null }] });
+            render(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/上網/, { selector: 'li *' })).toBeNull();
+        });
+
+        it.each([
+            [false, true],
+            [true, false],
+            [null, false],
+        ])('拿掉時提醒重新開放會變回可以上網：只有關著的才說（%s），照最新的清單', (network, told) => {
+            const reminder = '之後重新開放，會變回可以上網。';
+            state.folders = listed({ folders: [{ ...program, network: told }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '拿掉「Game」' }));
+            expect(screen.queryByText(reminder) !== null).toBe(!told);
+            state.folders = listed({ folders: [{ ...program, network }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(reminder) !== null).toBe(told);
+        });
+
+        /** 按了、確定了，小幫手回 ``answer``。 */
+        async function press(button: string, answer: RevokeOutcome) {
+            revoking.revoke.mockResolvedValueOnce(answer);
+            fireEvent.click(screen.getByRole('button', { name: button }));
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: '確定' }));
+            });
+        }
+
+        it.each([
+            ['已經關掉了', '關掉「Game」上網', { ...program, network: true }, { ...program, network: false }],
+            ['變成可以跑程式', '把「Game」改成只能看', { ...program, executable: false }, { ...program, network: true }],
+            ['已經只能看了', '把「Game」改成只能看', { ...program, executable: false }, { ...program, executable: false, writable: false }],
+        ])('問題開著時清單變了（%s）：收起來，之後也不再冒出來', (_why, button, before, after) => {
+            state.folders = listed({ folders: [before] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: button }));
+            expect(screen.getByRole('button', { name: '確定' })).toBeDefined();
+            state.folders = listed({ folders: [after] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByRole('button', { name: '確定' })).toBeNull();
+            state.folders = listed({ folders: [before] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByRole('button', { name: '確定' })).toBeNull();
+        });
+
+        it('問要不要拿掉時變成可以跑程式：照最新的說', () => {
+            state.folders = listed({ folders: [{ ...program, executable: false }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: /拿掉/ }));
+            expect(screen.queryByText(/正在跑的程式/)).toBeNull();
+            state.folders = listed({ folders: [{ ...program, network: false }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/確定.*「Game」.*程式/)).toBeDefined();
+            expect(screen.getByText(/變回可以上網/)).toBeDefined();
+        });
+
+        it('剛收到結果就畫出一份舊的清單：「已關掉」還在；資料夾從清單拿掉之後才不再說', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('關掉「Game」上網', done({ name: 'Game', network: false }));
+            revoking.outcome = done({ name: 'Game', network: false });
+            state.folders = listed({ folders: [{ ...program, network: true }] }); // 改之前就算好的
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            state.folders = listed({ folders: [] });
+            rerender(<Shown status={ONLINE} />);
+            state.folders = listed({ folders: [{ ...program, network: null }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+        });
+
+        it('關掉之後一直讀不到清單，讀到時已經又可以上網：不再說「已關掉」', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('關掉「Game」上網', done({ name: 'Game', network: false }));
+            revoking.outcome = done({ name: 'Game', network: false });
+            state.folders = { kind: 'failed' };
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+        });
+
+        it('改成只能看時剛好變成可以跑程式、又沒存成：小幫手是整筆拿掉，照拿掉的說', async () => {
+            state.folders = listed({ folders: [{ ...program, executable: false, network: null }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('把「Game」改成只能看', failed('stopped_not_saved'));
+            revoking.outcome = failed('stopped_not_saved');
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/「Game」已經停用.*選過的靈魂和用它的專案還記著/)).toBeDefined();
+        });
+
+        it('重新開放成可以上網之後，不再留著「已關掉」', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('關掉「Game」上網', done({ name: 'Game', network: false }));
+            revoking.outcome = done({ name: 'Game', network: false });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            state.folders = listed({ folders: [{ ...program, network: false }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+            for (const later of [{ kind: 'failed' } as const, listed({ folders: [{ ...program, network: null }] })]) {
+                state.folders = later; // 清單讀不到、說不清楚時也不能又冒出來
+                rerender(<Shown status={ONLINE} />);
+                expect(screen.queryByText(/已關掉「Game」上網/)).toBeNull();
+            }
+        });
+
+        it('等小幫手回覆時剛好重讀到還沒改的清單：收到之後照樣說「已關掉」', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            const answer = done({ name: 'Game', network: false });
+            let reply: (outcome: RevokeOutcome) => void = () => {};
+            revoking.revoke.mockReturnValueOnce(new Promise<RevokeOutcome>((resolve) => { reply = resolve; }));
+            fireEvent.click(screen.getByRole('button', { name: '關掉「Game」上網' }));
+            fireEvent.click(screen.getByRole('button', { name: '確定' }));
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            rerender(<Shown status={ONLINE} />);
+            revoking.outcome = answer;
+            await act(async () => reply(answer));
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/已關掉「Game」上網/)).toBeDefined();
+        });
+
+        it('停了但沒存成：拿掉的說靈魂還記著，關掉上網的不說', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            const { rerender } = render(<Shown status={ONLINE} />);
+            await press('拿掉「Game」', failed('stopped_not_saved'));
+            revoking.outcome = failed('stopped_not_saved');
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/「Game」已經停用.*選過的靈魂和用它的專案還記著/)).toBeDefined();
+            await press('關掉「Game」上網', failed('stopped_not_saved'));
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText(/裡面的程式會停下，但小幫手存不了名單/)).toBeDefined();
+            expect(screen.queryByText(/還記著/)).toBeNull();
+        });
+
+        it('關掉上網：先說清楚會怎樣，確定了才送，結果照實說', async () => {
+            state.folders = listed({ folders: [{ ...program, network: true }] });
+            revoking.revoke.mockResolvedValueOnce(done({ name: 'Game', network: false }));
+            const { rerender } = render(<Shown status={ONLINE} />);
+            fireEvent.click(screen.getByRole('button', { name: '關掉「Game」上網' }));
+            const asked = screen.getByText(/確定關掉「Game」上網/).textContent ?? '';
+            expect(asked).toMatch(/正在跑的程式會停/);
+            expect(asked).toMatch(/靈魂自己的上網工具不受影響/);
+            expect(asked).toMatch(/小幫手主視窗/);
+            expect(revoking.revoke).not.toHaveBeenCalled();
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: '確定' }));
+            });
+            expect(revoking.revoke).toHaveBeenCalledWith({ name: 'Game', path: 'D:\\Game' }, 'no_network');
+            expect(state.onChanged).toHaveBeenCalledTimes(1);
+            revoking.outcome = done({ name: 'Game', network: false });
+            rerender(<Shown status={ONLINE} />);
+            expect(screen.getByText('已關掉「Game」上網：關掉之前開始的程式會停下，之後在裡面跑的都連不出去。')).toBeDefined();
+        });
 
         it('寫「可以跑程式」，只能拿掉，旁邊有使用規則', () => {
             state.folders = listed({ folders: [program] });
@@ -462,7 +645,9 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         [failed('bad_signature'), '小幫手驗不過 Touka 的章，沒有改。請重新產生配對碼。'],
         [failed('needs_new_pairing'), '這個配對沒有鑰匙，沒有改。請重新產生配對碼。'],
         [failed('io_error'), '小幫手存不了名單，沒有改（看小幫手主視窗）。'],
-        [failed('helper_offline'), '小幫手沒有連線，沒有改。'],
+        [failed('run_not_executable'), '名單已經變了，沒有改。請重新整理。'],
+        [failed('stopped_not_saved'), /裡面的程式會停下，但小幫手存不了名單/],
+        [failed('helper_offline'), '小幫手沒有連線，沒有改。請打開小幫手後再按一次。'],
         [failed('helper_busy'), '小幫手正忙，沒有改。請稍後再試。'],
         [failed('timed_out'), '還沒交給小幫手，沒有改。'],
         [failed('pairing_changed'), '還沒交給小幫手，沒有改。'],
@@ -472,7 +657,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         [{ kind: 'denied', code: 'LOCAL_HELPER_NOT_PAIRED_HUMAN' }, '只有產生配對碼的人可以改，沒有改。'],
         [{ kind: 'denied', code: null }, '沒有權限，沒有改。'],
         [{ kind: 'failed' }, '不確定有沒有改，請看清單或小幫手主視窗。'],
-    ] as [RevokeOutcome, string][])('結果 %j', (outcome, text) => {
+    ] as [RevokeOutcome, string | RegExp][])('結果 %j', (outcome, text) => {
         state.folders = listed();
         revoking.outcome = outcome;
         render(<Shown status={ONLINE} />);

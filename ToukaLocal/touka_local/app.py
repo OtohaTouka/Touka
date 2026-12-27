@@ -100,7 +100,6 @@ from touka_local.view import (
     APPROVAL_WINDOW_WIDTH,
     EXEC_CLOSE_WARNING,
     EXEC_CONFIRM_LABEL,
-    EXEC_CONFIRM_RULES,
     EXEC_INTERRUPTED,
     EXEC_LEFT_NOTICE,
     EXEC_LEFT_TITLE,
@@ -145,6 +144,7 @@ from touka_local.view import (
     close_hint_text,
     connection_text,
     display_safe,
+    exec_confirm_rules,
     exec_progress_text,
     exec_reopen_text,
     exec_scan_text,
@@ -217,7 +217,8 @@ _CLOSE_CONFIRM_TEXT: Final = (
 _FILES_IN_USE: Final = (
     "讀不到「{}」，小幫手的設定或配對在裡面。請先關掉這個訊息，再打開一次；一直這樣就重新開機。"
 )
-_REMOVE_STOPS: Final = "拿掉「{}」的話，靈魂在裡面正在跑的程式會停。要拿掉嗎？"
+_REMOVE_STOPS: Final = "拿掉「{}」的話，靈魂在裡面正在跑的程式會停。{}要拿掉嗎？"
+_REMOVE_REOPENS_ONLINE: Final = "它現在不能上網；之後重新開放，會變回可以上網。"
 _CLOSE_CANCELLED: Final = "有視窗在等你決定，小幫手先不關。"
 _CLOSE_BLOCKED_TEXT: Final = "有視窗在等你決定，請先核准或拒絕。"
 _PATHS_PANEL_LINES: Final = 6
@@ -261,7 +262,7 @@ def _variable_names() -> list[str] | None:
 
 def _access_text(grant: Grant) -> str:
     if grant.executable:
-        return "可以跑程式"
+        return "可以跑程式" if grant.network else "可以跑程式，不能上網"
     return "可以改" if grant.writable else "只能看"
 
 
@@ -510,6 +511,7 @@ class ExecScanWindow:
         job: ScanJob,
         *,
         executable: bool,
+        online: bool,
         on_confirm: Callable[[ScanResult], str | ScanJob | None],
         on_opened: Callable[[Grant], None],
         on_close: Callable[[], None],
@@ -541,7 +543,7 @@ class ExecScanWindow:
         if executable:
             ttk.Label(
                 frame,
-                text=EXEC_CONFIRM_RULES,
+                text=exec_confirm_rules(online=online),
                 foreground=_WARNING_COLOR,
                 wraplength=display.px(_APPROVAL_WRAP),
             ).pack(side="bottom", anchor="w", pady=8)
@@ -872,7 +874,7 @@ class MainWindow:
         columns = ("name", "path", "access", "state")
         self._grant_table = ttk.Treeview(frame, columns=columns, show="headings", height=2)
         for column, heading, width in zip(
-            columns, ("名稱", "位置", "權限", "狀態"), (130, 420, 90, 90), strict=True
+            columns, ("名稱", "位置", "權限", "狀態"), (130, 360, 150, 90), strict=True
         ):
             self._grant_table.heading(column, text=heading)
             self._grant_table.column(
@@ -1056,8 +1058,9 @@ class MainWindow:
             self._change_grants(lambda: self._grants.remove(name))
 
     def _ask_to_remove(self, name: str, why: str) -> None:
+        closed = any(g.name == name and not g.network for g in self._grants.grants())
         with self._dialogs.showing():
-            text = why + _REMOVE_STOPS.format(name)
+            text = why + _REMOVE_STOPS.format(name, _REMOVE_REOPENS_ONLINE if closed else "")
             ok = messagebox.askyesno(TRAY_TITLE, text, default="no")
         if ok:
             self._change_grants(lambda: self._grants.remove(name))
@@ -1171,12 +1174,15 @@ class MainWindow:
             with starter.working:
                 return self._cages.scan(path, prepare=starter.put, **options, **progress)
 
+        # 視窗寫的和開出來的要一樣：之後名單變了，也不會比視窗寫的寬（ADR-0383）
+        online = self._grants.opens_online(path)
+
         def make(scan: ScanResult, **progress: Any) -> Grant:
             if starter is None:
-                return self._cages.open_executable(scan, **options, **progress)
+                return self._cages.open_executable(scan, online=online, **options, **progress)
             with starter.working:
                 grant = self._cages.open_executable(
-                    scan, verify=starter.check, **options, **progress
+                    scan, online=online, verify=starter.check, **options, **progress
                 )
                 starter.kept = True
                 return grant
@@ -1199,6 +1205,7 @@ class MainWindow:
             self._root,
             job,
             executable=executable,
+            online=online,
             on_confirm=confirm,
             on_opened=self._opened,
             on_close=lambda: self._scan_closed(starter),
@@ -1410,13 +1417,13 @@ class MainWindow:
         left = self._service.not_stopped()
         return self._folder_watch.look_now() or ("run_not_stopped" if left else None)
 
-    def _folders_that_run_programs(self) -> list[tuple[str, bool]]:
-        """開租約的確認框要列的：每個可以跑程式的資料夾，與現在能不能用。
+    def _folders_that_run_programs(self) -> list[tuple[str, bool, bool]]:
+        """開租約的確認框要列的：每個可以跑程式的資料夾，現在能不能用，能不能上網。
 
         暫停的也要列：恢復之後租約照樣涵蓋它，而 Touka 回報的掛載位置就能讓它暫停。
         """
         _revision, entries = self._grants.snapshot()
-        return [(grant.path, usable) for grant, usable in entries if grant.executable]
+        return [(g.path, usable, g.network) for g, usable in entries if g.executable]
 
     def _show_window(self) -> None:
         self._root.deiconify()
