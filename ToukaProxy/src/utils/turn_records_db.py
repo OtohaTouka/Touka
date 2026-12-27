@@ -36,7 +36,7 @@ _CREATE_TABLE = (
 _CREATE_NODE_INDEX = (
     "CREATE INDEX IF NOT EXISTS idx_turn_records_node ON turn_records (session_id, node_id)"
 )
-# 對話在寫的時候已經刪掉就不寫
+# 對話不在（已經刪掉、還沒建立）就不寫
 _ADD = (
     "INSERT INTO turn_records (session_id, node_id, kind, run_id, call_id, name, "
     "created_at_ms, size, body) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 "
@@ -76,9 +76,9 @@ async def create_table(db: aiosqlite.Connection) -> None:
     await db.execute(_CREATE_NODE_INDEX)
 
 
-async def add(db: aiosqlite.Connection, records: Sequence[TurnRecord]) -> None:
-    """寫一批；對話已經刪掉的不寫，也不算錯."""
-    await db.executemany(_ADD, records)
+async def add(db: aiosqlite.Connection, records: Sequence[TurnRecord]) -> bool:
+    """寫一批，回有沒有寫；對話不在就不寫，不丟例外，怎麼處理由呼叫端決定."""
+    return (await db.executemany(_ADD, records)).rowcount > 0
 
 
 async def forget_session(db: aiosqlite.Connection, session_id: str) -> None:

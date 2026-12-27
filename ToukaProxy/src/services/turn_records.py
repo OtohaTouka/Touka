@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 TURN_RECORDS_KEY: Final = "turn_records"  # ctx 裡這一輪的紀錄；子代理從父 ctx 拿到同一個
+# 開始時對話還沒建立（舊串流）：建立之後它是第幾代，寫進去時照這個核對
+AWAITED_GENERATION_KEY: Final = "turn_records_generation"
 SETTLE_SECONDS: Final = 5  # 收尾時每一批最多等多久；資料庫鎖住這麼久時，這一輪本身也存不進去
 WRITE_EVERY_MS: Final = 1000  # 處理了這麼久就先把好的寫進去，不讓一筆很慢的拖住（或拖掉）整批
 MAX_REPLY_BYTES: Final = 200 * 1024 * 1024  # 一則回覆（含它派的子代理）最多存多少，壓縮前
@@ -58,10 +60,10 @@ type _Waiting = tuple[TurnRecord, dict[str, Any]]
 class _Shelf:
     """一則回覆共用的寫入：照順序遮蔽、壓縮、寫進資料庫；同時只有一個在寫."""
 
-    def __init__(self, session_id: str) -> None:
+    def __init__(self, session_id: str, generation: int) -> None:
         self.failed = False
         self._session_id = session_id
-        self._generation = session_generation(session_id)
+        self._generation = generation  # 只寫進這一代的對話
         self._waiting: list[_Waiting] = []
         self._task: asyncio.Task[None] | None = None
         self._bytes = 0
@@ -90,9 +92,13 @@ class _Shelf:
             while batch:
                 ready = await loop.run_in_executor(_pack_pool, self._packed, batch)
                 async with guarded_db() as db:
-                    await turn_records_db.add(db, ready)
-                    self._check_same_session()  # 這時已經有寫入鎖，不會剛好又被重建
-                    await db.commit()
+                    if await turn_records_db.add(db, ready):
+                        self._check_same_session()  # 這時已經有寫入鎖，不會剛好又被重建
+                        await db.commit()
+                    elif session_generation(self._session_id) < self._generation:
+                        self.failed = True  # 對話還沒建立：之後建好了，這幾筆也補不回來
+                    else:
+                        return  # 對話刪掉了：後面的也不用處理，不算沒存齊
         except asyncio.CancelledError as exc:
             self.lost(exc)
             raise
@@ -151,13 +157,11 @@ class _Shelf:
 class TurnRecorder:
     """收一則回覆（或它派的一個子代理）的事件；``node_id`` 是這則回覆在對話裡的編號."""
 
-    def __init__(
-        self, session_id: str, node_id: str, run_id: str | None = None, shelf: _Shelf | None = None
-    ) -> None:
+    def __init__(self, session_id: str, node_id: str, run_id: str | None, shelf: _Shelf) -> None:
         self.node_id = node_id
         self._session_id = session_id
         self._run_id = run_id
-        self._shelf = shelf or _Shelf(session_id)
+        self._shelf = shelf
         self._open: dict[str, dict[str, Any]] = {}
         self._thinking: list[str] = []
 
@@ -249,7 +253,8 @@ def start_records(
     """開始記一則回覆，放進 ``ctx`` 給子代理；無痕、沒有對話的不記（也蓋掉前一則的）."""
     recorder = None
     if session_id and not ctx.get("incognito"):
-        recorder = TurnRecorder(session_id, node_id)
+        generation = ctx.get(AWAITED_GENERATION_KEY, session_generation(session_id))
+        recorder = TurnRecorder(session_id, node_id, None, _Shelf(session_id, generation))
     ctx[TURN_RECORDS_KEY] = recorder
     return recorder
 

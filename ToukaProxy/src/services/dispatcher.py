@@ -52,13 +52,19 @@ from src.services.turn_checkpoints import (
     turn_checkpoint,
 )
 from src.services.turn_records import (
+    AWAITED_GENERATION_KEY,
     TURN_RECORDS_KEY,
     TurnRecorder,
     close_records,
     seal_records,
     start_records,
 )
-from src.utils.async_db import SessionPersistenceError, SessionSnapshot, session_service
+from src.utils.async_db import (
+    SessionPersistenceError,
+    SessionSnapshot,
+    session_generation,
+    session_service,
+)
 from src.utils.away_permit import away_turn
 from src.utils.brain_persistence import record_working_brain
 from src.utils.history_manager import TreeMessageManager
@@ -590,8 +596,10 @@ async def _legacy_write_authorized(context: dict[str, Any], session_id: str) -> 
     identity = context.get("identity")
     if not isinstance(identity, AgentIdentity):
         return True
+    generation = session_generation(session_id)  # 先看再查：查的時候剛好建立也對得上
     session = await session_service.get_session_by_id(session_id)
     if not session:
+        context[AWAITED_GENERATION_KEY] = generation + 1  # 完整紀錄等它建立（ADR-0382）
         return not session_id.startswith("touka.")
     return can_access_session(identity, session.get("agent_id"), session.get("owner_user_id"))
 

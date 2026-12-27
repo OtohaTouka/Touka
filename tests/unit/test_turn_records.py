@@ -647,9 +647,9 @@ async def test_a_stuck_database_does_not_hold_the_reply_and_nothing_is_dropped(
     monkeypatch.setattr(turn_records, "SETTLE_SECONDS", 0.05)
     add, open_again = turn_records_db.add, asyncio.Event()
 
-    async def stuck(*args: Any) -> None:
+    async def stuck(*args: Any) -> bool:
         await open_again.wait()
-        await add(*args)
+        return await add(*args)
 
     monkeypatch.setattr(turn_records.turn_records_db, "add", stuck)
     ctx = PipelineContext()
@@ -865,9 +865,37 @@ async def test_a_reset_takes_records_under_the_older_spelling_of_the_name(
     assert await rows() == []
 
 
+@pytest.mark.parametrize("deleted", [True, False])
+async def test_what_is_handed_over_after_the_conversation_is_gone_is_dropped_without_a_word(
+    talk: StreamBufferService,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    deleted: bool,
+) -> None:
+    """刪掉或重置之後才交來的：沒有地方可以寫，不算沒存齊；排在後面的也不用再處理."""
+    await seed(identity=SOUL)
+    recorder = turn_records.start_records({}, SID, "assistant")
+    assert recorder is not None
+    if deleted:
+        snapshot = await session_service.read_persistence_snapshot(SID, OWNER)
+        gone = await session_service.conditional_delete_session(SID, snapshot.revision, OWNER)
+        assert gone.status == "saved"
+    else:
+        assert await session_service.purge_agent_sessions(SOUL) == 1
+    pack = MagicMock(side_effect=turn_records.pack)
+    monkeypatch.setattr(turn_records, "pack", pack)
+    monkeypatch.setattr(turn_records, "WRITE_EVERY_MS", 0)
+    for number in range(3):  # 中間不讓出：同一批
+        recorder.feed(json.loads(result(f"c{number}", "晚交的")[6:]))
+    assert await recorder.close() is None
+    assert await rows() == []
+    assert pack.call_count == 1
+    assert "may be incomplete" not in caplog.text
+
+
 @pytest.mark.parametrize("gone", ["purge_agent_sessions", "release_agent_sessions"])
 async def test_what_comes_late_never_lands_in_the_new_conversation_with_the_same_number(
-    talk: StreamBufferService, gone: str
+    talk: StreamBufferService, gone: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """頻道的編號是算出來的：重置後重建的那一段編號一樣，舊的背景子代理還在交."""
     channel = await session_service.open_channel_session("heartbeat", SOUL, title="T")
@@ -882,8 +910,101 @@ async def test_what_comes_late_never_lands_in_the_new_conversation_with_the_same
     child.feed(json.loads(result("c2", "舊的內容")[6:]))
     child.seal(report="舊的報告")
     assert await parent.close() is not None  # 沒存就說
+    assert "may be incomplete" in caplog.text
     await keep(channel, "new")
     assert [row["node_id"] for row in await rows()] == ["new"]
+
+
+async def test_a_reset_while_waiting_to_write_is_noticed_too(
+    talk: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """等寫入鎖的時候對話被重置又重建：拿到鎖之後才比對是不是原來那一段."""
+    channel = await session_service.open_channel_session("heartbeat", SOUL, title="T")
+    recorder = turn_records.start_records({}, channel, "old")
+    assert recorder is not None
+    add = turn_records_db.add
+
+    async def reset_first(*args: Any) -> bool:
+        await session_service.purge_agent_sessions(SOUL)
+        await session_service.open_channel_session("heartbeat", SOUL, title="T")
+        return await add(*args)
+
+    monkeypatch.setattr(turn_records.turn_records_db, "add", reset_first)
+    recorder.feed(json.loads(result("c1", "舊的內容")[6:]))
+    assert await recorder.close() is not None
+    assert await rows() == []
+
+
+# --- 外部程式先給編號、跑到一半才建立那段對話 ---
+
+
+async def old_stream(
+    buffer: StreamBufferService, ctx: PipelineContext, chunks: AsyncIterator[str]
+) -> None:
+    """照舊串流那條路：分派、開始時查過對話在不在、背景抽乾."""
+    ctx.update({"resumable_stream": True, "identity": OWNER, "session_id": SID})
+
+    async def generator(*_args: Any, **_kwargs: Any) -> AsyncIterator[str]:
+        return chunks
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(dispatcher_mod, "get_stream_generator", generator)
+        chat = OpenAIChatRequest(
+            model="m", messages=[{"role": "user", "content": "hi"}], stream=True, session_id=SID
+        )
+        await dispatcher_mod.dispatch_request("m", chat, OWNER, "r", 0.0, ctx)
+        task = buffer._streams[SID].task
+        assert task is not None
+        await asyncio.wait_for(task, timeout=10)
+
+
+@pytest.mark.parametrize("early", [False, True])
+async def test_a_conversation_created_halfway_keeps_what_comes_after(
+    talk: StreamBufferService, caplog: pytest.LogCaptureFixture, early: bool
+) -> None:
+    """建立之後的都存；之前的沒有地方可以寫，那則回覆照實說。建好之後的保護和平常一樣."""
+    ctx = PipelineContext()
+
+    async def chunks() -> AsyncIterator[str]:
+        if early:
+            yield result("c1", "建立之前")
+            await ctx[turn_records.TURN_RECORDS_KEY]._shelf.settle()
+        await seed(identity=SOUL)
+        yield result("c2", "建立之後")
+        yield result("c3", "再一步")
+        yield said("好了")
+
+    await old_stream(talk, ctx, chunks())
+    reply = await last_reply()
+    kept = [(row["node_id"], row["call_id"]) for row in await rows()]
+    assert kept == [(reply["id"], "c2"), (reply["id"], "c3")]
+    said_so = [notice["kind"] for notice in reply.get("notices", [])]
+    assert said_so == ([NOTICE_RECORD_NOT_KEPT] if early else [])
+    assert "may be incomplete" not in caplog.text
+    child = turn_records.records_for_run(ctx, "call-1")
+    assert child is not None
+    await session_service.purge_agent_sessions(SOUL)
+    await seed(identity=SOUL)
+    child.seal(report="舊的報告")
+    await child.close()
+    assert await rows() == [] and "may be incomplete" in caplog.text
+
+
+async def test_a_conversation_created_halfway_and_replaced_is_not_the_one_it_waited_for(
+    talk: StreamBufferService,
+) -> None:
+    ctx = PipelineContext()
+
+    async def chunks() -> AsyncIterator[str]:
+        await seed(identity=SOUL)
+        await session_service.purge_agent_sessions(SOUL)
+        await seed(identity=SOUL)
+        yield result("c1", "給前一段的")
+        yield said("好了")
+
+    await old_stream(talk, ctx, chunks())
+    assert await rows() == []
+    assert [n["kind"] for n in (await last_reply())["notices"]] == [NOTICE_RECORD_NOT_KEPT]
 
 
 def test_the_personal_data_export_says_it_leaves_the_records_out() -> None:

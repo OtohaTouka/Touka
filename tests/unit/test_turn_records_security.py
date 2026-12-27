@@ -121,6 +121,9 @@ AFTER = "\n" + "後面的一百行\n" * 100
         (f"{BEGIN}\n{OTHER_END}\nBODY{AFTER}", PRIVATE_KEY_TO_END),
         (f"{BEGIN}\n{OTHER_END}\nBODY\n{END}{AFTER}", f"<redacted>{AFTER}"),
         (f"{BEGIN}\n{OTHER}\nBODY\n{OTHER_END}\nBODY{AFTER}", PRIVATE_KEY_TO_END),
+        # 一段裡有兩種開頭：兩種結尾都等到才算完
+        (f"{BEGIN}\n{OTHER}\nBODY\n{END}\nBODY{AFTER}", PRIVATE_KEY_TO_END),
+        (f"{BEGIN}\n{OTHER}\nBODY\n{END}\nBODY\n{OTHER_END}{AFTER}", f"<redacted>{AFTER}"),
         (f"說到 {BEGIN} {END} 這種\n{OTHER}\nBODY\n{OTHER_END}{AFTER}",
          f"說到 <redacted> 這種\n<redacted>{AFTER}"),
         (f"{PUTTY}\nBODY\nPrivate-MAC: 0a1b\n{AFTER}", f"<redacted>\n{AFTER}"),
