@@ -33,7 +33,12 @@ from src.services import dispatcher as dispatcher_mod
 from src.services import interjection_queue as queue_mod
 from src.services import stream_buffer_service as buffer_mod
 from src.services import turn_checkpoints
-from src.services.interjection_queue import interjection_delivered_event, interjection_queue
+from src.services.activity_registry import activity_registry
+from src.services.interjection_queue import (
+    interjection_delivered_event,
+    interjection_queue,
+    interjection_undelivered_event,
+)
 from src.services.sliding_window_service import sliding_window_service
 from src.services.stream_buffer_service import StreamBufferService
 from src.utils import async_db, task_utils, turn_checkpoints_db
@@ -403,6 +408,41 @@ async def test_a_stopped_turn_nobody_saved_is_saved_by_the_backend(
     assert turn_checkpoints.interrupted_turn(SID) is None
 
 
+async def test_a_late_save_shows_in_the_sidebar_and_can_be_recalled(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    activity_registry.reload_all()
+    changed = Mock()
+    monkeypatch.setattr(turn_checkpoints.recall_service, "after_change", changed)
+    await stopped(chat, monkeypatch)
+    for _ in range(200):
+        if changed.called:  # 補存之後最後做的一件
+            break
+        await asyncio.sleep(0.01)
+    assert [one["session_id"] for one in activity_registry.finished_since(0)] == [SID]
+    changed.assert_called_once_with(SID)
+
+
+async def test_a_row_left_after_the_reply_was_saved_changes_nothing(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """舊版存對話時不會刪列：網頁存過停止那則、列還在就更新重開，不能變成兩則或蓋掉."""
+    monkeypatch.setattr(turn_checkpoints, "LATE_SAVE_SECONDS", 60)
+    await stopped(chat, monkeypatch)
+    mine = TreeMessageManager.append_node(
+        await tree(), "assistant", "part", parent_id="user", node_id="assistant"
+    )
+    with monkeypatch.context() as older:
+        older.setattr(turn_checkpoints_db, "follow_save", AsyncMock())
+        await edit(messages=mine)
+    await shut_down()
+    assert len(await rows()) == 1
+    restart(monkeypatch)
+    assert await turn_checkpoints.merge_interrupted_turns() == []
+    assert (await tree(), await rows()) == (mine, [])
+    assert "could not be read" not in caplog.text
+
+
 async def test_the_page_saves_first_and_the_backend_adds_nothing(
     chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -541,6 +581,22 @@ async def test_words_that_expired_before_the_stop_are_told_to_the_page_too(
     await eventually_no_rows()
     node = (await tree())["messages"]["assistant"]
     assert [said["text"] for said in node["interjections"]] == ["waited too long"]
+
+
+async def test_a_finished_turn_tells_what_came_too_late_once(
+    chat: StreamBufferService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """正常結束時主迴圈說過了（``InterjectionRound.finish``），清佇列時不再說一次."""
+    held = Held([text("Hello")], after=[])
+    stream_id = await start(chat, monkeypatch, held)
+    late = interjection_queue.enqueue(SID, stream_id, "too late")
+    interjection_queue.mark_undelivered(SID, stream_id, [late.id])
+    left = interjection_queue.list_items(SID, stream_id)
+    held.after = [sse(interjection_undelivered_event(left))]
+    held.gate.set()
+    await settled(chat)
+    told = [chunk for chunk in chat._streams[SID].chunks if "interjection_undelivered" in chunk]
+    assert len(told) == 1
 
 
 async def test_a_stop_while_the_turn_card_is_sent_keeps_the_reply(
