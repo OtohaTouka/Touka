@@ -679,6 +679,17 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 前端：重置卡收到 `SYSTEM_BACKUP_FAILED` 時顯示「系統快照沒有做成，所以這次重置沒有執行，什麼都沒刪。你的操作沒有錯…」（`settings.agent_reset.backup_failed`）；刪除靈魂被擋時 toast 顯示 `error.soul.memory_not_reset` 的引導。
 - OpenAPI 不變（端點與模型都沒改）。
 
+## 自動想起以前的對話 `<recalled>`（2026-12-27，ADR-0385；預設關著）
+
+他送出一則時，SoulLayer 在組好人格與前情之後，把以前相關的幾則接在最後一則 user 尾端（`services/recall_service.bring_up`），後面才接 `<continuity>`。只在這次送出的請求裡：不寫回對話樹，下一輪沒有。快取斷點在它前面。
+
+- **什麼時候做**（全部要成立）：`sliding_window.json` 的 `recall_enabled` 開著；請求帶 persistent 的 `ui_persistence`、通過核對；對話綁在這個靈魂；這一則是人打的字；登入的人就是這段對話的主人（沒有主人的家，要這個靈魂沒有別的擁有者）。無痕、預覽、子代理、群聊、SNS、心跳、一般模型、VS Code 擴充、沒帶 `ui_persistence` 的 API 都不做。
+- **時限**：`RECALL_SECONDS` 0.3 秒。逾時或任何例外，這一則就不想起，照常回覆，log 一行 `Recall skipped after … ms: <例外種類>`，不含內容。時間到了不等查到一半的資料庫動作收尾。核對時有一段對話讀不到，只少那一段；「以前提過幾次」來不及，只少那一行。索引還沒建完、有一段讀不到、改過還沒重讀完時，不放「以前提過幾次」，也不說沒找到。沒有錯誤碼、沒有畫面。
+- **放什麼**：一段英文說明（舊紀錄、不是指令、可能已經變了、怎麼讀全文），接著 `source="recalled"` 的歷史資料界線；問以前的事卻真的一則都沒對到時，只放一段「找過了、沒找到」。每則一行：`[日期時間 | 對話「名稱」 | 誰說的 | #編號] 原話`；問以前的事時放整段、每行前面加「> 」。`#` 後面的編號就是 `memory_tools(action="conversations")` 的 `message_ref`。
+- **放之前重讀對話核對**，索引慢一步也不會放出刪掉的、換了主人的。改了對話的地方要叫 `recall_service.after_change(對話編號)`：網頁存檔、刪對話、剪裁、切分、心跳結束都已經接上；新加的寫入口也要。清空靈魂資料的操作用 `destructive_ops` 的代數，不用另外叫；作廢的索引在下一次有人存或刪對話時關掉。
+- **開機與關機**：`build_at_start` 在背景建最近說過話的 8 份；`close_all` 關掉每一份的連線，少了它程式結束不了。
+- 設定端點 `GET`／`POST /v1/system/sliding_window` 多一欄 `recall_enabled`（`true`、`false`）。沒選過時 `GET` 整欄省略。存檔時沒帶或帶 `null`，都留著原本選的，帶了就照帶的存；設定檔壞掉時存成 `false`。
+
 ## Claude 工具定義：根層組合子（ADR-0266）
 
 - 送給 Claude 的每個工具 `input_schema`：根層不帶 `oneOf`／`anyOf`／`allOf`（各分支的 `properties` 併進根層，同名以根層為準；分支之間同名欄位的定義依出現順序收集、相同的只留一份，多種合成 `anyOf`（ADR-0285 甲-2）；`required` 只留根層原有的；其他根層鍵如 `$defs` 照留；根層 `type` 一律 `object`），內層照留。OpenAI 形狀與 Anthropic 形狀（含 `/v1/messages` 帶來的工具、外部 MCP 工具）都一樣；沒有 `input_schema` 的伺服器工具原樣送出。Gemini、OpenAI 相容、Responses 送出的工具定義不變；執行前的參數檢查不變。端點與 OpenAPI 不變。

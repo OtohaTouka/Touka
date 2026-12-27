@@ -14,6 +14,7 @@ from src.services.continuity_events import record_user_turn
 from src.services.continuity_service import inject_continuity
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
+from src.services.recall_service import bring_up
 from src.services.soul_service import soul_service
 from src.utils.async_db import session_service
 from src.utils.brain_persistence import get_active_brain
@@ -83,6 +84,10 @@ class SoulLayer(ProxyLayer):
                 own_summary=bool(ctx["session_bound"]),
                 sns=bool(ctx.get("sns_source")),
             )
+            # 自動想起（ADR-0385）：只在網頁上、會存檔的一對一對話，只有這條路看得到「想起了」
+            if ctx["session_bound"] and self._may_recall(request, ctx):
+                soul = AgentIdentity(agent_id=agent_id)
+                await bring_up(request, ctx, soul, ctx.get("session_owner"))
             # 現在時間／距上一輪多久／任務看板時間：只給綁在這個靈魂的 session 與無痕（只放時間）；
             # 附在最後一則 user 訊息尾端，不進 system、不存紀錄。心跳不經本層。
             if ctx["session_bound"] or ctx.get("incognito"):
@@ -108,6 +113,11 @@ class SoulLayer(ProxyLayer):
             and ctx.get("ui_authorized") is True
         )
 
+    def _may_recall(self, request: Any, ctx: PipelineContext) -> bool:
+        """無痕、預覽、子代理都不想起；群聊、心跳、社群本來就不會走到這裡."""
+        unseen = ctx.get("preview") or ctx.get("subagent_run") or ctx.get("incognito")
+        return self._sends_own_history(request, ctx) and not unseen
+
     async def _session_bound(self, ctx: PipelineContext, soul: AgentIdentity) -> bool:
         """這個 session 綁的 agent（正式 ID）是要注入的靈魂、呼叫者也能驅動它（ADR-0245 修補）。
 
@@ -117,6 +127,7 @@ class SoulLayer(ProxyLayer):
         session_id = ctx.get("session_id")
         session = await session_service.get_session_by_id(session_id) if session_id else None
         bound = session.get("agent_id") if session else None
+        ctx["session_owner"] = session.get("owner_user_id") if session else None
         passport = agent_service.identify_agent(bound) if bound else None
         if not passport or passport["agent_id"] != soul.agent_id:
             return False
