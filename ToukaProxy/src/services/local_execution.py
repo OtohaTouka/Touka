@@ -78,7 +78,7 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
     from src.models.local_bridge import LocalFolderEntry
     from src.models.policy import PolicyContext, PolicyDecision
-    from src.services.local_folder_access import FolderPass
+    from src.services.local_folder_access import Basis, FolderPass
     from src.services.local_review import LocalReview
     from src.services.local_runs import LocalRun
     from src.services.running_commands import CommandOwner
@@ -202,8 +202,10 @@ async def begin_local_turn(ctx: Any, requester: AgentIdentity, owner_id: str | N
     ctx[LOCAL_TURN_KEY] = LocalTurn(person, mark, lease)
 
 
-def local_availability(ctx: Any, *, request_model: str | None, own_turn: bool = True) -> str:
-    """這一輪能不能在使用者電腦上跑程式；列工具與每次執行共用."""
+def local_availability(
+    ctx: Any, *, request_model: str | None, own_turn: bool = True, basis: Basis | None = None
+) -> str:
+    """這一輪能不能在使用者電腦上跑程式；列工具與每次執行共用。執行時不給 ``basis``，重新問."""
     pairing, bridge = get_local_pairing_store().current(), get_local_bridge()
     return local_run_availability(
         ctx,
@@ -212,7 +214,7 @@ def local_availability(ctx: Any, *, request_model: str | None, own_turn: bool = 
         helper_version=bridge.helper_version,
         lease=bridge.lease_for_run(),
         has_other_owner=has_another_owner,
-        folders=programs_state,
+        folders=lambda asker: programs_state(asker, basis),
         own_turn=own_turn,
     )
 
