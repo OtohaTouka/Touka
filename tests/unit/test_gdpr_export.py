@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import uuid
 
 import memory_server.tools as mtmod
 import pytest
@@ -174,6 +175,28 @@ async def test_create_encrypted_export_roundtrip(zone_data_root, monkeypatch):
             assert manifest["counts"]["facts"] == 2
     finally:
         enc.unlink(missing_ok=True)
+
+
+async def test_the_export_says_it_leaves_out_the_old_conversations(zone_data_root, monkeypatch):
+    """舊對話庫（剪下、切出來的）不在匯出裡：檔案裡真的沒有，清單也照實寫."""
+    monkeypatch.setattr(gx.session_service, "get_all_sessions", _empty)
+    monkeypatch.setattr(gx.session_service, "get_all_projects", _empty)
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    soul = AgentIdentity(agent_id=f"Alice{uuid.uuid4().hex[:6]}")
+    payload = [{"id": "s1", "title": "old", "messages": [
+        {"id": "m1", "role": "user", "content": "said long ago"}]}]
+    sync = mtmod.get_manager().get_legacy_sync_service()
+    assert sync.archive_payload(soul, payload, "x.json") == 1
+
+    async def no_facts(_identity):
+        return None
+
+    user = User(id="U1", email="u1@touka.io", hashed_password="h", owned_agents=[soul.agent_id])
+    export = await gx._collect(user, facts_fn=no_facts)
+
+    assert "said long ago" not in str(export)
+    assert "legacy_history" not in str(export)
+    assert [item for item in export.manifest["excluded"] if item.startswith("legacy_conversations")]
 
 
 async def _projects_exported(monkeypatch) -> tuple[list[dict], list[dict]]:

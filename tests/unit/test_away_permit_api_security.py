@@ -236,7 +236,8 @@ async def test_the_conversation_has_to_be_ready(
     assert (await site.ask("GET")).json()["blocked_reason"] == reason
 
 
-async def test_two_at_once_open_one(site: Site) -> None:
+@pytest.mark.parametrize("_again", range(2))  # 第二次：上一次搶過的鎖不能留到這裡
+async def test_two_at_once_open_one(site: Site, _again: int) -> None:
     await site.turn()
     answers = await asyncio.gather(site.open(), site.open())
     assert sorted(answer.status_code for answer in answers) == [201, 409]

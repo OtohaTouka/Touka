@@ -37,6 +37,7 @@ const FULLWIDTH: Record<string, string> = { '<': '＜', '>': '＞', '〔': '［'
 // 後端 utils/secrets.py 的同一組樣式（pytest 核對樣式本體與旗標；編譯目標不支援 s 旗標，
 // 後端 DOTALL 的「.」這裡寫成 [\s\S]）
 const SECRET_MASK = '••••••••';
+const REDACTED = '<redacted>';
 // 不帶 u 旗標：`\b` 與大小寫只認英數，後端用 re.ASCII 對齊；空白寫成和後端一字不差的字元集（ADR-0324）
 const SECRET_KEY_RE = /(API[-_]?KEY|_KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER)/i;
 const CONTENT_SECRET_PATTERNS: readonly RegExp[] = [
@@ -52,6 +53,9 @@ const CONTENT_SECRET_PATTERNS: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
+// JWT 那條樣式只當定義；實際用每一串只看一次的找法，位置一樣（後端 secrets._jwts）
+const JWT_FIRST_RE = /[A-Za-z0-9_-]{11,}(?=(\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)?)/g;
+const JWT_HEAD_RE = /\beyJ(?=[A-Za-z0-9_-]{8})/;
 // 只在紀錄裡另外遮的鍵名與字串裡的「"鍵名": "值"」（後端 _RECORD_EXTRA_KEY_RE、_RECORD_KEY_VALUE_RE）
 const RECORD_EXTRA_KEY_RE = /AUTHORIZATION/i;
 const RECORD_KEY_VALUE_RE = /("([A-Za-z0-9_.-]{1,64})" *: *)"(?:[^"\\]|\\[^\n])*"/g;
@@ -181,9 +185,25 @@ function cpPrefix(text: string, n: number): string {
   return text;
 }
 
+function withoutJwts(text: string): string {
+  let out = '';
+  let copied = 0;
+  for (const { 0: first, 1: rest, index } of text.matchAll(JWT_FIRST_RE)) {
+    const from = Math.max(index, copied);
+    const head = rest ? text.slice(from, index + first.length).search(JWT_HEAD_RE) : -1;
+    if (head >= 0) {
+      out += text.slice(copied, from + head) + REDACTED;
+      copied = index + first.length + rest.length;
+    }
+  }
+  return out + text.slice(copied);
+}
+
 function field(text: string, limit: number): string {
   let out = cpPrefix(text.replace(SPACE_RUN_RE, ' ').replace(/^ +| +$/g, ''), MAX_SCAN_CHARS);
-  for (const pattern of CONTENT_SECRET_PATTERNS) out = out.replace(pattern, '<redacted>');
+  for (const pattern of CONTENT_SECRET_PATTERNS) {
+    out = pattern.source.startsWith('\\beyJ') ? withoutJwts(out) : out.replace(pattern, REDACTED);
+  }
   out = out.replace(RECORD_KEY_VALUE_RE, (whole: string, prefix: string, key: string) =>
     (isRecordSecretKey(key) ? `${prefix}"${SECRET_MASK}"` : whole));
   return truncate(out.replace(/[<>〔〕]/g, ch => FULLWIDTH[ch]), limit);

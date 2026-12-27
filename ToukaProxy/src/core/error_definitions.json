@@ -107,6 +107,12 @@
     "msg": "Turn on your own step-up verification first",
     "i18n": "error.auth.step_up_enroll_first"
   },
+  "AUTH_REGISTRATION_CLOSED": {
+    "id": 1127,
+    "status": 403,
+    "msg": "Self-registration is turned off on this server",
+    "i18n": "error.auth.registration_closed"
+  },
   "SOUL_ALREADY_EXISTS": {
     "id": 1401,
     "status": 409,
@@ -461,6 +467,12 @@
     "msg": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
     "i18n": "error.project.on_computer"
   },
+  "SESSION_SPLIT_UNAVAILABLE": {
+    "id": 1240,
+    "status": 409,
+    "msg": "This conversation cannot be split; start a new conversation instead",
+    "i18n": "error.session.split_unavailable"
+  },
   "PROJECT_PLACE_CHANGED": {
     "id": 1315,
     "status": 409,
@@ -562,12 +574,6 @@
     "status": 400,
     "msg": "Failed to import settings or data",
     "i18n": "error.system.import_failed"
-  },
-  "EXPORT_FAILED": {
-    "id": 1406,
-    "status": 400,
-    "msg": "Failed to export settings or data",
-    "i18n": "error.system.export_failed"
   },
   "VALIDATION_ERROR": {
     "id": 3001,

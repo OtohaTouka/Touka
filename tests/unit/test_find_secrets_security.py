@@ -11,6 +11,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import itertools
+import re
 import threading
 
 import pytest
@@ -111,8 +114,62 @@ def test_many_begin_lines_are_linear():
     assert get_monotonic_ms() - started < 2000
 
 
+def test_the_linear_jwt_search_finds_the_same_places():
+    """``find_secrets`` 不用 JWT 樣式本身（平方時間），改用線性的找法：位置要一模一樣."""
+    long = "a" * 8
+    parts = [
+        "", "a", "eyJ", long, f"{long}-", f"{long}-a", "-" * 8, f"eyJ{long}", f"-eyJ{long}",
+        f"aeyJ{long}", f"eyJ-eyJ{long}", f"eyJ{long}-", f"{long}-eyJa",
+    ]  # fmt: skip
+    # 每一節認哪些字、最少幾個字：底線與數字、差一個字就不夠長的
+    seven = "a" * 7
+    edges = [
+        *parts, seven, f"eyJ{seven}", f"{long}-eyJ{seven}", "_0Zaaaaa", "eyJ_0Zaaaaa",
+        f"eyJ{long}_", f"_eyJ{long}",
+    ]  # fmt: skip
+    found = 0
+    for some in [*itertools.product(parts, repeat=4), *itertools.product(edges, repeat=3)]:
+        for text in (".".join(some), ".".join(some[:-1]) + f"中{some[-1]}"):
+            expected = [match.span() for match in secrets._JWT_PATTERN.finditer(text)]
+            assert list(secrets._jwts(text)) == expected, text
+            found += len(expected)
+    assert found > 1000
+
+
+@pytest.mark.parametrize("unit", ["-eyJ", "eyJaaaaaaaa-", "-eyJaaaaaaaa.aaaaaaaa.-"])
+def test_a_jwt_flood_is_linear(unit):
+    """時間和長度成正比：2 MB 約 0.2 秒，門檻在慢的 CI 也有餘裕."""
+    started = get_monotonic_ms()
+    with contextlib.suppress(SecretScanIncompleteError):
+        find_secrets(unit * (2_000_000 // len(unit)))
+    assert get_monotonic_ms() - started < 3000
+
+
+def test_long_text_really_pauses_between_pieces(monkeypatch):
+    """``re`` 不放 GIL，``sleep(0)`` 也讓不出來：每 64 KB 真的停一下；一段以內的不停."""
+    piece, pauses = secrets.SCAN_PIECE, []
+    assert piece <= 64 * 1024  # 下面都照它算，改大不會變紅；一段越長，別的工作等越久
+    monkeypatch.setattr(secrets.time, "sleep", pauses.append)
+    find_secrets("." * piece)
+    list(secrets.scan(re.compile("短"), "." * piece))
+    assert pauses == []
+    find_secrets("." * (piece * 10))
+    assert len(pauses) == 9 and min(pauses) >= 0.001
+    pauses.clear()
+    list(secrets.scan(re.compile("短"), "." * (piece * 10)))
+    assert len(pauses) == 9 and min(pauses) >= 0.001
+
+
+def test_scanning_in_pieces_finds_a_match_across_the_edge_once():
+    piece = secrets.SCAN_PIECE
+    text = "abcd" + "." * (piece - 6) + "abcd" + "." * piece + "abcd"  # 第二個跨過段落邊界
+    spans = [match.span() for match in secrets.scan(re.compile("abcd|cd"), text)]
+    assert spans == [(0, 4), (piece - 2, piece + 2), (2 * piece + 2, 2 * piece + 6)]
+    assert [m.start() for m in secrets.scan(re.compile("abcd|cd"), text, 1)][0] == 2
+
+
 def test_a_jwt_flood_stays_short_per_call(monkeypatch):
-    """``-eyJ`` 重複：JWT 樣式每段是平方時間，所以每次 ``re`` 只看一段（不靠計時判斷）."""
+    """每次 ``re`` 只看一段（不靠計時判斷）."""
     text = "-eyJ" * (256 * 1024 // 4)
     sizes: list[int] = []
     real = secrets._chunk_hits
@@ -153,6 +210,16 @@ def test_a_secret_longer_than_the_overlap_is_found_once():
     for start in (CHUNK - OVERLAP - 100, CHUNK - 50, 0):
         text = "." * start + token + " end" * 3000
         assert [(h.start, h.kind) for h in find_secrets(text)] == [(start, "bearer_token")], start
+
+
+def test_a_long_token_is_found_whole_wherever_the_chunks_are_cut():
+    """重疊要放得下一把長的權杖；長度寫死，重疊改小會變紅."""
+    token = ".".join(["eyJ" + "a" * 40, "b" * 3_900, "c" * 40])
+    for start in range(CHUNK - 4_500, CHUNK + 500, 250):
+        hits = find_secrets("." * start + " " + token + " end" * 3_000)
+        assert [(h.start, h.end, h.kind) for h in hits] == [
+            (start + 1, start + 1 + len(token), "jwt")
+        ], start
 
 
 def test_a_chunk_edge_does_not_invent_word_boundaries():

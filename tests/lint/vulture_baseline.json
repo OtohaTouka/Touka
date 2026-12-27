@@ -76,7 +76,6 @@
   "ToukaProxy/src/services/skill_service.py:method:get_all_skills_schema": 1,
   "ToukaProxy/src/services/skill_service.py:method:get_skill_resource": 1,
   "ToukaProxy/src/services/skill_service.py:method:list_skill_resources": 1,
-  "ToukaProxy/src/services/sliding_window_service.py:method:compute_split": 1,
   "ToukaProxy/src/services/sliding_window_service.py:method:count_rounds": 1,
   "ToukaProxy/src/services/user_service.py:method:_update_user_in_list": 1,
   "ToukaProxy/src/services/user_service.py:method:add_owned_agent": 1,

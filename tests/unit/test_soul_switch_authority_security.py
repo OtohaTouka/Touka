@@ -519,7 +519,7 @@ def test_a_real_first_run_card_still_opens_debug_but_not_reset(monkeypatch, worl
 # ── 原始碼：以後新的端點也不能拿「靈魂主人」當管理權 ──────────────────────────────
 _OWNER_CHECKS = {"is_privileged", "is_owner_or_admin"}
 _ALLOWED_OWNER_CHECKS = {
-    ("chat_upload.py", "upload_chat_file"),  # 只寫自己的空間
+    ("chat_upload.py", "upload_chat_file"),  # 只寫自己的，或查過能用的靈魂的空間
     ("debug.py", "get_context_snapshot"),  # 後面另外查是不是自己的靈魂
     ("debug.py", "export_context_snapshot"),
     ("souls.py", "update_soul"),

@@ -17,12 +17,13 @@ type Updater = (current: Session) => Session;
 const h = vi.hoisted(() => ({
   sessions: [] as Session[], wire: vi.fn(), hookNotice: vi.fn(), stopNotice: vi.fn(), oldHomeNotice: vi.fn(), complete: vi.fn(), onHookBlocked: vi.fn(),
   scope: { proxyOrigin: 'http://x', authenticatedPrincipalId: 'a', authEpoch: 1 },
-  userSave: null as unknown,
+  userSave: null as unknown, saveOptions: undefined as unknown,
 }));
 vi.mock('../SessionListProvider', () => ({ useSessionList: () => ({
   sessions: h.sessions,
   getSession: (id: string) => h.sessions.find(session => session.id === id),
-  updateSession: async (id: string, update: Updater) => {
+  updateSession: async (id: string, update: Updater, _operation: unknown, options: unknown) => {
+    h.saveOptions = options;
     h.sessions = h.sessions.map(session => (session.id === id ? update(session) : session));
     return h.userSave ?? { status: 'saved', representation: 'full', revision: 'user' };
   },
@@ -89,7 +90,19 @@ describe('hook 擋下的這一輪從存檔拿掉（ADR-0292）', () => {
     await act(async () => { started = await result.current.startStream(params); });
     expect(started).toBe(false);
     expect(h.wire).not.toHaveBeenCalled();
-    expect(h.onHookBlocked).toHaveBeenCalledTimes(1);
+    expect(h.onHookBlocked.mock.calls).toEqual([[false]]);
+    expect(result.current.getStream('s1')).toBeUndefined();
+  });
+
+  it('整段對話太大（413，ADR-0264）→ 只退掉這一則：不送出、說是太大、不留等人核對的串流', async () => {
+    h.userSave = { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, overflow: 10 };
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    let started: boolean | undefined;
+    await act(async () => { started = await result.current.startStream(params); });
+    expect(started).toBe(false);
+    expect(h.wire).not.toHaveBeenCalled();
+    expect(h.saveOptions).toEqual({ backOut: true });
+    expect(h.onHookBlocked.mock.calls).toEqual([[true]]);
     expect(result.current.getStream('s1')).toBeUndefined();
   });
 

@@ -23,6 +23,8 @@ from src.services.soul_prelude_service import prelude_agent
 from src.utils import async_db
 from src.utils.soul_prelude_db import list_live_segments
 
+from tests.support.whole_messages import stored_count
+
 OWNER = AgentIdentity.for_role(agent_id="synthetic-owner", role="normal", is_human=True)
 OTHER = AgentIdentity.for_role(agent_id="synthetic-other", role="normal", is_human=True)
 SID = "synthetic-session"
@@ -534,7 +536,7 @@ def legacy_archive(monkeypatch):
     """剪下的對話直接歸檔進舊對話庫；換成假的並記錄呼叫。"""
     manager = Mock()
     archive = manager.get_legacy_sync_service.return_value.archive_payload
-    archive.return_value = 1
+    archive.side_effect = stored_count
     monkeypatch.setattr(sliding, "get_manager", lambda: manager)
     return archive
 

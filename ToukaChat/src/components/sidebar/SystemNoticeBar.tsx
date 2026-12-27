@@ -5,6 +5,7 @@ import { NoticeBar } from "./NoticeBar";
 const SYSTEM_NOTICE_KEYS = new Map<string, string>([
   ["autonomy_config_unreadable", "sidebar.system_notice.autonomy_config_unreadable"],
   ["auth_policies_unreadable", "sidebar.system_notice.auth_policies_unreadable"],
+  ["registration_unreadable", "sidebar.system_notice.registration_unreadable"],
 ]);
 
 interface SystemNoticeBarProps {
