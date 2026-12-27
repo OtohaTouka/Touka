@@ -17,14 +17,26 @@ const DEFAULT_CONFIG: SlidingWindowConfig = {
     prelude_max_tokens: 4000,
 };
 
+/** 自動想起現在的狀態（ADR-0385）；讀不到設定時不知道是開還是關，enabled 沒有值。 */
+interface RecallState { enabled?: boolean; unavailable: boolean }
+
 /**
  * Hook for reading and writing the sliding-window config (SRP, SSOT).
  * Config is persisted server-side in sliding_window.json.
+ *
+ * `config` 裡沒有 `recall_enabled`：設定頁把它加進要存的那份，才是人這次真的動過，才會送出去；
+ * 先開著的舊分頁存別的設定時，不會把舊的選擇存回去。
  */
 export function useSlidingWindowSettings() {
     const [config, setConfig] = useState<SlidingWindowConfig>(DEFAULT_CONFIG);
+    const [recall, setRecall] = useState<RecallState>({ unavailable: false });
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
+
+    const show = useCallback(({ recall_enabled, recall_unavailable, ...settings }: Record<string, unknown>) => {
+        setRecall({ enabled: recall_enabled as boolean | undefined, unavailable: recall_unavailable === true });
+        setConfig({ ...DEFAULT_CONFIG, ...settings });
+    }, []);
 
     const fetchConfig = useCallback(async () => {
         setLoading(true);
@@ -32,15 +44,14 @@ export function useSlidingWindowSettings() {
             const proxyUrl = getActiveProxyUrl();
             const res = await fetchTouka(proxyUrl, '/v1/system/sliding_window');
             if (res.ok) {
-                const data = await res.json();
-                setConfig({ ...DEFAULT_CONFIG, ...data });
+                show(await res.json());
             }
         } catch (err) {
             logSSOTError(err, 'useSlidingWindowSettings:fetch');
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [show]);
 
     const saveConfig = useCallback(async (next: SlidingWindowConfig): Promise<boolean> => {
         if (next.target_floor_pct + next.summary_budget_pct >= next.trigger_pct) {
@@ -59,8 +70,7 @@ export function useSlidingWindowSettings() {
                 body: JSON.stringify(next),
             });
             if (res.ok) {
-                const data = await res.json();
-                setConfig({ ...DEFAULT_CONFIG, ...data.config });
+                show((await res.json()).config);
                 return true;
             }
             return false;
@@ -70,11 +80,11 @@ export function useSlidingWindowSettings() {
         } finally {
             setSaving(false);
         }
-    }, []);
+    }, [show]);
 
     useEffect(() => {
         fetchConfig();
     }, [fetchConfig]);
 
-    return { config, loading, saving, fetchConfig, saveConfig };
+    return { config, recall, loading, saving, fetchConfig, saveConfig };
 }

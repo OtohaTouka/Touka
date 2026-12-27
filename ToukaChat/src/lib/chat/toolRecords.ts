@@ -22,7 +22,6 @@ const TOOL_RECORD_HEADER = '〔工具紀錄｜系統依存檔附加；結果是�
 const TOOL_RECORD_FOOTER = '〔工具紀錄結束〕';
 const TOOL_RECORD_BRIEF_OPEN = '〔工具紀錄（系統附加，回覆時不要寫這段）：';
 const TOOL_RECORD_BRIEF_CLOSE = '〕';
-const NEUTRAL_MARK = '［工具紀錄';
 const TIME_FOOTER_PREFIX = '[系統自動附加] 執行完畢之台北時間：';
 
 // 換成空白的字元：控制（Cc）、格式（Cf）、空白（Zs）、行與段分隔；照 Unicode 16 寫死
@@ -31,7 +30,7 @@ const SPACE_RUN_RE = new RegExp(`[${SPACE_CLASS}]+`, 'gu');
 const SPACE_CHAR_RE = new RegExp(`^[${SPACE_CLASS}]$`, 'u');
 // 假標記與時間尾註用逐字掃描，不用「…[字元集]*…」的正規式：V8 遇到幾百萬字的空白或長行會爆堆疊（RangeError）
 const MARK_OPEN = '〔';
-const MARK_WORD = Array.from('工具紀錄');
+const MARK_WORDS = ['工具紀錄', '系統當時想起']; // 後者是 recalledNote.ts 那一行的開頭（ADR-0385）
 const FULLWIDTH: Record<string, string> = { '<': '＜', '>': '＞', '〔': '［', '〕': '］' };
 
 // 後端 utils/secrets.py 的同一組樣式（pytest 核對樣式本體與旗標；編譯目標不支援 s 旗標，
@@ -104,16 +103,16 @@ type Obj = Record<string, unknown>;
 const isObj = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value);
 const cpLength = (text: string) => Array.from(text).length;
 
-/** from 起（〔 之後）是不是「工具紀錄」四個字，中間只夾空白類字元；是就回結尾位置，不是回 -1。 */
-function markerEnd(text: string, from: number): number {
+/** from 起（〔 之後）是不是 word 這幾個字，中間只夾空白類字元；是就回結尾位置，不是回 -1。 */
+function markerEnd(text: string, from: number, word: string): number {
   let i = from;
   let matched = 0;
   while (i < text.length) {
     const ch = String.fromCodePoint(text.codePointAt(i) as number);
-    if (ch === MARK_WORD[matched]) {
+    if (ch === word[matched]) {
       matched += 1;
       i += ch.length;
-      if (matched === MARK_WORD.length) return i;
+      if (matched === word.length) return i;
     } else if (SPACE_CHAR_RE.test(ch)) {
       i += ch.length;
     } else {
@@ -130,11 +129,13 @@ export function neutralizeRecordMarkers(text: string): string {
   let out = '';
   let copied = 0;
   while (open >= 0) {
-    const end = markerEnd(text, open + MARK_OPEN.length);
-    if (end < 0) {
-      open = text.indexOf(MARK_OPEN, open + MARK_OPEN.length);
+    const from = open + MARK_OPEN.length;
+    const word = MARK_WORDS.find(one => markerEnd(text, from, one) >= 0);
+    if (!word) {
+      open = text.indexOf(MARK_OPEN, from);
     } else {
-      out += text.slice(copied, open) + NEUTRAL_MARK;
+      const end = markerEnd(text, from, word);
+      out += `${text.slice(copied, open)}［${word}`;
       copied = end;
       open = text.indexOf(MARK_OPEN, end);
     }

@@ -154,6 +154,13 @@ describe('splitNotices (chat-readability A2)', () => {
     expect(kinds(warnings)).toEqual(['context_compaction_stuck']);
   });
 
+  it('keeps what was brought up out of the warnings (ADR-0385)', () => {
+    const parsed = parseTurnNoticeEvent(notice('recalled', { count: 1, session_1: 's', at_1: 5 }));
+    expect(parsed).toEqual({ kind: 'recalled', params: { count: 1, session_1: 's', at_1: 5 } });
+    const { recalled, warnings, toolNotes } = splitNotices([parsed!], new Set());
+    expect([kinds(recalled), warnings, toolNotes]).toEqual([['recalled'], [], []]);
+  });
+
   it('hides a per-tool notice only when a step with the same call id is shown', () => {
     const notices: TurnNotice[] = [
       { kind: 'tool_finished', params: { tool: 'read', time: '10:00', call_id: 'c1' } },

@@ -299,6 +299,7 @@ async def _pump_ui_stream(
     turn_files: TurnFilesTracker = NO_TURN_FILES,
     checkpoint: TurnCheckpoint = NO_CHECKPOINT,
     records: TurnRecorder | None = None,
+    recalled: dict[str, Any] | None = None,
 ) -> None:
     """明示 UI 契約：固定基底、獨立生成/保存終態.
 
@@ -306,6 +307,7 @@ async def _pump_ui_stream(
     存檔點，工具邊界與每 30 秒寫一次，關機被取消時留著、重開時合併。系統結束（滿 12 小時、緩衝滿、
     本人失去存取，ADR-0372）先關掉生成，再和失敗走同一個收尾：存好才送終態。
     ``turn_files``：回合卡片（ADR-0341 PR 3），生成前拍快照；正常結束與出錯時送卡片，按停止不送。
+    ``recalled``：這一輪想起了以前的話（ADR-0385），在第一個字之前送。
     """
     turn = _UiTurn(session_id, stream_id, model_name, requester, admission, execution, checkpoint)
     snapshot: SessionSnapshot | None = None
@@ -329,6 +331,7 @@ async def _pump_ui_stream(
             generating = True
             await checkpoint.begin()
             await turn_files.start()
+            await _send_first_notice(session_id, stream_id, tool_steps, recalled)
             async for chunk in gen:
                 going = await stream_buffer_service.append(session_id, chunk, stream_id=stream_id)
                 if not going and stream_buffer_service.system_end(session_id, stream_id) is None:
@@ -375,6 +378,19 @@ async def _pump_ui_stream(
     finally:
         seal_records(tool_steps)
         await _close_generator(gen)
+
+
+async def _send_first_notice(
+    session_id: str, stream_id: str, tool_steps: ToolStepCollector, event: dict[str, Any] | None
+) -> None:
+    """「系統當時想起」的小提示：送給畫面，也記進這一輪要存的欄位；送不出去只記 log."""
+    if event is None:
+        return
+    try:
+        tool_steps.feed(event)
+        await stream_buffer_service.append(session_id, sse_line(event), stream_id=stream_id)
+    except Exception:
+        logger.exception("The recall notice could not be sent; the turn goes on without it.")
 
 
 async def _close_generator(gen: AsyncGenerator[str]) -> None:
@@ -429,8 +445,8 @@ async def _finish_completed_turn(
     )
     if turn.admission.mode == "incognito":
         result: SaveResult = SkippedResult(status="skipped", reason="incognito")
-    elif not content.strip() and not steps.node_fields():
-        # 沒文字、也沒有工具步驟（ADR-0319）或小提示（ADR-0322 PR 2b）才不存
+    elif not content.strip() and not steps.did_something():
+        # 沒文字、也沒有工具步驟（ADR-0319）或「系統當時想起」以外的小提示（ADR-0322 PR 2b）才不存
         result = SkippedResult(status="skipped", reason="no_text")
     else:
         try:
@@ -988,7 +1004,7 @@ async def dispatch_request(
                 turn_checkpoint(
                     session_id, admission.assistant_node_id, entry, token=checkpoint_token
                 ),
-                context.get(TURN_RECORDS_KEY),
+                context.get(TURN_RECORDS_KEY), context.get("recalled_notice"),
             ),
             name=f"ui-stream-pump:{session_id}",
         )

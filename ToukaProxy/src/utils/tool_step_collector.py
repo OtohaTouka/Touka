@@ -53,6 +53,7 @@ from src.utils.tool_events import (
 from src.utils.turn_files import CHANGED_FILES_FIELD, TURN_FILES_EVENT, stored_turn_files
 from src.utils.turn_notices import (
     NOTICE_INTERRUPTED,
+    NOTICE_RECALLED,
     NOTICES_FIELD,
     TURN_NOTICE_EVENT,
     add_notice,
@@ -246,6 +247,12 @@ class ToolStepCollector:
         if self._ended_by is not None:
             fields[ENDED_BY_FIELD] = self._ended_by
         return fields
+
+    def did_something(self) -> bool:
+        """除了「系統當時想起」（ADR-0385）以外有沒有要存的；只有它的回覆算什麼都沒說."""
+        fields = self.node_fields()
+        said = [one for one in fields.pop(NOTICES_FIELD, ()) if one["kind"] != NOTICE_RECALLED]
+        return bool(said or fields)
 
     def _progress(self, event: dict[str, Any]) -> None:
         reason = event.get("error_type")

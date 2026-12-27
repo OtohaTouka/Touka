@@ -75,6 +75,16 @@ async def _open() -> aiosqlite.Connection:
     return db
 
 
+async def usable() -> bool:
+    """這台現在建得了索引嗎：當場試一次空的，不記著，所以不會停在舊的答案；原因記在 log."""
+    try:
+        await (await _open()).close()
+    except Exception:
+        logger.warning("Recall cannot build its index on this computer", exc_info=True)
+        return False
+    return True
+
+
 def _pieces(lines: Iterable[Line]) -> dict[tuple[Any, ...], None]:
     """要有的每一塊，照先後；一模一樣的只算一塊."""
     return {
