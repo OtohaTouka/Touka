@@ -43,6 +43,8 @@ from src.models.local_bridge import (
     LocalJobResult,
     LocalLeaseReport,
     LocalLeaseSeen,
+    LocalNetworkEntry,
+    LocalNetworkReport,
     LocalPollRequest,
     LocalPollResponse,
     LocalRevokeRequest,
@@ -50,11 +52,15 @@ from src.models.local_bridge import (
     LocalRunEnded,
     LocalRunReport,
     LocalRunSeen,
+    LocalWorkspaceRequest,
+    LocalWorkspaceSeen,
     RevokeChange,
     helper_reads_account,
     helper_reports_runs,
     helper_runs_commands,
+    helper_sets_workspaces,
 )
+from src.models.local_folder_souls import MAX_SOUL_CHARS, MAX_SOULS_PER_FOLDER
 from src.services.local_bridge import (
     CODE_ALREADY_OPEN,
     DECISION_WAIT_SECONDS,
@@ -64,6 +70,9 @@ from src.services.local_bridge import (
     OPEN_DECISION_SECONDS,
     OPEN_WAIT_SECONDS,
     RUN_DECISION_SECONDS,
+    WORKSPACE_DECISION_SECONDS,
+    WORKSPACE_OK_CODES,
+    WORKSPACE_WAIT_SECONDS,
 )
 from src.services.local_runs import MAX_OUTPUT_BYTES, OUTPUT_PART_BYTES, STOPPED_IN_HELPER
 from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
@@ -73,6 +82,7 @@ from src.utils import local_command
 from src.utils.command_preview import READ_CHARS
 from src.utils.local_bridge_signing import (
     ACT_REQUEST_OPEN,
+    ACT_REQUEST_WORKSPACE,
     ACT_REVOKE,
     DECIDED_BY_MODES,
     DECIDED_BY_OPEN_REQUEST,
@@ -242,6 +252,35 @@ def test_open_request_constants_match() -> None:
     assert _constants("paths.py")["MAX_REQUEST_PATH_CHARS"] == MAX_OPEN_PATH_CHARS
 
 
+def test_workspace_settings_match() -> None:
+    """一整份工作區設定（ADR-0384）：欄位、上限、視窗時間、章的寫法與兩種成功的說法."""
+    helper = _constants("protocol.py")
+    assert helper["WORKSPACE_FIELDS"] == frozenset(LocalWorkspaceRequest.model_fields) | {"souls"}
+    assert helper["MAX_WORKSPACE_SOULS"] == MAX_SOULS_PER_FOLDER
+    assert helper["MAX_WORKSPACE_SOUL_CHARS"] == MAX_SOUL_CHARS
+    assert helper["WORKSPACE_REPORT_FIELDS"] == frozenset(LocalWorkspaceSeen.model_fields)
+    rules = _constants("workspace.py")
+    assert rules["WORKSPACE_DECISION_SECONDS"] == WORKSPACE_DECISION_SECONDS
+    assert WORKSPACE_WAIT_SECONDS > WORKSPACE_DECISION_SECONDS
+    assert {rules["ACCEPTED"], rules["NO_CHANGE"]} == WORKSPACE_OK_CODES
+    assert _constants("signing.py")["ACT_REQUEST_WORKSPACE"] == ACT_REQUEST_WORKSPACE
+
+
+def test_only_helpers_that_know_workspaces_get_them() -> None:
+    assert helper_sets_workspaces(helper_version), "現在這一版小幫手看得懂"
+    assert helper_sets_workspaces("0.19.0")
+    assert not any(map(helper_sets_workspaces, (None, "0.18.9", "1.0", "e2e", "")))
+
+
+def test_what_a_review_took_for_granted_matches() -> None:
+    """審查時不能上網（ADR-0384）：可有可無的那一格、它的值，與小幫手拒絕時的代碼."""
+    helper = _constants("protocol.py")
+    assert helper["OPTIONAL_RUN_FIELDS"] == {run_tool_module.OFFLINE_FIELD}
+    assert helper["RUN_OFFLINE"] == run_tool_module.OFFLINE_YES
+    said = (HELPER / "run_jobs.py").read_text(encoding="utf-8")
+    assert f'Refused("{run_tool_module.HELPER_SAYS_ONLINE}")' in said
+
+
 def test_folder_report_matches() -> None:
     """開放名單的回報（ADR-0330）：欄位、上限與不收的字元兩邊相同，小幫手先過濾，整份才不會被拒。"""
     helper = _constants("protocol.py")
@@ -264,6 +303,13 @@ def test_run_report_matches() -> None:
     assert helper["MAX_REPORTED_ENDED"] == MAX_REPORTED_ENDED
     assert helper["MAX_REPORTED_COMMAND_CHARS"] == MAX_REPORTED_COMMAND_CHARS == READ_CHARS + 1
     assert _constants("runs.py")["MAX_RUNNING"] == MAX_REPORTED_RUNS
+
+
+def test_network_report_matches() -> None:
+    """能不能上網的回報（ADR-0383）：欄位兩邊相同，不然整份被拒、設定頁一直說不確定。"""
+    helper = _constants("protocol.py")
+    assert helper["NETWORK_REPORT_FIELDS"] == frozenset(LocalNetworkReport.model_fields)
+    assert helper["NETWORK_ENTRY_FIELDS"] == frozenset(LocalNetworkEntry.model_fields)
 
 
 def test_only_helpers_that_report_are_said_to() -> None:
@@ -313,10 +359,11 @@ def test_a_lease_that_contradicts_itself_is_refused(wrong: dict[str, object]) ->
 
 
 def test_revoke_and_open_answers_match() -> None:
-    """設定頁縮小名單（ADR-0330 2b）：欄位、兩種改法、章的寫法相同；已開放與包住的回覆也相同。"""
+    """設定頁縮小名單（ADR-0330 2b）：欄位、三種改法、章的寫法相同；已開放與包住的回覆也相同。"""
     revoke = _constants("revoke.py")
     assert revoke["REVOKE_CHANGES"] == get_args(RevokeChange)
-    assert {revoke["CHANGE_REMOVE"], revoke["CHANGE_READ_ONLY"]} == set(get_args(RevokeChange))
+    names = ("CHANGE_REMOVE", "CHANGE_READ_ONLY", "CHANGE_NO_NETWORK")
+    assert {revoke[name] for name in names} == set(get_args(RevokeChange))
     assert _constants("protocol.py")["REVOKE_FIELDS"] == frozenset(LocalRevokeRequest.model_fields)
     assert _constants("signing.py")["ACT_REVOKE"] == ACT_REVOKE
     opening = _constants("open_request.py")
