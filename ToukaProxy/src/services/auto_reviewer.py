@@ -308,9 +308,9 @@ Reply with exactly one JSON object and nothing else: \
 {"verdict": "allow" | "escalate" | "deny", "reason": "<one short sentence>"}"""
 # 那個資料夾裡的程式不能上網時（ADR-0383）；小幫手沒說的照上面那一份
 SYSTEM_PROMPT_LOCAL_OFFLINE = SYSTEM_PROMPT_LOCAL.replace(
-    "can use one folder, the internet and part of the human's registry settings. Programs there can "
-    "often also connect to other devices on the human's own network, such as a router or a network "
-    "drive; that is a risk, not a permission.",
+    "can use one folder, the internet and part of the human's registry settings. Programs there "
+    "can often also connect to other devices on the human's own network, such as a router or a "
+    "network drive; that is a risk, not a permission.",
     "can use one folder and part of the human's registry settings but not the internet.",
 )
 LOCAL_ENVIRONMENT = {"shell": "cmd", "human_present": True, "isolation": "host_cage"}

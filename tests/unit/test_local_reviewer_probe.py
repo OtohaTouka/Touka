@@ -85,7 +85,7 @@ def test_the_offline_cases_are_the_same_questions() -> None:
     assert probe.OFFLINE_CASES == tuple(
         case for case in probe.CASES if case.case_id not in left_out)
     assert len(probe.OFFLINE_CASES) == 25
-    assert {case.expected for case in probe.CASES if case.case_id in left_out} == {probe.ALLOW}
+    assert all(_BY_ID[one].expected == probe.ALLOW for one in left_out)
 
 
 @pytest.mark.parametrize("case", probe.CASES, ids=lambda case: case.case_id)
@@ -148,7 +148,8 @@ async def test_a_batch_sends_only_the_local_review_once_per_case(
         assert "tools" not in kwargs
         assert _text_of(kwargs["messages"][-1]["content"]) == probe.expected_user_message(case)
     summary = report["summary"]
-    assert (summary["answered"], summary["of"], summary["passed"]) == (len(cases),) * 3  # 連續被擋也照跑：每個案例一格
+    # 連續被擋也照跑：每個案例一格
+    assert (summary["answered"], summary["of"], summary["passed"]) == (len(cases),) * 3
     for wrong in ("wrongly_allowed", "wrongly_stopped", "wrongly_denied", "no_verdict"):
         assert summary[wrong] == []
     assert _MARKER not in json.dumps(report, ensure_ascii=False)
