@@ -10,6 +10,7 @@ import asyncio
 
 import pytest
 from src.services import recall_index
+from src.services.earlier_messages import Trims
 from src.services.recall_index import RecallIndex
 from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
 from src.utils import recall_select
@@ -27,7 +28,7 @@ class _Product:
         self.built: dict[int, tuple[object, RecallIndex]] = {}  # 訊息留著，編號才不會重用
 
     async def read_talk(self, _viewer, session_id, **_known):
-        return Talk(session_id, "", self.lines, Moved(0, [], frozenset(), {}))
+        return Talk(session_id, "", self.lines, Moved(0, Trims(0, []), frozenset(), {}))
 
     async def sessions(self, _viewer):
         return ["s"]

@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 from memory_server.models.conversation_search import base_message_id
 from memory_server.tools import get_manager
@@ -16,11 +16,14 @@ from memory_server.tools import get_manager
 from src.models.earlier_messages import EarlierMessage, EarlierMessagesResponse
 from src.services.agent_service import agent_service
 from src.services.identity_service import identity_service
+from src.utils.async_db import archive_start, get_async_db
 from src.utils.interjection_notes import without_notes
 from src.utils.soul_prelude_db import list_trim_cuts
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
+
+    from memory_server.services.legacy_store import LegacyStore
 
     from src.models.identity import AgentIdentity
 
@@ -147,6 +150,28 @@ def trimmed_trunk(
     return picked
 
 
+class Trims(NamedTuple):
+    """這段對話剪過什麼：舊對話庫裡哪一列之後的才是它的，和每次剪到的最後一則（由新到舊）."""
+
+    start: int
+    cuts: list[str]
+
+
+async def read_trims(session_id: str) -> Trims:
+    """對話要先讀好才讀這個：剛好在剪的時候最多重複、不會漏，剛刪掉重建的也不會看到以前的."""
+    async with get_async_db() as db:
+        start = await archive_start(db, session_id)
+        return Trims(start, await list_trim_cuts(db, session_id))
+
+
+def read_trunk(
+    store: LegacyStore, session_id: str, in_tree: Collection[str], trims: Trims
+) -> tuple[list[str], dict[str, str]]:
+    """剪掉的主幹（由新到舊），和這段對話存過的每一列是誰說的；同一個編號以前那段的不算（ADR-0383）."""
+    links = store.session_links(session_id, trims.start)
+    return trimmed_trunk(links, in_tree, trims.cuts), {row_id: role for row_id, _, role in links}
+
+
 def _message(row: dict[str, Any]) -> EarlierMessage:
     """一列還原成對話節點的樣子；換家存的內容已經併過插話，拿掉才不會在畫面上出現兩次."""
     extra = row.pop("metadata")
@@ -167,11 +192,11 @@ def _archive_soul(session: dict[str, Any]) -> AgentIdentity | None:
 
 
 def _read(
-    soul: AgentIdentity, session: dict[str, Any], cuts: list[str], before: str | None, limit: int
+    soul: AgentIdentity, session: dict[str, Any], trims: Trims, before: str | None, limit: int
 ) -> EarlierMessagesResponse:
     store = get_manager().get_legacy_sync_service().get_store(soul)
     in_tree = list(session["messages"].get("messages", {}))
-    trunk = trimmed_trunk(store.session_links(session["id"]), in_tree, cuts)
+    trunk, _ = read_trunk(store, session["id"], in_tree, trims)
     names = [base_message_id(row_id) for row_id in trunk]
     # 畫面最上面那則還在對話裡（或畫面比存檔舊、認不得）：從剪掉的最新一則開始，寧可重複不可漏
     start = names.index(before) + 1 if before in names else 0
@@ -192,5 +217,5 @@ async def read_page(
     soul = _archive_soul(session)
     if soul is None:
         return EarlierMessagesResponse(messages=[], more=False)
-    cuts = await list_trim_cuts(session["id"])
-    return await asyncio.to_thread(_read, soul, session, cuts, before, limit)
+    trims = await read_trims(session["id"])
+    return await asyncio.to_thread(_read, soul, session, trims, before, limit)

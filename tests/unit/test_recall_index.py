@@ -8,12 +8,15 @@ from dataclasses import replace
 
 import pytest
 from src.services import destructive_ops, recall_index
+from src.services.earlier_messages import Trims
 from src.services.recall_index import PIECE_CHARS, RecallIndex
 from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
 from src.utils import recall_select
 
 from tests.support.recall import ALLERGY, DINNER, ME, connection_threads, threads_down_to
 from tests.support.session_scope import A
+
+NEVER_CUT = Trims(0, [])
 
 
 def _line(name, text, *, who=HIM, moved=False):
@@ -30,7 +33,7 @@ class _Talks(dict):
         if lines is None:
             return None
         gone = {line.node_id: "" for line in lines if line.moved}
-        moved = known if known and known.rows == gone else Moved(1, [], frozenset(), gone)
+        moved = known if known and known.rows == gone else Moved(1, NEVER_CUT, frozenset(), gone)
         shown = [line for line in lines if not line.moved] if moved is known else lines
         return Talk(session_id, "t", tuple(shown), moved)
 

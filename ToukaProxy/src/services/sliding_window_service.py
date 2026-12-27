@@ -37,7 +37,7 @@ from src.services.dialogue_summarizer import summarize_dialogue
 from src.services.hooks.lifecycle import notify_post_compact, notify_pre_compact
 from src.services.models.context_window_registry import get_home_window
 from src.services.sliding_window_config import load_sliding_window_config
-from src.utils.async_db import SessionPersistenceError, session_service
+from src.utils.async_db import SessionPersistenceError, session_service, trim_lock
 from src.utils.history_manager import (
     TreeMessageManager,
     archived_node,
@@ -105,24 +105,22 @@ class SlidingWindowService:
     """滑動視窗對話管理服務（單一職責）。"""
 
     def __init__(self) -> None:
-        """初始化 per-session 換模型冷卻記錄與並發鎖。
+        """初始化 per-session 換模型冷卻記錄。
 
         in-memory 狀態為軟性記錄，重啟即重置可接受（ADR-0092 Phase C/D）。
         """
         self._last_seen_model: dict[str, str] = {}
-        self._locks: dict[str, asyncio.Lock] = {}
 
     def hold(self, session_id: str) -> asyncio.Lock:
         """這段對話的剪裁鎖；手動切分和剪裁用同一把（禁令 28）。"""
         return self._get_lock(session_id)
 
     def _get_lock(self, session_id: str) -> asyncio.Lock:
-        """取得 per-session 鎖，序列化 heartbeat/chat 兩觸發點（ADR-0092 Phase D / 禁令 57）。"""
-        lock = self._locks.get(session_id)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._locks[session_id] = lock
-        return lock
+        """取得 per-session 鎖，序列化 heartbeat/chat 兩觸發點（ADR-0092 Phase D / 禁令 57）。
+
+        每個實例都是同一把；換家封存和重建同一個編號的對話也用它（ADR-0383）。
+        """
+        return trim_lock(session_id)
 
     # ── Config ─────────────────────────────────────────────────────────────
 

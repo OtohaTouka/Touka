@@ -528,6 +528,7 @@ def _forget_files_with_users():
 def _fresh_conversation_locks():
     """兩個人搶過的鎖會認得那個測試的 event loop；下一個用同名對話的測試再搶就會丟例外."""
     async_db_module._session_locks.clear()
+    async_db_module._trim_locks.clear()
 
 
 class _FormatOnly(logging.Handler):
