@@ -33,6 +33,7 @@ describe('SSE 契約常數（與後端同名）', () => {
     expect(INTERJECTION_UNDELIVERED_EVENT).toBe('interjection_undelivered');
     expect(INTERJECTION_EVENT_FIELDS).toEqual({
       id: 'interjection_id', step: 'step', urgent: 'urgent', ids: 'interjection_ids', text: 'text',
+      items: 'interjections',
     });
   });
 

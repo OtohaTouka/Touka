@@ -1,7 +1,7 @@
 """存檔裡什麼都帶著的兩則訊息，以及舊對話庫的資料列怎麼還原回一則（ADR-0264 修訂）.
 
 剪裁、換家、切分三條路都拿它核對「存進舊對話庫再拿出來，一欄不少」。``UNSEEN`` 是只在圖片、
-步驟、思考這類欄位裡的字：查對話、讀整則、隨機回想都不可以出現它們。
+步驟、思考、改過的回覆原本寫的（``replacedContent``）這類欄位裡的字：查對話、讀整則、隨機回想都不可以出現它們。
 """
 
 from __future__ import annotations
@@ -54,6 +54,7 @@ REPLY: dict[str, Any] = {
     ],
     "progress": {"react_slots": {"kind": "react_slots", "current": 2, "total": 50}},
     "thinking": "UNSEENTHOUGHT",
+    "replacedContent": "UNSEENFIRSTDRAFT",
     "interjections": [{"id": "i1", "text": "UNSEENWAIT", "status": "delivered", "step": 1}],
     "interruptions": [{"step": 1}],
     "notices": [{"kind": "tool_timing", "params": {"tool": "UNSEENNOTICE", "seconds": 3}}],

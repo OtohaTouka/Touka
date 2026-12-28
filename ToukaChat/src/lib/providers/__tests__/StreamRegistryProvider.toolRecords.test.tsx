@@ -108,6 +108,27 @@ describe('StreamRegistryProvider 把點擊送出的來源存進對話（第二�
   });
 });
 
+describe('StreamRegistryProvider 記下沒送達的插話', () => {
+  it('這一頁沒有的（重整過）每一句都寫進那一則', async () => {
+    vi.clearAllMocks();
+    h.sessions = [{ id: 's1', title: 't', messages: baseTree, updatedAt: 1 }];
+    h.wire.mockResolvedValue(undefined);
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    await act(async () => {
+      await result.current.startStream({
+        sessionId: 's1', baseTree, userText: 'next', resolvedInput: 'next', attachment: null, parentId: 'a1',
+        model: 'synthetic', protocol: 'openai', proxyUrl: 'http://x', authLevel: 'Manual', activeSkills: [],
+      });
+    });
+    const left = ['b', 'c'].map(id => ({ id, text: `${id} 的字`, urgent: false, status: 'undelivered', step: null, created_at: 1 }));
+    await act(async () => {
+      h.wire.mock.calls[0][5]({ type: 'interjection_undelivered', interjection_ids: ['b', 'c'], interjections: left });
+    });
+    const { tree, assistantMsgId } = result.current.getStream('s1')!;
+    expect(tree.messages[assistantMsgId].interjections).toEqual(left);
+  });
+});
+
 describe('StreamRegistryProvider 點擊送出不附預覽結果（ADR-0348 修訂 B2）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
