@@ -37,6 +37,16 @@ describe('Tree History Migration', () => {
     expect(['msg3_branch1', 'msg3_branch2']).toContain(result.currentId);
   });
 
+  it('補上一則少的接法時，不動傳進來的那份（存檔核對拿它當底）', () => {
+    const stored = { currentId: 'b', messages: {
+      a: { id: 'a', parentId: null, childrenIds: [], role: 'user', content: 'A' },
+      b: { id: 'b', parentId: 'a', role: 'assistant', content: 'B' },
+    } };
+    const before = structuredClone(stored);
+    expect(migrateFlatToTree(stored).messages.a.childrenIds).toEqual(['b']);
+    expect(stored).toEqual(before);
+  });
+
   it('should safely return empty state for null or undefined', () => {
     const result1 = migrateFlatToTree(null);
     expect(result1.currentId).toBeNull();
