@@ -168,7 +168,7 @@ def sanitize_history(messages: list[dict | Any]) -> None:
         r"\n?(?:> 正在執行工具：|\(開始調用工具\)).*?(?:✅|❌|✓|✕)[^\n]*",
         r"\n?(?:時間記錄：|Time:)\s*?\d{4}-\d{2}-\d{2}[^\n]*",
         # 整行就是那種時間（日期、時分，後面一定有星期或 Asia/Taipei）才拿掉；別的是內容
-        r"(?:\A|\n)[ \t\[(（]*20\d{2}-\d{2}-\d{2}[ T]\d{2}:\d{2}[\d:]*[^\w\n]*"
+        r"(?:\A|\n)[ \t\[(（]*20\d{2}-\d{2}-\d{2}[ T]\d{2}:\d{2}[\d:]*+[^\w\n]*"
         r"(?:(?:週\w|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Asia/Taipei)[^\w\n]*)+(?=\n|\Z)",
         r"\n?⚠️\s*?\[(?:工具|記憶)幻覺警告\][^\n]*",
     ]
