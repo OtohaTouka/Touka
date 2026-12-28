@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from "node:zlib";
 import { randomBytes } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { newSoulAccount, PASSWORD, row, seedChats, setTabVisibility, SNAPSHOT_URL } from "./lib/activity";
 import { adminLogin, disableHooks, savedMessages, setChatHome, setSlidingWindow, type SavedMessage } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
@@ -298,6 +298,26 @@ test("家對話剪過又切分：提示說往上滑還看得到，正在看的�
 
 test.describe("手機寬度", () => {
   test.use({ viewport: { width: 375, height: 812 } });
+
+  test("手機、一則自己就太大：提示和聊天區上方那句都整塊看得到，沒有切分", async ({ page }, info) => {
+    const sent = await openHeavyChat(page, "PhoneAlone");
+    const long = "a".repeat(800_000);
+    const expectWhole = async (says: Locator) => expect.poll(async () => {
+      const box = await says.boundingBox();
+      return !!box && box.x >= 0 && box.x + box.width <= 375;
+    }).toBe(true);
+    await attach(page, 7_300_000, long);
+    await composer(page).press("Enter");
+    const toast = page.locator("[data-sonner-toast]").filter({ hasText: ONE_TOO_LARGE });
+    await expectWhole(toast);
+    await expectNothingLost(page, sent, long);
+    await shot(page, info, "1-one-too-large");
+    await toast.getByRole("button", { name: "Close toast" }).click();
+    await expect(toast).toHaveCount(0);
+    await expectWhole(page.getByRole("status").filter({ hasText: ONE_TOO_LARGE }));
+    await expect(page.getByRole("button", { name: "切分", exact: true })).toHaveCount(0);
+    await shot(page, info, "2-notice");
+  });
 
   test("手機、舊版伺服器只收整棵：說得出是整段太大；提示關掉之後，聊天區上方還按得到切分", async ({ page }, info) => {
     const sent = await openHeavyChat(page, "Phone");
