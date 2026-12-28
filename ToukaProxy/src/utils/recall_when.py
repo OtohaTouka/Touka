@@ -133,7 +133,7 @@ def _span(m: re.Match[str], now_ms: int) -> tuple[int, int] | None:
     today, early = date.fromisoformat(clock[:10]), int(clock[11:13]) < _NIGHT
     try:
         first, last = _days(m, today)
-    except (KeyError, ValueError):  # 三四天前、99 天前；2 月 30 日、13 月
+    except (KeyError, ValueError, OverflowError):  # 三四天前；2 月 30 日、13 月；0000 年 12 月
         return None
     since, until = _PARTS.get(m["part"] or m["bare"], (0, 24 + _NIGHT))
     if m["bare"] and not early and at(first, since) > now_ms:  # 早上問「晚上聊了什麼」：昨晚

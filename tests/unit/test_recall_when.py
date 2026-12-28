@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import time
 
 import pytest
@@ -164,6 +165,20 @@ def test_a_strange_line_does_not_take_long(said):
     began = time.perf_counter()
     asked_about(said, SUNDAY)
     assert time.perf_counter() - began < 0.05
+
+
+def test_a_day_that_does_not_exist_is_not_an_error():
+    """寫得出來、日曆上沒有的日子：回 None 就好，丟例外的話，這一次連平常會想起的都沒有."""
+    years = ("", "0000年", "0001年", "1970年", "9999年", "0001/", "9998-", "前年")
+    days = ("", "1月", "12月", "12月31日", "2月29日", "2月30日", "0月", "13月", "00/00", "12/31",
+            "三四月", "999天前", "上上個月31日", "上個月底", "上上週日")
+    leap = taipei_day_start("2028-02-29") * 1000 + 3 * HOUR
+    read = 0
+    for year, day, now in itertools.product(years, days, (SUNDAY, leap)):
+        when = asked_about(f"{year}{day}我們聊了什麼", now)
+        read += when is not None
+        assert when is None or 0 < when.start <= when.end <= now, (year, day)
+    assert read > 30
 
 
 @pytest.mark.parametrize(("said", "whole", "words", "talk", "yours"), [

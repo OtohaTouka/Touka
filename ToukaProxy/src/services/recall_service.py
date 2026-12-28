@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
     from src.models.context import PipelineContext
     from src.models.identity import AgentIdentity
+    from src.services.recall_notes import Note
     from src.services.recall_talks import Line, Talk, Viewer
     from src.utils.recall_when import When
 
@@ -61,8 +62,6 @@ PASSAGE_CHARS: Final = 600  # 問過去時一則放幾個字
 HEAD_CHARS: Final = 20  # 摘的不是開頭時，先放開頭這麼多字：「幫我看這封信」不能不見
 KNOWN_CHARS: Final = 200  # 開頭這麼多字已經在這次要送的內容裡，就不放
 NAME_CHARS: Final = 20  # 對話名稱、專案名稱、「提過」的詞
-DAY_LINES: Final = 5  # 說了日子時最多放幾則：那天的四則，多的一則留給別天說過的限制
-LAST_MS: Final = 50  # 說了日子時，最後排成文字留這麼久：別天的來不及，列好的清單還放得出來
 DAY_TALKS: Final = 6  # 問某一段時間時最多列幾段對話，話多的先
 DAY_SAID: Final = 8  # 那幾段裡，他說的（問靈魂說過什麼時是靈魂說的）抽幾句
 DAY_MORE: Final = 4  # 靈魂自己醒來時說的、打開的舊對話裡那時的回覆，另外抽幾句
@@ -76,7 +75,7 @@ _INTRO: Final = (
     'action="conversations" and message_ref set to the code after #.'
 )
 _NOTHING: Final = (
-    "The system searched your earlier conversations for {} and found nothing. The "
+    "The system searched your earlier conversations for this message and found nothing. The "
     "wording may have been different; if it matters, search again yourself with other words."
 )
 _NOTED: Final = " Lines marked 「你記下的」 are memories you saved, in your own words, not his."
@@ -108,7 +107,6 @@ class _Item(NamedTuple):
     talk: Talk
     line: Line
     at: int  # 從第幾個字開始對到
-    rule: tuple[float, str, str] | None  # 他說的、說法像限制（過敏、怕、答應過）的才有
 
 
 async def bring_up(
@@ -160,8 +158,9 @@ class _Turn(NamedTuple):
 
     index: RecallIndex
     viewer: Viewer
-    shown: dict[bool, Callable[[str], bool]]  # 在不在問以前的事 → 這段文字已經在這次要送的內容裡
-    now: str  # 他正在說的這一則
+    view: str  # 這次要送的內容
+    said: str  # 他這一句
+    now: str  # 他正在說的這一則（編號）
     here: str | None  # 他正在哪一段對話裡說
     project: str | None  # 這段對話的專案
     near: Collection[str]  # 同一個專案的對話
@@ -172,7 +171,10 @@ async def _find(
     request: Any, ctx: PipelineContext, soul: AgentIdentity, person: str, owner: str | None,
     said: tuple[str, str],
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """（要接的字, 給他看的小提示）；沒找到、只說「找過了沒有」的沒有小提示."""
+    """（要接的字, 給他看的小提示）；沒找到、只說「找過了沒有」的沒有小提示.
+
+    兩段，不搶位子：先照平常的找完、排好；他說了日子，再用剩下的時間找那一天，接在後面。
+    """
     end = get_monotonic_ms() + RECALL_SECONDS * 1000
     viewer = await _until(end, viewer_of(soul, person))
     index = _index_for(soul, person) if viewer.owns(owner) else None
@@ -180,53 +182,59 @@ async def _find(
     ask = recall_select.plan(*said)
     if index is None or not (ask or when):
         return None, None
-    asking, view = bool(ask and ask.asking), request_text(request)
-    past = asking or when is not None  # 說了日子，也是在問以前的事
-    shown = {one: _in_view(view, said[0], asking=one) for one in {asking, past}}
     project = getattr(request, "project_id", None)
     near = await _until(end, sessions_in(project)) if project else ()
     now, here = str(ctx.get("source_message_id") or ""), ctx.get("session_id")
-    turn = _Turn(index, viewer, shown, now, here, project, near, end)
-    usual, nothing, word = await _look(turn, ask)  # 說了日子也先照平常的找，那一天另外找
-    items, whole = _sorted(usual, project, by_time=asking), ANY_TIME if asking else None
-    rows = await _until(end, asyncio.to_thread(_rows, items, project, whole))
-    about = ask and replace(ask, asking=past)
-    notes, often, day = await asyncio.gather(  # 同時做：一個來不及，另一個照放
-        _or_none(end, notes_about(viewer, about, shown[past]), "the soul's own notes"),
-        _or_none(end, _often(index, viewer, word, now), "the mention count"),
-        _or_none(end, _that_day(turn, when, ask, usual), "the day he named"),
-    )
-    notes, days, told = notes or [], None, None
-    nothing = nothing and asking and not when
-    if day:  # 沒有就是沒說日子，或那一天來不及看：照平常的放
-        items, rows, whole, days, told, nothing = day
-        if not when.rest:  # 問的是整段時間：別的只留限制
-            notes, often = [one for one in notes if one.rule], None
-    rows += [_note_row(one, whole=whole is not None) for one in notes]
-    rows += [_often_row(often)] if often else []
-    if nothing and not (items or notes or often):  # 有清單時，不說這一句什麼都沒找到
-        told = told or _NOTHING.format("the words he used" if days else "this message")
-    told = told if index.complete else None  # 只在每一段都讀過的時候說沒有；又有變動的也不說
-    if not rows:
-        return told, None
-    body = blank_control_chars("\n".join(rows))
+    turn = _Turn(index, viewer, request_text(request), said[0], now, here, project, near, end)
+    text, items, notes, often = await _usual(turn, ask) if ask else (None, [], [], None)
+    second = await _or_none(end, _that_day(turn, when, items), "the day he named") if when else None
+    then, more, days = second or (None, [], None)
+    if text in (None, _NOTHING):
+        if not (more or days):
+            return "\n".join(one for one in (text, then) if one), None
+        text = _INTRO  # 有那一天的可放，就不說什麼都沒找到
     listed = [
         Shown(one.talk.session_id, _name(one.talk.title), one.line.at, one.line.ref,
               _name(one.talk.project))
-        for one in items
+        for one in (*items, *more)
     ]
-    intro = [_INTRO + _NOTED * bool(notes), *([told] if told else [])]
     return (
-        "\n".join([*intro, wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)]),
-        recalled_notice(listed, often, [one.piece.order for one in notes], days),
+        f"{text}\n{then}" if then else text,
+        recalled_notice(listed, often, [one.made for one in notes], days),
     )
 
 
-def _in_view(view: str, said: str, *, asking: bool) -> Callable[[str], bool]:
-    """這段文字是不是已經在這次要送的內容（``view``）裡；``said``：他這一句."""
-    told = view
-    if asking:  # 他在問以前說過的話：那幾個字就在他這一句裡，這一句不算「已經在眼前」
-        view = "\n".join(view.rsplit(said, 1))
+async def _usual(
+    turn: _Turn, ask: recall_select.Ask
+) -> tuple[str | None, list[_Item], list[Note], Often | None]:
+    """平常會想起的：（要接的字, 那幾則, 靈魂記下的, 提過幾次）；他說了日子也一個字都不變."""
+    shown = _in_view(turn, ask)
+    items, nothing, word = await _look(turn, ask, shown)
+    rows = await _until(turn.end, asyncio.to_thread(_rows, items, turn.project, whole=ask.asking))
+    notes, often = await asyncio.gather(  # 同時做：一個來不及，另一個照放
+        _or_none(turn.end, notes_about(turn.viewer, ask, shown), "the soul's own notes"),
+        _or_none(turn.end, _often(turn.index, turn.viewer, word, turn.now), "the mention count"),
+    )
+    notes = notes or []
+    rows += [_note_row(one, whole=ask.asking) for one in notes]
+    rows += [_often_row(often)] if often else []
+    if rows:
+        return f"{_INTRO}{_NOTED * bool(notes)}\n{_old(rows)}", items, notes, often
+    # 找到一半又有變動的，也不說沒有
+    return _NOTHING if nothing and ask.asking and turn.index.complete else None, [], [], None
+
+
+def _old(rows: list[str]) -> str:
+    """包進舊紀錄的界線."""
+    body = blank_control_chars("\n".join(rows))
+    return wrap_historical_data(RECALLED, body, extra_tags=ALL_BLOCK_TAGS)
+
+
+def _in_view(turn: _Turn, ask: recall_select.Ask) -> Callable[[str], bool]:
+    """這段文字是不是已經在這次要送的內容裡."""
+    view = told = turn.view
+    if ask.asking:  # 他在問以前說過的話：那幾個字就在他這一句裡，這一句不算「已經在眼前」
+        view = "\n".join(view.rsplit(turn.said, 1))
         told = _ASKED.sub("\n", view)  # 他前面問過的那幾句也一樣，不然這次沒拿到，再問也拿不到
 
     def shown(text: str) -> bool:
@@ -246,55 +254,36 @@ async def _or_none[T](end: float, work: Coroutine[Any, Any, T], what: str) -> T 
 
 
 async def _look(
-    turn: _Turn, ask: recall_select.Ask | None, during: tuple[int, int] = ANY_TIME,
-    *, elsewhere: bool = False,
+    turn: _Turn, ask: recall_select.Ask, shown: Callable[[str], bool],
+    during: tuple[int, int] = ANY_TIME,
 ) -> tuple[list[_Item], bool, str | None]:
-    """照字找並核對：（要放的，照名次, 真的一則都沒對到, 常提到的詞）."""
-    if ask is None:
-        return [], False, None
-    found, nothing = await _until(turn.end, turn.index.look(
-        ask, turn.shown[ask.asking], turn.now, turn.near, during, elsewhere=elsewhere))
+    """照字找並核對：（要放的，照要放的先後, 真的一則都沒對到, 常提到的詞）."""
+    looking = turn.index.look(ask, shown, turn.now, turn.near, during)
+    found, nothing = await _until(turn.end, looking)
     items, _ = await _until(turn.end, _checked(turn, found.hits))
+    if ask.asking:
+        items.sort(key=lambda item: item.line.at)
+    items.sort(key=lambda item: _away(item.talk, turn.project))
     return items, nothing, found.often
 
 
 async def _that_day(
-    turn: _Turn, when: When | None, ask: recall_select.Ask | None, usual: list[_Item]
-) -> tuple[Any, ...] | None:
-    """他說了日子時改放的：那段時間對到的，或那段時間的清單；``usual``（平常會想起的）裡像限制的一定留著.
-
-    只縮在那段時間裡找，問「昨天說的蝦子料理」就看不到過敏。回（要放的, 排好的字, 哪段時間的放整段,
-    列了哪幾天, 那段時間沒有紀錄的那句, 他問的字是不是哪一天都沒對到）。
-    """
-    if when is None:
-        return None
+    turn: _Turn, when: When, usual: list[_Item]
+) -> tuple[str | None, list[_Item], tuple[int, int] | None]:
+    """那段時間對到的原話（``usual`` 有的不放），沒對到就列出來：（要接的字, 哪幾則, 列哪幾天）."""
     during, about = (when.start, when.end), recall_select.plan(when.rest)
-    about = about and replace(about, asking=True)
-    others, *_ = await _look(turn._replace(near=()), ask, during, elsewhere=True)
-    day, nothing, _ = await _look(turn, about, during)
-    then, sure, whole, rest = None, True, during, day
-    if not day:  # 問的是整段時間，或那段時間沒有對到字：列那段時間，別的只各放一行
-        (then, sure), whole = await _then(turn, when), None
-        if when.rest:  # 他可能記錯日子：平常會想起的都放，再不限日子找他問的字
-            more = await _or_none(turn.end - LAST_MS, _look(turn, about), "other days")
-            more, nothing, _ = more or ([], False, None)
-            rest = [*usual, *more]
-    limits = [one for one in usual if one.rule]
-    here = [one for one in limits if during[0] <= one.line.at <= during[1]]  # 占那段時間自己的位子
-    # 多的一個位子給別天的：平常排第一的就是，不然就是只看別天時最像的，那天的話才不會占掉它
-    away = others[:1] if limits[:1] == here[:1] else []
-    got = {(one.line.by_him, one.line.text): one  # 同一句兩天都說過，只放那天的那一則
-           for one in (*limits[:1], *away, *here, *rest, *limits, *others, *day)}
-    items = _sorted([*got.values()][:DAY_LINES], turn.project, by_time=True)
-    rows = await asyncio.to_thread(_rows, items, turn.project, whole)
-    told = _NOT_THEN.format(span=_span(*during)) if sure and when.talk and then == [] else None
-    nothing = nothing and sure and when.asks
-    return items, [*(then or ()), *rows], whole, when.days if then else None, told, nothing
-
-
-def _sorted(items: list[_Item], project: str | None, *, by_time: bool) -> list[_Item]:
-    """同一個專案的在前，別的專案的最後；一樣的照時間，或照原本的名次."""
-    return sorted(items, key=lambda one: (_away(one.talk, project), by_time and one.line.at))
+    have = {(one.talk.session_id, one.line.node_id) for one in usual}
+    day, nothing = [], False
+    if about:
+        about = replace(about, asking=True)
+        day, nothing, _ = await _look(turn, about, _in_view(turn, about), during)
+    if not day:
+        return await _then(turn, when, have, missed=nothing and when.asks)
+    day = [one for one in day if (one.talk.session_id, one.line.node_id) not in have]
+    head = f"他問的是 {_span(*during)}（台北時間）。下面是那段時間裡對到的。"
+    head += "前面放過的不重複。" * bool(have)
+    rows = await asyncio.to_thread(_rows, day, turn.project, whole=True)
+    return _old([head, *rows]) if day else None, day, None
 
 
 def _away(talk: Talk, project: str | None) -> int:
@@ -302,16 +291,15 @@ def _away(talk: Talk, project: str | None) -> int:
     return 0 if project in (None, talk.project_id) else 1 + (talk.project_id is not None)
 
 
-async def _then(turn: _Turn, when: When) -> tuple[list[str], bool]:
-    """他問的那段時間：有哪幾段對話、每段抽幾句，沒有對話是空的；另外回能不能說「沒有」."""
+async def _then(
+    turn: _Turn, when: When, have: Collection[tuple[str, str]], *, missed: bool
+) -> tuple[str | None, list[_Item], tuple[int, int] | None]:
+    """那段時間有哪幾段對話、抽幾句（``have`` 裡的不抽）；``missed``：他問的字在那時沒有對到."""
     during, complete = (when.start, when.end), turn.index.complete
     every = await turn.index.talks_then(during, when.words, turn.now)
     complete = complete and turn.index.complete  # 列的途中才讀完的、正在重寫的，這次沒列到
     usable = {*await recallable_sessions(turn.viewer, [turn.here, *(row[0] for row in every)])}
     talks = [row for row in every if row[0] in usable]
-    sure = complete and turn.here in usable  # 在還沒打開的舊對話裡問：答案可能就在眼前，只是查不到
-    if not talks:
-        return [], sure
     listed = sorted(talks[:DAY_TALKS], key=lambda row: row[2])
     groups = {(SOUL, WOKE): DAY_SAID, (REPLY,): DAY_MORE} if when.yours else {
         (HIM, PASTED, UNSURE): DAY_SAID, (WOKE, REPLY): DAY_MORE,
@@ -319,35 +307,33 @@ async def _then(turn: _Turn, when: When) -> tuple[list[str], bool]:
     picked = []
     for who, most in groups.items():
         some = await turn.index.some_then(
-            during, when.words, turn.now, [row[0] for row in listed], who, most * 4
-        )
-        picked += await asyncio.to_thread(_pick, some, most)
-    picked.sort(key=lambda row: row[2])
+            during, when.words, turn.now, [row[0] for row in listed], who, most * 4)
+        picked += await asyncio.to_thread(
+            _pick, [row for row in some if row[:2] not in have], most)
     hits = [
-        recall_select.Hit(recall_select.Piece((key, node), at, who == HIM, text, who=who),
-                          0, (), _first(when.words, text), None)
-        for key, node, at, who, text, _ in picked
+        recall_select.Hit(
+            recall_select.Piece((key, node), at, who == HIM, text, who=who), 0, (),
+            next((i for one in when.words if (i := text.lower().find(one)) >= 0), 0), None)
+        for key, node, at, who, text, _ in sorted(picked, key=lambda row: row[2])
     ]
     items, read = await _checked(turn, hits, [row[0] for row in listed])
-    count = sum(row[1] for row in talks)
-    head = f"他問的是 {_span(*during)}（台北時間）：{len(talks)} 段對話、{count} 則。下面照時間抽"
+    # 在還沒打開的舊對話裡問，答案可能就在眼前、只是查不到；找到一半又有變動的：都不說沒有
+    sure = complete and turn.index.complete and turn.here in usable
+    if not talks:
+        return _NOT_THEN.format(span=_span(*during)) if sure and when.talk else None, [], None
+    head = f"他問的是 {_span(*during)}（台北時間）：{len(talks)} 段對話、"
+    head += f"{sum(row[1] for row in talks)} 則。下面照時間抽"
     head += "你說的幾句，不是全部。" if when.yours else "他說的幾句，不是全部，你回他的沒有列。"
+    head += "前面放過的不重複。" * bool(have)
     head += "要看全部，用 memory_tools 的 conversations 給 date_start、date_end。"
     head += "標「那時的回覆」的不一定是你說的。" * any(one.line.who == REPLY for one in items)
+    if missed and sure:
+        head += "除了前面放過的，" * bool(have)
+        head += "這段時間裡沒有對到他問的字：可能是別天，或那時換了說法。"
     head += "以前的話還沒讀完，可能不全。" * (not complete)
-    heads = [
-        (talk, f"[{_span(first, last)} | {_title(talk, turn.project)} | {many} 則]")
-        for key, many, first, last in listed if (talk := read[key]) is not None
-    ]
-    rows = [head, *await asyncio.to_thread(_then_rows, heads, items)]
-    more = len(talks) - len(heads)
-    return ([*rows, f"另外 {more} 段沒有列。"] if more else rows), sure
-
-
-def _first(words: Collection[str], text: str) -> int:
-    """從第幾個字開始有他問的字；沒有就從頭."""
-    text = text.lower()
-    return next((at for word in words if (at := text.find(word)) >= 0), 0)
+    rows = [head, *await asyncio.to_thread(_then_rows, listed, read, items, turn.project)]
+    more = len(talks) - sum(map(bool, read.values()))
+    return _old([*rows, f"另外 {more} 段沒有列。"] if more else rows), [], when.days
 
 
 def _pick(some: list[tuple[Any, ...]], most: int) -> list[tuple[Any, ...]]:
@@ -362,15 +348,20 @@ def _pick(some: list[tuple[Any, ...]], most: int) -> list[tuple[Any, ...]]:
     return got
 
 
-def _then_rows(heads: list[tuple[Talk, str]], items: list[_Item]) -> list[str]:
+def _then_rows(
+    listed: list[tuple[Any, ...]], read: dict[str, Talk | None], items: list[_Item],
+    project: str | None,
+) -> list[str]:
     """每一段的標頭，下面一句一行；句子前面加「> 」，標頭才冒充不了."""
     rows = []
-    for talk, head in heads:
-        rows += [head, *(
-            f"> {_day(line.at, with_time=True)[5:]} {_WHO[line.who]}："
-            f"{single_line(_cut(line.text, at, DAY_CHARS))}"
-            for one, line, at, _ in items if one is talk
-        )]
+    for key, many, first, last in listed:
+        if talk := read[key]:
+            rows.append(f"[{_span(first, last)} | {_title(talk, project)} | {many} 則]")
+            rows += [
+                f"> {_day(line.at, with_time=True)[5:]} {_WHO[line.who]}："
+                f"{single_line(_cut(line.text, at, DAY_CHARS))}"
+                for one, line, at in items if one is talk
+            ]
     return rows
 
 
@@ -412,7 +403,7 @@ async def _checked(
         if line is None:
             _in_background(index, index.refresh(session_id))
         else:
-            items.append(_Item(talk, line, line.text.index(hit.piece.text) + hit.at, hit.rule))
+            items.append(_Item(talk, line, line.text.index(hit.piece.text) + hit.at))
     return items, talks
 
 
@@ -478,23 +469,23 @@ def _title(talk: Talk, project: str | None) -> str:
     return f"{of}對話「{_name(talk.title)}」"
 
 
-def _note_row(note: recall_select.Hit, *, whole: bool) -> str:
-    text = _cut(note.piece.text, note.at, PASSAGE_CHARS if whole else LINE_CHARS)
-    return f"[{_day(note.piece.order)} | 你記下的] {single_line(text)}"
+def _note_row(note: Note, *, whole: bool) -> str:
+    text = _cut(note.text, note.at, PASSAGE_CHARS if whole else LINE_CHARS)
+    return f"[{_day(note.made)} | 你記下的] {single_line(text)}"
 
 
-def _rows(items: list[_Item], project: str | None, whole: tuple[int, int] | None) -> list[str]:
-    """每則：日期、對話名稱、誰說的、編號，接著原話；``whole`` 這段時間裡、不是別的專案的放整段.
+def _rows(items: list[_Item], project: str | None, *, whole: bool) -> list[str]:
+    """每則：日期、對話名稱、誰說的、編號，接著原話；別的專案的只放一行.
 
     整段放時每一行前面都加「> 」：真的標頭一定在行首，舊話裡照樣子寫的假標頭不會。
     """
     rows = []
-    for talk, line, at, _ in items:
+    for talk, line, at in items:
         head = (
             f"[{_day(line.at, with_time=True)} | {_title(talk, project)} | "
             f"{_WHO[line.who]} | #{line.ref}]"
         )
-        full = whole and whole[0] <= line.at <= whole[1] and _away(talk, project) < 2
+        full = whole and _away(talk, project) < 2
         text = _cut(line.text, at, PASSAGE_CHARS if full else LINE_CHARS)
         if full:
             rows += [head, *(f"> {one}" for one in text.splitlines())]

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
@@ -203,29 +204,25 @@ async def test_today_in_a_talk_he_has_not_opened(talks, web, monkeypatch):
     assert "an older conversation he has not opened for you" in last
 
 
-async def test_his_limit_comes_along_when_he_names_a_day(talks, web, monkeypatch):
-    """「今天說的蝦子料理」只找今天，過敏照樣要在靈魂面前；灰字與歷史那一行也算它一則."""
+async def test_naming_a_day_adds_to_what_usually_comes(talks, web, monkeypatch):
+    """「今天說的蝦子料理」：平常會想起的（過敏在裡面）原樣在前，今天的接在後面；灰字與下一輪那一行兩段都算."""
     monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + 100 * DAY + 1000)
-    await web.write(await web.open("new-2"), "巷口那家蝦子義大利麵聽說不錯")
+    for n in range(4):
+        await web.write(await web.open(f"new-{n + 2}"), f"第{n}家蝦子義大利麵聽說不錯")
     last = await web.ask("new", "今天說的那家蝦子義大利麵，晚餐去吃好嗎")
-    assert "> 巷口那家蝦子義大利麵聽說不錯" in last
-    assert f"] {ALLERGY}" in last
+    first, then = last.split("他問的是", 1)
+    assert f"] {ALLERGY}" in first
+    codes = [re.findall(r"\| #([0-9a-f]{16})\]", part) for part in (first, then)]
+    assert min(map(len, codes)) >= 1
     (notice,) = web.notices
-    assert notice["text"] == "💭 想起了 2 則以前說過的話"
+    assert notice["text"] == f"💭 想起了 {len(sum(codes, []))} 則以前說過的話"
+    assert re.findall("#([0-9a-f]{16})", notice["params"]["note"]) == sum(codes, [])
+    with monkeypatch.context() as patch:  # 沒認到日子時：同一段，只是後面沒有東西
+        patch.setattr(recall_service, "asked_about", lambda *_: None)
+        usual = await web.ask(await web.open("new-9"), "今天說的那家蝦子義大利麵，晚餐去吃好嗎")
+    assert first.startswith(usual.split("\n</recalled>")[0])
     await web.ask("new", "真的嗎")
     assert words(web.sent[-1]["messages"][-2]) == f"{notice['params']['note']}\n\n{REPLY}"
-
-
-async def test_his_limit_comes_along_when_that_day_has_one_too(talks, web, monkeypatch):
-    """今天說的那則自己就像限制：過敏照樣在模型收到的那一則裡."""
-    monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + 100 * DAY + 1000)
-    promise = "我答應小滿週末煮蝦子給牠吃"
-    await web.write(await web.open("new-2"), promise)
-    last = await web.ask("new", "今天說的蝦子料理，晚餐來煮好嗎")
-    assert f"> {promise}" in last
-    assert f"] {ALLERGY}" in last
-    (notice,) = web.notices
-    assert notice["params"]["count"] == 2
 
 
 async def test_asking_again_in_the_same_conversation(talks, web):

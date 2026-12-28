@@ -11,7 +11,7 @@ import pytest
 from src.services import destructive_ops, recall_index
 from src.services.earlier_messages import Trims
 from src.services.recall_index import ANY_TIME, PIECE_CHARS, RecallIndex
-from src.services.recall_talks import HIM, PASTED, SOUL, Line, Moved, Talk
+from src.services.recall_talks import HIM, SOUL, Line, Moved, Talk
 from src.utils import recall_select
 
 from tests.support.recall import ALLERGY, DINNER, ME, connection_threads, threads_down_to
@@ -144,23 +144,6 @@ async def test_only_what_was_said_during_that_time(talks, built):
         assert {hit.piece.order for hit in found.hits} == times
     assert await index.talks_then((1, 25), ()) == [("s", 2, 10, 20)]
     assert await index.talks_then((31, 99), ()) == []
-
-
-@pytest.mark.parametrize("asking", [False, True])
-@pytest.mark.parametrize("at", [0, 9, 21])
-async def test_his_limits_from_outside_that_time(talks, built, at, asking):
-    """反過來找：只有那段時間以外、他說過的限制，時間不明的也算；那段自己有一大堆限制也占不掉."""
-    talks["s"] = [
-        _line("limit", ALLERGY, at=at), _line("plain", "蝦子很好吃", at=at),
-        _line("letter", f"{ALLERGY}！", who=PASTED, at=at),
-        *(_line(f"day{n}", f"我再也不去第{n}家吃蝦子了", at=10 + n % 11)
-          for n in range(recall_select.POOL + 1)),
-    ]
-    index, ask = await built(), replace(recall_select.plan(DINNER), asking=asking)
-    found, _ = await index.look(ask, lambda _text: False, during=(10, 20), elsewhere=True)
-    assert [hit.piece.key[1] for hit in found.hits] == ["limit"]
-    seen, _ = await index.look(ask, lambda text: text == ALLERGY, during=(10, 20), elsewhere=True)
-    assert seen.hits == ()  # 已經在眼前
 
 
 async def test_a_few_lines_spread_over_the_time(talks, built):

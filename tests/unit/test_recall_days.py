@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-from types import SimpleNamespace
+import re
 
 import pytest
 from memory_server.utils.legacy_time import taipei_day_start
 from src.models.identity import AgentIdentity
 from src.services import recall_service
+from src.utils.recalled_note import recall_note
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.recall import (
@@ -35,6 +35,8 @@ NOW = TODAY + 10 * HOUR
 PULSE = "【目前系統時間：2026-12-27 07:00】\n該醒來了"
 NUDGE = "【脈衝能量補給：07:05】第 2 次\n\n請繼續執行您的任務或檢查進度。"
 NO_TALK = "have no conversation with him from that time"
+NOT_FOUND = "這段時間裡沒有對到他問的字"
+REF = re.compile(r"\| #([0-9a-f]{16})\]")
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +50,12 @@ def _talk(name, start, *said):
         node(f"{name}{i}", "assistant" if i % 2 else "user", text, start + i * MIN)
         for i, text in enumerate(said)
     ))
+
+
+def _parts(block):
+    """（平常那一段, 他問的那段時間）；沒有第二段是空的."""
+    first, head, then = block.partition("He seems" if NO_TALK in block else "他問的是")
+    return first, head + then
 
 
 async def test_yesterday(conversation_db):
@@ -101,41 +109,96 @@ async def test_what_the_soul_did_in_the_morning(conversation_db):
 
 
 async def test_a_day_together_with_a_word(conversation_db):
-    """又有日期又有字：那段時間對得到就給原文；對不到就列那段時間，字另外不限日子找."""
+    """又有日期又有字：那段時間對得到就給原文；對不到就列那段時間，接在平常會想起的後面."""
     november = taipei_day_start("2026-11-08") * 1000
     await conversation_db.ui("a", "", title="十一月", messages=_talk(
-        "a", november, "蕎麥麵店今天公休", "真可惜", "巷口撿到一隻三花貓", "好可愛"))
+        "a", november, "巷口撿到一隻三花貓", "好可愛",
+        *(one for n in range(6) for one in (f"蕎麥麵店第{n}次公休", "真可惜"))))
     await conversation_db.ui("b", "", title="九月", messages=_talk(
-        "b", november - 60 * 24 * HOUR, "鯨魚標本室漏水了", "我去看看"))
+        "b", november - 60 * 24 * HOUR, "鯨魚標本室漏水了", "我去看看", "蕎麥麵店開幕了", "好"))
     for n in range(8):
         await conversation_db.ui(f"m{n}", "", messages=_talk(
             f"m{n}-", november + (n + 1) * 24 * HOUR, *["今天修了水龍頭和紗窗", "好"] * 6))
-    found = await say("上個月說的蕎麥麵店在哪")
-    assert "> 蕎麥麵店今天公休" in found
-    assert "他問的是" not in found
+    first, then = _parts(await say("上個月說的蕎麥麵店在哪"))
+    assert "他問的是 2026-11-01 00:00 到 2026-12-01 04:59（台北時間）。" in then
+    assert "段對話" not in then  # 對到了就不列清單
+    assert "開幕" not in then  # 第二段只有那段時間的
+    assert re.search("^> 蕎麥麵店第[0-9]次公休$", then, re.M)
+    assert first
     # 只有一個字：索引裡查不到，列那段時間時先挑有那個字的；話少的那一段也擠得進來
     cat = await say("上個月說的那隻貓")
     assert "：巷口撿到一隻三花貓" in cat
     assert "另外 3 段沒有列。" in cat
     assert "紗窗" in cat  # 其他的照時間平均補滿
-    # 他記錯月份：先列上個月，再放九月那則（只一行），都有日期
-    wrong = await say("上個月說的鯨魚標本室")
-    assert wrong.index("他問的是 2026-11-01") < wrong.index("對話「九月」")
-    assert "] 鯨魚標本室漏水了" in wrong
+    # 他記錯月份：九月那則平常就會想起，接著列上個月，寫明那裡沒有對到
+    first, then = _parts(await say("上個月說的鯨魚標本室在哪", here="a"))
+    assert "鯨魚標本室漏水了" in first
+    assert "他問的是 2026-11-01" in then
+    assert "除了前面放過的，這段時間裡沒有對到他問的字" in then
+
+
+async def test_the_same_line_is_not_put_twice(conversation_db):
+    """平常就會想起的那一則是那天說的：只在前面放一次，後面放那天其他對得到的；都放過了就沒有後面那段."""
+    await conversation_db.ui("then", "", messages=_talk(
+        "t", YESTERDAY + 9 * HOUR, "巷口那家蝦子義大利麵聽說不錯", "好"))
+    said = "昨天說的蝦子義大利麵在哪一家"
+    block, notice = await say_and_see(said)
+    assert block.count("巷口那家蝦子義大利麵聽說不錯") == 1
+    assert "他問的是" not in block
+    assert notice["params"]["count"] == 1
+    await conversation_db.ui("more", "", messages=_talk(
+        "m", YESTERDAY + 10 * HOUR, *(one for n in range(6) for one in (f"蝦子料理第{n}種", "好"))))
+    recall_service.after_change("more")
+    block, notice = await say_and_see(said)
+    first, then = _parts(block)
+    refs = REF.findall(block)
+    assert len({*refs}) == len(refs) == notice["params"]["count"]
+    assert 1 <= len(REF.findall(then)) <= 4
+    assert "前面放過的不重複。" in then
+    for text in ("今天我們聊了什麼", "昨天我們聊了什麼，有聊到蝦子料理嗎"):  # 清單也不重複抽
+        first, then = _parts(await say(text))
+        kept = {row.split("] ", 1)[1] for row in first.splitlines() if REF.search(row)}
+        assert not kept & {row.split("：", 1)[-1] for row in then.splitlines()}, text
+    assert kept  # 前面真的有放過的
+
+
+async def test_all_eight_and_both_notes(conversation_db, no_notes):
+    """兩段都放滿：八則、兩件自己記下的；小提示與下一輪留的那一行都數得到八則，那一行不會因為太長而不見."""
+    await conversation_db.ui("old", "", messages=_talk(
+        "o", YESTERDAY - 60 * 24 * HOUR,
+        *(one for n in range(4) for one in (f"你之前說過的蕎麥麵店第{n}家在哪", "好"))))
+    await conversation_db.ui("then", "", messages=_talk(
+        "t", YESTERDAY + 9 * HOUR,
+        *(one for n in range(4) for one in (f"第{n}家賣蕎麥麵的店在車站後面那條巷子裡", "好"))))
+    for text in ("蕎麥麵店他最喜歡第一家", "他對蕎麥過敏"):
+        remember(conversation_db, text, source("old", "o0", "你之前說過的蕎麥麵店第0家在哪"))
+    block, notice = await say_and_see("你還記得我們之前說過的蕎麥麵店嗎？昨天說的蕎麥麵店在哪")
+    first, then = _parts(block)
+    assert (len(REF.findall(first)), len(REF.findall(then))) == (4, 4)
+    params = notice["params"]
+    assert (params["count"], params["noted"], params["word"]) == (8, 2, "麥麵")
+    assert [params[f"ref_{n + 1}"] for n in range(8)] == REF.findall(block)
+    node_with = {"notices": [notice]}
+    note = recall_note(node_with)
+    assert note == params["note"]
+    assert (note.count("#"), note.count("你記下的")) == (8, 2)
+    assert notice["text"] == "💭 想起了 8 則以前說過的話"
 
 
 async def test_the_whole_day_even_with_more_to_say(conversation_db):
-    """問的是整段時間，後面又多講一句：一樣給清單，不換成碰巧有那個詞的一則，也不帶別天的."""
+    """問的是整段時間，後面又多講一句：一樣給清單，不換成碰巧有那個詞的一則；多講的那句照平常想起."""
     await conversation_db.ui("a", "", messages=_talk(
         "a", YESTERDAY + 9 * HOUR, "想去看鯨魚標本", "好啊", "房間要整理一下", "加油",
         "跟阿明約了羽球", "玩得開心"))
     await conversation_db.ui("b", "", messages=_talk(
         "b", YESTERDAY - 900 * HOUR, "這份報告的重點是成本", "了解"))
-    plain = await say("昨天我們聊了什麼")
-    for more in ("，幫我整理一下重點", "，幫我列出重點", "？順便提醒我房間的事"):
-        assert (await say("昨天我們聊了什麼" + more)) == plain
-    assert all(one in plain for one in ("鯨魚標本", "房間要整理", "羽球"))
-    assert "成本" not in plain
+    for more in ("", "，幫我整理一下重點", "，幫我列出重點", "？順便提醒我房間的事"):
+        first, then = _parts(await say("昨天我們聊了什麼" + more))
+        assert "：1 段對話、6 則。" in then
+        for one in ("鯨魚標本", "房間要整理", "羽球"):  # 前面放過的不再抽
+            assert (one in first) + (one in then) == 1, (more, one)
+        assert "成本" not in then
+        assert ("前面放過的不重複。" in then) is bool(REF.search(first)), more
 
 
 async def test_what_the_soul_said_that_day(conversation_db):
@@ -173,8 +236,8 @@ async def test_what_he_added_is_not_mixed_up_with_the_reply(conversation_db):
              interjections=[{"status": "delivered", "text": said}])))
     assert f"他送的訊息：{said}" in await say("昨天我們聊了什麼")
     found = await say("昨天說的星期五下午開會是幾點？")
-    assert f"> {said}\n" in found
-    assert "他送的訊息 | #" in found
+    assert "| 他送的訊息 | #" in found
+    assert f"] {said}\n" in found
 
 
 async def test_who_said_the_same_words(conversation_db, scope_db):
@@ -219,7 +282,7 @@ async def test_nothing_that_day(conversation_db, monkeypatch):
 
 
 async def test_a_talk_he_has_not_opened_is_not_reported_as_nothing(conversation_db):
-    """他正在還沒打開的舊對話裡說話：那幾天的話就在眼前，只是查不到，不能說沒有；在別段問，照說."""
+    """他正在還沒打開的舊對話裡說話：那幾天的話就在眼前，只是查不到，不能說那天沒有；在別段問，照說."""
     await conversation_db.ui("old", "", marker=0, messages=_talk(
         "o", YESTERDAY + 9 * HOUR, "鯨魚標本放在樓梯間", "知道了"))
     await conversation_db.ui("new", "", messages=_talk("n", TODAY + 9 * HOUR, "早安", "早安"))
@@ -229,10 +292,10 @@ async def test_a_talk_he_has_not_opened_is_not_reported_as_nothing(conversation_
     await conversation_db.ui("then", "", messages=_talk(
         "t", YESTERDAY + 19 * HOUR, "晚餐吃了蛋炒飯", "好"))
     recall_service.after_change("then")
-    for here in ("old", "new"):  # 那天在別段聊過：清單照給；沒找到也只在別段問時才說
+    for here in ("old", "new"):  # 那天在別段聊過：清單照給；沒對到也只在別段問時才說
         block = await say("昨天我們說的鯨魚標本在哪", here=here)
         assert "：晚餐吃了蛋炒飯" in block, here
-        assert ("found nothing" in block) is (here == "new"), here
+        assert (NOT_FOUND in block) is (here == "new"), here
 
 
 async def test_a_question_that_names_nobody_only_hears_that_nothing_was_found(conversation_db):
@@ -244,22 +307,21 @@ async def test_a_question_that_names_nobody_only_hears_that_nothing_was_found(co
     assert notice is None
 
 
-async def test_a_list_says_when_his_words_were_not_found_anywhere(
-    conversation_db, no_notes, monkeypatch
-):
-    """清單只是抽幾句：他問的字哪一天都沒有時要說找過了，靈魂才不會照這幾句猜「你沒提過」."""
+async def test_a_list_says_when_his_words_were_not_found_then(conversation_db, monkeypatch):
+    """清單只是抽幾句：他問的字那段時間沒有對到要說，靈魂才不會照這幾句猜「你沒提過」；沒全部讀完就不說."""
     await conversation_db.ui("a", "", messages=_talk(
         "a", taipei_day_start("2026-11-08") * 1000, "修了廚房水龍頭", "辛苦了"))
     block = await say("上個月說的蕎麥麵店在哪", here="a")
     assert "：修了廚房水龍頭" in block
-    assert "for the words he used and found nothing" in block  # 那天的話就在下面，不說整句都沒找到
+    assert f"。{NOT_FOUND}" in block
+    assert "除了前面放過的" not in block  # 前面沒有放東西
     for other in ("上個月說的水龍頭在哪", "上個月我們聊了什麼", "上個月說的蕎麥麵店我不想去"):
-        assert "found nothing" not in await say(other, here="a"), other
+        assert NOT_FOUND not in await say(other, here="a"), other
     index = next(iter(recall_service._indexes.values()))
     index._unread.add("b")  # 還沒全部讀完：不知道有沒有
-    assert "found nothing" not in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
+    assert NOT_FOUND not in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
     index._unread.clear()
-    real = recall_service._that_day
+    real = recall_service._checked
 
     async def changed_since(*args):  # 找完之後又有一段變了
         found = await real(*args)
@@ -267,28 +329,12 @@ async def test_a_list_says_when_his_words_were_not_found_anywhere(
         return found
 
     with monkeypatch.context() as patch:
-        patch.setattr(recall_service, "_that_day", changed_since)
-        assert "found nothing" not in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
+        patch.setattr(recall_service, "_checked", changed_since)
+        assert NOT_FOUND not in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
         index._unread.clear()
         assert await say("昨天我們聊了什麼", here="a", wait=False) == ""
     index._unread.clear()
-    assert "found nothing" in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
-    remember(conversation_db, "蕎麥麵店在車站旁邊", source("a", "a0", "修了廚房水龍頭"))
-    block = await say("上個月說的蕎麥麵店在哪", here="a")  # 記下的有，就不說沒找到
-    assert "你記下的] 蕎麥麵店在車站旁邊" in block
-    assert "found nothing" not in block
-
-
-async def _allergic_and_yesterday(db, *said):
-    """九十天前說過過敏；昨天聊到別的蝦子."""
-    await db.ui("limit", "", title="看診", messages=_talk(
-        "l", YESTERDAY - 90 * 24 * HOUR, SHRIMP, "記住了"))
-    await db.ui("plain", "", messages=_talk(
-        "p", YESTERDAY - 60 * 24 * HOUR, "蝦子義大利麵的食譜存起來了", "好"))
-    await db.ui("then", "", title="昨天", messages=_talk("t", YESTERDAY + 9 * HOUR, *said))
-
-
-SHRIMP = "我對蝦子過敏\n吃了會喘"
+    assert NOT_FOUND in await say("上個月說的蕎麥麵店在哪", here="a", wait=False)
 
 
 @pytest.mark.parametrize("said", [
@@ -296,116 +342,17 @@ SHRIMP = "我對蝦子過敏\n吃了會喘"
     "昨天你教我的蝦子義大利麵，我今天煮了", "昨天有說過晚餐要吃蝦子嗎",
 ])
 async def test_his_limit_from_another_day_still_comes(conversation_db, said):
-    """只找那段時間時，別天說過的限制照樣留一行：不然問「昨天說的蝦子料理」就看不到過敏."""
-    await _allergic_and_yesterday(
-        conversation_db, "週末想出門走走", "巷口那家蝦子義大利麵聽說不錯")
+    """他在別天說過的過敏平常就會想起：說了日子照樣在前面，那天的接在後面."""
+    await conversation_db.ui("limit", "", title="看診", messages=_talk(
+        "l", YESTERDAY - 90 * 24 * HOUR, "我對蝦子過敏\n吃了會喘", "記住了"))
+    await conversation_db.ui("then", "", messages=_talk("t", YESTERDAY + 9 * HOUR, *(
+        one for n in range(6) for one in (f"第{n}家蝦子義大利麵聽說不錯", "好"))))
     block, notice = await say_and_see(said)
-    assert "> 巷口那家蝦子義大利麵聽說不錯" in block
-    assert "| 對話「看診」 | 他送的訊息 | #" in block
-    assert "] 我對蝦子過敏⏎吃了會喘" in block  # 別天的只有一行
-    assert "食譜" not in block  # 別天的其他話不放
-    assert notice["params"]["count"] == 2
-
-
-async def test_his_limit_has_a_place_of_its_own(conversation_db):
-    """那天說了很多則：四則都在，別天說過的限制另外占第五則、只有一則；那天也說過同一句，不重複放."""
-    many = [one for n in range(6) for one in (f"蝦子料理第{n}種做法", "好")]
-    await _allergic_and_yesterday(conversation_db, *many)
-    await conversation_db.ui("weaker", "", messages=_talk(
-        "w", YESTERDAY - 30 * 24 * HOUR, "蝦子的頭我不敢碰", "好"))
-    block, notice = await say_and_see("昨天說的蝦子料理有哪些")
-    assert "] 我對蝦子過敏⏎吃了會喘" in block
-    assert (notice["params"]["count"], block.count("\n> 蝦子料理第")) == (5, 4)
-    again = _talk("s", YESTERDAY + 12 * HOUR, SHRIMP, "好")
-    await conversation_db.ui("same", "", messages=again)
-    recall_service.after_change("same")
-    block = await say("昨天說的蝦子料理有哪些")
-    assert block.count("我對蝦子過敏") == 1
-
-
-async def test_the_one_place_goes_to_another_day(conversation_db):
-    """那天說了很多則、自己又有一則更像的限制：多的那一個位子還是給別天的，總共不超過五則."""
-    many = [one for n in range(6) for one in (f"義大利麵第{n}種做法", "好")]
-    await _allergic_and_yesterday(conversation_db, *many, "晚餐不要再煮義大利麵，我戒了", "好")
-    block, notice = await say_and_see("昨天說的義大利麵，晚餐加蝦子好嗎")
-    assert "] 我對蝦子過敏⏎吃了會喘" in block
-    assert "晚餐不要再煮義大利麵" in block
-    assert notice["params"]["count"] == 5
-
-
-@pytest.mark.parametrize(("then", "said"), [
-    ("我答應小滿週末煮蝦子給牠吃", "昨天說的蝦子料理，今晚來煮吧"),
-    ("我不能吃義大利麵，太多澱粉", "昨天你說的那家蝦子義大利麵，晚餐去吃好嗎"),
-    ("我對花生過敏，義大利麵不要加花生", "昨天說的蝦子義大利麵，今晚來煮吧"),
-])
-async def test_his_limit_comes_even_when_that_day_has_one_of_its_own(conversation_db, then, said):
-    """那天說的那則自己就像限制、排在最前面：不能因為它已經要放了，就不往下找別天的."""
-    await _allergic_and_yesterday(conversation_db, then, "好")
-    block, notice = await say_and_see(said)
-    assert f"> {then}" in block
-    assert "] 我對蝦子過敏⏎吃了會喘" in block
-    assert notice["params"]["count"] == 2
-
-
-async def test_every_limit_comes_while_there_is_room(conversation_db):
-    """別天有兩個不同的限制：都放；每一則仍然只有一次."""
-    await _allergic_and_yesterday(
-        conversation_db, "週末想出門走走", "巷口那家蝦子義大利麵聽說不錯")
-    await conversation_db.ui("quit", "", messages=_talk(
-        "q", YESTERDAY - 30 * 24 * HOUR, "義大利麵我戒了，醫生不准吃", "好"))
-    block, notice = await say_and_see("昨天你說的那家蝦子義大利麵，晚餐去吃好嗎")
-    for one in ("] 我對蝦子過敏⏎吃了會喘", "] 義大利麵我戒了，醫生不准吃",
-                "> 巷口那家蝦子義大利麵聽說不錯"):
-        assert block.count(one) == 1, one
-    assert notice["params"]["count"] == 3
-
-
-async def _usual(monkeypatch, said, **more):
-    """沒說日子時會放什麼：認日期的那個函式換成「沒認到」."""
-    with monkeypatch.context() as patch:
-        patch.setattr(recall_service, "asked_about", lambda *_: None)
-        return await say(said, **more)
-
-
-@pytest.mark.parametrize("dishes", [0, 5])
-async def test_that_days_limits_do_not_crowd_out_the_others(conversation_db, monkeypatch, dishes):
-    """平常那幾行裡像限制的全是那天說的，那天又聊了一堆料理：別天說過的那一則還是有位子."""
-    many, long = ("我怕蝦子的味道", "我對蝦子過敏"), (
-        "每次聞到廚房裡有蝦子的腥味，我就覺得有點不舒服，會想吐，所以家裡一直都不煮這一類的東西")
-    await conversation_db.ui("then", "", messages=_talk(
-        "t", YESTERDAY + 9 * HOUR,
-        *(one for text in many for one in (text, "好")),
-        *(one for n in range(dishes) for one in (f"蝦子料理第{n}種做法", "好"))))
-    await conversation_db.ui("limit", "", messages=_talk(
-        "l", YESTERDAY - 90 * 24 * HOUR, long, "好"))
-    said = "昨天說的蝦子料理，今晚來煮吧"
-    usual = await _usual(monkeypatch, said)
-    assert all(one in usual for one in many)
-    assert long not in usual
-    block = await say(said)
-    for one in (f"] {long}", *(f"> {text}" for text in many)):
-        assert one in block, one
-
-
-@pytest.mark.parametrize("asked", [None, "我答應小滿週末煮蝦子給牠吃", "我對蝦子過敏"])
-async def test_both_of_that_days_limits_come_before_what_else_he_said(
-    conversation_db, monkeypatch, asked
-):
-    """那天說了兩個限制和一堆料理：兩個都在四則裡，別天的另有位子；剛問過其中一個也一樣."""
-    both = ("我答應小滿週末煮蝦子給牠吃", "我對蝦子過敏")
-    many = [one for n in range(5) for one in (f"蝦子料理蝦子料理第{n}種做法", "好")]
-    await conversation_db.ui("then", "", messages=_talk(
-        "t", YESTERDAY + 9 * HOUR, both[0], "好", both[1], "好", *many))
-    await conversation_db.ui("limit", "", messages=_talk(
-        "l", YESTERDAY - 90 * 24 * HOUR, "蝦子的頭我不敢碰，看了就怕", "好"))
-    said = "昨天說的蝦子料理，今晚來煮吧"
-    history = (SimpleNamespace(role="user", content=f"{asked}嗎？"),) if asked else ()
-    usual = [one for one in both if one in await _usual(monkeypatch, said, history=history)]
-    assert usual == [one for one in both if one != asked][-len(usual):]
-    block, notice = await say_and_see(said, history=history)
-    for one in (*(f"> {text}" for text in usual), "] 蝦子的頭我不敢碰"):
-        assert one in block, one
-    assert notice["params"]["count"] == 5
+    first, then = _parts(block)
+    assert "| 對話「看診」 | 他送的訊息 | #" in first
+    assert "我對蝦子過敏" in first
+    assert re.search("^> 第[0-9]家蝦子義大利麵聽說不錯$", then, re.M)
+    assert notice["params"]["count"] == len(REF.findall(block))
 
 
 async def test_words_he_repeats_in_the_question_are_still_found(conversation_db):
@@ -416,110 +363,38 @@ async def test_words_he_repeats_in_the_question_are_still_found(conversation_db)
         assert "> 鯨魚標本室漏水了" in await say(said), said
 
 
-async def test_a_day_without_a_match_keeps_all_that_usually_comes(conversation_db, monkeypatch):
-    """那天沒對到：平常會想起的照放（只有提到那個日期的也是），不限日子的也放（平常分數不夠的）."""
-    await conversation_db.ui("then", "", messages=_talk(
-        "t", YESTERDAY + 9 * HOUR, "修了廚房水龍頭", "辛苦了"))
-    await conversation_db.ui("a", "", messages=_talk(
-        "a", YESTERDAY - 60 * 24 * HOUR, "12/26 跟阿明約了羽球", "好"))
-    weak = "這份報告寫得很長，老闆要我下週再改一版，裡面的成本那一段最麻煩，還要附上去年的表格"
-    await conversation_db.ui("b", "", messages=_talk("b", YESTERDAY - 50 * 24 * HOUR, weak, "好"))
-    said = "12/26 我們說的成本在哪"
-    usual = await _usual(monkeypatch, said)
-    assert "跟阿明約了羽球" in usual
-    assert "這份報告" not in usual
-    block = await say(said)
-    for one in ("：修了廚房水龍頭", "] 12/26 跟阿明約了羽球", "] 這份報告寫得很長"):
-        assert one in block, one
-
-
-async def test_a_limit_he_said_on_both_days_comes_once(conversation_db):
-    """同一句話那天和別天都說過：放那天的那一則，不放第二次；別的限制照樣來."""
-    await _allergic_and_yesterday(conversation_db, SHRIMP, "好")
-    await conversation_db.ui("other", "", messages=_talk(
-        "o", YESTERDAY - 30 * 24 * HOUR, "我答應小滿週末煮蝦子給牠吃", "好"))
-    block = await say("昨天說的蝦子料理，今晚來煮吧")
-    assert block.count("我對蝦子過敏") == 1
-    assert "> 我對蝦子過敏" in block
-    assert "] 我答應小滿週末煮蝦子給牠吃" in block
-
-
-async def test_only_his_own_limits_come_along(conversation_db, scope_db):
-    """別天的限制只有他自己說的：別人的對話、別的靈魂、他貼的信都不算."""
+async def test_only_what_he_may_see_when_a_word_matches(conversation_db, scope_db):
+    """那天對到的：別人的對話、別的靈魂的都不放；共同擁有時，沒有送出紀錄的標成不確定."""
     scope_db.users[1].owned_agents = [A.agent_id]
-    await _allergic_and_yesterday(conversation_db, "我答應小滿週末煮蝦子給牠吃", "好")
-    past = YESTERDAY - 30 * 24 * HOUR
+    past = YESTERDAY + 9 * HOUR
+    said = [f"鯨魚標本第{n}號缺了一塊" for n in range(6)]
+    await conversation_db.ui("his", "", messages=_talk("t", past, *said))
     await conversation_db.ui("hers", "", owner=OTHER, messages=_talk(
-        "h", past, "我不敢吃蝦子的頭", "好"))
+        "h", past, "鯨魚標本是祕密", "好"))
     await conversation_db.ui("elsewhere", "", identity=AgentIdentity(agent_id="ScopeB"),
-                             messages=_talk("e", past, "我戒了蝦子", "好"))
-    await conversation_db.ui("letter", "", messages=tree_of(
-        node("l1", "user", "幫我看這封信", past, attachment={"text": "我對蝦子和螃蟹都過敏"})))
-    await conversation_db.execute(*sent("limit", "l0", ME, SHRIMP))
-    await conversation_db.execute(*sent("then", "t0", ME, "我答應小滿週末煮蝦子給牠吃"))
-    block, notice = await say_and_see("昨天說的蝦子料理，今晚來煮吧")
-    assert "] 我對蝦子過敏⏎吃了會喘" in block
-    for one in ("蝦子的頭", "戒了", "螃蟹"):
-        assert one not in block, one
-    assert notice["params"]["count"] == 2
+                             messages=_talk("e", past, "鯨魚標本在別處", "好"))
+    await conversation_db.execute(*sent("his", "t0", ME, said[0]))
+    block, notice = await say_and_see("昨天說的鯨魚標本在哪")
+    assert "祕密" not in block
+    assert "別處" not in block
+    then = _parts(block)[1]
+    assert REF.search(then)
+    assert "| 不確定誰說的 | #" in block
+    assert notice["params"]["count"] == len(REF.findall(block))
 
 
-async def test_a_day_whose_words_are_gone_is_listed_even_with_a_limit(conversation_db):
-    """那天對到的那則剛被刪掉：剩下的只有別天的限制，不算那段時間有對到，照樣列那一天."""
-    await _allergic_and_yesterday(conversation_db, "蝦子湯好喝", "好", "修了廚房水龍頭", "好")
+async def test_a_day_whose_words_are_gone_is_listed(conversation_db):
+    """那天對到的那則剛被刪掉：不算那段時間有對到，照樣列那一天；不說沒有對到，因為剛才還有."""
+    await conversation_db.ui("then", "", messages=_talk(
+        "t", YESTERDAY + 9 * HOUR, "蝦子湯好喝", "好", "修了廚房水龍頭", "好"))
     await say("你好")
     kept = _talk("t", YESTERDAY + 9 * HOUR, "", "好", "修了廚房水龍頭", "好")
     await conversation_db.execute(
         "UPDATE user_sessions SET messages = ? WHERE id = 'then'", (json.dumps(kept),))
     block = await say("昨天說的蝦子湯在哪", wait=False)
     assert "：修了廚房水龍頭" in block
-    assert "] 我對蝦子過敏⏎吃了會喘" in block
-
-
-def _slow(monkeypatch, which):
-    """``which(ask, during, elsewhere)`` 的那一次查詢一直查不完."""
-    real = recall_service.RecallIndex.look
-
-    async def look(self, ask, shown, now, first, during, *, elsewhere):
-        if which(ask, during, elsewhere):
-            await asyncio.sleep(60)
-        return await real(self, ask, shown, now, first, during, elsewhere=elsewhere)
-
-    monkeypatch.setattr(recall_service.RecallIndex, "look", look)
-    monkeypatch.setattr(recall_service, "RECALL_SECONDS", 2)
-
-
-async def test_the_list_stays_when_the_rest_takes_too_long(conversation_db, monkeypatch, caplog):
-    """列好那段時間以後，不限日子再找一次來不及：只少那一塊；沒找完，不說沒有."""
-    await _allergic_and_yesterday(conversation_db, "修水龍頭", "好")
-    await say("你好")
-    _slow(monkeypatch, lambda ask, during, _: ask.asking and during == recall_service.ANY_TIME)
-    monkeypatch.setattr(recall_service, "LAST_MS", 1000)
-    block = await say("昨天說的蝦子大餐，今晚去吃吧", wait=False)
-    assert "：修水龍頭" in block
-    assert "] 我對蝦子過敏⏎吃了會喘" in block
-    assert "Recall left out other days" in caplog.text
-    assert "found nothing" not in await say("昨天說的鯨魚標本在哪", wait=False)
-
-
-@pytest.mark.parametrize("elsewhere", [True, False])
-async def test_a_day_that_takes_too_long_is_like_not_naming_it(
-    conversation_db, monkeypatch, caplog, elsewhere
-):
-    """那一天來不及看：和沒說日子時放的一字不差，過敏也在；沒看到那天，不說那天沒有、也不說沒找到."""
-    await _allergic_and_yesterday(conversation_db, "巷口那家蝦子義大利麵聽說不錯", "好")
-    said, missing = "昨天說的蝦子料理，今晚來煮吧", "上個月我們說的鯨魚標本在哪"
-    with monkeypatch.context() as patch:
-        patch.setattr(recall_service, "asked_about", lambda *_: None)
-        usual = await say_and_see(said)
-    assert "] 我對蝦子過敏⏎吃了會喘" in usual[0]
-    assert await say_and_see(said) != usual
-    assert (await say_and_see(missing, here="then"))[0]  # 來得及時會說
-    _slow(monkeypatch, lambda _ask, during, other: (
-        during != recall_service.ANY_TIME and other is elsewhere))
-    assert await say_and_see(said, wait=False) == usual
-    assert "Recall left out the day he named" in caplog.text
-    assert await say_and_see(missing, here="then", wait=False) == ("", None)
+    assert "蝦子湯" not in block
+    assert NOT_FOUND not in block
 
 
 async def test_only_what_he_may_see(conversation_db, scope_db):
@@ -631,77 +506,50 @@ PUSHED = "小滿把杯子推下桌\n碎了一地"
 
 
 async def test_a_word_from_that_day_together_with_the_rest(conversation_db, no_notes):
-    """問某件事、那段時間對得到：照問以前的事給整段，它記下的、提過幾次也在，不列清單."""
-    await conversation_db.ui("his", "", messages=_talk(
-        "c", YESTERDAY + HOUR, *[PUSHED, "又來了"] * 9))
-    noted = "小滿是他養的三花貓，腎臟不好" + "，每天早晚要餵藥" * 20
-    remember(conversation_db, noted, source("his", "c0", PUSHED), at=TODAY)
+    """問某件事、那段時間對得到：平常那段（它記下的、提過幾次也在）不變，後面給整段原文，不列清單."""
+    await conversation_db.ui("his", "", messages=_talk("c", YESTERDAY + HOUR, *(
+        one for n in range(9) for one in (f"{PUSHED}{n}次", "又來了"))))
+    remember(conversation_db, "小滿是他養的三花貓", source("his", "c0", f"{PUSHED}0次"), at=TODAY)
     block, notice = await say_and_see("昨天說的小滿在哪")
-    assert "> 碎了一地" in block.splitlines()
-    assert "他問的是" not in block
-    assert f"你記下的] {noted}" in block  # 整件，不是一行 120 字
-    assert "以前提過「小滿」9 次" in block
+    first, then = _parts(block)
+    assert "你記下的] 小滿是他養的三花貓" in first
+    assert "以前提過「小滿」9 次" in first
+    assert re.search(r"^> 小滿把杯子推下桌\n> 碎了一地\d次$", then, re.M)
+    assert "段對話" not in then
     assert "day_from" not in notice["params"]
 
 
 async def test_a_word_not_from_that_day_together_with_the_rest(conversation_db, no_notes):
-    """那段時間對不到：清單在前，別天的一則一行，再來是它記下的和提過幾次；灰字那一行照先後."""
+    """那段時間對不到：平常會想起的、它記下的、提過幾次在前，清單接在後面；灰字和下一輪留的那一行兩段都算."""
     await conversation_db.ui("then", "", messages=_talk(
         "t", YESTERDAY + HOUR, "修了廚房水龍頭", "辛苦了"))
     await conversation_db.ui("his", "", messages=_talk(
         "c", YESTERDAY - 60 * 24 * HOUR, *[PUSHED, "又來了"] * 9))
-    noted = "小滿是他養的三花貓" + "，每天早晚要餵藥" * 20
-    remember(conversation_db, noted, source("his", "c0", PUSHED))
+    remember(conversation_db, "小滿是他養的三花貓", source("his", "c0", PUSHED))
     block, notice = await say_and_see("昨天說的小滿在哪")
     places = [block.index(one) for one in (
-        "他問的是", "修了廚房水龍頭", "] 小滿把杯子推下桌⏎碎了一地",
-        "| 你記下的] 小滿是他養的三花貓", "以前提過「小滿」9 次")]
+        "] 小滿把杯子推下桌⏎碎了一地", "| 你記下的] 小滿是他養的三花貓", "以前提過「小滿」9 次",
+        "他問的是", "修了廚房水龍頭")]
     assert places == sorted(places)
-    assert f"| 你記下的] {noted[:120]}…\n" in block  # 清單才是主要的：這裡只給一行 120 字
     assert NO_TALK not in block
     note = notice["params"]["note"]
     assert "：2026/12/26 的對話；2026/10/27 #" in note
     assert note.endswith("；你記下的 2025/10/09；提過「小滿」9 次〕")
-
-
-async def test_the_whole_day_does_not_bring_what_the_soul_noted(conversation_db, no_notes):
-    """問的是整段時間：它記下的、不像限制的不放，也不說提過幾次；那天沒有就只說沒有."""
-    await conversation_db.ui("his", "", messages=_talk(
-        "c", YESTERDAY - 60 * 24 * HOUR, *["小滿把杯子推下桌", "又來了"] * 9))
-    remember(conversation_db, "小滿是他養的三花貓", source("his", "c0", "小滿把杯子推下桌"))
-    block, notice = await say_and_see("昨天我們聊了什麼，有聊到小滿嗎", here="his")
-    assert NO_TALK in block
-    assert "小滿" not in block
-    assert notice is None
-
-
-async def test_the_whole_day_still_brings_his_limits(conversation_db, no_notes):
-    """問的是整段時間，後面多說一句晚餐：清單照列，他說過的限制和靈魂記下的限制也在；別的都不帶."""
-    await _allergic_and_yesterday(conversation_db, "修了廚房水龍頭", "好")
-    remember(conversation_db, "他答應過醫生不再吃蝦子", source("limit", "l0", SHRIMP))
-    remember(conversation_db, "他喜歡看蝦子的影片", source("limit", "l0", SHRIMP))
-    block, notice = await say_and_see("昨天我們聊了什麼？晚餐想煮蝦子炒飯")
-    assert "：修了廚房水龍頭" in block
-    assert "| 對話「看診」 | 他送的訊息 | #" in block
-    assert "] 我對蝦子過敏⏎吃了會喘" in block
-    assert "你記下的] 他答應過醫生不再吃蝦子" in block
-    for other in ("食譜", "影片", "以前提過"):
-        assert other not in block, other
-    assert notice["params"]["count"] == 1
+    assert notice["text"] == "💭 想起了 1 則以前說過的話，翻了 2026/12/26 的對話"
 
 
 async def test_nothing_that_day_but_something_on_another_day(conversation_db):
-    """那段時間沒有對話、別天有：兩件都說；別天的只有一行。都沒有時只說那段時間沒有."""
+    """那段時間沒有對話、別天有：平常會想起的照放，再說那段時間沒有；都沒有時兩句都說，也不矛盾."""
     await conversation_db.ui("a", "", messages=_talk(
         "a", YESTERDAY - 72 * HOUR, "鯨魚標本室漏水了\n地板都濕了", "我去看看"))
     block, notice = await say_and_see("昨天我們說的鯨魚標本室在哪", here="a")
-    assert NO_TALK in block
-    assert "] 鯨魚標本室漏水了⏎地板都濕了" in block
+    first, then = _parts(block)
+    assert "] 鯨魚標本室漏水了⏎地板都濕了" in first
+    assert NO_TALK in then
     assert notice["params"]["count"] == 1
     assert "的對話；" not in notice["params"]["note"]  # 沒有列出哪一段時間
-    block, notice = await say_and_see("昨天我們說的蕎麥麵店在哪", here="a")
-    assert NO_TALK in block
-    assert "found nothing" not in block
+    block, notice = await say_and_see("你還記得昨天我們說的蕎麥麵店嗎", here="a")
+    assert block.index("for this message and found nothing") < block.index(NO_TALK)
     assert notice is None
 
 

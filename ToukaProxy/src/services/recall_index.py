@@ -56,7 +56,7 @@ _SEEN = "SELECT term, doc FROM vocab WHERE term IN (SELECT value FROM json_each(
 _POOL = (
     "SELECT p.session_id, p.node_id, p.at, p.who, p.body, p.recalled FROM words "
     "JOIN piece p ON p.id = words.rowid WHERE words MATCH ? AND p.node_id != ? "
-    "AND (p.at BETWEEN ? AND ?) = ? ORDER BY bm25(words) LIMIT ?"
+    "AND p.at BETWEEN ? AND ? ORDER BY bm25(words) LIMIT ?"
 )
 # 那段時間的每段對話：（對話, 幾則, 第一則, 最後一則）；有那些字的先，再來是話多的
 _TALKS_THEN = (
@@ -215,14 +215,13 @@ class RecallIndex:
 
     async def look(
         self, ask: recall_select.Ask, shown: Callable[[str], bool], now: str = "",
-        first: Collection[str] = (), during: tuple[int, int] = ANY_TIME, *, elsewhere: bool = False,
+        first: Collection[str] = (), during: tuple[int, int] = ANY_TIME,
     ) -> tuple[recall_select.Found, bool]:
         """查每個詞出現在幾塊、取候選，挑選在工作執行緒裡做；還在建就用已經建好的部分.
 
-        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。``during``：只找這段時間；
-        ``elsewhere``：反過來，只找這段時間以外（時間不明的也算）、他說過的限制。另外回「真的一則都沒
-        對到」：對到、只是和他這句或這次的內容一樣而不放的不算，不然靈魂會跟他說「你沒說過」；開始找的
-        時候還沒全部讀完的也不算，找的途中才讀完的這一次看不到。
+        ``now`` 是他正在說的這一則：送來之前就存了，不算「以前」。``during``：只找這段時間。另外回
+        「真的一則都沒對到」：對到、只是和他這句或這次的內容一樣而不放的不算，不然靈魂會跟他說「你沒
+        說過」；開始找的時候還沒全部讀完的也不算，找的途中才讀完的這一次看不到。
         """
         if self._db is None:
             return recall_select.Found(), False
@@ -236,8 +235,8 @@ class RecallIndex:
         pool = [
             recall_select.Piece(
                 (row[0], row[1]), row[2], row[3] == HIM, row[4], bool(row[5]), row[3])
-            for query, most in recall_select.match_queries(weights)[elsewhere:]
-            for row in await self._all(_POOL, query, now, *during, not elsewhere, most)
+            for query, most in recall_select.match_queries(weights)
+            for row in await self._all(_POOL, query, now, *during, most)
         ]
         found = await asyncio.to_thread(recall_select.choose, ask, weights, pool, shown)
         if first:  # 這幾段（同一個專案）的先占一半的位子，其他照原本的名次
