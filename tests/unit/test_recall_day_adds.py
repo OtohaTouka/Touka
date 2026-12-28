@@ -47,6 +47,8 @@ THEN = {  # 昨天說的
     "many": DISHES,
     "many limits": tuple(f"我再也不去第{n}家吃蝦子料理了" for n in range(5)),
     "the same words": (ALLERGY, "小滿好可愛", *DISHES[2:]),
+    "long ones": tuple(  # 前面放不下整則
+        f"{one}。{'那天走了很遠的路，' * 14}店在河堤路" for one in (PROMISE, *DISHES[:2])),
 }
 CHAT = (  # 別天的閒聊
     "蝦子料理的食譜存起來了", "公司午餐有蝦子料理", "電視在教蝦子料理", "超市蝦子特價",
@@ -75,6 +77,18 @@ def _inside(block):
     return block.removeprefix("\n\n<recalled>\n").removesuffix("\n</recalled>")
 
 
+def _texts(part):
+    """哪一則（編號）放了哪些字；換行都寫成「⏎」."""
+    out, ref = {}, None
+    for row in part.splitlines():
+        if found := REF.search(row):
+            ref = found[1]
+            out[ref] = row[found.end():].strip()
+        elif ref and row.startswith("> "):
+            out[ref] += "⏎" * bool(out[ref]) + row[2:]
+    return out
+
+
 def _wrong(usual, named):
     """說了日子以後哪裡不對；都對回 None."""
     (before, told), (after, note) = usual, named
@@ -83,12 +97,16 @@ def _wrong(usual, named):
         first = recall_service._INTRO
     if first and whole != first and not whole.startswith(f"{first}\n"):
         return "changed what usually comes"
-    refs, more = REF.findall(whole), REF.findall(whole.removeprefix(first))
-    if len(refs) != len({*refs}) or len(more) > 4 or note and recall_service._NOTHING in whole:
+    refs, more = REF.findall(first), REF.findall(whole.removeprefix(first))
+    if len(more) != len({*more}) or len(more) > 4 or note and recall_service._NOTHING in whole:
         return "the second part is wrong"
+    front, back = _texts(first), _texts(whole.removeprefix(first))
+    for ref in front.keys() & back.keys():  # 前面縮短過的才可以再放，而且要放得比較多
+        if "…" not in front[ref] or len(back[ref]) <= len(front[ref]):
+            return "the same message twice"
     params = note["params"] if note else {"count": 0}
     listed = [params[f"ref_{n + 1}"] for n in range(params["count"])]
-    if listed != refs:
+    if listed != [*dict.fromkeys(refs + more)]:
         return "the notice lists something else"
     kept = {key: value for key, value in told["params"].items()
             if key not in ("count", "note")} if told else {}
@@ -129,7 +147,7 @@ async def test_naming_a_day_only_adds(conversation_db, scope_db, monkeypatch, ca
         (SimpleNamespace(role="user", content=one + ask),)
         for one in (ALLERGY, *THEN[case][:1]) for ask in ("", "嗎？"))]
     number = itertools.count([*THEN].index(case) * 4 + shared * 2 + noted)
-    wrong, had, added, chatted = [], 0, 0, 0
+    wrong, had, added, chatted, again = [], 0, 0, 0, 0
     for many in (0, 4, 8):
         for n in range(chatted, many):
             await conversation_db.ui(f"chat{n}", "", messages=_talk(
@@ -146,10 +164,12 @@ async def test_naming_a_day_only_adds(conversation_db, scope_db, monkeypatch, ca
             usual, named = await _twice(monkeypatch, said, history=history, project=project)
             had += usual[1] is not None
             added += len(named[0]) > len(usual[0])
+            again += len({*REF.findall(named[0])}) < len(REF.findall(named[0]))
             if what := _wrong(usual, named):
                 wrong.append((what, said, many, history, project, usual[0], named[0]))
     assert had > 5  # 平常真的想得起來，才考得到
     assert added > 2 or case == "nothing"
+    assert again or case != "long ones"
     assert not wrong, f"{len(wrong)}: {wrong[0]}"
 
 

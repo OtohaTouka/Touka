@@ -154,12 +154,62 @@ async def test_the_same_line_is_not_put_twice(conversation_db):
     refs = REF.findall(block)
     assert len({*refs}) == len(refs) == notice["params"]["count"]
     assert 1 <= len(REF.findall(then)) <= 4
-    assert "前面放過的不重複。" in then
+    assert "前面放過的同一段字不重複" in then
     for text in ("今天我們聊了什麼", "昨天我們聊了什麼，有聊到蝦子料理嗎"):  # 清單也不重複抽
         first, then = _parts(await say(text))
         kept = {row.split("] ", 1)[1] for row in first.splitlines() if REF.search(row)}
         assert not kept & {row.split("：", 1)[-1] for row in then.splitlines()}, text
     assert kept  # 前面真的有放過的
+
+
+FAR = "，".join(f"第{n}站的風景也很好" for n in range(14))  # 超過一行的長度，和問的事無關
+
+
+async def test_a_message_cut_short_in_front_comes_in_full(conversation_db):
+    """前面只放得下他問的那一則的一小段：後面照放整段，還是算同一則；前面已經放整段的，不再放一次."""
+    long = f"昨晚那家蕎麥麵店很好吃，{FAR}。\n店在河堤路三段十二巷，只收現金"
+    await conversation_db.ui("then", "", messages=_talk("t", YESTERDAY + 9 * HOUR, long, "好"))
+    block, notice = await say_and_see("昨天說的那家蕎麥麵店，今晚去吧")
+    first, then = _parts(block)
+    assert "昨晚那家蕎麥麵店" in first
+    assert "河堤路" not in first
+    assert f"\n> 昨晚那家蕎麥麵店很好吃，{FAR}。\n> 店在河堤路三段十二巷，只收現金\n" in then
+    assert "編號和前面相同的是同一則" in then
+    (code,) = REF.findall(first)
+    assert REF.findall(then) == [code]
+    assert notice["params"]["count"] == 1
+    assert notice["params"]["note"].count(f"#{code}") == 1
+    assert notice["text"] == "💭 想起了 1 則以前說過的話"
+    block, notice = await say_and_see("昨天說過的蕎麥麵店在哪")  # 問以前的事：前面就是整段
+    assert block.count("河堤路") == 1
+    assert "他問的是" not in block
+    assert notice["params"]["count"] == 1
+
+
+async def test_a_very_long_message_is_put_again_only_for_another_part_of_it(conversation_db):
+    """長到整段也放不下：前面放的是別的一段，後面才放他問的那一段；前後會一模一樣的不再放."""
+    long = f"11/15 的行程出來了。{FAR * 5}。最後去看鯨魚，在河堤路三段"
+    await conversation_db.ui("then", "", messages=_talk(
+        "t", taipei_day_start("2026-11-15") * 1000 + 9 * HOUR, long, "好"))
+    first, then = _parts(await say("11/15 說過的鯨魚在哪"))
+    assert "11/15 的行程出來了" in first
+    assert "河堤路" not in first
+    assert "最後去看鯨魚，在河堤路三段" in then
+    assert REF.findall(first) == REF.findall(then) != []
+    block = await say("上個月說過的鯨魚在哪")
+    assert block.count("最後去看鯨魚，在河堤路三段") == 1
+    assert "他問的是" not in block
+
+
+async def test_the_messages_from_that_day_are_in_the_order_he_said_them(conversation_db):
+    """前面照像不像排，後面那幾則照說的先後，靈魂才看得懂當時怎麼聊的."""
+    await conversation_db.ui("then", "", messages=_talk("t", YESTERDAY + 9 * HOUR, *(
+        f"{one}。{FAR}" for one in (
+            "蕎麥麵店換了招牌", "蕎麥麵店可以訂位", "蕎麥麵店可以訂位，後面有停車場"))))
+    parts = _parts(await say("昨天說的蕎麥麵店，訂位跟停車場都有，今晚去吧"))
+    first, then = ([row[1:17] for row in part.splitlines() if REF.search(row)] for part in parts)
+    assert first != sorted(first)
+    assert then == ["2026-12-26 09:00", "2026-12-26 09:01", "2026-12-26 09:02"]
 
 
 async def test_all_eight_and_both_notes(conversation_db, no_notes):
@@ -198,7 +248,7 @@ async def test_the_whole_day_even_with_more_to_say(conversation_db):
         for one in ("鯨魚標本", "房間要整理", "羽球"):  # 前面放過的不再抽
             assert (one in first) + (one in then) == 1, (more, one)
         assert "成本" not in then
-        assert ("前面放過的不重複。" in then) is bool(REF.search(first)), more
+        assert ("前面放過的同一則不重複。" in then) is bool(REF.search(first)), more
 
 
 async def test_what_the_soul_said_that_day(conversation_db):
