@@ -6,7 +6,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { MessagePatch } from '@/lib/message_patch';
-import { buildUserTurnTree } from '@/lib/stream_tree';
+import { buildUserTurnTree, editNodeContent } from '@/lib/stream_tree';
 import { migrateFlatToTree } from '@/lib/tree_history';
 import type { MessageNode, TreeHistory } from '@/lib/tree_history';
 import type { Session } from '@/lib/types';
@@ -89,6 +89,23 @@ describe('存檔只送有變的（ADR-0387）', () => {
     await act(async () => { await hook.current.updateSession('s1', current => ({ ...current, title: 'new' })); });
     expect(posts()[0]).toMatchObject({ title: 'new', message_patch: { put: {}, links: {}, removed: [], currentId: 'a1' } });
     expect(server.stored.title).toBe('new');
+  });
+
+  it('改過的回覆：原本寫的存得進去；沒走完、沒送達的那些欄位之後沒再送也還在；改回原樣就拿掉', async () => {
+    Object.assign(tree().messages.a1, { generationStopped: true, interjections: [
+      { id: 'i1', text: '快一點', urgent: false, status: 'undelivered', step: null, created_at: 1 }] }); // 後端補回來的那一則
+    const kept = structuredClone(tree().messages.a1);
+    const hook = await mount();
+    const edit = (text: string) => act(async () => { await hook.current.updateSession('s1', current =>
+      ({ ...current, messages: editNodeContent(current.messages as TreeHistory, 'a1', text) })); });
+    await edit('改過的');
+    expect(Object.keys(posts()[0].message_patch!.put!)).toEqual(['a1']);
+    await act(async () => { await hook.current.updateSession('s1', say('u2', 'a1')); });
+    expect(posts()[1].message_patch!.put).toEqual({ u2: node('u2', 'a1') });
+    expect(tree().messages.a1).toEqual({ ...kept, childrenIds: ['u2'], content: '改過的', replacedContent: 'a1' });
+    await edit('a1');
+    expect(tree().messages.a1).toEqual({ ...kept, childrenIds: ['u2'] });
+    expect(tree()).toEqual(hook.current.getSession('s1')!.messages);
   });
 
   it('接不上，或伺服器是不認得它的舊版（422）：同一個版本改送整棵，只多送一次', async () => {

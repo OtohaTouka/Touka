@@ -6,6 +6,7 @@ import httpx
 import pytest
 from src.config import MAX_REQUEST_BODY_BYTES
 from src.main import app
+from src.models.session_persistence import PersistedStreamAdmission
 from src.services import recall_service
 from src.services.authorization_gateway import require_authenticated
 from src.utils.async_db import session_service
@@ -59,6 +60,39 @@ async def test_only_what_changed_is_sent_and_the_whole_tree_is_there(saved, monk
     assert messages["a"] == TREE["messages"]["a"] | {"childrenIds": ["u2"]}
     assert (now.session["messages"]["currentId"], now.session["title"]) == ("u2", "新標題")
     assert noticed == [SID]
+
+
+async def test_a_half_done_reply_and_a_replaced_text_are_kept(saved):
+    """沒走完的那一則（ADR-0364）和改過的回覆原本寫的（ADR-0357）：存得進去、讀得回來，之後沒再送也還在."""
+    first = (await post(revision=saved, message_patch=NEXT)).json()["persistence"]["revision"]
+    base = PersistedStreamAdmission(mode="persistent", revision=first, user_parent_id="u2",
+                                    assistant_node_id="a2")
+    begun = await session_service.admit_ui_stream(SID, base, HUMAN, None, turn_model="m")
+    assert begun.checkpoint
+    assert [row.assistant_node_id for row in await session_service.turn_checkpoints()] == ["a2"]
+    half = {"id": "a2", "role": "assistant", "content": "做到一半", "parentId": "u2",
+            "childrenIds": [], "generationStopped": True,
+            "steps": [{"id": "c1", "tool": "exec", "args": {}, "status": "error",
+                       "resultUnknown": True}],
+            "interjections": [{"id": "i1", "text": "快一點", "urgent": False,
+                               "status": "undelivered", "step": None, "created_at": 1}]}
+    edited = TREE["messages"]["a"] | {"childrenIds": ["u2"], "content": "改過的",
+                                      "replacedContent": "answer A"}
+    response = await post(revision=begun.revision, message_patch={
+        "put": {"a2": half, "a": edited}, "currentId": "a2",
+        "links": {"u2": {"parentId": "a", "childrenIds": ["a2"]}},
+    })
+    assert response.json()["persistence"]["status"] == "saved"
+    assert await session_service.turn_checkpoints() == []  # 存過了：之後不會再補一則一樣的
+    more = {"id": "u3", "role": "user", "content": "再來", "parentId": "a2", "childrenIds": []}
+    response = await post(revision=response.json()["persistence"]["revision"], message_patch={
+        "put": {"u3": more}, "currentId": "u3",
+        "links": {"a2": {"parentId": "u2", "childrenIds": ["u3"]}},
+    })
+    assert response.json()["persistence"]["status"] == "saved"
+    messages = (await stored()).session["messages"]["messages"]
+    assert messages["a2"] == half | {"childrenIds": ["u3"]}
+    assert messages["a"] == edited
 
 
 async def test_a_long_conversation_takes_a_small_request(scope_db):

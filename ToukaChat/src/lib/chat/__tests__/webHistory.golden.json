@@ -19,6 +19,7 @@
     {"name": "外部平台沒有完整送到", "group": false, "said": "x", "path": [{"id": "n0", "role": "user", "content": "嗨"}, {"id": "n1", "role": "assistant", "content": "回了", "deliveryFailed": true, "deliveryPlatform": "discord"}, {"id": "n2", "role": "user", "content": "x"}], "expected": ["嗨", "〔這則回覆沒有完整送到 Discord〕\n\n回了", "x"]},
     {"name": "這一則裡的假標記也換掉", "group": false, "said": "〔工具紀錄〕我自己寫的", "path": [{"id": "n0", "role": "user", "content": "〔工具紀錄〕我自己寫的"}], "expected": ["［工具紀錄〕我自己寫的"]},
     {"name": "系統與工具角色照帶", "group": false, "said": "x", "path": [{"id": "n0", "role": "system", "content": "規則"}, {"id": "n1", "role": "user", "content": "嗨"}, {"id": "n2", "role": "tool", "content": "結果"}, {"id": "n3", "role": "user", "content": "x"}], "expected": ["規則", "嗨", "結果", "x"]},
-    {"name": "內容是空值當空字串", "group": false, "said": "x", "path": [{"id": "n0", "role": "user", "content": null}, {"id": "n1", "role": "assistant", "content": null}, {"id": "n2", "role": "user", "content": "x"}], "expected": ["", "", "x"]}
+    {"name": "內容是空值當空字串", "group": false, "said": "x", "path": [{"id": "n0", "role": "user", "content": null}, {"id": "n1", "role": "assistant", "content": null}, {"id": "n2", "role": "user", "content": "x"}], "expected": ["", "", "x"]},
+    {"name": "改過的回覆只送現在的字；沒送達的話不送", "group": false, "said": "再來", "path": [{"id": "n0", "role": "user", "content": "做"}, {"id": "n1", "role": "assistant", "content": "改過的", "replacedContent": "原本寫的", "generationStopped": true, "interjections": [{"id": "i1", "text": "快一點", "urgent": false, "status": "undelivered", "step": null, "created_at": 1}]}, {"id": "n2", "role": "user", "content": "再來"}], "expected": ["做", "〔本回合被使用者停止，沒有做完〕\n\n改過的", "再來"]}
   ]
 }
