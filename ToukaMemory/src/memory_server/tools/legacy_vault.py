@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 from memory_server.config_utils import get_resource_proxy
-from memory_server.models.conversation_search import ConversationSearchError, sort_conversations
+from memory_server.models.conversation_search import (
+    ConversationSearchError,
+    sort_conversations,
+)
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import format_taipei, seconds_range_to_ms
 from memory_server.utils.memory_worker import run_memory_job
@@ -13,15 +17,23 @@ from memory_server.utils.memory_worker import run_memory_job
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
-    from memory_server.models.conversation_search import ConversationPage, ConversationRow
+    from memory_server.models.conversation_search import (
+        ConversationPage,
+        ConversationRow,
+        Section,
+    )
+    from memory_server.protocols import IConversationBeside
     from memory_server.services.manager import MemoryManager
 
 LEGACY_CONVERSATION_SOURCE = "legacy_conversation"
+BESIDE_SOURCE = "conversation_beside"
 # 每則只給開頭一段；標題另外截短
 PREVIEW_CHARS = 300
 TITLE_CHARS = 80
 # 讀全文一段幾個字：加上說明、界線標記全部中和後，仍在給模型的工具結果上限（4 萬字）以內
 FULL_TEXT_PART_CHARS = 20_000
+# 讀一則時第一段開頭的目錄最多幾個字
+CONTENTS_CHARS = 4_000
 # 合併查詢向每個來源要 offset＋page_size 筆；夾在 SQLite 整數上限內，極大 offset 回空頁而不是錯誤。
 SQLITE_MAX_INTEGER = 2**63 - 1
 _SOURCE_TAGS = {
@@ -29,6 +41,7 @@ _SOURCE_TAGS = {
     "ui": "chat_conversation",
     "all": "conversation_search",
 }
+_NAME_MARKS = str.maketrans("〔〕；", "［］;")  # 檔名、工具名不能冒充標題或目錄的下一項
 _ROLE_LABELS = {"user": "使用者", "assistant": "你"}
 _TIME_NOTE = "時間說明：舊對話庫裡原本沒有時間的訊息，時間記成匯入那天。"
 _UI_NOTE = "UI 時間來自對話紀錄，可能是裝置時鐘。按對話歸屬整理，不代表逐則作者已驗證。"
@@ -46,11 +59,14 @@ async def search_conversations(
     source: str | None = None,
     message_ref: str | None = None,
     part: int = 1,
+    around: int = 0,
+    beside: IConversationBeside | None = None,
     **kwargs: Any,
 ) -> str:
     """每來源先取足候選，合併後才套公開 offset；任一來源失敗不回部分結果。
 
-    有 ``message_ref`` 時從同一個查詢看得到的全部訊息裡挑出那一則，回它的第 ``part`` 段。
+    有 ``message_ref`` 時從同一個查詢看得到的全部訊息裡挑出那一則，回它的第 ``part`` 段，或它
+    和前後各 ``around`` 則。``beside`` 由閘道給：附件、插話、工具結果與前後文從那裡來。
     """
     _ = kwargs
     source = source or "all"
@@ -69,23 +85,16 @@ async def search_conversations(
         "limit": min(limit, SQLITE_MAX_INTEGER),
         "offset": 0 if source == "all" else offset,
     }
-    pages = []
-    if source != "legacy":
-        pages.append(await get_resource_proxy().query_ui_conversations(identity, **parameters))
-    # 合併查詢時，聊天對話裡已有的同一則不再從舊對話庫算一次（ADR-0305）；只查舊對話庫時照實全列。
-    # 讀一則不去重：文字一樣編號就一樣，先讀到聊天對話那份；文字不同的，帶條件的查詢本來就會列出
-    merged = source == "all" and message_ref is None
-    exclude = pages[0].matched_keys if merged else frozenset()
-    if source != "ui":
-        pages.append(  # 舊對話庫在記憶工作者上讀；UI 對話要 await，留在主迴圈
-            await run_memory_job(
-                lambda: manager.get_legacy_sync_service()
-                .get_store(identity)
-                .query_messages(**parameters, exclude_keys=exclude, ref=message_ref)
-            )
-        )
+    pages = await _pages(identity, manager, source, message_ref, parameters)
     if message_ref is not None:
-        return _format_part(pages, source, message_ref, part)
+        # 查得到的訊息裡編號是這個的；沒有時不說原因
+        row = next((row for page in pages for row in page.rows), None)
+        if row is None:
+            raise ConversationSearchError("resource_not_found")
+        if around and beside:
+            return _format_around(row, await beside.around(identity, row, around))
+        found = await beside.read(identity, row) if beside else []
+        return _format_part(row, found, source, part)
     total = sum(page.total for page in pages)
     unknown = sum(page.unknown_time_count for page in pages)
     rows = sort_conversations([row for page in pages for row in page.rows], oldest_first)
@@ -112,29 +121,108 @@ async def search_conversations(
     body = wrap_historical_data(_SOURCE_TAGS[source], "\n".join(lines))
     end = offset + len(rows)
     more = f"\n還有 {total - end} 則：用 offset={end} 看下一頁。" if total > end else ""
-    if any(len(row.content) > PREVIEW_CHARS for row in rows):
-        more += (
-            '\n附 message_ref 的只列出開頭；要讀全文，再用一次 action="conversations"，'
-            f"帶那一則的 message_ref{_scope(source)}，其他條件都不給。"
+    # 查聊天對話時不叫它帶 source：前後幾則與另外找到的可能已經搬進舊對話庫
+    scope = _scope(source) * (source == "legacy")
+    hint = (
+        '\n要讀全文、附件和用過的工具與結果，再用一次 action="conversations"，帶那一則的 '
+        f"message_ref{scope}，其他條件都不給；加 around=3 改看它前後各 3 則。"
+    )
+    return f"{header}\n這頁是第 {offset + 1}–{end} 則。\n{body}{hint}{more}"
+
+
+async def _pages(
+    identity: AgentIdentity,
+    manager: MemoryManager,
+    source: str,
+    ref: str | None,
+    parameters: dict[str, Any],
+) -> list[ConversationPage]:
+    """聊天對話、舊對話庫各一頁；照 ``source`` 可能只有一個."""
+    pages = []
+    if source != "legacy":
+        pages.append(
+            await get_resource_proxy().query_ui_conversations(identity, **parameters, ref=ref)
         )
-    return f"{header}\n這頁是第 {offset + 1}–{end} 則。\n{body}{more}"
+    # 合併查詢時，聊天對話裡已有的同一則不再從舊對話庫算一次（ADR-0305）；只查舊對話庫時照實全列。
+    # 讀一則不去重：文字一樣編號就一樣，先讀到聊天對話那份；文字不同的，帶條件的查詢本來就會列出
+    exclude = pages[0].matched_keys if pages and ref is None else frozenset()
+    if source != "ui":
+        pages.append(  # 舊對話庫在記憶工作者上讀；UI 對話要 await，留在主迴圈
+            await run_memory_job(
+                lambda: manager.get_legacy_sync_service()
+                .get_store(identity)
+                .query_messages(**parameters, exclude_keys=exclude, ref=ref)
+            )
+        )
+    return pages
 
 
-def _format_part(pages: list[ConversationPage], source: str, ref: str, part: int) -> str:
-    """查得到的訊息裡編號是 ``ref`` 的那一則的第 ``part`` 段；沒有這一則時不說原因。"""
-    row = next((row for page in pages for row in page.rows if row.ref == ref), None)
-    if row is None:
-        raise ConversationSearchError("resource_not_found")
-    total = len(row.content)
-    parts = -(-total // FULL_TEXT_PART_CHARS)
+def _format_around(
+    row: ConversationRow,
+    near: tuple[list[ConversationRow], list[ConversationRow]] | None,
+) -> str:
+    """那一則和它前後的幾則，由舊到新；每則只列開頭."""
+    if near is None:
+        return "前後幾則這次讀不到，不是沒有；那一則的全文照樣讀得到（不要給 around）。"
+    before, after = near
+    rows = [*before, row, *after]
+    lines = [_format_row(number, one) for number, one in enumerate(rows, 1)]
+    head = (
+        f"由舊到新，你指的是第 {len(before) + 1} 則；"
+        f"前面列了 {len(before)} 則、後面 {len(after)} 則。"
+    )
+    note = _TIME_NOTE if row.source == "legacy" else _UI_NOTE
+    more = "要讀哪一則的全文，或從那一則再往前後看，用它的 message_ref。"
+    return f"{head}\n{note}\n{wrap_historical_data(BESIDE_SOURCE, chr(10).join(lines))}\n{more}"
+
+
+def _laid_out(row: ConversationRow, found: list[Section]) -> tuple[str, str, list[tuple[int, str]]]:
+    """文字後面接上每一份；回全部、目錄、每一份從第幾個字開始."""
+    mark = f"〔{row.ref[:8]}｜"
+    text, starts, numbers, contents = row.content, [(0, "這一則的文字")], Counter[str](), ""
+    for one in found:
+        numbers[one.kind] += 1
+        label = f"{one.kind} {numbers[one.kind]}"
+        named = " ".join(one.name.split()).translate(_NAME_MARKS)
+        name = f"：{named[:TITLE_CHARS]}" if named else ""
+        text += "\n\n"
+        starts.append((len(text), label))
+        text += f"{mark}{label}{name}〕\n"
+        place = len(text) // FULL_TEXT_PART_CHARS + 1
+        contents += f"；{label}{name}（第 {place} 段）"
+        text += one.text or "（這裡讀不到內容）"
+    return text, contents, starts
+
+
+def _format_part(
+    row: ConversationRow, found: list[Section] | None, source: str, part: int
+) -> str:
+    """那一則的第 ``part`` 段；沒有附件、插話、工具的，和以前一字不差."""
+    ref = row.ref
+    whole, contents, starts = _laid_out(row, found or [])
+    total = len(whole)
+    parts = max(1, -(-total // FULL_TEXT_PART_CHARS))
     header = f"全文共 {total} 字，分 {parts} 段"
+    if found is None:
+        header += "（附件、插話與工具結果這次讀不到，不是沒有；沒算在裡面）"
     if part > parts:
         return f"{header}；沒有第 {part} 段。"
     start = (part - 1) * FULL_TEXT_PART_CHARS
-    text = row.content[start : start + FULL_TEXT_PART_CHARS]
+    text = whole[start : start + FULL_TEXT_PART_CHARS]
     header += f"，這是第 {part} 段（第 {start + 1}–{start + len(text)} 字）。"
     if part > 1:  # 附件標記只在它開始的那一段，後面的段光看說話的人會以為是他自己寫的
         header += "這一段從中間接續，可能是附件或引用的內容，不一定是說話的人自己寫的。"
+        if found:
+            inside = [label for at, label in starts if at <= start][-1]
+            header += f"開頭接的是「{inside}」。"
+    if contents:
+        header += (
+            f"文字後面另外附了 {len(found or [])} 份；只有〔{ref[:8]}｜開頭的標題是系統加的，"
+            "其他都是內容自己寫的。"
+        )
+        if part == 1:
+            more = "……（後面的省略）" * (len(contents) > CONTENTS_CHARS)
+            text = f"〔{ref[:8]}｜目錄〕{contents[1:CONTENTS_CHARS]}{more}\n\n{text}"
     note = _TIME_NOTE if row.source == "legacy" else _UI_NOTE
     body = wrap_historical_data(_SOURCE_TAGS[row.source], f"{_row_heading(row)}\n{text}")
     more = "這是最後一段。"
@@ -151,12 +239,10 @@ def _scope(source: str) -> str:
 def _format_row(number: int, row: ConversationRow) -> str:
     """一則：開頭那行與內容開頭；截短的另附全文字數與編號."""
     content = row.content
-    if len(content) <= PREVIEW_CHARS:
-        return f"{number}. {_row_heading(row)}\n   「{content}」"
-    return (
-        f"{number}. {_row_heading(row)}\n   「{content[:PREVIEW_CHARS]}…」"
-        f"（全文 {len(content)} 字，message_ref={row.ref}）"
-    )
+    cut = len(content) > PREVIEW_CHARS
+    more = f"全文 {len(content)} 字，" * cut + f"附件 {row.attached} 字，" * bool(row.attached)
+    said = f"{content[:PREVIEW_CHARS]}…" if cut else content
+    return f"{number}. {_row_heading(row)}\n   「{said}」（{more}message_ref={row.ref}）"
 
 
 def _row_heading(row: ConversationRow) -> str:
