@@ -149,8 +149,11 @@ describe('MessageItem', () => {
     expect(screen.getByText('You')).toBeInTheDocument();
   });
 
-  it('改過的回覆可以點開看原本寫的；沒改過的沒有這一列', () => {
-    const msg = { ...mockHistory.messages['2'], replacedContent: '原本寫的' } as any;
+  it.each([
+    ['沒有工具步驟', undefined],
+    ['有工具步驟', [{ id: 's', tool: 'read', args: {}, status: 'success' }]],
+  ])('改過的回覆可以點開看原本寫的；沒改過的沒有這一列（%s）', (_, steps) => {
+    const msg = { ...mockHistory.messages['2'], replacedContent: '原本寫的', steps } as any;
     const { rerender } = render(<MessageItem {...defaultProps} msg={msg} readOnly />); // 舊家也看得到
     expect(screen.queryByText('原本寫的')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '這則改過，點開看原本寫的' }));

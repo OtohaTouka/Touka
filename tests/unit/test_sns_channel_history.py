@@ -34,6 +34,7 @@ HOUR = 60 * MINUTE
 OPENING = historical_data_open(sch.SNS_CHANNEL_HISTORY_SOURCE)
 ARG_CANARY = "ARG-CANARY-7731"
 RESULT_CANARY = "RESULT-CANARY-9921"
+REPLACED_CANARY = "REPLACED-CANARY-5508"
 
 
 def _tree(*nodes: tuple[str, str, int | None] | dict[str, Any]) -> dict[str, Any]:
@@ -177,13 +178,15 @@ def test_replies_carry_only_the_brief_tool_record():
     }
     history = _history(
         ("user", "幫我查", NOW_MS - 2 * MINUTE),
-        {"role": "assistant", "content": "查好了", "timestamp": NOW_MS - MINUTE, "steps": [step]},
+        {"role": "assistant", "content": "查好了", "timestamp": NOW_MS - MINUTE, "steps": [step],
+         "replacedContent": REPLACED_CANARY},
     )
     reply = history[1]["content"]
     assert TOOL_RECORD_BRIEF_OPEN in reply
     assert "web_fetch 成功" in reply
-    assert ARG_CANARY not in reply
-    assert RESULT_CANARY not in reply
+    assert "查好了" in reply
+    for unseen in (ARG_CANARY, RESULT_CANARY, REPLACED_CANARY):
+        assert unseen not in reply
 
 
 def test_failed_and_undelivered_replies_carry_their_marks():

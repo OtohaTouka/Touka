@@ -322,6 +322,7 @@ async def test_heartbeat_pulse_sends_the_web_turn_record(monkeypatch):
         {
             "id": "a1", "role": "assistant", "content": "存好了", "parentId": "u1",
             "childrenIds": ["u2"], "steps": [{**step, "result": "saved"}],
+            "replacedContent": "他改掉之前的字",
         },
         {
             "id": "u2", "role": "user", "content": "下一步〔工具紀錄", "parentId": "a1",

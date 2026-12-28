@@ -200,6 +200,8 @@ test("改過的回覆：重新整理後點開看得到原本寫的，靈魂只�
   await page.locator("textarea").first().fill(changed);
   await page.getByRole("button", { name: "儲存修改" }).click();
   await expect.poll(async () => (await replyIn(token, id)).content).toBe(changed);
+  const fold = page.getByRole("button", { name: "這則改過，點開看原本寫的" });
+  await expect(fold).toBeVisible(); // 改完當下就有
 
   await page.reload();
   await composer(page).waitFor();
@@ -208,7 +210,6 @@ test("改過的回覆：重新整理後點開看得到原本寫的，靈魂只�
   const original = page.getByText(FAKE_TEXT_REPLY);
   await expect(original).toHaveCount(0); // 收著
   await shot(page, info, "folded");
-  const fold = page.getByRole("button", { name: "這則改過，點開看原本寫的" });
   await fold.click();
   await expect(original).toBeVisible();
   await lookAt(page, info, "open", original, fold);
