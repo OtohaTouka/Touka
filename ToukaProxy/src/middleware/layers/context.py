@@ -42,6 +42,11 @@ COMMANDS_START_HERE = (
     "refused because of its isolation checks, it is refused outright (no approval card, never "
     "run another way); tell the user the reason."
 )
+# 沒人在場的一輪（心跳）不能在專案裡跑指令，換成這句（ADR-0386）
+NOBODY_PRESENT_HERE = (
+    "\nNobody is present in this run, so commands cannot run in this project; the file tools "
+    'still work with scope "project".'
+)
 # 試用時靈魂對使用者說 t1、DONE、看板（2026-12-03）：清單是給模型看的，跟人說進度用一般說法
 MISSION_PLAIN_WORDS_HINT = f"（這份清單是給你看的內部狀態；{PLAIN_PROGRESS_WORDS}）"
 
@@ -79,8 +84,24 @@ async def _project_context(project_id: str, ctx: PipelineContext) -> str:
         return elsewhere
     text = await get_project_context(project_id)
     if text and await _commands_start_in_project(project_id):
-        return text + COMMANDS_START_HERE
+        return text + (NOBODY_PRESENT_HERE if ctx.get("heartbeat_run") else COMMANDS_START_HERE)
     return text
+
+
+async def project_block(project_id: str, ctx: PipelineContext) -> str:
+    """包好的專案說明與專案自己的 AGENTS.md，接在 system 後面用；都沒有回空字串.
+
+    能不能看由呼叫端先核對：聊天端點看請求的人（ADR-0304），心跳看對話主人（ADR-0386）。
+    """
+    # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
+    described = await _project_context(project_id, ctx)
+    project_ctx = neutralize_tags(described or "", ALL_BLOCK_TAGS)
+    rules = await open_project_rules(project_id, ctx)
+    safe_ctx = "\n".join(filter(None, [project_ctx, rules]))
+    if not safe_ctx:
+        return ""
+    logger.info("🚀 Injecting project context for project_id=%s", project_id)
+    return "\n" + wrap_block(PROJECT_CONTEXT, safe_ctx)
 
 
 def inject_anthropic_system(request: Any, ctx_str: str) -> None:
@@ -179,14 +200,8 @@ class ContextLayer(ProxyLayer):
         # 3. 專案上下文注入：只帶聊天端點核對過、請求的人看得到的專案（ADR-0304 2026-11-16 補記）
         project_id = getattr(request, "project_id", None)
         if project_id and ctx.get("project_authorized"):
-            # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
-            described = await _project_context(project_id, ctx)
-            project_ctx = neutralize_tags(described or "", ALL_BLOCK_TAGS)
-            rules = await open_project_rules(project_id, ctx)  # 專案自己的 AGENTS.md
-            safe_ctx = "\n".join(filter(None, [project_ctx, rules]))
-            if safe_ctx:
-                logger.info(f"🚀 Injecting project context for project_id={project_id}")
-                wrapped_ctx = "\n" + wrap_block(PROJECT_CONTEXT, safe_ctx)
+            wrapped_ctx = await project_block(project_id, ctx)
+            if wrapped_ctx:
                 if is_anthropic:
                     self._inject_anthropic_system(request, wrapped_ctx)
                 else:

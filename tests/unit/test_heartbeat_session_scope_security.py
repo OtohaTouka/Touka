@@ -19,6 +19,8 @@ from src.models.session_persistence import IncognitoStreamAdmission, PersistedSt
 from src.routers import heartbeat as hb
 from src.routers.auth import get_auth_service
 from src.services import dispatcher as dispatcher_mod
+from src.services.after_turn import after_turn
+from src.services.chat_trim_wait import closing_saves
 from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
 from src.services.sns_gateway import SNSGatewayService
 from src.services.stream_buffer_service import StreamBufferService
@@ -481,9 +483,10 @@ async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(m
     try:
         before = await raw_row()
         result, tasks = await awaken(A, session_id="chat")
-        assert result["status"] == "skipped" and tasks.tasks == []
-        assert skipped.call_args.args[1] == "busy"
+        assert result["status"] == "deferred" and tasks.tasks == []
+        skipped.assert_not_called()
         assert await raw_row() == before
+        after_turn.reload_all()  # 那一輪之後自己開跑的在 test_heartbeat_deferred
         held.gate.set()
         await settled(buffer, "chat")
         assert terminal_of(buffer, "chat")["persistence"]["status"] == "saved"
@@ -491,6 +494,7 @@ async def test_a_running_reply_is_saved_after_a_heartbeat_wanted_the_same_home(m
         buffer._streams.pop("chat", None)
     stored = json.loads((await raw_row())["messages"])
     assert stored["currentId"] == "reply" and set(stored["messages"]) == {"u", "reply"}
+    closing_saves._waiting.clear()  # 畫面也存好了（剪裁是假的，沒有人替它放掉）
     result, tasks = await awaken(A, session_id="chat")  # 做完之後照常
     assert result["status"] == "accepted" and len(tasks.tasks) == 1
 
@@ -513,7 +517,7 @@ async def test_the_unfinished_entry_goes_when_its_rerun_really_starts(monkeypatc
     monkeypatch.setattr(hb.asyncio, "sleep", AsyncMock())
     monkeypatch.setattr(hb, "record_heartbeat_skipped", Mock())
     buffer = StreamBufferService()
-    monkeypatch.setattr(hb, "stream_buffer_service", buffer)
+    monkeypatch.setattr(hb.home_handover, "stream_buffer_service", buffer)
     if case == "ordinary":  # 一般的心跳不是重跑那一筆
         _result, tasks = await awaken(A, session_id="chat")
     else:
@@ -529,6 +533,7 @@ async def test_the_unfinished_entry_goes_when_its_rerun_really_starts(monkeypatc
     waiting = buffer.pending_request("chat", HUMAN) if case == "busy" else contextlib.nullcontext()
     with waiting:
         await tasks()
+        after_turn.discard("chat", "stopped")  # 剩下的在等；不留給別的測試
     left = runs[1:] if case == "starts" else runs
     assert hb.autonomy_service.get_interrupted_runs() == left
     assert seen == [left] * {"starts": 2, "ordinary": 1}.get(case, 0)
@@ -537,13 +542,13 @@ async def test_the_unfinished_entry_goes_when_its_rerun_really_starts(monkeypatc
 @pytest.mark.parametrize("stage", ["streaming", "waiting"])
 @pytest.mark.parametrize("incognito", [True, False])
 async def test_somebodys_incognito_turn_does_not_hold_a_heartbeat(monkeypatch, stage, incognito):
-    """無痕不存檔，沒有會被移走的基底：填心跳頻道編號的無痕請求不能讓別人的靈魂一直被略過."""
+    """無痕不存檔，沒有會被移走的基底：填心跳頻道編號的無痕請求不能讓別人的靈魂一直等."""
     await seed()
     dispatch = pulse_dependencies(monkeypatch, text_body)
     monkeypatch.setattr(hb, "record_heartbeat_skipped", Mock())
     stranger = AgentIdentity.for_role("stranger", "normal", is_human=True)
     buffer = StreamBufferService()
-    monkeypatch.setattr(hb, "stream_buffer_service", buffer)
+    monkeypatch.setattr(hb.home_handover, "stream_buffer_service", buffer)
     fields = {"mode": "incognito", "user_parent_id": "x", "assistant_node_id": "y"}
     if stage == "streaming":
         await buffer.create("chat", identity=stranger, admission=(
@@ -565,7 +570,7 @@ async def test_somebodys_incognito_turn_does_not_hold_a_heartbeat(monkeypatch, s
         assert "synthetic response" in (await raw_row())["messages"]
         assert again["status"] == "accepted" and len(rerun.tasks) == 1
     else:
-        assert result["status"] == "skipped" and dispatch.await_count == 0
+        assert result["status"] == "deferred" and dispatch.await_count == 0
         assert again.code.name == "SESSION_TURN_RUNNING" and rerun.tasks == []
 
 

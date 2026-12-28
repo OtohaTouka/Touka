@@ -233,7 +233,7 @@ def _heartbeat_prompt_body(text: str) -> str:
     if not text.startswith(HEARTBEAT_INIT_PREFIX):
         return text
     lines = text.split("\n")[1:]
-    if lines and lines[0].strip() == HEARTBEAT_INIT_NOTE:
+    if lines and lines[0].startswith(HEARTBEAT_INIT_NOTE):  # 延後的那次後面多一句（ADR-0386）
         lines = lines[1:]
     return "\n".join(lines).strip()
 

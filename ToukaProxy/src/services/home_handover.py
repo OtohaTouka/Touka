@@ -30,6 +30,7 @@ from memory_server.tools import get_manager
 from memory_server.utils.legacy_time import format_taipei, to_epoch_ms
 
 from src.services import destructive_ops, soul_prelude_merge
+from src.services.after_turn import after_turn
 from src.services.chat_trim_wait import closing_saves
 from src.services.destructive_ops import running_heartbeats
 from src.services.dialogue_summarizer import NOT_SENT_FAILURES, has_dialogue, summarize_dialogue
@@ -236,11 +237,18 @@ def _is_due(work: Work, now: int) -> bool:
     )
 
 
-def conversation_busy(soul: AgentIdentity, session_id: str) -> bool:
-    """這段對話還有回覆、心跳在跑，或收尾保存還在等."""
+def conversation_busy(
+    soul: AgentIdentity, session_id: str, *, incognito: bool = True, own_heartbeat: bool = True
+) -> bool:
+    """這段對話還有回覆、心跳在跑（或正要開始），或收尾保存還在等.
+
+    心跳問的時候無痕的不算（ADR-0372）；自己跑到一半時不算自己（``own_heartbeat=False``）。
+    每一種結束時都要叫 ``after_turn.turn_ended``（ADR-0386）。
+    """
     return (
-        stream_buffer_service.is_busy(session_id)
-        or session_id in running_heartbeats(soul)
+        stream_buffer_service.is_busy(session_id, incognito=incognito)
+        or (own_heartbeat and session_id in running_heartbeats(soul))
+        or after_turn.is_claimed(session_id)
         or closing_saves.is_waiting(session_id)
         or is_replying(session_id)
     )

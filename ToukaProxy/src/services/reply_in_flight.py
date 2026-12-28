@@ -12,6 +12,8 @@ from contextlib import asynccontextmanager, contextmanager
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
+from src.services.after_turn import after_turn
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
 
@@ -37,6 +39,7 @@ def replying(session_id: str | None) -> Iterator[None]:
         _running[session_id] -= 1
         if _running[session_id] <= 0:
             del _running[session_id]
+        after_turn.turn_ended(session_id)
 
 
 @asynccontextmanager

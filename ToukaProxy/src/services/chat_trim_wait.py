@@ -12,6 +12,9 @@ import contextlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from src.services.after_turn import after_turn
+from src.utils.task_utils import spawn_logged
+
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
@@ -70,6 +73,22 @@ class ClosingSaveWaits:
             return not waiter.replaced
         finally:
             self.discard(waiter)
+
+    def hold_failed(
+        self, session_id: str, assistant_node_id: str, requester: AgentIdentity
+    ) -> None:
+        """失敗的那一輪沒有剪裁在等：有心跳在排時才替它等畫面存好（ADR-0386）；送出終態之前叫."""
+        if not after_turn.has_waiting(session_id):
+            return
+        waiter = self.register(session_id, "", assistant_node_id, requester)
+
+        async def hold() -> None:
+            try:
+                await self.wait(waiter)
+            finally:
+                after_turn.turn_ended(session_id)
+
+        spawn_logged(hold(), f"closing_save:{session_id}")
 
     def discard(self, waiter: ClosingSave) -> None:
         """不等了（等完、不用剪或出錯）：還是它在等就拿掉，已被取代就不動新的。"""

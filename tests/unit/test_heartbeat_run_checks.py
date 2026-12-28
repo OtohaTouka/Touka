@@ -26,6 +26,7 @@ from src.models.user import User
 from src.routers import heartbeat
 from src.routers.heartbeat import _execute_single_pulse
 from src.services import continuity_service
+from src.services.after_turn import after_turn
 from src.services.auth_service import AuthService
 from src.services.continuity_service import HeartbeatWake
 from src.services.dispatchers import factory
@@ -125,7 +126,10 @@ def test_a_conversation_with_a_turn_running_is_left_alone(
     monkeypatch: pytest.MonkeyPatch,
     busy: bool,
 ) -> None:
-    """有一輪正在跑：初始提示寫進去會移走它的基底、做過的事存不進去，所以整次略過（ADR-0372）."""
+    """有一輪正在跑：初始提示寫進去會移走它的基底、做過的事存不進去，所以先不寫（ADR-0372）.
+
+    回 ``deferred``，排到那一輪收尾之後，不算略過（ADR-0386）。
+    """
     asked: list[str] = []
 
     def is_busy(session_id: str, *, incognito: bool) -> bool:
@@ -138,14 +142,10 @@ def test_a_conversation_with_a_turn_running_is_left_alone(
     assert resp.status_code == 202, resp.text
     body = resp.json()
     assert asked == [body["session_id"]]
-    assert body["status"] == ("skipped" if busy else "accepted")
+    assert body["status"] == ("deferred" if busy else "accepted")
     assert awaken.append.called is awaken.loop.called is (not busy)
-    if busy:
-        (identity, reason), kwargs = awaken.skipped.call_args
-        assert (identity.agent_id, reason) == ("HbChecks", "busy")
-        assert kwargs == {"session_id": body["session_id"]}
-    else:
-        awaken.skipped.assert_not_called()
+    assert after_turn.has_waiting(body["session_id"]) is busy
+    awaken.skipped.assert_not_called()
 
 
 @pytest.mark.parametrize("where", ["brain", "override"])

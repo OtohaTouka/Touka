@@ -11325,7 +11325,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務。\n\nSOLID-SRP: Service token validation is fully delegated to\nverify_heartbeat_token() via Depends(_svc_token). This body only\nhandles human-owner authorization (守衛 B) and pulse execution.",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0386）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
         "operationId": "awaken_agent_v1_heartbeat_awaken_post",
         "requestBody": {
           "content": {
@@ -11612,7 +11612,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務。\n\nSOLID-SRP: Service token validation is fully delegated to\nverify_heartbeat_token() via Depends(_svc_token). This body only\nhandles human-owner authorization (守衛 B) and pulse execution.",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0386）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
         "operationId": "awaken_agent_heartbeat_awaken_post",
         "requestBody": {
           "content": {
@@ -24586,6 +24586,10 @@
             "type": "integer",
             "title": "Maintenance"
           },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting"
+          },
           "total": {
             "type": "integer",
             "title": "Total"
@@ -24601,6 +24605,7 @@
           "processes",
           "pending_approvals",
           "maintenance",
+          "waiting",
           "total"
         ],
         "title": "ActiveWork",
@@ -28345,9 +28350,15 @@
             "title": "Session Id"
           },
           "pulse_count": {
-            "type": "integer",
-            "title": "Pulse Count",
-            "default": 1
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulse Count"
           }
         },
         "type": "object",

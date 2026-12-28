@@ -10,7 +10,7 @@ import json
 import logging
 import secrets
 import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -18,7 +18,11 @@ if TYPE_CHECKING:
 
     from pydantic import ValidationInfo
 
+    from src.services.after_turn import Claim, WaitingKind
     from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip
+
+    # 一段迴圈怎麼結束：deferred 是讓人先，剩下的在等，這次心跳還沒結束
+    _LoopEnd = HeartbeatEnd | Literal["deferred"]
 
 import httpx
 import jwt
@@ -32,6 +36,7 @@ from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
 from src.config import HEARTBEAT_EXTERNAL_URL, HEARTBEAT_TOKEN
 from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
+from src.middleware.layers.context import inject_openai_system, project_block
 from src.middleware.layers.dev_channel import DevChannelLayer
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
@@ -43,6 +48,7 @@ from src.routers.auth import get_auth_service, get_current_user
 from src.routers.ui_sessions import _can_access_session
 from src.services import destructive_ops, home_handover, recall_service
 from src.services.activity_registry import activity_registry
+from src.services.after_turn import Waiting, after_turn
 from src.services.auth_service import AuthService  # noqa: TC001
 from src.services.authorization_gateway import project_requester, require_admin_authority
 from src.services.auto_reviewer import NO_REVIEW_USAGE, REVIEW_USAGE_CTX
@@ -54,6 +60,7 @@ from src.services.continuity_events import (
     record_heartbeat_started,
 )
 from src.services.continuity_service import (
+    HEARTBEAT_PROJECT,
     HEARTBEAT_TRIGGERS,
     RETRIGGER,
     SCHEDULE_MODES,
@@ -65,16 +72,29 @@ from src.services.dispatcher import dispatch_request
 from src.services.git_turn_changes import turn_files_tracker
 from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
 from src.services.hooks.lifecycle import notify_heartbeat_start, notify_heartbeat_stop
-from src.services.hooks.stopping import request_stopped, stop_baseline, stopped_since_start
+from src.services.hooks.stopping import (
+    STOP_BASELINE_KEY,
+    request_stopped,
+    stop_baseline,
+    stopped_since_start,
+)
 from src.services.identity_router import get_verified_identity
 from src.services.identity_service import identity_service
-from src.services.isolation.policy import owner_refusal
+from src.services.isolation.policy import owner_refusal, usable_project
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
 from src.services.permission_service import permission_service
+from src.services.project_place import PROJECT_ELSEWHERE
+from src.services.project_rules_context import PROJECT_RULES_KEY
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import rhythm_service
-from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_commands
+from src.services.running_commands import (
+    RUNS_FOR_KEY,
+    TURN_MARK_KEY,
+    running_commands,
+    soul_scope,
+    user_scope,
+)
 from src.services.sliding_window_service import sliding_window_service
 from src.services.soul_service import soul_service
 from src.services.stream_buffer_service import stream_buffer_service
@@ -171,13 +191,17 @@ schedule_router = APIRouter(
 )
 
 
-def _human_schedule_bridge(user: User) -> HeartbeatScheduleBridge:
-    identity = AgentIdentity(
+def _human_identity(user: User) -> AgentIdentity:
+    return AgentIdentity(
         agent_id=user.id,
         is_human=True,
         human_role="admin" if user.role == "admin" else "normal",
         owned_agents=user.owned_agents,
     )
+
+
+def _human_schedule_bridge(user: User) -> HeartbeatScheduleBridge:
+    identity = _human_identity(user)
 
     def can_manage(agent_id: str) -> bool:  # noqa: IDENTITY_SSOT
         return resource_manager.is_owner(AgentIdentity(agent_id=agent_id), identity)
@@ -301,7 +325,7 @@ class HeartbeatRetriggerRequest(BaseModel):
 
     agent_id: AgentIdentity  # Identity SSOT
     session_id: str
-    pulse_count: int = 1
+    pulse_count: int | None = None  # 沒帶就跑上次剩下的（ADR-0386）
 
 
 def _resolve_pulse_model(identity: AgentIdentity, model_override: str | None) -> str:
@@ -334,29 +358,151 @@ def _autonomy_limit(identity: AgentIdentity) -> Literal["quota", "budget"] | Non
     return None
 
 
-def _skipped_as_busy(identity: AgentIdentity, session_id: str) -> bool:
-    """這段對話有一輪會存檔的正在跑（或在等）：這次心跳略過，不寫進去，記下原因（ADR-0372）.
+@dataclass
+class _Run:
+    """一次心跳做到哪：中途讓人先時，剩下的帶著它接著數（ADR-0386）."""
 
-    寫進去會移走那一輪的基底，它做過的事就存不進去；一輪現在最久 12 小時。
+    key: str
+    total: int
+    home: bool
+    t0: float
+    started: bool = False  # 已經記過開始
+    done: int = 0
+    turns: int = 0
+    error: object = None
+
+
+def _why_stop(
+    session_id: str, identity: AgentIdentity, run_stop: dict[str, Any], since: int, run: _Run
+) -> _LoopEnd | None:
+    """下一個脈衝開始之前：重置、按過停止、配額或花費用完就結束；有人在用這段對話就讓他先.
+
+    寫進去會移走那一輪的基底，它做過的事就存不進去（ADR-0372）。
     """
-    if not stream_buffer_service.is_busy(session_id, incognito=False):
-        return False
-    logger.info("💓 [Heartbeat] %s skipped: %s has a turn running.", identity.agent_id, session_id)
-    record_heartbeat_skipped(identity, "busy", session_id=session_id)
-    return True
+    if destructive_ops.disturbed(identity, since):
+        logger.info(
+            "🛑 [Heartbeat-BG] %s is being reset or deleted before pulse %d; stopping.",
+            identity.agent_id, run.done + 1,
+        )
+        return "interrupted"
+    if request_stopped(run_stop):
+        logger.info(
+            "🛑 [Heartbeat-BG] Interrupted before pulse %d; stopping remaining pulses.",
+            run.done + 1,
+        )
+        return "interrupted"
+    # ADR-0146：每日自主配額（決策 2：只計無人 pulse）與成本上限閘的
+    # 前置執法點——耗盡即停剩餘 pulses；和入口共用同一組檢查（ADR-0323）。
+    limit = _autonomy_limit(identity)
+    if limit is not None:
+        logger.warning(
+            "⛔ [Heartbeat-BG] %s for %s; skipping remaining pulses (%d/%d done).",
+            _LIMIT_LOG[limit], identity.agent_id, run.done, run.total,
+        )
+        return limit
+    if home_handover.conversation_busy(
+        identity, session_id, incognito=False, own_heartbeat=False
+    ):
+        logger.info(
+            "💓 [Heartbeat-BG] %s has a turn running; pulse %d of %s waits for it.",
+            session_id, run.done + 1, identity.agent_id,
+        )
+        return "deferred"
+    return None
 
 
 async def _run_pulse(
     session_id: str, identity: AgentIdentity, model_override: str | None, ctx: PipelineContext,
-    pulse_slots: int | None, t0: float, *, init_prompt: str,
-) -> tuple[int, int | None]:
-    """跑一個脈衝，回（跑了幾個, 寫了幾則）；對話忙時略過，不扣配額，剩下的脈衝照樣輪到."""
-    if _skipped_as_busy(identity, session_id):
-        return 0, 0
-    turns = await _execute_single_pulse(
-        session_id, identity, model_override, ctx, pulse_slots, t0, init_prompt=init_prompt
+    pulse_slots: int | None, run: _Run, *, init_prompt: str,
+) -> HeartbeatEnd | None:
+    """跑下一個脈衝，記下做到第幾個；沒有可用的模型或模型失敗時回結束的原因."""
+    # P4：背景活動登記（→ /stats background_activity → UI「背景跑中」脈衝 i/N）
+    activity_registry.set_activity(
+        session_id,
+        {
+            "kind": "heartbeat",
+            "current": run.done + 1,
+            "total": run.total,
+            "agent": identity.agent_id,
+        },
     )
-    return 1, turns
+    logger.info("🌈 [Heartbeat-BG] Executing Pulse %d/%d...", run.done + 1, run.total)
+    # ctx 由每個脈衝共用：先清掉上一次留下的模型失敗記號與種類，審查員花費的累計也從零算，
+    # 每個脈衝是一則回覆
+    wake = ctx.get("heartbeat_wake")  # 入口給的被誰叫醒；沒給就是沒有說明
+    wake = wake if isinstance(wake, HeartbeatWake) else HeartbeatWake()
+    ctx["heartbeat_wake"] = replace(wake, pulse=run.done + 1, total=run.total)
+    ctx["model_failed"] = False
+    ctx["model_error_type"] = None
+    ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
+    ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-0372）
+    turns = await _execute_single_pulse(
+        session_id, identity, model_override, ctx, pulse_slots, run.t0,
+        init_prompt=init_prompt if run.done == 0 else "",
+    )
+    if turns is None:  # 沒有可用的模型（ADR-0250 A3）：已記 log，結束這次迴圈
+        return "no_model"
+    run.done += 1
+    run.turns += turns
+    autonomy_service.mark_pulse_done(identity, run.key, run.done)
+    if ctx.get("model_failed"):  # StopFailure 已發；剩下的不跑，免得重複寫錯誤、扣配額
+        # 花到這個脈衝的上限也停：再跑下去那則底下就有節點，不能按「繼續」了
+        run.error = ctx.get("model_error_type")  # 記事件時對照白名單（ADR-0318）
+        return "budget" if run.error == TURN_SPEND_CAP else "model_error"
+    return None
+
+
+def _finish_run(
+    identity: AgentIdentity, session_id: str, run: _Run, since: int, end: HeartbeatEnd
+) -> None:
+    """整次做完或不做了：通知、記結束、清掉「沒做完」的標記；都不 await（被取消時也安全）."""
+    try:
+        if run.started:  # 重置或刪除中也要通知
+            notify_heartbeat_stop(
+                identity, session_id, pulses_total=run.total, pulses_done=run.done, end=end
+            )
+        # 丙-4：正在或開跑之後曾經重置、刪除，結束事件不寫
+        if run.started and not destructive_ops.disturbed(identity, since):
+            record_heartbeat_finished(
+                identity, session_id, run.key, pulses_total=run.total, pulses_done=run.done,
+                turns=run.turns, end=end, error=run.error,
+            )
+    finally:
+        # P5c：背景迴圈結束（正常或例外），清除 in-flight 標記（不再算「未完成」）
+        autonomy_service.clear_heartbeat_in_flight(identity, run.key)
+
+
+def _wait_for_the_rest(
+    session_id: str, identity: AgentIdentity, model_override: str | None, ctx: PipelineContext,
+    pulse_slots: int | None, run: _Run, since: int,
+) -> None:
+    """剩下的脈衝排到那一輪收尾之後；不跑了才記這次心跳的結束（ADR-0386）."""
+
+    def dropped(reason: HeartbeatSkip | None) -> None:
+        _finish_run(
+            identity, session_id, run, since, "busy" if reason == "busy" else "interrupted"
+        )
+
+    async def start(claim: Claim) -> None:
+        try:
+            _check_owner(identity, get_auth_service())
+            scopes = {soul_scope(identity)}
+            if person := ctx.get(RUNS_FOR_KEY):
+                scopes.add(user_scope(person))
+            if running_commands.lost_since(scopes, ctx.get(TURN_MARK_KEY)):
+                raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT)  # noqa: TRY301
+            await _refuse_old_home(session_id, identity)
+        except Exception:
+            logger.warning("💓 [Heartbeat] The rest of a run did not start.", exc_info=True)
+            dropped(None)
+            return
+        ctx.update(stop_baseline(session_id))
+        await _process_heartbeat_loop(
+            session_id, identity, model_override, ctx, run.total, pulse_slots, run.t0, "",
+            run.home, not_disturbed_since=since, claim=claim, run=run,
+        )
+
+    after_turn.defer(Waiting(identity, session_id, "rest", run.t0, since, start, dropped))
 
 
 def _failed_pulse_fields(ctx: PipelineContext, fields: dict[str, Any]) -> dict[str, Any]:
@@ -376,8 +522,8 @@ def _failed_pulse_fields(ctx: PipelineContext, fields: dict[str, Any]) -> dict[s
 
 def _refuse_unrunnable(
     identity: AgentIdentity, model_override: str | None, since: int, session_id: str
-) -> bool:
-    """跑不了就不寫初始提示（ADR-0323）：模型、每日配額、花費上限先看；對話忙回 True（這次略過）。
+) -> None:
+    """跑不了就不寫初始提示（ADR-0323）：模型、每日配額、花費上限先看。
 
     擋下時記一筆略過原因（找或建對話期間開始重置、清除或刪除的不記，ADR-0287），回真正的錯誤碼；
     配額與花費共用 ``AUTONOMY_LIMIT_REACHED``，原因只寫在略過事件裡。
@@ -394,11 +540,61 @@ def _refuse_unrunnable(
         if reason is not None:
             error = ToukaException(ErrorCode.AUTONOMY_LIMIT_REACHED)
     if error is None or reason is None:
-        return _skipped_as_busy(identity, session_id)
+        return
     logger.warning("💓 [Heartbeat] %s cannot run (%s); not awakened.", identity.agent_id, reason)
     if not destructive_ops.disturbed(identity, since):
         record_heartbeat_skipped(identity, reason, session_id=session_id)
     raise error
+
+
+async def _project_for_pulse(
+    ctx: PipelineContext, session: dict[str, Any], identity: AgentIdentity
+) -> str:
+    """這段對話綁的專案：對話主人（重新觸發時是按的那個人）看得到才帶；沒有主人不帶.
+
+    專案的 AGENTS.md 只在對話主人就是專案主人、而且還擁有這個靈魂時帶。要核對的人只在這裡用，
+    不寫進這一輪的 ctx：檔案工具照舊。
+    """
+    users = get_auth_service().get_all_users()
+    owner = next(
+        (u for u in users if u.id == session.get("owner_user_id") and u.is_active), None
+    )
+    if owner is None:
+        return ""
+    asked_by = (
+        ctx.session_project_requester
+        if ctx.get(RERUN_SESSION)
+        else project_requester(_human_identity(owner))
+    )
+    project_id = await usable_project(
+        {"session_project_requester": asked_by}, session.get("project_id")
+    )
+    if project_id is None:
+        return ""
+    ctx["project_rules_allowed"] = (
+        identity.agent_id in owner.owned_agents
+        and owner.id == await session_service.get_project_owner(project_id)
+    )
+    return await project_block(project_id, ctx)
+
+
+async def _add_project(
+    request: OpenAIChatRequest, ctx: PipelineContext, session: dict[str, Any],
+    identity: AgentIdentity,
+) -> None:
+    """專案說明與規則接在 system 後面（ADR-0386）；讀不到就不帶、心跳照跑。每個脈衝重讀一次."""
+    ctx["project_rules_allowed"] = False
+    ctx[PROJECT_RULES_KEY] = None
+    ctx[PROJECT_ELSEWHERE] = False
+    ctx[HEARTBEAT_PROJECT] = False
+    try:
+        block = await _project_for_pulse(ctx, session, identity)
+    except Exception:
+        logger.exception("💓 [Pulse] The project of this conversation could not be read.")
+        return
+    if block:
+        inject_openai_system(request.messages, block)
+        ctx[HEARTBEAT_PROJECT] = True
 
 
 async def _execute_single_pulse(
@@ -532,6 +728,7 @@ async def _execute_single_pulse(
             "caller_sends_failure_text": True,
         }
     )
+    await _add_project(chat_req, ctx, session_data, identity)
     # KF-4（ADR-0246 心跳）：dispatch 前組裝工具；仍受地板、HUMAN_ONLY 與無人在場規則約束
     await _HEARTBEAT_TOOL_LAYER.process(chat_req, ctx)
     # continuity v1（心跳模式）：只附在這次送出的請求，不寫回對話樹。不是靈魂的代理人
@@ -619,6 +816,26 @@ async def _execute_single_pulse(
     return turn_count
 
 
+def _mark_started(session_id: str, identity: AgentIdentity, run: _Run) -> None:
+    """P5c：落盤 in-flight 標記——當機/被強制關閉時殘留，供啟動掃描偵測未跑完的背景迴圈；再記開始."""
+    autonomy_service.mark_heartbeat_in_flight(
+        identity,
+        run.key,
+        {
+            "session_id": session_id,
+            "agent": identity.agent_id,
+            "total": run.total,
+            "done": 0,
+            "started_at": run.t0,
+        },
+    )
+    record_heartbeat_started(
+        identity, session_id, run.key, pulses_total=run.total, home=run.home
+    )
+    run.started = True
+    notify_heartbeat_start(identity, session_id, pulses_total=run.total, home=run.home)
+
+
 async def _process_heartbeat_loop(
     final_session_id: str,
     identity: AgentIdentity,
@@ -630,11 +847,13 @@ async def _process_heartbeat_loop(
     init_prompt: str,
     is_home_mode: bool = False,
     not_disturbed_since: int | None = None,
+    claim: Claim | None = None,
+    run: _Run | None = None,
 ) -> None:
     """真正的總控背景任務：管理多個脈衝循環。
 
     ``not_disturbed_since``：入口檢查時的破壞性操作代數（丙-4）；之後這個靈魂被刪除、重置或
-    清除過就不開跑。
+    清除過就不開跑。``claim``：入口佔住的對話，登記好就放掉。``run``：接著跑中途讓人先的那一次。
     """
     agent_id = identity.agent_id
     logger.info(
@@ -642,11 +861,10 @@ async def _process_heartbeat_loop(
         f"(Pulses: {pulse_count}, Slots/Pulse: {pulse_slots})"
     )
     # 可信活動事件：in-flight 標記寫入後記開始、finally 記結束（被取消時維持 cancelled）
-    run_key = heartbeat_run_key(final_session_id, t0)
-    run_started = False
-    end: HeartbeatEnd = "cancelled"
-    error_kind: object = None
-    pulses_done = total_turns = 0
+    run = run or _Run(
+        heartbeat_run_key(final_session_id, t0), pulse_count, home=is_home_mode, t0=t0
+    )
+    end: _LoopEnd = "cancelled"
 
     # 丙-4（ADR-0287）：這個靈魂正在（或入口檢查之後曾經）刪除、重置、清除就不開跑、什麼都
     # 不寫；看標記和登記之間沒有 await。登記到 finally 剪裁做完才拿掉，刪除據此判斷「還有心跳
@@ -654,127 +872,55 @@ async def _process_heartbeat_loop(
     started_at = destructive_ops.start_heartbeat(
         identity, final_session_id, since=not_disturbed_since
     )
+    after_turn.release(claim)
     if started_at is None:
         logger.warning(
             "[Heartbeat-BG] %s is being reset, scrubbed or deleted; heartbeat not started.",
             agent_id,
         )
+        if run.started:
+            _finish_run(identity, final_session_id, run, not_disturbed_since or 0, "interrupted")
         return
     # 中斷旗標：每個新背景 run 起點清除殘留（只影響本次 run 期間按下的 stop）。登記成功之後才清
     # （中間沒有 await）：被擋下的不會清掉同一個對話裡另一次心跳收到的停止，登記之後才叫停的也
     # 不會被這裡清掉。
     rhythm_service.clear_interrupt(final_session_id)
     # 整次心跳的停止起點（ADR-0292）：之後同一個對話的請求會清掉旗標，脈衝之間與工具 hook 跑完時
-    # 仍認得這次心跳被停止過（ctx 由每個脈衝共用）
-    baseline = stop_baseline(final_session_id)
-    ctx.update(baseline)
-    run_stop = {"session_id": final_session_id, **baseline}
+    # 仍認得這次心跳被停止過（ctx 由每個脈衝共用）；入口佔住對話時就記下的照用
+    if ctx.get(STOP_BASELINE_KEY) is None:
+        ctx.update(stop_baseline(final_session_id))
+    run_stop = {
+        "session_id": final_session_id, STOP_BASELINE_KEY: ctx.get(STOP_BASELINE_KEY)
+    }
 
     try:
-        # P5c：落盤 in-flight 標記——當機/被強制關閉時殘留，供啟動掃描偵測未跑完的背景迴圈
-        autonomy_service.mark_heartbeat_in_flight(
-            identity,
-            run_key,
-            {
-                "session_id": final_session_id,
-                "agent": agent_id,
-                "total": pulse_count,
-                "started_at": t0,
-            },
-        )
-        record_heartbeat_started(
-            identity, final_session_id, run_key, pulses_total=pulse_count, home=is_home_mode
-        )
-        run_started = True
-        notify_heartbeat_start(
-            identity, final_session_id, pulses_total=pulse_count, home=is_home_mode
-        )
+        if not run.started:
+            _mark_started(final_session_id, identity, run)
         # 0. Pre-flight: 更新模型健康狀態 (只需做一次)
         try:
             await model_manager.check_models_health()
         except Exception as e:
             logger.warning(f"⚠️ [Heartbeat-BG] Health check failed: {e}")
 
-        wake = ctx.get("heartbeat_wake")  # 入口給的被誰叫醒；沒給就是沒有說明
-        wake = wake if isinstance(wake, HeartbeatWake) else HeartbeatWake()
-        for i in range(pulse_count):
-            if destructive_ops.disturbed(identity, started_at):
-                logger.info(
-                    "🛑 [Heartbeat-BG] %s is being reset or deleted before pulse %d; stopping.",
-                    agent_id,
-                    i + 1,
-                )
-                end = "interrupted"
-                break
-            if request_stopped(run_stop):
-                logger.info(
-                    f"🛑 [Heartbeat-BG] Interrupted before pulse {i + 1}; "
-                    "stopping remaining pulses."
-                )
-                end = "interrupted"
-                break
-            # ADR-0146：每日自主配額（決策 2：只計無人 pulse）與成本上限閘的
-            # 前置執法點——耗盡即停剩餘 pulses；和入口共用同一組檢查（ADR-0323）。
-            limit = _autonomy_limit(identity)
-            if limit is not None:
-                logger.warning(
-                    "⛔ [Heartbeat-BG] %s for %s; skipping remaining pulses (%d/%d done).",
-                    _LIMIT_LOG[limit],
-                    agent_id,
-                    i,
-                    pulse_count,
-                )
-                end = limit
-                break
-            # P4：背景活動登記（→ /stats background_activity → UI「背景跑中」脈衝 i/N）
-            activity_registry.set_activity(
-                final_session_id,
-                {
-                    "kind": "heartbeat",
-                    "current": i + 1,
-                    "total": pulse_count,
-                    "agent": agent_id,
-                },
+        while run.done < run.total:
+            why = _why_stop(
+                final_session_id, identity, run_stop, started_at, run
+            ) or await _run_pulse(
+                final_session_id, identity, model_override, ctx, pulse_slots, run,
+                init_prompt=init_prompt,
             )
-            logger.info(f"🌈 [Heartbeat-BG] Executing Pulse {i + 1}/{pulse_count}...")
-
-            # 執行單次脈衝（ctx 由每個脈衝共用：先清掉上一次留下的模型失敗記號與種類，
-            # 審查員花費的累計也從零算，每個脈衝是一則回覆）
-            ctx["heartbeat_wake"] = replace(wake, pulse=i + 1, total=pulse_count)
-            ctx["model_failed"] = False
-            ctx["model_error_type"] = None
-            ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
-            ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-0372）
-            ran, turns = await _run_pulse(
-                final_session_id,
-                identity,
-                model_override,
-                ctx,
-                pulse_slots,
-                t0,
-                init_prompt=init_prompt if i == 0 else "",
-            )
-            if turns is None:  # 沒有可用的模型（ADR-0250 A3）：已記 log，結束這次迴圈
-                end = "no_model"
+            if why is not None:
+                end = why
                 break
-            pulses_done += ran
-            total_turns += turns
-            if ctx.get("model_failed"):  # StopFailure 已發；剩下的不跑，免得重複寫錯誤、扣配額
-                # 花到這個脈衝的上限也停：再跑下去那則底下就有節點，不能按「繼續」了
-                capped = ctx.get("model_error_type") == TURN_SPEND_CAP
-                end = "budget" if capped else "model_error"
-                error_kind = ctx.get("model_error_type")  # 記事件時對照白名單（ADR-0318）
-                break
-
             # 如果不是最後一個 Pulse，休息一下防止 DB 鎖定或 API 過熱
-            if i < pulse_count - 1:
+            if run.done < run.total:
                 await asyncio.sleep(3)
         else:
-            end = "completed" if pulses_done else "busy"
+            end = "completed"
 
         logger.info(
             f"✅ [Heartbeat-BG] All pulses completed for {agent_id}. "
-            f"Total pulses: {pulse_count}, Total turns: {total_turns}"
+            f"Total pulses: {pulse_count}, Total turns: {run.turns}"
         )
 
     except (ToukaException, SessionPersistenceError) as exc:
@@ -791,7 +937,9 @@ async def _process_heartbeat_loop(
             # 有一輪正在跑時也不寫：寫了會移走它的基底（ADR-0372）
             quiet = destructive_ops.disturbed(
                 identity, started_at
-            ) or stream_buffer_service.is_busy(final_session_id, incognito=False)
+            ) or home_handover.conversation_busy(
+                identity, final_session_id, incognito=False, own_heartbeat=False
+            )
             if not quiet and not await session_service.append_message_to_session(
                 final_session_id,
                 "assistant",
@@ -805,34 +953,19 @@ async def _process_heartbeat_loop(
             logger.warning("%s", exc.code.name)
 
     finally:
-        if run_started:  # 只排背景工作、不 await（被取消時也安全），重置或刪除中也要通知
-            notify_heartbeat_stop(
-                identity,
-                final_session_id,
-                pulses_total=pulse_count,
-                pulses_done=pulses_done,
-                end=end,
-            )
         # 丙-4：正在或開跑之後曾經重置、刪除，結束事件不寫、也不剪裁（剪裁會寫舊對話庫）。
         blocked = destructive_ops.disturbed(identity, started_at)
         try:
-            if run_started and not blocked:  # 同步排程寫入、不 await（被取消時也安全）
-                record_heartbeat_finished(
-                    identity,
-                    final_session_id,
-                    run_key,
-                    pulses_total=pulse_count,
-                    pulses_done=pulses_done,
-                    turns=total_turns,
-                    end=end,
-                    error=error_kind,
+            if end == "deferred":  # 還沒結束：標記留著，重開後列在「上次沒做完的事」
+                _wait_for_the_rest(
+                    final_session_id, identity, model_override, ctx, pulse_slots, run, started_at
                 )
-            # P5c：背景迴圈結束（正常或例外），清除 in-flight 標記（不再算「未完成」）
-            autonomy_service.clear_heartbeat_in_flight(identity, run_key)
+            else:
+                _finish_run(identity, final_session_id, run, started_at, end)
             # PostHeartbeat hook：僅家對話觸發滑動視窗（子對話排除）
             # hook 失敗不影響 heartbeat 整體結果
             # 對話有一輪正在跑時不剪（禁令 28，ADR-0372）：那一輪結束時自己會剪
-            if is_home_mode and end not in ("error", "busy") and not blocked:
+            if is_home_mode and end not in ("error", "deferred") and not blocked:
                 try:
                     await sliding_window_service.check_and_trim(
                         identity, final_session_id,
@@ -851,13 +984,14 @@ async def _process_heartbeat_loop(
             destructive_ops.end_heartbeat(identity, final_session_id)
             # 放在最後（ADR-0300）：側欄看到紀錄就會下載這段對話，太早記會下載到剪裁前的內容。
             # 靈魂由這裡傳：第一輪前就停的沒登記過活動，同一對話重疊跑時也可能被另一次清掉。
-            if run_started:
+            if run.started:
                 activity_registry.record_finished(final_session_id, "heartbeat", agent_id)
             # 前情維護（交接、子對話回報，ADR-0307）：靈魂至少完成一個脈衝才排；這時登記已拿掉，
             # 只排背景工作、不 await（被取消時也安全）。跑在獨立頻道時順便替它寫回報（ADR-0319）
-            if pulses_done and not blocked and soul_service.is_toukasoul(identity):
+            if run.done and not blocked and soul_service.is_toukasoul(identity):
                 home_handover.schedule(identity, channel=final_session_id)
                 recall_service.after_change(final_session_id)
+            after_turn.turn_ended(final_session_id)
 
 
 def _record_refusal(requested: AgentIdentity, reason: HeartbeatSkip) -> None:
@@ -883,11 +1017,10 @@ async def awaken_agent(
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
     _svc_token: str = Depends(verify_heartbeat_token),  # noqa: B008
 ) -> dict:
-    """接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務。
+    """接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
 
-    SOLID-SRP: Service token validation is fully delegated to
-    verify_heartbeat_token() via Depends(_svc_token). This body only
-    handles human-owner authorization (守衛 B) and pulse execution.
+    對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0386）。Service token 由
+    ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
     """
     client_host = request.client.host if request.client else "unknown"
     logger.info(
@@ -897,12 +1030,24 @@ async def awaken_agent(
         req.pulse_count,
     )
     logger.info("🛡️ [Heartbeat] Service token validated from %s", client_host)
+    return await _awaken_checked(req, auth_service, request.app.state.context, background_tasks)
 
-    turn_mark = running_commands.mark()  # 讀帳號之前：指令從這裡起算（ADR-0363）
-    # 2. 驗證人類授權與 Refresh Token (守衛 B)
+
+@dataclass(frozen=True)
+class _Waited:
+    """忙時延後、現在輪到的那一次：原本什麼時候、當時的代數與序號、佔著的對話（ADR-0386）."""
+
+    asked_at: float
+    since: int
+    mark: int
+    claim: Claim
+
+
+def _check_owner(agent: AgentIdentity, auth_service: AuthService) -> tuple[AgentIdentity, int]:
+    """這個靈魂現在可不可以被叫醒（守衛 B）；回正式身分與現在的代數，不行就丟出原因."""
     users = auth_service.get_all_users()
 
-    agent_id = req.agent_id.agent_id
+    agent_id = agent.agent_id
     owner = next((u for u in users if agent_id in u.owned_agents), None)
     if not owner:
         logger.warning(f"🚨 [Heartbeat] Agent {agent_id} is orphaned. Denying pulse.")
@@ -916,7 +1061,7 @@ async def awaken_agent(
         why = "is suspended" if not owner.is_active else "refresh token expired"
         logger.warning(f"🚨 [Heartbeat] Owner {owner.id} {why}. Denying pulse for {agent_id}.")
         # 常見的靜默停擺：記下來，下一次心跳看得到（ADR-0318）
-        _record_refusal(req.agent_id, "owner_login_expired")
+        _record_refusal(agent, "owner_login_expired")
         raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT)
 
     # 1.5 獲取身分並檢查權限 (Identity & Capability SSOT)
@@ -931,16 +1076,141 @@ async def awaken_agent(
     if since is None:
         logger.warning("💓 [Heartbeat] %s is being reset or deleted; not awakened.", agent_id)
         raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
+    return identity, since
+
+
+async def _home_for_waking(identity: AgentIdentity) -> str:
+    """這個靈魂現在的家；沒有就建一個."""
+    home = await session_service.read_home_snapshot(identity)
+    if home:
+        return home.session["id"]
+    session_id = f"home_{identity.agent_id}_{str(uuid.uuid4())[:8]}"
+    snapshot = await session_service.read_execution_snapshot(session_id, identity)
+    if snapshot.session is not None:
+        raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
+    result = await session_service.conditional_save_session(
+        session_id, snapshot.revision,
+        SessionChanges(
+            title=f"🏠 {identity.agent_id} 的家",
+            messages=TreeMessageManager.create_empty_tree(),
+            agent_id=identity,
+            is_home=True,
+            home_for_agent=identity,
+            project_id=PLACEHOLDER_PROJECT_ID,
+        ),
+        identity,
+        # 建家和設家走同一套交接紀錄，同一個交易裡確認沒有別的家（ADR-0306）
+        after_write=new_home_after_write(identity, session_id),
+    )
+    if not isinstance(result, SavedResult):
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+    return session_id
+
+
+async def _session_for_waking(
+    req: HeartbeatAwakenRequest, identity: AgentIdentity, *, may_create: bool
+) -> str:
+    """這次在哪段對話跑：家、心跳頻道或指定的；延後的那次不把刪掉的對話建回來（ADR-0386）."""
+    if _wants_home(req):
+        return await _home_for_waking(identity)
+    title = f"Pulse: {identity.agent_id}"
+    if "session_id" not in req.model_fields_set or req.session_id in {
+        "", "pulse_channel_default", channel_session_id("heartbeat", identity.agent_id)
+    }:
+        return await session_service.open_channel_session("heartbeat", identity, title=title)
+    if req.session_id.startswith("touka."):
+        raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
+    if may_create:
+        changes = SessionChanges(
+            title=title,
+            messages=TreeMessageManager.create_empty_tree(),
+            agent_id=identity,
+            project_id=PLACEHOLDER_PROJECT_ID,
+        )
+        await session_service.open_reused_session(req.session_id, changes, identity)
+    elif not (await session_service.read_execution_snapshot(req.session_id, identity)).session:
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+    return req.session_id
+
+
+def _wants_home(req: HeartbeatAwakenRequest) -> bool:
+    return req.session_mode == "home" or (
+        "session_id" in req.model_fields_set and req.session_id == "home"
+    )
+
+
+def _waiting_kind(req: HeartbeatAwakenRequest) -> WaitingKind:
+    if req.trigger != "schedule":
+        return "manual"
+    return "once" if req.schedule_mode == "once" else "schedule"
+
+
+def _wait_for_the_turn(
+    req: HeartbeatAwakenRequest,
+    auth_service: AuthService,
+    app_context: dict[str, Any],
+    identity: AgentIdentity,
+    session_id: str,
+    waited: tuple[float, int, int],
+) -> dict:
+    """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0386）."""
+    asked_at, since, mark = waited
+
+    def dropped(reason: HeartbeatSkip | None) -> None:
+        if reason is not None:
+            record_heartbeat_skipped(identity, reason, session_id=session_id)
+
+    async def start(claim: Claim) -> None:
+        tasks = BackgroundTasks()
+        try:
+            again = _Waited(asked_at, since, mark, claim)
+            await _awaken_checked(req, auth_service, app_context, tasks, again)
+        except ToukaException as exc:  # 原因已經照入口的樣子記下
+            logger.warning(
+                "💓 [Heartbeat] The delayed run of %s did not start (%s).",
+                identity.agent_id, exc.code.name,
+            )
+            return
+        await tasks()
+
+    item = Waiting(identity, session_id, _waiting_kind(req), asked_at, since, start, dropped)
+    waits = after_turn.defer(item)
+    logger.info(
+        "💓 [Heartbeat] %s: %s has a turn running; %s.", identity.agent_id, session_id,
+        "it runs after that turn" if waits else "skipped",
+    )
+    return {
+        "status": "deferred" if waits else "skipped",
+        "message": "The conversation has a turn running.",
+        "session_id": session_id,
+    }
+
+
+async def _awaken_checked(
+    req: HeartbeatAwakenRequest,
+    auth_service: AuthService,
+    app_context: dict[str, Any],
+    background_tasks: BackgroundTasks,
+    waited: _Waited | None = None,
+) -> dict:
+    """叫醒的全部檢查、寫初始提示、排背景工作；``waited`` 是忙時延後、現在輪到的那一次."""
+    turn_mark = running_commands.mark()  # 讀帳號之前：指令從這裡起算（ADR-0363）
+    # 2. 驗證人類授權與 Refresh Token (守衛 B)
+    identity, since = _check_owner(req.agent_id, auth_service)
+    agent_id = identity.agent_id
+    if waited is not None and (
+        since != waited.since or running_commands.lost_since({soul_scope(identity)}, waited.mark)
+    ):
+        logger.warning("💓 [Heartbeat] %s was reset or got another owner while waiting.", agent_id)
+        return {"status": "skipped", "message": "The soul changed.", "session_id": None}
 
     logger.debug("Heartbeat checks passed for %s", req.agent_id)
 
-    agent_id = identity.agent_id
     is_probe = agent_id == "heartbeat_probe"
     t0 = get_current_epoch()
 
     # 2. 準備上下文
-    ctx_dict = request.app.state.context.copy()
-    ctx = PipelineContext(**ctx_dict)
+    ctx = PipelineContext(**app_context.copy())
 
     # 3. 安全過濾 (SSOT: 指派授權等級)
     # 設定時決定（H1 決策 3）：明確 auth_level 三模式優先；否則 security_level 映射
@@ -954,52 +1224,7 @@ async def awaken_agent(
     logger.info(f"💓 [Heartbeat] Context Security Level mapped to: {auth_level}")
 
     # 4. 尋找或建立會話
-    is_home_mode = req.session_mode == "home" or (
-        "session_id" in req.model_fields_set and req.session_id == "home"
-    )
-    if is_home_mode:
-        home = await session_service.read_home_snapshot(identity)
-        final_session_id = home.session["id"] if home else None
-        if final_session_id is None:
-            final_session_id = f"home_{agent_id}_{str(uuid.uuid4())[:8]}"
-            snapshot = await session_service.read_execution_snapshot(final_session_id, identity)
-            if snapshot.session is not None:
-                raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
-            result = await session_service.conditional_save_session(
-                final_session_id, snapshot.revision,
-                SessionChanges(
-                    title=f"🏠 {agent_id} 的家",
-                    messages=TreeMessageManager.create_empty_tree(),
-                    agent_id=identity,
-                    is_home=True,
-                    home_for_agent=identity,
-                    project_id=PLACEHOLDER_PROJECT_ID,
-                ),
-                identity,
-                # 建家和設家走同一套交接紀錄，同一個交易裡確認沒有別的家（ADR-0306）
-                after_write=new_home_after_write(identity, final_session_id),
-            )
-            if not isinstance(result, SavedResult):
-                raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
-    else:
-        default_id = channel_session_id("heartbeat", agent_id)
-        final_session_id = req.session_id
-        if "session_id" not in req.model_fields_set or final_session_id in {
-            "", "pulse_channel_default", default_id
-        }:
-            final_session_id = await session_service.open_channel_session(
-                "heartbeat", identity, title=f"Pulse: {agent_id}"
-            )
-        else:
-            if final_session_id.startswith("touka."):
-                raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
-            changes = SessionChanges(
-                title=f"Pulse: {agent_id}",
-                messages=TreeMessageManager.create_empty_tree(),
-                agent_id=identity,
-                project_id=PLACEHOLDER_PROJECT_ID,
-            )
-            await session_service.open_reused_session(final_session_id, changes, identity)
+    final_session_id = await _session_for_waking(req, identity, may_create=waited is None)
 
     # 4.5 舊家不能開新的一輪（家模式讀到家之後才被換走、頻道、指定對話都一樣）；新家這一輪
     #     就是開始用（ADR-0306）
@@ -1016,22 +1241,33 @@ async def awaken_agent(
     ctx["heartbeat_run"] = True
     ctx["heartbeat_wake"] = HeartbeatWake(trigger=req.trigger, schedule_mode=req.schedule_mode)
     ctx["user_intent"] = user_intent.heartbeat_intent(safe_init_prompt)
-    epoch_now = get_current_epoch()
-    time_str, weekday = format_epoch_to_taipei(epoch_now)
-    init_head = f"{user_intent.HEARTBEAT_INIT_PREFIX}{time_str} ({weekday})】"
-    # 開頭那行之後寫明這是排程送出的預設提示（ADR-0323）；開頭那行不變（審查員、前端靠它）
-    init_content = f"{init_head}\n{user_intent.HEARTBEAT_INIT_NOTE}\n\n{safe_init_prompt}"
     # 丙-4：上面找或建對話時有 await，這段期間開始的重置或刪除也擋（寫初始提示之前再看一次）
     if destructive_ops.disturbed(identity, since):
         raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
+    claim: Claim | None = None
     # 跑得了才寫提示（ADR-0323）：模型、配額、花費先看，跑不了家裡不會疊出沒人回的提示。
     # 探針照舊先寫再回、不檢查（ADR-0250 A3 的大腦檢查原本也排在探針之後）。
-    if not is_probe and _refuse_unrunnable(identity, req.model_override, since, final_session_id):
-        return {"status": "skipped", "message": "The conversation has a turn running.",
-                "session_id": final_session_id}
-    if not await session_service.append_message_to_session(
-        final_session_id, "user", init_content, identity=identity
-    ):
+    if not is_probe:
+        _refuse_unrunnable(identity, req.model_override, since, final_session_id)
+        # 從這裡到佔住之間沒有 await：兩個同時到的不會都開跑（ADR-0386）
+        if waited is not None:
+            after_turn.release(waited.claim)
+        if home_handover.conversation_busy(identity, final_session_id, incognito=False):
+            first = (waited.asked_at, since, waited.mark) if waited else (t0, since, turn_mark)
+            return _wait_for_the_turn(
+                req, auth_service, app_context, identity, final_session_id, first
+            )
+        claim = after_turn.claim(final_session_id)
+        ctx.update(stop_baseline(final_session_id))
+    saved = False
+    try:
+        saved = await session_service.append_message_to_session(
+            final_session_id, "user", _init_content(safe_init_prompt, waited), identity=identity
+        )
+    finally:
+        if not saved:
+            after_turn.release(claim)
+    if not saved:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
 
     # 6. 如果是探針則直接結束
@@ -1053,8 +1289,9 @@ async def awaken_agent(
         req.pulse_slots,
         t0,
         safe_init_prompt,  # DA24: forward the sanitized prompt, not the raw input
-        is_home_mode,
+        _wants_home(req),
         not_disturbed_since=since,
+        claim=claim,
     )
 
     return {
@@ -1062,6 +1299,17 @@ async def awaken_agent(
         "message": f"Multi-pulse task ({req.pulse_count}) dispatched to background.",
         "session_id": final_session_id,
     }
+
+
+def _init_content(prompt: str, waited: _Waited | None) -> str:
+    """初始提示：真正開跑的時間、這是排程送出的，延後的多一句原本幾點."""
+    time_str, weekday = format_epoch_to_taipei(get_current_epoch())
+    # 開頭那行之後寫明這是排程送出的預設提示（ADR-0323）；開頭那行不變（審查員、前端靠它）
+    note = user_intent.HEARTBEAT_INIT_NOTE
+    if waited is not None:
+        planned = format_epoch_to_taipei(waited.asked_at)[0][11:16]
+        note += f"（原本是 {planned}，那時這段對話有一輪在跑，延到現在。）"
+    return f"{user_intent.HEARTBEAT_INIT_PREFIX}{time_str} ({weekday})】\n{note}\n\n{prompt}"
 
 
 @router.get("/test")
@@ -1106,6 +1354,12 @@ async def _refuse_old_home(session_id: str, requester: AgentIdentity) -> None:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
     if old:
         raise ToukaException(ErrorCode.SESSION_OLD_HOME_READ_ONLY)
+
+
+def _pulses_left(run: dict[str, Any]) -> int:
+    """上次沒做完的還剩幾個脈衝；舊版的標記沒記做到第幾個，算全部，看不懂就一個."""
+    total, done = run.get("total"), run.get("done", 0)
+    return total - done if isinstance(total, int) and isinstance(done, int) else 1
 
 
 @router.post("/retrigger", status_code=202)
@@ -1167,8 +1421,8 @@ async def retrigger_heartbeat(
     since = destructive_ops.generation(target_identity)
     if since is None:
         raise ToukaException(ErrorCode.AGENT_RESET_IN_PROGRESS)
-    if stream_buffer_service.is_busy(req.session_id, incognito=False):
-        # 派了也只會略過：照實說，那一筆留著
+    if home_handover.conversation_busy(target_identity, req.session_id, incognito=False):
+        # 人就在畫面前：照實說，那一筆留著，等一下再按
         raise ToukaException(ErrorCode.SESSION_TURN_RUNNING)
 
     t0 = get_current_epoch()
@@ -1183,18 +1437,20 @@ async def retrigger_heartbeat(
     ctx[RERUN_SESSION] = req.session_id
     linear = TreeMessageManager.get_linear_path(session_data.get("messages") or {})
     ctx["user_intent"] = user_intent.retrigger_intent(linear)
-    started = [
-        run.get("started_at") for run in autonomy_service.get_interrupted_runs()
-        if run.get("session_id") == req.session_id
-    ]
+    interrupted: dict[str, Any] = next(
+        (r for r in autonomy_service.get_interrupted_runs()
+         if r.get("session_id") == req.session_id),
+        {},
+    )
+    started = interrupted.get("started_at")
     ctx["heartbeat_wake"] = HeartbeatWake(
-        trigger=RETRIGGER,
-        rerun_started_at=started[0] if started and isinstance(started[0], int | float) else None,
+        trigger=RETRIGGER, rerun_started_at=started if isinstance(started, int | float) else None
     )
     ctx.t0 = t0
     ctx.agent_id = agent_id
 
-    pulse_count = max(1, min(req.pulse_count, 5))  # 夾在 1..5 防濫用
+    wanted = _pulses_left(interrupted) if req.pulse_count is None else req.pulse_count
+    pulse_count = max(1, min(wanted, 5))  # 夾在 1..5 防濫用
     is_home_mode = bool(session_data.get("is_home"))
 
     logger.info(
@@ -1204,6 +1460,7 @@ async def retrigger_heartbeat(
         req.session_id,
         pulse_count,
     )
+    ctx.update(stop_baseline(req.session_id))
     background_tasks.add_task(
         _process_heartbeat_loop,
         req.session_id,
@@ -1216,6 +1473,7 @@ async def retrigger_heartbeat(
         "",  # init_prompt：重跑不寫新的提示，說明在每個脈衝的 <continuity>（ADR-0322 PR 3）
         is_home_mode,
         not_disturbed_since=since,
+        claim=after_turn.claim(req.session_id),  # 看過不忙之後沒有 await
     )
     return {
         "status": "accepted",

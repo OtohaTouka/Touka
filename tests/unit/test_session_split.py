@@ -443,7 +443,9 @@ async def test_a_running_web_reply_is_refused(
     vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await seed(tree=_chat(40))
-    monkeypatch.setattr(home_handover.stream_buffer_service, "is_busy", lambda sid: sid == "chat")
+    monkeypatch.setattr(
+        home_handover.stream_buffer_service, "is_busy", lambda sid, **_: sid == "chat"
+    )
     await _refused(vault, _TURN_RUNNING)
 
 
@@ -555,7 +557,7 @@ async def test_a_reply_that_starts_meanwhile_keeps_the_chat(
     before = await raw_row()
     after_archiving.append(
         lambda: monkeypatch.setattr(
-            home_handover.stream_buffer_service, "is_busy", lambda _sid: True
+            home_handover.stream_buffer_service, "is_busy", lambda _sid, **_: True
         )
     )
     assert await _press() == _TURN_RUNNING
