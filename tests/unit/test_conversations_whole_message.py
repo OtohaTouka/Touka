@@ -672,6 +672,25 @@ class TestAround:
         shown = _listed(await search(message_ref=_ref(nodes[2]), around=3))
         assert [text for _, text in shown] == ["改寫過的", "回答"]
 
+    async def test_old_rows_do_not_run_on_into_the_conversation_made_again(
+        self, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """重建以前只存了文字的，前後文不接到現在這一段（現在這一段也存過一份）."""
+        for number, said in enumerate(("以前一", "以前二")):
+            conversation_db.legacy(said, mid=f"t{number}", sid="chat", timestamp=DAY + number)
+        start = conversation_db.manager.get_legacy_sync_service().get_store(A).last_row("chat")
+        now = _node("u9", None, "現在這一段")
+        session = {"id": "chat", "title": "標題", "messages": [_export_node(now)]}
+        _archive(A, [{**session, "agent_id": A.agent_id, "exported_at": DAY}], "moved.json")
+        await conversation_db.ui("chat", "", messages=_tree(now))
+
+        async def trims(_: str) -> Trims:
+            return Trims(start, [])
+
+        monkeypatch.setattr(conversation_beside, "read_trims", trims)
+        shown = _listed(await search(message_ref=_ref(_node("t0", None, "以前一")), around=3))
+        assert [text for _, text in shown] == ["以前一", "以前二"]
+
     async def test_a_version_of_the_first_one_kept_goes_on_into_what_was_trimmed(
         self, conversation_db: ConversationDB
     ) -> None:
