@@ -48,6 +48,30 @@
       "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "u"},
       "next": {"messages": {}, "currentId": null},
       "patch": {"put": {}, "links": {}, "removed": ["u"], "currentId": null}
+    },
+    {
+      "name": "改過的回覆：原本寫的一起送",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "原本寫的", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}]}}, "currentId": "a"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "改過的", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}], "replacedContent": "原本寫的"}}, "currentId": "a"},
+      "patch": {"put": {"a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "改過的", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}], "replacedContent": "原本寫的"}}, "links": {}, "removed": [], "currentId": "a"}
+    },
+    {
+      "name": "改回原樣：原本寫的拿掉",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "改過的", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}], "replacedContent": "原本寫的"}}, "currentId": "a"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "原本寫的", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}]}}, "currentId": "a"},
+      "patch": {"put": {"a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "原本寫的", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}]}}, "links": {}, "removed": [], "currentId": "a"}
+    },
+    {
+      "name": "沒走完的那一則：停止的記號、步驟、沒送達的話都送",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "u"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "做到一半", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}, {"id": "c2", "tool": "exec", "args": {}, "status": "error", "resultUnknown": true}], "generationStopped": true, "interjections": [{"id": "i1", "text": "快一點", "urgent": false, "status": "undelivered", "step": null, "created_at": 1}]}}, "currentId": "a"},
+      "patch": {"put": {"a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "做到一半", "steps": [{"id": "c1", "tool": "read", "args": {"path": "a.md"}, "status": "success", "result": "甲"}, {"id": "c2", "tool": "exec", "args": {}, "status": "error", "resultUnknown": true}], "generationStopped": true, "interjections": [{"id": "i1", "text": "快一點", "urgent": false, "status": "undelivered", "step": null, "created_at": 1}]}}, "links": {"u": {"parentId": null, "childrenIds": ["a"]}}, "removed": [], "currentId": "a"}
+    },
+    {
+      "name": "字一樣，只多了原本寫的、沒送達的話：也算改過",
+      "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a", "b"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "改過的"}, "b": {"id": "b", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "做完了"}}, "currentId": "b"},
+      "next": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": ["a", "b"], "role": "user", "content": "嗨"}, "a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "改過的", "replacedContent": "原本寫的"}, "b": {"id": "b", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "做完了", "interjections": [{"id": "i1", "text": "快一點", "urgent": false, "status": "undelivered", "step": null, "created_at": 1}]}}, "currentId": "b"},
+      "patch": {"put": {"a": {"id": "a", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "改過的", "replacedContent": "原本寫的"}, "b": {"id": "b", "parentId": "u", "childrenIds": [], "role": "assistant", "content": "做完了", "interjections": [{"id": "i1", "text": "快一點", "urgent": false, "status": "undelivered", "step": null, "created_at": 1}]}}, "links": {}, "removed": [], "currentId": "b"}
     }
   ]
 }
