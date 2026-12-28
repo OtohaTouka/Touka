@@ -44,6 +44,7 @@ CONVERSATION_FIELDS = {
     "source",
     "message_ref",
     "part",
+    "around",
 }
 # Stripped or injected by the Proxy memory gateway; never public argument fields.
 GATEWAY_TRUSTED = {

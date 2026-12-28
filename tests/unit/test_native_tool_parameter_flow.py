@@ -228,13 +228,12 @@ CASES = [
         },
     ),
 ]
-# The other way to call an action: its fields exclude the case above, together they cover them all.
+# The other ways to call an action: these exclude the case above, together they cover all fields.
 OTHER_MODES = {
-    ("memory_tools", "conversations"): {
-        "action": "conversations",
-        "message_ref": "0123456789abcdef",
-        "part": 2,
-    }
+    ("memory_tools", "conversations"): [
+        {"action": "conversations", "message_ref": "0123456789abcdef", "part": 2},
+        {"action": "conversations", "message_ref": "0123456789abcdef", "around": 3},
+    ]
 }
 
 
@@ -549,7 +548,7 @@ async def test_every_public_field_reaches_real_adapter_backend(
     expected_values = _field_values(arguments)
     actual_values = _field_values(observed)
     assert guard.observation_errors(expected_values, actual_values) == []
-    if other := OTHER_MODES.get((name, arguments.get("action"))):
+    for other in OTHER_MODES.get((name, arguments.get("action")), ()):
         more_values = _field_values(await _memory_observation(monkeypatch, other))
         assert guard.observation_errors(_field_values(other), more_values) == []
         actual_values = {**more_values, **actual_values}

@@ -314,7 +314,10 @@ async def test_an_unreadable_talk_would_break_every_search(conversation_db, bad)
     assert await opened("bad", "mine") == 1
     success(await search(query="鯨魚"), 1)
     await conversation_db.execute("UPDATE user_sessions SET session_scope_version = 2")
-    denied(await search(query="鯨魚"), "internal_error")  # 對照：放進去就全部查不了
+    success(await search(query="鯨魚"), 1)  # 存檔裡沒有這個字的，不用解開
+    denied(await search(), "internal_error")  # 對照：放進去就全部查不了
+    await conversation_db.execute("UPDATE user_sessions SET messages = NULL WHERE id = 'bad'")
+    denied(await search(), "internal_error")  # 沒有存檔的不能當成沒有這一段
 
 
 async def test_a_talk_with_a_wrong_home_mark_would_break_every_search(conversation_db):
