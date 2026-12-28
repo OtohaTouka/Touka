@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_server.utils.legacy_time import format_taipei
 
-from src.utils.turn_notices import NOTICE_RECALLED, turn_notice_event
+from src.utils.turn_notices import MAX_NOTICE_CHARS, NOTICE_RECALLED, turn_notice_event
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -20,14 +20,14 @@ if TYPE_CHECKING:
 _OPEN = "〔系統當時想起（系統附加，回覆時不要寫這段）："
 _CLOSE = "〕"
 # 存檔的樹是瀏覽器寫的：只收後端真的寫得出來的，塞不進別的話。先後固定：最多一段「哪幾天 的對話」、
-# 最多五段「日期 #編號」、最多兩段「你記下的 日期」、最後最多一段「提過「詞」n 次」；詞是
+# 最多八段「日期 #編號」、最多兩段「你記下的 日期」、最後最多一段「提過「詞」n 次」；詞是
 # ``recall_select`` 切得出的三種（兩個中文字、英數、日期）。至少一段，最後不能多一個分隔。前端同一條
 _DATE = "(?:[0-9]{4}/[0-9]{2}/[0-9]{2}|日期不明)"
 _NEXT = f"(?:；(?!{_CLOSE})|(?={_CLOSE}))"
 _WORD = "提過「(?:[㐀-鿿]{2}|[a-z0-9_]{2,20}|[0-9]{1,2}(?:月|/[0-9]{1,2}))」[0-9]{1,7} 次"
 _NOTE_RE = re.compile(
     f"{_OPEN}(?!{_CLOSE})(?:{_DATE}(?:～{_DATE})? 的對話{_NEXT})?"
-    f"(?:{_DATE} #[0-9a-f]{{16}}{_NEXT}){{0,5}}"
+    f"(?:{_DATE} #[0-9a-f]{{16}}{_NEXT}){{0,8}}"
     f"(?:你記下的 {_DATE}{_NEXT}){{0,2}}(?:{_WORD})?{_CLOSE}"
 )
 
@@ -72,12 +72,14 @@ def recalled_notice(
         params |= {"day_from": days[0], "day_to": days[1]}
         span = "～".join(dict.fromkeys(map(_day, days)))
         parts.insert(0, f"{span} 的對話")
-        text = f"💭 翻了 {span} 的對話"
+        text = f"{text}，翻了 {span} 的對話" if shown or noted else f"💭 翻了 {span} 的對話"
     if often is not None:
         params |= often._asdict()
         parts.append(f"提過「{often.word}」{often.times} 次")
         text = text if shown or noted or days else f"💭 想起以前常提到「{often.word}」"
     note = f"{_OPEN}{'；'.join(parts)}{_CLOSE}"
+    if len(note) >= MAX_NOTICE_CHARS:  # 八則、兩件都放滿時裝不下「提過」：不寫它，整行才不會被截斷
+        note = f"{_OPEN}{'；'.join(parts[:-1])}{_CLOSE}"
     return turn_notice_event(NOTICE_RECALLED, text, note=note, **params)
 
 

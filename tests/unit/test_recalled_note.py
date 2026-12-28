@@ -28,10 +28,9 @@ _GOLDEN = json.loads((
 T0, DAY = 1_760_000_000_000, 86_400_000
 REF = "3fa9c1d2e4b5a697"
 WORD = "supercalifragilistic"  # 最長的一個詞：20 字
-FULL = recalled_notice(
-    [Shown(f"s{i}", "很長的名稱" * 4, T0 + i * DAY, REF, "專案" * 10) for i in range(5)],
-    Often(WORD, 9_999_999, T0, T0 + DAY), [T0, T0 + DAY], (T0, T0 + 6 * DAY),
-)
+SHOWN = [Shown(f"s{i}", "很長的名稱" * 4, T0 + i * DAY, REF, "專案" * 10) for i in range(8)]
+MORE = Often(WORD, 9_999_999, T0, T0 + DAY), [T0, T0 + DAY]
+FULL = recalled_notice(SHOWN[:4], *MORE, (T0, T0 + 6 * DAY))
 NOTE = FULL["params"]["note"]
 
 
@@ -59,18 +58,32 @@ def test_what_the_longest_notice_says() -> None:
     kept = stored_notice(FULL)
     assert kept is not None
     params = kept["params"]
-    assert (params["count"], params["session_5"], params["at_5"]) == (5, "s4", T0 + 4 * DAY)
+    assert (params["count"], params["session_4"], params["at_4"]) == (4, "s3", T0 + 3 * DAY)
     assert (params["title_1"], params["ref_1"]) == ("很長的名稱" * 4, REF)
     assert (params["word"], params["times"]) == (WORD, 9_999_999)
     assert (params["first"], params["last"]) == (T0, T0 + DAY)
     assert (params["project_1"], params["noted"], params["noted_2"]) == ("專案" * 10, 2, T0 + DAY)
     assert (params["day_from"], params["day_to"]) == (T0, T0 + 6 * DAY)
-    assert FULL["text"] == "💭 翻了 2025/10/09～2025/10/15 的對話"
+    assert FULL["text"] == "💭 想起了 4 則以前說過的話，翻了 2025/10/09～2025/10/15 的對話"
     assert params["note"] == NOTE == recall_note({"notices": [kept]})
     assert len(NOTE) < MAX_NOTICE_CHARS
     assert "名稱" not in NOTE
     assert "專案" not in NOTE  # 之後每一輪都會送出去：他刪掉那段對話以後，名稱不該還一直送
     assert "2025/10/09 #" in NOTE
+    assert f"提過「{WORD}」9999999 次〕" in NOTE
+
+
+def test_eight_lines_are_never_cut_off() -> None:
+    """兩段各四則、兩件自己記下的都在；裝不下「提過」時少寫那一段，不能讓整行截斷、下一輪就不見."""
+    full = recalled_notice(SHOWN, *MORE)
+    kept = stored_notice(full)
+    note = recall_note({"notices": [kept]})
+    assert (note.count(f"#{REF}"), note.count("你記下的"), "提過" in note) == (8, 2, False)
+    assert len(note) < MAX_NOTICE_CHARS
+    params = kept["params"]  # 畫面上的不少
+    assert (params["count"], params["ref_8"], params["word"]) == (8, REF, WORD)
+    without = recalled_notice(SHOWN, MORE[0])
+    assert "提過" in recall_note({"notices": [stored_notice(without)]})  # 裝得下就照寫
 
 
 def test_only_a_mention_count() -> None:
@@ -96,6 +109,9 @@ def test_only_one_day_he_asked_about() -> None:
     word = recalled_notice([], Often("小滿", 47, None, None), (), (T0, T0 + 1))
     assert word["text"] == "💭 翻了 2025/10/09 的對話"
     assert recall_note({"notices": [stored_notice(word)]})
+    noted = recalled_notice([], None, [T0], (T0, T0 + 1))
+    assert noted["text"] == "💭 想起了 1 件自己記下的事，翻了 2025/10/09 的對話"
+    assert recall_note({"notices": [stored_notice(noted)]})
 
 
 def test_every_word_the_rules_can_pick_fits_the_line() -> None:

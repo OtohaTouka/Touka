@@ -51,13 +51,13 @@ describe('RecalledNotice', () => {
     expect(handleSwitchSession).toHaveBeenCalledWith('old');
   });
 
-  it('lists all five by the name each conversation has now, and counts what it lists', () => {
-    const ids = ['a', 'b', 'c', 'd', 'e'];
+  it('lists all eight by the name each conversation has now, and counts what it lists', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
     list = { sessions: ids.map(id => ({ id, title: `現在的${id}` })), listLoaded: true };
     show(Object.assign({ count: 9 }, ...ids.map((id, i) => ({
       [`session_${i + 1}`]: id, [`title_${i + 1}`]: `當時的${id}`, [`at_${i + 1}`]: DAY + i * 86_400_000,
     }))));
-    expect(toggle()).toHaveTextContent('想起了 5 則以前說過的話');
+    expect(toggle()).toHaveTextContent('想起了 8 則以前說過的話');
     fireEvent.click(toggle());
     expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual(
       ids.map((id, i) => `2026/9/${12 + i}現在的${id}`));
@@ -130,12 +130,12 @@ describe('RecalledNotice', () => {
     expect(screen.getByRole('listitem')).toHaveTextContent(/^靈魂自己記下的事$/);
   });
 
-  it('says which days it looked through, before anything else it brought back', () => {
+  it('says both what it brought back and which days it looked through', () => {
     show({
       count: 1, ...one, noted: 1, noted_1: DAY, ...often,
       day_from: DAY - 5 * 86_400_000, day_to: DAY,
     });
-    expect(toggle()).toHaveTextContent(/^翻了 2026\/9\/7～2026\/9\/12 的對話$/); // 收合時只寫一件
+    expect(toggle()).toHaveTextContent(/^想起了 1 則以前說過的話 · 翻了 2026\/9\/7～2026\/9\/12 的對話$/);
     fireEvent.click(toggle());
     expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual([
       '2026/9/12週末', '2026/9/12 靈魂自己記下的事', '以前提過「小滿」47 次最早 2026/9/12、最近 2026/9/13']);
@@ -149,8 +149,16 @@ describe('RecalledNotice', () => {
     expect(screen.getByText(text('recalled_hint'))).toBeInTheDocument();
   });
 
+  it('says something it noted next to the day, and nothing extra for a word he often mentions', () => {
+    show({ count: 0, noted: 1, noted_1: DAY, day_from: DAY, day_to: DAY });
+    expect(toggle().textContent).toBe('想起了自己記下的 1 件事 · 翻了 2026/9/12 的對話');
+    cleanup();
+    show({ count: 0, ...often, day_from: DAY, day_to: DAY });
+    expect(toggle().textContent).toBe('翻了 2026/9/12 的對話');
+  });
+
   it.each([
-    [{ day_from: '昨天', day_to: DAY }, '翻了 2026/9/12 的對話'],
+    [{ day_from: '昨天', day_to: DAY }, '想起了 1 則以前說過的話 · 翻了 2026/9/12 的對話'],
     [{ day_from: 9e18, day_to: -5 }, '想起了 1 則以前說過的話'],
     [{ day_from: null }, '想起了 1 則以前說過的話'],
   ])('leaves out only the day it cannot read: %j', (days, line) => {
