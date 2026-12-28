@@ -17,13 +17,16 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from src.main import app
 from src.models.identity import AgentIdentity
+from src.models.local_folder_souls import LocalWorkspaceWish
 from src.routers import local_bridge as router_module
 from src.services import local_execution as execution_module
 from src.services import local_folder_settings, local_workspaces
 from src.services.hooks.stopping import stop_baseline
 from src.services.identity_router import get_verified_identity
+from src.services.local_bridge import workspace_signer
 from src.services.local_execution import begin_local_turn
 from src.services.local_folder_access import by_name
 from src.services.local_folder_recheck import Taken, look_again
@@ -33,7 +36,9 @@ from src.tools.builtin import local_helper as files_module
 from src.utils import async_db
 from touka_local import __version__
 from touka_local.connection import ToukaClient
+from touka_local.protocol import Decision, Job
 from touka_local.runs import Output
+from touka_local.workspace import verify_workspace
 
 from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig, run_row
@@ -307,6 +312,24 @@ async def test_settings_from_the_page_reach_the_window(
                 await asyncio.sleep(TICK)
         assert key in both.rig.souls.folders_of(PERSON, soul)
         assert (await send(place))["code"] == "workspace_listed"
+
+
+def test_a_path_touka_takes_is_never_called_a_bad_stamp() -> None:
+    """小幫手不收的字元，Touka 送出前就要擋：不然畫面會叫人重新產生配對碼（ADR-0384）."""
+    key, taken = b"k" * 32, 0
+    for code in range(1, 0x300):
+        path = ARGS["path"].replace("ComfyUI", f"a{chr(code)}b")
+        settings = dict.fromkeys(("writable", "executable", "network", "python"), False)
+        try:
+            wish = LocalWorkspaceWish(path=path, adding=True, souls=[], **settings)
+        except ValidationError:
+            continue
+        taken += 1
+        args = {"path": wish.path, "souls": [], **settings}
+        stamp = workspace_signer(key, args)("w1").model_dump()
+        job = Job("w1", "request_workspace", args, "Owner", 5.0, Decision(**stamp))
+        assert verify_workspace(job, key).path, hex(code)
+    assert taken > 0x200
 
 
 async def test_a_soul_looks_into_the_program_folder(

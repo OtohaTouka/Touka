@@ -1274,6 +1274,36 @@ def test_another_one_still_running_there_is_not_waited_for(world: World) -> None
     assert world.windows.swept == []
 
 
+@pytest.mark.parametrize("told", [True, False])
+def test_one_that_has_to_stop_is_waited_for(world: World, monkeypatch, told: bool) -> None:
+    """關掉上網之後，舊的停不下來、還能上網：停乾淨之前不跑新的（ADR-0383）。
+
+    ``told`` 是已經標記要停；還沒輪到標記的也一樣要等。
+    """
+    world.windows.tough = 10**6
+    world.start(network=True)
+    world.until.cages.withdraw([ONE])
+    world.until.cages.refresh(lambda: [ONE], [ONE])
+    if told:
+        world.runs.watch_once()
+    naps: list[float] = []
+    monkeypatch.setattr(runs_module.time, "sleep", naps.append)
+    began, launched = world.clock.now, len(world.windows.orders)
+    assert _refused(lambda: world.start(network=False)) == "run_settling"
+    # 每看一輪都要停一下：不停的話，等的這 10 秒會一直占著處理器
+    assert len(naps) >= 40
+    assert 10 <= world.clock.now - began < 11
+    assert len(world.windows.orders) == launched
+
+
+def test_pressing_stop_and_starting_at_once_looks_for_what_got_away(world: World) -> None:
+    """Job 空了、還沒收尾的那一瞬間：先找乾淨才開下一個。"""
+    world.runs.stop_one(run=world.start())
+    world.windows.escaped[ONE] = ("left.exe（7）",)
+    assert _refused(world.start) in {"run_settling", "run_not_stopped"}
+    assert world.windows.swept
+
+
 def test_only_the_mark_left_is_not_called_unclean_for_a_while(world: World) -> None:
     """Windows 會晚幾秒才收：看不到程式的話，30 秒內不說；一直不消失才說。"""
     _lingering(world)

@@ -30834,7 +30834,7 @@
             "type": "string",
             "maxLength": 1024,
             "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
             "title": "Path"
           }
         },
@@ -31903,7 +31903,7 @@
             "type": "string",
             "maxLength": 1024,
             "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
             "title": "Path"
           },
           "writable": {

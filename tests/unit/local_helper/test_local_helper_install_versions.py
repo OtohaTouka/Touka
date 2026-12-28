@@ -183,6 +183,82 @@ def test_going_back_by_installing_the_version_before(machine: Machine) -> None:
     assert versions.read_pointer(machine.helper) == Pointer(first, second)
 
 
+@pytest.mark.parametrize("damaged", [False, True])
+def test_an_older_version_that_cannot_read_the_records_is_refused(
+    machine: Machine, damaged: bool
+) -> None:
+    """舊版會把整份開放名單當成讀不懂。需要重裝時多半已經壞了，所以壞掉的也要比得出來。"""
+    digest = machine.install("b", state_format=2, version="0.9.2")
+    if damaged:
+        (machine.helper / versions.folder_name(digest) / "touka_local" / "app.py").unlink()
+    before = _states(machine)
+    with pytest.raises(installer.OlderVersion) as refused:
+        machine.install("a", state_format=1, version="0.9.1")
+    assert _states(machine) == before
+    pointer = machine.helper / versions.POINTER_FILE
+    for needed in ("0.9.1", "0.9.2", "要全部重新設定", str(pointer)):
+        assert needed in str(refused.value)
+    # 真的要裝舊的：照訊息說的做就裝得了
+    pointer.unlink()
+    assert machine.install("a", state_format=1, version="0.9.1") == machine.opens()
+
+
+def test_an_installed_version_that_is_busy_is_looked_at_again(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """防毒占住清單時不能當成比不出來：那樣就照裝了。"""
+    machine.install("b", state_format=2)
+    before = _states(machine)
+    package = machine.package("a", state_format=1)
+    waits: list[float] = []
+    real = Path.read_bytes
+    busy = [2]
+
+    def read(self: Path) -> bytes:
+        if self.name == versions.MANIFEST_FILE and len(waits) < busy[0]:
+            raise PermissionError(13, "in use")
+        return real(self)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", read)
+        patch.setattr(installer.time, "sleep", waits.append)
+        with pytest.raises(installer.OlderVersion):
+            installer.install_version(machine.helper, machine.app, package)
+        assert len(waits) == 2
+        busy[0] = 10_000
+        with pytest.raises(installer.InstallRefused, match="看不出能不能裝") as refused:
+            installer.install_version(machine.helper, machine.app, package)
+        assert str(machine.helper / versions.POINTER_FILE) in str(refused.value)
+    assert _states(machine) == before
+
+
+def test_the_same_version_is_put_back_without_comparing(machine: Machine) -> None:
+    """清單一直讀不到時（這裡是變成資料夾），重裝同一版要修得好。"""
+    digest = machine.install("a")
+    manifest = machine.helper / versions.folder_name(digest) / versions.MANIFEST_FILE
+    manifest.unlink()
+    manifest.mkdir()
+    assert machine.install("a") == machine.opens()
+
+
+def test_a_version_with_a_newer_format_is_installed(machine: Machine) -> None:
+    machine.install("a", state_format=1)
+    assert machine.install("b", state_format=2) == machine.opens()
+
+
+@pytest.mark.parametrize("broken", [None, b"{}"])
+def test_an_installed_version_that_cannot_be_read_does_not_stop_a_reinstall(
+    machine: Machine, broken: bytes | None
+) -> None:
+    digest = machine.install("b", state_format=2)
+    manifest = machine.helper / versions.folder_name(digest) / versions.MANIFEST_FILE
+    if broken is None:
+        manifest.unlink()
+    else:
+        manifest.write_bytes(broken)
+    assert machine.install("a", state_format=1) == machine.opens()
+
+
 def test_a_damaged_folder_is_replaced(machine: Machine) -> None:
     digest = machine.install("a")
     (machine.helper / versions.folder_name(digest) / "extra.py").write_bytes(b"x")

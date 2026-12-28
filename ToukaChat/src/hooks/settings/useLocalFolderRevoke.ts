@@ -5,6 +5,8 @@ import { getResponseErrorCode, logSSOTError } from '@/lib/error_handler';
 import type { LocalFolderView, LocalRevokeRequest, LocalRevokeResult } from '@/lib/types';
 
 const REVOKE_PATH = '/v1/local-bridge/folders/revoke';
+// 小幫手最多 30 秒，拿掉之後存靈魂的名單等檔案鎖最多再 30 秒：比這久才是 Touka 自己卡住
+const REVOKE_TIMEOUT_MS = 90_000;
 
 /**
  * 設定頁自己的畫面狀態（不是領域模型）：小幫手的結果、被拒絕、沒收到結果。
@@ -42,6 +44,7 @@ export function useLocalFolderRevoke() {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(body),
+                    signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
                 });
                 next = await outcomeFrom(res);
             } catch (err) {

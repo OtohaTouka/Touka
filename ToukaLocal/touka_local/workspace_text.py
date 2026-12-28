@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Final
 
 from touka_local.run_text import LABEL, PLAIN, Piece, pieces
 from touka_local.view import (
+    EXEC_ALSO_REACHED,
     EXEC_ALSO_SENT,
     OPEN_INTRO,
     OPEN_NOT_OPENABLE_TITLE,
@@ -52,6 +53,7 @@ _ONLINE: Final = (
     "・同意之後，正在這個資料夾裡跑的程式會停，等你按的指令也會收掉。\n"
     "・之後裡面的程式可以上網，裡面的東西也就傳得出去：重要的檔案先搬走。\n"
     f"・{EXEC_ALSO_SENT}\n"
+    f"・{EXEC_ALSO_REACHED}\n"
     "・不需要了，可以在 Touka 的設定頁關掉。"
 )
 _SEES: Final = "靈魂看得到裡面檔案的名稱與內容，讀到的可能經它自己的工具送出去，小幫手擋不到。\n"
@@ -124,7 +126,8 @@ def about_workspace(
         text = _LEASE_UNKNOWN if unknown else f"{lease_status_text(lease)}{_NO_LEASE}"
         if lease is not None:
             text = f"{lease_status_text(lease)}。{_ASKS_LESS if following else _ASKS_ALL}"
-        found.append(Piece(PLAIN, "", f"\n\n{text}"))
+        # 只寫一次：視窗開著時去開了租約，這裡不會跟著變
+        found.append(Piece(PLAIN, "", f"\n\n視窗打開時，{text}"))
     return found
 
 

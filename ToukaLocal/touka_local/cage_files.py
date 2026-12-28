@@ -1,7 +1,8 @@
 """籠子裡的程式還在跑的時候看它的資料夾（ADR-0353 PR 4e）：唯讀，准別人同時讀、寫、刪。
 
 - ``CageFiles``：定期檢查（``executable_scan``）用。每一項都用自己的把手開、不跟隨連結，從把手問它
-  真的在哪裡、讀它的內容。走到一半被換成連結的話，問到的位置就不一樣，當成連結。
+  真的在哪裡、讀它的內容。走到一半被換成連結的話，問到的位置就不一樣，當成連結。資料夾裡的名稱照路徑
+  列，每一項再各自核對。
 - ``CageView``：靈魂直接看用（決定 6 的修訂）。看到的會交出去，所以更嚴：從根目錄往下開，
   不走過連結。
 """
@@ -74,9 +75,8 @@ class CageFiles:
         """一項的狀態；改名、刪除的那一瞬間也會像連結，所以叫的人不能一次就算數。"""
         try:
             with self._api.open_item(path, PEEK) as item:
-                linked = bool(item.tag & NAME_SURROGATE) or item.final != path
                 # 走訪用不到時間與隱藏
-                return EntryInfo(item.is_dir, item.size, 0, linked, is_hidden=False)
+                return EntryInfo(item.is_dir, item.size, 0, _elsewhere(item, path), is_hidden=False)
         except FileNotFoundError:
             return None
 
@@ -107,9 +107,17 @@ class CageFiles:
     def _reading[T](self, path: str, work: Callable[[Item], T], how: str = READ) -> T:
         def once() -> T:
             with self._api.open_item(path, how) as item:
+                if _elsewhere(item, path):
+                    # 核對過之後才換掉的
+                    raise Linked(path)
                 return work(item)
 
         return self._patiently(once)
+
+
+def _elsewhere(item: Item, path: str) -> bool:
+    """它是連結，或路上經過連結：打開的不是 ``path`` 寫的那一個。"""
+    return bool(item.tag & NAME_SURROGATE) or item.final != path
 
 
 def look_inside(api: CageApi, user: str, cage: Cage, **options: Any) -> ScanResult:
