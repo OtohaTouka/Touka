@@ -1,5 +1,5 @@
 /**
- * 沒走完的也留下：沒送達的插話、改過的回覆原本寫的（都只給畫面看，不送給模型）。
+ * 沒走完的也留下：沒送達的插話、改過的回覆原本寫的（給畫面看，不會自動送給模型）。
  */
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
