@@ -2,7 +2,7 @@
 
 - 狀態：✅ 已接受（維護者 2026-10-13 看過模型層總計畫的最後報告後核准，PR #79 已合併進 dev（`2e15da49`）；4a、4b 實作完成；R-4 對抗式複審與跨段最終審查通過附註；維護者 2026-10-12 核准總計畫；DB-20、DB-21、DB-22、DB-24 第 6、8 點；4a 計畫審查裁定 1～11、追加 6～8；4b 計畫審查裁定 1～8）
 - 2026-12-23 [ADR-0373](0373-wait-when-busy-and-write-on.md) 修訂：等重試時 Ctrl+Enter 立刻結束等待，插話放進下一次送出；自動接著寫的途中插話後，那次失敗照一般失敗處理。
-- 2026-12-28 修訂（[ADR-0364](0364-turn-checkpoints.md) 同日修訂）：沒送達的插話存在那一則，狀態 `undelivered`，畫面寫「這句沒來得及送達」，只給人看、不送給模型；`interjection_undelivered` 多帶原文，任務被取消時也送得出去；過期的留到串流結束。改第 1、3、6、8、9 節。
+- 2026-12-28 修訂（[ADR-0364](0364-turn-checkpoints.md) 同日修訂）：沒送達的插話存在那一則，狀態 `undelivered`，畫面寫「這句沒來得及送達」，不會自動送給靈魂（它自己去讀那一則時看得到、會標明沒有送到，[ADR-0277](0277-chat-conversation-search.md) 同日修訂）；`interjection_undelivered` 多帶原文，任務被取消時也送得出去；過期的留到串流結束。改第 1、3、6、8、9 節。
 - 日期：2026-10-12（4a、4b 定稿 2026-10-13）
 - 決策者：維護者
 - 影響範圍：（4a）新 `services/interjection_queue.py`、`models/interjection.py`、`routers/ui_interjections.py`、`handlers/interjections.py`、`utils/interjection_notes.py`；`services/authorization_gateway.py`（`require_human_requester`）、`services/stream_buffer_service.py`（清空佇列）、`handlers/react_core.py`、`handlers/adapters/{base,claude_adapter,openai_adapter,gemini_adapter,responses_adapter}.py`、`services/dispatcher.py`、`routers/heartbeat.py`、`utils/async_db.py`、`services/dialogue_summarizer.py`、`main.py`、`config/errors.json.example`；ToukaChat（`lib/chat/interjections.ts`、`lib/chat/interjectionStore.ts`、`buildApiMessage`、`stream_tree`、`connections`、`StreamRegistryProvider`、`useInterjectionQueue`、`useInterjectionComposer`、`QueuedMessageList`、`InterjectionMarker`、`ChatArea`、`MessageItem`、兩語 locales）、openapi.json／api.ts、AGENTS.md（§3、禁令 65）；（4b）`services/interjection_queue.py`（`urgent_signal`、打斷事件）、`handlers/react_core.py`（`pump_send_round` 的 `urgent`、`RoundInterrupted`）、`handlers/interjections.py`、`handlers/adapters/*`（`interrupted=`、`INTERRUPT_TEMPLATE`）；ToukaChat（`interjections.ts`、`stream_tree`、`connections`、`InterjectionMarker`、`MessageItem`、兩語 locales）
@@ -57,7 +57,7 @@ AI 跑多步工具時，使用者想補一句（改方向、補條件）只能�
 ### 6. 存檔（U4a-3，DB-21）
 
 - `dispatcher._persist_ui_assistant_turn` 把這個串流 delivered 的插話存進助理節點 `interjections[]`，形狀同 API `Interjection`（id、text、urgent、status、step、created_at），和前端寫進節點的相同。讀佇列發生在 `finish` 清空之前，禁令 28／57 不動。
-- 2026-12-28 起，沒送達的也存，狀態一律 `undelivered`（`interjections_to_keep`）；停止、出錯的那則由存檔點或失敗那則帶著（ADR-0364）。組給模型的歷史照舊只取已送達的。
+- 2026-12-28 起，沒送達的也存，狀態一律 `undelivered`（`interjections_to_keep`）；停止、出錯的那則由存檔點或失敗那則帶著（ADR-0364）。組給模型的歷史照舊只取已送達的；靈魂自己去讀那一則時才看得到，另放一份、標明沒有送到（ADR-0277）。
 - 沒有插話時不加欄位（存檔逐位元不變）；無痕照舊不存。
 
 ### 7. 回合與重組（裁定 7）

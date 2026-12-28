@@ -22,7 +22,7 @@
 ### 7. 資料結構與主權 (Data Structure & Sovereignty)
 *   **靈魂資料 (Soul)**：存儲於 `data/soul/{agent_id}`。受 `DATA_PROTECTION` 保護。
 *   **用戶配置 (Custom)**：存儲於 `data/custom/{model_id}`。
-*   **舊對話存儲庫 (Legacy)**：存儲於 `data/legacy/{agent_id}/legacy_history.db`。已實體 SQLite 化，統一透過 `vault_tools(vault="legacy")` 進行高效檢索。
+*   **舊對話存儲庫 (Legacy)**：存儲於 `data/legacy/{agent_id}/legacy_history.db`（SQLite）。靈魂用 `memory_tools(action="conversations")` 查與讀（ADR-0274、0277）；`scope="legacy"` 的檔案動詞只讀得到資料夾裡的原始檔，讀不到資料庫。
 路徑主權隔離的其他子項留在根 `AGENTS.md`，這裡只放搬過來的部分：
     - **身分正規化與糾偏 (Identity Normalization)**：底層執行層（ToolExecutor）與內部系統（MemoryManager）具備最高身分判定與糾正權。系統會自動將 Agent 可能產生的變形名稱（如：小愛/愛）統一歸一化至正式 ID（Alice），確保實體目錄定位的強一致性，杜絕安全漏洞與資料夾散落。
     - **執行生命週期原子性 (Lifecycle Atomicity)** ⭐：身分驗證僅發生於「門禁點 (Gate 1)」。一旦脈衝任務啟動並成功獲取 `AgentIdentity` 物件，該任務的後續執行（多輪 ReAct 與內部工具調用）應錨定於此物件，不受原始 JWT Token 在任務中途過期之影響。這確保了長生命週期任務的穩定性。

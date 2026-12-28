@@ -20,13 +20,13 @@
   - 靈魂要交給別人之前先重置：沒有主人的家跟著靈魂走，新的擁有者會想起前一位說過的話。
   - 其他已知限制（1 萬則以上大約只想起一半、很慢的硬碟沒量過、記憶有幾千件時常常來不及放）見 ADR-0385「限制」。
 - **每一則回覆的完整紀錄（2026-12-27，ADR-0382，第 341 項）**：做完，還沒更新 Docker。後端和前端要一起更新（舊網頁會把新的小提示顯示成一般警告），不用搬資料；更新之前的回覆沒有全文。
-  - 告訴使用者：資料庫與每日備份會變大、備份變久（更新日誌的「更新前請看」；備份的部分見 [deploy.md](deploy.md)）；現在只有存，還沒有地方可以看；他在網頁刪掉的一則，紀錄 30 天後才從資料庫刪掉，整段對話刪掉時當場一起刪。
+  - 告訴使用者：資料庫與每日備份會變大、備份變久（更新日誌的「更新前請看」；備份的部分見 [deploy.md](deploy.md)）；靈魂查得到那一則就讀得到它的紀錄（ADR-0277 的 2026-12-28 修訂），畫面上還沒有地方可以看；他在網頁刪掉的一則，紀錄 30 天後才從資料庫刪掉，整段對話刪掉時當場一起刪。
   - 測試走到社群、心跳、舊串流這幾條路而且有工具步驟時，要用 `tests/support/session_db.py` 的 `empty_session_db`：預設沙盒的資料庫單獨跑時沒有這張表，那則會多一則 `record_not_kept`。
   - 以後新增刪對話的路徑，要在同一個交易裡呼叫 `turn_records_db.forget_session`（或 `forget_agent`）：這張表沒有觸發器。加欄位只用 `ALTER TABLE ADD COLUMN`。
   - 新的「一輪」入口要在開始前定好助理節點的編號、給收集器一個 `TurnRecorder`，收尾時等 `close_records`；子代理的登記要交 `records`。
   - 更新後第一次啟動看一下 log：有 `Old full records were left in place until the next start` 就是啟動清除沒做完（舊對話庫讀不到、對話看不懂或還原沒收尾），紀錄都還留著，下次啟動再試。
   - 改存檔的人：`turn_records_db.follow_save` 比的是存之前和合併好之後的兩棵整樹，要改成只送差異時，在合進去之後才叫它；不是人在網頁刪的（剪裁、換家、切分）`by_hand` 要是 False。
-  - 讀的功能還沒做，照 ADR-0382 決定 16。
+  - 讀在 `services/conversation_beside.py`；要加別的讀法時照 ADR-0382 決定 16，先找到那一則、經過 `SessionService.searchable`。
 - **上傳的檔存進靈魂的空間、同名不蓋掉（2026-12-26，ADR-0154 的修訂；PR 397）**：做完，還沒更新 Docker。後端和前端要一起更新：只更新後端時，網頁仍在選檔當下就存，先夾檔再選靈魂的那一次還是會存在人的空間。不用搬資料。
   - 更新前上傳的檔不搬：還在登入者的空間，靈魂讀不到，舊訊息裡的提示仍指到原本的路徑，要用就重新上傳。
   - 知道、這次沒改：中途換靈魂（或從一般模型換成靈魂），之前傳的檔不跟著走；刪除靈魂會連傳給它的檔一起刪（刪除確認框有寫），重置會留；存下的檔名裡英數、`.`、`_`、`-` 以外的字照舊換成底線，畫面與給靈魂的提示用原本的檔名；前端收而後端不收的文字檔（`scss`、`kt`、`patch` 等，要大於 64 KB 才會遇到；不是 UTF-8 的也算）送出時會說原因，兩邊的清單還沒對齊。
@@ -110,7 +110,7 @@
 - **「在場」改看最後一次操作（2026-12-22，ADR-0366，第二批 B1a；分支 `b2-b1a`）**：權限點一律用 `utils/presence.attended_now`／`turn_lapsed`（`now` 由呼叫端用 `get_current_epoch()` 取），模式用 `effective_auth_level`；不要改 `is_human_present`（它也管這一輪結束了沒與擋下計數）。新開「一輪」的入口（例如之後的「繼續」）要在 ctx 放 `TURN_PRESENCE`，`test_presence_clock_security.py` 的 AST 守衛會擋漏放的。互審接縫的 `still_attended`、`mode` 在 `run_review_round`、`command_reviewer` 是必填，底下的 `policy_command_gate`、`collect_evidence` 沒給就當沒人在場。1 小時牆已拆（ADR-0372），真機驗收和 B1b 的一起做；「我先離開」（`note_owner_left`、`/presence/leave`）等 C4。
 - **回合存檔點（2026-12-22，ADR-0364，第二批 A1；在 `dev`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列怎麼收（下一點）。
   - A2（ADR-0367，分支 `claude/b2-a2-resume-interrupted`）已做：`POST /v1/ui/sessions/{id}/continue`（`routers/ui_continue.py`，只限對話主人）接固定提示，那一輪照一般網頁串流；`admit_ui_stream` 認出提示（`utils/interrupted_turn.is_continue_prompt`）就不寫送出紀錄、快照 `continued`；dispatcher 換原意（`_mark_continue_turn`）、`full_intent` 排除；`interrupted_turns_for` 改 async、查存取。新的「開始一輪」入口要想清楚算不算人話。AGENTS.md §11 已改。
-  - **沒走完的也留下（2026-12-28，ADR-0364 修訂；分支 `claude/keep-unfinished-replies`）**：心跳的脈衝也有存檔點；按停止、做完或失敗但沒存成的把內容定稿（`TurnCheckpoint.keep`、`keep_stopped`），60 秒後或重開時沒有人存就接回。存對話一律經 `_save_session`，它在同一個交易刪掉已經在對話裡的那一則的列（`follow_save`）；**另寫存法時要自己呼叫一次、傳存完之後的整棵樹**，不然同一則會變兩則。只刪列、不定稿的只剩沒有東西可存的。沒送達的插話存成 `undelivered`，不送給模型。更新 Docker 後才生效。
+  - **沒走完的也留下（2026-12-28，ADR-0364 修訂；分支 `claude/keep-unfinished-replies`）**：心跳的脈衝也有存檔點；按停止、做完或失敗但沒存成的把內容定稿（`TurnCheckpoint.keep`、`keep_stopped`），60 秒後或重開時沒有人存就接回。存對話一律經 `_save_session`，它在同一個交易刪掉已經在對話裡的那一則的列（`follow_save`）；**另寫存法時要自己呼叫一次、傳存完之後的整棵樹**，不然同一則會變兩則。只刪列、不定稿的只剩沒有東西可存的。沒送達的插話存成 `undelivered`，不會自動送給模型；靈魂自己去讀那一則時看得到、標明沒有送到（ADR-0277）。更新 Docker 後才生效。
   - 已知限制：關機時 uvicorn 會等開著的 SSE 連線、Docker 10 秒強殺，關機那次最後寫入多半寫不到（最多丟 30 秒的文字，工具步驟一定在）；「上次未完成」只在記憶體（A2 起對話刪了、看不到就不列）；VS Code 與 SNS 沒有存檔點；分頁關著時存下的失敗那則沒有廠商原因；admit 後沒開始的列到重開才清；重置做到一半當機時那一輪仍可能被合併；按停止後緊接著關機、還沒定稿時，那一輪會被當成被打斷合併回來；`turn_checkpoints` 表壞掉時對話存不進去（不見了的話重開會重建）。
   - Docker 更新後還沒重整的舊分頁：生成失敗時收到 `error`＋`saved`，會多跳一次「保存不明」（舊前端走 `unknownSave()`）；重整後就沒有。
 
@@ -218,7 +218,7 @@
   - AI 工作中可以插話：Enter 排隊、Ctrl／Cmd+Enter 優先、Esc 停止；排隊中的訊息可收回或修改；回合正常結束時沒送達的自動當成下一則送出，停止或出錯時放回輸入框。
   - 佇列 `services/interjection_queue.py`（只在記憶體、鍵 (session_id, stream_id)、10 則／4,000 字／600 秒）；端點 `/v1/ui/sessions/{id}/interjections`（只收人類，admin 代打可以；沿用停止端點的授權，admin 不是串流發起者也 403）；錯誤碼 1216～1219。
   - AI 在下一個工具步驟之間收到（`append_tool_results` 之後，只在 UI 對話）；下一輪送出成功才算送達並送 `interjection_delivered`，回合結束時送一次 `interjection_undelivered`（帶原文，停止時也送）；urgent 讓下一輪不用工具。四家格式各自實作，OpenAI 相容、Gemini、Responses 與 Claude 中途 system 訊息待實測（backlog L6、L7）。
-  - 插話存在那一則 AI 回覆的 `interjections[]`（沒送達的標 `undelivered`、只給人看）、不算回合；下一輪的歷史（前端，以及伺服器的心跳、家對話、摘要三處）在 content 前加同一個標註。
+  - 插話存在那一則 AI 回覆的 `interjections[]`（沒送達的標 `undelivered`、不會自動送）、不算回合；下一輪的歷史（前端，以及伺服器的心跳、家對話、摘要三處）在 content 前加同一個標註。
   - AGENTS.md：§3 補一句、新增禁令 65；§2 的閘道函式清單已補上 `require_human_requester`（2026-10-13）。ADR-0249 已改為已接受。已知限制見 ADR-0249。
 - **模型溝通層第 4b 段：Ctrl+Enter 中斷（2026-10-13，ADR-0249）**：
   - urgent 插話在上游串流接收中直接打斷那一輪：取消、丟掉半截文字／思考／工具呼叫、不重試、不算一步，串流那一輪計費照廠商回報、沒有就估（只在事件與日誌標估計），非串流那一輪被打斷時不記也不估（已知限制）；請求沒有工具時不送 `tool_choice`、Claude 連續中途 system 併成一則（M9-R1a）；先送排隊的插話（urgent 優先、打斷範本句），下一輪不用工具。
