@@ -101,11 +101,11 @@ def _beside(
     # 剪過的對話裡沒有上一則的（留下的第一則，和它的別的版本）：前面是剪掉的最後一則
     last = next(reversed(cut), None)
     above |= {key: node.parentId or last for key, node in nodes.items()}
-    # 只存了文字的舊列沒記上一則；不在剪掉的主幹上的（這段對話重建以前的）照存進去的先後
+    # 只存了文字的舊列沒記上一則；不在剪掉的主幹、也不在對話裡的（重建以前的）照存進去的先後
     loose = [
         one
         for one, (_, place) in kept.items()
-        if place == session_id and not above[one] and one not in cut
+        if place == session_id and not above[one] and one not in cut and one not in nodes
     ]
     kept |= cut  # 沒剪成又換過版本的兩邊都存過：主線上的用主線那一份
     order = [*cut, *(one.message_id for one in (talk.line if talk else []))]

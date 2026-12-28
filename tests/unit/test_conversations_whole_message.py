@@ -13,6 +13,7 @@ import pytest
 from memory_server.models.conversation_search import ConversationRow, conversation_ref
 from src.services import conversation_beside, ui_conversation_reader
 from src.services.earlier_messages import Trims
+from src.services.home_handover import _archive, _export_node
 from src.services.resource_manager import resource_manager
 from src.services.sliding_window_service import archive_cut
 from src.tools.contracts import validate_native_arguments
@@ -258,13 +259,21 @@ class TestReadingOne:
         reply = _node("a1", "u1", "好", steps=[
             form("m1", message=f"寄到哪裡 {SECRET}", decision="declined"),
             form("m2", message="要不要附檔"),
+            form("m3", message="署名用哪個", decision="accepted"),
+            form("m4", message="要不要副本", decision="cancelled"),
         ])  # fmt: skip
         await conversation_db.ui("chat", "", messages=_tree(ASK, reply))
         shown = await search(message_ref=_ref(reply))
-        first, second = shown.split("｜表單 1：mcp_mail〕")[1].split("｜表單 2：mcp_mail〕")
-        assert "寄到哪裡" in first and "他拒絕了" in first and SECRET not in shown
-        assert "要不要附檔" in second and "沒有回答" in second
-        assert "結果：" not in shown
+        said = [
+            ("寄到哪裡", "他拒絕了"),
+            ("要不要附檔", "他沒有回答"),
+            ("署名用哪個", "他填好送出了"),
+            ("要不要副本", "他取消了"),
+        ]
+        for number, (asked, answer) in enumerate(said, 1):
+            one = shown.split(f"｜表單 {number}：mcp_mail〕")[1].split("｜表單")[0]
+            assert asked in one and answer in one
+        assert SECRET not in shown and "結果：" not in shown
 
     async def test_steps_that_were_not_kept_are_counted(
         self, conversation_db: ConversationDB
@@ -647,6 +656,21 @@ class TestAround:
         shown = await search(message_ref=_ref(nodes[0]), around=3)
         assert _listed(shown) == [("（沒走的版本）標題", "沒有人回的那句")]
         assert "前面列了 0 則、後面 0 則" in shown
+
+    async def test_a_message_that_stands_alone_after_the_home_moved(
+        self, conversation_db: ConversationDB
+    ) -> None:
+        """換家時整棵樹都存過一份：還在對話裡的，照對話看有沒有上一則，不照存進去的先後."""
+        nodes = [_node("u1", None, "沒有人回的那句"), _node("u0", None, "又改寫，也沒有人回"),
+                 _node("u2", None, "改寫過的"), _node("a3", "u2", "回答")]  # fmt: skip
+        session = {"id": "chat", "title": "標題", "messages": [*map(_export_node, nodes)]}
+        _archive(A, [{**session, "agent_id": A.agent_id, "exported_at": DAY}], "moved.json")
+        await conversation_db.ui("chat", "", messages=_tree(*nodes))
+        for one in nodes[:2]:
+            shown = _listed(await search(message_ref=_ref(one), around=3))
+            assert [text for _, text in shown] == [one["content"]]
+        shown = _listed(await search(message_ref=_ref(nodes[2]), around=3))
+        assert [text for _, text in shown] == ["改寫過的", "回答"]
 
     async def test_a_version_of_the_first_one_kept_goes_on_into_what_was_trimmed(
         self, conversation_db: ConversationDB

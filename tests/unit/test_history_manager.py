@@ -324,7 +324,7 @@ def test_sanitize_only_takes_out_a_line_that_is_nothing_but_a_time(
 @pytest.mark.parametrize("run", ["─", ":", "0", "─:", "週一 "])
 def test_sanitize_does_not_stall_on_a_very_long_line(run: str) -> None:
     """在主迴圈上跑：時間後面接很長的線條、冒號也要馬上比完."""
-    msg = {"role": "assistant", "content": "2026-12-28 14:00" + run * 16_000 + "字"}
+    msg = {"role": "assistant", "content": "2026-12-28 14:00" + run * 40_000 + "字"}
     began = time.perf_counter()
     sanitize_history([msg])
     assert time.perf_counter() - began < 5
