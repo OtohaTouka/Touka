@@ -6,6 +6,7 @@
 """
 
 import copy
+import time
 
 import pytest
 from src.utils.history_manager import (
@@ -294,3 +295,35 @@ def test_append_message_to_history_other_input_returns_new_single_element_list()
     assert len(out) == 1
     assert out[0]["role"] == "user"
     assert out[0]["content"] == "c"
+
+
+@pytest.mark.parametrize(
+    ("said", "left"),
+    [
+        ("好\n2026-03-01 14:03:22 週日\n去買菜", "好\n\n去買菜"),
+        ("[2026-03-01 14:03 Sunday]\n去買菜", "去買菜"),
+        ("行程：\n- 2026-04-02 去京都\n- 早上 清水寺\n- 訂 hotel", None),
+        ("2026-12-26 週六 去京都\n早上清水寺", None),
+        ("2026-12-26：PR 398 合進 dev", None),
+        ("2026-12-26 14:03 Saturday 我們去爬山", None),
+        ("會議 2026-12-26 14:00 改到 Zoom", None),
+        ("會議時間：\n2026-12-28 14:00\n地點：三樓會議室", None),
+        ("2026-12-28 14:00", None),
+        ("直播：\n2026-12-28 14:00 Zoom\n2026-12-29 09:00 UTC", None),
+    ],
+)
+def test_sanitize_only_takes_out_a_line_that_is_nothing_but_a_time(
+    said: str, left: str | None
+) -> None:
+    """日期後面寫了字的是內容：以前會從日期一路吃到下一個英文字那一行的結尾."""
+    msg = {"role": "assistant", "content": said}
+    sanitize_history([msg])
+    assert msg["content"] == (said if left is None else left)
+
+
+def test_sanitize_does_not_stall_on_a_very_long_line() -> None:
+    """在主迴圈上跑：時間後面接很長的線條也要馬上比完."""
+    msg = {"role": "assistant", "content": "2026-12-28 14:00" + "─" * 40_000 + "字"}
+    began = time.perf_counter()
+    sanitize_history([msg])
+    assert time.perf_counter() - began < 5
