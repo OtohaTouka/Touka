@@ -236,7 +236,7 @@ async function sayAndSave(page: Page, token: string, id: string, text: string): 
   await sendMessage(page, text);
   await expect.poll(async () => (await savedMessages(token, id)).some((message) => message.content === text)).toBe(true);
   await expect.poll(() => savedReplies(token, id)).toBe(before + 1);
-  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("button", { name: "傳送" })).toBeVisible(); // 這一輪收完了
   await expectNoSaveNotice(page);
 }
 
