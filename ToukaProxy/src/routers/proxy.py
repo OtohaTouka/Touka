@@ -1,18 +1,24 @@
 """Proxy router for handling model requests."""
 
+import asyncio
 import logging
 from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request  # noqa: TC002
 
-from src.adapters.schemas import AnthropicRequest, OpenAIChatRequest  # noqa: TC001
+from src.adapters.schemas import (
+    AnthropicMessage,
+    AnthropicRequest,
+    OpenAIChatRequest,
+    OpenAIMessage,
+)
 from src.core.exceptions import ErrorCode, ToukaException
 from src.handlers.adapters.base import THINKING_PROFILE_KEY, ThinkingProfile
 from src.middleware.layers.monitor import turn_session_id
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity  # noqa: TC001
-from src.models.session_persistence import FailedResult
+from src.models.session_persistence import FailedResult, PersistedStreamAdmission
 from src.routers.models import Viewer, list_all_models
 from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import project_requester, require_authenticated
@@ -34,11 +40,14 @@ from src.utils.async_db import (
 )
 from src.utils.auth_mode import request_is_incognito
 from src.utils.away_permit import AWAY_PERMIT
+from src.utils.history_manager import TreeMessageManager
 from src.utils.local_bridge_gate import LOCAL_TALK_KEY, LocalTalk, Whose
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE, TurnPresence
 from src.utils.project_rules_db import read_project_owner
+from src.utils.session_scope import is_ui_turn_base
 from src.utils.time_utils import get_current_epoch
+from src.utils.web_history import web_history
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["proxy"])
@@ -197,6 +206,43 @@ async def _authorize_request_project(
     request.project_id = None
 
 
+def _persistence_conflict() -> HTTPException:
+    """版本或這一則對不上：固定的結果，不反射輸入."""
+    result = FailedResult(
+        status="failed", error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
+    )
+    return HTTPException(  # noqa: ERROR_SSOT_VIOLATION — 固定 typed precommit 衝突結果，不反射輸入
+        status_code=409, detail={"persistence": result.model_dump()}
+    )
+
+
+async def _fill_stored_history(
+    request: OpenAIChatRequest | AnthropicRequest,
+    session: dict[str, Any],
+    admission: PersistedStreamAdmission,
+) -> None:
+    """本文只有這一則：換成從 ``session``（剛核對過版本的存檔）組的整段歷史（ADR-0386）.
+
+    換完和網頁自己送整段歷史一字不差，後面每一層都不用知道是誰組的。
+    """
+    if not is_ui_turn_base(session, admission.user_parent_id, admission.assistant_node_id):
+        raise _persistence_conflict()
+    path = TreeMessageManager.get_linear_path(session["messages"])
+    history = await asyncio.to_thread(
+        web_history,
+        path,
+        request.messages[0].content,
+        tool_records=not is_group_model(request.model),
+    )
+    if not isinstance(request, AnthropicRequest):
+        request.messages = [OpenAIMessage(**one) for one in history]
+        return
+    # 系統那幾則放另一欄，寫法同 fetchChatStream
+    system = [one["content"] for one in history if one["role"] == "system"]
+    request.system = system[0] if system else request.system
+    request.messages = [AnthropicMessage(**one) for one in history if one["role"] != "system"]
+
+
 async def _authorize_ui_persistence(
     request: OpenAIChatRequest | AnthropicRequest,
     ctx: PipelineContext,
@@ -221,12 +267,9 @@ async def _authorize_ui_persistence(
         ):
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         if session is None or snapshot.revision != admission.revision:
-            result = FailedResult(
-                status="failed", error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
-            )
-            raise HTTPException(  # noqa: ERROR_SSOT_VIOLATION — 固定 typed precommit 衝突結果，不反射輸入
-                status_code=409, detail={"persistence": result.model_dump()}
-            )
+            raise _persistence_conflict()
+        if admission.stored_history:  # 要在完整紀錄（附過的檔案看最後一則）之前
+            await _fill_stored_history(request, session, admission)
         # 記憶來源：這輪已保存的 user 節點（dispatcher 開始生成前會再驗它已保存）；無痕不記
         ctx["source_message_id"] = admission.user_parent_id
         start_web_records(ctx, request, admission, session)  # 完整紀錄（ADR-0382）

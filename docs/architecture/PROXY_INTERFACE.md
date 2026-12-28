@@ -865,6 +865,10 @@ Dispatch 使用同一 Memory 保存入口，失敗先於 mission token 輪替與
 正常GET保持原形並含revision／derived round_count；`?snapshot=true`回strict typed存在或缺席，讀錯不發token。
 POST必帶revision；existing DELETE需If-Match，strict absent仍200。SQLite同transaction read／compare／write，
 revision涵蓋完整14欄readset、owner、absence、process epoch與generation；省略保留、合法null清除，auth_level:null不變。
+**`POST /v1/ui/sessions/{id}` 可以只送有變的（ADR-0387）**：`messages`（整棵樹）與 `message_patch` 剛好帶一個，兩個都帶或都沒帶是 422。
+`message_patch` 是 `{put, links, removed, currentId}`：`put` 是新的、改過的整則（鍵要等於那則的 `id`）；`links` 是內容沒變、只有 `parentId`／`childrenIds` 變的；`removed` 是刪掉的編號；`currentId` 必填。
+先比 revision，不符照舊 200＋`failed`、什麼都不寫；符合才接到剛讀到的存檔上（`utils/message_patch.py` `apply_patch`），之後和收到整棵樹走同一條路（寫入的交易照舊再比一次 revision）。沒提到的那幾則一個字都不動。
+接不上回 422 `VALIDATION_ERROR`、什麼都不寫：還沒有這段對話、接法指到沒有的那則、`currentId` 不在樹裡、那則的格式不對，或接完多出「指到不在的那一則」（存檔裡原本就斷掉的不算）。客戶端這時用同一個 revision 改送整棵。
 原owner／agent／project／安全級授權保持；unknown不能當作未提交。
 
 只有已授權明示 `ui_persistence` 使用 `_pump_ui_stream`／`_persist_ui_assistant_turn`。pipeline前同一snapshot
@@ -874,7 +878,11 @@ persistent 的 `ui_persistence` 有兩個選用欄位，說明這一輪那則怎
 那則有他的紀錄而且文字沒變），成立才寫送出紀錄。兩個都沒帶、都帶、或核對不過都不算錯誤：這一輪照常開始，只是不當成
 請求者說的話，Auto 審查用平常的標準。`GET /v1/ui/projects/list` 與專案概覽不回專案世代的欄位（`scope_token`、`scope_root`）。
 UI envelope不送上游provider。無UI契約的已認證OpenAI／Anthropic及內部舊路徑不取得新保證。
-persistent 客戶端必須送這個對話完整的線性路徑：SoulLayer 據此在家對話本身不再插家對話（請求帶 persistent
+`stored_history: true`（ADR-0386）＝`messages` 只有他這一則，歷史由伺服器從 `revision` 那份存檔組（`utils/web_history.py`，
+`_authorize_ui_persistence` 比過版本之後、管線開始之前換掉 `request.messages`；Anthropic 端點的系統訊息放進 `system`）。帶了這一欄，
+`messages` 必須剛好一則、`role` 是 `user`、內容是字串，不然 422；這一則不是存檔裡目前分支最後一則他說的話時，和版本不符回同一個 409。
+照片合計超過 15 MB（base64 後）或 20 張時，較早的換成一句話，最新的一張一定附。沒帶這一欄就和以前一樣；舊版伺服器不認得，整個請求 422。
+沒帶 `stored_history` 的 persistent 客戶端必須送這個對話完整的線性路徑：SoulLayer 據此在家對話本身不再插家對話（請求帶 persistent
 `ui_persistence` 且路由核准 `ui_authorized`，兩者都要）；子對話、SNS、IDE 與沒帶 `ui_persistence` 的請求照舊插入（2026-10-29）。
 fatal RoundError／rhythm中止分別為error／cancelled：失敗的由後端存、停止的由網頁存，沒存成的由後端晚點接回（ADR-0364）；只有確認保存才排非阻塞trim，
 trim以strict原基底CAS，不能覆蓋UI新樹。詳 [ADR-0231](adr/0231-session-persistence-outcomes-and-revisions.md)。
