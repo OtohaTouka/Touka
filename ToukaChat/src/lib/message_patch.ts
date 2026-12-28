@@ -19,6 +19,6 @@ export function diffTree(base: TreeHistory, next: TreeHistory): MessagePatch {
     if (!base.messages[id] || !same(content, oldContent)) patch.put[id] = { ...node };
     else if (parentId !== oldParent || !same(childrenIds, oldChildren)) patch.links[id] = { parentId, childrenIds };
   }
-  patch.removed = Object.keys(base.messages).filter(id => !next.messages[id]);
+  patch.removed = Object.keys(base.messages).filter(id => !Object.hasOwn(next.messages, id));
   return patch;
 }

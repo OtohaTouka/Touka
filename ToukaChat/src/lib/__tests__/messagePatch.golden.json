@@ -38,6 +38,12 @@
       "patch": {"put": {}, "links": {"u2": {"parentId": null, "childrenIds": ["a2"]}}, "removed": ["u", "a"], "currentId": "a2"}
     },
     {
+      "name": "編號剛好是程式內建的名字：刪掉和新的都算數",
+      "base": {"messages": {"constructor": {"id": "constructor", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "constructor"},
+      "next": {"messages": {"toString": {"id": "toString", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "toString"},
+      "patch": {"put": {"toString": {"id": "toString", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "links": {}, "removed": ["constructor"], "currentId": "toString"}
+    },
+    {
       "name": "全部刪掉",
       "base": {"messages": {"u": {"id": "u", "parentId": null, "childrenIds": [], "role": "user", "content": "嗨"}}, "currentId": "u"},
       "next": {"messages": {}, "currentId": null},

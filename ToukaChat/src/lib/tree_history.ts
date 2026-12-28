@@ -228,7 +228,7 @@ export const migrateFlatToTree = (flatOrTree: any): TreeHistory => {
           ...msg,
           id, // 一律用編號本身：節點自己寫的 id 可能指到別則（ADR-0357）
           parentId: msg.parentId || null,
-          childrenIds: msg.childrenIds || []
+          childrenIds: [...(msg.childrenIds || [])] // 下面會補，不能動到傳進來的：存檔差異拿它當底（ADR-0387）
         };
       });
 

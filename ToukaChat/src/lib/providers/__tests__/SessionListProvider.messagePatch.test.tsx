@@ -6,6 +6,8 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import type { MessagePatch } from '@/lib/message_patch';
+import { buildUserTurnTree } from '@/lib/stream_tree';
+import { migrateFlatToTree } from '@/lib/tree_history';
 import type { MessageNode, TreeHistory } from '@/lib/tree_history';
 import type { Session } from '@/lib/types';
 import { patched } from '@/test/patched';
@@ -26,7 +28,7 @@ type Body = { revision: string; messages?: TreeHistory; message_patch?: MessageP
 const PHOTO = `data:image/png;base64,${'A'.repeat(50_000)}`;
 const node = (id: string, parentId: string | null, childrenIds: string[] = [], over: Partial<MessageNode> = {}): MessageNode =>
   ({ id, parentId, childrenIds, role: id.startsWith('u') ? 'user' : 'assistant', content: id, ...over });
-const server = { stored: {} as Session, epoch: 'a', count: 1, answer: null as ((body: Body) => Response | null) | null };
+const server = { stored: {} as Session, epoch: 'a', count: 1, listed: false, answer: null as ((body: Body) => Response | null) | null };
 const revision = () => `${server.epoch}${server.count}`;
 const tree = () => server.stored.messages as TreeHistory;
 const reply = (body: unknown, status = 200) => ({ ok: status === 200, status, json: async () => body, clone() { return this; } }) as unknown as Response;
@@ -36,14 +38,14 @@ const posts = () => vi.mocked(fetchTouka).mock.calls.filter(([, , o]) => o?.meth
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(isRequestScopeCurrent).mockReturnValue(true);
-  Object.assign(server, { epoch: 'a', count: 1, answer: null, stored: {
+  Object.assign(server, { epoch: 'a', count: 1, listed: false, answer: null, stored: {
     id: 's1', title: 't', agent_id: null, project_id: null, auth_level: 'Manual', active_mcp_servers: [], active_skills: [],
     context_summary: null, updatedAt: 1, messages: { currentId: 'a1', messages: {
       u1: node('u1', null, ['a1'], { attachment: { type: 'image', url: PHOTO } }), a1: node('a1', 'u1') } } } });
   vi.mocked(fetchTouka).mockImplementation(async (_origin, path, options) => {
     if (String(path).endsWith('?snapshot=true')) return reply(!server.stored.id ? { exists: false, revision: revision(), session: null } : { exists: true, revision: revision(),
       session: { is_home: false, home_for_agent: null, last_activity_at: 1, ...structuredClone(server.stored) } });
-    if (options?.method !== 'POST') return reply([]);
+    if (options?.method !== 'POST') return reply(server.listed ? [structuredClone(server.stored)] : []);
     const body = JSON.parse(options.body as string) as Body;
     const refused = server.answer?.(body);
     if (refused) return refused;
@@ -152,6 +154,27 @@ describe('存檔只送有變的（ADR-0387）', () => {
     await act(async () => { expect(await hook.current.updateSession('s1', say('u2', 'a1'))).toMatchObject({ status: 'saved' }); });
   });
 
+  it('回覆的步驟自己就太大：核對後換回存檔的文字版，下一則照樣存得進去', async () => {
+    const hook = await mount();
+    await act(async () => { await hook.current.updateSession('s1', say('u2', 'a1')); });
+    const producer = hook.current.beginProducer('s1')!;
+    server.stored = say('a2', 'u2')(server.stored); // 後端先存好的文字版
+    server.count += 1;
+    server.answer = () => reply({}, 413);
+    const rich = say('a2', 'u2')(hook.current.getSession('s1')!).messages as TreeHistory;
+    rich.messages.a2.steps = [{ id: 'big', tool: 'x', args: {}, status: 'success' }];
+    await act(async () => { await hook.current.completeProducer(producer, current => ({ ...current, messages: rich }),
+      { status: 'saved', representation: 'text', revision: revision() }); });
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toBe(i18n.t('chat.too_large.import'));
+    server.answer = null;
+    await act(async () => { await hook.current.recheckSession('s1'); });
+    expect(hook.current.canAdoptStored('s1')).toBe(true);
+    await act(async () => { await hook.current.adoptStoredSession('s1'); });
+    await act(async () => { expect(await hook.current.updateSession('s1', say('u3', 'a2'))).toMatchObject({ status: 'saved' }); });
+    expect(Object.keys(tree().messages)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3']);
+    expect(tree().messages.a2.steps).toBeUndefined();
+  });
+
   it('伺服器重開（版本全換）：不蓋掉、不卡住；重新核對、重試之後接在存檔上', async () => {
     const hook = await mount();
     server.epoch = 'b';
@@ -169,5 +192,64 @@ describe('存檔只送有變的（ADR-0387）', () => {
     server.count += 1;
     await act(async () => { expect(await hook.current.updateSession('s1', say('u2', 'a1'))).toMatchObject({ status: 'failed' }); });
     expect(Object.keys(tree().messages)).toEqual(['u1', 'a1', 'u9']);
+  });
+});
+
+/** 後端心跳寫的兩則：上一則的 `childrenIds` 沒跟著改，自己也沒有這一欄（`TreeMessageManager.append_node`）。 */
+function heartbeat() {
+  const { messages, currentId } = tree();
+  const beat = (id: string, parentId: string | null, role: string) => ({ id, parentId, role, content: id, timestamp: 1 }) as MessageNode;
+  Object.assign(messages, { h1: beat('h1', currentId, 'user'), hb1: beat('hb1', 'h1', 'assistant') });
+  tree().currentId = 'hb1';
+  server.count += 1;
+}
+/** 和畫面、送出時一樣：先把存檔的樹整理過，再接上去。 */
+const talk = (id: string, parentId: string) => (current: Readonly<Session>): Session => ({ ...current, updatedAt: 3,
+  messages: buildUserTurnTree(migrateFlatToTree(current.messages), { userText: id, attachment: null, parentId, userMsgId: id, timestamp: 3 }).tree });
+
+describe('心跳寫過的對話：比的底要和存檔一樣，不能是畫面整理過的那份（ADR-0387 決定 2）', () => {
+  /** 對話開著時心跳來了，畫面跟上，再說一句。 */
+  async function talkedAfterHeartbeat() {
+    const hook = await mount();
+    heartbeat();
+    await act(async () => { expect(await hook.current.pullStoredSession('s1')).toBe('replaced'); });
+    await act(async () => { expect(await hook.current.updateSession('s1', talk('u2', 'hb1'))).toMatchObject({ status: 'saved' }); });
+    return hook;
+  }
+  /** 重新打開網頁：清單讀回來，畫面畫一次。 */
+  async function reopened() {
+    server.listed = true;
+    const hook = await mount(false);
+    migrateFlatToTree(hook.current.getSession('s1')!.messages);
+    return hook;
+  }
+
+  it('說一句話就把少的接法補進存檔；重新打開後說的第一句存得進去', async () => {
+    const hook = await talkedAfterHeartbeat();
+    expect(tree()).toEqual(hook.current.getSession('s1')!.messages);
+    expect([tree().messages.a1.childrenIds, tree().messages.h1.childrenIds]).toEqual([['h1'], ['hb1']]);
+    const again = await reopened();
+    await act(async () => { expect(await again.current.updateSession('s1', talk('u3', 'u2'))).toMatchObject({ status: 'saved' }); });
+    expect(tree().messages.u3).toBeTruthy();
+  });
+
+  it('心跳是最後寫的，才打開網頁：說的第一句存得進去', async () => {
+    heartbeat();
+    const hook = await reopened();
+    await act(async () => { expect(await hook.current.updateSession('s1', talk('u2', 'hb1'))).toMatchObject({ status: 'saved' }); });
+    expect(tree().messages.a1.childrenIds).toEqual(['h1']);
+  });
+
+  it('伺服器重開後照樣能重試；其實存好了、只是沒收到回應，核對後算存好', async () => {
+    const hook = await talkedAfterHeartbeat();
+    server.epoch = 'b';
+    await act(async () => { expect(await hook.current.updateSession('s1', talk('u3', 'u2'))).toMatchObject({ status: 'failed' }); });
+    await act(async () => { await hook.current.recheckSession('s1'); });
+    expect(hook.current.canRetrySave('s1')).toBe(true);
+    await act(async () => { expect(await hook.current.retrySaveSession('s1')).toMatchObject({ status: 'saved' }); });
+    const answer = vi.mocked(fetchTouka).getMockImplementation()!;
+    vi.mocked(fetchTouka).mockImplementationOnce(async (...request) => { await answer(...request); throw new TypeError('gone'); });
+    await act(async () => { expect(await hook.current.updateSession('s1', talk('u4', 'u3'))).toMatchObject({ status: 'unknown' }); });
+    await act(async () => { expect(await hook.current.recheckSession('s1')).toMatchObject({ status: 'saved' }); });
   });
 });
