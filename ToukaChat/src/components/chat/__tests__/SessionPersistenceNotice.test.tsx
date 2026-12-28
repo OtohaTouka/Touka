@@ -106,6 +106,17 @@ describe('persistence result and explicit recovery controls', () => {
     expect(screen.getByRole('status')).toHaveTextContent(says);
     expect(screen.queryByRole('button', { name: 'chat.split.action' })).toBeNull();
   });
+  // 靈魂的回覆裡，步驟自己就太大（ADR-0387）：同一份再存幾次都一樣，出路是換回存檔的內容
+  it.each([
+    ['too large by itself: saving the same thing again cannot help, so take the stored version', undefined, 'adopt', 'retry'],
+    ['too large as a whole: after a split it may fit, so it can be saved again', 1, 'retry', 'adopt'],
+  ])('%s', (_case, overflow, offered, absent) => {
+    h.state = { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, overflow } as PersistenceState;
+    h.retry = true; h.adoptable = true;
+    render(<SessionPersistenceNotice sessionId="s" />);
+    expect(screen.getByRole('button', { name: `chat.persistence.${offered}` })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: `chat.persistence.${absent}` })).toBeNull();
+  });
   // 「太大了」的提示不會自己消失：說的事過去了、或離開這段對話，就要收掉（ADR-0264）
   const TOO_LARGE = { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, overflow: 1 } as PersistenceState;
   const closed = () => h.dismiss.mock.calls.some(([id]) => id === tooLargeToast('s'));
