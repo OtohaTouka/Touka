@@ -536,6 +536,21 @@ describe('存檔太大（413）', () => {
     expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.still_too_large')]);
   });
 
+  it('這一則自己就太大，從側欄切：較早的搬走了，但不叫人再切一次（切幾次都一樣）', async () => {
+    const { result } = await mountFull();
+    const before = vi.mocked(fetchTouka).getMockImplementation()!;
+    vi.mocked(fetchTouka).mockImplementation(async (...request) => {
+      const sent = request[2]?.method === 'POST' && typeof request[2].body === 'string' ? request[2].body : '';
+      return sent.includes('"message_patch"') ? tooLarge() : before(...request);
+    });
+    await act(async () => { await result.current.updateSession('s1', addTurn('huge', '大'.repeat(9_000))); });
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(false);
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(ids(server.stored)).toEqual(AFTER);
+    expect(ids(result.current.getSession('s1'))).toContain('huge');
+    expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.unsaved')]);
+  });
+
   it('別的分頁已經切過：送出照樣接上去存好，不說太大', async () => {
     const { result } = await mountFull();
     await doSplit();

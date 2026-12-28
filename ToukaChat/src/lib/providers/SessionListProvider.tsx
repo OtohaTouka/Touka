@@ -748,7 +748,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     setSessions(previous => [...previous]);
     const why = typeof said === 'string' && SPLIT_REFUSED[said];
     if (typeof said === 'string') toast.error(why ? i18n.t(why) : errorMsg(said), shown);
-    else if (unsaved) toast.warning(i18n.t(isTooLarge(writer.result) ? 'chat.split.still_too_large' : 'chat.split.unsaved'), shown);
+    else if (unsaved) toast.warning(i18n.t(isTooLarge(writer.result) && writer.result.overflow !== undefined ? 'chat.split.still_too_large' : 'chat.split.unsaved'), shown);
     else if (said.status !== 'split') toast.info(i18n.t(`chat.split.${said.status}`), shown);
     else { // 家對話搬走的那幾輪往上滑還看得到（ADR-0302）；只搬走沒在用的版本時，那些看不到
       const how = session.is_home && said.moved_rounds ? 'done_home' : said.to_soul ? 'done' : 'done_model';
