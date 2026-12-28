@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作（第二批 A1）
 - Amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：系統結束也走失敗收尾，終態是 saved、插話保留、可以「繼續」；版本對不上而基底還在時再存一次。下面「B1b 會改」的已知限制已解除。
+- Amended by [ADR-0386](0386-heartbeat-waits-its-turn.md)：決定 9 的心跳標記多一欄 `done`（做到第幾個脈衝），重新觸發跑剩下的。
 - 修訂（2026-12-22，[ADR-0367](0367-continue-interrupted-turn.md)，第二批 A2）：被打斷那則的專屬畫面與「繼續」、`interrupted_runs` 的 `kind: "turn"` 前端不再濾掉、`/stats` 可見性那條已知限制解除、「Touka 中途重開」的實際驗證。
 - 日期：2026-12-22
 - 決策者：維護者（總覽板第 290 項核准第二批計畫，A1 照附錄「回合存檔點」與修正總表第 4 點）
