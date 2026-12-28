@@ -126,10 +126,11 @@ async def search_conversations(
         near = pages[0].beside
         further = await beside.find(identity, query, role, start_ms, end_ms, source, near)
         also = _format_beside(further, query)
-        if not total and further is not None and not further.hits:
+        nowhere = not total and further is not None and not further.hits
+        if nowhere and (words := _parts(query)):
             every = parameters | {"query": "", "offset": 0, "limit": SQLITE_MAX_INTEGER}
             said = await _pages(identity, manager, source, None, every, attached=False)
-            also += _format_close(await asyncio.to_thread(_closest, said, query))
+            also += _format_close(await asyncio.to_thread(_closest, said, words))
     # 查聊天對話時不叫它帶 source：前後幾則與另外找到的可能已經搬進舊對話庫
     scope = _scope(source) * (source == "legacy")
     hint = (
@@ -177,8 +178,8 @@ async def _pages(
     return pages
 
 
-def _closest(pages: list[ConversationPage], query: str) -> list[tuple[ConversationRow, list[str]]]:
-    """整句沒有：拆開的詞對到最多的幾則，少見的詞算得多。英文與數字一串一個，其他兩個字一組."""
+def _parts(query: str) -> list[str]:
+    """拆開來找用的詞：英文與數字一串一個，其他兩個字一組；只有一個的就是整句，不用再找."""
     words = [
         part
         for run in _WORD.findall(query.lower())
@@ -187,8 +188,13 @@ def _closest(pages: list[ConversationPage], query: str) -> list[tuple[Conversati
         )
     ]
     words = [*dict.fromkeys(words)][:MAX_WORDS]
-    if len(words) < 2:
-        return []
+    return words if len(words) > 1 else []
+
+
+def _closest(
+    pages: list[ConversationPage], words: list[str]
+) -> list[tuple[ConversationRow, list[str]]]:
+    """整句沒有：對到最多的幾則，少見的詞算得多."""
     need = 1 if len(words) == 2 else 2
     found = []
     for row in (row for page in pages for row in page.rows):
