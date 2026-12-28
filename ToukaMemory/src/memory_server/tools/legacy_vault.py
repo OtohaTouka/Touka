@@ -41,6 +41,7 @@ _SOURCE_TAGS = {
     "ui": "chat_conversation",
     "all": "conversation_search",
 }
+_NAME_MARKS = str.maketrans("〔〕；", "［］;")  # 檔名、工具名不能冒充標題或目錄的下一項
 _ROLE_LABELS = {"user": "使用者", "assistant": "你"}
 _TIME_NOTE = "時間說明：舊對話庫裡原本沒有時間的訊息，時間記成匯入那天。"
 _UI_NOTE = "UI 時間來自對話紀錄，可能是裝置時鐘。按對話歸屬整理，不代表逐則作者已驗證。"
@@ -182,9 +183,11 @@ def _laid_out(row: ConversationRow, found: list[Section]) -> tuple[str, str, lis
     for one in found:
         numbers[one.kind] += 1
         label = f"{one.kind} {numbers[one.kind]}"
-        name = f"：{' '.join(one.name.split())[:TITLE_CHARS]}" if one.name else ""
-        text += f"\n\n{mark}{label}{name}〕\n"
+        named = " ".join(one.name.split()).translate(_NAME_MARKS)
+        name = f"：{named[:TITLE_CHARS]}" if named else ""
+        text += "\n\n"
         starts.append((len(text), label))
+        text += f"{mark}{label}{name}〕\n"
         place = len(text) // FULL_TEXT_PART_CHARS + 1
         contents += f"；{label}{name}（第 {place} 段）"
         text += one.text or "（這裡讀不到內容）"

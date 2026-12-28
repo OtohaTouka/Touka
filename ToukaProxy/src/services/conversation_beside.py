@@ -96,12 +96,21 @@ def _beside(
         for row_id, up, _ in store.session_links(place):
             one = base_message_id(row_id)
             kept[one], above[one] = (row_id, place), up or above.get(one)
-    above |= {key: node.parentId for key, node in nodes.items()}
     trunk, _ = read_trunk(store, session_id, nodes, trims)
-    order = [base_message_id(row_id) for row_id in reversed(trunk)]
-    order += [one.message_id for one in talk.line] if talk else []
+    cut = {base_message_id(row_id): (row_id, session_id) for row_id in reversed(trunk)}
+    # 剪過的對話裡沒有上一則的（留下的第一則，和它的別的版本）：前面是剪掉的最後一則
+    last = next(reversed(cut), None)
+    above |= {key: node.parentId or last for key, node in nodes.items()}
+    # 只存了文字的舊列沒記上一則；不在剪掉的主幹上的（這段對話重建以前的）照存進去的先後
+    loose = [
+        one
+        for one, (_, place) in kept.items()
+        if place == session_id and not above[one] and one not in cut
+    ]
+    kept |= cut  # 沒剪成又換過版本的兩邊都存過：主線上的用主線那一份
+    order = [*cut, *(one.message_id for one in (talk.line if talk else []))]
     if name not in order:
-        order = _through(name, order, above) or ([*kept] if name in kept else [name])
+        order = _through(name, order, above) or (loose if name in loose else [name])
     at = order.index(name)
     wanted = order[max(0, at - count) : at], order[at + 1 : at + 1 + count]
     texts = {
@@ -126,12 +135,12 @@ def _beside(
 
 def _through(name: str, order: list[str], above: dict[str, str | None]) -> list[str]:
     """經過 ``name`` 的那條線：往上到主線或最前面，往下到底；前後都沒有記錄時回空的."""
-    path, top = [name], above.get(name)
-    while top in above and top not in order and top not in path:
+    path, top, line = [name], above.get(name), set(order)
+    while top in above and top not in line and top not in path:
         path.insert(0, top)
         top = above[top]
-    below = {up: key for key, up in above.items() if key not in order}
+    below = {up: key for key, up in above.items() if key not in line}
     while (down := below.get(path[-1])) is not None and down not in path:
         path.append(down)
-    path = [*order[: order.index(top) + 1], *path] if top in order else path
+    path = [*order[: order.index(top) + 1], *path] if top in line else path
     return path if len(path) > 1 else []

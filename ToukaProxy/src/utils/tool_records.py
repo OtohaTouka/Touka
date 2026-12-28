@@ -109,7 +109,7 @@ _UNKNOWN_TOOL = "（不明）"
 _ELLIPSIS = "…"
 _REST_PREFIX = "另 {count} 步："
 _EARLIER_PREFIX = "較早 {count} 步："
-_VERIFY_ID = ":verify:"  # 互審驗證指令（<父>:verify:<n>）不是自己跑的
+VERIFY_ID = ":verify:"  # 互審驗證指令（<父>:verify:<n>）不是自己跑的
 
 # 只比對尾註本身（前面的空白之後會被壓掉）：開頭若帶空白字元集，長空白會讓比對照長度平方變慢
 _FOOTER_RE = re.compile(re.escape(TIME_FOOTER_PREFIX) + "[^\n]*")
@@ -233,7 +233,7 @@ def _listable(step: Any) -> bool:
     if step.get("blocked") is True:
         return False
     step_id = step.get("id")
-    return not (isinstance(step_id, str) and _VERIFY_ID in step_id)
+    return not (isinstance(step_id, str) and VERIFY_ID in step_id)
 
 
 def _stopped_lines(listed: list[dict[str, Any]], missing: int, budget: int) -> list[str]:

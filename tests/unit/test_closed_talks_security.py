@@ -318,6 +318,7 @@ async def test_an_unreadable_talk_would_break_every_search(conversation_db, bad)
     denied(await search(), "internal_error")  # 對照：放進去就全部查不了
     await conversation_db.execute("UPDATE user_sessions SET messages = NULL WHERE id = 'bad'")
     denied(await search(), "internal_error")  # 沒有存檔的不能當成沒有這一段
+    success(await search(query="鯨魚"), 1)  # 給了詞的和其他壞掉的一樣：裡面沒有這個字
 
 
 async def test_a_talk_with_a_wrong_home_mark_would_break_every_search(conversation_db):
