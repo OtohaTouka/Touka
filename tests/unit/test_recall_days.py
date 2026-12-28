@@ -201,6 +201,28 @@ async def test_a_very_long_message_is_put_again_only_for_another_part_of_it(conv
     assert "他問的是" not in block
 
 
+async def test_the_same_words_on_another_day_are_another_message(conversation_db):
+    """兩天說過一字不差的同一句：前面放的是最近那次，他問的那天的那一則照樣放、另外算一則."""
+    said, past = "蕎麥麵店星期三公休", taipei_day_start("2026-11-08") * 1000
+    await conversation_db.ui("a", "", messages=_talk("a", past, said, "好"))
+    await conversation_db.ui("b", "", messages=_talk("b", YESTERDAY + 9 * HOUR, said, "好"))
+    block, notice = await say_and_see("上個月說的那家蕎麥麵店，這週去吧")
+    first, then = _parts(block)
+    assert "[2026-12-26 09:00 |" in first
+    assert "[2026-11-08 00:00 |" in then
+    assert f"> {said}" in then
+    assert len({*REF.findall(block)}) == 2 == notice["params"]["count"]
+    first, then = _parts(await say("昨天我們聊了什麼？蕎麥麵店星期幾公休"))
+    assert "[2026-12-26 09:00 |" in first
+    assert said not in then  # 昨天只說過一次，前面放過了
+    await conversation_db.ui("c", "", messages=_talk("c", YESTERDAY + 20 * HOUR, said, "好"))
+    recall_service.after_change("c")
+    first, then = _parts(await say("昨天我們聊了什麼？蕎麥麵店星期幾公休"))
+    assert "[2026-12-26 20:00 |" in first
+    assert [row for row in then.splitlines() if said in row] == [
+        f"> 12-26 09:00 他送的訊息：{said}"]  # 早上說的是另一則，照列
+
+
 async def test_the_messages_from_that_day_are_in_the_order_he_said_them(conversation_db):
     """前面照像不像排，後面那幾則照說的先後，靈魂才看得懂當時怎麼聊的."""
     await conversation_db.ui("then", "", messages=_talk("t", YESTERDAY + 9 * HOUR, *(
