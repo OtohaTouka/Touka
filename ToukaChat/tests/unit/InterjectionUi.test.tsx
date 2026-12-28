@@ -46,10 +46,10 @@ describe('InterjectionMarker', () => {
     expect(rows.map(r => r.textContent)).toEqual(['你的補充在第 2 步送達第一則', '你的補充在第 4 步送達第二則']);
   });
 
-  it('沒有已送達的插話時不渲染', () => {
-    const { container } = render(
-      <InterjectionMarker interjections={[{ ...delivered('a', 1, 'x'), status: 'undelivered' }]} />,
-    );
+  it('只有收回的、還在排的插話時不渲染', () => {
+    const { container } = render(<InterjectionMarker interjections={[
+      { ...delivered('a', 1, 'x'), status: 'retracted' }, { ...delivered('b', 1, 'y'), status: 'queued' },
+    ]} />);
     expect(container).toBeEmptyDOMElement();
   });
 });
