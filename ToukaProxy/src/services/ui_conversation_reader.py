@@ -5,18 +5,21 @@ from typing import Any, Final, NamedTuple
 
 from memory_server.models.conversation_search import (
     BRANCHES_SUFFIX,
+    Beside,
     ConversationPage,
     ConversationRow,
     ConversationSearchError,
+    Section,
     conversation_key,
     sort_conversations,
 )
 from memory_server.utils.legacy_time import to_epoch_ms
 
 from src.models.history import MessageNode, TreeHistory
-from src.utils.conversation_sections import ascii_lower
+from src.utils.conversation_sections import ascii_lower, look_through, masked, newest, still_there
 
 UNCHOSEN: Final = "（沒走的版本）"  # 剪裁搬進舊對話庫時標題也加這個
+REPLACED: Final = "他改過那一句、或重新回答過之前的版本"
 _PATTERN_CHARS: Final = 1000  # 挑對話只比前面這麼多字：太長的樣式 SQLite 會拒絕
 
 
@@ -89,16 +92,39 @@ def open_talk(row: dict[str, Any]) -> Talk:
     return Talk(line, others, tree.messages)
 
 
-def look_in(row: dict[str, Any], ref: str | None) -> list[ConversationRow]:
-    """一段對話目前這條線；``ref``：只要這一則，沒走的分支也算."""
+def look_in(
+    row: dict[str, Any], query: str, role: str | None, start: int | None, end: int | None,
+    ref: str | None,
+) -> tuple[list[ConversationRow], list[Beside]]:
+    """一段對話目前這條線，和附件、插話、步驟、沒走的分支裡有整句的；``ref``：只要這一則，分支也算."""
     talk = open_talk(row)
-    if ref is None:
-        return talk.line
-    return [one for one in (*talk.line, *talk.others) if one.ref == ref]
+    if ref is not None:
+        return [one for one in (*talk.line, *talk.others) if one.ref == ref], []
+    if not query:
+        return talk.line, []
+    needle = ascii_lower(query)
+    every = [one for one in (*talk.line, *talk.others) if in_dates(one.timestamp_ms, start, end)]
+    held = ((one, talk.extras(one.message_id)) for one in sort_conversations(every, False))
+    beside = look_through(held, needle, role)
+    beside += [
+        Beside(one, masked(Section(REPLACED, "", one.content)), one.timestamp_ms)
+        for one in every
+        if one.session_id != row["id"] and role in (None, one.role)
+        if still_there(one.content, needle)
+    ]
+    return talk.line, beside
+
+
+def in_dates(at: int | None, start: int | None, end: int | None) -> bool:
+    """沒有給日期的都算；時間不明的，給了日期就不算."""
+    if start is None and end is None:
+        return True
+    return at is not None and (start is None or at >= start) and (end is None or at <= end)
 
 
 def conversation_page(
     rows: list[ConversationRow],
+    beside: list[Beside],
     query: str,
     role: str | None,
     date_start: int | None,
@@ -114,16 +140,7 @@ def conversation_page(
         for row in rows
         if role in (None, row.role) and (not needle or needle in ascii_lower(row.content))
     ]
-    selected = [
-        row
-        for row in matching
-        if (date_start is None and date_end is None)
-        or (
-            row.timestamp_ms is not None
-            and (date_start is None or row.timestamp_ms >= date_start)
-            and (date_end is None or row.timestamp_ms <= date_end)
-        )
-    ]
+    selected = [row for row in matching if in_dates(row.timestamp_ms, date_start, date_end)]
     ordered = sort_conversations(selected, oldest_first)
     return ConversationPage(
         len(ordered),
@@ -131,4 +148,5 @@ def conversation_page(
         sum(row.timestamp_ms is None for row in matching),
         # 文字與角色符合的全部訊息（不套日期），給舊對話庫去重（ADR-0305）
         frozenset(conversation_key(row.session_id, row.message_id) for row in matching),
+        newest(beside),
     )

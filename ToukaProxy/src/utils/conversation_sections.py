@@ -9,7 +9,12 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Final
 
-from memory_server.models.conversation_search import Section
+from memory_server.models.conversation_search import (
+    Beside,
+    Section,
+    base_message_id,
+    base_session_id,
+)
 
 from src.utils.interjection_notes import with_interjection_notes
 from src.utils.interrupted_turn import NOT_RUN_FIELD, RESULT_UNKNOWN_FIELD, STEPS_DROPPED_FIELD
@@ -20,9 +25,15 @@ from src.utils.turn_notices import NOTICE_RECORD_NOT_KEPT, NOTICES_FIELD
 from src.utils.turn_record_body import unpack
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
+
+    from memory_server.models.conversation_search import ConversationRow
 
 TOOL: Final = "工具"
+MOST: Final = 5  # 另外找到的，他給的與工具的各最多這麼多則
+# 照說話的人要找哪幾種：附件與插話是他給的（False），步驟是助理的（True）。分開數、各找滿：一起數的
+# 話，他附的檔會被比較新的步驟擠掉
+WANTED: Final = {"user": (False,), "assistant": (True,), None: (False, True)}
 # 標題是系統加的、仿不出來：不寫第幾步，他說的時候靈魂沒有聽到（ADR-0364 2026-12-28 修訂）
 NOT_HEARD: Final = "他說了、但當時沒有送到你的話"
 KEPT_ON_MESSAGE: Final = "（完整紀錄裡沒有這一步；這是對話裡存的，可能縮短過）\n"
@@ -46,42 +57,82 @@ def ascii_lower(text: str) -> bytes:
     return text.encode("utf-8", "surrogatepass").lower()
 
 
+def _printed(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    return "" if value is None else json.dumps(value, ensure_ascii=False)
+
+
+def _values(value: Any) -> Iterator[str]:
+    if isinstance(value, (dict, list)):
+        for one in value.values() if isinstance(value, dict) else value:
+            yield from _values(one)
+    else:
+        yield _printed(value)
+
+
+def own_words(step: Mapping[str, Any]) -> bytes:
+    """找的時候比的：參數的值、結果、交回的字、表單問的話；欄位名與系統加的說明不比."""
+    form = step.get("interaction")
+    asked = form.get("message") if isinstance(form, dict) else None
+    said = [*(step.get(key) for key in ("args", "result", "text")), asked]
+    return ascii_lower("\n".join(_values(said)))
+
+
 def _step(step: Mapping[str, Any]) -> str:
-    args, result = step.get("args"), step.get("result")
+    args = step.get("args")
     said = f"參數：{json.dumps(args, ensure_ascii=False)}\n" if args else ""
-    if not isinstance(result, str):
-        result = "" if result is None else json.dumps(result, ensure_ascii=False)
     status = str(step.get("status"))
     # 這一輪先停下的步驟：有沒有執行、結果明不明，照工具紀錄的說法，不寫成空的結果
     ended = step_outcome(step)[0] if status in UNFINISHED_STATUSES else _ENDED.get(status, "結果")
-    return f"{said}{ended}：\n{result}"
+    return f"{said}{ended}：\n{_printed(step.get('result'))}"
 
 
-def _kept(step: Mapping[str, Any]) -> Section:
+def _kept(step: Mapping[str, Any], note: str = KEPT_ON_MESSAGE) -> Section:
     """只存在對話裡的一步，已經遮過；工具跳出來問他的表單寫問了什麼、他怎麼答."""
     name, form = str(step.get("tool") or ""), step.get("interaction")
     if isinstance(form, dict):
         answer = _ANSWERED.get(str(form.get("decision")), "他沒有回答")
         return Section("表單", name, f"問他：{form.get('message') or ''}\n{answer}")
     kind = VERIFYING if VERIFY_ID in str(step.get("id")) else TOOL
-    return Section(kind, name, KEPT_ON_MESSAGE + _step(step))
+    return Section(kind, name, note + _step(step))
 
 
-def attached(node: Mapping[str, Any], content: str) -> Iterator[Section]:
-    """他附的檔與插話，還沒遮金鑰. 換家存的 ``content`` 已經併過插話，不再給一次."""
+def _masked(text: str) -> str:
+    return redact_secrets_from_content(text)[0]
+
+
+def masked(one: Section) -> Section:
+    """附件、插話與沒走的版本給之前：檔名與內文都遮."""
+    return Section(one.kind, _masked(one.name), _masked(one.text))
+
+
+def still_there(said: str, needle: bytes) -> bool:
+    """原本的字裡有整句，遮過金鑰還在：拿被遮掉的來查，和沒有這串字一樣."""
+    return needle in ascii_lower(said) and needle in ascii_lower(_masked(said))
+
+
+def _attached(node: Mapping[str, Any], content: str) -> Iterator[tuple[Section, str]]:
+    """他附的檔與插話，還沒遮金鑰；後一個是他自己的字，找的時候只比這個（不含系統加的說明）.
+
+    換家存的 ``content`` 已經併過插話，不再給一次。
+    """
     if isinstance(one := node.get("attachment"), dict):
         name, text, path = (str(one.get(key) or "") for key in ("name", "text", "relpath"))
         saved = f"（內容不在這裡；檔案存在你的個人空間 {path}）" if path else ""
+        own = f"{name}\n{path}\n{text}"
         if one.get("type") == "image":
-            yield Section("圖片", name, IMAGE_NOT_HERE)
+            yield Section("圖片", name, IMAGE_NOT_HERE), own
         else:
-            yield Section("附件", name, text or saved)
+            yield Section("附件", name, text or saved), own
     notes = with_interjection_notes("", node.get("interjections")).strip()
+    said = [*_listed(node, "interjections")]
     if notes and notes not in content:
-        yield Section("插話", "", notes)
-    for one in _listed(node, "interjections"):
+        heard = (str(one.get("text")) for one in said if one.get("status") == "delivered")
+        yield Section("插話", "", notes), "\n".join(heard)
+    for one in said:
         if one.get("status") == "undelivered" and one.get("text"):
-            yield Section(NOT_HEARD, "", str(one["text"]))
+            yield Section(NOT_HEARD, "", str(one["text"])), str(one["text"])
 
 
 def _listed(node: Mapping[str, Any], key: str) -> Iterator[Mapping[str, Any]]:
@@ -89,7 +140,8 @@ def _listed(node: Mapping[str, Any], key: str) -> Iterator[Mapping[str, Any]]:
     return (one for one in (held if isinstance(held, list) else ()) if isinstance(one, dict))
 
 
-def _recorded(record: Mapping[str, Any], own: Mapping[Any, Mapping[str, Any]]) -> Section:
+def recorded(record: Mapping[str, Any], own: Mapping[Any, Mapping[str, Any]]) -> Section:
+    """完整紀錄的一筆，存的時候已經遮過；``own``：那一則自己存著的步驟."""
     fields = unpack(record["body"], record["size"]) or {}
     kept = {} if record["run_id"] else own.get(record["call_id"], {})
     if fields.get("status") == "unfinished" and kept.get("status") in UNFINISHED_STATUSES:
@@ -128,18 +180,58 @@ def sections(
     done = {one["call_id"] for one in records if one["kind"] == "step" and not one["run_id"]}
     own = {step.get("id"): step for step in _listed(node, "steps")}
     left = [step for step in _listed(node, "steps") if step.get("id") not in done]
-    thought = [_recorded(one, own) for one in records if one["kind"] == "thinking"]
+    thought = [recorded(one, own) for one in records if one["kind"] == "thinking"]
     if not thought and isinstance(text := node.get("thinking"), str) and text:
         thought = [Section(_KINDS["thinking"], "", mask_text(text))]
     missing = _missing(node, records, own)
     return [
-        *(
-            Section(one.kind, *(redact_secrets_from_content(s)[0] for s in (one.name, one.text)))
-            for one in attached(node, content)
-        ),
-        *(_recorded(one, own) for one in files),
+        *(masked(one) for one, _ in _attached(node, content)),
+        *(recorded(one, own) for one in files),
         *([Section("少了的步驟", "", missing)] if missing else []),
-        *(_recorded(one, own) for one in records if one["kind"] in {"step", "report"}),
+        *(recorded(one, own) for one in records if one["kind"] in {"step", "report"}),
         *(_kept(mask_step(step)) for step in left),
         *thought,
     ]
+
+
+def _found(
+    row: ConversationRow, node: Mapping[str, Any], needle: bytes, role: str | None, tools: set[bool]
+) -> Iterator[Beside]:
+    """這一則旁邊有整句的，``tools`` 的每一種最多一份，已經遮過；它自己會列在上面的不算."""
+    if role in (None, row.role) and needle in ascii_lower(row.content):
+        return
+    if False in tools:
+        for one, said in _attached(node, ""):
+            if still_there(said, needle):
+                yield Beside(row, masked(one), row.timestamp_ms)
+                break
+    for step in _listed(node, "steps") if True in tools else ():
+        if step.get("tool") == "memory_tools" or needle not in own_words(step):
+            continue  # 查對話的工具自己的結果是以前的查詢結果，不是原文
+        if needle in own_words(safe := mask_step(step)):
+            yield Beside(row, _kept(safe, ""), row.timestamp_ms, tool=True)
+            break
+
+
+def look_through(
+    held: Iterable[tuple[ConversationRow, Mapping[str, Any]]], needle: bytes, role: str | None
+) -> list[Beside]:
+    """每一則（由新到舊）和它的附件、插話、步驟裡有整句的；每一種找滿 ``MOST`` 則就停."""
+    found: list[Beside] = []
+    tools = set(WANTED[role])
+    for row, node in held:
+        found += _found(row, node, needle, role, tools)
+        tools -= {tool for tool in tools if sum(one.tool == tool for one in found) >= MOST}
+        if not tools:
+            break
+    return found
+
+
+def newest(found: Iterable[Beside]) -> tuple[Beside, ...]:
+    """幾個地方找到的合起來：他給的與工具的各取最近幾則，一則各最多一份."""
+    kept: dict[tuple[bool, str, str], Beside] = {}
+    for one in sorted(found, key=lambda one: one.at or 0, reverse=True):
+        key = one.tool, base_session_id(one.row.session_id), base_message_id(one.row.message_id)
+        if key not in kept and sum(tool == one.tool for tool, *_ in kept) < MOST:
+            kept[key] = one
+    return tuple(kept.values())

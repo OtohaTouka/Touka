@@ -688,6 +688,10 @@ async def test_a_message_kept_whole_only_adds_what_goes_with_it(
     assert not [line for line in now["recalled"] if UNSEEN in line or "archived_whole" in line]
     for source in ("legacy", "all"):
         success(now[source, "cat"][0], 1)  # the words of the message itself are still found
-        success(now[source, UNSEEN][0], 0)  # what goes with it is only read, not found
+        success(now[source, UNSEEN][0], 0)  # what goes with it is listed apart, never counted
+        assert "這串字在下面" in now[source, UNSEEN][0]
+        assert "這串字在下面" not in before[source, UNSEEN][0]
+    listed = str([now[key] for key in now if isinstance(key, tuple)])
+    assert "UNSEENTHOUGHT" not in listed and "UNSEENNOTICE" not in listed
     assert all(one in now["in full"][0] for one in ("UNSEENRESULT", "UNSEENTHOUGHT", "UNSEENWAIT"))
     assert "UNSEENIMAGE" not in str(now) and "archived_whole" not in str(now["in full"])

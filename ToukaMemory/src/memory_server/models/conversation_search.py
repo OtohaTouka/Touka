@@ -54,17 +54,37 @@ class Section:
 
 
 @dataclass(frozen=True)
+class Beside:
+    """整句不在訊息文字裡，在它的附件、插話、工具結果，或沒走的分支裡找到的一份."""
+
+    row: ConversationRow
+    section: Section
+    at: int | None
+    tool: bool = False
+
+
+@dataclass(frozen=True)
+class Further:
+    """在附件、插話、工具結果裡找到的；``until``：沒找完，只找到這個時間（毫秒）以後的."""
+
+    hits: tuple[Beside, ...] = ()
+    until: int | None = None
+
+
+@dataclass(frozen=True)
 class ConversationPage:
     """總數在切頁前計算；未知時間數只計符合角色及文字的訊息。
 
     ``matched_keys``：聊天對話這邊文字與角色符合的全部訊息（不套日期），以 ``conversation_key``
-    表示；合併查詢時舊對話庫據此排除同一則（ADR-0305）。
+    表示；合併查詢時舊對話庫據此排除同一則（ADR-0305）。``beside``：附件、插話、沒走的分支裡
+    有整句的，不算進總數。
     """
 
     total: int
     rows: list[ConversationRow]
     unknown_time_count: int = 0
     matched_keys: frozenset[str] = frozenset()
+    beside: tuple[Beside, ...] = ()
 
 
 def base_session_id(session_id: str) -> str:

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import AsyncIterator, Sequence
 
     import aiosqlite
 
@@ -83,6 +83,15 @@ _OF_MESSAGE = (
     "<= 64000000 THEN body ELSE x'' END AS body FROM turn_records "
     "WHERE session_id = ? AND node_id = ? AND kind != 'removed' ORDER BY id"
 )
+# 找字用，由新到舊；``wanted``（要不要找）與 ``holds``（有沒有）由呼叫端先登記在連線上，要找的才
+# 解開。查對話的工具自己的結果不找：那是以前的查詢結果，不是原文。``+session_id``：不走那段對話的
+# 索引，走了要先把整段的內容讀出來排序，慢好幾倍
+_NEWEST = (
+    "SELECT session_id, node_id, kind, run_id, call_id, name, created_at_ms, size, body "
+    "FROM turn_records WHERE kind IN (SELECT value FROM json_each(?)) "
+    "AND name IS NOT 'memory_tools' AND +session_id IN (SELECT value FROM json_each(?)) "
+    "AND wanted(created_at_ms) AND holds(size, body) ORDER BY id DESC"
+)
 
 
 class TurnRecord(NamedTuple):
@@ -126,6 +135,16 @@ async def of_message(
 ) -> list[dict[str, Any]]:
     """一則的全部紀錄，由舊到新；呼叫的人先找到那一則、也確認看得到那段對話（決定 16）."""
     return [dict(row) for row in await db.execute_fetchall(_OF_MESSAGE, (session_id, node_id))]
+
+
+async def newest_records(
+    db: aiosqlite.Connection, kinds: Sequence[str], sessions: Sequence[str]
+) -> AsyncIterator[dict[str, Any]]:
+    """這幾種、這幾段對話裡符合的，由新到舊，一次只往下找幾筆；每一筆仍要找到它屬於的那一則."""
+    cursor = await db.execute(_NEWEST, (json.dumps(kinds), json.dumps(sessions)))
+    while found := await cursor.fetchmany(5):
+        for row in found:
+            yield dict(row)
 
 
 async def follow_save(

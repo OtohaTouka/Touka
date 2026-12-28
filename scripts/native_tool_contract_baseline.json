@@ -3337,7 +3337,8 @@
           "manager",
           "source",
           "ref",
-          "parameters"
+          "parameters",
+          "attached"
         ],
         "kwargs": null,
         "reads": [],
@@ -3358,6 +3359,40 @@
         "parameters": [
           "row",
           "found"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_closest": {
+        "parameters": [
+          "pages",
+          "query"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_format_close": {
+        "parameters": [
+          "close"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_format_beside": {
+        "parameters": [
+          "further",
+          "query"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_named": {
+        "parameters": [
+          "one"
         ],
         "kwargs": null,
         "reads": [],

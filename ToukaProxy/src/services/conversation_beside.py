@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.models.conversation_search import (
     BRANCHES_SUFFIX,
+    Beside,
     ConversationRow,
+    Further,
     base_message_id,
     base_session_id,
 )
@@ -21,12 +23,25 @@ from memory_server.tools import get_manager
 from memory_server.utils.legacy_time import to_epoch_ms
 
 from src.services.earlier_messages import read_trims, read_trunk
-from src.services.ui_conversation_reader import UNCHOSEN, open_talk
+from src.services.ui_conversation_reader import UNCHOSEN, in_dates, like_patterns, open_talk
 from src.utils.async_db import SessionService, get_async_db
-from src.utils.conversation_sections import sections
-from src.utils.turn_records_db import of_message
+from src.utils.conversation_sections import (
+    MOST,
+    WANTED,
+    ascii_lower,
+    look_through,
+    newest,
+    own_words,
+    recorded,
+    sections,
+)
+from src.utils.time_utils import get_monotonic_ms
+from src.utils.turn_record_body import unpack
+from src.utils.turn_records_db import newest_records, of_message
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import aiosqlite
     from memory_server.models.conversation_search import Section
     from memory_server.services.legacy_store import LegacyStore
@@ -36,6 +51,26 @@ if TYPE_CHECKING:
     from src.services.ui_conversation_reader import Talk
 
 logger = logging.getLogger(__name__)
+
+SEARCH_MS: Final = 5_000  # 完整紀錄最多找這麼久：要一筆一筆解開，三萬步、每步兩千字約 1 秒
+ARCHIVE_MS: Final = 3_000  # 舊對話庫的附註：讀的時候別人寫不進去，寫的人最多等 5 秒
+_KINDS: Final = {False: ("file",), True: ("step", "report")}
+
+
+class _Limit:
+    """每一筆比內容之前先問：日期在不在、時間到了沒；``until``：沒找的裡面最晚的時間，找完是 0."""
+
+    def __init__(self, most_ms: int, start: int | None, end: int | None) -> None:
+        self._stop_at, self._dates, self.until = get_monotonic_ms() + most_ms, (start, end), 0
+
+    def __call__(self, timestamp: Any) -> bool:
+        at = to_epoch_ms(timestamp)
+        if not in_dates(at, *self._dates):
+            return False
+        if get_monotonic_ms() <= self._stop_at:
+            return True
+        self.until = max(self.until, at or 1)
+        return False
 
 
 def _store(identity: AgentIdentity) -> LegacyStore:
@@ -49,7 +84,7 @@ async def _talk(db: aiosqlite.Connection, identity: AgentIdentity, session_id: s
 
 
 class ConversationBeside:
-    """讀一則時多帶的、前後幾則；都不丟例外，沒做成回 None 讓呈現那邊寫明."""
+    """讀一則時多帶的、另外找到的、前後幾則；都不丟例外，沒做成回 None 讓呈現那邊寫明."""
 
     async def read(self, identity: AgentIdentity, row: ConversationRow) -> list[Section] | None:
         """那一則的文字以外的每一份."""
@@ -82,6 +117,91 @@ class ConversationBeside:
         except Exception as exc:
             logger.warning("Could not read around a past message: %s", type(exc).__name__)
             return None
+
+    async def find(
+        self,
+        identity: AgentIdentity,
+        query: str,
+        role: str | None,
+        start: int | None,
+        end: int | None,
+        source: str,
+        near: Sequence[Beside],
+    ) -> Further | None:
+        """``near``（對話裡找到的）加上舊對話庫的附註與完整紀錄，各取最近的幾則."""
+        try:
+            needle, found, until = ascii_lower(query), [*near], 0
+            if source != "ui":
+                limit, patterns = _Limit(ARCHIVE_MS, start, end), like_patterns(query)
+                found += await asyncio.to_thread(  # 連線在同一個執行緒開與關
+                    lambda: look_through(
+                        _store(identity).search_metadata(limit, *patterns), needle, role
+                    )
+                )
+                until = limit.until
+            if source != "legacy":
+                limit = _Limit(SEARCH_MS, start, end)
+                found += await _in_records(identity, needle, role, limit)
+                until = max(until, limit.until)
+            return Further(newest(found), until or None)
+        except Exception as exc:
+            logger.warning("Could not search beside past messages: %s", type(exc).__name__)
+            return None
+
+
+async def _in_records(
+    identity: AgentIdentity, needle: bytes, role: str | None, limit: _Limit
+) -> list[Beside]:
+    """完整紀錄裡有整句的，附上的檔與工具各取最近幾則；找不到屬於哪一則的（他刪掉的）不算."""
+    found: list[Beside] = []
+    opened: dict[str, dict[str, ConversationRow]] = {}
+    async with get_async_db() as db:
+        talks = SessionService.searchable(db, identity, ("", ""))  # 只核對，不拿內容
+        titles = {talk["id"]: talk["title"] async for talk in talks}
+        await db.create_function("wanted", 1, limit)
+        await db.create_function(
+            "holds", 2, lambda size, body: needle in own_words(unpack(body, size) or {})
+        )
+        for tool in WANTED[role]:
+            tried, enough = set(), len(found) + MOST
+            async for one in newest_records(db, _KINDS[tool], [*titles]):
+                key = one["session_id"], one["node_id"]
+                if key in tried:
+                    continue
+                tried.add(key)
+                row = await _row(db, identity, opened, one, titles[key[0]])
+                if row is not None and needle not in ascii_lower(row.content):
+                    hit = await asyncio.to_thread(recorded, one, {})
+                    found.append(Beside(row, hit, one["created_at_ms"], tool))
+                    if len(found) == enough:
+                        break
+    return found
+
+
+async def _row(
+    db: aiosqlite.Connection,
+    identity: AgentIdentity,
+    opened: dict[str, dict[str, ConversationRow]],
+    record: dict[str, Any],
+    title: str | None,
+) -> ConversationRow | None:
+    """紀錄屬於哪一則；對話與舊對話庫都沒有的（他刪掉的）是 None.
+
+    ``opened``：這一次查詢解開過的對話。常見的詞會對到同一段的很多則，每則都重解要十幾秒。
+    """
+    session_id, name = record["session_id"], record["node_id"]
+    if session_id not in opened:
+        talk = await _talk(db, identity, session_id)
+        rows = (*talk.line, *talk.others) if talk else ()
+        opened[session_id] = {row.message_id: row for row in rows}
+    if name in opened[session_id]:
+        return opened[session_id][name]
+    kept = await asyncio.to_thread(_store(identity).get_message, name)
+    if kept is None or base_session_id(kept["session_id"]) != session_id:
+        return None
+    title = UNCHOSEN * (kept["session_id"] != session_id) + (title or "")
+    at, role, content = record["created_at_ms"], kept["role"], kept["content"]
+    return ConversationRow("legacy", name, kept["session_id"], at, role, content, title)
 
 
 def _beside(

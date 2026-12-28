@@ -860,15 +860,16 @@ class SessionService:
                 return ConversationPage(0, [])
             async with get_async_db() as db:
                 await db.execute("BEGIN")
-                rows = []
+                rows, beside, asked = [], [], (query, role, date_start, date_end)
                 talks = SessionService.searchable(db, identity, like_patterns(query))
                 async for talk in talks:
                     if talk["messages"] is None:  # 存檔裡沒有這串字
                         continue
-                    rows += await asyncio.to_thread(look_in, talk, ref)
+                    found, near = await asyncio.to_thread(look_in, talk, *asked, ref)
+                    rows += found
+                    beside += near
                 page = await asyncio.to_thread(
-                    conversation_page, rows, query, role, date_start, date_end,
-                    oldest_first, limit, offset,
+                    conversation_page, rows, beside, *asked, oldest_first, limit, offset
                 )
                 await db.commit()
                 return page
