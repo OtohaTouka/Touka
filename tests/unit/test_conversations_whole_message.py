@@ -626,8 +626,9 @@ class TestAround:
         self, conversation_db: ConversationDB
     ) -> None:
         """第一句沒有回覆就改寫重送：剪掉之後，不能把不相干的話當成它的前後文."""
-        nodes = [_node("u1", None, "沒有人回的那句"), _node("u2", None, "改寫過的"),
-                 _node("a3", "u2", "回答"), _node("u4", "a3", "再問"), _node("a5", "u4", "再答"),
+        nodes = [_node("u1", None, "沒有人回的那句"), _node("u0", None, "又改寫，也沒有人回"),
+                 _node("u2", None, "改寫過的"), _node("a3", "u2", "回答"),
+                 _node("u4", "a3", "再問"), _node("a5", "u4", "再答"),
                  _node("u6", "a5", "後來")]  # fmt: skip
         whole = _tree(*nodes)
         await conversation_db.ui("chat", "", messages=whole)
@@ -676,17 +677,27 @@ class TestAround:
         self, conversation_db: ConversationDB
     ) -> None:
         """頻道重置後用同一個編號重建：以前那段只存了文字的，照存進去的先後，不接到新的那段."""
-        for number, said in enumerate(("最早", "中間", "最後"), 1):
-            conversation_db.legacy(said, mid=f"m{number}", sid="chat", timestamp=DAY + number)
+        for number, said in enumerate(("最早", "中間", "最後", "上一則不在了的"), 1):
+            at = DAY + number
+            path = conversation_db.legacy(said, mid=f"m{number}", sid="chat", timestamp=at)
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE messages SET parent_id = 'gone' WHERE id = 'm4'")
         rows = conversation_db.manager.get_legacy_sync_service().get_store(A).last_row("chat")
         await conversation_db.execute(
             "INSERT INTO system_settings (key, value) VALUES (?, ?)",
             (f"{async_db.ARCHIVE_START_KEY}chat", str(rows)),
         )
-        await conversation_db.ui("chat", "", messages=_tree(ASK, ANSWER))
-        middle = conversation_ref("chat", "m2", "user", "中間")
-        shown = await search(message_ref=middle, around=3)
-        assert [text for _, text in _listed(shown)] == ["最早", "中間", "最後"]
+        again = [_node("n1", None, "重建後"), _node("n2", "n1", "回答"), _node("n3", "n2", "再問")]
+        await conversation_db.ui("chat", "", messages=_trim(_tree(*again), 2))
+
+        async def around(name: str, said: str) -> list[str]:
+            ref = conversation_ref("chat", name, "user", said)
+            return [text for _, text in _listed(await search(message_ref=ref, around=5))]
+
+        assert await around("m2", "中間") == ["最早", "中間", "最後"]
+        # 記得上一則是誰、但那一則已經不在的：接不回去，也不拿別的來湊
+        assert await around("m4", "上一則不在了的") == ["上一則不在了的"]
+        assert await around("n1", "重建後") == ["重建後", "回答", "再問"]
 
 
 async def test_a_broken_note_on_an_old_row_does_not_break_the_search(

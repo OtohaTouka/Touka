@@ -203,6 +203,5 @@ test("沒送達的補充：靈魂自己去讀那一則時看得到，寫明當�
   expect(found).not.toContain(LATE_WORDS);
   expect(whole).toContain(`｜他說了、但當時沒有送到你的話 1〕\n${LATE_WORDS}`);
   expect(whole).not.toContain("本回合中使用者補充");
-  await openLastResult(page, /當時沒有送到你的話 1〕/);
-  await shot(page, info, "late");
+  await lookAt(page, info, "late", /當時沒有送到你的話 1〕/);
 });
