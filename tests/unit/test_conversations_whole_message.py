@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import re
-import sqlite3
 import threading
 import zlib
 from typing import TYPE_CHECKING, Any
 
+import aiosqlite
 import pytest
 from memory_server.models.conversation_search import ConversationRow, conversation_ref
 from src.services import conversation_beside, ui_conversation_reader
@@ -28,6 +27,8 @@ from tests.support.session_scope import A, B
 from tests.support.session_scope import scope_db as scope_db
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.support.conversation_search import ConversationDB
 
 pytestmark = pytest.mark.asyncio
@@ -77,6 +78,12 @@ def _trim(whole: dict[str, Any], start: int) -> dict[str, Any]:
     session = {"id": "chat", "title": "標題", "messages": whole}
     archive_cut(A, session, cut, how="trim", label="x.json")
     return cut.kept
+
+
+async def _change_old_row(path: Path, sql: str) -> None:
+    async with aiosqlite.connect(path) as db:
+        await db.execute(sql)
+        await db.commit()
 
 
 def _listed(shown: str) -> list[tuple[str, str]]:
@@ -680,8 +687,7 @@ class TestAround:
         for number, said in enumerate(("最早", "中間", "最後", "上一則不在了的"), 1):
             at = DAY + number
             path = conversation_db.legacy(said, mid=f"m{number}", sid="chat", timestamp=at)
-        with contextlib.closing(sqlite3.connect(path)) as db, db:
-            db.execute("UPDATE messages SET parent_id = 'gone' WHERE id = 'm4'")
+        await _change_old_row(path, "UPDATE messages SET parent_id = 'gone' WHERE id = 'm4'")
         rows = conversation_db.manager.get_legacy_sync_service().get_store(A).last_row("chat")
         await conversation_db.execute(
             "INSERT INTO system_settings (key, value) VALUES (?, ?)",
@@ -705,8 +711,7 @@ async def test_a_broken_note_on_an_old_row_does_not_break_the_search(
 ) -> None:
     path = conversation_db.legacy("櫻花", mid="m1")
     conversation_db.legacy("櫻花 2", mid="m2")
-    with contextlib.closing(sqlite3.connect(path)) as db, db:
-        db.execute("UPDATE messages SET metadata = 'not json' WHERE id = 'm1'")
+    await _change_old_row(path, "UPDATE messages SET metadata = 'not json' WHERE id = 'm1'")
     success(await search(query="櫻花"), 2)
 
 
