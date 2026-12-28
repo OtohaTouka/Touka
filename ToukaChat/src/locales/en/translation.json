@@ -2217,6 +2217,7 @@
       "recalled_often_only": "Remembered that you often mention “{{word}}”",
       "recalled_often": "Mentioned “{{word}}” {{times}} times before",
       "recalled_often_days": "First {{first}}, latest {{last}}",
+      "recalled_days": "Looked through the conversations of {{days}}",
       "recalled_noted_only_one": "Remembered {{count}} thing it had noted",
       "recalled_noted_only_other": "Remembered {{count}} things it had noted",
       "recalled_noted": "{{day}} noted by the soul itself",

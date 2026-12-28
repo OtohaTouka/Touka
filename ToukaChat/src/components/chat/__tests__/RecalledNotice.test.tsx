@@ -51,13 +51,13 @@ describe('RecalledNotice', () => {
     expect(handleSwitchSession).toHaveBeenCalledWith('old');
   });
 
-  it('lists all four by the name each conversation has now, and counts what it lists', () => {
-    const ids = ['a', 'b', 'c', 'd'];
+  it('lists all eight by the name each conversation has now, and counts what it lists', () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
     list = { sessions: ids.map(id => ({ id, title: `現在的${id}` })), listLoaded: true };
     show(Object.assign({ count: 9 }, ...ids.map((id, i) => ({
       [`session_${i + 1}`]: id, [`title_${i + 1}`]: `當時的${id}`, [`at_${i + 1}`]: DAY + i * 86_400_000,
     }))));
-    expect(toggle()).toHaveTextContent('想起了 4 則以前說過的話');
+    expect(toggle()).toHaveTextContent('想起了 8 則以前說過的話');
     fireEvent.click(toggle());
     expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual(
       ids.map((id, i) => `2026/9/${12 + i}現在的${id}`));
@@ -130,6 +130,43 @@ describe('RecalledNotice', () => {
     expect(screen.getByRole('listitem')).toHaveTextContent(/^靈魂自己記下的事$/);
   });
 
+  it('says both what it brought back and which days it looked through', () => {
+    show({
+      count: 1, ...one, noted: 1, noted_1: DAY, ...often,
+      day_from: DAY - 5 * 86_400_000, day_to: DAY,
+    });
+    expect(toggle()).toHaveTextContent(/^想起了 1 則以前說過的話 · 翻了 2026\/9\/7～2026\/9\/12 的對話$/);
+    fireEvent.click(toggle());
+    expect(screen.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+      '2026/9/12週末', '2026/9/12 靈魂自己記下的事', '以前提過「小滿」47 次最早 2026/9/12、最近 2026/9/13']);
+  });
+
+  it('writes one day once, and has nothing to list when it was only that day', () => {
+    show({ count: 0, day_from: DAY, day_to: DAY + 3_600_000 });
+    expect(toggle()).toHaveTextContent(/^翻了 2026\/9\/12 的對話$/);
+    fireEvent.click(toggle());
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    expect(screen.getByText(text('recalled_hint'))).toBeInTheDocument();
+  });
+
+  it('says something it noted next to the day, and nothing extra for a word he often mentions', () => {
+    show({ count: 0, noted: 1, noted_1: DAY, day_from: DAY, day_to: DAY });
+    expect(toggle().textContent).toBe('想起了自己記下的 1 件事 · 翻了 2026/9/12 的對話');
+    cleanup();
+    show({ count: 0, ...often, day_from: DAY, day_to: DAY });
+    expect(toggle().textContent).toBe('翻了 2026/9/12 的對話');
+  });
+
+  it.each([
+    [{ day_from: '昨天', day_to: DAY }, '想起了 1 則以前說過的話 · 翻了 2026/9/12 的對話'],
+    [{ day_from: 9e18, day_to: -5 }, '想起了 1 則以前說過的話'],
+    [{ day_from: null }, '想起了 1 則以前說過的話'],
+  ])('leaves out only the day it cannot read: %j', (days, line) => {
+    show({ count: 1, ...one, ...days });
+    expect(toggle()).toHaveTextContent(line);
+    expect(toggle().textContent).toBe(line);
+  });
+
   it('leaves out only the part it cannot read', () => {
     show({ count: 1, ...one, project_1: 7, noted: 'x', noted_1: '明天', noted_2: DAY });
     fireEvent.click(toggle());
@@ -148,6 +185,9 @@ describe('RecalledNotice', () => {
       cleanup();
       show({ count: 0, noted: 2, noted_1: DAY, noted_2: DAY });
       expect(toggle()).toHaveTextContent('Remembered 2 things it had noted');
+      cleanup();
+      show({ count: 0, day_from: DAY, day_to: DAY });
+      expect(toggle()).toHaveTextContent('Looked through the conversations of 2026/9/12');
     } finally {
       await i18n.changeLanguage('zh-TW');
     }
@@ -157,6 +197,7 @@ describe('RecalledNotice', () => {
     ['nothing at all', undefined], ['text', 'x'], ['a list', [1]], ['empty', {}],
     ['only a count', { count: 4 }], ['ids that are not text', { count: 1, session_1: 7, title_1: 'x' }],
     ['only how many it noted', { count: 0, noted: 2 }], ['a day it noted that is not a number', { noted_1: '明天' }],
+    ['a day that is not a number', { count: 0, day_from: '昨天', day_to: {} }],
     ['times that are not a number', { ...often, times: '47' }], ['a word that is not text', { ...often, word: 7 }],
   ])('draws nothing for params that are %s', (_name, params) => {
     show(params);
