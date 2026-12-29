@@ -587,7 +587,7 @@ async def test_a_heartbeat_half_way_through_brings_nothing_back(
     heartbeat_gates: Any,
     ticked: bool,
 ) -> None:
-    """第二個脈衝寫到一半時重置：剩下的不跑，寫的那段與搬走的舊對話都不會再出現."""
+    """第二個脈衝寫到一半時重置：剩下的不跑，寫的那段不會再出現；勾了的話搬走的也不會."""
     sid = await its_own_channel()
     kept = rows(tmp_path)
     pulses: list[int] = []
