@@ -2,8 +2,8 @@
 
 每個 purge_* 先過安全閘 `assert_resettable` → 建 DebugAgent 身分 → 委派 owning module 的
 scoped 刪除（DB 刪除留在 owning module 以遵守 SQLITE3_IMPORT_BAN；檔案樹經 resource_manager，
-受 is_protected_path 保護，只有人勾了才清的舊對話庫走 soul_io 的專用通道）。remaining_* 供
-orchestrator（Phase 3）做完整性自檢（漏清＝false-clean）。
+受 is_protected_path 保護）。remaining_* 供 orchestrator（Phase 3）做完整性自檢（漏清＝false-clean）。
+人勾了才清的舊對話庫例外：走 soul_io 的專用通道（ADR-0388）。
 """
 from __future__ import annotations
 
