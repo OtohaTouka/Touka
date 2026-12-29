@@ -9,7 +9,7 @@
 - 映像名稱與資料夾可以從外面給（CI 用 ``ghcr.io/ci/touka-proxy:ci``、
   ``$RUNNER_TEMP/compose/data``）；
 - 檢查程式一律經 ``sandboxed.py`` 先開 smoke 沙盒才載入專案程式（ADR-0214、禁令 63）；
-- 寫好的每一項檢查都有人叫它跑（ADR-0386）。
+- 執行器檢查的每一項都有跑，任何一項沒過整支就失敗（ADR-0386）。
 """
 
 from __future__ import annotations
@@ -17,11 +17,13 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from argparse import Namespace
 from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
 
+from tests.docker import executor_check
 from tests.unit.test_executor_compose_security import (
     DOCKERFILE,
     EXECUTOR,
@@ -202,19 +204,44 @@ def test_check_modules_refuse_to_run_outside_the_sandbox(module):
     assert "network_guard.is_installed()" in text
 
 
-def test_every_executor_check_is_run():
-    """寫了 ``check_*`` 卻忘了放進 ``run_checks``，CI 會照樣綠."""
-    tree = ast.parse((DOCKER / "executor_check.py").read_text(encoding="utf-8"))
-    written = {
-        node.name for node in tree.body
-        if isinstance(node, ast.AsyncFunctionDef) and node.name.startswith("check_")
-    }
-    used = {
-        node.id for node in ast.walk(tree)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
-    }
-    assert "check_drawing" in written
-    assert written <= used, written - used
+EXECUTOR_CHECKS = sorted(name for name in vars(executor_check) if name.startswith("check_"))
+
+
+async def _exit_code(monkeypatch, broken=None, outcome=False):
+    """每一項檢查換成固定的結果（``broken`` 那一項沒過或出錯），真的跑一次 ``run_checks``."""
+
+    def fixed(name):
+        async def check(*_args):
+            if name == broken and isinstance(outcome, Exception):
+                raise outcome
+            return outcome if name == broken else True
+
+        return check
+
+    async def connect(_args):
+        return object()
+
+    monkeypatch.setattr(executor_check, "connect", connect)
+    for name in ("_prepare", "_prepare_projects"):
+        monkeypatch.setattr(executor_check, name, lambda _session: None)
+    for name in EXECUTOR_CHECKS:
+        monkeypatch.setattr(executor_check, name, fixed(name))
+    return await executor_check.run_checks(Namespace(ipc=None, internal="", port=0))
+
+
+async def test_the_executor_checks_pass_when_every_one_does(monkeypatch):
+    assert "check_drawing" in EXECUTOR_CHECKS
+    assert await _exit_code(monkeypatch) == 0
+
+
+@pytest.mark.parametrize("broken", EXECUTOR_CHECKS)
+async def test_any_failed_executor_check_fails_the_whole_run(monkeypatch, broken):
+    """結束碼就是 CI 的結果：少叫一項、或只要一項過就算過，都會讓壞掉的映像照樣綠."""
+    assert await _exit_code(monkeypatch, broken) == 1
+
+
+async def test_a_check_that_blows_up_fails_the_whole_run(monkeypatch):
+    assert await _exit_code(monkeypatch, "check_video", RuntimeError("no ffmpeg")) == 1
 
 
 def test_compose_documents_the_ci_parameters():

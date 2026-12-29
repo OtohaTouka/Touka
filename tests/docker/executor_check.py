@@ -573,12 +573,14 @@ print(json.dumps({
     "size": struct.unpack(">II", images[0][16:24]), "different": len(set(images)),
 }))
 """
-# 自己生一段短影片，拆一張圖、再照說明教的拼一張總表（每格 640 寬、4x3）
+# 自己生一段短影片，拆一張圖、再照說明教的拼一張總表（.jpg，每格 640 寬、4x3）
 _VIDEO_SCRIPT = """
 ffmpeg -v error -y -f lavfi -i testsrc=duration=2:size=320x180:rate=12 -pix_fmt yuv420p clip.mp4
 ffmpeg -v error -y -ss 1 -i clip.mp4 -frames:v 1 frame.png
-ffmpeg -v error -y -i clip.mp4 -vf fps=6,scale=640:-2,tile=4x3 -frames:v 1 sheet.png
-echo "width=$(ffprobe -v error -show_entries stream=width -of csv=p=0 clip.mp4)"
+ffmpeg -v error -y -i clip.mp4 -vf fps=6,scale=640:-2,tile=4x3 -frames:v 1 sheet.jpg
+size() { echo $(ffprobe -v error -show_entries stream=width,height -of default=nw=1:nk=1 "$1"); }
+echo "clip=$(size clip.mp4)"
+echo "sheet=$(size sheet.jpg)"
 """
 _LIBRARY_PROBE = "import ctypes, sys; [ctypes.CDLL(n) for n in sys.argv[1:]]; print('loaded')"
 _SAMPLE = '[project]\nname = "{name}"\nversion = "1"\nrequires-python = ">=3.12"\n'
@@ -632,10 +634,10 @@ async def check_chinese_font(session: Session) -> bool:
 async def check_video(session: Session) -> bool:
     root = _fresh_project(session, TOOLS_PROJECT)
     outcome = await run_project(session, root.name, ("sh", "-c", f"set -e; {_VIDEO_SCRIPT}"))
-    frame, sheet = _png_size(root / "frame.png"), _png_size(root / "sheet.png")
-    ok = outcome.code == 0 and _says(outcome.output, width="320")
-    ok = ok and frame == (320, 180) and sheet == (4 * 640, 3 * 360)
-    return emit("video_to_pictures", ok, frame=frame, sheet=sheet, output=outcome.output[-300:])
+    frame = _png_size(root / "frame.png")
+    ok = outcome.code == 0 and frame == (320, 180)
+    ok = ok and _says(outcome.output, clip="320 180", sheet=f"{4 * 640} {3 * 360}")
+    return emit("video_to_pictures", ok, frame=frame, output=outcome.output[-300:])
 
 
 async def check_compilers(session: Session) -> bool:

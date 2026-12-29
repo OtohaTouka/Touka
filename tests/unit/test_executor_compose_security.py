@@ -479,13 +479,14 @@ def test_the_programs_souls_use_are_their_own_layer_after_git():
         layers[0],
     )
     assert shape, layers[0]
-    packages = set(shape[1].split())
+    packages = shape[1].split()
     drawing = {"libcairo2", "fontconfig", "fonts-noto-cjk", "ffmpeg"}
-    # libc6-dev 只是 gcc 的「推薦」：--no-install-recommends 不會帶，少了編不過
+    # libc6-dev 明寫，不靠 g++ 順便帶進來（gcc 自己只「推薦」它）
     building = {"gcc", "g++", "make", "libc6-dev"}
     three_d = {"libx11-6", "libxrender1", "libxfixes3", "libxi6", "libxkbcommon0"}
-    assert drawing | building | three_d <= packages
-    assert not any("ghostscript" in line for line in _run_lines())  # Pillow 開到 EPS 會叫它來跑
+    # 剛好這些：多裝一個會去解外來檔案的程式（ImageMagick、Ghostscript）要先改 ADR-0386
+    assert sorted(packages) == sorted(drawing | building | three_d)
+    assert not any("ghostscript" in line for line in _run_lines())  # 別層也沒有
     git = _dockerfile_line(r"^RUN .*--no-install-recommends git ")
     layer = _dockerfile_line(r"\bffmpeg\b.*\\$")
     assert git < layer < _dockerfile_line(r"^COPY --chown=appuser:appuser \. \.$")
