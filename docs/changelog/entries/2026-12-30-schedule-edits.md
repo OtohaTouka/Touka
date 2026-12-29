@@ -21,3 +21,5 @@
 - 不用搬資料，也沒有新的設定；更新後把開著的分頁重新整理一次。裝回舊版沒問題。
 
 還沒修的：排程的靈魂已經不在選單裡時（例如刪掉了），編輯存檔會換成選單的第一個靈魂。
+
+參考：[ADR-0230](../../architecture/adr/0230-heartbeat-transaction-and-credential-contracts.md)

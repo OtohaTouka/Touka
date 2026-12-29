@@ -272,6 +272,8 @@ describe('HeartbeatScheduler', () => {
         const { edit } = withSchedules({ mode: 'daily', daily_times: ['22:00', '09:00'] });
         edit();
         expect((await submit('確認修改排程')).daily_times).toEqual(['22:00', '09:00']);
+        pickTime('09:00'); // 清單上已經有的不重複加，重複的後端會拒絕
+        expect((await submit('確認修改排程')).daily_times).toEqual(['22:00', '09:00']);
     });
 
     it('編輯每天的排程：挑了時間還沒按加就存，幫他加；按過加又刪掉的不再加回來', async () => {
