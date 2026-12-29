@@ -825,7 +825,7 @@ class SessionService:
             SessionService.require_scope(home, identity)
         cursor = await db.execute(
             "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, title, "
-            "CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "owner_user_id, CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
             "OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
             "THEN ifnull(messages, '') END AS messages FROM user_sessions "
             "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "

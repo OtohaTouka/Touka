@@ -361,8 +361,9 @@ class TestReadingOne:
         })  # fmt: skip
         await conversation_db.ui("chat", "", messages=_tree(photo, saved))
         shown = await search(message_ref=_ref(photo))
-        assert "圖片 1：cat.png〕\n（圖片的內容這裡讀不到。" in shown and "base64" not in shown
-        assert "請他再傳一次" in shown and "around=1" in shown  # 說得出下一步
+        assert "圖片 1：cat.png〕\n（圖片的內容不在這段文字裡。" in shown and "base64" not in shown
+        # 說得出下一步
+        assert all(one in shown for one in ("photo=true", "請他再傳一次", "around=1"))
         assert "uploads/a.pdf" in await search(message_ref=_ref(saved))
 
     async def test_a_message_with_nothing_attached_reads_as_before(
@@ -1177,7 +1178,7 @@ class TestFindingIt:
         })  # fmt: skip
         await _keep(conversation_db, photo, archived=archived)
         shown = await search(query="sakura")
-        assert "（圖片：sakura.png）" in shown and "圖片的內容這裡讀不到" in shown
+        assert "（圖片：sakura.png）" in shown and "photo=true" in shown
         assert "message_ref" not in await search(query="AAAABBBB")
         if archived:  # 圖片可能有好幾 MB：不從舊對話庫拿出來
             store = conversation_db.manager.get_legacy_sync_service().get_store(A)

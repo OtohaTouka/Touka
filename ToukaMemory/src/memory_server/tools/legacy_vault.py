@@ -329,6 +329,7 @@ def _format_row(number: int, row: ConversationRow) -> str:
     content = row.content
     cut = len(content) > PREVIEW_CHARS
     more = f"全文 {len(content)} 字，" * cut + f"附件 {row.attached} 字，" * bool(row.attached)
+    more += "附了一張照片，" * row.photo
     said = f"{content[:PREVIEW_CHARS]}…" if cut else content
     return f"{number}. {_row_heading(row)}\n   「{said}」（{more}message_ref={row.ref}）"
 

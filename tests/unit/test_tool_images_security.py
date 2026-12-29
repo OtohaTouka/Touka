@@ -23,7 +23,7 @@ from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.handlers.adapters.gemini_adapter import GeminiAdapter
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
 from src.handlers.adapters.responses_adapter import ResponsesAdapter
-from src.handlers.adapters.usage import estimate_partial_usage
+from src.handlers.adapters.usage import estimate_partial_usage, sent_request
 from src.handlers.openai_handler import handle_openai_request
 from src.models.identity import AgentIdentity
 from src.models.policy import PolicyDecision
@@ -363,6 +363,38 @@ def test_too_many_images_drop_to_the_newest_eight_at_once():
     assert gone == list(range(len(images) - tool_images.KEEP_IMAGES))
 
 
+def test_photos_already_in_the_conversation_leave_less_room():
+    """歷史帶了 18 張：工具只剩 2 張的位置；帶滿 20 張時，最新的一張還是給它看."""
+    for carried, room in ((0, 14), (6, 14), (18, 2), (20, 1), (30, 1)):
+        window = SentImages(visible=True, carried=carried)
+        images, gone = _sent(room + 1)
+        window.add(images[:room])
+        assert gone == [], carried
+        window.add(images[room:])
+        assert len(gone) == room + 1 - min(room, tool_images.KEEP_IMAGES), carried
+
+
+@pytest.mark.parametrize(
+    ("adapter", "model"),
+    [
+        (ClaudeAdapter, "claude-sonnet-5-5"), (GeminiAdapter, "gemini-3.8-flash"),
+        (OpenAIAdapter, "grok-4.7"), (ResponsesAdapter, "gpt-6-luna"),
+    ],
+)  # fmt: skip
+async def test_every_provider_counts_the_photos_the_conversation_carries(adapter, model: str):
+    parts = [{"type": "text", "text": "貓"}, {"type": "image_url", "image_url": {"url": SHOT.url}}]
+    said = [OpenAIMessage(role="user", content=json.dumps(parts)) for _ in range(2)]
+    request = OpenAIChatRequest(model=model, messages=said)
+    context = {
+        "anthropic_client": MagicMock(), "api_key": "k", "url": "http://fake-api.test",
+        "identity": SOUL, "agent_id": SOUL.agent_id, "request_id": "r", "provider": "x",
+        "tool_registry": {}, "memory_tool_registry": {}, "custom_connection": False,
+        "protocol_manager": MagicMock(get_all_tools=AsyncMock(return_value=[])),
+    }  # fmt: skip
+    state = await adapter().prepare_request(request, context)
+    assert split_images(sent_request(state))[1] == 2
+
+
 def test_too_large_images_drop_until_both_limits_hold():
     window = SentImages(visible=True)
     images, gone = _sent(5, tool_images.MAX_SENT_BYTES // 4)
@@ -483,6 +515,14 @@ async def test_the_picture_reaches_the_next_round(monkeypatch: pytest.MonkeyPatc
     assert seen == [True]
     assert SHOT.data in json.dumps(upstream.sent[1])
     assert SHOT.data not in text
+
+
+async def test_the_reply_counts_the_photos_it_started_with(monkeypatch: pytest.MonkeyPatch):
+    upstream = FakeUpstream([stream_reply(_round(), "semantic")])
+    monkeypatch.setattr(react_core, "split_images", lambda _sent: ({}, 18))
+    with patch.object(react_core, "SentImages", wraps=SentImages) as window:
+        await _reply(monkeypatch, upstream)
+    assert window.call_args.kwargs["carried"] == 18
 
 
 async def test_a_picture_stays_with_the_tool_that_brought_it(monkeypatch: pytest.MonkeyPatch):
