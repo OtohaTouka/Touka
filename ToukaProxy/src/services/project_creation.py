@@ -67,7 +67,12 @@ async def _space() -> tuple[str, Path] | NotCreated:
     written, anchor = await project_binding.space_to_register_under(), configured_projects_root()
     if written is None or anchor is None:
         return NotCreated.NO_SPACE
-    return (written, anchor) if resource_manager.can_write_dir(anchor) else NotCreated.NOT_WRITABLE
+    try:
+        usable = resource_manager.can_write_dir(anchor)
+    except OSError as exc:  # 上一層進不去、磁碟讀不到：連是不是資料夾都問不到
+        logger.warning("The project space could not be looked at: %s", exc)
+        usable = False
+    return (written, anchor) if usable else NotCreated.NOT_WRITABLE
 
 
 async def state() -> NewFolderState:

@@ -15,11 +15,13 @@ import asyncio
 import errno
 import json
 import logging
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic import ValidationError
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.autonomy import RelaxationsConfig
 from src.models.identity import AgentIdentity
@@ -27,6 +29,7 @@ from src.models.projects import NewFolderProject, NotCreated, ProjectModel
 from src.routers import project_creation as endpoint
 from src.routers import ui_sessions
 from src.services import project_creation, project_workspaces
+from src.services import resource_manager as rm_module
 from src.services.autonomy import autonomy_service
 from src.services.isolation import profiles, project_binding
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
@@ -41,6 +44,7 @@ from src.utils.touka_dirs import PROTECTED_LOCATION, SCAN_LIMIT
 from tests.helpers.bare_request import bare_request
 from tests.support.links import make_dir_link
 from tests.support.project_places import point_at_computer
+from tests.support.zone_roots import point_zone_roots
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -243,15 +247,16 @@ async def test_two_presses_at_once_make_one_project(space, second):
     assert len(space.left()) == 1 and len(await _rows()) == 1
 
 
-async def test_a_name_still_registered_is_not_given_away(space, monkeypatch):
-    """資料夾不見了，登記還在；或原本的專案改到電腦上：名稱都還是別人的."""
+@pytest.mark.parametrize("old", ["old", ""])
+async def test_a_name_still_registered_is_not_given_away(space, monkeypatch, old):
+    """資料夾不見了，登記還在；或原本的專案改到電腦上：名稱都還是別人的（編號是空字串的也算）."""
     folder = space.anchor / "gone"
     folder.mkdir()
-    await _register("old", str(folder))
+    await _register(old, str(folder))
     folder.rmdir()
     assert await _refused("Gone") == (TAKEN, None)
     folder.mkdir()
-    await point_at_computer(monkeypatch, "old", OTHER)
+    await point_at_computer(monkeypatch, old, OTHER)
     folder.rmdir()
     assert await _refused("gone") == (TAKEN, "left_for_computer")
     assert space.left() == [] and space.fresh.await_count == 0
@@ -330,6 +335,24 @@ async def test_an_executor_that_is_not_ready_is_said_first(space):
     assert space.left() == [] and space.fresh.await_count == 0
 
 
+async def test_an_executor_that_is_just_starting_is_waited_for(space, monkeypatch):
+    """剛啟動還沒問過執行器：等第一次問完再看，不馬上說不能用."""
+    space.executor_issue = EXECUTOR_UNREACHABLE
+
+    async def _asked_once() -> None:
+        space.executor_issue = None
+
+    monkeypatch.setattr(project_creation.isolation_monitor, "ensure_ready", _asked_once)
+    await _press("my-game")
+    assert space.left() == ["my-game"]
+
+
+@pytest.mark.parametrize("sent", [{"name": ""}, {"root_path": "/etc"}, {"owner_user_id": "x"}])
+def test_only_a_name_a_folder_and_a_description_are_taken(sent):
+    with pytest.raises(ValidationError):
+        NewFolderProject(**{"name": "n", "folder": "my-game"} | sent)
+
+
 @pytest.mark.parametrize("meanwhile", ["switched off", "registered"])
 async def test_it_is_looked_at_again_after_the_verification(space, monkeypatch, meanwhile):
     """拿手機驗證時管理員關掉了開關，或名稱被別人登記走了：照現在的樣子回."""
@@ -388,12 +411,42 @@ def _missing(_monkeypatch: pytest.MonkeyPatch, space: _Space) -> None:
     space.anchor.rmdir()
 
 
+def _unreachable(number: int) -> Callable[[pytest.MonkeyPatch, _Space], None]:
+    """上一層進不去、磁碟讀不到：連問它是不是資料夾都會丟錯."""
+
+    def _break(monkeypatch: pytest.MonkeyPatch, space: _Space) -> None:
+        real = Path.stat
+
+        def _stat(self: Path, **kwargs: Any) -> os.stat_result:
+            if self == space.anchor:
+                raise OSError(number, "secret detail", str(self))
+            return real(self, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", _stat)
+
+    return _break
+
+
+def _linked_workspace(monkeypatch: pytest.MonkeyPatch, space: _Space) -> None:
+    """工作區根是連結：照那個寫法本來就登記不了."""
+    link = space.workspace.parent / "link"
+    make_dir_link(link, space.workspace)
+
+    async def _through_the_link() -> Path:
+        return link
+
+    monkeypatch.setattr(resource_manager, "_get_workspace_root", _through_the_link)
+
+
 @pytest.mark.parametrize(
     ("broken", "why"),
     [
         (_switched_off, "switched_off"), (_broken_switches, "switched_off"),
         (_no_space, "no_space"), (_workspace_moved, "no_space"),
+        (_linked_workspace, "no_space"),
         (_read_only, "space_not_writable"), (_missing, "space_not_writable"),
+        (_unreachable(errno.EACCES), "space_not_writable"),
+        (_unreachable(errno.EIO), "space_not_writable"),
     ],
 )  # fmt: skip
 async def test_the_page_knows_beforehand_why_it_cannot(space, monkeypatch, broken, why):
@@ -401,8 +454,11 @@ async def test_the_page_knows_beforehand_why_it_cannot(space, monkeypatch, broke
         "available": True, "reason": None,
     }  # fmt: skip
     broken(monkeypatch, space)
-    state = (await ui_sessions.get_workspace_settings(USER))["new_folder"].model_dump()
-    assert state == {"available": False, "reason": why}
+    view = await ui_sessions.get_workspace_settings(USER)  # 別的欄照樣讀得到
+    assert view["workspace_root"] and view["new_folder"].model_dump() == {
+        "available": False, "reason": why,
+    }  # fmt: skip
+    assert (view["project_space"] is None) == (why == "no_space")
     assert await _refused("my-game") == (NOT_CREATED, why)
     assert space.fresh.await_count == 0 and await _rows() == []
 
@@ -419,12 +475,35 @@ def test_the_switch_is_on_by_default():
 
 
 async def test_a_listing_that_cannot_be_finished_is_not_an_empty_one(space, monkeypatch):
-    def _unfinished(*_args: Any, **_kwargs: Any) -> list[str]:
-        raise OSError
+    walk = rm_module._walk_plain
 
-    monkeypatch.setattr(resource_manager, "list_child_names", _unfinished)
+    def _unfinished(path: Path, report: Any, **options: Any) -> Any:
+        yield from walk(path, report, **options)
+        report.errors.append(("taken", "PermissionError"))
+
+    monkeypatch.setattr(rm_module, "_walk_plain", _unfinished)
     assert await _refused("my-game") == (NOT_CREATED, "space_not_writable")
     assert space.left() == [] and space.fresh.await_count == 0
+
+
+@pytest.mark.parametrize("missing", [os.R_OK, os.W_OK, os.X_OK])
+def test_a_space_that_cannot_be_read_written_or_entered_is_not_usable(
+    tmp_path, monkeypatch, missing
+):
+    assert resource_manager.can_write_dir(tmp_path) is True
+    monkeypatch.setattr("os.access", lambda _path, mode: not mode & missing)
+    assert resource_manager.can_write_dir(tmp_path) is False
+
+
+@pytest.mark.parametrize("place", ["soul", "legacy"])
+def test_the_new_delete_refuses_protected_places(tmp_path, monkeypatch, place):
+    """``remove_empty_dir`` 之後別的地方也會用：靈魂與舊資料底下的空資料夾也不刪."""
+    point_zone_roots(monkeypatch, tmp_path, tmp_path / "zone_state")
+    kept = tmp_path / place / "empty"
+    kept.mkdir(parents=True)
+    with pytest.raises(PermissionError, match="Soul Protection"):
+        resource_manager.remove_empty_dir(kept)
+    assert kept.is_dir()
 
 
 @pytest.mark.parametrize(
