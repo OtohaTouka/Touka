@@ -216,13 +216,13 @@ async def test_only_a_heartbeats_own_steps_give_way(tools: list[str]) -> None:
     assert not should_stop({"session_id": _SESSION})
     assert not should_stop({"session_id": _SESSION, **mark, "subagent_run": True})
     source = Path(parent_turn.__file__).parents[1]
-    named = {
-        path.name
-        for path in source.rglob("*.py")
-        if "YIELDS_TO_PERSON" in (text := path.read_text(encoding="utf-8"))
-        or '"yields_to_person"' in text
+    code = {path.name: path.read_text(encoding="utf-8") for path in source.rglob("*.py")}
+    assert {name for name, text in code.items() if '"yields_to_person"' in text} == {
+        "parent_turn.py"
     }
-    assert named == {"parent_turn.py", "heartbeat.py"}  # 請求本文帶不進來
+    assert {name for name, text in code.items() if "[YIELDS_TO_PERSON] = " in text} == {
+        "heartbeat.py"
+    }  # 請求本文帶不進來
 
 
 # ── 還沒開始的工具 ────────────────────────────────────────────────────

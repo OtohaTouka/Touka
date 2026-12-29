@@ -55,7 +55,7 @@ from src.services.interjection_queue import (
 )
 from src.services.models.context_window_registry import get_context_window
 from src.services.models.model_rules import rules_for
-from src.services.parent_turn import CUT_FOR_PERSON, should_stop
+from src.services.parent_turn import CUT_FOR_PERSON, YIELDS_TO_PERSON, should_stop
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import forget_shown_rules
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, rhythm_service
@@ -623,11 +623,11 @@ async def _guard_notice_lines(
 async def _stopped_lines(context: dict[str, Any], unsent: list[str]) -> AsyncGenerator[str]:
     """使用者按停：先回還沒送達的插話；UI 對話收流（拋 UiGenerationStopped），其他回中斷小提示.
 
-    沒有按停止就是心跳讓人先（ADR-0388）：做到的不標成停止，記下這個脈衝沒做完。
+    心跳沒有被按停止就是讓人先（ADR-0388）：做到的不標成停止，記下這個脈衝沒做完。
     """
     for _line in unsent:
         yield _line
-    if not request_stopped(context):
+    if context.get(YIELDS_TO_PERSON) is not None and not request_stopped(context):
         context[CUT_FOR_PERSON] = True
         yield sse_line(turn_notice_event(NOTICE_PERSON_FIRST, _PERSON_FIRST_NOTICE))
         return
