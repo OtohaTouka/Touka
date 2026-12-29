@@ -183,7 +183,7 @@
 - 送出（`BaseSNSAdapter.send_parts`、`utils/sns_split.split_message`）：太長的切成最多 10 段照順序送（Discord 2,000、Telegram 4,096，用 UTF-16 算）；再長就停在那裡、最後一段寫明。全部送到而且沒有省略，`send_message` 才回 `True`。送到一半機器人停用時，回覆（`is_reply`）照樣送完，靈魂主動發的停在那裡。新的平台只要寫 `_send_text` 與 `max_chars`。
 - `send_message` 工具（與舊名 `sns_control`）只用說話的靈魂自己的機器人。失敗的 `error_class`：沒有靈魂身分 `permission_denied`；平台不認得、內容或頻道空白、Discord 頻道不是數字 `validation_error`；自己沒有機器人在跑 `resource_not_found`（請使用者到設定頁加一台或打開）；沒送完 `upstream_error`，另帶 `sent_parts`、`total_parts`（不要整則重送）。成功的文字照舊以「✅ Successfully」開頭，後面寫分成幾段、有沒有省略。
 - 啟動：`bots.json` 寫壞的那一筆略過並記警告，其他照常；金鑰整把相同的第二台不啟動並記警告（綁同一個靈魂的不記）。連不上隔 5、10、20 秒再試，最多隔 300 秒；金鑰錯或 Discord 沒開權限的不再試，要改好設定再存檔。
-- 查有沒有工作在跑（`active_work`）的 `sns_replies`：排隊中、還在準備的與群聊也算。`waiting` 是等這一輪收尾才開跑的心跳（ADR-0386），也算進 `total`。
+- 查有沒有工作在跑（`active_work`）的 `sns_replies`：排隊中、還在準備的與群聊也算。`waiting` 是等這一輪收尾才開跑、和輪到了正在重查的心跳（ADR-0386），也算進 `total`。
 
 ## 刪掉的靈魂留下的東西不給同名的新靈魂（2026-11-20，ADR-0326 PR 1）
 
@@ -280,7 +280,7 @@
 ## 開發者通道的入口（暫時功能，2026-11-30，ADR-0335 PR 1b）
 
 - 人類管理員用（admin 代打不算，寫入另查 CSRF Origin）：`GET /v1/dev-channel/admin/status` 回 `{enabled, enabled_by, enabled_at, has_credential}`（不含雜湊，沒有檔時不建檔）；`POST /v1/dev-channel/admin/switch` body `{"enabled": bool}`，換一位管理員打開時舊憑證作廢；`POST /v1/dev-channel/admin/credential` 只給開啟者、開關要開著（關著 409 `DEV_CHANNEL_SWITCH_OFF`、別人 403 `DEV_CHANNEL_NOT_ENABLER`），回 `{"token"}`，明文只這一次、帶 `Cache-Control: no-store`；`DELETE /v1/dev-channel/admin/credential` 作廢（任何人類管理員都可以）；`GET /v1/dev-channel/admin/history`（PR 2，設定頁用）回 `{reports, announcements, unreadable, set_aside_files}`，全部、舊到新、`no-store`，不含「看過」紀錄，沒有檔時不建檔，讀不到或格式不對時 `unreadable: true`。
-- 開發者用（標頭 `X-Touka-Dev-Token`，只代表這條通道，不轉成身分）：開關檔讀檔出錯時不判斷憑證，一律 503 `DEV_CHANNEL_BUSY`（憑證可能沒事，稍後再試）；其餘沒帶或不對一律 401 `DEV_CHANNEL_INVALID_TOKEN`（不透露開關）；憑證對但開關關著、或開啟者已不是啟用中的管理員，404 `DEV_CHANNEL_OFF`。`GET /v1/dev-channel/dev/reports?after=&limit=&status=`（`limit` 1～200、預設 50）回 `{reports, latest_id}`，舊到新；`GET .../reports/{id}`（沒有 404 `DEV_CHANNEL_REPORT_NOT_FOUND`）；`POST .../reports/{id}/status` body `{"status": "seen"|"handled"}`，只往前（往回 409 `DEV_CHANNEL_STATUS_BACKWARDS`）；`POST .../announcements` body `{"text", "targets"?}`（文字 1～2000 字、可換行與 tab，不收其他看不見的字元〔控制、零寬、改變顯示方向、Unicode tag 等〕；`targets` 不收空串列、去重、最多 20 個、每個 1～100 字、不收看不見的字元；否則 422），回 `{"announcement_id"}`，超過 200 則丟最舊的；標狀態與發公告在存檔的鎖裡再確認開關與憑證，閘看過之後才被關或作廢時回 404 `DEV_CHANNEL_OFF`、不寫入。`GET .../activity` 回七類正在跑的工作數量與 `total`（串流〔含還沒開始串流的網頁請求〕、背景活動、SNS 回覆、子代理、代理人行程、待核准、維護作業），只有數量。
+- 開發者用（標頭 `X-Touka-Dev-Token`，只代表這條通道，不轉成身分）：開關檔讀檔出錯時不判斷憑證，一律 503 `DEV_CHANNEL_BUSY`（憑證可能沒事，稍後再試）；其餘沒帶或不對一律 401 `DEV_CHANNEL_INVALID_TOKEN`（不透露開關）；憑證對但開關關著、或開啟者已不是啟用中的管理員，404 `DEV_CHANNEL_OFF`。`GET /v1/dev-channel/dev/reports?after=&limit=&status=`（`limit` 1～200、預設 50）回 `{reports, latest_id}`，舊到新；`GET .../reports/{id}`（沒有 404 `DEV_CHANNEL_REPORT_NOT_FOUND`）；`POST .../reports/{id}/status` body `{"status": "seen"|"handled"}`，只往前（往回 409 `DEV_CHANNEL_STATUS_BACKWARDS`）；`POST .../announcements` body `{"text", "targets"?}`（文字 1～2000 字、可換行與 tab，不收其他看不見的字元〔控制、零寬、改變顯示方向、Unicode tag 等〕；`targets` 不收空串列、去重、最多 20 個、每個 1～100 字、不收看不見的字元；否則 422），回 `{"announcement_id"}`，超過 200 則丟最舊的；標狀態與發公告在存檔的鎖裡再確認開關與憑證，閘看過之後才被關或作廢時回 404 `DEV_CHANNEL_OFF`、不寫入。`GET .../activity` 回八類正在跑的工作數量與 `total`（串流〔含還沒開始串流的網頁請求〕、背景活動〔心跳從開跑就算〕、SNS 回覆、子代理、代理人行程、待核准、維護作業、`waiting`〔等這一輪收尾才開跑的心跳，ADR-0386〕），只有數量。
 - 等鎖逾時或開關檔讀不到 503 `DEV_CHANNEL_BUSY`，存不了 500 `SYSTEM_ERROR`。命令列小工具 `scripts/dev_channel.py`（只用標準函式庫、只連 `127.0.0.1`、不走代理、不跟隨轉址）。
 
 ## 成品預覽結果（2026-12-01，ADR-0339）
@@ -1481,7 +1481,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
   - `POST /v1/system/sliding_window`：更新設定（admin only）
 - **SSOT**：`ToukaProxy/config/sliding_window.json`（預設 `enabled: false`）
 - **ACID 保證**：先把剪下的整則歸檔進舊對話庫（`archive_payload`，一個交易；圖片、步驟、思考都留，log 只記則數與位元組數）→ 確認成功 → 再更新 Session；任一失敗、或一則都沒歸檔到，安全跳過，下次重試（ADR-0264；以前先寫 legacy JSON，被保護擋下，正式環境從沒剪成）
-- **聊天側先等畫面的收尾保存（ADR-0302）**：網頁版文字版存好後、送出終態前登記一個等待者；`POST /v1/ui/sessions/{id}` 存好時叫醒它（上限 10 秒，逾時照剪）。ADR-0386 起綁著靈魂的對話都等（剪裁照舊只剪家）；沒存成的那一輪，有心跳在等時也登記一次。心跳在跑、有回覆在跑或在等、存檔最後一則已不是這一輪時不剪（讀到後、寫摘要前、存回前各查一次）。同一段對話只留一個在等，新的取代舊的。
+- **聊天側先等畫面的收尾保存（ADR-0302）**：網頁版文字版存好後、送出終態前登記一個等待者；`POST /v1/ui/sessions/{id}` 存好時叫醒它（上限 10 秒，逾時照剪）。ADR-0386 起綁著靈魂的對話都等（剪裁照舊只剪家）；由畫面自己存的那一輪（失敗、沒有文字、被 UserPromptSubmit hook 擋下），有心跳在等時也登記一次。心跳在跑、有回覆在跑或在等、存檔最後一則已不是這一輪時不剪（讀到後、寫摘要前、存回前各查一次）。同一段對話只留一個在等，新的取代舊的。
 - **剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）** `GET /v1/ui/sessions/{session_id}/earlier-messages?before=<訊息編號>&limit=30`：從舊對話庫挑出剪裁與切分搬走的那條主線（沒走的分支在 `~branches`，不列），回 `{"messages": [{"node": {…}, "whole": true}], "more": false}`，由舊到新，帶 `Cache-Control: no-store`。只給畫面看，不寫回對話、不送給模型。
   - `before` 是畫面最上面那則的編號，從它的前一則開始拿；省略、還在對話裡、或認不得的，從剪掉的最新一則開始（可能和畫面上的重複，畫面照編號略過）。`limit` 1～30，超出回 422 `VALIDATION_ERROR`。一頁合計約 2 MB 就停、至少一則，所以可能不到 `limit` 則；還有沒有只看 `more`，下一頁的 `before` 帶這一頁第一則的編號。
   - `node` 是對話節點的樣子（`id`、`role`、`content`、`timestamp`，和當時存下的 `steps`、`thinking`、`attachment`、`interjections` 等欄位），**沒有 `parentId`、`childrenIds`**：照清單的先後接；也沒有存檔自己用的記號（`archived_whole`、`archived_cut`、`version_of`）。換家存的內容已經併過插話與「沒做完」記號，這裡拿掉，畫面照欄位顯示一次。`whole` 是 false 的是以前存的，可能只留下文字。

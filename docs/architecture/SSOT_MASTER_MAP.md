@@ -907,7 +907,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/dev_channel_auth.py` 的 `require_dev_channel_token` | 開發者入口唯一的閘：開關檔讀檔出錯時不判斷憑證、一律 503 `DEV_CHANNEL_BUSY`；其餘憑證錯 401、開關關著或開啟者已不是啟用中的管理員 404；只回開關狀態，不產生身分。 |
 | `ToukaProxy/src/services/authorization_gateway.py` 的 `is_active_admin` | 開啟者現在是不是啟用中的管理員（開發者閘與 `owned_only_by_active_admin` 共用）。 |
 | `ToukaProxy/src/utils/hidden_text.py` 的 `has_hidden_characters` | 看不見的字元（控制、格式、私用、代理對、未指派、行與段落分隔）判斷；開發者通道的公告與對象用它拒收；審批卡用單字判斷 `is_hidden_character` 決定哪些字畫成記號（`utils/card_text`，ADR-0346）。另有兩份同樣的類別清單：命令列小工具（只用標準函式庫）與設定頁的 `ToukaChat/src/lib/visible_text.ts`（兩者再加變體選擇符，用來顯示時跳脫）；`test_dev_channel_cli.py` 與 `test_dev_channel_visible_text_sync.py` 比對三份一致。同檔的 `escape_hidden` 是 git 工具的顯示跳脫（見「靈魂看 git 的工具」那列）。 |
-| `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（八類加合計；`waiting` 是等這一輪收尾才開跑的心跳，ADR-0386；串流含還沒開始串流的網頁請求，SNS 含排隊中的外人訊息；要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
+| `ToukaProxy/src/services/active_work.py` 的 `active_work_counts` | 正在跑的工作數量（八類加合計；`waiting` 是等這一輪收尾才開跑的心跳，心跳從開跑就算進 `activities`，ADR-0386；串流含還沒開始串流的網頁請求，SNS 含排隊中的外人訊息；要在事件迴圈上呼叫）；開發者入口與遊戲開發期間更新 Docker 前的檢查都用它，各類數字只從各自的登記表算。 |
 
 ### 3-K. 資訊安全守衛層：只信任 Touka 自己的網頁（ADR-0337）
 
