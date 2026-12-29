@@ -117,5 +117,5 @@ Atlassian 首次以**受污染的 uv cache** 執行時觸發了 60s 逾時——
 
 - 提案：[mcp-connector-parity-and-auth-alignment.md](../proposals/mcp-connector-parity-and-auth-alignment.md)（批次 2＝L1 remote＋靜態 header，批次 3＝Shelf-B）
 - 前作：ADR-0186（啟動規格 SSOT）／0187（registry 社群來源）／0188（enabled 咽喉）／0189（種子＋配方 parity）／0190（徽章 server_key）
-- 政策：禁令 54（不得宣稱未經驗證的來歷）／禁令 55（只裝人工已審、pinned 來源）
+- 政策：禁令 54（不得宣稱未經驗證的來歷）／禁令 55（只裝維護者核准、pinned 來源）
 - 教訓：E74「驗逾時的測試必須自有界」；ADR-0186 的 Windows uv cache 毒化環境事

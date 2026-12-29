@@ -90,6 +90,7 @@ export async function saveSkill(adminToken: string, id: string, description: str
   await call("POST", "/v1/skills", adminToken, { id, name: id, description, system_prompt: instructions });
 }
 
+/** 刪掉技能；沒有這個技能也不會出錯。 */
 export async function removeSkill(adminToken: string, id: string): Promise<void> {
   await call("DELETE", `/v1/skills/${id}`, adminToken);
 }
@@ -136,11 +137,6 @@ export async function switchWorkspace(adminToken: string, root: string): Promise
   const before = await call<{ workspace_root: string }>("GET", "/v1/ui/settings/workspace", adminToken);
   await call("POST", "/v1/ui/settings/workspace", adminToken, { workspace_root: root });
   return before.workspace_root;
-}
-
-/** 刪掉裝好的技能；沒有這個技能也不會出錯。 */
-export async function deleteSkill(token: string, skillId: string): Promise<void> {
-  await call("DELETE", `/v1/skills/${skillId}`, token);
 }
 
 /** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名，或另外建的暫存資料夾的完整路徑）：相對路徑會落到後端的工作目錄。 */
