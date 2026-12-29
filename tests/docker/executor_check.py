@@ -14,8 +14,9 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 等上架滿 3 天的三個設定檔也在隔離裡讀。執行器沒有外網，``DRAWING_PROJECTS`` 的 ``.venv`` 由 CI 的
 前一步（``Install the drawing projects``）先裝進同一個 volume，本機手動跑時也要先裝。
 
-技能帶的檔（ADR-0387）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了。這裡
-直接交給執行器，不經核准，所以不證明「跑腳本不用人按」。
+技能帶的檔（ADR-0387）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了；教它的
+那條複製指令跑得完，腳本從專案裡的那一份跑得起來，最上層點開頭的檔沒有跟過去（ADR-0388）。這裡直接
+交給執行器，不經核准，所以不證明「跑腳本不用人按」。
 
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
 需要從主機控制 Docker 的項目（執行器重啟後 boot_id 換掉、升級順序、OOM）不在這裡，交 U2j 手動做。
@@ -55,6 +56,7 @@ from src.services.isolation.profiles import (
 )
 from src.services.isolation.runners import ExecRequest, ProfileSource, RunnerBroker
 from src.services.isolation.status import IsolationMonitor
+from src.services.skill_files import COPY_ONCE
 from src.utils.git_command import GIT_SEARCH_PATH, hardened_git_argv
 
 from tests import network_guard
@@ -83,9 +85,10 @@ X11_LIBRARIES = (
 )
 # 放進技能資料夾的測試技能：開頭與結束只清這個名字
 CHECK_SKILL = "touka-executor-check"
+CHECK_SKILL_SETTINGS = ".mcp.json"  # 可能有金鑰：複製進專案時不能帶走
 CHECK_SKILL_FILES = {
     "SKILL.md": "how\n", "references/a.md": "a=one\n", "references/b.md": "b=two\n",
-    "scripts/run.py": "print('script=ran')\n",
+    "scripts/run.py": "print('script=ran')\n", CHECK_SKILL_SETTINGS: "{}\n",
 }
 NEIGHBOUR_CONTENT = "only-beta-may-read-this"
 HOME_MARK = "[user]\n\tname = alpha\n"
@@ -708,14 +711,21 @@ mv {at}/scripts {at}/moved || echo move=refused
 """
 
 
+def _files_in(folder: Path) -> dict[str, str]:
+    files = (path for path in folder.rglob("*") if path.is_file())
+    return {path.relative_to(folder).as_posix(): path.read_text("utf-8") for path in files}
+
+
 async def check_skill_folder(session: Session) -> bool:
-    """告訴靈魂的位置在隔離裡讀得到、跑得起，新增、改寫、刪除、改名都不行.
+    """告訴靈魂的位置在隔離裡讀得到、跑得起，新增、改寫、刪除、改名都不行；複製進專案之後從那裡跑.
 
     檔案放在和執行器共用的那個主機資料夾，指令用執行器裡的位置。這個檢查容器在後面那個位置看到的是
     映像自己的技能，所以要從前面那個確認內容沒變。
     """
     folder = session.layout.data_root / "skills" / CHECK_SKILL
-    shutil.rmtree(folder, ignore_errors=True)
+    copies = session.project(PROJECT) / "skill-copies"
+    for old in (folder, copies):
+        shutil.rmtree(old, ignore_errors=True)
     try:
         for name, text in CHECK_SKILL_FILES.items():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
@@ -726,18 +736,27 @@ async def check_skill_folder(session: Session) -> bool:
             "project": (await run_project(session, PROJECT, argv)).output,
             "personal": (await run_agent(session, argv)).output,
         }
-        left = {
-            path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
-            for path in folder.rglob("*")
-            if path.is_file()
-        }
+        copy = COPY_ONCE.format(sid=CHECK_SKILL, folder=at)
+        run_the_copy = f"{copy} && python3 skill-copies/{CHECK_SKILL}/scripts/run.py"
+        for when in ("copy", "copy_again"):  # 技能更新之後會再複製一次：同一條指令要能重跑
+            outcome = await run_project(session, PROJECT, ("sh", "-c", run_the_copy))
+            outputs[when] = outcome.output
+        left, copied = _files_in(folder), _files_in(copies / CHECK_SKILL)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        for made in (folder, copies):
+            shutil.rmtree(made, ignore_errors=True)
     refused = dict.fromkeys(("add", "change", "remove", "move"), "refused")
-    ok = all(_says(text, a="one", b="two", script="ran", **refused) for text in outputs.values())
+    ok = all(
+        _says(outputs[where], a="one", b="two", script="ran", **refused)
+        for where in ("project", "personal")
+    )
     ok = ok and left == CHECK_SKILL_FILES
+    without_settings = {k: v for k, v in CHECK_SKILL_FILES.items() if k != CHECK_SKILL_SETTINGS}
+    ok = ok and copied == without_settings
+    ok = ok and all(_says(outputs[when], script="ran") for when in ("copy", "copy_again"))
     detail = {name: text[-600:] for name, text in outputs.items()}
-    return emit("skill_folder_is_readable_and_read_only", ok, left=sorted(left), **detail)
+    detail |= {"left": sorted(left), "copied": sorted(copied)}
+    return emit("skill_folder_is_readable_and_read_only", ok, **detail)
 
 
 def _prepare_projects(session: Session) -> None:
