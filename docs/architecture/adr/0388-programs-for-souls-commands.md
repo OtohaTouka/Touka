@@ -5,7 +5,7 @@
 - 決策者：維護者（核准第三批計畫：畫圖、拆影片、中文字型、編譯工具都裝進現在的映像；靈魂自己裝的套件預設也等上架滿 3 天，是預設，不是鎖）
 - 相關：[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)、[ADR-0332](0332-dedicated-project-space.md)（執行器與專用空間；決策不變）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊）、[ADR-0378](0378-project-folder-on-the-users-computer.md)（專案在使用者電腦上）、[ADR-0117](0117-uv-workspace-single-lock-migration.md)（映像大小的基準）
 - 修訂：[ADR-0299](0299-dependency-cooldown-and-emergency-patches.md)（同一個 3 天多三個地方：映像給靈魂的預設值）
-- 影響範圍：`ToukaProxy/Dockerfile`；Proxy `services/prompt_blocks.py`、`middleware/layers/tool.py`、`services/context_snapshot_service.py`；`.env.example`、`NOTICE`；`.github/workflows/isolation.yml`、`tests/docker/executor_check.py`
+- 影響範圍：`ToukaProxy/Dockerfile`；Proxy `services/prompt_blocks.py`、`middleware/layers/tool.py`、`services/context_snapshot_service.py`；`.env.example`、`NOTICE`；`.github/workflows/isolation.yml`、`tests/docker/executor_check.py`；`docs/rules/deploy.md` 禁令 69
 
 ## 背景
 
