@@ -29,7 +29,7 @@ describe('SoulCopyDialog', () => {
     show();
     expect(screen.getByRole('dialog', { name: '刪除「去年的 <旅行>」？' })).toBeInTheDocument();
     says('對話會從你的清單拿掉，救不回來。');
-    says('這段以前是家，靈魂另外留了整段原文，還有一份每次說話都會帶著的摘要。只刪你這邊的，它還是記得。');
+    says('這段以前是家，靈魂另外留了整段原文，還有一份每次說話都會帶著的摘要。只刪你這邊的，它還是記得；裡面有照片的話，它就看不到了。');
     says('這次沒一起刪，之後就沒有地方可以單獨刪這一段了。');
     says('靈魂那份也刪之後，它查以前的對話就找不到這段。它自己記下的事、在別段對話裡引用過的、你傳過的檔案、以前的備份還在。');
     expect(buttons()).toEqual(['只刪我這邊的', '連靈魂那份也刪', '取消']);
@@ -38,20 +38,20 @@ describe('SoulCopyDialog', () => {
 
   it('切分過的：說大約搬走幾則', () => {
     show({ kind: 'split', messages: 128 });
-    says('較早的約 128 則以前搬進了靈魂的舊對話庫。只刪你這邊的，它想查還是查得到。');
+    says('較早的約 128 則以前搬進了靈魂的舊對話庫。只刪你這邊的，它想查還是查得到；裡面有照片的話，它就看不到了。');
     silent('以前是家');
   });
 
   it('英文也有，一則時不說 messages', async () => {
     await i18n.changeLanguage('en');
     const { unmount } = show({ kind: 'split', messages: 128, merged: true, others_wrote: true, import_file: true });
-    says('About 128 earlier messages were moved to the soul\'s old conversations. If you delete only yours, it can still look them up.');
+    says('About 128 earlier messages were moved to the soul\'s old conversations. If you delete only yours, it can still look them up, but it can no longer see any photos in them.');
     says('If you don\'t delete its copy now, there is no way to delete just this one later.');
     says('After that, the soul won\'t find this when it looks up old conversations.');
     expect(buttons()).toEqual(['Delete only mine', 'Delete the soul\'s copy too', 'Cancel']);
     unmount();
     show({ kind: 'split', messages: 1 });
-    says('About 1 earlier message was moved');
+    says('About 1 earlier message was moved to the soul\'s old conversations. If you delete only yours, it can still look it up, but it can no longer see a photo in it.');
     expect(screen.getByRole('dialog').textContent).not.toMatch(/soul_copy|\{\{/);
   });
 

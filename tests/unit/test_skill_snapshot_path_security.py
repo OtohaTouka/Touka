@@ -48,6 +48,7 @@ _WRITE_TARGETS = {
     "write_json": (0,),
     "make_dir": (0,),
     "remove_dir": (0,),
+    "remove_file": (0,),
     "move_file": (0, 1),
     "create_archive": (1,),
 }
@@ -133,7 +134,7 @@ def _url_install(content):
 def test_every_skill_operation_refuses_a_path_name(svc, tmp_path, name):
     assert svc.get_skill(name) is None
     assert svc.get_skill_resource(name, "SKILL.md") is None
-    assert svc.list_skill_resources(name) == []
+    assert svc.list_skill_files([name]) == {}
     assert svc.is_usable_name(name) is False
     for operation in (
         lambda: svc.update_skill(name, {"system_prompt": "x"}),
@@ -169,7 +170,9 @@ def test_case_alias_does_not_reach_an_existing_skill(svc):
     """分大小寫的檔案系統上，兩個讀取斷言修補前後都成立；update、package 在任何系統都分得出來。"""
     _write_skill(svc, "real-skill")
     assert svc.get_skill("Real-Skill") is None
-    assert svc.list_skill_resources("REAL-SKILL") == []
+    resource_manager.write_file_text(svc._skills_dir / "real-skill" / "a.md", "a")
+    assert svc.list_skill_files(["REAL-SKILL"]) == {}
+    assert svc.list_skill_files(["real-skill"])["real-skill"].names == ("a.md",)
     with pytest.raises(ToukaException):
         svc.update_skill("Real-Skill", {"system_prompt": "overwrite"})
     with pytest.raises(ToukaException):
@@ -403,7 +406,7 @@ def _catalog_entry(catalog_id):
     return {
         "id": catalog_id, "name": "n", "category": "c", "description": "d",
         "repo": "owner/repo", "commit": "0" * 40, "base_path": "skills/x",
-        "files": [{"path": "SKILL.md", "sha256": "0" * 64}],
+        "files": [{"path": "SKILL.md", "sha256": "0" * 64}], "license": "MIT",
     }
 
 
@@ -418,6 +421,7 @@ async def test_catalog_install_refuses_a_bad_id_before_downloading(svc, catalog_
         catalog.return_value.get_catalog.return_value = [_catalog_entry(catalog_id)]
         await svc.install_skill_from_catalog(catalog_id)
     assert exc.value.code == ErrorCode.VALIDATION_ERROR
+    assert "reason" not in exc.value.detail  # 名稱擋下的，不是授權
     client.assert_not_called()
 
 

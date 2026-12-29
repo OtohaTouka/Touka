@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import pytest
 from fastapi import HTTPException
+from memory_server.models.conversation_search import conversation_ref
 from src.adapters.schemas import AnthropicRequest, OpenAIChatRequest
 from src.routers import proxy
 from src.utils.async_db import session_service
+from src.utils.web_history import MAX_IMAGES
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.recall import no_notes as no_notes
@@ -150,6 +152,19 @@ async def test_the_native_request_has_no_system_role_in_its_messages():
     native = await filled(AnthropicRequest, A.agent_id, TALK)
     assert (native.system, [one.role for one in native.messages]) == (
         "舊規則", ["user", "assistant", "user"])
+
+
+async def test_a_photo_that_is_left_out_is_named_by_its_own_number():
+    """換掉的那句話帶的編號要真的指得到這段對話的那一則（ADR-0277 照片修訂）."""
+    keys = [*(f"p{index}" for index in range(MAX_IMAGES)), "u2"]
+    nodes = {
+        key: {"id": key, "role": "user", "content": f"第 {key} 張", "parentId": up,
+              "attachment": PHOTO}
+        for key, up in zip(keys, [None, *keys], strict=False)
+    }
+    said = await filled(OpenAIChatRequest, A.agent_id, {"messages": nodes, "currentId": "u2"})
+    first = said.messages[0].content
+    assert f'message_ref="{conversation_ref("s", "p0", "user", "第 p0 張")}"' in first
 
 
 @pytest.mark.parametrize("current", [None, "a"])

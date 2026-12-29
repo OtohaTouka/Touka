@@ -3402,7 +3402,7 @@ export interface paths {
         };
         /**
          * Get Skill Catalog
-         * @description 回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。
+         * @description 回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。
          */
         get: operations["get_skill_catalog_v1_skills_catalog_get"];
         put?: never;
@@ -3550,7 +3550,7 @@ export interface paths {
         };
         /**
          * Get Skill Catalog
-         * @description 回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。
+         * @description 回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。
          */
         get: operations["get_skill_catalog_skills_catalog_get"];
         put?: never;
@@ -7395,6 +7395,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/earlier-messages": {
         parameters: {
             query?: never;
@@ -7409,6 +7429,26 @@ export interface paths {
          *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
          */
         get: operations["list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -29192,6 +29232,36 @@ export interface operations {
             };
         };
     };
+    get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get: {
         parameters: {
             query?: {
@@ -29214,6 +29284,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EarlierMessagesResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

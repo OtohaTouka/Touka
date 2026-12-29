@@ -19,6 +19,7 @@ from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.autonomy import autonomy_service
+from src.services.command_place import command_place, files_place
 from src.services.isolation.status import isolation_monitor
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -36,10 +37,13 @@ from src.services.prompt_blocks import (
     MISSION_AWARENESS,
     TOOL_AVAILABILITY,
     build_approval_context,
+    build_execution_environment,
     build_harness_context,
     build_validation_protocol,
     wrap_block,
 )
+from src.services.skill_files import TURN_SKILLS_KEY, TurnSkills, files_block
+from src.services.skill_service import RESERVED_SYSTEM_SKILL_IDS
 from src.tools.builtin import builtin_tools_schema
 from src.tools.builtin.offered_schemas import offered_builtin_schemas
 from src.tools.builtin.schemas import (
@@ -567,9 +571,8 @@ class ToolLayer(ProxyLayer):
 
         # 這一輪實際列給模型的伺服器端工具（去重後；被客戶端同名 schema 蓋掉的不算）。
         # 一律覆寫：心跳與子代理組裝共用 ctx，舊清單不得沿用。
-        ctx["advertised_tools"] = AdvertisedTools.from_schemas(
-            self._inject_tools(request, combined_schemas)
-        )
+        offered = AdvertisedTools.from_schemas(self._inject_tools(request, combined_schemas))
+        ctx["advertised_tools"] = offered
 
         # 11b. Tier 1（可讀拒絕）：有任何 builtin 被過濾時，記錄到 ctx 並注入說明。
         # 注意：pipeline 中 ContextLayer 先於 ToolLayer 執行，故說明由本層自行注入。
@@ -620,6 +623,10 @@ class ToolLayer(ProxyLayer):
                     attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
                 ),
             )
+        # 11f. 指令在執行器裡有哪些程式可用（ADR-0388；條件在方法裡）
+        self._inject_execution_environment(request, ctx, offered.native)
+        # 11g. 開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0389；條件在方法裡）
+        await self._inject_skill_files(request, ctx, offered)
 
         # 12. --- 任務感知注入 (Mission Awareness) ---
         # pipeline 中 ContextLayer 早於本層執行，無法讀取本層此刻才備妥的 mission
@@ -717,6 +724,27 @@ class ToolLayer(ProxyLayer):
         messages = getattr(request, "messages", None)
         if messages is not None:
             inject_openai_system(messages, block)
+
+    def _inject_execution_environment(
+        self, request: Any, ctx: Any, offered: frozenset[str]
+    ) -> None:
+        """把 <execution_environment> 注入 system（ADR-0388）；這台的執行器能用才說。"""
+        if command_place(ctx, offered) == "executor":
+            self._inject_system_block(request, build_execution_environment())
+
+    async def _inject_skill_files(self, request: Any, ctx: Any, offered: AdvertisedTools) -> None:
+        """把 <skill_files> 注入 system（ADR-0389），並開始這一輪的技能記錄。
+
+        ``ctx["active_skills"]`` 是 SkillLayer 查過存在與權限、說明也已經放進系統提示的；心跳不跑
+        那一層，所以沒有。內建系統技能沒有附檔，不用去看。
+        """
+        active = tuple(ctx.get("active_skills") or ())
+        turn = ctx[TURN_SKILLS_KEY] = TurnSkills(
+            files_place(ctx, offered.native), active, frozenset(server for server, _ in offered.mcp)
+        )
+        ids = [sid for sid in active if sid not in RESERVED_SYSTEM_SKILL_IDS]
+        if ids and (block := await files_block(ids, turn.place)):
+            self._inject_system_block(request, block)
 
     def _inject_harness_context(
         self, request: Any, identity: AgentIdentity, advertised: set

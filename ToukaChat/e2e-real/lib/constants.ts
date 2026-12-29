@@ -88,6 +88,17 @@ export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
 export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
 /** 以前那段對話裡他說的話（那一則夾著一個小檔）。 */
 export const OLD_ERRAND = "櫻花那次的紀錄";
+/** 只有工具結果的完整紀錄裡才有的記號；使用者的話與回覆裡都不能寫它，不然會變成訊息文字。 */
+export const MIDDLE_MARK = "E2E-MIDDLE-MARK";
+/** 以前那段對話裡，他跟照片一起說的話。 */
+export const OLD_PHOTO_WORDS = "在海邊撿到的貝殼";
+/** 回覆中補的一句，來不及送到。 */
+export const LATE_WORDS = "對了，先不要寄出去";
+// 開一個帶附檔的技能，再照結果裡的位置讀它的參考檔（ADR-0389）。指令裡的這個字，假模型換成上一個工具
+// 結果裡那個技能的資料夾
+export const SKILL_WITH_FILES = "e2e-skill-with-files";
+export const SKILL_REFERENCE = "references/how-to-draw.md";
+export const SKILL_FOLDER_SLOT = "E2E_SKILL_FOLDER";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
 // 一輪內整理（ADR-0369）的摘要員系統提示開頭，和 ToukaProxy/src/services/compactor.py 的 COMPACTOR_PROMPT_START 同一句
@@ -312,6 +323,17 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ].map(askConversations),
   // 沒用工具的那則回覆：底下留著沒送達的補充
   E2E_SEQ_READ_LATE: [{ query: FAKE_TEXT_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 只記得檔案裡的字：從工具結果找到那一則，再讀全文（ADR-0277，2026-12-29 修訂）
+  E2E_SEQ_FIND_WORDS: [{ query: MIDDLE_MARK }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 用沒送達的那句話去找
+  E2E_SEQ_FIND_LATE: [{ query: LATE_WORDS }].map(askConversations),
+  // 查到他傳過照片的那一則，再把照片拿出來看（ADR-0277，2026-12-29 照片修訂）
+  E2E_SEQ_SEE_OLD_PHOTO: [{ query: OLD_PHOTO_WORDS }, { message_ref: MESSAGE_REF_SLOT, photo: true }].map(askConversations),
+  // 開技能，同一輪接著讀它的參考檔（ADR-0389）
+  E2E_SEQ_OPEN_SKILL: [
+    { tool: "activate_skill", args: { skill_id: SKILL_WITH_FILES } },
+    { tool: "execute_command", args: { command: `cat "${SKILL_FOLDER_SLOT}/${SKILL_REFERENCE}"` } },
+  ],
   // 讀一個檔之後下一次呼叫扣住，等 Touka 重開（A2 restart-continue）
   E2E_SEQ_RESTART: [{ tool: "read", args: { scope: "personal", path: MISSING_FILE } }],
   // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
@@ -733,6 +755,14 @@ export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
     "```",
   ].join("\n")],
 ];
+
+// 技能目錄（ADR-0074）：後端向假模型的 `/_raw/<repo>/<commit>/` 要檔，不連 GitHub（`serve_real_backend.py`）。
+export const RAW_SKILL_BASE = "pkg";
+export const RAW_SKILL_FILES: Record<string, string> = {
+  "SKILL.md": "---\nname: e2e-own-skill\ndescription: 這台自己加的技能\n---\n照著做就好。\n",
+  LICENSE: "MIT License\n",
+  "scripts/run.py": "print('hi')\n",
+};
 
 // global-setup 交給測試行程的環境變數（只有沙盒帳號）。
 export const ENV_EMAIL = "E2E_REAL_EMAIL";

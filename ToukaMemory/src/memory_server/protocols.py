@@ -10,11 +10,12 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
     from typing import IO
 
     from memory_server.models.conversation_search import (
+        Beside,
         ConversationPage,
         ConversationRow,
         Section,
@@ -70,6 +71,22 @@ class IConversationBeside(Protocol):
         self, identity: Any, row: ConversationRow, count: int
     ) -> tuple[list[ConversationRow], list[ConversationRow]] | None:
         """同一條線上前面與後面各 ``count`` 則，由舊到新."""
+        ...
+
+    async def find(
+        self,
+        identity: Any,
+        query: str,
+        role: str | None,
+        dates: tuple[int | None, int | None],
+        source: str,
+        near: Sequence[Beside],
+        listed: Sequence[ConversationRow],
+    ) -> tuple[tuple[Beside, ...], int | None]:
+        """附件、插話、工具結果裡有整句的；``near``：對話那邊找到的，``listed``：這一頁列了的，不算.
+
+        後一個：0 是找完了，時間（毫秒）是只找到那以後的，None 是有地方沒找成。
+        """
         ...
 
 

@@ -3,7 +3,7 @@
 驗證三層載入：
   第 1 層 list_skills 不含 system_prompt body
   第 2 層 get_skill 含 system_prompt body
-  第 3 層 get_skill_resource / list_skill_resources 按需讀取 (含目錄逃逸防護)
+  第 3 層 get_skill_resource / list_skill_files 按需讀取 (含目錄逃逸防護)
 """
 
 from __future__ import annotations
@@ -77,14 +77,14 @@ def test_get_skill_resource_nonexistent_returns_none(svc, tmp_path):
     assert svc.get_skill_resource("demo", "references/ghost.md") is None
 
 
-def test_list_skill_resources_enumerates(svc, tmp_path):
-    """list_skill_resources 列舉 scripts/references/assets。"""
+def test_list_skill_files_enumerates(svc, tmp_path):
+    """list_skill_files 列舉所有子資料夾（上限與檔名見 test_skill_files_security.py）。"""
     skill_dir = _write_skill(tmp_path / "skills", "demo", ["name: demo"], "body")
     (skill_dir / "scripts").mkdir()
     (skill_dir / "scripts" / "run.py").write_text("print(1)", encoding="utf-8")
     (skill_dir / "references").mkdir()
     (skill_dir / "references" / "doc.md").write_text("doc", encoding="utf-8")
     svc.load_config()
-    resources = svc.list_skill_resources("demo")
-    assert "scripts/run.py" in resources
-    assert "references/doc.md" in resources
+    listed = svc.list_skill_files(["demo"])["demo"]
+    assert listed.folder == skill_dir
+    assert listed.names == ("references/doc.md", "scripts/run.py")

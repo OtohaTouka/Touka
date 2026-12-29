@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import importlib
 import json
 import logging
 import os
@@ -105,6 +106,11 @@ from src.services.approval_stats import approval_stats  # noqa: E402
 for resolved in (Path(get_app_data_dir()), get_config_dir()):
     if not resolved.resolve().is_relative_to(sandbox_root):
         sys.exit(f"Refusing to serve: {resolved} is outside the sandbox {sandbox_root}")
+
+# 從技能目錄安裝時不連 GitHub：下載來源換成假模型的 ``/_raw``（ADR-0074）。
+# ``src.services.skill_service`` 裡還有一個同名的服務物件，要拿的是模組
+fake_model_origin = "{0.scheme}://{0.netloc}".format(urlsplit(args.fake_model_url))
+importlib.import_module("src.services.skill_service").RAW_GITHUB_BASE = f"{fake_model_origin}/_raw"
 
 # 只看不改的指令免審（ADR-0371）只在執行器裡、有人在場時發生，這個沙盒沒有執行器，真的走不到：
 # 先在沙盒的統計檔記一列，統計頁那一段才有東西可看（判斷本身由 pytest 與 Linux 整合測試驗）

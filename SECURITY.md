@@ -141,6 +141,7 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 - **改版前的備份**可能含連結另一端的內容。
 - **Windows 本機的演化**：沒有 Landlock，演化以 Touka 的權限執行模型寫的程式；區內方法只保證 Touka 自己的讀寫不跟隨連結。
 - **未隔離程式留下的硬連結**：人核准的未隔離指令，或依禁令 66 ⑩ 直接啟動的第三方 MCP，可以在代理人資料夾裡留下指到其他檔案的硬連結，之後 Touka 就地寫入（上傳、生圖、追加）會寫進那個檔案；這和那次未隔離執行本身的能力相同，不另外處理。
+- **隔離中的程式留下的硬連結**：指令可以在自己可寫的資料夾之間（個人空間、暫存、專案）搬檔案、建硬連結（ADR-0272 2026-12-29 修訂）。這些資料夾在同一個檔案系統時（原生安裝的 Linux；或工作區掛載蓋到 data、人核准後在 Touka 容器裡跑的專案指令），留下的硬連結在專案解除綁定、靈魂換主人之後仍指到同一個檔案，直到那個檔案被整個換新。在執行器裡跑的指令不會：個人空間、暫存與專用空間是不同的掛載。設定成拿得到整個 `personal_drive` 的第三方 MCP 伺服器本來就讀寫得到每個靈魂的個人空間，現在也能在它們之間留下硬連結。
 - **`touka-init` 的時間差**：docker 的權限初始化遇到連結不跟隨，但檢查與動作之間有時間差；不要在代理人的程式還在跑時手動執行 init（先停 executor、heartbeat 與 proxy）。
 - **靈魂 id 與執行器保留名**：管理員建立名叫 `soul` 一類保留名的靈魂時，執行器會停止服務（之後的代理人指令都要人核准）；建立時的檢查另排。
 
@@ -1252,9 +1253,9 @@ A1–A3 依 ADR-0064（Token 隔離）、A4–A6 依 ADR-0067（自動召喚進�
 | **A18** | `docs/` 與 `tests/` | 歷史殘留硬編碼真實 ID 洩漏 | 🟡 Medium | 全面清查並以中性化模擬 ID（Alice、Bob、DebugAgent 等）替代真實 Agent ID |
 | **A19** | `ToukaChat` / `ModelManager` | 動態模型發現預設值 fallback 降級洩漏 | 🟢 Low | 釐清發現源為空/出錯時 SSOT 降級至含 Model 1/Model 2 的 default，建立安全發現防線，防止無效模型干擾生產環境 |
 | **A20** | `tests/smoke/smoke_group_dispatcher.py` | 參數型別不符 | 🟢 Low | `request_id` 由錯誤的 bool 改回 `str \| None` |
-| **A21** | `ToukaProxy/src/services/skill_service.py` `install_skill_from_catalog` ＋ `skill_catalog_service.py` | 真技能逐檔安裝 SSRF／任意來源 | 🟠 High | 只接受策展 `config/skill_catalog.json.example` 內已審 `catalog_id`（使用者不自填 URL/repo）；逐檔抓 `raw.githubusercontent.com/<repo>/<釘 40-hex commit>/<file>`（runtime 零 `api.github.com`）；`follow_redirects=False`、單檔 20MiB／總量 50MiB／檔數 50 上限、逐檔 `resolve()`-containment；驗證通過才 `.bak` 原子上線、失敗 `finally` 回滾 |
-| **A22** | 真技能含可執行腳本（`scripts/`） | 安裝即引入可執行碼 | 🟠 High | **信任模型（誠實揭露）**：根本防線是「只裝人工已審、commit-pinned 的策展來源」＋只收 `{Apache-2.0, MIT, BSD-3-Clause}`＋前端「⚠️ 含可執行腳本」警示＋二次確認＋Owner/admin，而非執行期掃描 |
-| **A23** | `skill_catalog_service.py` `CatalogFile` ＋ `install_skill_from_catalog` | catalog 內容完整性（GitHub 帳號被黑／MITM／儲存損毀） | 🟠 High | 逐檔釘 `sha256`（`CatalogFile{path,sha256}`）：下載後比對雜湊，不符即 `VALIDATION_ERROR`、不落地；`test_skill_catalog_seed_integrity` 驗每檔 64-hex |
+| **A21** | `ToukaProxy/src/services/skill_service.py` `install_skill_from_catalog` ＋ `skill_catalog_service.py` | 真技能逐檔安裝 SSRF／任意來源 | 🟠 High | 只接受技能目錄裡的 `catalog_id`（使用者不自填 URL/repo）：`config/skill_catalog.json.example` 內已審的條目優先，這台的 `skill_catalog.json` 只補範本沒有的 id，範本讀不懂時整份不給（2026-12-29 修訂）；`repo` 只收「擁有者/名稱」，`base_path` 與檔案路徑不收 `..`、`%`、反斜線與控制字元；逐檔抓 `raw.githubusercontent.com/<repo>/<釘 40-hex commit>/<file>`（runtime 零 `api.github.com`）；`follow_redirects=False`、單檔 20MiB／總量 50MiB／檔數 50 上限、逐檔 `resolve()`-containment；驗證通過才 `.bak` 原子上線、失敗 `finally` 回滾 |
+| **A22** | 真技能含可執行腳本（`scripts/`） | 安裝即引入可執行碼 | 🟠 High | **信任模型（誠實揭露）**：根本防線是「只裝維護者核准、commit-pinned 的策展來源」（這台自己加進目錄的條目沒有人審過，由加的人負責）＋只收 `{Apache-2.0, MIT, BSD-3-Clause}`（2026-12-29 起安裝時也擋，還沒下載）＋前端「⚠️ 含可執行腳本」警示＋二次確認＋Owner/admin，而非執行期掃描 |
+| **A23** | `skill_catalog_service.py` `CatalogFile` ＋ `install_skill_from_catalog` | catalog 內容完整性（GitHub 帳號被黑／MITM／儲存損毀） | 🟠 High | 逐檔釘 `sha256`（`CatalogFile{path,sha256}`）：下載後比對雜湊，不符即 `VALIDATION_ERROR`、不落地；裝好時在 `.touka_source.json` 記下每個檔的 sha256，從網址裝的包自帶的那份會拿掉（2026-12-29）；`test_skill_catalog_seed_integrity` 驗每檔 64-hex |
 | **A24** | `ToukaChat` `McpInstallModal.tsx` ＋ `mcp/MyServersView.tsx` | MCP 安裝／刪除 UI 警示過輕 | 🟠 High | 安裝 modal 改紅色危險警示＋「我了解風險，安裝」；伺服器刪除前加二次確認。後端 Owner/admin RBAC、`/mcp/scan`、`is_command_safe` 不變 |
 | **A25** | `ToukaProxy/src/services/mcp_hub_service.py` ＋ `config/mcp_hub.json(.example)` | 第一方 curated 文件 MCP（mcp-docgen）收錄 | 🟢 Low | 誠實標示 `is_official=false`；命令過 `is_command_safe`；`sync()` 不覆寫 curated 條目；`@TOUKA_OUTPUT@` 解析為受管輸出夾；mcp-docgen 自身有輸出 jail（ADR-0079） |
 
