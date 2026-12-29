@@ -17,7 +17,7 @@
 - command 用伺服器自己的命令列解析器解析後，ipc、state、kernel、roots 和掛載、proxy 的預期
   （``expected_executor_roots``）、Dockerfile 一致，而且帶 ``--require-foreign-peer``；
 - 映像預建 ipc、state 與專用空間（appuser、0700：空 volume 第一次掛載時照映像複製擁有者）；
-  git 另成一層，靈魂的指令要用的程式與字型再另成一層（ADR-0386）。
+  git 另成一層，靈魂的指令要用的程式與字型再另成一層（ADR-0388）。
 """
 
 from __future__ import annotations
@@ -470,7 +470,7 @@ def test_git_is_its_own_layer_between_the_venv_and_copy_all():
 
 
 def test_the_programs_souls_use_are_their_own_layer_after_git():
-    """畫圖、拆影片、編譯、3D 要的系統套件（ADR-0386）：另成一層，改它不動 venv 與 git 那兩層."""
+    """畫圖、拆影片、編譯、3D 要的系統套件（ADR-0388）：另成一層，改它不動 venv 與 git 那兩層."""
     layers = [line for line in _run_lines() if re.search(r"\bffmpeg\b", line)]
     assert len(layers) == 1
     shape = re.fullmatch(
@@ -488,7 +488,7 @@ def test_the_programs_souls_use_are_their_own_layer_after_git():
         "libx11-6", "libxrender1", "libxfixes3", "libxi6", "libxkbcommon0",
         "libsm6", "libice6", "libgl1",
     }
-    # 剛好這些：多裝一個會去解外來檔案的程式（ImageMagick、Ghostscript）要先改 ADR-0386
+    # 剛好這些：多裝一個會去解外來檔案的程式（ImageMagick、Ghostscript）要先改 ADR-0388
     assert sorted(packages) == sorted(drawing | building | three_d)
     assert not any("ghostscript" in line for line in _run_lines())  # 別層也沒有
     git = _dockerfile_line(r"^RUN .*--no-install-recommends git ")

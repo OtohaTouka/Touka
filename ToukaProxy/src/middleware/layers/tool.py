@@ -621,7 +621,7 @@ class ToolLayer(ProxyLayer):
                     attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
                 ),
             )
-        # 11f. 指令在執行器裡有哪些程式可用（ADR-0386；條件在方法裡）
+        # 11f. 指令在執行器裡有哪些程式可用（ADR-0388；條件在方法裡）
         self._inject_execution_environment(request, ctx, offered.native)
 
         # 12. --- 任務感知注入 (Mission Awareness) ---
@@ -724,7 +724,7 @@ class ToolLayer(ProxyLayer):
     def _inject_execution_environment(
         self, request: Any, ctx: Any, offered: frozenset[str]
     ) -> None:
-        """把 <execution_environment> 注入 system（ADR-0386）；這台的執行器能用才說。
+        """把 <execution_environment> 注入 system（ADR-0388）；這台的執行器能用才說。
 
         ``offered`` 是伺服器自己列出的工具（用戶端自帶的同名工具不在這個容器裡跑）；專案在使用者
         電腦上時程式由小幫手跑，也不說。專案進不了執行器、由人核准後在 proxy 容器裡跑的照樣說：

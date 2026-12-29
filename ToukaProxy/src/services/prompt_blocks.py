@@ -50,7 +50,7 @@ CONTINUITY = "continuity"  # 現在時間／距上一輪多久／任務看板時
 MCP_UNAVAILABLE = "mcp_unavailable"  # ADR-0281 T1：設定好但現在沒連上的共用 MCP（每輪會變）
 HOOK_OUTPUT = "hook_output"  # ADR-0292：管理員設定的 hook 給模型的補充說明（資料，不是指令）
 APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場與核准（有列工具就有）
-EXECUTION_ENVIRONMENT = "execution_environment"  # ADR-0386：指令在執行器裡有哪些程式、套件怎麼裝
+EXECUTION_ENVIRONMENT = "execution_environment"  # ADR-0388：指令在執行器裡有哪些程式、套件怎麼裝
 DEV_CHANNEL_NOTICE = "dev_channel_notice"  # ADR-0335：有沒看的開發者公告時一行提醒（只有則數）
 ARTIFACT_CHECKS = "artifact_checks"  # ADR-0339：上一則回覆的成品預覽有沒有出錯（網頁送來的資料）
 COMMAND_NOTICES = "command_notices"  # A5：背景指令結束的通知（資料，接在給模型的工具結果後面）
@@ -234,7 +234,7 @@ def build_approval_context(
 
 
 def build_execution_environment() -> str:
-    """建構 <execution_environment> 區塊：執行器裡有哪些程式、套件怎麼裝（ADR-0386）。
+    """建構 <execution_environment> 區塊：執行器裡有哪些程式、套件怎麼裝（ADR-0388）。
 
     內容固定，和映像（``ToukaProxy/Dockerfile``）對得上由測試把關；何時注入由 ToolLayer 決定。
     只講 ``execute_command``：同一輪可能還有在使用者電腦上跑程式的工具，那邊沒有這些。

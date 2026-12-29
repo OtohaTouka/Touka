@@ -174,7 +174,7 @@ jobs:
           else
             echo "no MPTCP on this kernel"
           fi
-      # ADR-0386：執行器檢查沒有外網，所以先在同一個映像、同一個專用空間（volume）裡把 cairosvg 裝好：
+      # ADR-0388：執行器檢查沒有外網，所以先在同一個映像、同一個專用空間（volume）裡把 cairosvg 裝好：
       # 一份逐字照 SVG 技能的安裝說明，一份照 <execution_environment> 教靈魂的 uv 做法（等上架滿 3 天的
       # 預設開著時，從 PyPI 裝得起來）。只給這個用完就丟的 job 用，不進映像；PyPI 出問題時重跑
       - name: Install the drawing projects for the executor checks

@@ -160,7 +160,7 @@ BLOCK_META: dict[str, dict[str, str]] = {
     EXECUTION_ENVIRONMENT: {
         "name": "Execution Environment",
         "layer": "ToolLayer",
-        "source": "build_execution_environment()（執行器能用時才注入；ADR-0386）",
+        "source": "build_execution_environment()（執行器能用時才注入；ADR-0388）",
         "kind": "real",
         "mock": "Programs in the executor / how to install packages / 3-day default",
     },

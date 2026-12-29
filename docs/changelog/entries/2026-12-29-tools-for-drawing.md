@@ -22,4 +22,4 @@
 - 別人的專案有 `uv.lock` 時，靈魂沒加 `--frozen` 就跑 `uv sync`、`uv run`，鎖檔會被改寫，版本可能換舊。已經告訴靈魂要加，但它可能忘記；推上去之前看一下 `uv.lock` 有沒有不該有的改動。
 - 瀏覽器還沒有，另外做。
 
-參考：[ADR-0386](../../architecture/adr/0386-programs-for-souls-commands.md)
+參考：[ADR-0388](../../architecture/adr/0388-programs-for-souls-commands.md)

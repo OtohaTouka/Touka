@@ -1,4 +1,4 @@
-"""靈魂知道自己的指令有哪些程式可用、套件怎麼裝（ADR-0386）.
+"""靈魂知道自己的指令有哪些程式可用、套件怎麼裝（ADR-0388）.
 
 ``<execution_environment>`` 只在這一輪真的有指令工具、這台的執行器能用時出現；內容固定，只講
 ``execute_command``，提到的程式、Python 版本與等待天數都對到映像（``ToukaProxy/Dockerfile``）。

@@ -9,7 +9,7 @@
 - 映像名稱與資料夾可以從外面給（CI 用 ``ghcr.io/ci/touka-proxy:ci``、
   ``$RUNNER_TEMP/compose/data``）；
 - 檢查程式一律經 ``sandboxed.py`` 先開 smoke 沙盒才載入專案程式（ADR-0214、禁令 63）；
-- 執行器檢查的每一項都有跑，任何一項沒過整支就失敗（ADR-0386）。
+- 執行器檢查的每一項都有跑，任何一項沒過整支就失敗（ADR-0388）。
 """
 
 from __future__ import annotations
