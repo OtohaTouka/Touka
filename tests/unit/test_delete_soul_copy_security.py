@@ -61,6 +61,7 @@ service = async_db.session_service
 sqlite3 = legacy_store.sqlite3  # 只讀寫 tmp_path 的舊對話庫（同 test_legacy_archive）
 MODEL = AgentIdentity(agent_id="plain-model")
 CO_OWNER = AgentIdentity.for_role("other-human", "normal", is_human=True, owned_agents=[A.agent_id])
+DEBUGGER = AgentIdentity.for_role("DebugAgent", "Debugger")
 NOTHING = {
     "kind": "none", "messages": 0, "may_delete": False, "merged": False,
     "others_wrote": False, "import_file": False,
@@ -800,14 +801,22 @@ async def test_a_summary_alone_in_a_shared_soul_is_not_his_alone(
     assert await carried() == [("chat", "about home_trim")]
 
 
-async def test_a_soul_nobody_owns_cannot_drop_it_itself(
-    tmp_path: Path, scope_db: SimpleNamespace, conversation_db: ConversationDB
+@pytest.mark.parametrize("who", [A, DEBUGGER])
+async def test_only_a_person_may_drop_what_nobody_owns(
+    tmp_path: Path,
+    scope_db: SimpleNamespace,
+    conversation_db: ConversationDB,
+    monkeypatch: pytest.MonkeyPatch,
+    who: AgentIdentity,
 ) -> None:
+    """沒記主人的對話、沒人擁有的靈魂：靈魂自己、診斷身分看得到也刪得掉對話，不能替人決定."""
+    real = type(resource_manager).is_owner.__get__(resource_manager)
+    monkeypatch.setattr(resource_manager, "is_owner", real)  # 真的會放行診斷身分
     for user in scope_db.users:
         user.owned_agents.clear()
     await conversation_db.ui("chat", "old", owner=None)
     keep(tmp_path, "m1")
-    await _refused_but_may_delete_the_talk(tmp_path, A)
+    await _refused_but_may_delete_the_talk(tmp_path, who)
 
 
 async def test_a_stranger_learns_nothing(tmp_path: Path) -> None:
@@ -1143,6 +1152,7 @@ async def test_stopping_half_way_says_how_much_went(
     with caplog.at_level(logging.INFO):
         assert await delete(too=True) == (500, "SESSION_SAVE_FAILED")
     assert len(rows(tmp_path)) == 250
+    assert titles(tmp_path) == ["chat"]  # 還有訊息，標題就還在
     assert await raw_row() is not None
     line = next(text for text in caplog.messages if "Conversation chat" in text)
     assert "scope-human" in line
