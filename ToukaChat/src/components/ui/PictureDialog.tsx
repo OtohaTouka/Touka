@@ -15,7 +15,7 @@ export function PictureDialog({ path, name, onClose }: { path: string; name: str
   const { t } = useTranslation();
   const [opener] = useState(() => document.activeElement); // 不是 DialogTrigger 開的，關掉後焦點要自己還
   const [actualSize, setActualSize] = useState(false);
-  const { picture, retry, loaded, broken } = useSignedPicture(path, { enabled: true, recheck: true });
+  const { picture, paintMark, retry, loaded, broken } = useSignedPicture(path, { enabled: true, recheck: true });
   const url = picture?.url;
   const save = () => {
     if (!url) return;
@@ -36,7 +36,7 @@ export function PictureDialog({ path, name, onClose }: { path: string; name: str
         {url ? (
           <div className="min-h-0 overflow-auto rounded-lg bg-white">
             <img
-              src={url} alt={name} onLoad={(event) => loaded(event.currentTarget)} onError={broken}
+              {...paintMark} src={url} alt={name} onLoad={(event) => loaded(event.currentTarget)} onError={broken}
               className={cn("mx-auto block", actualSize ? "max-w-none" : "max-h-[75vh] max-w-full object-contain")}
             />
           </div>

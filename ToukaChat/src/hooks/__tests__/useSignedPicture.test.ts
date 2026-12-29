@@ -11,6 +11,16 @@ const net = vi.hoisted(() => ({
   listeners: [] as (() => void)[],
   scope: null as null | { proxyOrigin: string; authenticatedPrincipalId: string; authEpoch: number },
 }));
+const browser = vi.hoisted(() => {
+  const state = { paint: (_entries: { identifier: string }[]) => {} };
+  class FakeObserver {
+    static supportedEntryTypes = ['element'];
+    constructor(private readonly tell: (list: { getEntries: () => unknown[] }) => void) {}
+    observe({ type }: { type: string }) { if (type === 'element') state.paint = (entries) => this.tell({ getEntries: () => entries }); }
+  }
+  vi.stubGlobal('PerformanceObserver', FakeObserver);
+  return state;
+});
 vi.mock('@/lib/connections', () => ({
   captureRequestScope: () => net.scope,
   isRequestScopeCurrent: (scope: unknown) => scope === net.scope,
@@ -52,10 +62,11 @@ function deferred<T>() {
 /** 瀏覽器解出來的圖。 */
 const drawn = (width: number, height: number) => Object.defineProperties(
   document.createElement('img'), { naturalWidth: { value: width }, naturalHeight: { value: height } }) as HTMLImageElement;
-/** 過了幾個畫格：載入事件之後第二個畫格才算真的畫出來。 */
-const frames = (count: number) => act(async () => {
-  for (let i = 0; i < count; i += 1) await new Promise((r) => { requestAnimationFrame(r); });
-});
+/** 瀏覽器說這張畫到螢幕上了（Element Timing）。 */
+const painted = (identifier: string) => act(() => browser.paint([{ identifier }]));
+/** 瀏覽器裡還留著記號的圖。 */
+const marks = () => Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i) as string)
+  .filter((key) => key.startsWith('touka_picture_drawing:')).map((key) => key.split('path=')[1]).sort();
 const settle = () => act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
 
 beforeEach(() => {
@@ -364,7 +375,7 @@ describe('useSignedPicture', () => {
     act(() => third.result.current.retry());
     await waitFor(() => expect(third.result.current.picture?.url).toBeDefined());
     act(() => third.result.current.loaded(drawn(150, 150)));
-    await frames(3);
+    painted('/v1/p?path=heavy.svg');
     await stopHalfway(third);
     const fourth = show('/v1/p?path=heavy.svg');
     await waitFor(() => expect(fourth.result.current.picture?.url).toBeDefined());
@@ -384,28 +395,40 @@ describe('useSignedPicture', () => {
     await waitFor(() => expect(second.result.current.picture?.url).toBeDefined());
   });
 
-  it('載入事件先到、真的畫的時候才停住：記號還在，下次先不畫', async () => {
+  it('載入好了還不算畫好：瀏覽器說畫到螢幕上了才拿掉記號，而且只拿自己這張', async () => {
     answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
     const first = show('/v1/p?path=late.svg');
     await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
-    const held: FrameRequestCallback[] = [];
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((fn) => held.push(fn));
+    expect(first.result.current.paintMark).toEqual({ elementtiming: '/v1/p?path=late.svg' });
+    window.localStorage.setItem('touka_picture_drawing:/v1/p?path=elsewhere.svg', 'true'); // 別的分頁正在畫的
     act(() => first.result.current.loaded(drawn(150, 150)));
-    expect(window.localStorage.length).toBe(1);
-    act(() => held.splice(0).forEach((fn) => fn(0))); // 第一個畫格是畫之前叫的
-    expect(window.localStorage.length).toBe(1);
-    act(() => held.splice(0).forEach((fn) => fn(16)));
-    expect(window.localStorage.length).toBe(0);
+    await settle();
+    expect(marks()).toEqual(['elsewhere.svg', 'late.svg']);
+    painted('/v1/p?path=elsewhere.svg');
+    painted('/v1/p?path=late.svg');
+    expect(marks()).toEqual(['elsewhere.svg']);
   });
 
-  it('分頁在背景沒有畫格：載入好就拿掉記號，別的分頁才不會誤以為停住', async () => {
+  it.each([
+    ['切到別的分頁', () => { vi.spyOn(document, 'hidden', 'get').mockReturnValue(true); document.dispatchEvent(new Event('visibilitychange')); }],
+    ['重新整理或關掉', () => { window.dispatchEvent(new Event('pagehide')); }],
+  ])('還能處理「%s」的網頁不是停住：沒收到畫好的通知也拿掉記號', async (_name, leave) => {
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const first = show('/v1/p?path=leave.svg');
+    await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
+    document.dispatchEvent(new Event('visibilitychange')); // 切回來，不是離開
+    expect(marks()).toEqual(['leave.svg']);
+    leave();
+    expect(marks()).toEqual([]);
+  });
+
+  it('分頁在背景不會畫：載入好就拿掉記號，別的分頁才不會誤以為停住', async () => {
     answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
     const first = show('/v1/p?path=back.svg');
     await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     act(() => first.result.current.loaded(drawn(150, 150)));
-    expect(window.localStorage.length).toBe(0);
+    expect(marks()).toEqual([]);
   });
 
   it('畫好以後問過、沒有換過的向量圖：畫面上不會再畫，也就不再記', async () => {
@@ -413,7 +436,7 @@ describe('useSignedPicture', () => {
     const first = show('/v1/p?path=c.svg');
     await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
     act(() => first.result.current.loaded(drawn(150, 150)));
-    await frames(3);
+    painted('/v1/p?path=c.svg');
     answer = () => new Response(null, { status: 204 });
     act(() => signalWorkEnded());
     await waitFor(() => expect(asked()).toHaveLength(2));

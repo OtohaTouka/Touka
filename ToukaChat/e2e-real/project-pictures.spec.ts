@@ -190,6 +190,7 @@ test("上次沒畫完的向量圖：不會自己又畫一次，按了才畫", as
   const logo = page.getByRole("img", { name: "標誌" });
   await expect(note).toBeVisible();
   await reloadAndSettle(page);
+  await seeAll(page); // 捲到才抓：重新整理後這張可能在畫面上方外面
   await expect(note).toBeVisible();
   await expect(logo).toHaveCount(0);
   await expect.poll(() => drawn(page.getByRole("img", { name: "第三輪" }))).toEqual([1200, 700]); // 別張照常
@@ -199,6 +200,7 @@ test("上次沒畫完的向量圖：不會自己又畫一次，按了才畫", as
   await expect.poll(async () => (await drawn(logo))[0]).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate((key) => window.localStorage.getItem(key), mark)).toBeNull();
   await reloadAndSettle(page);
+  await seeAll(page);
   await expect.poll(async () => (await drawn(logo))[0]).toBeGreaterThan(0);
   await expect(note).toHaveCount(0);
 });

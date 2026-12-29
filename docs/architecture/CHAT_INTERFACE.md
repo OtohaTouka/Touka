@@ -155,7 +155,7 @@
 - 圖片：`lib/markdownImagePolicy.ts` 解析網址後比來源。前端頁面同來源、目前連線的後端同來源、後端是本機時同協定同埠號的另一種本機寫法照常顯示，加 `referrerPolicy="no-referrer"`；其他顯示「外部圖片（未載入）＋網站名稱」（`markdown.external_image_blocked`），是在新分頁開的連結（`noopener noreferrer`）；帶帳號密碼的網址與其他協定只有文字、沒有連結。
 - 專案的圖（ADR-0386）：對話有專案時（`ProjectPicturesScope` 經 `lib/projectPictures.ts` 的 context 給），不帶協定的相對路徑是專案裡的檔案，由 `components/markdown/ProjectPicture.tsx` 顯示；有協定、以 `/` 開頭或含反斜線的照上一點的規則判斷，外部網址的結果不變；這種圖載入失敗時不說檔案壞了，只提醒「專案裡的圖，路徑要從專案資料夾寫起」（`not_here`）或「要在有專案的對話才看得到」（`no_project`）。檔名有空白的要用 `<>` 包住（專案說明有教靈魂），沒包的 Markdown 不當成圖片，照原樣是文字。
   - 要登入才拿得到的圖一律用 `hooks/useSignedPicture.ts` 抓（給 API 路徑，不限專案）：捲到才抓、同時 3 張、共用同一次、工作結束後才問有沒有換過、登出或換帳號清掉；圖只用 `data:` 網址，不用 `blob:`。看不到的原因由 `PictureNote` 說，新原因要補 `pictures.problem.<原因>` 翻譯。403、409 現在的說法是給專案的圖用的，別的圖要用這個 hook 時，先補自己的說法。
-  - SVG 開始畫之前在本機儲存記 `touka_picture_drawing:<API 路徑>`，畫好、打不開、捲走時拿掉；記號還在就是 `stalled`，按「再試一次」才畫。用 `useSignedPicture` 的元件一定要把 `loaded`、`broken` 接到 `<img>` 的 `onLoad`、`onError`，不然記號不會拿掉。
+  - SVG 開始畫之前在本機儲存記 `touka_picture_drawing:<API 路徑>`，瀏覽器說畫到螢幕上了、打不開、捲走或離開這一頁時拿掉（載入事件不算）；記號還在就是 `stalled`，按「再試一次」才畫。用 `useSignedPicture` 的元件一定要把 `paintMark` 展開在 `<img>` 上，`loaded`、`broken` 接到 `onLoad`、`onError`，不然記號要等離開這一頁才拿掉。
   - 放大一律用 `components/ui/PictureDialog.tsx`（給 API 路徑與檔名）；專案的圖整頁只有一個，由 `openPicture(路徑)` 開。
   - 訊息寫完的時間經 `WrittenAt` context 給圖片，不要改成 props 或 `components` 的閉包：寫完那一刻圖會重掛、閃一下。
   - 實際驗證：`e2e-real/project-pictures.spec.ts`。

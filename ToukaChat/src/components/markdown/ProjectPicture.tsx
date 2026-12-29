@@ -55,7 +55,7 @@ export function ProjectPicture({ path, alt, project }: ProjectPictureProps) {
     watcher.observe(box);
     return () => watcher.disconnect();
   }, [seen, box]);
-  const { picture, retry, loaded, broken } = useSignedPicture(projectPictureApi(project.projectId, path), { enabled: seen });
+  const { picture, paintMark, retry, loaded, broken } = useSignedPicture(projectPictureApi(project.projectId, path), { enabled: seen });
 
   const { size, modifiedAt, problem } = picture ?? {};
   // 向量圖放大不會糊；只寫比例、沒寫大小的，瀏覽器說它只有 150 高
@@ -72,7 +72,7 @@ export function ProjectPicture({ path, alt, project }: ProjectPictureProps) {
         <button type="button" onClick={open} title={t("pictures.enlarge")}
           className="block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-white bg-clip-padding">
           <img
-            src={picture.url} alt={alt || pictureName(path)} decoding="async"
+            {...paintMark} src={picture.url} alt={alt || pictureName(path)} decoding="async"
             width={size && scale && Math.round(size.width * scale)} height={size && scale && Math.round(size.height * scale)}
             className="block h-auto max-h-96 max-w-full object-contain"
             onLoad={(event) => loaded(event.currentTarget)} onError={broken}

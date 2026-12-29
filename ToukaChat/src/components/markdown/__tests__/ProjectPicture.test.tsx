@@ -104,7 +104,11 @@ describe('回覆裡的專案圖片', () => {
     expect(await screen.findByText('這張圖上次沒有畫完，可能會讓網頁停住')).toBeInTheDocument();
     expect(screen.queryByRole('img')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '再試一次' }));
-    fireEvent.load(await screen.findByRole('img', { name: '標誌' }));
+    const logo = await screen.findByRole('img', { name: '標誌' });
+    expect(logo).toHaveAttribute('elementtiming', '/v1/ui/projects/p%201/image?path=a.svg'); // 瀏覽器才會說畫好了
+    fireEvent.load(logo);
+    expect(window.localStorage.length).toBe(1); // 載入好了還不算
+    fireEvent(window, new Event('pagehide'));
     expect(window.localStorage.length).toBe(0);
   });
 

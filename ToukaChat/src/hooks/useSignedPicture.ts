@@ -6,8 +6,8 @@
  * - 有工作結束、放大、再試一次時帶版本去問有沒有換過；每張記下上次問的時候工作結束過幾次，
  *   那時不在畫面上的圖，回來時就知道要再問一次。
  * - 明確被拒就拿掉圖；連不上時已經顯示的留著。帳號或後端換了全部清掉，還在畫面上的重抓。
- * - 向量圖畫之前在瀏覽器裡留記號，畫好才拿掉：內容太重的能讓整個分頁停住，重新整理又自動畫一次，
- *   使用者就進不來了。記號還在的先不畫，按「再試一次」才畫。
+ * - 向量圖畫之前在瀏覽器裡留記號：內容太重的能讓整個分頁停住，重新整理又自動畫一次，使用者就進不來了。
+ *   記號還在的先不畫，按「再試一次」才畫。拿掉的時機見 finished。
  */
 import { useEffect } from 'react';
 import { create } from 'zustand';
@@ -45,11 +45,23 @@ const running = new Map<string, AbortController>();
 let queue: string[] = [];
 let listening = false;
 
-/** 載入事件會比真的畫出來早，畫的時候才停住的也要留著記號：第二個畫格才算畫好。背景的分頁沒有畫格。 */
-function drawnNow(path: string): void {
-  const done = () => removeLocalStorageItem(drawing(path));
-  if (document.hidden) done();
-  else requestAnimationFrame(() => requestAnimationFrame(done));
+/** 這一頁留了記號、還不知道會不會停住的向量圖。 */
+const unfinished = new Set<string>();
+
+/** 不會停住了，拿掉自己留的記號。載入事件、畫格都不算數（遮罩那類都過了才停住）；算數的見 watchDrawing。 */
+function finished(path: string): void {
+  if (unfinished.delete(path)) removeLocalStorageItem(drawing(path));
+}
+
+/** 停住的網頁做不到的兩件事：說這張已經畫到螢幕上（Element Timing，有的瀏覽器沒有）、處理離開這一頁。 */
+function watchDrawing(): void {
+  const leave = () => unfinished.forEach(finished);
+  window.addEventListener('pagehide', leave);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); });
+  if (!PerformanceObserver.supportedEntryTypes?.includes('element')) return;
+  new PerformanceObserver((list) => list.getEntries().forEach((entry) => {
+    finished((entry as PerformanceEntry & { identifier: string }).identifier);
+  })).observe({ type: 'element' });
 }
 
 function put(path: string, picture?: SignedPicture): void {
@@ -110,7 +122,10 @@ async function read(path: string, scope: RequestScope, abort: AbortController): 
   running.delete(path);
   if (isVector(next.url) && next.url !== before?.url) {
     if (getLocalStorageItem(drawing(path), false)) next = { checked, problem: 'stalled' };
-    else setLocalStorageItem(drawing(path), true);
+    else {
+      setLocalStorageItem(drawing(path), true);
+      unfinished.add(path);
+    }
   }
   if (next.problem !== 'unavailable' || !before?.url) put(path, next);
   start();
@@ -146,7 +161,10 @@ function startOver(): void {
 
 /** 有人要看這張；回傳的函式說不要了。重掛時是同一刻放掉又要，所以晚一點才中止。 */
 function want(path: string): () => void {
-  if (!listening) subscribeCredentialScope(startOver);
+  if (!listening) {
+    subscribeCredentialScope(startOver);
+    watchDrawing();
+  }
   listening = true;
   wanted.set(path, (wanted.get(path) ?? 0) + 1);
   return () => {
@@ -156,9 +174,8 @@ function want(path: string): () => void {
     setTimeout(() => {
       if (wanted.has(path)) return;
       stop(path);
-      const picture = usePictures.getState()[path];
-      if (picture?.url) removeLocalStorageItem(drawing(path)); // 還沒畫好就捲走，不是停住
-      put(path, picture); // 剛離開的排到最後，超過上限就從最久沒用的丟
+      finished(path); // 還沒畫好就捲走，不是停住
+      put(path, usePictures.getState()[path]); // 剛離開的排到最後，超過上限就從最久沒用的丟
       start();
     });
   };
@@ -177,17 +194,18 @@ export function useSignedPicture(path: string, { enabled, recheck = false }: { e
   }, [path, enabled, recheck]);
   return {
     picture,
+    paintMark: { elementtiming: path }, // 放在 `<img>` 上，瀏覽器才會說這張畫好了
     retry: () => {
       if (!picture?.url) put(path); // 換回「正在讀圖」，看得出有在試
       removeLocalStorageItem(drawing(path));
       ask(path);
     },
     loaded: ({ naturalWidth: width, naturalHeight: height }: HTMLImageElement) => {
-      drawnNow(path);
+      if (document.hidden) finished(path); // 背景的分頁不畫
       if (picture && width && height) put(path, { ...picture, size: { width, height } });
     },
     broken: () => {
-      removeLocalStorageItem(drawing(path));
+      finished(path);
       if (picture) put(path, { ...picture, url: undefined, problem: 'broken' });
     },
   };
