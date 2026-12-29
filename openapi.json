@@ -8164,7 +8164,7 @@
           "skills"
         ],
         "summary": "Get Skill Catalog",
-        "description": "回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。",
+        "description": "回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。",
         "operationId": "get_skill_catalog_v1_skills_catalog_get",
         "responses": {
           "200": {
@@ -8535,7 +8535,7 @@
           "skills"
         ],
         "summary": "Get Skill Catalog",
-        "description": "回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。",
+        "description": "回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。",
         "operationId": "get_skill_catalog_skills_catalog_get",
         "responses": {
           "200": {
@@ -12999,7 +12999,7 @@
           "UI Sessions"
         ],
         "summary": "Delete Session",
-        "description": "Delete a specific chat session.",
+        "description": "刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。",
         "operationId": "delete_session_v1_ui_sessions__session_id__delete",
         "security": [
           {
@@ -13014,6 +13014,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_soul_copy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Soul Copy"
             }
           },
           {
@@ -13469,6 +13479,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionActivityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/soul-copy": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Soul Copy",
+        "description": "刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。",
+        "operationId": "get_soul_copy_v1_ui_sessions__session_id__soul_copy_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulCopyView"
                 }
               }
             }
@@ -14136,7 +14194,7 @@
           "UI Sessions"
         ],
         "summary": "Delete Session",
-        "description": "Delete a specific chat session.",
+        "description": "刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。",
         "operationId": "delete_session_ui_sessions__session_id__delete",
         "security": [
           {
@@ -14151,6 +14209,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_soul_copy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Soul Copy"
             }
           },
           {
@@ -14606,6 +14674,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionActivityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/soul-copy": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Soul Copy",
+        "description": "刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。",
+        "operationId": "get_soul_copy_ui_sessions__session_id__soul_copy_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulCopyView"
                 }
               }
             }
@@ -16122,6 +16238,84 @@
         }
       }
     },
+    "/v1/ui/projects/{project_id}/image": {
+      "get": {
+        "tags": [
+          "Project files"
+        ],
+        "summary": "Get Project Image",
+        "description": "一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.",
+        "operationId": "get_project_image_v1_ui_projects__project_id__image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {},
+              "image/gif": {},
+              "image/svg+xml": {}
+            }
+          },
+          "204": {
+            "description": "``since`` 還是現在的版本"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ui/projects/{project_id}/file-text": {
       "get": {
         "tags": [
@@ -16166,6 +16360,84 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/image": {
+      "get": {
+        "tags": [
+          "Project files"
+        ],
+        "summary": "Get Project Image",
+        "description": "一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.",
+        "operationId": "get_project_image_ui_projects__project_id__image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {},
+              "image/gif": {},
+              "image/svg+xml": {}
+            }
+          },
+          "204": {
+            "description": "``since`` 還是現在的版本"
           },
           "422": {
             "description": "Validation Error",
@@ -18210,6 +18482,56 @@
         ]
       }
     },
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/earlier-messages": {
       "get": {
         "tags": [
@@ -18272,6 +18594,56 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -36486,6 +36858,11 @@
           "started_at": {
             "type": "integer",
             "title": "Started At"
+          },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -36498,7 +36875,7 @@
           "started_at"
         ],
         "title": "RunningSubagentActivity",
-        "description": "這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。"
+        "description": "這段對話還沒結束的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。\n\n``waiting``：在排隊、還沒開始，這時 ``started_at`` 是開始排的時間。"
       },
       "SandboxLimits": {
         "properties": {
@@ -37878,6 +38255,53 @@
         "type": "object",
         "title": "SoulConfig",
         "description": "靈魂核心的詳細運行配置"
+      },
+      "SoulCopyView": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "none",
+              "home",
+              "split",
+              "unknown",
+              "left_behind"
+            ],
+            "title": "Kind"
+          },
+          "messages": {
+            "type": "integer",
+            "title": "Messages",
+            "default": 0
+          },
+          "may_delete": {
+            "type": "boolean",
+            "title": "May Delete",
+            "default": false
+          },
+          "merged": {
+            "type": "boolean",
+            "title": "Merged",
+            "default": false
+          },
+          "others_wrote": {
+            "type": "boolean",
+            "title": "Others Wrote",
+            "default": false
+          },
+          "import_file": {
+            "type": "boolean",
+            "title": "Import File",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "SoulCopyView",
+        "description": "刪除對話之前問的：靈魂那裡有沒有另外留一份.\n\n``home``＝以前是家，每一輪都帶著它的摘要；``split``＝只有搬走的原文；``unknown``＝現在查不出來；\n``left_behind``＝對話已經在別處刪掉了，他的靈魂那份還在。"
       },
       "SoulCreateRequest": {
         "properties": {

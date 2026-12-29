@@ -15,7 +15,7 @@ import sqlite3
 import uuid
 import weakref
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -333,6 +333,22 @@ def _persistence_unknown() -> UnknownResult:
 
 def _persistence_rejected(code: ErrorCode = ErrorCode.SESSION_SAVE_FAILED) -> FailedResult:
     return FailedResult(status="failed", error_code=ToukaException(code).error_id)
+
+
+async def _delete_refused(
+    db: aiosqlite.Connection, session_id: str, expected_revision: str, identity: AgentIdentity
+) -> FailedResult | None:
+    """這段對話現在不能刪的原因；可以刪回 None."""
+    row = await _strict_session_row(db, session_id)
+    if row is None:
+        return _persistence_rejected(ErrorCode.SESSION_NOT_FOUND)
+    if not expected_revision or expected_revision != _session_revision(session_id, row, identity):
+        return _persistence_rejected()
+    if row["is_home"]:
+        return _persistence_rejected(ErrorCode.AUTH_PERMISSION_DENIED)
+    if await home_transitions.blocks_delete(db, session_id):  # ADR-0306
+        return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
+    return None
 
 
 async def _write_session_row(db: aiosqlite.Connection, row: dict[str, Any]) -> None:
@@ -825,7 +841,7 @@ class SessionService:
             SessionService.require_scope(home, identity)
         cursor = await db.execute(
             "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, title, "
-            "CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "owner_user_id, CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
             "OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
             "THEN ifnull(messages, '') END AS messages FROM user_sessions "
             "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
@@ -860,18 +876,19 @@ class SessionService:
                 return ConversationPage(0, [])
             async with get_async_db() as db:
                 await db.execute("BEGIN")
-                rows = []
+                rows, beside, asked = [], [], (query, role, date_start, date_end)
                 talks = SessionService.searchable(db, identity, like_patterns(query))
                 async for talk in talks:
                     if talk["messages"] is None:  # 存檔裡沒有這串字
                         continue
-                    rows += await asyncio.to_thread(look_in, talk, ref)
+                    found, near = await asyncio.to_thread(look_in, talk, *asked, ref)
+                    rows += found
+                    beside += near
                 page = await asyncio.to_thread(
-                    conversation_page, rows, query, role, date_start, date_end,
-                    oldest_first, limit, offset,
+                    conversation_page, rows, *asked, oldest_first, limit, offset
                 )
                 await db.commit()
-                return page
+                return replace(page, beside=tuple(beside))
         except ConversationSearchError:
             raise
         except ToukaException as exc:
@@ -1311,36 +1328,46 @@ class SessionService:
         session_id: str,
         expected_revision: str,
         identity: AgentIdentity,
+        *,
+        erase_copy: Callable[[], Awaitable[None]] | None = None,
+        after_delete: Callable[[aiosqlite.Connection], Awaitable[None]] | None = None,
     ) -> SaveResult:
-        """刪除也持同一把鎖；已缺席不能冒充刪除成功，home 保護保持。"""
+        """刪除也持同一把鎖；已缺席不能冒充刪除成功，home 保護保持。
+
+        ``erase_copy``：刪靈魂那份（``soul_copies``；呼叫端拿著 ``trim_lock``）。確定對話刪得掉才叫
+        它，它丟例外對話就不刪；叫完再檢查一次才刪對話。``after_delete`` 在刪對話的同一個交易裡叫。
+        """
         try:
-            async with _get_session_lock(session_id), get_async_db() as db:
-                await db.execute("BEGIN IMMEDIATE")
-                row = await _strict_session_row(db, session_id)
-                if row is None:
-                    return _persistence_rejected(ErrorCode.SESSION_NOT_FOUND)
-                if not expected_revision or expected_revision != _session_revision(
-                    session_id, row, identity
-                ):
-                    return _persistence_rejected()
-                if row["is_home"]:
-                    return _persistence_rejected(ErrorCode.AUTH_PERMISSION_DENIED)
-                if await home_transitions.blocks_delete(db, session_id):  # ADR-0306
-                    return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
-                await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
-                await turn_records_db.forget_session(db, session_id)
-                await home_transitions.forget_session(db, session_id)  # ADR-0306
-                # 保守先撤銷舊 generation；即使 commit outcome unknown 也不可重播旧 token。
-                _persistence_generations[session_id] = (
-                    _persistence_generations.get(session_id, 0) + 1
-                )
-                await db.commit()
-                return SavedResult(
-                    status="saved",
-                    representation="full",
-                    revision=_session_revision(session_id, None, identity),
-                )
-        except Exception:
+            async with _get_session_lock(session_id):
+                if erase_copy is not None:
+                    async with get_async_db() as db:
+                        refused = await _delete_refused(db, session_id, expected_revision, identity)
+                    if refused is not None:
+                        return refused
+                    await erase_copy()
+                async with get_async_db() as db:
+                    await db.execute("BEGIN IMMEDIATE")
+                    refused = await _delete_refused(db, session_id, expected_revision, identity)
+                    if refused is not None:
+                        return refused
+                    await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
+                    await turn_records_db.forget_session(db, session_id)
+                    await home_transitions.forget_session(db, session_id)  # ADR-0306
+                    if after_delete is not None:
+                        await after_delete(db)
+                    # 保守先撤銷舊 generation；即使 commit outcome unknown 也不可重播旧 token。
+                    _persistence_generations[session_id] = (
+                        _persistence_generations.get(session_id, 0) + 1
+                    )
+                    await db.commit()
+                    return SavedResult(
+                        status="saved",
+                        representation="full",
+                        revision=_session_revision(session_id, None, identity),
+                    )
+        except Exception as exc:  # 只記種類：讀壞的對話時，例外的字裡有對話內容
+            name = type(exc).__name__
+            logger.warning("Delete of %s could not be confirmed (%s)", session_id, name)
             return _persistence_unknown()
 
     @staticmethod

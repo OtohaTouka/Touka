@@ -55,6 +55,7 @@ const mockProps = {
     catalogItems: [
         { id: "cat_1", name: "Skill Creator", category: "Dev", description: "Build skills", repo: "anthropics/skills", commit: "abc1234def567890abc1234def567890abc12345", base_path: "skills/skill-creator", files: [{ path: "SKILL.md", sha256: "a".repeat(64) }], author: "Anthropic", license: "Apache-2.0" }
     ],
+    catalogProblem: null as string | null,
     installCatalogSkill: vi.fn(() => Promise.resolve(true)),
     getSkill: vi.fn(() => Promise.resolve(null)),
     systemTools: [{ name: "shell", description: "Run shell commands" }, { name: "browser", description: "Browse web pages" }]
@@ -99,6 +100,29 @@ describe('SkillsTab (Baseline)', () => {
         expect(screen.getByText(/Skill Creator/i)).toBeDefined();
         fireEvent.click(screen.getByText(/安裝真技能/i));
         expect(mockProps.installCatalogSkill).toHaveBeenCalledWith("cat_1");
+    });
+
+    it('選「創意」看得到 SVG 角色重繪，其他分類的收起來', () => {
+        const svg = { ...mockProps.catalogItems[0], id: "svg-character-redraw", name: "SVG 角色重繪", category: "Creative", license: "MIT" };
+        render(<SkillsTab {...mockProps} catalogItems={[...mockProps.catalogItems, svg]} />);
+        fireEvent.click(screen.getByText(/技能中心/));
+        fireEvent.click(screen.getByRole('button', { name: '創意' }));
+        expect(screen.getByText('SVG 角色重繪')).toBeDefined();
+        expect(screen.getByText('MIT')).toBeDefined();
+        expect(screen.queryByText('Skill Creator')).toBeNull();
+    });
+
+    it('目錄讀不到：原因一直留在技能中心，不說「建置中」，也不列舊的', () => {
+        const { rerender } = render(<SkillsTab {...mockProps} catalogProblem="範本讀不懂（位置：line 3）" />);
+        fireEvent.click(screen.getByText(/技能中心/));
+        expect(screen.getByRole('alert').textContent).toBe('範本讀不懂（位置：line 3）');
+        expect(screen.queryByText('Skill Creator')).toBeNull();
+        expect(screen.queryByText(/目前沒有可用的真技能/)).toBeNull();
+        rerender(<SkillsTab {...mockProps} catalogProblem="範本讀不懂（位置：line 3）" catalogItems={[]} />);
+        expect(screen.queryByText(/目前沒有可用的真技能/)).toBeNull();
+        rerender(<SkillsTab {...mockProps} />);
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(screen.getByText('Skill Creator')).toBeDefined();
     });
 
     it('opens install modal when clicking install from URL', () => {

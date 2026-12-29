@@ -141,7 +141,8 @@ async def test_stopping_the_conversation_stops_a_sync_subagent(monkeypatch, fake
         res = await tool  # 主代理的工具 task 正常回來，沒有被取消
     payload = json.loads(res)
     assert payload["result"]["status"] == "CANCELLED"
-    assert "已取消" in payload["result"]["result_summary"]
+    # 最常見的原因寫最前面，不先讓靈魂以為是帳號失去存取
+    assert payload["result"]["result_summary"].startswith("已取消：這段對話被按了停止")
     assert "讀了 a.py" in payload["result"]["result_summary"]
     assert "子代理（t1）已結束：已取消。" in payload["message"]
     assert child.closed == 1
@@ -668,7 +669,7 @@ def test_old_in_process_tokens_are_cleared_but_external_ones_are_not(monkeypatch
 
 
 def test_the_lifetime_covers_the_subagent_limit():
-    assert dcs.IN_PROCESS_TOKEN_LIFETIME_SECONDS > st.SUBAGENT_TIMEOUT_SECONDS
+    assert dcs.IN_PROCESS_TOKEN_LIFETIME_SECONDS > st.SUBAGENT_TIMEOUT_SECONDS == 3600
 
 
 async def test_the_http_callback_refuses_an_in_process_token():

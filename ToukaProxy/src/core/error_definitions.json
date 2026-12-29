@@ -467,6 +467,12 @@
     "msg": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
     "i18n": "error.project.on_computer"
   },
+  "PROJECT_IMAGE_BUSY": {
+    "id": 1241,
+    "status": 429,
+    "msg": "同時讀的圖太多，請稍後再試",
+    "i18n": "error.project.image_busy"
+  },
   "SESSION_SPLIT_UNAVAILABLE": {
     "id": 1240,
     "status": 409,

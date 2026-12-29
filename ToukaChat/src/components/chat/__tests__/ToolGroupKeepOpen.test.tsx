@@ -12,7 +12,7 @@ const activity = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock('@/lib/providers/SessionActivityProvider', () => ({ useSessionActivity: () => ({ subagentsOf: () => activity.rows }) }));
 vi.mock('@/hooks/useSubagentRun', () => ({ useSubagentRun: vi.fn(), loadSubagentOutput: vi.fn() }));
 
-const RUNNING: RunningSubagentActivity = { call_id: 'c1', session_id: 's1', label: 'subagent', goal_preview: null, started_at: 1 };
+const RUNNING: RunningSubagentActivity = { call_id: 'c1', session_id: 's1', label: 'subagent', goal_preview: null, started_at: 1, waiting: false };
 const STEPS: ToolStep[] = [{ id: 'c1', tool: 'dispatch_subagent', args: { goal: 'g' }, status: 'success', result: '{"status":"success"}' }];
 const VIEW: SubagentRunView = {
   state: 'finished', outcome: 'done', startedAt: 1, stepsDropped: 0, notes: new Map(), otherNotes: [], outputChars: 0,

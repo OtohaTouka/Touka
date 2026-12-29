@@ -51,6 +51,7 @@ vi.mock('@/hooks/useSessionActions', () => ({
     editingSessionId: state.editingSessionId,
     editTitle: '新標題',
     deleteConfirmId: null,
+    soulCopy: null,
     handleStartEdit: state.handleStartEdit,
     handleSaveTitle: vi.fn(),
     setEditTitle: vi.fn(),

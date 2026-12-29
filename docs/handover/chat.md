@@ -7,6 +7,11 @@
 ## 現況
 
 - **存檔被心跳推進時也接得上（2026-12-29，ADR-0393 第二個 PR；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker，和後端一起更新。`lib/system_graft.ts` 只在剪裁接不上時才試，搬人說的話，靈魂的回覆只在它的問題還是存檔最後一則時才接；放寬條件前先看 [CHAT_INTERFACE](../architecture/CHAT_INTERFACE.md) 那一段：回覆收尾也走同一個 `saveOverTrim`，搬錯會讓回覆離開它的問題。剛打開的頁面第一次存也會試剪裁的接法（以前只有存過的才試）。「僅重試保存」還沒有用心跳這一種。實際驗證 `e2e-real/heartbeat-deferred.spec.ts`（8 條，約 2 分鐘）。
+- **回覆與檔案清單裡看得到專案的圖（2026-12-29，ADR-0392；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。前後端要一起更新，不用搬資料；更新後請使用者重新整理分頁。
+  - 抓圖（`useSignedPicture`）與放大畫面（`PictureDialog`）只收 API 路徑，之後聊天的圖要放大、別的要登入的圖都用這兩個，不要另寫。
+  - 還沒試過：真手機、Safari、Firefox、螢幕報讀軟體。資料夾在使用者電腦上的專案看不到圖。
+  - 改到圖片或捲動時跑 `e2e-real/project-pictures.spec.ts`（約 1 分半）。
+- **技能中心說得出原因（2026-12-29，ADR-0074 修訂；隨這個 PR 進 `dev`）**：讀不到目錄時，技能中心在清單的位置一直顯示原因（`useSkillSettings` 的 `catalogProblem`；以前只是空的），不跳提示；修好後重新整理頁面。`getConfigProblem` 遇到檔名是 `.example` 的說「換回這一版附的，不要移走」，因為沒有東西會重建範本。從目錄安裝失敗時說授權、下載不到或沒通過檢查。自己建的同名技能顯示「已安裝（最新）」，要先刪掉才裝得了目錄那一個。實際驗證 `e2e-real/skill-catalog.spec.ts`，下載來源是假模型的 `/_raw`，不連 GitHub。還沒更新 Docker；其他見 [Proxy 交班](proxy.md)。
 - **「想起了」的灰字與設定頁的開關（2026-12-27，ADR-0385，第二個 PR；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。前後端要一起更新；沒重新整理的舊分頁或退回舊版，會把存下的這種小提示畫成黃色警告框、裡面是一行代號 `chat.turn_notice.recalled`，不影響對話，重新整理或更新回來就正常。功能本身與更新前的事見 [Proxy 交班](proxy.md)。
   - 歷史裡「系統當時想起」那一行由後端組好，前端只核對樣子（`lib/chat/recalledNote.ts`）：要改樣子，後端 `utils/recalled_note.py`、前端、黃金案例 `toolRecords.golden.json` 一起改。第三個 PR 加了「你記下的」那一段與專案名稱：只更新後端、分頁沒重新整理時，帶「你記下的」的那一行舊畫面整行不接，只有記下的事的灰字不顯示。
   - 滑動視窗設定頁：`recall_enabled` 只在人動過開關時才進要存的那份，不要把它放回 `config` 或 `DEFAULT_CONFIG`。

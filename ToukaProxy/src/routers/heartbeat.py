@@ -55,6 +55,7 @@ from src.services.authorization_gateway import project_requester, require_admin_
 from src.services.auto_reviewer import NO_REVIEW_USAGE, REVIEW_USAGE_CTX
 from src.services.autonomy import autonomy_service
 from src.services.chat_trim_wait import closing_saves
+from src.services.command_place import PROJECT_SPACE
 from src.services.continuity_events import (
     heartbeat_run_key,
     record_heartbeat_finished,
@@ -665,10 +666,8 @@ async def _add_project(
     identity: AgentIdentity,
 ) -> None:
     """專案說明與規則接在 system 後面（ADR-0393）；讀不到就不帶、心跳照跑。每個脈衝重讀一次."""
-    ctx["project_rules_allowed"] = False
-    ctx[PROJECT_RULES_KEY] = None
-    ctx[PROJECT_ELSEWHERE] = False
-    ctx[HEARTBEAT_PROJECT] = False
+    ctx["project_rules_allowed"] = ctx[PROJECT_ELSEWHERE] = ctx[HEARTBEAT_PROJECT] = False
+    ctx[PROJECT_RULES_KEY] = ctx[PROJECT_SPACE] = None
     try:
         block = await _project_for_pulse(ctx, session, identity)
     except Exception:

@@ -23,6 +23,8 @@
   維持互動語意——不得硬編 False）。子代理不消耗每日自主配額、不觸發續命 nudge；
   工具執行（ReAct-on-tool_use）不受影響。
 - 失敗也必 deliver（``FAILED``）：等待者不會空等到 TIMEOUT 才知道出事。
+- 三條派工路都經 ``_run_subagent``：先排名額（``subagent_slots``，一段對話 8 個、全系統 16 個），
+  輪到才組裝、計時與叫模型；人開的那一輪派的最長 60 分鐘，其他 10 分鐘（ADR-0391）。
 - 結果欄只放結尾 ``_RESULT_SUMMARY_MAX`` 字；超過時全文另存，多一欄 ``full_output``，靈魂用
   ``read_subagent_output`` 讀（ADR-0359）。三條派工路都經 ``_settle`` 與 ``_put_away``；步驟與完整
   輸出另外記給畫面看（``subagent_runs``），不進主代理的串流、工具紀錄與前情。
@@ -53,7 +55,7 @@ from src.models.subagent_origin import (
     ORIGIN_LABEL_CHARS,
     SubagentOrigin,
 )
-from src.services import tool_errors
+from src.services import destructive_ops, tool_errors
 from src.services.auto_reviewer import (
     NO_REVIEW_USAGE,
     REVIEW_USAGE_CTX,
@@ -83,6 +85,8 @@ from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
 from src.services.prompt_blocks import PROJECT_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
+from src.services.running_commands import TURN_MARK_KEY, running_commands, turn_scopes
+from src.services.skill_files import TURN_SKILLS_KEY
 from src.services.subagent_outputs import save_output
 from src.services.subagent_registry import (
     GOAL_KEEP_CHARS,
@@ -92,12 +96,23 @@ from src.services.subagent_registry import (
 )
 from src.services.subagent_report import REPORT_INSTRUCTION, parse_subagent_report
 from src.services.subagent_runs import abandon_run, finish_run, open_run
+from src.services.subagent_slots import (
+    MAX_SUBAGENTS_IN_SYSTEM,
+    MAX_SUBAGENTS_PER_CONVERSATION,
+    STOP_CHECK_SECONDS,
+    UNATTENDED_QUEUE_SECONDS,
+    NotStartedInTimeError,
+    StoppedInQueueError,
+    subagent_slots,
+)
 from src.services.turn_records import records_for_run
 from src.services.turn_spend import TURN_SPEND, turn_spend
 from src.tools.contracts import (
     MAX_SUBAGENT_GROUP,
+    MAX_SUBAGENT_MINUTES,
     SUBAGENT_GROUP_CONCURRENCY,
     SUBAGENT_TIMEOUT_SECONDS,
+    UNATTENDED_SUBAGENT_TIMEOUT_SECONDS,
     limit_minutes,
 )
 from src.tools.terminal import stop_agent_commands
@@ -119,6 +134,7 @@ from src.utils.presence import (
     SUBAGENT_ROLE,
     TURN_BREAKER_SCOPE,
     TURN_PRESENCE,
+    attended_turn,
     clock_for_subagent,
     is_human_present,
     subagent_project_commands,
@@ -165,8 +181,6 @@ _OUTCOME_WORDS: dict[SubagentOutcome, str] = {
     "failed": "失敗",
     "cancelled": "已取消",
 }
-# 子代理多久看一次主代理那段對話有沒有被按停止（停止沒有事件可掛，只有累計次數；ADR-0318）
-STOP_CHECK_SECONDS = 0.5
 # 背景派工的 task 本身被取消（Touka 停止或重啟）時交回的說法；拿不到已做到的部分
 _SHUTDOWN_NOTE = "已取消：Touka 停止或重啟，子代理沒有做完。"
 # 子代理這一輪被拒答、被安全過濾擋下、提到沒呼叫的工具：交回的結果寫明（ADR-0323）。
@@ -287,7 +301,7 @@ def _is_read_only(value: Any) -> bool:
 
 
 class SubagentCancelledError(Exception):
-    """主代理那段對話被按了停止，子代理跟著停下；``partial`` 是已經收到的文字（ADR-0318）。"""
+    """該停下了（原因見 ``_called_off``）；``partial`` 是已經收到的文字（ADR-0318）。"""
 
     _MESSAGE = "The subagent was stopped because its conversation was stopped."
 
@@ -303,10 +317,11 @@ class SubagentStoppedError(SubagentCancelledError):
 
 
 class SubagentTimeoutError(TimeoutError):
-    """超過時限被中止；``partial`` 是已經收到的文字（ADR-0318）。"""
+    """超過時限被中止；``partial`` 是已經收到的文字（ADR-0318），``seconds`` 是這一次的時限。"""
 
-    def __init__(self, partial: str = "") -> None:
-        super().__init__(f"The subagent was stopped after {_SUB_TIMEOUT_SECONDS:g} seconds.")
+    def __init__(self, partial: str = "", seconds: float | None = None) -> None:
+        self.seconds = _SUB_TIMEOUT_SECONDS if seconds is None else seconds
+        super().__init__(f"The subagent was stopped after {self.seconds:g} seconds.")
         self.partial = partial
 
 
@@ -329,11 +344,30 @@ class SubagentModelError(Exception):
         self.partial = partial
 
 
-def _limit_minutes() -> int:
-    return limit_minutes(_SUB_TIMEOUT_SECONDS)
+def _time_limit(base_ctx: Any, minutes: int | None = None) -> float:
+    """這個子代理最多跑幾秒；``minutes`` 是派它的靈魂要的，只能更短.
+
+    看這一輪是不是人開的，不看人現在還在不在：按了「我先離開」之後派的也一樣，停止鈕照樣管得到。
+    """
+    limit = _SUB_TIMEOUT_SECONDS
+    if not attended_turn(base_ctx):
+        limit = min(limit, UNATTENDED_SUBAGENT_TIMEOUT_SECONDS)
+    return limit if minutes is None else min(limit, minutes * 60.0)
 
 
-def _dispatch_situation(base_ctx: Any, parent_label: str) -> str:
+def _bad_time_limit(minutes: Any) -> str | None:
+    """``time_limit_minutes`` 不是 1～60 的整數時回工具錯誤；單一派工沒有公開合約，兩個工具都用。"""
+    if minutes is None or (type(minutes) is int and 1 <= minutes <= MAX_SUBAGENT_MINUTES):
+        return None
+    return tool_errors.build_tool_error(
+        tool_errors.VALIDATION_ERROR,
+        f"time_limit_minutes must be a whole number from 1 to {MAX_SUBAGENT_MINUTES}.",
+        suggestion="給 1 到 60 的整數；不需要更短就不要帶這個參數。",
+        param="time_limit_minutes",
+    )
+
+
+def _dispatch_situation(base_ctx: Any, parent_label: str, limit: float | None = None) -> str:
     """派工情境（ADR-0316 PR 2 補記）：誰派的、主代理那邊的情境、時限與工具輪。
 
     子代理自己一律沒人在場（``_mark_subagent_run``），說法和 ``<approval_context>`` 一致；
@@ -353,7 +387,8 @@ def _dispatch_situation(base_ctx: Any, parent_label: str) -> str:
         "【派工情境】\n"
         f"- 派你的是 {single_line(parent_label)}；{parent_side}。\n"
         "- 你這裡沒有人能回答問題或核准；需要核准的動作寫進回報，交給派你的主代理。\n"
-        f"- 時限約 {_limit_minutes()} 分鐘，超過就中止。工具輪：{rounds}。\n"
+        f"- 時限約 {limit_minutes(limit or _time_limit(base_ctx))} 分鐘，超過就中止。"
+        f"工具輪：{rounds}。\n"
         "- 只回文字、不再呼叫工具，就算做完。\n"
     )
 
@@ -413,6 +448,7 @@ def _mark_subagent_run(
     ctx[PARENT_REFUSAL] = scope.elsewhere if scope.elsewhere in _ELSEWHERE_NOTES else None
     ctx["subagent_read_only"] = scope.read_only
     ctx[PROJECT_RULES_KEY] = scope.rules.fresh() if scope.rules else None  # 不和父代理共用
+    ctx[TURN_SKILLS_KEY] = None  # 同上：子代理整理時會清掉「給過哪些技能說明」（ADR-0389）
     # 窄開關（ADR-0333）：每次都覆寫，不從父 ctx 繼承；記帳身分只收真的身分物件
     parent_identity = base_ctx.get("identity")
     ctx[SUBAGENT_PROJECT_COMMANDS] = scope.project_commands
@@ -462,6 +498,7 @@ async def _assemble_subagent_request(
     model: str | None,
     scope: SubagentScope = _NO_SCOPE,
     parent_label: str = "unknown",
+    limit: float | None = None,
 ) -> AnthropicRequest:
     """跑真實 ProxyPipeline 為子代理組裝請求（ADR-0133 模式），後剝除遞迴能力。
 
@@ -477,7 +514,8 @@ async def _assemble_subagent_request(
         raise SubagentStoppedError
 
     # 輸出上限：Claude 照規則表的預設（和主代理一樣），其他家不帶（見 _subagent_request）
-    prompt = _subagent_user_prompt(goal, scope, _dispatch_situation(base_ctx, parent_label))
+    situation = _dispatch_situation(base_ctx, parent_label, limit)
+    prompt = _subagent_user_prompt(goal, scope, situation)
     request = _subagent_request(
         (model or "").strip() or sub_identity.agent_id, prompt + started.text
     )
@@ -587,15 +625,120 @@ async def _run_subagent(
     parent_stream_id: str | None = None,
     call_id: str | None = None,
     steps: ToolStepCollector | None = None,
+    minutes: int | None = None,
+    token: str = "",
+    called_off: Callable[[], bool] | None = None,
 ) -> str:
-    """開一個 in-process 子 ReAct loop 跑到完成，回傳最終文字產出（``notices`` 收拒答等小提示）。
+    """排到名額後跑一個子代理，回傳最終文字產出（``notices`` 收拒答等小提示）；三條派工路都經這裡。
 
-    時限包住整段（SubagentStart hook、組裝、模型）。超過時丟 ``SubagentTimeoutError``、模型失敗丟
-    ``SubagentModelError``、主代理那段對話被按停止丟 ``SubagentCancelledError``，都帶著已經收到的
-    文字，SubagentStop hook 也拿到它（ADR-0318）。跑的期間登記在 ``subagent_registry``；結束時
-    （做完或沒做完）它開的指令行程一起收掉（ADR-0333）。``parent_stream_id`` 是派它的那一輪的
-    串流編號（派工工具一進入就記下）；能在專案裡跑指令時，那一輪結束後一直收它的指令。
-    ``call_id`` 是派它的那一步的工具編號，畫面用它對上那張卡（ADR-0342）；``steps`` 收它的工具步驟。
+    從派出到結束登記在 ``subagent_registry``（排隊中與在跑分得出來）。排隊不算時限；沒輪到就停的不叫
+    模型、不發 hook、不記統計：被叫停丟 ``SubagentCancelledError``，沒有人在場的排到期限
+    丟 ``NotStartedInTimeError``。跑起來之後的例外見 ``_run_in_slot``。``call_id`` 是派它的那一步的
+    工具編號，畫面用它對上那張卡（ADR-0342）；``token`` 是背景派出的讀結果憑證。``called_off`` 是
+    派工工具一進入就記下的 ``_stop_check``。
+    """
+    parent_label = parent_identity.agent_id if parent_identity else "unknown"
+    called_off = called_off or _stop_check(base_ctx, parent_identity)
+    limit = _time_limit(base_ctx, minutes)
+    key = subagent_registry.add(
+        RunningSubagent(
+            label,
+            parent_label,
+            base_ctx.get("session_id"),
+            get_current_epoch(),
+            call_id=call_id,
+            goal=goal[:GOAL_KEEP_CHARS],
+            incognito=bool(base_ctx.get("incognito")),
+            requester=_requester(base_ctx),
+            waiting=True,
+            token=token,
+        )
+    )
+    try:
+        async with subagent_slots.hold(
+            _slot_key(base_ctx, parent_label),
+            stopped=called_off,
+            wait_at_most=None if attended_turn(base_ctx) else UNATTENDED_QUEUE_SECONDS,
+        ):
+            subagent_registry.start(key, get_current_epoch(), limit)
+            return await _run_in_slot(
+                goal=goal,
+                parent_identity=parent_identity,
+                parent_request_id=parent_request_id,
+                base_ctx=base_ctx,
+                model=model,
+                read_only=read_only,
+                label=label,
+                notices=notices,
+                parent_stream_id=parent_stream_id,
+                steps=steps,
+                limit=limit,
+                called_off=called_off,
+            )
+    except StoppedInQueueError:
+        raise SubagentCancelledError from None
+    finally:
+        subagent_registry.finish(key)
+
+
+def _slot_key(base_ctx: Any, parent_label: str) -> tuple[str, ...]:
+    """名額算在哪一段對話；沒有對話的算在派它的靈魂.
+
+    無痕的對話編號是請求自己帶的、沒有核對過，所以再加上送出的人：帶別人的編號占不到那段對話的名額。
+    """
+    session_id = base_ctx.get("session_id")
+    if not session_id:
+        return ("soul", parent_label.casefold())
+    if base_ctx.get("incognito"):
+        requester = _requester(base_ctx)
+        return ("incognito", str(session_id), requester.agent_id if requester else "")
+    return ("session", str(session_id))
+
+
+def _stop_check(base_ctx: Any, parent: AgentIdentity | None) -> Callable[[], bool]:
+    """``_called_off``，代數記在這一刻：派工工具第一個 await 之前就取，一批共用一份.
+
+    輪到才記的話，等的時候重置完了，後面的會當成重置之後才派的，照樣開始。
+    """
+    since = destructive_ops.generation(parent) if parent else None
+    return functools.partial(_called_off, base_ctx, parent, since)
+
+
+def _called_off(base_ctx: Any, parent: AgentIdentity | None, since: int | None) -> bool:
+    """這個子代理該不該停下（排隊中與執行中看同一個）.
+
+    派它的那段對話被按了停止（刪對話也算一次）、開那一輪的人或做事的靈魂失去存取、或派它的靈魂在它
+    派出（代數 ``since``，已經在重置時是 None）之後被重置、刪除、清除。
+    """
+    return (
+        stopped_since_start(base_ctx)
+        or running_commands.lost_since(turn_scopes(base_ctx), base_ctx.get(TURN_MARK_KEY))
+        or (parent is not None and (since is None or destructive_ops.disturbed(parent, since)))
+    )
+
+
+async def _run_in_slot(
+    *,
+    goal: str,
+    parent_identity: AgentIdentity | None,
+    parent_request_id: str,
+    base_ctx: Any,
+    model: str | None,
+    read_only: bool,
+    label: str,
+    notices: list[dict[str, Any]] | None,
+    parent_stream_id: str | None,
+    steps: ToolStepCollector | None,
+    limit: float,
+    called_off: Callable[[], bool],
+) -> str:
+    """輪到之後：開一個 in-process 子 ReAct loop 跑到完成。
+
+    時限 ``limit`` 包住整段（SubagentStart hook、組裝、模型）。超過時丟 ``SubagentTimeoutError``、
+    模型失敗丟 ``SubagentModelError``、中途被叫停丟 ``SubagentCancelledError``，都帶著已經收到的
+    文字，SubagentStop hook 也拿到它（ADR-0318）。結束時（做完或沒做完）它開的指令行程一起收掉
+    （ADR-0333）。``parent_stream_id`` 是派它的那一輪的串流編號（派工工具一進入就記下）；能在專案裡
+    跑指令時，那一輪結束後一直收它的指令。``steps`` 收它的工具步驟。
     """
     seq = next(_SUB_SEQ)
     sub_identity = AgentIdentity.for_role(
@@ -617,22 +760,9 @@ async def _run_subagent(
 
     parts: list[str] = []
     reply = ""
-    deadline = asyncio.timeout(_SUB_TIMEOUT_SECONDS)
+    deadline = asyncio.timeout(limit)
     incognito = bool(base_ctx.get("incognito"))
-    key = subagent_registry.add(
-        RunningSubagent(
-            label,
-            parent_label,
-            base_ctx.get("session_id"),
-            get_current_epoch(),
-            call_id=call_id,
-            goal=goal[:GOAL_KEEP_CHARS],
-            incognito=incognito,
-            requester=_requester(base_ctx),
-        )
-    )
     try:
-        # 在 try 裡：寫檔期間被取消，登記照樣移除
         await asyncio.to_thread(
             _note_origin, sub_identity, parent_label, label, goal, incognito=incognito
         )
@@ -652,15 +782,16 @@ async def _run_subagent(
                     parts=parts,
                     notices=notices,
                     steps=steps,
+                    limit=limit,
                 ),
-                base_ctx,
+                called_off,
                 _turn_commands(sub_identity, base_ctx, scope),
             )
     except TimeoutError as exc:
         if not deadline.expired():  # 子代理裡別的逾時照原樣往外
             raise
         reply = "".join(parts).strip()
-        raise SubagentTimeoutError(reply) from exc
+        raise SubagentTimeoutError(reply, limit) from exc
     except SubagentCancelledError as exc:
         exc.partial = "".join(parts).strip()
         reply = exc.partial
@@ -669,7 +800,6 @@ async def _run_subagent(
         reply = exc.partial
         raise
     finally:
-        subagent_registry.finish(key)
         # 不論做完沒有，它的指令（含背景、待審）一起收掉：子代理身分之後不再用（ADR-0318、0333）
         spawn_logged(stop_agent_commands(sub_identity), name="subagent-stop-commands")
         notify_subagent_stop(base_ctx, sub_identity, reply)
@@ -764,6 +894,7 @@ async def _assemble_and_run(
     parts: list[str],
     notices: list[dict[str, Any]] | None = None,
     steps: ToolStepCollector | None = None,
+    limit: float | None = None,
 ) -> str:
     """組裝（含 SubagentStart hook）、執行；``parts`` 收已經收到的文字。"""
     request = await _assemble_subagent_request(
@@ -773,6 +904,7 @@ async def _assemble_and_run(
         model=model,
         scope=scope,
         parent_label=parent_label,
+        limit=limit,
     )
     return await _run_assembled(
         request, sub_identity, sub_request_id, base_ctx, goal, scope, parts, notices, steps
@@ -780,11 +912,13 @@ async def _assemble_and_run(
 
 
 async def _unless_parent_stops(
-    work: Coroutine[Any, Any, str], base_ctx: Any, turn: _TurnCommands | None = None
+    work: Coroutine[Any, Any, str],
+    called_off: Callable[[], bool],
+    turn: _TurnCommands | None = None,
 ) -> str:
     """子代理在自己的 task 裡跑，旁邊有停止監看（ADR-0318）。
 
-    主代理那段對話被按停止（``stopped_since_start``）就只取消子代理的 task，丟一般例外
+    該停下時（``_called_off``）只取消子代理的 task，丟一般例外
     ``SubagentCancelledError``：主代理的工具 task 不被取消，照常收到「已取消」。主代理這一輪自己被
     取消時，取消照樣往外傳（等待中的子代理 task 一起被取消）。``turn`` 不是 None 時，派它的那一輪
     結束後監看一直收它的指令（ADR-0333）。
@@ -792,7 +926,7 @@ async def _unless_parent_stops(
     task = asyncio.create_task(work)
     stopped = asyncio.Event()
     watch = spawn_logged(
-        _cancel_when_parent_stops(base_ctx, task, stopped, turn), name="subagent-stop-watch"
+        _cancel_when_parent_stops(called_off, task, stopped, turn), name="subagent-stop-watch"
     )
     try:
         return await task
@@ -806,17 +940,18 @@ async def _unless_parent_stops(
 
 
 async def _cancel_when_parent_stops(
-    base_ctx: Any, task: asyncio.Task, stopped: asyncio.Event, turn: _TurnCommands | None = None
+    called_off: Callable[[], bool],
+    task: asyncio.Task,
+    stopped: asyncio.Event,
+    turn: _TurnCommands | None = None,
 ) -> None:
-    """停止只有累計次數、沒有事件，所以每 ``STOP_CHECK_SECONDS`` 看一次；沒有對話（IDE）就不看。
+    """停止只有累計次數、沒有事件，所以每 ``STOP_CHECK_SECONDS`` 看一次。
 
     ``turn``：派它的那一輪結束後，每次都收一次它的指令（政策檢查之後、等審查員期間才開的也收得到），
     子代理本身不取消，還能把報告寫完（ADR-0333）。
     """
-    if not base_ctx.get("session_id"):
-        return
     while not task.done():
-        if stopped_since_start(base_ctx):
+        if called_off():
             stopped.set()
             task.cancel()
             return
@@ -940,7 +1075,10 @@ def _partial_of(exc: BaseException) -> str:
 def _failure_reason(exc: BaseException) -> str:
     """子代理沒做完的原因：逾時與模型錯誤用固定說法，其他例外是遮罩後的例外摘要。"""
     if isinstance(exc, SubagentTimeoutError):
-        return f"逾時：超過約 {_limit_minutes()} 分鐘沒做完，已中止。"
+        return f"逾時：超過約 {limit_minutes(exc.seconds)} 分鐘沒做完，已中止。"
+    if isinstance(exc, NotStartedInTimeError):
+        waited = limit_minutes(UNATTENDED_QUEUE_SECONDS)
+        return f"失敗：同時跑的子代理滿了，排了約 {waited} 分鐘還沒輪到，沒有開始。"
     if isinstance(exc, SubagentModelError):
         if exc.error_type == TURN_SPEND_CAP:  # 寫明是哪一輪：不讓模型以為是現在這一輪滿了
             return "派它的那一輪花費到了上限，子代理跟著停下，沒有做完。"
@@ -948,7 +1086,10 @@ def _failure_reason(exc: BaseException) -> str:
     if isinstance(exc, SubagentCutOffError):
         return SUBAGENT_CUT_OFF
     if isinstance(exc, SubagentCancelledError):
-        return "已取消：這段對話被按了停止，子代理跟著停下。"
+        return (
+            "已取消：這段對話被按了停止（也可能是對話被刪、靈魂被重置，"
+            "或開這一輪的人失去存取），子代理跟著停下。"
+        )
     return sanitize_error_text(f"{type(exc).__name__}: {exc}")
 
 
@@ -1097,6 +1238,8 @@ async def _run_and_deliver(
     read_only: bool = False,
     parent_stream_id: str | None = None,
     call_id: str | None = None,
+    minutes: int | None = None,
+    called_off: Callable[[], bool] | None = None,
 ) -> None:
     """背景執行子 loop，無論成敗一律 deliver（in-process 直呼，等待者絕不空等）。
 
@@ -1115,6 +1258,9 @@ async def _run_and_deliver(
                 model=model,
                 read_only=read_only,
                 parent_stream_id=parent_stream_id,
+                minutes=minutes,
+                token=token,
+                called_off=called_off,
             ),
             label=label,
             parent_identity=parent_identity,
@@ -1135,6 +1281,8 @@ def _log_failure(exc: Exception, what: str, *args: Any) -> None:
     """被停是使用者的決定，只記一行；其他失敗留完整追蹤。"""
     if isinstance(exc, SubagentCancelledError):
         logger.info(what + " stopped with its conversation", *args)
+    elif isinstance(exc, NotStartedInTimeError):
+        logger.info(what + " did not get a free slot in time", *args)
     elif isinstance(exc, SubagentCutOffError):  # 結束紀錄已記下停止原因，不印追蹤
         logger.info(what + " was cut off at the output limit", *args)
     else:
@@ -1178,11 +1326,12 @@ async def run_subagent_group(
 ) -> list[dict[str, Any]]:
     """同時派多個 in-process 子代理、並發上限內各跑各的、匯總結構化結果.
 
-    並發以 ``asyncio.Semaphore`` 封頂（防資源爆炸）；單一子代理崩潰不沉全組
+    並發以 ``asyncio.Semaphore`` 封頂（輪到的再去排全系統的名額）；單一子代理崩潰不沉全組
     （其結果標 FAILED）。重用 Phase 1 ``_run_subagent``＋Phase 2 回報解析。每個子代理的工具編號是
     ``<call_id>#<序號>``（從 1 起），畫面用它對上群組卡裡那一項。
     """
     sem = asyncio.Semaphore(max(1, concurrency))
+    called_off = _stop_check(base_ctx, parent_identity)
 
     async def _one(index: int, spec: dict[str, Any]) -> dict[str, Any]:
         label = _label_of(spec.get("task_id"), f"sub{index + 1}")
@@ -1195,6 +1344,8 @@ async def run_subagent_group(
                     model=(spec.get("sub_model") or "").strip() or model,
                     read_only=_is_read_only(spec.get("read_only")),
                     parent_stream_id=parent_stream_id,
+                    minutes=spec.get("time_limit_minutes"),
+                    called_off=called_off,
                 ),
                 label=label,
                 parent_identity=parent_identity,
@@ -1245,6 +1396,8 @@ async def _dispatch_and_wait(
     parent_stream_id: str | None = None,
     why: str = _NO_BOARD_WAIT,
     call_id: str | None = None,
+    minutes: int | None = None,
+    called_off: Callable[[], bool] | None = None,
 ) -> str:
     """沒有看板工具、或子代理能跑指令、能改專案時：等它做完，直接把結果放進工具回覆（ADR-0316、ADR-0333、ADR-0341）。
 
@@ -1260,6 +1413,8 @@ async def _dispatch_and_wait(
             model=model,
             read_only=read_only,
             parent_stream_id=parent_stream_id,
+            minutes=minutes,
+            called_off=called_off,
         ),
         label=label,
         parent_identity=identity,
@@ -1290,6 +1445,7 @@ async def dispatch_subagent(
     model: str | None = None,
     _ctx: Any = None,
     read_only: Any = None,
+    time_limit_minutes: Any = None,
     **_kwargs: Any,
 ) -> str:
     """派出一個 in-process 子代理執行單一自包含任務（只能看的非同步，其他等它做完）.
@@ -1308,6 +1464,7 @@ async def dispatch_subagent(
         model: 主 agent 目前模型（executor 注入）＝ ``sub_model`` 未指定時的預設。
         _ctx: 父 PipelineContext（executor 注入）；缺失即回結構化 internal_error。
         read_only: （選）true＝子代理只能查看，不能修改任何檔案；對話沒綁專案時一律只能查看。
+        time_limit_minutes: （選）最多跑幾分鐘，1～60 的整數；只能比預設短。
         **_kwargs: 其餘 executor 注入參數（不使用）。
     """
     if not str(goal or "").strip():
@@ -1316,14 +1473,17 @@ async def dispatch_subagent(
             "dispatch_subagent requires a non-empty 'goal'.",
             suggestion="以自包含的任務指示重呼（子代理看不到你的對話上下文）。",
         )
+    if refused := _bad_time_limit(time_limit_minutes):
+        return refused
     if _ctx is None:
         return tool_errors.build_tool_error(
             tool_errors.INTERNAL_ERROR,
             "dispatch_subagent did not receive the pipeline context (_ctx).",
             suggestion="回報使用者：tool executor 未注入 _ctx，無法開子代理。",
         )
-    # 派它的那一輪：在第一個 await 之前記下（ADR-0333）
+    # 派它的那一輪、該不該停的起點：在第一個 await 之前記下（ADR-0333、ADR-0391）
     parent_stream_id = current_stream_id(_ctx)
+    called_off = _stop_check(_ctx, identity)
     call_id = _kwargs.get("_call_id")
 
     asked_read_only = _is_read_only(read_only)
@@ -1343,6 +1503,8 @@ async def dispatch_subagent(
             read_only=asked_read_only,
             parent_stream_id=parent_stream_id,
             call_id=call_id,
+            minutes=time_limit_minutes,
+            called_off=called_off,
         )
 
     store = get_callback_store()
@@ -1365,14 +1527,23 @@ async def dispatch_subagent(
             read_only=True,
             parent_stream_id=parent_stream_id,
             call_id=call_id,
+            minutes=time_limit_minutes,
+            called_off=called_off,
         ),
         name=f"subagent:{token[:8]}",
     )
 
     label = _label_of(task_id)
     note = "" if asked_read_only else _BACKGROUND_READ_ONLY_NOTE
+    minutes = limit_minutes(_time_limit(_ctx, time_limit_minutes))
+    if not attended_turn(_ctx):
+        longest_wait = limit_minutes(UNATTENDED_QUEUE_SECONDS)
+        note = f"最多排 {longest_wait} 分鐘，沒輪到會交回沒有開始。{note}"
     return tool_errors.build_tool_success(
-        f"已在 Touka 內部派出子代理（{label}）執行中。{note}",
+        # 這一刻還不知道有沒有輪到（task 還沒開始跑）：寫一句不論哪種都成立的
+        f"已派出子代理（{label}），在背景執行，最長跑 {minutes} 分鐘。"
+        f"這段對話同時最多 {MAX_SUBAGENTS_PER_CONVERSATION} 個、"
+        f"全系統 {MAX_SUBAGENTS_IN_SYSTEM} 個，滿了會自己排隊、輪到才開始，不用重派。{note}",
         callback_token=token,
         dispatch_mode="in-process",
         next_step=(
@@ -1397,7 +1568,8 @@ async def dispatch_subagent_group(
     的非阻塞語義時，改用 ``dispatch_subagent``（逐一 token；能改專案的那邊也等做完）。
 
     Args:
-        subtasks: 子任務清單，每項 ``{goal, task_id?, sub_model?, read_only?}``；goal 必須自包含。
+        subtasks: 子任務清單，每項
+            ``{goal, task_id?, sub_model?, read_only?, time_limit_minutes?}``；goal 必須自包含。
         identity: 主 agent 身分（executor 注入）。
         request_id: 父請求 ID（executor 注入）。
         model: 主 agent 目前模型（executor 注入）＝子任務未指定 sub_model 時的預設。
@@ -1417,6 +1589,9 @@ async def dispatch_subagent_group(
             f"too many subtasks ({len(specs)} > {_MAX_GROUP}); split into smaller groups.",
             suggestion=f"單次最多 {_MAX_GROUP} 個並行子任務；超出請分批。",
         )
+    for spec in specs:
+        if refused := _bad_time_limit(spec.get("time_limit_minutes")):
+            return refused
     if _ctx is None:
         return tool_errors.build_tool_error(
             tool_errors.INTERNAL_ERROR,

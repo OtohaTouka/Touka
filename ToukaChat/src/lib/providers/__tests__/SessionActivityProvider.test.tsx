@@ -56,7 +56,7 @@ vi.mock('../ChatProvider', () => ({
 const fetchMock = vi.mocked(fetchTouka);
 const session = (id: string, extra: Partial<Session> = {}): Session => ({ id, title: id, messages: [], updatedAt: 1, ...extra });
 const activity = (extra: Partial<SessionActivity> = {}): SessionActivity => ({ streams: [], background: [], finished: [], subagents: [], commands: [], cursor: 100, ...extra });
-const subagent = (sessionId: string, callId: string) => ({ call_id: callId, session_id: sessionId, label: callId, goal_preview: null, started_at: 1 });
+const subagent = (sessionId: string, callId: string) => ({ call_id: callId, session_id: sessionId, label: callId, goal_preview: null, started_at: 1, waiting: false });
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 const heartbeat = (id: string, current = 2, total = 5) => ({ session_id: id, kind: 'heartbeat', current, total });
 

@@ -119,7 +119,7 @@ def get_skill_catalog_path() -> Path:
 async def get_skill_catalog(
     _identity: AgentIdentity = Depends(_require_skills_role),  # noqa: B008
 ) -> dict:
-    """回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。"""
+    """回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。"""
     svc = SkillCatalogService(catalog_path=str(get_skill_catalog_path()))
     return {"catalog": svc.get_catalog()}
 

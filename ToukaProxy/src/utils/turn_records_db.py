@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import AsyncIterator, Sequence
 
     import aiosqlite
 
@@ -83,6 +83,19 @@ _OF_MESSAGE = (
     "<= 64000000 THEN body ELSE x'' END AS body FROM turn_records "
     "WHERE session_id = ? AND node_id = ? AND kind != 'removed' ORDER BY id"
 )
+# 找字用，由新到舊；``wanted``（要不要找）與 ``holds``（有沒有）由呼叫端先登記在連線上，要找的才
+# 解開。查對話的工具自己的結果不找：那是以前的查詢結果，不是原文。附上的檔只認最後一次給的，和讀的
+# 時候一樣。``+session_id``：不走那段對話的索引，走了要先把整段的內容讀出來排序，慢好幾倍
+_NEWEST = (
+    "SELECT session_id, node_id, kind, run_id, call_id, name, created_at_ms, size, body "
+    "FROM turn_records one WHERE id > ? AND id <= ? AND kind IN (SELECT value FROM json_each(?)) "
+    "AND name IS NOT 'memory_tools' AND +session_id IN (SELECT value FROM json_each(?)) "
+    "AND wanted(created_at_ms) AND holds(size, body) AND (kind != 'file' OR NOT EXISTS "
+    "(SELECT 1 FROM turn_records later WHERE later.session_id = one.session_id "
+    "AND later.node_id = one.node_id AND later.kind = 'file' AND later.id > one.id)) "
+    "ORDER BY id DESC"
+)
+_BATCH: Final = 200  # 看完一批就放開：查詢開著時別人的對話存不進來，等超過 5 秒就存失敗
 
 
 class TurnRecord(NamedTuple):
@@ -126,6 +139,17 @@ async def of_message(
 ) -> list[dict[str, Any]]:
     """一則的全部紀錄，由舊到新；呼叫的人先找到那一則、也確認看得到那段對話（決定 16）."""
     return [dict(row) for row in await db.execute_fetchall(_OF_MESSAGE, (session_id, node_id))]
+
+
+async def newest_records(
+    db: aiosqlite.Connection, kinds: Sequence[str], sessions: Sequence[str]
+) -> AsyncIterator[dict[str, Any]]:
+    """這幾種、這幾段對話裡符合的，由新到舊，一批一個查詢；每一筆仍要找到它屬於的那一則."""
+    ((last,),) = await db.execute_fetchall("SELECT max(id) FROM turn_records")
+    for top in range(last or 0, 0, -_BATCH):
+        asked = top - _BATCH, top, json.dumps(kinds), json.dumps(sessions)
+        for row in await db.execute_fetchall(_NEWEST, asked):
+            yield dict(row)
 
 
 async def follow_save(

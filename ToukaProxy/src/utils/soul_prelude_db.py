@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.utils.async_db import canonical_agent_id, get_async_db
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     import aiosqlite
 
@@ -54,6 +55,17 @@ _HAS_INVALIDATED = (
 _TRIM_CUTS = (
     "SELECT dedupe_key FROM soul_prelude_segments "
     "WHERE kind = 'home_trim' AND source_session = ? ORDER BY id DESC"
+)
+# 有這段對話來的前情的靈魂，全部的前情（含失效、已合併）：看得出併過的那幾段是不是都從它來
+_BESIDE = (
+    "SELECT id, agent_id, scope_version, kind, source_session, content, merged_into "
+    "FROM soul_prelude_segments WHERE agent_id IN "
+    "(SELECT agent_id FROM soul_prelude_segments WHERE source_session = ?) ORDER BY id"
+)
+# 失效並清掉內容（個人資料匯出連失效的也列）；去重值留著，同一段不會再搬回來
+_FORGET = (
+    "UPDATE soul_prelude_segments SET scope_version = 0, content = '' "
+    "WHERE id IN (SELECT value FROM json_each(?))"
 )
 # 被合併的來源一次標完：一句固定 SQL，編號清單綁成一個 JSON 陣列參數（禁令 24）
 _MARK_MERGED = (
@@ -175,6 +187,17 @@ async def list_trim_cuts(db: aiosqlite.Connection, session_id: str) -> list[str]
     """這段對話每次剪裁剪到的最後一則，由新到舊；讀取失敗往上拋."""
     cursor = await db.execute(_TRIM_CUTS, (session_id,))
     return [row["dedupe_key"] for row in await cursor.fetchall()]
+
+
+async def segments_beside(db: aiosqlite.Connection, session_id: str) -> list[SimpleNamespace]:
+    """有這段對話來的前情的靈魂，全部的前情（``_BESIDE`` 的那幾欄），照編號；讀取失敗往上拋."""
+    rows = await db.execute_fetchall(_BESIDE, (session_id,))
+    return [SimpleNamespace(**dict(row)) for row in rows]
+
+
+async def forget_segments_tx(db: aiosqlite.Connection, ids: Collection[int]) -> None:
+    """在呼叫端已開的交易裡，讓這幾段失效並清掉內容."""
+    await db.execute(_FORGET, (json.dumps(sorted(ids)),))
 
 
 async def merge_segments(agent: str, source_ids: Sequence[int], merged: PreludeSegment) -> bool:

@@ -54,6 +54,18 @@ ENV PATH="/app/.venv/bin:$PATH"
 # 改這一層不會讓 venv 那層的快取失效。
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
+# ADR-0388：代理人指令要用的程式：畫圖（cairo、fc-match、中文字型）、拆影片、編譯。最後一行給 3D 用：
+# 少一個 Blender 就打不開（真的跑過）。另成一層：改這一層不動 venv 與上一層。
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libcairo2 fontconfig fonts-noto-cjk ffmpeg gcc g++ make libc6-dev \
+    libx11-6 libxrender1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6 libgl1 && rm -rf /var/lib/apt/lists/*
+# 代理人自己裝的套件也等上架滿 3 天（ADR-0388；是預設，不是鎖：專案自己的設定優先）。寫成檔案，因為
+# 交給指令的環境變數會濾掉這些名稱；npm 用它的內建設定檔，全域檔會跟著 prefix 搬家。
+# 要在上面的 uv sync 之後：映像自己的依賴照 pyproject.toml 與 uv.lock。
+RUN mkdir -p /etc/uv && printf 'exclude-newer = "3 days"\n' > /etc/uv/uv.toml && \
+    printf 'min-release-age=3\n' > /usr/local/lib/node_modules/npm/npmrc && \
+    printf '[install]\nuploaded-prior-to = P3D\n' > /etc/pip.conf
+
 # 複製整個 repo 進 /app（COPY . . ＋根 .dockerignore，物理完整性）：
 # ToukaProxy/ → /app/ToukaProxy、ToukaMemory/ → /app/ToukaMemory、ToukaDispatch/ → /app/ToukaDispatch
 # --chown 於複製時一次到位——嚴禁事後 `chown -R /app`：overlayfs 會把整個 /app/.venv
