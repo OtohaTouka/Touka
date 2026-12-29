@@ -48,6 +48,7 @@ async function openSchedules(page: Page): Promise<void> {
 const pencil = (page: Page, nth: number) => page.locator("button:has(svg.lucide-pen)").nth(nth);
 const when = (page: Page) => page.locator('input[type="datetime-local"]');
 const security = (page: Page) => page.locator("select", { has: page.getByRole("option", { name: /^YOLO/ }) });
+const soul = (page: Page) => page.locator("select", { has: page.getByRole("option", { name: SOUL_ID, exact: true }) }).first();
 
 /** 深色、淺色各一張，不能橫向捲動。 */
 async function lookAt(page: Page, info: TestInfo, step: string): Promise<void> {
@@ -81,6 +82,7 @@ for (const timezoneId of ["Asia/Taipei", "America/New_York"]) {
       await page.getByRole("button", { name: "新增任務" }).click();
       await expect(security(page)).toHaveValue("safe");
       await shot(page, info, "new", security(page));
+      await soul(page).selectOption(SOUL_ID); // 預設是清單第一個，別的測試也會建靈魂
       await page.getByRole("button", { name: "單次觸發" }).click();
       await expect(when(page)).toHaveValue("");
       await when(page).fill("2027-01-02T09:30");
