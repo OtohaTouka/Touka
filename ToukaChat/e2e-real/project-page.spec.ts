@@ -30,6 +30,7 @@ test("新增、編輯、刪除專案後，聊天那邊不用重新整理就跟�
 
   await openProjects(page);
   await page.getByRole("button", { name: "新增專案" }).click();
+  await page.getByRole("radio", { name: "用現成的資料夾" }).check(); // 預設是建一個新的（new-project-folder.spec.ts）
   const folder = page.getByLabel("Touka 裡的資料夾路徑 (絕對路徑)");
   // 沙盒有專用空間：範例是它底下的資料夾，下面說要先建好
   await expect(folder).toHaveAttribute("placeholder", /\/workspace\/touka-projects\/MyApp$/);
