@@ -445,7 +445,7 @@ async def test_the_default_heartbeat_channel_is_checked_too():
     assert result.code.name == "SESSION_OLD_HOME_READ_ONLY"
 
 
-async def web_turn_in_the_home(monkeypatch, *, words=("half",)):
+async def web_turn_in_the_home(monkeypatch, *, words=("half",), incognito=False):
     """主人在靈魂的家開一輪網頁回覆，停在做到一半；回（放行用的 Held, 緩衝）."""
     user_only = {
         "messages": {"u": {"id": "u", "role": "user", "content": "hi", "parentId": None}},
@@ -460,15 +460,14 @@ async def web_turn_in_the_home(monkeypatch, *, words=("half",)):
     ctx = PipelineContext(session_id="chat", identity=A, agent_id=A.agent_id, is_toukasoul=True)
     ctx.update({
         "resumable_stream": True, "ui_requester": HUMAN, "ui_authorized": True,
-        "human_principal_id": HUMAN.agent_id,
+        "human_principal_id": HUMAN.agent_id, "incognito": incognito,
     })
+    nodes = {"user_parent_id": "u", "assistant_node_id": "reply"}
+    kept = {"mode": "persistent", "revision": revision}
     reply = OpenAIChatRequest(
         model="synthetic-model", messages=[{"role": "user", "content": "hi"}], stream=True,
-        session_id="chat",
-        ui_persistence={
-            "mode": "persistent", "user_parent_id": "u", "assistant_node_id": "reply",
-            "revision": revision,
-        },
+        session_id="chat", incognito=incognito,
+        ui_persistence=nodes | ({"mode": "incognito"} if incognito else kept),
     )
     await dispatcher_mod.dispatch_request("synthetic-model", reply, A, "r", 0.0, ctx)
     await held.reached.wait()

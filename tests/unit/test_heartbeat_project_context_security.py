@@ -1,8 +1,8 @@
 """心跳帶這段對話的專案說明與專案自己的 ``AGENTS.md``（ADR-0386）：誰的對話才帶、帶什麼.
 
-- 說明：對話主人看得到那個專案才帶；重新觸發看按的那個人；對話沒有主人、主人不在或停權、讀不到
-  都不帶，心跳照跑。佔位的編號不是專案。
-- 規則：對話主人就是專案主人、而且還擁有這個靈魂才帶；每個脈衝重讀。
+- 說明：對話主人看得到那個專案、也還能用這個靈魂才帶；重新觸發時專案看按的那個人；對話沒有主人、
+  主人不在或停權、讀不到都不帶，心跳照跑。佔位的編號不是專案。
+- 規則：對話主人就是專案主人、而且擁有這個靈魂才帶；重新觸發要他本人按的；每個脈衝重讀。
 - 要核對的人不寫進 ctx（檔案工具照舊）；沒人在場那句換掉，指令照舊不算有人在場。
 全部離線：SQLite 與專案資料夾只在測試沙盒，模型是假的。
 """
@@ -14,11 +14,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from fastapi import BackgroundTasks
 from src.middleware.layers import context as context_layer
 from src.models.context import PipelineContext
+from src.models.identity import AgentIdentity
 from src.routers import heartbeat as hb
 from src.services import continuity_service
 from src.services import project_rules_context as rules_module
+from src.services.after_turn import after_turn
 from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
@@ -27,10 +30,10 @@ from src.utils.presence import commands_attended
 from src.utils.time_utils import get_current_epoch
 
 from tests.support.project_places import MAIN, folders_json
-from tests.support.session_scope import HUMAN, A, seed
+from tests.support.session_scope import ADMIN, HUMAN, A, seed
 from tests.support.session_scope import scope_db as scope_db
 from tests.unit.test_heartbeat_session_scope_security import heartbeat_gates as heartbeat_gates
-from tests.unit.test_heartbeat_session_scope_security import pulse_dependencies, text_body
+from tests.unit.test_heartbeat_session_scope_security import pulse_dependencies, request, text_body
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -164,13 +167,18 @@ async def test_a_project_on_the_computer_says_so(
 # --- 誰的對話才帶 -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("change", ["no_owner", "owner_gone", "suspended", "placeholder", "none"])
+@pytest.mark.parametrize(
+    "change", ["no_owner", "owner_gone", "suspended", "soul_moved", "placeholder", "none"]
+)
 async def test_a_conversation_without_an_owner_or_a_project_gets_nothing(
     monkeypatch: pytest.MonkeyPatch, folder: Path, scope_db: Any, change: str
 ) -> None:
+    """靈魂換給別人之後也一樣：前主人的專案名稱與位置不給現在屬於別人的靈魂."""
     await seed(project_id="p1")
     if change == "suspended":
         scope_db.users[0].status = "suspended"
+    elif change == "soul_moved":
+        scope_db.users[0].owned_agents = ["ScopeB"]
     else:
         placeholder = async_db.PLACEHOLDER_PROJECT_ID
         await _set_session(**{
@@ -196,20 +204,23 @@ async def test_a_project_of_somebody_else_is_not_described(
     assert continuity_service.HEARTBEAT_SCOPE_SOUL in last
 
 
-@pytest.mark.parametrize("case", ["admins_conversation", "soul_moved", "no_project_owner"])
+@pytest.mark.parametrize(
+    "case", ["admins_conversation", "admins_project_only", "no_project_owner"]
+)
 async def test_the_rules_need_the_same_person_everywhere(
     monkeypatch: pytest.MonkeyPatch, folder: Path, scope_db: Any, case: str
 ) -> None:
-    """說明看得到，規則不一定：管理員的對話、換了主人的靈魂、沒有主人的專案都不帶規則."""
+    """說明看得到，規則不一定：管理員用別人的專案或別人的靈魂、沒有主人的專案都不帶規則."""
     project_id, user = "p1", scope_db.users[0]
-    if case == "admins_conversation":
-        user = scope_db.users[1]
-        user.role = "admin"
-    elif case == "soul_moved":
-        user.owned_agents = ["ScopeB"]
-    else:
+    if case == "no_project_owner":
         project_id = "nobodys"
         await _project(project_id, None, str(folder))
+    else:
+        user = scope_db.users[1]
+        user.role = "admin"
+    if case == "admins_project_only":
+        project_id = "admins"
+        await _project(project_id, user.id, str(folder))
     await seed(project_id=project_id)
     await _set_session(owner_user_id=user.id)
     ctx = _ctx()
@@ -228,6 +239,39 @@ async def test_a_retrigger_looks_at_the_person_who_pressed(
     ctx = _ctx(session_project_requester=pressed_by, **{hb.RERUN_SESSION: "chat"})
     system, _last = await _pulse(monkeypatch, ctx)
     assert ("Name of p1" in system) is shown
+
+
+async def _pressed(monkeypatch: pytest.MonkeyPatch, person: AgentIdentity) -> PipelineContext:
+    """真的 ``/retrigger`` 替按的那個人組出來的 ctx."""
+    loop = AsyncMock()
+    monkeypatch.setattr(hb, "_process_heartbeat_loop", loop)
+    http, tasks = request(), BackgroundTasks()
+    http.state.human_principal_id = person.agent_id
+    again = hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat")
+    result = await hb.retrigger_heartbeat(again, http, tasks, person)
+    assert result["status"] == "accepted"
+    await tasks()
+    after_turn.reload_all()
+    return loop.await_args.args[3]
+
+
+@pytest.mark.parametrize("case", ["the_owner", "an_admin", "an_admin_who_owns_it_all"])
+async def test_a_retrigger_brings_the_rules_only_when_their_owner_pressed(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, scope_db: Any, case: str
+) -> None:
+    """管理員按別人的對話：說明照帶，不帶那個人寫的規則，和他在聊天裡用那個專案一樣（ADR-0363）."""
+    await seed(project_id="p1")
+    person = ADMIN if case == "an_admin" else HUMAN
+    if case == "an_admin_who_owns_it_all":
+        scope_db.users[0].role = "admin"
+        person = AgentIdentity.for_role(
+            HUMAN.agent_id, "admin", is_human=True, owned_agents=HUMAN.owned_agents
+        )
+    ctx = await _pressed(monkeypatch, person)
+    system, _last = await _pulse(monkeypatch, ctx)
+    assert "Name of p1" in system
+    assert ("ROOT-RULES-1" in system) is (case != "an_admin")
+    assert ctx["project_rules_allowed"] is (case != "an_admin")
 
 
 async def test_a_retrigger_of_a_conversation_without_an_owner_gets_nothing(

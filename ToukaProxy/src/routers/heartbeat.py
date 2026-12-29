@@ -487,7 +487,7 @@ def _wait_for_the_rest(
 
     async def start(claim: Claim) -> None:
         try:
-            _check_owner(identity, get_auth_service())
+            now_as, _since = _check_owner(identity, get_auth_service())  # 角色可能換過
             scopes = {soul_scope(identity)}
             if person := ctx.get(RUNS_FOR_KEY):
                 scopes.add(user_scope(person))
@@ -504,7 +504,7 @@ def _wait_for_the_rest(
             return
         ctx[STOP_BASELINE_KEY] = claim.stops
         await _process_heartbeat_loop(
-            session_id, identity, model_override, ctx, run.total, pulse_slots, run.t0, "",
+            session_id, now_as, model_override, ctx, run.total, pulse_slots, run.t0, "",
             run.home, not_disturbed_since=since, claim=claim, run=run,
         )
 
@@ -556,16 +556,16 @@ def _refuse_unrunnable(
 async def _project_for_pulse(
     ctx: PipelineContext, session: dict[str, Any], identity: AgentIdentity
 ) -> str:
-    """這段對話綁的專案：對話主人（重新觸發時是按的那個人）看得到才帶；沒有主人不帶.
+    """這段對話綁的專案：對話主人還能用這個靈魂，他（重新觸發時是按的那個人）又看得到才帶.
 
-    專案的 AGENTS.md 只在對話主人就是專案主人、而且還擁有這個靈魂時帶。要核對的人只在這裡用，
-    不寫進這一輪的 ctx：檔案工具照舊。
+    專案的 AGENTS.md 只在對話主人就是專案主人、擁有這個靈魂，重新觸發也是他按的時候帶。要核對
+    的人只在這裡用，不寫進這一輪的 ctx：檔案工具照舊。
     """
     users = get_auth_service().get_all_users()
     owner = next(
         (u for u in users if u.id == session.get("owner_user_id") and u.is_active), None
     )
-    if owner is None:
+    if owner is None or not resource_manager.is_owner(identity, _human_identity(owner)):
         return ""
     asked_by = (
         ctx.session_project_requester
@@ -577,9 +577,10 @@ async def _project_for_pulse(
     )
     if project_id is None:
         return ""
+    project_owner = await session_service.get_project_owner(project_id)
     ctx["project_rules_allowed"] = (
         identity.agent_id in owner.owned_agents
-        and owner.id == await session_service.get_project_owner(project_id)
+        and project_owner == owner.id == ctx.get(RUNS_FOR_KEY, owner.id)  # 只有重新觸發會寫這格
     )
     return await project_block(project_id, ctx)
 

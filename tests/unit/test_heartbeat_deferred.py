@@ -295,6 +295,29 @@ async def test_a_reply_without_text_is_saved_by_the_screen_first(
     assert len(await wakings()) == 1
 
 
+@pytest.mark.parametrize("ending", ["no text", "failed"])
+async def test_an_incognito_reply_never_holds_the_heartbeat(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, ending: str
+) -> None:
+    """無痕的畫面不會再存：同一段對話有心跳在等時，它結束也不登記等待."""
+    held, buffer = await web_turn_in_the_home(monkeypatch, words=(), incognito=True)
+    held.after = []
+    if ending == "failed":
+        held.fail = RuntimeError("synthetic")
+    pulse_dependencies(monkeypatch, text_body)
+    register = Mock(side_effect=closing_saves.register)
+    monkeypatch.setattr(closing_saves, "register", register)
+    with stream_buffer_service.pending_request("chat", HUMAN):  # 別的分頁那一輪：心跳在等它
+        await _put_off()
+        held.gate.set()
+        await until(lambda: terminal_of(buffer, "chat") is not None)
+        saved = terminal_of(buffer, "chat")["persistence"]
+        assert saved == {"status": "skipped", "reason": "incognito"}
+        assert after_turn.counts() == 1
+    register.assert_not_called()
+    await until(lambda: quiet_run.finished.called)
+
+
 class _Sent:
     """網頁送出的一則（只有共同入口會看的欄位）."""
 
@@ -849,14 +872,17 @@ async def test_a_retrigger_holds_the_conversation_at_once(monkeypatch: pytest.Mo
 
 
 class Again(Person):
-    """按了重新觸發的那次：每個脈衝記下審查員會看到的原意."""
+    """每個脈衝記下審查員會看到的原意，與那一刻的角色（送模型用的、工具層讀的）."""
 
     def __init__(self, patch: pytest.MonkeyPatch, *at: int) -> None:
         super().__init__(patch, *at)
         self.intents: list[tuple[str, ...]] = []
+        self.roles: list[tuple[str | None, str | None]] = []
 
     async def body(self) -> AsyncIterator[str]:
-        self.intents.append(self.dispatch.call_args.kwargs["context"]["user_intent"].messages)
+        sent = self.dispatch.call_args.kwargs
+        self.intents.append(sent["context"]["user_intent"].messages)
+        self.roles.append((sent["identity"].agent_role, sent["context"]["identity"].agent_role))
         async for frame in super().body():
             yield frame
 
@@ -897,6 +923,33 @@ async def test_a_schedule_keeps_its_own_intent_for_the_rest(
     person.leaves()
     await until(lambda: quiet_run.finished.called)
     assert person.intents == [("wake",)] * 3
+
+
+@pytest.mark.parametrize("way", ["delayed", "the rest", "the rest of a retrigger"])
+async def test_a_role_lowered_while_waiting_counts_from_there(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, way: str
+) -> None:
+    """等的時候角色被調低（還能被叫醒）：之後每個脈衝都用新的，工具清單與執行前的檢查才照它."""
+    person = Again(monkeypatch, *([] if way == "delayed" else [1, 2]))
+    if way == "delayed":
+        await seed()
+        person.talking = stream_buffer_service.pending_request("chat", HUMAN)
+        person.talking.__enter__()
+        await _put_off(pulse_count=3)
+    elif way == "the rest":
+        await _three_pulses()
+    else:
+        await person.pressed(3)
+    lowered = AgentIdentity.for_role(A.agent_id, "Base")
+    monkeypatch.setattr(hb.identity_service, "get_identity", lambda _: lowered)
+    before = person.pulses
+    person.leaves()
+    if before:  # 第二次讓人先之後也一樣
+        await until(lambda: person.pulses == 2 and after_turn.counts() == 1)
+        person.leaves()
+    await until(lambda: quiet_run.finished.called)
+    assert person.roles == [("Owner", "Owner")] * before + [("Base", "Base")] * (3 - before)
+    assert finished(quiet_run) == [("completed", 3, 3)]
 
 
 async def test_the_rest_stops_when_the_one_who_pressed_signed_out_everywhere(
