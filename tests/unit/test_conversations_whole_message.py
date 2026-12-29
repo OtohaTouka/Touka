@@ -965,6 +965,14 @@ class TestFindingIt:
         shown = await search(query="看完了")
         success(shown, 1)
         assert "這串字在下面" not in shown
+        # 這一頁放不下的也算列過，往後翻就看得到
+        for n in range(2):
+            await conversation_db.ui(f"more{n}", "", messages=_tree(both, ANSWER))
+            await _record("a1", "step", "read", session=f"more{n}", args={}, result="看完了")
+        for words in ("budget 47000", "看完了"):
+            shown = await search(query=words, page_size=1)
+            success(shown, 3)
+            assert "這串字在下面" not in shown, words
 
     async def test_steps_are_read_newest_first_without_sorting_them_all(
         self, conversation_db: ConversationDB
@@ -1148,6 +1156,10 @@ class TestFindingIt:
         shown = await search(query="sakura")
         assert "（圖片：sakura.png）" in shown and "圖片的內容這裡讀不到" in shown
         assert "message_ref" not in await search(query="AAAABBBB")
+        if archived:  # 圖片可能有好幾 MB：不從舊對話庫拿出來
+            store = conversation_db.manager.get_legacy_sync_service().get_store(A)
+            ((_, note),) = store.search_metadata(lambda at: True, "%sakura%", "%sakura%")
+            assert note["attachment"] == {"type": "image", "name": "sakura.png"}
 
     @pytest.mark.parametrize("archived", [False, True])
     async def test_a_masked_key_answers_like_words_that_are_not_there(
@@ -1323,14 +1335,18 @@ class TestFindingIt:
         ):  # fmt: skip
             assert ("message_ref=" in await search(query="walrus", **extra)) is found, extra
 
+    @pytest.mark.parametrize(
+        ("batch", "many", "seen"), [(2, 8, [2, 2, 4, 4, 6]), (200, 70, [70] * 5)]
+    )
     async def test_others_can_save_while_it_is_still_looking(
-        self, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+        self, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch,
+        batch: int, many: int, seen: list[int],
+    ) -> None:  # fmt: skip
         """對話資料庫讀著的時候別人的對話存不進去：看完一批就放開，打開對話時也沒占著."""
         nodes = [_node("a0", None, "好")]
-        nodes += [_node(f"a{n}", f"a{n - 1}", "好") for n in range(1, 8)]
+        nodes += [_node(f"a{n}", f"a{n - 1}", "好") for n in range(1, many)]
         await conversation_db.ui("chat", "", messages=_tree(*nodes))
-        for n in range(8):
+        for n in range(many):
             await _record(f"a{n}", "step", "read", call="c", args={}, result=f"lynx {n}")
         looked: list[int] = []
         saved: list[int] = []
@@ -1346,14 +1362,14 @@ class TestFindingIt:
             saved.append(len(looked))
             return real(*one)
 
-        monkeypatch.setattr(turn_records_db, "_BATCH", 2)
+        monkeypatch.setattr(turn_records_db, "_BATCH", batch)
         monkeypatch.setattr(
             conversation_beside, "own_words", lambda step: looked.append(1) or own(step)
         )
         monkeypatch.setattr(conversation_beside, "recorded", recorded)
         shown = _further(await search(query="lynx", source="ui"))
-        assert re.findall(r"lynx (\d)", shown) == ["7", "6", "5", "4", "3"]
-        assert saved == [2, 2, 4, 4, 6]
+        newest = [str(n) for n in range(many - 1, many - 6, -1)]
+        assert re.findall(r"lynx (\d+)", shown) == newest and saved == seen
 
     async def test_time_also_counts_opening_the_talks(
         self, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch
@@ -1421,6 +1437,10 @@ class TestFindingIt:
         await conversation_db.ui("chat", "", messages=_tree(ASK, ANSWER))
         await _keep(conversation_db, ASK, archived=True)
         assert (await search(query="budget 47000")).count("message_ref=") == 1
+        # 後來改過文字、又存了一次的：舊對話庫另外記成一個版本，還是同一則
+        await _keep(conversation_db, {**ASK, "content": "改過的"}, archived=True)
+        shown = await search(query="budget 47000", source="legacy")
+        assert "這串字在下面 1 則" in shown and shown.count("message_ref=") == 1
 
     async def test_only_the_file_that_can_be_read_is_found(
         self, conversation_db: ConversationDB
@@ -1428,8 +1448,11 @@ class TestFindingIt:
         """重新回答之前改過的檔：讀的時候只給最後一次的，找的時候也一樣."""
         await conversation_db.ui("chat", "", messages=_tree(_node("u1", None, "看")))
         await _record("u1", "file", text="第一版 walrus")
+        await _record("u1", "step", "read", call="c1", args={}, result="otter")
         await _record("u1", "file", text="第二版 seal")
+        await _record("u1", "step", "read", call="c2", args={}, result="別的")
         assert "message_ref" not in await search(query="walrus")
+        assert "（工具：read）" in _further(await search(query="otter"))  # 只有檔案這樣算
         assert "第二版 seal" in _further(await search(query="seal"))
 
     async def test_a_step_past_midnight_is_found_when_its_message_is_not_listed(
@@ -1453,8 +1476,9 @@ class TestFindingIt:
 
     @pytest.mark.parametrize(
         ("before", "words"),
-        [("頭" * 400, "zebra"), ("İ" * 400, "ZEBRA"), ("café " + "x" * 400, "CAFÉ")],
-        ids=["plain", "grows", "accent"],
+        [("頭" * 400, "zebra"), ("İ" * 400, "ZEBRA"), ("café " + "x" * 400, "CAFÉ"),
+         ("abc " + "頭" * 400, "C++ (A|B)")],
+        ids=["plain", "grows", "accent", "marks"],
     )
     async def test_it_shows_the_words_around_what_was_found(
         self, conversation_db: ConversationDB, before: str, words: str
@@ -1490,7 +1514,7 @@ class TestFindingIt:
         self, conversation_db: ConversationDB, asked: str
     ) -> None:
         """只有一個詞、但帶著引號或標點：整句沒有，去掉標點就有."""
-        await conversation_db.ui("chat", "京都的天氣，還有 zebra")
+        await conversation_db.ui("chat", "京都的天氣，還有 Zebra")
         await conversation_db.ui("two", "別的")
         shown = _apart(await search(query=asked))
         assert "京都的天氣" in shown and "別的" not in shown
@@ -1512,6 +1536,13 @@ class TestFindingIt:
         assert "（附上的檔）" in shown
         shown = _further(await search(query="giraffe"))
         assert "（附上的檔）" in shown and "api03" not in shown
+        # 搬進舊對話庫之後，那一句自己就列得出來（文字照舊不遮），夾的檔不必再列
+        whole = [{**one, "archived_whole": True} for one in (old, _node("u3", None, "giraffe"))]
+        gone = {"id": "gone~branches", "title": "t", "messages": whole, "agent_id": A.agent_id}
+        _archive(A, [{**gone, "exported_at": DAY}], "x.json")
+        shown = await search(query="giraffe", source="legacy", page_size=1)
+        success(shown, 2)
+        assert "這串字在下面" not in shown
 
     async def test_old_rows_without_a_time_are_looked_at_too(
         self, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch
