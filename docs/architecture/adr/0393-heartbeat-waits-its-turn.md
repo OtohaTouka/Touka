@@ -3,9 +3,9 @@
 - 狀態：✅ 已實作（第一個 PR：心跳帶專案資訊、忙時等這一輪收尾再跑、重新觸發跑剩下的次數；心跳跑到一半你說話時先接你的，是下一個 PR）
 - 日期：2026-12-29
 - 決策者：維護者（2026-12-22 核准做的事與條件；規則給誰照「對話主人就是專案主人，而且擁有這個靈魂」）
-- 相關：[ADR-0276](0276-heartbeat-session-scope.md)（心跳寫進哪段對話）、[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md)（重置、清除、刪除時不跑）、[ADR-0307](0307-home-handover-work.md)（同一個「忙不忙」）、[ADR-0335](0335-dev-channel.md)（有沒有工作在跑）、[ADR-0366](0366-presence-lapse.md)（在不在場，判斷不變）、[ADR-0377](0377-soul-is-not-an-administrator.md)（專案是誰的）、[ADR-0378](0378-project-folder-on-the-users-computer.md)（資料夾在你電腦上的專案）
+- 相關：[ADR-0276](0276-heartbeat-session-scope.md)（心跳寫進哪段對話）、[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md)（重置、清除、刪除時不跑）、[ADR-0307](0307-home-handover-work.md)（同一個「忙不忙」）、[ADR-0335](0335-dev-channel.md)（有沒有工作在跑）、[ADR-0366](0366-presence-lapse.md)（在不在場，判斷不變）、[ADR-0377](0377-soul-is-not-an-administrator.md)（專案是誰的）、[ADR-0378](0378-project-folder-on-the-users-computer.md)（資料夾在你電腦上的專案）、[ADR-0389](0389-skill-files-and-scripts.md)（技能帶的檔這一輪打不打得開）
 - 修訂：[ADR-0372](0372-turn-limits-and-spend-cap.md)（決定 8：忙時從略過改成等；三條「排進 D1」的已知限制）、[ADR-0323](0323-group-heartbeat-home-tool-results.md)（決定 8：心跳帶專案）、[ADR-0363](0363-soul-basic-tools.md)（決定 45：專案規則也給符合條件的心跳）、[ADR-0364](0364-turn-checkpoints.md)（心跳標記多記做到第幾個，重新觸發跑剩下的）、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（綁著靈魂的對話都等畫面存完，由畫面自己存的那一輪也等）、[ADR-0292](0292-hooks.md)（決定 14：被 hook 擋下的那一則拿掉之後，在等的心跳才開跑）
-- 影響範圍：Proxy 新 `services/after_turn.py`；`routers/heartbeat.py`（叫醒、迴圈、重新觸發）、`services/`（`stream_buffer_service`、`dispatcher`、`chat_trim_wait`、`reply_in_flight`、`proxy_service`、`destructive_ops.conversations_with_heartbeats`、`home_handover.conversation_busy`、`autonomy.mark_pulse_done`、`continuity_service`、`continuity_events`、`active_work`）、`middleware/layers/context.project_block`、`routers/ui_sessions.py`（停止、刪對話）、`models/dev_channel.py`（`ActiveWork.waiting`）、`main.py`
+- 影響範圍：Proxy 新 `services/after_turn.py`；`routers/heartbeat.py`（叫醒、迴圈、重新觸發）、`services/`（`stream_buffer_service`、`dispatcher`、`chat_trim_wait`、`reply_in_flight`、`proxy_service`、`destructive_ops.conversations_with_heartbeats`、`home_handover.conversation_busy`、`autonomy.mark_pulse_done`、`continuity_service`、`continuity_events`、`active_work`、`command_place.files_place`）、`middleware/layers/context.project_block`、`routers/ui_sessions.py`（停止、刪對話）、`models/dev_channel.py`（`ActiveWork.waiting`）、`main.py`
 
 ## 背景
 
@@ -61,6 +61,8 @@
 - 等的時候在排程頁停用、刪除或改了模式，在等的那一次仍照原來的設定跑（定時的最多等 1 小時）：喚醒請求裡沒有排程編號，Touka 認不出是哪一筆。要它不跑，在那段對話按停止。
 - 只跑一次的排程在等的時候按了停止，這次就沒了；心跳紀錄看得到 `stopped`。
 - 剩下超過 5 個脈衝時，重新觸發只跑 5 個。
+- 刪掉對話或重置靈魂之後，「上次沒做完的事」裡那一筆還會列著，重開 Touka 才不見。對話已經不在時，按了會說找不到。靈魂自己醒來用的那一段編號固定，之後又醒來過的話，按「重新觸發」會在清空後的那一段把剩下的幾個跑完；不按就不會跑。
+- 刪靈魂自己醒來用的那一段、連靈魂那份也刪（[ADR-0390](0390-delete-the-souls-copy-too.md)），而正在刪的那一下剛好輪到在等的心跳：側欄會再出現那一段，裡面只有一則排程的提示，心跳沒有跑。刪掉的內容沒有回來；再刪一次就好。一般的對話不會。
 - **回覆還沒寫完時排隊的下一句，如果同時有心跳在等，會送不出去，要重新輸入**：前一則一存好，心跳就先開跑。由緊接著的下一個 PR 處理，兩個一起進 `dev`。
 - 心跳跑到一半你說話，由版本比對擋下其中一個；擋下的是心跳時，它那個脈衝已經寫的會留著、晚點接回（ADR-0364），剩下的脈衝不再跑。同一個 PR 改成先接你的。你剛按送出、伺服器還沒收到的那一瞬間心跳開跑時也一樣。
 - 決定 3 的補登記只在那一輪結束時已經有心跳在等才做。那之後、畫面還沒存好的一兩秒內剛好有新的心跳到，它會直接開跑，畫面那一次可能存不進去（那一則由後端晚點補，ADR-0364）；按停止之後也一樣。心跳正在跑（不是在等）時，你那一輪以畫面自己存的方式結束也一樣。
