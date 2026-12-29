@@ -157,7 +157,7 @@ describe('MessageItem', () => {
   });
 
   it('最新一則回覆上方顯示還在跑的子代理；其他回覆不顯示（chat-readability A2 PR B）', () => {
-    const rows = [{ call_id: 'c1', session_id: 's1', label: 'look-1', goal_preview: null, started_at: 1 }];
+    const rows = [{ call_id: 'c1', session_id: 's1', label: 'look-1', goal_preview: null, started_at: 1, waiting: false }];
     const msg = mockHistory.messages['2'] as any;
     const { rerender } = render(
       <RunningSubagentsContext.Provider value={rows}>
