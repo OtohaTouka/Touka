@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { useAgentDataReset, type AgentResetOutcome, type ResettableAgent } from "@/hooks/useAgentDataReset";
 import type { AgentResetResponse, LastResetStatus } from "@/lib/types";
+import { AgentResetOldConversationsOption, AgentResetOldConversationsResult } from "./AgentResetOldConversations";
 import { AgentResetScrubOption, NO_SCRUB, type ScrubChoice } from "./AgentResetScrubOption";
 import { AgentResetScrubResult, outOfScopeCount } from "./AgentResetScrubResult";
 import { BackupRetentionNotice } from "@/components/common/BackupRetentionNotice";
@@ -43,7 +44,8 @@ function noticeVariant(scrub: AgentResetResponse["scrub"]): "reset" | "reset_scr
 /**
  * ADR-0113：Per-Agent 資料重置卡（admin only）。清除單一代理人累積的執行期資料
  * （對話/記憶/統計/任務/產出），**保留身分**（靈魂/系統提示）。打字確認 + 密碼重輸。
- * 可選「一併清除備份裡的記憶」（預設不勾、要第二段確認）；結果一律依回應裡的 scrub 判斷。
+ * 可選「一併清除備份裡的記憶」（預設不勾、要第二段確認）與「連舊對話也清掉」（預設不勾）；
+ * 結果一律依回應判斷，不看自己送了什麼。
  */
 export function AgentDataResetCard() {
     const { t } = useTranslation();
@@ -52,6 +54,7 @@ export function AgentDataResetCard() {
     const [typed, setTyped] = useState("");
     const [password, setPassword] = useState("");
     const [scrub, setScrub] = useState<ScrubChoice>(NO_SCRUB);
+    const [clearOld, setClearOld] = useState(false);
     const [view, setView] = useState<ResetView | null>(null);
 
     const openFor = (agent: ResettableAgent) => {
@@ -59,6 +62,7 @@ export function AgentDataResetCard() {
         setTyped("");
         setPassword("");
         setScrub(NO_SCRUB);
+        setClearOld(false);
         setView(null);
     };
 
@@ -110,6 +114,7 @@ export function AgentDataResetCard() {
             current_password: password,
             scrub_backups: scrubRequested,
             scrub_acknowledged: scrubRequested && scrub.acknowledged,
+            clear_old_conversations: clearOld,
         });
         if (outcome.kind === "unknown") {
             setView({ kind: "unknown" });
@@ -203,6 +208,7 @@ export function AgentDataResetCard() {
                 <p className="text-muted-foreground">
                     {t("settings.agent_reset.preserved_line", { items: (report.retained ?? []).map((r) => r.name).join(", ") })}
                 </p>
+                <AgentResetOldConversationsResult stores={report.stores} />
                 {scrubRequested &&
                     (report.scrub?.requested ? (
                         <AgentResetScrubResult report={report.scrub} />
@@ -262,7 +268,7 @@ export function AgentDataResetCard() {
 
             {/* 重置確認（打字確認 + 密碼重輸）*/}
             <Dialog open={!!target} onOpenChange={(o) => { if (!o) close(); }}>
-                <DialogContent className="max-w-md">
+                <DialogContent className="max-h-full w-11/12 max-w-md overflow-y-auto p-1">
                     <DialogTitle className="flex items-center gap-2 text-base font-black text-status-error">
                         <ShieldAlert className="w-5 h-5" />
                         {t(view ? "settings.agent_reset.result_title" : "settings.agent_reset.confirm_title", {
@@ -281,15 +287,18 @@ export function AgentDataResetCard() {
                                     <p className="text-muted-foreground">
                                         {t(scrub.checked ? "settings.agent_reset.scrub.wipe_list" : "settings.agent_reset.wipe_list")}
                                     </p>
+                                    {clearOld && <p className="mt-1 text-foreground">{t("settings.agent_reset.old_conversations.wipe_line")}</p>}
                                 </div>
                                 <div className="rounded-xl border border-status-success/30 bg-status-success/5 p-2">
                                     <p className="font-black text-status-success">{t("settings.agent_reset.keep_label")}</p>
                                     <p className="text-muted-foreground">
                                         {t(scrub.checked ? "settings.agent_reset.scrub.keep_list" : "settings.agent_reset.keep_list")}
                                     </p>
+                                    {!clearOld && <p className="mt-1 text-foreground">{t("settings.agent_reset.old_conversations.keep_line")}</p>}
                                 </div>
                             </div>
                             <BackupRetentionNotice variant="reset" agentId={target?.id ?? ""} />
+                            <AgentResetOldConversationsOption checked={clearOld} onChange={setClearOld} disabled={busy} />
                             <AgentResetScrubOption value={scrub} onChange={setScrub} disabled={busy} />
                             <label className="mt-2 block text-xs font-bold text-foreground">
                                 {t("settings.agent_reset.type_to_confirm", { id: target?.id ?? "" })}
