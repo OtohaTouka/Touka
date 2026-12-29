@@ -7,7 +7,7 @@
 採三層 Progressive Disclosure：
   第 1 層 metadata：常駐 (frontmatter)，list/schema 用
   第 2 層 body：觸發時讀取 (get_skill / apply_skills_to_request)
-  第 3 層 resources：按需讀取 (get_skill_resource)；清單由 skill_files 告訴靈魂 (ADR-0387)
+  第 3 層 resources：按需讀取 (get_skill_resource)；清單由 skill_files 告訴靈魂 (ADR-0389)
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ MAX_SKILL_DOWNLOAD_BYTES = 20 * 1024 * 1024  # 20 MiB
 MAX_CATALOG_FILES = 50
 MAX_CATALOG_TOTAL_BYTES = 50 * 1024 * 1024  # 50 MiB（鏡像 archive 解壓上限）
 RAW_GITHUB_BASE = "https://raw.githubusercontent.com"
-# 告訴靈魂的附檔清單（ADR-0387）：最多列幾個、最多走訪幾項、走幾層
+# 告訴靈魂的附檔清單（ADR-0389）：最多列幾個、最多走訪幾項、走幾層
 MAX_FILES_SHOWN = 50
 MAX_FILES_WALKED = 500
 _FILES_DEPTH = 8
@@ -423,7 +423,7 @@ class SkillService:
             return None
 
     def list_skill_files(self, skill_ids: Iterable[str]) -> dict[str, SkillFiles]:
-        """這些技能帶的檔案 (第 3 層，ADR-0387)；會走訪磁碟，要在別的執行緒叫。
+        """這些技能帶的檔案 (第 3 層，ADR-0389)；會走訪磁碟，要在別的執行緒叫。
 
         名稱不合規、只差大小寫、不存在，或技能資料夾本身是連結的不回：說得出位置就等於叫靈魂去看。
         """

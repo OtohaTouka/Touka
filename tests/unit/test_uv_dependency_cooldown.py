@@ -1,6 +1,6 @@
 """依賴冷卻期（ADR-0299、禁令 69）：uv、npm、Dependabot 的數字要一致。
 
-Touka 自己的依賴寫在五個地方，靈魂自己裝的套件由映像裡的三個設定檔給預設值（ADR-0386）。
+Touka 自己的依賴寫在五個地方，靈魂自己裝的套件由映像裡的三個設定檔給預設值（ADR-0388）。
 工具各讀各的，這裡釘住八處不會分岔。映像裡那三個真的讀得到，由 ``tests/docker/executor_check.py``
 在 CI 的執行器裡驗。
 緊急放行的規定見 ``docs/rules/deploy.md`` 禁令 69：
@@ -42,7 +42,7 @@ def _image_settings() -> dict[str, str]:
 
 
 def test_the_image_sets_the_same_default_for_what_souls_install() -> None:
-    """指令的環境變數會濾掉，所以寫成檔案；npm 用內建檔，全域檔會跟著 prefix 搬家（ADR-0386）."""
+    """指令的環境變數會濾掉，所以寫成檔案；npm 用內建檔，全域檔會跟著 prefix 搬家（ADR-0388）."""
     settings = _image_settings()
     npm = "/usr/local/lib/node_modules/npm/npmrc"
     assert set(settings) == {"/etc/uv/uv.toml", npm, "/etc/pip.conf"}

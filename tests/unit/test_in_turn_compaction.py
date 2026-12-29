@@ -240,7 +240,7 @@ async def test_below_the_line_nothing_is_summarized(monkeypatch: pytest.MonkeyPa
 
 
 async def test_a_summary_lets_an_opened_skill_be_read_again(monkeypatch: pytest.MonkeyPatch):
-    """用工具結果給的說明被摘要換掉了，再開一次要再給；系統提示裡的還在，不再給（ADR-0387）."""
+    """用工具結果給的說明被摘要換掉了，再開一次要再給；系統提示裡的還在，不再給（ADR-0389）."""
     turn = TurnSkills("executor", ("ticked",))
     assert turn.first_time("opened")
     upstream = FakeUpstream([*_reads(100, 100, 100, 100, FULL), _done(1_000)])

@@ -5,7 +5,7 @@ import { modelCalls, resetRecorders, writeSkillFile } from "./lib/control";
 import { approveButton } from "./lib/hook_checks";
 import { clickChatInList, loginInBrowser, reloadAndSettle, sendMessage, shot } from "./lib/ui";
 
-// 技能找得到、開了就能用（ADR-0387）：靈魂開一個帶附檔的技能，同一輪就拿到說明、位置與清單，照那個位置
+// 技能找得到、開了就能用（ADR-0389）：靈魂開一個帶附檔的技能，同一輪就拿到說明、位置與清單，照那個位置
 // 讀得到參考檔；下一輪起說明和清單在系統提示裡，各只有一份。沙盒沒有執行器，所以這裡看的是「和 Touka
 // 同一台」的說法；隔離裡讀得到、改不了由 tests/docker/executor_check.py 驗。
 

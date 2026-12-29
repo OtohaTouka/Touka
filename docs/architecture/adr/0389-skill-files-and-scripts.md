@@ -1,9 +1,9 @@
-# ADR-0387：技能帶的檔找得到、開了就能用；要不要核准照舊
+# ADR-0389：技能帶的檔找得到、開了就能用；要不要核准照舊
 
 - 狀態：🟡 部分實作（三個 PR 共用這一份。**目前只做到第一個：告訴靈魂附檔的位置與清單、當輪就給說明**；第二、三個還沒做）
 - 日期：2026-12-29
 - 決策者：維護者（核准第三批計畫的技能部分：技能資料夾留在原本的位置，底線不搬、不放寬；審過的技能跑腳本不用每次按，另外開一個例外）
-- 相關：[ADR-0386](0386-programs-for-souls-commands.md)（靈魂的指令有哪些程式；同一輪的判斷共用）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊，說法要對上實際）、[ADR-0363](0363-soul-basic-tools.md)（每一輪重新建立的狀態）、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)（技能目錄），決策都不變；[ADR-0332](0332-dedicated-project-space.md)（專用空間的專案只在執行器跑）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（同一輪工具清單不變，已補記）
+- 相關：[ADR-0388](0388-programs-for-souls-commands.md)（靈魂的指令有哪些程式；同一輪的判斷共用）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊，說法要對上實際）、[ADR-0363](0363-soul-basic-tools.md)（每一輪重新建立的狀態）、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)（技能目錄），決策都不變；[ADR-0332](0332-dedicated-project-space.md)（專用空間的專案只在執行器跑）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（同一輪工具清單不變，已補記）
 - 修訂：[ADR-0066](0066-skill-system-anthropic-standard-migration.md)（第 3 層的檔告訴靈魂在哪；`activate_skill` 當輪就給說明）、[ADR-0148](0148-skill-advertising-rbac-and-install-approval.md)（能用的技能多了附檔清單，授權判斷不變）、[ADR-0368](0368-in-turn-tool-result-clearing.md)、[ADR-0369](0369-in-turn-compaction.md)（技能說明不清；換成摘要後可以再拿一次）
 - 影響範圍：Proxy 新 `services/skill_files.py`、`services/command_place.py`；`services/skill_service.py`、`services/resource_manager.py`（`tree_entries`）、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/context_room.py`、`middleware/layers/context.py`、`middleware/layers/tool.py`、`handlers/react_core.py`、`tools/builtin/system.py`、`tools/builtin/schemas.py`、`tools/subagent_tools.py`；Chat `ContextMeter.tsx`（用量表的名稱）；`tests/docker/executor_check.py`
 
@@ -30,7 +30,7 @@
 ## 決定（第一個 PR）
 
 1. **多一個區塊 `<skill_files>`**：這段對話開著的技能，每個寫資料夾的位置與附檔清單。放在 `<execution_environment>` 後面，歸「不變」那一組。**一個附檔都沒有的技能什麼都不加**，全部都沒有時整段不出現，系統提示和以前一樣。
-2. **照這一輪真的狀況說**，判斷只有一處（`command_place`，ADR-0386 的那段也用它）：
+2. **照這一輪真的狀況說**，判斷只有一處（`command_place`，ADR-0388 的那段也用它）：
 
    | 這一輪 | 靈魂讀到的 |
    |---|---|
@@ -65,10 +65,10 @@
 - 開很多個技能時，每個最多 50 行的清單會加起來，沒有合計的上限（技能說明本來也沒有）。
 - **開技能拿到的說明會出現在畫面的工具步驟裡，也存進對話**（每步最多 2,000 字，和其他工具的結果一樣），用這個靈魂的人看得到，原生安裝時也看得到主機上的位置。技能裡不要寫金鑰。
 - 當輪給的說明不清，一輪開三個很長的技能大約 11 萬 7 千字，讀得比較少的模型會比較早整理。
-- 心跳不看專案在哪裡：對話的專案在使用者電腦上，或在專用空間而沒人在場時，開技能會拿到打不開的位置；指令照舊被拒絕並說明原因（ADR-0386 那一段也一樣）。心跳的提示裡照舊沒有技能說明，每個脈衝要再開一次才拿得到。
+- 心跳不看專案在哪裡：對話的專案在使用者電腦上，或在專用空間而沒人在場時，開技能會拿到打不開的位置；指令照舊被拒絕並說明原因（ADR-0388 那一段也一樣）。心跳的提示裡照舊沒有技能說明，每個脈衝要再開一次才拿得到。
 - 靈魂的工具清單沒有勾 `activate_skill` 時，看得到技能清單但自己開不了，要使用者在輸入列勾。和以前一樣，這個 PR 不改。
 - 專用空間的專案另外還會掃描有沒有 Touka 自己的資料夾；還沒掃完或掃到時指令也會被拒絕。附檔的說法不先掃，照給位置；被拒絕時會說原因。
-- 幾個人共用一段對話，而專案是別人的：這一輪的指令會被拒絕，附檔的位置照給（ADR-0386 那一段也一樣）；被拒絕時會說原因。
+- 幾個人共用一段對話，而專案是別人的：這一輪的指令會被拒絕，附檔的位置照給（ADR-0388 那一段也一樣）；被拒絕時會說原因。
 - 檔名含組合用的字（例如 macOS 分解式的日文、泰文的母音記號），或名單外的符號（引號、頓號、全形括號、`#`、`&`、`%` 等）時，只算進「還有幾個」。
 
 ## 驗證

@@ -1,4 +1,4 @@
-"""這一輪的 ``execute_command`` 在哪裡跑（ADR-0386、0387）：告訴靈魂環境與檔案位置之前先問這裡."""
+"""這一輪的 ``execute_command`` 在哪裡跑（ADR-0388、0389）：告訴靈魂環境與檔案位置之前先問這裡."""
 
 from __future__ import annotations
 

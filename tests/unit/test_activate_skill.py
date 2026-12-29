@@ -1,7 +1,7 @@
 """activate_skill 工具測試 (ADR-0066 Phase 3，Pull 模式).
 
 驗證 Agent 呼叫 activate_skill 後，技能寫入 session.active_skills，同一輪就拿到說明、位置與附檔
-清單（ADR-0387）；含技能存在性檢查、RBAC、去重。仿 connect_mcp_server 範式。
+清單（ADR-0389）；含技能存在性檢查、RBAC、去重。仿 connect_mcp_server 範式。
 """
 
 from __future__ import annotations
@@ -244,7 +244,7 @@ async def test_a_switch_that_makes_no_sense_is_refused(monkeypatch, action, targ
     assert (await system.agent_control(action, _IDENTITY, target_model=target)).startswith("Error")
 
 
-# ── 開了就能用：同一輪拿到說明、位置與附檔清單（ADR-0387）──────────────────────
+# ── 開了就能用：同一輪拿到說明、位置與附檔清單（ADR-0389）──────────────────────
 
 BOB = AgentIdentity.for_role("TestAgent", "Owner", is_human=False)
 HOW = "Use references/a.md first, then run the script."

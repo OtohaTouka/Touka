@@ -597,7 +597,7 @@ def _constant(rel: str, name: str) -> Any:
 
 
 def test_container_job_installs_the_drawing_projects_before_the_executor_checks_them() -> None:
-    """執行器檢查沒有外網（ADR-0386）：先在同一個映像、同一個專用空間裡把 cairosvg 裝好."""
+    """執行器檢查沒有外網（ADR-0388）：先在同一個映像、同一個專用空間裡把 cairosvg 裝好."""
     job = _job("container")
     index, step = _named_step(job, "drawing projects")
     image = _named_step(job, "End-to-end")[1]["env"]["TOUKA_ISO_IMAGE"]

@@ -10,11 +10,11 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 專案指令用專案的 profile（來源標成 dedicated）在執行器裡跑：碰不到旁邊的專案、個人空間，
 連結逃不出去，HOME 依專案分開；執行器容器裡沒有 ``.env`` 與工作區的其他內容。
 
-靈魂的指令能用的程式（ADR-0386）：畫圖、中文字型、拆影片、編譯、X11 程式庫，都在隔離裡真的跑一次；
+靈魂的指令能用的程式（ADR-0388）：畫圖、中文字型、拆影片、編譯、X11 程式庫，都在隔離裡真的跑一次；
 等上架滿 3 天的三個設定檔也在隔離裡讀。執行器沒有外網，``DRAWING_PROJECTS`` 的 ``.venv`` 由 CI 的
 前一步（``Install the drawing projects``）先裝進同一個 volume，本機手動跑時也要先裝。
 
-技能帶的檔（ADR-0387）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了。這裡
+技能帶的檔（ADR-0389）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了。這裡
 直接交給執行器，不經核准，所以不證明「跑腳本不用人按」。
 
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
@@ -566,7 +566,7 @@ async def check_no_secrets_in_the_executor(session: Session) -> bool:
     return emit("executor_has_no_env_or_workspace", ok, output=outcome.output[-300:])
 
 
-# ── 靈魂的指令能用的程式與套件的預設值（ADR-0386）──────────────────────────────
+# ── 靈魂的指令能用的程式與套件的預設值（ADR-0388）──────────────────────────────
 
 # 三張圖：兩個不同的中文字與空白。字型沒有那個字時兩個都是同一個方框，圖會一模一樣
 _DRAW_PROBE = """
@@ -696,7 +696,7 @@ async def check_package_defaults(session: Session) -> bool:
     return emit("package_defaults", ok, **{tool: text[-600:] for tool, text in outputs.items()})
 
 
-# ── 技能帶的檔（ADR-0387）──────────────────────────────────────────────────────
+# ── 技能帶的檔（ADR-0389）──────────────────────────────────────────────────────
 
 _SKILL_PROBE = """
 cat {at}/references/a.md {at}/references/b.md

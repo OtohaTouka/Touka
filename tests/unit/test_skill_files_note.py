@@ -1,4 +1,4 @@
-"""靈魂知道開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0387）.
+"""靈魂知道開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0389）.
 
 ``<skill_files>`` 由 ``ToolLayer`` 加：跑 ``SkillLayer`` 時還不知道這一輪列了哪些工具。能不能讀照這
 一輪真的狀況說——指令在執行器裡、在 Touka 這邊、或這一輪打不開——說不準的不說。沒有附檔就一個字
@@ -212,7 +212,7 @@ async def test_a_project_whose_commands_are_refused_is_not_told_to_read(
     assert ctx[TURN_SKILLS_KEY].place == place
     assert ("nothing you have this turn can open them" in said) is refused
     assert (str(skills) in text) is not refused
-    # 執行環境那一段什麼時候出現照舊：只看這台的執行器能不能用（ADR-0386）
+    # 執行環境那一段什麼時候出現照舊：只看這台的執行器能不能用（ADR-0388）
     assert (f"<{EXECUTION_ENVIRONMENT}>" in text) is not down
 
 

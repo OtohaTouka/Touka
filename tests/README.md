@@ -106,8 +106,8 @@ tests/
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；一般使用者看不到安全設定 |
-| `ToukaChat/e2e-real/yolo-chains.spec.ts` | 實際驗證（ADR-0379）：安全設定「YOLO 可以把指令串在一起跑」預設開，關掉存檔後其他設定不變，靈魂下一輪讀到的規則跟著變；沙盒沒有執行器，所以開關開著時串接照舊跳「未隔離」的卡、拒絕後什麼都沒做。真的跑完一條由 `tests/integration/test_isolation_linux.py` 驗；同一次也看沒有執行器時靈魂讀不到 `<execution_environment>`（ADR-0386） |
-| `ToukaChat/e2e-real/skill-files.spec.ts` | 實際驗證（ADR-0387，桌面與 375 寬、深淺色都截圖）：靈魂開一個帶附檔的技能，同一輪就拿到說明、位置與清單，照那個位置讀得到參考檔，畫面上兩步都打得開、重新整理後還在；下一輪系統提示裡說明與清單各只有一份。沙盒沒有執行器，執行器裡的由 `tests/docker/executor_check.py` 驗 |
+| `ToukaChat/e2e-real/yolo-chains.spec.ts` | 實際驗證（ADR-0379）：安全設定「YOLO 可以把指令串在一起跑」預設開，關掉存檔後其他設定不變，靈魂下一輪讀到的規則跟著變；沙盒沒有執行器，所以開關開著時串接照舊跳「未隔離」的卡、拒絕後什麼都沒做。真的跑完一條由 `tests/integration/test_isolation_linux.py` 驗；同一次也看沒有執行器時靈魂讀不到 `<execution_environment>`（ADR-0388） |
+| `ToukaChat/e2e-real/skill-files.spec.ts` | 實際驗證（ADR-0389，桌面與 375 寬、深淺色都截圖）：靈魂開一個帶附檔的技能，同一輪就拿到說明、位置與清單，照那個位置讀得到參考檔，畫面上兩步都打得開、重新整理後還在；下一輪系統提示裡說明與清單各只有一份。沙盒沒有執行器，執行器裡的由 `tests/docker/executor_check.py` 驗 |
 | `ToukaChat/e2e-real/away-permit.spec.ts` | 實際驗證（ADR-0374 的畫面，桌面與 375×812、深淺色都截圖、不能橫向捲動）：設定頁打開並勾選帳號，重新開頁還在、其他設定不變、金額清空或超過上限不能存，開著的舊分頁不會把別處關掉的帶回來；開離開許可（目標與金額一開始是空的）、橫幅、「我還在」、再離開、第二個分頁、重新整理、結束；「等你回來」清單在那一輪結束前就出現、檔名照字面、清掉後重新整理也沒有；填到一半那一輪結束，開始鍵旁邊看得到原因、關掉後焦點還在；按結束後馬上打字，游標不被搶走；兩個分頁各填一張，第二頁說沒開成、字還在；停止後說明原因與花費，按「知道了」不再出現；沒勾選的帳號看不到、沒有專案的說原因；往上捲也看得到「快到點」的預告、不會被拉回最下面；一輪有好幾張工具卡、任務清單中途才出現時，畫面一直跟著最新內容 |
 | `ToukaChat/e2e-real/local-helper.spec.ts` | 實際驗證：配對、請小幫手開放資料夾、看開放名單、改成只能看；章和三方共用的固定測資相同（假小幫手在 `lib/fake_helper.ts`） |
 | `ToukaChat/e2e-real/project-folders.spec.ts` | 實際驗證（ADR-0378）：在專案頁選電腦上的資料夾，從專案開的對話馬上用得到；小幫手 0.19.0 時直接讀得到裡面的檔案；改回 Touka 裡就用不到，再改回電腦上；小幫手離線時不說成沒開放；一般使用者看不到選項、也不問小幫手 |
@@ -269,9 +269,9 @@ tests/
 | `unit/test_subagent_dispatch_visibility.py` | 子代理的派工情境（派遣者、時限、互動／心跳／其他三種說法、工具輪）；沒列 mission_tools 時同步帶回結果、失敗回 FAILED，有列或沒有清單照舊回憑證；外部派工說明與兩段等候訊息的停止條件（PR 2） |
 | `unit/test_soul_keeps_harness_blocks.py` | 套用靈魂設定時系統加的說明（專案等）留下：OpenAI／Anthropic 兩種形狀、list 形狀不出錯；偽造標籤與兩則用戶端 system 照舊判斷；對不上整則算用戶端並記 log；入口每次覆寫；專案名稱的標籤字元被跳脫。 |
 | `unit/test_approval_context.py` | `<approval_context>`：三種模式 × 有沒有人與看不懂的值，說法和實際判斷一致；只有唯讀工具也注入；區塊分類全覆蓋；Claude 重排不切開說明；四處被擋建議依子代理、心跳各自的說法；只看不改指令直接跑的說法只在開關開著的網頁那一輪出現（ADR-0371）；YOLO 哪些串接直接跑的說法照自己的開關，無痕、VS Code 與層級 `landlock` 沒有，也提醒結束碼只看最後一支（ADR-0379）。 |
-| `unit/test_execution_environment_note.py` | `<execution_environment>`（ADR-0386）：執行器能用時才出現一次（網頁、子代理、心跳、無痕），沒有執行器、沒列指令工具、用戶端自帶的同名工具、專案在電腦上、群聊都沒有；只講 `execute_command`（同一輪還有在使用者電腦上跑程式的工具時也一樣）；教的裝法有 3 天的預設，沒有的照實說；提到的程式、Python 版本、天數都對到 `Dockerfile`。程式真的能用由 `tests/docker/executor_check.py` 在 CI 的執行器裡驗 |
-| `unit/test_skill_files_note.py` | `<skill_files>`（ADR-0387）：執行器、同一台、打不開各說什麼；專用空間的專案在執行器壞掉、舊版、位置不對時算打不開，和 `level_for` 同一個答案（剛重開、還沒檢查過執行器時除外）；沒有附檔時一個字都不多；這個靈魂不能用的技能不出現；列不出來照實說；走訪不佔住別人的請求；每一輪的記錄是新的 |
-| `unit/test_skill_files_security.py` | 技能附檔清單的安全（ADR-0387）：最多 50 個與走訪上限、子資料夾讀不到時寫「至少」、隱藏檔、安裝來源與 `node_modules` 不列、連結不列不跟、技能資料夾本身是連結時不給、檔名（換行、尖括號、假標記、方向控制字元、超長）裝不成系統的話 |
+| `unit/test_execution_environment_note.py` | `<execution_environment>`（ADR-0388）：執行器能用時才出現一次（網頁、子代理、心跳、無痕），沒有執行器、沒列指令工具、用戶端自帶的同名工具、專案在電腦上、群聊都沒有；只講 `execute_command`（同一輪還有在使用者電腦上跑程式的工具時也一樣）；教的裝法有 3 天的預設，沒有的照實說；提到的程式、Python 版本、天數都對到 `Dockerfile`。程式真的能用由 `tests/docker/executor_check.py` 在 CI 的執行器裡驗 |
+| `unit/test_skill_files_note.py` | `<skill_files>`（ADR-0389）：執行器、同一台、打不開各說什麼；專用空間的專案在執行器壞掉、舊版、位置不對時算打不開，和 `level_for` 同一個答案（剛重開、還沒檢查過執行器時除外）；沒有附檔時一個字都不多；這個靈魂不能用的技能不出現；列不出來照實說；走訪不佔住別人的請求；每一輪的記錄是新的 |
+| `unit/test_skill_files_security.py` | 技能附檔清單的安全（ADR-0389）：最多 50 個與走訪上限、子資料夾讀不到時寫「至少」、隱藏檔、安裝來源與 `node_modules` 不列、連結不列不跟、技能資料夾本身是連結時不給、檔名（換行、尖括號、假標記、方向控制字元、超長）裝不成系統的話 |
 | `unit/test_skill_folder_floor_security.py` | 技能資料夾和底線（F3、F2）：這裡列的跑腳本、寫進去、複製出來的寫法，三種模式都只有人能核准；讀檔不在底線上。路徑取自三份 compose 的執行器掛載 |
 
 ### 請求帶的專案要核對（ADR-0304 2026-11-16 補記）
@@ -564,7 +564,7 @@ tests/
 | `unit/test_guard_native_tool_contracts.py` | setup：測試不改；基準只分類 `system.py` 的兩個保存 helper 與 MCP 啟用的可信 identity 讀取，負向變異仍須被攔。 |
 | `unit/test_heartbeat_tool_schema_pinned.py` | setup：execution snapshot 替身，保留心跳工具 schema 與模式斷言。 |
 | `unit/test_interjection_notes.py` | setup：心跳與家訊息改攔快照，保留插話文字及回合數斷言。 |
-| `unit/test_activate_skill.py` | setup：提供 persistence snapshot／成功條件提交；檢查既有及新技能、去重、RBAC，另核對 revision 與 identity。真的對話資料庫（ADR-0387）：當輪就有說明、位置與清單，一則回覆開三個、八個與同一個兩次，只有版本不合才重試、每次重查綁定，太長時截斷寫明，MCP 工具還沒列出時才說下一輪，系統技能照舊下一輪，子代理不動到父代理的記錄 |
+| `unit/test_activate_skill.py` | setup：提供 persistence snapshot／成功條件提交；檢查既有及新技能、去重、RBAC，另核對 revision 與 identity。真的對話資料庫（ADR-0389）：當輪就有說明、位置與清單，一則回覆開三個、八個與同一個兩次，只有版本不合才重試、每次重查綁定，太長時截斷寫明，MCP 工具還沒列出時才說下一輪，系統技能照舊下一輪，子代理不動到父代理的記錄 |
 | `unit/test_soul_target_ownership_security.py` | intended change：SNS 閘道以可信靈魂身分存檔、固定新頻道 session；pipeline 仍不帶身分，保留人設、家訊息與回覆斷言。 |
 | `unit/test_advertised_tool_list_security.py` | setup：脈衝改攔 execution snapshot，每次重建工具清單的斷言不變。 |
 | `unit/test_sec_batch_alpha.py` | setup：並發追加改用真沙盒 SQLite；十次都成功，整棵樹及目前分支都含十筆、不丟任何內容。 |
@@ -863,8 +863,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `ToukaChat/src/components/settings/tabs/mcp/__tests__/MyServersView.test.tsx` | **新增**：常駐啟動入口與忙碌停用、三種去處與能力、雙語未隔離與 TCP 風險、最新來源／bound、取消／讀取失敗／未知能力、單次同意、拒絕後重新確認；非自建等待不給降級入口 |
 | `ToukaChat/src/hooks/settings/__tests__/useMcpSettings.test.ts` | **新增**：busy／waiting 翻譯提示、刷新清單並解除等待、完整同意且不沿用、三種隔離拒絕碼翻譯與刷新 |
 | `ToukaChat/src/components/sidebar/__tests__/IsolationBanner.test.tsx` | **新增**：四組 MCP 計數在隔離正常時仍顯示且不洩明細；五種無效計數不影響其他警告、保留有效計數與埠警告；預期為 none 時不計未隔離台數。來源只能往嚴與資料夾錯誤保留輸入沿用 `McpIsolationSection.test.tsx` 的案例 |
-| `test_executor_compose_security.py`、`test_executor_server_cli.py`、`test_executor_e2e_assets.py` | （第 3 輪 +1：README 建議的 `docker-compose.override.yml` 被 git 忽略）：三份 compose 的執行器（允許的鍵、禁止項目、只接 `touka-exec-net`、volume 只在該在的服務、sysctl 只有 Fast Open、command 和預期的 roots 一致、healthcheck 與 `start_period`、GHCR 的 long syntax 與 subpath、`.env.example` 的三個上限）、Dockerfile 預建目錄、git 層與靈魂指令要用的程式那一層（ADR-0386）；`executor_check.py` 的每一項檢查都有跑（含技能資料夾在隔離裡讀得到、改不了，ADR-0387），任何一項沒過或出錯整支就失敗；`python -m` 命令列在設定有錯時保持存活；`tests/docker` 的端到端 compose 和正式的執行器逐鍵相同 |
-| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟（含用 0.1.5 的設定資料夾起 proxy）與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`；ADR-0386 起端到端之前先把 cairosvg 裝進專用空間的兩個專案） |
+| `test_executor_compose_security.py`、`test_executor_server_cli.py`、`test_executor_e2e_assets.py` | （第 3 輪 +1：README 建議的 `docker-compose.override.yml` 被 git 忽略）：三份 compose 的執行器（允許的鍵、禁止項目、只接 `touka-exec-net`、volume 只在該在的服務、sysctl 只有 Fast Open、command 和預期的 roots 一致、healthcheck 與 `start_period`、GHCR 的 long syntax 與 subpath、`.env.example` 的三個上限）、Dockerfile 預建目錄、git 層與靈魂指令要用的程式那一層（ADR-0388）；`executor_check.py` 的每一項檢查都有跑（含技能資料夾在隔離裡讀得到、改不了，ADR-0389），任何一項沒過或出錯整支就失敗；`python -m` 命令列在設定有錯時保持存活；`tests/docker` 的端到端 compose 和正式的執行器逐鍵相同 |
+| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟（含用 0.1.5 的設定資料夾起 proxy）與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`；ADR-0388 起端到端之前先把 cairosvg 裝進專用空間的兩個專案） |
 | `test_deployment_permissions.py` | GHCR `touka-init`（`ToukaHeartbeat/permission_init.py`）的契約，只用模擬中繼資料：帳號與權限能力、掛載重疊與別名、漂移、上限、描述元預算、只經描述元修改、輸出不含名稱；ADR-0279 的略過規則（符號連結、FIFO、socket、裝置、多連結檔、setid 檔不開啟；延伸屬性只讀不改；根目錄與兩個工作區根照舊失敗；只需改擁有者的 setgid 資料夾照常處理、還要補權限位元的在盤點時就拒絕；工具資料夾只在代理人或伺服器資料夾底下略過、只限資料夾、名單和 `SCAN_SKIP_NAMES` 相同；略過算進項目數、層數與清單位元組上限；無法解碼的檔名照常處理；略過的項目被換掉仍失敗）。真核心那一半在 `tests/docker/permission_init_real.py`（主機上用 docker 跑三種情況，資料只在 `touka-pinit-test-*` volume） |
 | `tests/lint/test_executor_server_imports.py`、`test_isolation_boundary_no_full_env.py` | 執行器伺服器只匯入允許的模組、匯入的專案模組都在 `EXECUTOR_CODE_FILES`、沿路的 `__init__.py` 不匯入東西、不用 `Any`／SimpleNamespace；隔離邊界（含 `protocols/mcp/isolated_stdio.py`）不碰 `child_python_env`／`get_full_env`／`get_clean_env`（含別名、相對匯入、字串取用） |
 | `tests/lint/test_proxy_import_order.py` | 只解析原始碼模擬匯入順序（不匯入專案）：單獨先匯入 `react_core`、`compactor`、`subagent_tools`、`sns_gateway`、`claude_handler`、`main` 都不會碰到初始化到一半的模組；自我測試抓得到兩個檔互相 `from … import`（ADR-0369） |
@@ -934,7 +934,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_live_api_consent.py` | CLI early preflight、exact scope capability、request／token hard bounds、temp writes、provider mismatch／unsupported route fail-closed；conftest 先裝網路封鎖與 HF 離線旗標、registry 金鑰名 ⊆ 清空清單（ADR-0241）；scorecard／tool_eval episode CLI 主迴圈只送 1 次、`memory_eval_probe` 早期閘、沙盒先於產品與評估框架 import、四家 send_round 核銷、不被自動找到（ADR-0261）；r55（ADR-0271）operation 集合多 `manual_thinking_latency_probe` |
 | `test_network_guard.py` | （ADR-0241；ADR-0247 加 SDK 1.x httpx2 傳輸＋注入 client 的 messages.create 只試一次即被擋）：本機／外部判斷表、install 只掛一次、getaddrinfo／connect／sendto 與 httpx／httpx2／SDK／其他執行緒皆被擋並記錄、本機轉發代理繞不過、loopback 與新 event loop 照常、sentinel 讓測試失敗 |
 | `test_live_chat_probe_gemini.py` | （ADR-0241；R-3b 加 probe 的 Claude client 掛位元組計時、503 開關那支釘精確狀態清單；ADR-0248 起 probe 改用主迴圈共用的重試開關 `react_core.MAX_SEND_ATTEMPTS=1`，503 只送 1 次、設 3 就送 3 次）：probe 的 Gemini 只送 1 個請求（503／連線錯誤不重試）且帶 `maxOutputTokens`、產品 adapter 不變、`--env-file` 驗證與核准前不匯入 provider |
-| `test_uv_dependency_cooldown.py` | （ADR-0299、0386）：冷卻期八處數字一致（Touka 自己的 `pyproject.toml`、`uv.lock`、兩份 `.npmrc`、`dependabot.yml`；映像給靈魂的 uv、npm、pip 設定檔）、映像那三個的位置與先後、Python 例外要列在清單裡 |
+| `test_uv_dependency_cooldown.py` | （ADR-0299、0388）：冷卻期八處數字一致（Touka 自己的 `pyproject.toml`、`uv.lock`、兩份 `.npmrc`、`dependabot.yml`；映像給靈魂的 uv、npm、pip 設定檔）、映像那三個的位置與先後、Python 例外要列在清單裡 |
 | `test_dep_audit_report.py` | （ADR-0299）：每日依賴檢查的回報邏輯，結果檔當不可信的資料；用存好的輸出，不連網 |
 | `test_openapi_script_sandbox.py` | （ADR-0250 B1，禁令 63；純 AST，不匯入腳本）：`update_openapi.py` 在任何 `src`／`awaken`／`memory_server` 匯入前先呼叫 `enable_smoke_sandbox`、產品匯入只在模組頂部、輸出位置由 `Path(__file__)` 推出（不用 `get_workspace_root`）；`openapi_merge.py` 是純函式、不匯入產品程式，入口不重複定義合併函式；`update_docs.py` 第一個專案匯入就是 `update_openapi`；測試改從 `openapi_merge` 匯入 |
 | `test_heartbeat_models_sync.py` | Heartbeat 模型與錯誤碼的投影由單一純來源產生（`sync_heartbeat_models`、`sync_errors`），檢查漂移不改檔、只補缺的錯誤碼、不讀私有設定；合併 openapi 遇到同名不同內容的元件拒絕（ADR-0250 B1 起從 `openapi_merge` 匯入、`TRANSPORT_MODELS` 直接取自 `src.models.session_persistence`） |
@@ -1274,7 +1274,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_skill_service_dir.py` ⭐ | `SkillService` 目錄式載入：掃描 `config/skills/<id>/SKILL.md`、9-key 契約、`_derive_mcp_servers` 由 `.mcp.json` keys 推導（含 exists 檢查）；`sync_system_dispatcher()` 的 registry 沒變不重寫、讀 MCP 設定拋錯只記錄（ADR-0290） |
 | `test_skill_progressive.py` ⭐ | Progressive Disclosure 三層：metadata 常駐 / body 觸發 / `get_skill_resource`/`list_skill_files` 按需（目錄逃逸防護） |
 | `test_skill_dispatcher.py` ⭐ | `sync_skill_dispatcher()` 動態生成 `system-skill-dispatcher`（列非系統 skill 的 name+description），update/delete 後 re-sync；內容沒變不重寫（只差 CRLF 也算沒變）、舊檔讀不到（不是 UTF-8、權限錯誤）照寫；`ToukaProxy/src` 沒有模組在載入時直接呼叫兩個 sync，建立服務與重新載入技能也不寫調度員檔（ADR-0290） |
-| `test_activate_skill.py` ⭐ | `activate_skill` 工具（仿 `connect_mcp_server`）：RBAC `can_use_skill` 檢查、寫 `session.active_skills`、當輪回說明（ADR-0387） |
+| `test_activate_skill.py` ⭐ | `activate_skill` 工具（仿 `connect_mcp_server`）：RBAC `can_use_skill` 檢查、寫 `session.active_skills`、當輪回說明（ADR-0389） |
 | `test_skill_layer_autotrigger.py` ⭐ | `SkillLayer` Pull auto-trigger：skill_ids = `header ∪ session.active_skills`，常駐注入 dispatcher（修正 pulse 場景無 header 不注入問題） |
 | `test_skill_layer_mcp.py` ⭐ | `SkillLayer` 只從已授權 skill 收集 `required_tools`/`mcp_servers` |
 | `test_skill_layer_rbac.py` ⭐ | `SkillLayer` RBAC 過濾：dispatcher 常駐（免 RBAC）、非授權 skill 不注入（dispatcher 常駐新語義斷言） |

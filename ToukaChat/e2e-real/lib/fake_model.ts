@@ -43,7 +43,7 @@ export interface ModelCall {
   lastText: string;
   /** 這次請求所有訊息的文字（看前情、舊家內容有沒有帶到）。 */
   allText: string;
-  /** 只有 system 那幾則的文字：看某一段在系統提示裡有幾份（ADR-0387）。 */
+  /** 只有 system 那幾則的文字：看某一段在系統提示裡有幾份（ADR-0389）。 */
   systemText: string;
   tools: string[];
   /** 這次帶的所有工具說明（看建清單那一輪看不看得到提醒；ADR-0343 §26）。 */
