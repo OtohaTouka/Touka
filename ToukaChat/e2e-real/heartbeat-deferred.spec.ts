@@ -6,12 +6,12 @@ import { adminLogin, awakenSoulOf, createProject, createSoul, disableHooks, save
 import { ENV_SANDBOX_ROOT, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, MODEL_HOLD_REQUEST } from "./lib/constants";
 import { holdModelCall, modelCalls, modelHolding, moveToProjectSpace, receivedFor, releaseModel, resetRecorders } from "./lib/control";
 import { BLOCK_REASON, hookUrl } from "./lib/hook_sink";
-import { addHttpHook, clickChatInList, enableHooks, expectNoSaveNotice, loginInBrowser, openChat, openHooksTab, reloadAndSettle, saveHooks, sendMessage, shot } from "./lib/ui";
+import { addHttpHook, clickChatInList, composer, enableHooks, expectNoSaveNotice, loginInBrowser, openChat, openHooksTab, reloadAndSettle, saveHooks, sendMessage, shot } from "./lib/ui";
 
 // 心跳到的時候這段對話有一輪在跑：什麼都不寫，那一輪收尾之後自己跑；人那一則的步驟還在。
 // 那一輪被 hook 擋下時，先等畫面把那一則從對話拿掉再跑。
 // 心跳做到一半你說了話：先接你的，做到的留在你那句前面，剩下的之後做完。你那句還在路上、或你按了停止時
-// 心跳剛好做完：你那句照樣有回覆，也存得進去。
+// 心跳剛好做完：你那句照樣有回覆，也存得進去；只貼一張圖、沒有打字的也一樣。
 // 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0388）。
 
 const PROMPT = "實際驗證：排到這一輪之後的心跳";
@@ -192,9 +192,8 @@ async function heartbeatHeld(page: Page, id: string, title: string, soul: string
   return token;
 }
 
-test("你那句存好、請求還在路上時心跳剛好做完：照樣有回覆，做到的排在前面", async ({ page }) => {
-  const id = "deferred-on-its-way";
-  const token = await heartbeatHeld(page, id, "還在路上的那句", "DeferOnWaySoul");
+/** 接著送出的那一則：畫面先存好，心跳做完了，請求才到伺服器。回傳伺服器每次怎麼回。 */
+async function endsWhileOnItsWay(page: Page, token: string, id: string): Promise<number[]> {
   const isChat = (url: URL) => url.pathname.endsWith("/messages") || url.pathname.endsWith("/chat/completions");
   const answers: number[] = [];
   page.on("response", (response) => {
@@ -207,6 +206,13 @@ test("你那句存好、請求還在路上時心跳剛好做完：照樣有回�
     }
     await route.fallback();
   });
+  return answers;
+}
+
+test("你那句存好、請求還在路上時心跳剛好做完：照樣有回覆，做到的排在前面", async ({ page }) => {
+  const id = "deferred-on-its-way";
+  const token = await heartbeatHeld(page, id, "還在路上的那句", "DeferOnWaySoul");
+  const answers = await endsWhileOnItsWay(page, token, id);
   await sendMessage(page, "這句還在路上");
   await expect.poll(async () => line(await savedMessages(token, id)).map((message) => message.role))
     .toEqual(["user", "assistant", "user", "assistant"]);
@@ -215,6 +221,27 @@ test("你那句存好、請求還在路上時心跳剛好做完：照樣有回�
   expect(saved.slice(1).map((message) => message.content)).toEqual([FAKE_TEXT_REPLY, "這句還在路上", FAKE_TEXT_REPLY]);
   expect(answers).toEqual([200]);
   await expectNoSaveNotice(page);
+});
+
+test("只貼一張圖、沒有打字，請求還在路上時心跳剛好做完：一樣有回覆", async ({ page }, info) => {
+  const id = "deferred-only-a-picture";
+  const token = await heartbeatHeld(page, id, "只貼了一張圖", "DeferPictureSoul");
+  const buffer = await page.screenshot({ clip: { x: 0, y: 0, width: 320, height: 200 } });
+  await page.locator('input[type="file"]').setInputFiles({ name: "only-this.png", mimeType: "image/png", buffer });
+  await expect(page.getByAltText("preview")).toBeVisible();
+  const answers = await endsWhileOnItsWay(page, token, id);
+  await composer(page).press("Enter");
+  await expect.poll(async () => line(await savedMessages(token, id)).map((message) => message.role))
+    .toEqual(["user", "assistant", "user", "assistant"]);
+  const [prompt, done, picture, reply] = line(await savedMessages(token, id)) as (SavedMessage & { attachment?: { type: string } })[];
+  expect(prompt.content).toContain(PROMPT);
+  expect([done.content, picture.content, reply.content]).toEqual([FAKE_TEXT_REPLY, "", FAKE_TEXT_REPLY]);
+  expect(picture.attachment?.type).toBe("image");
+  expect(answers).toEqual([200]);
+  await expectNoSaveNotice(page);
+  await expect(page.getByText("連線錯誤")).toHaveCount(0);
+  await expect(page.getByRole("main").getByAltText("Uploaded")).toBeVisible();
+  await shots(page, info, "picture");
 });
 
 test("心跳在跑時對自己的回覆按停止：存得進去，下一句也送得出去", async ({ page }) => {
