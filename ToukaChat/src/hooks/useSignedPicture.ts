@@ -45,7 +45,7 @@ const running = new Map<string, AbortController>();
 let queue: string[] = [];
 let listening = false;
 
-/** 這一頁留了記號、還不知道會不會停住的向量圖。 */
+/** 這一頁留了記號、還不知道會不會停住的向量圖；自己留的不擋自己：還能處理新的回答，就不是停住。 */
 const unfinished = new Set<string>();
 
 /** 不會停住了，拿掉自己留的記號。載入事件、畫格都不算數（遮罩那類都過了才停住）；算數的見 watchDrawing。 */
@@ -121,7 +121,7 @@ async function read(path: string, scope: RequestScope, abort: AbortController): 
   if (!mine()) return; // 沒人要了，或換了帳號：不寫回
   running.delete(path);
   if (isVector(next.url) && next.url !== before?.url) {
-    if (getLocalStorageItem(drawing(path), false)) next = { checked, problem: 'stalled' };
+    if (!unfinished.has(path) && getLocalStorageItem(drawing(path), false)) next = { checked, problem: 'stalled' };
     else {
       setLocalStorageItem(drawing(path), true);
       unfinished.add(path);

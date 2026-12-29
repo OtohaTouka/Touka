@@ -422,6 +422,19 @@ describe('useSignedPicture', () => {
     expect(marks()).toEqual([]);
   });
 
+  it('不會說畫好了的瀏覽器：圖還看得到時換了新版本，照常顯示，不說上次沒畫完', async () => {
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const { result } = show('/v1/p?path=quiet.svg');
+    await waitFor(() => expect(result.current.picture?.url).toBeDefined());
+    act(() => result.current.loaded(drawn(150, 150)));
+    const before = result.current.picture?.url;
+    answer = () => picture('<svg id="2"/>', 'v2', 'image/svg+xml');
+    act(() => signalWorkEnded());
+    await waitFor(() => expect(result.current.picture?.url).not.toBe(before));
+    expect(result.current.picture?.problem).toBeUndefined();
+    expect(marks()).toEqual(['quiet.svg']); // 還不知道，記號留著
+  });
+
   it('分頁在背景不會畫：載入好就拿掉記號，別的分頁才不會誤以為停住', async () => {
     answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
     const first = show('/v1/p?path=back.svg');
