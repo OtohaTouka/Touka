@@ -74,7 +74,7 @@ class PipelineContext(BaseModel):
 
     # 專案自己的規則檔可不可以帶（ADR-0363 PR 4）：開口的人就是專案主人才行
     project_rules_allowed: bool = Field(
-        default=False, description="可以帶專案的 AGENTS.md（只有聊天端點的 router 設）"
+        default=False, description="可以帶專案的 AGENTS.md（聊天端點的 router 與心跳設，ADR-0386）"
     )
 
     # SNS 閘道建 context 時標記；模型回合失敗時對外只留固定文字
