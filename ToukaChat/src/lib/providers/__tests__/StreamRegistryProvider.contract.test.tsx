@@ -10,6 +10,8 @@ import { DebugProvider } from '../DebugProvider';
 import { StreamRegistryProvider, useStreamRegistry } from '../StreamRegistryProvider';
 import { ChatProvider, useChat } from '../ChatProvider';
 
+import { patched } from '@/test/patched';
+
 vi.mock('../ModelProvider', () => ({ useModels: () => ({
   availableModels: [], selectedModel: 'test-model', setSelectedModel: vi.fn(),
 }) }));
@@ -96,8 +98,7 @@ describe('shared Python producer / real TS decoder, registry and writer contract
       if (path === '/v1/ui/sessions') return jsonResponse(incognito ? [] : [initial]);
       if (path === '/v1/ui/streams/active') return jsonResponse({ streams: [] });
       if (path === '/v1/ui/sessions/ui' && options?.method === 'POST') {
-        const payload = JSON.parse(String(options.body));
-        posts.push(payload);
+        posts.push(patched(posts.length ? contract.user_tree : contract.base_tree, JSON.parse(String(options.body))));
         return jsonResponse({ status: 'success', session_id: contract.session_id, persistence: {
           status: 'saved', representation: 'full', revision: posts.length === 1 ? 'user-revision' : 'full-revision',
         } });
@@ -106,7 +107,8 @@ describe('shared Python producer / real TS decoder, registry and writer contract
         modelCalls++;
         const request = JSON.parse(String(options?.body));
         expect(request.ui_persistence).toEqual({ mode: incognito ? 'incognito' : 'persistent',
-          user_parent_id: 'user', assistant_node_id: 'assistant', ...(incognito ? {} : { revision: 'user-revision', typed: false }) });
+          user_parent_id: 'user', assistant_node_id: 'assistant', ...(incognito ? {} : { revision: 'user-revision', typed: false, stored_history: true }) });
+        if (!incognito) expect(request.messages).toEqual([{ role: 'user', content: 'hi' }]);
         if (!incognito) expect(posts[0].messages).toEqual(contract.user_tree);
         const terminal = incognito ? contract.incognito_terminal : contract.terminal;
         const wire = `data: ${JSON.stringify(contract.started)}\n\n${contract.generator_frames.join('')}data: ${JSON.stringify(terminal)}`;

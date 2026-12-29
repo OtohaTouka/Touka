@@ -15,6 +15,7 @@ from pydantic_core import PydanticCustomError
 
 # 查對話一頁最多幾則（每則只取開頭一段，見 legacy_vault）
 CONVERSATION_PAGE_MAX = 20
+CONVERSATION_AROUND_MAX = 10
 
 
 def _calendar_date(value: str | None) -> str | None:
@@ -180,11 +181,17 @@ class MemoryConversationsInput(PublicToolInput):
         None,
         min_length=1,
         description=(
-            "讀一則的全文：查到的訊息太長時只列開頭、附 message_ref，照抄過來就讀那一則；"
-            "只能再給 part 與 source，不能加其他篩選"
+            "讀一則的全文，連同附件、插話和那一則用過的工具與結果：照抄查到的 message_ref；"
+            "只能再給 part、around 與 source，不能加其他篩選"
         ),
     )
     part: int = Field(1, ge=1, description="配 message_ref：太長的分段讀，這是第幾段")
+    around: int = Field(
+        0,
+        ge=0,
+        le=CONVERSATION_AROUND_MAX,
+        description="配 message_ref：改列那一則和前後各幾則的開頭，看前後文用",
+    )
 
     @field_validator("date_start", "date_end")
     @classmethod
@@ -204,11 +211,17 @@ class MemoryConversationsInput(PublicToolInput):
         """A search, or one message by its ref: fields of the other mode are never ignored."""
         fields = type(self).model_fields
         given = {name for name in fields if getattr(self, name) != fields[name].default}
-        if self.message_ref is None and self.part != 1:
-            raise PydanticCustomError("part_needs_message_ref", "part only applies to message_ref")
-        if self.message_ref is not None and given - {"action", "message_ref", "part", "source"}:
+        if self.message_ref is None and given & {"part", "around"}:
             raise PydanticCustomError(
-                "message_ref_takes_no_filters", "message_ref only goes with part and source"
+                "part_needs_message_ref", "part and around only apply to message_ref"
+            )
+        if given >= {"part", "around"}:
+            raise PydanticCustomError("part_or_around", "part and around do not go together")
+        if self.message_ref is not None and given - {
+            "action", "message_ref", "part", "around", "source",
+        }:
+            raise PydanticCustomError(
+                "message_ref_takes_no_filters", "message_ref only goes with part, around and source"
             )
         return self
 

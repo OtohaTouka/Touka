@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 CHECKPOINT_EVERY_SECONDS: Final = 30
 LAST_WRITE_SECONDS: Final = 2
-# 停止後等畫面自己存多久才由後端補存（畫面等停止確認最多 15 秒，剩下的留給整份對話上傳）
+# 停止後等畫面自己存多久才由後端補存（畫面等停止確認最多 15 秒，剩下的留給存檔上傳，ADR-0387）
 LATE_SAVE_SECONDS: Final = 60
 _MS_PER_SECOND: Final = 1000
 

@@ -33,11 +33,24 @@ class ConversationRow:
     role: str
     content: str
     title: str | None
+    attached: int = 0  # 附件的文字有幾個字；圖片與另外存的檔不算
 
     @property
     def ref(self) -> str:
         """給模型指這一則用的短編號（``conversation_ref``）。"""
         return conversation_ref(self.session_id, self.message_id, self.role, self.content)
+
+
+@dataclass(frozen=True)
+class Section:
+    """一則訊息的文字以外、跟著它的一份：附件、插話、一步工具.
+
+    ``kind`` 是系統寫的；``name``（檔名、工具名）和 ``text`` 是他或模型寫的，只能放在界線裡。
+    """
+
+    kind: str
+    name: str
+    text: str  # 空的：讀不到內容（圖片、壞掉的紀錄）
 
 
 @dataclass(frozen=True)

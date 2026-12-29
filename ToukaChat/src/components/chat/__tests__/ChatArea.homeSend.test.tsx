@@ -153,8 +153,7 @@ describe('看過較早的訊息之後', () => {
     const added = Object.keys(saved.messages.messages).filter(id => !LIVE.includes(id));
     expect(added).toHaveLength(1);
     expect(saved.messages.messages.u5.parentId).toBeNull(); // 對話的第一則照舊沒有上一則
-    expect((h.wire.mock.calls[0][0] as { content: string }[]).map(({ content }) => content))
-      .toEqual(['words of u5', 'words of a5', 'a new question']);
+    expect((h.wire.mock.calls[0][0] as { content: string }[]).map(({ content }) => content)).toEqual(['a new question']);
     expect(shown().slice(0, 5)).toEqual([...OLD, ...LIVE, added[0]]);
   });
 

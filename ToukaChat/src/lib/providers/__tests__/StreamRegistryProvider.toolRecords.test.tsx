@@ -68,8 +68,12 @@ describe('StreamRegistryProvider sends tool records (ADR-0319)', () => {
     h.wire.mockResolvedValue(undefined);
   });
 
-  it('puts the record before the earlier reply for an ordinary chat', async () => {
-    const sent = await sentMessages('synthetic');
+  it('sends only this message when the server composes the history', async () => {
+    expect(await sentMessages('synthetic')).toEqual([{ role: 'user', content: 'next' }]);
+  });
+
+  it('puts the record before the earlier reply when the page sends the whole history (incognito)', async () => {
+    const sent = await sentMessages('synthetic', { incognito: true });
     expect(sent.map(m => m.role)).toEqual(['user', 'assistant', 'user']);
     expect(sent[1].content).toMatch(/^〔工具紀錄/);
     expect(sent[1].content).toContain('write');
@@ -77,18 +81,13 @@ describe('StreamRegistryProvider sends tool records (ADR-0319)', () => {
   });
 
   it('sends the earlier reply unchanged in group chat', async () => {
-    const sent = await sentMessages(GROUP_CHAT_ID);
+    const sent = await sentMessages(GROUP_CHAT_ID, { incognito: true });
     expect(sent.map(m => m.content)).toEqual(['save it', 'done', 'next']);
   });
 
   it('treats the group chat id case-insensitively, like the backend dispatcher', async () => {
-    const sent = await sentMessages(GROUP_CHAT_ID.toLowerCase());
+    const sent = await sentMessages(GROUP_CHAT_ID.toLowerCase(), { incognito: true });
     expect(sent.map(m => m.content)).toEqual(['save it', 'done', 'next']);
-  });
-
-  it('adds records in incognito chats too', async () => {
-    const sent = await sentMessages('synthetic', { incognito: true });
-    expect(sent[1].content).toMatch(/^〔工具紀錄/);
   });
 });
 

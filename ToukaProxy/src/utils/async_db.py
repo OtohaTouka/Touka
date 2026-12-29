@@ -37,7 +37,11 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session, can_drive_soul
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
-from src.services.ui_conversation_reader import conversation_page, project_conversation
+from src.services.ui_conversation_reader import (
+    conversation_page,
+    like_patterns,
+    look_in,
+)
 
 from . import (
     away_permits_db,
@@ -794,6 +798,46 @@ class SessionService:
     """統一管理對話 Session 的服務類別 (SSOT)。"""
 
     @staticmethod
+    async def searchable(
+        db: aiosqlite.Connection,
+        identity: AgentIdentity,
+        patterns: tuple[str, str] = ("%", "%"),
+        only: str | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """這個靈魂現在查得到的對話；誰看得到只在這裡判斷（ADR-0277）.
+
+        存檔裡沒有 ``patterns`` 的照樣核對歸屬，``messages`` 給 None。``only``：只看這一段。
+        """
+        _require_no_pending_restore()
+        require_conversation_actor(identity, agent_service.identify_agent(identity.agent_id))
+        target, alias = _session_agent_candidates(identity)
+        homes = [
+            dict(home)
+            for home in await db.execute_fetchall(
+                "SELECT id, agent_id, is_home, home_for_agent, session_scope_version "
+                "FROM user_sessions WHERE is_home = 1 AND home_for_agent IN (?, ?)",
+                (target, f"ToukaSoul{target}"),
+            )
+        ]
+        if len(homes) > 1:
+            raise_error(ErrorCode.SESSION_SCOPE_MISMATCH)
+        for home in homes:
+            SessionService.require_scope(home, identity)
+        cursor = await db.execute(
+            "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, title, "
+            "CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "THEN ifnull(messages, '') END AS messages FROM user_sessions "
+            "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
+            "AND (? IS NULL OR id = ?)",
+            (*patterns, target, alias, only, only),
+        )
+        async for raw in cursor:
+            if is_searchable_session(row := dict(raw)):
+                SessionService.require_scope(row, identity)
+                yield row
+
+    @staticmethod
     async def query_ui_conversations(
         identity: AgentIdentity,
         query: str,
@@ -803,42 +847,28 @@ class SessionService:
         oldest_first: bool,
         limit: int,
         offset: int,
+        ref: str | None = None,
     ) -> ConversationPage:
-        """家候選先於內容讀取，全部查詢及切頁共用一個普通讀取交易。"""
+        """家候選先於內容讀取，全部查詢及切頁共用一個普通讀取交易。
+
+        ``ref``：只要這一則，沒走的分支也算；解開與比對都在工作執行緒做。
+        """
         try:
             _require_no_pending_restore()
-            passport = agent_service.identify_agent(identity.agent_id)
-            require_conversation_actor(identity, passport)
-            target, alias = _session_agent_candidates(identity)
+            require_conversation_actor(identity, agent_service.identify_agent(identity.agent_id))
             if not resource_manager.exists(get_db_path()):
                 return ConversationPage(0, [])
             async with get_async_db() as db:
                 await db.execute("BEGIN")
-                cursor = await db.execute(
-                    "SELECT id, agent_id, is_home, home_for_agent, session_scope_version "
-                    "FROM user_sessions WHERE is_home = 1 AND home_for_agent IN (?, ?)",
-                    (target, f"ToukaSoul{target}"),
-                )
-                homes = await cursor.fetchall()
-                if len(homes) > 1:
-                    raise_error(ErrorCode.SESSION_SCOPE_MISMATCH)
-                for home in homes:
-                    SessionService.require_scope(dict(home), identity)
-                cursor = await db.execute(
-                    "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, "
-                    "title, messages FROM user_sessions "
-                    "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2)",
-                    (target, alias),
-                )
-                messages = []
-                async for raw in cursor:
-                    row = dict(raw)
-                    if not is_searchable_session(row):
+                rows = []
+                talks = SessionService.searchable(db, identity, like_patterns(query))
+                async for talk in talks:
+                    if talk["messages"] is None:  # 存檔裡沒有這串字
                         continue
-                    SessionService.require_scope(row, identity)
-                    messages.extend(project_conversation(row))
-                page = conversation_page(
-                    messages, query, role, date_start, date_end, oldest_first, limit, offset
+                    rows += await asyncio.to_thread(look_in, talk, ref)
+                page = await asyncio.to_thread(
+                    conversation_page, rows, query, role, date_start, date_end,
+                    oldest_first, limit, offset,
                 )
                 await db.commit()
                 return page
@@ -956,7 +986,7 @@ class SessionService:
                     updated = row
                 continued = is_continue_prompt(updated["messages"], admission.user_parent_id)
                 # 「繼續」的提示不是人打的：一律不寫送出紀錄；沒有紀錄的一輪照舊記開過口
-                # （模型看到的是瀏覽器組的請求本文，伺服器不核對，ADR-0367）
+                # （模型看到的這一則的字是瀏覽器送的，伺服器不核對，ADR-0367）
                 plain = (
                     admission.model_copy(update={"typed": False, "edited_from": None})
                     if continued

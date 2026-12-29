@@ -84,6 +84,10 @@ export const OLD_MESSAGE = [
 ].join("\n");
 // 工具參數裡的這個字，假模型換成上一個工具結果裡的 message_ref
 export const MESSAGE_REF_SLOT = "E2E_MESSAGE_REF";
+export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
+export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
+/** 以前那段對話裡他說的話（那一則夾著一個小檔）。 */
+export const OLD_ERRAND = "櫻花那次的紀錄";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
 // 一輪內整理（ADR-0369）的摘要員系統提示開頭，和 ToukaProxy/src/services/compactor.py 的 COMPACTOR_PROMPT_START 同一句
@@ -276,6 +280,8 @@ const runStatus = (task_id: string, status: string) => ({
   args: { action: "update_status", task_id, status },
 });
 
+const askConversations = (args: object) => ({ tool: "memory_tools", args: { action: "conversations", ...args } });
+
 // 同一輪連續叫幾個工具：每個工具結果回來後叫下一個，全部叫完才回文字（ADR-0343 PR 4）。
 const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_TASK_RUN: [RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE")],
@@ -297,7 +303,15 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   // 查以前的對話，再照結果附的編號分兩段讀那一則（ADR-0277）
   E2E_SEQ_READ_OLD_MESSAGE: [
     { query: OLD_MESSAGE_TOPIC }, { message_ref: MESSAGE_REF_SLOT }, { message_ref: MESSAGE_REF_SLOT, part: 2 },
-  ].map((args) => ({ tool: "memory_tools", args: { action: "conversations", ...args } })),
+  ].map(askConversations),
+  // 用過工具的那則回覆：查到之後讀它的附件、插話、每一步（ADR-0277 修訂）
+  E2E_SEQ_READ_STEPS: [{ query: FAKE_AFTER_TOOL_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 他那一則：先看前後各一則，再讀那一則夾的檔
+  E2E_SEQ_READ_BESIDE: [
+    { query: OLD_ERRAND }, { message_ref: MESSAGE_REF_SLOT, around: 1 }, { message_ref: MESSAGE_REF_SLOT },
+  ].map(askConversations),
+  // 沒用工具的那則回覆：底下留著沒送達的補充
+  E2E_SEQ_READ_LATE: [{ query: FAKE_TEXT_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
   // 讀一個檔之後下一次呼叫扣住，等 Touka 重開（A2 restart-continue）
   E2E_SEQ_RESTART: [{ tool: "read", args: { scope: "personal", path: MISSING_FILE } }],
   // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
@@ -567,8 +581,6 @@ export function busyRequest(retryAfterSeconds: number): string {
   return `E2E_MODEL_BUSY:${retryAfterSeconds} 忙線之後再回`;
 }
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
-export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
-export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
 // 串流叫工具的那一輪先寫的字（chat-readability A2：畫面照順序把工具放在這段字和後面的回覆之間）
 export const FAKE_BEFORE_TOOL_TEXT = "假模型：先用工具看一下。";
 // 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，
