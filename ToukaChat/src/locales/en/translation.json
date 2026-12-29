@@ -741,13 +741,15 @@
         "option_label": "Also delete old conversations (off by default)",
         "what": "This soul's old-conversation store is deleted as a whole: everything moved there by automatic tidying, by “Split” and by a change of home, plus any files you put there to import. The soul can no longer look these conversations up.",
         "shared": "What other people talked about with this soul is in there too, and is deleted with it.",
-        "backup": "This cannot be undone except by restoring a backup. A backup is made automatically before the reset; that one and earlier ones still hold these conversations. To remove them for good, delete those snapshots under Settings → System Backup.",
+        "backup": "This cannot be undone except by restoring a backup. A backup is made automatically before the reset; that one still holds these conversations, and earlier ones may too. To remove them for good, delete those snapshots under Settings → System Backup.",
         "wipe_line": "Old conversations moved into the old-conversation store; the soul can no longer look them up.",
-        "keep_line": "Old conversations moved into the old-conversation store are kept, and the soul can still look them up.",
-        "kept": "The old-conversation store was not cleared: the conversations moved there are still kept and the soul can still look them up. To clear it, reset again with “Also delete old conversations” ticked.",
-        "cleared": "The old-conversation store was cleared, and the soul can no longer look those conversations up. The backup made before this reset and earlier ones still hold them; restoring one brings them back.",
-        "unfinished": "The old-conversation store was not fully cleared, or this could not be confirmed: part of it may be gone, and the soul can still look up what is left. The other items are as listed above. Please reset again later with “Also delete old conversations” ticked to finish."
+        "keep_line": "Old conversations moved into the old-conversation store are kept. The soul can still look them up, but cannot see the photos in them.",
+        "kept": "The old-conversation store was not cleared: any conversations moved there are still kept and the soul can still look them up. To clear it, reset again with “Also delete old conversations” ticked.",
+        "cleared": "The old-conversation store was cleared, and the soul can no longer look those conversations up. The backup made before this reset still holds them, and earlier ones may too; restoring one brings them back.",
+        "nothing": "This soul had nothing in the old-conversation store, so there was nothing to clear.",
+        "unfinished": "The old-conversation store was not fully cleared, or this could not be confirmed: part of it may be gone, and the soul can still look up what is left. The other items are as listed above. Please reset again later with “Also delete old conversations” ticked to finish; new conversations and memory from the meantime are cleared again too. If it still cannot be cleared, the server log says why."
       },
+      "not_accepted": "The server did not accept this request, and nothing was reset. It may still be an older version; update it and try again.",
       "result_unknown": "Result unknown: the server may still be working, and the reset and clearing may already be done. Press “View result” later.",
       "view_result": "View result",
       "last": {

@@ -79,7 +79,7 @@ export function useAgentDataReset() {
     }, [refreshLast]);
 
     const reset = useCallback(
-        async (agentId: string, body: AgentResetRequest): Promise<AgentResetOutcome> => {
+        async (agentId: string, body: Partial<AgentResetRequest>): Promise<AgentResetOutcome> => {
             setBusy(true);
             const controller = new AbortController();
             try {
@@ -91,8 +91,9 @@ export function useAgentDataReset() {
                 });
                 if (!res.ok) {
                     const code = await getResponseErrorCode(res);
-                    // 沒有 Touka 錯誤碼（代理的 HTML 錯誤頁等）或閘道逾時：伺服器可能照樣跑完，不能說失敗
-                    if (code === undefined || GATEWAY_STATUSES.has(res.status)) return { kind: "unknown" };
+                    // 沒有 Touka 錯誤碼（代理的 HTML 錯誤頁等）或閘道逾時：伺服器可能照樣跑完，不能說失敗。
+                    // 422 除外：格式就沒過（後端比網頁舊，不認得新的欄位），什麼都還沒做，算拒絕
+                    if ((code === undefined && res.status !== 422) || GATEWAY_STATUSES.has(res.status)) return { kind: "unknown" };
                     const collidesWith =
                         code === "MEMORY_SCRUB_COLLECTION_SHARED"
                             ? await getResponseDetailString(res, "collides_with")

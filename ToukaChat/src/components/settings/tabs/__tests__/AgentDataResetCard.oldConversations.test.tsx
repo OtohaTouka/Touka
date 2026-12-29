@@ -4,12 +4,15 @@ import i18n from '@/lib/i18n';
 import type { fetchTouka } from '@/lib/connections';
 import type { AgentResetResponse, LastResetStatus } from '@/lib/types';
 import { toast } from 'sonner';
+import { ERRORS } from '@/lib/error_codes';
 import zhTW from '@/locales/zh-TW/translation.json';
 import en from '@/locales/en/translation.json';
 
 const RESET_PATH = '/v1/admin/agents/jin-soul/reset';
 const SESSIONS = { name: 'sessions', purged: 2, remaining: 0, error: '' };
 const CLEARED = { name: 'legacy', purged: 1, remaining: 0, error: '' };
+/** 有這個勾以前就在送的欄位. */
+const BEFORE = ['confirm', 'confirm_agent_id', 'current_password', 'scrub_backups', 'scrub_acknowledged'];
 const KEPT = [{ name: 'legacy', reason: '...' }, { name: 'project_audit', reason: '...' }];
 
 let resetReply: () => Promise<Response>;
@@ -79,14 +82,14 @@ describe('AgentDataResetCard：連舊對話也清掉（ADR-0388）', () => {
         replyWith(report());
     });
 
-    it('預設不勾：說舊對話會留著、靈魂還查得到，送出 false，結果說沒有清', async () => {
+    it('預設不勾：說舊對話會留著、靈魂還查得到，送出的和以前一樣（沒有這個欄位），結果說沒有清', async () => {
         const dialog = await openDialog();
         expect(option().getAttribute('aria-checked')).toBe('false');
         expect(dialog.getByText(text('keep_line'))).toBeDefined();
         expect(dialog.queryByText(text('wipe_line'))).toBeNull();
         expect(dialog.queryByText(text('what'))).toBeNull();
         submit();
-        expect((await sent()).clear_old_conversations).toBe(false);
+        expect(Object.keys(await sent())).toEqual(BEFORE);  // 舊的後端不認得新欄位，送了連沒勾的都會被拒絕
         expect(await dialog.findByText(text('kept'))).toBeDefined();
         expect(dialog.queryByText(text('cleared'))).toBeNull();
         expect(toast.success).toHaveBeenCalledTimes(1);
@@ -118,7 +121,7 @@ describe('AgentDataResetCard：連舊對話也清掉（ADR-0388）', () => {
         fireEvent.click(dialog.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         submit();
         const body = await sent();
-        expect(body.clear_old_conversations).toBe(false);
+        expect(Object.keys(body)).toEqual(BEFORE);
         expect(body.scrub_backups).toBe(true);
     });
 
@@ -148,6 +151,35 @@ describe('AgentDataResetCard：連舊對話也清掉（ADR-0388）', () => {
         expect(toast.success).not.toHaveBeenCalled();
     });
 
+    it('沒有東西要清：不說清掉了，也不說備份裡還有', async () => {
+        replyWith(withFolder({ ...CLEARED, purged: 0 }));
+        const dialog = await openDialog();
+        fireEvent.click(option());
+        submit();
+        expect(await dialog.findByText(text('nothing'))).toBeDefined();
+        for (const key of ['cleared', 'kept', 'unfinished']) expect(dialog.queryByText(text(key))).toBeNull();
+        expect(toast.success).toHaveBeenCalledTimes(1);
+    });
+
+    it('後端比網頁舊、不認得這個勾：說它不收、什麼都沒有重置，不說結果不明；表單還在', async () => {
+        const detail = [{ type: 'extra_forbidden', loc: ['body', 'clear_old_conversations'], msg: 'Extra inputs are not permitted', input: true }];
+        resetReply = () => Promise.resolve(Response.json({ detail }, { status: 422 }));
+        const dialog = await openDialog();
+        fireEvent.click(option());
+        submit();
+        await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(i18n.t('settings.agent_reset.not_accepted')));
+        expect(dialog.queryByText(i18n.t('settings.agent_reset.result_unknown'))).toBeNull();
+        expect(option().getAttribute('aria-checked')).toBe('true');
+    });
+
+    it('有錯誤碼的 422 照錯誤碼說', async () => {
+        const { id, i18n: key } = ERRORS.VALIDATION_ERROR;
+        resetReply = () => Promise.resolve(Response.json({ detail: { code: 'VALIDATION_ERROR', id } }, { status: 422 }));
+        await openDialog();
+        submit();
+        await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(i18n.t(key)));
+    });
+
     it('看回應、不看自己送了什麼：勾了，但伺服器說留著，就說沒有清', async () => {
         const dialog = await openDialog();
         fireEvent.click(option());
@@ -162,12 +194,23 @@ describe('AgentDataResetCard：連舊對話也清掉（ADR-0388）', () => {
         expect(await screen.findByText(text('cleared'))).toBeDefined();
     });
 
+    it('DebugAgent 那次不寫：它的重置沒有這個勾，叫人再勾一次做不到', async () => {
+        last = { state: 'done', agent_id: 'DebugAgent', finished_at: 1767225600, report: report({ agent_id: 'DebugAgent' }) };
+        render(<AgentDataResetCard />);
+        fireEvent.click(await screen.findByRole('button', { name: i18n.t('settings.agent_reset.view_result') }));
+        const dialog = within(await screen.findByRole('dialog'));
+        expect(dialog.getByText(/legacy/)).toBeDefined();  // 照舊列在刻意保留
+        expect(dialog.queryByText(text('kept'))).toBeNull();
+    });
+
     it('說明不再寫「歸檔」：寫舊對話會留著、靈魂還查得到', () => {
         const zh = zhTW.settings.agent_reset;
         expect(JSON.stringify(zh)).not.toContain('歸檔');
         expect(zh.intro).toMatch(/舊對話庫.*查得到/);
-        expect(zh.old_conversations.kept).toMatch(/^舊對話庫沒有清/);
-        expect(zh.old_conversations.cleared).toMatch(/備份裡還有/);
+        expect(zh.old_conversations.keep_line).toMatch(/看不到裡面的照片/);
+        expect(zh.old_conversations.kept).toMatch(/^舊對話庫沒有清：以前搬進去的舊對話（有的話）/);
+        expect(zh.old_conversations.cleared).toMatch(/那份備份裡還有，更早的也可能有/);
+        expect(zh.old_conversations.unfinished).toMatch(/還是清不掉.*伺服器日誌/);  // 唯讀的檔、連結，再做幾次都一樣
         const english = en.settings.agent_reset;
         expect([english.keep_list, english.scrub.keep_list, english.scrub.wont_clear].join()).not.toMatch(/archive/);
         expect(english.intro).toMatch(/old conversations.*look them up/i);

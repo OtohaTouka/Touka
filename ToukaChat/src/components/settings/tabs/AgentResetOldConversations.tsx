@@ -13,7 +13,7 @@ interface AgentResetOldConversationsOptionProps {
     disabled?: boolean;
 }
 
-/** 重置對話框裡的「連舊對話也清掉」（ADR-0388）：預設不勾（關閉對話框由父元件歸零）. */
+/** 重置對話框裡的「連舊對話也清掉」（ADR-0388）：預設不勾（每次打開由父元件歸零）. */
 export function AgentResetOldConversationsOption({ checked, onChange, disabled }: AgentResetOldConversationsOptionProps) {
     const { t } = useTranslation();
     return (
@@ -38,7 +38,8 @@ export function AgentResetOldConversationsResult({ stores }: Pick<AgentResetResp
     const { t } = useTranslation();
     const folder = stores?.find((store) => store.name === "legacy");
     const unfinished = !!folder && (folder.error !== "" || folder.remaining > 0);
-    const outcome = unfinished ? "unfinished" : folder ? "cleared" : "kept";
+    const gone = folder && (folder.purged > 0 ? "cleared" : "nothing"); // 本來就沒有的，備份裡也沒有
+    const outcome = unfinished ? "unfinished" : (gone ?? "kept");
     return (
         <p className={unfinished ? "font-bold text-status-warning" : "text-muted-foreground"}>
             {t(`settings.agent_reset.old_conversations.${outcome}`)}

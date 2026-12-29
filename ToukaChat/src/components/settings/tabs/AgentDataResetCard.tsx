@@ -102,7 +102,7 @@ export function AgentDataResetCard() {
         if (outcome.code === "MEMORY_SCRUB_COLLECTION_SHARED" && outcome.collidesWith) {
             return t("settings.agent_reset.scrub.collection_shared", { id: outcome.collidesWith });
         }
-        return outcome.message;
+        return outcome.code === undefined ? t("settings.agent_reset.not_accepted") : outcome.message;
     };
 
     const doReset = async () => {
@@ -114,7 +114,7 @@ export function AgentDataResetCard() {
             current_password: password,
             scrub_backups: scrubRequested,
             scrub_acknowledged: scrubRequested && scrub.acknowledged,
-            clear_old_conversations: clearOld,
+            ...(clearOld && { clear_old_conversations: true }), // 沒勾就不送：舊的後端不認得，會整個拒絕
         });
         if (outcome.kind === "unknown") {
             setView({ kind: "unknown" });
@@ -208,7 +208,7 @@ export function AgentDataResetCard() {
                 <p className="text-muted-foreground">
                     {t("settings.agent_reset.preserved_line", { items: (report.retained ?? []).map((r) => r.name).join(", ") })}
                 </p>
-                <AgentResetOldConversationsResult stores={report.stores} />
+                {report.agent_id !== "DebugAgent" && <AgentResetOldConversationsResult stores={report.stores} />}
                 {scrubRequested &&
                     (report.scrub?.requested ? (
                         <AgentResetScrubResult report={report.scrub} />
