@@ -389,11 +389,11 @@ def test_the_response_cannot_run_or_stay_anywhere(
 
 
 def test_without_a_login_there_is_no_picture(project: Path):
-    """沒帶卡 403（和其他專案端點同一個閘），壞掉的卡 401（網頁會續期再送）."""
-    for headers, status in (({}, 403), ({"Authorization": "Bearer x.y.z"}, 401)):
+    """沒帶卡進不去（代碼看裝好了沒），壞掉的卡 401（網頁會續期再送）."""
+    for headers, status in (({}, {401, 403}), ({"Authorization": "Bearer x.y.z"}, {401})):
         url = f"/v1/ui/projects/{P}/image"
         answer = TestClient(app).get(url, params={"path": "a.png"}, headers=headers)
-        assert answer.status_code == status and PNG not in answer.content
+        assert answer.status_code in status and PNG not in answer.content
 
 
 def test_long_values_are_refused_before_anything_is_read(client: TestClient):

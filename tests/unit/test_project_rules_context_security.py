@@ -352,7 +352,7 @@ async def _layer(
 
 
 async def test_the_rules_sit_inside_the_project_block(monkeypatch: pytest.MonkeyPatch, root: Path):
-    _put(root, "AGENTS.md", "ROOT-RULES")
+    _put(root, "AGENTS.md", "ROOT-RULES\n" * 100)  # 比專案說明長，才看得出算在哪一欄
     system, ctx = await _layer(monkeypatch, root, allowed=True)
     name, start, text = (system.index(part) for part in ("[name]", "<project_rules>", "ROOT-RULES"))
     assert name < start < text < system.index("</project_rules>\n</project_context>")
