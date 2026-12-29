@@ -213,12 +213,13 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     let press = () => {};
     const pressed = new Promise<void>((resolve) => { press = resolve; });
     let asked: HelperJob | undefined;
+    const run = "A".repeat(22); // 真的執行編號這麼長：之後幾輪的歷史只留結果的前 80 字
     helper.answers = {
       run: async (job) => {
         asked = job;
         await pressed;
         await helper.confirm(job);
-        return { status: "ok", data: { run: "run-1", decided_by: "helper_window" } };
+        return { status: "ok", data: { run, decided_by: "helper_window" } };
       },
       run_output: ({ args }) => {
         const data = output.subarray(Number(args.start));
@@ -226,7 +227,7 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
       },
     };
     helper.lease = newNonce();
-    await helper.open([GAMES]);
+    await helper.open([GAMES], { online: [GAMES.path] });
     await helper.report();
     await expect(page.getByText(LEASE_ON)).toBeVisible(); // 這一輪開始時就要有租約
     await letUse(page, "LocalRunSoul");
@@ -253,7 +254,7 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     expect(await where.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true); // 沒有被參數擠到看不見
     await expect(approveButton(page)).toHaveCount(0); // 要在小幫手按，網頁不能有核准卡
     const first = (await modelCalls()).find(({ turnText }) => turnText.includes(localRunRequest("Games")))!;
-    expect(first.allText).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal/); // 不用先問就知道有這個資料夾
+    expect(first.allText).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they may reach the internet\)/); // 不用先問就知道有這個資料夾、能不能上網
     expect(asked?.args).toMatchObject({ folder: "Games", command: "python -", input: "print('e2e')", lease: helper.lease });
     expect(asked?.decision).toMatchObject({ decided_by: "helper_prompt", signature: runStamp(helper.key, asked!) });
     await shot(page, info, "waiting");
@@ -272,6 +273,15 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     await page.getByRole("button", { name: /已調用：local_terminal/ }).click();
     await expect(page.getByText(/e2e 完成/)).toBeVisible();
     await shot(page, info, "done");
+
+    // 之後改成不能上網：下一輪的名單照新的說，上一次的結果還寫著那時可以，對得出前後
+    await helper.open([GAMES], { online: [] });
+    await sendMessage(page, "現在連得出去嗎？");
+    const next = async () => (await modelCalls()).find(({ turnText }) => turnText.includes("現在連得出去嗎"));
+    await expect.poll(next).toBeTruthy();
+    const told = (await next())!.allText;
+    expect(told).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they cannot reach the internet: it is off for this folder\)/);
+    expect(told).toContain(`→ 成功：Run ${run} (internet on) ended with exit code 0.`);
   });
 });
 

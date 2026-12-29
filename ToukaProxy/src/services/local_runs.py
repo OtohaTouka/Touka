@@ -94,6 +94,7 @@ class LocalRun:
     generation: int | None
     until: float
     may_use: FolderPass  # 靈魂還能不能用那個資料夾
+    network: bool | None = None  # 開始時能不能上網；改這個設定會停掉它，所以整段都一樣
     id: str = ""
     entry: RunningCommand | None = None  # 停止名單上的那一筆
     finished: bool = False
@@ -245,6 +246,7 @@ class LocalRuns:
         lease: str,
         owner: CommandOwner,
         may_use: FolderPass,
+        network: bool | None,
         ctx: Any,
     ) -> LocalRun | None:
         """Touka 答應開始的那一刻登記，並跟著這一輪；記不下回 ``None``，就不能開始."""
@@ -261,6 +263,7 @@ class LocalRuns:
             generation=bridge.generation,
             until=self._clock() + bridge.lease_seconds_left(),
             may_use=may_use,
+            network=network,
         )
         self._runs[job] = run
         run.entry = running_commands.add(owner)

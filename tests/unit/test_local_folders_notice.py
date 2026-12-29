@@ -28,6 +28,9 @@ SOUL = AgentIdentity.for_role("Hana", "Owner")
 BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
 OPEN = f"<{LOCAL_FOLDERS}>"
 ASKED = Basis(own=frozenset(), project=(), main=None, unsure=False)
+ONLINE = "they may reach the internet"
+OFFLINE = "they cannot reach the internet: it is off for this folder"
+UNSURE = "Touka cannot tell right now whether they may reach the internet"
 
 
 def _folder(name: str, **changes: bool) -> LocalFolderSeen:
@@ -69,16 +72,20 @@ async def test_it_says_the_name_and_what_can_be_done_but_no_path(
     folders: list[LocalFolderSeen],
 ) -> None:
     folders.append(_folder("Paused", executable=True, usable=False))
+    folders.append(_folder("Online", executable=True, network=True))
     folders.append(_folder("Offline", executable=True, network=False))
     text = _text(await _sent())
     assert text.startswith(f"hi\n\n{OPEN}\n")
+    assert "as of the start of this turn" in text  # 這一輪當中改了設定，以之後的結果為準
     assert text.endswith(f"</{LOCAL_FOLDERS}>")
-    assert '- "Games": run programs with local_terminal\n' in text
+    run = "run programs with local_terminal"
+    # 每一個都說能不能上網：只說關掉的，靈魂分不出打開的和不確定的
+    assert f'- "Games": {run} ({UNSURE})\n' in text
+    assert f'- "Online": {run} ({ONLINE})\n' in text
+    assert f'- "Offline": {run} ({OFFLINE})\n' in text
     assert '- "Notes": read and change files with local_files\n' in text
     assert '- "Photos": only read files with local_files\n' in text
-    assert '- "Paused": run programs with local_terminal (paused right now)\n' in text
-    turned_off = "but the user turned off their internet access"
-    assert f'- "Offline": run programs with local_terminal, {turned_off}\n' in text
+    assert f'- "Paused": {run} ({UNSURE}) (paused right now)\n' in text
     assert "secret-place" not in text
 
 
@@ -98,9 +105,9 @@ async def test_a_program_folder_that_can_be_looked_at_says_so(
     run = "run programs with local_terminal"
     _helper_is(monkeypatch, "0.19.0")
     text = _text(await _sent())
-    assert f'- "Games": {run}; {look}\n' in text
-    assert f'- "Paused": {run}; {look} (paused right now)\n' in text
-    assert f'- "Offline": {run}, but the user turned off their internet access; {look}\n' in text
+    assert f'- "Games": {run} ({UNSURE}); {look}\n' in text
+    assert f'- "Paused": {run} ({UNSURE}); {look} (paused right now)\n' in text
+    assert f'- "Offline": {run} ({OFFLINE}); {look}\n' in text
     assert '- "Notes": read and change files with local_files\n' in text
     # 這一輪只列得出其中一個工具：只說那一個做得到的
     files = _text(await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_files"}))))
@@ -109,11 +116,15 @@ async def test_a_program_folder_that_can_be_looked_at_says_so(
     runs = _text(
         await _sent(advertised_tools=AdvertisedTools(native=frozenset({"local_terminal"})))
     )
-    assert f'- "Games": {run}\n' in runs
+    assert f'- "Games": {run} ({UNSURE})\n' in runs
     assert "local_files" not in runs
-    for version in ("0.18.0", None):
+    # 0.19.0 以前的小幫手沒有這個設定，裡面的程式一律可以上網；離線、看不懂的版本不猜
+    for version, network in (("0.18.0", ONLINE), (None, UNSURE), ("??", UNSURE)):
         _helper_is(monkeypatch, version)
-        assert look not in _text(await _sent())
+        text = _text(await _sent())
+        assert look not in text
+        assert f'- "Games": {run} ({network})\n' in text
+        assert f'- "Offline": {run} ({OFFLINE})\n' in text
 
 
 @pytest.mark.asyncio
