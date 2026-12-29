@@ -1,6 +1,6 @@
 # ADR-0372：還在做的一輪沒有 1 小時牆、系統結束寫出原因、一輪的花費上限
 
-- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：照離開許可做事時，花費與工具輪照許可；amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：決定 11 的檢查搬到聊天入口最前面，不只無痕，每個帶對話編號的請求都查；amended by [ADR-0364](0364-turn-checkpoints.md) 2026-12-28 修訂：決定 4 當下存不進去的，內容留著、晚點接回；amended by [ADR-0388](0388-heartbeat-waits-its-turn.md)：決定 8 忙時從略過改成等這一輪收尾再跑）
+- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：照離開許可做事時，花費與工具輪照許可；amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：決定 11 的檢查搬到聊天入口最前面，不只無痕，每個帶對話編號的請求都查；amended by [ADR-0364](0364-turn-checkpoints.md) 2026-12-28 修訂：決定 4 當下存不進去的，內容留著、晚點接回；amended by [ADR-0388](0388-heartbeat-waits-its-turn.md)：決定 8 忙時從略過改成等這一輪收尾再跑，跑到一半有人說話時先接他的）
 - 日期：2026-12-23
 - 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版）；細節與兩項追加（決定 8、9）由主代理定案
 - 修訂：[ADR-0081](0081-resumable-stream-cursor-buffer.md)（孤兒保險改成看工作還在不在、保活行不存、位元組上限、終態在存檔後送）；[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)、[ADR-0364](0364-turn-checkpoints.md)（對話在別處被改過而基底還在時再存一次；系統結束改回 saved、插話保留）；[ADR-0248](0248-model-layer-stage-3b.md) D3（一次模型回應最長 1,800 秒）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（純文字截斷有提示）；[ADR-0146](0146-tool-round-budget.md)（一輪花費上限和工具輪並列，停下時不做最後總結）；[ADR-0244](0244-model-layer-stage-1b.md)（旁路呼叫同時記進這一輪）；[ADR-0319](0319-tool-records-carried-into-next-turn.md)（步驟滿了留最近的、停下的那則先寫最後 6 步）；[ADR-0322](0322-who-said-it-and-which-conversation.md)（小提示滿了時整回合的種類都進得去）；[ADR-0366](0366-presence-lapse.md)（牆已拆，降級看得到效果）；[ADR-0367](0367-continue-interrupted-turn.md)（`endedBy`；心跳停下的那則也能「繼續」，沒有主人的對話看靈魂是誰的）；[ADR-0323](0323-group-heartbeat-home-tool-results.md)（心跳遇到對話忙時略過）；[ADR-0363](0363-soul-basic-tools.md) 第 2 節（失去存取時連正在跑的那一輪也停）
@@ -46,7 +46,7 @@
 - 上限在一輪開始時讀一次：中途調低或打開不影響正在跑的那一輪，要停用停止鍵。
 - 12 小時是硬切，正在跑的步驟標「結果不明」。不會主動查這一輪結束了沒的長工具（例如長 MCP 呼叫）最多要等它回來或有人查詢才會收。系統結束不發 `StopFailure` hook（手上沒有 ctx），花費上限會發。
 - 模式與身分在一輪開頭固定，效力從最長 1 小時變成最長 12 小時：從 YOLO 切回 Manual 不影響正在跑的那一輪，要立刻停用停止鍵。已經沒在操作的人 1 小時後照 ADR-0366 降級。
-- 心跳與「繼續」：脈衝跑到一半有人送出訊息時，兩邊照舊由版本比對擋下其中一個。脈衝存檔前剛好有 SNS 訊息寫進家，那個脈衝當下也存不進去（決定 4 的插入只給網頁那一輪），2026-12-28 起晚點接回，插在那則訊息前面；[ADR-0388](0388-heartbeat-waits-its-turn.md) 沒有改這一條，排進它的下一個 PR。
+- 心跳與「繼續」：~~脈衝跑到一半有人送出訊息時，兩邊照舊由版本比對擋下其中一個~~，2026-12-29 起先接你的、做到的留下、剩下的之後跑（[ADR-0388](0388-heartbeat-waits-its-turn.md) 決定 17～24）。脈衝存檔前剛好有 SNS 訊息寫進家，那個脈衝當下也存不進去（決定 4 的插入只給網頁那一輪），2026-12-28 起晚點接回，插在那則訊息前面；[ADR-0388](0388-heartbeat-waits-its-turn.md) 起對話一空下來就接，剩下的脈衝照跑。
 - **SNS「在家模式」照樣不看對話忙不忙。** 外部平台來訊息時直接寫進家對話、當場回外人；網頁那一輪結束時照決定 4 插進去。還沒做的：
   - ~~你自己按停止的那一輪不插入（後端本來就不存，由畫面存），做到一半的內容存不進去。~~ 2026-12-28 起晚點接回，插在外人的訊息前面。
   - 當下只再存一次：讀到最新存檔、寫進去之前剛好又有一則訊息寫進來，那則回覆當下存不進去；2026-12-28 起晚點接回。

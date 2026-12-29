@@ -6,6 +6,7 @@
 
 ## 現況
 
+- **存檔被心跳推進時也接得上（2026-12-29，ADR-0388 第二個 PR；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker，和後端一起更新。`lib/system_graft.ts` 只在剪裁接不上時才試，只搬人說的話；放寬條件前先看 [CHAT_INTERFACE](../architecture/CHAT_INTERFACE.md) 那一段：回覆收尾也走同一個 `saveOverTrim`，搬錯會讓回覆離開它的問題。剛打開的頁面第一次存也會試剪裁的接法（以前只有存過的才試）。「僅重試保存」還沒有用心跳這一種。實際驗證 `e2e-real/heartbeat-deferred.spec.ts`（約 2 分鐘）。
 - **「想起了」的灰字與設定頁的開關（2026-12-27，ADR-0385，第二個 PR；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。前後端要一起更新；沒重新整理的舊分頁或退回舊版，會把存下的這種小提示畫成黃色警告框、裡面是一行代號 `chat.turn_notice.recalled`，不影響對話，重新整理或更新回來就正常。功能本身與更新前的事見 [Proxy 交班](proxy.md)。
   - 歷史裡「系統當時想起」那一行由後端組好，前端只核對樣子（`lib/chat/recalledNote.ts`）：要改樣子，後端 `utils/recalled_note.py`、前端、黃金案例 `toolRecords.golden.json` 一起改。第三個 PR 加了「你記下的」那一段與專案名稱：只更新後端、分頁沒重新整理時，帶「你記下的」的那一行舊畫面整行不接，只有記下的事的灰字不顯示。
   - 滑動視窗設定頁：`recall_enabled` 只在人動過開關時才進要存的那份，不要把它放回 `config` 或 `DEFAULT_CONFIG`。
