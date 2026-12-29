@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import sqlite3
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -55,6 +54,7 @@ if TYPE_CHECKING:
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("conversation_db", "souls")]
 
 service = async_db.session_service
+sqlite3 = legacy_store.sqlite3  # 只讀寫 tmp_path 的舊對話庫（同 test_legacy_archive）
 MODEL = AgentIdentity(agent_id="plain-model")
 CO_OWNER = AgentIdentity.for_role("other-human", "normal", is_human=True, owned_agents=[A.agent_id])
 NOTHING = {
@@ -543,7 +543,7 @@ async def _untouched(data: Path, expected: tuple[int, str], **how: Any) -> None:
 
 async def test_while_it_is_being_tidied_nothing_is_deleted(tmp_path: Path) -> None:
     await split_chat()
-    async with async_db.trim_lock("chat"):
+    async with async_db.trim_lock("chat"), asyncio.timeout(20):  # 排隊等的話會一直等下去
         await _untouched(tmp_path, (409, "SESSION_TURN_RUNNING"))
     assert await delete(too=True) == DELETED
 
@@ -662,13 +662,16 @@ async def test_made_home_at_the_last_moment_the_talk_stays(
 ) -> None:
     """靈魂那份刪完、刪對話之前變成家（設家要拿同一把鎖，這裡直接改）：再查一次，對話不刪."""
     await split_chat()
-    real = LegacyStore.delete_session
+    real, loop = LegacyStore.delete_session, asyncio.get_running_loop()
+
+    async def made_home() -> None:
+        async with async_db.get_async_db() as db:
+            await db.execute("UPDATE user_sessions SET is_home = 1 WHERE id = 'chat'")
+            await db.commit()
 
     def meanwhile(store: LegacyStore, session_id: str) -> None:
         real(store, session_id)
-        with contextlib.closing(sqlite3.connect(async_db.get_db_path(), timeout=5)) as conn:
-            conn.execute("UPDATE user_sessions SET is_home = 1 WHERE id = 'chat'")
-            conn.commit()
+        asyncio.run_coroutine_threadsafe(made_home(), loop).result(timeout=20)
 
     monkeypatch.setattr(LegacyStore, "delete_session", meanwhile)
     assert await delete(too=True) == (500, "SESSION_SAVE_FAILED")

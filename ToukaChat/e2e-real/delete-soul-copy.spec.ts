@@ -7,7 +7,7 @@ import { archivedMessages, archivedUnder, carriedSummaries, modelCalls, resetRec
 import { longHistory } from "./lib/history";
 import { loginInBrowser, sendMessage, shot, splitFromSidebar } from "./lib/ui";
 
-// 刪除對話時，靈魂那裡另外有一份才問（ADR-0388）：以前的家、切分搬走的。要一起刪，先刪靈魂那份再刪對話；
+// 刪除對話時，靈魂那裡另外有一份才問：以前的家、切分搬走的。要一起刪，先刪靈魂那份再刪對話；
 // 沒有第二份的照舊點兩下。
 const MINE = "只刪我這邊的";
 const BOTH = "連靈魂那份也刪";
