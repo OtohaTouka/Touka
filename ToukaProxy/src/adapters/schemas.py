@@ -23,7 +23,14 @@ class _PublicModelRequest(BaseModel):
             or not getattr(self, "session_id", None)
         ):
             raise InvalidUiStreamRequest
+        if getattr(self.ui_persistence, "stored_history", False) and not self._is_one_said():
+            raise InvalidUiStreamRequest
         return self
+
+    def _is_one_said(self) -> bool:
+        """本文剛好是他這一則的字：歷史由伺服器組時才收（ADR-0386）."""
+        said = getattr(self, "messages", [])
+        return len(said) == 1 and said[0].role == "user" and isinstance(said[0].content, str)
 
     @model_validator(mode="before")
     @classmethod

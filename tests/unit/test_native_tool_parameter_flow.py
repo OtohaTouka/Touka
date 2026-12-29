@@ -19,6 +19,7 @@ from memory_server.services.mission_manager import MissionManager
 from memory_server.tools import diag
 from memory_server.tools.contracts import public_parameters
 from src.models.identity import AgentIdentity
+from src.services import conversation_beside
 from src.services.creation.models import CommitResult, CreationResult, ValidationReport
 from src.services.review.review_loop import ReviewOutcome
 from src.services.tool_executor import ToolExecutor
@@ -228,13 +229,13 @@ CASES = [
         },
     ),
 ]
-# The other way to call an action: its fields exclude the case above, together they cover them all.
+# The other ways to call an action: these exclude the case above, together they cover all fields.
 OTHER_MODES = {
-    ("memory_tools", "conversations"): {
-        "action": "conversations",
-        "message_ref": "0123456789abcdef",
-        "part": 2,
-    }
+    ("memory_tools", "conversations"): [
+        {"action": "conversations", "message_ref": "0123456789abcdef", "part": 2},
+        {"action": "conversations", "message_ref": "0123456789abcdef", "around": 3},
+        {"action": "conversations", "message_ref": "0123456789abcdef", "photo": True},
+    ]
 }
 
 
@@ -301,6 +302,8 @@ async def _memory_observation(
     supersede = MagicMock(return_value="superseded")
     if action == "manage_dups":
         monkeypatch.setattr(diag, "supersede_memory", supersede)
+    # 這裡沒有真人在網頁上；照片「在場才能看」由 test_old_photos.py 管
+    monkeypatch.setattr(conversation_beside, "refused_look", lambda _ctx: None)
     result = await _execute(monkeypatch, "memory_tools", memory.memory_tools, args)
     assert "error_class" not in result and "Error:" not in result
     if action in {"save", "query"}:
@@ -549,7 +552,7 @@ async def test_every_public_field_reaches_real_adapter_backend(
     expected_values = _field_values(arguments)
     actual_values = _field_values(observed)
     assert guard.observation_errors(expected_values, actual_values) == []
-    if other := OTHER_MODES.get((name, arguments.get("action"))):
+    for other in OTHER_MODES.get((name, arguments.get("action")), ()):
         more_values = _field_values(await _memory_observation(monkeypatch, other))
         assert guard.observation_errors(_field_values(other), more_values) == []
         actual_values = {**more_values, **actual_values}

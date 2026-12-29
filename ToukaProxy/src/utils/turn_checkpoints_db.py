@@ -2,10 +2,11 @@
 
 - 一輪一列，鍵是（對話, 助理節點）。``token`` 是開始那一輪時產生的：同一個節點重送時新的一輪蓋掉
   舊列，被取代的舊 producer 晚到的寫入與刪除比不到 token，動不到新的那一輪。
-- 新增只在 ``open_checkpoint``（由 ``admit_ui_stream`` 在開始一輪的同一個交易裡呼叫）；之後
-  只改不增，對話被刪之後晚到的寫入不會把列寫回來。
+- 新增只在 ``open_checkpoint``（網頁由 ``admit_ui_stream``、心跳由 ``open_pulse_checkpoint``
+  呼叫）；之後只改不增，對話被刪之後晚到的寫入不會把列寫回來。
 - 刪對話的觸發器一起刪（涵蓋所有刪對話的路徑）；還原失效時整張表換成自己建的空表。
-- 不寫進對話樹：版本不變、不算剪裁點；重開時才由 ``SessionService.merge_turn_checkpoint`` 合併。
+- 不寫進對話樹：版本不變、不算剪裁點；重開時、或結束後沒有人存，才由
+  ``SessionService.merge_turn_checkpoint`` 合併。
 
 交易由呼叫端開始與提交；這裡的 SQL 全部是字面量（禁令 24）。對外一律經 ``SessionService``。
 """
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
     import aiosqlite
 
     from src.models.session_persistence import PersistedStreamAdmission
-    from src.utils.async_db import AfterWrite
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +62,9 @@ _DISCARD = (
     "DELETE FROM turn_checkpoints WHERE session_id = ? AND assistant_node_id = ? AND token = ?"
 )
 _ALL = "SELECT * FROM turn_checkpoints ORDER BY started_at DESC"
+_OF_SESSION = "SELECT assistant_node_id, token FROM turn_checkpoints WHERE session_id = ?"
+# ``node_fields`` 裡的記號：內容已經定稿，合併時照寫、不再標被打斷（合併時拿掉，不進節點）
+SETTLED: Final = "settled"
 # 照原樣讀出來的欄位（began、node_fields 另外轉）
 _PLAIN_COLUMNS: Final = (
     "session_id",
@@ -177,13 +180,15 @@ async def discard(
     await db.execute(_DISCARD, (session_id, assistant_node_id, token))
 
 
-def discard_with(session_id: str, assistant_node_id: str, token: str) -> AfterWrite:
-    """給 ``conditional_save_session(after_write=...)``：存檔和刪列在同一個交易."""
+async def follow_save(db: aiosqlite.Connection, session: dict[str, Any]) -> None:
+    """存對話的同一個交易：那一則已經在對話裡，不論誰存的，它的存檔點都刪掉.
 
-    async def _after_write(db: aiosqlite.Connection) -> None:
-        await discard(db, session_id, assistant_node_id, token)
-
-    return _after_write
+    所以同一則不會存兩次，存過又被刪掉的也不會再接回來。
+    """
+    cursor = await db.execute(_OF_SESSION, (session["id"],))
+    for node_id, token in await cursor.fetchall():
+        if node_id in session["messages"]["messages"]:
+            await discard(db, session["id"], node_id, token)
 
 
 def _node_fields(raw: str) -> dict[str, Any] | None:
@@ -195,7 +200,7 @@ def _node_fields(raw: str) -> dict[str, Any] | None:
 
 
 async def all_checkpoints(db: aiosqlite.Connection) -> list[CheckpointRow]:
-    """全部的列，新的先（同一個 user 底下有兩列時，新的先合進去，舊的就接不上了）."""
+    """全部的列，新的先（同一個 user 底下有兩列時，新的先合進去，舊的當成另一個版本）."""
     cursor = await db.execute(_ALL)
     return [
         CheckpointRow(

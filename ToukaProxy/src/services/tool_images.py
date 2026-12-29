@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 # Anthropic 超過 20 張時單張的像素上限變嚴
 MAX_SENT_IMAGES = 14
 MAX_SENT_BYTES = 12 * 1024 * 1024
+MAX_REQUEST_IMAGES = 20  # 連歷史帶的一起算：Anthropic 超過就變嚴；至少留一張的位置給工具
 # 超過就一次降到這裡，不是多一張丟一張：每改一次前面的訊息，快取就失效一次
 KEEP_IMAGES = 8
 KEEP_BYTES = 6 * 1024 * 1024
@@ -33,7 +34,8 @@ _MAX_REFUSALS = 2  # 第一次可能只是那張圖壞掉；再被拒絕，這�
 OLD_IMAGE_NOTE = "[An earlier image was removed to save space. Read it again if you need it.]"
 REFUSED_IMAGE_NOTE = (
     "[The image was removed: the model provider refused the request with images. "
-    "If you need it, save a smaller PNG copy and read that.]"
+    "If you need a file, save a smaller PNG copy and read that; for an earlier photo, ask for a "
+    "smaller one.]"
 )
 NOT_AN_IMAGE = (
     "[The tool returned data that is not a PNG, JPEG or WebP image; it is not shown here.]"
@@ -71,7 +73,7 @@ class ToolImages:
         self.visible = visible
         self.items: list[ToolImage] = []
 
-    def _refusal(self, name: str, size: int) -> str | None:
+    def _refusal(self, name: str, size: int, limit: int | None = None) -> str | None:
         """不能收的原因；可以收回 None."""
         if not self.visible:
             return (
@@ -83,20 +85,24 @@ class ToolImages:
                 f"the image '{name}' was not shown: one tool call can show at most "
                 f"{MAX_CALL_IMAGES} images. Ask for fewer at a time."
             )
-        if size > MAX_PROJECT_IMAGE_BYTES:
+        limit = limit or MAX_PROJECT_IMAGE_BYTES
+        if size > limit:
             return (
                 f"the image '{name}' was not shown: it is {size / _MB:.1f} MB, and at most "
-                f"{MAX_PROJECT_IMAGE_BYTES // _MB} MB can be shown. Save a smaller copy and "
+                f"{limit // _MB} MB can be shown. Save a smaller copy and "
                 "read that."
             )
         return None
 
-    def take(self, name: str, raw: bytes) -> str | None:
-        """是 PNG、JPEG、WebP 就收下，回給模型看的一行；不是這三種回 None，呼叫端照原本的處理."""
+    def take(self, name: str, raw: bytes, limit: int | None = None) -> str | None:
+        """是 PNG、JPEG、WebP 就收下，回給模型看的一行；不是這三種回 None，呼叫端照原本的處理.
+
+        ``limit``：單張最多多大；省略是專案圖片的上限。
+        """
         found = detect_image(raw)
         if found is None:
             return None
-        if refusal := self._refusal(name, len(raw)):
+        if refusal := self._refusal(name, len(raw), limit):
             return f"Error: {refusal}"
         self.items.append(ToolImage(found[1], base64.b64encode(raw).decode("ascii")))
         return (
@@ -128,8 +134,10 @@ class SentImage:
 class SentImages:
     """這一輪回覆放進請求的圖，舊的在前；``visible`` 是下一個收圖盒收不收."""
 
-    def __init__(self, *, visible: bool) -> None:
+    def __init__(self, *, visible: bool, carried: int = 0) -> None:
+        """``carried``：歷史已經帶了幾張；兩邊合計盡量不超過 ``MAX_REQUEST_IMAGES``."""
         self.visible = visible
+        self._most = min(MAX_SENT_IMAGES, MAX_REQUEST_IMAGES - carried)
         self._refusals = 0
         self._sent: list[SentImage] = []  # 一律是最後放進去的那幾張（從前面拿掉或整批換掉）
         self._added = 0  # 這一輪總共放進去幾張
@@ -142,8 +150,8 @@ class SentImages:
         fresh = list(sent)
         self._added += len(fresh)
         self._sent += fresh
-        if self._over(MAX_SENT_IMAGES, MAX_SENT_BYTES):
-            while len(self._sent) > 1 and self._over(KEEP_IMAGES, KEEP_BYTES):
+        if self._over(self._most, MAX_SENT_BYTES):
+            while len(self._sent) > 1 and self._over(min(KEEP_IMAGES, self._most), KEEP_BYTES):
                 self._sent.pop(0).replace(OLD_IMAGE_NOTE)
 
     def to_blame(self, error_type: str) -> bool:

@@ -61,7 +61,8 @@ const neutralizedInterjections = (items?: Interjection[]) => (Array.isArray(item
   ? items.map(i => (typeof i?.text === 'string' ? { ...i, text: neutralizeRecordMarkers(i.text) } : i))
   : items);
 
-/** 組下一輪的 API 訊息：本輪 user 用 resolvedInput；助理節點加插話標註（ADR-0249），
+/** 組下一輪的 API 訊息（無痕用；會存檔的對話由後端 utils/web_history.py 從存檔組，ADR-0386。改這裡的字兩邊
+ *  一起改，在 webHistory.golden.json 加案例）：本輪 user 用 resolvedInput；助理節點加插話標註（ADR-0249），
  *  被停止或出錯的再加一行記號（ADR-0318）。toolRecords 開著時，助理節點存下的工具步驟依視窗寫成紀錄
  *  放在原本文字前面（ADR-0319；群聊不開）；每一則的假紀錄標記都換掉，只有系統組的那段是真的。
  *  舊回覆裡混進來的日誌行先拿掉；小提示（notices）只有「系統當時想起」那一行會送，接在工具紀錄前面，

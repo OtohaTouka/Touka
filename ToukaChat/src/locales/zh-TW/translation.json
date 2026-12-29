@@ -2245,6 +2245,7 @@
       "save_and_resend": "儲存並重送",
       "generation_failed": "這一輪回覆失敗，沒有完成。",
       "generation_stopped": "這一則停在這裡。",
+      "original_reply": "這則改過，點開看原本寫的",
       "delivery_failed": "這則回覆沒有完整送到 {{platform}}。對方可能只看到一部分，或完全沒看到；需要的話，請自己把內容傳給對方。",
       "delivery_failed_other": "這則回覆沒有完整送到外部平台。對方可能只看到一部分，或完全沒看到；需要的話，請自己把內容傳給對方。",
       "generation_failed_vendor_said": "廠商回覆：",
@@ -2314,6 +2315,7 @@
       "generating_hint": "AI 工作中：Enter 排隊補充，Ctrl+Enter 立即中斷正在寫的回答，Esc 停止",
       "marker_label": "本回合中的補充",
       "delivered_at_step": "你的補充在第 {{step}} 步送達",
+      "too_late": "這句沒來得及送達",
       "round_interrupted_at_step": "第 {{step}} 步：這一輪被你打斷"
     },
     "chat_area": {
@@ -2348,6 +2350,13 @@
       "model_offline_button": "模型離線",
       "send": "傳送",
       "ai_disclaimer": "AI 可能會出錯，重要資訊請自行查證。"
+    },
+    "old_photo": {
+      "alt": "靈魂拿出來看的那張照片",
+      "loading": "正在拿這張照片…",
+      "missing": "這張照片現在讀不到。",
+      "step": "看以前的照片",
+      "step_from": "看了一張以前的照片：{{when}}，對話「{{title}}」"
     },
     "tool_step_tracker": {
       "status": {
@@ -2606,7 +2615,7 @@
       "send": "這段對話太大了，這則沒有送出，字和附件都還在。按「切分」把較早的部分搬進舊對話庫，再送一次。",
       "edit": "這段對話太大了，這次的修改還沒存進去。按「切分」把較早的部分搬進舊對話庫再存；改的是會被搬走的那一段就接不上，請先把字複製下來。",
       "reply": "回覆已經在了，但工具步驟等細節太大，還沒存進去。按「切分」把較早的部分搬進舊對話庫再存。",
-      "import": "這段對話太大，存不進伺服器。",
+      "import": "這次要存的內容太大，存不進伺服器（一次最多 10 MB）。照片請縮小再傳。",
       "notice": "這段對話太大了，存不進新的內容。按「切分」把較早的部分搬進舊對話庫。"
     },
     "split": {
