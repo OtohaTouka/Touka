@@ -44,6 +44,14 @@ def written(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
          {"inline_data": {"mime_type": "image/png", "data": NOTE}}),
         (f"看這張 ![圖]({URL}) 對嗎", f"看這張 ![圖]({NOTE}) 對嗎"),
         (f"data:image/png;charset=utf-8;base64,{PICTURE}", NOTE),
+        (f'data:image/png;name="a.png"; BASE64,{PICTURE}', NOTE),
+        (f"data:;base64,{PICTURE}", NOTE.replace("image/png", "檔案")),
+        ({"inlineData": {"mimeType": "image/png", "data": PICTURE}},
+         {"inlineData": {"mimeType": "image/png", "data": NOTE}}),
+        ({"input_audio": {"format": "wav", "data": PICTURE}},
+         {"input_audio": {"format": "wav", "data": NOTE.replace("image/png", "wav")}}),
+        (f"先 {URL} 再 {URL}這張是我家的貓", f"先 {NOTE} 再 {NOTE}這張是我家的貓"),
+        (f"data:image/png;base64,{'-_' * 100}", "［image/png，約 0 KB，紀錄裡不放內容］"),
     ],
 )  # fmt: skip
 def test_a_picture_becomes_what_it_was_and_how_big(part: Any, left: Any) -> None:
@@ -59,7 +67,9 @@ def test_a_picture_becomes_what_it_was_and_how_big(part: Any, left: Any) -> None
         "data:image/png;base64,iVBORw0KGgo=",  # 很短的例子，寫程式時常見
         "怎麼把檔案變成 ;base64, 的字",
         {"media_type": "image/png", "data": "short"},
+        f"data:image/png;base64,{'A' * 199}",
         {"data": PICTURE},  # 不知道是什麼的，不猜
+        {"type": "text", "media_type": "text/plain", "data": "很長的文件" * 100},
         {"type": "url", "url": "https://example.com/a.png"},
         None, 3, 1.5, True, [], {},
     ],
@@ -78,9 +88,18 @@ def test_the_log_has_the_words_but_not_the_picture(written: io.StringIO) -> None
     assert NOTE in line and PICTURE[:200] not in line and len(line) < 10_000
 
 
-def test_a_very_long_line_does_not_hold_up_the_turn() -> None:
+@pytest.mark.parametrize(
+    "text",
+    [
+        URL[:30] * 100_000,
+        ";base64," + "data:image/png" + ";a" * 500_000,
+        ";base64," + "data:a/a;a" * 100_000,
+        ";base64," + "data:" * 200_000,
+        f"data:image/png;base64,{PICTURE * 1000}",
+    ],
+    ids=["many urls", "one long list of parameters", "many starts", "only starts", "10 MB"],
+)
+def test_a_very_long_line_does_not_hold_up_the_turn(text: str) -> None:
     began = time.perf_counter()
-    for text in (URL[:30] * 100_000, "data:image/png;" + "a;" * 500_000, "data:" * 500_000,
-                 f"data:image/png;base64,{PICTURE * 1000}"):  # fmt: skip
-        without_pictures({"messages": [text]})
+    without_pictures({"messages": [text]})
     assert time.perf_counter() - began < 5
