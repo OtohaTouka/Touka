@@ -744,7 +744,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 ## 記憶系統第二批段 7：清除連備份（ADR-0270）
 
 - `POST /v1/admin/agents/{target}/reset`（根路徑對等）：
-  - 請求 `AgentResetRequest`：`confirm`、`confirm_agent_id`、`current_password`，新增 `scrub_backups: StrictBool = false`、`scrub_acknowledged: StrictBool = false`；`extra="forbid"`（多送或打錯欄位 422）。**預設不勾選時，重置仍保留備份裡的記憶**。2026-12-30 再加 `clear_old_conversations: StrictBool = false`（ADR-0388 決定 7）：true 時把這個靈魂的舊對話庫資料夾（`legacy/<靈魂>/`，連 `ToukaSoul` 前綴的那個，含放進去匯入的檔）整個刪掉，排在備份之後、其他資料之前；沒帶就照舊留著。
+  - 請求 `AgentResetRequest`：`confirm`、`confirm_agent_id`、`current_password`，新增 `scrub_backups: StrictBool = false`、`scrub_acknowledged: StrictBool = false`；`extra="forbid"`（多送或打錯欄位 422）。**預設不勾選時，重置仍保留備份裡的記憶**。2026-12-30 再加 `clear_old_conversations: StrictBool = false`（ADR-0388 決定 7）：true 時把這個靈魂的舊對話庫資料夾（`legacy/<靈魂>/`，連 `ToukaSoul` 前綴的那個，含放進去匯入的檔）整個刪掉，排在備份之後、其他資料之前；沒帶就照舊留著（網頁沒勾時不帶，舊的後端才收）。
   - 檢查順序：Origin → 字面確認 → 兩個勾有任何一個時 `require_admin_human`（代打 403，不驗密碼）→ 勾了清除備份時的第二段確認（422 `MEMORY_SCRUB_NOT_ACKNOWLEDGED`，1410）→ 還原進行中（409 `SYSTEM_RESTORE_IN_PROGRESS`，1414，勾不勾都擋）→ 密碼（403 `AUTH_REAUTH_FAILED`；次數滿了 429 `AUTH_RATE_LIMITED`）→ 再看一次還原進行中（驗密碼時別的請求照跑，ADR-0380）→ 重置。重置或清除進行中 409 `AGENT_RESET_IN_PROGRESS`（1415，取代原本寫死中文的 422）。勾選時協調器再確認一次人類 admin；預檢在工作執行緒讀事實庫：記憶系統不能用 503 `MEMORY_SCRUB_UNAVAILABLE`（1412），撞名 409 `MEMORY_SCRUB_COLLECTION_SHARED`（1411，`detail.collides_with`）；這些都在備份與重置之前，什麼都不刪。
   - 回應 `AgentResetResponse`：`agent_id`、`backup`（`BackupResult`：`status`、`message`、`filename`）、`clean`、`stores`、`retained`、`scrub`（`MemoryScrubReport | null`）。清除有跑時 `retained` 不再列升級備份。勾了 `clear_old_conversations` 時，`stores` 第一列是 `legacy`（`purged`＝刪了幾個資料夾），`retained` 就不列它；沒勾時相反。刪不掉（`purge_failed`）、清完還有（`remaining` > 0）、沒辦法確認（`verify_failed`）都是 200 加 `clean=false`，其他資料照樣重置；同時勾了清除備份的話，那次不清（`scrub.reason = reset_not_clean`）。再送一次就接著清。
   - `MemoryScrubReport`：`requested`、`ran`、`complete`、`reason`、`categories`（`leftovers`、`live`、`upgrade_backups`、`snapshots`，各 `done`／`failed`／`not_started`）、`items`（`kind`、`name`（只有檔名）、`status`、`reason`、`facts_removed`、`collection_removed`、`members_dropped`、`count`）、`own_snapshot`、`memory_remaining`（`null` 表示重查失敗）、`leftovers_removed`。`complete` 與 `reason` 的規則見 ADR-0270 決策 8（重置清掉的記憶大於 0 時，重置前做的那份快照要真的清掉東西，否則 `own_snapshot_unverified`）。29 個原因代碼。
@@ -755,7 +755,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - `POST /v1/system/backup/run`：回應 `{"status","message","filename"}`，拿掉 `output`（腳本輸出含絕對路徑）；`filename` 是這次新增的快照檔名（前後清單比對，不明時 `null`）；前後列目錄失敗也回 `SYSTEM_BACKUP_FAILED`。每一種備份成功都記一行稽核（`AUDIT: backup done: <檔名 repr>`，不寫路徑）。設定匯入前快照的 `pre_import_backup` 同形狀。
 - 建立靈魂（`POST /v1/souls`）與自訂模型（`POST /v1/ui/custom_models/{model_id}` 新建、`POST /v1/ui/custom_models/{model_id}/rename`）：新 ID 和既有 ID 共用向量 collection（`a-b`／`a_b`、只差大小寫）時 409 `AGENT_ID_COLLECTION_COLLISION`（1416，`detail.collides_with`）；讀不到事實庫或 registry 時 503 `AGENT_ID_CHECK_FAILED`（1417）。**改名時舊 ID 的記憶照算撞名**（只從名稱來源排除舊 ID）。檢查在工作執行緒裡跑；建立靈魂時排在撞名人類 ID 之後、`SOUL_ALREADY_EXISTS` 之前。
 - `DELETE /v1/souls/{soul_id}` 的記憶檢查（ADR-0262）：撞名時只數不屬於別人任何事實的點、不看共用 collection 在不在。
-- 前端重置卡：閘道逾時（502／504／524）、沒有 Touka 錯誤碼的錯誤回應、斷線都顯示「結果不明」（伺服器可能照樣跑完）；伺服器自己的錯誤碼照寫拒絕原因。nginx 範例只有重置端點的讀取逾時是 30 分鐘，其他 REST（含其他 admin）仍是預設 60 秒。
+- 前端重置卡：閘道逾時（502／504／524）、沒有 Touka 錯誤碼的錯誤回應、斷線都顯示「結果不明」（伺服器可能照樣跑完），但沒有錯誤碼的 422 算拒絕（請求格式沒過，例如後端不認得新的欄位，什麼都還沒做）；伺服器自己的錯誤碼照寫拒絕原因。nginx 範例只有重置端點的讀取逾時是 30 分鐘，其他 REST（含其他 admin）仍是預設 60 秒。
 - 錯誤碼 1410～1417 新增；openapi、`api.ts`、`error_codes.ts` 已重產。
 
 ## Claude 5.5 依用途少想、送前最壞花費（ADR-0271）
