@@ -86,6 +86,19 @@ describe('ProjectPicturesScope', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('同一張再打開時，先給看過的，並且再問一次有沒有換過', async () => {
+    render(page());
+    for (const times of [1, 2]) {
+      act(() => seen()?.openPicture('again.png'));
+      const dialog = await screen.findByRole('dialog', { name: 'again.png' });
+      await screen.findByRole('img', { name: 'again.png' });
+      await waitFor(() => expect(state.fetchTouka).toHaveBeenCalledTimes(times));
+      act(() => { fireEvent.keyDown(dialog, { key: 'Escape' }); });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    expect(state.fetchTouka.mock.calls.map(([, path]) => String(path).includes('since=v1'))).toEqual([false, true]);
+  });
+
   it('關掉後焦點回到原本按的地方', async () => {
     render(page());
     const opener = screen.getByRole('button', { name: '開' });

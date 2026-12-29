@@ -38,6 +38,8 @@ from src.services.resource_manager import resource_manager
 from src.utils.async_db import get_async_db, init_db_async
 from src.utils.one_at_a_time import OneAtATime
 
+from tests.support.links import make_dir_link
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
@@ -177,22 +179,26 @@ def test_nothing_outside_the_project_or_private(root: Path):
 
 
 @pytest.fixture
-def linked(root: Path) -> Path:
-    outside = root.parent / "outside"
-    outside.mkdir()
-    (outside / "face.png").write_bytes(PNG)
+def outside(root: Path) -> Path:
+    folder = root.parent / "outside"
+    folder.mkdir()
+    (folder / "face.png").write_bytes(PNG)
+    return folder
+
+
+def test_a_linked_folder_is_not_entered(root: Path, outside: Path):
+    make_dir_link(root / "linked", outside)
+    assert _reason(root, "linked/face.png") == "not_allowed"
+    assert _reason(root, "linked/face.png", _version_of(outside / "face.png")) == "not_allowed"
+
+
+def test_a_linked_picture_is_not_followed(root: Path, outside: Path):
     try:
         (root / "link.png").symlink_to(outside / "face.png")
-        (root / "linked").symlink_to(outside, target_is_directory=True)
     except OSError:
         pytest.skip("this account cannot create links")
-    return root
-
-
-def test_links_are_not_followed(linked: Path):
-    assert _reason(linked, "link.png") == "not_allowed"
-    assert _reason(linked, "linked/face.png") == "not_allowed"
-    assert _reason(linked, "link.png", _version_of(linked / "link.png")) == "not_allowed"
+    assert _reason(root, "link.png") == "not_allowed"
+    assert _reason(root, "link.png", _version_of(root / "link.png")) == "not_allowed"
 
 
 # --- 沒變就不重傳 -----------------------------------------------------------------------------
@@ -343,7 +349,8 @@ async def test_at_most_four_at_once_and_the_access_check_counts(
 
     first = [ask(OWNER) for _ in range(4)]
     await asyncio.wait_for(reached(4), 10)
-    refused = await _refused(project_files.get_project_image(P, OWNER, path="a.png"))
+    fifth = _refused(project_files.get_project_image(P, OWNER, path="a.png"))
+    refused = await asyncio.wait_for(fifth, 10)  # 沒有上限時會一直等，不能卡住整批測試
     assert (refused["status"], refused["code"]) == (429, ErrorCode.PROJECT_IMAGE_BUSY.value)
     other = ask(OTHER)
     await asyncio.wait_for(reached(5), 10)

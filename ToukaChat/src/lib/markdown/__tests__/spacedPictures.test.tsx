@@ -46,6 +46,10 @@ describe('spacedPictures', () => {
     expect(show(text).pictures).toEqual([]);
   });
 
+  it.each(['![x](https://evil.example/a b.png)', '![x](data:image/svg+xml, x.svg)'])('有協定的字照原樣：%s', (text) => {
+    expect(show(text).text).toBe(text);
+  });
+
   it('補出來的路徑跑出專案，照樣擋', () => {
     const { pictures, text } = show('![x](../a b.png)');
     expect(pictures).toEqual([]);
