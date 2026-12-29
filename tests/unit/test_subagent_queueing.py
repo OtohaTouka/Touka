@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
@@ -30,6 +31,7 @@ from src.services.subagent_registry import subagent_registry
 from src.services.subagent_slots import subagent_slots
 from src.services.turn_spend import TURN_SPEND, TurnSpend
 from src.tools import subagent_tools as st
+from src.tools.builtin.schemas import DISPATCH_SUBAGENT_GROUP_SCHEMA, DISPATCH_SUBAGENT_SCHEMA
 from src.tools.contracts import (
     SUBAGENT_TIMEOUT_SECONDS,
     UNATTENDED_SUBAGENT_TIMEOUT_SECONDS,
@@ -76,6 +78,20 @@ def _fresh_tokens() -> Iterator[None]:
 @pytest.fixture
 def children(monkeypatch: pytest.MonkeyPatch) -> Children:
     return Children(monkeypatch)
+
+
+@pytest.fixture
+def clocks(monkeypatch: pytest.MonkeyPatch) -> dict[float | None, asyncio.Timeout]:
+    """``asyncio.timeout`` 照真的跑，另外記下開過哪幾個時限（秒數 → 最後一個）."""
+    opened: dict[float | None, asyncio.Timeout] = {}
+    real = asyncio.timeout
+
+    def timeout(delay: float | None) -> asyncio.Timeout:
+        opened[delay] = real(delay)
+        return opened[delay]
+
+    monkeypatch.setattr(st.asyncio, "timeout", timeout)
+    return opened
 
 
 def waiting() -> list[bool]:
@@ -131,18 +147,21 @@ ROUTES = ["background", "sync", "group"]
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("source", SOURCES)
 async def test_every_route_and_source_waits_for_a_slot(
-    children: Children, route: str, source: str
+    children: Children, monkeypatch: pytest.MonkeyPatch, route: str, source: str
 ) -> None:
+    clock = {"now": 1_000}
+    monkeypatch.setattr(st, "get_current_epoch", lambda: clock["now"])
     async with slots_taken(16) as others:
         task = dispatch(route, SOURCES[source]())
         await until(lambda: waiting() == [True])
         await asyncio.sleep(0.03)
         assert (children.started, children.assembled) == ([], [])
-        queued_at = subagent_registry.running()[0].started_at
+        clock["now"] += 40 * 60
         await others.aclose()
         await until(lambda: children.started == ["g"])
         (entry,) = subagent_registry.running()
-        assert entry.waiting is False and entry.started_at >= queued_at
+        # 從輪到那一刻起算：「已經跑了幾分鐘」不含排隊
+        assert entry.waiting is False and entry.started_at == clock["now"]
     children.release()
     (result,) = await asyncio.wait_for(task, GUARD_S)
     assert result["status"] == "DONE"
@@ -226,21 +245,38 @@ async def test_an_incognito_id_borrowed_from_someone_else_takes_none_of_their_sl
     await until(lambda: not subagent_registry.running())
 
 
+async def test_without_a_conversation_each_soul_has_its_own_eight(children: Children) -> None:
+    for soul in (SOUL, OTHER_SOUL):
+        for number in range(9):
+            await background(background_ctx(None), f"{soul.agent_id}{number}", soul=soul)
+    await until(lambda: len(children.started) == 16)
+    await asyncio.sleep(0.03)
+    assert sorted(children.started) == sorted(
+        f"{soul.agent_id}{number}" for soul in (SOUL, OTHER_SOUL) for number in range(8)
+    )
+    children.release()
+    await until(lambda: not subagent_registry.running())
+
+
 # --- 排隊的時候 ---
 
 
 async def test_queueing_does_not_use_up_the_time_limit(
-    children: Children, monkeypatch: pytest.MonkeyPatch
+    children: Children, monkeypatch: pytest.MonkeyPatch,
+    clocks: dict[float | None, asyncio.Timeout],
 ) -> None:
-    monkeypatch.setattr(st, "_SUB_TIMEOUT_SECONDS", 0.4)
+    clock = {"now": 1_000}
+    monkeypatch.setattr(st, "get_current_epoch", lambda: clock["now"])
     children.release()
     async with slots_taken(16) as others:
         task = dispatch("sync", chat_ctx(SID))
-        await asyncio.sleep(0.6)
-        assert waiting() == [True]
+        await until(lambda: waiting() == [True])
+        await asyncio.sleep(0.03)
+        assert 3600.0 not in clocks  # 排隊時還沒開始計時
+        clock["now"] += 40 * 60
         await others.aclose()
     (result,) = await asyncio.wait_for(task, GUARD_S)
-    assert result["status"] == "DONE"
+    assert result["status"] == "DONE" and 3600.0 in clocks  # 輪到之後照樣是整整 60 分鐘
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -383,16 +419,8 @@ async def test_a_child_dispatched_after_leaving_answers_to_the_same_rules(
 
 @pytest.mark.parametrize("route", ROUTES)
 async def test_the_asked_limit_reaches_the_clock_and_the_child(
-    children: Children, monkeypatch: pytest.MonkeyPatch, route: str
+    children: Children, clocks: dict[float | None, asyncio.Timeout], route: str
 ) -> None:
-    clocks: list[float | None] = []
-    real = asyncio.timeout
-
-    def timeout(delay: float | None) -> asyncio.Timeout:
-        clocks.append(delay)
-        return real(delay)
-
-    monkeypatch.setattr(st.asyncio, "timeout", timeout)
     children.release()
     await dispatch(route, chat_ctx(SID), time_limit_minutes=7)
     assert 420.0 in clocks and 3600.0 not in clocks
@@ -427,13 +455,14 @@ def test_a_good_limit_passes_the_contract(asked: int | None) -> None:
 
 
 async def test_a_timeout_says_how_long_this_one_had(
-    children: Children, monkeypatch: pytest.MonkeyPatch
+    children: Children, clocks: dict[float | None, asyncio.Timeout]
 ) -> None:
-    assert "7 分鐘" in st._failure_reason(st.SubagentTimeoutError("", 420.0))
-    monkeypatch.setattr(st, "_time_limit", lambda _ctx, _asked: 0.05)
-    monkeypatch.setattr(st, "limit_minutes", lambda seconds: f"<{seconds}>")
-    (result,) = await dispatch("sync", chat_ctx(SID))
-    assert "逾時" in result["result_summary"] and "<0.05>" in result["result_summary"]
+    task = dispatch("sync", chat_ctx(SID), time_limit_minutes=7)
+    await until(lambda: children.started == ["g"])
+    clocks[420.0].reschedule(asyncio.get_running_loop().time())  # 開始之後時限才到
+    (result,) = await asyncio.wait_for(task, GUARD_S)
+    assert result["status"] == "FAILED"
+    assert "逾時" in result["result_summary"] and "7 分鐘" in result["result_summary"]
     assert "看了一半" in result["result_summary"]  # 已做到的部分照樣交回
 
 
@@ -441,6 +470,50 @@ def test_the_child_is_told_its_own_limit() -> None:
     assert "約 60 分鐘" in st._dispatch_situation(chat_ctx(SID), "P")
     assert "約 10 分鐘" in st._dispatch_situation(background_ctx(SID, heartbeat_run=True), "P")
     assert "約 7 分鐘" in st._dispatch_situation(chat_ctx(SID), "P", 420.0)
+
+
+def test_the_instructions_say_whose_turns_get_ten_minutes() -> None:
+    """看誰開的，不看人還在不在：離開之後派的還是 60 分鐘，不能說成 10."""
+    single = DISPATCH_SUBAGENT_SCHEMA["function"]
+    text = single["description"]
+    assert "最長跑 60 分鐘（心跳、社群平台" in text and "使用者中途離開不影響" in text
+    assert "最多排 10 分鐘" in text and "沒有開始" in text
+    group = DISPATCH_SUBAGENT_GROUP_SCHEMA["function"]["parameters"]
+    for parameters in (single["parameters"], group["properties"]["subtasks"]["items"]):
+        asked = parameters["properties"]["time_limit_minutes"]["description"]
+        assert "心跳、社群平台" in asked and "給更大也只跑 10 分鐘" in asked
+
+
+@pytest.mark.parametrize(
+    ("source", "asked", "minutes", "queue_ends"),
+    [("chat", None, 60, False), ("chat", 7, 7, False), ("heartbeat", 45, 10, True),
+     ("sns", None, 10, True)],
+)
+async def test_the_reply_says_how_long_this_one_really_gets(
+    children: Children, source: str, asked: int | None, minutes: int, queue_ends: bool
+) -> None:
+    children.release()
+    reply = json.loads(
+        await st.dispatch_subagent(
+            goal="g", identity=SOUL, _ctx=SOURCES[source](), read_only=True,
+            time_limit_minutes=asked,
+        )
+    )
+    assert f"最長跑 {minutes} 分鐘" in reply["message"]
+    assert ("最多排 10 分鐘" in reply["message"]) is queue_ends
+    assert (await result_of(reply["callback_token"]))["status"] == "DONE"
+
+
+async def test_the_child_reads_its_own_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """真的組裝：要 5 分鐘的不能寫成 60，不然來不及收尾."""
+    pipeline = SimpleNamespace(execute=AsyncMock())
+    monkeypatch.setattr("src.services.proxy_service.pipeline", pipeline)
+    request = await st._assemble_subagent_request(
+        goal="g", sub_identity=AgentIdentity.for_role("__subagent_x__", "Subagent"),
+        base_ctx=chat_ctx(SID), model="fake-brain", limit=300.0,
+    )
+    prompt = str(request.messages)
+    assert "時限約 5 分鐘" in prompt and "60 分鐘" not in prompt
 
 
 # --- 失去存取、刪對話、重置靈魂 ---
@@ -535,12 +608,58 @@ async def test_resetting_a_soul_stops_its_children_only(
         else:
             destructive_ops.stop_heartbeats(SOUL)
         assert [(await result_of(token))["status"] for token in tokens] == ["CANCELLED"] * 2
-        late = await background(chat_ctx(SID), "late")  # 重置中才派的：不開始；重置完派的照常
-        await asyncio.sleep(0.05)
-        assert ("late" in children.started) is not held_first
+        late = await background(chat_ctx(SID), "late")
+        if held_first:  # 重置中才派的：不開始
+            assert (await result_of(late))["status"] == "CANCELLED"
+            assert "late" not in children.started
+        else:  # 重置完才派的照常
+            await until(lambda: "late" in children.started)
+            children.release("late")
+            assert (await result_of(late))["status"] == "DONE"
         children.release()
-        assert (await result_of(late))["status"] == ("CANCELLED" if held_first else "DONE")
         assert (await result_of(other))["status"] == "DONE"
+
+
+def _quick_reset(soul: AgentIdentity) -> None:
+    """不備份的重置比下一次檢查還快：看到的時候標記已經放掉，只剩代數變了."""
+    destructive_ops.hold(soul)
+    destructive_ops.stop_heartbeats(soul)
+    destructive_ops.release(soul)
+
+
+async def test_a_batch_does_not_go_on_after_a_quick_reset(children: Children) -> None:
+    """一批同時跑 4 個：後 4 個在重置之後才輪到，照樣算重置之前派的，不開始."""
+    subtasks = [{"goal": f"g{number}"} for number in range(8)]
+    task = asyncio.create_task(
+        st.dispatch_subagent_group(subtasks, identity=SOUL, _ctx=chat_ctx(SID))
+    )
+    await until(lambda: len(children.started) == 4)
+    _quick_reset(SOUL)
+    results = json.loads(await asyncio.wait_for(task, GUARD_S))["results"]
+    assert [result["status"] for result in results] == ["CANCELLED"] * 8
+    assert sorted(children.started) == ["g0", "g1", "g2", "g3"]
+
+
+@pytest.mark.parametrize("route", ["background", "sync"])
+async def test_a_reset_before_it_got_going_counts_too(
+    children: Children, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """派工工具一進入就記：背景的 task 還沒跑、或還在查專案的時候重置，也不開始."""
+    children.release()  # 誤開始的話會馬上做完，看得到
+    if route == "background":
+        token = await background(chat_ctx(SID))
+        _quick_reset(SOUL)
+        result = await result_of(token)
+    else:
+
+        async def looked_up(*_args: Any) -> str:
+            _quick_reset(SOUL)
+            return "等它做完"
+
+        monkeypatch.setattr(st, "_wait_reason", looked_up)
+        reply = await st.dispatch_subagent(goal="g", identity=SOUL, _ctx=chat_ctx(SID))
+        result = json.loads(reply)["result"]
+    assert (result["status"], children.started) == ("CANCELLED", [])
 
 
 # --- 看得到在排隊 ---

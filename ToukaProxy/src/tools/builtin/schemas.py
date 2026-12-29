@@ -4,10 +4,15 @@ from collections.abc import Mapping
 from typing import Any
 
 from src.services import tool_errors
-from src.services.subagent_slots import MAX_SUBAGENTS_IN_SYSTEM, MAX_SUBAGENTS_PER_CONVERSATION
+from src.services.subagent_slots import (
+    MAX_SUBAGENTS_IN_SYSTEM,
+    MAX_SUBAGENTS_PER_CONVERSATION,
+    UNATTENDED_QUEUE_SECONDS,
+)
 from src.tools.contracts import (
     MAX_SUBAGENT_MINUTES,
     SUBAGENT_GROUP_CONCURRENCY,
+    SUBAGENT_MINUTES_RULE,
     SUBAGENT_TIMEOUT_SECONDS,
     UNATTENDED_SUBAGENT_TIMEOUT_SECONDS,
     limit_minutes,
@@ -646,10 +651,12 @@ MANUAL_SUBAGENT_RULE = (
 MANUAL_GROUP_RULE = "模式是 Manual 時，可寫的子代理同 dispatch_subagent 寫不了檔、跑不了指令。"
 # 時限與名額：dispatch_subagent 放整句，群組指回它
 SUBAGENT_LIMITS_RULE = (
-    f"最長跑 {limit_minutes(SUBAGENT_TIMEOUT_SECONDS)} 分鐘（這一輪沒有人在場時 "
-    f"{limit_minutes(UNATTENDED_SUBAGENT_TIMEOUT_SECONDS)} 分鐘），到了就中止、交回已做到的部分。"
+    f"最長跑 {limit_minutes(SUBAGENT_TIMEOUT_SECONDS)} 分鐘（心跳、社群平台等一開始就沒有人在場的那一輪 "
+    f"{limit_minutes(UNATTENDED_SUBAGENT_TIMEOUT_SECONDS)} 分鐘；使用者中途離開不影響），"
+    "到了就中止、交回已做到的部分。"
     f"這段對話同時最多 {MAX_SUBAGENTS_PER_CONVERSATION} 個、全系統 {MAX_SUBAGENTS_IN_SYSTEM} 個，"
-    "滿了會自己排隊、輪到才開始（排隊不算時間），不用重派。"
+    "滿了會自己排隊、輪到才開始（排隊不算時間），不用重派；一開始就沒有人在場的那一輪"
+    f"最多排 {limit_minutes(UNATTENDED_QUEUE_SECONDS)} 分鐘，沒輪到會交回沒有開始。"
     "等它做完的那種跑的時候，使用者插的話要等它交回你才看得到。"
 )
 GROUP_LIMITS_RULE = (
@@ -713,7 +720,7 @@ DISPATCH_SUBAGENT_SCHEMA = {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": MAX_SUBAGENT_MINUTES,
-                    "description": "（選）最多跑幾分鐘；只能比預設的上限短",
+                    "description": f"（選）{SUBAGENT_MINUTES_RULE}",
                 },
             },
             "required": ["goal"],

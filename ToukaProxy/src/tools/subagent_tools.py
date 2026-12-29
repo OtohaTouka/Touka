@@ -300,7 +300,7 @@ def _is_read_only(value: Any) -> bool:
 
 
 class SubagentCancelledError(Exception):
-    """主代理那段對話被按了停止，子代理跟著停下；``partial`` 是已經收到的文字（ADR-0318）。"""
+    """該停下了（原因見 ``_called_off``）；``partial`` 是已經收到的文字（ADR-0318）。"""
 
     _MESSAGE = "The subagent was stopped because its conversation was stopped."
 
@@ -625,17 +625,18 @@ async def _run_subagent(
     steps: ToolStepCollector | None = None,
     minutes: int | None = None,
     token: str = "",
+    called_off: Callable[[], bool] | None = None,
 ) -> str:
     """排到名額後跑一個子代理，回傳最終文字產出（``notices`` 收拒答等小提示）；三條派工路都經這裡。
 
     從派出到結束登記在 ``subagent_registry``（排隊中與在跑分得出來）。排隊不算時限；沒輪到就停的不叫
     模型、不發 hook、不記統計：被叫停丟 ``SubagentCancelledError``，沒有人在場的排到期限
     丟 ``NotStartedInTimeError``。跑起來之後的例外見 ``_run_in_slot``。``call_id`` 是派它的那一步的
-    工具編號，畫面用它對上那張卡（ADR-0342）；``token`` 是背景派出的讀結果憑證。
+    工具編號，畫面用它對上那張卡（ADR-0342）；``token`` 是背景派出的讀結果憑證。``called_off`` 是
+    派工工具一進入就記下的 ``_stop_check``。
     """
     parent_label = parent_identity.agent_id if parent_identity else "unknown"
-    since = destructive_ops.generation(parent_identity) if parent_identity else None
-    called_off = functools.partial(_called_off, base_ctx, parent_identity, since)
+    called_off = called_off or _stop_check(base_ctx, parent_identity)
     limit = _time_limit(base_ctx, minutes)
     key = subagent_registry.add(
         RunningSubagent(
@@ -690,6 +691,15 @@ def _slot_key(base_ctx: Any, parent_label: str) -> tuple[str, ...]:
         requester = _requester(base_ctx)
         return ("incognito", str(session_id), requester.agent_id if requester else "")
     return ("session", str(session_id))
+
+
+def _stop_check(base_ctx: Any, parent: AgentIdentity | None) -> Callable[[], bool]:
+    """``_called_off``，代數記在這一刻：派工工具第一個 await 之前就取，一批共用一份.
+
+    輪到才記的話，等的時候重置完了，後面的會當成重置之後才派的，照樣開始。
+    """
+    since = destructive_ops.generation(parent) if parent else None
+    return functools.partial(_called_off, base_ctx, parent, since)
 
 
 def _called_off(base_ctx: Any, parent: AgentIdentity | None, since: int | None) -> bool:
@@ -1075,7 +1085,7 @@ def _failure_reason(exc: BaseException) -> str:
         return SUBAGENT_CUT_OFF
     if isinstance(exc, SubagentCancelledError):
         return (
-            "已取消：這段對話被叫停（按了停止、刪了對話、重置了靈魂，"
+            "已取消：這段對話被按了停止（也可能是對話被刪、靈魂被重置，"
             "或開這一輪的人失去存取），子代理跟著停下。"
         )
     return sanitize_error_text(f"{type(exc).__name__}: {exc}")
@@ -1227,6 +1237,7 @@ async def _run_and_deliver(
     parent_stream_id: str | None = None,
     call_id: str | None = None,
     minutes: int | None = None,
+    called_off: Callable[[], bool] | None = None,
 ) -> None:
     """背景執行子 loop，無論成敗一律 deliver（in-process 直呼，等待者絕不空等）。
 
@@ -1247,6 +1258,7 @@ async def _run_and_deliver(
                 parent_stream_id=parent_stream_id,
                 minutes=minutes,
                 token=token,
+                called_off=called_off,
             ),
             label=label,
             parent_identity=parent_identity,
@@ -1317,6 +1329,7 @@ async def run_subagent_group(
     ``<call_id>#<序號>``（從 1 起），畫面用它對上群組卡裡那一項。
     """
     sem = asyncio.Semaphore(max(1, concurrency))
+    called_off = _stop_check(base_ctx, parent_identity)
 
     async def _one(index: int, spec: dict[str, Any]) -> dict[str, Any]:
         label = _label_of(spec.get("task_id"), f"sub{index + 1}")
@@ -1330,6 +1343,7 @@ async def run_subagent_group(
                     read_only=_is_read_only(spec.get("read_only")),
                     parent_stream_id=parent_stream_id,
                     minutes=spec.get("time_limit_minutes"),
+                    called_off=called_off,
                 ),
                 label=label,
                 parent_identity=parent_identity,
@@ -1381,6 +1395,7 @@ async def _dispatch_and_wait(
     why: str = _NO_BOARD_WAIT,
     call_id: str | None = None,
     minutes: int | None = None,
+    called_off: Callable[[], bool] | None = None,
 ) -> str:
     """沒有看板工具、或子代理能跑指令、能改專案時：等它做完，直接把結果放進工具回覆（ADR-0316、ADR-0333、ADR-0341）。
 
@@ -1397,6 +1412,7 @@ async def _dispatch_and_wait(
             read_only=read_only,
             parent_stream_id=parent_stream_id,
             minutes=minutes,
+            called_off=called_off,
         ),
         label=label,
         parent_identity=identity,
@@ -1463,8 +1479,9 @@ async def dispatch_subagent(
             "dispatch_subagent did not receive the pipeline context (_ctx).",
             suggestion="回報使用者：tool executor 未注入 _ctx，無法開子代理。",
         )
-    # 派它的那一輪：在第一個 await 之前記下（ADR-0333）
+    # 派它的那一輪、該不該停的起點：在第一個 await 之前記下（ADR-0333、ADR-0386）
     parent_stream_id = current_stream_id(_ctx)
+    called_off = _stop_check(_ctx, identity)
     call_id = _kwargs.get("_call_id")
 
     asked_read_only = _is_read_only(read_only)
@@ -1485,6 +1502,7 @@ async def dispatch_subagent(
             parent_stream_id=parent_stream_id,
             call_id=call_id,
             minutes=time_limit_minutes,
+            called_off=called_off,
         )
 
     store = get_callback_store()
@@ -1508,15 +1526,20 @@ async def dispatch_subagent(
             parent_stream_id=parent_stream_id,
             call_id=call_id,
             minutes=time_limit_minutes,
+            called_off=called_off,
         ),
         name=f"subagent:{token[:8]}",
     )
 
     label = _label_of(task_id)
     note = "" if asked_read_only else _BACKGROUND_READ_ONLY_NOTE
+    minutes = limit_minutes(_time_limit(_ctx, time_limit_minutes))
+    if not attended_turn(_ctx):
+        longest_wait = limit_minutes(UNATTENDED_QUEUE_SECONDS)
+        note = f"最多排 {longest_wait} 分鐘，沒輪到會交回沒有開始。{note}"
     return tool_errors.build_tool_success(
         # 這一刻還不知道有沒有輪到（task 還沒開始跑）：寫一句不論哪種都成立的
-        f"已派出子代理（{label}），在背景執行。"
+        f"已派出子代理（{label}），在背景執行，最長跑 {minutes} 分鐘。"
         f"這段對話同時最多 {MAX_SUBAGENTS_PER_CONVERSATION} 個、"
         f"全系統 {MAX_SUBAGENTS_IN_SYSTEM} 個，滿了會自己排隊、輪到才開始，不用重派。{note}",
         callback_token=token,

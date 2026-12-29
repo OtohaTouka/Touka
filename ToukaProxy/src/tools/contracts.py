@@ -49,6 +49,11 @@ def limit_minutes(seconds: float) -> int:
     return max(1, int(seconds // 60))
 
 
+SUBAGENT_MINUTES_RULE = (
+    "最多跑幾分鐘；只能比預設的上限短（心跳、社群平台等一開始就沒有人在場的那一輪，"
+    f"給更大也只跑 {limit_minutes(UNATTENDED_SUBAGENT_TIMEOUT_SECONDS)} 分鐘）"
+)
+
 # 外部 AI 派工（DispatchAgent）目前沒有接通（ADR-0316 PR 2 補記）
 EXTERNAL_DISPATCH_NOTE = (
     "外部 AI 派工（DispatchAgent）目前沒有接通，設了也不會有外部 AI 開工；"
@@ -374,7 +379,7 @@ class SubagentTaskInput(PublicToolInput):
     sub_model: str | None = Field(None, description="子任務模型；省略沿用父模型")
     read_only: bool = Field(False, description="true＝只能查看，不能修改任何檔案（例如審查者）")
     time_limit_minutes: int | None = Field(
-        None, ge=1, le=MAX_SUBAGENT_MINUTES, description="最多跑幾分鐘；只能比預設的上限短"
+        None, ge=1, le=MAX_SUBAGENT_MINUTES, description=SUBAGENT_MINUTES_RULE
     )
 
 

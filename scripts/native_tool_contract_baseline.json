@@ -5725,7 +5725,8 @@
           "call_id",
           "steps",
           "minutes",
-          "token"
+          "token",
+          "called_off"
         ],
         "kwargs": null,
         "reads": [
@@ -5771,7 +5772,8 @@
           "read_only",
           "parent_stream_id",
           "call_id",
-          "minutes"
+          "minutes",
+          "called_off"
         ],
         "kwargs": null,
         "reads": [],
@@ -5950,7 +5952,8 @@
           "parent_stream_id",
           "why",
           "call_id",
-          "minutes"
+          "minutes",
+          "called_off"
         ],
         "kwargs": null,
         "reads": [],
@@ -6386,6 +6389,15 @@
             "incognito"
           ]
         ],
+        "dynamic": []
+      },
+      "_stop_check": {
+        "parameters": [
+          "base_ctx",
+          "parent"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },

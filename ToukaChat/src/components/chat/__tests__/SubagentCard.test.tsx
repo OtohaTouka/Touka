@@ -60,6 +60,13 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     expect(steps()).toMatchObject({ running: true, dispatching: false });
   });
 
+  it('舊後端的清單沒有 waiting：當成在跑，不寫排隊中', () => {
+    const { waiting: _missing, ...old } = running('call_1');
+    renderWith([background('call_1', '看 a.py')], [old as RunningSubagentActivity]);
+    expect(screen.getByText('還在跑')).toBeInTheDocument();
+    expect(screen.queryByText('排隊中')).not.toBeInTheDocument();
+  });
+
   it('目標只顯示前 80 個字；有代號就寫代號', () => {
     const long = '整理'.repeat(60);
     renderWith([{ ...background('call_1', long), args: { goal: long, task_id: 'docs' } }], []);
