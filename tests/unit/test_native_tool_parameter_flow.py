@@ -19,6 +19,7 @@ from memory_server.services.mission_manager import MissionManager
 from memory_server.tools import diag
 from memory_server.tools.contracts import public_parameters
 from src.models.identity import AgentIdentity
+from src.services import conversation_beside
 from src.services.creation.models import CommitResult, CreationResult, ValidationReport
 from src.services.review.review_loop import ReviewOutcome
 from src.services.tool_executor import ToolExecutor
@@ -233,6 +234,7 @@ OTHER_MODES = {
     ("memory_tools", "conversations"): [
         {"action": "conversations", "message_ref": "0123456789abcdef", "part": 2},
         {"action": "conversations", "message_ref": "0123456789abcdef", "around": 3},
+        {"action": "conversations", "message_ref": "0123456789abcdef", "photo": True},
     ]
 }
 
@@ -300,6 +302,8 @@ async def _memory_observation(
     supersede = MagicMock(return_value="superseded")
     if action == "manage_dups":
         monkeypatch.setattr(diag, "supersede_memory", supersede)
+    # 這裡沒有真人在網頁上；照片「在場才能看」由 test_old_photos.py 管
+    monkeypatch.setattr(conversation_beside, "refused_look", lambda _ctx: None)
     result = await _execute(monkeypatch, "memory_tools", memory.memory_tools, args)
     assert "error_class" not in result and "Error:" not in result
     if action in {"save", "query"}:

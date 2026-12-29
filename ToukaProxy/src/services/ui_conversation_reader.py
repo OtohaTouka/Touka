@@ -31,7 +31,8 @@ def like_patterns(query: str) -> tuple[str, str]:
 
 def _row(row: dict[str, Any], node: MessageNode, session_id: str) -> ConversationRow:
     attachment = (node.model_extra or {}).get("attachment")
-    text = attachment.get("text") if isinstance(attachment, dict) else None
+    attachment = attachment if isinstance(attachment, dict) else {}
+    text = attachment.get("text")
     return ConversationRow(
         source="ui",
         message_id=node.id,
@@ -41,6 +42,7 @@ def _row(row: dict[str, Any], node: MessageNode, session_id: str) -> Conversatio
         content=node.content or "",
         title=UNCHOSEN * (session_id != row["id"]) + (row["title"] or ""),
         attached=len(text) if isinstance(text, str) else 0,
+        photo=attachment.get("type") == "image",
     )
 
 
@@ -71,6 +73,7 @@ class Talk(NamedTuple):
     line: list[ConversationRow]
     others: list[ConversationRow]
     nodes: dict[str, MessageNode]
+    owner: str | None = None  # 這段對話的主人（帳號）
 
     def extras(self, name: str) -> dict[str, Any]:
         """這一則的附件、插話、步驟；不在這段對話裡是空的."""
@@ -92,7 +95,7 @@ def open_talk(row: dict[str, Any]) -> Talk:
         for key, node in tree.messages.items()
         if key not in chosen and node.id == key and _said(node)
     ]
-    return Talk(line, others, tree.messages)
+    return Talk(line, others, tree.messages, row.get("owner_user_id"))
 
 
 def look_in(

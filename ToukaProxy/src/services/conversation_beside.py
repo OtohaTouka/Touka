@@ -1,4 +1,4 @@
-"""以前的一則不只有文字：附件、插話、用過的工具，和它前後的幾則（ADR-0277 修訂）.
+"""以前的一則不只有文字：附件、照片、插話、用過的工具，和它前後的幾則（ADR-0277 修訂）.
 
 由記憶閘道交給 ``memory_tools(action="conversations")``。靈魂查得到的那一則才輪到這裡：對話走
 ``SessionService.searchable``、舊對話庫走它自己那一份，沒有第二套權限。完整紀錄（ADR-0382 決定 16）
@@ -15,13 +15,23 @@ from memory_server.models.conversation_search import (
     BRANCHES_SUFFIX,
     Beside,
     ConversationRow,
+    ConversationSearchError,
     base_message_id,
     base_session_id,
 )
 from memory_server.tools import get_manager
+from memory_server.tools import memory_tools as read_conversations
 from memory_server.utils.legacy_time import to_epoch_ms
 
+from src.services.conversation_photos import (
+    GONE,
+    UNREADABLE,
+    PhotoLook,
+    PhotoNotShownError,
+    refused_look,
+)
 from src.services.earlier_messages import read_trims, read_trunk
+from src.services.tool_images import ToolImages
 from src.services.ui_conversation_reader import UNCHOSEN, in_dates, like_patterns, open_talk
 from src.utils.async_db import SessionService, get_async_db
 from src.utils.conversation_sections import (
@@ -48,6 +58,7 @@ if TYPE_CHECKING:
 
     from src.models.identity import AgentIdentity
     from src.services.earlier_messages import Trims
+    from src.services.tool_images import ToolImage
     from src.services.ui_conversation_reader import Talk
 
 logger = logging.getLogger(__name__)
@@ -86,7 +97,13 @@ async def _talk(db: aiosqlite.Connection, identity: AgentIdentity, session_id: s
 
 
 class ConversationBeside:
-    """讀一則時多帶的、另外找到的、前後幾則；都不丟例外，沒做成回 None 讓呈現那邊寫明."""
+    """讀一則時多帶的、另外找到的、前後幾則；沒做成回 None 讓呈現那邊寫明，不丟例外.
+
+    ``look``：這一次是要看那一則的照片，不給其他的；照片沒有給成時丟 ``PhotoNotShownError``。
+    """
+
+    def __init__(self, look: PhotoLook | None = None) -> None:
+        self._look = look
 
     async def read(self, identity: AgentIdentity, row: ConversationRow) -> list[Section] | None:
         """那一則的文字以外的每一份."""
@@ -94,15 +111,24 @@ class ConversationBeside:
             session_id, name = row.base_key
             async with get_async_db() as db:
                 talk = await _talk(db, identity, session_id)
-                records = await of_message(db, session_id, name) if talk else []
+                records = await of_message(db, session_id, name) if talk and not self._look else []
             if row.source == "legacy":
                 (held,) = await asyncio.to_thread(_store(identity).read_whole, [row.message_id], 0)
                 node = held["metadata"]
             else:
                 node = talk.extras(name) if talk else {}
+            if self._look is not None:
+                if row.source == "legacy":
+                    await _refuse_deleted(talk, _store(identity), row, node)
+                owner = talk.owner if talk else None
+                return [await asyncio.to_thread(self._look.take, identity, node, owner)]
             return await asyncio.to_thread(sections, node, row.content, records)
+        except PhotoNotShownError:
+            raise
         except Exception as exc:  # 例外的內文可能有對話原文，只記種類
             logger.warning("Could not read what goes with a past message: %s", type(exc).__name__)
+            if self._look is not None:  # 沒有照片就不能算看過
+                raise PhotoNotShownError(UNREADABLE) from None
             return None
 
     async def around(
@@ -152,6 +178,53 @@ class ConversationBeside:
         except Exception as exc:
             logger.warning("Could not search beside past messages: %s", type(exc).__name__)
             return (), None
+
+
+async def _refuse_deleted(
+    talk: Talk | None, store: LegacyStore, row: ConversationRow, node: dict[str, Any]
+) -> None:
+    """舊對話庫還留著，但那段對話或那一則已經刪了，或不是這個靈魂的了；同編號後來又建的是另一段."""
+    if not node.get("attachment"):  # 沒有照片可以擋：讓後面照實說
+        return
+    # 沒有整則的記號：他自己匯入的檔（本來就不在對話裡），或加記號以前換家存的複本
+    if not node.get("archived_whole") and await asyncio.to_thread(
+        store.is_imported, row.session_id
+    ):
+        return
+    # 剪裁、切分搬走的，對話裡本來就沒有了；換家存的是複本，那一則現在還在對話裡才算
+    if talk is not None and (node.get("archived_cut") or row.base_key[1] in talk.nodes):
+        start = (await read_trims(row.base_key[0])).start
+        kept = await asyncio.to_thread(store.session_links, row.session_id, start)
+        if row.message_id in {row_id for row_id, *_ in kept}:
+            return
+    raise PhotoNotShownError(GONE)
+
+
+_WORDS_ONLY: Final = ConversationBeside()
+
+
+def beside_for(kwargs: dict[str, Any]) -> ConversationBeside | str:
+    """記憶閘道讀以前的對話時帶什麼；要看照片、現在卻不能看時，是給模型的錯誤."""
+    if not kwargs.get("photo"):
+        return _WORDS_ONLY
+    box = kwargs.get("_tool_images") or ToolImages(visible=False)
+    return refused_look(kwargs.get("_ctx") or {}) or ConversationBeside(PhotoLook(box))
+
+
+async def photo_of(soul: AgentIdentity, person: AgentIdentity, ref: str) -> ToolImage | None:
+    """給 ``person`` 看靈魂拿出來的是哪一張：靈魂查得到，而且那段對話他打得開；其他是 None."""
+    box = ToolImages(visible=True)
+    try:
+        await read_conversations(
+            action="conversations", identity=soul, message_ref=ref, photo=True,
+            beside=ConversationBeside(PhotoLook(box, person)),
+        )
+    except (ConversationSearchError, PhotoNotShownError):
+        return None
+    except Exception as exc:  # 例外的內文可能有對話原文，只記種類
+        logger.warning("Could not read an earlier photo: %s", type(exc).__name__)
+        return None
+    return box.items[0]
 
 
 async def _in_records(
@@ -256,7 +329,8 @@ def _beside(
         at_ms, pasted = to_epoch_ms(one["timestamp"]), one["attachment"]["text"] or ""
         title = UNCHOSEN * (place != session_id) + (row.title or "").removeprefix(UNCHOSEN)
         return ConversationRow(
-            "legacy", row_id, place, at_ms, one["role"], one["content"], title, len(pasted)
+            "legacy", row_id, place, at_ms, one["role"], one["content"], title, len(pasted),
+            one["attachment"]["type"] == "image",
         )
 
     before, after = ([shown(key) for key in part if key in here or key in kept] for part in wanted)

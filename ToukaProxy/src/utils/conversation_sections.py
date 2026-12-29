@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from memory_server.models.conversation_search import ConversationRow
 
 TOOL: Final = "工具"
+PHOTO: Final = "圖片"
 MOST: Final = 5  # 另外找到的，他給的與工具的各最多這麼多則
 # 照說話的人要找哪幾種：附件與插話是他給的（False），步驟是助理的（True）。分開數、各找滿：一起數的
 # 話，他附的檔會被比較新的步驟擠掉
@@ -34,8 +35,8 @@ NOT_HEARD: Final = "他說了、但當時沒有送到你的話"
 REPLACED: Final = "他改過那一句、或重新回答過之前的版本"
 KEPT_ON_MESSAGE: Final = "（完整紀錄裡沒有這一步；這是對話裡存的，可能縮短過）\n"
 IMAGE_NOT_HERE: Final = (
-    "（圖片的內容這裡讀不到。需要看的話請他再傳一次；"
-    "或用這一則的 message_ref 加 around=1，看當時的回覆怎麼描述它。）"
+    "（圖片的內容不在這段文字裡。使用者在的時候，用這一則的 message_ref 加 photo=true 就看得到；"
+    "看不到的話請他再傳一次，或加 around=1 看當時的回覆怎麼描述它。）"
 )
 VERIFYING: Final = "互審時跑的驗證指令"  # 不是它自己叫的
 _KINDS: Final = {"step": TOOL, "report": "子代理交回的全文", "thinking": "想法", "file": "附上的檔"}
@@ -128,7 +129,7 @@ def _attached(node: Mapping[str, Any], content: str) -> Iterator[tuple[Section, 
         saved = f"（內容不在這裡；檔案存在你的個人空間 {path}）" if path else ""
         own = f"{name}\n{path}\n{text}"
         if one.get("type") == "image":
-            yield Section("圖片", name, IMAGE_NOT_HERE), own
+            yield Section(PHOTO, name, IMAGE_NOT_HERE), own
         else:
             yield Section("附件", name, text or saved), own
     notes = with_interjection_notes("", node.get("interjections")).strip()

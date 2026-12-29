@@ -77,7 +77,8 @@ _TEXT_FIELDS = (
 _MESSAGE_TEXTS = """
     SELECT id, role, content, timestamp, json_extract(
         CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,
-        '$.attachment.text', '$.interjections', '$.notices', '$.generationStopped',
+        '$.attachment.text', '$.attachment.type',
+        '$.interjections', '$.notices', '$.generationStopped',
         '$.generationFailed', '$.deliveryFailed', '$.deliveryPlatform'
     ) AS few
     FROM messages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid
@@ -93,14 +94,16 @@ _SEARCH_METADATA = """
     ORDER BY m.timestamp DESC
 """
 _ATTACHED = """
-    SELECT id, length(json_extract(
-        CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.attachment.text'
-    )) FROM messages WHERE id IN (SELECT value FROM json_each(?))
+    SELECT id, length(json_extract(few, '$.attachment.text')),
+        json_extract(few, '$.attachment.type') IS 'image'
+    FROM (SELECT id, CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END AS few
+        FROM messages WHERE id IN (SELECT value FROM json_each(?)))
 """
 _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
 """
+_SESSION_LABEL = "SELECT filename FROM sessions WHERE id = ?"  # 第一次存入時的標籤，之後不換
 _RESERVED_KEYS = ("id", "session_id", "parentId", "role", "content", "timestamp", "createdAt")
 # 先正規化再篩選、計數與切頁，避免異常時間佔掉有效候選。
 _SEARCH_NORMALIZED = """
@@ -423,6 +426,12 @@ class LegacyStore:
             rows = conn.execute("SELECT filename, content_sha256 FROM processed_files")
             return {(name, digest) for name, digest in rows.fetchall()}
 
+    def is_imported(self, session_id: str) -> bool:
+        """這段是不是使用者自己放進資料夾的檔；系統存進來的標籤不在已處理的檔名裡."""
+        with contextlib.closing(self._read_only()) as conn:
+            label = conn.execute(_SESSION_LABEL, (session_id,)).fetchone()
+        return label is not None and label[0] in {name for name, _ in self.processed_keys()}
+
     def query_messages(
         self,
         query: str = "",
@@ -443,7 +452,7 @@ class LegacyStore:
         時間是毫秒（含頭含尾）；同時間的列再依訊息 ID 排，翻頁才不會重複或漏掉。
         ``exclude_keys``（``conversation_key``）：聊天對話裡已有的同一則，總數、未知時間數與這一頁
         都不算（合併查詢去重，ADR-0305）。``ref``（``conversation_ref``）：只留這一則。
-        ``attached``：要不要數附件的字數；一次拿全部的列時不數，每一則的附註都要拆開。
+        ``attached``：要不要看附件有幾個字、是不是照片；一次拿全部的列時不看，每一則的附註都要拆開。
         """
         if not self._db_exists():
             return ConversationPage(0, [])
@@ -460,7 +469,7 @@ class LegacyStore:
             unknown = conn.execute(_SEARCH_UNKNOWN, matching).fetchone()[0]
             rows = conn.execute(page_sql, (*where, limit, offset)).fetchall()
             asked = [row["id"] for row in rows] if attached else []
-            sizes = dict(conn.execute(_ATTACHED, (json.dumps(asked),)))
+            files = {one: more for one, *more in conn.execute(_ATTACHED, (json.dumps(asked),))}
         return ConversationPage(
             total,
             [
@@ -472,7 +481,8 @@ class LegacyStore:
                     row["role"],
                     row["content"],
                     row["title"],
-                    sizes.get(row["id"]) or 0,
+                    files.get(row["id"], (0,))[0] or 0,
+                    bool(files.get(row["id"], (0,))[-1]),
                 )
                 for row in rows
             ],
@@ -540,9 +550,9 @@ class LegacyStore:
             rows = conn.execute(_MESSAGE_TEXTS, (wanted,)).fetchall()
         found = []
         for row_id, role, content, at, few in rows:
-            pasted, *rest = json.loads(few)
+            pasted, kind, *rest = json.loads(few)
             node = {"id": row_id, "role": role, "content": content, "timestamp": at}
-            node["attachment"] = {"text": pasted}
+            node["attachment"] = {"text": pasted, "type": kind}
             found.append(node | dict(zip(_TEXT_FIELDS, rest, strict=True)))
         return found
 

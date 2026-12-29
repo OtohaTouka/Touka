@@ -11,6 +11,7 @@ import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { programFolder, refusalKey, waitsAtHelper } from '@/lib/chat/localProgram';
 import { ToolApprovalCard } from './ToolApprovalCard';
 import { McpInteractionCard } from './McpInteractionCard';
+import { describeOldPhoto, OldPhoto, oldPhotoRef } from './OldPhoto';
 import { cn } from '@/lib/utils';
 import {
   Ban,
@@ -153,7 +154,7 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
 
   // P2b：執行中若已有 live 輸出（streamed result）也允許展開即時觀看
   const canExpand = !!step.result;
-  const memoryAccess = describeMemoryAccess(step);
+  const memoryAccess = describeOldPhoto(step, t) ?? describeMemoryAccess(step);
   // 沒跑成的才有 errorClass；跑了但失敗的照樣寫在哪個資料夾
   const folder = step.blocked || parsed.errorClass ? null : programFolder(step);
   const refused = refusalKey(step.tool, parsed.reason);
@@ -200,10 +201,13 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
           </span>
           {memoryAccess && (
             <span
-              className="inline-flex shrink-0 items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-bold text-primary"
+              className={cn(
+                "inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-bold text-primary",
+                oldPhotoRef(step) ? "min-w-0 wrap-anywhere" : "shrink-0", // 對話名稱可能很長：換行，不切掉
+              )}
               title={t('chat.tool_step_tracker.memory_used_title', { access: memoryAccess })}
             >
-              <Database size={10} />
+              <Database size={10} className="shrink-0" />
               {t('chat.tool_step_tracker.memory_badge', { access: memoryAccess })}
             </span>
           )}
@@ -212,7 +216,7 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
               {t('chat.local_program.folder', { folder })}
             </span>
           )}
-          {!!step.args && (
+          {!!step.args && !oldPhotoRef(step) && (
             <span className={cn("text-xs opacity-40 truncate font-mono hidden sm:inline", folder && "flex-1")}>
               {JSON.stringify(step.args).slice(0, 100)}
             </span>
@@ -249,6 +253,7 @@ export function ToolStepRow({ step, notes, card, readOnly = false }: ToolStepRow
         <McpInteractionCard step={step} />
       )}
 
+      {isOpen && displayStatus === 'success' && oldPhotoRef(step) && <OldPhoto messageRef={oldPhotoRef(step)!} />}
       {isOpen && !!step.result && (
         <div className="mt-1 border rounded-lg border-border bg-muted/50 max-h-64 overflow-y-auto custom-scrollbar">
           {parsed.kind === 'raw' ? (

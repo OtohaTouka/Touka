@@ -2351,6 +2351,13 @@
       "send": "傳送",
       "ai_disclaimer": "AI 可能會出錯，重要資訊請自行查證。"
     },
+    "old_photo": {
+      "alt": "靈魂拿出來看的那張照片",
+      "loading": "正在拿這張照片…",
+      "missing": "這張照片現在讀不到。",
+      "step": "看以前的照片",
+      "step_from": "看了一張以前的照片：{{when}}，對話「{{title}}」"
+    },
     "tool_step_tracker": {
       "status": {
         "calling": "正在調用",

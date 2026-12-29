@@ -34,6 +34,7 @@ class ConversationRow:
     content: str
     title: str | None
     attached: int = 0  # 附件的文字有幾個字；圖片與另外存的檔不算
+    photo: bool = False  # 附的是照片
 
     @property
     def ref(self) -> str:
