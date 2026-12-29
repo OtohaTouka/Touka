@@ -17,7 +17,7 @@ Touka 自己的依賴要等上架滿 3 天（ADR-0299），靈魂在專案裡裝
 
 1. **系統套件裝進現在的映像，自成一層**，放在 git 那一層之後：`libcairo2`、`fontconfig`、`fonts-noto-cjk`、`ffmpeg`、`gcc`、`g++`、`make`、`libc6-dev`，加五個給 3D 用的 X11 程式庫。
    - 從 Debian 官方來源、`--no-install-recommends`、裝完清掉清單，和現有寫法相同。`libc6-dev` 要明寫：它只是 gcc 的「推薦」，不寫就不會裝，少了編不過。
-   - `libcairo2`、`fontconfig` 明寫，不靠 ffmpeg 順便帶進來。**不裝 Ghostscript**：影像程式遇到偽裝成圖片的檔會叫它來跑。
+   - `libcairo2`、`fontconfig` 明寫，不靠 ffmpeg 順便帶進來。**不裝 Ghostscript**：這些用途都不需要它，少一個會去解外來檔案的程式。
    - 不另外做執行器的映像：兩份共用底層，磁碟用量一樣，卻多一個要發布、會對不上的東西。
 2. **三個設定檔給同一個 3 天**，寫在映像裡，在安裝 Touka 自己的依賴之後：
 
