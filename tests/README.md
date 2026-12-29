@@ -577,7 +577,7 @@ tests/
 | `unit/test_guard_native_tool_contracts.py` | setup：測試不改；基準只分類 `system.py` 的兩個保存 helper 與 MCP 啟用的可信 identity 讀取，負向變異仍須被攔。 |
 | `unit/test_heartbeat_tool_schema_pinned.py` | setup：execution snapshot 替身，保留心跳工具 schema 與模式斷言。 |
 | `unit/test_interjection_notes.py` | setup：心跳與家訊息改攔快照，保留插話文字及回合數斷言。 |
-| `unit/test_activate_skill.py` | setup：提供 persistence snapshot／成功條件提交；檢查既有及新技能、去重、RBAC，另核對 revision 與 identity。真的對話資料庫（ADR-0389）：當輪就有說明、位置與清單，一則回覆開三個、八個與同一個兩次，只有版本不合才重試、每次重查綁定，太長時截斷寫明，MCP 工具還沒列出時才說下一輪，系統技能照舊下一輪，子代理不動到父代理的記錄；當輪開的技能，位置馬上記下、連開兩個都在、說明太長叫它回去讀時也記、`nowhere` 不記（ADR-0394） |
+| `unit/test_activate_skill.py` | setup：提供 persistence snapshot／成功條件提交；檢查既有及新技能、去重、RBAC，另核對 revision 與 identity。真的對話資料庫（ADR-0389）：當輪就有說明、位置與清單，一則回覆開三個、八個與同一個兩次，只有版本不合才重試、每次重查綁定，太長時截斷寫明，MCP 工具還沒列出時才說下一輪，系統技能照舊下一輪，子代理不動到父代理的記錄；當輪開的技能，位置馬上記下、連開兩個都在（後開的說明很長也一樣）、說明太長叫它回去讀時也記、`nowhere` 不記（ADR-0394） |
 | `unit/test_soul_target_ownership_security.py` | intended change：SNS 閘道以可信靈魂身分存檔、固定新頻道 session；pipeline 仍不帶身分，保留人設、家訊息與回覆斷言。 |
 | `unit/test_advertised_tool_list_security.py` | setup：脈衝改攔 execution snapshot，每次重建工具清單的斷言不變。 |
 | `unit/test_sec_batch_alpha.py` | setup：並發追加改用真沙盒 SQLite；十次都成功，整棵樹及目前分支都含十筆、不丟任何內容。 |

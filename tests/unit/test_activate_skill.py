@@ -330,6 +330,17 @@ async def test_two_skills_opened_in_a_row_can_both_be_read(skills, talk):
     assert set(open_skill_folders(ctx)) == told
 
 
+async def test_a_long_skill_opened_later_does_not_replace_the_first(skills, talk):
+    """先開有附檔的、再開說明很長的：兩個位置都還記著（ADR-0394）."""
+    text = "---\nname: one\ndescription: d\n---\n" + "x" * 60_000
+    resource_manager.write_file_text(skills / "one" / "SKILL.md", text)
+    ctx = _turn()
+    await _open("drawing", ctx)
+    assert "Read the rest of SKILL.md in" in await _open("one", ctx)
+    told = {(skills / name).as_posix() for name in ("drawing", "one")}
+    assert set(open_skill_folders(ctx)) == told
+
+
 @pytest.mark.parametrize(("place", "recorded"), [("executor", True), ("nowhere", False)])
 async def test_a_skill_it_is_sent_back_to_can_be_read_too(skills, talk, place, recorded):
     """說明太長、叫它回去讀 ``SKILL.md`` 時也說了位置：沒有附檔的這時也算（ADR-0394）."""
