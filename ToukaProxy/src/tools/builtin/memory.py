@@ -13,6 +13,7 @@ from memory_server.factual import SupersedeTargetError
 from memory_server.models.conversation_search import ConversationSearchError
 from memory_server.vector import SemanticSearchUnavailableError
 from src.services.continuity_events import events_scope
+from src.services.conversation_beside import ConversationBeside
 from src.services.memory_source_resolver import MemorySourceResolver
 from src.services.tool_errors import (
     INTERNAL_ERROR,
@@ -27,8 +28,10 @@ logger = logging.getLogger(__name__)
 
 # 記憶來源的記下與查回（單例；閘道持有，不在 main.py 注入）
 _SOURCE_RESOLVER = MemorySourceResolver()
+# 以前的一則還帶著什麼、前後幾則（ADR-0277 修訂）
+_BESIDE = ConversationBeside()
 # 可信參數：只由閘道依執行器注入的 kwargs 組成；外面帶進來的同名參數一律剝掉
-_TRUSTED_SOURCE_KWARGS = frozenset({"source_context", "source_resolver"})
+_TRUSTED_SOURCE_KWARGS = frozenset({"source_context", "source_resolver", "beside"})
 
 # --- [依賴管理：SSOT Import] ---
 try:
@@ -90,6 +93,8 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
                 clean_kwargs["source_context"] = source
         elif action == "query" and clean_kwargs.get("include_sources"):
             clean_kwargs["source_resolver"] = _SOURCE_RESOLVER
+        elif action == "conversations":
+            clean_kwargs["beside"] = _BESIDE
         # 無痕、子代理、派工的記憶事件不記（記憶工具本身的行為不變）
         with events_scope(kwargs.get("_ctx")):
             return await external_memory_tools(action=action, **clean_kwargs)

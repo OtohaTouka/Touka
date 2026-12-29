@@ -77,6 +77,13 @@ _FORGET_REMOVED = (
     "FROM turn_records WHERE session_id = ?1 AND node_id = ?2 AND removed_at_ms <= ?3)"
 )
 
+# 一則最多 200 MB：加到 64 MB 以後的只給種類與名稱，內容是空的
+_OF_MESSAGE = (
+    "SELECT kind, run_id, call_id, name, size, CASE WHEN SUM(ABS(size)) OVER (ORDER BY id) "
+    "<= 64000000 THEN body ELSE x'' END AS body FROM turn_records "
+    "WHERE session_id = ? AND node_id = ? AND kind != 'removed' ORDER BY id"
+)
+
 
 class TurnRecord(NamedTuple):
     """要寫的一筆（欄位順序同 ``_ADD``）；``body`` 已經遮過、壓縮過."""
@@ -112,6 +119,13 @@ async def add(db: aiosqlite.Connection, records: Sequence[TurnRecord]) -> bool:
     await db.executemany(_ADD, records)  # 寫了幾筆不能當答案：存過的檔不重複存，可能是 0
     cursor = await db.execute(_HAS_SESSION, (records[0].session_id,))
     return await cursor.fetchone() is not None
+
+
+async def of_message(
+    db: aiosqlite.Connection, session_id: str, node_id: str
+) -> list[dict[str, Any]]:
+    """一則的全部紀錄，由舊到新；呼叫的人先找到那一則、也確認看得到那段對話（決定 16）."""
+    return [dict(row) for row in await db.execute_fetchall(_OF_MESSAGE, (session_id, node_id))]
 
 
 async def follow_save(

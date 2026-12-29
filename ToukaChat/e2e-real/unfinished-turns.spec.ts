@@ -86,7 +86,7 @@ async function stopWithoutSaving(page: Page, id: string): Promise<void> {
   await page.unrouteAll({ behavior: "ignoreErrors" });
 }
 
-/** 那則底下寫著沒送達；接著說的那句，靈魂看不到它。 */
+/** 那則底下寫著沒送達；接著說的那句，不會自動帶上它。 */
 async function markedButNotSent(page: Page, token: string, id: string): Promise<void> {
   await expect(page.getByRole("list", { name: "本回合中的補充" })).toHaveText(`${TOO_LATE}${SAID}`);
   await expect(composer(page)).toHaveValue("");
@@ -136,7 +136,7 @@ test("按停止就關掉網頁、一分鐘內又打開：看得到那一則，�
   expect(await replyIn(token, id)).toMatchObject({ generationStopped: true, steps: [{ tool: "read" }] });
 });
 
-test("沒送達的補充：重開後留在那一則底下，靈魂看不到", async ({ page }, info) => {
+test("沒送達的補充：重開後留在那一則底下，不會自動送給靈魂", async ({ page }, info) => {
   test.setTimeout(BACKEND_RESTART_TIMEOUT_MS + 120_000);
   const email = await open(page, "unfinished-late", "UnfinishedLate", ["補充之後重開"]);
   await sendHeld(page);

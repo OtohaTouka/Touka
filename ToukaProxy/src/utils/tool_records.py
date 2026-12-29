@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from src.adapters.content_normalize import normalize_message_content
 from src.services.tool_errors import (
@@ -59,6 +59,9 @@ from .tool_record_marks import (
     TOOL_RECORD_HEADER,
     neutralize_record_markers,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 RecordLevel = Literal["detailed", "brief"]
 RECORD_DETAILED: RecordLevel = "detailed"
@@ -100,13 +103,13 @@ _UNFINISHED = "沒有結果（這一輪先結束了）"
 # 這一輪停下時正在跑的步驟、還在等核准的步驟（ADR-0364）
 _RESULT_UNKNOWN = "結果不明（這一輪停下時正在跑；可能做了，也可能沒做）"
 _NOT_RUN_AT_RESTART = "沒有執行（這一輪停下時還在等核准）"
-_UNFINISHED_STATUSES = ("running", "awaiting_approval")
+UNFINISHED_STATUSES = ("running", "awaiting_approval")
 _UNKNOWN_STATUS = "狀態不明"
 _UNKNOWN_TOOL = "（不明）"
 _ELLIPSIS = "…"
 _REST_PREFIX = "另 {count} 步："
 _EARLIER_PREFIX = "較早 {count} 步："
-_VERIFY_ID = ":verify:"  # 互審驗證指令（<父>:verify:<n>）不是自己跑的
+VERIFY_ID = ":verify:"  # 互審驗證指令（<父>:verify:<n>）不是自己跑的
 
 # 只比對尾註本身（前面的空白之後會被壓掉）：開頭若帶空白字元集，長空白會讓比對照長度平方變慢
 _FOOTER_RE = re.compile(re.escape(TIME_FOOTER_PREFIX) + "[^\n]*")
@@ -164,7 +167,7 @@ def _args_part(args: Any) -> str:
     return "（" + "、".join(shown) + "）"
 
 
-def _error_class(step: dict[str, Any]) -> str | None:
+def _error_class(step: Mapping[str, Any]) -> str | None:
     """新資料直接存在步驟上；舊資料退回解析結果開頭的 JSON。只認固定的錯誤種類."""
     stored = step.get("errorClass")
     result = step.get("result")
@@ -175,7 +178,7 @@ def _error_class(step: dict[str, Any]) -> str | None:
     return found if found in KNOWN_ERROR_CLASSES else None
 
 
-def _outcome(step: dict[str, Any]) -> tuple[str, bool]:
+def step_outcome(step: Mapping[str, Any]) -> tuple[str, bool]:
     """（結果說法, 要不要附結果開頭）."""
     status = step.get("status")
     if status == "success":
@@ -191,7 +194,7 @@ def _outcome(step: dict[str, Any]) -> tuple[str, bool]:
         return _RESULT_UNKNOWN, False
     if status == "awaiting_approval" and step.get(NOT_RUN_FIELD) is True:
         return _NOT_RUN_AT_RESTART, False
-    if status in _UNFINISHED_STATUSES:
+    if status in UNFINISHED_STATUSES:
         return _UNFINISHED, False
     return _UNKNOWN_STATUS, False
 
@@ -209,14 +212,14 @@ def _head(step: dict[str, Any], *, failed: bool) -> str:
 
 def _detailed_line(step: dict[str, Any]) -> str:
     args = _args_part(step.get("args"))
-    outcome, with_head = _outcome(step)
+    outcome, with_head = step_outcome(step)
     head = _head(step, failed=step.get("status") != "success") if with_head else ""
     arrow = "→ " if args else " → "
     return f"{_name(step)}{args}{arrow}{outcome}" + (f"：{head}" if head else "")
 
 
 def _brief_item(step: dict[str, Any]) -> str:
-    return f"{_name(step)} {_outcome(step)[0]}"
+    return f"{_name(step)} {step_outcome(step)[0]}"
 
 
 def _listable(step: Any) -> bool:
@@ -230,7 +233,7 @@ def _listable(step: Any) -> bool:
     if step.get("blocked") is True:
         return False
     step_id = step.get("id")
-    return not (isinstance(step_id, str) and _VERIFY_ID in step_id)
+    return not (isinstance(step_id, str) and VERIFY_ID in step_id)
 
 
 def _stopped_lines(listed: list[dict[str, Any]], missing: int, budget: int) -> list[str]:

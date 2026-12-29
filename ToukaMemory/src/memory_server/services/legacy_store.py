@@ -82,6 +82,11 @@ _MESSAGE_TEXTS = """
     ) AS few
     FROM messages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid
 """
+_ATTACHED = """
+    SELECT id, length(json_extract(
+        CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END, '$.attachment.text'
+    )) FROM messages WHERE id IN (SELECT value FROM json_each(?))
+"""
 _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
@@ -442,6 +447,7 @@ class LegacyStore:
             total = conn.execute(_SEARCH_COUNT, where).fetchone()[0]
             unknown = conn.execute(_SEARCH_UNKNOWN, matching).fetchone()[0]
             rows = conn.execute(page_sql, (*where, limit, offset)).fetchall()
+            attached = dict(conn.execute(_ATTACHED, (json.dumps([row["id"] for row in rows]),)))
         return ConversationPage(
             total,
             [
@@ -453,6 +459,7 @@ class LegacyStore:
                     row["role"],
                     row["content"],
                     row["title"],
+                    attached[row["id"]] or 0,
                 )
                 for row in rows
             ],
@@ -515,7 +522,7 @@ class LegacyStore:
     def read_whole(self, row_ids: Iterable[str], max_bytes: int) -> list[dict[str, Any]]:
         """照給的先後讀整列，含 ``metadata``（圖片、步驟、思考）；合計超過上限就停，至少一列.
 
-        只給人看的畫面用，不可以拿去送給模型。編號來自 ``session_links``；剛列出來又不在了
+        裡面有圖片，不可以整份拿去送給模型。編號來自 ``session_links``；剛列出來又不在了
         （資料庫正被換掉）丟 ``LookupError``，不當成沒有這一則。讀取失敗往上拋。
         """
         found: list[dict[str, Any]] = []

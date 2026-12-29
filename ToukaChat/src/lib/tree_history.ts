@@ -140,7 +140,7 @@ export interface MessageNode {
   origin?: 'touch' | 'continue';
   /** 靈魂原本寫的（使用者就地改過這則回覆）：只給畫面點開看，不送給模型；中間改過幾次不留。 */
   replacedContent?: string;
-  /** ADR-0249：這一回合中的插話；不算回合，已送達的（第 N 步）組歷史時加成標註，`undelivered` 的只給畫面看。 */
+  /** ADR-0249：這一回合中的插話；不算回合，已送達的（第 N 步）組歷史時加成標註，`undelivered` 的不送（靈魂自己去讀那一則時才看得到）。 */
   interjections?: Interjection[];
   /** ADR-0249 第 4b 段：這一回合被 Ctrl+Enter 打斷的那幾輪（第 N 步）。 */
   interruptions?: RoundInterruption[];

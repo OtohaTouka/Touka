@@ -14,7 +14,11 @@ if TYPE_CHECKING:
     from pathlib import Path
     from typing import IO
 
-    from memory_server.models.conversation_search import ConversationPage
+    from memory_server.models.conversation_search import (
+        ConversationPage,
+        ConversationRow,
+        Section,
+    )
     from memory_server.models.source_ref import SourceRef, SourceStatus
     from memory_server.utils.no_follow import WalkEntry, WalkReport
     from memory_server.utils.zone_paths import ZonePath
@@ -55,6 +59,20 @@ class IContinuityEventRecorder(Protocol):
         ...
 
 
+class IConversationBeside(Protocol):
+    """以前的一則還帶著什麼、前後幾則：Proxy 實作，由記憶閘道持有；沒做成回 None，不丟例外."""
+
+    async def read(self, identity: Any, row: ConversationRow) -> list[Section] | None:
+        """那一則的文字以外的每一份（附件、插話、工具與結果、想過的）."""
+        ...
+
+    async def around(
+        self, identity: Any, row: ConversationRow, count: int
+    ) -> tuple[list[ConversationRow], list[ConversationRow]] | None:
+        """同一條線上前面與後面各 ``count`` 則，由舊到新."""
+        ...
+
+
 class IConversationReader(Protocol):
     """已綁定的 session store reader；身分物件由執行層注入。"""
 
@@ -68,8 +86,9 @@ class IConversationReader(Protocol):
         oldest_first: bool,
         limit: int,
         offset: int,
+        ref: str | None = None,
     ) -> ConversationPage:
-        """同一讀取交易內驗歸屬、計數並切頁；失敗直接往上拋。
+        """同一讀取交易內驗歸屬、計數並切頁；失敗直接往上拋。``ref``：只要這一則。
 
         回傳的 ``matched_keys`` 是符合條件的每一則（``conversation_key``），合併查詢時
         拿來排除舊對話庫裡的同一則（ADR-0305）。
