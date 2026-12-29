@@ -120,6 +120,15 @@ function stepsToggle(page: Page) {
   return subagentCard(page).getByRole("button", { name: /^子代理做了什麼/ });
 }
 
+/** 改成手機寬，關掉窄畫面蓋在上面的側欄：它還沒出現就按 Esc 的話關不到。 */
+async function goNarrow(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const drawer = page.getByRole("dialog", { name: "導覽選單" });
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+}
+
 /** 打開的步驟區塊：失敗的讀檔（有原因）、成功的找檔案、結果種類與完整輸出都在。 */
 async function expectFinishedSteps(page: Page): Promise<void> {
   const card = subagentCard(page);
@@ -171,8 +180,7 @@ test("背景派工：跑的時候步驟自己打開並跟上，做完和重新�
   await shot(page, info, "steps-reloaded", card);
 
   // 手機寬度：步驟縮排三層，不能把卡片撐寬
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.keyboard.press("Escape"); // 窄畫面的側欄是蓋在上面的對話框
+  await goNarrow(page);
   await expect(toolGroupToggle(page)).toHaveAttribute("aria-expanded", "false"); // 換版面後重畫，展開重來
   await toolGroupToggle(page).click();
   await stepsToggle(page).click();
@@ -220,8 +228,7 @@ test("連派 9 個：8 個在跑、第 9 個寫排隊中，輪到就跑，做完
   await shotBothThemes(page, info, "queued-card", waiting);
   await shotBothThemes(page, info, "queued-list", listed);
 
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.keyboard.press("Escape"); // 窄畫面的側欄是蓋在上面的對話框
+  await goNarrow(page);
   await expect(summary).toBeVisible();
   await shot(page, info, "queued-narrow", summary);
   expect((await summary.boundingBox())?.width ?? 999).toBeLessThan(390);
