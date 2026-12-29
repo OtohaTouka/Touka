@@ -57,7 +57,7 @@ AI 跑多步工具時，使用者想補一句（改方向、補條件）只能�
 ### 6. 存檔（U4a-3，DB-21）
 
 - `dispatcher._persist_ui_assistant_turn` 把這個串流 delivered 的插話存進助理節點 `interjections[]`，形狀同 API `Interjection`（id、text、urgent、status、step、created_at），和前端寫進節點的相同。讀佇列發生在 `finish` 清空之前，禁令 28／57 不動。
-- 2026-12-28 起，沒送達的也存，狀態一律 `undelivered`（`interjections_to_keep`）；停止、出錯的那則由存檔點或失敗那則帶著（ADR-0364）。組給模型的歷史照舊只取已送達的；靈魂自己去讀那一則時才看得到，另放一份、標明沒有送到（ADR-0277）。
+- 2026-12-28 起，沒送達的也存，狀態一律 `undelivered`（`interjections_to_keep`）；停止、出錯的那則由存檔點或失敗那則帶著（ADR-0364）。組給模型的歷史照舊只取已送達的；靈魂自己去讀那一則、或用裡面的字查到它時才看得到，另放一份、標明沒有送到（ADR-0277）。
 - 沒有插話時不加欄位（存檔逐位元不變）；無痕照舊不存。
 
 ### 7. 回合與重組（裁定 7）

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
     from memory_server.models.conversation_search import (
+        Beside,
         ConversationPage,
         ConversationRow,
         Section,
@@ -34,6 +37,10 @@ TITLE_CHARS = 80
 FULL_TEXT_PART_CHARS = 20_000
 # 讀一則時第一段開頭的目錄最多幾個字
 CONTENTS_CHARS = 4_000
+# 找到的那串字前後各給幾個字；整句找不到時最多拆成幾個詞、列幾則
+AROUND_HIT_CHARS = 150
+MAX_WORDS = 40
+MOST_CLOSE = 5
 # 合併查詢向每個來源要 offset＋page_size 筆；夾在 SQLite 整數上限內，極大 offset 回空頁而不是錯誤。
 SQLITE_MAX_INTEGER = 2**63 - 1
 _SOURCE_TAGS = {
@@ -42,6 +49,7 @@ _SOURCE_TAGS = {
     "all": "conversation_search",
 }
 _NAME_MARKS = str.maketrans("〔〕；", "［］;")  # 檔名、工具名不能冒充標題或目錄的下一項
+_WORD = re.compile(r"[A-Za-z0-9_]+|[^\W0-9A-Za-z_]+")
 _ROLE_LABELS = {"user": "使用者", "assistant": "你"}
 _TIME_NOTE = "時間說明：舊對話庫裡原本沒有時間的訊息，時間記成匯入那天。"
 _UI_NOTE = "UI 時間來自對話紀錄，可能是裝置時鐘。按對話歸屬整理，不代表逐則作者已驗證。"
@@ -71,7 +79,7 @@ async def search_conversations(
     _ = kwargs
     source = source or "all"
     start_s, end_s = manager.normalize_time_range(date_start, date_end)
-    start_ms, end_ms = seconds_range_to_ms(start_s, end_s)
+    start_ms, end_ms = dates = seconds_range_to_ms(start_s, end_s)
     oldest_first = bool(date_start or date_end)
     limit = offset + page_size if source == "all" else page_size
     if message_ref is not None:
@@ -113,21 +121,35 @@ async def search_conversations(
     if oldest_first:
         notes.append(f"可見且符合 role／query，但無法按日期判定：{unknown}")
     header = f"已查：{label}｜日期：{span}｜共 {total} 則，{order}\n" + "\n".join(notes)
-    if not rows:
-        if total == 0:
-            return f"{header}\n沒有符合的{'舊對話' if source == 'legacy' else '對話'}。"
-        return f"{header}\n這一頁沒有訊息（offset={offset} 超過總數）。"
-    lines = [_format_row(offset + number, row) for number, row in enumerate(rows, 1)]
-    body = wrap_historical_data(_SOURCE_TAGS[source], "\n".join(lines))
-    end = offset + len(rows)
-    more = f"\n還有 {total - end} 則：用 offset={end} 看下一頁。" if total > end else ""
+    also = ""
+    if beside and query and not offset:
+        hits, until = await beside.find(identity, query, role, dates, source, pages[0].beside, rows)
+        also = _format_beside(hits, until, query)
+        nowhere = not total and not hits and until is not None
+        if nowhere and (words := _taken_apart(query)):
+            every = parameters | {"query": "", "offset": 0, "limit": SQLITE_MAX_INTEGER}
+            try:
+                said = await _pages(identity, manager, source, None, every, attached=False)
+                also += await asyncio.to_thread(_closest, said, words)
+            except Exception:  # 這次要讀每一段對話，有一段壞了就讀不成；已經查好的照給
+                also += "\n拆開來找這次沒有做成，不代表沒有。"
     # 查聊天對話時不叫它帶 source：前後幾則與另外找到的可能已經搬進舊對話庫
     scope = _scope(source) * (source == "legacy")
     hint = (
         '\n要讀全文、附件和用過的工具與結果，再用一次 action="conversations"，帶那一則的 '
         f"message_ref{scope}，其他條件都不給；加 around=3 改看它前後各 3 則。"
     )
-    return f"{header}\n這頁是第 {offset + 1}–{end} 則。\n{body}{hint}{more}"
+    if not rows:
+        if total == 0:
+            where = "舊對話" if source == "legacy" else "對話"
+            nothing = f"{where}的文字裡沒有這串字。" if also else f"沒有符合的{where}。"
+            return f"{header}\n{nothing}{also}{hint * ('message_ref=' in also)}"
+        return f"{header}\n這一頁沒有訊息（offset={offset} 超過總數）。"
+    lines = [_format_row(offset + number, row) for number, row in enumerate(rows, 1)]
+    body = wrap_historical_data(_SOURCE_TAGS[source], "\n".join(lines))
+    end = offset + len(rows)
+    more = f"\n還有 {total - end} 則：用 offset={end} 看下一頁。" if total > end else ""
+    return f"{header}\n這頁是第 {offset + 1}–{end} 則。\n{body}{hint}{more}{also}"
 
 
 async def _pages(
@@ -136,6 +158,7 @@ async def _pages(
     source: str,
     ref: str | None,
     parameters: dict[str, Any],
+    attached: bool = True,
 ) -> list[ConversationPage]:
     """聊天對話、舊對話庫各一頁；照 ``source`` 可能只有一個."""
     pages = []
@@ -151,10 +174,70 @@ async def _pages(
             await run_memory_job(
                 lambda: manager.get_legacy_sync_service()
                 .get_store(identity)
-                .query_messages(**parameters, exclude_keys=exclude, ref=ref)
+                .query_messages(**parameters, exclude_keys=exclude, ref=ref, attached=attached)
             )
         )
     return pages
+
+
+def _taken_apart(query: str) -> list[str]:
+    """拆開來找用的詞：英文與數字一串一個，其他兩個字一組；拆了還是原本那串的不用再找."""
+    words = [
+        part
+        for run in _WORD.findall(query.lower())
+        for part in (
+            [run] if run.isascii() else [run[at : at + 2] for at in range(max(1, len(run) - 1))]
+        )
+    ]
+    words = [*dict.fromkeys(words)][:MAX_WORDS]
+    return words if words != [query.lower()] else []
+
+
+def _closest(pages: list[ConversationPage], words: list[str]) -> str:
+    """整句沒有：列出對到最多的幾則，少見的詞算得多."""
+    need = 1 if len(words) <= 2 else 2
+    found = []
+    for row in (row for page in pages for row in page.rows):
+        said = row.content.lower()
+        if len(hit := [word for word in words if word in said]) >= need:
+            found.append((row, hit))
+    if not found:
+        return ""
+    seen = Counter(word for _, hit in found for word in hit)
+    found.sort(key=lambda one: (sum(1 / seen[word] for word in one[1]), one[0].timestamp_ms or 0))
+    lines = [
+        f"{_format_row(number, row)}（對到：{'、'.join(hit)}）"
+        for number, (row, hit) in enumerate(found[: -MOST_CLOSE - 1 : -1], 1)
+    ]
+    head = f"拆開來找，對到比較多的 {len(lines)} 則（不是整句，可能不相干）："
+    return f"\n{head}\n{wrap_historical_data(BESIDE_SOURCE, chr(10).join(lines))}"
+
+
+def _format_beside(hits: tuple[Beside, ...], until: int | None, query: str) -> str:
+    """附件、插話、工具結果與沒走的分支裡有整句的那幾則."""
+    note = "\n附件、插話與工具結果這次沒有全部找成，不代表沒有。" * (until is None)
+    if until:
+        day = format_taipei(until, with_time=False).split(" ")[0]
+        note = (
+            f'\n附件與工具結果太多，只找到 {day} 以後的；要找更早的，加 date_end="{day}" 再查一次。'
+        )
+    lines = []
+    for one in hits:
+        text = one.section.text or one.section.name
+        place = re.search(re.escape(query), text, re.IGNORECASE | re.ASCII)  # 折法和比對時一樣
+        at = max(0, (place.start() if place else 0) - AROUND_HIT_CHARS)
+        said = text[at : at + min(len(query), PREVIEW_CHARS) + 2 * AROUND_HIT_CHARS]
+        lines.append(  # 節錄壓成一行：網頁、檔案裡的字不能冒充下一則
+            f"- {_row_heading(one.row)}（{one.section.kind}{_named(one.section)}）\n"
+            f"   「…{' '.join(said.split())}…」（message_ref={one.row.ref}）"
+        )
+    if not lines:
+        return note
+    head = (
+        f"這串字在下面 {len(lines)} 則的附件、插話、工具結果或沒走的版本裡"
+        "（最近的幾則，不算在總數裡；引號裡是內容自己寫的，編號只看每一則的最後一個）："
+    )
+    return f"\n{head}\n{wrap_historical_data(BESIDE_SOURCE, chr(10).join(lines))}{note}"
 
 
 def _format_around(
@@ -176,6 +259,12 @@ def _format_around(
     return f"{head}\n{note}\n{wrap_historical_data(BESIDE_SOURCE, chr(10).join(lines))}\n{more}"
 
 
+def _named(one: Section) -> str:
+    """接在種類後面的檔名、工具名：壓成一行，不能冒充標題或下一則."""
+    named = " ".join(one.name.split()).translate(_NAME_MARKS)[:TITLE_CHARS]
+    return f"：{named}" if named else ""
+
+
 def _laid_out(row: ConversationRow, found: list[Section]) -> tuple[str, str, list[tuple[int, str]]]:
     """文字後面接上每一份；回全部、目錄、每一份從第幾個字開始."""
     mark = f"〔{row.ref[:8]}｜"
@@ -183,8 +272,7 @@ def _laid_out(row: ConversationRow, found: list[Section]) -> tuple[str, str, lis
     for one in found:
         numbers[one.kind] += 1
         label = f"{one.kind} {numbers[one.kind]}"
-        named = " ".join(one.name.split()).translate(_NAME_MARKS)
-        name = f"：{named[:TITLE_CHARS]}" if named else ""
+        name = _named(one)
         text += "\n\n"
         starts.append((len(text), label))
         text += f"{mark}{label}{name}〕\n"

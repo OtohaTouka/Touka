@@ -26,7 +26,7 @@ from memory_server.models.conversation_search import (
 from memory_server.utils.legacy_time import to_epoch_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable, Iterator
 
     from src.models.identity import AgentIdentity
 
@@ -81,6 +81,16 @@ _MESSAGE_TEXTS = """
         '$.generationFailed', '$.deliveryFailed', '$.deliveryPlatform'
     ) AS few
     FROM messages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid
+"""
+# 附註裡有沒有那串字；圖片不讀出來。先問這一列要不要找，再比整格，比到的才解開
+_SEARCH_METADATA = """
+    SELECT m.id, m.session_id, m.role, m.content, m.timestamp, s.title,
+        json_remove(m.metadata, '$.attachment.url')
+    FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
+    WHERE wanted(m.timestamp)
+      AND (m.metadata LIKE ? ESCAPE '\\' OR m.metadata LIKE ? ESCAPE '\\')
+      AND json_valid(m.metadata)
+    ORDER BY m.timestamp DESC
 """
 _ATTACHED = """
     SELECT id, length(json_extract(
@@ -424,6 +434,7 @@ class LegacyStore:
         oldest_first: bool = False,
         exclude_keys: Collection[str] = (),
         ref: str | None = None,
+        attached: bool = True,
     ) -> ConversationPage:
         """搜尋舊對話：回總數、這一頁與未知時間數；每列帶所屬對話的標題.
 
@@ -432,6 +443,7 @@ class LegacyStore:
         時間是毫秒（含頭含尾）；同時間的列再依訊息 ID 排，翻頁才不會重複或漏掉。
         ``exclude_keys``（``conversation_key``）：聊天對話裡已有的同一則，總數、未知時間數與這一頁
         都不算（合併查詢去重，ADR-0305）。``ref``（``conversation_ref``）：只留這一則。
+        ``attached``：要不要數附件的字數；一次拿全部的列時不數，每一則的附註都要拆開。
         """
         if not self._db_exists():
             return ConversationPage(0, [])
@@ -447,7 +459,8 @@ class LegacyStore:
             total = conn.execute(_SEARCH_COUNT, where).fetchone()[0]
             unknown = conn.execute(_SEARCH_UNKNOWN, matching).fetchone()[0]
             rows = conn.execute(page_sql, (*where, limit, offset)).fetchall()
-            attached = dict(conn.execute(_ATTACHED, (json.dumps([row["id"] for row in rows]),)))
+            asked = [row["id"] for row in rows] if attached else []
+            sizes = dict(conn.execute(_ATTACHED, (json.dumps(asked),)))
         return ConversationPage(
             total,
             [
@@ -459,12 +472,31 @@ class LegacyStore:
                     row["role"],
                     row["content"],
                     row["title"],
-                    attached[row["id"]] or 0,
+                    sizes.get(row["id"]) or 0,
                 )
                 for row in rows
             ],
             unknown,
         )
+
+    def search_metadata(
+        self, wanted: Callable[[Any], bool], *patterns: str
+    ) -> Iterator[tuple[ConversationRow, dict[str, Any]]]:
+        """附註裡可能有那串字的每一則和它的附註，由新到舊；呼叫的人再比一次.
+
+        ``wanted``：每一列比內容之前先拿它存著的時間問一次，日期與時限都在那裡判斷；一則照片就有
+        好幾 MB，讀太久的話剪裁會存不進來。``patterns`` 是兩個 ``LIKE`` 樣式（中文原樣的、寫成跳脫
+        的）。只讀；沒有資料庫就沒有；讀取失敗往上拋。
+        """
+        if not self._db_exists():
+            return
+        with contextlib.closing(self._read_only()) as conn:
+            conn.text_factory = lambda raw: raw.decode("utf-8", "replace")  # 壞的字只壞自己
+            conn.create_function("wanted", 1, wanted)
+            found = conn.execute(_SEARCH_METADATA, patterns)
+            for key, place, role, content, at, title, node in found:
+                row = ConversationRow("legacy", key, place, to_epoch_ms(at), role, content, title)
+                yield row, json.loads(node)
 
     def get_message(self, message_id: str) -> dict[str, Any] | None:
         """依 ID 取一則訊息（記憶來源查回用）；資料庫不存在回 None、不建檔，讀取失敗往上拋."""
@@ -473,7 +505,8 @@ class LegacyStore:
         with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
-                "SELECT id, session_id, role, content FROM messages WHERE id = ?", (message_id,)
+                "SELECT id, session_id, role, content, timestamp FROM messages WHERE id = ?",
+                (message_id,),
             ).fetchone()
         return dict(row) if row else None
 
