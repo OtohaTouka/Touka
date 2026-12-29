@@ -29,7 +29,7 @@ test.afterAll(async () => {
   await setSlidingWindow(token, { recall_enabled: false });
 });
 
-const greyLine = (page: Page) => page.getByRole("button", { name: /^想起了 1 則以前說過的話$|^想起了自己記下的 1 件事$/ });
+const greyLine = (page: Page) => page.getByRole("button", { name: /^想起了 1 則以前說過的話$|^想起了自己記下的 1 件事$|^翻了 [\d/～]+ 的對話$/ });
 
 /** 換版面、重新整理會重新掛上，灰字又收起來：沒展開才按。 */
 async function unfold(page: Page): Promise<void> {
@@ -57,9 +57,9 @@ async function switchRecall(page: Page, info: TestInfo, on: boolean): Promise<vo
 }
 
 /** 在新的一段對話說一句，等回覆存好；回傳送給模型的請求。 */
-async function sayInNewChat(page: Page, text: string): Promise<ModelCall> {
+async function sayInNewChat(page: Page, text: string, soul = SOUL): Promise<ModelCall> {
   await resetRecorders();
-  await newChatWith(page, SOUL);
+  await newChatWith(page, soul);
   await sendMessage(page, text);
   await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
   const sent = (await modelCalls()).filter((call) => call.lastText.includes(text));
@@ -69,12 +69,12 @@ async function sayInNewChat(page: Page, text: string): Promise<ModelCall> {
 }
 
 /** 索引在背景跟上：想不起來就換一段新對話再問，最多三次，不等固定秒數。 */
-async function askUntilBroughtUp(page: Page, text = DINNER, expected = SAID): Promise<ModelCall> {
+async function askUntilBroughtUp(page: Page, text = DINNER, expected = SAID, soul = SOUL): Promise<ModelCall> {
   for (let left = 3; left > 1; left -= 1) {
-    const sent = await sayInNewChat(page, text);
+    const sent = await sayInNewChat(page, text, soul);
     if (sent.lastText.includes(expected)) return sent;
   }
-  return sayInNewChat(page, text);
+  return sayInNewChat(page, text, soul);
 }
 
 /** 存在回覆裡的那一行（後端組好的）。 */
@@ -84,7 +84,7 @@ async function savedLine(sessionId: string): Promise<string> {
   return notices.find(({ kind }) => kind === "recalled")?.params.note ?? "";
 }
 
-/** 手機 375 寬展開灰字拍一張：每列至少 24px 高，短短的對話與專案名稱不能被切掉，也不能撐出橫向捲軸。 */
+/** 手機 375 寬展開灰字拍一張：每列（一列都沒有就是收合的那一行）至少 24px 高，短短的對話與專案名稱不能被切掉，也不能撐出橫向捲軸。 */
 async function lookOnPhone(page: Page, info: TestInfo, step: string): Promise<void> {
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
@@ -92,7 +92,7 @@ async function lookOnPhone(page: Page, info: TestInfo, step: string): Promise<vo
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await unfold(page);
   const [height, cut, tooWide] = await page.evaluate(() => [
-    document.querySelector('[data-testid="recalled-notice"] li')!.getBoundingClientRect().height,
+    (document.querySelector('[data-testid="recalled-notice"] li') ?? document.querySelector('[data-testid="recalled-notice"] button')!).getBoundingClientRect().height,
     [...document.querySelectorAll('[data-testid="recalled-notice"] li .truncate')].filter((element) => element.scrollWidth > element.clientWidth).length,
     [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
       .filter((element) => element.scrollWidth > element.clientWidth + 1).length,
@@ -103,17 +103,17 @@ async function lookOnPhone(page: Page, info: TestInfo, step: string): Promise<vo
   await shot(page, info, step, page.getByTestId("recalled-notice"));
 }
 
-/** 深色、手機 375 寬各一張。 */
-async function lookAt(page: Page, info: TestInfo, talk = TALK): Promise<void> {
+/** 深色、手機 375 寬各一張；``talk``：灰字裡列著哪段對話，只翻日期的沒有。 */
+async function lookAt(page: Page, info: TestInfo, talk: string | null = TALK): Promise<void> {
   for (const theme of ["light", "dark"]) {
     await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
     await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
     await shot(page, info, theme, page.getByTestId("recalled-notice"));
   }
   await lookOnPhone(page, info, "dark-phone-375");
-  await expect(page.getByRole("button", { name: `打開對話「${talk}」` })).toBeVisible();
+  if (talk) await expect(page.getByRole("button", { name: `打開對話「${talk}」` })).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(page.getByRole("treeitem", { name: talk })).toBeVisible(); // 電腦版的清單出來才算換好版面
+  await expect(page.getByRole("treeitem", talk ? { name: talk } : {}).first()).toBeVisible(); // 電腦版的清單出來才算換好版面
 }
 
 test("想起以前說過的話：請求裡有那一則、灰字點得開、按得到那段對話；重新整理還在、關掉就沒有、刪掉就不再想起", async ({ page }, info) => {
@@ -224,4 +224,31 @@ test("別的專案說過的、靈魂自己記下的：請求裡寫明是哪個�
   await expect(page.getByText(FAKE_TEXT_REPLY)).toHaveCount(2);
   const [next] = (await modelCalls()).filter((call) => call.lastText.includes("那要先買什麼"));
   expect(next.allText).toContain(`〔系統當時想起（系統附加，回覆時不要寫這段）：你記下的 2026/09/12〕\n\n${FAKE_TEXT_REPLY}`);
+});
+
+test("問「今天我們聊過什麼」：請求裡列出今天的對話和他說的，灰字寫翻了哪一天；下一輪那一行還在、重新整理還在", async ({ page }, info) => {
+  test.setTimeout(300_000);
+  const [soul, said, ask] = ["DiarySoul", "鯨魚標本室漏水了，先拿桶子接著", "今天我們聊過什麼"];
+  await createSoul(token, soul);
+  await setSlidingWindow(token, { recall_enabled: true });
+  await loginInBrowser(page);
+  await sayInNewChat(page, said, soul);
+
+  const asked = await askUntilBroughtUp(page, ask, said, soul);
+  expect(asked.lastText).toMatch(/他問的是 \d{4}-\d{2}-\d{2} 00:00 到 .+（台北時間）：\d 段對話、\d 則。/);
+  expect(asked.lastText).toMatch(new RegExp(`\n> \\d{2}-\\d{2} \\d{2}:\\d{2} 他送的訊息：${said}\n`));
+  expect(asked.lastText).not.toContain(FAKE_TEXT_REPLY); // 靈魂回他的沒有列
+  await expect(greyLine(page)).toHaveText(/^翻了 \d{4}\/\d{1,2}\/\d{1,2} 的對話$/);
+  await unfold(page);
+  await expect(page.getByTestId("recalled-notice")).not.toContainText("鯨魚");
+  await lookAt(page, info, null);
+
+  await resetRecorders();
+  await sendMessage(page, "那要先買什麼");
+  await expect(page.getByText(FAKE_TEXT_REPLY)).toHaveCount(2);
+  const [next] = (await modelCalls()).filter((call) => call.lastText.includes("那要先買什麼"));
+  expect(next.allText).toMatch(new RegExp(`〔系統當時想起（系統附加，回覆時不要寫這段）：\\d{4}/\\d{2}/\\d{2} 的對話〕\n\n${FAKE_TEXT_REPLY}`));
+  await page.reload();
+  await composer(page).waitFor();
+  await expect(greyLine(page)).toBeVisible();
 });

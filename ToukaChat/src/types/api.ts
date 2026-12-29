@@ -14312,6 +14312,26 @@ export interface components {
             leftovers_removed: number;
         };
         /**
+         * MessagePatch
+         * @description 一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動.
+         */
+        MessagePatch: {
+            /** Put */
+            put?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Links */
+            links?: {
+                [key: string]: components["schemas"]["NodeLinks"];
+            };
+            /** Removed */
+            removed?: string[];
+            /** Currentid */
+            currentId: string | null;
+        };
+        /**
          * ModelHealthRequest
          * @description 用於驗證模型可用性的請求
          */
@@ -14493,6 +14513,16 @@ export interface components {
             code: string;
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * NodeLinks
+         * @description 一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）.
+         */
+        NodeLinks: {
+            /** Parentid */
+            parentId: string | null;
+            /** Childrenids */
+            childrenIds: string[];
         };
         /**
          * OAuthKeyRotationPhase
@@ -14770,6 +14800,8 @@ export interface components {
          *
          *     ``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫
          *     送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。
+         *     ``stored_history``：本文只有這一則，歷史由伺服器從 ``revision`` 那份存檔組（ADR-0386）；舊版
+         *     伺服器不認得這一欄，會拒絕整個請求，不會把一則當成整段歷史。
          */
         PersistedStreamAdmission: {
             /**
@@ -14790,6 +14822,8 @@ export interface components {
             typed: boolean;
             /** Edited From */
             edited_from?: string | null;
+            /** Stored History */
+            stored_history?: boolean | null;
         };
         /**
          * PresenceTouchResponse
@@ -15502,9 +15536,10 @@ export interface components {
             /** Title */
             title: string;
             /** Messages */
-            messages: {
+            messages?: {
                 [key: string]: unknown;
-            };
+            } | null;
+            message_patch?: components["schemas"]["MessagePatch"] | null;
             /** Updatedat */
             updatedAt: number;
             /** Is Home */

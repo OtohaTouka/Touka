@@ -80,7 +80,8 @@ export function classifyUpload(file: UploadFileMeta): UploadClassification {
  * 去除檔名中可能擾亂提示結構的字元（換行/方括號），防惡意檔名注入提示指令（縱深防禦，複審 Low）。
  */
 function sanitizeDisplayName(name: string): string {
-  return name.replace(/[\r\n[\]]/g, "_").slice(0, 128);
+  // 照 code point 截（後端 utils/web_history.py 同一條；照 UTF-16 會把一個 emoji 切成一半）
+  return Array.from(name.replace(/[\r\n[\]]/g, "_")).slice(0, 128).join("");
 }
 
 export function buildTextInlinePart(name: string, text: string): string {

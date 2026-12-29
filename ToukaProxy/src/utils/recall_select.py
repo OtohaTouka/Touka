@@ -40,6 +40,7 @@ _COMMON = """
 害怕 開心 高興 難過 生氣 舒服 漂亮 可愛 厲害 奇怪 有趣 無聊 重要 簡單 容易 困難 方便 清楚 乾淨 辛苦
 [很許太]多 吃飯 睡覺 起床 洗澡 [上下]班 回家 出門 聊[天聊] 休息 哈囉 [哈嘿呵嗚]{2} [早午晚]安 你好
 """
+_DULL = "事人話件些樣時天日月年次句字說聊講談問想看做吃買到過叫好們"  # 單獨一個字認不出是哪件事
 # 限制的說法：過敏、怕、戒了、再也不、答應過。只列說法，不列過敏原、食物、病名、人名
 _ACT = "吃喝碰坐搭騎開借養穿戴接賣買抽載簽抱放"
 _ACTS = f"[{_ACT}去做玩帶爬剪打聞熬讓加寫拍給]"
@@ -128,7 +129,7 @@ _RUN = re.compile(r"[㐀-鿿]+")
 _WORD = re.compile(r"[a-z0-9_]{2,}")
 _TENS = [ten + one for ten in ("", "十", "二十", "三十") for one in ("", *"一二三四五六七八九")]
 # 月和日的寫法 → 數字；不在裡面的（「三四月」的「三四」）就不算
-_DAYS = {text: n for n, said in enumerate(_TENS) for text in (said, str(n), f"{n:02}")}
+NUMBERS = {text: n for n, said in enumerate(_TENS) for text in (said, str(n), f"{n:02}")}
 # 2026-04-09、2026/4/9、4/9、四月九號、4 月；「兩個月、上個月」不算
 _DATE = re.compile(
     r"(?<![\d/.-])(?:\d{4}[/-](\d{1,2})[/-]|(\d{1,2})/)(\d{1,2})(?![\d/])"
@@ -165,6 +166,7 @@ class Piece:
     by_him: bool  # 他說的（貼上的長文、不確定誰說的都不算）
     text: str
     recalled: bool = False  # 那一輪系統想起過東西
+    who: str = ""  # 誰說的；挑選不看，放之前核對用
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +211,7 @@ def _dates(low: str) -> list[tuple[int, str]]:
     """日期當一個詞：4/9、2026-04-09、四月九號都是「4/9」，也都算提到「4月」."""
     out = []
     for m in _DATE.finditer(low):
-        month, day = _DAYS.get(m[1] or m[2] or m[4], 0), _DAYS.get(m[3] or m[5], 0)
+        month, day = NUMBERS.get(m[1] or m[2] or m[4], 0), NUMBERS.get(m[3] or m[5], 0)
         if 1 <= month <= 12:
             out += [(m.start(), f"{month}月")] + [(m.start(), f"{month}/{day}")] * (1 <= day <= 31)
     return out
@@ -223,6 +225,12 @@ def _grams(text: str, *, content: bool = False) -> list[tuple[int, str]]:
         start, chars = run.start(), run.group()
         out += [(start + i, chars[i : i + 2]) for i in range(len(chars) - 1)]
     return out + [(m.start(), m.group()) for m in _WORD.finditer(kept)]
+
+
+def lone(text: str) -> list[str]:
+    """單獨一個字的實詞（「那隻貓」的「貓」）；索引裡都是兩字一組，只有問日期時拿來篩那幾天的話."""
+    kept = _CUT.sub(lambda m: " " * len(m[0]), text.lower())
+    return [one for one in _RUN.findall(kept) if len(one) == 1 and one not in _DULL]
 
 
 def _join(points: Iterable[tuple[int, str]], low: str) -> list[tuple[int, str, list[str]]]:

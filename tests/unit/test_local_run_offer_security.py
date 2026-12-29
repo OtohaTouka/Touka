@@ -86,7 +86,8 @@ async def _started(
     monkeypatch.setattr(proxy_router.session_service, "read_persistence_snapshot", read)
     monkeypatch.setattr(proxy_router, "_can_access_session", lambda *_who: True)
     admission = SimpleNamespace(
-        mode="persistent", revision="r1", user_parent_id="m1", assistant_node_id="a1"
+        mode="persistent", revision="r1", user_parent_id="m1", assistant_node_id="a1",
+        stored_history=None,
     )
     request = SimpleNamespace(
         session_id=SESSION, ui_persistence=admission, model=SOUL.agent_id, messages=[]

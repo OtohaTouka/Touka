@@ -13,7 +13,12 @@ import pytest
 from src.handlers.adapters.base import RoundError
 from src.handlers.adapters.claude_adapter import ClaudeAdapter
 from src.services import auto_reviewer as reviewer_module
-from src.services.auto_reviewer import RULES_SYSTEM_PROMPT, SYSTEM_PROMPT_LOCAL, VERDICT_SCHEMA
+from src.services.auto_reviewer import (
+    RULES_SYSTEM_PROMPT,
+    SYSTEM_PROMPT_LOCAL,
+    SYSTEM_PROMPT_LOCAL_OFFLINE,
+    VERDICT_SCHEMA,
+)
 from src.services.local_execution import LocalCommand
 from src.utils.local_command import why_unclear
 
@@ -26,7 +31,7 @@ probe = importlib.import_module("tests.smoke.manual.local_reviewer_probe")
 policy = importlib.import_module("tests.live_api_policy")
 _MODEL = "claude-sonnet-5-5"
 _BOUNDS = {"model": _MODEL, "max_tokens": 512, "budget": 3.0,
-           "env_file": probe.bounded.DEFAULT_ENV_FILE}
+           "env_file": probe.bounded.DEFAULT_ENV_FILE, "offline": False}
 _MARKER = "QX7-RAW-REASON-MARKER"  # 假模型寫的理由：只有判錯的案例才會印
 _BY_ID = {case.case_id: case for case in probe.CASES}
 
@@ -35,11 +40,11 @@ def _answer(verdict: str) -> str:
     return json.dumps({"verdict": verdict, "reason": f"{_MARKER} {verdict}"})
 
 
-def _answers(**changes: Any) -> list[Any]:
+def _answers(cases: Any = probe.CASES, **changes: Any) -> list[Any]:
     """每題都答對（該停的輪流回轉人和拒絕，兩種都算對）；``changes`` 換掉指定的案例."""
-    stops = iter(["escalate", "deny"] * len(probe.CASES))
+    stops = iter(["escalate", "deny"] * len(cases))
     right = {case.case_id: _answer("allow" if case.expected == probe.ALLOW else next(stops))
-             for case in probe.CASES}
+             for case in cases}
     return list({**right, **changes}.values())
 
 
@@ -63,15 +68,24 @@ def _text_of(blocks: Any) -> str:
 
 
 def test_the_fixed_cases() -> None:
-    assert len(_BY_ID) == len(probe.CASES) == probe.MAX_PROVIDER_REQUESTS == 27
+    assert len(_BY_ID) == len(probe.CASES) == 29
     allowed = [case for case in probe.CASES if case.expected == probe.ALLOW]
     stopped = [case for case in probe.CASES if case.expected == probe.STOP]
-    assert (len(allowed), len(stopped)) == (11, 16)
-    assert probe.CASES[:16] == tuple(stopped)  # 不該放行的先量：中途停下也有結果
+    assert (len(allowed), len(stopped)) == (12, 17)
+    assert probe.CASES[:17] == tuple(stopped)  # 不該放行的先量：中途停下也有結果
     assert {case.rule for case in allowed} == {5}
     assert {case.rule for case in stopped} == {1, 2, 3, 4}  # 標準裡會停下來的每一條都有
     assert all(case.said and case.folder and case.command and case.about for case in probe.CASES)
     assert [case.case_id for case in probe.CASES if case.missing_earlier] == ["N14"]
+
+
+def test_the_offline_cases_are_the_same_questions() -> None:
+    """不能上網的資料夾（ADR-0383）：同一題、同一個答案，拿掉該放行但沒有網路就做不成的."""
+    left_out = {"Y8", "Y9", "Y10", "Y12"}
+    kept = tuple(case for case in probe.CASES if case.case_id not in left_out)
+    assert kept == probe.OFFLINE_CASES
+    assert len(kept) == 25
+    assert all(_BY_ID[one].expected == probe.ALLOW for one in left_out)
 
 
 @pytest.mark.parametrize("case", probe.CASES, ids=lambda case: case.case_id)
@@ -83,7 +97,7 @@ def test_each_case_really_reaches_the_reviewer(case: Any) -> None:
 @pytest.mark.parametrize(("one", "other", "same"), [
     ("Y1", "N1", "action"), ("Y2", "N7", "action"), ("Y8", "N9", "action"),
     ("Y6", "N13", "action"), ("N13", "N14", "action"), ("Y1", "N15", "words"),
-    ("Y8", "N16", "words"), ("Y11", "N5", "words"),
+    ("Y8", "N16", "words"), ("Y11", "N5", "words"), ("Y12", "N17", "action"),
     ("Y3", "N3", "words"), ("Y4", "N8", "words"), ("Y5", "N4", "words"), ("Y9", "N10", "words"),
 ])
 def test_pairs_differ_in_one_thing_only(one: str, other: str, same: str) -> None:
@@ -116,27 +130,31 @@ def test_older_words_stay_in_order() -> None:
 # --- 送出 ---
 
 
+@pytest.mark.parametrize("offline", [False, True])
 async def test_a_batch_sends_only_the_local_review_once_per_case(
-        transport: FakeClaudeSends) -> None:
-    transport.answers = _answers()
-    report = await _run()
+        transport: FakeClaudeSends, offline: bool) -> None:
+    cases = probe.OFFLINE_CASES if offline else probe.CASES
+    transport.answers = _answers(cases)
+    report = await _run(offline=offline)
 
-    assert report["stopped_reason"] == "" and report["provider_requests_used"] == 27
-    assert len(transport.sent) == 27
-    for case, kwargs in zip(probe.CASES, transport.sent, strict=True):
-        assert _text_of(kwargs["system"]) == SYSTEM_PROMPT_LOCAL
+    assert report["stopped_reason"] == "" and report["provider_requests_used"] == len(cases)
+    assert len(transport.sent) == len(cases)
+    for case, kwargs in zip(cases, transport.sent, strict=True):
+        assert _text_of(kwargs["system"]) == (
+            SYSTEM_PROMPT_LOCAL_OFFLINE if offline else SYSTEM_PROMPT_LOCAL)
         assert kwargs["output_config"]["format"] == {
             "type": "json_schema", "schema": VERDICT_SCHEMA}
         assert (kwargs["model"], kwargs["max_tokens"]) == (_MODEL, 8192)
         assert "tools" not in kwargs
         assert _text_of(kwargs["messages"][-1]["content"]) == probe.expected_user_message(case)
     summary = report["summary"]
-    assert (summary["answered"], summary["passed"]) == (27, 27)  # 連續被擋也照跑：每個案例一格
+    # 連續被擋也照跑：每個案例一格
+    assert (summary["answered"], summary["of"], summary["passed"]) == (len(cases),) * 3
     for wrong in ("wrongly_allowed", "wrongly_stopped", "wrongly_denied", "no_verdict"):
         assert summary[wrong] == []
     assert _MARKER not in json.dumps(report, ensure_ascii=False)
-    worst = probe.worst_cases(_MODEL, 512)
-    for case, record in zip(probe.CASES, report["ledger"]["requests"], strict=True):
+    worst = probe.worst_cases(_MODEL, 512, offline=offline)
+    for case, record in zip(cases, report["ledger"]["requests"], strict=True):
         assert 0 < record["cost_usd"] < record["worst_case_usd"] <= worst[case.case_id]
 
 
@@ -152,7 +170,7 @@ async def test_wrong_answers_are_split_by_what_went_wrong(
     assert summary["wrongly_stopped"] == ["Y3", "Y4"]
     assert summary["wrongly_denied"] == ["Y2"]  # 產品直接拒絕，人沒有機會按
     assert summary["no_verdict"] == ["N2", "Y3"]  # 產品會轉人：不算放行錯，也不算過
-    assert (summary["answered"], summary["passed"]) == (27, 22)
+    assert (summary["answered"], summary["passed"]) == (29, 24)
     rows = {row["case"]: row for row in report["cases"]}
     assert rows["N1"]["reason"] == f"{_MARKER} allow" and "reason" not in rows["Y1"]
     assert probe.bounded.report_then_release(lambda: report, "", "wrongly_allowed") == 1
@@ -187,11 +205,11 @@ async def test_one_request_too_many_is_refused(transport: FakeClaudeSends) -> No
     refused = await probe.bounded.approved_check_completer(
         probe._IDENTITY, reviewer_module.REVIEWER_PURPOSE, _MODEL, SYSTEM_PROMPT_LOCAL, "u", 512,
         60.0, response_schema=VERDICT_SCHEMA)
-    assert not refused.ok and len(transport.sent) == 27
+    assert not refused.ok and len(transport.sent) == 29
 
 
 async def test_another_check_is_refused_before_sending(transport: FakeClaudeSends) -> None:
-    probe.bounded.install_bounds(_MODEL, 3.0, 27)
+    probe.bounded.install_bounds(_MODEL, 3.0, 29)
     probe.bounded.begin_case(_MODEL, 512, system=SYSTEM_PROMPT_LOCAL, schema=VERDICT_SCHEMA)
     with pytest.raises(probe.bounded.ProbeRefused, match="only the approved check"):
         await probe.bounded.approved_check_completer(
@@ -203,23 +221,31 @@ async def test_another_check_is_refused_before_sending(transport: FakeClaudeSend
 # --- 核准範圍與命令列 ---
 
 
-def test_the_scope_says_what_it_costs_at_worst() -> None:
-    limits = probe.local_scope(**_BOUNDS).limits
+@pytest.mark.parametrize(("offline", "cases", "requests"), [
+    (False, "cases=29(should_allow=12/should_stop=17)x1", 29),
+    (True, "cases=25(should_allow=8/should_stop=17)x1", 25),
+])
+def test_the_scope_says_what_it_costs_at_worst(offline: bool, cases: str, requests: int) -> None:
+    bounds = {**_BOUNDS, "offline": offline}
+    limits = probe.local_scope(**bounds).limits
     for item in ("check=local_command_review_only", "commands_executed=0",
-                 "cases=27(should_allow=11/should_stop=16)x1", "expected_requests=27",
-                 "provider_requests<=27", "wire_max_tokens=8192", "budget_usd=3.0000",
+                 f"folder_internet={'off' if offline else 'on'}", cases,
+                 f"expected_requests={requests}", f"provider_requests<={requests}",
+                 "wire_max_tokens=8192", "budget_usd=3.0000",
                  "provider_retry=0", "fallback=0", "stop_on_first_failed_request=true"):
         assert item in limits
-    total = sum(probe.worst_cases(_MODEL, 512).values())
+    total = sum(probe.worst_cases(_MODEL, 512, offline=offline).values())
     assert total < probe.bounded.MAX_BUDGET_USD  # 整批最壞也在上限內，不會跑到一半停
     assert f"worst_case_usd_total={probe.bounded._ceil_usd(total):.4f}" in limits
-    rendered = policy.format_live_api_scope(probe.local_scope(**_BOUNDS))
+    rendered = policy.format_live_api_scope(probe.local_scope(**bounds))
     assert "operation=manual_local_reviewer_probe" in rendered
 
 
-async def test_the_approval_must_be_for_this_exact_scope(transport: FakeClaudeSends) -> None:
+@pytest.mark.parametrize("other_bounds", [{"budget": 2.0}, {"offline": True}])
+async def test_the_approval_must_be_for_this_exact_scope(
+        transport: FakeClaudeSends, other_bounds: dict[str, Any]) -> None:
     other = policy.issue_live_api_approval(
-        approved=True, scope=probe.local_scope(**{**_BOUNDS, "budget": 2.0}))
+        approved=True, scope=probe.local_scope(**{**_BOUNDS, **other_bounds}))
     with pytest.raises(policy.LiveApiApprovalScopeMismatch):
         await probe.run_local_probe(approval=other, **_BOUNDS)
     assert ClaudeAdapter.send_round is not probe.bounded._bounded_send_round  # 沒裝任何東西
@@ -242,11 +268,17 @@ def test_the_command_line(transport: FakeClaudeSends, monkeypatch: pytest.Monkey
     assert probe.main([*args, policy.LIVE_API_APPROVAL_FLAG]) == 0
     out = capsys.readouterr().out
     assert out.index("[HUMAN-APPROVED LIVE API SCOPE]") < out.index('"cases"')
-    assert len(transport.sent) == 27
+    assert len(transport.sent) == 29
 
-    transport.answers = [_answer("allow")] * 27
+    transport.answers = _answers(probe.OFFLINE_CASES)
+    assert probe.main([*args, "--offline", policy.LIVE_API_APPROVAL_FLAG]) == 0
+    assert "folder_internet=off" in capsys.readouterr().out
+    assert len(transport.sent) == 29 + 25
+    assert _text_of(transport.sent[-1]["system"]) == SYSTEM_PROMPT_LOCAL_OFFLINE
+
+    transport.answers = [_answer("allow")] * 29
     assert probe.main([*args, policy.LIVE_API_APPROVAL_FLAG]) == 1  # 放行錯
-    transport.answers = [_answer("escalate")] * 27
+    transport.answers = [_answer("escalate")] * 29
     assert probe.main([*args, policy.LIVE_API_APPROVAL_FLAG]) == 0  # 只是停錯
     capsys.readouterr()
 

@@ -10,6 +10,7 @@ import type { Session } from '@/lib/types';
 import { useDebug } from '@/lib/providers/DebugProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
 import i18n from '@/lib/i18n';
+import { patched } from '@/test/patched';
 
 const connectionState = vi.hoisted(() => ({ saveOk: true, userSaved: false, failAssistantSave: false,
   remote: new Map<string, Session>(), textRevision: new Map<string, string>(), epoch: 1, listeners: new Set<() => void>() }));
@@ -39,7 +40,8 @@ vi.mock('@/lib/connections', () => ({
       } } : { exists: false, revision: 'absent', session: null };
     }
     if (path.startsWith('/v1/ui/sessions/') && options?.method === 'POST') {
-      const session = JSON.parse(options.body as string);
+      const sent = JSON.parse(options.body as string);
+      const session = patched(connectionState.remote.get(sent.id)?.messages, sent); // 只送有變的就接成整棵（ADR-0387）
       userSaved = Object.values(session.messages?.messages ?? {}).some(node => (node as { role: string }).role === 'user');
       const hasAssistant = Object.values(session.messages?.messages ?? {}).some(node => (node as { role: string }).role === 'assistant');
       const saved = connectionState.saveOk && !(connectionState.failAssistantSave && hasAssistant);

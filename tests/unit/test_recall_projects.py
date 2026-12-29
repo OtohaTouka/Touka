@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from src.services import recall_service
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.recall import DAY, ME, OTHER, T0, node, say, say_and_see, tree_of
@@ -63,6 +64,34 @@ async def test_the_same_project_takes_only_half_of_the_places(two_projects):
     assert len(found) == 4
     assert "對話「best 的對話」" in found
     assert [one.startswith("對話「b") for one in found[:2]] == [True, True]
+
+
+async def test_the_same_project_keeps_half_of_the_places_for_a_day(conversation_db, monkeypatch):
+    """說了日子：那一天的也先替同一個專案留一半的位子，別處再像也占不掉."""
+    monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + DAY)
+    await project(conversation_db, "b", "乙站")
+    for n in range(2):
+        await talk(conversation_db, f"b{n}", f"部署第{n}步先登入", "b", T0 + n)
+    for n in range(5):
+        await talk(conversation_db, f"plain{n}", f"部署腳本要跑很久，第{n}次", None, T0 + n)
+    first, then = (await say("昨天說的部署腳本要跑多久", project="b")).split("他問的是")
+    assert "對話「plain" in first
+    assert heads(then)[:2] == ["對話「b0 的對話」", "對話「b1 的對話」"]
+
+
+async def test_another_project_is_not_put_twice_for_a_day(conversation_db, monkeypatch):
+    """那天是在別的專案說的：前後都只有一行、會一模一樣，不再放；在一般對話裡問就有整段."""
+    monkeypatch.setattr(recall_service, "get_current_epoch_ms", lambda: T0 + DAY)
+    await project(conversation_db, "a", "甲站")
+    text = "部署腳本改成半夜跑，" + "跑之前要先看一次紀錄，" * 14 + "錯誤會寄信"
+    await talk(conversation_db, "a0", text, "a", T0)
+    said = "昨天說的部署腳本，今晚來跑吧"
+    inside, outside = await say(said, project="b"), await say(said)
+    assert heads(inside) == ["另一個專案「甲站」的對話「a0 的對話」"]
+    assert "他問的是" not in inside
+    assert "錯誤會寄信" not in inside
+    assert heads(outside) == ["專案「甲站」的對話「a0 的對話」"] * 2
+    assert f"\n> {text}\n" in outside
 
 
 async def test_another_project_gets_one_line(two_projects):

@@ -34312,6 +34312,50 @@
         "title": "MemoryScrubReport",
         "description": "清除的整體報告.\n\ncomplete 只有在四類都跑完、每項都成功、重查為 0、自己剛做的快照在清單上才為真。"
       },
+      "MessagePatch": {
+        "properties": {
+          "put": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Put"
+          },
+          "links": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NodeLinks"
+            },
+            "type": "object",
+            "title": "Links"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "currentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currentid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "currentId"
+        ],
+        "title": "MessagePatch",
+        "description": "一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動."
+      },
       "ModelHealthRequest": {
         "properties": {
           "test_prompt": {
@@ -34732,6 +34776,36 @@
         ],
         "title": "NoDownload",
         "description": "不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來."
+      },
+      "NodeLinks": {
+        "properties": {
+          "parentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          },
+          "childrenIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Childrenids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parentId",
+          "childrenIds"
+        ],
+        "title": "NodeLinks",
+        "description": "一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）."
       },
       "OAuthKeyRotationPhase": {
         "type": "string",
@@ -35473,6 +35547,17 @@
               }
             ],
             "title": "Edited From"
+          },
+          "stored_history": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored History"
           }
         },
         "additionalProperties": false,
@@ -35484,7 +35569,7 @@
           "assistant_node_id"
         ],
         "title": "PersistedStreamAdmission",
-        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。"
+        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。\n``stored_history``：本文只有這一則，歷史由伺服器從 ``revision`` 那份存檔組（ADR-0386）；舊版\n伺服器不認得這一欄，會拒絕整個請求，不會把一則當成整段歷史。"
       },
       "PresenceTouchResponse": {
         "properties": {
@@ -37007,9 +37092,26 @@
             "title": "Title"
           },
           "messages": {
-            "additionalProperties": true,
-            "type": "object",
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Messages"
+          },
+          "message_patch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessagePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updatedAt": {
             "type": "integer",
@@ -37114,7 +37216,6 @@
         "required": [
           "id",
           "title",
-          "messages",
           "updatedAt"
         ],
         "title": "SessionModel",
