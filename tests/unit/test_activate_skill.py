@@ -502,7 +502,7 @@ MCP_SERVER = "secret-server <b>"
 async def test_a_skill_with_mcp_tools_says_when_they_come(talk):
     result = await _open("mcp", _turn(mcp=["another"]))
     assert "MCP tools that are not in your tool list yet" in result
-    assert "can only be listed from your next turn." in result
+    assert "can only be listed from your next turn. If they are still missing" in result
     assert "secret-server" not in result
     assert "MCP tools" not in await _open("one", _turn())
 
@@ -521,6 +521,14 @@ async def test_mcp_tools_that_are_already_listed_are_not_put_off(talk, monkeypat
         listed = {tool["function"]["name"] for tool in request.tools}
         assert ("srv__make" in listed) is not put_off
         assert ("next turn" in await _open("mcp", ctx)) is put_off
+
+
+@pytest.mark.parametrize(("listed", "says"), [(["a"], True), (["a", "b"], False)])
+async def test_a_skill_with_two_mcp_servers_waits_for_both(talk, skills, listed, says):
+    text = '{"a": {"command": "x"}, "b": {"command": "x"}}'
+    resource_manager.write_file_text(skills / "mcp" / ".mcp.json", text)
+    skill_service.load_config()
+    assert ("next turn" in await _open("mcp", _turn(mcp=listed))) is says
 
 
 async def test_a_system_skill_keeps_its_old_answer(talk):

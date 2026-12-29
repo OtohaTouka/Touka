@@ -216,6 +216,17 @@ async def test_a_project_whose_commands_are_refused_is_not_told_to_read(
     assert (f"<{EXECUTION_ENVIRONMENT}>" in text) is not down
 
 
+async def test_right_after_a_restart_a_project_in_the_space_is_still_told_where(
+    skills: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """剛重開、還沒檢查過執行器：跑指令前會先檢查，所以不能說打不開（多半一檢查就能用）."""
+    monitor, anchor = await _monitor(tmp_path)
+    monitor._executor = None
+    assert monitor.dedicated_executor_issue() == status_module.PROBE_PENDING
+    text, _ctx = await _round_in_project(monkeypatch, monitor, anchor, anchor / "repo")
+    assert str(skills) in _block(text)
+
+
 async def test_a_project_outside_the_space_can_still_be_read(
     skills: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -51,7 +51,7 @@ _NOWHERE = (
 _NOT_LISTED = "The files that come with your skills could not be listed this time."
 _MCP_LATER = (
     "This skill uses MCP tools that are not in your tool list yet. They can only be listed from "
-    "your next turn."
+    "your next turn. If they are still missing then, tell the user."
 )
 _CUT = (
     "\n\n(Cut here: the instructions are {total:,} characters and only the first {given:,} are "
