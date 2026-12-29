@@ -16122,6 +16122,84 @@
         }
       }
     },
+    "/v1/ui/projects/{project_id}/image": {
+      "get": {
+        "tags": [
+          "Project files"
+        ],
+        "summary": "Get Project Image",
+        "description": "一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.",
+        "operationId": "get_project_image_v1_ui_projects__project_id__image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {},
+              "image/gif": {},
+              "image/svg+xml": {}
+            }
+          },
+          "204": {
+            "description": "``since`` 還是現在的版本"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ui/projects/{project_id}/file-text": {
       "get": {
         "tags": [
@@ -16166,6 +16244,84 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/image": {
+      "get": {
+        "tags": [
+          "Project files"
+        ],
+        "summary": "Get Project Image",
+        "description": "一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.",
+        "operationId": "get_project_image_ui_projects__project_id__image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {},
+              "image/gif": {},
+              "image/svg+xml": {}
+            }
+          },
+          "204": {
+            "description": "``since`` 還是現在的版本"
           },
           "422": {
             "description": "Validation Error",

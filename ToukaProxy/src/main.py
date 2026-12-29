@@ -102,6 +102,7 @@ from .routers.models import router as models_router
 from .routers.observability import check_embedding_index_at_startup, collect_memory_notices
 from .routers.observability import router as observability_router
 from .routers.permissions import router as permissions_router
+from .routers.project_files import PICTURE_VERSION_HEADER
 from .routers.project_files import router as project_files_router
 from .routers.project_git import router as project_git_router
 from .routers.project_rules import router as project_rules_router
@@ -744,7 +745,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-New-Auth-Token"],  # 確保瀏覽器能正確讀取領取的通行證
+    # 網頁讀得到：領取的通行證、專案圖片的版本（ADR-0386）
+    expose_headers=["X-New-Auth-Token", PICTURE_VERSION_HEADER],
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
@@ -805,7 +807,7 @@ CORE_ROUTERS = [
     project_rules_router,  # ADR-0340 E3：給審查員的專案規則
     review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
-    project_files_router,  # ADR-0363 PR 6：輸入框的 @檔案（只讀）
+    project_files_router,  # 輸入框的 @檔案（ADR-0363 PR 6）、給人看的圖（ADR-0386）；只讀
     effort_router,  # ADR-0363 PR 7：思考強度選單（只讀）
     avatar_router,  # ADR-0351：靈魂的形象來源
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）

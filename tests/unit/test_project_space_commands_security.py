@@ -28,6 +28,7 @@ from src.services.evolution_security import EvolutionPathGuard
 from src.services.isolation import agent_command, profiles
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.status import LevelDecision, isolation_monitor
+from src.services.project_images import MAX_SHOWN_PICTURE_BYTES
 from src.services.resource_manager import resource_manager
 from src.services.review import evidence, review_loop
 from src.tools import terminal
@@ -260,3 +261,21 @@ async def test_only_dedicated_projects_say_commands_start_here(
     assert ("use paths relative to it" in text) is starts_here
     # 每輪說明寫明被擋時直接拒絕、不跳卡（一頁計畫）
     assert ("refused outright (no approval card" in text) is starts_here
+
+
+@pytest.mark.parametrize("root", [Path("repo"), Path(".."), None])
+async def test_every_project_in_touka_says_how_to_show_a_picture(monkeypatch, tmp_path, root):
+    """回覆裡寫專案圖片的相對路徑，網頁就顯示（ADR-0386）；上限跟著端點的走."""
+    text = await _project_text(monkeypatch, tmp_path, root)
+    assert text.count(context_layer.PICTURES_SHOW_HERE) == 1
+    assert "![what it shows](renders/round-3.png)" in text
+    assert f"up to {MAX_SHOWN_PICTURE_BYTES // (1024 * 1024)} MB" in text
+    assert not any(line.startswith(" ") for line in text.splitlines())
+
+
+async def test_a_conversation_without_a_project_hears_nothing_about_pictures(monkeypatch):
+    request = SimpleNamespace(
+        model="m", project_id=None, ide_context=None, messages=[{"role": "user", "content": "hi"}]
+    )
+    await ContextLayer().process(request, PipelineContext(identity=ALICE))
+    assert "renders/round-3.png" not in str(request.messages)
