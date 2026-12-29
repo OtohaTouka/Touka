@@ -237,9 +237,11 @@ def build_execution_environment() -> str:
     """建構 <execution_environment> 區塊：執行器裡有哪些程式、套件怎麼裝（ADR-0386）。
 
     內容固定，和映像（``ToukaProxy/Dockerfile``）對得上由測試把關；何時注入由 ToolLayer 決定。
+    只講 ``execute_command``：同一輪可能還有在使用者電腦上跑程式的工具，那邊沒有這些。
     """
     lines = (
-        "Shell commands run in Touka's Linux container: Debian, no root, no apt.",
+        "This is about execute_command only: it runs in Touka's Linux container (Debian, no root, "
+        "no apt). Tools that run programs on the user's own computer have none of this.",
         "Already there: Python 3.12, uv, node, npm, git, gcc, g++, make, ffmpeg, ffprobe, cairo, "
         "fc-match and the Noto CJK fonts.",
         "The shared Python is read-only. For packages, make an environment in your folder first: "
@@ -247,12 +249,13 @@ def build_execution_environment() -> str:
         "the folder, not with -g.",
         "By default uv and npm here skip versions published in the last 3 days; a project's own "
         "setting wins. The pip that python -m venv makes does not, so prefer uv.",
-        "If a repo already has uv.lock, add --frozen to uv sync and uv run: without it uv rewrites "
-        "the lock and can move packages to older versions. When you mean to change the lock, also "
-        'put exclude-newer = "3 days" under [tool.uv] in pyproject.toml and tell the user, or '
+        "If a repo already has uv.lock, add --frozen to uv sync and uv run: that installs exactly "
+        "what the lock says, however new. Without it uv rewrites the lock and can move packages to "
+        "older versions. When you mean to change the lock, also put "
+        'exclude-newer = "3 days" under [tool.uv] in pyproject.toml and tell the user, or '
         "--locked fails outside this container.",
-        "For a video, let ffmpeg put frames on one sheet (each 640 px wide, 4x3), then look at it "
-        "with read if you have that tool.",
+        "For a video, let ffmpeg put frames on one .jpg sheet (each 640 px wide, 4x3), then look "
+        "at it with read if you have that tool.",
     )
     return "\n" + wrap_block(EXECUTION_ENVIRONMENT, "\n".join(lines)) + "\n"
 
