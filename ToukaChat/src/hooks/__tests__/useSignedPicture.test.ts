@@ -379,6 +379,21 @@ describe('useSignedPicture', () => {
     await waitFor(() => expect(second.result.current.picture?.url).toBeDefined());
   });
 
+  it('畫好以後問過、沒有換過的向量圖：畫面上不會再畫，也就不再記', async () => {
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const first = show('/v1/p?path=c.svg');
+    await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
+    act(() => first.result.current.loaded(drawn(150, 150)));
+    answer = () => new Response(null, { status: 204 });
+    act(() => signalWorkEnded());
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    await settle();
+    await stopHalfway(first);
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const second = show('/v1/p?path=c.svg');
+    await waitFor(() => expect(second.result.current.picture?.url).toBeDefined());
+  });
+
   it('點陣圖不記：再大也只是解碼，不會停住分頁', async () => {
     const first = show('/v1/p?path=a.png');
     await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());

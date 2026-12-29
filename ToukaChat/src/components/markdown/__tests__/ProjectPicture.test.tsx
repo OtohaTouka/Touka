@@ -42,6 +42,7 @@ const shown = async () => {
 };
 
 beforeEach(() => {
+  window.localStorage.clear();
   answer = () => picture();
   net.fetchTouka.mockReset().mockImplementation(async () => answer());
   openPicture.mockReset();
@@ -96,6 +97,17 @@ describe('回覆裡的專案圖片', () => {
     expect(asked()).toHaveLength(2);
   });
 
+  it('上次沒畫完的向量圖：說明白，按「再試一次」才畫', async () => {
+    window.localStorage.setItem('touka_picture_drawing:/v1/ui/projects/p%201/image?path=a.svg', 'true');
+    answer = () => picture('one', 'image/svg+xml');
+    render(<Reply text="![標誌](a.svg)" />);
+    expect(await screen.findByText('這張圖上次沒有畫完，可能會讓網頁停住')).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '再試一次' }));
+    fireEvent.load(await screen.findByRole('img', { name: '標誌' }));
+    expect(window.localStorage.length).toBe(0);
+  });
+
   it('資料夾在電腦上、路徑跑出專案：直接說，不送請求', async () => {
     const { rerender } = render(<Reply text="![圖](renders/a.png)" pictures={{ ...project, onComputer: true }} />);
     expect(screen.getByText('這張圖在你的電腦上，請直接開資料夾看')).toBeInTheDocument();
@@ -127,6 +139,7 @@ describe('回覆裡的專案圖片', () => {
     [FILE_TIME - 6_000, true],
     [(FILE_TIME - 6_000) / 1000, true], // 匯入的舊紀錄是秒
     [FILE_TIME, false],
+    [FILE_TIME / 1000, false],
     [undefined, false], // 還在寫
   ])('對話裡的回覆把自己寫完的時間交給圖（%s）：標「之後改過」＝%s', async (timestamp, marked) => {
     const msg = { id: 'a', role: 'assistant', content: '![圖](renders/a.png)', childrenIds: [], timestamp };
