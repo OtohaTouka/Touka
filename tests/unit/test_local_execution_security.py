@@ -265,8 +265,8 @@ async def test_the_helper_says_the_folder_is_online_again(
     assert rig.sent[-1] == ("auto_review", "")
 
 
-_COULD = "Run run-1 (internet allowed) "
-_COULD_NOT = "Run run-1 (internet off for this folder) "
+_COULD = "Run run-1 (internet on) "
+_COULD_NOT = "Run run-1 (internet off) "
 
 
 async def _with_the_setting(rig: LocalRig) -> None:
@@ -287,6 +287,30 @@ async def test_the_result_says_whether_it_could_go_online(
     text = await rig.run(mode="Manual")
     kept = text[: MAX_RESULT_CHARS - 1]  # 之後幾輪的歷史只留結果的開頭
     assert [one for one in (_COULD, _COULD_NOT) if one in kept] == ([said] if said else [])
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize(
+    ("ended", "told"),
+    [({"code": 0xC000013A}, f"code {0xC000013A}."), ({"why": "stopped"}, "the user stopped it")],
+)
+async def test_later_turns_still_see_it_and_how_it_ended(
+    rig: LocalRig, on: bool, ended: dict[str, Any], told: str
+) -> None:
+    """之後幾輪的歷史只留結果的前 80 字；真的執行編號有 22 個字."""
+    _internet(rig, on=on)
+    number = "A" * 22
+
+    async def run(job: LocalJob) -> LocalJobResult:
+        done = await rig.helper.run(job)
+        return LocalJobResult(status="ok", data={**(done.data or {}), "run": number})
+
+    rig.helper.on["run"] = run
+    for name, value in ended.items():
+        setattr(rig.helper.program, name, value)
+    kept = (await rig.run(mode="Manual"))[: MAX_RESULT_CHARS - 1]
+    assert f"Run {number} (internet {'on' if on else 'off'}) " in kept
+    assert told in kept
 
 
 async def test_a_helper_without_the_setting_can_always_go_online(rig: LocalRig) -> None:

@@ -92,10 +92,10 @@ OUTPUT_NOTICE: Final = (
 )
 APPROVED_IN_HELPER: Final = "The user pressed approve for this command in the local helper window."
 # 名單只在當輪；寫進結果，之後改了設定，靈魂才對得出前後。之後的歷史只留結果的前 80 字，
-# 所以跟在編號後面、寫短。不確定的不說
+# 所以跟在編號後面、寫短，結束碼與停下的原因才留得住。不確定的不說
 _NETWORK_THEN: Final[dict[bool | None, str]] = {
-    True: " (internet allowed)",
-    False: " (internet off for this folder)",
+    True: " (internet on)",
+    False: " (internet off)",
 }
 
 # 人說了「不」：在視窗按了拒絕，或按了停止全部

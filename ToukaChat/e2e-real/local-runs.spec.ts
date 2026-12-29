@@ -213,12 +213,13 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     let press = () => {};
     const pressed = new Promise<void>((resolve) => { press = resolve; });
     let asked: HelperJob | undefined;
+    const run = "A".repeat(22); // 真的執行編號這麼長：之後幾輪的歷史只留結果的前 80 字
     helper.answers = {
       run: async (job) => {
         asked = job;
         await pressed;
         await helper.confirm(job);
-        return { status: "ok", data: { run: "run-1", decided_by: "helper_window" } };
+        return { status: "ok", data: { run, decided_by: "helper_window" } };
       },
       run_output: ({ args }) => {
         const data = output.subarray(Number(args.start));
@@ -280,7 +281,7 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     await expect.poll(next).toBeTruthy();
     const told = (await next())!.allText;
     expect(told).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they cannot reach the internet: it is off for this folder\)/);
-    expect(told).toContain("→ 成功：Run run-1 (internet allowed) ended with exit code 0.");
+    expect(told).toContain(`→ 成功：Run ${run} (internet on) ended with exit code 0.`);
   });
 });
 
