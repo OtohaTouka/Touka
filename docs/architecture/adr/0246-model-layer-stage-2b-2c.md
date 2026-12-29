@@ -317,7 +317,7 @@ F6 核對：原生工具只有 `send_message` 與舊名 `sns_control` 以靈魂�
 
 1. **模式選單**（`AuthSwitcher`、`ChatProvider`）：只剩 Manual／Auto／YOLO，選 YOLO 仍二次確認。存檔後重新讀對話清單，顯示後端實際存下的模式；被降成 Manual 時提示「只有管理員或這個靈魂的擁有者能開」（呼應「改名、舊值讀取對照與模式授權」第 4 點）。較舊的回應晚到時忽略。無痕對話鎖定顯示 Manual 並說明；U2c-9 改寫說明，並在要求 Auto／YOLO 時不存檔、toast 說明原因（見「無痕對話」）。
 2. **審批卡**（`ToolApprovalCard`、`stream_tree`、`tree_history`）：`tool_approval_request` 帶 `review_reason` 時顯示「審查員轉給你的理由」，帶 `human_only` 時顯示「只有你能核准」與說明；解算事件後欄位保留，型別不對不顯示。
-3. **審查員設定**（`SecurityTab` 的 `AutoReviewerSettings`、`useAutoReviewSettings`）：選項只來自新端點 `GET /v1/autonomy/reviewer-models`（只列供應商金鑰已設定、啟用中的一般模型；靈魂、自訂模型、不用金鑰的端點型供應商不列；Owner／Debugger／admin），預設未設定，建議 Haiku 5.5 只是提示文字、不自動選；存檔沿用 `POST /v1/autonomy` 寫 `auto_review.model`（只有人類 admin 能改，R-2c）。說明照 ④（審查員的資料外送）的通用寫法（不寫廠商名），並註明費用算在被審的靈魂、沒設模型時一律轉人；已存的模型沒有金鑰時警告。
+3. **審查員設定**（`SecurityTab` 的 `AutoReviewerSettings`、`useAutoReviewSettings`）：選項只來自新端點 `GET /v1/autonomy/reviewer-models`（只列供應商金鑰已設定、啟用中的一般模型；靈魂、自訂模型、不用金鑰的端點型供應商不列；Owner／Debugger／admin），預設未設定，建議的型號只是提示文字、不自動選（原本是 Haiku 5.5，2026-12-29 起是 Sonnet 5.5：審「在使用者電腦上跑程式」的 29 種情況、分兩批共 54 題各問一次，Sonnet 全部判對，Haiku 有 1 題不該放行卻放行；其他動作的審查沒有測過）；存檔沿用 `POST /v1/autonomy` 寫 `auto_review.model`（只有人類 admin 能改，R-2c）。說明照 ④（審查員的資料外送）的通用寫法（不寫廠商名），並註明費用算在被審的靈魂、沒設模型時一律轉人；已存的模型沒有金鑰時警告。
 4. **心跳排程**（`HeartbeatScheduler`、`heartbeat_mode`）：safe／full 的標籤兩語改成 Auto／YOLO，看不懂的值顯示 Manual（與「心跳」的對應表一致）。
 5. **直連標示**（P10，`DirectConnectionNotice`）：新增連線表單標明直連不經 Proxy，沒有工具、不受權限模式管、不記帳；聊天一律經 Proxy。
 6. **錯誤碼翻譯**：1118～1120 兩語。

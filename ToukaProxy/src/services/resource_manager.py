@@ -376,12 +376,13 @@ class ResourceManager:
         oldest_first: bool,
         limit: int,
         offset: int,
+        ref: str | None = None,
     ) -> ConversationPage:
         """只委派可信 reader；未裝配時不得當空資料。"""
         if self._ui_conversation_reader is None:
             raise ConversationSearchError("internal_error")
         return await self._ui_conversation_reader.query_ui_conversations(
-            identity, query, role, date_start, date_end, oldest_first, limit, offset
+            identity, query, role, date_start, date_end, oldest_first, limit, offset, ref
         )
 
     async def _get_workspace_root(self) -> Path:

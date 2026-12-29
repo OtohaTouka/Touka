@@ -84,6 +84,16 @@ export const OLD_MESSAGE = [
 ].join("\n");
 // 工具參數裡的這個字，假模型換成上一個工具結果裡的 message_ref
 export const MESSAGE_REF_SLOT = "E2E_MESSAGE_REF";
+export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
+export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
+/** 以前那段對話裡他說的話（那一則夾著一個小檔）。 */
+export const OLD_ERRAND = "櫻花那次的紀錄";
+/** 只有工具結果的完整紀錄裡才有的記號；使用者的話與回覆裡都不能寫它，不然會變成訊息文字。 */
+export const MIDDLE_MARK = "E2E-MIDDLE-MARK";
+/** 以前那段對話裡，他跟照片一起說的話。 */
+export const OLD_PHOTO_WORDS = "在海邊撿到的貝殼";
+/** 回覆中補的一句，來不及送到。 */
+export const LATE_WORDS = "對了，先不要寄出去";
 // 開一個帶附檔的技能，再照結果裡的位置讀它的參考檔（ADR-0389）。指令裡的這個字，假模型換成上一個工具
 // 結果裡那個技能的資料夾
 export const SKILL_WITH_FILES = "e2e-skill-with-files";
@@ -281,6 +291,8 @@ const runStatus = (task_id: string, status: string) => ({
   args: { action: "update_status", task_id, status },
 });
 
+const askConversations = (args: object) => ({ tool: "memory_tools", args: { action: "conversations", ...args } });
+
 // 同一輪連續叫幾個工具：每個工具結果回來後叫下一個，全部叫完才回文字（ADR-0343 PR 4）。
 const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_TASK_RUN: [RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE")],
@@ -302,7 +314,21 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   // 查以前的對話，再照結果附的編號分兩段讀那一則（ADR-0277）
   E2E_SEQ_READ_OLD_MESSAGE: [
     { query: OLD_MESSAGE_TOPIC }, { message_ref: MESSAGE_REF_SLOT }, { message_ref: MESSAGE_REF_SLOT, part: 2 },
-  ].map((args) => ({ tool: "memory_tools", args: { action: "conversations", ...args } })),
+  ].map(askConversations),
+  // 用過工具的那則回覆：查到之後讀它的附件、插話、每一步（ADR-0277 修訂）
+  E2E_SEQ_READ_STEPS: [{ query: FAKE_AFTER_TOOL_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 他那一則：先看前後各一則，再讀那一則夾的檔
+  E2E_SEQ_READ_BESIDE: [
+    { query: OLD_ERRAND }, { message_ref: MESSAGE_REF_SLOT, around: 1 }, { message_ref: MESSAGE_REF_SLOT },
+  ].map(askConversations),
+  // 沒用工具的那則回覆：底下留著沒送達的補充
+  E2E_SEQ_READ_LATE: [{ query: FAKE_TEXT_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 只記得檔案裡的字：從工具結果找到那一則，再讀全文（ADR-0277，2026-12-29 修訂）
+  E2E_SEQ_FIND_WORDS: [{ query: MIDDLE_MARK }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 用沒送達的那句話去找
+  E2E_SEQ_FIND_LATE: [{ query: LATE_WORDS }].map(askConversations),
+  // 查到他傳過照片的那一則，再把照片拿出來看（ADR-0277，2026-12-29 照片修訂）
+  E2E_SEQ_SEE_OLD_PHOTO: [{ query: OLD_PHOTO_WORDS }, { message_ref: MESSAGE_REF_SLOT, photo: true }].map(askConversations),
   // 開技能，同一輪接著讀它的參考檔（ADR-0389）
   E2E_SEQ_OPEN_SKILL: [
     { tool: "activate_skill", args: { skill_id: SKILL_WITH_FILES } },
@@ -577,8 +603,6 @@ export function busyRequest(retryAfterSeconds: number): string {
   return `E2E_MODEL_BUSY:${retryAfterSeconds} 忙線之後再回`;
 }
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
-export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
-export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
 // 串流叫工具的那一輪先寫的字（chat-readability A2：畫面照順序把工具放在這段字和後面的回覆之間）
 export const FAKE_BEFORE_TOOL_TEXT = "假模型：先用工具看一下。";
 // 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，

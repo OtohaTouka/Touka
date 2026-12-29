@@ -10,11 +10,16 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import os
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
     from typing import IO
 
-    from memory_server.models.conversation_search import ConversationPage
+    from memory_server.models.conversation_search import (
+        Beside,
+        ConversationPage,
+        ConversationRow,
+        Section,
+    )
     from memory_server.models.source_ref import SourceRef, SourceStatus
     from memory_server.utils.no_follow import WalkEntry, WalkReport
     from memory_server.utils.zone_paths import ZonePath
@@ -55,6 +60,36 @@ class IContinuityEventRecorder(Protocol):
         ...
 
 
+class IConversationBeside(Protocol):
+    """以前的一則還帶著什麼、前後幾則：Proxy 實作，由記憶閘道持有；沒做成回 None，不丟例外."""
+
+    async def read(self, identity: Any, row: ConversationRow) -> list[Section] | None:
+        """那一則的文字以外的每一份（附件、插話、工具與結果、想過的）."""
+        ...
+
+    async def around(
+        self, identity: Any, row: ConversationRow, count: int
+    ) -> tuple[list[ConversationRow], list[ConversationRow]] | None:
+        """同一條線上前面與後面各 ``count`` 則，由舊到新."""
+        ...
+
+    async def find(
+        self,
+        identity: Any,
+        query: str,
+        role: str | None,
+        dates: tuple[int | None, int | None],
+        source: str,
+        near: Sequence[Beside],
+        listed: Sequence[ConversationRow],
+    ) -> tuple[tuple[Beside, ...], int | None]:
+        """附件、插話、工具結果裡有整句的；``near``：對話那邊找到的，``listed``：這一頁列了的，不算.
+
+        後一個：0 是找完了，時間（毫秒）是只找到那以後的，None 是有地方沒找成。
+        """
+        ...
+
+
 class IConversationReader(Protocol):
     """已綁定的 session store reader；身分物件由執行層注入。"""
 
@@ -68,8 +103,9 @@ class IConversationReader(Protocol):
         oldest_first: bool,
         limit: int,
         offset: int,
+        ref: str | None = None,
     ) -> ConversationPage:
-        """同一讀取交易內驗歸屬、計數並切頁；失敗直接往上拋。
+        """同一讀取交易內驗歸屬、計數並切頁；失敗直接往上拋。``ref``：只要這一則。
 
         回傳的 ``matched_keys`` 是符合條件的每一則（``conversation_key``），合併查詢時
         拿來排除舊對話庫裡的同一則（ADR-0305）。

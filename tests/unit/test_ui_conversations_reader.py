@@ -86,6 +86,7 @@ async def test_only_text_is_projected_and_assistant_is_not_claimed_as_author(
             "model": "ordinary-model",
             "name": "invented-author",
             "thinking": "thinking-secret",
+            "replacedContent": "first-text-secret",
             "tool_calls": [{"function": {"arguments": "tool-arguments-secret"}}],
             "images": ["image-secret"],
             "attachments": [{"name": "attachment-secret"}],

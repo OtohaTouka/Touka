@@ -613,7 +613,7 @@ def test_container_job_installs_the_drawing_projects_before_the_executor_checks_
     names = _constant("tests/docker/executor_check.py", "DRAWING_PROJECTS")
     assert sorted(names) == ["drawing", "drawing-uv"]
     python = [f"{space}/{name}/.venv/bin/python" for name in ("drawing", "drawing-uv")]
-    skill = ["cairosvg>=2.9.1", "pillow>=10.1", "numpy", "scipy"]  # 逐字照 SVG 技能的安裝說明
+    skill = ["cairosvg>=2.9.1", "pillow>=13.0.0", "numpy", "scipy"]  # 逐字照 SVG 技能的安裝說明
     assert _commands(step) == [
         [*run, "python3", "-m", "venv", "drawing/.venv"],
         [*run, python[0], "-m", "pip", "install", *skill],

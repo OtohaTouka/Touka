@@ -18,6 +18,8 @@ import { toast } from 'sonner';
 import type { Session } from '@/lib/types';
 import type { TreeHistory } from '@/lib/tree_history';
 
+import { patched } from '@/test/patched';
+
 vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: vi.fn(() => 'http://x'),
   fetchTouka: vi.fn(),
@@ -34,7 +36,7 @@ const ids = (session: Session | undefined) => Object.keys(treeOf(session).messag
 const AFTER = Object.keys(fixture.after.messages).sort();
 const SPLIT = { status: 'split', moved_rounds: 2, kept_rounds: 2, to_soul: true };
 
-const server = { stored: {} as Session, revision: 1, split: async (): Promise<Response> => reply(SPLIT) };
+const server = { stored: {} as Session, revision: 1, wholeOnly: false, split: async (): Promise<Response> => reply(SPLIT) };
 const cut = (session: Session): Session => {
   const messages = structuredClone(fixture.after) as unknown as TreeHistory;
   for (const [id, node] of Object.entries(treeOf(session).messages)) {
@@ -51,7 +53,9 @@ const doSplit = async () => { server.stored = cut(server.stored); server.revisio
 const calls = (path: RegExp, method: string) => vi.mocked(fetchTouka).mock.calls
   .filter(([, url, options]) => path.test(String(url)) && (options?.method ?? 'GET') === method);
 const splits = () => calls(/\/split$/, 'POST').map(([, , options]) => JSON.parse(options!.body as string));
-const saves = () => calls(/\/sessions\/s1$/, 'POST');
+/** 存檔的請求；`limitTo` 的伺服器不收只送有變的那種（422），那幾次不算。 */
+const saves = () => calls(/\/sessions\/s1$/, 'POST')
+  .filter(([, , options]) => !server.wholeOnly || 'messages' in JSON.parse(options!.body as string));
 
 async function mount(over: Partial<Session> = {}) {
   server.stored = { id: 's1', title: 'home', messages: structuredClone(fixture.before) as unknown as TreeHistory, updatedAt: 1,
@@ -78,14 +82,14 @@ const gone = (id: string) => vi.mocked(toast.dismiss).mock.calls.some(([one]) =>
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(isRequestScopeCurrent).mockReturnValue(true);
-  Object.assign(server, { revision: 1, split: doSplit });
+  Object.assign(server, { revision: 1, wholeOnly: false, split: doSplit });
   vi.mocked(fetchTouka).mockImplementation(async (_proxy, url, options) => {
     const path = String(url);
     if (path.endsWith('/split')) return server.split();
     if (path.endsWith('?snapshot=true')) return reply({ exists: true, revision: `r${server.revision}`,
       session: { is_home: false, home_for_agent: null, last_activity_at: 1, ...structuredClone(server.stored) } });
     if (options?.method !== 'POST') return reply([]);
-    const { revision, ...body } = JSON.parse(options.body as string);
+    const { revision, ...body } = patched(server.stored.messages, JSON.parse(options.body as string));
     if (revision !== `r${server.revision}`) return reply({ status: 'success', session_id: 's1', persistence: { status: 'failed', error_code: 1301 } });
     server.stored = { ...server.stored, ...body };
     server.revision++;
@@ -284,11 +288,13 @@ const addTurn = (id: string, content: string) => (current: Readonly<Session>): S
 const bytes = (value: unknown) => new Blob([JSON.stringify(value)]).size;
 
 describe('存檔太大（413）', () => {
-  /** 上限是現在的存檔再多 `room` 個位元組：再大就回 413。 */
+  /** 上限是現在的存檔再多 `room` 個位元組：再大就回 413。伺服器是不認得只送有變的那種的舊版，才有整棵太大這回事。 */
   const limitTo = (room: number) => {
     const inner = vi.mocked(fetchTouka).getMockImplementation()!;
     const limit = bytes(treeOf(server.stored)) + room;
+    server.wholeOnly = true;
     vi.mocked(fetchTouka).mockImplementation(async (proxy, url, options) => {
+      if (options?.method === 'POST' && 'message_patch' in JSON.parse(options.body as string)) return refused('VALIDATION_ERROR');
       if (options?.method === 'POST' && !String(url).endsWith('/split') &&
           bytes(JSON.parse(options.body as string).messages) > limit) return tooLarge();
       return inner(proxy, url, options);
@@ -528,6 +534,21 @@ describe('存檔太大（413）', () => {
     expect(ids(result.current.getSession('s1'))).toContain('huge');
     expect(canSplit(result.current.getPersistence('s1'))).toBe(true);
     expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.still_too_large')]);
+  });
+
+  it('這一則自己就太大，從側欄切：較早的搬走了，但不叫人再切一次（切幾次都一樣）', async () => {
+    const { result } = await mountFull();
+    const before = vi.mocked(fetchTouka).getMockImplementation()!;
+    vi.mocked(fetchTouka).mockImplementation(async (...request) => {
+      const sent = request[2]?.method === 'POST' && typeof request[2].body === 'string' ? request[2].body : '';
+      return sent.includes('"message_patch"') ? tooLarge() : before(...request);
+    });
+    await act(async () => { await result.current.updateSession('s1', addTurn('huge', '大'.repeat(9_000))); });
+    expect(canSplit(result.current.getPersistence('s1'))).toBe(false);
+    await act(async () => { await result.current.splitSession('s1'); });
+    expect(ids(server.stored)).toEqual(AFTER);
+    expect(ids(result.current.getSession('s1'))).toContain('huge');
+    expect(said().at(-1)).toEqual(['warning', i18n.t('chat.split.unsaved')]);
   });
 
   it('別的分頁已經切過：送出照樣接上去存好，不說太大', async () => {

@@ -483,7 +483,11 @@ def test_the_programs_souls_use_are_their_own_layer_after_git():
     drawing = {"libcairo2", "fontconfig", "fonts-noto-cjk", "ffmpeg"}
     # libc6-dev 明寫，不靠 g++ 順便帶進來（gcc 自己只「推薦」它）
     building = {"gcc", "g++", "make", "libc6-dev"}
-    three_d = {"libx11-6", "libxrender1", "libxfixes3", "libxi6", "libxkbcommon0"}
+    # Blender（bpy 5.2.6）在執行器裡真的跑過（2026-12-29）：少一個就打不開
+    three_d = {
+        "libx11-6", "libxrender1", "libxfixes3", "libxi6", "libxkbcommon0",
+        "libsm6", "libice6", "libgl1",
+    }
     # 剛好這些：多裝一個會去解外來檔案的程式（ImageMagick、Ghostscript）要先改 ADR-0388
     assert sorted(packages) == sorted(drawing | building | three_d)
     assert not any("ghostscript" in line for line in _run_lines())  # 別層也沒有

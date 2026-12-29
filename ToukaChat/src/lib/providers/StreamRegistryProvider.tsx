@@ -22,7 +22,7 @@ import type { SessionProducer } from './SessionListProvider';
 import { useDebug } from "./DebugProvider";
 import { buildUserTurnTree, continueFromUserNode, appendAssistantNode, restoreAssistantNode, applyChunkToTree, applyThinkingToTree, applyEventToTree, markGenerationFailed, markGenerationStopped, recordInterjection, stampNodeTime, dropBlockedReply, dropBlockedTurn, hasPendingApproval, stopWaiting } from "../stream_tree";
 import { lostTrackStep } from "../chat/interruptedTurn";
-import { applyInterjectionEvent } from "../chat/interjectionStore";
+import { applyInterjectionEvent, unclaimedInterjections } from "../chat/interjectionStore";
 import { rememberFailureDetail } from "../chat/failureDetailStore";
 import { applyTaskListEvent } from "../chat/taskListStore";
 import { TASK_LIST_EVENT } from "../chat/taskListEvent";
@@ -222,7 +222,8 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     generation: StreamTerminalEvent['generation'], blockedText?: string) => {
     const updatedAt = getSystemEpoch();
     // 助理回覆的完成時間；已有時間（例如重整後接回的節點）就保留。
-    const treeMessages = stampNodeTime(s.tree, s.assistantMsgId, updatedAt);
+    const kept = recordInterjection(s.tree, s.assistantMsgId, ...unclaimedInterjections(s.sessionId, s.tree));
+    const treeMessages = stampNodeTime(kept, s.assistantMsgId, updatedAt);
     const linear = getLinearMessages(treeMessages);
     const firstUserTitle = linear.find(m => m.role === "user")?.content.slice(0, 20) || "新對話";
     const retitle = (title: string) => title === '新對話' ||
@@ -277,13 +278,14 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
         }
         return;
       }
-      // ADR-0249：插話——送達的寫進助理節點 interjections[]；未送達的留在佇列，回合結束後送出。
+      // ADR-0249：插話——送達的寫進助理節點 interjections[]；未送達的留在佇列，回合結束後送出，
+      // 這一頁沒有的才寫進節點。
       if (INTERJECTION_EVENT_TYPES.includes(event.type as string)) {
-        const record = applyInterjectionEvent(sessionId, event);
-        if (record) commit(prev => {
+        const records = applyInterjectionEvent(sessionId, event);
+        if (records.length) commit(prev => {
           const s = prev[sessionId];
           if (!s || s.controller !== controller) return prev;
-          return { ...prev, [sessionId]: { ...s, tree: recordInterjection(s.tree, s.assistantMsgId, record) } };
+          return { ...prev, [sessionId]: { ...s, tree: recordInterjection(s.tree, s.assistantMsgId, ...records) } };
         });
         return;
       }
@@ -380,7 +382,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       }
       // hook 或舊家擋下時後端什麼都沒存（請求在送模型前就被拒）：和沒有文字的完成一樣，由這裡把
       // 拿掉這一輪的樹照 revision 存回去；其他錯誤照舊不存，等人核對後再明示重試。
-      // 停好了也一樣：後端不存被停止的那一則，由這裡存一次；沒停成的照舊等人核對（它可能還在做、之後自己存）
+      // 停好了也一樣：由這裡存富版，後端一分鐘後才補（ADR-0364）；沒停成的照舊等人核對（它可能還在做、之後自己存）
       const stopped = cancelled && !!(await stopArrived);
       const ended = stopped ? { ...s, tree: markGenerationStopped(s.tree, s.assistantMsgId) } : s;
       const result = hookBlocked || (stopped && !s.incognito)
@@ -466,9 +468,10 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
     // 組 API 訊息序列（線性路徑去掉待填的 assistant；user 節點以 resolvedInput 送出）。
     // 訊息組裝、插話標註（ADR-0249）與工具紀錄（ADR-0319，群聊不加）集中於 buildApiHistory（SSOT、純函式）。
+    // 會存檔的對話只送這一則，歷史由伺服器從剛存好的那份組（ADR-0386）；無痕沒有存檔，照舊送整段。
     const isGroup = model.toLowerCase() === GROUP_CHAT_ID.toLowerCase();
-    const messagesForStream: ChatMessage[] = buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput,
-      { toolRecords: !isGroup });
+    const messagesForStream = (stored: boolean): ChatMessage[] => stored ? [{ role: 'user', content: resolvedInput }]
+      : buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput, { toolRecords: !isGroup });
     // 上一則回覆的成品預覽結果（ADR-0339）；點擊送出不附（ADR-0348 修訂 B2）
     const artifactChecks = skipArtifactChecks ? undefined
       : renderChecksBefore(tree, userMsgId, { group: isGroup, incognito: !!incognito });
@@ -479,18 +482,22 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     // debug 模擬模式：sim handlers 餵資料給本串流的回調（需在 fetchChatStream 之前註冊）
     registerSimHandlers({ onChunk, onEvent, onDone });
 
-    void fetchChatStream(
-      messagesForStream,
+    const send = (stored: boolean): Promise<void> => fetchChatStream(
+      messagesForStream(stored),
       { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: latest.project_id ?? undefined, session_id: sessionId,
         auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope, artifactChecks,
         effort: isGroup ? undefined : effort, // 群聊沒有選單：換過去之前選的不能套到每一位成員
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :
           { mode: 'persistent', revision: saved.status === 'saved' ? saved.revision : '',
-            user_parent_id: userMsgId, assistant_node_id: assistantMsgId,
+            user_parent_id: userMsgId, assistant_node_id: assistantMsgId, ...(stored && { stored_history: true }),
             typed: typed === true, ...(editedFrom && initialTree.messages[editedFrom.id]?.content === editedFrom.text
               && { edited_from: editedFrom.id }) } },
-      onChunk, onDone, onError, onEvent, controller.signal, onBeforeSend, onThinking,
+      onChunk, onDone,
+      // 伺服器是還不認得 stored_history 的舊版（退版後沒重新整理的分頁）：422、什麼都還沒做，整段再送一次
+      err => (stored && (err as { status?: unknown } | null)?.status === 422 ? void send(false) : onError(err)),
+      onEvent, controller.signal, onBeforeSend, onThinking,
     );
+    void send(!incognito);
 
     return true;
   }, [commit, createStreamCallbacks, registerSimHandlers, updateSession, beginProducer, getSession, isSettled, t]);

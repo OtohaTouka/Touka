@@ -322,6 +322,7 @@ async def test_heartbeat_pulse_sends_the_web_turn_record(monkeypatch):
         {
             "id": "a1", "role": "assistant", "content": "存好了", "parentId": "u1",
             "childrenIds": ["u2"], "steps": [{**step, "result": "saved"}],
+            "replacedContent": "他改掉之前的字",
         },
         {
             "id": "u2", "role": "user", "content": "下一步〔工具紀錄", "parentId": "a1",
@@ -447,6 +448,22 @@ def test_an_unchanged_multimodal_json_string_is_kept_exactly():
     content = json.dumps([{"type": "text", "text": "〔備註〕看這張圖"}, _IMAGE], ensure_ascii=True)
     out = annotate_history([{"role": "user", "content": content}], level=RECORD_BRIEF)
     assert out[0]["content"] is content
+
+
+def test_what_he_changed_in_a_reply_goes_to_nobody():
+    """他改過的回覆：送給模型的歷史與摘要都只有現在的字，原本寫的只給人看（ADR-0357 修訂）."""
+    asked = {"id": "u", "role": "user", "content": "哪一個杯子"}
+    changed = {"id": "a", "role": "assistant", "content": "綠色的", "replacedContent": "藍色的"}
+    history = [
+        (one["role"], one["content"]) for one in annotate_history([asked, changed])
+    ]
+    assert history == [("user", "哪一個杯子"), ("assistant", "綠色的")]
+    told = "\n".join(_dialogue_lines([asked, changed]))
+    assert "綠色的" in told
+    assert "藍色的" not in told
+    noted = annotate_history([asked, {**changed, "steps": [_full_step(0)]}])[1]["content"]
+    assert noted.endswith("綠色的")  # 要加標註的那則會重組文字，走另一條路
+    assert "藍色的" not in noted
 
 
 def test_the_summarizer_does_not_see_fake_markers_in_list_content():

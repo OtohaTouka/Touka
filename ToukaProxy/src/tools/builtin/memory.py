@@ -13,12 +13,15 @@ from memory_server.factual import SupersedeTargetError
 from memory_server.models.conversation_search import ConversationSearchError
 from memory_server.vector import SemanticSearchUnavailableError
 from src.services.continuity_events import events_scope
+from src.services.conversation_beside import beside_for
+from src.services.conversation_photos import PhotoNotShownError
 from src.services.memory_source_resolver import MemorySourceResolver
 from src.services.tool_errors import (
     INTERNAL_ERROR,
     PERMISSION_DENIED,
     RESOURCE_NOT_FOUND,
     UPSTREAM_ERROR,
+    VALIDATION_ERROR,
     build_tool_error,
 )
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
@@ -28,7 +31,7 @@ logger = logging.getLogger(__name__)
 # 記憶來源的記下與查回（單例；閘道持有，不在 main.py 注入）
 _SOURCE_RESOLVER = MemorySourceResolver()
 # 可信參數：只由閘道依執行器注入的 kwargs 組成；外面帶進來的同名參數一律剝掉
-_TRUSTED_SOURCE_KWARGS = frozenset({"source_context", "source_resolver"})
+_TRUSTED_SOURCE_KWARGS = frozenset({"source_context", "source_resolver", "beside"})
 
 # --- [依賴管理：SSOT Import] ---
 try:
@@ -90,6 +93,10 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
                 clean_kwargs["source_context"] = source
         elif action == "query" and clean_kwargs.get("include_sources"):
             clean_kwargs["source_resolver"] = _SOURCE_RESOLVER
+        elif action == "conversations":
+            clean_kwargs["beside"] = beside = beside_for(kwargs)
+            if isinstance(beside, str):
+                return beside
         # 無痕、子代理、派工的記憶事件不記（記憶工具本身的行為不變）
         with events_scope(kwargs.get("_ctx")):
             return await external_memory_tools(action=action, **clean_kwargs)
@@ -103,6 +110,8 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
             ),
             action=action,
         )
+    except PhotoNotShownError as exc:
+        return build_tool_error(VALIDATION_ERROR, str(exc), reason="photo_not_shown", action=action)
     except ConversationSearchError as exc:
         if exc.reason == RESOURCE_NOT_FOUND:  # 沒有、看不到、改過或刪了都是同一句
             return build_tool_error(

@@ -87,6 +87,7 @@ from src.utils.progress_events import (
 )
 from src.utils.sse import sse_line
 from src.utils.time_utils import get_current_epoch
+from src.utils.token_estimator import split_images
 from src.utils.tool_events import ToolCallEvent, stamp_finished_at
 from src.utils.tool_usage import ToolUsage, executed_tools, record_tool_usage
 from src.utils.turn_notices import (
@@ -124,7 +125,7 @@ from .adapters.base import (  # noqa: TC001
     Turn,
     interjection_text,
 )
-from .adapters.usage import PartialUsage, estimate_unreported, input_reported
+from .adapters.usage import PartialUsage, estimate_unreported, input_reported, sent_request
 from .interjections import InterjectionRound
 
 logger = logging.getLogger(__name__)
@@ -1131,7 +1132,8 @@ async def run_react_loop(  # noqa: PLR0915
     provider = adapter.resolve_provider_label(state)
     usage_model = adapter.telemetry_model(state, request)
     run_usage = _RunUsage(model=usage_model, spend=turn_spend(context))
-    sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
+    _, carried = split_images(sent_request(state))
+    sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images, carried=carried)
     room = ContextRoom(window=get_context_window(usage_model))  # 一輪內清舊工具結果（ADR-0368）
     space = _Room(adapter, state, room, sent_images, context, identity, request, usage_model)
     cont = _Continuation()

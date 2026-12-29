@@ -180,7 +180,7 @@ jobs:
       - name: Install the drawing projects for the executor checks
         run: |
           docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci python3 -m venv drawing/.venv
-          docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci /app/workspace/touka-projects/drawing/.venv/bin/python -m pip install "cairosvg>=2.9.1" "pillow>=10.1" numpy scipy
+          docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci /app/workspace/touka-projects/drawing/.venv/bin/python -m pip install "cairosvg>=2.9.1" "pillow>=13.0.0" numpy scipy
           docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci uv venv drawing-uv/.venv
           docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci uv pip install --python /app/workspace/touka-projects/drawing-uv/.venv/bin/python cairosvg
       # 4、5. 執行器的真 compose 形狀端到端（每行一個 JSON；iso-client 的 exit code 就是結果）與

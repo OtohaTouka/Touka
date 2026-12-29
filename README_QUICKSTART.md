@@ -234,7 +234,7 @@ GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像�
 從 0.1.7 或更早升級（GHCR 與從原始碼跑的都一樣，ADR-0388）：
 
 - 從原始碼跑的人要重建映像（`docker compose up -d --build`）。只重啟的話，靈魂會以為有畫圖、拆影片、編譯的程式，實際上映像裡還沒有。
-- 映像約多 0.7 GB（估計，還沒量）：多了畫圖、拆影片、中文字型與編譯工具。從原始碼建的人，這一層有快取，要拿 `ffmpeg` 等的新修補就用 `docker compose build --no-cache`。
+- 映像約多 0.8 GB（建映像時套件管理員報的安裝大小是 827 MB）：多了畫圖、拆影片、中文字型與編譯工具。從原始碼建的人，這一層有快取，要拿 `ffmpeg` 等的新修補就用 `docker compose build --no-cache`。
 - 用 `uvx`、`npx` 啟動的 MCP 伺服器，指定的版本上架不到 3 天時會起不來，滿 3 天就好；`uvx` 用的套件站不提供上架時間時會一直起不來。要讓某一台例外，在設定頁那台伺服器的環境變數加 `UV_EXCLUDE_NEWER=false`（uvx）或 `NPM_CONFIG_MIN_RELEASE_AGE=0`（npx）。
 
 從原始碼跑、用 git 更新到含 ADR-0290 的版本時，先執行 `git restore -- ToukaProxy/config/skills/system-mcp-dispatcher/SKILL.md ToukaProxy/config/skills/system-skill-dispatcher/SKILL.md` 再更新。這兩個檔改成 Proxy 啟動時產生、不進版控（ADR-0290）；本機內容和版控不同時（加過 MCP 伺服器、裝過技能），不先還原 git 會拒絕更新。更新後重啟一次，兩個檔會依本機設定產生回來。已經更新過的資料夾不用再跑；跑了只會顯示 `pathspec ... did not match`，沒有影響。
