@@ -197,8 +197,9 @@ def chat_intent(messages: Any) -> UserIntent:
 def chat_intent_attended(line: Sequence[Mapping[str, Any]]) -> AttendedIntent:
     """新標準的對話原意：第一則與這一輪這則必含，中間從新到舊收到則數或總字數的上限.
 
-    ``line`` 是開始這一輪時存下的對話裡，從頭到這一輪那則（最後一則）的節點；不看請求帶來的訊息，
-    那份是瀏覽器組的，和伺服器核對的可能對不上（ADR-0357）。放不下就停，不跳過去撿更舊的。
+    ``line`` 是開始這一輪時存下的對話裡，從頭到這一輪那則（最後一則）的節點；不看請求裡的，
+    那裡的字是瀏覽器送的（舊分頁連歷史都是），和伺服器核對的可能對不上（ADR-0357）。放不下就停，
+    不跳過去撿更舊的。
     """
     latest_text = _truncate(said_in(line[-1])) or None
     history = [_truncate(text) for node in line[:-1] if (text := said_in(node))]
@@ -233,7 +234,7 @@ def _heartbeat_prompt_body(text: str) -> str:
     if not text.startswith(HEARTBEAT_INIT_PREFIX):
         return text
     lines = text.split("\n")[1:]
-    if lines and lines[0].strip() == HEARTBEAT_INIT_NOTE:
+    if lines and lines[0].startswith(HEARTBEAT_INIT_NOTE):  # 延後的那次後面多一句（ADR-0393）
         lines = lines[1:]
     return "\n".join(lines).strip()
 

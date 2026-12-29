@@ -16,7 +16,7 @@ const NO_EXECUTOR = /^(未隔離|隔離降級)$/;
 /** 給靈魂看的英文（prompt_blocks.py）：開著說哪些串接會跑，關掉照舊勸它一條一條下。 */
 const CHAINS_RUN = "plain commands joined by ;, && or || run in the executor as they are";
 const CHAINS_DO_NOT_RUN = "Shell commands that chain or embed other commands";
-/** 執行器裡有哪些程式可用（ADR-0386）；沒有執行器時說了就是錯的。 */
+/** 執行器裡有哪些程式可用（ADR-0388）；沒有執行器時說了就是錯的。 */
 const EXECUTOR_NOTE = "<execution_environment>";
 
 /**

@@ -4,16 +4,16 @@
 
 現在：
 
-- **裝好了**畫圖要的程式庫、中文字型、`ffmpeg`、編譯工具，還有幾個之後做 3D 要用的程式庫。
+- **裝好了**畫圖要的程式庫、中文字型、`ffmpeg`、編譯工具，還有 Blender 要用的程式庫（Blender 本身由靈魂裝進專案，約 1.1 GB）。
 - **靈魂一開始就知道有哪些程式、套件要怎麼裝**。只有這台 Touka 的執行器能用時才告訴它。
 - **靈魂自己裝的 Python、npm 套件，預設也等上架滿 3 天**，讓剛被動手腳的版本有幾天時間先被發現。這是預設，不是鎖：專案自己有設定時照專案的。
 
 更新時要知道：
 
 - **從原始碼跑的人要重建映像**（`docker compose up -d --build`）。只重啟的話，靈魂會以為有這些程式，實際上還沒有。
-- **映像大約多 0.7 GB**（估計，還沒量）。
+- **映像大約多 0.8 GB**。
 - **用 `uvx`、`npx` 啟動的 MCP 伺服器也會等 3 天**。指定的版本太新時，更新後會暫時起不來，滿 3 天就好；`uvx` 用的套件站不提供上架時間時會一直起不來。要讓某一台例外，在它的環境變數加 `UV_EXCLUDE_NEWER=false`（uvx）或 `NPM_CONFIG_MIN_RELEASE_AGE=0`（npx）。
-- 要算 3D 圖或跑瀏覽器，建議把 `.env` 的 `TOUKA_EXECUTOR_MEM_LIMIT` 調到 `8g`；預設仍是 2 GB。
+- 執行器的記憶體上限預設仍是 2 GB。用 Blender 算約 50 萬個面的場景夠用（最高約 1.6 GB）；更大的場景、同時跑別的東西，或之後跑瀏覽器，再把 `.env` 的 `TOUKA_EXECUTOR_MEM_LIMIT` 調高。
 
 限制：
 
@@ -22,4 +22,4 @@
 - 別人的專案有 `uv.lock` 時，靈魂沒加 `--frozen` 就跑 `uv sync`、`uv run`，鎖檔會被改寫，版本可能換舊。已經告訴靈魂要加，但它可能忘記；推上去之前看一下 `uv.lock` 有沒有不該有的改動。
 - 瀏覽器還沒有，另外做。
 
-參考：[ADR-0386](../../architecture/adr/0386-programs-for-souls-commands.md)
+參考：[ADR-0388](../../architecture/adr/0388-programs-for-souls-commands.md)

@@ -147,10 +147,11 @@ describe('splitNotices (chat-readability A2)', () => {
   it('puts condensed-content notices in dividers, the stuck one stays a warning (ADR-0369)', () => {
     const notices: TurnNotice[] = [
       { kind: 'context_compacted', params: { before_k: 9, after_k: 3 } },
+      { kind: 'person_first', params: {} },
       { kind: 'context_compaction_stuck', params: {} },
     ];
     const { dividers, warnings } = splitNotices(notices, new Set());
-    expect(kinds(dividers)).toEqual(['context_compacted']);
+    expect(kinds(dividers)).toEqual(['context_compacted', 'person_first']);
     expect(kinds(warnings)).toEqual(['context_compaction_stuck']);
   });
 

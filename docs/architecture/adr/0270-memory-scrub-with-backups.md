@@ -1,6 +1,6 @@
 # ADR-0270：記憶系統第二批段 7：重置時一併清除靈魂在備份裡的記憶（清除連備份）
 
-- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫，清除連備份只清記憶、預估上限約 +3,100 行、保護全做；本 ADR 是第 7 段的 PR，設計與成果都經對抗式審查；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 補註：第 7 段的 6 個 ResourceManager 方法列為權限自癒豁免，快照與記憶庫備份在自癒白名單外；2026-10-16 hist-bak a 補記：刪除與重置畫面加上「還有備份」提醒，見文末「補記：還有備份的提醒」；[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md) 修訂 §6：重置鎖改成不等待的破壞性操作鎖並標記目標，清除旗標也標記目標，刪除靈魂加入互斥；[ADR-0289](0289-last-agent-reset-result.md) 修訂「替代方案」的背景工作加輪詢一條：改成伺服器在記憶體留最後一次重置的結果，「結果不明」時畫面查詢）
+- 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫，清除連備份只清記憶、預估上限約 +3,100 行、保護全做；本 ADR 是第 7 段的 PR，設計與成果都經對抗式審查；[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md) 補註：第 7 段的 6 個 ResourceManager 方法列為權限自癒豁免，快照與記憶庫備份在自癒白名單外；2026-10-16 hist-bak a 補記：刪除與重置畫面加上「還有備份」提醒，見文末「補記：還有備份的提醒」；[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md) 修訂 §6：重置鎖改成不等待的破壞性操作鎖並標記目標，清除旗標也標記目標，刪除靈魂加入互斥；[ADR-0289](0289-last-agent-reset-result.md) 修訂「替代方案」的背景工作加輪詢一條：改成伺服器在記憶體留最後一次重置的結果，「結果不明」時畫面查詢；[ADR-0390](0390-delete-the-souls-copy-too.md) 2026-12-30 修訂：重置卡上沒有錯誤碼的 422 算拒絕，不算「結果不明」）
 - 日期：2026-10-15
 - 決策者：維護者
 - 影響範圍：ToukaProxy（新 `services/memory_scrub/`（`__init__`、`orchestrator`、`leftovers`、`swap`、`qdrant_meta`、`upgrade_backups`、`snapshots`、`ports`；2026-10-28 補記加 `os_metadata`）、新 `services/memory_collection_guard.py`、新 `models/memory_scrub.py`、新 `models/agent_reset.py`、`services/agent_reset/orchestrator.py`、`services/agent_reset/primitives.py`、`services/agent_reset/delete_guard.py`、`services/system_backup.py`、`services/resource_manager.py`、`services/backup_scheduler_service.py`、`services/agent_service.py`、`utils/config_utils.py`、`routers/admin.py`、`routers/system.py`、`routers/debug.py`、`routers/souls.py`、`routers/custom_models.py`、`scripts/manage_backup.py`、`config/errors.json.example`）；ToukaMemory（`factual.py`、`vector.py`、新 `utils/collection_names.py`）；ToukaChat（重置卡、新 `useAgentDataReset`、`AgentResetScrubOption`、`AgentResetScrubResult`、`error_handler`、SoulStudio、ModelStudio、兩語翻譯）；`nginx/nginx.conf.example`；openapi／api.ts／錯誤常數重產；NOQA_REGISTRY `BLE001` +3
@@ -75,7 +75,7 @@
   - 勾選清除、重置開始前被擋：`AUDIT: memory-scrub rejected actor=%r target=%r reason=%s`，原因有 `not_human`、`not_acknowledged`、`not_confirmed`、`bad_origin`、`bad_password`、`rate_limited`（密碼次數滿了）、`access_changed`（驗密碼的那一下帳號變了；兩個都是 [ADR-0380](0380-sign-in-limits-and-password-work.md) 加的）、`restore_in_progress`、`reset_in_progress`、`not_resettable`、`collection_shared`、`unavailable`、`internal_error`。格式只有清除協調器一份，路由經它寫。
   - 其他結局一律寫一行結果稽核（ID、檔名、代碼與筆數，沒有內容與路徑；檔名 repr，不能偽造另一行）：重置沒完全成功（`reset_not_clean`）、交給清除工作前就結束（`backup_failed`、`cancelled`、`internal_error`，`ran=False`），以及清除跑完（含取消後在背景跑完）。
 - 前端：結果畫面沒完成時總結句一律寫「清除沒有完成：原因」，不拿檔數下結論；只有四類都跑完、只有個別檔沒清掉時，另一句照實寫「這 N 個檔維持原樣…其他 M 個已清除」。沒跑完的類別與沒清掉的中斷暫存逐項列出。只有 `clean` 為真而且（沒勾，或 `scrub.complete` 為真）才跳成功；勾了但回應沒有 `scrub` 時寫「伺服器沒有執行清除」。
-- 斷線、逾時、沒有 Touka 錯誤碼的錯誤回應、或閘道回的 502／504／524，畫面寫「結果不明」（請求自帶 signal，`fetchTouka` 不套連線逾時）；伺服器自己回的錯誤碼（例如 503 `MEMORY_SCRUB_UNAVAILABLE`）仍是明確拒絕。
+- 斷線、逾時、沒有 Touka 錯誤碼的錯誤回應、或閘道回的 502／504／524，畫面寫「結果不明」（請求自帶 signal，`fetchTouka` 不套連線逾時）〔2026-12-30 起 422 除外：格式就沒過，什麼都還沒做，算拒絕，[ADR-0390](0390-delete-the-souls-copy-too.md)〕；伺服器自己回的錯誤碼（例如 503 `MEMORY_SCRUB_UNAVAILABLE`）仍是明確拒絕。
 
 ### 9. 不變的地方
 

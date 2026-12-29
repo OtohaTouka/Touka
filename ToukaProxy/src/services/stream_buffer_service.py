@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
+from src.models.interjection import Interjection
 from src.models.session_persistence import (
     SaveResult,
     SkippedResult,
@@ -41,7 +42,13 @@ from src.models.session_persistence import (
     UiPersistence,
     UnknownResult,
 )
-from src.services.interjection_queue import InterjectionQueue, interjection_queue
+from src.services.after_turn import after_turn
+from src.services.chat_trim_wait import closing_saves
+from src.services.interjection_queue import (
+    InterjectionQueue,
+    interjection_queue,
+    interjection_undelivered_event,
+)
 from src.services.rhythm_service import rhythm_service
 from src.utils.away_permit import AwayTurn
 from src.utils.owner_citation import TurnCitations
@@ -117,6 +124,7 @@ class StreamEntry:
     settling_since: float | None = None
     incognito: bool = False
     away: AwayTurn | None = None  # 這一輪能不能用離開許可的事實（ADR-0374）；不能用的沒有
+    interjections: list[Interjection] = field(default_factory=list)  # 結束時從佇列清出來的
 
 
 @dataclass(eq=False)
@@ -374,6 +382,12 @@ class StreamBufferService:
         """單 event-loop 的無 await 原子轉移；terminal frame/status/通知一起完成。"""
         if entry.status != "active":
             return
+        # 清掉的留在 entry：停止那則由後端補存時要用；被取消的一輪來不及送事件（含過期的），在這裡補
+        entry.interjections = self._interjections.clear(entry.session_id, entry.stream_id)
+        told = ("delivered",) if status == "cancelled" else ("delivered", "undelivered")
+        cut = [item for item in entry.interjections if item.status not in told]
+        if cut and entry.started is not None:
+            entry.chunks.append(sse_line(interjection_undelivered_event(cut)))
         if entry.started is not None:
             if persistence is None:
                 persistence = (
@@ -397,9 +411,13 @@ class StreamBufferService:
         entry.status = status
         entry.finished_at = float(get_current_epoch())
         self._log_size(entry, status)
-        self._interjections.clear(entry.session_id, entry.stream_id)
         entry.citations = TurnCitations()
         entry.changed.set()
+        if entry.admission is None or entry.admission.mode != "incognito":
+            # 正常寫完而有沒送達的：畫面會把它當下一則送出，在等的心跳不能搶在前面（ADR-0393）
+            if status == "done" and any(i.status != "delivered" for i in entry.interjections):
+                closing_saves.expect_next(entry.session_id)
+            after_turn.turn_ended(entry.session_id)
 
     def is_owned_by(self, session_id: str, identity: AgentIdentity) -> bool:
         """UI buffer 私密內容只可供原 requester，不以 sid/stream_id 代替認證。"""
@@ -422,6 +440,8 @@ class StreamBufferService:
         self.note_human_input(session_id, active)
         self.note_owner_action(session_id, active, requester)
         self._pending.setdefault(session_id, set()).add(request)
+        if not incognito:
+            closing_saves.next_came(session_id)
         try:
             yield request
         finally:
@@ -429,6 +449,8 @@ class StreamBufferService:
             waiting.discard(request)
             if not waiting:
                 self._pending.pop(session_id, None)
+            if not incognito:
+                after_turn.turn_ended(session_id)
 
     def has_pending_request(self, session_id: str, identity: AgentIdentity) -> bool:
         """``identity`` 在這個對話有還沒開始串流的請求，而且沒有進行中的串流。
@@ -460,6 +482,13 @@ class StreamBufferService:
         if entry is not None and entry.status == "active":
             found.append(entry)
         return any(incognito or not item.incognito for item in found)
+
+    def spoken_since(self, session_id: str, since: float) -> bool:
+        """之後有沒有人在這段對話開過一輪（無痕的不算）；只看得到最近一輪，結束後留 10 分鐘."""
+        if self.is_busy(session_id, incognito=False):
+            return True
+        entry = self._streams.get(session_id)
+        return entry is not None and not entry.incognito and entry.started_at >= since
 
     def is_latest_request(self, session_id: str, stream_id: str) -> bool:
         """指定的那一輪沒有被取代，後面也沒有還沒開始串流的請求."""

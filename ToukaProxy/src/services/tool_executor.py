@@ -57,6 +57,7 @@ from src.services.hooks.lifecycle import run_elicitation_hooks
 from src.services.hooks.notifications import notify_approval_card, notify_mcp_input
 from src.services.hooks.tool_hooks import (
     HOOK_DENIED_REASON,
+    PERSON_FIRST_REASON,
     STOPPED_REASON,
     ToolCall,
     hook_ask_unavailable_error,
@@ -81,6 +82,7 @@ from src.services.parent_turn import (
     on_web_stream,
     own_turn_over,
     parent_turn_active,
+    person_waiting,
     review_should_stop,
 )
 from src.services.permission_service import permission_service
@@ -650,8 +652,8 @@ async def _emit_held(call: _ApprovalCall, denied_text: str, log_reason: str | No
         notice = turn_notice_event(
             NOTICE_REVIEW_DENIED, f"🚫 審查員不准: {name}", tool=name, call_id=call.call_id
         )
-    elif denied_reason == STOPPED_REASON:
-        notice = None  # 使用者按了停止：不是攔截，不另外提示
+    elif denied_reason in (STOPPED_REASON, PERSON_FIRST_REASON):
+        notice = None  # 使用者按了停止、心跳讓人先：不是攔截，不另外提示
     else:
         notice = turn_notice_event(
             NOTICE_APPROVAL_BLOCKED,
@@ -891,6 +893,9 @@ class ToolExecutor:
                 call.name, suggestion=_review_denied_suggestion(call.ctx)
             )
             return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
+        if person_waiting(call.ctx):  # 心跳：有人說了話，還沒開始的先不做（ADR-0393）
+            later = approval_flow.person_first_error(call.name)
+            return _Clearance(blocked=await _emit_held(call, later, PERSON_FIRST_REASON))
         attended_basis = (
             clearance.reviewed_attended or _readonly_level(call, clearance) in AUTO_MODES
         )
@@ -1370,7 +1375,7 @@ class ToolExecutor:
                 RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
                 AWAY_PERMIT_COMMAND: isolation.away is not None,  # 這一條照離開許可（ADR-0374）
                 READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
-                SKILL_FOLDERS: open_skill_folders(ctx),  # 讀開著的技能附的檔（ADR-0388）
+                SKILL_FOLDERS: open_skill_folders(ctx),  # 讀開著的技能附的檔（ADR-0394）
                 DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },

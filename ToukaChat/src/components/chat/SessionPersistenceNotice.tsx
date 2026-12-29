@@ -47,9 +47,10 @@ export function SessionPersistenceNotice({ sessionId }: { sessionId: string }) {
     handleSwitchSession(sessionId);
   }), t('chat.persistence.adopt'), undefined, confirmId);
   const canSplit = isTooLarge(state) && state.overflow !== undefined; // 提示關掉之後，這裡還按得到（ADR-0264）
-  const retryable = state.status === 'failed' && canRetrySave(sessionId);
+  const says = !isTooLarge(state) ? `chat.persistence.${state.status}` : canSplit ? 'chat.too_large.notice' : 'chat.too_large.import';
+  const retryable = state.status === 'failed' && (canSplit || !isTooLarge(state)) && canRetrySave(sessionId); // 切分也沒用的，再存一樣太大：換回存檔
   return <div role="status" className="m-2 flex flex-wrap items-center gap-2 rounded border p-3 text-sm">
-    <span>{t(canSplit ? 'chat.too_large.notice' : `chat.persistence.${state.status}`)}</span>
+    <span>{t(says)}</span>
     {canSplit && <Button variant="outline" size="sm" disabled={busy}
       onClick={() => { void run(() => splitSession(sessionId)); }}>{t('chat.split.action')}</Button>}
     {state.status !== 'pending' && <Button variant="outline" size="sm" disabled={busy}

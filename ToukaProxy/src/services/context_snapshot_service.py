@@ -161,14 +161,14 @@ BLOCK_META: dict[str, dict[str, str]] = {
     EXECUTION_ENVIRONMENT: {
         "name": "Execution Environment",
         "layer": "ToolLayer",
-        "source": "build_execution_environment()（執行器能用時才注入；ADR-0386）",
+        "source": "build_execution_environment()（執行器能用時才注入；ADR-0388）",
         "kind": "real",
         "mock": "Programs in the executor / how to install packages / 3-day default",
     },
     SKILL_FILES: {
         "name": "Skill Files",
         "layer": "ToolLayer",
-        "source": "skill_files.files_block()（開著的技能有附檔才注入；ADR-0387）",
+        "source": "skill_files.files_block()（開著的技能有附檔才注入；ADR-0389）",
         "kind": "per_request",
         "mock": "Files that come with the active skills / where they are / how to open them",
     },

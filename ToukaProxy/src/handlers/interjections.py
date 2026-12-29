@@ -102,7 +102,7 @@ class InterjectionRound:
             self._session_id, self._stream_id,
             [item.id for item in items if item.status in ("queued", "pending")],
         )
-        ids = [item.id for item in self._queue.list_items(self._session_id, self._stream_id)
-               if item.status == "undelivered"]
+        left = [item for item in self._queue.list_items(self._session_id, self._stream_id)
+                if item.status == "undelivered"]
         self._pending = []
-        return [sse_line(interjection_undelivered_event(interjection_ids=ids))] if ids else []
+        return [sse_line(interjection_undelivered_event(left))] if left else []

@@ -1,9 +1,9 @@
-"""告訴靈魂開著的技能帶了哪些檔、怎麼打開（ADR-0387）.
+"""告訴靈魂開著的技能帶了哪些檔、怎麼打開（ADR-0389）.
 
 - 每一輪由 ``ToolLayer`` 放進系統提示；``activate_skill`` 開了一個，同一輪就用工具結果給說明、
   位置與清單。同一份說明在一輪裡只給一次（``TurnSkills``）。
 - 能不能打開照這一輪真的狀況說（``command_place``），說不準的不說；一個附檔都沒有就什麼都不加。
-- 告訴過靈魂位置的資料夾記在 ``TurnSkills.folders``：讀那裡的檔算「只看不改」（ADR-0388）。
+- 告訴過靈魂位置的資料夾記在 ``TurnSkills.folders``：讀那裡的檔算「只看不改」（ADR-0394）。
 - 檔名與資料夾名由 ``SkillService.list_skill_files`` 過濾；技能自己寫的名稱、MCP 伺服器的名稱不印。
 """
 
@@ -96,7 +96,7 @@ class TurnSkills:
 
 
 def open_skill_folders(ctx: Mapping[str, Any]) -> tuple[str, ...]:
-    """這一輪告訴過靈魂位置的技能資料夾（ADR-0388）；沒有這一輪的記錄就是空的."""
+    """這一輪告訴過靈魂位置的技能資料夾（ADR-0394）；沒有這一輪的記錄就是空的."""
     turn = ctx.get(TURN_SKILLS_KEY)
     return tuple(sorted(turn.folders)) if isinstance(turn, TurnSkills) else ()
 

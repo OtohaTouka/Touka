@@ -1,4 +1,4 @@
-"""靈魂知道開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0387）.
+"""靈魂知道開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0389）.
 
 ``<skill_files>`` 由 ``ToolLayer`` 加：跑 ``SkillLayer`` 時還不知道這一輪列了哪些工具。能不能讀照這
 一輪真的狀況說——指令在執行器裡、在 Touka 這邊、或這一輪打不開——說不準的不說。沒有附檔就一個字
@@ -145,7 +145,7 @@ async def test_it_teaches_to_copy_the_scripts_once(monkeypatch: pytest.MonkeyPat
     assert "If the copy is already there, use it. Leave skill-copies out of commits." in said
 
 
-# ── 記下告訴過靈魂的位置：讀那裡的檔不送審（ADR-0388）─────────────────────────
+# ── 記下告訴過靈魂的位置：讀那裡的檔不送審（ADR-0394）─────────────────────────
 
 
 @pytest.mark.parametrize("level", ["executor", "landlock"])
@@ -235,7 +235,7 @@ async def test_when_nothing_can_open_them_it_only_says_how_many(
 
 
 async def _round_in_project(
-    monkeypatch: pytest.MonkeyPatch, monitor: Any, anchor: Path, root: Path
+    monkeypatch: pytest.MonkeyPatch, monitor: Any, anchor: Path, root: Path, **fields: Any
 ) -> tuple[str, Any]:
     """網頁那條路的順序：``ContextLayer`` 先看專案在哪，``ToolLayer`` 再說技能的檔打不打得開."""
     monkeypatch.setattr(isolation_monitor, "snapshot", monitor.snapshot)
@@ -251,7 +251,7 @@ async def _round_in_project(
         context_layer.resource_manager, "translate_path", AsyncMock(return_value=str(root))
     )
     monkeypatch.setattr(context_layer, "configured_projects_root", lambda: anchor)
-    ctx = _layer_ctx(resumable_stream=True, project_authorized=True)
+    ctx = _layer_ctx(resumable_stream=True, project_authorized=True, **fields)
     request = SimpleNamespace(
         model="some-soul", project_id="p1", ide_context=None, system=None,
         messages=[{"role": "user", "content": "hi"}],
@@ -289,8 +289,22 @@ async def test_a_project_whose_commands_are_refused_is_not_told_to_read(
     assert ctx[TURN_SKILLS_KEY].place == place
     assert ("nothing you have this turn can open them" in said) is refused
     assert (str(skills) in text) is not refused
-    # 執行環境那一段什麼時候出現照舊：只看這台的執行器能不能用（ADR-0386）
+    # 執行環境那一段什麼時候出現照舊：只看這台的執行器能不能用（ADR-0388）
     assert (f"<{EXECUTION_ENVIRONMENT}>" in text) is not down
+
+
+async def test_a_heartbeat_in_a_project_of_the_space_is_not_told_to_read(
+    skills: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """沒有人在場，專用空間的指令每一個都拒絕（ADR-0393）：執行器好好的也不能教它去讀."""
+    monkeypatch.setattr(status_module, "authorize_derived_path", AsyncMock(return_value=None))
+    monitor, anchor = await _monitor(tmp_path)
+    root = anchor / "repo"
+    decision = await monitor.level_for(SOUL, root, attended=False)
+    assert (decision.level, decision.reason) == ("none", status_module.PROJECT_UNATTENDED)
+    text, ctx = await _round_in_project(monkeypatch, monitor, anchor, root, heartbeat_run=True)
+    assert ctx[TURN_SKILLS_KEY].place == "nowhere"
+    assert "nothing you have this turn can open them" in _block(text) and str(skills) not in text
 
 
 async def test_right_after_a_restart_a_project_in_the_space_is_still_told_where(

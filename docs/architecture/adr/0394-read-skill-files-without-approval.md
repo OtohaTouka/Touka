@@ -1,17 +1,17 @@
-# ADR-0388：讀開著的技能附的檔不用再核准；要跑腳本，先複製進專案一次
+# ADR-0394：讀開著的技能附的檔不用再核准；要跑腳本，先複製進專案一次
 
-- 狀態：✅ 已實作（ADR-0387 三個 PR 的第二個，做法和當初寫的不同；真的執行器由 CI 驗）
+- 狀態：✅ 已實作（ADR-0389 三個 PR 的第二個，做法和當初寫的不同；真的執行器由 CI 驗）
 - 日期：2026-12-30
 - 決策者：維護者（第 372 項「照建議」，選做法一：不動底線、不加新開關）
-- 修訂：[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)（決定 2 的「路徑」：除了專案裡的，多了這段對話開著的技能的資料夾）、[ADR-0387](0387-skill-files-and-scripts.md)（「第二個 PR 定下的範圍」改成這份的做法，沒有在底線開例外；`<skill_files>` 多教一句）
+- 修訂：[ADR-0371](0371-readonly-commands-and-yolo-chaining.md)（決定 2 的「路徑」：除了專案裡的，多了這段對話開著的技能的資料夾）、[ADR-0389](0389-skill-files-and-scripts.md)（「第二個 PR 定下的範圍」改成這份的做法，沒有在底線開例外；`<skill_files>` 多教一句）
 - 相關：[ADR-0379](0379-yolo-chains-same-as-one-by-one.md)（YOLO 的串接，判斷不變）、[ADR-0375](0375-dynamic-shell-to-reviewer.md)（動態 shell，判斷不變）、[ADR-0366](0366-presence-lapse.md)（在場與降級）、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)（技能目錄與每個檔的紀錄，這次沒有用到），決策都不變
 - 影響範圍：Proxy `utils/readonly_command.py`（`SKILL_FOLDERS`、`is_readonly_command` 多一個參數）、`services/skill_files.py`（`TurnSkills.folders`、`open_skill_folders`、`COPY_ONCE`、執行器那一段的說法）、`models/safety.py`、`services/permission_service.py`（`RELAXATION_KEYS`）、`services/tool_executor.py`、`tools/terminal.py`、`middleware/layers/tool.py`；Chat 設定頁「只看不改的指令直接跑」的說明（兩個語系）；`tests/docker/executor_check.py`
 
 ## 背景
 
-靈魂開了技能之後，知道附檔在哪裡（ADR-0387），但是每讀一次都要經過核准：Auto 交審查員，YOLO 把 `cd` 和 `cat` 串在一起會被擋。讀專案裡的檔早就不用了（ADR-0371），而附檔和技能說明 `SKILL.md` 來自同一個地方，`SKILL.md` 本來就整份放進系統提示。
+靈魂開了技能之後，知道附檔在哪裡（ADR-0389），但是每讀一次都要經過核准：Auto 交審查員，YOLO 把 `cd` 和 `cat` 串在一起會被擋。讀專案裡的檔早就不用了（ADR-0371），而附檔和技能說明 `SKILL.md` 來自同一個地方，`SKILL.md` 本來就整份放進系統提示。
 
-用 `python`、`node`、`bash` 等跑技能的腳本，三種模式每一次都要人按，因為技能資料夾算 Touka 的設定。ADR-0387 原本打算在這條底線上開一個例外：從目錄安裝、每個檔都沒被改過的技能，跑腳本不用按。
+用 `python`、`node`、`bash` 等跑技能的腳本，三種模式每一次都要人按，因為技能資料夾算 Touka 的設定。ADR-0389 原本打算在這條底線上開一個例外：從目錄安裝、每個檔都沒被改過的技能，跑腳本不用按。
 
 ## 決定
 
@@ -53,7 +53,7 @@
 - 這一輪中途取消勾選技能或收回權限，下一輪才生效；它的說明本來也已經在系統提示裡。
 - 讀這些檔不送審，專案規則（禁令 70）與授權清單也就管不到；和讀專案的檔一樣。hook 照常。
 - 只看不改的名單沒有變：用 `sed`，或帶 `2>/dev/null`、`2>&1` 的照舊要按或送審。沒有執行器、專案在使用者電腦上、沒人在場、無痕、VS Code 都不適用。
-- **底線認指令的字，有些寫法沒有涵蓋**（ADR-0387「權限沒有變」那一節寫過）：那些照各模式一般的規則，YOLO 下會直接跑。以前就是這樣，這次沒有放寬也沒有補。
+- **底線認指令的字，有些寫法沒有涵蓋**（ADR-0389「權限沒有變」那一節寫過）：那些照各模式一般的規則，YOLO 下會直接跑。以前就是這樣，這次沒有放寬也沒有補。
 
 ## 驗證
 

@@ -67,6 +67,7 @@ export const MCP_RECONNECTS_LOG = path.join(OUTPUT_DIR, "mcp-reconnects.log");
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
 // 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
 export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
+export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 export const MISSING_FILE = "e2e-no-such-file.txt";
 export const SUBAGENT_STEPS_GOAL = "實際驗證：看步驟的子代理 E2E_SEQ_LOOK_AROUND:step";
 // 子代理的完整結果（ADR-0359）：目標帶這個字，假模型就回一段超過結果欄上限（4000 字）的文字
@@ -84,7 +85,17 @@ export const OLD_MESSAGE = [
 ].join("\n");
 // 工具參數裡的這個字，假模型換成上一個工具結果裡的 message_ref
 export const MESSAGE_REF_SLOT = "E2E_MESSAGE_REF";
-// 開一個帶附檔的技能，再照結果裡的位置讀它的參考檔（ADR-0387）。指令裡的這個字，假模型換成上一個工具
+export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
+export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
+/** 以前那段對話裡他說的話（那一則夾著一個小檔）。 */
+export const OLD_ERRAND = "櫻花那次的紀錄";
+/** 只有工具結果的完整紀錄裡才有的記號；使用者的話與回覆裡都不能寫它，不然會變成訊息文字。 */
+export const MIDDLE_MARK = "E2E-MIDDLE-MARK";
+/** 以前那段對話裡，他跟照片一起說的話。 */
+export const OLD_PHOTO_WORDS = "在海邊撿到的貝殼";
+/** 回覆中補的一句，來不及送到。 */
+export const LATE_WORDS = "對了，先不要寄出去";
+// 開一個帶附檔的技能，再照結果裡的位置讀它的參考檔（ADR-0389）。指令裡的這個字，假模型換成上一個工具
 // 結果裡那個技能的資料夾
 export const SKILL_WITH_FILES = "e2e-skill-with-files";
 export const SKILL_REFERENCE = "references/how-to-draw.md";
@@ -281,6 +292,8 @@ const runStatus = (task_id: string, status: string) => ({
   args: { action: "update_status", task_id, status },
 });
 
+const askConversations = (args: object) => ({ tool: "memory_tools", args: { action: "conversations", ...args } });
+
 // 同一輪連續叫幾個工具：每個工具結果回來後叫下一個，全部叫完才回文字（ADR-0343 PR 4）。
 const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_TASK_RUN: [RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE")],
@@ -302,14 +315,30 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   // 查以前的對話，再照結果附的編號分兩段讀那一則（ADR-0277）
   E2E_SEQ_READ_OLD_MESSAGE: [
     { query: OLD_MESSAGE_TOPIC }, { message_ref: MESSAGE_REF_SLOT }, { message_ref: MESSAGE_REF_SLOT, part: 2 },
-  ].map((args) => ({ tool: "memory_tools", args: { action: "conversations", ...args } })),
-  // 開技能，同一輪接著讀它的參考檔（ADR-0387）
+  ].map(askConversations),
+  // 用過工具的那則回覆：查到之後讀它的附件、插話、每一步（ADR-0277 修訂）
+  E2E_SEQ_READ_STEPS: [{ query: FAKE_AFTER_TOOL_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 他那一則：先看前後各一則，再讀那一則夾的檔
+  E2E_SEQ_READ_BESIDE: [
+    { query: OLD_ERRAND }, { message_ref: MESSAGE_REF_SLOT, around: 1 }, { message_ref: MESSAGE_REF_SLOT },
+  ].map(askConversations),
+  // 沒用工具的那則回覆：底下留著沒送達的補充
+  E2E_SEQ_READ_LATE: [{ query: FAKE_TEXT_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 只記得檔案裡的字：從工具結果找到那一則，再讀全文（ADR-0277，2026-12-29 修訂）
+  E2E_SEQ_FIND_WORDS: [{ query: MIDDLE_MARK }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 用沒送達的那句話去找
+  E2E_SEQ_FIND_LATE: [{ query: LATE_WORDS }].map(askConversations),
+  // 查到他傳過照片的那一則，再把照片拿出來看（ADR-0277，2026-12-29 照片修訂）
+  E2E_SEQ_SEE_OLD_PHOTO: [{ query: OLD_PHOTO_WORDS }, { message_ref: MESSAGE_REF_SLOT, photo: true }].map(askConversations),
+  // 開技能，同一輪接著讀它的參考檔（ADR-0389）
   E2E_SEQ_OPEN_SKILL: [
     { tool: "activate_skill", args: { skill_id: SKILL_WITH_FILES } },
     { tool: "execute_command", args: { command: `cat "${SKILL_FOLDER_SLOT}/${SKILL_REFERENCE}"` } },
   ],
   // 讀一個檔之後下一次呼叫扣住，等 Touka 重開（A2 restart-continue）
   E2E_SEQ_RESTART: [{ tool: "read", args: { scope: "personal", path: MISSING_FILE } }],
+  // 讀兩次：心跳做完第一次、還要讀第二次時讓你先（ADR-0393）
+  E2E_SEQ_READ_TWICE: Array.from({ length: 2 }, () => ({ tool: "read", args: { scope: "personal", path: MISSING_FILE } })),
   // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
   E2E_SEQ_LOOK_AROUND: [
     { tool: "read", args: { scope: "personal", path: MISSING_FILE } },
@@ -317,6 +346,10 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
+  // 連派 9 個扣住的子代理：一段對話同時最多 8 個，第 9 個排隊（ADR-0391）
+  E2E_SEQ_SUBAGENT_QUEUE: Array.from({ length: 9 }, (_, i) => (
+    { tool: "dispatch_subagent", args: { goal: subagentHoldGoal(`第 ${i + 1} 個`) } }
+  )),
   // 寫一個自己的工具並送審兩次：先沒有套件，再加一個套件（ADR-0275）
   E2E_SEQ_EVOLVE: [
     {
@@ -531,6 +564,11 @@ export function subagentHoldRequest(tag: string): string {
   return `E2E_CALL_SUBAGENT_HOLD:${tag} 請派子代理`;
 }
 
+/** 同一輪連派 9 個扣住的子代理：多的那個要排隊（ADR-0391）。 */
+export function subagentQueueRequest(): string {
+  return "E2E_SEQ_SUBAGENT_QUEUE:go 請連派九個子代理";
+}
+
 /** 主代理派子代理；子代理的任務是寫專案裡的這個檔（假模型取目標裡的標記），開頭先被扣住。 */
 export function subagentProjectWriteRequest(fileName: string): string {
   return `E2E_CALL_SUBAGENT_PROJECTWRITE:${fileName} 請派子代理改專案裡的檔`;
@@ -576,9 +614,6 @@ export const FAKE_REST_REPLY = "接上來，寫完了。";
 export function busyRequest(retryAfterSeconds: number): string {
   return `E2E_MODEL_BUSY:${retryAfterSeconds} 忙線之後再回`;
 }
-export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
-export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
-export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
 // 串流叫工具的那一輪先寫的字（chat-readability A2：畫面照順序把工具放在這段字和後面的回覆之間）
 export const FAKE_BEFORE_TOOL_TEXT = "假模型：先用工具看一下。";
 // 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，
@@ -657,8 +692,17 @@ export const codeFoldLine = (n: number) => `print("fold_line_${String(n).padStar
 export const CODE_FOLD_LINES = 60;
 export const CODE_FOLD_LONG = Array.from({ length: CODE_FOLD_LINES }, (_, i) => codeFoldLine(i + 1)).join("\n");
 const CODE_FOLD_TAIL = Array.from({ length: 30 }, (_, i) => `後面的說明第 ${i + 1} 段。`).join("\n\n");
+// 回覆裡的專案圖片（ADR-0392）：檔名有空白的、向量圖、外部網址、不存在的、寫成完整路徑的，一次寫完
+export const PICTURES_REQUEST = "E2E_PICTURES 把圖給我看";
+export const PICTURES_OUTSIDE = "http://picture.invalid";
+const PICTURES_REPLY = [
+  "這一輪的三張：", "", "![第三輪](renders/round-3.png)", "", "![有空白](<renders/第 3 輪 大圖.png>)", "", "![標誌](logo.svg)", "",
+  `外面的 ![外部](${PICTURES_OUTSIDE}/a.png)，還有沒畫好的 ![還沒畫好](renders/none.png)`, "",
+  "寫成完整路徑的 ![寫錯路徑](/app/workspace/project-pictures/logo.svg)",
+].join("\n");
 // 照請求回固定內容：成品之外也放在這裡（假模型只查這一張）
 export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
+  [PICTURES_REQUEST, PICTURES_REPLY],
   [CODE_FOLD_REQUEST, [
     "很長的程式：", "", "```python", CODE_FOLD_SHORT, "```", "", "```python", CODE_FOLD_LONG, "```", "", CODE_FOLD_TAIL,
   ].join("\n")],

@@ -187,7 +187,7 @@ npm run package
 *   **禁令 52**〔模組：proxy、deploy〕：MCP、Skill 創建只走創建引擎；端點要角色把關，CREATE 不覆寫。全文：docs/rules/proxy.md
 *   **禁令 53**〔模組：deploy〕：Python 依賴以單一 uv.lock 為準，不手改、不用 >=、版本全對齊。全文：docs/rules/deploy.md
 *   **禁令 54（Skill Hub 同步來源主權）— 🗑️ 已退役（2026-06-07）**〔退役〕：persona Skill Hub 子系統已移除；此編號只保留退役墓碑，不重新啟用舊 Hub 規則。技能探索與安裝由禁令 55／ADR-0074 承接；舊規則見 ADR-0072。
-*   **禁令 55**〔模組：proxy、chat、deploy〕：真技能只裝 catalog 內已審且釘 commit 的來源，不收自填 URL。全文：docs/rules/proxy.md
+*   **禁令 55**〔模組：proxy、chat、deploy〕：真技能只裝 catalog 內維護者核准且釘 commit 的來源，不收自填 URL。全文：docs/rules/proxy.md
 *   **禁令 56**〔模組：chat〕：側欄折疊狀態只由 page.tsx 持有，LeftSidebar 不自存。全文：docs/rules/chat.md
 *   **禁令 57**〔模組：proxy〕：聊天側剪裁要非阻塞、排除無痕與子對話、經鎖，失敗只記 log。全文：docs/rules/proxy.md
 *   **禁令 58**〔模組：chat〕：前端使用者可見字串要走 t()，翻譯目錄是唯一來源。全文：docs/rules/chat.md
@@ -209,7 +209,7 @@ npm run package
 搬走的小節只留摘要，以全文為準。
 
 ### 1. 脈衝驅動架構 (Pulse-Driven Architecture)
-〔模組：heartbeat、proxy〕Heartbeat 管排程，Proxy 只接 /awaken，不得加回排程。全文：docs/rules/heartbeat.md
+〔模組：heartbeat、proxy〕Heartbeat 管排程，Proxy 只接 /awaken，不得加回排程；例外只有對話忙時延到這一輪收尾之後（ADR-0393）。全文：docs/rules/heartbeat.md
 
 ### 2. 身分憑證化與能力的 SSOT 解耦 (Identity & JWT Authentication) ⭐
 〔模組：proxy、memory、heartbeat、dispatch、isolation、chat〕JWT、AgentIdentity、RBAC、執行模式、底線與隔離層級。全文：docs/rules/proxy.md

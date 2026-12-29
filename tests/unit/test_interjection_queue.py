@@ -52,7 +52,7 @@ def test_in_memory_queue_implements_protocol(queue):
 def test_limits_are_module_constants():
     assert queue_mod.INTERJECTION_MAX_PER_STREAM == 10
     assert queue_mod.INTERJECTION_MAX_CHARS == 4000
-    assert queue_mod.INTERJECTION_TTL_SECONDS == 600
+    assert queue_mod.INTERJECTION_TTL_SECONDS == 12 * 3600  # 和一輪的上限一樣
 
 
 def test_drain_claims_queued_items_once_with_step(queue):
@@ -173,6 +173,7 @@ def test_clear_one_stream_or_whole_session(queue):
 
 
 def test_ttl_expires_queued_items_and_purges_idle_queues(queue, monkeypatch):
+    monkeypatch.setattr(queue_mod, "INTERJECTION_TTL_SECONDS", 600)
     now = [1000.0]
     monkeypatch.setattr(queue_mod, "get_current_epoch", lambda: now[0])
     stale = queue.enqueue("s1", "st1", "stale")
@@ -198,8 +199,9 @@ def test_ttl_expires_queued_items_and_purges_idle_queues(queue, monkeypatch):
     assert _error(exc) == (429, "INTERJECTION_QUEUE_FULL")
 
 
-def test_idle_purge_only_clears_queues_without_delivered_or_pending(queue, monkeypatch):
-    """4-R1b：已送達的留到串流結束 clear；只剩過期或未送達的照舊整串清掉。"""
+def test_idle_purge_never_clears_what_he_said(queue, monkeypatch):
+    """4-R1b：留到串流結束 clear；沒送達的也留（一個工具跑超過 TTL 時，存檔才有它）。"""
+    monkeypatch.setattr(queue_mod, "INTERJECTION_TTL_SECONDS", 600)
     now = [1000.0]
     monkeypatch.setattr(queue_mod, "get_current_epoch", lambda: now[0])
     kept = queue.enqueue("s1", "st1", "送達")
@@ -210,8 +212,8 @@ def test_idle_purge_only_clears_queues_without_delivered_or_pending(queue, monke
     queue.mark_undelivered("s3", "st1", [lost.id])
     now[0] = 1601.0
     assert _rows(queue.list_items("s1", "st1")) == [("送達", "delivered", 1, False)]
-    assert queue.list_items("s2", "st1") == []
-    assert queue.list_items("s3", "st1") == []
+    assert _rows(queue.list_items("s2", "st1")) == [("沒人取", "undelivered", None, False)]
+    assert _rows(queue.list_items("s3", "st1")) == [("送不到", "undelivered", None, False)]
 
 
 async def _ui_stream(buffer: StreamBufferService, session_id: str, *, persistent: bool = False):

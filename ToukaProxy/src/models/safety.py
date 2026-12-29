@@ -12,7 +12,7 @@ YOLO            ALLOW        ALLOW     ALLOW        ALLOW
 ==============  ===========  ========  ===========  ===========
 
 執行器裡、可放寬的一輪、整條都只看不改的指令：Manual CONFIRM／Auto ALLOW／YOLO ALLOW（ADR-0371，
-``_readonly_command``；讀的是專案裡的檔，或這段對話開著的技能附的檔，ADR-0388；開關
+``_readonly_command``；讀的是專案裡的檔，或這段對話開著的技能附的檔，ADR-0394；開關
 ``readonly_commands`` 關掉就回到上表）。同樣的條件下，看得懂的動態 shell
 在 Auto 是 REVIEW（ADR-0375，``_human_only_shell``；開關 ``dynamic_shell_review``）；照離開許可的
 那一條也是（ADR-0374 D4c），只看不改的指令那時仍然 REVIEW。YOLO 的 ALLOW 遇到串接，終端會再升級成

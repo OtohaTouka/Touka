@@ -166,7 +166,7 @@ def test_resend_only_once_until_a_round_succeeds():
 
 @pytest.mark.parametrize("kept_tool", ["ask_user", "activate_skill"])
 def test_small_results_answers_and_skills_are_never_cleared(kept_tool: str):
-    """技能說明之後每一步都要照著做：清掉的話，當輪拿到的說明會在同一輪消失（ADR-0387）."""
+    """技能說明之後每一步都要照著做：清掉的話，當輪拿到的說明會在同一輪消失（ADR-0389）."""
     short = _result("read", "Error: denied")
     answer = _result(kept_tool, "y" * (MIN_CLEARED_CHARS * 2))
     assert not result_clearable(short.name, short.text)
@@ -606,7 +606,7 @@ async def test_clearing_forgets_the_folder_rules_already_shown(
 
 
 async def test_clearing_does_not_give_an_opened_skill_again(monkeypatch: pytest.MonkeyPatch):
-    """技能說明沒有被清掉，記錄就留著：再開一次不付第二份（ADR-0387）."""
+    """技能說明沒有被清掉，記錄就留著：再開一次不付第二份（ADR-0389）."""
     turn = TurnSkills("executor", ())
     assert turn.first_time("drawing")
     upstream = FakeUpstream([stream_reply(_round("read"), "semantic"),

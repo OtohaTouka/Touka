@@ -49,7 +49,7 @@ describe('RelaxationSwitches', () => {
     }
   });
 
-  it('the read-only switch says it covers the files of a skill that is on (ADR-0388)', () => {
+  it('the read-only switch says it covers the files of a skill that is on (ADR-0394)', () => {
     expect(zhTW.settings.relaxations.readonly_commands_help).toContain('讀開著的技能附的檔');
     expect(en.settings.relaxations.readonly_commands_help).toContain('the files of a skill that is on');
   });

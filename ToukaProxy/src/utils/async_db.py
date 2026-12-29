@@ -15,7 +15,7 @@ import sqlite3
 import uuid
 import weakref
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -28,6 +28,7 @@ from src.models.history import TreeHistory
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import (
     FailedResult,
+    PersistedStreamAdmission,
     SavedResult,
     SessionChanges,
     UnknownResult,
@@ -36,7 +37,11 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session, can_drive_soul
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
-from src.services.ui_conversation_reader import conversation_page, project_conversation
+from src.services.ui_conversation_reader import (
+    conversation_page,
+    like_patterns,
+    look_in,
+)
 
 from . import (
     away_permits_db,
@@ -85,7 +90,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
     from src.models.review_grants import ReviewGrantView
-    from src.models.session_persistence import PersistedStreamAdmission, SaveResult
+    from src.models.session_persistence import SaveResult
     from src.models.waiting_list import WaitingItem, WaitingReason
 
     from .grant_evidence import GrantState
@@ -328,6 +333,22 @@ def _persistence_unknown() -> UnknownResult:
 
 def _persistence_rejected(code: ErrorCode = ErrorCode.SESSION_SAVE_FAILED) -> FailedResult:
     return FailedResult(status="failed", error_code=ToukaException(code).error_id)
+
+
+async def _delete_refused(
+    db: aiosqlite.Connection, session_id: str, expected_revision: str, identity: AgentIdentity
+) -> FailedResult | None:
+    """這段對話現在不能刪的原因；可以刪回 None."""
+    row = await _strict_session_row(db, session_id)
+    if row is None:
+        return _persistence_rejected(ErrorCode.SESSION_NOT_FOUND)
+    if not expected_revision or expected_revision != _session_revision(session_id, row, identity):
+        return _persistence_rejected()
+    if row["is_home"]:
+        return _persistence_rejected(ErrorCode.AUTH_PERMISSION_DENIED)
+    if await home_transitions.blocks_delete(db, session_id):  # ADR-0306
+        return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
+    return None
 
 
 async def _write_session_row(db: aiosqlite.Connection, row: dict[str, Any]) -> None:
@@ -738,28 +759,48 @@ def _same_scope(session: dict[str, Any], row: CheckpointRow) -> bool:
 
 
 async def _merged_session(db: aiosqlite.Connection, row: CheckpointRow) -> dict[str, Any] | None:
-    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None."""
+    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None.
+
+    那則問題還是目前這一則時接在最後；後面已經有人說話就插在中間；已經有別的回覆（重新產生）就
+    當成另一個版本。後兩種目前位置都不動。
+    """
     if not row.began or row.node_fields is None:
         return None
     session = await _strict_session_row(db, row.session_id)
     if (
         session is None
         or not _same_scope(session, row)
-        or not is_ui_turn_base(session, row.user_parent_id, row.assistant_node_id)
         or await home_transitions.is_old_home(db, row.session_id)
         or await home_transitions.handover_started(db, row.session_id)
     ):
         return None
+    tree = session["messages"]
+    here, asked = tree.get("currentId"), row.user_parent_id
+    if (
+        tree["messages"].get(asked, {}).get("role") != "user"
+        or row.assistant_node_id in tree["messages"]
+    ):
+        return None
+    line = TreeMessageManager.get_linear_path(tree)
+    later = next((node for node in line if node.get("parentId") == asked), None)
     tree = TreeMessageManager.append_node(
-        session["messages"],
+        tree,
         "assistant",
         row.content,
         name=row.model_name,
-        parent_id=row.user_parent_id,
+        parent_id=asked,
         node_id=row.assistant_node_id,
     )
+    # 寫那一輪開始的時間，不是接回的時間：隔天才重開，問「那天做了什麼」才找得到
+    tree["messages"][row.assistant_node_id]["timestamp"] = row.started_at
+    if here != asked:
+        tree["currentId"] = here
+        if later is not None and later["role"] == "user":
+            TreeMessageManager.move_before(tree, row.assistant_node_id, later["id"])
+    fields = dict(row.node_fields)
+    settled = fields.pop(turn_checkpoints_db.SETTLED, False)
     TreeMessageManager.add_new_fields(
-        tree, row.assistant_node_id, interrupted_node_fields(row.node_fields)
+        tree, row.assistant_node_id, fields if settled else interrupted_node_fields(fields)
     )
     try:
         TreeHistory.model_validate(tree)
@@ -773,6 +814,46 @@ class SessionService:
     """統一管理對話 Session 的服務類別 (SSOT)。"""
 
     @staticmethod
+    async def searchable(
+        db: aiosqlite.Connection,
+        identity: AgentIdentity,
+        patterns: tuple[str, str] = ("%", "%"),
+        only: str | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """這個靈魂現在查得到的對話；誰看得到只在這裡判斷（ADR-0277）.
+
+        存檔裡沒有 ``patterns`` 的照樣核對歸屬，``messages`` 給 None。``only``：只看這一段。
+        """
+        _require_no_pending_restore()
+        require_conversation_actor(identity, agent_service.identify_agent(identity.agent_id))
+        target, alias = _session_agent_candidates(identity)
+        homes = [
+            dict(home)
+            for home in await db.execute_fetchall(
+                "SELECT id, agent_id, is_home, home_for_agent, session_scope_version "
+                "FROM user_sessions WHERE is_home = 1 AND home_for_agent IN (?, ?)",
+                (target, f"ToukaSoul{target}"),
+            )
+        ]
+        if len(homes) > 1:
+            raise_error(ErrorCode.SESSION_SCOPE_MISMATCH)
+        for home in homes:
+            SessionService.require_scope(home, identity)
+        cursor = await db.execute(
+            "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, title, "
+            "owner_user_id, CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "THEN ifnull(messages, '') END AS messages FROM user_sessions "
+            "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
+            "AND (? IS NULL OR id = ?)",
+            (*patterns, target, alias, only, only),
+        )
+        async for raw in cursor:
+            if is_searchable_session(row := dict(raw)):
+                SessionService.require_scope(row, identity)
+                yield row
+
+    @staticmethod
     async def query_ui_conversations(
         identity: AgentIdentity,
         query: str,
@@ -782,45 +863,32 @@ class SessionService:
         oldest_first: bool,
         limit: int,
         offset: int,
+        ref: str | None = None,
     ) -> ConversationPage:
-        """家候選先於內容讀取，全部查詢及切頁共用一個普通讀取交易。"""
+        """家候選先於內容讀取，全部查詢及切頁共用一個普通讀取交易。
+
+        ``ref``：只要這一則，沒走的分支也算；解開與比對都在工作執行緒做。
+        """
         try:
             _require_no_pending_restore()
-            passport = agent_service.identify_agent(identity.agent_id)
-            require_conversation_actor(identity, passport)
-            target, alias = _session_agent_candidates(identity)
+            require_conversation_actor(identity, agent_service.identify_agent(identity.agent_id))
             if not resource_manager.exists(get_db_path()):
                 return ConversationPage(0, [])
             async with get_async_db() as db:
                 await db.execute("BEGIN")
-                cursor = await db.execute(
-                    "SELECT id, agent_id, is_home, home_for_agent, session_scope_version "
-                    "FROM user_sessions WHERE is_home = 1 AND home_for_agent IN (?, ?)",
-                    (target, f"ToukaSoul{target}"),
-                )
-                homes = await cursor.fetchall()
-                if len(homes) > 1:
-                    raise_error(ErrorCode.SESSION_SCOPE_MISMATCH)
-                for home in homes:
-                    SessionService.require_scope(dict(home), identity)
-                cursor = await db.execute(
-                    "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, "
-                    "title, messages FROM user_sessions "
-                    "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2)",
-                    (target, alias),
-                )
-                messages = []
-                async for raw in cursor:
-                    row = dict(raw)
-                    if not is_searchable_session(row):
+                rows, beside, asked = [], [], (query, role, date_start, date_end)
+                talks = SessionService.searchable(db, identity, like_patterns(query))
+                async for talk in talks:
+                    if talk["messages"] is None:  # 存檔裡沒有這串字
                         continue
-                    SessionService.require_scope(row, identity)
-                    messages.extend(project_conversation(row))
-                page = conversation_page(
-                    messages, query, role, date_start, date_end, oldest_first, limit, offset
+                    found, near = await asyncio.to_thread(look_in, talk, *asked, ref)
+                    rows += found
+                    beside += near
+                page = await asyncio.to_thread(
+                    conversation_page, rows, *asked, oldest_first, limit, offset
                 )
                 await db.commit()
-                return page
+                return replace(page, beside=tuple(beside))
         except ConversationSearchError:
             raise
         except ToukaException as exc:
@@ -935,7 +1003,7 @@ class SessionService:
                     updated = row
                 continued = is_continue_prompt(updated["messages"], admission.user_parent_id)
                 # 「繼續」的提示不是人打的：一律不寫送出紀錄；沒有紀錄的一輪照舊記開過口
-                # （模型看到的是瀏覽器組的請求本文，伺服器不核對，ADR-0367）
+                # （模型看到的這一則的字是瀏覽器送的，伺服器不核對，ADR-0367）
                 plain = (
                     admission.model_copy(update={"typed": False, "edited_from": None})
                     if continued
@@ -1011,6 +1079,29 @@ class SessionService:
             return _persistence_unknown()
 
     @staticmethod
+    async def open_pulse_checkpoint(
+        session_id: str, user_id: str, reply_id: str, identity: AgentIdentity
+    ) -> str | None:
+        """心跳的一個脈衝開始跑：建一列、直接標成開始了（ADR-0364）；建不成回 None、照跑."""
+        base = PersistedStreamAdmission(
+            mode="persistent", revision="pulse", user_parent_id=user_id, assistant_node_id=reply_id
+        )
+        token: str | None = None
+
+        async def write(db: aiosqlite.Connection) -> None:
+            nonlocal token
+            await db.execute("BEGIN IMMEDIATE")
+            session = await _strict_session_row(db, session_id)
+            if session is not None:
+                me = identity.agent_id
+                token = await _open_turn_checkpoint(db, session, base, me, me)
+            if token is not None:
+                await turn_checkpoints_db.mark_began(db, session_id, reply_id, token)
+
+        await _checkpoint_write(write)
+        return token
+
+    @staticmethod
     async def mark_turn_began(session_id: str, node_id: str, token: str) -> None:
         """這一輪開始生成了（ADR-0364）；失敗只記 log."""
         await _checkpoint_write(
@@ -1034,11 +1125,6 @@ class SessionService:
         await _checkpoint_write(
             lambda db: turn_checkpoints_db.discard(db, session_id, node_id, token)
         )
-
-    @staticmethod
-    def turn_checkpoint_after_write(session_id: str, node_id: str, token: str) -> AfterWrite:
-        """存這一輪的同一個交易裡刪存檔點（``conditional_save_session(after_write=...)``）."""
-        return turn_checkpoints_db.discard_with(session_id, node_id, token)
 
     @staticmethod
     async def turn_checkpoints() -> list[CheckpointRow]:
@@ -1210,6 +1296,7 @@ class SessionService:
                     updated["owner_user_id"] = owner_user_id
                 await _write_session_row(db, updated)
                 await turn_records_db.follow_save(db, row, updated, by_hand=ui)
+                await turn_checkpoints_db.follow_save(db, updated)
                 if row is not None and updated["agent_id"] != row["agent_id"]:
                     # 同一個靈魂時字串不會變
                     await _move_report_mark(db, updated, updated["messages"].get("currentId"))
@@ -1241,36 +1328,46 @@ class SessionService:
         session_id: str,
         expected_revision: str,
         identity: AgentIdentity,
+        *,
+        erase_copy: Callable[[], Awaitable[None]] | None = None,
+        after_delete: Callable[[aiosqlite.Connection], Awaitable[None]] | None = None,
     ) -> SaveResult:
-        """刪除也持同一把鎖；已缺席不能冒充刪除成功，home 保護保持。"""
+        """刪除也持同一把鎖；已缺席不能冒充刪除成功，home 保護保持。
+
+        ``erase_copy``：刪靈魂那份（``soul_copies``；呼叫端拿著 ``trim_lock``）。確定對話刪得掉才叫
+        它，它丟例外對話就不刪；叫完再檢查一次才刪對話。``after_delete`` 在刪對話的同一個交易裡叫。
+        """
         try:
-            async with _get_session_lock(session_id), get_async_db() as db:
-                await db.execute("BEGIN IMMEDIATE")
-                row = await _strict_session_row(db, session_id)
-                if row is None:
-                    return _persistence_rejected(ErrorCode.SESSION_NOT_FOUND)
-                if not expected_revision or expected_revision != _session_revision(
-                    session_id, row, identity
-                ):
-                    return _persistence_rejected()
-                if row["is_home"]:
-                    return _persistence_rejected(ErrorCode.AUTH_PERMISSION_DENIED)
-                if await home_transitions.blocks_delete(db, session_id):  # ADR-0306
-                    return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
-                await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
-                await turn_records_db.forget_session(db, session_id)
-                await home_transitions.forget_session(db, session_id)  # ADR-0306
-                # 保守先撤銷舊 generation；即使 commit outcome unknown 也不可重播旧 token。
-                _persistence_generations[session_id] = (
-                    _persistence_generations.get(session_id, 0) + 1
-                )
-                await db.commit()
-                return SavedResult(
-                    status="saved",
-                    representation="full",
-                    revision=_session_revision(session_id, None, identity),
-                )
-        except Exception:
+            async with _get_session_lock(session_id):
+                if erase_copy is not None:
+                    async with get_async_db() as db:
+                        refused = await _delete_refused(db, session_id, expected_revision, identity)
+                    if refused is not None:
+                        return refused
+                    await erase_copy()
+                async with get_async_db() as db:
+                    await db.execute("BEGIN IMMEDIATE")
+                    refused = await _delete_refused(db, session_id, expected_revision, identity)
+                    if refused is not None:
+                        return refused
+                    await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
+                    await turn_records_db.forget_session(db, session_id)
+                    await home_transitions.forget_session(db, session_id)  # ADR-0306
+                    if after_delete is not None:
+                        await after_delete(db)
+                    # 保守先撤銷舊 generation；即使 commit outcome unknown 也不可重播旧 token。
+                    _persistence_generations[session_id] = (
+                        _persistence_generations.get(session_id, 0) + 1
+                    )
+                    await db.commit()
+                    return SavedResult(
+                        status="saved",
+                        representation="full",
+                        revision=_session_revision(session_id, None, identity),
+                    )
+        except Exception as exc:  # 只記種類：讀壞的對話時，例外的字裡有對話內容
+            name = type(exc).__name__
+            logger.warning("Delete of %s could not be confirmed (%s)", session_id, name)
             return _persistence_unknown()
 
     @staticmethod

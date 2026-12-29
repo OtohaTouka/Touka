@@ -60,6 +60,8 @@ _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
 _WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
 # 檔案工具看得到可以跑程式的資料夾，只能看（ADR-0353 決定 6 的修訂）
 _LOOKING_HELPER_VERSION: Final = (0, 19, 0)
+# 每個資料夾能不能上網各自分開的第一版（ADR-0383）
+_NETWORK_HELPER_VERSION: Final = (0, 19, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
@@ -117,6 +119,12 @@ def helper_sets_workspaces(version: str | None) -> bool:
 def helper_shows_program_folders(version: str | None) -> bool:
     """這一版小幫手的檔案工具看不看得到可以跑程式的資料夾；離線、看不懂的版本都當成看不到。"""
     return version is not None and _at_least(version, _LOOKING_HELPER_VERSION)
+
+
+def helper_is_always_online(version: str | None) -> bool:
+    """這一版還沒有「能不能上網」的設定，裡面的程式一律可以；離線、看不懂的版本不算."""
+    known = version is not None and _HELPER_VERSION.fullmatch(version) is not None
+    return known and not _at_least(version, _NETWORK_HELPER_VERSION)
 
 
 def _at_least(version: str, wanted: tuple[int, ...]) -> bool:
@@ -396,7 +404,7 @@ class LocalNetworkReport(_Strict):
 
 
 class LocalFolderSeen(LocalFolderEntry):
-    """開放名單的一筆，加上能不能上網。``None``：小幫手沒說，當成可以上網，但不說成確定。"""
+    """開放名單的一筆，加上能不能上網。``None``：小幫手沒說；審查員當成可以上網，別處都說不確定。"""
 
     network: bool | None = None
 

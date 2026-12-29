@@ -27,4 +27,4 @@
 - 靈魂搜尋技能的整個子資料夾時，看得到裡面的隱藏檔。技能裡不要寫金鑰。
 - 只有指令在執行器裡跑、你在網頁這一頭的時候才算。專案在你的電腦上、沒人在場、無痕、VS Code 都照舊。
 
-參考：[ADR-0388](../../architecture/adr/0388-read-skill-files-without-approval.md)
+參考：[ADR-0394](../../architecture/adr/0394-read-skill-files-without-approval.md)

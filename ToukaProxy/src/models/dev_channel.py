@@ -136,6 +136,7 @@ class ActiveWork(_Strict):
     processes: int
     pending_approvals: int
     maintenance: int
+    waiting: int
     total: int
 
 

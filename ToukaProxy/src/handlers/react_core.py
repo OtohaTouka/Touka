@@ -55,6 +55,7 @@ from src.services.interjection_queue import (
 )
 from src.services.models.context_window_registry import get_context_window
 from src.services.models.model_rules import rules_for
+from src.services.parent_turn import CUT_FOR_PERSON, YIELDS_TO_PERSON, should_stop
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import forget_shown_rules
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, rhythm_service
@@ -87,6 +88,7 @@ from src.utils.progress_events import (
 )
 from src.utils.sse import sse_line
 from src.utils.time_utils import get_current_epoch
+from src.utils.token_estimator import split_images
 from src.utils.tool_events import ToolCallEvent, stamp_finished_at
 from src.utils.tool_usage import ToolUsage, executed_tools, record_tool_usage
 from src.utils.turn_notices import (
@@ -101,6 +103,7 @@ from src.utils.turn_notices import (
     NOTICE_INTERRUPTED,
     NOTICE_MEMORY_HALLUCINATION,
     NOTICE_OUTPUT_TRUNCATED,
+    NOTICE_PERSON_FIRST,
     NOTICE_PRESENCE_LAPSED,
     NOTICE_PRESENCE_RESTORED,
     NOTICE_PRESENCE_ROUNDS_EXHAUSTED,
@@ -124,7 +127,7 @@ from .adapters.base import (  # noqa: TC001
     Turn,
     interjection_text,
 )
-from .adapters.usage import PartialUsage, estimate_unreported, input_reported
+from .adapters.usage import PartialUsage, estimate_unreported, input_reported, sent_request
 from .interjections import InterjectionRound
 
 logger = logging.getLogger(__name__)
@@ -142,6 +145,7 @@ _FINISH_REASONS = {"max_tokens": "length", "safety": "content_filter", "refusal"
 _SAFETY_NOTICE = "⚠️ 回應被廠商的安全過濾擋下。"
 _REFUSAL_NOTICE = "⚠️ 模型拒絕回答。"
 _INTERRUPTED_NOTICE = "⏹️ 已由使用者中斷。"
+_PERSON_FIRST_NOTICE = "⏸️ 先回這裡的訊息，剩下的之後再做。"
 # 「在場」降級與恢復（ADR-0366）：給擴充顯示的那一行，網頁照種類翻譯
 _PRESENCE_NOTICES = {
     NOTICE_PRESENCE_LAPSED: "⏸️ 改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）。",
@@ -463,12 +467,12 @@ async def _single(awaitable: Any) -> AsyncGenerator[Any]:
 
 
 async def _await_summary(space: _Room, job: Any, found: list[Any]) -> AsyncGenerator[str]:
-    """等摘要；每收到一次心跳看一下有沒有按停止，按了就收掉（``found`` 空著）."""
+    """等摘要；每收到一次心跳看一下該不該停，該停就收掉（``found`` 空著）."""
     async with aclosing(pump_send_round(_single(job))) as items:
         async for item in items:
             if not isinstance(item, str):
                 found.append(item)
-            elif request_stopped(space.context):
+            elif should_stop(space.context):
                 return
             else:
                 yield item
@@ -620,9 +624,16 @@ async def _guard_notice_lines(
 
 
 async def _stopped_lines(context: dict[str, Any], unsent: list[str]) -> AsyncGenerator[str]:
-    """使用者按停：先回還沒送達的插話；UI 對話收流（拋 UiGenerationStopped），其他回中斷小提示."""
+    """使用者按停：先回還沒送達的插話；UI 對話收流（拋 UiGenerationStopped），其他回中斷小提示.
+
+    心跳沒有被按停止就是讓人先（ADR-0393）：做到的不標成停止，記下這個脈衝沒做完。
+    """
     for _line in unsent:
         yield _line
+    if context.get(YIELDS_TO_PERSON) is not None and not request_stopped(context):
+        context[CUT_FOR_PERSON] = True
+        yield sse_line(turn_notice_event(NOTICE_PERSON_FIRST, _PERSON_FIRST_NOTICE))
+        return
     if context.get("ui_authorized") is True:
         raise UiGenerationStopped("cancelled")
     yield sse_line(turn_notice_event(NOTICE_INTERRUPTED, _INTERRUPTED_NOTICE))
@@ -1019,7 +1030,7 @@ async def _send_step(
     context, tries = space.context, _Tries()
 
     def ended() -> bool:
-        return (request_stopped(context) or (urgent is not None and urgent.is_set())
+        return (should_stop(context) or (urgent is not None and urgent.is_set())
                 or turn_spend(context).reached())
 
     while True:
@@ -1057,7 +1068,7 @@ async def _send_step(
             async for _beat in beats:
                 yield _beat
         # 等完先看使用者有沒有按停（R-3b ② L2）：按了就交給迴圈開頭的硬中斷處理
-        if request_stopped(context):
+        if should_stop(context):
             sent.stopped = True
             return
 
@@ -1131,7 +1142,8 @@ async def run_react_loop(  # noqa: PLR0915
     provider = adapter.resolve_provider_label(state)
     usage_model = adapter.telemetry_model(state, request)
     run_usage = _RunUsage(model=usage_model, spend=turn_spend(context))
-    sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images)
+    _, carried = split_images(sent_request(state))
+    sent_images = SentImages(visible=rules_for(usage_model).sees_tool_images, carried=carried)
     room = ContextRoom(window=get_context_window(usage_model))  # 一輪內清舊工具結果（ADR-0368）
     space = _Room(adapter, state, room, sent_images, context, identity, request, usage_model)
     cont = _Continuation()
@@ -1255,7 +1267,7 @@ async def run_react_loop(  # noqa: PLR0915
         while True:
             # 硬中斷：使用者按停 → 在呼叫 LLM 前就停（**刻意不發遙測**，凍結語意）
             # 不只看旗標：同一段對話的下一則訊息會清掉它，心跳照樣要認得自己被停止過
-            if request_stopped(context):
+            if should_stop(context):
                 async for _line in _stopped_lines(context, interjection_finish()):
                     yield _line
                 yield "data: [DONE]\n\n"
@@ -1348,7 +1360,8 @@ async def run_react_loop(  # noqa: PLR0915
                 yield yield_delta(_text_part)
 
             # 中斷：使用者按停 → 不再執行工具、不再續呼下一輪（發遙測收尾）
-            if request_stopped(context):
+            # 讓人先只在還有工具要跑時才算：已經寫完的是做完，不是做到一半
+            if should_stop(context, more=bool(turn.tool_calls) and not wrapping_up):
                 async for _line in _stopped_lines(context, interjection_finish()):
                     yield _line
                 final_raw = raw

@@ -47,7 +47,6 @@ from src.tools import mission_tools as mt
 from src.tools.contracts import (
     MAX_AWAIT_SECONDS,
     MISSION_ACTION_CONTRACTS,
-    SUBAGENT_TIMEOUT_SECONDS,
     validate_native_arguments,
 )
 from src.tools.mission_tools import (
@@ -596,8 +595,8 @@ def _wait(**extra: Any) -> tuple[Any, Any]:
 
 
 @pytest.mark.parametrize("seconds", [0, 300, 1200, 1200.0])
-def test_waiting_for_a_result_accepts_up_to_twice_the_subagent_limit(seconds: float) -> None:
-    assert MAX_AWAIT_SECONDS == 2 * SUBAGENT_TIMEOUT_SECONDS == 1200
+def test_waiting_for_a_result_accepts_up_to_twenty_minutes(seconds: float) -> None:
+    assert MAX_AWAIT_SECONDS == 1200
     arguments, error = _wait(timeout=seconds)
     assert error is None and arguments["timeout"] == seconds
     assert _wait()[0].get("timeout", 300.0) == 300.0  # 預設不變

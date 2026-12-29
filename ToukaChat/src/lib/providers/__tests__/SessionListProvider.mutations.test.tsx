@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { fetchTouka } from '@/lib/connections';
 import { errorMsg } from '@/lib/error_handler';
-import type { Session } from '@/lib/types';
+import type { DeleteOutcome, Session } from '@/lib/types';
 import { SessionListProvider, useSessionList } from '../SessionListProvider';
 
 vi.mock('@/lib/connections', () => ({
@@ -142,7 +142,7 @@ describe('舊家交接完成前不能刪（ADR-0306）', () => {
     const { result } = await mounted();
     fetchMock.mockResolvedValueOnce(snapshot())
       .mockResolvedValueOnce(response(409, { detail: { code: 'SESSION_OLD_HOME_NOT_DELETABLE' } }));
-    let deleted: boolean | undefined;
+    let deleted: DeleteOutcome | undefined;
     await act(async () => { deleted = await result.current.deleteSession('a'); });
     expect(deleted).toBe(false);
     expect(result.current.sessions.map(item => item.id)).toContain('a');

@@ -54,12 +54,12 @@ ENV PATH="/app/.venv/bin:$PATH"
 # 改這一層不會讓 venv 那層的快取失效。
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
-# ADR-0386：代理人指令要用的程式：畫圖（cairo、fc-match、中文字型）、拆影片、編譯。X11 那五個給 3D 用，
-# 名單待 Blender 小試驗確認。另成一層：改這一層不動 venv 與上一層。
+# ADR-0388：代理人指令要用的程式：畫圖（cairo、fc-match、中文字型）、拆影片、編譯。最後一行給 3D 用：
+# 少一個 Blender 就打不開（真的跑過）。另成一層：改這一層不動 venv 與上一層。
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libcairo2 fontconfig fonts-noto-cjk ffmpeg gcc g++ make libc6-dev \
-    libx11-6 libxrender1 libxfixes3 libxi6 libxkbcommon0 && rm -rf /var/lib/apt/lists/*
-# 代理人自己裝的套件也等上架滿 3 天（ADR-0386；是預設，不是鎖：專案自己的設定優先）。寫成檔案，因為
+    libx11-6 libxrender1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6 libgl1 && rm -rf /var/lib/apt/lists/*
+# 代理人自己裝的套件也等上架滿 3 天（ADR-0388；是預設，不是鎖：專案自己的設定優先）。寫成檔案，因為
 # 交給指令的環境變數會濾掉這些名稱；npm 用它的內建設定檔，全域檔會跟著 prefix 搬家。
 # 要在上面的 uv sync 之後：映像自己的依賴照 pyproject.toml 與 uv.lock。
 RUN mkdir -p /etc/uv && printf 'exclude-newer = "3 days"\n' > /etc/uv/uv.toml && \

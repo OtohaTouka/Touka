@@ -1,7 +1,7 @@
 """activate_skill 工具測試 (ADR-0066 Phase 3，Pull 模式).
 
 驗證 Agent 呼叫 activate_skill 後，技能寫入 session.active_skills，同一輪就拿到說明、位置與附檔
-清單（ADR-0387）；含技能存在性檢查、RBAC、去重。仿 connect_mcp_server 範式。
+清單（ADR-0389）；含技能存在性檢查、RBAC、去重。仿 connect_mcp_server 範式。
 """
 
 from __future__ import annotations
@@ -245,7 +245,7 @@ async def test_a_switch_that_makes_no_sense_is_refused(monkeypatch, action, targ
     assert (await system.agent_control(action, _IDENTITY, target_model=target)).startswith("Error")
 
 
-# ── 開了就能用：同一輪拿到說明、位置與附檔清單（ADR-0387）──────────────────────
+# ── 開了就能用：同一輪拿到說明、位置與附檔清單（ADR-0389）──────────────────────
 
 BOB = AgentIdentity.for_role("TestAgent", "Owner", is_human=False)
 HOW = "Use references/a.md first, then run the script."
@@ -306,7 +306,7 @@ async def test_the_same_turn_gets_the_instructions_the_place_and_the_files(skill
 
 
 async def test_a_skill_opened_in_this_turn_can_be_read_at_once(skills, talk):
-    """告訴靈魂位置的當下就記下來，讀那裡的檔不送審（ADR-0388）；換成摘要之後還算."""
+    """告訴靈魂位置的當下就記下來，讀那裡的檔不送審（ADR-0394）；換成摘要之後還算."""
     ctx = _turn(in_prompt=["two"])
     for name in ("one", "two", "sys", "mcp"):  # 沒有附檔的、系統技能（``mcp`` 只有隱藏的設定檔）
         await _open(name, ctx)
@@ -321,7 +321,7 @@ async def test_a_skill_opened_in_this_turn_can_be_read_at_once(skills, talk):
 
 
 async def test_two_skills_opened_in_a_row_can_both_be_read(skills, talk):
-    """後開的不蓋掉先開的（ADR-0388）."""
+    """後開的不蓋掉先開的（ADR-0394）."""
     resource_manager.write_file_text(skills / "two" / "a.md", "A")
     ctx = _turn()
     for name in ("drawing", "two"):
@@ -332,7 +332,7 @@ async def test_two_skills_opened_in_a_row_can_both_be_read(skills, talk):
 
 @pytest.mark.parametrize(("place", "recorded"), [("executor", True), ("nowhere", False)])
 async def test_a_skill_it_is_sent_back_to_can_be_read_too(skills, talk, place, recorded):
-    """說明太長、叫它回去讀 ``SKILL.md`` 時也說了位置：沒有附檔的這時也算（ADR-0388）."""
+    """說明太長、叫它回去讀 ``SKILL.md`` 時也說了位置：沒有附檔的這時也算（ADR-0394）."""
     text = "---\nname: one\ndescription: d\n---\n" + "x" * 60_000
     resource_manager.write_file_text(skills / "one" / "SKILL.md", text)
     ctx = _turn(place=place)

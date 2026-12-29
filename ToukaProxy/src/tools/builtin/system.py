@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 # --- 模組路徑常量 (SSOT) ---
 # 這些檔名將傳送至 config_utils 處理
 MARKET_FILENAME = "skill_market.json"
-_ACTIVATE_TRIES = 5  # 開技能時撞到別人先存，最多存幾次（ADR-0387）
+_ACTIVATE_TRIES = 5  # 開技能時撞到別人先存，最多存幾次（ADR-0389）
 _VERSION_MOVED = ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
 # 一則回覆開好幾個技能時，同一段對話的排隊存；沒有人用的鎖自己消失
 _opening: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
@@ -446,7 +446,7 @@ async def activate_skill(
 
     Pull 模式 (ADR-0066 Phase 3)：Agent 讀 <skill_registry> 清單後，自主呼叫本
     工具啟用所需技能。啟用狀態寫入 session.active_skills，之後的回合由 SkillLayer 注入；
-    這一輪的由回傳值給 (ADR-0387)。
+    這一輪的由回傳值給 (ADR-0389)。
 
     Args:
         skill_id (str): 目標技能 ID（需參考 <skill_registry> 清單）.

@@ -444,7 +444,7 @@ BYPASSES = [
 ]
 
 
-_OPEN_SKILL = ("/srv/skills/drawing",)  # 這段對話開著的技能（ADR-0388）
+_OPEN_SKILL = ("/srv/skills/drawing",)  # 這段對話開著的技能（ADR-0394）
 
 
 @pytest.mark.parametrize("folders", [(), _OPEN_SKILL], ids=["no-skill", "open-skill"])

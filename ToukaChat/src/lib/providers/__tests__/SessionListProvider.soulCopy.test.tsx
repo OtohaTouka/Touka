@@ -1,0 +1,175 @@
+/**
+ * 靈魂那裡有沒有第二份、連它一起刪：問不出來不能當成沒有；沒刪成時對話還在清單。
+ */
+import React from 'react';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+import { fetchTouka } from '@/lib/connections';
+import { ERRORS, type ErrorCode } from '@/lib/error_codes';
+import type { Session, SoulCopyView } from '@/lib/types';
+import { SessionListProvider, useSessionList } from '../SessionListProvider';
+
+vi.mock('@/lib/connections', () => ({
+  getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn(),
+  captureRequestScope: () => ({ proxyOrigin: 'http://x', authenticatedPrincipalId: 'a', authEpoch: 1 }),
+  isRequestScopeCurrent: () => true, subscribeCredentialScope: () => () => {},
+}));
+vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
+
+const fetchMock = vi.mocked(fetchTouka);
+const session = (id: string, extra: Partial<Session> = {}): Session => ({
+  id, title: id, messages: { messages: {}, currentId: null }, updatedAt: 1,
+  is_home: false, home_for_agent: null, agent_id: null, project_id: null,
+  auth_level: 'Manual', active_skills: [], active_mcp_servers: [], context_summary: null, ...extra,
+});
+const reply = (status: number, body: unknown): Response =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const refused = (code: ErrorCode) => reply(ERRORS[code].status, { detail: { code } });
+const wrapper = ({ children }: { children: React.ReactNode }) => <SessionListProvider>{children}</SessionListProvider>;
+const COPY: SoulCopyView = { kind: 'split', messages: 128, may_delete: true, merged: false, others_wrote: true, import_file: false };
+const said = () => vi.mocked(toast.error).mock.calls.map(([text]) => text);
+
+async function mount(extra: Partial<Session> = {}) {
+  fetchMock.mockResolvedValue(reply(200, [session('a/1')]));
+  const { result } = renderHook(() => useSessionList(), { wrapper });
+  await waitFor(() => expect(result.current.sessions).toHaveLength(1));
+  if (extra.incognito) act(() => result.current.setSessions([session('a/1', extra)]));
+  fetchMock.mockReset();
+  return result;
+}
+
+async function ask(answer?: Response | Error, extra?: Partial<Session>): Promise<SoulCopyView | null> {
+  const result = await mount(extra);
+  if (answer instanceof Error) fetchMock.mockRejectedValue(answer);
+  else if (answer) fetchMock.mockResolvedValue(answer);
+  let found!: SoulCopyView | null;
+  await act(async () => { found = await result.current.findSoulCopy('a/1'); });
+  return found;
+}
+
+/** 存檔照常讀得到，刪除回 `answer`。 */
+async function remove(answer: Response | Error, soulToo?: boolean) {
+  const result = await mount();
+  fetchMock.mockImplementation(async (_origin, _path, options) => {
+    if (options?.method === 'DELETE') { if (answer instanceof Error) throw answer; return answer; }
+    return reply(200, { exists: true, revision: 'r1', session: { ...session('a/1'), last_activity_at: 1 } });
+  });
+  let deleted: unknown;
+  await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+  const path = fetchMock.mock.calls.find(([, , options]) => options?.method === 'DELETE')?.[1];
+  return { deleted, path, left: result.current.sessions.map(item => item.id) };
+}
+
+describe('findSoulCopy', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('照伺服器說的回', async () => {
+    expect(await ask(reply(200, COPY))).toEqual(COPY);
+    expect(fetchMock.mock.calls.map(([, path]) => path)).toEqual(['/v1/ui/sessions/a%2F1/soul-copy']);
+  });
+
+  it.each([reply(500, {}), reply(429, {}), reply(200, 'not json at all'.length), new Error('offline')])(
+    '問不出來就是不知道，不能當成沒有', async answer => {
+      const found = await ask(answer);
+      expect(found).toMatchObject({ kind: 'unknown', may_delete: false });
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+  it.each([
+    ['SESSION_OLD_HOME_NOT_DELETABLE', '以前的家要等交接完成才能刪除'],
+    ['AUTH_PERMISSION_DENIED', '沒有存取此資源的權限'],
+  ] as const)('伺服器說不能刪（%s）：當場說原因，不當成沒有', async (code, why) => {
+    expect(await ask(refused(code))).toBeNull();
+    expect(said()).toEqual([expect.stringContaining(why)]);
+  });
+
+  it('一直不回：等一段時間就說查不出來', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort());
+    const result = await mount();
+    fetchMock.mockImplementation((_origin, _path, options) => options?.signal?.aborted
+      ? Promise.reject(new DOMException('timed out', 'TimeoutError')) : new Promise(() => {}));
+    let found: SoulCopyView | null = null;
+    await act(async () => { found = await Promise.race([result.current.findSoulCopy('a/1'), new Promise<null>(done => setTimeout(() => done(null), 200))]); });
+    expect(found).toMatchObject({ kind: 'unknown' });
+    expect(timeout.mock.calls[0][0]).toBeGreaterThanOrEqual(5_000);
+    timeout.mockRestore();
+  });
+
+  it('無痕對話沒有存過，不問', async () => {
+    expect(await ask(undefined, { incognito: true })).toMatchObject({ kind: 'none' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleteSession：靈魂那份也刪', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const gone = () => reply(200, { status: 'success', session_id: 'a/1' });
+
+  it('選了才帶上，刪掉就從清單拿掉', async () => {
+    expect(await remove(gone(), true)).toEqual({ deleted: true, path: '/v1/ui/sessions/a/1?with_soul_copy=true', left: [] });
+  });
+
+  it.each([undefined, false])('沒選（%s）就和以前送的一樣', async soulToo => {
+    expect(await remove(gone(), soulToo)).toEqual({ deleted: true, path: '/v1/ui/sessions/a/1', left: [] });
+  });
+
+  it('正在整理：對話還在，說等一下', async () => {
+    const { deleted, left } = await remove(refused('SESSION_TURN_RUNNING'), true);
+    expect({ deleted, left }).toEqual({ deleted: false, left: ['a/1'] });
+    expect(said()).toEqual(['正在整理這段對話，請等一下再刪。']);
+  });
+
+  it('對話已經在別處刪掉了：從清單拿掉，也說靈魂那份沒有刪', async () => {
+    const { deleted, left } = await remove(refused('SESSION_NOT_FOUND'), true);
+    expect({ deleted, left }).toEqual({ deleted: true, left: [] });
+    expect(said()).toEqual(['這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。']);
+  });
+
+  it.each([
+    [true, true, ['這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。']],
+    [false, true, []], // 「只刪我這邊的」、「從清單拿掉」：已經是他要的樣子
+    [undefined, false, []], // 選單裡的，和以前一樣
+  ])('視窗開著時清單先少了這段（選了 %s）：不說沒刪成、不叫人再按一次', async (soulToo, outcome, words) => {
+    const result = await mount();
+    act(() => result.current.setSessions([]));
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe(outcome);
+    expect(said()).toEqual(words);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [refused('AUTH_PERMISSION_DENIED'), true, false],
+    [refused('SESSION_SAVE_FAILED'), undefined, false],
+    [refused('SESSION_SAVE_FAILED'), true, 'half'],
+    [new Error('offline'), true, 'half'],
+    [new Error('offline'), undefined, false],
+  ])('其他沒刪成的：對話還在；選了一起刪又不知道停在哪，另外說', async (answer, soulToo, outcome) => {
+    const { deleted, left } = await remove(answer, soulToo);
+    expect({ deleted, left }).toEqual({ deleted: outcome, left: ['a/1'] });
+    expect(said()).toHaveLength(1);
+  });
+
+  it('正在回覆：不送出，說等一下', async () => {
+    const result = await mount();
+    act(() => { result.current.beginProducer('a/1'); });
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
+    expect(deleted).toBe(false);
+    expect(fetchMock.mock.calls.filter(([, , options]) => options?.method === 'DELETE')).toEqual([]);
+    expect(said()).toEqual(['這段對話正在回覆，或剛講完還在存。等幾秒再按一次。']);
+  });
+
+  it('這一頁的內容還沒存好、已經停住：說為什麼按了沒有用', async () => {
+    const result = await mount();
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await act(async () => { await result.current.deleteSession('a/1', true); }); // 讀不到存檔，停住
+    vi.mocked(toast.error).mockClear();
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
+    expect(deleted).toBe(false);
+    expect(said()).toEqual(['這一頁的內容還沒存好，先把它存好（或換成存檔的版本）才能刪。']);
+  });
+});

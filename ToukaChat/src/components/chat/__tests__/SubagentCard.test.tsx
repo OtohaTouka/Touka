@@ -9,8 +9,8 @@ vi.mock('../SubagentSteps', () => ({
   SubagentSteps: (props: object) => <div data-testid="steps">{JSON.stringify(props)}</div>,
 }));
 
-const running = (callId: string, sessionId = 's1'): RunningSubagentActivity => ({
-  call_id: callId, session_id: sessionId, label: 'subagent', goal_preview: null, started_at: 1,
+const running = (callId: string, sessionId = 's1', waiting = false): RunningSubagentActivity => ({
+  call_id: callId, session_id: sessionId, label: 'subagent', goal_preview: null, started_at: 1, waiting,
 });
 
 const background = (id: string, goal: string): ToolStep => ({
@@ -39,6 +39,32 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     expect(within(first).getByText('subagent')).toBeInTheDocument();
     expect(within(first).getByText('背景執行，之後讀結果')).toBeInTheDocument();
     expect(screen.queryByText(/secret-token/)).not.toBeInTheDocument();
+  });
+
+  it('還沒輪到的寫「排隊中」、不寫「還在跑」；輪到之前步驟先收著，但一直讀（ADR-0391）', () => {
+    const view = (waiting: boolean) => (
+      <SubagentSessionContext.Provider value="s1">
+        <RunningSubagentsContext.Provider value={[running('call_1', 's1', waiting)]}>
+          <ToolStepTracker steps={[background('call_1', '看 a.py')]} />
+        </RunningSubagentsContext.Provider>
+      </SubagentSessionContext.Provider>
+    );
+    const { rerender } = render(view(true));
+    const steps = () => JSON.parse(screen.getByTestId('steps').textContent ?? '');
+    expect(screen.getByText('排隊中')).toBeInTheDocument();
+    expect(screen.queryByText('還在跑')).not.toBeInTheDocument();
+    expect(steps()).toMatchObject({ running: false, dispatching: true });
+    rerender(view(false));
+    expect(screen.getByText('還在跑')).toBeInTheDocument();
+    expect(screen.queryByText('排隊中')).not.toBeInTheDocument();
+    expect(steps()).toMatchObject({ running: true, dispatching: false });
+  });
+
+  it('舊後端的清單沒有 waiting：當成在跑，不寫排隊中', () => {
+    const { waiting: _missing, ...old } = running('call_1');
+    renderWith([background('call_1', '看 a.py')], [old as RunningSubagentActivity]);
+    expect(screen.getByText('還在跑')).toBeInTheDocument();
+    expect(screen.queryByText('排隊中')).not.toBeInTheDocument();
   });
 
   it('目標只顯示前 80 個字；有代號就寫代號', () => {

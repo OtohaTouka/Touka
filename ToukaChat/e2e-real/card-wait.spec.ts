@@ -103,7 +103,7 @@ test("少按卡：全部關掉存檔，重新開頁還是關、其他設定不�
 test("少按卡：說明寫到開著的技能附的檔，淺色、深色、手機寬都看得完整", async ({ page }, info) => {
   await loginInBrowser(page);
   await relaxationSwitches(page);
-  const help = page.getByText("讀開著的技能附的檔也一樣"); // ADR-0388：和「只看不改」同一個開關
+  const help = page.getByText("讀開著的技能附的檔也一樣"); // ADR-0394：和「只看不改」同一個開關
   await expect(help).toHaveCount(1);
   for (const theme of ["light", "dark"]) {
     await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);

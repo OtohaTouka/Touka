@@ -23,4 +23,4 @@
 - 開技能拿到的說明，看得到這段對話的人都看得到。技能裡不要寫金鑰。
 - 一個技能最多列 50 個檔，其他的只說還有幾個。
 
-參考：[ADR-0387](../../architecture/adr/0387-skill-files-and-scripts.md)
+參考：[ADR-0389](../../architecture/adr/0389-skill-files-and-scripts.md)

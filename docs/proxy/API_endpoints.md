@@ -44,6 +44,7 @@
 - `GET /ui/projects/{project_id}/files` - 取得專案檔案樹 (支援 4 層遞迴)
 - `GET /ui/effort-levels?model=` - 模型收哪些思考強度（聊天輸入框的選單）
 - `GET /ui/projects/{project_id}/file-text?path=` - 一個文字檔的全文（輸入框的 `@檔案`，最多 64 KB）
+- `GET /ui/projects/{project_id}/image?path=&since=` - 給人看的一張圖（回覆與檔案清單，最多 20 MB）；`since` 還是現在的版本回 204
 
 ### 系統設定 (UI Settings) ⭐
 - `GET /ui/settings/workspace` - 獲取主機工作區路徑設定；`project_space` 是登記專用空間的專案時要寫的位置（沒有專用空間時是 null）

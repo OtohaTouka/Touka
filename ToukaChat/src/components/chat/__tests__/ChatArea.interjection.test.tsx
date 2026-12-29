@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...await importOriginal<typeof import('react-i18next')>(),
@@ -140,6 +140,13 @@ describe('ChatArea × 插話輸入框', () => {
     chat.state = { ...chat.state, isSending: false };
     rerender();
     expect(chat.handleSend).toHaveBeenCalledWith('補充', 'a1');
+  });
+
+  it('輸入框開著的是哪一段，佇列知道；關掉（切去別的畫面）就沒有', () => {
+    renderChatArea();
+    expect(useInterjectionStore.getState().composing).toBe('s1');
+    cleanup();
+    expect(useInterjectionStore.getState().composing).toBeNull();
   });
 
   it('停止鈕經 composer：回合結束時未送達的放回輸入框、不自動送出', () => {

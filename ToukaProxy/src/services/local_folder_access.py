@@ -13,7 +13,11 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.local_bridge import LocalJobResult, helper_shows_program_folders
+from src.models.local_bridge import (
+    LocalJobResult,
+    helper_is_always_online,
+    helper_shows_program_folders,
+)
 from src.services import tool_errors
 from src.services.authorization_gateway import souls_of_others
 from src.services.local_bridge import CODE_FOLDER_UNCLEAR, get_local_bridge
@@ -250,9 +254,21 @@ async def folders_ready(asker: Asker, names: Collection[str] = ()) -> Mine | Non
     return await ask_again(lambda: folders_for(asker), enough)
 
 
+def may_go_online(folder: LocalFolderSeen) -> bool | None:
+    """裡面的程式能不能上網（ADR-0383）；小幫手沒說是 ``None``，還沒有這個設定的一律可以."""
+    if folder.network is None and helper_is_always_online(get_local_bridge().helper_version):
+        return True
+    return folder.network
+
+
+def network_now(path: str) -> bool | None:
+    """這個位置現在能不能上網；沒說、讀不到是 ``None``."""
+    return next((may_go_online(one) for one in open_folders() or [] if one.path == path), None)
+
+
 def offline_now(path: str) -> bool:
-    """小幫手確定說這個資料夾裡的程式不能上網（ADR-0383）；沒說、讀不到都不算."""
-    return any(one.path == path and one.network is False for one in open_folders() or [])
+    """小幫手確定說不能上網；沒說、讀不到都不算."""
+    return network_now(path) is False
 
 
 def by_name(folders: Iterable[LocalFolderSeen], name: str) -> LocalFolderSeen | None:

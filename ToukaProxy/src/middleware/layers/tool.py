@@ -623,9 +623,9 @@ class ToolLayer(ProxyLayer):
                     attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
                 ),
             )
-        # 11f. 指令在執行器裡有哪些程式可用（ADR-0386；條件在方法裡）
+        # 11f. 指令在執行器裡有哪些程式可用（ADR-0388；條件在方法裡）
         self._inject_execution_environment(request, ctx, offered.native)
-        # 11g. 開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0387；條件在方法裡）
+        # 11g. 開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0389；條件在方法裡）
         await self._inject_skill_files(request, ctx, offered)
 
         # 12. --- 任務感知注入 (Mission Awareness) ---
@@ -728,12 +728,12 @@ class ToolLayer(ProxyLayer):
     def _inject_execution_environment(
         self, request: Any, ctx: Any, offered: frozenset[str]
     ) -> None:
-        """把 <execution_environment> 注入 system（ADR-0386）；這台的執行器能用才說。"""
+        """把 <execution_environment> 注入 system（ADR-0388）；這台的執行器能用才說。"""
         if command_place(ctx, offered) == "executor":
             self._inject_system_block(request, build_execution_environment())
 
     async def _inject_skill_files(self, request: Any, ctx: Any, offered: AdvertisedTools) -> None:
-        """把 <skill_files> 注入 system（ADR-0387），並開始這一輪的技能記錄。
+        """把 <skill_files> 注入 system（ADR-0389），並開始這一輪的技能記錄。
 
         ``ctx["active_skills"]`` 是 SkillLayer 查過存在與權限、說明也已經放進系統提示的；心跳不跑
         那一層，所以沒有。內建系統技能沒有附檔，不用去看。

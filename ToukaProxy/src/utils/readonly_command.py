@@ -16,7 +16,7 @@ r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專
 5. 沒加引號的 ``*``、``?`` 只有幾個程式可以有，展開後也不能以 ``-`` 開頭（第一個字元是普通字元，
    或前面有 ``--``）；沒加引號的 ``[`` 一律不算。
 6. 路徑不以 ``/`` 開頭、沒有 ``..`` 這一段、沒有磁碟代號；``cd`` 只收一個相對路徑。例外只有這段對話
-   開著的技能的資料夾底下（``_in_skill``，ADR-0388）：哪幾個由伺服器給，沒給就沒有例外。
+   開著的技能的資料夾底下（``_in_skill``，ADR-0394）：哪幾個由伺服器給，沒給就沒有例外。
 7. 底線（F1～F7）看的是原文，這裡再拿 bash 真的會看到的字看一次：去掉引號、接上 ``cd`` 過的資料夾、
    拆開黏在短旗標上的值（``_touches_floor``；總字數有上限）。讀內容的程式碰到隱藏檔、私鑰與帳密檔、放金鑰的
    資料夾，或萬用字元展開後可能是這些的也不算（``_needs_review``）；沒給路徑就當作讀現在的資料夾
@@ -59,7 +59,7 @@ READONLY_PROGRAMS: Final[frozenset[str]] = frozenset(
     | {"which", "diff", "file", "sort", "uniq", "cut", "tr", "cd"}
 )
 READONLY_COMMANDS: Final = "readonly_commands"  # 政策 environment 與設定檔的開關鍵
-SKILL_FOLDERS: Final = "skill_folders"  # 政策 environment 的鍵：開著的技能的資料夾（ADR-0388）
+SKILL_FOLDERS: Final = "skill_folders"  # 政策 environment 的鍵：開著的技能的資料夾（ADR-0394）
 READONLY_COMMAND_REASON: Final = "readonly_command"  # 稽核原因、metadata 鍵、統計碼共用
 
 _RAW_REJECT: Final = frozenset("$`<>(){}\\~#!\n\r")

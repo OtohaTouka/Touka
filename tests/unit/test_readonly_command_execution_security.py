@@ -638,7 +638,7 @@ async def test_an_approved_card_does_not_depend_on_presence(
     assert _ran(own_space) == [command]
 
 
-# --- 這段對話開著的技能附的檔（ADR-0388）--------------------------------------------------------
+# --- 這段對話開著的技能附的檔（ADR-0394）--------------------------------------------------------
 
 _SKILL = f"{MOUNTED[0]}/drawing"
 _READ_SKILL = f"cat {_SKILL}/references/a.md"

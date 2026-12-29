@@ -51,13 +51,16 @@ from src.models.session_persistence import (
     AbsentSessionSnapshot,
     BufferedStreamState,
     FailedResult,
+    MessagePatch,  # noqa: TC001 — SessionModel 的欄位型別，執行時要在
     PresentSessionSnapshot,
     SavedResult,
     SessionChanges,
+    SessionContentError,
     SessionDocument,
     SessionSaveResponse,
     SessionSnapshotResponse,  # noqa: TC001 — FastAPI resolves the return annotation at runtime.
     SessionStreamStateResponse,
+    SoulCopyView,
     UnknownResult,
 )
 from src.models.task_list import TaskListResponse
@@ -68,9 +71,11 @@ from src.services import (
     project_download,
     project_workspaces,
     recall_service,
+    soul_copies,
     soul_prelude_service,
 )
 from src.services.activity_registry import activity_registry
+from src.services.after_turn import after_turn
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import (
     can_access_session,
@@ -112,6 +117,7 @@ from src.utils.auth_mode import (  # noqa: TC001
 )
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
+from src.utils.message_patch import apply_patch
 from src.utils.review_grants_db import FOLDER_CHANGED, PROJECT_DELETED, revoke_project
 from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS, scope_for_write
 from src.utils.task_list_events import task_list_view
@@ -296,7 +302,8 @@ class SessionModel(BaseModel):
 
     id: str
     title: str
-    messages: dict[str, Any]
+    messages: dict[str, Any] | None = None
+    message_patch: MessagePatch | None = None  # 和 messages 剛好帶一個（ADR-0387）
     updatedAt: int
     is_home: bool | None = None
     home_for_agent: AgentIdentity | None = None  # Identity SSOT
@@ -314,12 +321,16 @@ class SessionModel(BaseModel):
     @model_validator(mode="after")
     def validate_changes(self) -> SessionModel:
         """將保存專屬型別檢查留在 request validation 邊界，避免原輸入進 error log。"""
+        if (self.messages is None) == (self.message_patch is None):
+            raise SessionContentError
         self.to_changes()
         return self
 
     def to_changes(self) -> SessionChanges:
         """家欄位只由 set_home 改動；auth_level 的 None 表示保留。"""
-        fields = self.model_fields_set - {"id", "revision", "is_home", "home_for_agent"}
+        fields = self.model_fields_set - {
+            "id", "revision", "is_home", "home_for_agent", "message_patch",
+        }
         if self.auth_level is None:
             fields.discard("auth_level")
         return SessionChanges(**{name: getattr(self, name) for name in fields})
@@ -505,6 +516,24 @@ async def set_home_session(
     }
 
 
+async def _patched(session: SessionModel, existing: dict[str, Any] | None) -> SessionModel:
+    """只送有變的：接到剛核對過版本的存檔上，之後和整棵送來的走同一條路（ADR-0387）.
+
+    對不上（還沒有這段對話、接法指到沒有的那則、有一則的格式不對）→ 422，網頁改送整棵。
+    """
+    if session.message_patch is None:
+        return session
+    try:
+        if existing is None:
+            raise SessionContentError
+        tree = await asyncio.to_thread(
+            apply_patch, existing["messages"], session.message_patch
+        )
+    except ValueError:
+        raise ToukaException(ErrorCode.VALIDATION_ERROR) from None
+    return session.model_copy(update={"messages": tree})
+
+
 @persistence_router.post("/{session_id}")
 async def save_session(
     session_id: str,
@@ -546,6 +575,7 @@ async def save_session(
                 error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id,
             ),
         )
+    session = await _patched(session, existing)
     # 指派防護只對「真 agent」執行（_is_registered_agent）：裸模型 id 是顯示標籤，
     # 一律放行——否則 normal 使用者的模型對話永遠 403（owner attribution 白做）。
     new_agent_id = session.agent_id.agent_id if session.agent_id else None
@@ -680,9 +710,10 @@ async def ensure_own_session(session_id: str, identity: AgentIdentity) -> None:
 
 
 async def _stop_permit(session_id: str, *, checked: bool = True) -> None:
-    """按停止也結束離開許可（ADR-0374）；沒查過權限的不做，做不到只記錄、不擋停止."""
+    """按停止也結束離開許可（ADR-0374）、取消在等的心跳（ADR-0393）；沒查過權限的不做，做不到只記錄."""
     if not checked:
         return
+    after_turn.discard(session_id, "stopped")
     try:
         await away_permits.end(session_id, "stopped")
     except Exception:
@@ -758,6 +789,7 @@ async def stop_session_tasks(
             killed = 0
             if session is not None:
                 rhythm_service.interrupt_session(session_id)
+                after_turn.discard(session_id, "stopped")
                 procs = process_registry.pop_session(session_id)
                 killed = await asyncio.to_thread(terminate_processes, procs, session_id)
                 await _stop_permit(session_id)
@@ -918,6 +950,7 @@ def _running_subagents(
                     label=entry.label[:ACTIVITY_LABEL_CHARS],
                     goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
                     started_at=round(entry.started_at * _MS_PER_SECOND),
+                    waiting=entry.waiting,
                 )
             )
         except (ValidationError, TypeError):
@@ -925,22 +958,15 @@ def _running_subagents(
     return rows
 
 
-@router.delete("/sessions/{session_id}")
-async def delete_session(
-    session_id: str,
-    if_match: str | None = Header(default=None),
-    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
-) -> dict[str, Any]:
-    """Delete a specific chat session."""
-    captured_stream = stream_buffer_service.get_state(session_id)
+async def _deletable(session_id: str, identity: AgentIdentity) -> dict[str, Any] | None:
+    """他要刪的這段對話；不能刪就丟例外，本來就不在回 None."""
     try:
         current = await session_service.read_persistence_snapshot(session_id, identity)
     except SessionPersistenceError:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
     session = current.session
     if session is None:
-        # 沿既有刪除冪等合約；只確認目前不存在，不宣稱先前 DELETE 的提交時點。
-        return {"status": "success", "session_id": session_id}
+        return None
     if not _can_access_session(identity, session.get("agent_id"), session.get("owner_user_id")):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     if session["is_home"]:
@@ -950,16 +976,50 @@ async def delete_session(
             raise ToukaException(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
     except SessionPersistenceError:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
-    result = await session_service.conditional_delete_session(session_id, if_match or "", identity)
+    return session
+
+
+@router.get("/sessions/{session_id}/soul-copy", response_model=SoulCopyView)
+async def get_soul_copy(
+    session_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
+) -> SoulCopyView:
+    """刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。"""
+    return await soul_copies.look(session_id, await _deletable(session_id, identity), identity)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str,
+    if_match: str | None = Header(default=None),
+    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
+    with_soul_copy: bool = False,
+) -> dict[str, Any]:
+    """刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。"""
+    captured_stream = stream_buffer_service.get_state(session_id)
+    session = await _deletable(session_id, identity)
+    if session is None:
+        # 別處先刪了對話、靈魂那份還在（或查不出來）：不能說一起刪好了
+        if with_soul_copy and (await soul_copies.look(session_id, None, identity)).kind != "none":
+            raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+        # 沿既有刪除冪等合約；只確認目前不存在，不宣稱先前 DELETE 的提交時點。
+        return {"status": "success", "session_id": session_id}
+    revision = if_match or ""
+    if with_soul_copy:
+        result = await soul_copies.delete_both(session, revision, identity)
+    else:
+        result = await session_service.conditional_delete_session(session_id, revision, identity)
     if result.status != "saved":
         if result.error_code == _OLD_HOME_NOT_DELETABLE_ID:  # 檢查之後才變成舊家
             raise ToukaException(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
+    rhythm_service.interrupt_session(session_id)  # 它派的背景子代理，含排隊的
+    after_turn.discard(session_id, None)
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
+    await soul_copies.drop_model_copy(session_id, session, identity)
     recall_service.after_change(session_id)
     return {"status": "success", "session_id": session_id}
 

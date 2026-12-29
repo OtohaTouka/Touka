@@ -19,8 +19,9 @@ export const isOldHomeRefused = (result: PersistenceState): boolean =>
   result.status === 'failed' && result.error_code === ERRORS.SESSION_OLD_HOME_READ_ONLY.id;
 
 /**
- * 整段對話大過一次請求的上限（413，ADR-0264）：再存幾次都一樣，要先切分。
- * `overflow`＝比存檔多出多少位元組，切分要多空出這麼大；匯入的（新的、或整份蓋掉舊的）切分幫不上忙，就沒有這個數字。
+ * 大過一次請求的上限（413，ADR-0264）：再存幾次都一樣。
+ * `overflow`＝比存檔多出多少位元組，切分要多空出這麼大；切分幫不上忙的就沒有這個數字：
+ * 只送有變的還太大（這一則自己太大，ADR-0387，最常見），以及匯入的（新的、或整份蓋掉舊的）。
  */
 type TooLarge = { status: 'failed'; error_code: number; overflow?: number };
 export const isTooLarge = (result: PersistenceState | undefined): result is TooLarge =>

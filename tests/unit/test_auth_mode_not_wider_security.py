@@ -12,7 +12,7 @@ ADR-0246 決定 3：終端指令與 dangerous 工具交給審查員，有人在�
 （U2c-5）；第五項 C1（ADR-0371）、第六項 C2（ADR-0375）與第七項 C5（ADR-0379）是執行器裡的
 放寬，列在 ``_READONLY_WIDENING``、``_SHELL_WIDENING`` 與三份終端層的表（第七項在政策層一格都
 不多）；第六項在離開許可期間（ADR-0374 D4c）只多同樣那幾格。第五項在這段對話開著技能時多讀那個
-技能附的檔（ADR-0388），列在 ``_SKILL_WIDENING`` 與 ``_TERMINAL_SKILL_WIDENING``。IDE 的格子在
+技能附的檔（ADR-0394），列在 ``_SKILL_WIDENING`` 與 ``_TERMINAL_SKILL_WIDENING``。IDE 的格子在
 ``ToukaIDE/src/__tests__/authPolicy.test.ts``（U2c-7），本檔只管 Proxy 的決策。
 多出任何一格都算變寬，測試轉紅。
 """
@@ -320,7 +320,7 @@ def test_readonly_switch_widens_exactly_these_cells():
     assert _relaxed_effect("Auto", "grep_eval", present=True, switch=True) == "HUMAN_ONLY"
 
 
-# ADR-0388（維護者第 372 項）：同一個開關，這段對話開著的技能附的檔也算「只看不改」。只多 Auto
+# ADR-0394（維護者第 372 項）：同一個開關，這段對話開著的技能附的檔也算「只看不改」。只多 Auto
 # 讀那個技能的檔這幾格；跑它的腳本、複製出來、讀整個資料夾與沒開的技能都和沒給一樣。
 _SKILL = f"{MOUNTED[0]}/drawing"
 _SKILL_ACTIONS: dict[str, tuple[str, str, str | None]] = {
@@ -434,7 +434,7 @@ def test_terminal_relaxation_widens_exactly_these_cells(monkeypatch, key, wideni
     assert changed == widening
 
 
-# ADR-0388：終端那一層一樣只多這幾格；YOLO 讀一個檔本來就直接跑，多的只有整條只看不改的串接。
+# ADR-0394：終端那一層一樣只多這幾格；YOLO 讀一個檔本來就直接跑，多的只有整條只看不改的串接。
 _TERMINAL_SKILL_WIDENING = {
     ("Auto", "skill_read", True): ("REVIEW", "ALLOW"),
     ("Auto", "skill_list", True): ("REVIEW", "ALLOW"),

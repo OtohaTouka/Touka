@@ -10,7 +10,7 @@
 - 現在時間：伺服器時鐘。
 - 這段對話上一輪：先看記憶體裡這個 (agent, session) 上一次前景請求的時間（伺服器）；沒有時看可信
   活動事件的 user_turn（同一個對話、不含這一輪）；再沒有就在目前分支上往回找帶時間戳的節點——
-  對話樹是前端整棵寫回的，節點時間可能來自使用者裝置的時鐘，照實標示，也絕不寫進事件表。
+  對話樹是前端寫回的，節點時間可能來自使用者裝置的時鐘，照實標示，也絕不寫進事件表。
 - 這段對話較早幾輪的時間（舊到新，最近幾輪；隔一小時以上標出間隔，最近一次長間隔就在
   最舊那一輪前面時也標在它後面；更早的話補在行尾）：可信活動事件的 user_turn。
   前一輪送出的區塊不存進紀錄，沒有這行時模型回頭看自己說過的「隔了幾天」找不到依據，
@@ -93,12 +93,22 @@ _MINUTE_PRECISION = 16
 _MISSION_REF_CHARS = 8
 
 HEARTBEAT_LINE = "- Run type: autonomous heartbeat; no human is present in this run."
-# 心跳不帶聊天的技能與專案說明（ADR-0323）：靈魂另有人格與前情，不是靈魂的只有列出的工具
+# 心跳不帶聊天的技能（ADR-0323）；這次帶了專案的換一句，ctx 的鍵由心跳寫（ADR-0393）。靈魂另有
+# 人格與前情，不是靈魂的只有列出的工具
+HEARTBEAT_PROJECT = "heartbeat_project"
 _HEARTBEAT_SCOPE = (
     "Heartbeat runs do not load chat skills or the conversation's project context; only "
 )
 HEARTBEAT_SCOPE_SOUL = f"{_HEARTBEAT_SCOPE}your persona, prelude and the listed tools."
 HEARTBEAT_SCOPE_OTHER = f"{_HEARTBEAT_SCOPE}the listed tools."
+_HEARTBEAT_SCOPE_PROJECT = (
+    "Heartbeat runs do not load chat skills; this conversation's project context is included. "
+    "Otherwise only "
+)
+HEARTBEAT_SCOPE_SOUL_PROJECT = (
+    f"{_HEARTBEAT_SCOPE_PROJECT}your persona, prelude and the listed tools."
+)
+HEARTBEAT_SCOPE_OTHER_PROJECT = f"{_HEARTBEAT_SCOPE_PROJECT}the listed tools."
 # 這段對話是什麼（ADR-0322 PR 3 家-1）：先看觸發來源（SNS 一律外人），再看是不是家
 KIND_SNS = (
     "messages come from outsiders through an SNS platform, not from your owner - even when "
@@ -188,6 +198,7 @@ ELSEWHERE_PLACES = {"group_turn": "group chats", "sns_turn": "SNS channels"}
 ELSEWHERE_NOT_HERE = "their content is not in this conversation"
 MISSION_LABEL = "Mission board"
 RUNNING_SUBAGENTS_LABEL = "Sub-agents you dispatched in this conversation, still running"
+WAITING_FOR_SLOT = "waiting for a free slot"
 RUNNING_SUBAGENTS_SHOWN = 5  # 最多列幾個，其餘只寫數量（ADR-0318）
 FINISHED_SUBAGENTS_LABEL = (
     "Sub-agents you dispatched in this conversation whose results you can still read, finished in "
@@ -480,10 +491,11 @@ def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: f
     running = subagent_registry.running_in(soul.agent_id, session_id)
     if not running:
         return None
-    items = [
-        f"{safe_ref(entry.label)} (started {_when(now_s, int(entry.started_at * _MS_PER_SECOND))})"
-        for entry in running[:RUNNING_SUBAGENTS_SHOWN]
-    ]
+    items = []
+    for entry in running[:RUNNING_SUBAGENTS_SHOWN]:
+        started = f"started {_when(now_s, int(entry.started_at * _MS_PER_SECOND))}"
+        state = WAITING_FOR_SLOT if entry.waiting else started
+        items.append(f"{safe_ref(entry.label)} ({state})")
     extra = len(running) - RUNNING_SUBAGENTS_SHOWN
     if extra > 0:
         items.append(f"and {extra} more")
@@ -709,6 +721,7 @@ async def build_continuity_block(
     heartbeat: bool = False,
     sns: bool = False,
     wake: HeartbeatWake | None = None,
+    project: bool = False,
     current_message_id: Any = None,
     now_s: float | None = None,
     mission_ctx: Any,
@@ -747,7 +760,7 @@ async def build_continuity_block(
         if heartbeat:
             lines.append(HEARTBEAT_LINE)
             lines.extend(_wake_lines(wake or HeartbeatWake(), now_s))
-            lines.append(f"- {HEARTBEAT_SCOPE_SOUL}")
+            lines.append(f"- {HEARTBEAT_SCOPE_SOUL_PROJECT if project else HEARTBEAT_SCOPE_SOUL}")
         else:
             lines.append(await _previous_turn_line(soul, session_id, now_s, timeline))
             lines.extend(await _interrupted_lines(session_id, sns=sns))
@@ -782,7 +795,7 @@ async def build_continuity_block(
 
 
 def build_heartbeat_minimal_continuity(
-    wake: HeartbeatWake | None, *, now_s: float | None = None
+    wake: HeartbeatWake | None, *, now_s: float | None = None, project: bool = False
 ) -> str:
     """不是靈魂的代理人跑心跳（例如 DebugAgent）：時間、沒人在場、第幾個脈衝與被誰叫醒。
 
@@ -794,7 +807,7 @@ def build_heartbeat_minimal_continuity(
         current_time_line(now_s),
         HEARTBEAT_LINE,
         *_wake_lines(wake or HeartbeatWake(), now_s),
-        f"- {HEARTBEAT_SCOPE_OTHER}",
+        f"- {HEARTBEAT_SCOPE_OTHER_PROJECT if project else HEARTBEAT_SCOPE_OTHER}",
     ]
     return wrap_block(CONTINUITY, "\n".join(lines))
 
@@ -805,7 +818,9 @@ def inject_heartbeat_minimal_continuity(
     """把精簡版附在這次請求最後一則 user 訊息尾端（不寫回對話樹）。"""
     wake = ctx.get("heartbeat_wake")
     block = build_heartbeat_minimal_continuity(
-        wake if isinstance(wake, HeartbeatWake) else None, now_s=now_s
+        wake if isinstance(wake, HeartbeatWake) else None,
+        now_s=now_s,
+        project=bool(ctx.get(HEARTBEAT_PROJECT)),
     )
     append_to_last_user(request, "\n\n" + block)
 
@@ -823,6 +838,7 @@ async def inject_continuity(
         heartbeat=bool(ctx.get("heartbeat_run")),
         sns=bool(ctx.get("sns_source")),
         wake=wake if isinstance(wake, HeartbeatWake) else None,
+        project=bool(ctx.get(HEARTBEAT_PROJECT)),
         current_message_id=ctx.get("source_message_id"),
         now_s=now_s,
         # 用哪段對話和 ToolLayer 同一處決定、同一次請求只查一次（ADR-0343）

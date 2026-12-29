@@ -1,14 +1,14 @@
 {
   "layout": 2,
   "state_format": 4,
-  "security_level": 2,
+  "security_level": 3,
   "protocol": 5,
   "version": "0.19.0",
   "python": "3.14.10",
   "python_sha256": "cc28026a650970cc1570bb127312f1f9634eb67abfe157ae6ca1acbbc627d091",
   "launcher_sha256": "25fecd371db4c644017d37cd8bb73b88112bac3662996f1cb9e4924af3929cbb",
   "files": {
-    "touka_local/__init__.py": "df79b819ae886c12e893cfb05e044e58e96e42bd40b7227a479cc61224c248f4",
+    "touka_local/__init__.py": "4c43a434819ac2fdcf90c7cf99ae583e0e77f2148f19a3555bd8f06e47bdf6d4",
     "touka_local/acl.py": "6badb14e0efa04e41b39bca6ae72335f7831dd237aae6b07ee9d7a76fb373fba",
     "touka_local/app.py": "6efe17531ab96715ab2e1926af7b2b7e42111bc1e141fb1d7446e04552a6fc4d",
     "touka_local/approval.py": "59aa42d9c8ee3bdfc621a592836966aefcd4fd0239f34c5373f90323a5eee2a8",

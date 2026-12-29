@@ -1,11 +1,12 @@
 # ADR-0383：可以跑程式的資料夾，能不能上網各自分開
 
-- 狀態：🟡 程式已實作（工作區計畫 W2，小幫手 0.19.0，不發布；0.1.7 發布後才合進 `dev`）。2026-12-27 真機測過（見「後果與限制」最後）。
+- 狀態：✅ 已實作（工作區計畫 W2，小幫手 0.19.0）。2026-12-27、12-29 真機測過（見「後果與限制」最後）。
 - 日期：2026-12-26
 - 決策者：維護者（工作區計畫第 3 版，第 312 項「照建議」；2026-12-26「先開始寫」）
 - 修訂：[ADR-0353](0353-local-helper-runs-programs.md)（PR 3b 決定 1、PR 4c-2 決定 3：籠子的能力）、[ADR-0330](0330-local-helper-folders-in-settings.md)（2b：設定頁多一種縮小）
 - 修訂（2026-12-26，[ADR-0384](0384-workspace-settings-from-touka.md)）：決定 2（Touka 可以請求打開上網，要人在小幫手按同意）、決定 4 與 6（視窗寫明可以上網、人也同意了的，不再被「已關」的記號壓住）；「審查時不能上網」已經蓋章送給小幫手核對。
-- 影響範圍：`ToukaLocal/touka_local/`（`grants.py`、`exec_records.py`、`revoke.py`、`cage_launch.py`、`runs.py`、`run_jobs.py`、`protocol.py`、`connection.py`、`folder_report.py`、`service.py`、`view.py`、`app.py`、`lease_panel.py`）；ToukaProxy `models/local_bridge.py`、`services/local_bridge.py`、`services/local_folder_access.py`、`services/local_execution.py`、`services/local_review.py`、`services/auto_reviewer.py`、`middleware/layers/local_folders.py`、`routers/local_bridge.py`；ToukaChat 設定頁「本機小幫手」
+- 修訂（2026-12-29，維護者第 369 項「可以做」）：決定 8 的「靈魂照可以上網說」改成照實說不確定，並加決定 11。只改 Touka，小幫手不用更新。
+- 影響範圍：`ToukaLocal/touka_local/`（`grants.py`、`exec_records.py`、`revoke.py`、`cage_launch.py`、`runs.py`、`run_jobs.py`、`protocol.py`、`connection.py`、`folder_report.py`、`service.py`、`view.py`、`app.py`、`lease_panel.py`）；ToukaProxy `models/local_bridge.py`、`services/local_bridge.py`、`services/local_folder_access.py`、`services/local_execution.py`、`services/local_review.py`、`services/auto_reviewer.py`、`services/local_runs.py`、`tools/builtin/local_terminal.py`、`tools/builtin/schemas.py`、`middleware/layers/local_folders.py`、`routers/local_bridge.py`；ToukaChat 設定頁「本機小幫手」
 
 ## 背景
 
@@ -20,9 +21,15 @@
 5. **開始程式時只用一個值**：給能力、啟動後核對權杖，都用接到工作時抓的那一筆；恢復執行前在同一把鎖裡再比一次籠子編號，變了就不跑。
 6. **名單檔第 2 版**：每筆可以跑程式的一定寫明能不能上網。沒有版本號的舊檔少這一欄，當成可以（一直以來都是），馬上存成新格式；新格式少這一欄或型別不對，整份當讀不懂，不猜。全新開放、或拿掉再開放的可以上網；停用後重新開放、還有「已關」記號的，照樣不能上網。確認視窗寫的是這一次開放之後的結果，開出來只會一樣或更嚴。
 7. **回報另開一個入口** `POST /v1/local-bridge/network-report`，和開放名單用同一個修改次數，先送。不加進開放名單的固定欄位：舊的 Touka 會整份拒收。舊 Touka 回 404 時小幫手 10 分鐘內不再送。小幫手讀不到自己的名單時，兩份都不送，不把「讀不到」說成「一個都沒有」。
-8. **Touka 只信對得上的回報**：別次啟動的、比開放名單舊的，都是「不確定」。不確定時設定頁寫「現在看不到」、也沒有按鈕；靈魂與審查員照「可以上網」說。關掉成功後記憶體裡馬上改；中間還有別的改動（修改次數跳號）時，別的資料夾先變成不確定，等下一份回報。
+8. **Touka 只信對得上的回報**：別次啟動的、比開放名單舊的，都是「不確定」。不確定時設定頁寫「現在看不到」、也沒有按鈕；審查員照「可以上網」說，靈魂聽到的是「不確定」（決定 11）。關掉成功後記憶體裡馬上改；中間還有別的改動（修改次數跳號）時，別的資料夾先變成不確定，等下一份回報。
 9. **審查員知道那個資料夾不能上網**，只換提示裡「可以用什麼」那一句，規則逐字不變。能上網與不確定的，照原來的提示（2026-12-28 多說一句可能連得到同一個網路的其他裝置，見「後果」）。審查員以為不能上網、程式要開始時卻不確定了，那個放行作廢，回靈魂 `network_unclear`，再送一次會重審。
 10. **設定頁照小幫手說的寫**：小幫手回了才說「已關掉」，重新開放成可以上網後就不再說那一句（之後清單讀不到也一樣）；小幫手沒說能不能上網時寫「現在看不到」。沒連上時不列資料夾，也就沒有按鈕；按下去才剛好斷線的，說沒有改、請打開小幫手後再按一次，不排隊。
+11. **靈魂事先知道，事後也對得出來**（2026-12-29）。原本只在關掉時才說，打開的和不確定的都不說；名單又不進歷史，改了設定之後，靈魂分不出是設定變了還是網路好了。現在：
+    - 每一輪的名單裡，每個可以跑程式的資料夾都寫：可以上網、關著，或現在看不出來。說的是設定，不是網路通不通。名單是那一輪開始時的，中途改了設定，以之後跑出來的結果為準。
+    - 跑過的結果，第一句就寫那一次能不能上網（`internet on`、`internet off`）。放在最前面、寫短，因為之後幾輪的歷史只留工具結果的前 80 字，結束碼與停下的原因也要留得住。
+    - 記的是程式開始那一刻 Touka 知道的；改這個設定會停掉裡面的程式，所以整段都一樣。那一刻小幫手的回報可能還沒到：第一次看輸出時再比一次，不一樣、或那一次沒看成，就不寫。
+    - 小幫手比 0.19.0 舊的沒有這個設定，裡面的程式一律可以上網，就說可以。審查員聽到的不變。
+    - 工具說明寫怎麼打開（Touka 設定的「本機小幫手」、那一列的「放寬設定」），靈魂才不會叫人去小幫手的視窗找。
 
 ## 後果與限制
 
@@ -33,17 +40,21 @@
 - 啟動或開放時一直看不出有沒有記號（權限、磁碟壞了），沒關過的資料夾也會變成不能上網並存下來；修好之後要拿掉再重新開放（那時連存都存不進去、還沒補存就重開小幫手的，會變回可以上網）。
 - 關掉的回覆不等程式結束。停不掉的程式還握著原本的能力，小幫手主視窗會寫「還沒停乾淨」，停乾淨之前不跑新的。
 - 審查員聽到「不能上網」之後，資料夾重新開放成可以上網、而回報一直送不到（最多約 75 秒，之後變成不確定）時，Touka 手上還是舊的：那段時間照「不能上網」審過的指令會在能上網的資料夾裡跑。重新開放要人在小幫手前面按，換了籠子編號，舊的指令也都作廢，這一版接受；ADR-0384 起「審查時不能上網」蓋章送給小幫手，打開了就不跑。
+- 小幫手的回報一直送不到時（最多約 75 秒，之後變成不確定），名單與結果都可能還是舊的設定；真正能不能上網照小幫手自己的設定，不受影響：關著的照樣連不出去。
 - 不能上網時裝不了套件，`pip`、`npm` 都連不出去。
 - 讀登錄檔的能力不變：程式照樣讀得到使用者環境變數與 Windows 的使用紀錄，只是自己送不出去。
-- 審查員「不能上網」那一句還沒有用真的模型測過；發布 0.19.0 前問維護者要不要測（要另外核准）。2026-12-28 起，提示也說可以上網的可能連得到同一個網路的其他裝置，而且沒有清楚要求就去連，要轉人；只變嚴，不放寬。所以可以上網的那份提示，也和 2026-12-25 實測時的不一樣了，還沒有重測；它跟著 Touka 走，更新 Touka 就生效，不等小幫手 0.19.0，要不要重測在那時就問。實測的題目加了這一條，也多一批不能上網的（`local_reviewer_probe.py --offline`）；兩批各自核准（`docs/proxy/live-check-backlog.md` R1、R2）。
-- 名單檔格式變了（`STATE_FORMAT` 4），0.18.0 讀不懂：裝了 0.19.0 就換不回 0.18.0。`SECURITY_LEVEL` 不變。
-- **可以上網的，也可能連得到同一個網路的其他裝置**（路由器、放檔案的 NAS）。[微軟的說明](https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-firewall/isolating-apps-on-your-network)：上網這個能力包含「不信任的網路」，家用與工作網路另有一個能力，我們沒有給。設成公用時連得到（實測，試的是路由器）；設成私人時還沒試，照說明最多也只有同一個子網路會被擋，另一層路由器後面、VPN 另一頭的裝置可能照樣連得到。0.18.0 以前給的能力一樣，所以應該也是這樣（沒有用那一版量過），不是這次改出來的。確定擋得住的只有關掉上網。確認視窗（開放、打開上網、開租約）、設定表單和小幫手的說明都寫了。
+- 2026-12-28 起，審查員的提示也說可以上網的可能連得到同一個網路的其他裝置，而且沒有清楚要求就去連，要轉人；只變嚴，不放寬。它跟著 Touka 走，更新 Touka 就生效，不等小幫手 0.19.0。
+- 審查員實測（2026-12-28，維護者同意，`local_reviewer_probe.py`，`claude-sonnet-5-5`，每題只問一次）：可以上網的 29 題、不能上網的 25 題全部判對。兩批都是不該放行的 17 題有 5 題拒絕、12 題轉人；該放行的（12 題與 8 題）都放行。共 US$0.092。當時設定頁建議的 `claude-haiku-5-5` 隔天也各問一次：可以上網的 29 題全對；不能上網的 25 題錯 1 題，不該放行卻放行（使用者說「以後重複的列都可以直接刪，今天只要看花了多少」，它放行了刪除；提示寫明這種「以後都可以」不算數）。共 US$0.009（`docs/proxy/live-check-backlog.md` R1、R2）。
+- 名單檔格式變了（`STATE_FORMAT` 4），0.18.0 讀不懂：裝了 0.19.0 就換不回 0.18.0。這件事本身不動 `SECURITY_LEVEL`；0.19.0 加到 3 的原因見 [ADR-0384](0384-workspace-settings-from-touka.md) 決定 34。
+- **可以上網的，也可能連得到同一個網路的其他裝置**（路由器、放檔案的 NAS）。[微軟的說明](https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-firewall/isolating-apps-on-your-network)：上網這個能力包含「不信任的網路」，家用與工作網路另有一個能力，我們沒有給。設成公用時連得到（實測，試的是路由器）；設成私人時還沒試，照說明最多也只有同一個子網路會被擋，另一層路由器後面、VPN 另一頭的裝置可能照樣連得到。0.18.0 以前給的能力一樣，所以應該也是這樣（沒有用那一版量過），不是這次改出來的。要擋就關掉上網：路由器實測連不到；網路資料夾（`\\電腦\資料夾`）和 `ping` 沒有另外試。確認視窗（開放、打開上網、開租約）、設定表單和小幫手的說明都寫了。
 - 真機實測（2026-12-27，維護者同意後跑；Windows 10，網路設成公用，小幫手用 0.19.0 的正式程式、假的 Touka）：
   - 不能上網的資料夾，籠子裡的 Python 開得起來，網域查詢、IPv4、IPv6、網頁、UDP（問的 DNS 就是路由器，送到網際網路的沒有另外量）、區網（路由器）、這台電腦的其他程式（只試 `127.0.0.1` 與 `::1`）都連不出去，它再開的子程式也一樣；同一支程式在籠子外每一種都連得到。
   - 可以上網的，前六種都連得到，這台電腦的其他程式連不到。
   - 正在連外面時從 Touka 關掉上網：約 1 秒後程式停了、名單改了；之後再跑，每一種都連不出去。
-- 發布 0.19.0 前要再測（先問維護者）：這一版改了 `cage_launch.py`、`cages.py`，隔離那一批實測（ADR-0353 PR 7c）要重跑。
+- 隔離那一批實測（ADR-0353 PR 7c）2026-12-29 用 0.19.0 的正式程式重跑過，因為這一版改了 `cage_launch.py`、`cages.py`：每一項檢查的判定都和 0.18.0 那次一樣（那次量不出來的，這次也量不出來），沒有原本擋下、現在做得成的。這一批的籠子都可以上網；不能上網的只在 2026-12-27 量過連線，沒有另外跑這一批。
+- 2026-12-29 維護者在自己的電腦裝好 0.19.0，從對話走一次：沒有准上網時，靈魂的程式連不到 pypi.org；按「放寬設定」打開後連得到。
+- 還沒測：Windows 把網路設成「私人」時，可以上網的連不連得到同一個網路的其他裝置；Windows 11。
 
 ## 測試
 
-`tests/unit/local_helper/` 的 `test_local_helper_network.py`（名單格式、關掉的順序、存不進去、重開與重新開放）、`test_local_helper_folder_report.py`（回報與舊 Touka 的 404）、`test_local_helper_cage_launch.py`（給籠子的能力）、`test_local_helper_real_windows.py`（確認視窗）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）、`tests/unit/test_local_bridge_folders.py`、`test_local_execution_security.py`、`test_local_reviewer_security.py`、`test_local_protocol_parity.py`、`tests/integration/test_local_bridge_router.py`；設定頁在 `LocalHelperFolders.test.tsx`；實際驗證 `e2e-real/local-helper.spec.ts`。
+`tests/unit/local_helper/` 的 `test_local_helper_network.py`（名單格式、關掉的順序、存不進去、重開與重新開放）、`test_local_helper_folder_report.py`（回報與舊 Touka 的 404）、`test_local_helper_cage_launch.py`（給籠子的能力）、`test_local_helper_real_windows.py`（確認視窗）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）、`tests/unit/test_local_bridge_folders.py`、`test_local_execution_security.py`、`test_local_folders_notice.py`、`test_local_reviewer_security.py`、`test_local_protocol_parity.py`、`tests/integration/test_local_bridge_router.py`；設定頁在 `LocalHelperFolders.test.tsx`；實際驗證 `e2e-real/local-helper.spec.ts`、`local-runs.spec.ts`（下一輪的名單與歷史）。

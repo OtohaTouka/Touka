@@ -13,7 +13,7 @@ import {
   seedChats,
   sendHeld,
 } from "./lib/activity";
-import { adminLogin, awakenSoulOf, savedMessages, sessionActivity, stopChat, waitForFinished } from "./lib/api";
+import { adminLogin, awakenSoulOf, retitleChat, savedMessages, sessionActivity, stopChat, waitForFinished } from "./lib/api";
 import {
   ASK_ANSWER,
   ASK_NOT_ANSWERED_NOTICE,
@@ -430,7 +430,7 @@ test("開著的對話被心跳寫入：出現提示，點了內容更新，再�
   await expect(savedHints(page)).toHaveCount(0);
 });
 
-test("提示還在時就送一則：存檔失敗的畫面取代提示", async ({ page }, info) => {
+test("提示還在時就送一則：接在心跳寫的後面存好，提示消失（ADR-0393）", async ({ page }, info) => {
   const soul = "AttentionFailed";
   const { email, token } = await newSoulAccount(adminToken, "failed-notice", [soul]);
   await seedChats(token, [{ id: "failed-a", title: "失敗甲", agentId: soul, updatedAt: 1 }]);
@@ -445,15 +445,26 @@ test("提示還在時就送一則：存檔失敗的畫面取代提示", async ({
   const refresh = page.getByRole("button", { name: "點一下更新" });
   await expect(refresh).toBeVisible();
 
-  await sendMessage(page, "沒更新就送");
+  const mine = "沒更新就送";
+  await sendMessage(page, mine);
   await expect.poll(pending.count).toBeGreaterThanOrEqual(2);
   pending.release();
-  await expect(page.getByRole("button", { name: "重新核對保存結果" })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const saved = await savedMessages(token, "failed-a");
+      const said = saved.find((message) => message.role === "user" && message.content === mine);
+      // 我那句的上一則就是心跳的回覆，它自己也有回覆
+      return saved.find((message) => message.id === said?.parentId)?.content === FAKE_TEXT_REPLY &&
+        saved.some((message) => message.role === "assistant" && message.parentId === said?.id);
+    })
+    .toBe(true);
   await expect(refresh).toHaveCount(0);
-  await shot(page, info, "save-failed");
+  await expect(savedHints(page)).toHaveCount(0);
+  await expect(page.getByText(FAKE_TEXT_REPLY)).toHaveCount(2); // 心跳的和我這句的
+  await shot(page, info, "joined");
 });
 
-// 存檔有心跳寫的內容時不准「僅重試保存」，改用存檔內容後心跳的內容還在（ADR-0313）
+// 心跳寫過、別處又改了標題：接不上，不准「僅重試保存」，改用存檔內容後心跳的內容還在（ADR-0313）
 test("存檔失敗後心跳內容不會被重試蓋掉：改用存檔內容，訊息留在輸入框，再送一次", async ({ page }, info) => {
   const soul = "AttentionAdopt";
   const { email, token } = await newSoulAccount(adminToken, "adopt-stored", [soul]);
@@ -466,11 +477,15 @@ test("存檔失敗後心跳內容不會被重試蓋掉：改用存檔內容，�
 
   await awakenSoulOf(soul, { sessionId: "adopt-a", initPrompt: "實際驗證：心跳寫入" });
   await waitForFinished(token, "adopt-a");
-  await expect(page.getByRole("button", { name: "點一下更新" })).toBeVisible();
+  await retitleChat(token, "adopt-a", "別處改的標題");
+  const refresh = page.getByRole("button", { name: "點一下更新" });
+  await expect(refresh).toBeVisible();
   const mine = "沒更新就送的這一則";
   await sendMessage(page, mine);
   await expect.poll(pending.count).toBeGreaterThanOrEqual(2);
   pending.release();
+  await expect(page.getByRole("button", { name: "重新核對保存結果" })).toBeVisible();
+  await expect(refresh).toHaveCount(0); // 存檔失敗的畫面取代提示
   await page.getByRole("button", { name: "重新核對保存結果" }).click();
   const adopt = page.getByRole("status").getByRole("button", { name: "改用存檔內容" });
   await expect(adopt).toBeVisible();

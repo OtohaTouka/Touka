@@ -149,6 +149,21 @@ describe('MessageItem', () => {
     expect(screen.getByText('You')).toBeInTheDocument();
   });
 
+  it.each([
+    ['沒有工具步驟', undefined],
+    ['有工具步驟', [{ id: 's', tool: 'read', args: {}, status: 'success' }]],
+  ])('改過的回覆可以點開看原本寫的；沒改過的沒有這一列（%s）', (_, steps) => {
+    const msg = { ...mockHistory.messages['2'], replacedContent: '原本寫的', steps } as any;
+    const { rerender } = render(<MessageItem {...defaultProps} msg={msg} readOnly />); // 舊家也看得到
+    expect(screen.queryByText('原本寫的')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '這則改過，點開看原本寫的' }));
+    expect(screen.getByText('原本寫的')).toBeInTheDocument();
+    for (const plain of [mockHistory.messages['2'], { ...msg, role: 'user' }]) { // 只有回覆才有
+      rerender(<MessageItem {...defaultProps} msg={plain as any} />);
+      expect(screen.queryByRole('button', { name: '這則改過，點開看原本寫的' })).not.toBeInTheDocument();
+    }
+  });
+
   it('ADR-0294 外部圖片不自動載入，改顯示佔位連結', () => {
     const msg = { ...mockHistory.messages['2'], content: '![x](https://evil.example/a.png?d=1)' } as any;
     const { container } = render(<MessageItem {...defaultProps} msg={msg} />);
@@ -157,7 +172,7 @@ describe('MessageItem', () => {
   });
 
   it('最新一則回覆上方顯示還在跑的子代理；其他回覆不顯示（chat-readability A2 PR B）', () => {
-    const rows = [{ call_id: 'c1', session_id: 's1', label: 'look-1', goal_preview: null, started_at: 1 }];
+    const rows = [{ call_id: 'c1', session_id: 's1', label: 'look-1', goal_preview: null, started_at: 1, waiting: false }];
     const msg = mockHistory.messages['2'] as any;
     const { rerender } = render(
       <RunningSubagentsContext.Provider value={rows}>

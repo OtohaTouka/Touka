@@ -75,7 +75,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   let running: RunningBackend | undefined;
   const servers: [http.Server, number][] = [
     // 假模型先起、後端後起：重開的函式等後端起來才有（A2）
-    [createFakeModel({ onRestartBackend: () => (running ? running.restart() : Promise.reject(new Error("backend not started"))) }), FAKE_MODEL_PORT],
+    [createFakeModel({ onRestartBackend: (kill) => (running ? running.restart(kill) : Promise.reject(new Error("backend not started"))) }), FAKE_MODEL_PORT],
     [createHookSink(), HOOK_SINK_PORT],
     [createStaticWeb(), WEB_PORT],
   ];
