@@ -77,7 +77,11 @@ export async function getConfigProblem(res: Response): Promise<string | undefine
   if (code !== "CONFIG_UNREADABLE") return undefined;
   const file = await getResponseDetailString(res, "file");
   const where = await getResponseDetailString(res, "where");
-  return file && where ? i18n.t("error.config.unreadable_at", { file, where }) : errorMsg(code);
+  if (!file || !where) return errorMsg(code);
+  // 壞的是範本時沒有東西會重建它，不能叫人把它移走（ADR-0074）
+  return file.endsWith(".example")
+    ? i18n.t("error.config.template_unreadable_at", { file, where })
+    : i18n.t("error.config.unreadable_at", { file, where });
 }
 
 /**

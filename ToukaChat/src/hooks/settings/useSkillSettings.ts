@@ -1,7 +1,9 @@
 import { useState, useCallback } from 'react';
 import { Skill, CatalogSkill } from '@/lib/types';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError, errorMsg, getConfigProblem, getErrorMessage, getResponseDetailString } from '@/lib/error_handler';
+import {
+    logSSOTError, errorMsg, getConfigProblem, getErrorMessage, getResponseDetailString, getResponseErrorCode,
+} from '@/lib/error_handler';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 
@@ -9,6 +11,7 @@ export function useSkillSettings() {
     const { t } = useTranslation();
     const [skills, setSkills] = useState<Skill[]>([]);
     const [catalogItems, setCatalogItems] = useState<CatalogSkill[]>([]);
+    const [catalogProblem, setCatalogProblem] = useState<string | null>(null);
     const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
     const [isSavingSkill, setIsSavingSkill] = useState(false);
 
@@ -34,15 +37,16 @@ export function useSkillSettings() {
         return null;
     }, []);
 
-    // ADR-0074：讀取真技能策展目錄（能力型 .skill）。
+    // ADR-0074：讀取真技能策展目錄（能力型 .skill）。讀不到的原因留給技能中心顯示。
     const fetchSkillCatalog = useCallback(async () => {
         const proxyUrl = getActiveProxyUrl();
         try {
             const res = await fetchTouka(proxyUrl, "/v1/skills/catalog");
             if (res.ok) setCatalogItems((await res.json()).catalog || []);
-            else toast.error(await getConfigProblem(res) ?? errorMsg("CONFIG_LOAD_FAILED"));
+            setCatalogProblem(res.ok ? null : await getConfigProblem(res) ?? errorMsg("CONFIG_LOAD_FAILED"));
         } catch (e) {
             logSSOTError(e, "useSkillSettings:fetchSkillCatalog");
+            setCatalogProblem(errorMsg("CONFIG_LOAD_FAILED"));
         }
     }, []);
 
@@ -143,10 +147,16 @@ export function useSkillSettings() {
                 toast.success(t('hooks.use_skill_settings.install_success'));
                 return true;
             }
-            const badLicense = await getResponseDetailString(res, "reason") === "license";
-            toast.error(badLicense
-                ? t('hooks.use_skill_settings.license_not_allowed')
-                : await getConfigProblem(res) ?? await getErrorMessage(res, "CONFIG_SAVE_FAILED"));
+            const code = await getResponseErrorCode(res);
+            if (await getResponseDetailString(res, "reason") === "license") {
+                toast.error(t('hooks.use_skill_settings.license_not_allowed'));
+            } else if (code === "NETWORK_CONNECTION_ERROR") {
+                toast.error(t('hooks.use_skill_settings.download_failed'));
+            } else if (code === "VALIDATION_ERROR") {
+                toast.error(t('hooks.use_skill_settings.check_failed'));
+            } else {
+                toast.error(await getConfigProblem(res) ?? await getErrorMessage(res, "CONFIG_SAVE_FAILED"));
+            }
         } catch (e) {
             logSSOTError(e, "useSkillSettings:installCatalogSkill");
             toast.error(errorMsg("SYSTEM_ERROR"));
@@ -155,7 +165,7 @@ export function useSkillSettings() {
     };
 
     return {
-        skills, catalogItems, editingSkill, isSavingSkill,
+        skills, catalogItems, catalogProblem, editingSkill, isSavingSkill,
         setEditingSkill,
         fetchSkills, fetchSkillCatalog, saveSkill, deleteSkill,
         exportSkill, installSkillFromUrl, installCatalogSkill, getSkill

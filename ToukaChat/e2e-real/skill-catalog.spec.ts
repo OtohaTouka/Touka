@@ -6,7 +6,7 @@ import { placeConfigTemplate, sandboxConfigText, writeSandboxConfig } from "./li
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
 // 更新 Touka 之後，技能中心看得到範本新加的技能，這台自己加的也還在；安裝前有警示與確認，裝好記下每個檔的
-// sha256；範本讀不懂時說得出是哪個檔（ADR-0074）。下載來源是假模型，不連外。
+// sha256；下載不到、範本讀不懂時說得出原因（ADR-0074）。下載來源是假模型，不連外。
 
 const CATALOG = "skill_catalog.json";
 const TEMPLATE = `${CATALOG}.example`;
@@ -55,6 +55,11 @@ function card(page: Page, name: string): Locator {
   return page.getByRole("heading", { name, exact: true }).locator("xpath=ancestor::div[contains(@class, 'group')][1]");
 }
 
+/** 範本寫成 ``{"catalog": [`` 時，技能中心在清單的位置寫的原因。 */
+function whyNoCatalog(page: Page): Locator {
+  return page.getByRole("alert").filter({ hasText: `隨 Touka 附的「${TEMPLATE}」讀不懂（位置：line 1, column 14）` });
+}
+
 /** 淺色、深色各一張。 */
 async function lookAt(page: Page, info: TestInfo, step: string, focus: Locator): Promise<void> {
   for (const theme of ["light", "dark"]) {
@@ -70,7 +75,7 @@ test("更新後看得到新技能，按安裝先確認；裝好記下每個檔",
     if (request.url().includes("/skills/catalog/install")) installs.push(request.postData() ?? "");
   });
   await openSkillCenter(page);
-  await expect(page.getByText(/真技能（capability skill）含可執行腳本/)).toBeVisible();
+  await expect(page.getByText(/真技能（capability skill）含可執行腳本.*你自己加進目錄.*Touka 沒有審過/)).toBeVisible();
   await expect(card(page, SVG)).toContainText("MIT");
   await expect(card(page, OWN)).toBeVisible();
   await expect(page.getByRole("button", { name: INSTALL })).toHaveCount(6);
@@ -99,6 +104,14 @@ test("更新後看得到新技能，按安裝先確認；裝好記下每個檔",
   expect(record.files).toEqual(digests);
 });
 
+test("下載不到檔案：說是從 GitHub 下載不到，沒有裝起來", async ({ page }) => {
+  await openSkillCenter(page);
+  await card(page, SVG).getByRole("button", { name: INSTALL }).click();
+  await page.getByRole("button", { name: CONFIRM }).click();
+  await expect(page.getByText(/從 GitHub 下載不到這個技能的檔案/)).toBeVisible();
+  await expect(card(page, SVG).getByRole("button", { name: INSTALL })).toBeEnabled();
+});
+
 test.describe("手機", () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
@@ -114,14 +127,30 @@ test.describe("手機", () => {
     await lookAt(page, info, "svg-confirm-375", card(page, SVG));
     await page.getByRole("button", { name: "取消" }).click();
   });
+
+  test("手機寬看得完範本讀不懂的原因", async ({ page }, info) => {
+    sandboxConfigText(TEMPLATE, '{"catalog": [');
+    await openSkillCenter(page, true);
+    await lookAt(page, info, "template-broken-375", whyNoCatalog(page));
+    const tooWide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+    expect(tooWide).toBe(false);
+  });
 });
 
-test("範本讀不懂：說出哪個檔、哪個位置，也不拿這台的舊目錄充數", async ({ page }, info) => {
+test("範本讀不懂：原因一直留在技能中心，也不拿這台的舊目錄充數；換回來就看得到", async ({ page }, info) => {
+  const template = sandboxConfigText(TEMPLATE);
   sandboxConfigText(TEMPLATE, '{"catalog": [');
   await openSkillCenter(page);
-  const notice = page.getByText(new RegExp(`「${TEMPLATE}」的內容讀不懂`));
-  await expect(notice.first()).toContainText("line 1, column 14");
+  const notice = whyNoCatalog(page);
+  await expect(notice).toContainText("不要只是把它移走");
   await expect(card(page, OWN)).toHaveCount(0);
-  await expect(page.getByText("目前沒有可用的真技能")).toBeVisible();
-  await shot(page, info, "template-broken", notice.first());
+  await expect(page.getByText("目前沒有可用的真技能")).toHaveCount(0);
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+  await lookAt(page, info, "template-broken", notice);
+
+  sandboxConfigText(TEMPLATE, template);
+  await page.reload();
+  await openSkillCenter(page);
+  await expect(card(page, SVG)).toBeVisible();
+  await expect(notice).toHaveCount(0);
 });
