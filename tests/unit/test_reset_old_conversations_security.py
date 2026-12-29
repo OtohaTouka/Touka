@@ -29,7 +29,7 @@ from src.routers import admin
 from src.routers import system as system_router
 from src.routers.auth import get_auth_service, get_current_user
 from src.services import destructive_ops, system_backup
-from src.services.agent_reset import last_result, orchestrator
+from src.services.agent_reset import last_result, orchestrator, primitives
 from src.services.identity_router import get_verified_identity
 from src.services.password_work import sign_in_card
 from src.utils import async_db, soul_io
@@ -294,9 +294,9 @@ async def test_a_wrong_password_deletes_nothing(sandbox: SimpleNamespace, tmp_pa
 
 
 async def test_a_reset_without_a_choice_never_includes_it() -> None:
-    """DebugAgent 重置也走同一份清單."""
-    assert "legacy" not in {one.name for one in orchestrator.ALL_STORES}
-    assert "legacy" in {name for name, _reason in orchestrator.RETAINED_STORES}
+    """DebugAgent 重置也走同一份清單；看原本的那一份，sandbox 把 orchestrator 的換短了."""
+    assert "legacy" not in {one.name for one in primitives.ALL_STORES}
+    assert "legacy" in {name for name, _reason in primitives.RETAINED_STORES}
 
 
 # ── 先備份、留紀錄 ──────────────────────────────────────────────────────────────
