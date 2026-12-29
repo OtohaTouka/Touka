@@ -75,7 +75,7 @@ async function sent(): Promise<Record<string, unknown>> {
     return JSON.parse(call);
 }
 
-describe('AgentDataResetCard：連舊對話也清掉（ADR-0388）', () => {
+describe('AgentDataResetCard：連舊對話也清掉（ADR-0390）', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         last = { state: 'idle' };

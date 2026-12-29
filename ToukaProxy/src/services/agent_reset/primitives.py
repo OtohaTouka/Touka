@@ -3,7 +3,7 @@
 每個 purge_* 先過安全閘 `assert_resettable` → 建 DebugAgent 身分 → 委派 owning module 的
 scoped 刪除（DB 刪除留在 owning module 以遵守 SQLITE3_IMPORT_BAN；檔案樹經 resource_manager，
 受 is_protected_path 保護）。remaining_* 供 orchestrator（Phase 3）做完整性自檢（漏清＝false-clean）。
-人勾了才清的舊對話庫例外：走 soul_io 的專用通道（ADR-0388）。
+人勾了才清的舊對話庫例外：走 soul_io 的專用通道（ADR-0390）。
 """
 from __future__ import annotations
 
@@ -408,7 +408,7 @@ MEMORY_STORES: tuple[StorePurger, ...] = (
 # orchestrator（Phase 3）依此逐一清除＋完整性自檢的 SSOT。
 ALL_STORES: tuple[StorePurger, ...] = PROXY_STORES + MEMORY_STORES
 
-# 人勾了「連舊對話也清掉」才清（ADR-0388），不在 ALL_STORES；沒勾就照下面列成保留。
+# 人勾了「連舊對話也清掉」才清（ADR-0390），不在 ALL_STORES；沒勾就照下面列成保留。
 OLD_CONVERSATIONS = StorePurger("legacy", purge_old_conversations, remaining_old_conversations)
 
 # ⚠️ 刻意保留、不清除的 store（ADR-0104 決策；orchestrator 於報告 to_dict 列出，使 clean=True
@@ -418,7 +418,7 @@ OLD_CONVERSATIONS = StorePurger("legacy", purge_old_conversations, remaining_old
 #   • decisions.csv — 權限決策帳本（audit_service）：跨 agent 共用審計帳本，刻意保留。
 #   • approval_cards.csv — 核准卡統計（approval_stats）：全域、不記靈魂，重置無從分出某個靈魂的列。
 RETAINED_STORES: tuple[tuple[str, str], ...] = (
-    ("legacy", "舊對話庫；重置預設不清（ADR-0388），搬進去的舊對話還在、靈魂還查得到"),
+    ("legacy", "舊對話庫；重置預設不清（ADR-0390），搬進去的舊對話還在、靈魂還查得到"),
     ("project_audit", "專案操作審計表；刻意保留審計完整性"),
     ("decisions.csv", "權限決策審計帳本（跨 agent 共用）；刻意保留"),
     ("approval_cards.csv", "核准卡統計（跨 agent 共用、不分靈魂，ADR-0355）；刻意保留"),

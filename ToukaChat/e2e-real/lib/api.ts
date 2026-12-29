@@ -85,6 +85,16 @@ export async function createSoul(
   });
 }
 
+/** 建一個只有說明的技能；附檔用 `writeSkillFile` 放。 */
+export async function saveSkill(adminToken: string, id: string, description: string, instructions: string): Promise<void> {
+  await call("POST", "/v1/skills", adminToken, { id, name: id, description, system_prompt: instructions });
+}
+
+/** 刪掉技能；沒有這個技能也不會出錯。 */
+export async function removeSkill(adminToken: string, id: string): Promise<void> {
+  await call("DELETE", `/v1/skills/${id}`, adminToken);
+}
+
 /** 新帳號（沒說就是一般帳號），擁有這些靈魂。回傳帳號 ID。 */
 export async function createUser(
   adminToken: string, email: string, password: string, ownedAgents: string[], role: "normal" | "admin" = "normal",
@@ -240,9 +250,9 @@ export async function awakenSoul(initPrompt: string, sessionMode: "independent" 
   });
 }
 
-/** 喚醒指定的靈魂；要等它跑完用 waitForFinished。回傳不等背景工作結束。 */
-export async function awakenSoulOf(agentId: string, options: { pulseCount?: number; sessionId?: string; initPrompt?: string } = {}): Promise<void> {
-  await call("POST", "/v1/heartbeat/awaken", null, {
+/** 喚醒指定的靈魂；要等它跑完用 waitForFinished。回傳不等背景工作結束：`deferred` 是等那段對話的一輪收尾再跑（ADR-0393）。 */
+export async function awakenSoulOf(agentId: string, options: { pulseCount?: number; sessionId?: string; initPrompt?: string } = {}): Promise<{ status: string; session_id: string }> {
+  return call("POST", "/v1/heartbeat/awaken", null, {
     token: process.env[ENV_HEARTBEAT_TOKEN] ?? "",
     agent_id: agentId,
     pulse_count: options.pulseCount ?? 1,

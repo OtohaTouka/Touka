@@ -31,7 +31,9 @@ from src.middleware.layers import soul as soul_mod
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.routers import heartbeat as hb
+from src.services import after_turn as after_turn_mod
 from src.services import continuity_events as ce
+from src.services.after_turn import after_turn
 from src.services.continuity_service import HeartbeatWake
 from src.services.hooks import stopping
 from src.services.tool_errors import VALIDATION_ERROR
@@ -294,8 +296,8 @@ def _busy(monkeypatch: pytest.MonkeyPatch, *answers: bool) -> None:
     )
 
 
-async def test_a_busy_conversation_skips_only_that_pulse(monkeypatch: pytest.MonkeyPatch) -> None:
-    """對話忙的那個脈衝略過、不扣配額（配額在脈衝裡扣），剩下的照樣輪到；紀錄看得到原因."""
+async def test_a_busy_conversation_ends_the_run_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """中途忙起來：剩下的在等，還不記結束（同一次只收第一筆）；不跑了才記，記得做了幾個（ADR-0393）."""
     ran: list[Any] = []
 
     async def pulse(_sid: str, _identity: Any, _model: Any, ctx: Any, *_a: Any, **_k: Any) -> int:
@@ -303,22 +305,21 @@ async def test_a_busy_conversation_skips_only_that_pulse(monkeypatch: pytest.Mon
         return 1
 
     monkeypatch.setattr(hb.asyncio, "sleep", AsyncMock())
-    _busy(monkeypatch, True, False, True, False)
+    _busy(monkeypatch, False, False, True)
     soul = _soul()
     sid = await _run_loop(monkeypatch, soul, pulse, pulse_count=4)
-    assert ran == [2, 4]
-    events = await _events(soul)
-    (finished,) = [e for e in events if e["kind"] == "heartbeat_finished"]
-    assert (finished["metadata"]["pulses_done"], finished["metadata"]["end"]) == (2, "completed")
-    skipped = [e for e in events if e["kind"] == "heartbeat_skipped"]
-    assert skipped and {e["metadata"]["reason"] for e in skipped} == {"busy"}
-    assert {e["session_id"] for e in skipped} == {sid}
+    assert ran == [1, 2] and after_turn.has_waiting(sid)
+    assert [e["kind"] for e in await _events(soul)] == ["heartbeat_started"]
+    after_turn.discard(sid, "stopped")
+    (finished,) = [e for e in await _events(soul) if e["kind"] == "heartbeat_finished"]
+    assert (finished["metadata"]["pulses_done"], finished["metadata"]["end"]) == (2, "interrupted")
+    assert finished["metadata"]["pulses_total"] == 4
 
 
-async def test_a_run_that_never_got_a_turn_ends_as_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_run_that_cannot_even_wait_ends_as_busy(monkeypatch: pytest.MonkeyPatch) -> None:
     pulse = AsyncMock(return_value=1)
-    monkeypatch.setattr(hb.asyncio, "sleep", AsyncMock())
-    _busy(monkeypatch, True, True)
+    monkeypatch.setattr(after_turn_mod, "MAX_WAITING", 0)
+    _busy(monkeypatch, True)
     soul = _soul()
     await _run_loop(monkeypatch, soul, pulse, pulse_count=2)
     pulse.assert_not_awaited()

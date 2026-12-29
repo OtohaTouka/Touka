@@ -7,7 +7,7 @@ import { archivedMessages, backupsWithOldTalks, hasOldTalksFolder } from "./lib/
 import { longHistory } from "./lib/history";
 import { loginInBrowser, shot, splitFromSidebar } from "./lib/ui";
 
-// 重置靈魂時的勾「連舊對話也清掉」（ADR-0388）：預設不勾，搬進舊對話庫的都留著、結果也說沒有清；
+// 重置靈魂時的勾「連舊對話也清掉」（ADR-0390）：預設不勾，搬進舊對話庫的都留著、結果也說沒有清；
 // 勾了就整個刪掉，重置前自動做的那份備份裡還有。
 const SOUL = "ResetOldTalks";
 const OTHER = "BesideOldTalks"; // 沒重置的那個，它的對話要還在

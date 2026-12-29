@@ -19,6 +19,7 @@ import type { PersistenceState, SessionChange } from '../session_persistence';
 import { diffTree } from '../message_patch';
 import type { TreeHistory } from '../tree_history';
 import { graftOntoTrim } from '../trim_graft';
+import { graftOverSystem } from '../system_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
 import { clearTaskLists } from '../chat/taskListStore';
 import { clearInterjections } from '../chat/interjectionStore';
@@ -330,12 +331,13 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     void refreshProjects?.();
   }, [refreshProjects]);
 
-  // 版本舊被擋：是聊天側剪裁造成的，就以剪過的存檔為底接上去再存一次；只接一次（ADR-0302）
+  // 版本舊被擋：是聊天側剪裁或心跳寫的提示造成的，就以存檔為底接上去再存一次；只接一次（ADR-0302、ADR-0393）
   const saveOverTrim = useCallback(async (result: SaveResult, writer: SessionWriter, intended: Session,
     scope: RequestScope | null): Promise<[SaveResult, Session]> => {
     if (result.status !== 'failed' || intended.incognito) return [result, intended];
     const snapshot = await readSnapshot(intended.id, scope);
-    const grafted = snapshot?.exists ? graftOntoTrim(snapshot.session, writer.confirmed, intended) : null;
+    const grafted = snapshot?.exists ? graftOntoTrim(snapshot.session, writer.confirmed, intended) ??
+      graftOverSystem(snapshot.session, writer.confirmed, intended) : null;
     if (!snapshot?.exists || !grafted) return [result, intended];
     const next = { ...grafted, revision: snapshot.revision };
     return [await save(next, scope, writer, snapshot.session), next];
@@ -422,7 +424,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       catch { return rejectChange(id, writer, pending); }
       let result = baseError ?? await save(intended, scope, writer, overwrite ? null : undefined); // 整份蓋掉的：切原本那段沒有用
       const sent = intended;
-      if (!baseError) [result, intended] = await saveOverTrim(result, writer, intended, scope);
+      // 第一次存之前就對不上的（清單給的沒有版本）也試一次；匯入的不算，要人決定
+      if (!baseError || !writer.requireAbsence) [result, intended] = await saveOverTrim(result, writer, intended, scope);
       const grafted = intended !== sent;
       if (writers.current.get(id) !== writer || writer.generation !== generation) return result;
       const refused = projectRefusedReason(result);

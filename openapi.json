@@ -8164,7 +8164,7 @@
           "skills"
         ],
         "summary": "Get Skill Catalog",
-        "description": "回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。",
+        "description": "回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。",
         "operationId": "get_skill_catalog_v1_skills_catalog_get",
         "responses": {
           "200": {
@@ -8535,7 +8535,7 @@
           "skills"
         ],
         "summary": "Get Skill Catalog",
-        "description": "回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。",
+        "description": "回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。",
         "operationId": "get_skill_catalog_skills_catalog_get",
         "responses": {
           "200": {
@@ -11325,7 +11325,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務。\n\nSOLID-SRP: Service token validation is fully delegated to\nverify_heartbeat_token() via Depends(_svc_token). This body only\nhandles human-owner authorization (守衛 B) and pulse execution.",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
         "operationId": "awaken_agent_v1_heartbeat_awaken_post",
         "requestBody": {
           "content": {
@@ -11612,7 +11612,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務。\n\nSOLID-SRP: Service token validation is fully delegated to\nverify_heartbeat_token() via Depends(_svc_token). This body only\nhandles human-owner authorization (守衛 B) and pulse execution.",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
         "operationId": "awaken_agent_heartbeat_awaken_post",
         "requestBody": {
           "content": {
@@ -16238,6 +16238,84 @@
         }
       }
     },
+    "/v1/ui/projects/{project_id}/image": {
+      "get": {
+        "tags": [
+          "Project files"
+        ],
+        "summary": "Get Project Image",
+        "description": "一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.",
+        "operationId": "get_project_image_v1_ui_projects__project_id__image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {},
+              "image/gif": {},
+              "image/svg+xml": {}
+            }
+          },
+          "204": {
+            "description": "``since`` 還是現在的版本"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ui/projects/{project_id}/file-text": {
       "get": {
         "tags": [
@@ -16282,6 +16360,84 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/projects/{project_id}/image": {
+      "get": {
+        "tags": [
+          "Project files"
+        ],
+        "summary": "Get Project Image",
+        "description": "一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.",
+        "operationId": "get_project_image_ui_projects__project_id__image_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 4096,
+              "title": "Path"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 32
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "圖片本身",
+            "content": {
+              "image/png": {},
+              "image/jpeg": {},
+              "image/webp": {},
+              "image/gif": {},
+              "image/svg+xml": {}
+            }
+          },
+          "204": {
+            "description": "``since`` 還是現在的版本"
           },
           "422": {
             "description": "Validation Error",
@@ -18326,6 +18482,56 @@
         ]
       }
     },
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/earlier-messages": {
       "get": {
         "tags": [
@@ -18388,6 +18594,56 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -24702,6 +24958,10 @@
             "type": "integer",
             "title": "Maintenance"
           },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting"
+          },
           "total": {
             "type": "integer",
             "title": "Total"
@@ -24717,6 +24977,7 @@
           "processes",
           "pending_approvals",
           "maintenance",
+          "waiting",
           "total"
         ],
         "title": "ActiveWork",
@@ -24947,7 +25208,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AgentResetRequest",
-        "description": "Per-agent 資料重置請求（ADR-0113）：雙重確認＋密碼重輸，防誤觸。\n\n`confirm_agent_id` 為字面字串確認（須與目標代理人相符），非身分傳遞 → 不適用 IDENTITY_SSOT。\n``scrub_backups``：一併清除備份裡這個靈魂的記憶（預設不勾）；``scrub_acknowledged``：第二段確認。\n``clear_old_conversations``：連舊對話庫整個資料夾也清掉（預設不勾，ADR-0388）。\n多送或打錯的欄位一律 422（打錯會變成「以為清了其實沒清」）。"
+        "description": "Per-agent 資料重置請求（ADR-0113）：雙重確認＋密碼重輸，防誤觸。\n\n`confirm_agent_id` 為字面字串確認（須與目標代理人相符），非身分傳遞 → 不適用 IDENTITY_SSOT。\n``scrub_backups``：一併清除備份裡這個靈魂的記憶（預設不勾）；``scrub_acknowledged``：第二段確認。\n``clear_old_conversations``：連舊對話庫整個資料夾也清掉（預設不勾，ADR-0390）。\n多送或打錯的欄位一律 422（打錯會變成「以為清了其實沒清」）。"
       },
       "AgentResetResponse": {
         "properties": {
@@ -28466,9 +28727,15 @@
             "title": "Session Id"
           },
           "pulse_count": {
-            "type": "integer",
-            "title": "Pulse Count",
-            "default": 1
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pulse Count"
           }
         },
         "type": "object",
@@ -36596,6 +36863,11 @@
           "started_at": {
             "type": "integer",
             "title": "Started At"
+          },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -36608,7 +36880,7 @@
           "started_at"
         ],
         "title": "RunningSubagentActivity",
-        "description": "這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。"
+        "description": "這段對話還沒結束的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。\n\n``waiting``：在排隊、還沒開始，這時 ``started_at`` 是開始排的時間。"
       },
       "SandboxLimits": {
         "properties": {

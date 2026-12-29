@@ -41,6 +41,7 @@ def test_signal_follows_queued_urgent_items():
 
 
 def test_expired_urgent_item_clears_the_signal(monkeypatch):
+    monkeypatch.setattr(queue_mod, "INTERJECTION_TTL_SECONDS", 600)
     now = [1000.0]
     monkeypatch.setattr(queue_mod, "get_current_epoch", lambda: now[0])
     queue = InMemoryInterjectionQueue()

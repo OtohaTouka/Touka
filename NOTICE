@@ -60,8 +60,9 @@ Docker images, which are based on Debian. Each image carries this NOTICE
 and the project LICENSE in /app.
 
 The Debian packages in the images (for example bash, coreutils, glibc and,
-in touka-proxy, git) keep their own licenses, including GPL and LGPL; Debian
-installs the license of each package as /usr/share/doc/<package>/copyright.
+in touka-proxy, git, ffmpeg, cairo, gcc and the Noto CJK fonts) keep their own
+licenses, including GPL, LGPL and the SIL Open Font License; Debian installs
+the license of each package as /usr/share/doc/<package>/copyright.
 Their source code is available from the Debian archive at
 https://snapshot.debian.org. The base images are pinned by digest in
 ToukaProxy/Dockerfile, ToukaHeartbeat/Dockerfile and ToukaChat/Dockerfile.prod.

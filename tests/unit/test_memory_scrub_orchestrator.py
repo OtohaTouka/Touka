@@ -158,7 +158,7 @@ async def test_o01_scrub_runs_only_after_a_clean_reset(
 async def test_o01b_both_ticks_clear_both_and_a_failed_folder_leaves_the_backups(
     env: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """兩個都勾（ADR-0388）：舊對話庫沒刪成就不動備份，再做一次兩邊都清."""
+    """兩個都勾（ADR-0390）：舊對話庫沒刪成就不動備份，再做一次兩邊都清."""
     point_zone_roots(monkeypatch, tmp_path / "data", tmp_path / "zone")
     archive = tmp_path / "data" / "legacy" / TARGET / "legacy_history.db"
     archive.parent.mkdir(parents=True)

@@ -151,9 +151,11 @@ from src.services import (  # noqa: E402
     subagent_outputs,
     subagent_runs,
 )
+from src.services.after_turn import after_turn  # noqa: E402
 from src.services.audit_service import PolicyAuditService  # noqa: E402
 from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
+from src.services.chat_trim_wait import closing_saves  # noqa: E402
 from src.services.command_notices import command_notices  # noqa: E402
 from src.services.identity_router import get_verified_identity  # noqa: E402
 from src.services.identity_service import identity_service  # noqa: E402
@@ -165,6 +167,7 @@ from src.services.running_commands import running_commands  # noqa: E402
 from src.services.skill_service import skill_service  # noqa: E402
 from src.services.step_up_service import clear_restore_running  # noqa: E402
 from src.services.subagent_registry import subagent_registry  # noqa: E402
+from src.services.subagent_slots import subagent_slots  # noqa: E402
 from src.utils.async_db import session_service  # noqa: E402
 
 # 隔離層替身（iso-c2）：模組會載入產品程式，必須等上面的沙盒環境就緒後才載入。
@@ -729,6 +732,7 @@ def setup_test_environment(global_test_sandbox):
     skill_service.reset_for_test()
     model_manager.reset_for_test()
     subagent_registry.reset_for_test()
+    subagent_slots.reset_for_test()  # 子代理的名額
     subagent_outputs.reset_for_test()
     subagent_runs.reset_for_test()
     unattended_breakers.reset_for_test()  # 審查員沒人在場那張表（ADR-0354）
@@ -737,6 +741,8 @@ def setup_test_environment(global_test_sandbox):
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()
+    after_turn.reload_all()  # 忙時延後的心跳（ADR-0393）
+    closing_saves._waiting.clear()  # 留著的話，同名的對話在下一個測試裡會一直算在忙
     running_commands.reload_all()  # 叫停的紀錄與「還原中」（ADR-0363）
     command_notices.reset_for_test()  # 背景指令結束的通知（ADR-0365）
 

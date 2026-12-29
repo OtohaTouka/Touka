@@ -35,17 +35,21 @@
 ## 沒設主要模型（ADR-0250）
 
 - Proxy `POST /v1/heartbeat/awaken`：排程沒帶 `model_override`、靈魂也沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈。以前這一步的檢查不會擋，背景迴圈到送出時才失敗。探針請求照舊在這之前就回；認證、能力與擁有者效期檢查不變。
-- 對話忙時略過（ADR-0372）：這段對話有一輪正在跑或有請求在等時（無痕的不算：它不存檔，也不該讓別人擋住你的心跳），`/awaken` 不寫初始提示、不啟動背景迴圈，回 202 `{"status": "skipped", "message", "session_id"}`，記一筆 `heartbeat_skipped`（原因 `busy`）。背景迴圈（含 `/retrigger`）每個脈衝之前再看一次：忙就略過那個脈衝、不扣配額，剩下的照樣輪到。
+- 對話忙時等這一輪收尾再跑（ADR-0393；取代 ADR-0372 的略過）：這段對話有一輪正在跑、有請求在等、畫面還沒把那一輪補存完、有另一次心跳在跑或社群那邊正在回時（`home_handover.conversation_busy`；無痕的不算：它不存檔，也不該讓別人擋住你的心跳），`/awaken` 不寫初始提示、不啟動背景迴圈，回 202 `{"status": "deferred", "message", "session_id"}`，在記憶體記一筆待辦（`services/after_turn.py`）。那一輪收尾之後自己開跑，入口的檢查從頭做一次（登入、停權、能力、重置中、家是哪一段、舊家、模型、配額、花費、忙不忙；等的時候重置過或換了主人的不跑，指定的對話刪掉了不重建），過不了照原本的方式記原因、不重試。初始提示寫真正開跑的時間，並多一句原本是幾點。由事件觸發，沒有計時器。
+- 一段對話留幾筆（ADR-0393）：定時的（`trigger=schedule`、`schedule_mode` 不是 `once`）與手動的，`init_prompt` 一樣的只留最新一筆（請求裡沒有排程編號），不一樣的各留一筆，`once` 的各留一筆，全部最多 `MAX_WAITING`（8）筆；定時的等超過 `SCHEDULE_WAIT_SECONDS`（1 小時）不跑。被換掉、放不下、等太久的記 `heartbeat_skipped`（`busy`；放不下時回 202 `status: "skipped"`）。那段對話按停止時，在等的全部取消，記 `stopped`；刪掉時也全部取消，不記。跑到一半剩下的放不下或被停止時，記的是那次心跳的結束（`busy`／`interrupted`），不是略過。Touka 重開後，還沒開跑的不見。
+- 背景迴圈（含 `/retrigger`）每個脈衝之前再看一次：忙就停在那裡，剩下的脈衝等那一輪收尾之後接著數、不扣配額；這時不記結束、不剪裁，in-flight 標記留著。接著跑之前再查一次主人與能不能被叫醒，之後的脈衝用靈魂那時的角色；`/retrigger` 另外重讀對話、重算原意（人最後說的話）。延後開跑或接著跑的在關機時被取消，標記也留著，重開後列在 `interrupted_runs`。
+- 跑到一半你在這段對話說了話，先接你的（ADR-0393 決定 17～22）：`_run_pulse` 在脈衝開始時把時間寫進 ctx 的 `yields_to_person`（只由伺服器寫，請求本文帶同名的沒有用），`run_react_loop` 原本看有沒有按停止的五處改問 `parent_turn.should_stop`：按了停止，或還有下一步而有人說了話（`person_waiting`：有請求在等或在跑、這個脈衝開始後有人開過一輪、社群正在回；無痕不算，子代理不看；被切斷過、重跑的那一次 `cut_before` 為真，不再看社群）。工具真的開始之前 `tool_executor` 再看一次，不做時回 `reason: "person_first"`，不算被拒。已經寫完、沒有工具要跑的算做完。停下的那個脈衝：內容定稿後排成 `graft` 接回（在你那句前面、比剩下的先做），節點的 `notices` 多一則 `person_first`、不標 `generationStopped`，不加 `done`；剩下的照上一條等。脈衝寫完了但當下存不進去（你剛說話、資料庫忙）也接回、算做完；對話不在了、換成別段、這個脈衝接在後面的那一則在它跑的時候被刪了（第一個脈衝是排程的提示，之後的是「請繼續」；都是 `SESSION_NOT_FOUND`）或歸屬變了，照舊以 `error` 結束。存不進去、這個脈衝開始後還沒有人說過話，而存檔最後一則是 `user`、又不是這個脈衝接在後面的那一則（人剛存好、請求還沒到；只有附件的、按重新產生的都算）：先 `closing_saves.expect_next`，等請求到（最多 10 秒）才接回；這次心跳不剪裁，留給那一輪收尾時剪。每個脈衝開始時看排程的提示在不在現在這一版（人改了更早的訊息或重新產生時不在），不在就再寫一次。收尾途中按停止：剩下的不跑，記 `interrupted`。
 - 先檢查再寫（ADR-0323 PR 2）：`/awaken` 在寫初始提示**之前**檢查模型（和脈衝同一套解析，`model_override` 優先）、每日自主配額與花費上限；跑不了就不寫提示、不啟動背景迴圈，記一筆 `heartbeat_skipped`，回真正的錯誤碼：沒設主要模型 409 `AGENT_BRAIN_NOT_SET`（原因 `no_brain`），名字只差大小寫等解析不出來時回 `request_model_name` 丟出的碼（例如 409 `MODEL_NAME_AMBIGUOUS`，原因 `no_model`），配額用完或到花費上限 429 `AUTONOMY_LIMIT_REACHED`（1121，原因 `quota` 或 `budget`，兩種共用一個碼）。探針照舊先寫再回、不檢查。背景迴圈每個脈衝前照舊再檢查一次（同一組檢查，多脈衝之間仍可能用完）。心跳端收到錯誤只記 log、不重試，下一次排程照常。
 - 背景迴圈每次脈衝前解析模型（和聊天同一個入口 `request_model_name`：自訂連線送原名、其他轉小寫）；拿不到可用的模型（喚醒後主要模型被清掉、經 `/retrigger` 進來、或名字只差大小寫無法判斷）就記 log、結束這次 run，不丟例外、不寫進對話、不送請求。
 - 心跳端只要把 409 當成這次喚醒沒做；靈魂設好主要模型後下一次排程照常。
 
 ## 活動紀錄與時間感（記憶系統第二批段 4，ADR-0267）
 
-- Proxy 的背景迴圈（`/awaken` 與 `/retrigger` 共用）在 in-flight 標記寫入後記一筆 `heartbeat_started`，在 `finally` 記 `heartbeat_finished`（`pulses_total`、`pulses_done`、`turns`，結束原因 `completed`／`interrupted`／`quota`／`budget`／`no_model`／`model_error`／`error`／`cancelled`／`busy`（每個脈衝都因為對話忙而略過）；`budget` 也包括脈衝花到一輪的花費上限（剩下的不跑，那則可以按「繼續」，ADR-0372）；`model_error` 另記 `error` 種類，只用 `retry.KNOWN_ERROR_TYPES`）；只記靈魂，DebugAgent 的心跳不記。Proxy 啟動時掃到的 in-flight 標記各記一筆結束原因 `crashed`（帶 `started_ms`，和正常結束同一個鍵、可信紀錄起點以前的不記）；`/awaken` 被擋時記 `heartbeat_skipped`（`reason` 只有 `no_brain`、`no_model`、`quota`、`budget`、`owner_login_expired`、`busy`（這段對話有一輪正在跑，ADR-0372），同一原因連續被擋只記第一次；前四種 ADR-0323 起在寫初始提示之前檢查）；`<continuity>` 的自主執行那一行看最新一筆（ADR-0318）。滑動視窗的 finally 觸發點與順序不變。
-- 每個脈衝送出前，靈魂的請求最後一則 user 尾端附 `<continuity>`（心跳模式：人類多久沒來、上一次自主執行、最近完成、任務看板），只在送出的請求、不寫回對話樹；審查員的原意不含它。心跳另寫一行「沒帶聊天的技能與這段對話的專案說明」（ADR-0323）。不是靈魂的代理人（例如 DebugAgent）拿精簡版：現在時間、沒人在場、第幾個脈衝與被誰叫醒、同一句沒帶技能與專案（只有列出的工具），不讀活動紀錄、看板與家。
+- Proxy 的背景迴圈（`/awaken` 與 `/retrigger` 共用）在 in-flight 標記寫入後記一筆 `heartbeat_started`，在 `finally` 記 `heartbeat_finished`（`pulses_total`、`pulses_done`、`turns`，結束原因 `completed`／`interrupted`／`quota`／`budget`／`no_model`／`model_error`／`error`／`cancelled`／`busy`（跑到一半對話在忙，剩下的又放不進等待名單）；中途讓別人先、剩下的在等時不記（ADR-0393）；`budget` 也包括脈衝花到一輪的花費上限（剩下的不跑，那則可以按「繼續」，ADR-0372）；`model_error` 另記 `error` 種類，只用 `retry.KNOWN_ERROR_TYPES`）；只記靈魂，DebugAgent 的心跳不記。Proxy 啟動時掃到的 in-flight 標記各記一筆結束原因 `crashed`（帶 `started_ms`，和正常結束同一個鍵、可信紀錄起點以前的不記）；`/awaken` 被擋時記 `heartbeat_skipped`（`reason` 只有 `no_brain`、`no_model`、`quota`、`budget`、`owner_login_expired`、`busy`（這段對話在忙，等的時候被較新的換掉、放不下或等太久，ADR-0393）、`stopped`（等的時候按了停止；刪掉對話不記），同一原因連續被擋只記第一次；前四種 ADR-0323 起在寫初始提示之前檢查）；`<continuity>` 的自主執行那一行看最新一筆（ADR-0318）。滑動視窗的 finally 觸發點與順序不變。
+- 每個脈衝送出前，靈魂的請求最後一則 user 尾端附 `<continuity>`（心跳模式：人類多久沒來、上一次自主執行、最近完成、任務看板），只在送出的請求、不寫回對話樹；審查員的原意不含它。心跳另寫一行「沒帶聊天的技能與這段對話的專案說明」（ADR-0323）；這個脈衝有帶專案時改寫成「沒帶聊天的技能，有帶這段對話的專案」（ADR-0393）。不是靈魂的代理人（例如 DebugAgent）拿精簡版：現在時間、沒人在場、第幾個脈衝與被誰叫醒、同一句沒帶技能與專案（只有列出的工具），不讀活動紀錄、看板與家。
 - 原本的時間前綴保留：nudge 前綴格式逐字不變，時間和區塊的 Current time 是同一個值；第一個脈衝的初始提示前綴是 `/awaken` 寫入當下。
 - 靈魂的心跳請求帶主線的前情（`<soul_prelude>`，在家或子對話都帶），不帶家原文（`inject_mainline(mode="heartbeat")`，ADR-0305）。在家時另帶還沒交接完的舊家原文（ADR-0306）。
+- 心跳帶這段對話綁的專案（ADR-0393）：每個脈衝組一次 `<project_context>`（和聊天同一個 `project_block`），接在 system 後面。對話主人看得到那個專案、也還能用這個靈魂才帶；`/retrigger` 時專案看按的那個人；對話沒有主人（心跳自己建的家與頻道）、主人不在或停權、靈魂換給別人了、專案是別人的、佔位的專案都不帶。專案自己的 `AGENTS.md` 只在對話主人就是專案主人、而且還擁有這個靈魂時帶；`/retrigger` 還要是他本人按的，管理員按別人的對話時只帶說明。讀不到時不帶、心跳照跑，記 log。專用空間的專案改說「沒有人在場，不能跑指令，檔案工具照常」；權限、送審與工具清單都不變。
 - 心跳組這段對話自己的歷史時，助理那則存下的工具步驟寫成工具紀錄（`utils/tool_records.annotate_history`，詳細；最近 10～19 輪詳細、再往前 50 輪簡短），所以在家跑時看得到網頁回合用過的工具與結果開頭；假的紀錄標記換掉（ADR-0319）。
 - 心跳脈衝用過的工具也存下來（ADR-0319 PR 2，`utils/tool_step_collector.py`）：掛在這個脈衝最後寫入的助理節點的 `steps`，只用了工具、沒寫文字的脈衝也寫一則內容空白的回覆；核准只存結果，結果 2,000 字、參數值 500 字、每則 30 步為上限。畫面因此看得到心跳的工具卡，下一個脈衝的工具紀錄也看得到。
 - 失敗怎麼存（ADR-0322 PR 2a）：脈衝的模型失敗時，已經寫出的文字與工具步驟照存，這個脈衝最後寫入的節點加 `generationFailed: true`（一個字都沒寫也留一個空節點），不再把失敗句存成靈魂的回覆；dispatcher 沒接到的例外也這樣收（ADR-0364）；其他地方出例外、整個心跳停下時寫一則空的 `System` 節點加同一個旗標，錯誤原文只進 log。組歷史時加「〔本回合出錯，沒有完成〕」（ADR-0318）。
@@ -63,7 +67,7 @@
 - 每個脈衝前，標記還在或開跑之後被叫停過就停（結束原因 `interrupted`）；重置先做完也照樣停。中斷旗標被前景訊息清掉時，這個脈衝會跑完，下一個脈衝前才停。這時脈衝的一般錯誤訊息不寫進對話。
 - `finally` 遇到同樣情況就不寫 `heartbeat_finished`、不剪裁。進行中標記照舊在剪裁前清；背景活動與登記留到剪裁做完才拿掉（例外或被取消時也拿掉）。
 - 刪除時這個靈魂還有心跳在跑：叫它停下（同一個對話的中斷旗標），回 409 `SOUL_HEARTBEAT_RUNNING`（1419），什麼都不清；那次心跳留下的活動紀錄要先重置，建議先暫停這個靈魂的心跳排程。重置時也叫它停下，但照常重置（勾清除時在預檢通過之後才叫停）。
-- 心跳派出的子代理不在登記裡，刪除與重置看不到它（ADR-0287 已知限制）。
+- 心跳派出的子代理不用另外登記：靈魂被重置或刪除時，在跑的、排隊中的約 0.5 秒內自己停（ADR-0391）。
 
 ## 發布前來源契約：排程交易與憑證（ADR-0230）
 
@@ -269,19 +273,19 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 
 ## 🔁 UI 一鍵重新觸發 (Retrigger) — ADR-0078 ⭐
 
-當機/被誤關時，進行中的背景多脈衝迴圈會在 `autonomy_log.json` 留下 in-flight 標記（`AutonomyService.mark_heartbeat_in_flight`，`_process_heartbeat_loop` 起點落盤、`finally` 清除；每次心跳一個鍵 `run_key`，只清自己那一鍵，同一個靈魂並行的兩次互不清掉，ADR-0364）。掃描結果每次心跳一筆、帶 `kind: "heartbeat"`；`interrupted_runs` 另有網頁那一輪的 `kind: "turn"`（見 PROXY_INTERFACE 1.10b），重新觸發只認心跳那種；網頁那一輪在原對話按「繼續」（`POST /v1/ui/sessions/{id}/continue`，ADR-0367）。跑到一半的那個脈衝另有存檔點（ADR-0364）：重開後對話裡有一則標「Touka 重開，這一輪做到一半」的回覆，帶做到一半的文字與步驟，編號和完整紀錄同一個，可以按「繼續」。ToukaProxy 啟動時 `scan_and_clear_interrupted()` 掃描各 agent 殘留標記，折進 `GET /v1/stats` 的 `interrupted_runs`，前端系統面板顯示「上次有 N 件沒做完的事」：心跳那幾筆給「重新觸發」按鈕，網頁那一輪給「開啟對話」。`interrupted_runs` 與 `background_activity` 只列呼叫者能存取的靈魂（規則同 `can_access_session`），一般使用者看不到別人靈魂的紀錄（2026-10-28）。
+當機/被誤關時，進行中的背景多脈衝迴圈會在 `autonomy_log.json` 留下 in-flight 標記（`AutonomyService.mark_heartbeat_in_flight`，`_process_heartbeat_loop` 起點落盤、`finally` 清除；每次心跳一個鍵 `run_key`，只清自己那一鍵，同一個靈魂並行的兩次互不清掉，ADR-0364；`done` 是做到第幾個脈衝，每個存好就更新，ADR-0393）。掃描結果每次心跳一筆、帶 `kind: "heartbeat"`；`interrupted_runs` 另有網頁那一輪的 `kind: "turn"`（見 PROXY_INTERFACE 1.10b），重新觸發只認心跳那種；網頁那一輪在原對話按「繼續」（`POST /v1/ui/sessions/{id}/continue`，ADR-0367）。跑到一半的那個脈衝另有存檔點（ADR-0364）：重開後對話裡有一則標「Touka 重開，這一輪做到一半」的回覆，帶做到一半的文字與步驟，編號和完整紀錄同一個，可以按「繼續」。ToukaProxy 啟動時 `scan_and_clear_interrupted()` 掃描各 agent 殘留標記，折進 `GET /v1/stats` 的 `interrupted_runs`，前端系統面板顯示「上次有 N 件沒做完的事」：心跳那幾筆給「重新觸發」按鈕，網頁那一輪給「開啟對話」。`interrupted_runs` 與 `background_activity` 只列呼叫者能存取的靈魂（規則同 `can_access_session`），一般使用者看不到別人靈魂的紀錄（2026-10-28）。
 
 - **端點**: `POST /v1/heartbeat/retrigger`
 - **認證**：以**人類擁有者**身分驗證（`get_verified_identity` + `resource_manager.is_owner`），**非** service token——供登入使用者從 UI 直接重跑自己擁有的 agent。
 - **守衛**：擁有權守衛（`is_owner`）＋ 能力守衛（`can_awaken`，須具 `heartbeat_awakening`）＋ 會話須存在（404）。重跑一律以 Auto 執行，所以再過 session 寫入同一個模式授權：只有 admin 或人類擁有者（Debugger 旁路與代理身分都 403）；會話的 `agent_id` 必須是這個靈魂、呼叫者要能存取它，否則 403（R-2c，ADR-0246）。
 - **專案**：對話綁的專案是別人的（或當下讀不到主人）時回 403 `AUTH_PERMISSION_DENIED`，在任何變動之前，「上次未完成」照留；admin 不受限（ADR-0377）。跑到一半才綁上的專案也照按的那個人核對。
-- **安全**：**強制 `Auto`**（UI 重新觸發永不升級 `YOLO`；無人在場不跑終端、不叫審查員）；`pulse_count` 夾在 `1..5`；仍受每日配額約束。
+- **安全**：**強制 `Auto`**（UI 重新觸發永不升級 `YOLO`；無人在場不跑終端、不叫審查員）；`pulse_count` 可以不帶：跑「上次未完成」那筆剩下的（總數減 `done`），找不到那筆就跑 1 個；一律夾在 `1..5`；仍受每日配額約束。
 - **刪除、重置、清除期間**：回 409 `AGENT_RESET_IN_PROGRESS`、不派發，「上次未完成」照留（ADR-0287）。
-- **這段對話有一輪正在跑時**：回 409 `SESSION_TURN_RUNNING`（1235）、不派發，「上次未完成」照留（ADR-0372）。
+- **這段對話有一輪正在跑時**：回 409 `SESSION_TURN_RUNNING`（1235）、不派發，「上次未完成」照留（ADR-0372）。是人按的，不排進等待名單；開跑之後中途碰上忙，剩下的照樣等（ADR-0393）。
 - **語意**：不新建會話、不重寫 init prompt——對既有（中斷）會話派發延續脈衝，沿用既有歷史（`_execute_single_pulse` 於上一則為 assistant 時自動補 user nudge 續跑）。第一個脈衝真的開始時（不忙、有額度、有模型）才自 `interrupted_runs` 移除（`clear_interrupted_run`）；全部略過就留著，可以再按一次（面板收到 202 就先把那筆藏起來，重新整理後才看得到；ADR-0372）。
 - **輸入**:
   ```json
-  { "agent_id": "Charlie", "session_id": "home_Charlie_xxxx", "pulse_count": 1 }
+  { "agent_id": "Charlie", "session_id": "home_Charlie_xxxx" }
   ```
 - **輸出**: HTTP 202 `{ "status": "accepted", "session_id": "...", "message": "..." }`
 
@@ -308,12 +312,12 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 
 ## 🔄 PostHeartbeat Hook：滑動視窗（Sliding Window）⭐
 
-`_process_heartbeat_loop` 的 `finally` 區塊在家對話且結束原因不是 error、busy 時觸發滑動視窗檢查；歸屬或持久化失敗不剪裁（ADR-0276）：
+`_process_heartbeat_loop` 的 `finally` 區塊在家對話且結束原因不是 error、deferred（讓別人先，剩下的在等）時觸發滑動視窗檢查；歸屬或持久化失敗不剪裁（ADR-0276）：
 
 ```python
 finally:
-    if is_home_mode and end not in ("error", "busy"):
-        # 第三個參數：正在回覆的對話不剪（ADR-0372）；整次都因為對話忙而略過的不叫
+    if is_home_mode and end not in ("error", "deferred"):
+        # 第三個參數：正在回覆的對話不剪（ADR-0372）；剩下的在等時不叫，那一輪自己會剪（ADR-0393）
         await sliding_window_service.check_and_trim(identity, final_session_id, abandon)
 ```
 

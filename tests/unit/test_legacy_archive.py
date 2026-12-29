@@ -583,7 +583,7 @@ def owner_client() -> Any:
 
 
 def test_every_use_lets_go_of_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """用完就關：開著的檔在 Windows 上刪不掉（ADR-0388），等記憶體回收才放就是看運氣."""
+    """用完就關：開著的檔在 Windows 上刪不掉（ADR-0390），等記憶體回收才放就是看運氣."""
     opened: list[Any] = []
     closed: list[Any] = []
     connect = sqlite3.connect

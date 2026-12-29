@@ -1,6 +1,6 @@
 # ADR-0113：Per-Agent 資料重置 — 清執行期資料、保留身分（ADR-0104 的安全泛化）
 
-- **狀態**：✅ 已接受（2026-06-24；後端＋前端經 TDD 完成並全綠驗證，經對抗式安全複審；[ADR-0325](0325-mission-board-system-folder.md) 修訂：任務板在 `data/missions/<雜湊>.json`，重置清它也清個人空間升級前的舊 `missions/`；[ADR-0388](0388-delete-the-souls-copy-too.md) 2026-12-30 修訂：可以勾選連舊對話庫〔`legacy/`〕一起清，預設不勾）
+- **狀態**：✅ 已接受（2026-06-24；後端＋前端經 TDD 完成並全綠驗證，經對抗式安全複審；[ADR-0325](0325-mission-board-system-folder.md) 修訂：任務板在 `data/missions/<雜湊>.json`，重置清它也清個人空間升級前的舊 `missions/`；[ADR-0390](0390-delete-the-souls-copy-too.md) 2026-12-30 修訂：可以勾選連舊對話庫〔`legacy/`〕一起清，預設不勾）
 - **日期**：2026-06-24
 - **影響範圍**：ToukaProxy（`agent_reset/{guard,primitives,orchestrator}.py` 泛化、`routers/admin.py` 端點）＋ ToukaChat（`AgentDataResetCard` 置於 UsersTab／i18n）
 - **關鍵字**：per-agent reset, data reset, identity preservation, is_protected_path, ownership guard, fail-closed, backup-first, password re-entry, type-to-confirm, ADR-0104 generalization, 設定頁路線圖
@@ -12,10 +12,10 @@
 ## 決策（Decision）
 
 ### #1 不可違反鐵則（雙重結構性防護）
-**永不觸及代理人身分、永不波及其他代理人**，靠兩道獨立地板：① 每個清除原語以 `agent_id` 嚴格限定（SQL `WHERE agent_id=?`、per-agent Qdrant collection、沙箱路徑）；② **`is_protected_path` 檔案系統地板**（`is_relative_to`）物理性拒絕刪除 `data/soul/*`、`data/legacy/*`，不可繞過。〔2026-12-30 [ADR-0388](0388-delete-the-souls-copy-too.md)：這道地板照舊擋一般的刪除；人勾了「連舊對話也清掉」時，改走刪除靈魂那條專用的路（`soul_io.remove_soul_storage_dir`），只刪這個靈魂的 `legacy/` 資料夾。`soul/` 仍然永不觸及〕
+**永不觸及代理人身分、永不波及其他代理人**，靠兩道獨立地板：① 每個清除原語以 `agent_id` 嚴格限定（SQL `WHERE agent_id=?`、per-agent Qdrant collection、沙箱路徑）；② **`is_protected_path` 檔案系統地板**（`is_relative_to`）物理性拒絕刪除 `data/soul/*`、`data/legacy/*`，不可繞過。〔2026-12-30 [ADR-0390](0390-delete-the-souls-copy-too.md)：這道地板照舊擋一般的刪除；人勾了「連舊對話也清掉」時，改走刪除靈魂那條專用的路（`soul_io.remove_soul_storage_dir`），只刪這個靈魂的 `legacy/` 資料夾。`soul/` 仍然永不觸及〕
 
 ### D1 — 範圍（重用 `ALL_STORES`；保守不碰上傳檔）
-**重置**（執行期，按 agent_id）：對話/工作階段、訊息回饋、大腦選擇、統計遙測、任務板、docgen 產出、**記憶 facts＋向量**（經 importlib 橋接 `MemoryManager.purge_agent`）、context 快照——即既有 `ALL_STORES` 八項，皆已 agent_id 化＋protected-path-aware。**保留**：靈魂 `soul/`（受保護路徑）、`legacy/` 歸檔（受保護路徑；2026-12-30 起勾選才清，[ADR-0388](0388-delete-the-souls-copy-too.md)）、**自訂模型 `system_prompt.md`＋`config.json`（Level-2 身分，由清除原語範圍排除、非保護路徑→須回歸測試）**、專案稽核、代理人註冊。**維護者決定：保留個人硬碟「使用者上傳檔案」**（既有原語只清 `outputs/`／`missions/` 子目錄，天然不碰上傳檔，故無需新增 `purge_personal_drive`）。
+**重置**（執行期，按 agent_id）：對話/工作階段、訊息回饋、大腦選擇、統計遙測、任務板、docgen 產出、**記憶 facts＋向量**（經 importlib 橋接 `MemoryManager.purge_agent`）、context 快照——即既有 `ALL_STORES` 八項，皆已 agent_id 化＋protected-path-aware。**保留**：靈魂 `soul/`（受保護路徑）、`legacy/` 歸檔（受保護路徑；2026-12-30 起勾選才清，[ADR-0390](0390-delete-the-souls-copy-too.md)）、**自訂模型 `system_prompt.md`＋`config.json`（Level-2 身分，由清除原語範圍排除、非保護路徑→須回歸測試）**、專案稽核、代理人註冊。**維護者決定：保留個人硬碟「使用者上傳檔案」**（既有原語只清 `outputs/`／`missions/` 子目錄，天然不碰上傳檔，故無需新增 `purge_personal_drive`）。
 
 ### D2 — 安全架構：反轉守衛＋共用核心（不弱化 DebugAgent 路徑）
 - **唯一新關鍵碼＝反轉的擁有權守衛 `assert_agent_resettable(candidate, actor)`**：要求目標**存在**（`_is_real_persona_strict`，**fail-closed**：列舉失敗→拒絕，與 DebugAgent 守衛的「不確定→拒絕重置」反向但同樣保守）＋**非系統保護**（`SYSTEM_PROTECTED_AGENTS`＝DebugAgent…）＋**被 actor 擁有**（`is_owner`；admin 絕對放行，保留檢查以利未來非-admin Owner 路徑＋稽核）。**刻意不與 `assert_resettable` 合併成可配置函式**（單一可被告知「誰可重置」的函式會擴大全系統最危險路徑；兩個窄函式更安全）。

@@ -1,6 +1,6 @@
 /**
  * 存檔被聊天側剪裁推進之後的保存（ADR-0302）：以剪過的存檔為底接上去、存一次，不跳提示；
- * 不是剪裁造成的照舊提示。一般保存、收尾保存、「僅重試保存」用同一套接法。
+ * 被心跳推進的也一樣（ADR-0393）；其他原因照舊提示。一般保存、收尾保存、「僅重試保存」用同一套接法。
  */
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
@@ -108,12 +108,81 @@ describe('剪裁之後的保存（ADR-0302）', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
-  it('不是剪裁造成的（例如心跳多寫了一則）：照舊提示，只送一次', async () => {
+  // 頁面在心跳之前就開著、還沒讀到它寫的：你的下一句照樣存得進去
+  const beaten = (edit: (messages: TreeHistory) => void = () => {}) => {
+    const messages = tree(fixture.before);
+    messages.messages.n7.childrenIds = ['h8'];
+    messages.messages.h8 = { id: 'h8', role: 'user', name: 'System', content: 'go on', parentId: 'n7', childrenIds: ['h9'] };
+    messages.messages.h9 = { id: 'h9', role: 'assistant', content: 'noted', parentId: 'h8', childrenIds: [] };
+    messages.currentId = 'h9';
+    edit(messages);
+    return session(messages);
+  };
+
+  it('心跳先寫了提示和回覆：你的下一句接在後面存好，不跳提示；接著再送也存得進去', async () => {
+    const { result } = await mount(session(tree(fixture.before)), 'r2');
+    serve(beaten(), failed(), saved('r4'), saved('r5'));
+    await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'saved', revision: 'r4' }); });
+    const grafted = patched(beaten().messages, posts()[1]);
+    expect(grafted.revision).toBe('r3');
+    expect(grafted.messages.messages.u8.parentId).toBe('h9');
+    expect((result.current.getSession('s1')!.messages as TreeHistory).messages.h9.content).toBe('noted');
+    await act(async () => { expect(await result.current.updateSession('s1', current => ({ ...current, title: 'renamed' }))).toMatchObject({ status: 'saved' }); });
+    expect(posts()[2].revision).toBe('r4');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  // 剛開的頁面：清單給的對話沒有版本，第一次存之前才核對
+  async function mountListed(listed: Session) {
+    vi.clearAllMocks();
+    fetchToukaMock.mockImplementation(async () => json([listed]));
+    const rendered = renderHook(() => useSessionList(), { wrapper: ({ children }: { children: React.ReactNode }) =>
+      <SessionListProvider>{children}</SessionListProvider> });
+    await act(async () => {});
+    expect(rendered.result.current.getSession(listed.id)).toBeDefined();
+    fetchToukaMock.mockClear();
+    return rendered;
+  }
+
+  it('打開頁面之後還沒存過、心跳先寫了：第一句也接在後面存好', async () => {
+    const { result } = await mountListed(session(tree(fixture.before)));
+    serve(beaten(), saved('r4'));
+    await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'saved', revision: 'r4' }); });
+    const grafted = patched(beaten().messages, posts()[0]);
+    expect(grafted.revision).toBe('r3');
+    expect(grafted.messages.messages.u8.parentId).toBe('h9');
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('打開頁面之後還沒存過、別處說了話：照舊提示，什麼都不送', async () => {
+    const { result } = await mountListed(session(tree(fixture.before)));
+    serve(beaten(messages => { delete messages.messages.h8.name; }));
+    await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'failed' }); });
+    expect(posts()).toHaveLength(0);
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it('匯入的碰上同一個編號：不當成剪過的接上，什麼都不送', async () => {
+    const { result } = await mountListed(session(tree(fixture.before), { id: 'other' }));
+    serve(trimmed());
+    await act(async () => { expect(await result.current.syncSession(session(tree(fixture.before)))).toMatchObject({ status: 'failed' }); });
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('接上去又被擋：只再試那一次，照舊提示', async () => {
+    const { result } = await mount(session(tree(fixture.before)), 'r2');
+    serve(beaten(), failed(), failed(), saved('r4'));
+    await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'failed' }); });
+    expect(posts()).toHaveLength(2);
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it('不是剪裁也不是系統寫的（例如別處說了話）：照舊提示，只送一次', async () => {
     const before = session(tree(fixture.before));
     const { result } = await mount(before, 'r2');
     serve(trimmed(messages => {
       messages.messages.n7.childrenIds = ['h8'];
-      messages.messages.h8 = { id: 'h8', role: 'user', content: 'heartbeat', parentId: 'n7', childrenIds: [] };
+      messages.messages.h8 = { id: 'h8', role: 'user', content: 'said elsewhere', parentId: 'n7', childrenIds: [] };
       messages.currentId = 'h8';
     }), failed(), saved('r4'));
     await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'failed' }); });

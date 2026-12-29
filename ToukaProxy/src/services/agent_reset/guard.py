@@ -78,7 +78,7 @@ def assert_agent_resettable(candidate: str, actor: AgentIdentity) -> str:
       ① 非空、② 非系統保護代理人（DebugAgent…）、③ **確認為真實 agent**（fail-closed）、
       ④ 被 actor 擁有（admin 經 is_owner 絕對放行；保留檢查以利未來非-admin Owner 路徑＋稽核）。
     身分永不被觸及（soul/ 受 is_protected_path 物理保護、custom config 由清除原語範圍排除）；
-    舊對話庫（legacy/）人勾了才清（ADR-0388）。
+    舊對話庫（legacy/）人勾了才清（ADR-0390）。
     """
     normalized = _normalize(candidate)
     if not normalized or normalized in SYSTEM_PROTECTED_AGENTS:

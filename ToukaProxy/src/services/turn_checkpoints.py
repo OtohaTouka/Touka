@@ -6,7 +6,7 @@
 - 那一則存進對話時，不論誰存的，在同一個交易刪（``turn_checkpoints_db.follow_save``）；沒有東西
   可存的另外刪。生成失敗、系統結束由 dispatcher 存失敗那則（ADR-0372）。
 - 結束了但沒進對話（按停止時畫面沒存、版本對不上、資料庫忙）：內容定稿留在列裡，過
-  ``LATE_SAVE_SECONDS`` 還沒有人存就由後端接回。
+  ``LATE_SAVE_SECONDS`` 還沒有人存就由後端接回。心跳的不等：對話一空下來就接（ADR-0393）。
 - 關機（這一輪還在跑時被取消）：最多等 2 秒寫最後一次，列留著；重開時 ``merge_interrupted_turns``
   合併成標了 ``interrupted`` 的失敗回覆，記在「上次未完成」（只在記憶體，只給請求者本人看）。
 
@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from src.services import recall_service
+from src.services import destructive_ops, recall_service
 from src.services.activity_registry import activity_registry
+from src.services.after_turn import Waiting, after_turn
 from src.services.authorization_gateway import can_access_session
 from src.services.interjection_queue import interjection_queue, interjections_to_keep
 from src.services.stream_buffer_service import stream_buffer_service
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from src.models.identity import AgentIdentity
+    from src.services.after_turn import Claim
     from src.services.stream_buffer_service import StreamEntry
     from src.utils.tool_step_collector import ToolStepCollector
 
@@ -122,12 +124,28 @@ class TurnCheckpoint:
         fields = steps.node_fields(text_length=utf16_len(content))
         await self.keep(content, stopped_node_fields(fields))
 
-    async def keep(self, content: str, fields: dict[str, Any]) -> None:
-        """這一輪結束了但還沒進對話：內容定稿，過一會兒還沒有人存就接回去."""
+    async def keep(
+        self, content: str, fields: dict[str, Any], *, next_for: AgentIdentity | None = None
+    ) -> None:
+        """這一輪結束了但還沒進對話：內容定稿，過一會兒還沒有人存就接回去.
+
+        ``next_for``（心跳的靈魂）：對話一空下來就接，排在其他在等的前面；沒接成照舊等那一會兒。
+        """
         settle = partial(self._write, content, {**fields, SETTLED: True})
         await settle()
         late = _save_late(self._session_id, self._token, settle)
         spawn_logged(late, f"late-save:{self._session_id}")
+        since = next_for and destructive_ops.generation(next_for)
+        if next_for is None or since is None:
+            return
+
+        async def start(_claim: Claim) -> None:
+            await settle()
+            await _put_back(self._session_id, self._token)
+
+        after_turn.defer(
+            Waiting(next_for, self._session_id, "graft", 0.0, since, start, lambda _reason: None)
+        )
 
     async def _save(self, content: str, steps: ToolStepCollector) -> None:
         await self._write(content, steps.node_fields(text_length=utf16_len(content)))
@@ -159,7 +177,9 @@ class _NoCheckpoint(TurnCheckpoint):
 
     async def keep_stopped(self, content: str, steps: ToolStepCollector) -> None: ...
 
-    async def keep(self, content: str, fields: dict[str, Any]) -> None: ...
+    async def keep(
+        self, content: str, fields: dict[str, Any], *, next_for: AgentIdentity | None = None
+    ) -> None: ...
 
     async def discard(self) -> None:
         return
@@ -194,6 +214,26 @@ async def pulse_checkpoint(
     return TurnCheckpoint(session_id, reply_id, token) if token else NO_CHECKPOINT
 
 
+async def _put_back(session_id: str, token: str) -> bool:
+    """接回定稿的那一則；存過了（列已經刪掉）也算好了，還不能接就回 ``False``."""
+    try:
+        rows = await session_service.turn_checkpoints()
+    except Exception:
+        logger.warning("Turn checkpoints could not be read; trying again", exc_info=True)
+        return False
+    row = next((row for row in rows if row.token == token), None)
+    if row is None:
+        return True
+    # 還沒定稿的只有寫進度時的半截，接回去還會標成被重開打斷：不接，等下一次
+    if SETTLED not in (row.node_fields or {}) or not await session_service.merge_turn_checkpoint(
+        row
+    ):
+        return False
+    activity_registry.record_finished(session_id, "late_save", row.agent_id)
+    recall_service.after_change(session_id)
+    return True
+
+
 async def _save_late(session_id: str, token: str, settle: Callable[[], Awaitable[None]]) -> None:
     """等畫面先存；存過了（列已經刪掉）就結束，資料庫忙就等下一次。關機時被取消，重開時照樣接回."""
     while True:
@@ -204,18 +244,7 @@ async def _save_late(session_id: str, token: str, settle: Callable[[], Awaitable
             session_id, incognito=False
         ):
             continue
-        try:
-            rows = await session_service.turn_checkpoints()
-        except Exception:
-            logger.warning("Turn checkpoints could not be read; trying again", exc_info=True)
-            continue
-        row = next((row for row in rows if row.token == token), None)
-        if row is None:
-            return
-        # 還沒定稿的只有寫進度時的半截，接回去還會標成被重開打斷：不接，等下一次
-        if SETTLED in (row.node_fields or {}) and await session_service.merge_turn_checkpoint(row):
-            activity_registry.record_finished(session_id, "late_save", row.agent_id)
-            recall_service.after_change(session_id)
+        if await _put_back(session_id, token):
             return
 
 

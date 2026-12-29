@@ -8,6 +8,7 @@ import type { ToolStep } from '@/lib/tree_history';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
 import { waitsAtHelper } from '@/lib/chat/localProgram';
 import { ToolStepTracker } from './ToolStepTracker';
+import { oldPhotoRef } from './OldPhoto';
 import { KeepToolGroupOpenContext, useRunningSubagents } from './RunningSubagentsContext';
 import { subagentCallIds } from './SubagentCard';
 
@@ -89,7 +90,8 @@ export function ToolGroupRow({ steps, notes }: ToolGroupRowProps) {
   ] as const)
     .filter(([, count]) => count > 0)
     .map(([key, count]) => t(`chat.tool_group.note.${key}`, { count }));
-  const waiting = open ? [] : steps.filter(waitingForPerson);
+  // 靈魂看了以前的照片：沒有先問他，所以收起來也要看得到
+  const waiting = open ? [] : steps.filter(step => waitingForPerson(step) || (step.status === 'success' && oldPhotoRef(step)));
 
   return (
     <div data-testid="tool-group-row" className="my-1 text-xs text-muted-foreground">

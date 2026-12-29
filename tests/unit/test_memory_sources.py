@@ -595,6 +595,7 @@ async def test_legacy_get_message_reads_one_message_without_creating_the_db(
         "session_id": "s1",
         "role": "user",
         "content": "hello",
+        "timestamp": 5000,
     }
     assert legacy.get_message("m2") is None
 

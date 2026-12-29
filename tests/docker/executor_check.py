@@ -10,6 +10,13 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 專案指令用專案的 profile（來源標成 dedicated）在執行器裡跑：碰不到旁邊的專案、個人空間，
 連結逃不出去，HOME 依專案分開；執行器容器裡沒有 ``.env`` 與工作區的其他內容。
 
+靈魂的指令能用的程式（ADR-0388）：畫圖、中文字型、拆影片、編譯、3D 程式庫，都在隔離裡真的跑一次；
+等上架滿 3 天的三個設定檔也在隔離裡讀。執行器沒有外網，``DRAWING_PROJECTS`` 的 ``.venv`` 由 CI 的
+前一步（``Install the drawing projects``）先裝進同一個 volume，本機手動跑時也要先裝。
+
+技能帶的檔（ADR-0389）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了。這裡
+直接交給執行器，不經核准，所以不證明「跑腳本不用人按」。
+
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
 需要從主機控制 Docker 的項目（執行器重啟後 boot_id 換掉、升級順序、OOM）不在這裡，交 U2j 手動做。
 """
@@ -24,9 +31,12 @@ import os
 import shlex
 import shutil
 import signal
+import struct
 import sys
 import time
+import tomllib
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -65,6 +75,19 @@ STOP_WITHIN_SECONDS = 2.0  # 遠端要在這段時間內停下
 MAX_SECONDS = 2  # 執行器端的上限（START 的 max_seconds）
 PROJECT, NEIGHBOUR = "alpha", "beta"  # 專用空間裡的兩個專案
 GIT_PROJECT, PREFIX_PROJECT = "gamma", "delta"  # git_write 的 repo（ADR-0341）
+# 先裝好 cairosvg 的專案 → 另外要載入的套件（SVG 技能一起裝的）；CI 工作流程的測試也讀這一行
+DRAWING_PROJECTS = {"drawing": ("PIL", "numpy", "scipy"), "drawing-uv": ()}
+TOOLS_PROJECT, DEFAULTS_PROJECT = "tools", "defaults"  # 拆影片與編譯、3 天的預設值
+X11_LIBRARIES = (
+    "libX11.so.6", "libXrender.so.1", "libXfixes.so.3", "libXi.so.6", "libxkbcommon.so.0",
+    "libSM.so.6", "libICE.so.6", "libGL.so.1",
+)
+# 放進技能資料夾的測試技能：開頭與結束只清這個名字
+CHECK_SKILL = "touka-executor-check"
+CHECK_SKILL_FILES = {
+    "SKILL.md": "how\n", "references/a.md": "a=one\n", "references/b.md": "b=two\n",
+    "scripts/run.py": "print('script=ran')\n",
+}
 NEIGHBOUR_CONTENT = "only-beta-may-read-this"
 HOME_MARK = "[user]\n\tname = alpha\n"
 # 執行器容器裡不該有的東西（金鑰與工作區的其他內容）：相對工作區掛載點（專用空間的上一層）
@@ -544,6 +567,180 @@ async def check_no_secrets_in_the_executor(session: Session) -> bool:
     return emit("executor_has_no_env_or_workspace", ok, output=outcome.output[-300:])
 
 
+# ── 靈魂的指令能用的程式與套件的預設值（ADR-0388）──────────────────────────────
+
+# 三張圖：兩個不同的中文字與空白。字型沒有那個字時兩個都是同一個方框，圖會一模一樣
+_DRAW_PROBE = """
+import importlib, json, struct, sys
+for name in sys.argv[1:]:
+    importlib.import_module(name)
+import cairosvg
+SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48">'
+       '<text x="8" y="36" font-size="32" font-family="Noto Sans CJK TC">%s</text></svg>')
+images = [cairosvg.svg2png(bytestring=(SVG % c).encode()) for c in ("\\u756b", "\\u5716", " ")]
+print(json.dumps({
+    "png": all(image.startswith(b"\\x89PNG") for image in images),
+    "size": struct.unpack(">II", images[0][16:24]), "different": len(set(images)),
+}))
+"""
+# 自己生一段短影片，拆一張圖、再照說明教的拼一張總表（.jpg，每格 640 寬、4x3）
+_VIDEO_SCRIPT = """
+ffmpeg -v error -y -f lavfi -i testsrc=duration=2:size=320x180:rate=12 -pix_fmt yuv420p clip.mp4
+ffmpeg -v error -y -ss 1 -i clip.mp4 -frames:v 1 frame.png
+ffmpeg -v error -y -i clip.mp4 -vf fps=6,scale=640:-2,tile=4x3 -frames:v 1 sheet.jpg
+size() { echo $(ffprobe -v error -show_entries stream=width,height -of default=nw=1:nk=1 "$1"); }
+echo "clip=$(size clip.mp4)"
+echo "sheet=$(size sheet.jpg)"
+"""
+_LIBRARY_PROBE = "import ctypes, sys; [ctypes.CDLL(n) for n in sys.argv[1:]]; print('loaded')"
+_SAMPLE = '[project]\nname = "{name}"\nversion = "1"\nrequires-python = ">=3.12"\n'
+_UV_SAMPLES = {"plain": "", "own": "false", "same": '"{days} days"', "foreign": ""}
+# plain 沒寫、own 自己關掉、same 自己寫同一個數字；foreign 的鎖檔在沒有預設值時產生（別人的 repo）
+_UV_PROBE = """
+for name in plain own same; do (cd $name && uv lock -q --offline); done
+echo "plain=$(grep exclude-newer-span plain/uv.lock | cut -d'"' -f2)"
+echo "own=$(grep -c exclude-newer own/uv.lock)"
+(cd same && uv lock -q --offline --check && echo same=accepted)
+cd foreign && UV_NO_CONFIG=1 uv lock -q --offline && cp uv.lock before
+uv sync -q --offline --frozen && uv run -q --offline --frozen python -c pass && echo frozen=ran
+cmp -s uv.lock before && echo kept=yes
+uv sync -q --offline; cmp -s uv.lock before || echo without_the_flag=rewritten
+"""
+_NPM_PROBE = """
+echo "default=$(npm config get min-release-age)"
+echo "moved=$(npm_config_prefix=$PWD/elsewhere npm config get min-release-age)"
+printf 'min-release-age=0\\n' > .npmrc
+echo "project=$(npm config get min-release-age)"
+"""
+
+
+def _says(text: str, **expected: str) -> bool:
+    """輸出裡有這幾行 ``名稱=值``（工具自己多印的不看）."""
+    return {f"{name}={value}" for name, value in expected.items()} <= set(text.splitlines())
+
+
+def _png_size(path: Path) -> tuple[int, int] | None:
+    data = path.read_bytes() if path.is_file() else b""
+    return struct.unpack(">II", data[16:24]) if data.startswith(b"\x89PNG") else None
+
+
+async def check_drawing(session: Session, name: str) -> bool:
+    """裝好的 cairosvg 在隔離裡載得進來，SVG 畫成 PNG，中文不是方框."""
+    code = shlex.quote(_DRAW_PROBE)
+    argv = ("sh", "-c", f"exec .venv/bin/python -c {code} {' '.join(DRAWING_PROJECTS[name])}")
+    outcome = await run_project(session, name, argv)
+    result = _last_json(outcome.output)
+    ok = result == {"png": True, "size": [64, 48], "different": 3}
+    return emit(f"{name}_svg_to_png", ok, **result, output=outcome.output[-300:])
+
+
+async def check_chinese_font(session: Session) -> bool:
+    """畫圖工具照這句找中文字型（SVG 技能的 ``look.py``）."""
+    script = "fc-match 'sans:lang=zh-tw:bold'"
+    found = (await run_project(session, TOOLS_PROJECT, ("sh", "-c", script))).output.strip()
+    return emit("chinese_font", "Noto" in found and "CJK" in found, found=found[-300:])
+
+
+async def check_video(session: Session) -> bool:
+    root = _fresh_project(session, TOOLS_PROJECT)
+    outcome = await run_project(session, root.name, ("sh", "-c", f"set -e; {_VIDEO_SCRIPT}"))
+    frame = _png_size(root / "frame.png")
+    ok = outcome.code == 0 and frame == (320, 180)
+    ok = ok and _says(outcome.output, clip="320 180", sheet=f"{4 * 640} {3 * 360}")
+    return emit("video_to_pictures", ok, frame=frame, output=outcome.output[-300:])
+
+
+async def check_compilers(session: Session) -> bool:
+    """make 用內建規則叫 gcc、g++ 各編一個程式，編出來的跑得動."""
+    root = _fresh_project(session, TOOLS_PROJECT)
+    (root / "one.c").write_text('#include <stdio.h>\nint main(void) { puts("c"); }\n')
+    (root / "two.cpp").write_text('#include <iostream>\nint main() { std::cout << "c++\\n"; }\n')
+    script = "make -s one two && ./one && ./two"
+    outcome = await run_project(session, root.name, ("sh", "-c", script))
+    return emit("compilers", outcome.output.split() == ["c", "c++"], output=outcome.output[-300:])
+
+
+async def check_system_libraries(session: Session) -> bool:
+    """3D 要的程式庫載得進來；Ghostscript 沒有被順便帶進來."""
+    loaded = await run_project(session, TOOLS_PROJECT, _python(_LIBRARY_PROBE, *X11_LIBRARIES))
+    script = "command -v gs || echo absent"
+    ghostscript = (await run_project(session, TOOLS_PROJECT, ("sh", "-c", script))).output.strip()
+    ok = loaded.output.strip() == "loaded" and ghostscript == "absent"
+    return emit("system_libraries", ok, output=loaded.output[-300:], ghostscript=ghostscript)
+
+
+async def check_package_defaults(session: Session) -> bool:
+    """三個工具在隔離裡都讀得到映像的設定檔，專案自己的設定優先.
+
+    天數照 repo 的 ``pyproject.toml``。pip 只證明讀得到：``python -m venv`` 帶的舊版會略過這一行。
+    """
+    settings = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text("utf-8"))
+    days = settings["tool"]["uv"]["exclude-newer"].removesuffix(" days")
+    root = _fresh_project(session, DEFAULTS_PROJECT)
+    for name, own in _UV_SAMPLES.items():
+        (root / name).mkdir()
+        setting = f"[tool.uv]\nexclude-newer = {own.format(days=days)}\n" if own else ""
+        (root / name / "pyproject.toml").write_text(_SAMPLE.format(name=name) + setting)
+    (root / "package.json").write_text('{"name": "sample", "version": "1.0.0"}')
+    outputs = {}
+    for tool, script in (
+        ("uv", _UV_PROBE), ("npm", _NPM_PROBE), ("pip", "python3 -m pip config list"),
+    ):
+        outcome = await run_project(session, DEFAULTS_PROJECT, ("sh", "-c", script))
+        outputs[tool] = outcome.output
+    ok = _says(
+        outputs["uv"], plain=f"P{days}D", own="0", same="accepted", frozen="ran", kept="yes",
+        without_the_flag="rewritten",
+    )
+    ok = ok and _says(outputs["npm"], default=days, moved=days, project="0")
+    ok = ok and f"install.uploaded-prior-to='P{days}D'" in outputs["pip"].splitlines()
+    return emit("package_defaults", ok, **{tool: text[-600:] for tool, text in outputs.items()})
+
+
+# ── 技能帶的檔（ADR-0389）──────────────────────────────────────────────────────
+
+_SKILL_PROBE = """
+cat {at}/references/a.md {at}/references/b.md
+python3 {at}/scripts/run.py
+echo new > {at}/references/new.md || echo add=refused
+echo changed > {at}/references/a.md || echo change=refused
+rm -f {at}/references/b.md || echo remove=refused
+mv {at}/scripts {at}/moved || echo move=refused
+"""
+
+
+async def check_skill_folder(session: Session) -> bool:
+    """告訴靈魂的位置在隔離裡讀得到、跑得起，新增、改寫、刪除、改名都不行.
+
+    檔案放在和執行器共用的那個主機資料夾，指令用執行器裡的位置。這個檢查容器在後面那個位置看到的是
+    映像自己的技能，所以要從前面那個確認內容沒變。
+    """
+    folder = session.layout.data_root / "skills" / CHECK_SKILL
+    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        for name, text in CHECK_SKILL_FILES.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+        at = shlex.quote(str(session.layout.config_dir / "skills" / CHECK_SKILL))
+        argv = ("sh", "-c", _SKILL_PROBE.format(at=at))
+        outputs = {
+            "project": (await run_project(session, PROJECT, argv)).output,
+            "personal": (await run_agent(session, argv)).output,
+        }
+        left = {
+            path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
+            for path in folder.rglob("*")
+            if path.is_file()
+        }
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    refused = dict.fromkeys(("add", "change", "remove", "move"), "refused")
+    ok = all(_says(text, a="one", b="two", script="ran", **refused) for text in outputs.values())
+    ok = ok and left == CHECK_SKILL_FILES
+    detail = {name: text[-600:] for name, text in outputs.items()}
+    return emit("skill_folder_is_readable_and_read_only", ok, left=sorted(left), **detail)
+
+
 def _prepare_projects(session: Session) -> None:
     """兩個專案、beta 的祕密、alpha 裡指向 beta 的連結；清掉上一輪留下的檔."""
     for name in (PROJECT, NEIGHBOUR):
@@ -618,6 +815,13 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_git(session),
         lambda: check_git_write(session),
         lambda: check_git_hardened_prefix(session),
+        lambda: check_video(session),
+        lambda: check_compilers(session),
+        lambda: check_chinese_font(session),
+        lambda: check_system_libraries(session),
+        lambda: check_package_defaults(session),
+        lambda: check_skill_folder(session),
+        *(partial(check_drawing, session, name) for name in DRAWING_PROJECTS),
     ]
     results = []
     for check in checks:

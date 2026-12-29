@@ -368,7 +368,7 @@ async def reset_agent_data(
 
     經 `assert_agent_resettable`（存在＋被 actor 擁有＋非系統保護）驗證；靈魂設定（soul/）受
     `is_protected_path` 物理保護、custom config 由原語範圍排除——**永不被觸及**。舊對話庫（legacy/）
-    只有 ``clear_old_conversations`` 才清（ADR-0388）。其餘同 DebugAgent 路徑：備份優先、
+    只有 ``clear_old_conversations`` 才清（ADR-0390）。其餘同 DebugAgent 路徑：備份優先、
     `_reset_lock` 序列化、逐 store best-effort＋完整性自檢。
     """
     if scrub or clear_old_conversations:  # 不只靠路由：這兩個勾只給非代打的人類 admin

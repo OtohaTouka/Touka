@@ -23,4 +23,4 @@
 
 另外，重置的視窗在手機上以前只有半個畫面寬，字多的時候按鈕會跑到畫面外；現在幾乎用滿畫面寬，太長時可以捲。
 
-參考：[ADR-0388](../../architecture/adr/0388-delete-the-souls-copy-too.md)
+參考：[ADR-0390](../../architecture/adr/0390-delete-the-souls-copy-too.md)

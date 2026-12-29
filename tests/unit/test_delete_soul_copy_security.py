@@ -1,4 +1,4 @@
-"""刪對話時，靈魂那裡的第二份（ADR-0388）：先問有沒有，主人選了才連它一起刪.
+"""刪對話時，靈魂那裡的第二份（ADR-0390）：先問有沒有，主人選了才連它一起刪.
 
 經 HTTP 打 router；對話資料庫、每個靈魂的舊對話庫都是沙盒裡真的 SQLite，切分與換家跑真的程式，
 只有摘要員是假的。最重要的兩件事：沒選「連靈魂那份也刪」就一則都不少；沒刪成時對話還在。
@@ -13,7 +13,10 @@ import logging
 import shutil
 import threading
 import time
+from functools import partial
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -24,12 +27,15 @@ from src.models.identity import AgentIdentity
 from src.models.session_persistence import SessionChanges
 from src.models.sliding_window import SlidingWindowConfig
 from src.models.user import User
+from src.routers import heartbeat as hb
 from src.routers import ui_sessions
 from src.services import home_handover, session_split, soul_copies, soul_prelude_merge
+from src.services.after_turn import after_turn
 from src.services.agent_service import agent_service
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
 from src.services.soul_prelude_service import prelude_agent, retired_note
+from src.services.stream_buffer_service import stream_buffer_service
 from src.utils import async_db, soul_prelude_db
 from src.utils.soul_prelude_db import (
     PreludeSegment,
@@ -39,6 +45,7 @@ from src.utils.soul_prelude_db import (
     merge_segments,
     was_invalidated,
 )
+from src.utils.turn_checkpoints_db import all_checkpoints
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.conversation_search import search
@@ -46,13 +53,12 @@ from tests.support.links import make_dir_link
 from tests.support.recall import sent
 from tests.support.session_scope import ADMIN, HUMAN, A, B, C, passport, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
-from tests.unit.test_heartbeat_session_scope_security import awaken
+from tests.unit.test_heartbeat_session_scope_security import awaken, pulse_dependencies, text_body
 from tests.unit.test_heartbeat_session_scope_security import heartbeat_gates as heartbeat_gates
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator, Iterator
     from pathlib import Path
-    from types import SimpleNamespace
 
     from tests.support.conversation_search import ConversationDB
 
@@ -547,6 +553,59 @@ async def test_a_channel_made_again_starts_from_nothing(
     assert (await awaken(A))[0]["session_id"] == sid
     async with async_db.get_async_db() as db:
         assert await async_db.archive_start(db, sid) == 0
+
+
+async def saved_checkpoints() -> list[Any]:
+    async with async_db.get_async_db() as db:
+        return await all_checkpoints(db)
+
+
+@pytest.mark.parametrize("too", [None, True])
+async def test_a_heartbeat_half_way_through_does_not_bring_it_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heartbeat_gates: Any, too: bool | None
+) -> None:
+    """心跳第二個脈衝寫到一半時刪掉對話：剩下的不跑，寫的那段、靈魂那份、回報都不會再出現（ADR-0393）."""
+    await split_chat()
+    kept = rows(tmp_path)
+    assert kept
+    pulses: list[int] = []
+
+    async def body() -> AsyncIterator[str]:
+        async for frame in text_body():
+            yield frame
+        pulses.append(len(pulses) + 1)
+        if len(pulses) == 2:
+            assert await delete(too=too) == DELETED
+
+    pulse_dependencies(monkeypatch, body)
+    monkeypatch.setattr(hb, "asyncio", SimpleNamespace(sleep=AsyncMock()))  # 脈衝之間的 3 秒
+    result, tasks = await awaken(A, session_id="chat", pulse_count=3)
+    assert result["status"] == "accepted"
+    await tasks()
+    await home_handover.maintain(A)
+    assert pulses == [1, 2] and await raw_row() is None
+    assert rows(tmp_path) == ([] if too else kept)
+    assert await carried() == [] and await saved_checkpoints() == []
+
+
+@pytest.mark.parametrize("too", [None, True])
+async def test_a_heartbeat_that_waits_goes_with_the_talk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, heartbeat_gates: Any, too: bool | None
+) -> None:
+    """在等的那一次跟著對話一起丟掉：那一輪結束時不會開跑、也不把對話建回來（ADR-0393）."""
+    await split_chat()
+    dispatch = pulse_dependencies(monkeypatch, text_body)
+    after_turn.bind(partial(home_handover.conversation_busy, incognito=False))
+    with stream_buffer_service.pending_request("chat", HUMAN):
+        result, tasks = await awaken(A, session_id="chat")
+        await tasks()
+        assert result["status"] == "deferred" and after_turn.counts() == 1
+        assert await delete(too=too) == DELETED
+        assert after_turn.counts() == 0
+    await asyncio.sleep(0.05)
+    after_turn.reload_all()
+    assert dispatch.await_count == 0 and await raw_row() is None
+    assert (rows(tmp_path) == []) is bool(too)
 
 
 # ── 一般模型的那份：沒有靈魂會查，直接一起刪 ────────────────────────────────────────

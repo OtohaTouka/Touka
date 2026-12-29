@@ -148,7 +148,7 @@ test("切分搬走的：說大約幾則，伺服器查不出來就不給一起�
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByRole("dialog").getByRole("tree")).toBeVisible();
   let asked = await askToDelete(page, "搬家的照片");
-  await expect(asked).toContainText(`較早的約 ${moved} 則以前搬進了靈魂的舊對話庫。只刪你這邊的，它想查還是查得到。`);
+  await expect(asked).toContainText(`較早的約 ${moved} 則以前搬進了靈魂的舊對話庫。只刪你這邊的，它想查還是查得到；裡面有照片的話，它就看不到了。`);
   await lookAt(page, info, "1-split-phone-375");
   const box = (await asked.boundingBox())!;
   expect(box.x).toBeGreaterThanOrEqual(0);

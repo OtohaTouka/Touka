@@ -12,16 +12,18 @@ export interface LiveSessionRefreshInput {
   enabled: boolean;
   /** 活動查詢看到別處正在跑的對話（已濾掉本頁自己的）。 */
   remoteStreams: readonly string[];
+  /** 開著的這段有背景活動（心跳）在跑。 */
+  inBackground: boolean;
   /** 開著的這段在別處結束或被寫入（「有新內容，點一下更新」）。 */
   staleSessionId: string | null;
   clearStale: () => void;
 }
 
-type Signal = 'remote' | 'stale' | 'foreground';
+type Signal = 'remote' | 'background' | 'stale' | 'foreground';
 
 /**
  * 開著的對話跟上別處（live-refresh，ADR-0081 修訂 2026-12-08）。不另開計時器，只在有訊號時做事：
- * 別處正在跑 → 接上（沿用接回）；別處結束或被寫入 → 讀存檔換上；切回前景 → 兩件各做一次（讀存檔有節流）。
+ * 別處正在跑 → 接上（沿用接回）；別處結束或被寫入、開始有背景活動 → 讀存檔換上；切回前景 → 兩件各做一次（讀存檔有節流）。
  * 本頁有這段的串流、分頁藏著、對話畫面沒開時都不做；同時只跑一個，跑的期間來的訊號排隊。
  */
 export function useLiveSessionRefresh(input: LiveSessionRefreshInput): void {
@@ -40,7 +42,7 @@ export function useLiveSessionRefresh(input: LiveSessionRefreshInput): void {
   const step = useCallback(async (signal: Signal, started: number) => {
     const { sessionId: id, enabled, getStream: streamOf, checkSessionStream: check, pullStoredSession: pull } = latest.current;
     if (!enabled || !id || document.visibilityState !== 'visible' || streamOf(id)) return;
-    if (signal !== 'stale' && (await check(id, { recheck: true }) || signal === 'remote')) return;
+    if ((signal === 'remote' || signal === 'foreground') && (await check(id, { recheck: true }) || signal === 'remote')) return;
     if (epoch.current !== started || (signal === 'stale' && !staleAt.current)) return;
     const now = getSystemEpoch();
     if (signal === 'foreground' && now - (lastPull.current.get(id) ?? -Infinity) < LIVE_PULL_THROTTLE_MS) return;
@@ -64,10 +66,15 @@ export function useLiveSessionRefresh(input: LiveSessionRefreshInput): void {
     } finally { running.current = false; }
   }, [step]);
 
-  const { sessionId, enabled, remoteStreams, staleSessionId } = input;
+  const { sessionId, enabled, remoteStreams, inBackground, staleSessionId } = input;
   useEffect(() => {
     if (enabled && sessionId && remoteStreams.includes(sessionId)) void run('remote');
   }, [enabled, sessionId, remoteStreams, run]);
+
+  // 開始時心跳剛寫了提示：先讀進來，你的下一句才接在它後面（ADR-0393）
+  useEffect(() => {
+    if (enabled && sessionId && inBackground) void run('background');
+  }, [enabled, sessionId, inBackground, run]);
 
   useEffect(() => {
     if (!enabled || !sessionId || staleSessionId !== sessionId) return;

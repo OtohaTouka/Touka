@@ -25,6 +25,7 @@ class SkillLayer(ProxyLayer):
     技能來源 = header (使用者手動選) ∪ session.active_skills (Agent 透過
     activate_skill 啟用 / pulse 場景)，並常駐注入 system-skill-dispatcher
     讓 Agent 看到可用技能清單。技能同時影響 System Prompt 與工具白名單。
+    當輪才啟用的由 activate_skill 直接回傳說明；附檔的位置與清單由 ToolLayer 加 (ADR-0389)。
     """
 
     async def process(self, request: Any, ctx: PipelineContext) -> None:

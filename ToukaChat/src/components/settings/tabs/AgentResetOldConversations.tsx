@@ -13,7 +13,7 @@ interface AgentResetOldConversationsOptionProps {
     disabled?: boolean;
 }
 
-/** 重置對話框裡的「連舊對話也清掉」（ADR-0388）：預設不勾（每次打開由父元件歸零）. */
+/** 重置對話框裡的「連舊對話也清掉」（ADR-0390）：預設不勾（每次打開由父元件歸零）. */
 export function AgentResetOldConversationsOption({ checked, onChange, disabled }: AgentResetOldConversationsOptionProps) {
     const { t } = useTranslation();
     return (

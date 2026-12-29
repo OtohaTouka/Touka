@@ -186,7 +186,7 @@ class AgentResetRequest(BaseModel):
 
     `confirm_agent_id` 為字面字串確認（須與目標代理人相符），非身分傳遞 → 不適用 IDENTITY_SSOT。
     ``scrub_backups``：一併清除備份裡這個靈魂的記憶（預設不勾）；``scrub_acknowledged``：第二段確認。
-    ``clear_old_conversations``：連舊對話庫整個資料夾也清掉（預設不勾，ADR-0388）。
+    ``clear_old_conversations``：連舊對話庫整個資料夾也清掉（預設不勾，ADR-0390）。
     多送或打錯的欄位一律 422（打錯會變成「以為清了其實沒清」）。
     """
 
