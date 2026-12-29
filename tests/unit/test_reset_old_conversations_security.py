@@ -12,9 +12,10 @@ import json
 import logging
 import shutil
 import threading
+from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -26,27 +27,39 @@ from src.models.identity import AgentIdentity
 from src.models.system_restore import RestoreStatus
 from src.models.user import User
 from src.routers import admin
+from src.routers import heartbeat as hb
 from src.routers import system as system_router
 from src.routers.auth import get_auth_service, get_current_user
-from src.services import destructive_ops, system_backup
+from src.services import destructive_ops, home_handover, system_backup
+from src.services.after_turn import after_turn
 from src.services.agent_reset import last_result, orchestrator, primitives
 from src.services.identity_router import get_verified_identity
 from src.services.password_work import sign_in_card
+from src.services.stream_buffer_service import stream_buffer_service
 from src.utils import async_db, soul_io
 
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.conversation_search import search, success
 from tests.support.links import make_dir_link
-from tests.support.session_scope import ADMIN, A, B, raw_row, seed
+from tests.support.session_scope import ADMIN, HUMAN, A, B, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
 from tests.unit.test_delete_soul_copy_security import (
     _one_round_and_a_fake_summary as _one_round_and_a_fake_summary,
 )
-from tests.unit.test_delete_soul_copy_security import keep, old_home, rows, split_chat
+from tests.unit.test_delete_soul_copy_security import (
+    keep,
+    old_home,
+    rows,
+    saved_checkpoints,
+    split_chat,
+)
 from tests.unit.test_delete_soul_copy_security import souls as souls
+from tests.unit.test_heartbeat_session_scope_security import awaken, pulse_dependencies, text_body
+from tests.unit.test_heartbeat_session_scope_security import heartbeat_gates as heartbeat_gates
 from tests.unit.test_reused_session_numbers import NEW, _above, _discord, _split, _start_of, _talk
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
     from pathlib import Path
 
     from tests.support.conversation_search import ConversationDB
@@ -553,3 +566,71 @@ async def test_cancelled_halfway_still_finishes_before_the_next_one(
     assert not orchestrator.reset_in_progress()
     assert not folder(tmp_path).exists()
     assert last_result.last_reset().state == "interrupted"
+
+
+# ── 心跳做到一半、或在等的時候重置（ADR-0393）──────────────────────────────────────────
+
+
+async def its_own_channel() -> str:
+    """靈魂自己醒來用的那段（編號固定，下次醒來會再建），切分過一次."""
+    sid = (await awaken(A))[0]["session_id"]
+    await _talk(sid, "q1", "q2")
+    await _split(sid)
+    return sid
+
+
+@pytest.mark.parametrize("ticked", [False, True])
+async def test_a_heartbeat_half_way_through_brings_nothing_back(
+    sandbox: SimpleNamespace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    heartbeat_gates: Any,
+    ticked: bool,
+) -> None:
+    """第二個脈衝寫到一半時重置：剩下的不跑，寫的那段與搬走的舊對話都不會再出現."""
+    sid = await its_own_channel()
+    kept = rows(tmp_path)
+    pulses: list[int] = []
+
+    async def body() -> AsyncIterator[str]:
+        async for frame in text_body():
+            yield frame
+        pulses.append(len(pulses) + 1)
+        if len(pulses) == 2:
+            status, report = await reset(sandbox, clear_old_conversations=ticked)
+            assert (status, report["clean"]) == (200, True)
+
+    pulse_dependencies(monkeypatch, body)
+    monkeypatch.setattr(hb, "asyncio", SimpleNamespace(sleep=AsyncMock()))  # 脈衝之間的 3 秒
+    result, tasks = await awaken(A, pulse_count=3)
+    assert result["status"] == "accepted"
+    await tasks()
+    await home_handover.maintain(A)
+    assert pulses == [1, 2] and await raw_row(sid) is None
+    assert rows(tmp_path) == ([] if ticked else kept) and kept
+    assert await saved_checkpoints() == []
+
+
+@pytest.mark.parametrize("ticked", [False, True])
+async def test_a_heartbeat_that_waits_is_dropped(
+    sandbox: SimpleNamespace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    heartbeat_gates: Any,
+    ticked: bool,
+) -> None:
+    """在等的那一次不會在重置之後開跑，也不把對話建回來."""
+    sid = await its_own_channel()
+    dispatch = pulse_dependencies(monkeypatch, text_body)
+    after_turn.bind(partial(home_handover.conversation_busy, incognito=False))
+    with stream_buffer_service.pending_request(sid, HUMAN):
+        result, tasks = await awaken(A)
+        await tasks()
+        assert result["status"] == "deferred" and after_turn.counts() == 1
+        assert (await reset(sandbox, clear_old_conversations=ticked))[1]["clean"]
+    after_turn.turn_ended(sid)
+    await asyncio.sleep(0.05)
+    assert after_turn.counts() == 0
+    after_turn.reload_all()
+    assert dispatch.await_count == 0 and await raw_row(sid) is None
+    assert (rows(tmp_path) == []) is ticked

@@ -155,4 +155,4 @@ DebugAgent 重置沒有這個勾，照舊留著；在重置卡上看它那次的
 - `test_delete_soul_copy_security.py`：真的切分、換家、合併前情（摘要的字是假的），對話庫與舊對話庫都是真的。
 - 前端 `useSessionActions.soulCopy`、`SoulCopyDialog`、`SessionListProvider.soulCopy`；選單關掉才開視窗在 `SessionItem.closeFocus`。
 - 真的瀏覽器 `e2e-real/delete-soul-copy.spec.ts`。
-- 重置：`test_reset_old_conversations_security.py`（經端點，真的切分與換家）、`test_memory_scrub_orchestrator.py` o01b（兩個都勾）、`test_legacy_archive.py`（用完就關檔）；前端 `AgentDataResetCard.oldConversations`；真的瀏覽器 `e2e-real/reset-old-talks.spec.ts`。
+- 重置：`test_reset_old_conversations_security.py`（經端點，真的切分與換家；心跳做到一半或在等的時候重置，也不會把對話建回來）、`test_memory_scrub_orchestrator.py` o01b（兩個都勾）、`test_legacy_archive.py`（用完就關檔）；前端 `AgentDataResetCard.oldConversations`；真的瀏覽器 `e2e-real/reset-old-talks.spec.ts`。
