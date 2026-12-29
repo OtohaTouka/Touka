@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,7 +20,19 @@ from src.utils import async_db
 from tests.support.conversation_search import conversation_db as conversation_db
 from tests.support.session_scope import HUMAN, A
 from tests.support.session_scope import scope_db as scope_db
-from tests.unit.test_old_photos import CAT, GIF, PNG, _archive, _delete, _node, _photo, _ref, _tree
+from tests.unit.test_old_photos import (
+    CAT,
+    GIF,
+    JPEG,
+    PNG,
+    _archive,
+    _delete,
+    _hand_over,
+    _node,
+    _photo,
+    _ref,
+    _tree,
+)
 
 pytestmark = pytest.mark.asyncio
 STRANGER = AgentIdentity.for_role("stranger", "normal", is_human=True)
@@ -62,10 +75,12 @@ async def test_nobody_else_and_nothing_there(conversation_db) -> None:
 
 
 async def test_not_through_an_old_conversation_of_someone_who_left(conversation_db) -> None:
-    """靈魂換了主人：以前的主人打得開自己那段，拿不到新主人那段裡的照片."""
-    old = _tree(_node("x", None, "以前"))
-    await conversation_db.ui("his-old", "", messages=old, owner="ex-owner")
+    """靈魂換了主人：以前的主人打得開自己那段和裡面的照片，拿不到新主人那段裡的."""
+    mine = _node("x", None, "以前", attachment=_photo(JPEG, "image/jpeg"))
+    await conversation_db.ui("his-old", "", messages=_tree(mine), owner="ex-owner")
     await conversation_db.ui("chat", "", messages=_tree(CAT))
+    seen = await _get(USED_TO_OWN_IT, _ref(mine, "his-old"), "his-old")
+    assert (seen.status_code, seen.content) == (200, JPEG)
     assert (await _get(USED_TO_OWN_IT, _ref(CAT), "his-old")).status_code == 404
 
 
@@ -78,6 +93,28 @@ async def test_still_there_after_it_moved_to_the_old_talks_until_he_deletes_it(
     assert (await _get(HUMAN, _ref(CAT), "other")).content == PNG
     await _delete("chat")
     assert (await _get(HUMAN, _ref(CAT), "other")).status_code == 404
+
+
+async def test_a_copy_made_before_the_mark_goes_with_its_conversation(
+    conversation_db,
+) -> None:
+    """換家時存的複本，那時候還沒有「整則」的記號."""
+    await conversation_db.ui("chat", "", messages=_tree(CAT))
+    await conversation_db.ui("other", "", messages=_tree(_node("u1", None, "別段")))
+    _hand_over(_tree(CAT), before_the_mark=True)
+    assert (await _get(HUMAN, _ref(CAT), "other")).status_code == 200
+    await _delete("chat")
+    assert (await _get(HUMAN, _ref(CAT), "other")).status_code == 404
+
+
+async def test_a_broken_archive_is_an_answer_not_a_crash(conversation_db, caplog) -> None:
+    """舊對話庫壞了：和其他拿不到的一樣，只記是哪一種錯."""
+    await conversation_db.ui("chat", "", messages=_tree(GONE))
+    _archive(conversation_db, CAT, archived_whole=True, archived_cut="trim")
+    store = conversation_db.manager.get_legacy_sync_service().get_store(A)
+    Path(store.db_path).write_bytes(b"not a database, SOMETHING-PRIVATE" * 40)
+    assert (await _get(HUMAN, _ref(CAT))).status_code == 404
+    assert "DatabaseError" in caplog.text and "SOMETHING-PRIVATE" not in caplog.text
 
 
 async def test_a_conversation_whose_soul_was_deleted(conversation_db) -> None:

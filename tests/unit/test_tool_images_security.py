@@ -374,6 +374,11 @@ def test_photos_already_in_the_conversation_leave_less_room():
         assert len(gone) == room + 1 - min(room, tool_images.KEEP_IMAGES), carried
 
 
+def test_a_refused_photo_of_an_earlier_message_is_asked_for_again_not_saved():
+    """以前的照片不是檔案，不能叫它存一份小的再讀."""
+    assert "for an earlier photo, ask for a smaller one" in tool_images.REFUSED_IMAGE_NOTE
+
+
 @pytest.mark.parametrize(
     ("adapter", "model"),
     [

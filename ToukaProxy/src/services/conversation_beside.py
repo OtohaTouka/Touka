@@ -183,10 +183,16 @@ class ConversationBeside:
 async def _refuse_deleted(
     talk: Talk | None, store: LegacyStore, row: ConversationRow, node: dict[str, Any]
 ) -> None:
-    """舊對話庫還留著，但那段對話已經刪了，或不是這個靈魂的了；同一個編號後來又建的是另一段."""
-    if not node.get("archived_whole"):  # 他自己匯入的檔，本來就不在對話裡
+    """舊對話庫還留著，但那段對話或那一則已經刪了，或不是這個靈魂的了；同編號後來又建的是另一段."""
+    if not node.get("attachment"):  # 沒有照片可以擋：讓後面照實說
         return
-    if talk is not None:
+    # 沒有整則的記號：他自己匯入的檔（本來就不在對話裡），或加記號以前換家存的複本
+    if not node.get("archived_whole") and await asyncio.to_thread(
+        store.is_imported, row.session_id
+    ):
+        return
+    # 剪裁、切分搬走的，對話裡本來就沒有了；換家存的是複本，那一則現在還在對話裡才算
+    if talk is not None and (node.get("archived_cut") or row.base_key[1] in talk.nodes):
         start = (await read_trims(row.base_key[0])).start
         kept = await asyncio.to_thread(store.session_links, row.session_id, start)
         if row.message_id in {row_id for row_id, *_ in kept}:
@@ -214,6 +220,9 @@ async def photo_of(soul: AgentIdentity, person: AgentIdentity, ref: str) -> Tool
             beside=ConversationBeside(PhotoLook(box, person)),
         )
     except (ConversationSearchError, PhotoNotShownError):
+        return None
+    except Exception as exc:  # 例外的內文可能有對話原文，只記種類
+        logger.warning("Could not read an earlier photo: %s", type(exc).__name__)
         return None
     return box.items[0]
 

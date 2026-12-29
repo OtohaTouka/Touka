@@ -103,6 +103,7 @@ _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
 """
+_SESSION_LABEL = "SELECT filename FROM sessions WHERE id = ?"  # 第一次存入時的標籤，之後不換
 _RESERVED_KEYS = ("id", "session_id", "parentId", "role", "content", "timestamp", "createdAt")
 # 先正規化再篩選、計數與切頁，避免異常時間佔掉有效候選。
 _SEARCH_NORMALIZED = """
@@ -424,6 +425,12 @@ class LegacyStore:
                 return set()
             rows = conn.execute("SELECT filename, content_sha256 FROM processed_files")
             return {(name, digest) for name, digest in rows.fetchall()}
+
+    def is_imported(self, session_id: str) -> bool:
+        """這段是不是使用者自己放進資料夾的檔；系統存進來的標籤不在已處理的檔名裡."""
+        with contextlib.closing(self._read_only()) as conn:
+            label = conn.execute(_SESSION_LABEL, (session_id,)).fetchone()
+        return label is not None and label[0] in {name for name, _ in self.processed_keys()}
 
     def query_messages(
         self,
