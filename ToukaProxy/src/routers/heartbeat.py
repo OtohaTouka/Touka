@@ -719,7 +719,7 @@ async def _execute_single_pulse(
         )
         if not isinstance(result, SavedResult):
             # CAS 失敗也可能是綁定在串流期間改變，先保留精確的歸屬拒絕；
-            # 對話不在了（刪掉、又建了別的）、回的那一則被刪掉的也分開。
+            # 對話不在了（刪掉、又建了別的）、它接在後面的那一則被刪掉的也分開。
             now = await session_service.read_execution_snapshot(final_session_id, identity)
             if now.session is None or not before <= now.session["messages"]["messages"].keys():
                 raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
