@@ -55,7 +55,7 @@ test("以前寫的很長的訊息：靈魂查到之後分段讀到最後一句�
   // 新的對話：開頭帶給模型的內容裡沒有那一句，只能自己去讀
   await newChatWith(page, SOUL);
   await sendMessage(page, REQUEST);
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
+  await replyShown(page);
   await shot(page, info, "read");
   const [opening] = (await modelCalls()).filter((call) => call.turnText.includes(REQUEST));
   expect(opening.allText).not.toContain(OLD_MESSAGE_TAIL);
@@ -74,7 +74,7 @@ test("以前寫的很長的訊息：靈魂查到之後分段讀到最後一句�
   await newChatWith(page, OTHER_SOUL);
   await sendMessage(page, readOldMessageRequest(ref));
   await expect.poll(async () => (await turnTexts(ref)).length).toBe(2);
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
+  await replyShown(page);
   const others = (await modelCalls()).filter((call) => call.turnText.includes(ref));
   expect(others[1].lastText).toContain('"error_class": "resource_not_found"');
   expect(others[1].lastText).toContain("None of the messages you can search has that message_ref.");
@@ -100,11 +100,16 @@ const FIND_LATE = "E2E_SEQ_FIND_LATE:go 我是不是說過先別寄";
 
 test.afterEach(async () => { await releaseModel(); });
 
+/** 回覆出現了。整句相同才算：它拿同一句話去搜尋時，那一步也寫著這句話，會比回覆先出現。 */
+async function replyShown(page: Page): Promise<void> {
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY, { exact: true })).toBeVisible();
+}
+
 /** 新的對話裡請靈魂去查；回傳這一輪每個工具結果。 */
 async function askInNewChat(page: Page, soul: string, request: string): Promise<string[]> {
   await newChatWith(page, soul);
   await sendMessage(page, request);
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
+  await replyShown(page);
   const [, ...results] = await turnTexts(request);
   return results;
 }
