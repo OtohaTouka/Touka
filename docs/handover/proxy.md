@@ -8,7 +8,7 @@
 
 - **子代理可以跑 60 分鐘、同時跑的有上限（2026-12-29，ADR-0386；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端先更新、網頁還是舊的也能用（排隊中的會顯示成「還在跑」），不用搬資料。
   - 名額只在 `services/subagent_slots.py` 拿，新的派工路一律走 `subagent_tools._run_subagent`；不要另外開一條不占名額的。
-  - 加新的「這時候子代理也該停」：放進 `subagent_tools._called_off`，排隊中與在跑的一起生效。
+  - 加新的「這時候子代理也該停」：放進 `subagent_tools._called_off`，排隊中與在跑的一起生效。起點用 `_stop_check` 在派工工具第一個 await 之前記一次、整批共用；輪到才記的話，排隊時已經發生過的會漏掉。
   - 測試走到派工而且要控制時間、名額時，用 `tests/support/subagents.py`；假的子代理不要睡不到 20 毫秒的迴圈：Windows 上等於空轉，寫檔的執行緒會搶不到時間。
   - 還沒做：做完主動通知、中途轉到背景、接著問、各用各的資料夾；16 個同時跑時供應商撐不撐得住沒有測過。其他已知限制見 ADR-0386。
 - **打開靈魂想不起來的舊對話（2026-12-27，ADR-0277 修訂；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端和前端要一起更新，不用搬資料；退回舊版時，打開過的變回查不到，升回來又查得到。
@@ -220,7 +220,7 @@
   - 實測待辦：[docs/proxy/live-check-backlog.md](../proxy/live-check-backlog.md)（L1～L5，每批照禁令 61 揭露與同意；L5 尚未安排）。待 R-3b 判斷的點與已知限制見 ADR-0248。AGENTS.md 不改。
 - **模型溝通層第 4a 段：工具邊界插話（2026-10-13，ADR-0249）**：
   - AI 工作中可以插話：Enter 排隊、Ctrl／Cmd+Enter 優先、Esc 停止；排隊中的訊息可收回或修改；回合正常結束時沒送達的自動當成下一則送出，停止或出錯時放回輸入框。
-  - 佇列 `services/interjection_queue.py`（只在記憶體、鍵 (session_id, stream_id)、10 則／4,000 字／600 秒）；端點 `/v1/ui/sessions/{id}/interjections`（只收人類，admin 代打可以；沿用停止端點的授權，admin 不是串流發起者也 403）；錯誤碼 1216～1219。
+  - 佇列 `services/interjection_queue.py`（只在記憶體、鍵 (session_id, stream_id)、10 則／4,000 字／12 小時〔2026-12-29 起，以前 600 秒，ADR-0386〕）；端點 `/v1/ui/sessions/{id}/interjections`（只收人類，admin 代打可以；沿用停止端點的授權，admin 不是串流發起者也 403）；錯誤碼 1216～1219。
   - AI 在下一個工具步驟之間收到（`append_tool_results` 之後，只在 UI 對話）；下一輪送出成功才算送達並送 `interjection_delivered`，回合結束時送一次 `interjection_undelivered`；urgent 讓下一輪不用工具。四家格式各自實作，OpenAI 相容、Gemini、Responses 與 Claude 中途 system 訊息待實測（backlog L6、L7）。
   - 插話存在那一則 AI 回覆的 `interjections[]`、不算回合；下一輪的歷史（前端，以及伺服器的心跳、家對話、摘要三處）在 content 前加同一個標註。
   - AGENTS.md：§3 補一句、新增禁令 65；§2 的閘道函式清單已補上 `require_human_requester`（2026-10-13）。ADR-0249 已改為已接受。已知限制見 ADR-0249。

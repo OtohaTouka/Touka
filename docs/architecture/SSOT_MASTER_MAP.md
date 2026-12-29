@@ -424,7 +424,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 插話佇列（鍵 (session_id, stream_id)、10 則／4,000 字／TTL 600 秒、狀態流轉） | `services/interjection_queue.py`（`InterjectionQueue` Protocol、`InMemoryInterjectionQueue`、`interjection_queue` 單例） | 插話端點、`StreamBufferService`（串流結束、換代時清空）、`react_core`（經 `handlers/interjections.py` 取出）、`dispatcher._persist_ui_assistant_turn` |
+| 插話佇列（鍵 (session_id, stream_id)、10 則／4,000 字／TTL 12 小時〔和一輪的上限一樣，ADR-0386〕、狀態流轉） | `services/interjection_queue.py`（`InterjectionQueue` Protocol、`InMemoryInterjectionQueue`、`interjection_queue` 單例） | 插話端點、`StreamBufferService`（串流結束、換代時清空）、`react_core`（經 `handlers/interjections.py` 取出）、`dispatcher._persist_ui_assistant_turn` |
 | 插話 SSE 事件名稱與欄位（雙端） | 後端 `services/interjection_queue.py`（`INTERJECTION_DELIVERED_EVENT`、`INTERJECTION_UNDELIVERED_EVENT`、產生函式）＋前端 `lib/chat/interjections.ts`（同名常數），跨端測試 `test_interjection_sse_contract.py` | `handlers/interjections.py`；`connections.ts` 白名單、`interjectionStore` |
 | 工具步驟之間送給模型的範本句 | `handlers/adapters/base.py`（`INTERJECTION_TEMPLATE`、`interjection_text`） | 四家 `append_interjection` |
 | 歷史重組標註（雙端） | 後端 `utils/interjection_notes.py`（`INTERJECTION_NOTE_TEMPLATE`、`with_interjection_notes`、`annotate_node`）＋前端 `lib/chat/interjections.ts`（`INTERJECTION_NOTE_TEMPLATE`、`withInterjectionNotes`），純文字比對測試 `test_interjection_notes.py` | 前端 `buildApiHistory`；心跳脈衝、`async_db.home_messages_of`（主線帶家與舊家原文）、`dialogue_summarizer` |

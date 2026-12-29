@@ -3,7 +3,7 @@
 - 狀態：✅ 已實作（子代理那條線的第一個 PR；做完通知、中途轉到背景、接著問、各用各的資料夾都不在這裡）
 - 日期：2026-12-29
 - 決策者：維護者（2026-12-29 核准第三批計畫；這一項是「一次最長 60 分鐘，一段對話同時 8 個、全系統 16 個」）；細節由主代理定案
-- 修訂：[ADR-0134](0134-in-process-subagent-dispatch.md)（時限、憑證壽命）、[ADR-0138](0138-parallel-fanout-and-resumable-delivery.md)（多了總上限）、[ADR-0249](0249-model-layer-stage-4a-4b.md)（插話留多久）、[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md)（刪除、重置時子代理會停）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（決定 2 的時限、決定 5 什麼時候停、決定 7 的憑證壽命）、[ADR-0324](0324-subagent-results-out-of-agent-reach.md)（憑證最多活多久的說法）、[ADR-0333](0333-subagent-project-commands.md)（兩處「最長 10 分鐘」）、[ADR-0341](0341-git-visible-and-usable.md)（已知限制的兩個數字）、[ADR-0363](0363-soul-basic-tools.md)（決定 13：子代理的背景指令照舊 600 秒的理由）、[ADR-0365](0365-background-command-notices.md)（決定 7：一次等 60 秒的理由）、[ADR-0372](0372-turn-limits-and-spend-cap.md)（失去存取的已知限制解除）、[ADR-0374](0374-away-permit-and-waiting-list.md)（兩處「最多 10 分鐘」）
+- 修訂：[ADR-0134](0134-in-process-subagent-dispatch.md)（時限、憑證壽命）、[ADR-0138](0138-parallel-fanout-and-resumable-delivery.md)（多了總上限）、[ADR-0249](0249-model-layer-stage-4a-4b.md)（插話留多久）、[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md)（刪除、重置時子代理會停）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（決定 2 的時限、決定 5 什麼時候停、決定 7 的憑證壽命）、[ADR-0324](0324-subagent-results-out-of-agent-reach.md)（憑證最多活多久的說法）、[ADR-0333](0333-subagent-project-commands.md)（兩處「最長 10 分鐘」）、[ADR-0341](0341-git-visible-and-usable.md)（已知限制的兩個數字）、[ADR-0353](0353-local-helper-runs-programs.md)（PR 6a 後果：插話排多久）、[ADR-0363](0363-soul-basic-tools.md)（決定 13：子代理的背景指令照舊 600 秒的理由）、[ADR-0365](0365-background-command-notices.md)（決定 7：一次等 60 秒的理由）、[ADR-0372](0372-turn-limits-and-spend-cap.md)（失去存取的已知限制解除）、[ADR-0374](0374-away-permit-and-waiting-list.md)（兩處「最多 10 分鐘」）
 - 相關（決策不變）：[ADR-0356](0356-auto-review-attended-project-turns.md)（換型號照平常的標準審）、[ADR-0342](0342-reply-text-and-tools-in-order.md)（卡片與上方那一行）、[ADR-0359](0359-subagent-output-and-steps-visible.md)（步驟與完整輸出）、[ADR-0364](0364-turn-checkpoints.md)（存檔點）
 - 影響範圍：ToukaProxy 新 `services/subagent_slots.py`；`tools/subagent_tools.py`、`tools/mission_tools.py`、`tools/contracts.py`、`tools/builtin/schemas.py`、`tools/terminal.py`、`services/`（`subagent_registry`・`dispatch_callback_store`・`interjection_queue`・`running_commands`・`dispatcher`・`continuity_service`）、`models/session_activity.py`、`routers/ui_sessions.py`；ToukaChat `components/chat/SubagentCard.tsx`・`RunningSubagentsBar.tsx`、翻譯
 
@@ -14,15 +14,15 @@
 ## 決定
 
 1. **時限看這一輪是不是人開的**（`subagent_tools._time_limit`）。人在網頁或有對話編號的 VS Code 開的那一輪（`presence.attended_turn`）派的，最長 60 分鐘。心跳、社群、沒有回覆串流的直接呼叫派的照舊 10 分鐘：那幾種沒有停止鈕。看的是「誰開的」，不是「人現在在不在」：按了「我先離開」之後才派的也是 60 分鐘，停止鈕、每輪花費上限、離開許可照樣管得到。
-2. **靈魂可以要短一點**：`time_limit_minutes`，1～60 的整數，單一與一批都有；只能比第 1 點短，超出範圍直接拒絕。派工情境和逾時的說法寫的是這一次的分鐘數。
+2. **靈魂可以要短一點**：`time_limit_minutes`，1～60 的整數，單一與一批都有；只能比第 1 點短，超出範圍直接拒絕。派工情境、背景派工的回覆和逾時的說法寫的是這一次實際的分鐘數：心跳要 45 分鐘，回覆寫的是 10。
 3. **名額只有一份**（`services/subagent_slots.py`）：一段對話同時最多 8 個、全系統 16 個。三條派工路（背景、等它做完、一批）都經過 `_run_subagent`，名額在那裡拿，所以網頁、群聊、心跳、社群、直接呼叫都算在一起。不能另開一條不占名額的派工路。審查員、互審、整理對話的模型呼叫不是子代理，不占。
 4. **超過的排隊，不丟掉**。輪到時先給正在跑的最少的那段對話，一樣多時先來先給，一段對話排很長不會擋住別人。排隊不算時限、不花錢、不發 hook、不記統計。有人在場的排到輪到為止；沒人在場的最多排 10 分鐘，之後交回「排了約 10 分鐘還沒輪到，沒有開始」。
 5. **名額在每一條結束的路都放掉**：一張清單、同步進出，放掉的同一段程式就交給下一個（先標成在跑、再叫醒），新來的插不了隊、也不會多跑一個。做完、失敗、逾時、被停、排隊中取消、Touka 關閉都走同一個 `finally`。只在記憶體，重開就是空的。
 6. **算在哪一段對話**：用對話編號；群聊成員共用同一段。沒有對話的算在派它的靈魂。無痕的對話編號是請求自己帶的、沒有核對過，所以再加上送出的人，帶別人的編號占不到那段對話的名額。
-7. **什麼時候停**（`_called_off`；排隊中與在跑看同一個，約 0.5 秒看一次）：
+7. **什麼時候停**（`_called_off`；排隊中與在跑看同一個，約 0.5 秒看一次）。起點在派工工具一進入、第一個 await 之前記一次（`_stop_check`），一批共用：不備份的重置不到 0.5 秒就做完，輪到才記的話，後面的會當成重置之後才派的。
    - 那段對話被按停止（照舊）。
    - 開那一輪的人失去存取，**那一輪已經結束也一樣**（以前會跑到自己的時限）。判斷和那一輪用同一個 `running_commands.turn_scopes`；群聊成員派的多看成員自己，成員換了主人也會停。
-   - 那段對話被刪掉（`delete_session` 刪好之後叫停一次）。
+   - 那段對話被刪掉（`delete_session` 刪好之後叫停一次；無痕對話不存檔、不經過這裡，見已知限制）。
    - 派它的靈魂被重置、刪除或清除記憶（`destructive_ops`）。從操作開始的那一刻就停：最後沒做成的，子代理也已經停了。
 8. **等結果的憑證從交回之後起算**：交回後 30 分鐘清掉；還沒交回的 12 小時（和一輪的上限一樣，只是保險）。以前從派出算 40 分鐘，60 分鐘的子代理還沒做完就會被清掉。`await_dispatch_result` 逾時時寫明是還在排隊，還是已經跑了幾分鐘、最長幾分鐘。
 9. **你中途說的話留到那一輪結束**（`INTERJECTION_TTL_SECONDS` 改成 12 小時；以前 10 分鐘就不再交給靈魂）。靈魂用 `await_dispatch_result` 等的時候，有人插話就先回來，子代理照跑，同一個憑證還能再等；外部派工的憑證一逾時就作廢，照舊整段等。
@@ -45,14 +45,16 @@
 
 ## 已知限制
 
-- 等它做完的派工（能改專案的、一批的）跑的時候，你說的話要等它交回，靈魂才看得到：最長 60 分鐘，一批 8 個最長 2 小時。要馬上改做別的，只能按停止。
+- 等它做完的派工（能改專案的、一批的）跑的時候，你說的話要等它交回，靈魂才看得到：最長 60 分鐘，一批 8 個最長 2 小時，都不含排隊的時間；位子滿的時候會更久，沒有上限。要馬上改做別的，只能按停止。
 - 背景派出的做完不會主動通知；要靈魂自己回來讀。派它的那一輪已經結束時，畫面上沒有停止鈕（再送一則之後按停止，會一起停）。
+- 丟掉無痕對話時，網頁不通知後端：已派到背景的子代理會跑到做完或時間到，那時已經沒有地方按停止。以前最多 10 分鐘，現在 60。要停的話，丟掉之前先再送一則、按停止。
 - 一個人開兩段對話就能占滿 16 個。空出來的先給在跑的最少的對話，但不會把在跑的停掉：下一個空位最久要等 60 分鐘，前面有人排就更久。
 - 16 個同時跑時供應商撐不撐得住，沒有測過。子代理碰到忙線照舊最多送 3 次。
 - 你滿 1 小時沒操作後，子代理照跑、照交回報，但之後的新指令會被拒（ADR-0366）；以前 10 分鐘碰不太到，現在會碰到。
 - 把每輪花費上限關掉的話，只剩每日上限擋花費。
 - 心跳派的，帳號停權而靈魂還有別的主人時不會停，跑到 10 分鐘。
-- 一批 8 個分兩梯：心跳派的最壞約 40 分鐘（排隊與時限都碰滿）。
+- 一批 8 個分兩梯：心跳派的最壞約 40 分鐘（排隊與時限都碰滿）。後一梯在前一梯有人做完之前不登記，卡片上沒有「排隊中」，上方那一行也不算進去（以前後一梯也沒有標）。
+- 排隊期間這段對話換了專案的，輪到時照當下綁的專案做，並重新核對是不是開口的人的；任務的文字是照舊專案寫的。主代理自己的工具也是每次重查，這裡一致，不另外擋。
 - 工具那一列的摘要把排隊的也算在「N 個執行中」。
 
 ## 退回
@@ -62,7 +64,7 @@
 ## 驗證
 
 - `tests/unit/test_subagent_slots.py`：第 9 個、第 17 個排隊，先給在跑的最少的，每一種結束之後名額都空出來，放名額的同時有人進來不超過、不插隊。
-- `tests/unit/test_subagent_queueing.py`：每一種來源都占同一份名額、同一則回覆同時派 10 個、時限、排隊不算時限、失去存取、刪對話、重置、`time_limit_minutes` 的檢查。
+- `tests/unit/test_subagent_queueing.py`：每一種來源都占同一份名額、同一則回覆同時派 10 個、時限、排隊不算時限、失去存取、刪對話、重置（含比輪到還快結束的）、說明與派工回覆的時限、`time_limit_minutes` 的檢查。
 - `tests/unit/test_subagent_long_run.py`：真的主迴圈走過 60 分鐘（假時鐘）：結果進到下一次送出的內容、心跳封包、停止、12 小時、花費、存檔點、憑證、插話。
 - `tests/proxy/test_ui_activity_security.py`：排隊中的那一欄，無痕只給送出的人。
 - 前端 `SubagentCard.test.tsx`、`RunningSubagentsBar.test.tsx`、`session_activity.test.ts`；真瀏覽器 `ToukaChat/e2e-real/subagent-cards.spec.ts`（連派 9 個、等它做完時按停止）。
