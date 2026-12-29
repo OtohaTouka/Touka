@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { Session, type SoulCopyView } from '@/lib/types';
+import { Session, type DeleteOutcome, type SoulCopyView } from '@/lib/types';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
 import { formatToOpenWebUI, triggerDownload } from '@/lib/export-utils';
@@ -14,7 +14,7 @@ export interface SoulCopyRequest {
   id: string;
   title: string;
   view: SoulCopyView;
-  state?: 'busy' | 'failed';
+  state?: 'busy' | 'failed' | 'half';
 }
 
 /**
@@ -41,7 +41,7 @@ export function useSessionActions() {
   }, []);
   useEffect(() => cancelDeleteConfirmTimer, [cancelDeleteConfirmTimer]);
 
-  const remove = useCallback(async (id: string, soulToo?: boolean): Promise<boolean> => {
+  const remove = useCallback(async (id: string, soulToo?: boolean): Promise<DeleteOutcome> => {
     // ref 在第一個 await 前設好，包含同一次事件迴圈內的連按。
     pendingDeletes.current.add(id);
     try {
@@ -65,13 +65,14 @@ export function useSessionActions() {
 
     if (deleteConfirmId === id) {
       cancelDeleteConfirmTimer();
-      if (await remove(id)) setDeleteConfirmId(current => current === id ? null : current);
+      if (await remove(id) === true) setDeleteConfirmId(current => current === id ? null : current);
       return;
     }
     asking.current = id;
     const view = await findSoulCopy(id);
     if (asking.current !== id) return;
     asking.current = null;
+    if (!view) return; // 現在不能刪，原因已經說了
     if (view.kind !== 'none') return () => setSoulCopy({ id, title: session?.title ?? '', view });
     cancelDeleteConfirmTimer();
     setDeleteConfirmId(id);
@@ -85,10 +86,10 @@ export function useSessionActions() {
     if (!soulCopy || pendingDeletes.current.has(soulCopy.id)) return;
     setSoulCopy({ ...soulCopy, state: 'busy' });
     const removed = await remove(soulCopy.id, soulToo);
-    // 等的時候關掉了視窗、開了另一段的：不蓋過去
-    setSoulCopy(current => current?.id !== soulCopy.id ? current : removed ? null : { ...current, state: 'failed' });
+    setSoulCopy(removed === true ? null : { ...soulCopy, state: removed || 'failed' });
   }, [soulCopy, remove]);
-  const cancelSoulCopy = useCallback(() => setSoulCopy(null), []);
+  // 已經開始刪就停不下來：這時候按取消不關視窗，不然像是沒刪
+  const cancelSoulCopy = useCallback(() => setSoulCopy(current => current?.state === 'busy' ? current : null), []);
 
   const handleStartEdit = useCallback((session: Session) => {
     setEditingSessionId(session.id);

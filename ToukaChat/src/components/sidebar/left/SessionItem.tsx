@@ -128,6 +128,7 @@ export function SessionItem({
   const { t } = useTranslation();
   const { setAvatarSource, clearAvatarSource } = useAvatarSource();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [asking, setAsking] = React.useState(false); // 按了刪除，還在等伺服器
   const rowRef = React.useRef<HTMLDivElement>(null);
   const descriptionId = React.useId();
 
@@ -379,7 +380,9 @@ export function SessionItem({
               onSelect={async (e) => {
                 // 等非同步結果；Radix 自動關閉會先清掉失敗確認。主動關閉仍重設。
                 e.preventDefault();
+                setAsking(true);
                 const ask = await onDelete(session.id);
+                setAsking(false);
                 if (ask) { afterMenuClosed.current = ask; setMenuOpen(false); }
               }}
               className={cn(
@@ -391,7 +394,7 @@ export function SessionItem({
             >
               <Trash2 className={cn("w-4 h-4", isConfirmingDelete ? "text-white" : "text-status-error/80")} />
               {/* HAX G16：確認態標示永久性（不可復原）。 */}
-              {isConfirmingDelete ? t('sidebar.session_item.confirm_delete') : t('sidebar.session_item.delete_conversation')}
+              {t(`sidebar.session_item.${isConfirmingDelete ? 'confirm_delete' : asking ? 'delete_checking' : 'delete_conversation'}`)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

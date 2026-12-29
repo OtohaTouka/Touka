@@ -116,6 +116,16 @@ describe('SessionItem：選單關掉後的焦點', () => {
     expect(openDialog).toHaveBeenCalledTimes(1);
   });
 
+  it('按了刪除、還在問伺服器：那一項說查詢中，問完換回來', async () => {
+    let answer!: (value: undefined) => void;
+    render(<SessionItem {...props} onDelete={vi.fn(() => new Promise<undefined>(resolve => { answer = resolve; }))} />);
+    act(() => captured.onOpenChange?.(true));
+    fireEvent.click(screen.getByText('刪除對話'));
+    expect(screen.getByText('查詢中…')).toBeInTheDocument();
+    await act(async () => { answer(undefined); });
+    expect(screen.getByText('刪除對話')).toBeInTheDocument();
+  });
+
   it('刪除，靈魂那裡沒有第二份：選單開著，等他再按一次', async () => {
     render(<SessionItem {...props} onDelete={vi.fn(async () => undefined)} />);
     act(() => captured.onOpenChange?.(true));

@@ -63,14 +63,22 @@ describe('SoulCopyDialog', () => {
   });
 
   it.each([
-    [{ kind: 'home' as const }, '靈魂那裡另外有一份，會留著；只有這段對話的主人能一起刪。'],
-    [{ kind: 'unknown' as const }, '現在查不出靈魂那裡有沒有另外留一份。想連它那份一起刪，請晚一點再來。'],
-  ])('不能一起刪時不給那個按鈕，也不說會一起刪（%j）', (view, why) => {
+    [{ kind: 'home' as const }, '靈魂那裡另外有一份，會留著：對話和靈魂都是你的才能一起刪。如果這是別人的對話，刪掉之後他那邊也會不見，他也沒有地方再刪靈魂那份了。', '只刪對話'],
+    [{ kind: 'split' as const }, '對話和靈魂都是你的才能一起刪。', '只刪對話'],
+    [{ kind: 'unknown' as const }, '現在查不出靈魂那裡有沒有另外留一份。想連它那份一起刪，請晚一點再來。', '只刪我這邊的'],
+  ])('不能一起刪時不給那個按鈕，也不說會一起刪（%j）', (view, why, only) => {
     show({ ...view, may_delete: false, merged: true, others_wrote: true, import_file: true });
     says(why);
     says('對話會從你的清單拿掉，救不回來。');
-    expect(buttons()).toEqual(['只刪我這邊的', '取消']);
+    expect(buttons()).toEqual([only, '取消']);
     for (const wrong of ['之後就沒有地方', '也刪之後', '別人說的話', '匯入的檔案', '摘要寫在一起']) silent(wrong);
+  });
+
+  it('對話已經在別處刪掉了：說靈魂那份還在，這裡只能從清單拿掉', () => {
+    show({ kind: 'left_behind', may_delete: false });
+    says('這段對話已經在別處刪掉了。靈魂那裡還有一份，現在沒有地方可以單獨刪。');
+    expect(buttons()).toEqual(['從清單拿掉', '取消']);
+    for (const wrong of ['救不回來', '別人的對話', '查不出']) silent(wrong);
   });
 
   it('預設焦點在取消；按哪個就回哪個', async () => {
@@ -102,11 +110,20 @@ describe('SoulCopyDialog', () => {
     expect(onAnswer).not.toHaveBeenCalled();
   });
 
-  it('刪的時候說正在刪；沒刪成說對話還在', () => {
-    const { unmount } = show({}, 'busy');
-    says('正在刪…');
+  it('刪的時候說正在刪，三個按鈕都標成不能按', () => {
+    const { unmount } = show();
+    for (const button of screen.getAllByRole('button')) expect(button).toHaveAttribute('aria-disabled', 'false');
     unmount();
-    show({}, 'failed');
-    expect(screen.getByRole('alert')).toHaveTextContent('沒刪成，對話還在，請再按一次。');
+    show({}, 'busy');
+    says('正在刪…');
+    for (const button of screen.getAllByRole('button')) expect(button).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it.each([
+    ['failed' as const, '沒刪成，對話還在，請再按一次。'],
+    ['half' as const, '沒刪完，對話還在；靈魂那份可能已經少了一部分。請再按一次「連靈魂那份也刪」。'],
+  ])('沒刪成說對話還在（%s）', (state, text) => {
+    show({}, state);
+    expect(screen.getByRole('alert')).toHaveTextContent(text);
   });
 });

@@ -1,8 +1,9 @@
 /**
  * 按「刪除對話」先問伺服器靈魂那裡有沒有第二份：沒有照舊再按一次，有就等選單關掉才開視窗。
  */
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SoulCopyDialog } from '@/components/sidebar/left/SoulCopyDialog';
 import type { SoulCopyView } from '@/lib/types';
 import { useSessionActions } from '../useSessionActions';
 
@@ -55,13 +56,25 @@ describe('刪除前先問靈魂那裡有沒有第二份', () => {
     expect(result.current.soulCopy).toBeNull();
   });
 
-  it.each(['home', 'split', 'unknown'] as const)('%s：不能再按一次就刪，選單關掉後才開視窗', async kind => {
+  it.each(['home', 'split', 'unknown', 'left_behind'] as const)('%s：不能再按一次就刪，選單關掉後才開視窗', async kind => {
     mocks.findSoulCopy.mockResolvedValue(view({ kind }));
     const { result, open } = await press();
     expect(result.current.deleteConfirmId).toBeNull();
     expect(result.current.soulCopy).toBeNull();
     act(() => open!());
     expect(result.current.soulCopy).toMatchObject({ id: 'a', title: '去年的旅行', view: { kind } });
+    expect(mocks.deleteSession).not.toHaveBeenCalled();
+  });
+
+  it('現在不能刪（原因已經說了）：不進入「再按一次」，下次按重新問', async () => {
+    mocks.findSoulCopy.mockResolvedValueOnce(null);
+    const { result, open: first } = await press();
+    expect(first).toBeUndefined();
+    expect(result.current.deleteConfirmId).toBeNull();
+    let open: (() => void) | undefined;
+    await act(async () => { open = await result.current.handleDelete('a'); });
+    expect(mocks.findSoulCopy).toHaveBeenCalledTimes(2);
+    expect(open).toBeTypeOf('function');
     expect(mocks.deleteSession).not.toHaveBeenCalled();
   });
 
@@ -127,17 +140,25 @@ describe('刪除前先問靈魂那裡有沒有第二份', () => {
     expect(result.current.soulCopy).toBeNull();
   });
 
-  it('刪的時候關掉視窗、又打開另一段的：那一段的結果不會蓋過去', async () => {
+  it('刪到一半不知道停在哪：另外說，和「什麼都沒刪」不一樣', async () => {
+    mocks.deleteSession.mockResolvedValue('half');
+    const result = await opened();
+    await act(async () => { await result.current.answerSoulCopy(true); });
+    expect(result.current.soulCopy).toMatchObject({ id: 'a', state: 'half' });
+  });
+
+  it('已經開始刪了：取消、Esc、點外面都關不掉視窗，刪完照結果走', async () => {
     const done = later<boolean>();
     mocks.deleteSession.mockReturnValue(done.promise);
     const result = await opened();
+    render(<SoulCopyDialog request={result.current.soulCopy} onAnswer={vi.fn()} onCancel={result.current.cancelSoulCopy} returnFocus={vi.fn()} />);
     act(() => { void result.current.answerSoulCopy(true); });
-    act(() => { result.current.cancelSoulCopy(); });
-    expect(result.current.soulCopy).toBeNull();
-    let open: (() => void) | undefined;
-    await act(async () => { open = await result.current.handleDelete('b'); });
-    act(() => open!());
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(result.current.soulCopy).toMatchObject({ id: 'a', state: 'busy' });
     await act(async () => { done.settle(false); });
-    expect(result.current.soulCopy).toEqual({ id: 'b', title: 'B', view: view() });
+    expect(result.current.soulCopy).toMatchObject({ state: 'failed' });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(result.current.soulCopy).toBeNull();
   });
 });

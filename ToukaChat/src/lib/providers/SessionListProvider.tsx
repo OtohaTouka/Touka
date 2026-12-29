@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from "react";
-import type { Session, SaveResult, SoulCopyView, SplitResult, StreamTerminalEvent, SessionSnapshot } from "../types";
+import type { DeleteOutcome, Session, SaveResult, SoulCopyView, SplitResult, StreamTerminalEvent, SessionSnapshot } from "../types";
 import { captureRequestScope, isRequestScopeCurrent, subscribeCredentialScope, fetchTouka } from "../connections";
 import type { RequestScope } from "../connections";
 import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
@@ -77,9 +77,9 @@ interface SessionContextType {
   pullStoredSession: (id: string) => Promise<StoredPull>;
   updateSessionTitle: (id: string, title: string) => Promise<SaveResult>;
   /** 刪除之前問：靈魂那裡有沒有另外留一份；問不出來回 `unknown`，不當成沒有。 */
-  findSoulCopy: (id: string) => Promise<SoulCopyView>;
+  findSoulCopy: (id: string) => Promise<SoulCopyView | null>;
   /** `soulToo`：靈魂那份也刪，它的先刪；沒刪成對話還在。 */
-  deleteSession: (id: string, soulToo?: boolean) => Promise<boolean>;
+  deleteSession: (id: string, soulToo?: boolean) => Promise<DeleteOutcome>;
   /** `overwrite`：匯入時使用者在確認視窗同意覆蓋同編號的對話；只對這一次存檔有效（ADR-0313）。 */
   syncSession: (session: Session, operation?: object, options?: { overwrite?: boolean }) => Promise<SaveResult>;
   /** `backOut`：送出一則用；太大存不進去就把這個修改拿掉，不停住整段對話（ADR-0264）。 */
@@ -113,6 +113,13 @@ const SPLIT_REFUSED: Partial<Record<ErrorCode, string>> = {
   SESSION_TURN_RUNNING: 'chat.split.busy', SESSION_SAVE_FAILED: 'chat.split.unconfirmed', SYSTEM_ERROR: 'chat.split.failed' };
 const soulCopy = (kind: SoulCopyView['kind']): SoulCopyView =>
   ({ kind, messages: 0, may_delete: false, merged: false, others_wrote: false, import_file: false });
+const SOUL_COPY_TIMEOUT_MS = 15_000; // 有一個舊對話庫被占住時，伺服器自己要等七秒多
+/** 刪不掉的原因；不認得的就說刪除失敗。 */
+const whyNotDeleted = (code?: ErrorCode) =>
+  code === 'SESSION_TURN_RUNNING' ? i18n.t('sidebar.soul_copy.busy')
+    : code === 'SESSION_NOT_FOUND' ? i18n.t('sidebar.soul_copy.already_gone')
+      : errorMsg(code === 'SESSION_OLD_HOME_NOT_DELETABLE' || code === 'AUTH_PERMISSION_DENIED' ? code : 'DB_DELETE_FAILED');
+const sayNotDeleted = (why: string) => { toast.error(why, { id: 'session-delete-failed' }); };
 const isTree = (messages: unknown): messages is TreeHistory => !!(messages as TreeHistory | undefined)?.messages;
 const bytesOf = (session: Session) => new Blob([JSON.stringify(sessionWritePayload(session))]).size;
 // 家標記由設家和清單決定（ADR-0301）：保存與讀單筆存檔回來時保留現在的標記，不換成送出時或單筆存檔裡的。
@@ -801,26 +808,34 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const updateSessionTitle = useCallback((id: string, title: string) =>
     updateSession(id, current => ({ ...current, title })), [updateSession]);
 
-  const findSoulCopy = useCallback(async (id: string): Promise<SoulCopyView> => {
+  const findSoulCopy = useCallback(async (id: string): Promise<SoulCopyView | null> => {
     const scope = ensureScope();
     if (!scope || getSession(id)?.incognito) return soulCopy('none');
     try {
-      const res = await fetchTouka(scope.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(id)}/soul-copy`, { requestScope: scope });
+      const res = await fetchTouka(scope.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(id)}/soul-copy`,
+        { requestScope: scope, signal: AbortSignal.timeout(SOUL_COPY_TIMEOUT_MS) });
       const body: unknown = res.ok ? await res.json() : null;
       if (body && typeof body === 'object' && 'kind' in body) return body as SoulCopyView;
-      if (res.status === 403 || res.status === 409) return soulCopy('none'); // 不能刪：照舊走，按下去會說原因
+      if (res.status === 403 || res.status === 409) { // 現在不能刪：當場說原因，不走到「再按一次」
+        sayNotDeleted(whyNotDeleted(await getResponseErrorCode(res)));
+        return null;
+      }
     } catch { /* 不知道 */ }
     return soulCopy('unknown');
   }, [ensureScope, getSession]);
 
-  const deleteSession = useCallback(async (id: string, soulToo?: boolean): Promise<boolean> => {
+  const deleteSession = useCallback(async (id: string, soulToo?: boolean): Promise<DeleteOutcome> => {
     const scope = ensureScope();
     const session = getSession(id);
     if (!session) return false;
     const writer = getWriter(session);
-    if (writer.producer || writer.halted || writer.recoveryBusy) return false;
+    if (writer.producer || writer.halted || writer.recoveryBusy) {
+      sayNotDeleted(i18n.t(writer.producer ? 'chat.split.busy' : 'sidebar.soul_copy.unsaved'));
+      return false;
+    }
     const generation = writer.generation;
-    const run = writer.tail.then(async () => {
+    const unsure: DeleteOutcome = soulToo ? 'half' : false; // 不知道停在哪：靈魂那份可能已經刪了一部分
+    const run = writer.tail.then(async (): Promise<DeleteOutcome> => {
       if (writers.current.get(id) !== writer || writer.generation !== generation || writer.halted ||
           (!session.incognito && !isRequestScopeCurrent(scope))) return false;
       if (!session.incognito) {
@@ -840,14 +855,14 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
           if (!isRequestScopeCurrent(scope) || controller.signal.aborted) return false;
           if (!body || typeof body !== 'object' ||
               !('status' in body) || body.status !== 'success' || !('session_id' in body) || body.session_id !== id) {
-            const code = res.status === 409 ? await getResponseErrorCode(res) : undefined;
-            toast.error(code === 'SESSION_TURN_RUNNING' ? i18n.t('sidebar.soul_copy.busy')
-              : errorMsg(code === 'SESSION_OLD_HOME_NOT_DELETABLE' ? code : 'DB_DELETE_FAILED'), { id: 'session-delete-failed' });
-            return false;
+            const code = await getResponseErrorCode(res);
+            sayNotDeleted(whyNotDeleted(code));
+            // 已經在別處刪掉的照樣從清單拿掉
+            if (code !== 'SESSION_NOT_FOUND') return res.status === 403 || res.status === 409 ? false : unsure;
           }
         } catch {
-          if (isRequestScopeCurrent(scope)) toast.error(errorMsg('DB_DELETE_FAILED'), { id: 'session-delete-failed' });
-          return false;
+          if (isRequestScopeCurrent(scope)) sayNotDeleted(whyNotDeleted());
+          return unsure;
         } finally {
           requests.current.delete(controller);
         }
