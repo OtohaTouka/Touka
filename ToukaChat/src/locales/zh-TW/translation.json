@@ -3583,6 +3583,27 @@
     "external_image_blocked": "外部圖片（未載入）",
     "external_image_open": "在新分頁開啟外部圖片"
   },
+  "pictures": {
+    "loading": "正在讀圖…",
+    "enlarge": "點了放大",
+    "changed_since": "之後改過",
+    "retry": "再試一次",
+    "fit": "符合畫面",
+    "actual_size": "原尺寸",
+    "save": "存檔",
+    "close": "關閉",
+    "problem": {
+      "missing": "找不到這張圖（可能改名或刪掉了）",
+      "too_large": "這張圖超過 20 MB，這裡不顯示",
+      "not_image": "這個檔不是看得懂的圖片",
+      "not_allowed": "這個檔不能在這裡看",
+      "outside": "路徑不在這個專案裡",
+      "forbidden": "你現在看不到這個專案的檔案",
+      "on_computer": "這張圖在你的電腦上，請直接開資料夾看",
+      "broken": "這張圖打不開（檔案可能壞了）",
+      "unavailable": "現在讀不到這張圖"
+    }
+  },
   "theme": {
     "names": {
       "touka": "Touka 經典",
@@ -3820,6 +3841,7 @@
       "rules_file_too_large": "AGENTS.md 超過 256 KB，請直接在欄位裡貼上要給審查員的部分。",
       "rules_hidden_characters": "規則裡有看不見的字元（例如零寬、改變文字方向，或從網頁複製帶進來的軟連字號），請刪掉再存。",
       "git_busy": "同時讀 git 的請求太多，請稍後再重新整理",
+      "image_busy": "同時讀的圖太多，請稍後再試",
       "git_unsupported": "讀不了這個專案的 git",
       "on_computer": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
       "place_changed": "這個專案的資料夾已經改過，請重新整理"

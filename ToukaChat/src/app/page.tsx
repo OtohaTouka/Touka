@@ -28,6 +28,7 @@ import { logSSOTError } from "@/lib/error_handler";
 import { useChat } from '@/lib/providers/ChatProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
 import { useDebug } from '@/lib/providers/DebugProvider';
+import { ProjectPicturesScope } from '@/lib/providers/ProjectPicturesScope';
 import { SessionActivityProvider } from '@/lib/providers/SessionActivityProvider';
 import { postToBridge, isIDE } from '@/lib/bridge';
 import {
@@ -254,6 +255,7 @@ function ChatLobby() {
 
   return (
     <SessionActivityProvider chatVisible={viewMode === "chat"}>
+    <ProjectPicturesScope>
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground relative font-sans">
       {/* Mobile Backdrop（WCAG 2.1.1：裝飾性遮罩 aria-hidden；鍵盤替代＝下方 Esc 監聽） */}
       {isMobile && (!isSidebarCollapsed || isRightSidebarOpen) && (
@@ -407,6 +409,7 @@ function ChatLobby() {
         </PanelGroup>
       )}
     </div>
+    </ProjectPicturesScope>
     </SessionActivityProvider>
   );
 }

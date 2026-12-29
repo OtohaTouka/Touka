@@ -115,7 +115,7 @@ async function fetchImage(pass: Pass, agent: string, image: AvatarImageInfo): Pr
 const wait = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 /** 回 429 就等一下再試，最多 MAX_BUSY_RETRIES 次；這一輪不算數了就不再試。 */
-async function withBusyRetry<T>(pass: Pass, attempt: () => Promise<T>, isBusy: (result: T) => boolean): Promise<T> {
+export async function withBusyRetry<T>(pass: Pick<Pass, 'current'>, attempt: () => Promise<T>, isBusy: (result: T) => boolean): Promise<T> {
   for (let tries = 0; ; tries += 1) {
     const result = await attempt();
     if (!isBusy(result) || tries >= MAX_BUSY_RETRIES || !pass.current()) return result;

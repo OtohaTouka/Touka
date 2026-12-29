@@ -32,6 +32,7 @@ import { splitNotices } from '@/lib/chat/turnNotices';
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { canContinue, danglingContinue, isContinuePrompt } from '@/lib/chat/interruptedTurn';
 import { useTheme } from "@/lib/ThemeContext";
+import { toEpochMs } from "@/lib/time_utils";
 import { SafeMarkdown } from "@/components/markdown/SafeMarkdown";
 import { MARKDOWN_BLOCK_COMPONENTS } from "@/components/markdown/markdownBlockComponents";
 
@@ -130,13 +131,14 @@ export const MessageItem = React.memo(({
       );
     }
   }), [handleCopy, handleApplyCode, isIDE, msg.id]);
+  const writtenAt = toEpochMs(msg.timestamp); // 還在寫的回覆沒有
   const renderReplyText = React.useCallback((text: string) => (
     <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
-      <SafeMarkdown components={markdownComponents}>
+      <SafeMarkdown components={markdownComponents} writtenAt={writtenAt}>
         {text}
       </SafeMarkdown>
     </div>
-  ), [markdownComponents]);
+  ), [markdownComponents, writtenAt]);
   // chat-readability A2：有位置的工具步驟才照順序穿插（群聊、舊資料照舊版面）。群聊看這段對話的模型，
   // 也看這則回覆自己的發言者（換成單一靈魂之後，之前群聊寫的回覆照樣不穿插）
   const writtenByGroup = (msg.name ?? '').toLowerCase() === GROUP_CHAT_ID.toLowerCase();
@@ -283,7 +285,7 @@ export const MessageItem = React.memo(({
                           </div>
                         )}
                         <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
-                          <SafeMarkdown components={markdownComponents}>
+                          <SafeMarkdown components={markdownComponents} writtenAt={writtenAt}>
                             {cleanContent}
                           </SafeMarkdown>
                         </div>
