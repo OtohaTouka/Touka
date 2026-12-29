@@ -84,7 +84,7 @@
 ## 模型輸出的外部資源不自動載入、本機連線資訊只給自己（2026-10-30，ADR-0294）
 
 - Markdown 圖片載不載入：ToukaChat `src/lib/markdownImagePolicy.ts` 的 `decideMarkdownImage`（純函式，解析後比來源；後端來源由呼叫端傳 `getActiveProxyUrl()`）。
-- 要登入才拿得到的圖（ADR-0392）：抓、共用、清掉只有 ToukaChat `src/hooks/useSignedPicture.ts`（`MAX_PICTURE_FETCHES`、`MAX_PICTURE_MEMORY`）；放大畫面只有 `src/components/ui/PictureDialog.tsx`；專案圖片的網址與哪些檔名算圖片在 `src/lib/projectPictures.ts`。
+- 要登入才拿得到的圖（ADR-0392）：抓、共用、清掉只有 ToukaChat `src/hooks/useSignedPicture.ts`（`MAX_PICTURE_FETCHES`、`MAX_PICTURE_MEMORY`）；例外是靈魂拿出來的舊照片（ADR-0277），走 `src/hooks/useOldPhoto.ts`，伺服器只給一般圖片；放大畫面只有 `src/components/ui/PictureDialog.tsx`；專案圖片的網址與哪些檔名算圖片在 `src/lib/projectPictures.ts`。
 - 顯示模型輸出的 Markdown：只用 `src/components/markdown/SafeMarkdown.tsx`（`img` 固定交給 `MarkdownImage`、不收 rehype 外掛）；`tests/lint/test_chat_markdown_render_security.py` 釘住只有它能匯入 `react-markdown`。
 - 流程圖：畫圖只經 `src/lib/artifacts/mermaidSandbox.ts` 的 `renderMermaidInSandbox`（隱藏沙箱框，沿用 `sandbox.ts` 的 `ARTIFACT_SANDBOX`／`ARTIFACT_CSP`；框裡的 mermaid 瀏覽器版由 `gen:artifact-runtime` 產生成 `src/generated/mermaidRuntime.ts`，產品程式不匯入 `mermaid`）；設定只有 `src/lib/artifacts/mermaidConfig.ts` 的 `MERMAID_CONFIG`（`secure` 的預設項目與三個樣式欄位），輸出消毒只有 `src/lib/artifacts/sanitizeMermaidSvg.ts`（專屬 DOMPurify 實例）。
 - ToukaIDE 讀寫檔：路徑只經 `src/mcp/workspacePath.ts` 的 `resolveWorkspacePath`（找最近存在的上層用 `lstat`），讀寫只經 `src/mcp/noFollowFile.ts` 的 `readFileNoFollow`、`writeFileNoFollow`；`read_file`、`FileHandlers` 直接寫與 `diffManager` 讀原檔、按接受都用這些。
