@@ -75,6 +75,14 @@ describe('graftOverSystem（ADR-0388）', () => {
     expect(graftOverSystem(line(['u1', 'user'], ['a1', 'assistant'], ['u2', 'user'], WAKE), asked, base())).toBeNull();
   });
 
+  it('回覆收尾碰上做到的插在它的問題前面：問題還是存檔的最後一則，照樣存得進去', () => {
+    const asked = line(['u1', 'user'], ['a1', 'assistant'], ['u2', 'user']);
+    const put = line(['u1', 'user'], ['a1', 'assistant'], WAKE, ['r1', 'assistant'], ['u2', 'user']);
+    const result = graftOverSystem(put, asked, base());
+    expect(path(result)).toEqual(['u1', 'a1', 'wake', 'r1', 'u2', 'a2']);
+    expect(messagesOf(result).u2.childrenIds).toEqual(['a2']);
+  });
+
   const stored = (edit: (nodes: Record<string, MessageNode>, session: Session) => void): Session => {
     const session = line(...TALK, WAKE, ['r1', 'assistant']);
     edit(messagesOf(session), session);

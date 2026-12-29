@@ -16,7 +16,7 @@ const isSystemPrompt = (node?: MessageNode) => node?.role === 'user' && node.ori
  * 存檔因版本舊被擋，而多出來的只有系統提示和靈魂對它的回覆（心跳寫的）時，以存檔為底，
  * 把這一頁新說的話接上去（ADR-0388）。其他情形、或樹讀不懂就回 null，照舊提示。
  *
- * 只搬人說的話：回覆收尾也會走到這裡，那一則要留在它的問題下面。改內容、刪訊息、切換版本不接。
+ * 只搬人說的話：回覆要留在它的問題下面，那個問題還是存檔的最後一則才接。改內容、刪訊息、切換版本不接。
  */
 export function graftOverSystem(stored: Session, base: Session, local: Session): Session | null {
   try {
@@ -44,7 +44,7 @@ function graft(stored: Session, base: Session, local: Session): Session | null {
   const added = Object.values(now).filter(node => !old[node.id]);
   const first = added.filter(node => !node.parentId || old[node.parentId]);
   const regenerates = mine.currentId !== before.currentId && now[mine.currentId ?? '']?.role === 'user';
-  if (first.length ? first.some(node => node.role !== 'user') : !regenerates) return null;
+  if (first.length ? first.some(node => node.role !== 'user' && node.parentId !== theirs.currentId) : !regenerates) return null;
   const messages = { ...kept, ...Object.fromEntries(added.map(node => [node.id, node])) };
   const wasLast = above(theirs.currentId);
   for (const node of first) {
