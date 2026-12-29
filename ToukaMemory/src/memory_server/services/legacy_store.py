@@ -13,6 +13,7 @@ import json
 import logging
 import sqlite3
 from pathlib import Path
+from time import sleep
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_server.config_utils import get_current_epoch
@@ -26,7 +27,7 @@ from memory_server.models.conversation_search import (
 from memory_server.utils.legacy_time import to_epoch_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable, Iterator
 
     from src.models.identity import AgentIdentity
 
@@ -67,8 +68,25 @@ _SESSION_LINKS = (
     "SELECT id, parent_id, role FROM messages WHERE session_id = ? AND rowid > ? ORDER BY rowid"
 )
 _MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
-# 有沒有新存的：只新增不刪，最後一列沒變就是沒變
+# 有沒有新存的：最後一列沒變就是沒變。要刪就整段一起刪；刪到一半失敗才會只少前面幾批，再刪一次就好
 _LAST_ROW = "SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = ?"
+# 整段刪掉：分批，每批自己一個交易，中間停一下，別人讀寫不用等整段刪完
+_DROP_MESSAGES = (
+    "DELETE FROM messages WHERE rowid IN "
+    "(SELECT rowid FROM messages WHERE session_id IN (?, ?) LIMIT ?)"
+)
+# 訊息都刪完的那一批連標題一起：分開刪，剛好停在中間就看不出還有
+_DROP_SESSIONS = (
+    "DELETE FROM sessions WHERE id IN (?, ?) AND NOT EXISTS ("
+    "SELECT 1 FROM messages WHERE session_id IN (?, ?))"
+)
+DROP_BATCH = 200
+DROP_PAUSE_SECONDS = 0.02
+# 這段對話從哪裡來：第一次存進來時的檔名、有沒有開頭是這個記號的使用者訊息
+_ORIGINS = (
+    "SELECT (SELECT filename FROM sessions WHERE id = ?), EXISTS (SELECT 1 FROM messages "
+    "WHERE session_id IN (?, ?) AND role = 'user' AND substr(content, 1, length(?)) = ?)"
+)
 # 自動想起要的幾欄：圖片、步驟、思考不讀進來。照原本的型別放在一個 JSON 陣列裡，壞的附註當成沒有
 _TEXT_FIELDS = (
     "interjections", "notices", "generationStopped", "generationFailed", "deliveryFailed",
@@ -77,15 +95,33 @@ _TEXT_FIELDS = (
 _MESSAGE_TEXTS = """
     SELECT id, role, content, timestamp, json_extract(
         CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,
-        '$.attachment.text', '$.interjections', '$.notices', '$.generationStopped',
+        '$.attachment.text', '$.attachment.type',
+        '$.interjections', '$.notices', '$.generationStopped',
         '$.generationFailed', '$.deliveryFailed', '$.deliveryPlatform'
     ) AS few
     FROM messages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid
+"""
+# 附註裡有沒有那串字；圖片不讀出來。先問這一列要不要找，再比整格，比到的才解開
+_SEARCH_METADATA = """
+    SELECT m.id, m.session_id, m.role, m.content, m.timestamp, s.title,
+        json_remove(m.metadata, '$.attachment.url')
+    FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
+    WHERE wanted(m.timestamp)
+      AND (m.metadata LIKE ? ESCAPE '\\' OR m.metadata LIKE ? ESCAPE '\\')
+      AND json_valid(m.metadata)
+    ORDER BY m.timestamp DESC
+"""
+_ATTACHED = """
+    SELECT id, length(json_extract(few, '$.attachment.text')),
+        json_extract(few, '$.attachment.type') IS 'image'
+    FROM (SELECT id, CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END AS few
+        FROM messages WHERE id IN (SELECT value FROM json_each(?)))
 """
 _PROCESSED_INSERT = """
     INSERT INTO processed_files (filename, content_sha256, processed_at) VALUES (?, ?, ?)
     ON CONFLICT(filename, content_sha256) DO NOTHING
 """
+_SESSION_LABEL = "SELECT filename FROM sessions WHERE id = ?"  # 第一次存入時的標籤，之後不換
 _RESERVED_KEYS = ("id", "session_id", "parentId", "role", "content", "timestamp", "createdAt")
 # 先正規化再篩選、計數與切頁，避免異常時間佔掉有效候選。
 _SEARCH_NORMALIZED = """
@@ -408,6 +444,12 @@ class LegacyStore:
             rows = conn.execute("SELECT filename, content_sha256 FROM processed_files")
             return {(name, digest) for name, digest in rows.fetchall()}
 
+    def is_imported(self, session_id: str) -> bool:
+        """這段是不是使用者自己放進資料夾的檔；系統存進來的標籤不在已處理的檔名裡."""
+        with contextlib.closing(self._read_only()) as conn:
+            label = conn.execute(_SESSION_LABEL, (session_id,)).fetchone()
+        return label is not None and label[0] in {name for name, _ in self.processed_keys()}
+
     def query_messages(
         self,
         query: str = "",
@@ -419,6 +461,7 @@ class LegacyStore:
         oldest_first: bool = False,
         exclude_keys: Collection[str] = (),
         ref: str | None = None,
+        attached: bool = True,
     ) -> ConversationPage:
         """搜尋舊對話：回總數、這一頁與未知時間數；每列帶所屬對話的標題.
 
@@ -427,6 +470,7 @@ class LegacyStore:
         時間是毫秒（含頭含尾）；同時間的列再依訊息 ID 排，翻頁才不會重複或漏掉。
         ``exclude_keys``（``conversation_key``）：聊天對話裡已有的同一則，總數、未知時間數與這一頁
         都不算（合併查詢去重，ADR-0305）。``ref``（``conversation_ref``）：只留這一則。
+        ``attached``：要不要看附件有幾個字、是不是照片；一次拿全部的列時不看，每一則的附註都要拆開。
         """
         if not self._db_exists():
             return ConversationPage(0, [])
@@ -442,6 +486,8 @@ class LegacyStore:
             total = conn.execute(_SEARCH_COUNT, where).fetchone()[0]
             unknown = conn.execute(_SEARCH_UNKNOWN, matching).fetchone()[0]
             rows = conn.execute(page_sql, (*where, limit, offset)).fetchall()
+            asked = [row["id"] for row in rows] if attached else []
+            files = {one: more for one, *more in conn.execute(_ATTACHED, (json.dumps(asked),))}
         return ConversationPage(
             total,
             [
@@ -453,11 +499,32 @@ class LegacyStore:
                     row["role"],
                     row["content"],
                     row["title"],
+                    files.get(row["id"], (0,))[0] or 0,
+                    bool(files.get(row["id"], (0,))[-1]),
                 )
                 for row in rows
             ],
             unknown,
         )
+
+    def search_metadata(
+        self, wanted: Callable[[Any], bool], *patterns: str
+    ) -> Iterator[tuple[ConversationRow, dict[str, Any]]]:
+        """附註裡可能有那串字的每一則和它的附註，由新到舊；呼叫的人再比一次.
+
+        ``wanted``：每一列比內容之前先拿它存著的時間問一次，日期與時限都在那裡判斷；一則照片就有
+        好幾 MB，讀太久的話剪裁會存不進來。``patterns`` 是兩個 ``LIKE`` 樣式（中文原樣的、寫成跳脫
+        的）。只讀；沒有資料庫就沒有；讀取失敗往上拋。
+        """
+        if not self._db_exists():
+            return
+        with contextlib.closing(self._read_only()) as conn:
+            conn.text_factory = lambda raw: raw.decode("utf-8", "replace")  # 壞的字只壞自己
+            conn.create_function("wanted", 1, wanted)
+            found = conn.execute(_SEARCH_METADATA, patterns)
+            for key, place, role, content, at, title, node in found:
+                row = ConversationRow("legacy", key, place, to_epoch_ms(at), role, content, title)
+                yield row, json.loads(node)
 
     def get_message(self, message_id: str) -> dict[str, Any] | None:
         """依 ID 取一則訊息（記憶來源查回用）；資料庫不存在回 None、不建檔，讀取失敗往上拋."""
@@ -466,7 +533,8 @@ class LegacyStore:
         with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
-                "SELECT id, session_id, role, content FROM messages WHERE id = ?", (message_id,)
+                "SELECT id, session_id, role, content, timestamp FROM messages WHERE id = ?",
+                (message_id,),
             ).fetchone()
         return dict(row) if row else None
 
@@ -487,6 +555,34 @@ class LegacyStore:
         with contextlib.closing(self._read_only()) as conn:
             return conn.execute(_LAST_ROW, (session_id,)).fetchone()[0]
 
+    def origins(self, session_id: str, mark: str) -> tuple[str | None, bool]:
+        """（第一次存進來時的檔名, 有沒有開頭是 ``mark`` 的使用者訊息）；剪裁切分的檔名只是標籤."""
+        if not self._db_exists():
+            return None, False
+        asked = (session_id, session_id, session_id + BRANCHES_SUFFIX, mark, mark)
+        with contextlib.closing(self._read_only()) as conn:
+            filename, marked = conn.execute(_ORIGINS, asked).fetchone()
+        return filename, bool(marked)
+
+    def drop_session(self, session_id: str) -> Iterator[int]:
+        """刪掉一整段對話，含沒走的分支：一批刪完回報這批幾則，讀到底才算刪完；沒有資料庫就不建檔.
+
+        中途失敗往上拋：前面幾批已經刪了，再叫一次會接著刪。``processed_files`` 不動，匯入過的檔
+        不會因此又匯一次。
+        """
+        if not self._db_exists():
+            return
+        both = (session_id, session_id + BRANCHES_SUFFIX)
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            dropped = DROP_BATCH
+            while dropped == DROP_BATCH:
+                with conn:
+                    dropped = conn.execute(_DROP_MESSAGES, (*both, DROP_BATCH)).rowcount
+                    conn.execute(_DROP_SESSIONS, (*both, *both))
+                yield dropped
+                if dropped == DROP_BATCH:
+                    sleep(DROP_PAUSE_SECONDS)
+
     def read_texts(self, row_ids: Iterable[str]) -> list[dict[str, Any]]:
         """這幾列的文字與組出文字要的幾欄（``_TEXT_FIELDS``），不含圖片與步驟（自動想起用）.
 
@@ -500,9 +596,9 @@ class LegacyStore:
             rows = conn.execute(_MESSAGE_TEXTS, (wanted,)).fetchall()
         found = []
         for row_id, role, content, at, few in rows:
-            pasted, *rest = json.loads(few)
+            pasted, kind, *rest = json.loads(few)
             node = {"id": row_id, "role": role, "content": content, "timestamp": at}
-            node["attachment"] = {"text": pasted}
+            node["attachment"] = {"text": pasted, "type": kind}
             found.append(node | dict(zip(_TEXT_FIELDS, rest, strict=True)))
         return found
 
@@ -515,7 +611,7 @@ class LegacyStore:
     def read_whole(self, row_ids: Iterable[str], max_bytes: int) -> list[dict[str, Any]]:
         """照給的先後讀整列，含 ``metadata``（圖片、步驟、思考）；合計超過上限就停，至少一列.
 
-        只給人看的畫面用，不可以拿去送給模型。編號來自 ``session_links``；剛列出來又不在了
+        裡面有圖片，不可以整份拿去送給模型。編號來自 ``session_links``；剛列出來又不在了
         （資料庫正被換掉）丟 ``LookupError``，不當成沒有這一則。讀取失敗往上拋。
         """
         found: list[dict[str, Any]] = []

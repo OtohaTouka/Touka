@@ -7,20 +7,22 @@
 採三層 Progressive Disclosure：
   第 1 層 metadata：常駐 (frontmatter)，list/schema 用
   第 2 層 body：觸發時讀取 (get_skill / apply_skills_to_request)
-  第 3 層 resources：按需讀取 (get_skill_resource)
+  第 3 層 resources：按需讀取 (get_skill_resource)；清單由 skill_files 告訴靈魂 (ADR-0389)
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlparse
 from uuid import uuid4
 from xml.sax.saxutils import escape, quoteattr
 
 import httpx
+from memory_server.utils.no_follow import WalkReport
 from pydantic import ValidationError
 
 from src.config import get_config_dir
@@ -28,19 +30,24 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services import skill_parser
 from src.services.resource_manager import resource_manager
 from src.services.skill_catalog_service import (
+    ALLOWED_LICENSES,
     COMMIT_SHA_RE,
     SkillCatalogEntry,
     SkillCatalogService,
 )
 from src.utils import config_document
+from src.utils.hidden_text import has_hidden_characters
 from src.utils.isolation_policy import is_skill_segment
 from src.utils.time_utils import get_current_epoch
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 logger = logging.getLogger(__name__)
 
 _SKILL_FILE = "SKILL.md"
 _MCP_FILE = ".mcp.json"
-# catalog 安裝來源 provenance（版本追蹤）：記下釘的 commit，供「最新／可更新」判定。
+# catalog 安裝來源 provenance：釘的 commit（「最新／可更新」判定）與每個檔的 sha256。
 _SOURCE_FILE = ".touka_source.json"
 
 # 內建系統技能：兩個調度員由同步產生，深入研究協調由 repo 附上、依名稱強制注入（ADR-0087）。
@@ -63,6 +70,27 @@ MAX_SKILL_DOWNLOAD_BYTES = 20 * 1024 * 1024  # 20 MiB
 MAX_CATALOG_FILES = 50
 MAX_CATALOG_TOTAL_BYTES = 50 * 1024 * 1024  # 50 MiB（鏡像 archive 解壓上限）
 RAW_GITHUB_BASE = "https://raw.githubusercontent.com"
+# 告訴靈魂的附檔清單（ADR-0389）：最多列幾個、最多走訪幾項、走幾層
+MAX_FILES_SHOWN = 50
+MAX_FILES_WALKED = 500
+_FILES_DEPTH = 8
+_NOT_SKILL_FILES = frozenset({"__pycache__", "node_modules"})  # 執行或裝套件產生的，不是附檔
+# 檔名是別人取的：只列各國文字、數字與這幾個符號，其他的只算數量（允許名單）
+_SHOWN_NAME = re.compile(r"[\w .+@=,()/-]{1,160}")
+
+
+class SkillFiles(NamedTuple):
+    """一個技能帶的檔案：資料夾、列得出的（相對路徑）、另外還有幾個、數得完不完整."""
+
+    folder: Path
+    names: tuple[str, ...]
+    more: int
+    complete: bool
+
+    @property
+    def any_files(self) -> bool:
+        """有沒有東西可以告訴靈魂；數不完也算有。"""
+        return bool(self.names or self.more or not self.complete)
 
 
 def _xml_server_entry(server_id: str, command: str) -> str:
@@ -103,6 +131,29 @@ def _content_version(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
+async def _download(client: httpx.AsyncClient, url: str) -> bytes:
+    """下載目錄技能的一個檔。
+
+    失敗時畫面只說下載不到；網址與原因寫進紀錄，不抄對方給的文字。
+    """
+    try:
+        response = await client.get(url)
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        why: object = type(exc).__name__
+        if isinstance(exc, httpx.HTTPStatusError):
+            why = exc.response.status_code
+        logger.warning("Cannot download %r: %s", url, why)
+        raise ToukaException(ErrorCode.NETWORK_CONNECTION_ERROR) from exc
+    return response.content
+
+
+def _refused(skill_id: str, where: str, **detail: str) -> ToukaException:
+    """技能沒通過檢查：畫面只有通用的一句，哪裡不對寫進紀錄。"""
+    logger.warning("Refused to install '%s': %s", skill_id, where)
+    return ToukaException(ErrorCode.VALIDATION_ERROR, **detail)
+
+
 def _write_if_changed(path: Path, content: str) -> bool:
     """內容和現有檔相同就不寫，回傳有沒有寫（ADR-0290）。
 
@@ -130,7 +181,7 @@ def _render_dispatcher_body(skill_list_xml: str) -> str:
 </skill_registry>
 
 當你判斷某個技能有助於當前任務時，調用 `activate_skill(skill_id="...")` 來啟用它。
-啟用後，該技能的完整指令將在你的「下一輪對話」注入並生效。
+它會直接回傳該技能的完整指令；有附檔時，也會回傳附檔的位置與清單。這一輪就照著做，不用等。
 請僅依上述清單啟用，勿臆測不存在的技能。"""
 
 
@@ -395,19 +446,39 @@ class SkillService:
         except OSError:
             return None
 
-    def list_skill_resources(self, skill_id: str) -> list[str]:
-        """列舉技能目錄下 scripts/ references/ assets/ 的檔案 (第 3 層)；名稱不合規回空清單。"""
-        skill_dir = self._skill_dir(skill_id)
-        if skill_dir is None:
-            return []
-        resources = []
-        for sub in ("scripts", "references", "assets"):
-            sub_dir = skill_dir / sub
-            if resource_manager.exists(sub_dir):
-                resources.extend(
-                    f"{sub}/{rel}" for rel in resource_manager.glob_search(sub_dir, "*")
-                )
-        return resources
+    def list_skill_files(self, skill_ids: Iterable[str]) -> dict[str, SkillFiles]:
+        """這些技能帶的檔案 (第 3 層，ADR-0389)；會走訪磁碟，要在別的執行緒叫。
+
+        名稱不合規、只差大小寫、不存在，或技能資料夾本身是連結的不回：說得出位置就等於叫靈魂去看。
+        """
+        folders = resource_manager.list_child_names(self._skills_dir, dirs_only=True, strict=False)
+        return {
+            sid: self._files_of(self._skills_dir / sid)
+            for sid in skill_ids
+            if is_skill_segment(sid) and sid in folders
+        }
+
+    @staticmethod
+    def _files_of(folder: Path) -> SkillFiles:
+        """不跟連結、不列隱藏的與 ``SKILL.md`` 本身；走訪有上限，數不完就記成不完整。"""
+        report = WalkReport()
+        rows = resource_manager.tree_entries(
+            folder,
+            hidden=lambda name: name.startswith(".") or name in _NOT_SKILL_FILES,
+            list_depth=_FILES_DEPTH,
+            max_entries=MAX_FILES_WALKED,
+            report=report,
+        )
+        files = ["/".join(parts) for parts, kind, _size in rows if kind == "file"]
+        files = [name for name in files if name != _SKILL_FILE]
+        shown = [
+            name
+            for name in files
+            if _SHOWN_NAME.fullmatch(name) and not has_hidden_characters(name, ignorable=True)
+        ][:MAX_FILES_SHOWN]
+        too_deep = any(kind == "dir" and len(parts) >= _FILES_DEPTH for parts, kind, _size in rows)
+        complete = not (report.errors or report.truncated or too_deep)
+        return SkillFiles(folder, tuple(shown), len(files) - len(shown), complete)
 
     # --- 寫入 (SSOT = 目錄) ---
 
@@ -462,6 +533,7 @@ class SkillService:
         self._refuse_system_skill(skill_id, skill_dir, "delete")
         resource_manager.remove_dir(skill_dir, missing_ok=True)
         self._metadata.pop(skill_id, None)
+        self._sources.pop(skill_id, None)
 
         # 技能清單變動 → 重新同步技能調度員。
         self.sync_skill_dispatcher()
@@ -666,12 +738,20 @@ class SkillService:
         out = export_dir / f"{skill_id}.skill"
         return resource_manager.create_archive(skill_dir, out, arc_base=self._skills_dir)
 
+    def _new_work_dir(self) -> Path:
+        """安裝時組裝用的資料夾，放在技能旁邊。
+
+        上線靠改名，Docker 裡設定與資料是兩個掛載，改名跨不過去。
+        ``.`` 開頭不是合規的技能名稱，不會被當成技能。
+        """
+        return self._skills_dir / f".import-{uuid4().hex}"
+
     async def install_skill_from_url(self, url: str) -> str:
         """從受信任 URL 下載 .skill 安裝，回傳 skill_id。
 
         安全：只收 https + domain allowlist (SSRF) + follow_redirects=False + 下載大小上限
         + extract_archive (zip bomb/path traversal)；解壓到臨時、驗證通過才上線。
-        覆寫既有 id 用 .bak 原子保證；finally 清臨時 (回滾)。
+        覆寫既有 id 用 .bak 原子保證；finally 清臨時 (回滾)。包裡自帶的來源檔不留。
         """
         parsed = urlparse(url)
         if parsed.scheme != "https" or parsed.netloc not in ALLOWED_SKILL_DOMAINS:
@@ -686,7 +766,7 @@ class SkillService:
         if len(content) > MAX_SKILL_DOWNLOAD_BYTES:
             raise ToukaException(ErrorCode.REQUEST_TOO_LARGE)
 
-        work = Path(resource_manager.get_temp_path("skill_import")) / uuid4().hex
+        work = self._new_work_dir()
         tmp_zip = work / "pkg.skill"
         staging = work / "staging"
         try:
@@ -702,6 +782,8 @@ class SkillService:
                 raise ToukaException(ErrorCode.VALIDATION_ERROR)
             skill_id = roots.pop()
             self._require_skill_dir(skill_id)
+            # 來源與逐檔 sha256 只由目錄安裝寫；匯出的技能也帶著它，所以拿掉而不拒絕
+            resource_manager.remove_file(staging / skill_id / _SOURCE_FILE)
             self._validate_skill_dir(staging / skill_id)
             return self._atomic_install_from_staging(skill_id, staging / skill_id)
         finally:
@@ -714,11 +796,11 @@ class SkillService:
         """
         md = skill_dir / _SKILL_FILE
         if not resource_manager.exists(md):
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(skill_dir.name, f"no {_SKILL_FILE}")
         fm, _body = skill_parser.parse_skill_md(resource_manager.read_file_text(md))
         name = fm.get("name")
         if not name or not isinstance(name, str):
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(skill_dir.name, f"no name in {_SKILL_FILE}")
         return name
 
     def _atomic_install_from_staging(self, skill_id: str, staged_skill_dir: Path) -> str:
@@ -731,8 +813,7 @@ class SkillService:
         dest = self._require_skill_dir(skill_id)
         self._refuse_system_skill(skill_id, dest, "replace")
         if self._declares_system(staged_skill_dir):
-            logger.warning("Refused to install '%s': packages cannot be system skills.", skill_id)
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(skill_id, "packages cannot be system skills.")
         backup = self._skills_dir / f"{skill_id}.bak"
         if resource_manager.exists(dest):
             resource_manager.remove_dir(backup, missing_ok=True)
@@ -752,8 +833,8 @@ class SkillService:
         """從策展目錄安裝真技能：逐檔釘 commit 從 raw.githubusercontent.com 抓取（ADR-0074）。
 
         安全：只接受 catalog 內已審 id（使用者不自填 URL）；釘 40-hex commit（不可變）；
-        runtime 只 raw（零 api.github.com）；no-redirect + 單檔/總量上限 + 逐檔路徑穿越；
-        驗證通過才以 .bak 原子上線；finally 清臨時（回滾）。
+        授權在名單上；runtime 只 raw（零 api.github.com）；no-redirect + 單檔/總量上限 +
+        逐檔路徑穿越；驗證通過才以 .bak 原子上線；finally 清臨時（回滾）。
         """
         catalog = SkillCatalogService(catalog_path=str(get_config_dir() / "skill_catalog.json"))
         raw_entry = next((e for e in catalog.get_catalog() if e.get("id") == catalog_id), None)
@@ -763,40 +844,37 @@ class SkillService:
         try:
             entry = SkillCatalogEntry.model_validate(raw_entry)
         except ValidationError as exc:
-            raise ToukaException(ErrorCode.VALIDATION_ERROR) from exc
+            raise _refused(catalog_id, config_document.first_problem(exc)[0]) from exc
         if not COMMIT_SHA_RE.fullmatch(entry.commit):
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(catalog_id, "commit is not 40 hex digits")
+        if entry.license not in ALLOWED_LICENSES:
+            raise _refused(catalog_id, f"license {entry.license!r}", reason="license")
         if len(entry.files) > MAX_CATALOG_FILES:
             raise ToukaException(ErrorCode.REQUEST_TOO_LARGE)
 
-        work = Path(resource_manager.get_temp_path("skill_import")) / uuid4().hex
+        work = self._new_work_dir()
         skill_root = (work / catalog_id).resolve()
+        digests: dict[str, str] = {}
         try:
             total = 0
             async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
                 for f in entry.files:
-                    url = (
-                        f"{RAW_GITHUB_BASE}/{entry.repo}/{entry.commit}"
-                        f"/{entry.base_path}/{f.path}"
-                    )
-                    response = await client.get(url)
-                    response.raise_for_status()
-                    data = response.content
+                    parts = (RAW_GITHUB_BASE, entry.repo, entry.commit, entry.base_path, f.path)
+                    url = "/".join(part for part in parts if part)
+                    data = await _download(client, url)
                     total += len(data)
                     if len(data) > MAX_SKILL_DOWNLOAD_BYTES or total > MAX_CATALOG_TOTAL_BYTES:
                         raise ToukaException(ErrorCode.REQUEST_TOO_LARGE)
                     target = (skill_root / f.path).resolve()
                     if target != skill_root and skill_root not in target.parents:
-                        raise ToukaException(ErrorCode.VALIDATION_ERROR)
+                        raise _refused(catalog_id, f"{f.path!r} is outside the skill")
                     # 內容完整性：逐檔 sha256 比對（防竄改/MITM/損毀）
                     if hashlib.sha256(data).hexdigest() != f.sha256:
-                        logger.warning(
-                            "Skill catalog sha256 mismatch: %s / %s", catalog_id, f.path
-                        )
-                        raise ToukaException(ErrorCode.VALIDATION_ERROR)
+                        raise _refused(catalog_id, f"{f.path!r} has a different sha256")
                     resource_manager.write_file_binary(target, data)
+                    digests[target.relative_to(skill_root).as_posix()] = f.sha256
 
-            # 版本追蹤：寫入安裝來源 provenance（隨原子上線；不污染上游 SKILL.md）。
+            # 版本追蹤與逐檔 sha256：寫入安裝來源 provenance（隨原子上線；不污染上游 SKILL.md）。
             resource_manager.write_json(
                 skill_root / _SOURCE_FILE,
                 {
@@ -804,6 +882,7 @@ class SkillService:
                     "commit": entry.commit,
                     "repo": entry.repo,
                     "installed_at": int(get_current_epoch()),
+                    "files": digests,
                 },
                 indent=2,
             )

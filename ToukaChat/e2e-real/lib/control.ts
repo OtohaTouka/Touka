@@ -32,6 +32,15 @@ export function writeSandboxConfig(fileName: string, data: unknown): void {
   fs.writeFileSync(path.join(root, "config", fileName), JSON.stringify(data), "utf8");
 }
 
+/** 在沙盒的技能資料夾放一個附檔（技能要先用 `saveSkill` 建好）。 */
+export function writeSkillFile(skillId: string, name: string, text: string): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, "config", "skills", skillId, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, "utf8");
+}
+
 /** 沙盒裡某個檔現在的內容；``text`` 有給就先換成它（可以不是 JSON，用來弄壞設定）。 */
 function sandboxText(parts: string[], text?: string): string {
   const root = process.env[ENV_SANDBOX_ROOT];
@@ -43,6 +52,15 @@ function sandboxText(parts: string[], text?: string): string {
 
 export function sandboxConfigText(fileName: string, text?: string): string {
   return sandboxText(["config", fileName], text);
+}
+
+/** 沙盒只放複製好的設定，沒有範本：要測範本時把 repo 的那一份放進去。回傳的函式拿掉它。 */
+export function placeConfigTemplate(fileName: string): () => void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, "config", `${fileName}.example`);
+  fs.copyFileSync(path.join(REPO_ROOT, "ToukaProxy", "config", `${fileName}.example`), file);
+  return () => fs.rmSync(file);
 }
 
 /** 沙盒的 ``.env``（後端的 ``TOUKA_ENV_FILE`` 指到這裡；存設定時才讀）。後端在 Windows 上寫的換行不一樣。 */
@@ -244,6 +262,19 @@ export function archivedUnder(soulId: string): Record<string, string> {
   return Object.fromEntries(rows.map((row) => [String(row.id), String(row.session_id)]));
 }
 
+/** 靈魂每次說話都會帶著的，以前的家的摘要還有哪幾段：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function carriedSummaries(soulId: string): string[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
+  try {
+    return db
+      .prepare("SELECT source_session FROM soul_prelude_segments WHERE agent_id = ? AND kind = 'home_retired' AND scope_version = 1 AND content <> '' ORDER BY id")
+      .all(soulId)
+      .map((row) => String(row.source_session));
+  } finally {
+    db.close();
+  }
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);
@@ -287,9 +318,10 @@ export async function receivedFor(event: string): Promise<ReceivedHook[]> {
  * 同一個沙盒重開後端（A2，Touka 中途重開）：先讓頁面離開對話（開著的串流會讓後端關不掉）。
  * 沙盒裡的登入密鑰每個行程不同，重開後要重新登入。
  * 請假模型開始重開、再輪詢做完沒有：重開最久要好幾分鐘，一個請求等下去會先碰到 fetch 等回應標頭的上限。
+ * 心跳還在跑時用 `kill`：正常結束會等它做完（真的 Docker 等 10 秒就砍掉）。
  */
-export async function restartBackend(): Promise<void> {
-  const started = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/restart`);
+export async function restartBackend(how: "restart" | "kill" = "restart"): Promise<void> {
+  const started = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/${how}`);
   if (!started.ok) throw new Error(`Backend restart did not start: ${started.error}`);
   const state = () => getJson<BackendRestartState>(`${FAKE_MODEL_ORIGIN}/_backend/restart/state`);
   await expect.poll(async () => (await state()).state, { timeout: BACKEND_RESTART_TIMEOUT_MS, intervals: [1_000] })
@@ -298,15 +330,25 @@ export async function restartBackend(): Promise<void> {
   if (finished.state !== "done") throw new Error(`Backend restart failed: ${finished.error}`);
 }
 
-/** 這段對話存檔點裡的步驟（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
-export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
+/** 這段對話每一列存檔點的節點欄位（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+function turnCheckpointFields(sessionId: string): { settled?: boolean; steps?: { tool: string; status: string }[] }[] {
   const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {
     return db
       .prepare("SELECT node_fields FROM turn_checkpoints WHERE session_id = ?")
       .all(sessionId)
-      .flatMap((row) => (JSON.parse(String(row.node_fields)) as { steps?: { tool: string; status: string }[] }).steps ?? []);
+      .map((row) => JSON.parse(String(row.node_fields)) as { settled?: boolean });
   } finally {
     db.close();
   }
+}
+
+/** 這段對話存檔點裡的步驟。 */
+export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
+  return turnCheckpointFields(sessionId).flatMap((fields) => fields.steps ?? []);
+}
+
+/** 那一輪結束了、內容定稿，在等有沒有人存。 */
+export function turnCheckpointSettled(sessionId: string): boolean {
+  return turnCheckpointFields(sessionId).some((fields) => fields.settled === true);
 }

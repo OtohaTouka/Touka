@@ -95,6 +95,16 @@ async def _run(queue: InMemoryInterjectionQueue, ctx: dict,
     return chunks, stopped
 
 
+def _undelivered(chunks: list[str]) -> list[list[str]]:
+    events = _events(chunks, "interjection_undelivered")
+    for event in events:  # 原文跟著送：重整過的分頁手上沒有（ADR-0249 修訂）
+        assert [(i["id"], i["status"]) for i in event["interjections"]] == [
+            (one, "undelivered") for one in event["interjection_ids"]
+        ]
+        assert all(i["text"] for i in event["interjections"])
+    return [event["interjection_ids"] for event in events]
+
+
 def _events(chunks: list[str], kind: str) -> list[dict]:
     events = [json.loads(c[6:]) for c in chunks if c.startswith("data: {")]
     return [e for e in events if e.get("type") == kind]
@@ -149,8 +159,7 @@ async def test_a_question_left_unanswered_hands_queued_text_back(monkeypatch):
     chunks, stopped = await _run(queue, _ctx("r-ij-ask"))
     assert (stopped, len(upstream.requests)) == (None, 1)
     assert _events(chunks, "interjection_delivered") == []
-    assert _events(chunks, "interjection_undelivered") == [
-        {"type": "interjection_undelivered", "interjection_ids": ids}]
+    assert _undelivered(chunks) == [ids]
     returned = next(i for i, c in enumerate(chunks) if "interjection_undelivered" in c)
     assert returned < chunks.index("data: [DONE]\n\n")
     assert [i.status for i in queue.list_items(_SID, _STREAM)] == ["undelivered"]
@@ -165,8 +174,7 @@ async def test_next_round_failing_every_retry_turns_it_undelivered(monkeypatch):
     chunks, stopped = await _run(queue, _ctx("r-ij-2"))
     assert (stopped, len(upstream.requests)) == ("error", 4)
     assert _events(chunks, "interjection_delivered") == []
-    assert _events(chunks, "interjection_undelivered") == [
-        {"type": "interjection_undelivered", "interjection_ids": ids}]
+    assert _undelivered(chunks) == [ids]
     assert [i.status for i in queue.list_items(_SID, _STREAM)] == ["undelivered"]
 
 
@@ -179,8 +187,7 @@ async def test_next_round_with_no_reply_turns_it_undelivered(monkeypatch):
     chunks, stopped = await _run(queue, _ctx("r-ij-no-reply", custom_connection=True))
     assert stopped == "error"
     assert _events(chunks, "interjection_delivered") == []
-    assert _events(chunks, "interjection_undelivered") == [
-        {"type": "interjection_undelivered", "interjection_ids": ids}]
+    assert _undelivered(chunks) == [ids]
 
 
 @pytest.mark.parametrize("ending", ["text", "budget", "wrap-up-tools"])
@@ -197,8 +204,7 @@ async def test_turn_end_returns_what_was_never_drained(monkeypatch, ending):
     FakeUpstream(replies, on_request=hook).install(monkeypatch)
     chunks, stopped = await _run(queue, _ctx(f"r-ij-3-{ending}"))
     assert stopped is None
-    assert _events(chunks, "interjection_undelivered") == [
-        {"type": "interjection_undelivered", "interjection_ids": ids}]
+    assert _undelivered(chunks) == [ids]
     assert chunks.index(next(c for c in chunks if "interjection_undelivered" in c)) < \
         chunks.index("data: [DONE]\n\n")
     assert [i.status for i in queue.list_items(_SID, _STREAM)] == ["undelivered"]
@@ -220,8 +226,7 @@ async def test_stop_pressed_after_drain_returns_it_as_undelivered(monkeypatch):
     FakeUpstream([stream_reply(_TOOL, "one")], on_request=hook).install(monkeypatch)
     chunks, stopped = await _run(queue, _ctx("r-ij-stop"))
     assert stopped == "cancelled"
-    assert _events(chunks, "interjection_undelivered") == [
-        {"type": "interjection_undelivered", "interjection_ids": ids}]
+    assert _undelivered(chunks) == [ids]
 
 
 async def test_urgent_sets_tool_choice_none_for_one_round_then_restores(monkeypatch):

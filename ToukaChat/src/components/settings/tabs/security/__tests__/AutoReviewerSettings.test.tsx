@@ -87,7 +87,7 @@ describe('AutoReviewerSettings', () => {
     expect(fetchToukaMock).toHaveBeenCalledWith('http://proxy.test', '/v1/autonomy/reviewer-models');
     expect(screen.getByLabelText('reviewer')).toHaveValue('__unset__');
     // 建議值只是提示，不會被選上
-    expect(screen.getByText('建議：Claude Haiku 5.5。不會自動幫你選。')).toBeInTheDocument();
+    expect(screen.getByText('建議：Claude Sonnet 5.5。不會自動幫你選。')).toBeInTheDocument();
   });
 
   it('shows the data, cost and unset notices', async () => {

@@ -97,6 +97,21 @@ async def test_reinstall_updates_source_commit():
         _cleanup(sid)
 
 
+@pytest.mark.asyncio
+async def test_a_new_skill_with_a_deleted_skills_name_has_no_source():
+    """刪掉目錄技能、再自建同名的：不能還帶著舊來源，不然會叫人按「升級」蓋掉自己寫的。"""
+    sid = "src-track-reused"
+    try:
+        await _install(sid, "a" * 40)
+        skill_service.delete_skill(sid)
+        skill_service.update_skill(sid, {"name": sid, "description": "x", "system_prompt": "mine"})
+        listed = _listed(sid)
+        assert listed["source_commit"] is None
+        assert listed["source_catalog_id"] is None
+    finally:
+        _cleanup(sid)
+
+
 def test_skill_without_sidecar_has_none_source():
     sid = "src-track-nosrc"
     try:

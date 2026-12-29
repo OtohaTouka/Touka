@@ -12,6 +12,8 @@ import { toast } from 'sonner';
 import type { Session } from '@/lib/types';
 import type { TreeHistory } from '@/lib/tree_history';
 
+import { patched } from '@/test/patched';
+
 vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: vi.fn(() => 'http://x'),
   fetchTouka: vi.fn(),
@@ -116,7 +118,7 @@ describe('「僅重試保存」只在存檔沒有別人的新內容時可用（A
 
     serve(withHeartbeat, () => 'r2', () => saved('r3'));
     await act(async () => { expect(await result.current.updateSession('s1', appendUser('u3'))).toMatchObject({ status: 'saved', revision: 'r3' }); });
-    const next = posts().at(-1);
+    const next = patched(withHeartbeat().messages, posts().at(-1));
     expect(next.revision).toBe('r2');
     expect(Object.keys(next.messages.messages).sort()).toEqual(['a1', 'h1', 'h2', 'u1', 'u3']);
   });
@@ -130,7 +132,7 @@ describe('「僅重試保存」只在存檔沒有別人的新內容時可用（A
     serve(base, () => 'r9', () => saved('r10'));
     await act(async () => { expect(await result.current.retrySaveSession('s1')).toMatchObject({ status: 'saved', revision: 'r10' }); });
     expect(posts().at(-1)).toMatchObject({ revision: 'r9' });
-    expect(Object.keys(posts().at(-1).messages.messages).sort()).toEqual(['a1', 'u1', 'u2']);
+    expect(Object.keys(patched(base().messages, posts().at(-1)).messages.messages).sort()).toEqual(['a1', 'u1', 'u2']);
   });
 
   it('這一頁新建、欄位不齊的對話：回應遺失後存檔沒人動過，仍可重試', async () => {
@@ -215,7 +217,7 @@ describe('「僅重試保存」只在存檔沒有別人的新內容時可用（A
       expect(result.current.canRetrySave('s1')).toBe(true);
       serve(text, () => 'text-rev', () => saved('r4'));
       await act(async () => { expect(await result.current.retrySaveSession('s1')).toMatchObject({ status: 'saved' }); });
-      expect(posts().at(-1).messages.messages.a2.steps).toEqual([{ tool: 'x' }]);
+      expect(patched(text().messages, posts().at(-1)).messages.messages.a2.steps).toEqual([{ tool: 'x' }]);
     });
     it('文字版之後有人寫過（版本不同）：不能重試', async () => {
       const { result } = await closingFailed('later-rev');

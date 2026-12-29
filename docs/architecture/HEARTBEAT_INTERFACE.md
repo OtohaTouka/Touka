@@ -48,7 +48,7 @@
 - 靈魂的心跳請求帶主線的前情（`<soul_prelude>`，在家或子對話都帶），不帶家原文（`inject_mainline(mode="heartbeat")`，ADR-0305）。在家時另帶還沒交接完的舊家原文（ADR-0306）。
 - 心跳組這段對話自己的歷史時，助理那則存下的工具步驟寫成工具紀錄（`utils/tool_records.annotate_history`，詳細；最近 10～19 輪詳細、再往前 50 輪簡短），所以在家跑時看得到網頁回合用過的工具與結果開頭；假的紀錄標記換掉（ADR-0319）。
 - 心跳脈衝用過的工具也存下來（ADR-0319 PR 2，`utils/tool_step_collector.py`）：掛在這個脈衝最後寫入的助理節點的 `steps`，只用了工具、沒寫文字的脈衝也寫一則內容空白的回覆；核准只存結果，結果 2,000 字、參數值 500 字、每則 30 步為上限。畫面因此看得到心跳的工具卡，下一個脈衝的工具紀錄也看得到。
-- 失敗怎麼存（ADR-0322 PR 2a）：脈衝的模型失敗時，已經寫出的文字與工具步驟照存，這個脈衝最後寫入的節點加 `generationFailed: true`（一個字都沒寫也留一個空節點），不再把失敗句存成靈魂的回覆；整個心跳出例外時寫一則空的 `System` 節點加同一個旗標，錯誤原文只進 log。組歷史時加「〔本回合出錯，沒有完成〕」（ADR-0318）。
+- 失敗怎麼存（ADR-0322 PR 2a）：脈衝的模型失敗時，已經寫出的文字與工具步驟照存，這個脈衝最後寫入的節點加 `generationFailed: true`（一個字都沒寫也留一個空節點），不再把失敗句存成靈魂的回覆；dispatcher 沒接到的例外也這樣收（ADR-0364）；其他地方出例外、整個心跳停下時寫一則空的 `System` 節點加同一個旗標，錯誤原文只進 log。組歷史時加「〔本回合出錯，沒有完成〕」（ADR-0318）。
 - 小提示（ADR-0322 PR 2b）：脈衝串流裡的 `turn_notice` 事件不接進回覆文字，存在這個脈衝最後寫入的助理節點的 `notices`；被使用者停止時節點加 `generationStopped: true`，下一個脈衝組歷史時加停止記號（ADR-0318）。組歷史時拿掉舊回覆裡的日誌行。
 - 換家之後的舊家（ADR-0306）：`/awaken`（指定這段、家模式讀到家之後才被換走；獨立模式的預設頻道也查，只是防線，現在離開頻道家不建紀錄）與 `/retrigger` 這段都回 409 `SESSION_OLD_HOME_READ_ONLY`，不寫入、不排背景；讀不到交接紀錄時回 `SESSION_SAVE_FAILED`、不放寬。檢查在選好對話之後、寫初始提示之前，兩者不在同一個交易（中間剛好換家時整次跑在舊家，同 IDE 的已知空檔）；跑到一半才換家時剩下的脈衝照樣寫完（排程設的次數；`/retrigger` 最多 5 個）。`/awaken`（每種模式，含指定一段還沒用過的新家）與 `/retrigger` 開新的一輪之前記「新家開始用」；沒有家時建家和設家走同一套交接紀錄，同一個交易裡確認沒有別的家（有就整筆退回）。升級前就當家的頻道換走時不建紀錄，頻道模式照常。
 - 靈魂的一次心跳結束時（至少完成一個脈衝、開跑之後沒被重置或刪除），在背景排一次前情維護（換家交接、子對話回報，ADR-0307）；這時這次心跳已經拿掉登記，排程不拉長心跳。跑在獨立頻道（`touka.hb.v1.*`）時，這次維護也替那個頻道寫回報給家；同一頻道上次回報不到 6 小時就等閒置規則補寫，一次只送最近 24 小時（ADR-0319 PR 3）。
@@ -269,7 +269,7 @@ Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模�
 
 ## 🔁 UI 一鍵重新觸發 (Retrigger) — ADR-0078 ⭐
 
-當機/被誤關時，進行中的背景多脈衝迴圈會在 `autonomy_log.json` 留下 in-flight 標記（`AutonomyService.mark_heartbeat_in_flight`，`_process_heartbeat_loop` 起點落盤、`finally` 清除；每次心跳一個鍵 `run_key`，只清自己那一鍵，同一個靈魂並行的兩次互不清掉，ADR-0364）。掃描結果每次心跳一筆、帶 `kind: "heartbeat"`；`interrupted_runs` 另有網頁那一輪的 `kind: "turn"`（見 PROXY_INTERFACE 1.10b），重新觸發只認心跳那種；網頁那一輪在原對話按「繼續」（`POST /v1/ui/sessions/{id}/continue`，ADR-0367）。ToukaProxy 啟動時 `scan_and_clear_interrupted()` 掃描各 agent 殘留標記，折進 `GET /v1/stats` 的 `interrupted_runs`，前端系統面板顯示「上次有 N 件沒做完的事」：心跳那幾筆給「重新觸發」按鈕，網頁那一輪給「開啟對話」。`interrupted_runs` 與 `background_activity` 只列呼叫者能存取的靈魂（規則同 `can_access_session`），一般使用者看不到別人靈魂的紀錄（2026-10-28）。
+當機/被誤關時，進行中的背景多脈衝迴圈會在 `autonomy_log.json` 留下 in-flight 標記（`AutonomyService.mark_heartbeat_in_flight`，`_process_heartbeat_loop` 起點落盤、`finally` 清除；每次心跳一個鍵 `run_key`，只清自己那一鍵，同一個靈魂並行的兩次互不清掉，ADR-0364）。掃描結果每次心跳一筆、帶 `kind: "heartbeat"`；`interrupted_runs` 另有網頁那一輪的 `kind: "turn"`（見 PROXY_INTERFACE 1.10b），重新觸發只認心跳那種；網頁那一輪在原對話按「繼續」（`POST /v1/ui/sessions/{id}/continue`，ADR-0367）。跑到一半的那個脈衝另有存檔點（ADR-0364）：重開後對話裡有一則標「Touka 重開，這一輪做到一半」的回覆，帶做到一半的文字與步驟，編號和完整紀錄同一個，可以按「繼續」。ToukaProxy 啟動時 `scan_and_clear_interrupted()` 掃描各 agent 殘留標記，折進 `GET /v1/stats` 的 `interrupted_runs`，前端系統面板顯示「上次有 N 件沒做完的事」：心跳那幾筆給「重新觸發」按鈕，網頁那一輪給「開啟對話」。`interrupted_runs` 與 `background_activity` 只列呼叫者能存取的靈魂（規則同 `can_access_session`），一般使用者看不到別人靈魂的紀錄（2026-10-28）。
 
 - **端點**: `POST /v1/heartbeat/retrigger`
 - **認證**：以**人類擁有者**身分驗證（`get_verified_identity` + `resource_manager.is_owner`），**非** service token——供登入使用者從 UI 直接重跑自己擁有的 agent。

@@ -2,7 +2,8 @@
 
 Home conversation nodes are stored exactly as the UI tree saved them, with node ids,
 tool steps (calls and results), thinking from other models, attachments, interjections,
-interruptions, progress, and the ``name`` the server writes (``System`` or a soul id).
+interruptions, progress, what a reply said before the user edited it, and the ``name`` the
+server writes (``System`` or a soul id).
 Injection keeps only ``role`` and ``content``; every send boundary (OpenAI-compatible
 Chat, Responses, Gemini, Claude from both entries) only lets spec keys through per
 message, and ``name`` is never sent. On OpenAI-compatible Chat the persona system message
@@ -46,7 +47,11 @@ THINKING_CANARY = "CANARY-THINKING-91bd"
 ATTACHMENT_CANARY = "CANARY-ATTACHMENT-c40e"
 NODE_ID_CANARY = "CANARY-NODE-55aa"
 MODEL_CANARY = "CANARY-MODEL-2e8d"
-CANARIES = (STEP_CANARY, THINKING_CANARY, ATTACHMENT_CANARY, NODE_ID_CANARY, MODEL_CANARY)
+REPLACED_CANARY = "CANARY-REPLACED-6b17"
+CANARIES = (
+    STEP_CANARY, THINKING_CANARY, ATTACHMENT_CANARY, NODE_ID_CANARY, MODEL_CANARY,
+    REPLACED_CANARY,
+)
 NOTE = format_interjection_note(1, "only 2026")
 SERVER_NAME = "System"  # what the heartbeat writes on its nudge nodes
 SOUL_NAME = "SoulNameCanary-9c4d"  # the heartbeat and SNS write the soul id on replies
@@ -83,6 +88,7 @@ def _home_tree() -> dict:
         A1, U1, [], role="assistant", content="old answer", name=SOUL_NAME,
         model=MODEL_CANARY,
         thinking=THINKING_CANARY,
+        replacedContent=REPLACED_CANARY,
         steps=[{"id": "s1", "tool": "vault_tools", "args": {"query": STEP_CANARY},
                 "status": "success", "result": STEP_CANARY}],
         interjections=[{"id": "i1", "step": 1, "text": "only 2026", "status": "delivered"}],

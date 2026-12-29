@@ -4,6 +4,7 @@
 - 日期：2026-12-27
 - 決策者：維護者（2026-12-26 核准「靈魂不要忘記任何事」的四段計畫；先關著合、專案之間先不分；第二個 PR 起沒選過就是開；2026-12-27 核准第三、第四個 PR 的規格：靈魂自己記下的事照字找，專案之間照決定 1 分，問日期另外一個 PR）
 - 相關：[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（剪掉的主線怎麼挑）、[ADR-0264](0264-conversation-time-and-legacy-archive.md)（舊對話庫、切分）、[ADR-0277](0277-chat-conversation-search.md)（查以前的對話、讀全文的編號）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊）、[ADR-0288](0288-memory-io-on-one-worker-thread.md)（重的工作不在主迴圈上；只讀事實庫的不排記憶工作者）、[ADR-0256](0256-memory-store-upgrade-record-and-sources.md)（記憶的來源）、[ADR-0263](0263-memory-lifecycle-and-safety-flags.md)（一步取代）、[ADR-0357](0357-sent-message-records.md)（引用他說過的話）
+- 被修訂：2026-12-29 [ADR-0390](0390-delete-the-souls-copy-too.md)（決定 10 的前提「舊對話庫只新增不刪」：刪對話時可以選連舊對話庫裡的整段一起刪，只整段刪、不會只少幾則；選了的，重建之後從頭算）
 - 修訂：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（決定 5、9：別段對話的原話多一個出口，不帶工具紀錄、假標記照換；歷史裡的回覆前面多一行「系統當時想起」）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 1：別段對話裡誰說的，由系統照送出紀錄寫在每一行；決定 9：小提示多一種 `recalled`，它帶的那一行是小提示不送給模型的唯一例外）
 - 影響範圍：Proxy 新 `services/recall_service.py`、`services/recall_index.py`、`services/recall_talks.py`、`utils/recall_select.py`；讀送出紀錄、找私鑰、取他說的話用到 `utils/sent_messages_db.py`、`utils/secrets.py`、`utils/user_intent.py`；接線在 `middleware/layers/monitor.py`、`middleware/layers/soul.py`、`routers/ui_sessions.py`、`routers/heartbeat.py`、`routers/system.py`、`services/dispatcher.py`、`services/session_split.py`、`services/sliding_window_config.py`、`services/settings_snapshot_service.py`、`services/guard_service.py`、`main.py`；決定 10 另有 `utils/async_db.py`、`services/earlier_messages.py`、`services/sliding_window_service.py`、`services/home_handover.py`；Memory `services/legacy_store.py`；第二個 PR：新 `utils/recalled_note.py`，`utils/interjection_notes.py`、`utils/tool_record_marks.py`、`utils/tool_step_collector.py`、`utils/turn_notices.py`，前端新 `lib/chat/recalledNote.ts`、`components/chat/RecalledNotice.tsx`，`lib/chat/turnNotices.ts`・`toolRecords.ts`・`buildApiMessage.ts`、`components/chat/TurnNoticeList.tsx`、`hooks/settings/useSlidingWindowSettings.ts`、`components/settings/tabs/SlidingWindowTab.tsx`；第三個 PR：新 `services/recall_notes.py`，`services/recall_talks.py`、`services/recall_index.py`、`services/recall_service.py`、`utils/recalled_note.py`，前端 `lib/chat/recalledNote.ts`、`components/chat/RecalledNotice.tsx`；第四個 PR：新 `utils/recall_when.py`，`utils/recall_select.py` 與第三個 PR 的那幾檔（`recall_notes.py` 除外）
 
@@ -166,7 +167,7 @@
 
 ### 10. 編號會重用的對話，重建時記下以前的到哪裡
 
-心跳的獨立頻道和社群頻道，編號是算出來的（ADR-0276）；排程也可以指定一段對話，那段不在了，心跳照同一個編號再建。刪掉、重置、解除綁定以後再建的是新的一段，可是舊對話庫只新增不刪（ADR-0286），以前按「切分」搬走的還在同一個編號底下，會被當成新的這一段剪掉的。
+心跳的獨立頻道和社群頻道，編號是算出來的（ADR-0276）；排程也可以指定一段對話，那段不在了，心跳照同一個編號再建。刪掉、重置、解除綁定以後再建的是新的一段，可是舊對話庫只新增不刪（ADR-0286）〔刪對話時選了一起刪的除外，[ADR-0390](0390-delete-the-souls-copy-too.md)〕，以前按「切分」搬走的還在同一個編號底下，會被當成新的這一段剪掉的。
 
 這是為了打開自動想起先補好的。畫面上現在看得出差別的只有一種：排程指定的那一段，刪掉重建以後又被設成家。往上滑的端點對每一種對話都照下面的列，但只有家和以前的家會問它（ADR-0302 決定 2），心跳和社群頻道不能當家；社群頻道也本來就不會被自動想起。
 
@@ -196,7 +197,7 @@
 - **把索引存成檔案**：見決定 4。
 - **把「想起了」做成黃色警告或通知**：它不是出了問題，每天會出現很多次，灰字收合就好。
 - **記住上一次建索引失敗，拿來當「現在不能用」**：索引是每個「靈魂＋人」一份，別人的那份建成就會把記號清掉；鎖住一下的又會一直掛著。所以改成讀設定時當場試。
-- **重置時清掉舊對話庫的那幾列**：違反只新增，靈魂也查不到了。
+- **重置時清掉舊對話庫的那幾列**：違反只新增，靈魂也查不到了。〔2026-12-29 [ADR-0390](0390-delete-the-souls-copy-too.md)：刪對話時人可以選一起刪，「只新增」不再是理由；靈魂會查不到、而且沒有人選過，這個理由還在，重置照舊不清〕
 - **心跳頻道一律不看剪掉的**：沒重置過的頻道，按「切分」搬走的也會看不到。
 - **只比時間**：晚寫進去的、更新前存的，時間對不上。
 - **在對話那一列多一個欄位**：對話的版本是拿整列算的。退回舊版時，它建的對話少這一欄，存檔會被當成有人改過。

@@ -314,6 +314,21 @@ def test_storage_caps():
     assert collector.node_fields()[STEPS_DROPPED_FIELD] == 5
 
 
+def test_an_old_photo_it_looked_at_is_never_the_step_that_makes_room():
+    """看以前的照片不先問他，回覆裡那一行就要留得住；沒看成的照一般步驟丟（ADR-0277 修訂）."""
+    ask = {"action": "conversations", "message_ref": "r", "photo": True}
+    collector = _collect(
+        *[tool_start_event(call_id=one, tool="memory_tools", args=ask) for one in ("no", "seen")],
+        _result("no", "error", "gone"), _result("seen", "ok", "圖片 1：cat.png"),
+        *[event for i in range(MAX_STORED_STEPS + 5) for event in (
+            tool_start_event(call_id=f"c{i}", tool="read", args={"photo": True}),
+            _result(f"c{i}", "ok", "x"),
+        )],
+    )
+    kept = [step["id"] for step in collector.steps]
+    assert (len(kept), kept[0], "no" in kept) == (MAX_STORED_STEPS, "seen", False)
+
+
 def test_streamed_output_stops_growing_at_the_cap():
     collector = _collect(
         tool_start_event(call_id="c1", tool="exec", args={}),

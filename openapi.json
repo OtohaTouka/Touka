@@ -8164,7 +8164,7 @@
           "skills"
         ],
         "summary": "Get Skill Catalog",
-        "description": "回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。",
+        "description": "回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。",
         "operationId": "get_skill_catalog_v1_skills_catalog_get",
         "responses": {
           "200": {
@@ -8535,7 +8535,7 @@
           "skills"
         ],
         "summary": "Get Skill Catalog",
-        "description": "回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。",
+        "description": "回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。",
         "operationId": "get_skill_catalog_skills_catalog_get",
         "responses": {
           "200": {
@@ -12999,7 +12999,7 @@
           "UI Sessions"
         ],
         "summary": "Delete Session",
-        "description": "Delete a specific chat session.",
+        "description": "刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。",
         "operationId": "delete_session_v1_ui_sessions__session_id__delete",
         "security": [
           {
@@ -13014,6 +13014,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_soul_copy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Soul Copy"
             }
           },
           {
@@ -13469,6 +13479,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionActivityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/soul-copy": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Soul Copy",
+        "description": "刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。",
+        "operationId": "get_soul_copy_v1_ui_sessions__session_id__soul_copy_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulCopyView"
                 }
               }
             }
@@ -14136,7 +14194,7 @@
           "UI Sessions"
         ],
         "summary": "Delete Session",
-        "description": "Delete a specific chat session.",
+        "description": "刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。",
         "operationId": "delete_session_ui_sessions__session_id__delete",
         "security": [
           {
@@ -14151,6 +14209,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_soul_copy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Soul Copy"
             }
           },
           {
@@ -14606,6 +14674,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionActivityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/soul-copy": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Soul Copy",
+        "description": "刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。",
+        "operationId": "get_soul_copy_ui_sessions__session_id__soul_copy_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulCopyView"
                 }
               }
             }
@@ -18210,6 +18326,56 @@
         ]
       }
     },
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/earlier-messages": {
       "get": {
         "tags": [
@@ -18272,6 +18438,56 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -34312,6 +34528,50 @@
         "title": "MemoryScrubReport",
         "description": "清除的整體報告.\n\ncomplete 只有在四類都跑完、每項都成功、重查為 0、自己剛做的快照在清單上才為真。"
       },
+      "MessagePatch": {
+        "properties": {
+          "put": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Put"
+          },
+          "links": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NodeLinks"
+            },
+            "type": "object",
+            "title": "Links"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "currentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currentid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "currentId"
+        ],
+        "title": "MessagePatch",
+        "description": "一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動."
+      },
       "ModelHealthRequest": {
         "properties": {
           "test_prompt": {
@@ -34732,6 +34992,36 @@
         ],
         "title": "NoDownload",
         "description": "不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來."
+      },
+      "NodeLinks": {
+        "properties": {
+          "parentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          },
+          "childrenIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Childrenids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parentId",
+          "childrenIds"
+        ],
+        "title": "NodeLinks",
+        "description": "一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）."
       },
       "OAuthKeyRotationPhase": {
         "type": "string",
@@ -35473,6 +35763,17 @@
               }
             ],
             "title": "Edited From"
+          },
+          "stored_history": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored History"
           }
         },
         "additionalProperties": false,
@@ -35484,7 +35785,7 @@
           "assistant_node_id"
         ],
         "title": "PersistedStreamAdmission",
-        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。"
+        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。\n``stored_history``：本文只有這一則，歷史由伺服器從 ``revision`` 那份存檔組（ADR-0386）；舊版\n伺服器不認得這一欄，會拒絕整個請求，不會把一則當成整段歷史。"
       },
       "PresenceTouchResponse": {
         "properties": {
@@ -37012,9 +37313,26 @@
             "title": "Title"
           },
           "messages": {
-            "additionalProperties": true,
-            "type": "object",
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Messages"
+          },
+          "message_patch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessagePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updatedAt": {
             "type": "integer",
@@ -37119,7 +37437,6 @@
         "required": [
           "id",
           "title",
-          "messages",
           "updatedAt"
         ],
         "title": "SessionModel",
@@ -37771,6 +38088,53 @@
         "type": "object",
         "title": "SoulConfig",
         "description": "靈魂核心的詳細運行配置"
+      },
+      "SoulCopyView": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "none",
+              "home",
+              "split",
+              "unknown",
+              "left_behind"
+            ],
+            "title": "Kind"
+          },
+          "messages": {
+            "type": "integer",
+            "title": "Messages",
+            "default": 0
+          },
+          "may_delete": {
+            "type": "boolean",
+            "title": "May Delete",
+            "default": false
+          },
+          "merged": {
+            "type": "boolean",
+            "title": "Merged",
+            "default": false
+          },
+          "others_wrote": {
+            "type": "boolean",
+            "title": "Others Wrote",
+            "default": false
+          },
+          "import_file": {
+            "type": "boolean",
+            "title": "Import File",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "SoulCopyView",
+        "description": "刪除對話之前問的：靈魂那裡有沒有另外留一份.\n\n``home``＝以前是家，每一輪都帶著它的摘要；``split``＝只有搬走的原文；``unknown``＝現在查不出來；\n``left_behind``＝對話已經在別處刪掉了，他的靈魂那份還在。"
       },
       "SoulCreateRequest": {
         "properties": {

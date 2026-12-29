@@ -10,6 +10,7 @@
 - 修訂（PR 2a）：[ADR-0125](0125-long-running-command-monitor.md)（前景 30 秒、背景 600 秒的上限）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器一律 900 秒）、[ADR-0332](0332-dedicated-project-space.md)（刪除或改指專案時不停指令）、[ADR-0333](0333-subagent-project-commands.md)、[ADR-0341](0341-git-visible-and-usable.md)（已知限制裡的秒數）
 - 2026-12-22 由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 修訂：PR 3a 的圖：廠商說內容太長時圖全部換成 `OLD_IMAGE_NOTE` 再送一次，不算拒絕，之後的工具照樣收圖
 - 2026-12-22 由 [ADR-0369](0369-in-turn-compaction.md) 修訂：PR 3a 的圖：跟著較早的內容被換成摘要的圖從 `SentImages` 拿掉（`forget_first`），不再換、不再怪到圖頭上；思考區塊綁定歷史的 Claude 型號（規則表 `binds_thinking`）換掉圖時，那一步之後的思考區塊一起拿掉（決定 11）。
+- 2026-12-29 由 [ADR-0277](0277-chat-conversation-search.md) 修訂：PR 3a 的圖多一個來源，以前對話裡的照片（單張最多 7 MB）；請求裡的張數和歷史帶的一起算，合計最多 20 張、至少留一張的位置（決定 31、36）。
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
 - 影響範圍（PR 7）：ToukaProxy 新 `routers/effort.py`、`services/effort.py`、`models/effort.py`；`adapters/schemas.py`・`openai_to_claude.py`（`effort`）、`services/dispatchers/route_family.py`。ToukaChat `lib/effort.ts`、`components/chat/EffortSelector.tsx`。
 - 影響範圍（PR 6）：ToukaProxy 新 `routers/project_files.py`、`services/project_text.py`；`utils/sent_messages_db.py`（提到檔的訊息）、`services/web_access.py`（檔名裡的網址不算）、`routers/ui_sessions.py`（檔案樹）；刪 `routers/editor.py`（`GET /editor/files`）。ToukaChat `lib/mentions.ts`、`hooks/useProjectFilePaths.ts`、`components/ui/MentionInput.tsx`、`hooks/useChatStream.ts`、`lib/stream_tree.ts`。
@@ -122,13 +123,14 @@
 
 31. **`read` 讀到 PNG、JPEG、WebP 就把圖交給模型。** 看檔頭不看副檔名，單張最多 4 MB。專案、個人空間、靈魂範圍、舊對話走同一個讀檔引擎，邊界和不跟隨連結都和讀文字一樣。引擎只把內容交給系統給的「收圖盒」（`IImageSink`），不管圖怎麼給模型；模型自己塞的同名參數會被蓋掉。
 32. **MCP 工具回的圖也收**（含內嵌資源），檢查相同；收不了的（其他格式、聲音）說一聲，不再把 base64 當文字。一次呼叫最多 8 張。
+    - 2026-12-29 起多一個來源：`memory_tools` 用 `photo=true` 拿出來的、以前一則訊息的照片。檢查相同，單張最多 7 MB；他在網頁上的那一輪才行（[ADR-0277](0277-chat-conversation-search.md)）。
 33. 圖不進畫面事件、工具紀錄和日誌，那裡只有一行文字。**只有這一則回覆看得到**，下一輪要看就再讀一次。
 
 ### 怎麼送
 
 34. 各家放的地方不同：Claude 與 OpenAI Responses 放進工具結果，Gemini 放進 `functionResponse.parts`，OpenAI Chat 的工具訊息只收文字，所以放在這一組工具訊息後面的一則 user 訊息，每張前面寫明是哪個工具的輸出、不是使用者說的話。
 35. **只給官方寫明看得到圖的模型**（規則表 `sees_tool_images`，2026-12-20 查證），其他的告訴它「沒確認這個模型收圖，所以沒給」。
-36. **請求裡最多 14 張、12 MB。** 超過時一次換到剩最新 8 張、6 MB 以下，其餘換成一句「要看請重讀」。不是多一張換一張：每改一次前面的訊息，快取就失效一次。
+36. **請求裡最多 14 張、12 MB。** 超過時一次換到剩最新 8 張、6 MB 以下，其餘換成一句「要看請重讀」。不是多一張換一張：每改一次前面的訊息，快取就失效一次。（2026-12-29 起歷史帶的照片也算進張數：合計最多 20 張，至少留一張的位置。所以歷史帶了 12 張以上時，位子只剩 8 張或更少，超過之後就變成多一張換一張，這一輪後段的快取會失效；只用 `read` 看專案圖片時也一樣。）
 37. **帶圖的請求被拒絕時，把圖全部換成一句話再送一次**，不讓整則回覆失敗。圖壞掉、像素太大、模型其實看不到，都是這一條接住；帳號、額度、忙碌的問題照舊。同一則回覆第二次被拒絕，之後就不再給圖。廠商的原因寫進日誌。
 
 ### 用量

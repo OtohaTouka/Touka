@@ -186,7 +186,7 @@ ACTIVATE_SKILL_SCHEMA = {
     "type": "function",
     "function": {
         "name": "activate_skill",
-        "description": "技能啟用工具：根據 skill_id 啟用特定技能，其完整指令將在下一輪對話注入生效。當你判斷某個技能（見 <skill_registry>）有助於當前任務時調用。",
+        "description": "技能啟用工具：根據 skill_id 啟用特定技能，直接回傳它的完整指令，以及附檔的位置與清單；這一輪就照著做。當你判斷某個技能（見 <skill_registry>）有助於當前任務時調用。已經看不到之前回傳的指令時，可以再叫一次拿回來。",
         "parameters": {
             "type": "object",
             "properties": {
