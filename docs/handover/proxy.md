@@ -16,7 +16,7 @@
   - 更新時告訴使用者：以前撞到就略過的排程現在會跑，花費可能多一點；在等的時候改排程不影響那一次，要取消就在那段對話按停止。更新前查「有沒有工作在跑」的 `waiting`：重開會讓還在等的那幾次不見。
   - 改「忙不忙」時：`home_handover.conversation_busy` 多一種忙，就要在那一種結束的地方加一次 `after_turn.turn_ended`，不然等著的心跳不會開跑（`test_heartbeat_deferred.py` 每一種忙各一條）。`services/after_turn.py` 不准放計時器或等待（`test_after_turn_security.py` 用語法樹釘住）。
   - 看忙不忙和 `after_turn.claim` 之間不要加 `await`，否則兩個同時到的會一起跑。
-  - 還沒做：背景做完叫醒靈魂（會共用 `after_turn`）；停止端點停不到剛接在一輪後面開跑的心跳（那一輪的紀錄留 10 分鐘，回 404）。
+  - 還沒做：背景做完叫醒靈魂（會共用 `after_turn`）；停止端點停不到剛接在一輪後面開跑的心跳（那一輪的紀錄留 10 分鐘，回 404）；刪對話、重置靈魂成功之後，把「上次沒做完的事」那一筆也清掉（`autonomy.clear_interrupted_run`，現在留到重開）。
   - 多一種「畫面自己存」的結束，就要在那一輪算結束之前叫一次 `closing_saves.hold_for_screen`，不然在等的心跳會搶先寫進去、畫面那一次存不進去。
 - **專案圖片的端點（2026-12-29，ADR-0392；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。`GET /v1/ui/projects/{id}/image` 只給人看；給模型與形象的讀圖仍是 4 MB、三種，兩種上限都在 `services/project_images.py`。
   - 專案說明多一段怎麼在回覆裡放圖，只在專案放在 Touka 裡時說；還沒有用真的模型看過它會不會照寫。畫面見 [Chat 交班](chat.md)。
