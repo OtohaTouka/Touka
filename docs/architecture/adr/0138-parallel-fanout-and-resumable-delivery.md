@@ -6,7 +6,7 @@
 >
 > 耐久結果改存系統暫存 `data/temp/dispatch_results`，不在任何代理人資料夾、檔名是雜湊，保留 7 天（by [ADR-0324](0324-subagent-results-out-of-agent-reach.md)，2026-11-20）。
 >
-> 除了一批裡同時 4 個，另有總上限：一段對話同時 8 個、全系統 16 個，超過的排隊（by [ADR-0386](0386-subagents-work-longer.md)，2026-12-29）。
+> 除了一批裡同時 4 個，另有總上限：一段對話同時 8 個、全系統 16 個，超過的排隊（by [ADR-0391](0391-subagents-work-longer.md)，2026-12-29）。
 
 ✅ **已接受（實作與驗證 2026-07-07）**。[in-process 多代理協調提案](../proposals/in-process-subagent-orchestration.md) **Phase 4**（規模化與可靠性收尾）——需求 1 完整 fan-out ＋ 需求 3 斷線續接韌性。**本 ADR 落地即完成整份提案的四階段增量。**
 

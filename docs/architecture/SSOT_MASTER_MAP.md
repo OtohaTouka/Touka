@@ -19,7 +19,7 @@
 | 對話種類、心跳第幾個脈衝與被誰叫醒（觸發與排程種類只認固定值，ADR-0322 PR 3） | `services/continuity_service.py` `KIND_*`、`HeartbeatWake`、`HEARTBEAT_TRIGGERS`、`SCHEDULE_MODES`、`RETRIGGER` | `routers/heartbeat.py` 的 `/awaken`、`/retrigger`、背景迴圈與補充句 |
 | SNS 訊息開頭的發言者行（名稱中和、代號、附件數） | `utils/sns_sender.py` `sns_message_content`、`SENDER_NAME_MAX` | `services/sns_gateway.py`、`adapters/discord_bot.py`、`adapters/telegram_bot.py` |
 | 誰核准的說明、審查員理由的上限、停止時多久看一次待審的卡 | `services/approval_flow.py` `APPROVED_BY_PERSON_NOTE`、`APPROVED_BY_REVIEWER_NOTE`、`MAX_REVIEW_REASON_CHARS`、`APPROVAL_STOP_CHECK_SECONDS` | `tool_executor` 的核准路徑、`approval_denied_error` |
-| 子代理的名額：一段對話同時幾個、全系統幾個、沒人在場的最多排多久、多久看一次該不該停（ADR-0386） | `services/subagent_slots.py`（`MAX_SUBAGENTS_PER_CONVERSATION`、`MAX_SUBAGENTS_IN_SYSTEM`、`UNATTENDED_QUEUE_SECONDS`、`STOP_CHECK_SECONDS`；`subagent_slots.hold`） | `subagent_tools._run_subagent`（三條派工路都經過）、`_cancel_when_parent_stops`、`mission_tools`（等結果時多久看一次插話）、`tools/builtin/schemas.py`（給靈魂的說明） |
+| 子代理的名額：一段對話同時幾個、全系統幾個、沒人在場的最多排多久、多久看一次該不該停（ADR-0391） | `services/subagent_slots.py`（`MAX_SUBAGENTS_PER_CONVERSATION`、`MAX_SUBAGENTS_IN_SYSTEM`、`UNATTENDED_QUEUE_SECONDS`、`STOP_CHECK_SECONDS`；`subagent_slots.hold`） | `subagent_tools._run_subagent`（三條派工路都經過）、`_cancel_when_parent_stops`、`mission_tools`（等結果時多久看一次插話）、`tools/builtin/schemas.py`（給靈魂的說明） |
 | 一輪屬於誰（開它的人與做事的靈魂），失去存取時照它停 | `services/running_commands.py` `turn_scopes` | `dispatcher`（建串流、開始前再查一次）、`subagent_tools._called_off` |
 | 站內等結果憑證的壽命 | `services/dispatch_callback_store.py` `IN_PROCESS_TOKEN_GRACE_SECONDS`、`IN_PROCESS_TOKEN_LIFETIME_SECONDS` | `DispatchCallbackStore`（`register`、`deliver` 記到期時間，`_drop_expired` 清） |
 | 子代理耐久結果的位置、檔名與保留期限（data 底下的系統暫存，代理人寫不到；ADR-0324） | `services/subagent_results.py`（`_SUBDIR`、`RESULT_RETENTION_SECONDS`、`prune_expired_results`；位置經 `resource_manager.get_temp_path`） | `subagent_tools._persist_durable`、`mission_tools`（`await_dispatch_result`）、`main.py` 啟動時清一次；重置的 `RETAINED_STORES`、GDPR 匯出的 `EXPORT_EXCLUDED` 列出它 |
@@ -424,7 +424,7 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 插話佇列（鍵 (session_id, stream_id)、10 則／4,000 字／TTL 12 小時〔和一輪的上限一樣，ADR-0386〕、狀態流轉） | `services/interjection_queue.py`（`InterjectionQueue` Protocol、`InMemoryInterjectionQueue`、`interjection_queue` 單例） | 插話端點、`StreamBufferService`（串流結束、換代時清空）、`react_core`（經 `handlers/interjections.py` 取出）、`dispatcher._persist_ui_assistant_turn` |
+| 插話佇列（鍵 (session_id, stream_id)、10 則／4,000 字／TTL 12 小時〔和一輪的上限一樣，ADR-0391〕、狀態流轉） | `services/interjection_queue.py`（`InterjectionQueue` Protocol、`InMemoryInterjectionQueue`、`interjection_queue` 單例） | 插話端點、`StreamBufferService`（串流結束、換代時清空）、`react_core`（經 `handlers/interjections.py` 取出）、`dispatcher._persist_ui_assistant_turn` |
 | 插話 SSE 事件名稱與欄位（雙端） | 後端 `services/interjection_queue.py`（`INTERJECTION_DELIVERED_EVENT`、`INTERJECTION_UNDELIVERED_EVENT`、產生函式）＋前端 `lib/chat/interjections.ts`（同名常數），跨端測試 `test_interjection_sse_contract.py` | `handlers/interjections.py`；`connections.ts` 白名單、`interjectionStore` |
 | 工具步驟之間送給模型的範本句 | `handlers/adapters/base.py`（`INTERJECTION_TEMPLATE`、`interjection_text`） | 四家 `append_interjection` |
 | 歷史重組標註（雙端） | 後端 `utils/interjection_notes.py`（`INTERJECTION_NOTE_TEMPLATE`、`with_interjection_notes`、`annotate_node`）＋前端 `lib/chat/interjections.ts`（`INTERJECTION_NOTE_TEMPLATE`、`withInterjectionNotes`），純文字比對測試 `test_interjection_notes.py` | 前端 `buildApiHistory`；心跳脈衝、`async_db.home_messages_of`（主線帶家與舊家原文）、`dialogue_summarizer` |

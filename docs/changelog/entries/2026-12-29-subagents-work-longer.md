@@ -17,4 +17,4 @@
 - 16 個位子大家一起用。都滿了的時候，下一個位子最久要等 60 分鐘，前面有人排就更久。
 - 花費照舊算在那一輪的上限裡（預設 5 美元）；16 個同時跑時供應商會不會嫌太快，還沒有測過。
 
-參考：[ADR-0386](../../architecture/adr/0386-subagents-work-longer.md)
+參考：[ADR-0391](../../architecture/adr/0391-subagents-work-longer.md)

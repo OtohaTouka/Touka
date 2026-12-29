@@ -24,7 +24,7 @@
   工具執行（ReAct-on-tool_use）不受影響。
 - 失敗也必 deliver（``FAILED``）：等待者不會空等到 TIMEOUT 才知道出事。
 - 三條派工路都經 ``_run_subagent``：先排名額（``subagent_slots``，一段對話 8 個、全系統 16 個），
-  輪到才組裝、計時與叫模型；人開的那一輪派的最長 60 分鐘，其他 10 分鐘（ADR-0386）。
+  輪到才組裝、計時與叫模型；人開的那一輪派的最長 60 分鐘，其他 10 分鐘（ADR-0391）。
 - 結果欄只放結尾 ``_RESULT_SUMMARY_MAX`` 字；超過時全文另存，多一欄 ``full_output``，靈魂用
   ``read_subagent_output`` 讀（ADR-0359）。三條派工路都經 ``_settle`` 與 ``_put_away``；步驟與完整
   輸出另外記給畫面看（``subagent_runs``），不進主代理的串流、工具紀錄與前情。
@@ -1479,7 +1479,7 @@ async def dispatch_subagent(
             "dispatch_subagent did not receive the pipeline context (_ctx).",
             suggestion="回報使用者：tool executor 未注入 _ctx，無法開子代理。",
         )
-    # 派它的那一輪、該不該停的起點：在第一個 await 之前記下（ADR-0333、ADR-0386）
+    # 派它的那一輪、該不該停的起點：在第一個 await 之前記下（ADR-0333、ADR-0391）
     parent_stream_id = current_stream_id(_ctx)
     called_off = _stop_check(_ctx, identity)
     call_id = _kwargs.get("_call_id")

@@ -57,7 +57,7 @@ describe('parseSessionActivity：看不懂的回應當成查詢失敗', () => {
     expect(parseSessionActivity(old)).toEqual({ ...old, subagents: [] });
   });
 
-  it('排隊中的欄位可有可無：舊後端沒給時整份清單照用（ADR-0386）', () => {
+  it('排隊中的欄位可有可無：舊後端沒給時整份清單照用（ADR-0391）', () => {
     const subagents = [{ ...valid.subagents[0], waiting: true }, valid.subagents[1]];
     expect(parseSessionActivity({ ...valid, subagents })?.subagents).toEqual(subagents);
   });

@@ -10,7 +10,7 @@ ToukaDispatch 完成任務後 POST /v1/internal/dispatch/callback，觸發 deliv
   - In-memory：server 重啟後 pending token 失效（TTL 300s 內可接受）
   - Thread-safe：asyncio.Event 天生協程安全
   - 站內憑證（``dispatch_subagent``，ADR-0318）：等候逾時不作廢、拿到結果才移除；沒人來拿的，交回
-    結果後過一段時間才清掉（ADR-0386：排隊與跑的時間都不算）。只收 Touka 內部交回的結果（HTTP 回呼
+    結果後過一段時間才清掉（ADR-0391：排隊與跑的時間都不算）。只收 Touka 內部交回的結果（HTTP 回呼
     拒絕）。外部派工的憑證照舊：等完就移除。
 """
 

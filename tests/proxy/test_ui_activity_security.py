@@ -390,7 +390,7 @@ def test_subagent_rows_are_whitelisted_and_trimmed(
 
 
 def test_a_queued_subagent_says_so_until_it_starts(client: TestClient) -> None:
-    """排隊中的也列出來（ADR-0386）：誰看得到照舊，輪到之後就不再寫排隊."""
+    """排隊中的也列出來（ADR-0391）：誰看得到照舊，輪到之後就不再寫排隊."""
     shown = subagent_registry.add(RunningSubagent(
         "queued", "Alice", "sess-alice", 1_796_000_007.0, call_id="call_q", waiting=True,
     ))  # fmt: skip

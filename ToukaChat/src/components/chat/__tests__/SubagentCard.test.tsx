@@ -41,7 +41,7 @@ describe('子代理卡片（chat-readability A2 PR B）', () => {
     expect(screen.queryByText(/secret-token/)).not.toBeInTheDocument();
   });
 
-  it('還沒輪到的寫「排隊中」、不寫「還在跑」；輪到之前步驟先收著，但一直讀（ADR-0386）', () => {
+  it('還沒輪到的寫「排隊中」、不寫「還在跑」；輪到之前步驟先收著，但一直讀（ADR-0391）', () => {
     const view = (waiting: boolean) => (
       <SubagentSessionContext.Provider value="s1">
         <RunningSubagentsContext.Provider value={[running('call_1', 's1', waiting)]}>

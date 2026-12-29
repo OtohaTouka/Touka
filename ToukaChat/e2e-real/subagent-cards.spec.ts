@@ -202,7 +202,7 @@ async function shotBothThemes(page: Page, info: TestInfo, step: string, focus: L
   }
 }
 
-// ADR-0386：一段對話同時最多 8 個，多的排隊、不會不見；做完之後對話照常能說
+// ADR-0391：一段對話同時最多 8 個，多的排隊、不會不見；做完之後對話照常能說
 test("連派 9 個：8 個在跑、第 9 個寫排隊中，輪到就跑，做完還能接著說", async ({ page }, info) => {
   await newChatWith(page);
   await switchToAuto(page); // Auto 送審（假審查員一律放行），不用按 9 次批准

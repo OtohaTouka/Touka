@@ -308,7 +308,7 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
-  // 連派 9 個扣住的子代理：一段對話同時最多 8 個，第 9 個排隊（ADR-0386）
+  // 連派 9 個扣住的子代理：一段對話同時最多 8 個，第 9 個排隊（ADR-0391）
   E2E_SEQ_SUBAGENT_QUEUE: Array.from({ length: 9 }, (_, i) => (
     { tool: "dispatch_subagent", args: { goal: subagentHoldGoal(`第 ${i + 1} 個`) } }
   )),
@@ -526,7 +526,7 @@ export function subagentHoldRequest(tag: string): string {
   return `E2E_CALL_SUBAGENT_HOLD:${tag} 請派子代理`;
 }
 
-/** 同一輪連派 9 個扣住的子代理：多的那個要排隊（ADR-0386）。 */
+/** 同一輪連派 9 個扣住的子代理：多的那個要排隊（ADR-0391）。 */
 export function subagentQueueRequest(): string {
   return "E2E_SEQ_SUBAGENT_QUEUE:go 請連派九個子代理";
 }

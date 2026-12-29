@@ -36,7 +36,7 @@ INTERJECTION_MAX_PER_STREAM = 10
 # 每則最多幾個字元
 INTERJECTION_MAX_CHARS = 4000
 # queued 的有效秒數；也是整串閒置後清掉的秒數。和一輪的上限一樣長：等子代理一小時，下一步仍看得到
-# 這段期間說的話（ADR-0386）；串流結束時本來就會清掉，這只是保險
+# 這段期間說的話（ADR-0391）；串流結束時本來就會清掉，這只是保險
 INTERJECTION_TTL_SECONDS = 12 * 3600
 
 # SSE 契約（ADR-0249）：前端 ToukaChat/src/lib/chat/interjections.ts 同名常數；

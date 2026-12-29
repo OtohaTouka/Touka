@@ -86,7 +86,7 @@ def unattended_scope(identity: AgentIdentity) -> str:
 def turn_scopes(ctx: Any) -> frozenset[str]:
     """這一輪屬於誰：真正開它的人與做事的靈魂（群聊的成員不看）；失去存取時照它停（ADR-0372）.
 
-    子代理照派它的那個 ctx 看，所以群聊成員派的也看成員（ADR-0386）。
+    子代理照派它的那個 ctx 看，所以群聊成員派的也看成員（ADR-0391）。
     """
     person, soul = ctx.get("human_principal_id"), ctx.get("identity")
     scopes = {user_scope(person)} if person else set()

@@ -36,7 +36,7 @@ MAX_SUBAGENT_GROUP = 8
 SUBAGENT_GROUP_CONCURRENCY = 4
 # 子代理跑多久就中止（subagent_tools 執行、mission_tools 的等候說明都讀這裡；放在合約檔，
 # 避免 mission_tools 匯入 subagent_tools 造成啟動時循環匯入）。人開的那一輪派的用第一個，心跳、社群
-# 與沒有回覆串流的直接呼叫用第二個：那幾種沒有停止鈕（ADR-0386）
+# 與沒有回覆串流的直接呼叫用第二個：那幾種沒有停止鈕（ADR-0391）
 SUBAGENT_TIMEOUT_SECONDS = 3600.0
 UNATTENDED_SUBAGENT_TIMEOUT_SECONDS = 600.0
 MAX_SUBAGENT_MINUTES = 60
