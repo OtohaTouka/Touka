@@ -31,6 +31,7 @@ from src.models.session_persistence import (
     UnknownResult,
 )
 from src.services import home_handover, recall_service
+from src.services.after_turn import after_turn
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session
 from src.services.chat_trim_wait import ClosingSave, closing_saves
@@ -418,6 +419,8 @@ async def _settle_failed(
     except Exception:
         logger.exception("Settling the ended turn failed; its terminal is still sent.")
     finally:
+        if generation != "cancelled" and turn.admission.mode != "incognito":
+            closing_saves.hold_for_screen(turn.session_id, turn.requester)
         await stream_buffer_service.finish(
             turn.session_id, generation, stream_id=turn.stream_id, persistence=persistence
         )
@@ -456,10 +459,13 @@ async def _finish_completed_turn(
             _maybe_trim_after_chat(turn.session_id, closing_save),
             f"sliding_window_chat:{turn.session_id}",
         )
-    elif isinstance(result, SkippedResult):
-        await turn.checkpoint.discard()  # 沒有東西可存
-    else:  # 版本對不上、資料庫忙：畫面也沒存成的話晚點接回；其實已經存進去的，列早就刪了
-        await turn.checkpoint.keep(content, fields)
+    else:
+        if isinstance(result, SkippedResult):
+            await turn.checkpoint.discard()  # 沒有東西可存
+        else:  # 版本對不上、資料庫忙：畫面也沒存成的話晚點接回；其實已經存進去的，列早就刪了
+            await turn.checkpoint.keep(content, fields)
+        if turn.admission.mode != "incognito":  # 畫面會用原本的版本自己存這一則
+            closing_saves.hold_for_screen(turn.session_id, turn.requester)
     await stream_buffer_service.finish(
         turn.session_id, "done", stream_id=turn.stream_id, persistence=result
     )
@@ -641,19 +647,26 @@ async def _maybe_trim_after_chat(session_id: str, closing_save: ClosingSave | No
     換模型冷卻與無需剪裁的早退。非阻塞背景執行（spawn_logged），失敗只記 log、
     不影響串流終態。剪裁身分是家對話所屬的靈魂（和心跳同一個），不是 UI 請求者：
     否則剪下的舊對話與摘要記帳會落到人類名下、靈魂找不到。解析不到靈魂就不剪。
-    網頁版帶 ``closing_save``：先在鎖外等畫面的收尾保存，再照放棄條件剪（ADR-0302）；舊家也等，
-    交接才不會比畫面的富版早。對話綁著靈魂時，最後排一次前情維護（交接、子對話回報）。
+    網頁版帶 ``closing_save``：先在鎖外等畫面的收尾保存，再照放棄條件剪（ADR-0302）；綁著靈魂的
+    都等，交接、回報與延後的心跳才不會比畫面的富版早（ADR-0388）。對話綁著靈魂時，最後排一次
+    前情維護（交接、子對話回報）。
     """
+    try:
+        await _after_chat(session_id, closing_save)
+    finally:
+        after_turn.turn_ended(session_id)
+
+
+async def _after_chat(session_id: str, closing_save: ClosingSave | None) -> None:
     try:
         session = await session_service.get_session_by_id(session_id)
         is_home = bool(session and session.get("is_home"))
         soul = _home_soul_identity(session.get("home_for_agent")) if is_home else None
         owner = soul or _bound_soul_identity(session and session.get("agent_id"))
-        if closing_save is not None:
-            old_home = not is_home and owner is not None and await _is_old_home(session_id)
-            wait_for = soul if is_home else owner if old_home else None
-            if not await _closing_save_arrived(closing_save, wait_for):
-                return
+        if closing_save is not None and not await _closing_save_arrived(
+            closing_save, soul if is_home else owner
+        ):
+            return
     finally:
         if closing_save is not None:  # 讀檔出錯也清掉，下一輪登記時才不會以為還有人在等
             closing_saves.discard(closing_save)
@@ -664,13 +677,6 @@ async def _maybe_trim_after_chat(session_id: str, closing_save: ClosingSave | No
         if owner is not None:  # 剪裁失敗也排：交接和剪裁是兩件事
             home_handover.schedule(owner)
             recall_service.after_change(session_id)
-
-
-async def _is_old_home(session_id: str) -> bool:
-    """讀不到當作不是舊家：只是少等收尾保存，舊家的存檔閘照舊擋。"""
-    with contextlib.suppress(SessionPersistenceError):
-        return await session_service.is_old_home(session_id)
-    return False
 
 
 async def _trim_home_after_chat(
@@ -700,7 +706,7 @@ async def _trim_home_after_chat(
 async def _closing_save_arrived(closing_save: ClosingSave, soul: AgentIdentity | None) -> bool:
     """等畫面存好或逾時；被新的一輪取代回 False。
 
-    不剪的對話（沒有靈魂）不等；開始等之前存檔已離開文字版（畫面已經存了）也不等。
+    沒有靈魂的對話不等；開始等之前存檔已離開文字版（畫面已經存了）也不等。
     """
     moved = soul is None
     if soul is not None:

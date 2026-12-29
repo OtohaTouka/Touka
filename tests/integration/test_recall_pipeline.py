@@ -21,7 +21,7 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.sns import SNSIncomingEvent
 from src.routers import heartbeat, ui_sessions
-from src.services import recall_service
+from src.services import chat_trim_wait, recall_service
 from src.services.agent_reset import orchestrator
 from src.services.context_snapshot_service import get_context_snapshot
 from src.services.dispatchers import group
@@ -509,6 +509,8 @@ async def _heartbeat_run(web: Web) -> None:
 
 
 async def _a_reply(web: Web) -> None:
+    """頁面關掉了，畫面沒有來補存：等畫面的時間到了，索引照樣跟上（ADR-0388）."""
+    web.patch.setattr(chat_trim_wait, "CLOSING_SAVE_WAIT_SECONDS", 0.05)
     await web.ask("new", "週末做點什麼好")
 
 

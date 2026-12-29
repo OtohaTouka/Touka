@@ -6,6 +6,12 @@
 
 ## 現況
 
+- **心跳等這一輪講完再跑、知道這段對話的專案（2026-12-29，ADR-0388；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端就夠，前端只有型別跟著更新；不用搬資料。
+  - 更新時告訴使用者：以前撞到就略過的排程現在會跑，花費可能多一點；在等的時候改排程不影響那一次，要取消就在那段對話按停止。更新前查「有沒有工作在跑」的 `waiting`：重開會讓還在等的那幾次不見。
+  - 改「忙不忙」時：`home_handover.conversation_busy` 多一種忙，就要在那一種結束的地方加一次 `after_turn.turn_ended`，不然等著的心跳不會開跑（`test_heartbeat_deferred.py` 每一種忙各一條）。`services/after_turn.py` 不准放計時器或等待（`test_after_turn_security.py` 用語法樹釘住）。
+  - 看忙不忙和 `after_turn.claim` 之間不要加 `await`，否則兩個同時到的會一起跑。
+  - 還沒做：心跳跑到一半你說話時先接你的（下一個 PR，接在存檔點那個分支之後）；背景做完叫醒靈魂（會共用 `after_turn`）；停止端點停不到剛接在一輪後面開跑的心跳（那一輪的紀錄留 10 分鐘，回 404）。
+  - 多一種「畫面自己存」的結束，就要在那一輪算結束之前叫一次 `closing_saves.hold_for_screen`，不然在等的心跳會搶先寫進去、畫面那一次存不進去。
 - **聊天只送這一則，歷史由伺服器從存檔組（2026-12-28，ADR-0386；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端和前端哪一個先更新都能用，不用搬資料、不用重新整理分頁。
   - 存檔那一半是下一條（ADR-0387）。要退回時先退那一個、再退這一個，或兩個一起。
   - 要改送給模型的歷史長什麼樣：後端 `utils/web_history.py`（或它用的 `annotate_history`）和前端 `lib/chat/buildApiMessage.ts` 一起改，在 `webHistory.golden.json` 加案例。
@@ -113,7 +119,7 @@
   - 影響：開發者通道與更新 Docker 前的「有沒有工作在跑」可能要等很久；換家交接與剪裁也等更久；模式與身分在一輪開頭固定，切回 Manual 不影響正在跑的那一輪（要停用停止鍵）；價目表沒有的型號照 US$3／15 估，本機免費模型要在 `model_pricing.json` 填 0。
   - 新的「開始一輪」入口建串流時要帶 `scopes`（`dispatcher._turn_scopes`），前面叫 `_refuse_if_lost_access`，中間不能有 await；不然登出、停權、靈魂換主人停不到它。
   - 記帳點只有兩個（`_RunUsage`、`completion`），新增旁路模型呼叫一律走 `complete_once`；新的「開始一輪」入口要共用 ctx 裡的帳（子代理、群聊）或重開（心跳脈衝）。D4a 可以直接改 `TurnSpend.cap_usd`。
-  - 還沒做：真機驗收（和 B1a 的一起，會花 API 額度）；斷線後停在「不確定」排進 B3；心跳遇到對話忙目前是略過，D1 改成排隊（單次排程撞到就不會再跑，一起處理）；**SNS「在家模式」來訊息時不看對話忙不忙**：長回合存檔時會插在外人的訊息之前（`dispatcher._late_follower`），不會丟；忙時怎麼回外人要先問維護者，也放 D1；Touka 在這時重開仍合不進去（ADR 已知限制）。
+  - 還沒做：真機驗收（和 B1a 的一起，會花 API 額度）；斷線後停在「不確定」排進 B3；心跳遇到對話忙已改成等這一輪收尾再跑（ADR-0388）；**SNS「在家模式」來訊息時不看對話忙不忙**：長回合存檔時會插在外人的訊息之前（`dispatcher._late_follower`），不會丟；忙時怎麼回外人這次決定不改（ADR-0388）；Touka 在這時重開仍合不進去（ADR 已知限制）。
   - 看「這段對話忙不忙」時先想要不要算無痕：會寫進對話、怕移走基底的用 `is_busy(…, incognito=False)`；換家、聊天後的剪裁這種要等所有人結束的用預設。
 - **「在場」改看最後一次操作（2026-12-22，ADR-0366，第二批 B1a；分支 `b2-b1a`）**：權限點一律用 `utils/presence.attended_now`／`turn_lapsed`（`now` 由呼叫端用 `get_current_epoch()` 取），模式用 `effective_auth_level`；不要改 `is_human_present`（它也管這一輪結束了沒與擋下計數）。新開「一輪」的入口（例如之後的「繼續」）要在 ctx 放 `TURN_PRESENCE`，`test_presence_clock_security.py` 的 AST 守衛會擋漏放的。互審接縫的 `still_attended`、`mode` 在 `run_review_round`、`command_reviewer` 是必填，底下的 `policy_command_gate`、`collect_evidence` 沒給就當沒人在場。1 小時牆已拆（ADR-0372），真機驗收和 B1b 的一起做；「我先離開」（`note_owner_left`、`/presence/leave`）等 C4。
 - **回合存檔點（2026-12-22，ADR-0364，第二批 A1；在 `dev`）**：網頁持久對話做到一半的一輪，Touka 重開時合併回對話（`generationFailed`＋`interrupted`，跑到一半的步驟 `resultUnknown`、還在等核准的 `notRun`）；模型失敗改由後端存失敗那則。表 `turn_checkpoints` 只經 `SessionService`；新的刪對話路徑不用另外處理（觸發器），新的「讓一輪結束」路徑要想清楚列怎麼收（下一點）。

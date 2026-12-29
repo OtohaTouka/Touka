@@ -240,9 +240,9 @@ export async function awakenSoul(initPrompt: string, sessionMode: "independent" 
   });
 }
 
-/** 喚醒指定的靈魂；要等它跑完用 waitForFinished。回傳不等背景工作結束。 */
-export async function awakenSoulOf(agentId: string, options: { pulseCount?: number; sessionId?: string; initPrompt?: string } = {}): Promise<void> {
-  await call("POST", "/v1/heartbeat/awaken", null, {
+/** 喚醒指定的靈魂；要等它跑完用 waitForFinished。回傳不等背景工作結束：`deferred` 是等那段對話的一輪收尾再跑（ADR-0388）。 */
+export async function awakenSoulOf(agentId: string, options: { pulseCount?: number; sessionId?: string; initPrompt?: string } = {}): Promise<{ status: string; session_id: string }> {
+  return call("POST", "/v1/heartbeat/awaken", null, {
     token: process.env[ENV_HEARTBEAT_TOKEN] ?? "",
     agent_id: agentId,
     pulse_count: options.pulseCount ?? 1,
