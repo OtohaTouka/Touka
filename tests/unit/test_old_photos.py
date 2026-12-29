@@ -106,6 +106,15 @@ def _hand_over(messages: dict[str, Any], *, before_the_mark: bool = False) -> No
     assert home_handover._archive(A, [talk], f"{A.agent_id}_handover_1.json") == len(copies)
 
 
+def _import(conversation_db: Any, talk: dict[str, Any]) -> None:
+    """他自己放進資料夾、按同步的檔."""
+    sync = conversation_db.manager.get_legacy_sync_service()
+    folder = Path(sync.get_store(A).db_path).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "mine.json").write_text(json.dumps(talk), encoding="utf-8")
+    assert sync.sync_all_json_to_db(A)["synced"] == 1
+
+
 async def _delete(session_id: str) -> None:
     """他在網頁上刪掉整段對話."""
     service = async_db.session_service
@@ -320,8 +329,13 @@ class TestWhichPhotos:
     async def test_a_former_home_that_he_deleted(
         self, conversation_db, here, before_the_mark: bool
     ) -> None:
-        """換家時整段存過一份複本，0.1.7 以前存的沒有記號：對話刪掉，照片也不能再給."""
-        talk = _tree(CAT, _node("a1", "u1", "好可愛"))
+        """換家時整段存過一份複本，0.1.7 以前存的沒有記號：對話刪掉，照片也不能再給.
+
+        他另外匯入過別的檔也一樣：看的是這一段是不是他匯入的，不是有沒有匯入過.
+        """
+        other = {"id": "other-talk", "title": "舊檔", "messages": [CAT | {"id": "m1"}]}
+        _import(conversation_db, other)
+        talk = _tree(CAT, _node("a1", "u1", "好可愛"), _node("a2", "u1", "另一種回覆"))
         await conversation_db.ui("chat", "", messages=talk)
         _hand_over(talk, before_the_mark=before_the_mark)
         box = ToolImages(visible=True)
@@ -412,12 +426,8 @@ class TestWhichPhotos:
         self, conversation_db, here
     ) -> None:
         """他自己放進資料夾、按同步的檔；帶著假的記號也一樣（同步時拿掉）."""
-        sync = conversation_db.manager.get_legacy_sync_service()
-        folder = Path(sync.get_store(A).db_path).parent
-        folder.mkdir(parents=True, exist_ok=True)
         talk = {"id": "chat", "title": "舊檔", "messages": [CAT | {"archived_whole": True}]}
-        (folder / "mine.json").write_text(json.dumps(talk), encoding="utf-8")
-        assert sync.sync_all_json_to_db(A)["synced"] == 1
+        _import(conversation_db, talk)
         assert await _seen(CAT, here) == [PNG]
 
     async def test_a_photo_that_failed_to_load_is_not_a_photo_it_saw(
