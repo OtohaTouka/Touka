@@ -64,7 +64,7 @@ class _Held:
     """靈魂那裡的全部."""
 
     copies: list[_Copy]
-    souls: set[str]  # 有一份、或帶著它當過家的摘要的靈魂
+    souls: set[str]  # 有一份、或每一輪都帶著它的內容的靈魂
     summed_up: bool  # 真的有摘要，不只是一行「沒有摘要」的註記
     merged: bool  # 有一部分和別段的寫在一起，拿不掉
 
@@ -134,7 +134,7 @@ async def _held(session: Mapping[str, Any]) -> _Held:
     ]
     return _Held(
         copies,
-        {copy.owner for copy in copies} | {one.agent_id for one in told},
+        {copy.owner for copy in copies} | {one.agent_id for one in live if one.id in mine},
         not all(map(is_source_note, told)),
         any(one.id in mine & others and one.merged_into is None for one in live),
     )
@@ -189,8 +189,9 @@ async def look(
             or from_outside or bool(authors - {identity.agent_id}),
             import_file=import_file,
         )
-    except Exception:
-        logger.warning("Could not tell what a soul keeps of %s", session_id, exc_info=True)
+    except Exception as exc:
+        why = type(exc).__name__  # 例外的字可能帶著對話內容
+        logger.warning("Could not tell what a soul keeps of %s (%s)", session_id, why)
         return SoulCopyView(kind="unknown")
 
 
@@ -223,6 +224,7 @@ async def delete_both(
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         done: Counter[str] = Counter()
         gone: set[int] = set()
+        deleted = False
 
         async def forget(db: aiosqlite.Connection) -> None:
             """它當過家的摘要不再帶著；併過的，來源全部是這段才拿得掉."""
@@ -230,21 +232,23 @@ async def delete_both(
             gone.update(mine - others)
             await forget_segments_tx(db, gone)
 
-        result = await session_service.conditional_delete_session(
-            session_id,
-            revision,
-            identity,
-            erase_copy=partial(asyncio.to_thread, _drop, held.copies, session_id, done),
-            after_delete=forget,
-        )
-        deleted = result.status == "saved"
-        logger.log(
-            logging.INFO if deleted else logging.WARNING,
-            "Conversation %s with the soul's copy, by %s: %s; messages removed %s, %d summaries",
-            session_id, identity.agent_id, "deleted" if deleted else "NOT deleted",
-            dict(done), len(gone) if deleted else 0,
-        )
-        return result
+        try:
+            result = await session_service.conditional_delete_session(
+                session_id,
+                revision,
+                identity,
+                erase_copy=partial(asyncio.to_thread, _drop, held.copies, session_id, done),
+                after_delete=forget,
+            )
+            deleted = result.status == "saved"
+            return result
+        finally:  # 途中被取消也留一行；背景裡的那條會接著把靈魂那份刪完
+            logger.log(
+                logging.INFO if deleted else logging.WARNING,
+                "Conversation %s and the soul's copy, by %s: %s; messages removed %s, %d summaries",
+                session_id, identity.agent_id, "deleted" if deleted else "NOT deleted",
+                dict(done), len(gone) if deleted else 0,
+            )
 
 
 async def drop_model_copy(

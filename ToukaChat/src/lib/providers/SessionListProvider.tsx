@@ -827,7 +827,10 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const deleteSession = useCallback(async (id: string, soulToo?: boolean): Promise<DeleteOutcome> => {
     const scope = ensureScope();
     const session = getSession(id);
-    if (!session) return false;
+    if (!session) {
+      if (soulToo) sayNotDeleted(whyNotDeleted('SESSION_NOT_FOUND')); // 視窗開著時已經在別處刪掉
+      return !!soulToo;
+    }
     const writer = getWriter(session);
     if (writer.producer || writer.halted || writer.recoveryBusy) {
       sayNotDeleted(i18n.t(writer.producer ? 'chat.split.busy' : 'sidebar.soul_copy.unsaved'));

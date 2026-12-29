@@ -11,6 +11,7 @@ import contextlib
 import json
 import logging
 import shutil
+import threading
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -775,6 +776,18 @@ async def test_the_soul_that_keeps_it_has_to_be_his_as_well(tmp_path: Path) -> N
     assert rows(tmp_path, C) == [("chat", "theirs")]
 
 
+async def test_a_soul_that_only_carries_a_report_has_to_be_his_too(tmp_path: Path) -> None:
+    """別人的靈魂（C）沒有舊對話，只有由這個編號的子對話回報併成的一段：那段也不能替它清掉."""
+    await split_chat()
+    await merge(
+        await summary_row("child_report", key="a", soul=C),
+        await summary_row("child_report", key="b", soul=C),
+        soul=C, text="what C was told",
+    )  # fmt: skip
+    await _refused_but_may_delete_the_talk(tmp_path, HUMAN)
+    assert await carried(C) == [("", "what C was told")]
+
+
 async def test_using_the_same_id_again_does_not_reach_someone_elses_soul(tmp_path: Path) -> None:
     """主人只刪了自己這邊的；別人用同一個編號存一段自己的，刪不到靈魂 A 留著的那份."""
     await split_chat()
@@ -1159,6 +1172,34 @@ async def test_stopping_half_way_says_how_much_went(
     assert "'ScopeA': 200" in line
     assert "RuntimeError" in caplog.text
     assert "private" not in caplog.text
+
+
+async def test_a_request_that_was_cancelled_leaves_a_line_too(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed()
+    keep(tmp_path, *(f"m{index}" for index in range(450)))
+    first_batch, go_on = threading.Event(), threading.Event()
+
+    def pause(_seconds: float) -> None:
+        first_batch.set()
+        assert go_on.wait(10)
+
+    monkeypatch.setattr(legacy_store, "sleep", pause)
+    stored = await service.read_persistence_snapshot("chat", HUMAN)
+    task = asyncio.create_task(
+        soul_copies.delete_both(await raw_row(), stored.revision, HUMAN)
+    )
+    try:
+        assert await asyncio.to_thread(first_batch.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        go_on.set()
+    line = next(text for text in caplog.messages if "Conversation chat" in text)
+    assert "scope-human" in line
+    assert "NOT deleted; messages removed {'ScopeA': 200}" in line
 
 
 async def test_an_archive_that_cannot_be_read_is_named(

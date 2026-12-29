@@ -126,6 +126,15 @@ describe('deleteSession：靈魂那份也刪', () => {
     expect(said()).toEqual(['這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。']);
   });
 
+  it('視窗開著時清單先少了這段：一樣說靈魂那份沒有刪，不叫人再按一次', async () => {
+    const result = await mount();
+    act(() => result.current.setSessions([]));
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
+    expect(deleted).toBe(true);
+    expect(said()).toEqual(['這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。']);
+  });
+
   it.each([
     [refused('AUTH_PERMISSION_DENIED'), true, false],
     [refused('SESSION_SAVE_FAILED'), undefined, false],
