@@ -1251,7 +1251,7 @@
       "category_life": "生活",
       "search_placeholder": "搜尋技能 (名稱、描述)...",
       "no_results": "找不到符合搜尋的技能",
-      "security_warning": "真技能（capability skill）含可執行腳本，安裝後 agent 使用時會在伺服器執行。隨 Touka 附的都經過人工審核並釘住版本（commit-pinned）；你自己加進目錄、或匯入設定帶來的，Touka 沒有審過。請僅安裝你信任的技能。",
+      "security_warning": "真技能（capability skill）含可執行腳本，安裝後 agent 使用時會在伺服器執行。隨 Touka 附的都由維護者挑選並釘住版本（commit-pinned）；你自己加進目錄、或匯入設定帶來的，維護者沒有看過。請僅安裝你信任的技能。",
       "empty_state": "目前沒有可用的真技能（策展清單建置中）。"
     },
     "mcp_server_item": {

@@ -944,7 +944,7 @@
       "category_life": "Life",
       "search_placeholder": "Search skills (name, description)...",
       "no_results": "No skills match your search",
-      "security_warning": "Capability skills include executable scripts that run on the server when the agent uses them. The ones that ship with Touka were reviewed by a person and are commit-pinned; entries you added yourself, or that came with imported settings, were not reviewed by Touka. Install only Skills you trust.",
+      "security_warning": "Capability skills include executable scripts that run on the server when the agent uses them. The ones that ship with Touka were chosen by its maintainer and are commit-pinned; the maintainer has not seen entries you added yourself, or that came with imported settings. Install only Skills you trust.",
       "empty_state": "No capability skills available yet (the curated catalog is being built)."
     },
     "my_skills_view": {
