@@ -105,4 +105,10 @@ describe('graftOverSystem（ADR-0388）', () => {
     edit(messagesOf(local), local.messages as TreeHistory);
     expect(graftOverSystem(stored(() => {}), base(), local)).toBeNull();
   });
+
+  it('這一頁改過內容又說了一句：不接，改的那則才不會不見', () => {
+    const local = mine();
+    messagesOf(local).a2.content = 'fixed by hand';
+    expect(graftOverSystem(stored(() => {}), base(), local)).toBeNull();
+  });
 });
