@@ -170,8 +170,19 @@ test("切分搬走的：說大約幾則，伺服器查不出來就不給一起�
   await page.unroute("**/v1/ui/sessions/drop-split/soul-copy");
   expect(Object.keys(archivedMessages(soul))).toHaveLength(moved);
 
+  // 已經開始刪了：取消和 Esc 都關不掉視窗，刪完才關
+  let go!: () => void;
+  const held = new Promise<void>((done) => { go = done; });
+  await page.route(/drop-split\?with_soul_copy=true$/, async (route) => { await held; await route.continue(); });
   asked = await askToDelete(page, "搬家的照片");
   await asked.getByRole("button", { name: BOTH }).click();
+  await expect(asked).toContainText("正在刪…");
+  await lookAt(page, info, "3-deleting-phone-375");
+  await page.keyboard.press("Escape");
+  await asked.getByRole("button", { name: "取消" }).click({ force: true }); // 標成不能按，Playwright 會一直等
+  await expect(asked).toContainText("正在刪…");
+  expect(Object.keys(archivedMessages(soul))).toHaveLength(moved);
+  go();
   await expectGone(page, "搬家的照片");
   expect(archivedMessages(soul)).toEqual({});
   await page.keyboard.press("Escape"); // 收起抽屜
