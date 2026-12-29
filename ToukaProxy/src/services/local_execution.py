@@ -35,6 +35,7 @@ from src.services.local_folder_access import (
     UNCLEAR,
     by_name,
     folders_ready,
+    network_now,
     not_open,
     offline_now,
     pass_for,
@@ -536,6 +537,7 @@ class StartCheck:
                 lease=str(command.turn.lease),
                 owner=command.owner,
                 may_use=command.may_use,
+                network=network_now(command.path),
                 ctx=ctx,
             )
             self.why = None if self.run is not None else TOO_MANY
