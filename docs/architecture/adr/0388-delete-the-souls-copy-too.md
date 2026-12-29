@@ -1,11 +1,11 @@
-# ADR-0388：刪掉對話時，靈魂那一份讓人選
+# ADR-0388：刪掉對話或重置靈魂時，靈魂那一份讓人選
 
-- 狀態：✅ 已實作（刪除對話；重置靈魂的同一個選擇另外做）
+- 狀態：✅ 已實作（刪除對話；2026-12-30 重置靈魂，決定 7）
 - 日期：2026-12-29
 - 決策者：維護者（2026-12-29 選「讓他選」）
-- 相關：[ADR-0286](0286-memory-data-reported-as-stored.md)（同一則內容不同另存成版本，決策不變）、[ADR-0306](0306-home-handover-state.md)（舊家交接完才能刪，決策不變）、[ADR-0382](0382-full-record-of-every-reply.md)（完整紀錄當場刪、刪掉不等於抹掉硬碟，決策不變）、[ADR-0359](0359-subagent-output-and-steps-visible.md)
-- 修訂：[ADR-0264](0264-conversation-time-and-legacy-archive.md)（舊對話庫只新增、刪掉對話照舊不刪它）、[ADR-0277](0277-chat-conversation-search.md)（刪掉對話之後歸檔過的仍查得到）、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（剪掉的刪不掉）、[ADR-0305](0305-soul-prelude-mainline.md)（前情段落失效的時機多一種）、[ADR-0307](0307-home-handover-work.md)（舊家的那份是完整備份）、[ADR-0357](0357-sent-message-records.md)（收進舊對話庫的拿不掉）、[ADR-0385](0385-recall-past-talks.md)（決定 10 的前提：舊對話庫只新增不刪）
-- 影響範圍：Proxy 新 `services/soul_copies.py`；`routers/ui_sessions.py`（`GET …/soul-copy`、`DELETE` 的 `with_soul_copy`）、`utils/async_db.py`（`conditional_delete_session`）、`utils/soul_prelude_db.py`（`segments_beside`、`forget_segments_tx`）、`services/resource_manager.py`（`legacy_archive_files` 多回名字）、`models/session_persistence.py`（`SoulCopyView`）；Memory `services/legacy_store.py`（`drop_session`、`origins`）；ToukaChat 新 `components/sidebar/left/SoulCopyDialog.tsx`；`useSessionActions`、`SessionListProvider`、`SessionItem`、`SessionTree`
+- 相關：[ADR-0286](0286-memory-data-reported-as-stored.md)（同一則內容不同另存成版本，決策不變）、[ADR-0306](0306-home-handover-state.md)（舊家交接完才能刪，決策不變）、[ADR-0382](0382-full-record-of-every-reply.md)（完整紀錄當場刪、刪掉不等於抹掉硬碟，決策不變）、[ADR-0359](0359-subagent-output-and-steps-visible.md)、[ADR-0270](0270-memory-scrub-with-backups.md)（清除備份裡的記憶，決策不變，快照裡的對話照舊不清）、[ADR-0289](0289-last-agent-reset-result.md)（最後一次重置的結果，決策不變）
+- 修訂：[ADR-0104](0104-debugagent-destructive-reset.md)（舊對話庫不可由重置刪，只剩 DebugAgent 重置還是這樣）、[ADR-0113](0113-per-agent-data-reset.md)（重置永不碰 `legacy/`）、[ADR-0264](0264-conversation-time-and-legacy-archive.md)（舊對話庫只新增、刪掉對話照舊不刪它）、[ADR-0277](0277-chat-conversation-search.md)（刪掉對話之後歸檔過的仍查得到）、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（剪掉的刪不掉）、[ADR-0305](0305-soul-prelude-mainline.md)（前情段落失效的時機多一種）、[ADR-0307](0307-home-handover-work.md)（舊家的那份是完整備份）、[ADR-0357](0357-sent-message-records.md)（收進舊對話庫的拿不掉）、[ADR-0385](0385-recall-past-talks.md)（決定 10 的前提：舊對話庫只新增不刪）
+- 影響範圍：Proxy 新 `services/soul_copies.py`；`routers/ui_sessions.py`（`GET …/soul-copy`、`DELETE` 的 `with_soul_copy`）、`utils/async_db.py`（`conditional_delete_session`）、`utils/soul_prelude_db.py`（`segments_beside`、`forget_segments_tx`）、`services/resource_manager.py`（`legacy_archive_files` 多回名字）、`models/session_persistence.py`（`SoulCopyView`）；Memory `services/legacy_store.py`（`drop_session`、`origins`）；ToukaChat 新 `components/sidebar/left/SoulCopyDialog.tsx`；`useSessionActions`、`SessionListProvider`、`SessionItem`、`SessionTree`。重置（決定 7）：Proxy `routers/admin.py`（`clear_old_conversations`）、`services/agent_reset/`（`OLD_CONVERSATIONS`）；ToukaChat `AgentDataResetCard`、新 `AgentResetOldConversations.tsx`；`LegacyStore` 每次用完就關檔
 
 ## 背景
 
@@ -80,12 +80,32 @@
 - 裡面有別人說的話：會一起刪。看的是送出紀錄（2026-12-15 起）、社群頻道的編號，和家對話裡社群送來的訊息。
 - 當初是從檔案匯入、那個檔還在 `legacy/<靈魂>/`：靈魂讀得到那個檔，要自己刪。
 
+### 7. 重置靈魂時也讓他選（2026-12-30）
+
+以前重置靈魂會清對話、記憶與產出，舊對話庫留著：對話從清單消失了，靈魂還查得到，畫面只寫了「歸檔」兩個字。
+
+重置頁多一個勾「連舊對話也清掉」，**預設不勾**，不勾就和以前一樣。勾了會展開說明：會刪掉什麼、別人和它聊過的也在裡面、哪裡還有。`POST /v1/admin/agents/{target}/reset` 多 `clear_old_conversations`，沒帶就是不清。
+
+- **刪整個 `legacy/<靈魂>/`**，用刪除靈魂那一條（`soul_io.remove_soul_storage_dir`）。放進去匯入的檔一起刪：只刪資料庫的話，下次按同步又會匯回來。以前帶 `ToukaSoul` 前綴的那個資料夾是同一個靈魂，一起刪。靈魂的資料夾本身是連結時不跟過去、不刪另一頭，算沒清成。
+- **先查再刪**：兩個資料夾的名字都要和靈魂的名字完全一樣（刪除靈魂的同一個檢查），有一個對不上就都不刪。
+- **排在備份之後、其他資料之前**。備份沒做成就什麼都不刪。先清舊對話庫，之後重建的心跳與社群頻道才從頭算（ADR-0385 決定 10）。
+- **排進記憶的工作者**：靈魂的搜尋、手動同步都排在那裡，刪的時候不會有人正在讀；請求被取消也等刪完才放手。
+- **只有管理員本人能勾**，和刪除靈魂、清除備份裡的記憶一樣。用 `X-Agent-ID` 代打的 403，連密碼都不驗；重置服務裡再查一次。
+- **沒清成就說沒清成**：刪不掉、清完又有對話搬進來、連去的磁碟不在而沒辦法確認，都算沒清完，結果寫「舊對話庫沒有清完，或沒辦法確認」和下一步怎麼做。其他資料照樣重置，不會做到一半停下。也勾了清除備份的話，那次就不動備份。再重置一次、同樣勾選就會接著清。
+- **結果每次都說這一項**：沒清、清掉了、沒清完。看的是伺服器回的 `stores` 有沒有 `legacy`，不看自己送了什麼，之後按「查看結果」也一樣。沒勾時 `legacy` 列在 `retained`。
+- **留一行紀錄**：誰、哪個靈魂、勾了什麼，和每個資料夾刪了沒有。
+
+DebugAgent 重置沒有這個勾，照舊留著。
+
 ## 沒選的做法
 
 - **只改字**（寫明靈魂還查得到，但不給刪）：說得清楚，可是想刪的人沒有辦法。
 - **一律一起刪**：整理側欄就等於叫靈魂忘記，共用的靈魂還會連別人說的話一起刪，沒得選。
 - **垃圾桶**：對話清單每個讀的地方都要改，是另一個題目。
 - **先記「還沒刪完」、背景重試**：先刪靈魂那份就不需要，失敗時人看得到、再按一次就好。
+- **重置時預設一起清**：重置多半是想重新設定靈魂，不等於要它忘掉以前的對話；清掉也只能靠還原整份備份。
+- **重置時一段一段刪（用決定 4 那一套）**：匯入的檔還會在；檔案壞掉的舊對話庫也刪不了，而整個資料夾刪得掉。
+- **重置時清不掉就整個停下**：備份已經做了，其他資料也沒有理由不清；說清楚再讓人重做比較好。
 - **打開 `secure_delete`**：對話本身也沒有這樣抹，只抹一邊沒有差別（ADR-0382 決定 14）。
 
 ## 限制
@@ -109,14 +129,23 @@
 - 對話換過模型的話，以前那個模型的那份留在電腦裡，和以前一樣。
 - 2026-12-15 以前別人送的訊息沒有紀錄，看不出來有別人說的話。
 - 換家的標記（只有編號與時間）會留著。
-- 只刪較早的一則、把以前刪過的列出來補刪，都沒有做。重置靈魂照舊留著舊對話庫。
+- 只刪較早的一則、把以前刪過的列出來補刪，都沒有做。
+
+重置時勾了「連舊對話也清掉」：
+
+- **別人和這個靈魂聊過的也會一起刪**，分不開。畫面會寫。
+- 重置前自動做的那份備份和更早的備份裡都還有，還原就會回來。要徹底刪，得自己到「設定 → 系統備份」刪掉那些快照。畫面會寫。
+- 同名靈魂以前刪掉時移走的個人空間（`data/retired/`）不動。
+- 子代理的結果與步驟照舊最多留 7 天（ADR-0324、ADR-0359）；傳過的檔案照舊留著（ADR-0113）。
+- Windows 上有別的程式開著那個檔就刪不掉，結果會說沒清完，關掉之後再做一次。`LegacyStore` 自己有五個方法用完沒有馬上關檔，這次一起改成用完就關。
 
 ## 退回
 
-直接退回上一版就好，不用搬資料：沒有新的表或欄位。已經刪掉的不會回來。新分頁接到舊的後端時，問不到有沒有第二份，會說「查不出來」，只能只刪自己這邊的。
+直接退回上一版就好，不用搬資料：沒有新的表或欄位。已經刪掉的不會回來。新分頁接到舊的後端時，問不到有沒有第二份，會說「查不出來」，只能只刪自己這邊的；按重置會整個被拒絕（422，舊的後端不認得新欄位），什麼都不刪。舊分頁接到新的後端時，重置照舊留著舊對話庫。
 
 ## 測試
 
 - `test_delete_soul_copy_security.py`：真的切分、換家、合併前情（摘要的字是假的），對話庫與舊對話庫都是真的。
 - 前端 `useSessionActions.soulCopy`、`SoulCopyDialog`、`SessionListProvider.soulCopy`；選單關掉才開視窗在 `SessionItem.closeFocus`。
 - 真的瀏覽器 `e2e-real/delete-soul-copy.spec.ts`。
+- 重置：`test_reset_old_conversations_security.py`（經端點，真的切分與換家）、`test_memory_scrub_orchestrator.py` o01b（兩個都勾）、`test_legacy_archive.py`（用完就關檔）；前端 `AgentDataResetCard.oldConversations`；真的瀏覽器 `e2e-real/reset-old-talks.spec.ts`。

@@ -1,6 +1,6 @@
 # ADR-0104：DebugAgent 破壞性重置 — 安全閘、備份優先與對抗式複審加固
 
-- **狀態**：✅ 已接受（amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：重置改成只有管理員；下面否決 admin-only 的理由是「擁有者角色是 Owner 時按鈕會失效」，現在人類只有管理員與一般使用者，不成立；[ADR-0262](0262-consistent-snapshots-and-soul-delete-memory-check.md) 2026-12-26 補記：data 根層 `*.db` 改成一致複本，並排在舊對話庫前面抄）
+- **狀態**：✅ 已接受（amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：重置改成只有管理員；下面否決 admin-only 的理由是「擁有者角色是 Owner 時按鈕會失效」，現在人類只有管理員與一般使用者，不成立；[ADR-0262](0262-consistent-snapshots-and-soul-delete-memory-check.md) 2026-12-26 補記：data 根層 `*.db` 改成一致複本，並排在舊對話庫前面抄；[ADR-0388](0388-delete-the-souls-copy-too.md) 2026-12-30 修訂：重置真實靈魂時，人可以勾選連舊對話庫一起清，預設不清；DebugAgent 重置照舊留著）
 - **日期**：2026-06-21
 - **影響範圍**：ToukaProxy（agent_reset 套件／debug router／system_backup／manage_backup／async_db／feedback_store／brain_persistence）＋ ToukaMemory（factual／vector／manager）＋ ToukaChat（ScorecardPanel／useDebugReset）
 - **關鍵字**：DebugAgent, 破壞性重置, 安全閘, 備份優先, 完整性自檢, 對抗式複審, Owner/admin, 稽核保留, false-clean, 軌B Batch 6, 建基於 ADR-0101
@@ -49,7 +49,7 @@
 - ✅ 「備份優先」名副其實：全系統備份現涵蓋 sessions/feedback；備份失敗即中止。
 - ✅ 報告誠實：記憶不可確認 → `clean=False`；刻意保留的審計 store 於 `retained` 透明揭露。
 - ✅ 破壞性端點授權收斂為 Owner/admin，擋掉無認證 LAN 觸發路徑。
-- ⚠️ 已知/刻意殘留（文件化）：legacy 對話庫（受保護不可刪）、project_audit、decisions.csv 為刻意保留的審計軌跡；mission filelock 空目錄為無害 OS 殘留。
+- ⚠️ 已知/刻意殘留（文件化）：legacy 對話庫（受保護不可刪〔DebugAgent 重置照舊；真實靈魂的重置可以勾選一起清，[ADR-0388](0388-delete-the-souls-copy-too.md)〕）、project_audit、decisions.csv 為刻意保留的審計軌跡；mission filelock 空目錄為無害 OS 殘留。
 - ⚠️ R2 的根因（LDH 對無 token 同網段自動發卡 ＋ `HOST=0.0.0.0` 預設）屬既有 LDH 架構面，本 ADR 僅針對新破壞性端點做縱深防禦，未重設計 LDH。
 
 ## 驗證
