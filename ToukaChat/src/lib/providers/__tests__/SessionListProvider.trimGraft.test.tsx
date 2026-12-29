@@ -12,6 +12,8 @@ import { toast } from 'sonner';
 import type { Session } from '@/lib/types';
 import type { TreeHistory } from '@/lib/tree_history';
 
+import { patched } from '@/test/patched';
+
 vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: vi.fn(() => 'http://x'),
   fetchTouka: vi.fn(),
@@ -79,7 +81,7 @@ describe('剪裁之後的保存（ADR-0302）', () => {
     const { result } = await mount(before, 'r2');
     serve(trimmed(), failed(), saved('r4'));
     await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'saved', revision: 'r4' }); });
-    const [, grafted] = posts();
+    const grafted = patched(trimmed().messages, posts()[1]);
     expect(grafted).toMatchObject({ revision: 'r3', context_summary: 'new summary' });
     expect(Object.keys(grafted.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);
     expect(Object.keys(result.current.getSession('s1')!.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);
@@ -98,7 +100,8 @@ describe('剪裁之後的保存（ADR-0302）', () => {
       expect(await result.current.completeProducer(producer, current => ({ ...current, messages: tree(fixture.before) }),
         { status: 'saved', representation: 'text', revision: 'r1' })).toMatchObject({ status: 'saved' });
     });
-    const [first, grafted] = posts();
+    const first = posts()[0];
+    const grafted = patched(trimmed(messages => { delete messages.messages.n7.steps; }).messages, posts()[1]);
     expect(first.revision).toBe('r1');
     expect(grafted.messages.messages.n7.steps).toEqual([{ tool: 'x' }]);
     expect(grafted.messages.messages.n0).toBeUndefined();
@@ -126,7 +129,8 @@ describe('剪裁之後的保存（ADR-0302）', () => {
     serve(trimmed(), saved('r4'));
     await act(async () => { expect(await result.current.recheckSession('s1')).toMatchObject({ status: 'failed' }); });
     await act(async () => { expect(await result.current.retrySaveSession('s1')).toMatchObject({ status: 'saved' }); });
-    const [lost, retried] = posts();
+    const lost = posts()[0];
+    const retried = patched(trimmed().messages, posts()[1]);
     expect(lost.revision).toBe('r2');
     expect(retried.revision).toBe('r3');
     expect(Object.keys(retried.messages.messages).sort()).toEqual(['b5', 'n4', 'n5', 'n6', 'n7', 'u8']);

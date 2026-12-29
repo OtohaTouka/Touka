@@ -100,7 +100,7 @@ class SoulLayer(ProxyLayer):
 
     @staticmethod
     def _sends_own_history(request: Any, ctx: PipelineContext) -> bool:
-        """網頁版一般聊天：送的是這個對話自己的完整紀錄（前端存檔時持有整棵樹、revision 已核對）。
+        """網頁版一般聊天：請求裡是這個對話自己的完整紀錄（伺服器從核對過版本的存檔組，或舊分頁送來）。
 
         在家對話本身就不再插一份家對話。不只看 ctx 旗標，另外看請求本身當第二道：子代理的 ctx
         從父 ctx 複製、派工時才重設 ``ui_authorized``（ADR-0318）；

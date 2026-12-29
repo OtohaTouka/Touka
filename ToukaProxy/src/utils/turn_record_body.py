@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 ZLIB_LEVEL: Final = 6
+MAX_RECORD_BYTES: Final = 64_000_000  # 讀的時候最多解開這麼多：備份還原進來的不是我們寫的
 MAX_LABEL_CHARS: Final = 200  # 工具名與編號
 _FILE_OPEN, _UPLOAD_OPEN = (f"\n\n{mark}" for mark in ATTACHMENT_MARKERS)
 _FILE_END: Final = "\n[End of file: "
@@ -36,6 +37,19 @@ def _mask(text: str) -> str:
     if masked == SCAN_FAILED_NOTE:
         raise SecretScanIncompleteError
     return masked
+
+
+def unpack(body: bytes, size: int) -> dict[str, Any] | None:
+    """一筆內容；壞的、解開後比上限大的回 None（決定 16）."""
+    if not 0 <= size <= MAX_RECORD_BYTES:
+        return None
+    opened = zlib.decompressobj()
+    try:
+        raw = opened.decompress(body, size + 1)  # 寫小的大小也騙不過：還有剩就是壞的
+        fields = json.loads(raw) if opened.eof else None
+    except (zlib.error, ValueError, RecursionError):
+        return None
+    return fields if isinstance(fields, dict) else None
 
 
 def label(text: str | None) -> str | None:

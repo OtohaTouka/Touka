@@ -123,12 +123,18 @@ export function continueFromUserNode(tree: TreeHistory, userId: string, text: st
   return { ...tree, currentId: userId };
 }
 
-/** 就地改一則的文字（ADR-0357：改 AI 的回覆）。工具步驟記的位置是照舊文字算的，拿掉、照舊版面排在文字之後。 */
+/**
+ * 就地改一則的文字（ADR-0357：改 AI 的回覆）。工具步驟記的位置是照舊文字算的，拿掉、照舊版面排在文字之後。
+ * 靈魂原本寫的留在 `replacedContent`；改回原樣就拿掉。
+ */
 export function editNodeContent(tree: TreeHistory, id: string, content: string): TreeHistory {
   const node = tree.messages[id];
   if (!node) return tree;
   const steps = node.steps?.map(step => ({ ...step, textAt: undefined }));
-  return { ...tree, messages: { ...tree.messages, [id]: { ...node, content, ...(steps && { steps }) } } };
+  const { replacedContent, ...rest } = node;
+  const original = replacedContent ?? node.content;
+  return { ...tree, messages: { ...tree.messages,
+    [id]: { ...rest, content, ...(steps && { steps }), ...(original !== content && { replacedContent: original }) } } };
 }
 
 /**
@@ -272,11 +278,11 @@ export function applyThinkingToTree(
   };
 }
 
-/** ADR-0249：把已送達的插話寫進 assistant 節點 interjections[]（同 id 取代）；節點不存在 → 原樹返回。 */
-export function recordInterjection(tree: TreeHistory, assistantMsgId: string, item: Interjection): TreeHistory {
+/** ADR-0249：把插話寫進 assistant 節點 interjections[]（同 id 取代）；沒有東西、節點不存在 → 原樹返回。 */
+export function recordInterjection(tree: TreeHistory, assistantMsgId: string, ...items: Interjection[]): TreeHistory {
   const node = tree.messages[assistantMsgId];
-  if (!node) return tree;
-  const interjections = [...(node.interjections ?? []).filter(i => i.id !== item.id), item];
+  if (!node || !items.length) return tree;
+  const interjections = [...(node.interjections ?? []).filter(i => !items.some(item => item.id === i.id)), ...items];
   return { ...tree, messages: { ...tree.messages, [assistantMsgId]: { ...node, interjections } } };
 }
 
