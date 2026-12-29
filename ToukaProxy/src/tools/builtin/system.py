@@ -4,15 +4,17 @@
 這是 ToukaProxy 的神經中樞，支援 Agent 的環境感知與主動演化。
 """
 
+import asyncio
 import json
 import logging
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
-from src.models.session_persistence import SavedResult, SessionChanges
+from src.models.session_persistence import FailedResult, SavedResult, SessionChanges
 from src.protocols.registry import ProtocolServerConfig
 from src.routers.terminal import request_approval
 from src.services import tool_errors, waiting_list
@@ -26,6 +28,7 @@ from src.services.models import model_manager
 from src.services.parent_turn import own_turn_over
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
+from src.services.skill_files import opened_reply
 from src.services.skill_service import skill_service
 from src.tools.builtin.creation import system_tool_refusal
 from src.utils import approval_window, config_document, config_utils, mcp_tool_policy, soul_io
@@ -40,6 +43,10 @@ logger = logging.getLogger(__name__)
 # --- 模組路徑常量 (SSOT) ---
 # 這些檔名將傳送至 config_utils 處理
 MARKET_FILENAME = "skill_market.json"
+_ACTIVATE_TRIES = 5  # 開技能時撞到別人先存，最多存幾次（ADR-0389）
+_VERSION_MOVED = ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
+# 一則回覆開好幾個技能時，同一段對話的排隊存；沒有人用的鎖自己消失
+_opening: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 # 技能安裝視窗畫不出市場項目時給模型的說明（ADR-0347）：模型改不了，要使用者改市場檔
 _INSTALL_UNSHOWABLE_DETAIL = (
     "The skill market entry has characters the install window cannot show the way they would "
@@ -435,17 +442,18 @@ async def activate_skill(
     skill_id: str,
     **kwargs: Any,
 ) -> str:
-    """技能啟用工具：將指定技能掛載到當前 Session，下一輪對話注入其完整指令.
+    """技能啟用工具：將指定技能掛載到當前 Session，同一輪就回傳完整指令與附檔的位置、清單.
 
     Pull 模式 (ADR-0066 Phase 3)：Agent 讀 <skill_registry> 清單後，自主呼叫本
-    工具啟用所需技能。啟用狀態寫入 session.active_skills，下一輪由 SkillLayer 注入。
+    工具啟用所需技能。啟用狀態寫入 session.active_skills，之後的回合由 SkillLayer 注入；
+    這一輪的由回傳值給 (ADR-0389)。
 
     Args:
         skill_id (str): 目標技能 ID（需參考 <skill_registry> 清單）.
-        **kwargs (Any): 上下文參數，須含 'session_id' 與 'identity'.
+        **kwargs (Any): 上下文參數，須含 'session_id' 與 'identity'；'_ctx' 有這一輪的技能記錄.
 
     Returns:
-        str: 啟用狀態描述.
+        str: 啟用狀態、附檔的位置與清單、完整指令.
     """
     session_id = kwargs.get("session_id")
     identity = kwargs.get("identity")
@@ -453,7 +461,8 @@ async def activate_skill(
         return "Error: No session_id found in context. Skill activation failed."
 
     # 1. 技能存在性
-    if skill_service.get_skill(skill_id) is None:
+    skill = skill_service.get_skill(skill_id)
+    if skill is None:
         return (
             f"Error: Skill '{skill_id}' not found. "
             "Check <skill_registry> for valid IDs."
@@ -464,35 +473,54 @@ async def activate_skill(
         return f"Error: You are not authorized to use skill '{skill_id}'."
 
     try:
-        snapshot = await session_service.read_persistence_snapshot(session_id, identity)
-        session = snapshot.session
-        if not session:
-            return f"Error: Session '{session_id}' not found."
-        if not _executor_may_write_session(session, kwargs):
-            return tool_errors.build_tool_error(
-                tool_errors.PERMISSION_DENIED,
-                "This session is not bound to you; skill activation refused.",
-            )
-
-        current_active = session.get("active_skills", [])
-        if skill_id in current_active:
-            return f"Status: Skill '{skill_id}' is already active."
-
-        current_active.append(skill_id)
-        await _save_activation(
-            session_id, snapshot.revision, identity, SessionChanges(active_skills=current_active),
-        )
+        async with _opening.setdefault(session_id, asyncio.Lock()):
+            done, refused = await _remember_skill(skill_id, session_id, kwargs)
     except ToukaException as exc:
         return _activation_error(exc)
     except Exception:
         logger.exception(f"Failed to activate skill {skill_id}")
         return tool_errors.build_tool_error(tool_errors.INTERNAL_ERROR, "SESSION_SAVE_FAILED")
-    else:
-        logger.info(f"✅ Activated skill '{skill_id}' for session '{session_id}'")
-        return (
-            f"Success: Skill '{skill_id}' activated. "
-            "Its full instructions will be available in your next turn."
+    if refused:
+        return refused
+    if skill.get("is_system"):  # 內建系統技能照舊：說明由各自的流程放進系統提示
+        return f"{done} Its full instructions will be available in your next turn."
+    return await opened_reply(skill_id, skill, done, kwargs.get("_ctx"))
+
+
+async def _remember_skill(
+    skill_id: str, session_id: str, kwargs: dict[str, Any]
+) -> tuple[str, str]:
+    """記進對話；回（成功的那一句, 不能開的原因），其中一個是空的.
+
+    網頁或別的工具可能剛好先存了：版本不合就重讀、重查是誰的對話再存。其他失敗（舊家唯讀、沒有
+    權限、不知道存了沒）不重試。
+    """
+    identity = kwargs.get("identity")
+    for _ in range(_ACTIVATE_TRIES):
+        snapshot = await session_service.read_persistence_snapshot(session_id, identity)
+        session = snapshot.session
+        if not session:
+            return "", tool_errors.build_tool_error(
+                tool_errors.RESOURCE_NOT_FOUND, f"Session '{session_id}' not found."
+            )
+        if not _executor_may_write_session(session, kwargs):
+            return "", tool_errors.build_tool_error(
+                tool_errors.PERMISSION_DENIED,
+                "This session is not bound to you; skill activation refused.",
+            )
+        active = session.get("active_skills", [])
+        if skill_id in active:
+            return f"Status: Skill '{skill_id}' is already active.", ""
+        result = await session_service.conditional_save_session(
+            session_id, snapshot.revision, SessionChanges(active_skills=[*active, skill_id]),
+            identity,
         )
+        if isinstance(result, SavedResult):
+            logger.info(f"✅ Activated skill '{skill_id}' for session '{session_id}'")
+            return f"Success: Skill '{skill_id}' activated.", ""
+        if not (isinstance(result, FailedResult) and result.error_code == _VERSION_MOVED):
+            break
+    raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
 
 
 async def _save_activation(

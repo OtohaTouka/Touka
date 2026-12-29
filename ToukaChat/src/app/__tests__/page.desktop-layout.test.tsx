@@ -69,6 +69,7 @@ vi.mock('@/lib/providers/ChatProvider', () => ({
 }));
 vi.mock('@/lib/providers/ModelProvider', () => ({ useModels: () => ({ selectedModel: null }) }));
 vi.mock('@/lib/providers/DebugProvider', () => ({ useDebug: () => ({ isSimulationMode: simulationMode.current }) }));
+vi.mock('@/lib/providers/ProjectPicturesScope', () => ({ ProjectPicturesScope: ({ children }: { children: React.ReactNode }) => children }));
 vi.mock('@/lib/providers/SessionActivityProvider', () => ({
   SessionActivityProvider: ({ children }: { children: React.ReactNode }) => children,
   useSessionActivity: () => ({ statusOf: () => null, activityTimeOf: () => undefined, attention: null, staleSessionId: null, clearStale: () => {} }),

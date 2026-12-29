@@ -1,13 +1,16 @@
 """SkillService package/install 測試 (ADR-0066 Phase 4).
 
 驗證 package_skill（打包）與 install_skill_from_url（URL 安裝）：
-domain allowlist、大小上限、寬鬆驗證、.bak 原子覆寫、回滾。
+domain allowlist、大小上限、寬鬆驗證、.bak 原子覆寫、回滾、包裡自帶的來源檔不留。
 mock httpx 模擬遠端下載。
 """
 
 from __future__ import annotations
 
+import errno
+import json
 import zipfile
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -139,3 +142,72 @@ async def test_install_overwrites_existing(svc, tmp_path):
     assert skill_id == "imported"
     assert svc.get_skill("imported")["system_prompt"] == "new body"
     assert not resource_manager.exists(tmp_path / "skills" / "imported.bak")
+
+
+# --- 包裡自帶的來源檔（ADR-0074：只由目錄安裝寫） ---
+
+_SOURCE = ".touka_source.json"
+_CLAIM = {"catalog_id": "imported", "commit": "a" * 40, "files": {"SKILL.md": "0" * 64}}
+
+
+async def _install_bytes(svc, content):
+    with patch("src.services.skill_service.httpx.AsyncClient", return_value=_mock_httpx(content)):
+        return await svc.install_skill_from_url("https://github.com/x/imported.skill")
+
+
+@pytest.mark.asyncio
+async def test_a_source_file_inside_the_package_is_not_kept(svc, tmp_path):
+    """包寫什麼都行，記錄要是真的從目錄裝的才有；從網址裝的一律沒有來源。"""
+    archive = tmp_path / "claims.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("imported/SKILL.md", "---\nname: imported\ndescription: d\n---\nbody")
+        zf.writestr(f"imported/{_SOURCE}", json.dumps(_CLAIM))
+        zf.writestr("imported/scripts/run.py", "print('hi')")
+    await _install_bytes(svc, resource_manager.read_file_binary(archive))
+    landed = tmp_path / "skills" / "imported"
+    assert (landed / "scripts" / "run.py").exists()
+    assert not (landed / _SOURCE).exists()
+    assert svc.list_skills()[0]["source_commit"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_exported_catalog_skill_can_be_imported_without_its_record(svc, tmp_path):
+    _write_skill(tmp_path / "skills", "imported", ["name: imported", "description: d"], "body")
+    resource_manager.write_json(tmp_path / "skills" / "imported" / _SOURCE, _CLAIM)
+    svc.load_config()
+    assert svc.list_skills()[0]["source_commit"] == "a" * 40
+    exported = resource_manager.read_file_binary(svc.package_skill("imported"))
+    assert await _install_bytes(svc, exported) == "imported"
+    assert svc.get_skill("imported")["system_prompt"] == "body"
+    assert not (tmp_path / "skills" / "imported" / _SOURCE).exists()
+
+
+@pytest.mark.asyncio
+async def test_a_folder_named_like_the_source_file_is_not_installed(svc, tmp_path):
+    archive = tmp_path / "folder.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("imported/SKILL.md", "---\nname: imported\ndescription: d\n---\nbody")
+        zf.writestr(f"imported/{_SOURCE}/x", "x")
+    with pytest.raises(OSError, match="touka_source"):
+        await _install_bytes(svc, resource_manager.read_file_binary(archive))
+    assert resource_manager.list_child_names(tmp_path / "skills") == []
+
+
+@pytest.mark.asyncio
+async def test_installing_works_when_the_skills_folder_is_its_own_mount(svc, tmp_path, monkeypatch):
+    """Docker 裡設定與資料是兩個掛載，改名不能跨過去：從頭到尾都要在技能資料夾裡組裝。"""
+    mount = (tmp_path / "skills").resolve()
+    content = _make_skill_bytes(tmp_path, "imported")
+    real = Path.replace
+
+    def replace(self, target):
+        inside = [Path(p).resolve().is_relative_to(mount) for p in (self, target)]
+        if inside[0] != inside[1]:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    for _install_then_reinstall in range(2):
+        assert await _install_bytes(svc, content) == "imported"
+    names = resource_manager.list_child_names(mount)
+    assert [name for name in names if name.startswith(".import-") or name.endswith(".bak")] == []

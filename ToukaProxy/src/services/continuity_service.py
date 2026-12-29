@@ -198,6 +198,7 @@ ELSEWHERE_PLACES = {"group_turn": "group chats", "sns_turn": "SNS channels"}
 ELSEWHERE_NOT_HERE = "their content is not in this conversation"
 MISSION_LABEL = "Mission board"
 RUNNING_SUBAGENTS_LABEL = "Sub-agents you dispatched in this conversation, still running"
+WAITING_FOR_SLOT = "waiting for a free slot"
 RUNNING_SUBAGENTS_SHOWN = 5  # 最多列幾個，其餘只寫數量（ADR-0318）
 FINISHED_SUBAGENTS_LABEL = (
     "Sub-agents you dispatched in this conversation whose results you can still read, finished in "
@@ -490,10 +491,11 @@ def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: f
     running = subagent_registry.running_in(soul.agent_id, session_id)
     if not running:
         return None
-    items = [
-        f"{safe_ref(entry.label)} (started {_when(now_s, int(entry.started_at * _MS_PER_SECOND))})"
-        for entry in running[:RUNNING_SUBAGENTS_SHOWN]
-    ]
+    items = []
+    for entry in running[:RUNNING_SUBAGENTS_SHOWN]:
+        started = f"started {_when(now_s, int(entry.started_at * _MS_PER_SECOND))}"
+        state = WAITING_FOR_SLOT if entry.waiting else started
+        items.append(f"{safe_ref(entry.label)} ({state})")
     extra = len(running) - RUNNING_SUBAGENTS_SHOWN
     if extra > 0:
         items.append(f"and {extra} more")

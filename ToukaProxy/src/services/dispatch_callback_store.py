@@ -9,8 +9,9 @@ ToukaDispatch 完成任務後 POST /v1/internal/dispatch/callback，觸發 deliv
   - SRP：純狀態管理，不含路由或業務邏輯
   - In-memory：server 重啟後 pending token 失效（TTL 300s 內可接受）
   - Thread-safe：asyncio.Event 天生協程安全
-  - 站內憑證（``dispatch_subagent``，ADR-0318）：等候逾時不作廢、拿到結果才移除，超過子代理時限加
-    寬限才清掉；只收 Touka 內部交回的結果（HTTP 回呼拒絕）。外部派工的憑證照舊：等完就移除。
+  - 站內憑證（``dispatch_subagent``，ADR-0318）：等候逾時不作廢、拿到結果才移除；沒人來拿的，交回
+    結果後過一段時間才清掉（ADR-0391：排隊與跑的時間都不算）。只收 Touka 內部交回的結果（HTTP 回呼
+    拒絕）。外部派工的憑證照舊：等完就移除。
 """
 
 from __future__ import annotations
@@ -21,15 +22,19 @@ import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.tools.contracts import SUBAGENT_TIMEOUT_SECONDS
 from src.utils.time_utils import get_monotonic_ms
 
 logger = logging.getLogger(__name__)
 
-# 站內憑證活多久：子代理最長時限之後，再留一段時間給主代理回來等（ADR-0318）
+# 站內憑證活多久：還沒交回結果的跟著一輪的上限（只是保險，子代理怎麼結束都會交回），交回之後再留一段
+# 時間給主代理回來拿
+IN_PROCESS_TOKEN_LIFETIME_SECONDS = 12 * 3600.0
 IN_PROCESS_TOKEN_GRACE_SECONDS = 1800.0
-IN_PROCESS_TOKEN_LIFETIME_SECONDS = SUBAGENT_TIMEOUT_SECONDS + IN_PROCESS_TOKEN_GRACE_SECONDS
 _MS_PER_SECOND = 1000
+
+
+def _expiry(seconds: float) -> float:
+    return get_monotonic_ms() + seconds * _MS_PER_SECOND
 
 
 @dataclass
@@ -39,7 +44,7 @@ class _PendingCallback:
     event: asyncio.Event = field(default_factory=asyncio.Event)
     result: dict[str, Any] = field(default_factory=dict)
     in_process: bool = False
-    created_at_ms: float = 0.0  # 單調時鐘：系統時間跳動不影響壽命
+    expires_at_ms: float = 0.0  # 單調時鐘：系統時間跳動不影響壽命
 
 
 class DispatchCallbackStore:
@@ -62,7 +67,7 @@ class DispatchCallbackStore:
         """注冊 token，建立對應的 asyncio.Event 等待槽；``in_process`` 是站內子代理的憑證。"""
         self._drop_expired()
         self._pending[token] = _PendingCallback(
-            in_process=in_process, created_at_ms=get_monotonic_ms()
+            in_process=in_process, expires_at_ms=_expiry(IN_PROCESS_TOKEN_LIFETIME_SECONDS)
         )
         logger.debug("Dispatch callback token registered: %s…", token[:8])
 
@@ -77,9 +82,9 @@ class DispatchCallbackStore:
 
     def _drop_expired(self) -> None:
         """清掉超過壽命的站內憑證；外部派工的照舊由等候結束時移除。"""
-        cutoff = get_monotonic_ms() - IN_PROCESS_TOKEN_LIFETIME_SECONDS * _MS_PER_SECOND
+        now_ms = get_monotonic_ms()
         expired = [
-            t for t, cb in self._pending.items() if cb.in_process and cb.created_at_ms < cutoff
+            t for t, cb in self._pending.items() if cb.in_process and cb.expires_at_ms < now_ms
         ]
         for token in expired:
             del self._pending[token]
@@ -96,6 +101,7 @@ class DispatchCallbackStore:
             return False
         cb = self._pending[token]
         cb.result = result
+        cb.expires_at_ms = _expiry(IN_PROCESS_TOKEN_GRACE_SECONDS)
         cb.event.set()
         logger.debug("Dispatch callback delivered: token=%s…", token[:8])
         return True
@@ -123,7 +129,9 @@ class DispatchCallbackStore:
             await asyncio.wait_for(cb.event.wait(), timeout=timeout)
             delivered = True
         except TimeoutError:
-            logger.warning("Dispatch callback timed out: token=%s…", token[:8])
+            # 站內的一段一段等，再等就接著等：不是問題
+            level = logging.DEBUG if cb.in_process else logging.WARNING
+            logger.log(level, "Dispatch callback timed out: token=%s…", token[:8])
             return {"status": "TIMEOUT"}
         finally:
             if delivered or not cb.in_process:

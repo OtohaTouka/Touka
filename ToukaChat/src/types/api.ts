@@ -3402,7 +3402,7 @@ export interface paths {
         };
         /**
          * Get Skill Catalog
-         * @description 回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。
+         * @description 回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。
          */
         get: operations["get_skill_catalog_v1_skills_catalog_get"];
         put?: never;
@@ -3550,7 +3550,7 @@ export interface paths {
         };
         /**
          * Get Skill Catalog
-         * @description 回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。
+         * @description 回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。
          */
         get: operations["get_skill_catalog_skills_catalog_get"];
         put?: never;
@@ -5544,7 +5544,7 @@ export interface paths {
         post: operations["save_session_v1_ui_sessions__session_id__post"];
         /**
          * Delete Session
-         * @description Delete a specific chat session.
+         * @description 刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。
          */
         delete: operations["delete_session_v1_ui_sessions__session_id__delete"];
         options?: never;
@@ -5696,6 +5696,26 @@ export interface paths {
          *     第一次查詢（沒帶 ``since``）只拿游標，之前結束的不算。
          */
         get: operations["get_session_activity_v1_ui_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/soul-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Soul Copy
+         * @description 刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。
+         */
+        get: operations["get_soul_copy_v1_ui_sessions__session_id__soul_copy_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5988,7 +6008,7 @@ export interface paths {
         post: operations["save_session_ui_sessions__session_id__post"];
         /**
          * Delete Session
-         * @description Delete a specific chat session.
+         * @description 刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。
          */
         delete: operations["delete_session_ui_sessions__session_id__delete"];
         options?: never;
@@ -6140,6 +6160,26 @@ export interface paths {
          *     第一次查詢（沒帶 ``since``）只拿游標，之前結束的不算。
          */
         get: operations["get_session_activity_ui_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/soul-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Soul Copy
+         * @description 刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。
+         */
+        get: operations["get_soul_copy_ui_sessions__session_id__soul_copy_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6697,6 +6737,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Image
+         * @description 一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.
+         */
+        get: operations["get_project_image_v1_ui_projects__project_id__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ui/projects/{project_id}/file-text": {
         parameters: {
             query?: never;
@@ -6709,6 +6769,26 @@ export interface paths {
          * @description 一個檔的全文，最多 64 KB.
          */
         get: operations["get_file_text_ui_projects__project_id__file_text_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Image
+         * @description 一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.
+         */
+        get: operations["get_project_image_ui_projects__project_id__image_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7353,6 +7433,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/earlier-messages": {
         parameters: {
             query?: never;
@@ -7367,6 +7467,26 @@ export interface paths {
          *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
          */
         get: operations["list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -15254,7 +15374,9 @@ export interface components {
         };
         /**
          * RunningSubagentActivity
-         * @description 這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。
+         * @description 這段對話還沒結束的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。
+         *
+         *     ``waiting``：在排隊、還沒開始，這時 ``started_at`` 是開始排的時間。
          */
         RunningSubagentActivity: {
             /** Call Id */
@@ -15267,6 +15389,11 @@ export interface components {
             goal_preview: string | null;
             /** Started At */
             started_at: number;
+            /**
+             * Waiting
+             * @default false
+             */
+            waiting: boolean;
         };
         /**
          * SandboxLimits
@@ -15935,6 +16062,45 @@ export interface components {
              * @default true
              */
             is_toukasoul: boolean;
+        };
+        /**
+         * SoulCopyView
+         * @description 刪除對話之前問的：靈魂那裡有沒有另外留一份.
+         *
+         *     ``home``＝以前是家，每一輪都帶著它的摘要；``split``＝只有搬走的原文；``unknown``＝現在查不出來；
+         *     ``left_behind``＝對話已經在別處刪掉了，他的靈魂那份還在。
+         */
+        SoulCopyView: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "none" | "home" | "split" | "unknown" | "left_behind";
+            /**
+             * Messages
+             * @default 0
+             */
+            messages: number;
+            /**
+             * May Delete
+             * @default false
+             */
+            may_delete: boolean;
+            /**
+             * Merged
+             * @default false
+             */
+            merged: boolean;
+            /**
+             * Others Wrote
+             * @default false
+             */
+            others_wrote: boolean;
+            /**
+             * Import File
+             * @default false
+             */
+            import_file: boolean;
         };
         /**
          * SoulCreateRequest
@@ -25914,7 +26080,9 @@ export interface operations {
     };
     delete_session_v1_ui_sessions__session_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                with_soul_copy?: boolean;
+            };
             header?: {
                 "if-match"?: string | null;
             };
@@ -26153,6 +26321,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionActivityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_soul_copy_v1_ui_sessions__session_id__soul_copy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulCopyView"];
                 };
             };
             /** @description Validation Error */
@@ -26627,7 +26826,9 @@ export interface operations {
     };
     delete_session_ui_sessions__session_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                with_soul_copy?: boolean;
+            };
             header?: {
                 "if-match"?: string | null;
             };
@@ -26866,6 +27067,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionActivityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_soul_copy_ui_sessions__session_id__soul_copy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulCopyView"];
                 };
             };
             /** @description Validation Error */
@@ -27801,6 +28033,51 @@ export interface operations {
             };
         };
     };
+    get_project_image_v1_ui_projects__project_id__image_get: {
+        parameters: {
+            query: {
+                path: string;
+                since?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                    "image/gif": unknown;
+                    "image/svg+xml": unknown;
+                };
+            };
+            /** @description ``since`` 還是現在的版本 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_file_text_ui_projects__project_id__file_text_get: {
         parameters: {
             query: {
@@ -27822,6 +28099,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectFileText"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_image_ui_projects__project_id__image_get: {
+        parameters: {
+            query: {
+                path: string;
+                since?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                    "image/gif": unknown;
+                    "image/svg+xml": unknown;
+                };
+            };
+            /** @description ``since`` 還是現在的版本 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -29044,6 +29366,36 @@ export interface operations {
             };
         };
     };
+    get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get: {
         parameters: {
             query?: {
@@ -29066,6 +29418,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EarlierMessagesResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

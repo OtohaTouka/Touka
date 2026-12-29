@@ -22,6 +22,7 @@ interface ContextMeterProps {
 const CATEGORY_LABEL_KEYS: Record<string, string> = {
   persona: 'chat.context_meter.categories.persona',
   capabilities: 'chat.context_meter.categories.capabilities',
+  skill_files: 'chat.context_meter.categories.skill_files',
   tools: 'chat.context_meter.categories.tools',
   mission_awareness: 'chat.context_meter.categories.mission_awareness',
   project_context: 'chat.context_meter.categories.project_context',

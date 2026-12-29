@@ -11,6 +11,7 @@ import csv
 import errno
 import fnmatch
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -1231,14 +1232,16 @@ class ResourceManager:
             rename_entry_no_follow(base, old_name, new_name)
 
     @permission_repair(retry=True)
-    def legacy_archive_files(self) -> list[Path]:
-        """每個靈魂的舊對話庫（ADR-0382）；列不完整、連結的另一頭不在都丟例外，不當成沒有."""
+    def legacy_archive_files(self) -> list[tuple[str, Path]]:
+        """每個（靈魂或模型, 它的舊對話庫）（ADR-0382）；列不完整、連結的另一頭不在都丟例外."""
         legacy = Path(get_app_data_dir()).resolve() / "legacy"
         if kind_no_follow(legacy) == "missing":  # 還沒有人有舊對話
             return []
         names = self.list_child_names(legacy.resolve(strict=True))
-        files = [(legacy / name).resolve(strict=True) / "legacy_history.db" for name in names]
-        return [file for file in files if kind_no_follow(file) != "missing"]
+        files = [
+            (name, (legacy / name).resolve(strict=True) / "legacy_history.db") for name in names
+        ]
+        return [found for found in files if kind_no_follow(found[1]) != "missing"]
 
     @permission_repair(retry=False)
     def retire_legacy_dir(self, identity: AgentIdentity) -> bool:
@@ -1495,27 +1498,33 @@ class ResourceManager:
 
     @permission_repair(retry=True)
     def tree_entries(
-        self, path: Path | str, *, hidden: Callable[[str], bool], list_depth: int
+        self, path: Path | str, *, hidden: Callable[[str], bool], list_depth: int,
+        max_entries: int | None = None, report: WalkReport | None = None,
     ) -> list[tuple[tuple[str, ...], str, int]]:
-        """樹狀清單用的（相對段落, 種類, 位元組數）：專案檔案清單頁（ADR-0332）.
+        """樹狀清單用的（相對段落, 種類, 位元組數）：專案檔案清單頁（ADR-0332）、技能附檔.
 
         根解析一次（人做的連結照舊跟隨），之後不跟隨也不列出 symlink 與 junction，代理人資料夾
         剪掉（R4）。種類只有 ``dir``／``file``；``hidden`` 為真的名稱任何深度都不列（資料夾
         不進入）；段落數到 ``list_depth`` 的資料夾只列出、不進入。路徑不是資料夾時回空清單。
+        ``max_entries``：最多走訪幾項，每個資料夾也最多讀這麼多個名稱；沒走完時 ``report.truncated``
+        為真，讀不到的記在 ``report.errors``。
         """
         text = _plain(path, "tree_entries")
         if not Path(text).is_dir():
             return []
+        report = report or WalkReport()
         walk = _walk_plain(
-            Path(text).resolve(), WalkReport(), skip_dir=lambda parts: hidden(parts[-1]),
-            list_depth=list_depth,
+            Path(text).resolve(), report, skip_dir=lambda parts: hidden(parts[-1]),
+            list_depth=list_depth, max_names=max_entries,
         )
         with contextlib.closing(walk):
-            return [
+            rows = [
                 (entry.parts, entry.kind, entry.info.st_size)
-                for entry in walk
+                for entry in itertools.islice(walk, max_entries)
                 if entry.kind in {"dir", "file"} and not hidden(entry.parts[-1])
             ]
+            report.truncated |= next(walk, None) is not None
+        return rows
 
     @permission_repair(retry=True)
     def read_git_index(self, root: Path | str, max_bytes: int) -> tuple[str, bytes]:

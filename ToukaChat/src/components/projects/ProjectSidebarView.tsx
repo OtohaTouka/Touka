@@ -18,6 +18,7 @@ import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionActivity } from '@/lib/providers/SessionActivityProvider';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { isBusyStatus } from '@/lib/session_activity';
+import { isShownPicture, useProjectPictures } from '@/lib/projectPictures';
 import { formatToTaipeiDate } from '@/lib/time_utils';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -248,15 +249,18 @@ export default function ProjectSidebarView({ isOpen }: { isOpen: boolean }) {
 }
 
 function FileTreeNode({ node, depth }: { node: FileNode, depth: number }) {
+    const { t } = useTranslation();
     const [isOpen, setIsOpen] = useState(false);
     const hasChildren = node.children && node.children.length > 0;
     const isDir = node.type === 'directory';
+    const pictures = useProjectPictures();
+    const isPicture = !isDir && pictures !== null && isShownPicture(node.name);
 
-    // a11y: a directory row is a real toggle button (keyboard-operable + aria-expanded);
-    // a file row is non-interactive (static), so it is a plain div with no onClick.
+    // a11y: a directory row is a real toggle button (keyboard-operable + aria-expanded), a picture row
+    // opens the viewer; any other file row is non-interactive (static), so it is a plain div with no onClick.
     const rowClass = cn(
         "flex items-center gap-1.5 py-1 px-1.5 rounded-md transition-colors w-full text-left",
-        isDir && "cursor-pointer hover:bg-muted",
+        (isDir || isPicture) && "cursor-pointer hover:bg-muted",
         depth > 0 && "ml-3"
     );
     const rowInner = (
@@ -287,6 +291,10 @@ function FileTreeNode({ node, depth }: { node: FileNode, depth: number }) {
                     onClick={() => setIsOpen(!isOpen)}
                     aria-expanded={isOpen}
                 >
+                    {rowInner}
+                </button>
+            ) : isPicture ? (
+                <button type="button" className={rowClass} title={t('pictures.enlarge')} onClick={() => pictures.openPicture(node.path)}>
                     {rowInner}
                 </button>
             ) : (

@@ -24,6 +24,7 @@ from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.tools import subagent_tools
 from src.tools.contracts import (
     SUBAGENT_TIMEOUT_SECONDS,
+    UNATTENDED_SUBAGENT_TIMEOUT_SECONDS,
     MissionAwaitInput,
     MissionInitializeInput,
     MissionTargetInput,
@@ -31,6 +32,7 @@ from src.tools.contracts import (
 from src.tools.mission_tools import mission_tools
 
 MINUTES = int(SUBAGENT_TIMEOUT_SECONDS // 60)
+UNATTENDED_MINUTES = int(UNATTENDED_SUBAGENT_TIMEOUT_SECONDS // 60)
 NO_HUMAN_HERE = "沒有人能回答問題或核准"
 
 
@@ -52,7 +54,7 @@ def test_situation_names_the_dispatcher_and_the_time_limit() -> None:
     text = subagent_tools._dispatch_situation({}, "ParentSoul")
 
     assert "ParentSoul" in text
-    assert f"{MINUTES} 分鐘" in text
+    assert f"約 {UNATTENDED_MINUTES} 分鐘" in text  # 沒人在場派的
     assert NO_HUMAN_HERE in text
     assert "只回文字" in text
 

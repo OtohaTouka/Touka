@@ -7,8 +7,9 @@
 （``ResultSlots``），只改這一輪送出去的那份，存檔與畫面不動。
 
 - 最近一步的結果一律留著。
-- 太短的（省不到空間，拒絕與錯誤說明多半很短）與 ``ask_user`` 的回答（人的回答，清掉模型會再問）
-  不清；兩邊都記同一個位置，順序保持一致。
+- 太短的（省不到空間，拒絕與錯誤說明多半很短）、``ask_user`` 的回答（人的回答，清掉模型會再問）與
+  ``activate_skill`` 給的技能說明（後面每一步都要照著做，ADR-0389）不清；兩邊都記同一個位置，
+  順序保持一致。
 - 接在結果後面的背景指令通知（A5，ADR-0365）清掉時留著：通知取走就算看過，同一輪不會再給。
   長短只算結果本身（通知反正留著，省不到）。
 - 廠商說太長時（``context_too_long``）把最近一步以外可以清的全部清掉，只再送一次；
@@ -33,7 +34,7 @@ if TYPE_CHECKING:
 CLEAR_AT_SHARE = 0.75  # 估計下一次送出超過 context window 的這個比例就清
 CLEAR_TO_SHARE = 0.5  # 一次清到這以下
 MIN_CLEARED_CHARS = 1_000  # 比這短的不清：省不到空間，拒絕與錯誤說明留著
-NEVER_CLEARED_TOOLS = frozenset({"ask_user"})  # 人的回答不清，免得模型再問一次
+NEVER_CLEARED_TOOLS = frozenset({"ask_user", "activate_skill"})  # 人的回答、技能說明
 # 不叫模型「再呼叫一次」：清掉的可能是指令、派工或送訊息，重跑會重複副作用與花費
 CLEARED_RESULT_NOTE = (
     "[An earlier tool result was cleared to make room. The call already ran; do not repeat "

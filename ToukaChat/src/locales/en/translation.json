@@ -944,7 +944,7 @@
       "category_life": "Life",
       "search_placeholder": "Search skills (name, description)...",
       "no_results": "No skills match your search",
-      "security_warning": "Capability skills include executable scripts that run on the server when the agent uses them. Only sources that Touka has manually reviewed and commit-pinned are listed here; install only Skills you trust.",
+      "security_warning": "Capability skills include executable scripts that run on the server when the agent uses them. The ones that ship with Touka were chosen by its maintainer and are commit-pinned; the maintainer has not seen entries you added yourself, or that came with imported settings. Install only Skills you trust.",
       "empty_state": "No capability skills available yet (the curated catalog is being built)."
     },
     "my_skills_view": {
@@ -1021,7 +1021,7 @@
       "description": "In Auto mode, before the agent runs a command (except simple read-only ones) or a high-risk tool, this model checks whether it matches what you asked for.",
       "model_label": "Reviewer model",
       "unset_option": "Not set",
-      "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
+      "suggestion": "Suggested: Claude Sonnet 5.5. Nothing is selected for you.",
       "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total), the location of the project folder, your permission list for this project (full quotes, up to 6,000 characters in total), and earlier messages of yours that the soul asks the reviewer to look at (up to 3 per turn, 1,000 characters each).",
       "cost_notice": "Review costs are charged to the soul being reviewed and shown separately as the reviewer in usage stats.",
       "unset_notice": "With no model set, every action that needs review goes to you; if you are not present, it is refused.",
@@ -1371,7 +1371,7 @@
       "session_count_label": "Total Sessions",
       "archive_status_label": "Archive Status",
       "guard_tip_title": "Automation Guard Tip",
-      "guard_tip_body": "During sync, the system moves the original JSON files to the <code>backup/</code> directory. The database is built on SQLite with 100% reverse-export capability, ensuring data sovereignty and security."
+      "guard_tip_body": "During sync, the original JSON files stay where they are. The database is built on SQLite with 100% reverse-export capability, ensuring data sovereignty and security."
     },
     "mcp_tool_policy": {
       "title": "Tool exposure: {{name}}",
@@ -1620,7 +1620,7 @@
           "stopped": "stopped in the helper (you pressed stop, or it stopped for safety)",
           "withdrawn": "Touka stopped it",
           "paused": "stopped because the lease ended or paused, or the helper lost touch with Touka",
-          "folder": "stopped because its folder is no longer open for programs, or its internet access was turned off",
+          "folder": "stopped because its folder is no longer open for programs, or its internet access was changed",
           "screen": "stopped for safety: it might have been able to reach your screen",
           "crowded": "stopped because window resources were running out, or the helper could not check them",
           "unwatched": "stopped because the helper could no longer watch it",
@@ -1802,6 +1802,7 @@
       "unset_home": "Unset Home Conversation",
       "confirm_delete": "Confirm delete? This cannot be undone",
       "delete_conversation": "Delete Conversation",
+      "delete_checking": "Checking…",
       "avatar_source": "Avatar source",
       "avatar_source_none": "No avatar source",
       "avatar_source_set": "Avatar source set",
@@ -1809,6 +1810,33 @@
       "avatar_source_refused": "Avatar source not set: {{error}} ({{reason}})",
       "round_count_one": "{{count}} round",
       "round_count_other": "{{count}} rounds"
+    },
+    "soul_copy": {
+      "title": "Delete \"{{title}}\"?",
+      "gone": "It will be removed from your list and can't be brought back.",
+      "home": "This used to be the home conversation. The soul kept its own full copy, plus a summary it carries every time it talks. If you delete only yours, it still remembers, but it can no longer see any photos in it.",
+      "split": "About {{count}} earlier messages were moved to the soul's old conversations. If you delete only yours, it can still look them up, but it can no longer see any photos in them.",
+      "split_one": "About {{count}} earlier message was moved to the soul's old conversations. If you delete only yours, it can still look it up, but it can no longer see a photo in it.",
+      "split_other": "About {{count}} earlier messages were moved to the soul's old conversations. If you delete only yours, it can still look them up, but it can no longer see any photos in them.",
+      "merged": "Part of it was already written together with a summary of other conversations, and some of it may remain there.",
+      "others_wrote": "Other people's messages are in here too, and \"Delete the soul's copy too\" deletes those as well.",
+      "import_file": "The file it was imported from is still there and the soul can read it; to remove it, you have to delete that file yourself.",
+      "last_chance": "If you don't delete its copy now, there is no way to delete just this one later.",
+      "not_owner": "The soul has its own copy, and it will stay: you can delete both only if the conversation and the soul are both yours. If this is someone else's conversation, it will be gone for them too, and they will have no way left to delete the soul's copy.",
+      "unknown": "Right now it is not possible to tell whether the soul kept a copy. If you want its copy deleted too, please come back a little later.",
+      "left_behind": "This conversation was already deleted somewhere else. The soul still has its own copy, and there is no way to delete just that one now.",
+      "only_mine": "Delete only mine",
+      "only_talk": "Delete only the conversation",
+      "off_list": "Remove from the list",
+      "both": "Delete the soul's copy too",
+      "cancel": "Cancel",
+      "after": "After that, the soul won't find this when it looks up old conversations. Things it noted down, quotes in other conversations, files you sent and past backups stay.",
+      "deleting": "Deleting…",
+      "failed": "Not deleted; the conversation is still here. Please press it again.",
+      "half": "Not finished; the conversation is still here, but part of the soul's copy may already be gone. Please press \"Delete the soul's copy too\" again.",
+      "already_gone": "This conversation was already deleted somewhere else; the soul's copy was not deleted this time and may still be there.",
+      "unsaved": "This page still has changes that were not saved. Save them (or switch to the saved version) before deleting.",
+      "busy": "This conversation is being tidied up. Please wait a moment before deleting it."
     },
     "navigation_area": {
       "menu": "Menu",
@@ -2293,6 +2321,7 @@
       "categories": {
         "persona": "Persona",
         "capabilities": "Skills",
+        "skill_files": "Skill files",
         "tools": "Tools",
         "mission_awareness": "Task list",
         "project_context": "Project",
@@ -2361,6 +2390,13 @@
       "model_offline_button": "Model Offline",
       "send": "Send",
       "ai_disclaimer": "AI can make mistakes; please verify important information yourself."
+    },
+    "old_photo": {
+      "alt": "The photo the soul looked at",
+      "loading": "Getting this photo…",
+      "missing": "This photo cannot be read right now.",
+      "step": "looking at an earlier photo",
+      "step_from": "looked at an earlier photo: {{when}}, conversation \"{{title}}\""
     },
     "tool_step_tracker": {
       "status": {
@@ -2697,10 +2733,13 @@
     "subagent": {
       "card_label": "Subagent",
       "running": "Running",
+      "waiting": "Waiting for a free slot",
       "mode_background": "Runs in the background; the result is read later",
       "mode_sync": "Waits for it to finish",
       "mode_group": "Waits for all of them to finish",
       "running_count": "Subagents running: {{count}}",
+      "running_and_waiting": "Subagents running: {{count}}, waiting for a free slot: {{waiting}}",
+      "waiting_count": "Subagents waiting for a free slot: {{count}}",
       "goal_hidden": "Incognito chat: goal not shown",
       "separator": ": ",
       "steps": "What the subagent did",
@@ -2951,7 +2990,7 @@
       "edit_mode_badge": "Edit Mode",
       "stepup_password_placeholder": "Admin password",
       "delete_confirm_title": "Delete soul \"{{id}}\"",
-      "delete_confirm_body": "This clears the soul's persona, config, the files in its own space (including the ones you sent it), brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). The same ID can be recreated afterwards. Enter the admin password to confirm.",
+      "delete_confirm_body": "This clears the soul's persona, config, the files in its own space (including the ones you sent it), brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). Earlier messages moved to its old conversations are deleted too. The same ID can be recreated afterwards. Enter the admin password to confirm.",
       "confirm_delete": "Confirm delete",
       "save_confirm_title": "Save soul changes",
       "save_confirm_body": "Editing soul data requires admin password re-confirmation.",
@@ -3422,7 +3461,10 @@
       "bots_saved": "SNS bot settings saved and reloaded!"
     },
     "use_skill_settings": {
-      "install_success": "Installation successful! You can now use this Skill in your agent settings."
+      "install_success": "Installation successful! You can now use this Skill in your agent settings.",
+      "license_not_allowed": "This skill's license is not on the allowed list, so it can't be installed.",
+      "download_failed": "This skill's files could not be downloaded from GitHub (no connection, or a file is no longer there), so nothing was installed. The backend log says which file and why.",
+      "check_failed": "This skill did not pass the checks, so it was not installed: the download differs from what the catalog lists, or its catalog entry is wrong. The backend log says what is wrong."
     },
     "use_mcp_settings": {
       "restart_success": "Restarted MCP server \"{{key}}\"",
@@ -3601,6 +3643,30 @@
     "external_image_blocked": "External image (not loaded)",
     "external_image_open": "Open the external image in a new tab"
   },
+  "pictures": {
+    "loading": "Loading the picture…",
+    "enlarge": "Click to enlarge",
+    "changed_since": "Changed since",
+    "retry": "Try again",
+    "fit": "Fit to screen",
+    "actual_size": "Actual size",
+    "save": "Save",
+    "close": "Close",
+    "problem": {
+      "missing": "This picture was not found (it may have been renamed or deleted)",
+      "too_large": "This picture is over 20 MB and is not shown here",
+      "not_image": "This file is not a picture Touka can show",
+      "not_allowed": "This file cannot be viewed here",
+      "outside": "This path is not inside the project",
+      "forbidden": "You cannot see this project's files right now",
+      "on_computer": "This picture is on your computer. Open its folder to see it.",
+      "broken": "This picture cannot be opened (the file may be damaged)",
+      "unavailable": "This picture cannot be read right now",
+      "stalled": "This picture was not finished last time and may freeze the page",
+      "not_here": "This picture cannot be shown here. For a picture in the project, start the path from the project folder (for example renders/a.png)",
+      "no_project": "This picture cannot be shown here. Pictures in a project are only shown in a conversation that has the project"
+    }
+  },
   "theme": {
     "names": {
       "touka": "Touka Classic",
@@ -3682,6 +3748,7 @@
       "save_failed": "Failed to save configuration",
       "unreadable": "A settings file cannot be understood, so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
       "unreadable_at": "\"{{file}}\" cannot be understood (at: {{where}}), so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
+      "template_unreadable_at": "\"{{file}}\", which ships with Touka, cannot be understood (at: {{where}}), so nothing can be listed or installed from it right now; what is already installed keeps working. Put back the copy that comes with this version of Touka (if you installed from an image, do that step of the upgrade notes again). Do not just move it away: it will not be rebuilt.",
       "unavailable": "The settings file cannot be read or written right now (another program may be using it, or permission is missing). Try again later; if it keeps happening, the backend log says which file.",
       "embedding_switch_needs_confirmation": "This embedding model change would stop semantic search on existing memories, so nothing was saved. Use the setup wizard (it asks first), or edit EMBEDDING_MODEL in .env and restart (with Docker, recreate the container; change the environment variable instead only if it sets the model and TOUKA_ENV_FILE is not set).",
       "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, cannot start with a quote or \"# \", and cannot start or end with unusual spaces such as full-width ones.",
@@ -3838,6 +3905,7 @@
       "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
       "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again.",
       "git_busy": "Too many git reads at once. Refresh again in a moment.",
+      "image_busy": "Too many pictures are being read at once. Try again in a moment.",
       "git_unsupported": "Could not read this project's git",
       "on_computer": "This project's folder is on the user's computer and cannot be seen in Touka",
       "place_changed": "This project's folder was changed. Refresh the page and try again."

@@ -78,18 +78,25 @@ export function formatToOpenWebUI(session: Session, selectedModel: string) {
     };
 }
 
+/** 存檔用的 blob 網址留多久才放掉：有些瀏覽器在點下去之後才開始讀（和 FileSaver.js 相同的 40 秒）。 */
+const DOWNLOAD_URL_LIFETIME_MS = 40_000;
+
+/** 把內容交給瀏覽器存檔。 */
+export function saveBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+}
+
 /**
  * 觸發瀏覽器下載 JSON 檔案
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function triggerDownload(content: any, filename: string) {
-    const blob = new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    saveBlob(new Blob([JSON.stringify(content, null, 2)], { type: 'application/json' }), filename);
 }

@@ -59,7 +59,8 @@ interface SessionItemProps {
   onStartEdit: (session: Session, e?: React.MouseEvent) => void;
   onSaveTitle: (id: string) => void;
   onEditTitleChange: (val: string) => void;
-  onDelete: (id: string) => void;
+  /** 回傳函式：選單完全關掉之後叫它打開視窗。 */
+  onDelete: (id: string) => Promise<(() => void) | void>;
   onClearDeleteConfirm: () => void;
   onExport: (session: Session, e?: React.MouseEvent) => void;
   onSplitExport: (session: Session, e?: React.MouseEvent) => void;
@@ -127,6 +128,7 @@ export function SessionItem({
   const { t } = useTranslation();
   const { setAvatarSource, clearAvatarSource } = useAvatarSource();
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [asking, setAsking] = React.useState(false); // 按了刪除，還在等伺服器
   const rowRef = React.useRef<HTMLDivElement>(null);
   const descriptionId = React.useId();
 
@@ -251,7 +253,7 @@ export function SessionItem({
       )}
 
       <div className="flex items-center pr-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity" onClick={(e) => e.stopPropagation()}>
-        <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); if (open) afterMenuClosed.current = null; else onClearDeleteConfirm(); }}>
+        <DropdownMenu open={menuOpen} onOpenChange={(open) => { setMenuOpen(open); if (open) afterMenuClosed.current = null; else { setAsking(false); onClearDeleteConfirm(); } }}>
           <DropdownMenuTrigger asChild>
             <button tabIndex={-1} aria-label={t('sidebar.session_item.session_options', { title: session.title })} className="p-1.5 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
               <MoreVertical className="w-4 h-4" />
@@ -375,10 +377,14 @@ export function SessionItem({
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
-              onSelect={(e) => {
+              onSelect={async (e) => {
                 // 等非同步結果；Radix 自動關閉會先清掉失敗確認。主動關閉仍重設。
                 e.preventDefault();
-                onDelete(session.id);
+                if (asking) return;
+                setAsking(true);
+                const ask = await onDelete(session.id);
+                setAsking(false);
+                if (ask) { afterMenuClosed.current = ask; setMenuOpen(false); }
               }}
               className={cn(
                 "flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer transition-colors",
@@ -389,7 +395,7 @@ export function SessionItem({
             >
               <Trash2 className={cn("w-4 h-4", isConfirmingDelete ? "text-white" : "text-status-error/80")} />
               {/* HAX G16：確認態標示永久性（不可復原）。 */}
-              {isConfirmingDelete ? t('sidebar.session_item.confirm_delete') : t('sidebar.session_item.delete_conversation')}
+              {t(`sidebar.session_item.${isConfirmingDelete ? 'confirm_delete' : asking ? 'delete_checking' : 'delete_conversation'}`)}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
