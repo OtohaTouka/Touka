@@ -6,6 +6,7 @@ Phase A 可為空 `{"catalog": []}`；Phase C 充實後，每筆須過 schema、
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -77,3 +78,7 @@ def test_the_svg_redraw_skill_is_offered_at_the_reviewed_commit():
     assert entry["commit"] == "9b745066117a90e2e2f9a5fdfb6303ee0328f6b1"
     assert entry["base_path"] == "svg-character-redraw"
     assert (entry["category"], entry["license"], len(entry["files"])) == ("Creative", "MIT", 23)
+    listed = "\n".join(sorted(f"{f['path']} {f['sha256']}" for f in entry["files"]))
+    assert hashlib.sha256(listed.encode()).hexdigest() == (
+        "ad9d0bf223e1644019e9437e302e407042203d57b565ceea21badc3ef94fd04b"
+    )

@@ -104,6 +104,29 @@ def _content_version(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
+async def _download(client: httpx.AsyncClient, url: str) -> bytes:
+    """下載目錄技能的一個檔。
+
+    失敗時畫面只說下載不到；網址與原因寫進紀錄，不抄對方給的文字。
+    """
+    try:
+        response = await client.get(url)
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        why: object = type(exc).__name__
+        if isinstance(exc, httpx.HTTPStatusError):
+            why = exc.response.status_code
+        logger.warning("Cannot download %r: %s", url, why)
+        raise ToukaException(ErrorCode.NETWORK_CONNECTION_ERROR) from exc
+    return response.content
+
+
+def _refused(skill_id: str, where: str, **detail: str) -> ToukaException:
+    """技能沒通過檢查：畫面只有通用的一句，哪裡不對寫進紀錄。"""
+    logger.warning("Refused to install '%s': %s", skill_id, where)
+    return ToukaException(ErrorCode.VALIDATION_ERROR, **detail)
+
+
 def _write_if_changed(path: Path, content: str) -> bool:
     """內容和現有檔相同就不寫，回傳有沒有寫（ADR-0290）。
 
@@ -726,11 +749,11 @@ class SkillService:
         """
         md = skill_dir / _SKILL_FILE
         if not resource_manager.exists(md):
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(skill_dir.name, f"no {_SKILL_FILE}")
         fm, _body = skill_parser.parse_skill_md(resource_manager.read_file_text(md))
         name = fm.get("name")
         if not name or not isinstance(name, str):
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(skill_dir.name, f"no name in {_SKILL_FILE}")
         return name
 
     def _atomic_install_from_staging(self, skill_id: str, staged_skill_dir: Path) -> str:
@@ -743,8 +766,7 @@ class SkillService:
         dest = self._require_skill_dir(skill_id)
         self._refuse_system_skill(skill_id, dest, "replace")
         if self._declares_system(staged_skill_dir):
-            logger.warning("Refused to install '%s': packages cannot be system skills.", skill_id)
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(skill_id, "packages cannot be system skills.")
         backup = self._skills_dir / f"{skill_id}.bak"
         if resource_manager.exists(dest):
             resource_manager.remove_dir(backup, missing_ok=True)
@@ -775,12 +797,11 @@ class SkillService:
         try:
             entry = SkillCatalogEntry.model_validate(raw_entry)
         except ValidationError as exc:
-            raise ToukaException(ErrorCode.VALIDATION_ERROR) from exc
+            raise _refused(catalog_id, config_document.first_problem(exc)[0]) from exc
         if not COMMIT_SHA_RE.fullmatch(entry.commit):
-            raise ToukaException(ErrorCode.VALIDATION_ERROR)
+            raise _refused(catalog_id, "commit is not 40 hex digits")
         if entry.license not in ALLOWED_LICENSES:
-            logger.warning("Skill '%s' refused: license %r.", catalog_id, entry.license)
-            raise ToukaException(ErrorCode.VALIDATION_ERROR, reason="license")
+            raise _refused(catalog_id, f"license {entry.license!r}", reason="license")
         if len(entry.files) > MAX_CATALOG_FILES:
             raise ToukaException(ErrorCode.REQUEST_TOO_LARGE)
 
@@ -793,21 +814,16 @@ class SkillService:
                 for f in entry.files:
                     parts = (RAW_GITHUB_BASE, entry.repo, entry.commit, entry.base_path, f.path)
                     url = "/".join(part for part in parts if part)
-                    response = await client.get(url)
-                    response.raise_for_status()
-                    data = response.content
+                    data = await _download(client, url)
                     total += len(data)
                     if len(data) > MAX_SKILL_DOWNLOAD_BYTES or total > MAX_CATALOG_TOTAL_BYTES:
                         raise ToukaException(ErrorCode.REQUEST_TOO_LARGE)
                     target = (skill_root / f.path).resolve()
                     if target != skill_root and skill_root not in target.parents:
-                        raise ToukaException(ErrorCode.VALIDATION_ERROR)
+                        raise _refused(catalog_id, f"{f.path!r} is outside the skill")
                     # 內容完整性：逐檔 sha256 比對（防竄改/MITM/損毀）
                     if hashlib.sha256(data).hexdigest() != f.sha256:
-                        logger.warning(
-                            "Skill catalog sha256 mismatch: %s / %s", catalog_id, f.path
-                        )
-                        raise ToukaException(ErrorCode.VALIDATION_ERROR)
+                        raise _refused(catalog_id, f"{f.path!r} has a different sha256")
                     resource_manager.write_file_binary(target, data)
                     digests[target.relative_to(skill_root).as_posix()] = f.sha256
 
@@ -826,8 +842,6 @@ class SkillService:
 
             self._validate_skill_dir(skill_root)
             return self._atomic_install_from_staging(catalog_id, skill_root)
-        except httpx.HTTPError as exc:
-            raise ToukaException(ErrorCode.NETWORK_CONNECTION_ERROR) from exc
         finally:
             resource_manager.remove_dir(work, missing_ok=True)
 

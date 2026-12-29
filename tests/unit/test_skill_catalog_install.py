@@ -4,10 +4,11 @@
 非 40-hex commit（branch ref）皆被擋，且失敗不留半成品。各測試用獨立 id 並自清沙箱。
 
 後半用真的目錄檔（``catalog_files`` 放進沙盒的設定資料夾）：同 id 裝範本那一版、授權名單、
-逐檔記錄、設定資料夾是另一個掛載時也裝得起來。
+逐檔記錄、被擋下時紀錄說得出原因、同時裝兩次、設定資料夾是另一個掛載時也裝得起來。
 """
 from __future__ import annotations
 
+import asyncio
 import errno
 import hashlib
 import json
@@ -314,18 +315,58 @@ def _download_that_fails(status):
     async def get(url):
         if status is None:
             raise httpx.ConnectError("offline")
-        return httpx.Response(status, request=httpx.Request("GET", url))
+        elsewhere = {"location": "https://elsewhere.example/x"}
+        return httpx.Response(status, headers=elsewhere, request=httpx.Request("GET", url))
 
     client = _mock_client(lambda _url: b"")
     client.get = get
     return patch("src.services.skill_service.httpx.AsyncClient", return_value=client)
 
 
-@pytest.mark.parametrize("status", [None, 404, 302])
-async def test_a_failed_download_says_so_and_keeps_the_old_version(catalog_files, status):
+@pytest.mark.parametrize("status, why", [(None, "ConnectError"), (404, "404"), (302, "302")])
+async def test_a_failed_download_says_so_and_keeps_the_old_version(
+    catalog_files, caplog, status, why
+):
+    """畫面只說下載不到；紀錄要說得出是哪個檔、為什麼，但不抄對方給的文字。"""
     download = _download_that_fails(status)
     error = await _refuse_an_upgrade(catalog_files, None, download, ToukaException)
     assert error.code == ErrorCode.NETWORK_CONNECTION_ERROR
+    [line] = [r.getMessage() for r in caplog.records if "/pkg/SKILL.md" in r.getMessage()]
+    assert line.endswith(f": {why}")
+    assert "elsewhere" not in caplog.text
+
+
+_NO_NAME = b"---\ndescription: d\n---\n"
+_BAD_ENTRIES = {
+    "not pinned": ({"commit": "main"}, "commit", False),
+    "repo missing": ({"repo": None}, "repo", False),
+    "repo with a branch": ({"repo": "a/b/main"}, "repo", False),
+    "path leaves the repo": ({"base_path": "../../../c/d/main"}, "base_path", False),
+    "files without sha256": ({"files": ["SKILL.md"]}, "files[0]", False),
+    "sha256 too short": ({"files": [{"path": "x", "sha256": "0"}]}, "files[0].sha256", False),
+    "file leaves the skill": (
+        {"files": [{"path": "../pkg/SKILL.md", "sha256": _SKILL_MD_SHA}]}, "../pkg/SKILL.md", True,
+    ),
+    "no name": ({"files": [{"path": "SKILL.md", "sha256": _digest(_NO_NAME)}]}, "SKILL.md", True),
+}
+
+
+@pytest.mark.parametrize("case", _BAD_ENTRIES)
+async def test_a_refused_entry_says_why_in_the_log(catalog_files, caplog, case):
+    """自己加條目寫錯時，畫面只說沒有通過檢查；是哪裡不對要在紀錄裡找得到。"""
+    changes, where, downloads = _BAD_ENTRIES[case]
+    catalog_files([{**_real_entry("cat-refused"), **changes}])
+    client = _mock_client(lambda _url: _NO_NAME if case == "no name" else _SKILL_MD)
+    download = patch("src.services.skill_service.httpx.AsyncClient", return_value=client)
+    with download, pytest.raises(ToukaException) as exc:
+        await skill_service.install_skill_from_catalog("cat-refused")
+    assert exc.value.code == ErrorCode.VALIDATION_ERROR
+    assert "reason" not in exc.value.detail
+    assert any(
+        "cat-refused" in r.getMessage() and where in r.getMessage() for r in caplog.records
+    ), caplog.text
+    assert bool(client.get.await_count) is downloads
+    assert _leftovers() == []
 
 
 @pytest.mark.parametrize("base_path, folder", [("", ""), ("skills/x", "/skills/x")])
@@ -337,6 +378,27 @@ async def test_the_download_address_has_no_empty_part(catalog_files, base_path, 
         await skill_service.install_skill_from_catalog("cat-url")
     root = f"https://raw.githubusercontent.com/anthropics/skills/{'a' * 40}"
     client.get.assert_awaited_once_with(f"{root}{folder}/SKILL.md")
+
+
+async def test_two_installs_at_the_same_time_do_not_disturb_each_other(catalog_files):
+    """兩位管理員同時按安裝：各用自己的暫存，兩邊都成功，留下的檔和記錄對得起來。"""
+    catalog_files([_real_entry("cat-twice")])
+    client, download = _serve()
+    answer = client.get.side_effect
+
+    async def take_turns(url):
+        await asyncio.sleep(0)
+        return answer(url)
+
+    client.get.side_effect = take_turns
+    with download:
+        both = [skill_service.install_skill_from_catalog("cat-twice") for _ in range(2)]
+        assert await asyncio.gather(*both) == ["cat-twice", "cat-twice"]
+    disk = _on_disk("cat-twice")
+    disk.pop(".touka_source.json")
+    assert _record("cat-twice")["files"] == disk
+    assert set(disk) == set(_FILES)
+    assert _leftovers() == []
 
 
 async def test_installing_works_when_the_config_folder_is_its_own_mount(catalog_files, monkeypatch):

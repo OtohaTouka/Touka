@@ -83,7 +83,11 @@ def test_items_that_are_not_objects_are_skipped(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "local", ["{", "[]", "null", "{}", '{"catalog": {}}', '{"catalog": []}', "\ud800"]
+    "local",
+    [
+        "{", "[]", "[1]", "3", '"catalog"', "null", "{}", '{"catalog": {}}', '{"catalog": []}',
+        "\ud800",
+    ],
 )
 def test_a_broken_local_catalog_leaves_the_template(tmp_path, local):
     svc = _put(tmp_path, template=[_entry("a")])
@@ -174,6 +178,28 @@ def test_entry_rejects_missing_required_field():
     bad = {k: v for k, v in _VALID_ENTRY.items() if k != "repo"}
     with pytest.raises(ValidationError):
         SkillCatalogEntry.model_validate(bad)
+
+
+_OUTSIDE_THE_PIN = [
+    {"repo": "owner"}, {"repo": "owner/name/main"}, {"repo": "../name"}, {"repo": "owner/.."},
+    {"repo": "owner/name?x"}, {"repo": "https://example.com/owner"}, {"repo": ""},
+    {"base_path": ".."}, {"base_path": "../../../other/name/main"}, {"base_path": "skills/./x"},
+]
+
+
+@pytest.mark.parametrize("changes", _OUTSIDE_THE_PIN, ids=str)
+def test_entry_rejects_an_address_outside_the_pinned_commit(changes):
+    """不然實際下載的 repo 或分支，會和畫面、記錄寫的不同。"""
+    with pytest.raises(ValidationError):
+        SkillCatalogEntry.model_validate({**_VALID_ENTRY, **changes})
+
+
+@pytest.mark.parametrize("changes", [
+    {"base_path": ""}, {"base_path": "skills/.curated/x"}, {"base_path": "a..b"},
+    {"repo": "Owner-1/name_2.x"}, {"repo": "owner/.github"},
+], ids=str)
+def test_entry_accepts_ordinary_addresses(changes):
+    assert SkillCatalogEntry.model_validate({**_VALID_ENTRY, **changes})
 
 
 def test_entry_rejects_bad_sha256():

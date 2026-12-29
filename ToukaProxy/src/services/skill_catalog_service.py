@@ -14,7 +14,7 @@ import logging
 import re
 from typing import Any
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from src.config import get_config_dir
 from src.services.resource_manager import resource_manager
@@ -52,12 +52,21 @@ class SkillCatalogEntry(BaseModel):
     name: str
     category: str
     description: str
-    repo: str
+    repo: str = Field(pattern=r"^[\w.-]+/[\w.-]+$")
     commit: str
     base_path: str
     files: list[CatalogFile]
     author: str = "Community"
     license: str = "Unknown"
+
+    @field_validator("repo", "base_path")
+    @classmethod
+    def _check_no_way_up(cls, v: str) -> str:
+        """不能往上走：不然下載到的 repo 或分支，會和畫面、記錄寫的不同。"""
+        if {".", ".."} & set(v.split("/")):
+            msg = "must not contain '.' or '..' segments"
+            raise ValueError(msg)
+        return v
 
 
 def _check_shape(document: dict[str, Any]) -> None:
