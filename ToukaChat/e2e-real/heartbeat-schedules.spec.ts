@@ -1,9 +1,10 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { SOUL_ID, WEB_ORIGIN } from "./lib/constants";
+import { API_ORIGIN, SOUL_ID, WEB_ORIGIN } from "./lib/constants";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
 // 心跳排程的表單：編輯不動開關、單次的時間和清單上是同一個、下一次新增從預設值開始。
-// 沙盒沒有 Heartbeat 服務，所以排程的讀寫在瀏覽器這邊接住，照它的規則回（有這筆就合併）；其他都是真的。
+// 沙盒沒有 Heartbeat 服務，所以排程的讀寫在瀏覽器這邊接住，照它的規則回（有這筆就合併）；其他都是真的，
+// 包括網頁讀得到哪些標頭：網頁和後端不同埠，後端沒開放 ETag 的話，清單就打不開。
 
 const ONCE_MS = Date.UTC(2026, 11, 31, 0, 15); // 台北 2026-12-31 08:15
 const ON_THE_LIST = /單次觸發: 2026\/12\/31 上午\s?8:15:00/;
@@ -23,11 +24,10 @@ type Row = Record<string, unknown>;
 async function holdSchedules(page: Page): Promise<Row[]> {
   let rows: Row[] = [PAUSED_YOLO, NIGHTLY];
   const saves: Row[] = [];
+  const backend = (await page.request.get(`${API_ORIGIN}/health`, { headers: { Origin: WEB_ORIGIN } })).headers();
+  const opened = Object.fromEntries(Object.entries(backend).filter(([name]) => name.startsWith("access-control-")));
   await page.route("**/v1/heartbeat/schedules", async (route) => {
-    const headers = {
-      "access-control-allow-origin": WEB_ORIGIN, "access-control-allow-credentials": "true",
-      "access-control-expose-headers": "ETag", etag: `"${saves.length}"`,
-    };
+    const headers = { ...opened, etag: `"${saves.length}"` };
     if (route.request().method() !== "POST") return route.fulfill({ headers, json: rows });
     const sent = route.request().postDataJSON() as Row;
     saves.push(sent);
