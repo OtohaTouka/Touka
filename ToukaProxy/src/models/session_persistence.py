@@ -238,6 +238,17 @@ class SplitSessionResponse(PersistenceModel):
     to_soul: bool = False  # 搬進靈魂的舊對話庫：它要查才看得到（一般模型不會查，網頁不說這句）
 
 
+class SoulCopyView(PersistenceModel):
+    """刪除對話之前問的：靈魂那裡有沒有另外留一份；``unknown``＝現在查不出來."""
+
+    kind: Literal["none", "home", "split", "unknown"]  # 以前是家（每輪帶著摘要）、只搬走過一部分
+    messages: int = 0  # 舊對話庫裡大約有幾則
+    may_delete: bool = False  # 他是這段的主人，可以選「連靈魂那份也刪」
+    merged: bool = False  # 有一部分已經和別段的摘要寫在一起，拿不掉
+    others_wrote: bool = False
+    import_file: bool = False  # 當初匯入的檔還在，靈魂讀得到
+
+
 class StreamCoordinates(PersistenceModel):
     """一個回合的固定 ID；不能靠 session ID 讓舊 producer 終結新串流。"""
 

@@ -5546,7 +5546,7 @@ export interface paths {
         post: operations["save_session_v1_ui_sessions__session_id__post"];
         /**
          * Delete Session
-         * @description Delete a specific chat session.
+         * @description 刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。
          */
         delete: operations["delete_session_v1_ui_sessions__session_id__delete"];
         options?: never;
@@ -5698,6 +5698,26 @@ export interface paths {
          *     第一次查詢（沒帶 ``since``）只拿游標，之前結束的不算。
          */
         get: operations["get_session_activity_v1_ui_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/soul-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Soul Copy
+         * @description 刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。
+         */
+        get: operations["get_soul_copy_v1_ui_sessions__session_id__soul_copy_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5990,7 +6010,7 @@ export interface paths {
         post: operations["save_session_ui_sessions__session_id__post"];
         /**
          * Delete Session
-         * @description Delete a specific chat session.
+         * @description 刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。
          */
         delete: operations["delete_session_ui_sessions__session_id__delete"];
         options?: never;
@@ -6142,6 +6162,26 @@ export interface paths {
          *     第一次查詢（沒帶 ``since``）只拿游標，之前結束的不算。
          */
         get: operations["get_session_activity_ui_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/soul-copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Soul Copy
+         * @description 刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。
+         */
+        get: operations["get_soul_copy_ui_sessions__session_id__soul_copy_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -15938,6 +15978,42 @@ export interface components {
              * @default true
              */
             is_toukasoul: boolean;
+        };
+        /**
+         * SoulCopyView
+         * @description 刪除對話之前問的：靈魂那裡有沒有另外留一份；``unknown``＝現在查不出來.
+         */
+        SoulCopyView: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "none" | "home" | "split" | "unknown";
+            /**
+             * Messages
+             * @default 0
+             */
+            messages: number;
+            /**
+             * May Delete
+             * @default false
+             */
+            may_delete: boolean;
+            /**
+             * Merged
+             * @default false
+             */
+            merged: boolean;
+            /**
+             * Others Wrote
+             * @default false
+             */
+            others_wrote: boolean;
+            /**
+             * Import File
+             * @default false
+             */
+            import_file: boolean;
         };
         /**
          * SoulCreateRequest
@@ -25917,7 +25993,9 @@ export interface operations {
     };
     delete_session_v1_ui_sessions__session_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                with_soul_copy?: boolean;
+            };
             header?: {
                 "if-match"?: string | null;
             };
@@ -26156,6 +26234,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionActivityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_soul_copy_v1_ui_sessions__session_id__soul_copy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulCopyView"];
                 };
             };
             /** @description Validation Error */
@@ -26630,7 +26739,9 @@ export interface operations {
     };
     delete_session_ui_sessions__session_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                with_soul_copy?: boolean;
+            };
             header?: {
                 "if-match"?: string | null;
             };
@@ -26869,6 +26980,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionActivityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_soul_copy_ui_sessions__session_id__soul_copy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulCopyView"];
                 };
             };
             /** @description Validation Error */

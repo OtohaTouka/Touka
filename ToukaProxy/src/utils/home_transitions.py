@@ -155,6 +155,13 @@ _FORGET_REPORTS = (
     "UPDATE soul_prelude_segments SET scope_version = 0 "
     "WHERE kind = 'child_report' AND source_session = ? AND scope_version = 1"
 )
+# 靈魂那份也一起刪：它當過家的摘要失效。內容一併清掉（匯出連失效的也列），
+# 去重值留著，同一段不會再搬回來；已併進合併段的分不出來
+_FORGET_SUMMARIES = (
+    "UPDATE soul_prelude_segments SET scope_version = 0, content = '' "
+    "WHERE source_session = ? AND scope_version = 1 "
+    "AND kind IN ('home_retired', 'home_trim', 'legacy_summary')"
+)
 # 回報位置：寫入或移動；已失效的不動（同名重建、還原之後不會被救回來）
 _SET_MARK = (
     "INSERT INTO soul_child_report_marks (session_id, agent_id, scope_version, last_node, "
@@ -350,6 +357,11 @@ async def forget_session(db: aiosqlite.Connection, session_id: str) -> None:
     await db.execute(_FORGET_MARK, (session_id,))
     await db.execute(_FORGET_REPORTS, (session_id,))
     await db.execute(_FORGET_RECORDS, (session_id,))
+
+
+async def forget_summaries(db: aiosqlite.Connection, session_id: str) -> None:
+    """靈魂那份也一起刪時，刪對話的同一個交易裡：它當過家留下的摘要不再帶著."""
+    await db.execute(_FORGET_SUMMARIES, (session_id,))
 
 
 async def set_report_mark(

@@ -13,6 +13,7 @@ import json
 import logging
 import sqlite3
 from pathlib import Path
+from time import sleep
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_server.config_utils import get_current_epoch
@@ -67,8 +68,16 @@ _SESSION_LINKS = (
     "SELECT id, parent_id, role FROM messages WHERE session_id = ? AND rowid > ? ORDER BY rowid"
 )
 _MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
-# 有沒有新存的：只新增不刪，最後一列沒變就是沒變
+# 有沒有新存的：最後一列沒變就是沒變（要刪就整段一起刪，不會只少幾列）
 _LAST_ROW = "SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = ?"
+# 整段刪掉：分批，每批自己一個交易，中間停一下，別人讀寫不用等整段刪完
+_DROP_MESSAGES = (
+    "DELETE FROM messages WHERE rowid IN "
+    "(SELECT rowid FROM messages WHERE session_id IN (?, ?) LIMIT ?)"
+)
+_DROP_SESSIONS = "DELETE FROM sessions WHERE id IN (?, ?)"
+DROP_BATCH = 200
+DROP_PAUSE_SECONDS = 0.02
 # 自動想起要的幾欄：圖片、步驟、思考不讀進來。照原本的型別放在一個 JSON 陣列裡，壞的附註當成沒有
 _TEXT_FIELDS = (
     "interjections", "notices", "generationStopped", "generationFailed", "deliveryFailed",
@@ -493,6 +502,34 @@ class LegacyStore:
             return 0
         with contextlib.closing(self._read_only()) as conn:
             return conn.execute(_LAST_ROW, (session_id,)).fetchone()[0]
+
+    def source_name(self, session_id: str) -> str | None:
+        """這段對話第一次存進來時的檔名（匯入的是那個檔，剪裁切分的只是標籤）；沒有回 None."""
+        if not self._db_exists():
+            return None
+        with contextlib.closing(self._read_only()) as conn:
+            sql = "SELECT filename FROM sessions WHERE id = ?"
+            row = conn.execute(sql, (session_id,)).fetchone()
+        return row[0] if row else None
+
+    def delete_session(self, session_id: str) -> None:
+        """刪掉一整段對話，含沒走的分支；沒有資料庫就不動、不建檔.
+
+        中途失敗往上拋：前面幾批已經刪了，再叫一次會接著刪。``processed_files`` 不動，匯入過的檔
+        不會因此又匯一次。
+        """
+        if not self._db_exists():
+            return
+        both = (session_id, session_id + BRANCHES_SUFFIX)
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            while True:
+                with conn:
+                    dropped = conn.execute(_DROP_MESSAGES, (*both, DROP_BATCH)).rowcount
+                if dropped < DROP_BATCH:
+                    break
+                sleep(DROP_PAUSE_SECONDS)
+            with conn:
+                conn.execute(_DROP_SESSIONS, both)
 
     def read_texts(self, row_ids: Iterable[str]) -> list[dict[str, Any]]:
         """這幾列的文字與組出文字要的幾欄（``_TEXT_FIELDS``），不含圖片與步驟（自動想起用）.

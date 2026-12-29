@@ -55,6 +55,11 @@ _TRIM_CUTS = (
     "SELECT dedupe_key FROM soul_prelude_segments "
     "WHERE kind = 'home_trim' AND source_session = ? ORDER BY id DESC"
 )
+# 哪些靈魂帶著從這段對話來的摘要、有沒有併過
+_CAME_FROM = (
+    "SELECT agent_id, kind, merged_into IS NOT NULL AS merged FROM soul_prelude_segments "
+    "WHERE source_session = ? AND scope_version = 1"
+)
 # 被合併的來源一次標完：一句固定 SQL，編號清單綁成一個 JSON 陣列參數（禁令 24）
 _MARK_MERGED = (
     "UPDATE soul_prelude_segments SET merged_into = ? "
@@ -175,6 +180,14 @@ async def list_trim_cuts(db: aiosqlite.Connection, session_id: str) -> list[str]
     """這段對話每次剪裁剪到的最後一則，由新到舊；讀取失敗往上拋."""
     cursor = await db.execute(_TRIM_CUTS, (session_id,))
     return [row["dedupe_key"] for row in await cursor.fetchall()]
+
+
+async def segments_from(
+    db: aiosqlite.Connection, session_id: str
+) -> list[tuple[str, str, bool]]:
+    """從這段對話來、範圍有效的每一段：（靈魂, 種類, 併進合併段了沒）；讀取失敗往上拋."""
+    rows = await db.execute_fetchall(_CAME_FROM, (session_id,))
+    return [(agent, kind, bool(merged)) for agent, kind, merged in rows]
 
 
 async def merge_segments(agent: str, source_ids: Sequence[int], merged: PreludeSegment) -> bool:
