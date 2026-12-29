@@ -48,15 +48,26 @@ def _user_append_calls(tree: ast.AST) -> list[ast.Call]:
 
 
 def test_heartbeat_writes_nudges_with_the_shared_name() -> None:
+    """「請繼續」掛共用的名字；只有再寫一次的排程提示不掛（ADR-0388）.
+
+    排程的提示第一次就由 ``/awaken`` 寫成沒有名字，畫面與審查員靠它開頭那幾個字認。人改了更早的
+    訊息之後再寫的那一次要和第一次一樣，所以兩種寫法共用同一個條件，名字與內容一起換。
+    """
     calls = _user_append_calls(ast.parse(_HEARTBEAT.read_text(encoding="utf-8")))
     assert len(calls) == 1  # 脈衝補給；自主行動階段完成那種已拿掉（ADR-0323）
-    for call in calls:
-        names = [kw.value for kw in call.keywords if kw.arg == "name"]
-        assert len(names) == 1
-        value = names[0]
-        assert isinstance(value, ast.Attribute)
-        assert isinstance(value.value, ast.Name)
-        assert (value.value.id, value.attr) == ("user_intent", "SYSTEM_SPEAKER")
+    (name,) = [ast.unparse(kw.value) for kw in calls[0].keywords if kw.arg == "name"]
+    assert name == "None if unseen else user_intent.SYSTEM_SPEAKER"
+    written = calls[0].args[2]
+    assert isinstance(written, ast.Name)
+    (content,) = [
+        node.value
+        for node in ast.walk(ast.parse(_HEARTBEAT.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == written.id
+    ]
+    assert isinstance(content, ast.IfExp)
+    assert ast.unparse(content.test) == "unseen"
+    assert ast.unparse(content.body) == "_init_content(init_prompt, None)"
+    assert "user_intent.PULSE_NUDGE_PREFIX" in ast.unparse(content.orelse)
 
 
 _CONTINUE_FRONTEND = _ROOT / "ToukaChat" / "src" / "lib" / "chat" / "interruptedTurn.ts"

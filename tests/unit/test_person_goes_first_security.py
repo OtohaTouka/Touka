@@ -3,7 +3,7 @@
 - 心跳跑到一半有人說話：在下一個步驟停下，做到的馬上放回他那句話前面，剩下的之後接著跑。
 - 停止照舊優先：重查途中、收尾途中按的都算數。
 - 回覆時排的下一句：那一輪一結束就在等的心跳先讓它走，最多等到收尾本來的上限。
-- 你那句存好了、請求還在路上：接回與剪裁都等它到。
+- 你那句存好了、請求還在路上：接回與剪裁都等它到；只貼圖、只附檔、按重新產生也一樣。
 - 你改了更早的訊息：剩下的還知道排程要它做什麼。外人的訊息對同一個脈衝只切斷一次。
 全部離線：SQLite 只在測試沙盒，模型是假的。
 """
@@ -327,6 +327,26 @@ async def test_another_conversation_or_a_deleted_prompt_ends_the_run_too(
     assert dispatch.await_count == 1 and await last_lines() == []
 
 
+@pytest.mark.parametrize("pulses", [2, 3])
+async def test_a_deleted_go_on_prompt_ends_the_run_too(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, pulses: int
+) -> None:
+    """第二個脈衝接在「請繼續」後面：那則被你刪了，它寫的沒有地方放，不能算做完."""
+    await seed()
+
+    async def deletes_its_prompt() -> None:
+        tree = json.loads((await raw_row())["messages"])
+        gone = tree["messages"].pop(tree["currentId"])
+        if "請繼續" in gone["content"]:
+            tree["currentId"] = gone["parentId"]
+            assert (await ui_save(messages=tree)).persistence.status == "saved"
+
+    dispatch = pulse_dependencies(monkeypatch, writes("a note", after=deletes_its_prompt))
+    await beat(pulses)
+    assert finished(quiet_run) == [("error", 1, pulses)] and after_turn.counts() == 0
+    assert dispatch.await_count == 2 and await last_lines() == ["wake", "a note"]
+
+
 async def test_what_you_said_and_then_deleted_does_not_run_the_rest(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
 ) -> None:
@@ -400,6 +420,20 @@ async def test_a_message_nobody_answered_does_not_change_what_was_asked_for(
 # ── 你改了更早的訊息：剩下的還知道要做什麼 ──────────────────────────────
 
 
+def it_ran_yesterday() -> dict[str, Any]:
+    """同一個排程昨天跑過一次，之後你和它說過話."""
+    return {
+        "messages": {
+            "p": {"id": "p", "role": "user", "content": f"{HEARTBEAT_INIT_PREFIX}…】\n\nwake",
+                  "parentId": None, "timestamp": int((get_current_epoch() - 86400) * 1000)},
+            "r": {"id": "r", "role": "assistant", "content": "done yesterday", "parentId": "p"},
+            "u": {"id": "u", "role": "user", "content": "private A", "parentId": "r"},
+            "a": {"id": "a", "role": "assistant", "content": "answer A", "parentId": "u"},
+        },
+        "currentId": "a",
+    }
+
+
 async def edits_the_first_message(*, answered: bool = True) -> None:
     """人把更早的那一則改了重送：目前這一版裡沒有心跳的提示."""
     tree = json.loads((await raw_row())["messages"])
@@ -416,17 +450,7 @@ async def test_the_rest_is_told_again_what_to_do_when_you_changed_an_earlier_mes
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, answered: bool
 ) -> None:
     """排程的提示留在原本那一版：在現在這一版再寫一次；昨天同一個排程的提示不算數."""
-    yesterday = {
-        "messages": {
-            "p": {"id": "p", "role": "user", "content": f"{HEARTBEAT_INIT_PREFIX}…】\n\nwake",
-                  "parentId": None, "timestamp": int((get_current_epoch() - 86400) * 1000)},
-            "r": {"id": "r", "role": "assistant", "content": "done yesterday", "parentId": "p"},
-            "u": {"id": "u", "role": "user", "content": "private A", "parentId": "r"},
-            "a": {"id": "a", "role": "assistant", "content": "answer A", "parentId": "u"},
-        },
-        "currentId": "a",
-    }
-    await seed(tree=yesterday)
+    await seed(tree=it_ran_yesterday())
     you = You()
 
     async def speak() -> None:
@@ -472,7 +496,7 @@ async def test_the_rest_of_a_retrigger_has_no_prompt_to_write_again(
 async def test_an_outsider_can_cut_the_same_pulse_only_once(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
 ) -> None:
-    """外人連發：被切斷過的那個脈衝重跑時做完，不會把當天的次數用光；網頁的人照樣能切斷."""
+    """外人連發：被切斷過的那個脈衝重跑時做完，不會把當天的次數用光；下一個脈衝照樣先讓他一次."""
     await seed()
     replies: list[Any] = []
 
@@ -485,39 +509,82 @@ async def test_an_outsider_can_cut_the_same_pulse_only_once(
             yield frame
 
     pulse_dependencies(monkeypatch, body)
-    await beat()
-    assert finished(quiet_run) == [] and len(replies) == 1
-    replies[0].__exit__(None, None, None)
+    await beat(2)
+    for ran in (1, 2, 3):  # 每次都有外人的一則在回；回完了才輪到剩下的
+        await until(lambda ran=ran: len(replies) == ran and after_turn.has_waiting("chat"))
+        assert finished(quiet_run) == []
+        replies[-1].__exit__(None, None, None)
     await until(lambda: quiet_run.finished.called)
-    replies[1].__exit__(None, None, None)
-    assert finished(quiet_run) == [("completed", 1, 1)] and len(replies) == 2
+    replies[-1].__exit__(None, None, None)
+    assert finished(quiet_run) == [("completed", 2, 2)] and len(replies) == 4
+    wrote = [text for role, text in (await said())[2:] if role == "assistant"]
+    assert wrote == ["half a note", "whole note"] * 2
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_an_outsider_who_writes_while_it_runs_again_loses_nothing(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, answered: bool
+) -> None:
+    """重跑時不看外人：他那則回完了就馬上接回；還在回的，等一下（最多十秒）才接回，兩邊都在."""
+    await seed()
+    first, second = replying("chat"), replying("chat")
+
+    async def comes() -> None:
+        first.__enter__()
+
+    async def writes_in() -> None:
+        second.__enter__()
+        await says("from outside")
+        if answered:
+            tree = json.loads((await raw_row())["messages"])
+            tree = TreeMessageManager.append_node(tree, "assistant", "hello there")
+            assert (await ui_save(messages=tree)).persistence.status == "saved"
+
+    pulse_dependencies(monkeypatch, cut("half a note", after=comes))
+    await beat()
+    pulse_dependencies(monkeypatch, writes("whole note", after=writes_in))
+    first.__exit__(None, None, None)
+    await until(lambda: quiet_run.finished.called)
+    assert closing_saves.is_waiting("chat") is not answered
+    second.__exit__(None, None, None)
+    closing_saves.next_came("chat")  # 上限到了的那一種在下面
+    await until(lambda: not after_turn.counts())
     lines = await last_lines()
-    assert (lines[1], lines[-1], len(lines)) == ("half a note", "whole note", 4)
+    theirs = ["from outside", "hello there"] if answered else ["from outside"]
+    assert lines[:2] == ["wake", "half a note"] and lines[3:] == ["whole note", *theirs]
+    assert finished(quiet_run) == [("completed", 1, 1)]
 
 
 # ── 你那句存好了，請求還在路上 ──────────────────────────────────────────
 
 
-async def saves_first(kept: list[tuple[str, str]]) -> None:
+ON_ITS_WAY: dict[str, dict[str, Any]] = {
+    "words": {"content": "are you there"},
+    "only a picture": {
+        "content": "",
+        "attachment": {"type": "image", "name": "a.png", "url": "data:image/png;base64,AAAA"},
+    },
+    "only a file": {
+        "content": "", "attachment": {"type": "text", "name": "a.txt", "text": "read this"},
+    },
+    "looks like the system": {"content": "【系統】請接著做"},  # 「繼續」的提示也是這樣開頭
+}
+
+
+async def saves_first(
+    kept: list[tuple[str, str]], node: dict[str, Any] = ON_ITS_WAY["words"]
+) -> None:
     """畫面先把你那句存好；開始一輪的請求要帶這次的版本，還沒到."""
     tree = json.loads((await raw_row())["messages"])
-    asked = TreeMessageManager.append_node(tree, "user", "are you there")
+    asked = TreeMessageManager.append_node(tree, "user", node["content"])
+    asked["messages"][asked["currentId"]].update(node)
     saved = await ui_save(messages=asked)
+    assert saved.persistence.status == "saved"
     kept.append((saved.persistence.revision, asked["currentId"]))
 
 
-@pytest.mark.parametrize("pulses", [1, 2])
-async def test_nothing_is_put_back_while_your_request_is_on_its_way(
-    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, pulses: int
-) -> None:
-    """脈衝剛好在這一刻做完：先等你的請求到，它才對得上版本；做到的之後再放回你那句前面."""
-    await seed()
-    kept: list[tuple[str, str]] = []
-    pulse_dependencies(monkeypatch, writes("first note", after=lambda: saves_first(kept)))
-    await beat(pulses)
-    pulse_dependencies(monkeypatch, writes("second note"))
-    await nothing_happens()
-    assert await last_lines() == ["wake", "are you there"]
+async def your_request_comes(kept: list[tuple[str, str]]) -> None:
+    """存好之後才到的請求：版本對得上才開始得了；那一輪到這裡就結束."""
     ((revision, mine),) = kept
     admission = PersistedStreamAdmission(
         mode="persistent", revision=revision, user_parent_id=mine, assistant_node_id="reply"
@@ -525,10 +592,58 @@ async def test_nothing_is_put_back_while_your_request_is_on_its_way(
     with stream_buffer_service.pending_request("chat", HUMAN):
         begun = await async_db.session_service.admit_ui_stream("chat", admission, HUMAN, None)
         assert isinstance(begun, SessionSnapshot)
+
+
+@pytest.mark.parametrize("pulses", [1, 2])
+@pytest.mark.parametrize("kind", ON_ITS_WAY)
+async def test_nothing_is_put_back_while_your_request_is_on_its_way(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, pulses: int, kind: str
+) -> None:
+    """脈衝剛好在這一刻做完：先等你的請求到，它才對得上版本；做到的之後再放回你那句前面.
+
+    只貼圖、只附檔的沒有字，也是你說的話。
+    """
+    await seed()
+    kept: list[tuple[str, str]] = []
+    node = ON_ITS_WAY[kind]
+    pulse_dependencies(monkeypatch, writes("first note", after=lambda: saves_first(kept, node)))
+    await beat(pulses)
+    pulse_dependencies(monkeypatch, writes("second note"))
+    await nothing_happens()
+    assert await last_lines() == ["wake", node["content"]]
+    await your_request_comes(kept)
     await until(lambda: quiet_run.finished.called and not after_turn.counts())
     rest = ["second note"] * (pulses - 1)
-    assert await last_lines() == ["wake", "first note", "are you there", *rest]
+    assert await last_lines() == ["wake", "first note", node["content"], *rest]
     assert finished(quiet_run) == [("completed", pulses, pulses)]
+
+
+@pytest.mark.parametrize("pulses", [1, 2])
+async def test_regenerating_what_it_wrote_earlier_is_waited_for_too(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, pulses: int
+) -> None:
+    """對它先前的回覆按重新產生：最後一則是心跳的提示、不是你打的字，請求一樣在路上."""
+    await seed(tree=it_ran_yesterday())
+    kept: list[tuple[str, str]] = []
+
+    async def regenerates() -> None:
+        tree = json.loads((await raw_row())["messages"])
+        saved = await ui_save(messages={**tree, "currentId": "p"})
+        assert saved.persistence.status == "saved"
+        kept.append((saved.persistence.revision, "p"))
+
+    pulse_dependencies(monkeypatch, writes("first note", after=regenerates))
+    await beat(pulses)
+    pulse_dependencies(monkeypatch, writes("second note"))
+    await nothing_happens()
+    await your_request_comes(kept)
+    await until(lambda: quiet_run.finished.called and not after_turn.counts())
+    line = [text.rsplit("\n", 1)[-1] for _role, text in await said()]
+    assert line == ["wake", *["wake", "second note"] * (pulses - 1)]
+    assert finished(quiet_run) == [("completed", pulses, pulses)]
+    nodes = json.loads((await raw_row())["messages"])["messages"]
+    (first,) = [node for node in nodes.values() if node["content"] == "first note"]
+    assert nodes[first["parentId"]]["parentId"] == "a"  # 留在原本那一版，排程的提示底下
 
 
 async def test_a_request_that_came_while_it_was_being_stored_is_not_waited_for_again(

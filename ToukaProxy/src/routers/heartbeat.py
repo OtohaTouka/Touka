@@ -721,11 +721,12 @@ async def _execute_single_pulse(
             # CAS 失敗也可能是綁定在串流期間改變，先保留精確的歸屬拒絕；
             # 對話不在了（刪掉、又建了別的）、它接在後面的那一則被刪掉的也分開。
             now = await session_service.read_execution_snapshot(final_session_id, identity)
-            if now.session is None or not before <= now.session["messages"]["messages"].keys():
+            above = tree_history["messages"][tree_history["currentId"]].get("parentId")
+            if now.session is None or above not in now.session["messages"]["messages"]:
                 raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
-            line = TreeMessageManager.get_linear_path(now.session["messages"])
-            if line and user_intent.said_in(line[-1]) and not person_waiting(ctx):
-                # 他那句存好了、請求還在路上：等它先到，現在改對話會讓它對不上版本
+            last = TreeMessageManager.get_linear_path(now.session["messages"])[-1:]
+            if {n["id"] for n in last if n["role"] == "user"} - {above} and not person_waiting(ctx):
+                # 他那則存好了（可能只有附件）、請求還在路上：等它先到，現在改對話會讓它對不上版本
                 closing_saves.expect_next(final_session_id)
             raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
         revision = result.revision
@@ -735,7 +736,6 @@ async def _execute_single_pulse(
 
     # 0.1 角色結構檢查 (修正 Claude 400 Error)
     linear_before = TreeMessageManager.get_linear_path(tree_history)
-    before = {node.get("id") for node in linear_before[-1:]}  # 接在哪一則後面；空的對話沒有
     # 他改了更早的訊息或重新產生時，排程的提示留在原本那一版：在現在這一版再寫一次（ADR-0388）
     unseen = bool(init_prompt) and not any(
         str(node["content"]).endswith(init_prompt)
