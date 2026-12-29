@@ -1535,6 +1535,29 @@ class TestFindingIt:
         assert f"message_ref={_ref(early)}" in rest
         assert rest.count("message_ref=") == (1 if listed else 2)
 
+    @pytest.mark.parametrize(
+        ("asked", "wanted"), [({"date_start": "2026-05-14"}, "a1"), ({"role": "user"}, "u1")]
+    )
+    async def test_looking_again_keeps_the_dates_and_who_said_it(
+        self, conversation_db: ConversationDB, asked: dict[str, Any], wanted: str
+    ) -> None:
+        """列在上面的那一段要再看一次：日期以外的、不是他說的，照樣不列."""
+        step = {"id": "c", "tool": "read", "status": "success", "result": "walrus"}
+        file = {"type": "text", "name": "plan.txt", "text": "walrus"}
+        first = _node("u1", None, "看", attachment=file)
+        reply = _node("a1", "u1", "好", steps=[step])
+        old, now = _node("u2", "a1", "舊版 walrus"), _node("u3", "a1", "現在")
+        for one in (reply, old, now):
+            one["timestamp"] = DAY + 86_400_000
+        session = {"id": "chat", "title": "標題", "messages": [_export_node(old)]}
+        _archive(A, [{**session, "agent_id": A.agent_id, "exported_at": DAY}], "moved.json")
+        await conversation_db.ui("chat", "", messages=_tree(first, reply, old, now))
+        shown = await search(query="walrus", **asked)
+        success(shown, 1)
+        rest = _further(shown)
+        assert rest.count("message_ref=") == 1
+        assert f"message_ref={_ref(first if wanted == 'u1' else reply)}" in rest
+
     async def test_an_older_version_is_found_behind_many_newer_steps(
         self, conversation_db: ConversationDB
     ) -> None:
