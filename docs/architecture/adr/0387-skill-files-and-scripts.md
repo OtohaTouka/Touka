@@ -1,6 +1,6 @@
 # ADR-0387：技能帶的檔找得到、開了就能用；要不要核准照舊
 
-- 狀態：🟡 部分實作（三個 PR 共用這一份。第一個：告訴靈魂附檔的位置與清單、當輪就給說明；第二個改了做法，見 [ADR-0388](0388-read-skill-files-without-approval.md)；第三個見 ADR-0074 文末的修訂）
+- 狀態：✅ 已實作（三個 PR 共用這一份。第一個：告訴靈魂附檔的位置與清單、當輪就給說明；第二個改了做法，見 [ADR-0388](0388-read-skill-files-without-approval.md)；第三個見 ADR-0074 文末的修訂）
 - 日期：2026-12-29
 - 決策者：維護者（核准第三批計畫的技能部分：技能資料夾留在原本的位置，底線不搬、不放寬；審過的技能跑腳本不用每次按，另外開一個例外）
 - 相關：[ADR-0386](0386-programs-for-souls-commands.md)（靈魂的指令有哪些程式；同一輪的判斷共用）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊，說法要對上實際）、[ADR-0363](0363-soul-basic-tools.md)（每一輪重新建立的狀態）、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)（技能目錄），決策都不變；[ADR-0332](0332-dedicated-project-space.md)（專用空間的專案只在執行器跑）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（同一輪工具清單不變，已補記）
