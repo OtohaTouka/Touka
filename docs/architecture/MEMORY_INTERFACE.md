@@ -102,7 +102,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
   - 金鑰：比到之後先遮、遮過還有那串字才算，所以拿被遮掉的來查，和沒有這串字一樣；不要改成「有對到但不給看」。
   - 權限：對話經 `searchable`；完整紀錄先比到、再找它屬於的那一則，找不到就不算（ADR-0382 決定 16）。
   - 時限：完整紀錄 `conversation_beside.SEARCH_MS`＝5,000 毫秒，舊對話庫的附註 `ARCHIVE_MS`＝3,000 毫秒。到了就停，已經找到的照列，寫「只找到某天以後的」與怎麼加 `date_end`；`find` 沒做成回 None，寫「這次沒有找成，不代表沒有」，文字的結果照給。
-  - 文字與旁邊都是 0 則時拆開找（`legacy_vault._parts`、`_closest`）：英文數字一串一個、其他兩字一組，最多 `MAX_WORDS`＝40 個、只有一個時不找，列對到最多的 `MOST_CLOSE`＝5 則，寫明不是整句。
+  - 文字與旁邊都是 0 則時拆開找（`legacy_vault._taken_apart`、`_closest`）：英文數字一串一個、其他兩字一組，最多 `MAX_WORDS`＝40 個、只有一個時不找，列對到最多的 `MOST_CLOSE`＝5 則，寫明不是整句。
 - **讀取與錯誤**：Memory 只經資源協定委派啟動時綁好的 SessionService；缺庫在連線前判定，成功回空頁。UI 用普通連線、SELECT 與普通讀取交易，搜尋不初始化／migration，legacy 沿 mode=ro；這是正常 runtime，沒有物理零寫入承諾。不合格 UI 身分、歸屬／家矛盾或無痕回 `permission_denied`；未綁 reader、缺表／marker 欄、壞 DB／JSON／目前鏈或讀取失敗回固定 `internal_error`，不帶原始例外或路徑；任一來源失敗不回部分結果。
 
 ## 記憶庫結構版本與升級（記憶系統第一批段 2，ADR-0256）

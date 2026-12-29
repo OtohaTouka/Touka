@@ -127,7 +127,7 @@ async def search_conversations(
         further = await beside.find(identity, query, role, start_ms, end_ms, source, near)
         also = _format_beside(further, query)
         nowhere = not total and further is not None and not further.hits
-        if nowhere and (words := _parts(query)):
+        if nowhere and (words := _taken_apart(query)):
             every = parameters | {"query": "", "offset": 0, "limit": SQLITE_MAX_INTEGER}
             said = await _pages(identity, manager, source, None, every, attached=False)
             also += _format_close(await asyncio.to_thread(_closest, said, words))
@@ -178,7 +178,7 @@ async def _pages(
     return pages
 
 
-def _parts(query: str) -> list[str]:
+def _taken_apart(query: str) -> list[str]:
     """拆開來找用的詞：英文與數字一串一個，其他兩個字一組；只有一個的就是整句，不用再找."""
     words = [
         part
