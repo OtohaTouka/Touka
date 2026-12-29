@@ -49,7 +49,7 @@ class SubagentSlots:
     """全系統的名額（同一個事件迴圈內使用，不需要鎖）."""
 
     def __init__(self) -> None:
-        self._tickets: list[_Ticket] = []  # 在跑的與排隊的，照先來後到
+        self._tickets: dict[_Ticket, None] = {}  # 在跑的與排隊的，照先來後到
 
     @contextlib.asynccontextmanager
     async def hold(
@@ -65,7 +65,7 @@ class SubagentSlots:
         ``NotStartedInTimeError``。
         """
         ticket = _Ticket(key)
-        self._tickets.append(ticket)
+        self._tickets[ticket] = None
         try:
             self._call_next()
             give_up_ms = None if wait_at_most is None else get_monotonic_ms() + wait_at_most * 1000
@@ -80,7 +80,7 @@ class SubagentSlots:
                     await asyncio.wait_for(ticket.called.wait(), STOP_CHECK_SECONDS)
             yield
         finally:
-            self._tickets.remove(ticket)
+            del self._tickets[ticket]
             self._call_next()
 
     def _call_next(self) -> None:

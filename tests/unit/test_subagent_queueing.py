@@ -139,7 +139,7 @@ async def test_every_route_and_source_waits_for_a_slot(
     children.release()
     (result,) = await asyncio.wait_for(task, GUARD_S)
     assert result["status"] == "DONE"
-    assert subagent_registry.running() == [] and subagent_slots._tickets == []
+    assert subagent_registry.running() == [] and not subagent_slots._tickets
 
 
 async def test_ten_dispatched_at_once_run_eight_and_queue_two(children: Children) -> None:

@@ -247,7 +247,7 @@ async def test_every_way_out_gives_the_slot_back(ending: str) -> None:
     assert crowd.order[-1] == ("next" if ending == "cancelled_in_queue" else "x")
     assert crowd.running["a"] == 8
     await crowd.everyone_leaves()
-    assert crowd.slots._tickets == []
+    assert not crowd.slots._tickets
 
 
 async def test_a_ticket_that_was_admitted_but_never_woke_up_is_returned() -> None:
@@ -272,7 +272,7 @@ async def test_a_ticket_that_was_admitted_but_never_woke_up_is_returned() -> Non
     for holder in holders[1:]:
         await holder.__aexit__(None, None, None)
     await settle()
-    assert slots._tickets == []
+    assert not slots._tickets
 
 
 async def test_a_random_crowd_never_goes_over_the_limits_and_never_gets_stuck() -> None:
@@ -290,5 +290,5 @@ async def test_a_random_crowd_never_goes_over_the_limits_and_never_gets_stuck() 
     await crowd.everyone_leaves()
     assert crowd.most == MAX_SUBAGENTS_IN_SYSTEM
     assert crowd.most_in_one <= MAX_SUBAGENTS_PER_CONVERSATION
-    assert crowd.slots._tickets == []
+    assert not crowd.slots._tickets
     assert len(crowd.order) >= 45

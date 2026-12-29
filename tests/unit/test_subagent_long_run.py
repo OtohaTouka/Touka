@@ -271,7 +271,7 @@ async def test_the_waiting_step_is_kept_when_touka_restarts(
     (step,) = json.loads(row["node_fields"])["steps"]
     assert step["tool"] == "dispatch_subagent" and step["status"] == "running"
     await shut_down()
-    assert subagent_slots._tickets == [] and subagent_registry.running() == []
+    assert not subagent_slots._tickets and subagent_registry.running() == []
     restart(monkeypatch)
     await turn_checkpoints.merge_interrupted_turns()
     node = (await tree())["messages"]["assistant"]
@@ -302,7 +302,7 @@ async def test_a_queued_child_of_a_turn_over_its_cap_sends_nothing(
         await others.aclose()
         await over(live)
     assert upstream.sent == []
-    assert subagent_slots._tickets == []
+    assert not subagent_slots._tickets
     stored = (await tree())["messages"]["assistant"]["steps"][0]
     assert "派它的那一輪花費到了上限" in json.dumps(stored, ensure_ascii=False)
 
