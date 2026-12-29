@@ -4786,7 +4786,7 @@ export interface paths {
          * Awaken Agent
          * @description 接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
          *
-         *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0388）。Service token 由
+         *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
          *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
          */
         post: operations["awaken_agent_v1_heartbeat_awaken_post"];
@@ -4898,7 +4898,7 @@ export interface paths {
          * Awaken Agent
          * @description 接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
          *
-         *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0388）。Service token 由
+         *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
          *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
          */
         post: operations["awaken_agent_heartbeat_awaken_post"];

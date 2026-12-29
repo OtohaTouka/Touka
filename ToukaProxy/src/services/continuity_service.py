@@ -93,7 +93,7 @@ _MINUTE_PRECISION = 16
 _MISSION_REF_CHARS = 8
 
 HEARTBEAT_LINE = "- Run type: autonomous heartbeat; no human is present in this run."
-# 心跳不帶聊天的技能（ADR-0323）；這次帶了專案的換一句，ctx 的鍵由心跳寫（ADR-0388）。靈魂另有
+# 心跳不帶聊天的技能（ADR-0323）；這次帶了專案的換一句，ctx 的鍵由心跳寫（ADR-0393）。靈魂另有
 # 人格與前情，不是靈魂的只有列出的工具
 HEARTBEAT_PROJECT = "heartbeat_project"
 _HEARTBEAT_SCOPE = (

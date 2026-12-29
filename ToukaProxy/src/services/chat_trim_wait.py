@@ -77,7 +77,7 @@ class ClosingSaveWaits:
     def hold_for_screen(self, session_id: str, requester: AgentIdentity) -> None:
         """由畫面自己存的那一輪（失敗、沒有文字、被 hook 擋下）：有心跳在排時才替它等畫面存好.
 
-        沒有剪裁在等它（ADR-0388）；在那一輪算結束之前叫。
+        沒有剪裁在等它（ADR-0393）；在那一輪算結束之前叫。
         """
         if not after_turn.has_waiting(session_id):
             return

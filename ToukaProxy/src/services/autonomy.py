@@ -409,7 +409,7 @@ class AutonomyService:
             self._save_logs(identity, agent_logs)
 
     def mark_pulse_done(self, identity: AgentIdentity, run_key: str, done: int) -> None:
-        """這次心跳做完第 ``done`` 個脈衝：重新觸發據此跑剩下的（ADR-0388）；標記不在就不寫."""
+        """這次心跳做完第 ``done`` 個脈衝：重新觸發據此跑剩下的（ADR-0393）；標記不在就不寫."""
         with _autonomy_lock:
             agent_logs = self._load_logs(identity)
             runs = agent_logs.get("heartbeat_in_flight")

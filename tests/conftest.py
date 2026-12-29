@@ -739,7 +739,7 @@ def setup_test_environment(global_test_sandbox):
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()
-    after_turn.reload_all()  # 忙時延後的心跳（ADR-0388）
+    after_turn.reload_all()  # 忙時延後的心跳（ADR-0393）
     closing_saves._waiting.clear()  # 留著的話，同名的對話在下一個測試裡會一直算在忙
     running_commands.reload_all()  # 叫停的紀錄與「還原中」（ADR-0363）
     command_notices.reset_for_test()  # 背景指令結束的通知（ADR-0365）

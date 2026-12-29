@@ -297,7 +297,7 @@ def _busy(monkeypatch: pytest.MonkeyPatch, *answers: bool) -> None:
 
 
 async def test_a_busy_conversation_ends_the_run_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """中途忙起來：剩下的在等，還不記結束（同一次只收第一筆）；不跑了才記，記得做了幾個（ADR-0388）."""
+    """中途忙起來：剩下的在等，還不記結束（同一次只收第一筆）；不跑了才記，記得做了幾個（ADR-0393）."""
     ran: list[Any] = []
 
     async def pulse(_sid: str, _identity: Any, _model: Any, ctx: Any, *_a: Any, **_k: Any) -> int:

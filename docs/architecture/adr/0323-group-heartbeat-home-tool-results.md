@@ -2,7 +2,7 @@
 
 - 狀態：✅ 已實作（PR 1 群聊、PR 2 心跳、PR 3 家與子代理、PR 4 工具資訊與網頁以外的路，2026-11-19）
 - Amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：心跳遇到這段對話有一輪正在跑時略過（原因 `busy`），不寫進對話、不扣配額。
-- Amended by [ADR-0388](0388-heartbeat-waits-its-turn.md)：決定 8 的心跳會帶這段對話綁的專案（說明，符合條件時加專案自己的 `AGENTS.md`），那一行跟著改；沒帶時一字不動。上一條的略過改成等那一輪收尾再跑。
+- Amended by [ADR-0393](0393-heartbeat-waits-its-turn.md)：決定 8 的心跳會帶這段對話綁的專案（說明，符合條件時加專案自己的 `AGENTS.md`），那一行跟著改；沒帶時一字不動。上一條的略過改成等那一輪收尾再跑。
 - 2026-12-23 補記（決定 17）：讀檔的結果給畫面也有上限；搜尋來源沒有回應時說清楚。相關：[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md) 2026-12-23 修訂。
 - 日期：2026-11-19
 - 決策者：維護者（一頁計畫第 2.1 版，總覽板第 90 項回「甲：照第 2.1 版做」；工具結果上限 4 萬字、子代理結果檔可偽造移出這批，是計畫裡寫明的「我自己定的兩件」）
@@ -68,7 +68,7 @@
 
 - 靈魂的心跳多一行「Heartbeat runs do not load chat skills or the conversation's project context; only your persona, prelude and the listed tools.」。
 - 不是靈魂的代理人（例如 DebugAgent）跑心跳時，以前完全沒有 `<continuity>`（ADR-0267 只給靈魂），不知道沒人在場、第幾個脈衝。改成精簡版：現在時間、沒人在場、第幾個脈衝與被誰叫醒、「…; only the listed tools.」；不讀活動紀錄、看板與家（那些是靈魂的）。
-- 這批只寫明沒帶；真的帶技能與專案會改行為、多花 token，不在這批。專案由 [ADR-0388](0388-heartbeat-waits-its-turn.md) 補上，聊天的技能照舊不帶。
+- 這批只寫明沒帶；真的帶技能與專案會改行為、多花 token，不在這批。專案由 [ADR-0393](0393-heartbeat-waits-its-turn.md) 補上，聊天的技能照舊不帶。
 
 ### 9. 每個脈衝有自己的請求編號
 

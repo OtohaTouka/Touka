@@ -327,7 +327,7 @@ class HeartbeatRetriggerRequest(BaseModel):
 
     agent_id: AgentIdentity  # Identity SSOT
     session_id: str
-    pulse_count: int | None = None  # 沒帶就跑上次剩下的（ADR-0388）
+    pulse_count: int | None = None  # 沒帶就跑上次剩下的（ADR-0393）
 
 
 def _resolve_pulse_model(identity: AgentIdentity, model_override: str | None) -> str:
@@ -362,7 +362,7 @@ def _autonomy_limit(identity: AgentIdentity) -> Literal["quota", "budget"] | Non
 
 @dataclass
 class _Run:
-    """一次心跳做到哪：中途讓人先時，剩下的帶著它接著數（ADR-0388）."""
+    """一次心跳做到哪：中途讓人先時，剩下的帶著它接著數（ADR-0393）."""
 
     key: str
     total: int
@@ -480,7 +480,7 @@ def _wait_for_the_rest(
     session_id: str, identity: AgentIdentity, model_override: str | None, ctx: PipelineContext,
     pulse_slots: int | None, run: _Run, since: int,
 ) -> None:
-    """剩下的脈衝排到那一輪收尾之後；不跑了才記這次心跳的結束（ADR-0388）."""
+    """剩下的脈衝排到那一輪收尾之後；不跑了才記這次心跳的結束（ADR-0393）."""
 
     def dropped(reason: HeartbeatSkip | None) -> None:
         _finish_run(
@@ -632,7 +632,7 @@ async def _add_project(
     request: OpenAIChatRequest, ctx: PipelineContext, session: dict[str, Any],
     identity: AgentIdentity,
 ) -> None:
-    """專案說明與規則接在 system 後面（ADR-0388）；讀不到就不帶、心跳照跑。每個脈衝重讀一次."""
+    """專案說明與規則接在 system 後面（ADR-0393）；讀不到就不帶、心跳照跑。每個脈衝重讀一次."""
     ctx["project_rules_allowed"] = False
     ctx[PROJECT_RULES_KEY] = None
     ctx[PROJECT_ELSEWHERE] = False
@@ -1042,7 +1042,7 @@ async def awaken_agent(
 ) -> dict:
     """接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
 
-    對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0388）。Service token 由
+    對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
     """
     client_host = request.client.host if request.client else "unknown"
@@ -1058,7 +1058,7 @@ async def awaken_agent(
 
 @dataclass(frozen=True)
 class _Waited:
-    """忙時延後、現在輪到的那一次：原本什麼時候、當時的代數與序號、佔著的對話（ADR-0388）."""
+    """忙時延後、現在輪到的那一次：原本什麼時候、當時的代數與序號、佔著的對話（ADR-0393）."""
 
     asked_at: float
     since: int
@@ -1133,7 +1133,7 @@ async def _home_for_waking(identity: AgentIdentity) -> str:
 async def _session_for_waking(
     req: HeartbeatAwakenRequest, identity: AgentIdentity, *, may_create: bool
 ) -> str:
-    """這次在哪段對話跑：家、心跳頻道或指定的；延後的那次不把刪掉的對話建回來（ADR-0388）."""
+    """這次在哪段對話跑：家、心跳頻道或指定的；延後的那次不把刪掉的對話建回來（ADR-0393）."""
     if _wants_home(req):
         return await _home_for_waking(identity)
     title = f"Pulse: {identity.agent_id}"
@@ -1176,7 +1176,7 @@ def _wait_for_the_turn(
     session_id: str,
     waited: tuple[float, int, int],
 ) -> dict:
-    """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0388）."""
+    """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0393）."""
     asked_at, since, mark = waited
 
     def dropped(reason: HeartbeatSkip | None) -> None:
@@ -1274,7 +1274,7 @@ async def _awaken_checked(
     # 探針照舊先寫再回、不檢查（ADR-0250 A3 的大腦檢查原本也排在探針之後）。
     if not is_probe:
         _refuse_unrunnable(identity, req.model_override, since, final_session_id)
-        # 從這裡到佔住之間沒有 await：兩個同時到的不會都開跑（ADR-0388）
+        # 從這裡到佔住之間沒有 await：兩個同時到的不會都開跑（ADR-0393）
         if waited is not None:
             after_turn.release(waited.claim)
         if home_handover.conversation_busy(identity, final_session_id, incognito=False):

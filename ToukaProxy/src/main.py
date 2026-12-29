@@ -624,7 +624,7 @@ async def _lifespan_runtime(
     # 啟動 Bot 服務 (排程引擎已遷移至外部 ToukaHeartbeat)
     resources.bot_cleanup_required = True
     sns_gateway.context = app.state.context
-    after_turn.bind(partial(conversation_busy, incognito=False))  # 忙時延後的心跳（ADR-0388）
+    after_turn.bind(partial(conversation_busy, incognito=False))  # 忙時延後的心跳（ADR-0393）
     await bot_service.start_bots()
 
     # ADR-0109：proxy 內自動備份排程器（每小時檢查；預設停用，

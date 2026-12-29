@@ -10,7 +10,7 @@ import { addHttpHook, clickChatInList, enableHooks, expectNoSaveNotice, loginInB
 
 // 心跳到的時候這段對話有一輪在跑：什麼都不寫，那一輪收尾之後自己跑；人那一則的步驟還在。
 // 那一輪被 hook 擋下時，先等畫面把那一則從對話拿掉再跑。
-// 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0388）。
+// 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0393）。
 
 const PROMPT = "實際驗證：排到這一輪之後的心跳";
 

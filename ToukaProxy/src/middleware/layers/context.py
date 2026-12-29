@@ -42,7 +42,7 @@ COMMANDS_START_HERE = (
     "refused because of its isolation checks, it is refused outright (no approval card, never "
     "run another way); tell the user the reason."
 )
-# 沒人在場的一輪（心跳）不能在專案裡跑指令，換成這句（ADR-0388）
+# 沒人在場的一輪（心跳）不能在專案裡跑指令，換成這句（ADR-0393）
 NOBODY_PRESENT_HERE = (
     "\nNobody is present in this run, so commands cannot run in this project; the file tools "
     'still work with scope "project".'
@@ -91,7 +91,7 @@ async def _project_context(project_id: str, ctx: PipelineContext) -> str:
 async def project_block(project_id: str, ctx: PipelineContext) -> str:
     """包好的專案說明與專案自己的 AGENTS.md，接在 system 後面用；都沒有回空字串.
 
-    能不能看由呼叫端先核對：聊天端點看請求的人（ADR-0304），心跳看對話主人（ADR-0388）。
+    能不能看由呼叫端先核對：聊天端點看請求的人（ADR-0304），心跳看對話主人（ADR-0393）。
     """
     # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
     described = await _project_context(project_id, ctx)

@@ -11325,7 +11325,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0388）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
         "operationId": "awaken_agent_v1_heartbeat_awaken_post",
         "requestBody": {
           "content": {
@@ -11612,7 +11612,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0388）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。",
         "operationId": "awaken_agent_heartbeat_awaken_post",
         "requestBody": {
           "content": {
