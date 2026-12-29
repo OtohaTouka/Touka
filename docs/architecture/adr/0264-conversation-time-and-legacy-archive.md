@@ -81,7 +81,7 @@
 - 舊對話庫會變大，主要是圖片。先不設上限，看 log 的數字再說。記憶診斷裡的舊對話庫大小也會跟著變大。
 - 工具步驟照存檔原樣存：存檔裡遮過的還是遮過的，存檔裡沒遮的也一樣留下。以前剪掉就沒了，現在會留在舊對話庫；刪掉對話、重置靈魂照舊不刪舊對話庫。
 - 舊匯入檔的節點同時有 `timestamp` 與 `createdAt` 時只留 `timestamp`（寫入時的既有規則；產品自己不寫 `createdAt`）。
-- 插話的字存下來了，但查對話找不到（內容沒變，見第 3 點）。
+- 〔2026-12-29 起另外列得出來，[ADR-0277](0277-chat-conversation-search.md)〕插話的字存下來了，但查對話找不到（內容沒變，見第 3 點）。
 
 驗證：`test_sliding_window_service.py`（存進去再拿出來一欄不少、剪兩次、庫裡已有文字相同的同一則時不動它、改過內容、撞名欄位、大圖、不能轉 JSON 的值、log）、`test_home_handover.py`（換家的記號）、`test_legacy_archive.py`（切分端點）、`test_conversations_read_message.py`（存文字和存整則，靈魂讀到的逐字相同）、`test_gdpr_export.py`、`useSessionActions.persistence.test.tsx`；實際驗證 `hooks-lifecycle.spec.ts`「剪裁（聊天）：剪掉的整則存進舊對話庫」。
 
