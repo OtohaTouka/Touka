@@ -45,6 +45,13 @@ const running = new Map<string, AbortController>();
 let queue: string[] = [];
 let listening = false;
 
+/** 載入事件會比真的畫出來早，畫的時候才停住的也要留著記號：第二個畫格才算畫好。背景的分頁沒有畫格。 */
+function drawnNow(path: string): void {
+  const done = () => removeLocalStorageItem(drawing(path));
+  if (document.hidden) done();
+  else requestAnimationFrame(() => requestAnimationFrame(done));
+}
+
 function put(path: string, picture?: SignedPicture): void {
   const { [path]: _before, ...rest } = usePictures.getState();
   const next: Record<string, SignedPicture> = picture ? { ...rest, [path]: picture } : rest;
@@ -176,7 +183,7 @@ export function useSignedPicture(path: string, { enabled, recheck = false }: { e
       ask(path);
     },
     loaded: ({ naturalWidth: width, naturalHeight: height }: HTMLImageElement) => {
-      removeLocalStorageItem(drawing(path));
+      drawnNow(path);
       if (picture && width && height) put(path, { ...picture, size: { width, height } });
     },
     broken: () => {

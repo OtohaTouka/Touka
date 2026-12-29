@@ -52,6 +52,10 @@ function deferred<T>() {
 /** 瀏覽器解出來的圖。 */
 const drawn = (width: number, height: number) => Object.defineProperties(
   document.createElement('img'), { naturalWidth: { value: width }, naturalHeight: { value: height } }) as HTMLImageElement;
+/** 過了幾個畫格：載入事件之後第二個畫格才算真的畫出來。 */
+const frames = (count: number) => act(async () => {
+  for (let i = 0; i < count; i += 1) await new Promise((r) => { requestAnimationFrame(r); });
+});
 const settle = () => act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
 
 beforeEach(() => {
@@ -61,7 +65,7 @@ beforeEach(() => {
     answer(new URL(path, 'http://synthetic'), init));
   signIn('u1'); // 換了一次身分：上一個測試的快取清掉
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('useSignedPicture', () => {
   it('帶登入抓、不進瀏覽器快取，變成 data: 網址與檔案時間', async () => {
@@ -360,6 +364,7 @@ describe('useSignedPicture', () => {
     act(() => third.result.current.retry());
     await waitFor(() => expect(third.result.current.picture?.url).toBeDefined());
     act(() => third.result.current.loaded(drawn(150, 150)));
+    await frames(3);
     await stopHalfway(third);
     const fourth = show('/v1/p?path=heavy.svg');
     await waitFor(() => expect(fourth.result.current.picture?.url).toBeDefined());
@@ -379,11 +384,36 @@ describe('useSignedPicture', () => {
     await waitFor(() => expect(second.result.current.picture?.url).toBeDefined());
   });
 
+  it('載入事件先到、真的畫的時候才停住：記號還在，下次先不畫', async () => {
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const first = show('/v1/p?path=late.svg');
+    await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
+    const held: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((fn) => held.push(fn));
+    act(() => first.result.current.loaded(drawn(150, 150)));
+    expect(window.localStorage.length).toBe(1);
+    act(() => held.splice(0).forEach((fn) => fn(0))); // 第一個畫格是畫之前叫的
+    expect(window.localStorage.length).toBe(1);
+    act(() => held.splice(0).forEach((fn) => fn(16)));
+    expect(window.localStorage.length).toBe(0);
+  });
+
+  it('分頁在背景沒有畫格：載入好就拿掉記號，別的分頁才不會誤以為停住', async () => {
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const first = show('/v1/p?path=back.svg');
+    await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    act(() => first.result.current.loaded(drawn(150, 150)));
+    expect(window.localStorage.length).toBe(0);
+  });
+
   it('畫好以後問過、沒有換過的向量圖：畫面上不會再畫，也就不再記', async () => {
     answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
     const first = show('/v1/p?path=c.svg');
     await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
     act(() => first.result.current.loaded(drawn(150, 150)));
+    await frames(3);
     answer = () => new Response(null, { status: 204 });
     act(() => signalWorkEnded());
     await waitFor(() => expect(asked()).toHaveLength(2));
