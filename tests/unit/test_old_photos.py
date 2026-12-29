@@ -98,7 +98,7 @@ def _archive(db: ConversationDB, node: dict[str, Any], **marks: Any) -> None:
 
 
 def _hand_over(messages: dict[str, Any], *, before_the_mark: bool = False) -> None:
-    """換家時整段存的複本（真的那一步）；``before_the_mark``：0.1.7 以前存的沒有記號."""
+    """換家時整段存的複本（真的那一步）；``before_the_mark``：0.1.7 或更早存的沒有記號."""
     copies = [home_handover._export_node(node) for node in messages["messages"].values()]
     for copy in copies if before_the_mark else ():
         del copy["archived_whole"]
@@ -329,7 +329,7 @@ class TestWhichPhotos:
     async def test_a_former_home_that_he_deleted(
         self, conversation_db, here, before_the_mark: bool
     ) -> None:
-        """換家時整段存過一份複本，0.1.7 以前存的沒有記號：對話刪掉，照片也不能再給.
+        """換家時整段存過一份複本，0.1.7 或更早存的沒有記號：對話刪掉，照片也不能再給.
 
         他另外匯入過別的檔也一樣：看的是這一段是不是他匯入的，不是有沒有匯入過.
         """
@@ -347,6 +347,19 @@ class TestWhichPhotos:
             refused = await _look(CAT, box, here, source=source)
             denied(refused, "validation_error")
             assert "is gone" in refused and not box.items
+
+    async def test_importing_the_same_talk_first_does_not_keep_its_photos(
+        self, conversation_db, here
+    ) -> None:
+        """同一段先匯入過、再用現在的版本換家：複本有記號，不會被當成他自己匯入的."""
+        _import(conversation_db, {"id": "chat", "title": "舊檔", "messages": [CAT]})
+        await conversation_db.ui("chat", "", messages=_tree(CAT))
+        _hand_over(_tree(CAT))
+        assert await _seen(CAT, here, source="legacy") == [PNG]
+        await _delete("chat")
+        box = ToolImages(visible=True)
+        denied(await _look(CAT, box, here, source="legacy"), "validation_error")
+        assert not box.items
 
     @pytest.mark.parametrize("before_the_mark", [True, False], ids=["0.1.7", "now"])
     async def test_one_message_he_deleted_from_a_former_home(
