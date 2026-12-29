@@ -361,15 +361,19 @@ def _neutralized(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def annotate_history(
-    messages: list[dict[str, Any]], *, level: RecordLevel = RECORD_DETAILED
+    messages: list[dict[str, Any]],
+    *,
+    level: RecordLevel = RECORD_DETAILED,
+    tool_records: bool = True,
 ) -> list[dict[str, Any]]:
     """組送出的歷史，不改傳入的節點.
 
     每則換掉假標記；助理那則依視窗加紀錄（``level`` 是最多到哪一種），再加插話標註與
-    停止／出錯記號.
+    停止／出錯記號。``tool_records=False``（群聊自己的歷史）不加紀錄，其他照做.
     """
     out = []
-    for node, window in zip(messages, record_levels(messages), strict=True):
+    windows = record_levels(messages) if tool_records else [None] * len(messages)
+    for node, window in zip(messages, windows, strict=True):
         effective = RECORD_BRIEF if RECORD_BRIEF in (window, level) else RECORD_DETAILED
         record = render_tool_record(
             node.get("steps"), effective,
