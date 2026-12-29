@@ -16,8 +16,6 @@ export function projectPictureApi(projectId: string, path: string): string {
 }
 
 /** 哪些檔名當成圖片；看不看得懂由後端看內容決定。 */
-export const PICTURE_SUFFIX = String.raw`\.(?:png|jpe?g|webp|gif|svg)`;
-const PICTURE_NAME = new RegExp(`${PICTURE_SUFFIX}$`, "i");
-export const isShownPicture = (name: string) => PICTURE_NAME.test(name);
+export const isShownPicture = (name: string) => /\.(?:png|jpe?g|webp|gif|svg)$/i.test(name);
 
 export const pictureName = (path: string) => path.slice(path.lastIndexOf("/") + 1);

@@ -5,7 +5,7 @@
 - 決策者：維護者（2026-12-29 核准「Touka 要做得到 Claude Code 的工作」第三批的計畫，這是其中的 P1）
 - 相關：[ADR-0351](0351-avatar-source-from-a-project.md)（讀專案的圖）、[ADR-0363](0363-soul-basic-tools.md)（`@檔案` 讀一個文字檔）、[ADR-0378](0378-project-folder-on-the-users-computer.md)（資料夾在使用者電腦上）、[ADR-0293](0293-agent-folders-no-follow.md)（不跟隨連結）
 - 修訂：[ADR-0294](0294-no-auto-load-external-resources.md)（決定 2：有專案的對話裡，相對路徑是專案的檔案）
-- 影響範圍：ToukaProxy `services/project_images.py`、`routers/project_files.py`、`middleware/layers/context.py`、`main.py`（CORS 露出一個標頭）、錯誤碼 `PROJECT_IMAGE_BUSY`；ToukaChat 新 `hooks/useSignedPicture.ts`、`lib/projectPictures.ts`、`lib/markdown/spacedPictures.ts`、`lib/providers/ProjectPicturesScope.tsx`、`components/markdown/ProjectPicture.tsx`、`components/ui/PictureDialog.tsx`，改 `lib/markdownImagePolicy.ts`、`components/markdown/SafeMarkdown.tsx`、`components/chat/MessageItem.tsx`、`components/projects/ProjectSidebarView.tsx`、`lib/export-utils.ts`、`hooks/useProjects.ts`（下載專案改用共用的存檔）、`hooks/useAvatarSync.ts`、`app/page.tsx`、翻譯
+- 影響範圍：ToukaProxy `services/project_images.py`、`routers/project_files.py`、`middleware/layers/context.py`、`main.py`（CORS 露出一個標頭）、錯誤碼 `PROJECT_IMAGE_BUSY`；ToukaChat 新 `hooks/useSignedPicture.ts`、`lib/projectPictures.ts`、`lib/providers/ProjectPicturesScope.tsx`、`components/markdown/ProjectPicture.tsx`、`components/ui/PictureDialog.tsx`，改 `lib/markdownImagePolicy.ts`、`components/markdown/SafeMarkdown.tsx`、`components/chat/MessageItem.tsx`、`components/projects/ProjectSidebarView.tsx`、`lib/export-utils.ts`、`hooks/useProjects.ts`（下載專案改用共用的存檔）、`hooks/useAvatarSync.ts`、`app/page.tsx`、翻譯
 
 ## 背景
 
@@ -26,7 +26,7 @@
    - 看過的留在這個分頁的記憶體，合計最多約 64 MB，超過就丟最久沒看的；還在畫面上的不丟。
    - 有工作結束、打開放大畫面、按「再試一次」時才問有沒有換過。那時不在畫面上的圖，捲回來時再問。
    - 明確被拒就把圖拿掉；連不上時留著已經顯示的。登出、換帳號、換後端時全部清掉，還在畫面上的重抓。
-8. **回覆裡怎麼寫**：Markdown 圖片，路徑相對於專案資料夾。有協定、以 `/` 開頭、含反斜線或控制字元的都不是專案的路徑，照 ADR-0294 判斷，所以外部網址照舊不載入。跑出專案的路徑不送請求，直接說「路徑不在這個專案裡」。檔名有空白又沒有用 `<>` 包住時補成圖片；有協定的、程式碼裡的不碰。
+8. **回覆裡怎麼寫**：Markdown 圖片，路徑相對於專案資料夾。有協定、以 `/` 開頭、含反斜線或控制字元的都不是專案的路徑，照 ADR-0294 判斷，所以外部網址照舊不載入。跑出專案的路徑不送請求，直接說「路徑不在這個專案裡」。檔名有空白時要用 `<>` 包住。
 9. **每一種看不到都用文字說**，不是破圖：找不到、太大、不是看得懂的圖、不能顯示、沒有權限、資料夾在電腦上、讀不到、打不開、上次沒畫完。後面帶著靈魂寫的說明與路徑，找得回來的有「再試一次」。
    - 不是專案路徑的圖（例如寫成完整路徑）和沒有專案的對話，載入失敗時不說檔案壞了：前者說路徑要從專案資料夾寫起，後者說這段對話沒有專案。
 10. **放大畫面整頁只有一個**（`PictureDialog`），由 `ProjectPicturesScope` 放：回覆捲出畫面被卸載時不會跟著關。可以看原尺寸、存檔；關掉後焦點回到原來那張圖。
@@ -46,6 +46,7 @@
 - 圖裡畫了什麼不檢查：截圖拍到的內容看得到，和下載專案一樣。
 - 資料夾在使用者電腦上的專案、沒有專案的對話都看不到專案的圖。
 - 最後一則回覆比畫面高時，打開對話停在那一則的開頭（原本就這樣，和圖片無關）。
+- 檔名有空白又沒有用 `<>` 包住時，Markdown 不當成圖片，畫面上是那一行原本的字。
 - 只在 Chromium 實際跑過；Safari、Firefox 沒有測。
 
 ## 退回舊版
@@ -55,5 +56,5 @@
 ## 驗證
 
 - `tests/unit/test_project_picture_security.py`、`test_project_place_security.py`、`test_project_space_commands_security.py`。
-- ToukaChat：`useSignedPicture.test.ts`、`ProjectPicture.test.tsx`、`ProjectPicturesScope.test.tsx`、`spacedPictures.test.tsx`、`ProjectSidebarView.pictures.test.tsx`、`markdownImagePolicy.security.test.ts`。
+- ToukaChat：`useSignedPicture.test.ts`、`ProjectPicture.test.tsx`、`ProjectPicturesScope.test.tsx`、`ProjectSidebarView.pictures.test.tsx`、`markdownImagePolicy.security.test.ts`。
 - 實際驗證：`e2e-real/project-pictures.spec.ts`。

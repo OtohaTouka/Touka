@@ -6,13 +6,11 @@ import remarkGfm from "remark-gfm";
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
 import { getActiveProxyUrl } from "@/lib/connections";
-import { spacedPictures } from "@/lib/markdown/spacedPictures";
 import { decideMarkdownImage, decodedAddress } from "@/lib/markdownImagePolicy";
 import { useProjectPictures } from "@/lib/projectPictures";
 import { PictureNote, ProjectPicture, WrittenAt } from "./ProjectPicture";
 
 const REMARK_PLUGINS = [remarkGfm];
-const IN_A_PROJECT = [remarkGfm, spacedPictures];
 
 /**
  * 模型輸出的 Markdown 圖片（ADR-0294）：Touka 自己的來源照常顯示、不帶 Referer；
@@ -71,11 +69,10 @@ function MarkdownImage({ src, alt, title }: React.ComponentPropsWithoutRef<"img"
 export function SafeMarkdown({ children, components, writtenAt }: {
   children: string; components?: Components; writtenAt?: number;
 }) {
-  const inProject = useProjectPictures() !== null;
   const merged = React.useMemo<Components>(() => ({ ...components, img: MarkdownImage }), [components]);
   return (
     <WrittenAt.Provider value={writtenAt}>
-      <ReactMarkdown remarkPlugins={inProject ? IN_A_PROJECT : REMARK_PLUGINS} components={merged}>
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={merged}>
         {children}
       </ReactMarkdown>
     </WrittenAt.Provider>
