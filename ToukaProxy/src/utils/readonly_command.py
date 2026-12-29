@@ -1,4 +1,4 @@
-r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專案裡的東西（純函式，禁令 18）.
+r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專案或開著的技能附的檔（純函式，禁令 18）.
 
 在執行器裡、有人在場的那一輪，這種指令在 Auto 不送審查員（``models/safety.py``）；YOLO 的串接裡
 ``|`` 後面能用的程式也看這裡（ADR-0379）。判斷寧可誤判成「不算」：不算的照舊交給審查員或跳卡，
@@ -15,7 +15,8 @@ r"""只看不改的指令（ADR-0371，C1）：整條指令每一句都只讀專
    ``-name``、``-c``）不用；跟著連結走、會執行程式、會寫檔或永遠不結束的旗標都不在名單裡。
 5. 沒加引號的 ``*``、``?`` 只有幾個程式可以有，展開後也不能以 ``-`` 開頭（第一個字元是普通字元，
    或前面有 ``--``）；沒加引號的 ``[`` 一律不算。
-6. 路徑不以 ``/`` 開頭、沒有 ``..`` 這一段、沒有磁碟代號；``cd`` 只收一個相對路徑。
+6. 路徑不以 ``/`` 開頭、沒有 ``..`` 這一段、沒有磁碟代號；``cd`` 只收一個相對路徑。例外只有這段對話
+   開著的技能的資料夾底下（``_in_skill``，ADR-0388）：哪幾個由伺服器給，沒給就沒有例外。
 7. 底線（F1～F7）看的是原文，這裡再拿 bash 真的會看到的字看一次：去掉引號、接上 ``cd`` 過的資料夾、
    拆開黏在短旗標上的值（``_touches_floor``；總字數有上限）。讀內容的程式碰到隱藏檔、私鑰與帳密檔、放金鑰的
    資料夾，或萬用字元展開後可能是這些的也不算（``_needs_review``）；沒給路徑就當作讀現在的資料夾
@@ -58,6 +59,7 @@ READONLY_PROGRAMS: Final[frozenset[str]] = frozenset(
     | {"which", "diff", "file", "sort", "uniq", "cut", "tr", "cd"}
 )
 READONLY_COMMANDS: Final = "readonly_commands"  # 政策 environment 與設定檔的開關鍵
+SKILL_FOLDERS: Final = "skill_folders"  # 政策 environment 的鍵：開著的技能的資料夾（ADR-0388）
 READONLY_COMMAND_REASON: Final = "readonly_command"  # 稽核原因、metadata 鍵、統計碼共用
 
 _RAW_REJECT: Final = frozenset("$`<>(){}\\~#!\n\r")
@@ -72,6 +74,7 @@ _SOURCE_TYPES: Final = SOURCE_KINDS - {"java"}
 # ``cat *.X`` 只收這些：``*.bak``、``*.old`` 可能展開成金鑰的備份
 _GLOB_KINDS: Final = SOURCE_KINDS | {"txt", "log", "csv"}
 _NAMES_ONLY: Final = frozenset({"ls", "du", "stat", "echo", "find", "cd", "pwd"})  # 不讀內容
+_LISTS_NAMES: Final = _NAMES_ONLY - {"echo", "cd", "pwd"}  # 技能資料夾本身只給這幾個看
 _MAX_CDS: Final = 3  # 每個 cd 成不成功都要看，組合數是 2 的次方
 _MAX_FLOOR_CHARS: Final = 40_000  # 再看一次底線時最多交出去幾個字：判斷在事件迴圈裡同步跑
 _ECHO_FLAG_RE: Final = re.compile(r"-[neE]+")  # bash 的 echo 只認這幾個，其他 - 開頭的字照印
@@ -114,10 +117,15 @@ class _Spec:
 
 @dataclass
 class _Reads:
-    """解析一句時記下的：會碰的路徑、有沒有用 -e／-f 給樣式（這時第一個位置參數是檔案）."""
+    """解析一句時記下的：會碰的路徑、有沒有用 -e／-f 給樣式（這時第一個位置參數是檔案）.
+
+    ``folders`` 是開著的技能的資料夾（一段一段），``lists`` 是這個程式只列名稱。
+    """
 
     paths: list[ShellWord] = field(default_factory=list)
     explicit: bool = False
+    folders: list[list[str]] = field(default_factory=list)
+    lists: bool = False
 
 
 def _set(text: str) -> frozenset[str]:
@@ -265,12 +273,16 @@ _FIND_NUMBERS: Final = _set("-maxdepth -mindepth -size -mtime")
 _FIND_PATHS: Final = _set("-newer")
 
 
-def is_readonly_command(command: str) -> bool:
-    """整條指令每一句都只看不改（見模組說明）；拆不了或有任何疑問都回 False."""
+def is_readonly_command(command: str, skill_folders: object = ()) -> bool:
+    """整條指令每一句都只看不改（見模組說明）；拆不了或有任何疑問都回 False.
+
+    ``skill_folders``：伺服器給的 ``SKILL_FOLDERS``；沒給或看不懂時只有專案裡的檔算。
+    """
     # 長度先看：動態 shell 的比對對很長的指令是平方時間
     if not _raw_ok(command) or dynamic_shell_kind(command) is not None:
         return False
-    parsed = [(words, _statement_reads(words)) for words in shell_words(command) or []]
+    folders = _folder_parts(skill_folders)
+    parsed = [(words, _statement_reads(words, folders)) for words in shell_words(command) or []]
     if len(parsed) > MAX_READONLY_STATEMENTS:
         return False
     checked = [(words, paths) for words, paths in parsed if paths is not None]
@@ -292,12 +304,19 @@ def _looks_blank(ch: str) -> bool:
     return ch in _LOOKS_BLANK or (ch != " " and unicodedata.category(ch) == "Zs")
 
 
-def _statement_reads(words: list[ShellWord]) -> list[ShellWord] | None:
+def _folder_parts(folders: object) -> list[list[str]]:
+    """只收 tuple 裡以 ``/`` 開頭、至少兩段的字串；其他的不算，寫錯時照舊送審，不會全部放行."""
+    given = folders if isinstance(folders, tuple) else ()
+    split = [folder.split("/") for folder in given if isinstance(folder, str)]
+    return [parts for parts in split if not parts[0] and len(parts) > 2]
+
+
+def _statement_reads(words: list[ShellWord], folders: list[list[str]]) -> list[ShellWord] | None:
     """這一句會碰的路徑；不是只看不改就回 None."""
     program = words[0]
     if program.globbed or program.bracket or program.text not in READONLY_PROGRAMS:
         return None
-    reads = _Reads()
+    reads = _Reads(folders=folders, lists=program.text in _LISTS_NAMES)
     if program.text == "find":
         return reads.paths if _find_ok(words[1:], reads) else None
     return reads.paths if _args_ok(_SPECS[program.text], words[1:], reads) else None
@@ -452,9 +471,27 @@ def _path_ok(word: ShellWord, reads: _Reads) -> bool:
     """專案裡的相對路徑：不以 / 或 - 開頭、沒有 .. 這一段、沒有磁碟代號、不是空字串；合格就記下."""
     token = word.text
     reads.paths.append(word)
+    if _in_skill(token, reads):
+        return True
     if not token or token.startswith(("/", "-")) or _DRIVE_RE.match(token):
         return False
     return ".." not in token.split("/")
+
+
+def _in_skill(token: str, reads: _Reads) -> bool:
+    """開著的技能的資料夾底下，而且底下沒有點開頭的一段（``..`` 也是）；逐段比、分大小寫.
+
+    那裡有 Touka 自己的設定檔，所以比專案嚴：不分程式與旗標，整個資料夾也只給列名稱的程式。
+    """
+    if not token.startswith("/"):
+        return False
+    parts = ["", *(part for part in token.split("/") if part not in {"", "."})]
+    for folder in reads.folders:
+        if parts[: len(folder)] == folder:
+            inside = parts[len(folder) :]
+            hidden = any(part.startswith(".") for part in inside)
+            return not hidden and (bool(inside) or reads.lists)
+    return False
 
 
 def _find_ok(words: list[ShellWord], reads: _Reads) -> bool:

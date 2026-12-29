@@ -29,10 +29,11 @@ from src.services.prompt_blocks import (
     VOLATILE_SYSTEM_TAGS,
 )
 from src.services.resource_manager import resource_manager
-from src.services.skill_files import TURN_SKILLS_KEY
+from src.services.skill_files import COPY_ONCE, TURN_SKILLS_KEY, open_skill_folders
 from src.services.skill_service import SKILL_DISPATCHER_ID, skill_service
 
 from tests.support.isolation import pinned_snapshot
+from tests.support.links import make_dir_link
 from tests.unit.test_approval_context import _layer_ctx, _perm, _system_of
 from tests.unit.test_isolation_project_level_security import SOUL, _monitor
 
@@ -106,7 +107,7 @@ async def test_in_the_executor_it_says_where_and_how(
         'In every mode the user has to approve a command that uses sed or any ">", and every '
         "command when this turn's commands cannot run isolated."
     ) in said
-    assert f"Running a script from there, or copying a file out, {RUN_OR_COPY}." in said
+    assert f"Running a script from there, or copying files out, {RUN_OR_COPY}." in said
     assert "Do not change anything there." in said
     assert "read-only" not in said  # 由人核准後在 proxy 容器跑的那種不保證
 
@@ -126,6 +127,82 @@ async def test_without_an_executor_no_program_is_promised(
         "change anything there.\n"
     )
     assert not {"cat", "head", "sed", "approve"} & set(before.split())
+
+
+@pytest.mark.usefixtures("skills")
+async def test_it_teaches_to_copy_the_scripts_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """指令和其他測試、真執行器跑的是同一個常數；``/*`` 不帶最上層點開頭的設定檔."""
+    _level(monkeypatch, "executor")
+    said = " ".join(_block(await _round(_layer_ctx(resumable_stream=True))).split())
+    command = COPY_ONCE.format(sid="<id>", folder="<folder>")
+    assert command == "mkdir -p skill-copies/<id> && cp -r <folder>/* skill-copies/<id>/"
+    assert (
+        "In Auto or YOLO mode, if you need to run a skill's scripts, first copy its files into the "
+        f"folder your commands start in, in one command: `{command}` (keep the /*: it leaves "
+        "hidden settings files behind)."
+    ) in said
+    assert "Tell the user that this one approval covers the copy" in said
+    assert "If the copy is already there, use it. Leave skill-copies out of commits." in said
+
+
+# ── 記下告訴過靈魂的位置：讀那裡的檔不送審（ADR-0388）─────────────────────────
+
+
+@pytest.mark.parametrize("level", ["executor", "landlock"])
+async def test_only_the_folders_it_was_told_are_recorded(
+    skills: Path, monkeypatch: pytest.MonkeyPatch, level: str
+) -> None:
+    """沒有附檔的、系統的技能調度員（它的說明列著這個靈魂不能用的技能）都不在裡面."""
+    _level(monkeypatch, level)
+    ctx = _layer_ctx(resumable_stream=True)
+    text = await _round(ctx, active=("plain", "drawing"))
+    assert SKILL_DISPATCHER_ID in ctx[TURN_SKILLS_KEY].in_prompt
+    assert open_skill_folders(ctx) == ((skills / "drawing").as_posix(),)
+    assert str(skills / "drawing") in _block(text)
+
+
+@pytest.mark.usefixtures("skills")
+@pytest.mark.parametrize(
+    ("active", "fields"),
+    [((), {}), (("plain",), {}), (("ghost",), {}), (("drawing",), {PROJECT_ELSEWHERE: True})],
+    ids=["none", "no-files", "missing", "cannot-open-them"],
+)
+async def test_nothing_is_recorded_when_no_place_was_given(
+    monkeypatch: pytest.MonkeyPatch, active: tuple[str, ...], fields: dict[str, Any]
+) -> None:
+    _level(monkeypatch, "executor")
+    ctx = _layer_ctx(resumable_stream=True, **fields)
+    await _round(ctx, active=active)
+    assert ctx[TURN_SKILLS_KEY] is not None
+    assert open_skill_folders(ctx) == ()
+
+
+async def test_a_skill_folder_that_is_a_link_is_not_recorded(
+    skills: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _level(monkeypatch, "executor")
+    make_dir_link(skills / "linked", skills / "drawing")
+    ctx = _layer_ctx(resumable_stream=True)
+    await _round(ctx, active=("linked", "drawing"))
+    assert open_skill_folders(ctx) == ((skills / "drawing").as_posix(),)
+
+
+@pytest.mark.usefixtures("skills")
+async def test_a_failed_look_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _level(monkeypatch, "executor")
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(13, "x")
+
+    monkeypatch.setattr(resource_manager, "list_child_names", broken)
+    ctx = _layer_ctx(resumable_stream=True)
+    await _round(ctx)
+    assert open_skill_folders(ctx) == ()
+
+
+@pytest.mark.parametrize("ctx", [{}, {TURN_SKILLS_KEY: None}, {TURN_SKILLS_KEY: ("x",)}])
+def test_without_a_record_of_the_turn_there_is_nothing(ctx: dict[str, Any]) -> None:
+    assert open_skill_folders(ctx) == ()
 
 
 ELSEWHERE = {PROJECT_ELSEWHERE: True}

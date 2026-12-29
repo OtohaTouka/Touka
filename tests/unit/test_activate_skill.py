@@ -26,6 +26,7 @@ from src.services.skill_files import (
     TURN_SKILLS_KEY,
     TurnSkills,
     forget_given_skills,
+    open_skill_folders,
 )
 from src.services.skill_service import skill_service
 from src.tools import subagent_tools
@@ -304,6 +305,27 @@ async def test_the_same_turn_gets_the_instructions_the_place_and_the_files(skill
     assert await _open_skills() == ["drawing"]
 
 
+async def test_a_skill_opened_in_this_turn_can_be_read_at_once(skills, talk):
+    """告訴靈魂位置的當下就記下來，讀那裡的檔不送審（ADR-0388）；換成摘要之後還算."""
+    ctx = _turn(in_prompt=["two"])
+    for name in ("one", "two", "sys", "mcp"):  # 沒有附檔的、系統技能（``mcp`` 只有隱藏的設定檔）
+        await _open(name, ctx)
+    assert open_skill_folders(ctx) == ()
+    await _open("drawing", ctx)
+    told = ((skills / "drawing").as_posix(),)
+    assert open_skill_folders(ctx) == told
+    forget_given_skills(ctx)
+    assert open_skill_folders(ctx) == told
+    await _open("drawing", ctx)
+    assert open_skill_folders(ctx) == told
+
+
+async def test_when_it_cannot_open_them_no_folder_is_recorded(talk):
+    ctx = _turn(place="nowhere")
+    assert "nothing you have this turn can open them" in await _open("drawing", ctx)
+    assert open_skill_folders(ctx) == ()
+
+
 async def test_a_skill_without_files_brings_only_its_instructions(talk):
     result = await _open("one", _turn())
     assert f"ONE {HOW}" in result
@@ -573,6 +595,18 @@ async def test_a_helper_agent_does_not_touch_its_parents_record(talk, assembled)
         await _layer_request(["execute_command"], child)
     forget_given_skills(child)  # 子代理自己整理成摘要時做的事
     assert HOW not in await _open("one", parent)
+
+
+async def test_a_helper_agent_does_not_get_its_parents_folders(talk):
+    """派出去的那一份是空的；子代理本來就照舊送審，這裡只是不多帶."""
+    parent = _layer_ctx(resumable_stream=True)
+    await _layer_request(["execute_command"], parent)
+    parent[TURN_SKILLS_KEY].place = "executor"
+    await _open("drawing", parent)
+    assert open_skill_folders(parent)
+    child = subagent_tools._derive_context(parent)
+    subagent_tools._mark_subagent_run(child, parent, "goal", subagent_tools._NO_SCOPE)
+    assert open_skill_folders(child) == ()
 
 
 async def test_after_a_summary_it_can_be_read_again(talk):

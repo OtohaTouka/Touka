@@ -11,7 +11,8 @@ ADR-0246 決定 3：終端指令與 dangerous 工具交給審查員，有人在�
 一律不送審、直接拒絕），逐格列在 ``_APPROVED_WIDENING``；KF-4 逐格列在下方 ``_KF4_WIDENING``
 （U2c-5）；第五項 C1（ADR-0371）、第六項 C2（ADR-0375）與第七項 C5（ADR-0379）是執行器裡的
 放寬，列在 ``_READONLY_WIDENING``、``_SHELL_WIDENING`` 與三份終端層的表（第七項在政策層一格都
-不多）；第六項在離開許可期間（ADR-0374 D4c）只多同樣那幾格。IDE 的格子在
+不多）；第六項在離開許可期間（ADR-0374 D4c）只多同樣那幾格。第五項在這段對話開著技能時多讀那個
+技能附的檔（ADR-0388），列在 ``_SKILL_WIDENING`` 與 ``_TERMINAL_SKILL_WIDENING``。IDE 的格子在
 ``ToukaIDE/src/__tests__/authPolicy.test.ts``（U2c-7），本檔只管 Proxy 的決策。
 多出任何一格都算變寬，測試轉紅。
 """
@@ -29,7 +30,9 @@ from src.models.safety import AuthPoliciesConfig
 from src.services.permission_service import permission_service
 from src.utils.dynamic_shell import DYNAMIC_SHELL_REVIEW, YOLO_CHAINS
 from src.utils.presence import AWAY_PERMIT_COMMAND, RELAXABLE_TURN
-from src.utils.readonly_command import READONLY_COMMANDS
+from src.utils.readonly_command import READONLY_COMMANDS, SKILL_FOLDERS
+
+from tests.unit.test_skill_folder_floor_security import MOUNTED
 
 _EXAMPLE = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "config" / "auth_policies.json.example"
@@ -273,9 +276,15 @@ _SHELL_WIDENING = frozenset({("Auto", "ls_redirect", True)})
 
 
 def _relaxed_effect(
-    mode: str, name: str, *, present: bool, switch: bool, key: str = READONLY_COMMANDS
+    mode: str,
+    name: str,
+    *,
+    present: bool,
+    switch: bool,
+    key: str = READONLY_COMMANDS,
+    skills: tuple[str, ...] = (),
 ) -> str:
-    action, resource, tool_action = _READONLY_ACTIONS[name]
+    action, resource, tool_action = {**_READONLY_ACTIONS, **_SKILL_ACTIONS}[name]
     environment: dict[str, object] = {
         "auth_level": mode,
         "isolation": "executor",
@@ -283,6 +292,7 @@ def _relaxed_effect(
         "own_task_list": True,
         RELAXABLE_TURN: present,
         key: switch,
+        SKILL_FOLDERS: skills,
     }
     if tool_action is not None:
         environment["tool_action"] = tool_action
@@ -308,6 +318,50 @@ def _widened_by(key: str) -> dict[tuple[str, str, bool], tuple[str, str]]:
 def test_readonly_switch_widens_exactly_these_cells():
     assert _widened_by(READONLY_COMMANDS).keys() == _READONLY_WIDENING
     assert _relaxed_effect("Auto", "grep_eval", present=True, switch=True) == "HUMAN_ONLY"
+
+
+# ADR-0388（維護者第 372 項）：同一個開關，這段對話開著的技能附的檔也算「只看不改」。只多 Auto
+# 讀那個技能的檔這幾格；跑它的腳本、複製出來、讀整個資料夾與沒開的技能都和沒給一樣。
+_SKILL = f"{MOUNTED[0]}/drawing"
+_SKILL_ACTIONS: dict[str, tuple[str, str, str | None]] = {
+    name: ("terminal_execute", command, None)
+    for name, command in {
+        "skill_read": f"cat {_SKILL}/references/a.md",
+        "skill_list": f"ls -la {_SKILL}",
+        "skill_chain": f"cd {_SKILL}/references && cat a.md",
+        "skill_search_all": f"grep -rn x {_SKILL}",
+        "skill_settings": f"ls {_SKILL}/.mcp.json",
+        "skill_run": f"python {_SKILL}/scripts/b.py",
+        "skill_copy": f"cp -r {_SKILL}/* skill-copies/drawing/",
+        "skill_other": f"cat {MOUNTED[0]}/other/a.md",
+    }.items()
+}
+_SKILL_WIDENING = frozenset(
+    {("Auto", name, True) for name in ("skill_read", "skill_list", "skill_chain")}
+)
+
+
+def test_an_open_skill_widens_exactly_these_cells():
+    def _effect(cell: tuple[str, str, bool], *, switch: bool, skills: tuple[str, ...]) -> str:
+        mode, name, present = cell
+        return _relaxed_effect(mode, name, present=present, switch=switch, skills=skills)
+
+    cells = [
+        (mode, name, present)
+        for mode in ("Manual", "Auto", "YOLO")
+        for name in {**_READONLY_ACTIONS, **_SKILL_ACTIONS}
+        for present in (True, False)
+    ]
+    changed = {
+        cell: (_effect(cell, switch=True, skills=()), _effect(cell, switch=True, skills=(_SKILL,)))
+        for cell in cells
+    }
+    changed = {cell: effects for cell, effects in changed.items() if effects[0] != effects[1]}
+    assert changed == dict.fromkeys(_SKILL_WIDENING, ("REVIEW", "ALLOW"))
+    for cell in cells:  # 開關關著時，給不給技能資料夾都一樣
+        assert _effect(cell, switch=False, skills=(_SKILL,)) == _effect(
+            cell, switch=False, skills=()
+        )
 
 
 def test_dynamic_shell_switch_widens_exactly_these_cells():
@@ -378,6 +432,51 @@ def test_terminal_relaxation_widens_exactly_these_cells(monkeypatch, key, wideni
         != _strategy(mode, command, present=present, switch=False)
     }
     assert changed == widening
+
+
+# ADR-0388：終端那一層一樣只多這幾格；YOLO 讀一個檔本來就直接跑，多的只有整條只看不改的串接。
+_TERMINAL_SKILL_WIDENING = {
+    ("Auto", "skill_read", True): ("REVIEW", "ALLOW"),
+    ("Auto", "skill_list", True): ("REVIEW", "ALLOW"),
+    ("Auto", "skill_chain", True): ("REVIEW", "ALLOW"),
+    ("YOLO", "skill_chain", True): ("CONFIRM", "ALLOW"),
+}
+
+
+@pytest.mark.parametrize("chains", [False, True], ids=["chains-off", "chains-on"])
+def test_an_open_skill_widens_exactly_these_terminal_cells(monkeypatch, chains):
+    """「YOLO 可以把指令串在一起跑」開著關著都一樣：那個判斷不看技能資料夾."""
+    config = AuthPoliciesConfig.model_validate(json.loads(_EXAMPLE.read_text(encoding="utf-8")))
+    monkeypatch.setattr(permission_service, "evaluate_policy", config.evaluate)
+    commands = {
+        **_TERMINAL_COMMANDS,
+        **{name: command for name, (_action, command, _verb) in _SKILL_ACTIONS.items()},
+        "skill_then_run": f"cat {_SKILL}/references/a.md && npm test",
+        "skill_piped": f"npm test | grep -f {_SKILL}/references/a.md",
+    }
+
+    def _strategy(mode: str, command: str, *, present: bool, skills: tuple[str, ...]) -> str:
+        relaxation = {
+            RELAXABLE_TURN: present,
+            READONLY_COMMANDS: True,
+            YOLO_CHAINS: chains,
+            SKILL_FOLDERS: skills,
+        }
+        return permission_service.classify_command(
+            command, _ACTOR, mode, isolation="executor", relaxation=relaxation
+        )
+
+    cells = {
+        (mode, name, present): (
+            _strategy(mode, command, present=present, skills=()),
+            _strategy(mode, command, present=present, skills=(_SKILL,)),
+        )
+        for mode in ("Manual", "Auto", "YOLO")
+        for name, command in commands.items()
+        for present in (True, False)
+    }
+    changed = {cell: effects for cell, effects in cells.items() if effects[0] != effects[1]}
+    assert changed == _TERMINAL_SKILL_WIDENING
 
 
 # D4c（ADR-0374 2026-12-24 修訂，Owner 290 第 5b 題甲）：主人不在、這一條照離開許可時，多出來的只有

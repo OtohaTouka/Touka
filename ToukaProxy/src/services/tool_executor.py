@@ -86,6 +86,7 @@ from src.services.parent_turn import (
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import attach_rules, rules_for_call
 from src.services.review_grants import words_taken_back
+from src.services.skill_files import open_skill_folders
 from src.services.soul_service import soul_service
 from src.services.turn_spend import bind_turn_spend
 from src.tools.builtin import BUILTIN_EXECUTION_BINDINGS, LEGACY_ADVERTISED_SUCCESSORS
@@ -122,7 +123,7 @@ from src.utils.presence import (
     turn_lapsed,
 )
 from src.utils.progress_events import repair_event, review_usage_event
-from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS
+from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS, SKILL_FOLDERS
 from src.utils.review_codes import card_reason, human_only_detail, normalize_review_code
 from src.utils.schema_fields import declared_fields
 from src.utils.secret_text import sanitize_error_text
@@ -1369,6 +1370,7 @@ class ToolExecutor:
                 RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
                 AWAY_PERMIT_COMMAND: isolation.away is not None,  # 這一條照離開許可（ADR-0374）
                 READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+                SKILL_FOLDERS: open_skill_folders(ctx),  # 讀開著的技能附的檔（ADR-0388）
                 DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
                 "own_task_list": await _own_task_list(name, policy_action, args, identity, ctx),
             },

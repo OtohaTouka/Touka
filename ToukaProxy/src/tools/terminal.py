@@ -100,6 +100,7 @@ from src.services.running_commands import (
     RunningCommand,
     running_commands,
 )
+from src.services.skill_files import open_skill_folders
 from src.services.turn_spend import follow_permit, turn_spend
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils import approval_window
@@ -137,7 +138,7 @@ from src.utils.presence import (
     relaxable_turn,
     turn_lapsed,
 )
-from src.utils.readonly_command import READONLY_COMMANDS
+from src.utils.readonly_command import READONLY_COMMANDS, SKILL_FOLDERS
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
 
@@ -154,13 +155,13 @@ def _classify_command_strategy(
     identity: AgentIdentity,
     auth_level: str = "Manual",
     isolation: IsolationLevel | None = None,
-    relaxation: Mapping[str, bool] | None = None,
+    relaxation: Mapping[str, object] | None = None,
 ) -> str:
     """終端指令政策（SSOT：``permission_service.classify_command``，含 C5 升級）。
 
     ``isolation`` 是這次執行取回的 grant 層級；沒給才退回代理人層級（全域預設）。
-    ``relaxation`` 是這裡當下算的放寬值（ADR-0371）：這一輪、照不照離開許可（ADR-0374）與
-    兩個開關（ADR-0375）。
+    ``relaxation`` 是這裡當下算的放寬值（ADR-0371）：這一輪、照不照離開許可（ADR-0374）、
+    各自的開關（ADR-0375、0379）與開著的技能的資料夾（ADR-0388）。
     """
     return permission_service.classify_command(
         command, identity, auth_level, isolation=isolation, relaxation=relaxation
@@ -1333,6 +1334,7 @@ async def execute_command(
             RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
             AWAY_PERMIT_COMMAND: covered,  # 照「現在這一張」審過的才算（ADR-0374）
             READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+            SKILL_FOLDERS: open_skill_folders(ctx),  # 讀開著的技能附的檔（ADR-0388）
             DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
             YOLO_CHAINS: autonomy_service.relaxations().yolo_chains,
         },

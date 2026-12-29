@@ -17,7 +17,7 @@ import pytest
 from memory_server.utils import no_follow
 from src.services import resource_manager as resource_manager_module
 from src.services.resource_manager import resource_manager
-from src.services.skill_files import files_block
+from src.services.skill_files import COPY_ONCE, TurnSkills, files_block
 from src.services.skill_service import SkillFiles, skill_service
 
 from tests.support.links import make_dir_link
@@ -75,7 +75,7 @@ def _files(sid: str = "demo") -> SkillFiles:
 
 
 async def _said(sid: str = "demo", place: str = "executor") -> str:
-    return await files_block([sid], place)
+    return await files_block([sid], TurnSkills(place, (sid,)))
 
 
 # ── 列什麼 ─────────────────────────────────────────────────────────────────────
@@ -247,6 +247,7 @@ async def test_a_file_name_cannot_speak_for_the_system(
     assert listed.names == ("references/good.md",)
     assert listed.more == len(HOSTILE)
     text = await _said(place=place)
+    text = text.replace(COPY_ONCE.format(sid="<id>", folder="<folder>"), "")  # 教的指令自己有 <>
     assert text.count("<") == text.count(">") - text.count('">"') == 2  # 只有自己的一對標籤
     for name in HOSTILE:
         assert name not in text
