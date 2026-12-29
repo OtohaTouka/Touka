@@ -2,7 +2,7 @@
 
 - 狀態：✅ 已實作（PR 1：子代理的結果，2026-11-16；PR 2：子代理跟著停止、等結果的憑證，2026-11-17；PR 3：上一輪的標記，2026-11-17；PR 4：核准的說法，2026-11-17）。一頁計畫由維護者核准（2026-11-16）。
 - 日期：2026-11-16
-- 被修訂：2026-12-17 結果超過 4000 字時另存全文，多一欄讀取編號（by [ADR-0359](0359-subagent-output-and-steps-visible.md)）；2026-12-16 按停止之後，還沒開始的動作一律不開始（決定 5、11 補充，見文末「修訂（2026-12-16）」）；2026-11-18 決定 6 多列背景派出、最近結束的子代理（by [ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 12 點）；2026-11-18 出錯記號也用到心跳與 SNS（節點加 `generationFailed`，不再存失敗句），並新增 SNS「沒有送到」記號，排在停止／出錯之後（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 7、8）；2026-11-18 系統說明改成畫面上的小提示，子代理不再特別略過日誌行，心跳與 SNS 被停時節點標 `generationStopped`（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 9）；2026-11-19 決定 9 入口被擋多 `no_model`、`quota`、`budget`，模型、配額、花費改在寫初始提示之前檢查（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 2）；2026-11-19 決定 5 綁在這一輪的多了 `await_dispatch_result`，決定 7 背景子代理正常關機時一定交回已取消（by ADR-0323 PR 3）
+- 被修訂：2026-12-29 有人在場派的子代理最長 60 分鐘、排隊等名額、多幾種情形會停（決定 2、5），站內憑證從交回之後起算（決定 7）（by [ADR-0386](0386-subagents-work-longer.md)）；2026-12-17 結果超過 4000 字時另存全文，多一欄讀取編號（by [ADR-0359](0359-subagent-output-and-steps-visible.md)）；2026-12-16 按停止之後，還沒開始的動作一律不開始（決定 5、11 補充，見文末「修訂（2026-12-16）」）；2026-11-18 決定 6 多列背景派出、最近結束的子代理（by [ADR-0319](0319-tool-records-carried-into-next-turn.md) 第 12 點）；2026-11-18 出錯記號也用到心跳與 SNS（節點加 `generationFailed`，不再存失敗句），並新增 SNS「沒有送到」記號，排在停止／出錯之後（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 7、8）；2026-11-18 系統說明改成畫面上的小提示，子代理不再特別略過日誌行，心跳與 SNS 被停時節點標 `generationStopped`（by [ADR-0322](0322-who-said-it-and-which-conversation.md) 決定 9）；2026-11-19 決定 9 入口被擋多 `no_model`、`quota`、`budget`，模型、配額、花費改在寫初始提示之前檢查（by [ADR-0323](0323-group-heartbeat-home-tool-results.md) PR 2）；2026-11-19 決定 5 綁在這一輪的多了 `await_dispatch_result`，決定 7 背景子代理正常關機時一定交回已取消（by ADR-0323 PR 3）
 - 2026-12-24 修訂決定 8：被停止的那則在畫面上寫「這一則停在這裡」（不說是誰停的：被新的一輪取代、Touka 關機時後端一樣回 `cancelled`）；網頁停好了時，沒做完的步驟標成「結果不明」或「沒有執行」（[ADR-0231](0231-session-persistence-outcomes-and-revisions.md) 決定 6）
 - 2026-12-22 由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 修訂：Claude 子代理讀到 context window 上限時是模型失敗（`SubagentModelError("context_too_long")`），不再是寫到一半（`SubagentCutOffError`）
 - 決策者：維護者
@@ -52,7 +52,7 @@
 
 ### 5. 按停止，子代理也會停
 
-- 每個子代理在自己的 task 裡跑，旁邊有停止監看（`_unless_parent_stops`）：主代理那段對話被按停止（`stopped_since_start`，看停止次數有沒有比派出時多）就只取消子代理的 task，丟一般例外 `SubagentCancelledError`。主代理的工具 task 不被取消，照常收到結構化的「已取消」（`status="CANCELLED"`，附已做到的部分），心跳主代理照常以「被中斷」收尾。
+- 每個子代理在自己的 task 裡跑，旁邊有停止監看（`_unless_parent_stops`）：主代理那段對話被按停止（`stopped_since_start`，看停止次數有沒有比派出時多；2026-12-29 起由 `_called_off` 一起看失去存取、刪對話、重置靈魂，ADR-0386）就只取消子代理的 task，丟一般例外 `SubagentCancelledError`。主代理的工具 task 不被取消，照常收到結構化的「已取消」（`status="CANCELLED"`，附已做到的部分），心跳主代理照常以「被中斷」收尾。
 - 停止沒有事件可掛，只有累計次數，所以每 `STOP_CHECK_SECONDS`（0.5 秒）看一次；沒有對話的執行（IDE）不看。
 - 停止以整段對話計：之後在同一段對話按停止，或心跳在家對話跑的時候按停止，也會停掉同一段對話裡較早派出、還在背景跑的子代理（修訂 ADR-0134 後果邊界②「背景子 loop 不隨父請求中斷」）。
 - 子代理沒做完（被停、逾時、模型錯誤、主代理這一輪被收掉）時，在背景呼叫 `terminal.stop_agent_commands`（不卡事件迴圈）停掉它的背景與待審指令、收掉行程（SubagentStop hook 先發，不保證指令已經停完）；它的迴圈被收掉時，還在跑的工具全部一起取消（`subagent_run` 時每個工具都綁在這一輪）。
@@ -69,7 +69,7 @@
 
 ### 7. 等結果的憑證
 
-- `dispatch_subagent` 的憑證登記成站內（`in_process`）：等候逾時不作廢，再等就接著等；拿到結果才移除；超過子代理時限加 30 分鐘寬限（`IN_PROCESS_TOKEN_LIFETIME_SECONDS`，用單調時鐘算，系統時間跳動不影響）才在下次登記或等候時清掉（修訂 ADR-0051 的「等完就移除」）。外部派工的憑證照舊。
+- `dispatch_subagent` 的憑證登記成站內（`in_process`）：等候逾時不作廢，再等就接著等；拿到結果才移除；超過子代理時限加 30 分鐘寬限〔2026-12-29 起：交回之後 30 分鐘；沒交回的 12 小時，ADR-0386〕（`IN_PROCESS_TOKEN_LIFETIME_SECONDS`，用單調時鐘算，系統時間跳動不影響）才在下次登記或等候時清掉（修訂 ADR-0051 的「等完就移除」）。外部派工的憑證照舊。
 - HTTP 回呼（`/v1/internal/dispatch/callback`）拒絕站內憑證，回應和沒登記的一樣：模型看得到這個憑證，不能拿來從外面送假結果。這是配合憑證活得更久的加固，不是修既有弱點（以前憑證只在等候期間有效，本機行程要先拿到它），所以不記進 `SECURITY.md`。
 - `await_dispatch_result` 的說法照新行為改寫（修訂 ADR-0316 PR 2 補記的等候訊息）：逾時寫「之後再等同一個憑證會接著等」；憑證不明寫「拿過結果、太久沒來拿被清掉或 Touka 重啟過，不會再有結果」。
 

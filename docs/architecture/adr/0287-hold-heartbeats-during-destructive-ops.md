@@ -5,6 +5,7 @@
 - 決策者：維護者
 - 修訂 ADR-0262（決策 9「刪除靈魂前檢查記憶」：整段持有破壞性操作鎖、還有心跳在跑就回 409、清完家目錄後再查一次、取消註冊照實回報）。
 - 修訂 ADR-0270（§6「鎖、旗標與並行」：取得順序最前面換成破壞性操作鎖並標記目標；清除旗標也標記目標；刪除靈魂加入互斥）。
+- 被修訂：2026-12-29 刪除、重置靈魂與清除記憶期間，它派的子代理（含排隊中的）也會停，不用另外登記（by [ADR-0386](0386-subagents-work-longer.md)）。
 - 相關：ADR-0104（重置序列化鎖 R7）、ADR-0113（每靈魂重置）、ADR-0142（刪除靈魂步升）、ADR-0207（Proxy 單一行程）、ADR-0267（活動時間軸）、ADR-0092（滑動視窗）、禁令 20、28、57。
 - 影響範圍：ToukaProxy 新 `services/destructive_ops.py`；`services/agent_reset/orchestrator.py`、`services/memory_scrub/__init__.py`、`routers/souls.py`、`routers/heartbeat.py`、`config/errors.json.example`；ToukaChat i18n、`lib/error_codes.ts`（產生檔）；tests 新 `test_heartbeat_blocked_during_destructive_ops.py`，以及 `test_soul_delete_memory_guard.py`、`test_heartbeat_awaken_hardening_security.py`、`test_heartbeat_retrigger.py`、`test_reset_orchestrator.py`、`test_memory_scrub_orchestrator.py`、`test_memory_scrub_endpoint_security.py`、`SoulStudio.crud.test.tsx`；HEARTBEAT_INTERFACE、PROXY_INTERFACE、SSOT_MASTER_MAP、SECURITY。
 
@@ -62,7 +63,7 @@
 - 已知限制：
   - 仍擋不住這段期間你自己在前景聊天、SNS、群聊對這個靈魂的寫入（第 3 題乙案才擋，要改工具層）。刪除靠清家目錄後的再查擋下。
   - 叫停要等正在跑的那一輪模型呼叫回來（`react_core` 每輪呼叫模型前檢查中斷旗標）；重置不等它。旗標被前景訊息清掉時，要等這個脈衝跑完。那一輪在重置的完整性自檢之前寫進來的，報告會顯示「重置後又有新寫入」；自檢之後才寫進來的（例如那一輪存的記憶、對話）不會出現在任何報告裡。結束事件不會在重置開始之後才寫；重置開始時已經在剪裁的，照樣剪完（這段期間刪除會被擋下，回 409）。
-  - 心跳派出的子代理不在登記裡：脈衝結束後子代理繼續跑，刪除與重置看不到它。子代理用自己的身分執行，記憶與活動紀錄不算這個靈魂；但結束時把結果寫進這個靈魂的個人空間（`subagent_results`），刪除之後才寫會把那個資料夾重新建出來。〔已解決（ADR-0324）：結果改存 data 底下的系統暫存，不再寫個人空間。〕候選：把子代理也登記、刪除時一併算（記在 HANDOVER §3）。
+  - 心跳派出的子代理不在登記裡：脈衝結束後子代理繼續跑，刪除與重置看不到它。子代理用自己的身分執行，記憶與活動紀錄不算這個靈魂；但結束時把結果寫進這個靈魂的個人空間（`subagent_results`），刪除之後才寫會把那個資料夾重新建出來。〔已解決（ADR-0324）：結果改存 data 底下的系統暫存，不再寫個人空間。〕候選：把子代理也登記、刪除時一併算（記在 HANDOVER §3）。〔已解決（ADR-0386）：子代理自己看它的靈魂有沒有被動過，約 0.5 秒內停。〕
   - `/awaken` 找或建對話期間開始的重置或刪除：對話（空的）已經建了，初始提示不寫。
   - 被擋下的心跳不剪裁，下一次心跳或聊天回合結束時才剪。
   - 刪除時心跳在跑，建議先暫停這個靈魂的心跳排程，免得重置和刪除之間又跑一次（畫面的錯誤訊息有寫）。

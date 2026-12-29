@@ -5,6 +5,7 @@
 - 修訂（2026-12-03，總覽板第 147 項甲）：綁了專案的子代理寫檔只能寫專案（見文末「再修訂」）。
 - 修訂（2026-12-24，[ADR-0377](0377-soul-is-not-an-administrator.md)）：對話綁的專案是別人的時候，子代理也當成沒有專案、只能看；`NO_PROJECT_NOTE` 的第一句改成「這次沒有可以用的專案」。
 - 補註（2026-11-17）：按停止時已派出的子代理跟著停，「最長還會跑 10 分鐘」的既有限制解除（[ADR-0318](0318-stop-timeout-failure-made-clear.md) 決定 5）。
+- 補註（2026-12-29）：子代理的時限改成有人在場派的 60 分鐘、其他 10 分鐘（[ADR-0386](0386-subagents-work-longer.md)）；決定不變。
 - 日期：2026-11-10
 - 決策者：維護者
 - 相關：[ADR-0134](0134-in-process-subagent-dispatch.md)（子代理派發）、[ADR-0245](0245-model-layer-stage-2a.md)（Subagent 角色）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（只執行列出的工具）、[ADR-0304](0304-identity-safeguards.md)（專案編號不收模型填的值）

@@ -283,12 +283,12 @@ async def _await_dispatch_result(call: MissionCall, kwargs: dict[str, Any]) -> A
     return ActionOutcome(_render_dispatch_result(result))
 
 
-async def _wait_for_result(token: str, timeout: float, ctx: Any) -> dict[str, Any]:  # noqa: ASYNC109
+async def _wait_for_result(token: str, seconds: float, ctx: Any) -> dict[str, Any]:
     """站內憑證一小段一小段等，有人插話就先回來；外部派工的一逾時就作廢，只能整段等."""
     store = get_callback_store()
     if not store.is_in_process(token):
-        return await store.wait_for_result(token, timeout=timeout)
-    until_ms = get_monotonic_ms() + timeout * 1000
+        return await store.wait_for_result(token, timeout=seconds)
+    until_ms = get_monotonic_ms() + seconds * 1000
     while True:
         left = max(0.0, (until_ms - get_monotonic_ms()) / 1000)
         result = await store.wait_for_result(token, timeout=min(left, STOP_CHECK_SECONDS))

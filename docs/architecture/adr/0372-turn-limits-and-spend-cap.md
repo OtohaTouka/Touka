@@ -1,6 +1,6 @@
 # ADR-0372：還在做的一輪沒有 1 小時牆、系統結束寫出原因、一輪的花費上限
 
-- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：照離開許可做事時，花費與工具輪照許可；amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：決定 11 的檢查搬到聊天入口最前面，不只無痕，每個帶對話編號的請求都查）
+- 狀態：✅ 已實作（第二批 B1b；接在 A2〔ADR-0367〕、A4〔ADR-0368〕、B4〔ADR-0369〕之後；amended by [ADR-0373](0373-wait-when-busy-and-write-on.md)：多兩種停下的原因 `turn_provider_busy`、`turn_provider_quota`，`TurnSpend` 多記等了幾秒，截斷先自動接著寫；amended by [ADR-0374](0374-away-permit-and-waiting-list.md)：照離開許可做事時，花費與工具輪照許可；amended by [ADR-0377](0377-soul-is-not-an-administrator.md)：決定 11 的檢查搬到聊天入口最前面，不只無痕，每個帶對話編號的請求都查；amended by [ADR-0386](0386-subagents-work-longer.md)：那一輪已經結束之後才失去存取的，它派的背景子代理也會停）
 - 日期：2026-12-23
 - 決策者：維護者（總覽板第 290 項「全部照建議」核准第二批計畫第 6 版）；細節與兩項追加（決定 8、9）由主代理定案
 - 修訂：[ADR-0081](0081-resumable-stream-cursor-buffer.md)（孤兒保險改成看工作還在不在、保活行不存、位元組上限、終態在存檔後送）；[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)、[ADR-0364](0364-turn-checkpoints.md)（對話在別處被改過而基底還在時再存一次；系統結束改回 saved、插話保留）；[ADR-0248](0248-model-layer-stage-3b.md) D3（一次模型回應最長 1,800 秒）；[ADR-0254](0254-iso-c1-small-fixes-and-execution-gaps.md)（純文字截斷有提示）；[ADR-0146](0146-tool-round-budget.md)（一輪花費上限和工具輪並列，停下時不做最後總結）；[ADR-0244](0244-model-layer-stage-1b.md)（旁路呼叫同時記進這一輪）；[ADR-0319](0319-tool-records-carried-into-next-turn.md)（步驟滿了留最近的、停下的那則先寫最後 6 步）；[ADR-0322](0322-who-said-it-and-which-conversation.md)（小提示滿了時整回合的種類都進得去）；[ADR-0366](0366-presence-lapse.md)（牆已拆，降級看得到效果）；[ADR-0367](0367-continue-interrupted-turn.md)（`endedBy`；心跳停下的那則也能「繼續」，沒有主人的對話看靈魂是誰的）；[ADR-0323](0323-group-heartbeat-home-tool-results.md)（心跳遇到對話忙時略過）；[ADR-0363](0363-soul-basic-tools.md) 第 2 節（失去存取時連正在跑的那一輪也停）
@@ -57,7 +57,7 @@
 - **剛刪除的帳號，舊登入卡最多 1 小時內還能開新的一輪**（既有）：只能叫一般模型、不能存檔，但那一輪沒有「是誰的」，之後停不到，最久 12 小時；1 小時後降級、50 輪與花費上限照樣有效。（2026-12-25 已修：帳號刪掉，登入卡馬上失效，[ADR-0380](0380-sign-in-limits-and-password-work.md)。）
 - 停掉無痕那一輪時，會照對話編號中斷同一段對話裡的其他工作。決定 11 之後，已經存在的別人的對話碰不到；先佔一個還沒建立的編號（心跳頻道的算得出來）仍碰得到。停止鍵本來就有同樣的效果。
 - 單次排程（`once`）剛好遇到對話忙就不會再跑：入口回 202，排程端當成已經跑過。心跳紀錄看得到 `busy`；D1 改成排隊。
-- 12 小時與「失去存取時停」只管有串流緩衝的（網頁、IDE）：心跳、SNS、直接呼叫 API 的串流都不在內。失去存取之前就已經結束的那一輪，它派的背景子代理會跑到自己的時限。群聊只看是誰開的：成員靈魂換了主人不停整輪，那個成員的指令照 ADR-0363 停。
+- 12 小時與「失去存取時停」只管有串流緩衝的（網頁、IDE）：心跳、SNS、直接呼叫 API 的串流都不在內。失去存取之前就已經結束的那一輪，它派的背景子代理會跑到自己的時限（已解除，2026-12-29，ADR-0386：約 0.5 秒內停）。群聊只看是誰開的：成員靈魂換了主人不停整輪，那個成員的指令照 ADR-0363 停。
 - 分頁關著時存下的那則有原因、沒有金額（花費事件只送網頁）。
 - IDE 舊路徑沒有存檔點，也沒有「繼續」。收尾存檔那幾秒別的分頁送出新訊息，照「被取代」處理，那一輪不存。別的分頁按的是「重新產生」時基底還在：舊的那則照存，新回覆也存得進去、並排在同一則問題下，但那個分頁會看到存檔被拒，重新整理就看得到。
 - 網路斷一下，那個分頁會停在「不確定」，要重新整理才接得回來；那一輪仍在跑。既有行為。
