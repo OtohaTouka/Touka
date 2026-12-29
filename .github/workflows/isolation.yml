@@ -174,6 +174,15 @@ jobs:
           else
             echo "no MPTCP on this kernel"
           fi
+      # ADR-0386：執行器檢查沒有外網，所以先在同一個映像、同一個專用空間（volume）裡把 cairosvg 裝好：
+      # 一份逐字照 SVG 技能的安裝說明，一份照 <execution_environment> 教靈魂的 uv 做法（等上架滿 3 天的
+      # 預設開著時，從 PyPI 裝得起來）。只給這個用完就丟的 job 用，不進映像；PyPI 出問題時重跑
+      - name: Install the drawing projects for the executor checks
+        run: |
+          docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci python3 -m venv drawing/.venv
+          docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci /app/workspace/touka-projects/drawing/.venv/bin/python -m pip install "cairosvg>=2.9.1" "pillow>=10.1" numpy scipy
+          docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci uv venv drawing-uv/.venv
+          docker run --rm -v touka-iso-ci_projects:/app/workspace/touka-projects -w /app/workspace/touka-projects ghcr.io/ci/touka-proxy:ci uv pip install --python /app/workspace/touka-projects/drawing-uv/.venv/bin/python cairosvg
       # 4、5. 執行器的真 compose 形狀端到端（每行一個 JSON；iso-client 的 exit code 就是結果）與
       #    proxy 本機的 Landlock（--network none）。$ISO_MPTCP 刻意不加引號：空的時候不產生參數。
       - name: End-to-end against the executor
