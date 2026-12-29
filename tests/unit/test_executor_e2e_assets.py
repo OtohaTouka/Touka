@@ -8,7 +8,8 @@
   （ADR-0332：同一個 volume、同一個位置，位置由設定帶入）；
 - 映像名稱與資料夾可以從外面給（CI 用 ``ghcr.io/ci/touka-proxy:ci``、
   ``$RUNNER_TEMP/compose/data``）；
-- 檢查程式一律經 ``sandboxed.py`` 先開 smoke 沙盒才載入專案程式（ADR-0214、禁令 63）。
+- 檢查程式一律經 ``sandboxed.py`` 先開 smoke 沙盒才載入專案程式（ADR-0214、禁令 63）；
+- 寫好的每一項檢查都有人叫它跑（ADR-0386）。
 """
 
 from __future__ import annotations
@@ -199,6 +200,21 @@ def test_launcher_loads_no_project_code_before_the_sandbox():
 def test_check_modules_refuse_to_run_outside_the_sandbox(module):
     text = (ROOT / Path(*module.split("."))).with_suffix(".py").read_text(encoding="utf-8")
     assert "network_guard.is_installed()" in text
+
+
+def test_every_executor_check_is_run():
+    """寫了 ``check_*`` 卻忘了放進 ``run_checks``，CI 會照樣綠."""
+    tree = ast.parse((DOCKER / "executor_check.py").read_text(encoding="utf-8"))
+    written = {
+        node.name for node in tree.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name.startswith("check_")
+    }
+    used = {
+        node.id for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    }
+    assert "check_drawing" in written
+    assert written <= used, written - used
 
 
 def test_compose_documents_the_ci_parameters():
