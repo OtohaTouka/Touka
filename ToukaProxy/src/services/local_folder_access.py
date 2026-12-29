@@ -250,9 +250,14 @@ async def folders_ready(asker: Asker, names: Collection[str] = ()) -> Mine | Non
     return await ask_again(lambda: folders_for(asker), enough)
 
 
+def network_now(path: str) -> bool | None:
+    """小幫手說這個資料夾裡的程式能不能上網（ADR-0383）；沒說、讀不到是 ``None``."""
+    return next((one.network for one in open_folders() or [] if one.path == path), None)
+
+
 def offline_now(path: str) -> bool:
-    """小幫手確定說這個資料夾裡的程式不能上網（ADR-0383）；沒說、讀不到都不算."""
-    return any(one.path == path and one.network is False for one in open_folders() or [])
+    """小幫手確定說不能上網；沒說、讀不到都不算."""
+    return network_now(path) is False
 
 
 def by_name(folders: Iterable[LocalFolderSeen], name: str) -> LocalFolderSeen | None:

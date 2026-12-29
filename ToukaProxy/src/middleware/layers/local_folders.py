@@ -57,6 +57,13 @@ _WHOSE: Final = {
 }
 
 
+_NETWORK: Final = {
+    True: "the user allows them to reach the internet",
+    False: "they cannot reach the internet: the user has not allowed it",
+    None: "Touka cannot tell right now whether they can reach the internet",
+}
+
+
 def _may(folder: LocalFolderSeen, tools: Collection[str]) -> str:
     """這一輪列得出來的工具在這個資料夾做得到什麼；都不行是空的."""
     if not folder.executable:
@@ -64,8 +71,7 @@ def _may(folder: LocalFolderSeen, tools: Collection[str]) -> str:
         return f"{may} files with {LOCAL_FILES_TOOL}" if LOCAL_FILES_TOOL in tools else ""
     found = []
     if LOCAL_TERMINAL_TOOL in tools:
-        off = ", but the user turned off their internet access" if folder.network is False else ""
-        found.append(f"run programs with {LOCAL_TERMINAL_TOOL}{off}")
+        found.append(f"run programs with {LOCAL_TERMINAL_TOOL} ({_NETWORK[folder.network]})")
     if LOCAL_FILES_TOOL in tools and can_look(folder):
         found.append(f"look at its files (list and read only) with {LOCAL_FILES_TOOL}")
     return "; ".join(found)

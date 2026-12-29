@@ -264,6 +264,47 @@ async def test_the_helper_says_the_folder_is_online_again(
     assert rig.sent[-1] == ("auto_review", "")
 
 
+_COULD = "the user allowed programs in this folder to reach the internet"
+_COULD_NOT = "programs in this folder could not reach the internet: the user had not allowed it"
+
+
+@pytest.mark.parametrize(("on", "said"), [(True, _COULD), (False, _COULD_NOT), (None, None)])
+async def test_the_result_says_whether_it_could_go_online(
+    rig: LocalRig, on: bool | None, said: str | None
+) -> None:
+    """名單不進歷史：寫在結果裡，之後改了設定才對得出前後（第 369 項）；不確定的不說."""
+    if on is not None:
+        _internet(rig, on=on)
+    text = await rig.run(mode="Manual")
+    notes = text.split("The program's output is below.")[0]
+    assert [one for one in (_COULD, _COULD_NOT) if one in notes] == ([said] if said else [])
+
+
+async def test_a_later_look_says_what_it_was_when_it_started(rig: LocalRig) -> None:
+    """跑完之後人才打開上網：那一次的結果照舊說不能."""
+    _internet(rig, on=False)
+    assert _COULD_NOT in await rig.run(mode="Manual")
+    _internet(rig, on=True, revision=2)
+    text = await rig.call({"action": "result", "run": "run-1"})
+    assert _COULD_NOT in text
+    assert _COULD not in text
+
+
+async def test_a_setting_that_changes_while_it_starts_is_not_claimed(rig: LocalRig) -> None:
+    """小幫手已經改了、回報晚一點才到：兩次看到的不一樣，就不說是哪一種."""
+    _internet(rig, on=False)
+
+    def late(job: LocalJob) -> LocalJobResult:
+        _internet(rig, on=True, revision=2)
+        return rig.helper.output_of(rig.helper.program, job.args["start"])
+
+    rig.helper.on["run_output"] = late
+    text = await rig.run(mode="Manual")
+    later = await rig.call({"action": "result", "run": "run-1"})
+    assert "ended with exit code 0" in text
+    assert not any(one in text + later for one in (_COULD, _COULD_NOT))
+
+
 async def test_when_the_reviewer_is_not_sure_the_window_asks(rig: LocalRig, reviewed: Any) -> None:
     reviewed["verdict"] = "escalate"
     text = await rig.run(mode="Auto")
