@@ -350,9 +350,6 @@ _BAD_ENTRIES = {
     "file leaves the skill": (
         {"files": [{"path": "../pkg/SKILL.md", "sha256": _SKILL_MD_SHA}]}, "files[0].path", False,
     ),
-    "absolute file": (
-        {"files": [{"path": "/pkg/SKILL.md", "sha256": _SKILL_MD_SHA}]}, "outside the skill", True,
-    ),
     "no file name": ({"files": [{"path": "", "sha256": _SKILL_MD_SHA}]}, "files[0].path", False),
     "changed content": (
         {"files": [{"path": "SKILL.md", "sha256": "0" * 64}]}, "has a different sha256", True,
@@ -378,6 +375,21 @@ async def test_a_refused_entry_says_why_in_the_log(catalog_files, caplog, case):
     ), caplog.text
     assert bool(client.get.await_count) is downloads
     assert _leftovers() == []
+
+
+async def test_an_absolute_file_path_is_refused(catalog_files, caplog, tmp_path):
+    """要寫去的地方用測試自己的資料夾：這道檢查哪天壞了，也不會寫到別處。"""
+    target = tmp_path / "SKILL.md"
+    catalog_files([_real_entry("cat-absolute", {target.as_posix(): _SKILL_MD})])
+    download = patch(
+        "src.services.skill_service.httpx.AsyncClient",
+        return_value=_mock_client(lambda _url: _SKILL_MD),
+    )
+    with download, pytest.raises(ToukaException) as exc:
+        await skill_service.install_skill_from_catalog("cat-absolute")
+    assert exc.value.code == ErrorCode.VALIDATION_ERROR
+    assert "outside the skill" in caplog.text
+    assert not target.exists()
 
 
 @pytest.mark.parametrize(

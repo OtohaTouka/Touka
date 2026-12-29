@@ -31,9 +31,12 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _stays_put(v: str) -> str:
-    """不能往上走（也不收 ``%``：對方可能會解開）：下載到的要和畫面、記錄寫的同一個版本。"""
-    if "%" in v or ".." in v.split("/"):
-        msg = "must not contain '..' segments or '%'"
+    """不能往上走：下載到的要和畫面、記錄寫的同一個版本。
+
+    ``%`` 與反斜線對方可能會解開或當成斜線，控制字元送不出去，也都不收。
+    """
+    if re.search(r"[%\\\x00-\x1f\x7f]", v) or ".." in v.split("/"):
+        msg = "must not contain '..' segments, '%', backslashes or control characters"
         raise ValueError(msg)
     return v
 

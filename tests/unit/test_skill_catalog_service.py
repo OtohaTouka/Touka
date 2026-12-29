@@ -189,6 +189,7 @@ _OUTSIDE_THE_PIN = [
     {"repo": "owner/name?x"}, {"repo": "https://example.com/owner"}, {"repo": ""},
     {"repo": "owner/."},
     {"base_path": ".."}, {"base_path": "../../../other/name/main"}, {"base_path": "a/%2e%2e/b"},
+    {"base_path": "..\\..\\x"}, {"base_path": "skills\test"}, {"base_path": "a\x00"},
     *({"files": [{"path": path, "sha256": "a" * 64}]} for path in ("../x/SKILL.md", "%2e%2e/x")),
 ]
 
