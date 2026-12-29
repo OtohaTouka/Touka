@@ -116,7 +116,7 @@
 - 順序：身分 → 能不能建 → 當下驗證（打開了本人驗證的帳號；403 `AUTH_STEP_UP_REQUIRED`）→ 拿登記鎖（別人正在清 HOME 時要等，最長 60 秒）再看一次 → 建 → 清 HOME → 寫入。清 HOME 或寫入失敗會收回那個空資料夾。
 - 錯誤：
   - 422 `VALIDATION_ERROR` `reason=new_folder_name`：只收英文字母、數字、`-`、`_`，第一個字是字母或數字，最多 64 字，保留名稱不收（`isolation_policy.is_skill_segment`）；沒帶 `name` 或 `folder` 是一般的 422。
-  - 409 `PROJECT_FOLDER_EXISTS`（1316）：專用空間裡已經有同名的（只差大小寫、連結、檔案都算），沒有動到它。409 `PROJECT_FOLDER_TAKEN`：登記裡還有專案綁著這個名稱，資料夾在不在都一樣。
+  - 409 `PROJECT_FOLDER_EXISTS`（1316）：專用空間裡已經有同名的（只差大小寫、連結、檔案都算），沒有動到它。409 `PROJECT_FOLDER_TAKEN`：資料夾已經不在，但登記裡還有專案綁著這個名稱（原本的專案改到電腦上時帶 `reason=left_for_computer`）；資料夾還在時先回 `PROJECT_FOLDER_EXISTS`。
   - 409 `PROJECT_FOLDER_NOT_CREATED`（1317），`reason`：`switched_off`、`no_space`、`space_not_writable`、`space_full`、`make_failed`。
   - 503 `PROJECT_HOME_NOT_CLEARED`：執行器不可用或清不掉同名舊專案的 HOME，和登記時的原因一樣。
 - `GET /v1/ui/settings/workspace` 多 `new_folder: {available, reason}`：不建東西就看得出來的三種原因（`switched_off`、`no_space`、`space_not_writable`），和按下去會回的是同一段判斷。舊後端沒有這一欄，新前端當成不能建、照舊填路徑。這個端點補上回應模型 `WorkspaceView`。
@@ -124,7 +124,7 @@
 
 ## 工作區設定多一欄專用空間的位置（2026-12-17）
 
-- `GET /v1/ui/settings/workspace` 多 `project_space`：登記專用空間的專案時要寫的位置（工作區根加 `touka-projects`，正斜線）；沒有專用空間、或照工作區根的寫法對不到專用空間時是 null。其他欄位不變，舊前端不用改。
+- `GET /v1/ui/settings/workspace` 多 `project_space`：登記專用空間的專案時要寫的位置（工作區根加 `touka-projects`，正斜線）；沒有專用空間、照工作區根的寫法對不到專用空間，或那個寫法的路上有連結（登記一定被拒）時是 null。其他欄位不變，舊前端不用改。
 
 ## 從網頁下載專用空間的專案（2026-11-25，ADR-0332 PR B）
 
