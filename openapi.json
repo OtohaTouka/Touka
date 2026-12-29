@@ -37992,7 +37992,8 @@
               "none",
               "home",
               "split",
-              "unknown"
+              "unknown",
+              "left_behind"
             ],
             "title": "Kind"
           },
@@ -38028,7 +38029,7 @@
           "kind"
         ],
         "title": "SoulCopyView",
-        "description": "刪除對話之前問的：靈魂那裡有沒有另外留一份；``unknown``＝現在查不出來."
+        "description": "刪除對話之前問的：靈魂那裡有沒有另外留一份.\n\n``home``＝以前是家，每一輪都帶著它的摘要；``split``＝只有搬走的原文；``unknown``＝現在查不出來；\n``left_behind``＝對話已經在別處刪掉了，他的靈魂那份還在。"
       },
       "SoulCreateRequest": {
         "properties": {

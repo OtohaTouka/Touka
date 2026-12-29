@@ -15981,14 +15981,17 @@ export interface components {
         };
         /**
          * SoulCopyView
-         * @description 刪除對話之前問的：靈魂那裡有沒有另外留一份；``unknown``＝現在查不出來.
+         * @description 刪除對話之前問的：靈魂那裡有沒有另外留一份.
+         *
+         *     ``home``＝以前是家，每一輪都帶著它的摘要；``split``＝只有搬走的原文；``unknown``＝現在查不出來；
+         *     ``left_behind``＝對話已經在別處刪掉了，他的靈魂那份還在。
          */
         SoulCopyView: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "none" | "home" | "split" | "unknown";
+            kind: "none" | "home" | "split" | "unknown" | "left_behind";
             /**
              * Messages
              * @default 0

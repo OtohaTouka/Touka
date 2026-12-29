@@ -27,7 +27,7 @@ from memory_server.models.conversation_search import (
 from memory_server.utils.legacy_time import to_epoch_ms
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Collection, Iterable, Iterator
 
     from src.models.identity import AgentIdentity
 
@@ -68,7 +68,7 @@ _SESSION_LINKS = (
     "SELECT id, parent_id, role FROM messages WHERE session_id = ? AND rowid > ? ORDER BY rowid"
 )
 _MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
-# 有沒有新存的：最後一列沒變就是沒變（要刪就整段一起刪，不會只少幾列）
+# 有沒有新存的：最後一列沒變就是沒變。要刪就整段一起刪；刪到一半失敗才會只少前面幾批，再刪一次就好
 _LAST_ROW = "SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = ?"
 # 整段刪掉：分批，每批自己一個交易，中間停一下，別人讀寫不用等整段刪完
 _DROP_MESSAGES = (
@@ -78,6 +78,11 @@ _DROP_MESSAGES = (
 _DROP_SESSIONS = "DELETE FROM sessions WHERE id IN (?, ?)"
 DROP_BATCH = 200
 DROP_PAUSE_SECONDS = 0.02
+# 這段對話從哪裡來：第一次存進來時的檔名、有沒有開頭是這個記號的使用者訊息
+_ORIGINS = (
+    "SELECT (SELECT filename FROM sessions WHERE id = ?), EXISTS (SELECT 1 FROM messages "
+    "WHERE session_id IN (?, ?) AND role = 'user' AND substr(content, 1, length(?)) = ?)"
+)
 # 自動想起要的幾欄：圖片、步驟、思考不讀進來。照原本的型別放在一個 JSON 陣列裡，壞的附註當成沒有
 _TEXT_FIELDS = (
     "interjections", "notices", "generationStopped", "generationFailed", "deliveryFailed",
@@ -503,17 +508,17 @@ class LegacyStore:
         with contextlib.closing(self._read_only()) as conn:
             return conn.execute(_LAST_ROW, (session_id,)).fetchone()[0]
 
-    def source_name(self, session_id: str) -> str | None:
-        """這段對話第一次存進來時的檔名（匯入的是那個檔，剪裁切分的只是標籤）；沒有回 None."""
+    def origins(self, session_id: str, mark: str) -> tuple[str | None, bool]:
+        """（第一次存進來時的檔名, 有沒有開頭是 ``mark`` 的使用者訊息）；剪裁切分的檔名只是標籤."""
         if not self._db_exists():
-            return None
+            return None, False
+        asked = (session_id, session_id, session_id + BRANCHES_SUFFIX, mark, mark)
         with contextlib.closing(self._read_only()) as conn:
-            sql = "SELECT filename FROM sessions WHERE id = ?"
-            row = conn.execute(sql, (session_id,)).fetchone()
-        return row[0] if row else None
+            filename, marked = conn.execute(_ORIGINS, asked).fetchone()
+        return filename, bool(marked)
 
-    def delete_session(self, session_id: str) -> None:
-        """刪掉一整段對話，含沒走的分支；沒有資料庫就不動、不建檔.
+    def drop_session(self, session_id: str) -> Iterator[int]:
+        """刪掉一整段對話，含沒走的分支：一批刪完回報這批幾則，讀到底才算刪完；沒有資料庫就不建檔.
 
         中途失敗往上拋：前面幾批已經刪了，再叫一次會接著刪。``processed_files`` 不動，匯入過的檔
         不會因此又匯一次。
@@ -522,14 +527,15 @@ class LegacyStore:
             return
         both = (session_id, session_id + BRANCHES_SUFFIX)
         with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
-            while True:
+            dropped = DROP_BATCH
+            while dropped == DROP_BATCH:
                 with conn:
                     dropped = conn.execute(_DROP_MESSAGES, (*both, DROP_BATCH)).rowcount
-                if dropped < DROP_BATCH:
-                    break
-                sleep(DROP_PAUSE_SECONDS)
-            with conn:
-                conn.execute(_DROP_SESSIONS, both)
+                    if dropped < DROP_BATCH:  # 最後一批連標題一起：分開刪，中斷後就看不出還有
+                        conn.execute(_DROP_SESSIONS, both)
+                yield dropped
+                if dropped == DROP_BATCH:
+                    sleep(DROP_PAUSE_SECONDS)
 
     def read_texts(self, row_ids: Iterable[str]) -> list[dict[str, Any]]:
         """這幾列的文字與組出文字要的幾欄（``_TEXT_FIELDS``），不含圖片與步驟（自動想起用）.

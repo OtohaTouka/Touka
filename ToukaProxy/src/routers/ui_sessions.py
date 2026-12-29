@@ -975,13 +975,12 @@ async def _deletable(session_id: str, identity: AgentIdentity) -> dict[str, Any]
     return session
 
 
-@router.get("/sessions/{session_id}/soul-copy")
+@router.get("/sessions/{session_id}/soul-copy", response_model=SoulCopyView)
 async def get_soul_copy(
     session_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
 ) -> SoulCopyView:
     """刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。"""
-    session = await _deletable(session_id, identity)
-    return await soul_copies.look(session, identity) if session else SoulCopyView(kind="none")
+    return await soul_copies.look(session_id, await _deletable(session_id, identity), identity)
 
 
 @router.delete("/sessions/{session_id}")
@@ -995,6 +994,9 @@ async def delete_session(
     captured_stream = stream_buffer_service.get_state(session_id)
     session = await _deletable(session_id, identity)
     if session is None:
+        # 別處先刪了對話、靈魂那份還在（或查不出來）：不能說一起刪好了
+        if with_soul_copy and (await soul_copies.look(session_id, None, identity)).kind != "none":
+            raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
         # 沿既有刪除冪等合約；只確認目前不存在，不宣稱先前 DELETE 的提交時點。
         return {"status": "success", "session_id": session_id}
     revision = if_match or ""
@@ -1011,7 +1013,7 @@ async def delete_session(
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
-    await soul_copies.drop_model_copies(session_id)
+    await soul_copies.drop_model_copy(session, identity)
     recall_service.after_change(session_id)
     return {"status": "success", "session_id": session_id}
 

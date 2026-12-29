@@ -1329,11 +1329,12 @@ class SessionService:
         identity: AgentIdentity,
         *,
         erase_copy: Callable[[], Awaitable[None]] | None = None,
+        after_delete: Callable[[aiosqlite.Connection], Awaitable[None]] | None = None,
     ) -> SaveResult:
         """刪除也持同一把鎖；已缺席不能冒充刪除成功，home 保護保持。
 
         ``erase_copy``：刪靈魂那份（``soul_copies``；呼叫端拿著 ``trim_lock``）。確定對話刪得掉才叫
-        它，它丟例外對話就不刪；叫完再檢查一次才刪對話，它當過家的摘要在同一個交易裡失效。
+        它，它丟例外對話就不刪；叫完再檢查一次才刪對話。``after_delete`` 在刪對話的同一個交易裡叫。
         """
         try:
             async with _get_session_lock(session_id):
@@ -1351,8 +1352,8 @@ class SessionService:
                     await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
                     await turn_records_db.forget_session(db, session_id)
                     await home_transitions.forget_session(db, session_id)  # ADR-0306
-                    if erase_copy is not None:
-                        await home_transitions.forget_summaries(db, session_id)
+                    if after_delete is not None:
+                        await after_delete(db)
                     # 保守先撤銷舊 generation；即使 commit outcome unknown 也不可重播旧 token。
                     _persistence_generations[session_id] = (
                         _persistence_generations.get(session_id, 0) + 1
@@ -1363,8 +1364,9 @@ class SessionService:
                         representation="full",
                         revision=_session_revision(session_id, None, identity),
                     )
-        except Exception:
-            logger.exception("Session delete could not be confirmed")
+        except Exception as exc:  # 只記種類：讀壞的對話時，例外的字裡有對話內容
+            name = type(exc).__name__
+            logger.warning("Delete of %s could not be confirmed (%s)", session_id, name)
             return _persistence_unknown()
 
     @staticmethod
