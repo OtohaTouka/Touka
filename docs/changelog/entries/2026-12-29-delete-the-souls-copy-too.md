@@ -33,4 +33,4 @@
 
 另外改正兩處寫錯的字：刪除靈魂時會說搬進舊對話庫的舊對話也一起刪掉；舊對話同步的說明不再說檔案會搬到別的資料夾。
 
-參考：[ADR-0388](../../architecture/adr/0388-delete-the-souls-copy-too.md)
+參考：[ADR-0390](../../architecture/adr/0390-delete-the-souls-copy-too.md)
