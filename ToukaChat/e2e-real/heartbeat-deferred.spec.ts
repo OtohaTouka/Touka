@@ -2,12 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
-import { adminLogin, awakenSoulOf, createProject, createSoul, savedMessages, waitForFinished, type SavedMessage } from "./lib/api";
+import { adminLogin, awakenSoulOf, createProject, createSoul, disableHooks, savedMessages, waitForFinished, type SavedMessage } from "./lib/api";
 import { ENV_SANDBOX_ROOT, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY } from "./lib/constants";
-import { holdModelCall, modelCalls, modelHolding, moveToProjectSpace, releaseModel, resetRecorders } from "./lib/control";
-import { clickChatInList, expectNoSaveNotice, loginInBrowser, sendMessage, shot } from "./lib/ui";
+import { holdModelCall, modelCalls, modelHolding, moveToProjectSpace, receivedFor, releaseModel, resetRecorders } from "./lib/control";
+import { BLOCK_REASON, hookUrl } from "./lib/hook_sink";
+import { addHttpHook, clickChatInList, enableHooks, expectNoSaveNotice, loginInBrowser, openChat, openHooksTab, saveHooks, sendMessage, shot } from "./lib/ui";
 
 // 心跳到的時候這段對話有一輪在跑：什麼都不寫，那一輪收尾之後自己跑；人那一則的步驟還在。
+// 那一輪被 hook 擋下時，先等畫面把那一則從對話拿掉再跑。
 // 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0386）。
 
 const PROMPT = "實際驗證：排到這一輪之後的心跳";
@@ -80,6 +82,41 @@ test("人的一輪還在跑時叫醒：先不寫，那一輪收尾之後自己�
   await expect(page.getByRole("main").getByText(FAKE_TEXT_REPLY, { exact: true }).first()).toBeVisible();
   await expectNoSaveNotice(page);
   await shots(page, info, "after");
+});
+
+test("訊息被 hook 擋下時有心跳在等：畫面先拿掉那一則，心跳才開跑", async ({ page }, info) => {
+  const id = "deferred-blocked";
+  const soul = "DeferBlockedSoul";
+  const marker = "這句被擋下，心跳不該讀到";
+  await createSoul(adminToken, soul);
+  await seedChats(adminToken, [{ id, title: "擋下的那句", agentId: soul, updatedAt: 1 }]);
+  await loginInBrowser(page);
+  await openHooksTab(page);
+  await enableHooks(page);
+  await addHttpHook(page, "UserPromptSubmit", { url: hookUrl("block_prompt_slowly"), name: "e2e-slow-block" });
+  await saveHooks(page);
+  try {
+    await openChat(page);
+    await clickChatInList(page, "擋下的那句");
+    await resetRecorders();
+    await sendMessage(page, marker);
+    await expect.poll(async () => (await receivedFor("UserPromptSubmit")).length).toBe(1);
+    expect(await awakenSoulOf(soul, { sessionId: id, initPrompt: PROMPT })).toMatchObject({ status: "deferred" });
+    await expect(page.getByText(BLOCK_REASON).first()).toBeVisible();
+    await waitForFinished(adminToken, id);
+  } finally {
+    await disableHooks(adminToken);
+  }
+  const saved = line(await savedMessages(adminToken, id));
+  expect(saved.map((message) => message.role)).toEqual(["user", "assistant"]);
+  expect(saved[0].content).toContain(PROMPT);
+  expect(JSON.stringify(await savedMessages(adminToken, id))).not.toContain(marker);
+  const calls = (await modelCalls()).filter((call) => !call.reviewer);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].allText).not.toContain(marker);
+  await expect(page.getByRole("main").getByText(FAKE_TEXT_REPLY, { exact: true }).first()).toBeVisible();
+  await expectNoSaveNotice(page);
+  await shots(page, info, "blocked");
 });
 
 test("專案對話的心跳：送給模型的有專案說明與專案自己的規則", async ({ page }, info) => {

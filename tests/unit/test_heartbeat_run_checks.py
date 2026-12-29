@@ -141,7 +141,7 @@ def test_a_conversation_with_a_turn_running_is_left_alone(
     resp = _awaken(auth_client)
     assert resp.status_code == 202, resp.text
     body = resp.json()
-    assert asked == [body["session_id"]]
+    assert set(asked) == {body["session_id"]}  # 忙時排進去之後會再看一次
     assert body["status"] == ("deferred" if busy else "accepted")
     assert awaken.append.called is awaken.loop.called is (not busy)
     assert after_turn.has_waiting(body["session_id"]) is busy

@@ -76,4 +76,4 @@
 - `tests/unit/test_after_turn_security.py`：登記簿、只由事件開跑、沒有計時器與等待的語法樹檢查、只有剛結束的一輪能登記等待。
 - `tests/unit/test_heartbeat_deferred.py`：每一種忙各一條、畫面存完才開跑（含沒有文字與被 hook 擋下的）、開跑時重查、停止、同時到的兩個、接著數、重新觸發剩下幾個與它的原意、同一分鐘三個排程都跑、關機後列得出來、從在等到跑完都算有工作、啟動時綁的判斷。
 - `tests/unit/test_heartbeat_project_context_security.py`：誰的對話才帶專案與規則、讀不到時照跑、沒人在場的說法。
-- 實際驗證 `ToukaChat/e2e-real/heartbeat-deferred.spec.ts`。
+- 實際驗證 `ToukaChat/e2e-real/heartbeat-deferred.spec.ts`：人的一輪還在跑時叫醒、訊息被 hook 擋下時有心跳在等、專案對話的心跳。
