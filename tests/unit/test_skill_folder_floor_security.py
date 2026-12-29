@@ -229,6 +229,31 @@ def test_only_the_open_skill_is_added(command: str) -> None:
     assert _opened(command) == "REVIEW"
 
 
+def test_with_two_skills_open_both_can_be_read() -> None:
+    """一條指令同時讀兩個也算；第三個沒開的照舊."""
+    other, third = f"{MOUNTED[0]}/other", f"{MOUNTED[0]}/third"
+    both = {SKILL_FOLDERS: (AT, other)}
+    for reading in (f"cat {AT}/a.md", f"cat {other}/a.md", f"cat {AT}/a.md {other}/a.md"):
+        assert _opened(reading, **both) == "ALLOW", reading
+    assert _opened(f"cat {AT}/a.md {third}/a.md", **both) == "REVIEW"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat {at}/assets/id_rsa",
+        "cat {at}/assets/id_rsa.bak",
+        "cat {at}/users.json.bak",
+        "cat {at}/*",
+        "grep -rn x {at}/*/",
+    ],
+)
+def test_names_that_may_be_keys_are_still_reviewed_there(command: str) -> None:
+    """不在底線上、但像金鑰的檔名，與不知道會展開成什麼的萬用字元：和專案裡一樣送審."""
+    assert classify_shell_paths(command.format(at=AT)) is None
+    assert _opened(command) == "REVIEW"
+
+
 NOT_FOLDERS = {
     "text": AT,
     "list": [AT],

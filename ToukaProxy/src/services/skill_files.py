@@ -39,12 +39,12 @@ _IN_EXECUTOR = (
     "Read them with execute_command: cat or head, several files in one call. In every mode the "
     'user has to approve a command that uses sed or any ">", and every command when this turn\'s '
     "commands cannot run isolated. Do not change anything there. Running a script from there, or "
-    "copying files out, needs the user's approval each time. In Auto or YOLO mode, if you need to "
-    "run a skill's scripts, first copy its files into the folder your commands start in, in one "
-    f"command: `{COPY_ONCE.format(sid='<id>', folder='<folder>')}` (keep the /*: it leaves hidden "
-    "settings files behind). Tell the user that this one approval covers the copy, and run the "
-    "scripts from the copy after that. If the copy is already there, use it. Leave skill-copies "
-    "out of commits."
+    "copying files out, needs the user's approval each time. In Auto or YOLO mode, when commands "
+    "can run isolated and you need to run a skill's scripts, first copy its files into the folder "
+    "your commands start in, in one command: "
+    f"`{COPY_ONCE.format(sid='<id>', folder='<folder>')}` (keep the /*: it leaves hidden settings "
+    "files behind). Tell the user that this one approval covers the copy, and run the scripts from "
+    "the copy after that. If the copy is already there, use it. Leave skill-copies out of commits."
 )
 # 沒有執行器：原生 Windows 的指令是 PowerShell，所以不寫指令名稱，也不提跑腳本
 _HERE = (
@@ -177,8 +177,10 @@ async def opened_reply(skill_id: str, skill: Mapping[str, Any], done: str, ctx: 
     if len(head) + len(body) <= MAX_REPLY_CHARS:
         return head + body
     files = (found or {}).get(skill_id)
-    can_open = files is not None and turn.place != "nowhere"
-    rest = _REST_FILE.format(folder=files.folder) if can_open else _REST
+    rest = _REST
+    if files is not None and turn.place != "nowhere":
+        rest = _REST_FILE.format(folder=files.folder)
+        turn.folders.add(files.folder.as_posix())  # 沒有附檔的這時也說了位置
     note = _CUT.format(total=len(body), given=len(body), rest=rest)
     given = MAX_REPLY_CHARS - len(head) - len(note)
     return head + body[:given] + _CUT.format(total=len(body), given=given, rest=rest)

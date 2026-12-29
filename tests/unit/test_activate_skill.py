@@ -320,6 +320,27 @@ async def test_a_skill_opened_in_this_turn_can_be_read_at_once(skills, talk):
     assert open_skill_folders(ctx) == told
 
 
+async def test_two_skills_opened_in_a_row_can_both_be_read(skills, talk):
+    """後開的不蓋掉先開的（ADR-0388）."""
+    resource_manager.write_file_text(skills / "two" / "a.md", "A")
+    ctx = _turn()
+    for name in ("drawing", "two"):
+        await _open(name, ctx)
+    told = {(skills / name).as_posix() for name in ("drawing", "two")}
+    assert set(open_skill_folders(ctx)) == told
+
+
+@pytest.mark.parametrize(("place", "recorded"), [("executor", True), ("nowhere", False)])
+async def test_a_skill_it_is_sent_back_to_can_be_read_too(skills, talk, place, recorded):
+    """說明太長、叫它回去讀 ``SKILL.md`` 時也說了位置：沒有附檔的這時也算（ADR-0388）."""
+    text = "---\nname: one\ndescription: d\n---\n" + "x" * 60_000
+    resource_manager.write_file_text(skills / "one" / "SKILL.md", text)
+    ctx = _turn(place=place)
+    folder = skills / "one"
+    assert (f"Read the rest of SKILL.md in {folder}." in await _open("one", ctx)) is recorded
+    assert open_skill_folders(ctx) == ((folder.as_posix(),) if recorded else ())
+
+
 async def test_when_it_cannot_open_them_no_folder_is_recorded(talk):
     ctx = _turn(place="nowhere")
     assert "nothing you have this turn can open them" in await _open("drawing", ctx)

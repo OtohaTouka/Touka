@@ -137,9 +137,9 @@ async def test_it_teaches_to_copy_the_scripts_once(monkeypatch: pytest.MonkeyPat
     command = COPY_ONCE.format(sid="<id>", folder="<folder>")
     assert command == "mkdir -p skill-copies/<id> && cp -r <folder>/* skill-copies/<id>/"
     assert (
-        "In Auto or YOLO mode, if you need to run a skill's scripts, first copy its files into the "
-        f"folder your commands start in, in one command: `{command}` (keep the /*: it leaves "
-        "hidden settings files behind)."
+        "In Auto or YOLO mode, when commands can run isolated and you need to run a skill's "
+        "scripts, first copy its files into the folder your commands start in, in one command: "
+        f"`{command}` (keep the /*: it leaves hidden settings files behind)."
     ) in said
     assert "Tell the user that this one approval covers the copy" in said
     assert "If the copy is already there, use it. Leave skill-copies out of commits." in said
