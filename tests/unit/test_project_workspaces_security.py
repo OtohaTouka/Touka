@@ -622,7 +622,8 @@ async def test_a_write_that_fails_halfway_changes_nothing(
 ):
     before = await _row(IN_TOUKA)
     wish = await _wish(IN_TOUKA, MAIN)
-    monkeypatch.setattr(f"src.routers.ui_sessions.{broken}", AsyncMock(side_effect=OSError))
+    module = "src.services.project_workspaces"
+    monkeypatch.setattr(f"{module}.{broken}", AsyncMock(side_effect=OSError))
     assert (await _refused(_save(IN_TOUKA, "", wish)))[0] == ErrorCode.SYSTEM_ERROR.value
     assert await _row(IN_TOUKA) == before
 
