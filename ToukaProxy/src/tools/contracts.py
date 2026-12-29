@@ -35,10 +35,13 @@ from src.utils.repo_paths import MAX_REPO_PATH_BYTES
 MAX_SUBAGENT_GROUP = 8
 SUBAGENT_GROUP_CONCURRENCY = 4
 # 子代理跑多久就中止（subagent_tools 執行、mission_tools 的等候說明都讀這裡；放在合約檔，
-# 避免 mission_tools 匯入 subagent_tools 造成啟動時循環匯入）
-SUBAGENT_TIMEOUT_SECONDS = 600.0
+# 避免 mission_tools 匯入 subagent_tools 造成啟動時循環匯入）。人開的那一輪派的用第一個，心跳、社群
+# 與沒有回覆串流的直接呼叫用第二個：那幾種沒有停止鈕（ADR-0386）
+SUBAGENT_TIMEOUT_SECONDS = 3600.0
+UNATTENDED_SUBAGENT_TIMEOUT_SECONDS = 600.0
+MAX_SUBAGENT_MINUTES = 60
 # 一次最多等多久。站內子代理的憑證可以再等一次；外部派工的憑證逾時就作廢，接通時要一起處理
-MAX_AWAIT_SECONDS = 2 * SUBAGENT_TIMEOUT_SECONDS
+MAX_AWAIT_SECONDS = 1200.0
 
 
 def limit_minutes(seconds: float) -> int:
@@ -165,7 +168,10 @@ class MissionAwaitInput(PublicToolInput):
 
     action: Literal["await_dispatch_result"]
     callback_token: str = Field(description="dispatch_subagent 或 initialize 回傳的回呼憑證")
-    timeout: float = Field(300.0, ge=0, le=MAX_AWAIT_SECONDS, description="等待超時秒數")
+    timeout: float = Field(
+        300.0, ge=0, le=MAX_AWAIT_SECONDS,
+        description=f"等待超時秒數（這一輪就要用到子代理的結果時給 {MAX_AWAIT_SECONDS:g}）",
+    )
 
 
 class MissionFinalizeInput(MissionTargetInput):
@@ -367,6 +373,9 @@ class SubagentTaskInput(PublicToolInput):
     task_id: str | None = Field(None, description="mission board task ID 結果標記")
     sub_model: str | None = Field(None, description="子任務模型；省略沿用父模型")
     read_only: bool = Field(False, description="true＝只能查看，不能修改任何檔案（例如審查者）")
+    time_limit_minutes: int | None = Field(
+        None, ge=1, le=MAX_SUBAGENT_MINUTES, description="最多跑幾分鐘；只能比預設的上限短"
+    )
 
 
 class SubagentGroupInput(PublicToolInput):

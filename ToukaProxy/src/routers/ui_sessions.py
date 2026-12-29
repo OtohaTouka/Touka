@@ -918,6 +918,7 @@ def _running_subagents(
                     label=entry.label[:ACTIVITY_LABEL_CHARS],
                     goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
                     started_at=round(entry.started_at * _MS_PER_SECOND),
+                    waiting=entry.waiting,
                 )
             )
         except (ValidationError, TypeError):
@@ -957,6 +958,7 @@ async def delete_session(
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
+    rhythm_service.interrupt_session(session_id)  # 它派的背景子代理，含排隊的
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)

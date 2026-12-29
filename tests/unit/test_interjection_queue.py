@@ -52,7 +52,7 @@ def test_in_memory_queue_implements_protocol(queue):
 def test_limits_are_module_constants():
     assert queue_mod.INTERJECTION_MAX_PER_STREAM == 10
     assert queue_mod.INTERJECTION_MAX_CHARS == 4000
-    assert queue_mod.INTERJECTION_TTL_SECONDS == 600
+    assert queue_mod.INTERJECTION_TTL_SECONDS == 12 * 3600  # 和一輪的上限一樣
 
 
 def test_drain_claims_queued_items_once_with_step(queue):
@@ -173,6 +173,7 @@ def test_clear_one_stream_or_whole_session(queue):
 
 
 def test_ttl_expires_queued_items_and_purges_idle_queues(queue, monkeypatch):
+    monkeypatch.setattr(queue_mod, "INTERJECTION_TTL_SECONDS", 600)
     now = [1000.0]
     monkeypatch.setattr(queue_mod, "get_current_epoch", lambda: now[0])
     stale = queue.enqueue("s1", "st1", "stale")
@@ -200,6 +201,7 @@ def test_ttl_expires_queued_items_and_purges_idle_queues(queue, monkeypatch):
 
 def test_idle_purge_only_clears_queues_without_delivered_or_pending(queue, monkeypatch):
     """4-R1b：已送達的留到串流結束 clear；只剩過期或未送達的照舊整串清掉。"""
+    monkeypatch.setattr(queue_mod, "INTERJECTION_TTL_SECONDS", 600)
     now = [1000.0]
     monkeypatch.setattr(queue_mod, "get_current_epoch", lambda: now[0])
     kept = queue.enqueue("s1", "st1", "送達")

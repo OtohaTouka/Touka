@@ -39,6 +39,7 @@ from src.services.command_ownership import call_owner
 from src.services.dispatch_callback_store import get_callback_store
 from src.services.hooks.lifecycle import notify_task_completed, notify_tasks_created
 from src.services.hooks.tool_hooks import STOPPED_REASON
+from src.services.interjection_queue import interjection_waiting
 from src.services.isolation.policy import (
     PROJECT_NOT_YOURS,
     project_refusal,
@@ -54,6 +55,7 @@ from src.services.project_place import PROJECT_ON_COMPUTER
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import running_commands
 from src.services.subagent_registry import subagent_registry
+from src.services.subagent_slots import STOP_CHECK_SECONDS
 from src.services.tool_errors import (
     INTERNAL_ERROR,
     PERMISSION_DENIED,
@@ -62,6 +64,7 @@ from src.services.tool_errors import (
 )
 from src.tools.contracts import (
     EXTERNAL_DISPATCH_NOTE,
+    MAX_AWAIT_SECONDS,
     SUBAGENT_TIMEOUT_SECONDS,
     limit_minutes,
     native_parameters,
@@ -69,11 +72,11 @@ from src.tools.contracts import (
 from src.tools.execution_context import EventEmitter
 from src.utils.presence import attended_now, effective_auth_level, is_human_present
 from src.utils.task_list_events import task_list_event
-from src.utils.time_utils import get_current_epoch
+from src.utils.time_utils import get_current_epoch, get_monotonic_ms
 
 logger = logging.getLogger(__name__)
 
-_SUBAGENT_MINUTES = limit_minutes(SUBAGENT_TIMEOUT_SECONDS)
+_INTERJECTED = "INTERJECTED"
 _AWAIT_STOP_HINT = "先做別的事或先回報，不要連續重複等。"
 # 這次寫入為了騰出空間清掉了其他對話很久沒動、沒做完的清單：失效不沉默（ADR-0078、0343）
 IDLE_LISTS_CLEARED_NOTE = (
@@ -249,7 +252,7 @@ async def _await_dispatch_result(call: MissionCall, kwargs: dict[str, Any]) -> A
 
     result = read_result(call.identity, callback_token)
     if result is None:
-        result = await get_callback_store().wait_for_result(callback_token, timeout=timeout)
+        result = await _wait_for_result(callback_token, timeout, call.ctx or {})
         # 等待期間（或剛好在等）才落盤者，超時再撈一次耐久（跨重啟窗）。
         if result.get("status") in ("TIMEOUT", "UNKNOWN_TOKEN"):
             durable = read_result(call.identity, callback_token)
@@ -257,11 +260,16 @@ async def _await_dispatch_result(call: MissionCall, kwargs: dict[str, Any]) -> A
                 result = durable
     # 站內憑證逾時不作廢（ADR-0318）：再等就接著等；憑證不明表示結果不會來了。
     # 寫明什麼時候該停，免得模型連續重複等
+    if result.get("status") == _INTERJECTED:
+        return ActionOutcome(
+            f"有人插話，先回來處理。{_subagent_progress(callback_token)}，"
+            "之後再等同一個憑證會接著等。"
+        )
     if result.get("status") == "TIMEOUT":
         return ActionOutcome(
-            f"Error: 等了 {timeout:g} 秒還沒有結果。若這是 dispatch_subagent 的憑證，"
-            f"子代理可能還在跑（最長約 {_SUBAGENT_MINUTES} 分鐘），"
-            "之後再等同一個憑證會接著等。"
+            f"Error: 等了 {timeout:g} 秒還沒有結果。{_subagent_progress(callback_token)}，"
+            "之後再等同一個憑證會接著等：這一輪就要用到結果的話，"
+            f"timeout 給到 {MAX_AWAIT_SECONDS:g}；不然先回報，結果會留著。"
             f"{_AWAIT_STOP_HINT}"
         )
     if result.get("status") == "UNKNOWN_TOKEN":
@@ -273,6 +281,32 @@ async def _await_dispatch_result(call: MissionCall, kwargs: dict[str, Any]) -> A
         )
     subagent_registry.mark_read(callback_token)  # 下一輪「最近結束」標成讀過（ADR-0319）
     return ActionOutcome(_render_dispatch_result(result))
+
+
+async def _wait_for_result(token: str, timeout: float, ctx: Any) -> dict[str, Any]:  # noqa: ASYNC109
+    """站內憑證一小段一小段等，有人插話就先回來；外部派工的一逾時就作廢，只能整段等."""
+    store = get_callback_store()
+    if not store.is_in_process(token):
+        return await store.wait_for_result(token, timeout=timeout)
+    until_ms = get_monotonic_ms() + timeout * 1000
+    while True:
+        left = max(0.0, (until_ms - get_monotonic_ms()) / 1000)
+        result = await store.wait_for_result(token, timeout=min(left, STOP_CHECK_SECONDS))
+        if result.get("status") != "TIMEOUT" or left <= STOP_CHECK_SECONDS:
+            return result
+        if interjection_waiting(ctx):
+            return {"status": _INTERJECTED}
+
+
+def _subagent_progress(token: str) -> str:
+    entry = subagent_registry.with_token(token)
+    if entry is None:
+        longest = limit_minutes(SUBAGENT_TIMEOUT_SECONDS)
+        return f"若這是 dispatch_subagent 的憑證，子代理可能還在跑（最長約 {longest} 分鐘）"
+    if entry.waiting:
+        return "子代理還在排隊、沒有開始（同時跑的數量滿了）"
+    ran = limit_minutes(get_current_epoch() - entry.started_at)
+    return f"子代理還在跑：已經約 {ran} 分鐘，最長約 {limit_minutes(entry.time_limit)} 分鐘"
 
 
 def _render_dispatch_result(result: dict[str, Any]) -> str:

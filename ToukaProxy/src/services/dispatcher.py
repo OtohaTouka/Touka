@@ -42,7 +42,7 @@ from src.services.hooks.lifecycle import notify_stop_failure
 from src.services.hooks.stopping import stopped_since_start
 from src.services.identity_service import identity_service
 from src.services.interjection_queue import InterjectionQueue, interjection_queue
-from src.services.running_commands import TURN_MARK_KEY, running_commands, soul_scope, user_scope
+from src.services.running_commands import TURN_MARK_KEY, running_commands, turn_scopes
 from src.services.sliding_window_service import sliding_window_service
 from src.services.stream_buffer_service import StreamOwnershipError, stream_buffer_service
 from src.services.turn_checkpoints import (
@@ -138,18 +138,9 @@ def _refuse_if_stopped(context: dict[str, Any]) -> None:
     _refuse_if_lost_access(context)
 
 
-def _turn_scopes(context: dict[str, Any]) -> frozenset[str]:
-    """這一輪屬於誰：真正開它的人與做事的靈魂（群聊的成員不看）；失去存取時照它停（ADR-0372）."""
-    person, soul = context.get("human_principal_id"), context.get("identity")
-    scopes = {user_scope(person)} if person else set()
-    if isinstance(soul, AgentIdentity) and (context.get("is_toukasoul") or not soul.is_human):
-        scopes.add(soul_scope(soul))
-    return frozenset(scopes)
-
-
 def _refuse_if_lost_access(context: dict[str, Any]) -> None:
     """驗過登入卡之後、開始串流之前失去存取的不開始；建串流之前最後看一次，中間不能有 await."""
-    if running_commands.lost_since(_turn_scopes(context), context.get(TURN_MARK_KEY)):
+    if running_commands.lost_since(turn_scopes(context), context.get(TURN_MARK_KEY)):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
 
 
@@ -990,7 +981,7 @@ async def dispatch_request(
                 session_id, identity=requester, admission=admission,
                 hook_fields=hook_events.base_payload(context),
                 presence=context.get(TURN_PRESENCE),  # 同一個物件：各入口更新它（ADR-0366）
-                scopes=_turn_scopes(context),
+                scopes=turn_scopes(context),
                 away=away_turn(context),  # 這一輪開始時的事實（ADR-0374）
             )
         except StreamOwnershipError:
@@ -1023,7 +1014,7 @@ async def dispatch_request(
         _refuse_if_lost_access(context)
         try:
             entry = await stream_buffer_service.create(
-                session_id, presence=context.get(TURN_PRESENCE), scopes=_turn_scopes(context),
+                session_id, presence=context.get(TURN_PRESENCE), scopes=turn_scopes(context),
                 incognito=bool(context.get("incognito")),
             )
         except StreamOwnershipError:

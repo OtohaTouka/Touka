@@ -25,13 +25,12 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
+from src.models.identity import AgentIdentity
 from src.services.process_registry import terminate_process_tree
 from src.utils.task_utils import spawn_logged
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
-
-    from src.models.identity import AgentIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +81,18 @@ def soul_scope(identity: AgentIdentity) -> str:
 def unattended_scope(identity: AgentIdentity) -> str:
     """這個靈魂在沒有人的時候（心跳、外部平台的訊息）開的指令."""
     return f"unattended:{identity.agent_id.casefold()}"
+
+
+def turn_scopes(ctx: Any) -> frozenset[str]:
+    """這一輪屬於誰：真正開它的人與做事的靈魂（群聊的成員不看）；失去存取時照它停（ADR-0372）.
+
+    子代理照派它的那個 ctx 看，所以群聊成員派的也看成員（ADR-0386）。
+    """
+    person, soul = ctx.get("human_principal_id"), ctx.get("identity")
+    scopes = {user_scope(person)} if person else set()
+    if isinstance(soul, AgentIdentity) and (ctx.get("is_toukasoul") or not soul.is_human):
+        scopes.add(soul_scope(soul))
+    return frozenset(scopes)
 
 
 class CalledOffError(Exception):

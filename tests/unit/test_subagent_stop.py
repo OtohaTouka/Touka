@@ -668,7 +668,7 @@ def test_old_in_process_tokens_are_cleared_but_external_ones_are_not(monkeypatch
 
 
 def test_the_lifetime_covers_the_subagent_limit():
-    assert dcs.IN_PROCESS_TOKEN_LIFETIME_SECONDS > st.SUBAGENT_TIMEOUT_SECONDS
+    assert dcs.IN_PROCESS_TOKEN_LIFETIME_SECONDS > st.SUBAGENT_TIMEOUT_SECONDS == 3600
 
 
 async def test_the_http_callback_refuses_an_in_process_token():

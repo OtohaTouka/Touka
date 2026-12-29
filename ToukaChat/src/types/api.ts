@@ -15223,7 +15223,9 @@ export interface components {
         };
         /**
          * RunningSubagentActivity
-         * @description 這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。
+         * @description 這段對話還沒結束的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。
+         *
+         *     ``waiting``：在排隊、還沒開始，這時 ``started_at`` 是開始排的時間。
          */
         RunningSubagentActivity: {
             /** Call Id */
@@ -15236,6 +15238,11 @@ export interface components {
             goal_preview: string | null;
             /** Started At */
             started_at: number;
+            /**
+             * Waiting
+             * @default false
+             */
+            waiting: boolean;
         };
         /**
          * SandboxLimits
