@@ -270,8 +270,8 @@ tests/
 | `unit/test_soul_keeps_harness_blocks.py` | 套用靈魂設定時系統加的說明（專案等）留下：OpenAI／Anthropic 兩種形狀、list 形狀不出錯；偽造標籤與兩則用戶端 system 照舊判斷；對不上整則算用戶端並記 log；入口每次覆寫；專案名稱的標籤字元被跳脫。 |
 | `unit/test_approval_context.py` | `<approval_context>`：三種模式 × 有沒有人與看不懂的值，說法和實際判斷一致；只有唯讀工具也注入；區塊分類全覆蓋；Claude 重排不切開說明；四處被擋建議依子代理、心跳各自的說法；只看不改指令直接跑的說法只在開關開著的網頁那一輪出現（ADR-0371）；YOLO 哪些串接直接跑的說法照自己的開關，無痕、VS Code 與層級 `landlock` 沒有，也提醒結束碼只看最後一支（ADR-0379）。 |
 | `unit/test_execution_environment_note.py` | `<execution_environment>`（ADR-0386）：執行器能用時才出現一次（網頁、子代理、心跳、無痕），沒有執行器、沒列指令工具、用戶端自帶的同名工具、專案在電腦上、群聊都沒有；只講 `execute_command`（同一輪還有在使用者電腦上跑程式的工具時也一樣）；教的裝法有 3 天的預設，沒有的照實說；提到的程式、Python 版本、天數都對到 `Dockerfile`。程式真的能用由 `tests/docker/executor_check.py` 在 CI 的執行器裡驗 |
-| `unit/test_skill_files_note.py` | `<skill_files>`（ADR-0387）：執行器、同一台、打不開各說什麼；沒有附檔時一個字都不多；這個靈魂不能用的技能不出現；列不出來照實說；走訪不佔住別人的請求；每一輪的記錄是新的 |
-| `unit/test_skill_files_security.py` | 技能附檔清單的安全（ADR-0387）：最多 50 個與走訪上限、子資料夾讀不到時寫「至少」、隱藏檔與安裝來源不列、連結不列不跟、技能資料夾本身是連結時不給、檔名（換行、尖括號、假標記、方向控制字元、超長）裝不成系統的話 |
+| `unit/test_skill_files_note.py` | `<skill_files>`（ADR-0387）：執行器、同一台、打不開各說什麼；專用空間的專案在執行器壞掉、舊版、位置不對時算打不開，和 `level_for` 同一個答案；沒有附檔時一個字都不多；這個靈魂不能用的技能不出現；列不出來照實說；走訪不佔住別人的請求；每一輪的記錄是新的 |
+| `unit/test_skill_files_security.py` | 技能附檔清單的安全（ADR-0387）：最多 50 個與走訪上限、子資料夾讀不到時寫「至少」、隱藏檔、安裝來源與 `node_modules` 不列、連結不列不跟、技能資料夾本身是連結時不給、檔名（換行、尖括號、假標記、方向控制字元、超長）裝不成系統的話 |
 | `unit/test_skill_folder_floor_security.py` | 技能資料夾和底線（F3、F2）：跑裡面的腳本、寫進去、複製出來，三種模式都只有人能核准；讀檔不在底線上。路徑取自三份 compose 的執行器掛載 |
 
 ### 請求帶的專案要核對（ADR-0304 2026-11-16 補記）
@@ -564,7 +564,7 @@ tests/
 | `unit/test_guard_native_tool_contracts.py` | setup：測試不改；基準只分類 `system.py` 的兩個保存 helper 與 MCP 啟用的可信 identity 讀取，負向變異仍須被攔。 |
 | `unit/test_heartbeat_tool_schema_pinned.py` | setup：execution snapshot 替身，保留心跳工具 schema 與模式斷言。 |
 | `unit/test_interjection_notes.py` | setup：心跳與家訊息改攔快照，保留插話文字及回合數斷言。 |
-| `unit/test_activate_skill.py` | setup：提供 persistence snapshot／成功條件提交；檢查既有及新技能、去重、RBAC，另核對 revision 與 identity。真的對話資料庫（ADR-0387）：當輪就有說明、位置與清單，一則回覆開三個與同一個兩次，只有版本不合才重試、每次重查綁定，太長時截斷寫明，MCP 工具與系統技能照舊下一輪 |
+| `unit/test_activate_skill.py` | setup：提供 persistence snapshot／成功條件提交；檢查既有及新技能、去重、RBAC，另核對 revision 與 identity。真的對話資料庫（ADR-0387）：當輪就有說明、位置與清單，一則回覆開三個、八個與同一個兩次，只有版本不合才重試、每次重查綁定，太長時截斷寫明，MCP 工具還沒列出時才說下一輪，系統技能照舊下一輪，子代理不動到父代理的記錄 |
 | `unit/test_soul_target_ownership_security.py` | intended change：SNS 閘道以可信靈魂身分存檔、固定新頻道 session；pipeline 仍不帶身分，保留人設、家訊息與回覆斷言。 |
 | `unit/test_advertised_tool_list_security.py` | setup：脈衝改攔 execution snapshot，每次重建工具清單的斷言不變。 |
 | `unit/test_sec_batch_alpha.py` | setup：並發追加改用真沙盒 SQLite；十次都成功，整棵樹及目前分支都含十筆、不丟任何內容。 |

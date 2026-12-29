@@ -32,7 +32,7 @@
 *   **開放標準遷移（ADR-0066）**：全系統 Skill 從單一 `skills.json` 遷移至 [Anthropic Agent Skills 開放標準](https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills)——目錄式 `config/skills/<id>/SKILL.md`（YAML frontmatter + body）+ 選填 `.mcp.json`/`scripts/`/`references/`/`assets/`。Touka 擴充欄位收於 frontmatter `metadata:` 子欄位，通過標準 `quick_validate`，對外完全相容、可雙向分發。
 *   **三層 Progressive Disclosure**：metadata 常駐 → body 觸發 → resources 按需，降低 context 佔用。
 *   **MCP 自動掛載**：`mcp_servers` 由同目錄 `.mcp.json` 的 top-level keys 推導，同一檔案同時服務 Touka 內部掛載與外部 AI 安裝 plugin 的客戶端 MCP 註冊。
-*   **Pull 模式 auto-trigger**：`system-skill-dispatcher` 常駐列出 skill 清單，Agent 自主呼叫 `activate_skill(skill_id)` 寫入 `session.active_skills`，當輪就回完整說明、附檔的位置與清單，下一輪起在系統提示裡（ADR-0387）；技能帶的 MCP 工具下一輪才列得出來。
+*   **Pull 模式 auto-trigger**：`system-skill-dispatcher` 常駐列出 skill 清單，Agent 自主呼叫 `activate_skill(skill_id)` 寫入 `session.active_skills`，當輪就回完整說明、附檔的位置與清單，下一輪起在系統提示裡（ADR-0387）；還沒連上的 MCP 工具要到下一輪才列得出來。
 *   **打包分發**：`GET /v1/skills/{id}/export` 匯出 `.skill`（ZIP）；`POST /v1/skills/install`（管理員）由 URL 安裝，受 `ALLOWED_SKILL_DOMAINS` SSRF 白名單 + `follow_redirects=False` + zip-bomb 防護 + `.bak` 原子覆寫保護。
 *   **Dispatch 自動召喚（ADR-0067，CaC）**：`dispatch_initialize_mission` 加 `auto_invoke` 參數，mission 建立後依 `ToukaDispatch/config/dispatch_hooks.json` 白名單以 `subprocess`（`shell=False`、env-only 傳一次性 `mission_token`、whitelist 淨化子環境）fire-and-forget 召喚外部 AI。新增 executor 只改設定不改程式碼；全域 `DISPATCH_TOKEN` 主金鑰絕不外洩。
 
