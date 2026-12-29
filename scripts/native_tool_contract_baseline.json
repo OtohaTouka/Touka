@@ -5500,7 +5500,7 @@
       "_wait_for_result": {
         "parameters": [
           "token",
-          "timeout",
+          "seconds",
           "ctx"
         ],
         "kwargs": null,
