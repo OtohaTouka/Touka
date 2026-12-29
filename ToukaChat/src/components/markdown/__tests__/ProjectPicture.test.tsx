@@ -139,14 +139,9 @@ describe('回覆裡的專案圖片', () => {
     expect(screen.queryByText('之後改過') !== null).toBe(marked);
   });
 
-  it.each([
-    [FILE_TIME - 6_000, true],
-    [(FILE_TIME - 6_000) / 1000, true], // 匯入的舊紀錄是秒
-    [FILE_TIME, false],
-    [FILE_TIME / 1000, false],
-    [undefined, false], // 還在寫
-  ])('對話裡的回覆把自己寫完的時間交給圖（%s）：標「之後改過」＝%s', async (timestamp, marked) => {
-    const msg = { id: 'a', role: 'assistant', content: '![圖](renders/a.png)', childrenIds: [], timestamp };
+  /** 對話裡的一則回覆，圖拿到了才回來；回傳有沒有標「之後改過」。 */
+  const changedInChat = async (reply: object) => {
+    const msg = { id: 'a', role: 'assistant', content: '![圖](renders/a.png)', childrenIds: [], ...reply };
     render(
       <ProjectPictures.Provider value={project}>
         <MessageItem {...({
@@ -156,7 +151,30 @@ describe('回覆裡的專案圖片', () => {
       </ProjectPictures.Provider>,
     );
     await waitFor(() => expect(screen.getByRole<HTMLImageElement>('img', { name: '圖' }).src).toBe(ONE));
-    expect(screen.queryByText('之後改過') !== null).toBe(marked);
+    return screen.queryByText('之後改過') !== null;
+  };
+
+  it.each([
+    [FILE_TIME - 6_000, true],
+    [(FILE_TIME - 6_000) / 1000, true], // 匯入的舊紀錄是秒
+    [FILE_TIME, false],
+    [FILE_TIME / 1000, false],
+    [undefined, false], // 還在寫
+  ])('對話裡的回覆把自己寫完的時間交給圖（%s）：標「之後改過」＝%s', async (timestamp, marked) => {
+    expect(await changedInChat({ timestamp })).toBe(marked);
+  });
+
+  // 晚一點才接回的回覆（ADR-0364），存的是那一輪開始的時間；圖是在步驟裡畫的
+  it.each([
+    ['最後一個步驟做完之前畫好的', FILE_TIME - 60_000, [FILE_TIME - 50_000, FILE_TIME + 1_000], false],
+    ['中間那個步驟最晚做完', FILE_TIME - 60_000, [FILE_TIME + 1_000, undefined], false],
+    ['步驟都做完之後才又改過', FILE_TIME - 60_000, [FILE_TIME - 50_000, FILE_TIME - 6_000], true],
+    ['步驟沒有存完成時間（舊回覆）', FILE_TIME - 60_000, [undefined], true],
+    ['存的時間比步驟晚：照存的', FILE_TIME, [FILE_TIME - 50_000], false],
+    ['還在寫', undefined, [FILE_TIME - 50_000], false],
+  ])('接回的回覆，%s：看步驟做完的時間', async (_name, timestamp, times, marked) => {
+    const steps = times.map((finishedAt, i) => ({ id: `s${i}`, tool: 'execute_command', status: 'success', finishedAt }));
+    expect(await changedInChat({ timestamp, steps })).toBe(marked);
   });
 
   it('還沒寫完的回覆不標', async () => {
