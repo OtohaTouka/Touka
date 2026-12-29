@@ -45,7 +45,7 @@ from src.services.autonomy import autonomy_service
 from src.services.hooks.events import neutralize_hook_text
 from src.services.hooks.notifications import notify_approval_card
 from src.services.hooks.stopping import request_stopped
-from src.services.hooks.tool_hooks import STOPPED_REASON
+from src.services.hooks.tool_hooks import PERSON_FIRST_REASON, STOPPED_REASON
 from src.services.human_voice import human_refused, remember_spoken
 from src.services.isolation.consent import ConsentKey, consent_ledger, consent_subject
 from src.services.isolation.policy import (
@@ -686,6 +686,17 @@ def turn_stopped_error(name: str, *, suggestion: str | None = None) -> str:
         suggestion=suggestion or "Do not retry; wait for the user's next message.",
         denied_tool=name,
         reason=STOPPED_REASON,
+    )
+
+
+def person_first_error(name: str) -> str:
+    """心跳做到一半有人說了話：還沒開始的這一步不做，之後再跑（ADR-0388）；不算被拒."""
+    return tool_errors.build_tool_error(
+        tool_errors.PERMISSION_DENIED,
+        f"The user just spoke in this conversation, so '{name}' was not run.",
+        suggestion="Their message goes first; this run continues afterwards.",
+        denied_tool=name,
+        reason=PERSON_FIRST_REASON,
     )
 
 

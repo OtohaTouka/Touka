@@ -1,0 +1,468 @@
+"""你說話，先接你的：真的資料庫、串流緩衝、dispatcher 與 ``/awaken``（ADR-0388）.
+
+- 心跳跑到一半有人說話：在下一個步驟停下，做到的馬上放回他那句話前面，剩下的之後接著跑。
+- 停止照舊優先：重查途中、收尾途中按的都算數。
+- 回覆時排的下一句：那一輪一結束就在等的心跳先讓它走，最多等到收尾本來的上限。
+全部離線：SQLite 只在測試沙盒，模型是假的。
+"""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from src.routers import heartbeat as hb
+from src.routers import ui_sessions
+from src.services import chat_trim_wait, turn_checkpoints
+from src.services import dispatcher as dispatcher_mod
+from src.services.after_turn import after_turn
+from src.services.chat_trim_wait import closing_saves
+from src.services.interjection_queue import interjection_queue
+from src.services.parent_turn import CUT_FOR_PERSON
+from src.services.stream_buffer_service import stream_buffer_service
+from src.utils import async_db
+from src.utils.async_db import SessionPersistenceError
+from src.utils.history_manager import TreeMessageManager
+from src.utils.sse import sse_line
+from src.utils.turn_notices import NOTICE_PERSON_FIRST, turn_notice_event
+
+from tests.support.session_scope import HUMAN, A, B, raw_row, seed, ui_save
+from tests.support.session_scope import scope_db as scope_db
+from tests.unit.test_heartbeat_deferred import (
+    ANSWER,
+    Again,
+    _put_off,
+    _real_trim,
+    finished,
+    mark,
+    nothing_happens,
+    reasons,
+    said,
+    saved_replies,
+    screen_saves_the_rich_reply,
+    session_checkpoints,
+    until,
+    wakings,
+    writes,
+)
+from tests.unit.test_heartbeat_deferred import quiet_run as quiet_run
+from tests.unit.test_heartbeat_session_scope_security import (
+    awaken,
+    pulse_dependencies,
+    web_turn_in_the_home,
+)
+from tests.unit.test_heartbeat_session_scope_security import heartbeat_gates as heartbeat_gates
+from tests.unit.test_turn_checkpoints import terminal_of
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from types import SimpleNamespace
+
+pytestmark = [
+    pytest.mark.asyncio, pytest.mark.usefixtures("scope_db", "heartbeat_gates", "quiet_run"),
+]
+
+
+async def says(text: str) -> None:
+    """人在畫面上說一句：先存進對話."""
+    tree = json.loads((await raw_row())["messages"])
+    asked = TreeMessageManager.append_node(tree, "user", text)
+    assert (await ui_save(messages=asked)).persistence.status == "saved"
+
+
+async def last_lines() -> list[str]:
+    """種子那兩則之後的每一則（提示只看最後一行）."""
+    return [text.rsplit("\n", 1)[-1] for _role, text in await said()][2:]
+
+
+class You:
+    """你說一句、那一輪還在跑；``done`` 之後才結束."""
+
+    def __init__(self) -> None:
+        self.turn = stream_buffer_service.pending_request("chat", HUMAN)
+
+    async def speak(self) -> None:
+        self.turn.__enter__()
+        await says("are you there")
+
+    def done(self) -> None:
+        self.turn.__exit__(None, None, None)
+
+
+def cut(*words: str, after: Any = None) -> Any:
+    """脈衝做到一半停下：迴圈記下那一格、送出小提示（迴圈本身的測試在 ``…_steps_security``）."""
+
+    async def body() -> AsyncIterator[str]:
+        context = hb.dispatch_request.call_args.kwargs["context"]
+        async for frame in writes(*words, after=after)():
+            yield frame
+        context[CUT_FOR_PERSON] = True
+        yield sse_line(turn_notice_event(NOTICE_PERSON_FIRST, "later"))
+
+    return body
+
+
+async def beat(pulses: int = 1) -> None:
+    _result, tasks = await awaken(A, session_id="chat", pulse_count=pulses)
+    await tasks()
+
+
+# ── 做到的留下，剩下的之後再做 ─────────────────────────────────────────
+
+
+async def test_what_a_pulse_wrote_goes_before_what_you_said_and_the_rest_runs_later(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """心跳跑到一半你說了話：它寫的不等一分鐘就在你那句前面，剩下的脈衝讀得到它."""
+    await seed()
+    you = You()
+    pulse_dependencies(monkeypatch, writes("first note", after=you.speak))
+    await beat(2)
+    ((_key, left),) = mark().items()
+    assert finished(quiet_run) == [] and (left["done"], left["total"]) == (1, 2)
+    assert await last_lines() == ["wake", "are you there"]  # 你那一輪還在跑：不動對話
+    dispatch = pulse_dependencies(monkeypatch, writes("second note"))
+    you.done()
+    await until(lambda: quiet_run.finished.called)
+    lines = await last_lines()
+    assert lines == ["wake", "first note", "are you there", "second note"]
+    assert finished(quiet_run) == [("completed", 2, 2)] and mark() == {}
+    sent = [message.content for message in dispatch.await_args.kwargs["request"].messages]
+    assert any("first note" in one for one in sent)
+
+
+async def test_the_last_pulse_is_put_back_at_once_too_and_only_once(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """沒有剩的脈衝也一樣；六十秒的補存剛好同時到，還是只有一則."""
+    monkeypatch.setattr(turn_checkpoints, "LATE_SAVE_SECONDS", 0.02)
+    await seed()
+    you = You()
+    pulse_dependencies(monkeypatch, writes("first note", after=you.speak))
+    await beat()
+    assert finished(quiet_run) == [("completed", 1, 1)] and after_turn.counts() == 1
+    you.done()
+    await until(lambda: not after_turn.counts())
+    await nothing_happens()
+    assert await last_lines() == ["wake", "first note", "are you there"]
+    assert await session_checkpoints() == 0
+
+
+async def test_the_minute_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    await seed()
+    you = You()
+    pulse_dependencies(monkeypatch, writes("first note", after=you.speak))
+    await beat()
+    you.done()
+    await until(lambda: not after_turn.counts())
+    assert await last_lines() == ["wake", "first note", "are you there"]
+
+
+async def test_a_pulse_that_was_cut_is_not_counted_and_runs_again(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """做到一半的：寫下的留著、不標成停止；那一個脈衝之後再跑一次."""
+    await seed()
+    you = You()
+    pulse_dependencies(monkeypatch, cut("half a note", after=you.speak))
+    await beat()
+    ((_key, left),) = mark().items()
+    assert (left["done"], left["total"]) == (0, 1) and finished(quiet_run) == []
+    pulse_dependencies(monkeypatch, writes("whole note"))
+    you.done()
+    await until(lambda: quiet_run.finished.called)
+    assert await last_lines() == ["wake", "half a note", "are you there", "whole note"]
+    assert finished(quiet_run) == [("completed", 1, 1)]
+    nodes = json.loads((await raw_row())["messages"])["messages"].values()
+    (half,) = [node for node in nodes if node["content"] == "half a note"]
+    assert [notice["kind"] for notice in half["notices"]] == ["person_first"]
+    assert not {"generationStopped", "interrupted", "generationFailed"} & half.keys()
+
+
+async def test_a_pulse_cut_before_it_did_anything_leaves_nothing(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    await seed()
+    you = You()
+    pulse_dependencies(monkeypatch, cut(after=you.speak))
+    await beat()
+    assert await session_checkpoints() == 0
+    pulse_dependencies(monkeypatch, writes("whole note"))
+    you.done()
+    await until(lambda: quiet_run.finished.called)
+    assert await last_lines() == ["wake", "are you there", "whole note"]
+
+
+async def test_a_turn_that_came_and_went_while_a_tool_ran_still_goes_first(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """工具跑很久，你說的那一輪都結束了：不再忙，做到的照樣放在你那句前面."""
+    await seed()
+
+    async def came_and_went() -> None:
+        await stream_buffer_service.create("chat", identity=HUMAN)
+        await says("are you there")
+        await stream_buffer_service.finish("chat")
+
+    pulse_dependencies(monkeypatch, writes("first note", after=came_and_went))
+    await beat()
+    await until(lambda: not after_turn.counts())
+    assert await last_lines() == ["wake", "first note", "are you there"]
+    assert finished(quiet_run) == [("completed", 1, 1)]
+
+
+async def test_an_incognito_turn_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    await seed()
+    turn = stream_buffer_service.pending_request("chat", HUMAN, incognito=True)
+
+    async def hidden() -> None:
+        turn.__enter__()
+
+    pulse_dependencies(monkeypatch, writes("first note", after=hidden))
+    await beat()
+    turn.__exit__(None, None, None)
+    assert await last_lines() == ["wake", "first note"] and after_turn.counts() == 0
+    assert finished(quiet_run) == [("completed", 1, 1)]
+
+
+async def test_a_database_that_is_busy_only_puts_it_off(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """寫不進去：定稿、馬上再試；剩下的脈衝照跑."""
+    await seed()
+    real = hb.session_service.conditional_save_session
+    failed: list[object] = []
+
+    async def busy_once(*args: Any, **kwargs: Any) -> Any:
+        if not failed:
+            failed.append(args)
+            raise SessionPersistenceError
+        return await real(*args, **kwargs)
+
+    async def is_busy() -> None:
+        monkeypatch.setattr(hb.session_service, "conditional_save_session", busy_once)
+
+    body = writes("a note", after=is_busy)
+    pulse_dependencies(monkeypatch, body)
+    await beat(2)
+    await until(lambda: quiet_run.finished.called)
+    assert len(failed) == 1 and finished(quiet_run) == [("completed", 2, 2)]
+    lines = await last_lines()
+    assert lines[:2] == ["wake", "a note"] and lines[-1] == "a note" and len(lines) == 4
+
+
+async def test_a_conversation_deleted_meanwhile_ends_the_run(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """對話不在了不是有人說話：照舊以出錯結束，剩下的不空跑."""
+    await seed()
+
+    async def deleted() -> None:
+        async with async_db.get_async_db() as db:
+            await db.execute("DELETE FROM user_sessions WHERE id = 'chat'")
+            await db.commit()
+
+    pulse_dependencies(monkeypatch, writes("first note", after=deleted))
+    await beat(3)
+    assert finished(quiet_run) == [("error", 0, 3)] and after_turn.counts() == 0
+
+
+async def test_what_you_said_and_then_deleted_does_not_run_the_rest(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    await seed()
+    you = You()
+
+    async def spoke_and_deleted() -> None:
+        await you.speak()
+        async with async_db.get_async_db() as db:
+            await db.execute("DELETE FROM user_sessions WHERE id = 'chat'")
+            await db.commit()
+
+    dispatch = pulse_dependencies(monkeypatch, writes("first note", after=spoke_and_deleted))
+    await beat(3)
+    you.done()
+    await until(lambda: quiet_run.finished.called)
+    assert finished(quiet_run) == [("interrupted", 1, 3)] and dispatch.await_count == 1
+
+
+async def test_a_conversation_that_changed_hands_keeps_what_was_written(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """歸屬變了照舊不寫、不再跑；寫到的先定稿，不會跟著不見."""
+    await seed()
+
+    async def another_soul() -> None:
+        async with async_db.get_async_db() as db:
+            await db.execute("UPDATE user_sessions SET agent_id = ?", (B.agent_id,))
+            await db.commit()
+
+    pulse_dependencies(monkeypatch, writes("first note", after=another_soul))
+    await beat(2)
+    assert finished(quiet_run) == [("error", 0, 2)] and after_turn.counts() == 0
+    (row,) = await async_db.session_service.turn_checkpoints()
+    assert row.content == "first note" and row.node_fields == {"settled": True}
+    assert await last_lines() == ["wake"]
+
+
+@pytest.mark.parametrize("spoke", [True, False])
+async def test_without_a_checkpoint_it_is_saved_the_way_it_was(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, spoke: bool
+) -> None:
+    """存檔點沒建成就沒有地方放：直接存；真的撞上你的存檔才是出錯."""
+    monkeypatch.setattr(async_db, "_open_turn_checkpoint", AsyncMock(side_effect=OSError))
+    await seed()
+    you = You()
+
+    async def only_the_request() -> None:
+        you.turn.__enter__()
+
+    after = you.speak if spoke else only_the_request
+    pulse_dependencies(monkeypatch, writes("first note", after=after))
+    await beat()
+    you.done()
+    assert finished(quiet_run) == [("error", 0, 1) if spoke else ("completed", 1, 1)]
+    assert await last_lines() == ["wake", "are you there" if spoke else "first note"]
+
+
+async def test_a_message_nobody_answered_does_not_change_what_was_asked_for(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """被 hook 擋下、畫面沒回來拿掉的那一句：重新觸發剩下的照原本的原意；有回覆的才算數."""
+    person = Again(monkeypatch, 1)
+    await person.pressed(2)
+    await says("never answered")
+    person.leaves()
+    await until(lambda: quiet_run.finished.called)
+    assert person.intents == [("private A",)] * 2
+
+
+# ── 排隊的下一句先走 ──────────────────────────────────────────────────
+
+
+async def held_turn(patch: pytest.MonkeyPatch, *queued: str) -> tuple[Any, Any, str]:
+    """網頁一輪寫到一半：排著 ``queued`` 這幾句，一次心跳在等它收尾；剪裁走真的那一支."""
+    held, buffer = await web_turn_in_the_home(patch)
+    patch.setattr(dispatcher_mod, "_maybe_trim_after_chat", _real_trim)
+    pulse_dependencies(patch, writes(ANSWER))
+    stream_id = buffer.active_stream_id("chat")
+    for words in queued:
+        interjection_queue.enqueue("chat", stream_id, words)
+    assert (await awaken(A, session_id="home"))[0]["status"] == "deferred"
+    return held, buffer, stream_id
+
+
+async def test_the_message_you_queued_goes_before_the_heartbeat_that_waits(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """畫面存好回覆不算下一句來了；下一句送到、它的一輪也結束了，心跳才寫提示."""
+    held, buffer, _stream = await held_turn(monkeypatch, "second")
+    held.gate.set()
+    await until(lambda: terminal_of(buffer, "chat") is not None)
+    await screen_saves_the_rich_reply("half done")
+    await nothing_happens()
+    assert await wakings() == [] and after_turn.counts() == 1
+    dispatcher_mod.sliding_window_service.check_and_trim.assert_awaited()  # 剪裁照做
+    with stream_buffer_service.pending_request("chat", HUMAN, incognito=True):
+        await nothing_happens()
+        assert closing_saves.is_waiting("chat")  # 無痕的不是那一句
+    await says("second")
+    with stream_buffer_service.pending_request("chat", HUMAN):
+        await nothing_happens()
+        assert await wakings() == [] and not closing_saves.is_waiting("chat")
+    await until(lambda: quiet_run.finished.called)
+    lines = [text.rsplit("\n", 1)[-1] for _role, text in await said()]
+    assert lines == ["hi", "half done", "second", "wake", ANSWER]
+
+
+async def test_a_queued_message_that_never_comes_only_holds_the_heartbeat_for_so_long(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """網頁關掉了：上限一到就開跑，不用再有別的事發生."""
+    held, buffer, _stream = await held_turn(monkeypatch, "second")
+    held.gate.set()
+    await until(lambda: terminal_of(buffer, "chat") is not None)
+    await screen_saves_the_rich_reply("half done")
+    assert await wakings() == []
+    closing_saves._next.clear()
+    monkeypatch.setattr(chat_trim_wait, "CLOSING_SAVE_WAIT_SECONDS", 0.05)
+    closing_saves.expect_next("chat")
+    await nothing_happens()
+    await until(lambda: quiet_run.finished.called)
+    assert len(await wakings()) == 1 and not closing_saves.is_waiting("chat")
+
+
+@pytest.mark.parametrize("ending", ["nothing queued", "delivered", "stopped", "failed"])
+async def test_only_a_reply_that_ended_well_waits_for_what_was_queued(
+    monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """畫面只有正常寫完時才自己送出排隊的那幾句；其他的放回輸入框，心跳不用等."""
+    expect = Mock()
+    monkeypatch.setattr(closing_saves, "expect_next", expect)
+    queued = () if ending == "nothing queued" else ("second",)
+    held, buffer, stream_id = await held_turn(monkeypatch, *queued)
+    if ending == "delivered":
+        (item,) = interjection_queue.drain("chat", stream_id, step=1)
+        interjection_queue.mark_delivered("chat", stream_id, [item.id])
+    if ending == "failed":
+        held.fail = RuntimeError("synthetic")
+    if ending == "stopped":
+        await buffer.cancel("chat", stream_id=stream_id)
+    held.gate.set()
+    await until(lambda: terminal_of(buffer, "chat") is not None)
+    expect.assert_not_called()
+    after_turn.reload_all()
+    closing_saves.saved("chat")  # 收尾的剪裁跑完再結束
+    await nothing_happens()
+
+
+# ── 停止照舊優先 ──────────────────────────────────────────────────────
+
+
+async def test_a_stop_during_the_checks_counts_even_if_you_speak_right_after(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """重查途中按停止、馬上又說話：在等的這次不跑，也不再重新排."""
+    await seed()
+    dispatch = pulse_dependencies(monkeypatch, writes(ANSWER))
+    real, person = hb._refuse_old_home, stream_buffer_service.pending_request("chat", HUMAN)
+    stopped: list[object] = []
+
+    async def stops_then_speaks(*args: Any) -> None:
+        await real(*args)
+        if not stopped:
+            stopped.append(await ui_sessions.stop_session_tasks("chat", None, HUMAN))
+            person.__enter__()
+
+    with stream_buffer_service.pending_request("chat", HUMAN):
+        await _put_off()
+        monkeypatch.setattr(hb, "_refuse_old_home", stops_then_speaks)
+    await until(lambda: stopped and not after_turn.is_claimed("chat"))
+    await nothing_happens()
+    person.__exit__(None, None, None)
+    await nothing_happens()
+    assert dispatch.await_count == 0 and await wakings() == [] and after_turn.counts() == 0
+    assert reasons(quiet_run) == ["stopped"]
+
+
+async def test_a_stop_while_it_steps_aside_drops_the_rest(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """你說了話、又按停止：正在收尾的這次到此為止，做到的由補存放回."""
+    monkeypatch.setattr(turn_checkpoints, "LATE_SAVE_SECONDS", 0.02)
+    await seed()
+    you = You()
+
+    async def speaks_then_stops() -> None:
+        await you.speak()
+        await ui_sessions.stop_session_tasks("chat", None, HUMAN)
+
+    dispatch = pulse_dependencies(monkeypatch, cut("half a note", after=speaks_then_stops))
+    await beat(3)
+    you.done()
+    assert finished(quiet_run) == [("interrupted", 0, 3)] and mark() == {}
+    assert await saved_replies(2) == ["answer A", "half a note"] and dispatch.await_count == 1

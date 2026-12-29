@@ -45,6 +45,7 @@ POST_FAILURE_EVENT: Final[str] = "PostToolUseFailure"
 PERMISSION_DENIED_EVENT: Final[str] = "PermissionDenied"
 MAX_REASON_CHARS: Final[int] = 2_000
 STOPPED_REASON: Final[str] = "stopped_by_user"
+PERSON_FIRST_REASON: Final[str] = "person_first"  # 心跳讓人先：還沒開始的這一步沒有做（ADR-0388）
 HOOK_DENIED_REASON: Final[str] = "hook_denied"
 OTHER_REASON: Final[str] = "other"
 # 被拒原因的固定代碼；將來新的拒絕出口如果放了文字，不會原樣送給 hook
@@ -228,8 +229,8 @@ async def run_permission_request_hooks(ctx: Mapping[str, Any], call: ToolCall) -
 
 
 def notify_permission_denied(ctx: Mapping[str, Any], call: ToolCall, reason: str | None) -> None:
-    """工具呼叫被拒時在背景執行 PermissionDenied hook；使用者按停止不算被拒。"""
-    if reason == STOPPED_REASON:
+    """工具呼叫被拒時在背景執行 PermissionDenied hook；使用者按停止、心跳讓人先都不算被拒。"""
+    if reason in (STOPPED_REASON, PERSON_FIRST_REASON):
         return
     code = reason if reason and _REASON_CODE.fullmatch(reason) else OTHER_REASON
     schedule_background_hook(

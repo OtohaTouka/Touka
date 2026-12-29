@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import gc
+import inspect
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -21,7 +22,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.models.identity import AgentIdentity
 from src.services import after_turn as after_turn_mod
-from src.services import chat_trim_wait, destructive_ops, dispatcher, proxy_service
+from src.services import (
+    chat_trim_wait,
+    destructive_ops,
+    dispatcher,
+    proxy_service,
+    stream_buffer_service,
+)
 from src.services.after_turn import MAX_WAITING, SCHEDULE_WAIT_SECONDS, AfterTurn, Waiting
 
 if TYPE_CHECKING:
@@ -343,3 +350,18 @@ def test_only_the_turn_that_just_ended_waits_for_the_screen_and_only_once() -> N
         or (_name(call) == "register" and "closing_saves" in ast.unparse(call.func))
     }
     assert used == {"dispatcher.py", "proxy_service.py"}
+
+
+def test_only_a_turn_that_ends_waits_for_the_message_queued_behind_it() -> None:
+    """等下一句也只在剛結束的那一輪登記，同一個上限；到了或到期一定叫 ``turn_ended``."""
+    services = Path(str(dispatcher.__file__)).parent.parent
+    used = [
+        path.name
+        for path in services.rglob("*.py")
+        for call in _calls(str(path))
+        if _name(call) == "expect_next"
+    ]
+    assert used == ["stream_buffer_service.py"]
+    assert _callers(stream_buffer_service, lambda c: _name(c) == "expect_next") == ["_complete"]
+    source = inspect.getsource(chat_trim_wait.ClosingSaveWaits.expect_next)
+    assert "CLOSING_SAVE_WAIT_SECONDS" in source and "sleep" not in source

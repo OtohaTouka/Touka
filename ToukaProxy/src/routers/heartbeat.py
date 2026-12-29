@@ -84,6 +84,7 @@ from src.services.identity_service import identity_service
 from src.services.isolation.policy import owner_refusal, usable_project
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
+from src.services.parent_turn import CUT_FOR_PERSON, YIELDS_TO_PERSON, person_waiting
 from src.services.permission_service import permission_service
 from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.project_rules_context import PROJECT_RULES_KEY
@@ -99,7 +100,7 @@ from src.services.running_commands import (
 from src.services.sliding_window_service import sliding_window_service
 from src.services.soul_service import soul_service
 from src.services.stream_buffer_service import stream_buffer_service
-from src.services.turn_checkpoints import pulse_checkpoint
+from src.services.turn_checkpoints import NO_CHECKPOINT, pulse_checkpoint
 from src.services.turn_records import close_records, start_records
 from src.services.turn_spend import TURN_SPEND
 from src.services.web_access import WEB_ACCESS_KEY, web_access_for
@@ -125,6 +126,7 @@ from src.utils.text_position import utf16_len
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
 from src.utils.tool_records import RECORD_DETAILED, annotate_history
 from src.utils.tool_step_collector import ToolStepCollector
+from src.utils.turn_notices import NOTICES_FIELD
 
 
 def verify_heartbeat_token(
@@ -282,6 +284,7 @@ WAKE_FIELD_MAX = 32  # /awaken 的 trigger、schedule_mode 最長幾個字（ADR
 # 補充句在固定開頭之後寫第幾個脈衝（ADR-0322 PR 3 心跳-2）
 PULSE_NUDGE_COUNT = "（第 {pulse}／{total} 個脈衝）"
 RERUN_SESSION = "rerun_session"  # ctx 的鍵：重新觸發的是哪段對話；只有 /retrigger 會寫
+PUT_BACK_NEXT = "put_back_next"  # ctx 的鍵：這個脈衝寫的還沒進對話，剩下的要等它接回（ADR-0388）
 
 
 class HeartbeatAwakenRequest(BaseModel):
@@ -416,8 +419,8 @@ def _why_stop(
 async def _run_pulse(
     session_id: str, identity: AgentIdentity, model_override: str | None, ctx: PipelineContext,
     pulse_slots: int | None, run: _Run, *, init_prompt: str,
-) -> HeartbeatEnd | None:
-    """跑下一個脈衝，記下做到第幾個；沒有可用的模型或模型失敗時回結束的原因."""
+) -> _LoopEnd | None:
+    """跑下一個脈衝，記下做到第幾個；沒有可用的模型、模型失敗或讓人先時回結束的原因."""
     # P4：背景活動登記（→ /stats background_activity → UI「背景跑中」脈衝 i/N）
     activity_registry.set_activity(
         session_id,
@@ -438,19 +441,24 @@ async def _run_pulse(
     ctx["model_error_type"] = None
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
     ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-0372）
+    ctx[CUT_FOR_PERSON] = ctx[PUT_BACK_NEXT] = False
+    ctx[YIELDS_TO_PERSON] = get_current_epoch()  # 從這裡起有人說話，下一步就停下（ADR-0388）
     turns = await _execute_single_pulse(
         session_id, identity, model_override, ctx, pulse_slots, run.t0,
         init_prompt=init_prompt if run.done == 0 else "",
     )
     if turns is None:  # 沒有可用的模型（ADR-0250 A3）：已記 log，結束這次迴圈
         return "no_model"
-    run.done += 1
+    if not ctx[CUT_FOR_PERSON]:  # 做到一半的不算做完，之後再跑一次
+        run.done += 1
     run.turns += turns
     autonomy_service.mark_pulse_done(identity, run.key, run.done)
     if ctx.get("model_failed"):  # StopFailure 已發；剩下的不跑，免得重複寫錯誤、扣配額
         # 花到這個脈衝的上限也停：再跑下去那則底下就有節點，不能按「繼續」了
         run.error = ctx.get("model_error_type")  # 記事件時對照白名單（ADR-0318）
         return "budget" if run.error == TURN_SPEND_CAP else "model_error"
+    if run.done < run.total and (ctx[CUT_FOR_PERSON] or ctx[PUT_BACK_NEXT]):
+        return "interrupted" if request_stopped(ctx) else "deferred"
     return None
 
 
@@ -496,9 +504,12 @@ def _wait_for_the_rest(
             if running_commands.lost_since(scopes, ctx.get(TURN_MARK_KEY)):
                 raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT)  # noqa: TRY301
             await _refuse_old_home(session_id, identity)
-            if ctx.get(RERUN_SESSION):  # 重新觸發的原意是人最後說的話：讓他先說的那一句也算
-                now = (await session_service.read_execution_snapshot(session_id, identity)).session
-                linear = TreeMessageManager.get_linear_path((now or {}).get("messages") or {})
+            now = (await session_service.read_execution_snapshot(session_id, identity)).session
+            if now is None:
+                raise ToukaException(ErrorCode.SESSION_NOT_FOUND)  # noqa: TRY301
+            linear = TreeMessageManager.get_linear_path(now["messages"])
+            # 重新觸發的原意是人最後說的話：讓他先說的那一句也算；沒有人回過的（被擋下的）不算
+            if ctx.get(RERUN_SESSION) and not user_intent.said_in(linear[-1] if linear else {}):
                 ctx["user_intent"] = user_intent.retrigger_intent(linear)
         except Exception:
             logger.warning("💓 [Heartbeat] The rest of a run did not start.", exc_info=True)
@@ -596,6 +607,25 @@ def _pulse_text(chunk: str) -> str:
     return text
 
 
+async def _store_pulse(
+    save: Callable[[], Awaitable[None]], checkpoint: TurnCheckpoint, identity: AgentIdentity,
+    ctx: PipelineContext, text: str, fields: dict[str, Any],
+) -> None:
+    """這個脈衝寫的存進對話；有人在等或存不進去時定稿，輪到時接在他那句前面（ADR-0388）."""
+    if checkpoint is NO_CHECKPOINT or not person_waiting(ctx):
+        try:
+            await save()
+        except (ToukaException, SessionPersistenceError) as exc:
+            refused = isinstance(exc, ToukaException) and exc.code != ErrorCode.SESSION_SAVE_FAILED
+            if refused or checkpoint is NO_CHECKPOINT:  # 換了主人、對話不在了：不再跑
+                await checkpoint.keep(text, fields)
+                raise
+        else:
+            return
+    await checkpoint.keep(text, fields, next_for=identity)
+    ctx[PUT_BACK_NEXT] = True
+
+
 async def _project_for_pulse(
     ctx: PipelineContext, session: dict[str, Any], identity: AgentIdentity
 ) -> str:
@@ -686,9 +716,11 @@ async def _execute_single_pulse(
             identity,
         )
         if not isinstance(result, SavedResult):
-            # CAS 失敗也可能是綁定在串流期間改變，先保留精確的歸屬拒絕。
-            await session_service.read_execution_snapshot(final_session_id, identity)
-            raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+            # CAS 失敗也可能是綁定在串流期間改變，先保留精確的歸屬拒絕；對話刪掉的也分開。
+            now = await session_service.read_execution_snapshot(final_session_id, identity)
+            raise ToukaException(
+                ErrorCode.SESSION_SAVE_FAILED if now.session else ErrorCode.SESSION_NOT_FOUND
+            )
         revision = result.revision
 
     # nudge 前綴與 <continuity> 的現在時間用同一個值（同一時鐘、同為台北時間）
@@ -818,6 +850,8 @@ async def _execute_single_pulse(
         text_shift=utf16_len(current_turn_text) - utf16_len(current_turn_text.lstrip()),
         text_length=utf16_len(kept_text),
     ))
+    if ctx.get(CUT_FOR_PERSON) and not kept_text and set(reply_fields) <= {NOTICES_FIELD}:
+        reply_fields = {}  # 還沒做出什麼就停下：不留空的一則，之後整個再跑
     if kept_text or reply_fields:
         # 只用了工具、一個字都沒寫的脈衝也寫一則，步驟才留得下來
         turn_count += 1
@@ -828,11 +862,7 @@ async def _execute_single_pulse(
             TreeMessageManager.add_new_fields(
                 tree_history, tree_history["currentId"], reply_fields
             )
-        try:
-            await save_pulse()
-        except (ToukaException, SessionPersistenceError):
-            await checkpoint.keep(kept_text, reply_fields)  # 有人在脈衝跑的時候說了話：晚點接回
-            raise
+        await _store_pulse(save_pulse, checkpoint, identity, ctx, kept_text, reply_fields)
     else:
         await checkpoint.discard()
 
@@ -1175,8 +1205,12 @@ def _wait_for_the_turn(
     identity: AgentIdentity,
     session_id: str,
     waited: tuple[float, int, int],
+    begun: Claim | None,
 ) -> dict:
-    """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0388）."""
+    """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0388）.
+
+    ``begun``：上次輪到它時佔住的那一筆；重查途中按過停止就不再排。
+    """
     asked_at, since, mark = waited
 
     def dropped(reason: HeartbeatSkip | None) -> None:
@@ -1199,7 +1233,10 @@ def _wait_for_the_turn(
     item = Waiting(
         identity, session_id, _waiting_kind(req), asked_at, since, start, dropped, req.init_prompt
     )
-    waits = after_turn.defer(item)
+    stopped = begun is not None and rhythm_service.stop_count(session_id) > begun.stops
+    if stopped:
+        dropped("stopped")
+    waits = not stopped and after_turn.defer(item)
     logger.info(
         "💓 [Heartbeat] %s: %s has a turn running; %s.", identity.agent_id, session_id,
         "it runs after that turn" if waits else "skipped",
@@ -1275,17 +1312,17 @@ async def _awaken_checked(
     if not is_probe:
         _refuse_unrunnable(identity, req.model_override, since, final_session_id)
         # 從這裡到佔住之間沒有 await：兩個同時到的不會都開跑（ADR-0388）
+        # 延後的從輪到它的那一刻算起：重查期間按的停止也認得（換了家的從現在算）
+        begun = waited.claim if waited and waited.claim.session_id == final_session_id else None
         if waited is not None:
             after_turn.release(waited.claim)
         if home_handover.conversation_busy(identity, final_session_id, incognito=False):
             first = (waited.asked_at, since, waited.mark) if waited else (t0, since, turn_mark)
             return _wait_for_the_turn(
-                req, auth_service, app_context, identity, final_session_id, first
+                req, auth_service, app_context, identity, final_session_id, first, begun
             )
         claim = after_turn.claim(final_session_id)
-        # 延後的從輪到它的那一刻算起：重查期間按的停止也認得（換了家的從現在算）
-        begun = waited.claim if waited and waited.claim.session_id == final_session_id else claim
-        ctx[STOP_BASELINE_KEY] = begun.stops
+        ctx[STOP_BASELINE_KEY] = (begun or claim).stops
     saved = False
     try:
         saved = await session_service.append_message_to_session(

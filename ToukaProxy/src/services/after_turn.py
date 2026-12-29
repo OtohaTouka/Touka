@@ -32,8 +32,8 @@ logger = logging.getLogger(__name__)
 
 MAX_WAITING: Final = 8  # 一段對話最多幾筆，再多就當略過
 SCHEDULE_WAIT_SECONDS: Final = 3600  # 定時的等更久就不跑（同 Heartbeat 的 misfire_grace_time）
-# schedule 定時、once 一次性排程、manual 手動、rest 跑到一半讓人先時剩下的
-WaitingKind = Literal["schedule", "once", "manual", "rest"]
+# schedule 定時、once 一次性排程、manual 手動、rest 跑到一半讓人先時剩下的、graft 做到的接回去
+WaitingKind = Literal["schedule", "once", "manual", "rest", "graft"]
 _NEWEST_ONLY: Final = ("schedule", "manual")
 
 

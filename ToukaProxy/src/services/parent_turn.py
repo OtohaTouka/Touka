@@ -6,13 +6,16 @@
 
 判斷是否有窄開關（``SUBAGENT_PROJECT_COMMANDS``）在 ``utils.presence``；這裡只多看串流狀態，
 所以放在 services（presence 維持純函式）。
+
+心跳的每一步也在這裡問「有沒有人在這段對話說了話」：有就停下，先接他的（ADR-0388）。
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Final
 
 from src.services.hooks.stopping import request_stopped
+from src.services.reply_in_flight import is_replying
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.presence import (
     PARENT_SESSION_ID,
@@ -23,6 +26,10 @@ from src.utils.presence import (
     TurnPresence,
     attended_turn,
 )
+
+# 心跳寫進 ctx 的兩格：這個脈衝什麼時候開始（有這格的才讓人先）、它有沒有因此沒做完
+YIELDS_TO_PERSON: Final = "yields_to_person"
+CUT_FOR_PERSON: Final = "cut_for_person"
 
 
 class ParentTurnEndedError(Exception):
@@ -71,6 +78,19 @@ def own_turn_over(ctx: Any) -> bool:
     if request_stopped(ctx):
         return True
     return attended_turn(ctx) and not turn_active(ctx.get("session_id"), ctx.get(TURN_STREAM_ID))
+
+
+def person_waiting(ctx: Any) -> bool:
+    """這個脈衝開始之後有人在這段對話說了話；子代理不看，做完手上的交回去主代理才停."""
+    since, session_id = ctx.get(YIELDS_TO_PERSON), ctx.get("session_id")
+    if since is None or ctx.get("subagent_run"):
+        return False
+    return stream_buffer_service.spoken_since(session_id, since) or is_replying(session_id)
+
+
+def should_stop(ctx: Any, *, more: bool = True) -> bool:
+    """下一步不做了：按了停止，或還有下一步（``more``）而有人說了話."""
+    return request_stopped(ctx) or (more and person_waiting(ctx))
 
 
 def review_should_stop(ctx: Any) -> bool:
