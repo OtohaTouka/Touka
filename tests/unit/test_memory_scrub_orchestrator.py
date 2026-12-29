@@ -56,6 +56,8 @@ from tests.helpers.memory_scrub import (
     zip_tree,
 )
 
+from tests.support.zone_roots import point_zone_roots
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -152,6 +154,26 @@ async def test_o01_scrub_runs_only_after_a_clean_reset(
     assert {p.name: sha256(p) for p in (env.upgrade, env.old_snapshot)} == digests
     assert "AUDIT: memory-scrub result" in caplog.text and "reason=reset_not_clean" in caplog.text
     assert not memory_scrub.in_progress()
+
+
+async def test_o01b_both_ticks_clear_both_and_a_failed_folder_leaves_the_backups(
+    env: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """兩個都勾（ADR-0388）：舊對話庫沒刪成就不動備份，再做一次兩邊都清."""
+    point_zone_roots(monkeypatch, tmp_path / "data", tmp_path / "zone")
+    archive = tmp_path / "data" / "legacy" / TARGET / "legacy_history.db"
+    archive.parent.mkdir(parents=True)
+    archive.write_bytes(b"old talks")
+    before = sha256(env.upgrade)
+    with monkeypatch.context() as patch:
+        patch.setattr(soul_io, "remove_soul_storage_dir", lambda *_a: "error")
+        report = await _reset(clear_old_conversations=True)
+    assert (report.clean, report.scrub.reason) == (False, "reset_not_clean")
+    assert (archive.exists(), sha256(env.upgrade)) == (True, before)
+    report = await _reset(clear_old_conversations=True)
+    assert (report.clean, report.scrub.complete) == (True, True), report.scrub
+    assert not archive.parent.exists()
+    assert sha256(env.upgrade) != before
 
 
 async def test_o02_scrub_runs_in_a_worker_thread_under_the_backup_lock(

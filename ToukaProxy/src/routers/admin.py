@@ -186,6 +186,7 @@ class AgentResetRequest(BaseModel):
 
     `confirm_agent_id` 為字面字串確認（須與目標代理人相符），非身分傳遞 → 不適用 IDENTITY_SSOT。
     ``scrub_backups``：一併清除備份裡這個靈魂的記憶（預設不勾）；``scrub_acknowledged``：第二段確認。
+    ``clear_old_conversations``：連舊對話庫整個資料夾也清掉（預設不勾，ADR-0388）。
     多送或打錯的欄位一律 422（打錯會變成「以為清了其實沒清」）。
     """
 
@@ -196,6 +197,7 @@ class AgentResetRequest(BaseModel):
     current_password: str = ""
     scrub_backups: StrictBool = False
     scrub_acknowledged: StrictBool = False
+    clear_old_conversations: StrictBool = False
 
 
 def _scrub_rejected(actor: AgentIdentity, target: str, reason: str) -> None:
@@ -232,10 +234,11 @@ async def reset_agent(
 
     安全層（缺一即零刪除中止）：admin 角色 → CSRF Origin → **密碼重輸（DA25）** → 雙重確認
     （`confirm=true` 且 `confirm_agent_id` 與 target 字面相符）→ `assert_agent_resettable`
-    （存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。身分（soul/legacy）受
-    `is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及。
+    （存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。靈魂設定（soul/）受
+    `is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及；舊對話庫
+    （legacy/）勾了 ``clear_old_conversations`` 才清。
     """
-    scrub = payload.scrub_backups
+    scrub, clear_old = payload.scrub_backups, payload.clear_old_conversations
     try:
         verify_origin(http_request)
     except ToukaException:
@@ -249,16 +252,17 @@ async def reset_agent(
             ErrorCode.VALIDATION_ERROR,
             detail_override="重置需 confirm=true 且 confirm_agent_id 與目標代理人字面相符。",
         )
-    if scrub:
-        # 清除連備份只給人類 admin（admin 代打不算）；在驗密碼之前擋，代打拿不到密碼試錯的機會。
+    if scrub or clear_old:
+        # 這兩個勾只給人類 admin（admin 代打不算）；在驗密碼之前擋，代打拿不到密碼試錯的機會。
         try:
             require_admin_human(actor)
         except ToukaException:
-            _scrub_rejected(actor, target, "not_human")
+            if scrub:
+                _scrub_rejected(actor, target, "not_human")
             raise
-        if not payload.scrub_acknowledged:
-            _scrub_rejected(actor, target, "not_acknowledged")
-            raise ToukaException(ErrorCode.MEMORY_SCRUB_NOT_ACKNOWLEDGED)
+    if scrub and not payload.scrub_acknowledged:
+        _scrub_rejected(actor, target, "not_acknowledged")
+        raise ToukaException(ErrorCode.MEMORY_SCRUB_NOT_ACKNOWLEDGED)
     _refuse_during_restore(actor, target, scrub=scrub)
     password = payload.current_password
     try:
@@ -270,12 +274,13 @@ async def reset_agent(
     # 驗的時候還原可能開始了；從這裡到取鎖之間不能有 await
     _refuse_during_restore(actor, target, scrub=scrub)
     logger.warning(
-        "⚠️ AUDIT: agent-reset requested actor=%r target=%r scrub=%s（備份優先）",
+        "⚠️ AUDIT: agent-reset requested actor=%r target=%r scrub=%s old_talks=%s（備份優先）",
         actor.agent_id,
         target,
         scrub,
+        clear_old,
     )
-    report = await reset_agent_data(target, actor, scrub=scrub)
+    report = await reset_agent_data(target, actor, scrub=scrub, clear_old_conversations=clear_old)
     return report.to_dict()
 
 

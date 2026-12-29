@@ -31,6 +31,7 @@ from tests.helpers.memory_scrub import TARGET
 ROOT = Path(__file__).resolve().parents[2]
 HUMAN_ADMIN = AgentIdentity.for_role(agent_id="zz-admin-h", role="admin", is_human=True)
 ASSUMED_ADMIN = AgentIdentity.for_role(agent_id="zz-admin-x", role="admin")  # X-Agent-ID 代打的形狀
+UNTICKED = {"scrub": False, "clear_old_conversations": False}
 USER = SimpleNamespace(role="admin", hashed_password="h", id="zz-admin-h")
 
 
@@ -87,7 +88,7 @@ async def _call(
 
 async def test_e01_without_the_checkbox_nothing_is_scrubbed(calls: list[dict]) -> None:
     await _call(_request(scrub_backups=False, scrub_acknowledged=False))
-    assert calls == [{"target": TARGET, "actor": HUMAN_ADMIN.agent_id, "scrub": False}]
+    assert calls == [{"target": TARGET, "actor": HUMAN_ADMIN.agent_id, **UNTICKED}]
 
 
 async def test_e02_checkbox_without_second_confirmation(
@@ -133,7 +134,7 @@ async def test_e05_assumed_admin_cannot_scrub_and_is_not_asked_for_a_password(
     auth.verify_password.assert_not_called()
     assert "not_human" in caplog.text
     await _call(_request(scrub_backups=False, scrub_acknowledged=False), actor=ASSUMED_ADMIN)
-    assert calls == [{"target": TARGET, "actor": ASSUMED_ADMIN.agent_id, "scrub": False}]
+    assert calls == [{"target": TARGET, "actor": ASSUMED_ADMIN.agent_id, **UNTICKED}]
 
 
 def test_e06_non_admin_is_refused_by_the_dependency() -> None:
@@ -409,7 +410,7 @@ async def test_e15_another_reset_is_refused_while_a_scrub_or_reset_runs(
     try:
         with pytest.raises(ToukaException) as exc:
             await O._execute_reset(
-                TARGET, lambda c: c, do_backup=False, scrub=True, actor_label="x"
+                TARGET, lambda c: c, (), do_backup=False, scrub=True, actor_label="x"
             )
         assert exc.value.code is ErrorCode.AGENT_RESET_IN_PROGRESS
         assert _rejected(caplog) == ["reset_in_progress"]
@@ -417,7 +418,7 @@ async def test_e15_another_reset_is_refused_while_a_scrub_or_reset_runs(
         session.end()
     async with O._reset_lock:
         with pytest.raises(ToukaException) as exc:
-            await O._execute_reset(TARGET, lambda c: c, do_backup=False)
+            await O._execute_reset(TARGET, lambda c: c, (), do_backup=False)
         assert exc.value.code is ErrorCode.AGENT_RESET_IN_PROGRESS
     await asyncio.sleep(0)
 

@@ -30,7 +30,8 @@ from src.services import memory_collection_guard
 from src.services.agent_reset.guard import assert_resettable
 from src.services.feedback_store import FeedbackStore
 from src.services.resource_manager import resource_manager
-from src.utils import brain_persistence
+from src.utils import brain_persistence, soul_io
+from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import session_service
 from src.utils.continuity_events_db import count_agent_events, purge_agent_events
 from src.utils.soul_prelude_db import (
@@ -340,6 +341,35 @@ async def remaining_timeline(candidate: str, guard: GuardFn = assert_resettable)
     return await count_agent_events(_identity(candidate, guard))
 
 
+# ── legacy（舊對話庫 legacy/<id>/）────────────────────────────────────
+def _remove_old_conversations(identity: AgentIdentity) -> int:
+    names = legacy_spellings(identity.agent_id)
+    for name in names:  # 和刪除靈魂同一個檢查：是別名就會刪到別人的。都查過才開始刪
+        soul_io.check_soul_name(AgentIdentity(agent_id=name))
+    done = {name: soul_io.remove_soul_storage_dir("legacy", name) for name in names}
+    logger.warning("AUDIT: old conversations of %r: %s", identity.agent_id, done)
+    if not {"removed", "absent"}.issuperset(done.values()):
+        raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
+    return list(done.values()).count("removed")
+
+
+async def purge_old_conversations(candidate: str, guard: GuardFn = assert_resettable) -> int:
+    """整個資料夾刪掉，匯入用的檔也刪（留著下次同步又匯回來）；刪不掉就丟，不當成清過了.
+
+    在記憶工作者上跑：靈魂的搜尋、手動同步都排在那裡；取消也等刪完才放手。
+    """
+    return await run_memory_job_to_end(_remove_old_conversations, _identity(candidate, guard))
+
+
+async def remaining_old_conversations(candidate: str, guard: GuardFn = assert_resettable) -> int:
+    """還剩幾個資料夾（清的途中又有對話搬進來也算；自檢用，應為 0）。"""
+    base = Path(resource_manager.get_base_path()) / "legacy"
+    if base.exists(follow_symlinks=False):
+        base.resolve(strict=True)  # 連去的磁碟不在就丟：看不到不當成清好了
+    names = set(legacy_spellings(_identity(candidate, guard).agent_id))
+    return len(names.intersection(resource_manager.list_child_names(base)))
+
+
 @dataclass(frozen=True)
 class StorePurger:
     """一個 store 的清除＋殘留查詢（orchestrator 依此 registry 逐一執行＋完整性自檢）。"""
@@ -374,15 +404,17 @@ MEMORY_STORES: tuple[StorePurger, ...] = (
 # orchestrator（Phase 3）依此逐一清除＋完整性自檢的 SSOT。
 ALL_STORES: tuple[StorePurger, ...] = PROXY_STORES + MEMORY_STORES
 
+# 人勾了「連舊對話也清掉」才清（ADR-0388），不在 ALL_STORES；沒勾就照下面列成保留。
+OLD_CONVERSATIONS = StorePurger("legacy", purge_old_conversations, remaining_old_conversations)
+
 # ⚠️ 刻意保留、不清除的 store（ADR-0104 決策；orchestrator 於報告 to_dict 列出，使 clean=True
 # 不被誤讀為「連稽核軌跡也清光」）：
-#   • legacy   — 對話庫（受 is_protected_path 保護，不可由 reset 刪；多為匯入舊對話）。
-#                註：legacy 亦由 sliding_window 在 home-session 觸發寫入，故並非「永不累積」。
+#   • legacy   — 舊對話庫：整理、切分、換家搬走的與匯入的舊對話；勾了才清（OLD_CONVERSATIONS）。
 #   • project_audit — 專案操作審計表（async_db）：審計軌跡，刻意保留完整性（agent-scoped 可查）。
 #   • decisions.csv — 權限決策帳本（audit_service）：跨 agent 共用審計帳本，刻意保留。
 #   • approval_cards.csv — 核准卡統計（approval_stats）：全域、不記靈魂，重置無從分出某個靈魂的列。
 RETAINED_STORES: tuple[tuple[str, str], ...] = (
-    ("legacy", "對話庫；受 is_protected_path 保護，不可由 reset 刪除"),
+    ("legacy", "舊對話庫；重置預設不清（ADR-0388），搬進去的舊對話還在、靈魂還查得到"),
     ("project_audit", "專案操作審計表；刻意保留審計完整性"),
     ("decisions.csv", "權限決策審計帳本（跨 agent 共用）；刻意保留"),
     ("approval_cards.csv", "核准卡統計（跨 agent 共用、不分靈魂，ADR-0355）；刻意保留"),
