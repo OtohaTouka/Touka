@@ -22,6 +22,7 @@ from src.routers import heartbeat as hb
 from src.services import continuity_service
 from src.services import project_rules_context as rules_module
 from src.services.after_turn import after_turn
+from src.services.command_place import PROJECT_SPACE
 from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
@@ -111,6 +112,8 @@ async def test_the_owner_of_everything_gets_the_project_and_its_rules(
     parts = [system.index(part) for part in ("<project_context>", "Name of p1", "ROOT-RULES-1")]
     assert parts == sorted(parts) and system.count("ROOT-RULES-1") == 1
     assert NOBODY in system and "commands you run start" not in system.lower()
+    assert "![what it shows](renders/round-3.png)" in system  # 它寫的回覆也在網頁上看（ADR-0392）
+    assert ctx[PROJECT_SPACE].dedicated
     assert SCOPE_WITH_PROJECT in last
     assert continuity_service.HEARTBEAT_SCOPE_SOUL not in last
     assert ctx.get("session_project_requester") is None  # 檔案工具照舊，不多核對
@@ -140,6 +143,7 @@ async def test_a_project_unbound_between_pulses_leaves_nothing_behind(
     system, last = await _pulse(monkeypatch, ctx)
     assert system == "" and continuity_service.HEARTBEAT_SCOPE_SOUL in last
     assert ctx["project_rules_allowed"] is False and ctx[PROJECT_RULES_KEY] is None
+    assert ctx[PROJECT_SPACE] is None  # 技能的檔打不打得開看它：不能照上一個脈衝的專案
 
 
 async def test_a_project_on_the_computer_says_so(
