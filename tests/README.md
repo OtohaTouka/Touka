@@ -108,6 +108,7 @@ tests/
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；一般使用者看不到安全設定 |
 | `ToukaChat/e2e-real/yolo-chains.spec.ts` | 實際驗證（ADR-0379）：安全設定「YOLO 可以把指令串在一起跑」預設開，關掉存檔後其他設定不變，靈魂下一輪讀到的規則跟著變；沙盒沒有執行器，所以開關開著時串接照舊跳「未隔離」的卡、拒絕後什麼都沒做。真的跑完一條由 `tests/integration/test_isolation_linux.py` 驗 |
+| `ToukaChat/e2e-real/new-project-folder.spec.ts` | 實際驗證（ADR-0388，深淺色與 390 寬都截圖）：填名稱就建好、開得了專案的對話、同名的不蓋掉、執行器沒好時說得出來、管理員關掉之後只剩路徑；沙盒沒有執行器，「準備好了」與「清 HOME」是替身 |
 | `ToukaChat/e2e-real/away-permit.spec.ts` | 實際驗證（ADR-0374 的畫面，桌面與 375×812、深淺色都截圖、不能橫向捲動）：設定頁打開並勾選帳號，重新開頁還在、其他設定不變、金額清空或超過上限不能存，開著的舊分頁不會把別處關掉的帶回來；開離開許可（目標與金額一開始是空的）、橫幅、「我還在」、再離開、第二個分頁、重新整理、結束；「等你回來」清單在那一輪結束前就出現、檔名照字面、清掉後重新整理也沒有；填到一半那一輪結束，開始鍵旁邊看得到原因、關掉後焦點還在；按結束後馬上打字，游標不被搶走；兩個分頁各填一張，第二頁說沒開成、字還在；停止後說明原因與花費，按「知道了」不再出現；沒勾選的帳號看不到、沒有專案的說原因；往上捲也看得到「快到點」的預告、不會被拉回最下面；一輪有好幾張工具卡、任務清單中途才出現時，畫面一直跟著最新內容 |
 | `ToukaChat/e2e-real/local-helper.spec.ts` | 實際驗證：配對、請小幫手開放資料夾、看開放名單、改成只能看；章和三方共用的固定測資相同（假小幫手在 `lib/fake_helper.ts`） |
 | `ToukaChat/e2e-real/project-folders.spec.ts` | 實際驗證（ADR-0378）：在專案頁選電腦上的資料夾，從專案開的對話馬上用得到；小幫手 0.19.0 時直接讀得到裡面的檔案；改回 Touka 裡就用不到，再改回電腦上；小幫手離線時不說成沒開放；一般使用者看不到選項、也不問小幫手 |
@@ -232,13 +233,15 @@ tests/
 | `unit/test_project_download_security.py` | **從網頁下載專案**（ADR-0332 PR B）：只有主人本人（沒主人的舊專案只給人類管理員）；只有專用空間；根目錄檢查與別的專案也綁著時說得出原因；git 的問題各有原因；只放名單上的檔案、在專案資料夾底下；每一種略過（名稱、會變成 repository 的、連結、子模組、硬連結、不是檔案、不見了、讀不到）寫進報告且跳脫、截短；解壓後用真的 git 確認不是 repository；時間夾邊界；上限；沒追蹤的資料夾不進去；碰到代理人資料夾整個拒絕；同時一個；取消與斷線時刪 zip；每個原因兩語都有說明 |
 | `unit/test_archive_names.py` | **zip 裡的名稱**（ADR-0332 PR B；禁令 18）：不能放的原因（git 的資料夾、會讓資料夾變成 repository 的、Windows 不能用的、雙向控制字元、捷徑類、`.env`）、一般名稱照放；不分大小寫的比對鍵；報告裡的跳脫與截短 |
 | `project_download.test.ts`、`useProjects.download.test.ts`、`ProjectsView.download.test.tsx`（ToukaChat） | **專案頁的下載**（ADR-0332 PR B）：每個被拒原因與錯誤碼有自己的說明（兩語），沒有權限說只有主人能下載；檔名安全；經 `fetchTouka` 拿 zip、過一會兒才收回網址；先跳提醒；打包時按鈕停用 |
+| `unit/test_new_project_folder_security.py` | **專案頁建新資料夾**（ADR-0388）：誰能建、名稱、已經有同名的（資料夾、檔案、好的與斷掉的連結、只差大小寫、登記裡還綁著）、同時按兩次、清 HOME 或登記失敗就收回空的、確定不了就留著、登記的寫法和真正的位置分開、先問到的原因和按下去的一樣、開關、回應與紀錄不帶路徑、每個原因兩語都有說法 |
 | `unit/test_project_files_no_follow_security.py` | **專案檔案清單頁不跟隨連結**（禁令 20）：指向根外或根裡的連結都不列也不進入；舊的判斷說「在根裡」也不跟隨；最多四層、隱藏名稱、資料夾在前；錨點本身、第二層、根之後被換成連到專用空間的連結都 403 |
-| `project_save_wording.test.ts`、`useProjects.save.test.ts`、`ProjectsView.saveFailure.test.tsx`（ToukaChat） | **專案頁說得出原因**：每個專用空間的原因與錯誤碼有自己的說明（兩語），其他錯誤碼用自己的說明，說得太籠統的三個才是一般的「存不了」；`saveProject` 帶回錯誤碼與原因；被拒時表單保持開啟；`fetchProjectSpace` 沒有專用空間、舊後端、被拒或斷線都是 null |
+| `project_save_wording.test.ts`、`useProjects.save.test.ts`、`ProjectsView.saveFailure.test.tsx`（ToukaChat） | **專案頁說得出原因**（建新資料夾的原因也在這裡）：每個專用空間的原因與錯誤碼有自己的說明（兩語），其他錯誤碼用自己的說明，說得太籠統的三個才是一般的「存不了」；`saveProject` 帶回錯誤碼與原因；被拒時表單保持開啟；`fetchProjectSpace` 沒有專用空間、舊後端、被拒或斷線都是 null |
 | `ProjectProvider.list.test.tsx`、`ProjectsView.edit.test.tsx`、`ProjectSidebarView.folder.test.tsx`（ToukaChat） | **專案清單只有一份、專案可以編輯**（遊戲彩排第 1、7、8 點）：清單永遠是陣列、比已經放上去的新才收、換登入狀態就清空；編輯存同一個編號、換資料夾才提醒、焦點移到表單再還回來、儲存中不能連按、存檔中換開別張不受影響、刪除後對話清單也重抓、路徑範例照部署寫；右欄跟著改名與換資料夾、重新整理也重抓清單 |
+| `new_folder.test.ts`、`ProjectsView.newFolder.test.tsx`（ToukaChat） | **專案頁建新資料夾**（ADR-0388）：建議的名稱、只在可以建時出現、打過路徑就不搶、送出什麼、失敗時填的還在並重抓清單、不能建時說原因、舊後端照舊 |
 | `project_place.test.ts`、`ProjectsView.place.test.tsx`、`ProjectSidebarView.computer.test.tsx`、`SessionListProvider.projectRefused.test.tsx`（ToukaChat） | **專案的資料夾在電腦上的畫面**（ADR-0378）：誰看得到哪些選項、送出什麼、什麼時候先提醒；用讀到的位置，不用清單上的舊位置；看不到小幫手時不說成沒開放；右側欄說靈魂缺什麼、不讀檔案與 git；放不進專案的對話退回原本的專案並說原因，不停在「還沒存好」 |
 | `useEvolution.transport.test.ts`、`useEvolution.confirmInstall.test.ts`、`EvolutionModal.creation.test.tsx`（ToukaChat） | **確認安裝失敗說出原因**：不是管理員（403）、申請過期（404）、其他錯誤碼、沒有錯誤碼、斷線各自的錯誤碼與畫面文字，失敗時視窗不關；`useEvolution.transport.test.ts` 走真的 `fetchTouka`：申請過期時根路徑 404、改打 `/v1` 拿回通用 404，仍是 `TERMINAL_APPROVAL_NOT_FOUND`；不是管理員的 403 不重打 |
 
-既有測試照計畫放寬（只放過專用空間那一筆）：`test_executor_compose_security.py`（執行器多一個掛載，目標是 `--project-root`、來源是 `touka-projects`；proxy 同位置同 volume；映像預建）、`test_hard_floor_roots_security.py`（`mounts_separate` 的 `project_space`）、`test_executor_server_cli.py`、`test_executor_e2e_assets.py`；Linux 真核心 `integration/test_isolation_linux.py` 加三條；容器 `tests/docker/executor_check.py` 加六項。
+既有測試照計畫放寬（只放過專用空間那一筆）：`test_executor_compose_security.py`（執行器多一個掛載，目標是 `--project-root`、來源是 `touka-projects`；proxy 同位置同 volume；映像預建）、`test_hard_floor_roots_security.py`（`mounts_separate` 的 `project_space`）、`test_executor_server_cli.py`、`test_executor_e2e_assets.py`；Linux 真核心 `integration/test_isolation_linux.py` 加三條；容器 `tests/docker/executor_check.py` 加六項，2026-12-30 再加一項：專案頁建的新資料夾和 `mkdir` 建的一樣（擁有者 1001、權限 0755），專案的指令寫得進去（ADR-0388）。
 
 ### 外部審查小修（2026-11-24）
 
