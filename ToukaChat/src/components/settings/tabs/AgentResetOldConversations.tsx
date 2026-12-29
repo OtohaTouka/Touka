@@ -38,7 +38,7 @@ export function AgentResetOldConversationsResult({ stores }: Pick<AgentResetResp
     const { t } = useTranslation();
     const folder = stores?.find((store) => store.name === "legacy");
     const unfinished = !!folder && (folder.error !== "" || folder.remaining > 0);
-    const gone = folder && (folder.purged > 0 ? "cleared" : "nothing"); // 本來就沒有的，備份裡也沒有
+    const gone = folder && (folder.purged > 0 ? "cleared" : "nothing"); // 現在沒有東西：這次那份備份裡也沒有
     const outcome = unfinished ? "unfinished" : (gone ?? "kept");
     return (
         <p className={unfinished ? "font-bold text-status-warning" : "text-muted-foreground"}>

@@ -746,7 +746,7 @@
         "keep_line": "Old conversations moved into the old-conversation store are kept. The soul can still look them up, but cannot see the photos in them.",
         "kept": "The old-conversation store was not cleared: any conversations moved there are still kept and the soul can still look them up. To clear it, reset again with “Also delete old conversations” ticked.",
         "cleared": "The old-conversation store was cleared: the soul can no longer look up any conversations that had been moved there. The backup made before this reset still holds them, and earlier ones may too; restoring one brings them back.",
-        "nothing": "This soul had nothing in the old-conversation store, so there was nothing to clear.",
+        "nothing": "There is nothing in this soul's old-conversation store now, so there was nothing to clear. If it was cleared before, backups made before that may still hold those conversations.",
         "unfinished": "The old-conversation store was not fully cleared, or this could not be confirmed: part of it may be gone, and the soul can still look up what is left. The other items are as listed above. Please reset again later with “Also delete old conversations” ticked to finish; new conversations and memory from the meantime are cleared again too. If it still cannot be cleared, the server log says why."
       },
       "not_accepted": "The server did not accept this request, and nothing was reset. It may still be an older version; update it and try again.",
