@@ -1,11 +1,18 @@
-"""ADR-0074：SkillCatalogService 讀取鏈 ＋ entry schema 測試。"""
+"""ADR-0074：SkillCatalogService 的目錄（範本＋這台自己的）與 entry schema 測試。"""
 from __future__ import annotations
 
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from src.core.exceptions import ErrorCode, ToukaException
+from src.main import app
+from src.models.identity import AgentIdentity
+from src.services.identity_router import get_verified_identity
 from src.services.skill_catalog_service import SkillCatalogEntry, SkillCatalogService
+
+from tests.support.skill_catalogs import empty_config_catalogs, put_catalogs
 
 _VALID_ENTRY: dict = {
     "id": "skill-creator",
@@ -40,6 +47,119 @@ def test_get_catalog_falls_back_to_example(tmp_path):
 def test_get_catalog_empty_when_both_missing(tmp_path):
     svc = SkillCatalogService(catalog_path=str(tmp_path / "skill_catalog.json"))
     assert svc.get_catalog() == []
+
+
+def _entry(skill_id, **changes):
+    return {**_VALID_ENTRY, "id": skill_id, **changes}
+
+
+def _put(folder, *, template=None, local=None):
+    put_catalogs(folder, template=template, local=local)
+    return SkillCatalogService(catalog_path=str(folder / "skill_catalog.json"))
+
+
+def test_an_updated_template_shows_up_next_to_the_old_local_catalog(tmp_path):
+    """已裝好的 Touka 留著第一次啟動時複製的舊目錄：範本新加的看得到、換了版本的用範本的。"""
+    pinned, moved = _entry("same", commit="b" * 40), _entry("same", commit="a" * 40)
+    added, mine = _entry("added"), _entry("mine")
+    svc = _put(tmp_path, template=[added, pinned], local=[mine, moved])
+    assert svc.get_catalog() == [added, pinned, mine]
+
+
+def test_an_entry_the_template_withdrew_stays_on_this_machine(tmp_path):
+    svc = _put(tmp_path, template=[_entry("kept")], local=[_entry("withdrawn"), _entry("kept")])
+    assert [e["id"] for e in svc.get_catalog()] == ["kept", "withdrawn"]
+
+
+def test_ids_are_compared_exactly(tmp_path):
+    svc = _put(tmp_path, template=[_entry("same")], local=[_entry("Same")])
+    assert [e["id"] for e in svc.get_catalog()] == ["same", "Same"]
+
+
+def test_items_that_are_not_objects_are_skipped(tmp_path):
+    odd = _entry(["not", "a", "name"])
+    svc = _put(tmp_path, template=["x", _entry("a")], local=[None, odd, _entry("a")])
+    assert svc.get_catalog() == [_entry("a"), odd]
+
+
+@pytest.mark.parametrize(
+    "local", ["{", "[]", "null", "{}", '{"catalog": {}}', '{"catalog": []}', "\ud800"]
+)
+def test_a_broken_local_catalog_leaves_the_template(tmp_path, local):
+    svc = _put(tmp_path, template=[_entry("a")])
+    (tmp_path / "skill_catalog.json").write_bytes(local.encode("utf-8", "surrogatepass"))
+    assert svc.get_catalog() == [_entry("a")]
+
+
+BROKEN_TEMPLATES = {
+    "not json": ('{"catalog": [', "line 1, column 14"),
+    "top level": ("[]", "top level"),
+    "misspelled": ('{"catalogue": []}', "catalog"),
+    "not a list": ('{"catalog": {}}', "catalog"),
+}
+
+
+@pytest.mark.parametrize("name", BROKEN_TEMPLATES)
+def test_a_broken_template_gives_no_catalog_at_all(tmp_path, name):
+    """不知道哪些 id 該以範本為準時，不能退到這台的目錄。"""
+    text, where = BROKEN_TEMPLATES[name]
+    svc = _put(tmp_path, template=text, local=[_entry("mine")])
+    with pytest.raises(ToukaException) as exc:
+        svc.get_catalog()
+    assert exc.value.code == ErrorCode.CONFIG_UNREADABLE
+    problem = exc.value.detail
+    assert (problem["file"], problem["where"]) == ("skill_catalog.json.example", where)
+
+
+def test_a_template_that_cannot_be_read_right_now_gives_no_catalog(tmp_path, monkeypatch):
+    svc = _put(tmp_path, template=[_entry("a")], local=[_entry("mine")])
+
+    def locked(path, *_args, **_kwargs):
+        raise PermissionError(path)
+
+    monkeypatch.setattr("src.utils.config_document.resource_manager.read_file_text", locked)
+    with pytest.raises(ToukaException) as exc:
+        svc.get_catalog()
+    assert exc.value.code == ErrorCode.PERSISTENCE_ERROR
+
+
+def test_reading_the_catalog_writes_nothing(tmp_path):
+    svc = _put(tmp_path, template=[_entry("a")], local=[_entry("a", commit="b" * 40)])
+
+    def seen():
+        return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.iterdir()}
+
+    before = seen()
+    assert svc.get_catalog()
+    assert seen() == before
+
+
+@pytest.fixture
+def config_catalogs():
+    """端點讀的是設定資料夾裡的兩份。"""
+    app.dependency_overrides[get_verified_identity] = lambda: AgentIdentity.for_role(
+        agent_id="AdminUser", role="admin", is_human=True
+    )
+    with empty_config_catalogs() as folder:
+        yield folder
+    app.dependency_overrides.clear()
+
+
+def test_the_catalog_endpoint_shows_the_merged_list(config_catalogs):
+    _put(config_catalogs, template=[_entry("added")], local=[_entry("mine")])
+    response = TestClient(app).get("/v1/skills/catalog")
+    assert response.status_code == 200, response.text
+    assert [e["id"] for e in response.json()["catalog"]] == ["added", "mine"]
+
+
+def test_the_catalog_endpoint_says_which_file_is_broken(config_catalogs):
+    _put(config_catalogs, template="{", local=[_entry("mine")])
+    response = TestClient(app).get("/v1/skills/catalog")
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "CONFIG_UNREADABLE"
+    assert detail["file"] == "skill_catalog.json.example"
+    assert detail["where"].startswith("line 1")
 
 
 def test_entry_validates_minimal_fields():

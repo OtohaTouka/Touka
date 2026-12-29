@@ -3402,7 +3402,7 @@ export interface paths {
         };
         /**
          * Get Skill Catalog
-         * @description 回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。
+         * @description 回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。
          */
         get: operations["get_skill_catalog_v1_skills_catalog_get"];
         put?: never;
@@ -3550,7 +3550,7 @@ export interface paths {
         };
         /**
          * Get Skill Catalog
-         * @description 回傳真技能策展目錄（從 skill_catalog.json 讀取，fallback 內建 .example）。
+         * @description 回傳真技能策展目錄：範本加上這台才有的條目，同 id 以範本為準。範本讀不懂時回錯誤。
          */
         get: operations["get_skill_catalog_skills_catalog_get"];
         put?: never;
