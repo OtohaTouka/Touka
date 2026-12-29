@@ -91,7 +91,7 @@ class ConversationBeside:
     async def read(self, identity: AgentIdentity, row: ConversationRow) -> list[Section] | None:
         """那一則的文字以外的每一份."""
         try:
-            session_id, name = row.key
+            session_id, name = row.base_key
             async with get_async_db() as db:
                 talk = await _talk(db, identity, session_id)
                 records = await of_message(db, session_id, name) if talk else []
@@ -207,7 +207,7 @@ def _beside(
     talk: Talk | None, store: LegacyStore, trims: Trims, row: ConversationRow, count: int
 ) -> tuple[list[ConversationRow], list[ConversationRow]]:
     """``row`` 所在那條線上前後各 ``count`` 則：剪掉的主幹接現在的對話；沒走的分支先往上接回主線."""
-    session_id, name = row.key
+    session_id, name = row.base_key
     nodes = talk.nodes if talk else {}
     here = {one.message_id: one for one in (*talk.line, *talk.others)} if talk else {}
     kept, above = {}, {}

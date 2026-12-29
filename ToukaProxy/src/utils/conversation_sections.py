@@ -109,7 +109,7 @@ def still_there(said: str, needle: bytes) -> bool:
 
 def says(row: ConversationRow, needle: bytes) -> bool:
     """它的文字裡就有整句，旁邊的不必再列；沒走的版本要遮過金鑰還在，不然它自己不會列出來."""
-    unchosen = row.source == "ui" and row.session_id != row.key[0]
+    unchosen = row.source == "ui" and row.session_id != row.base_key[0]
     return still_there(row.content, needle) if unchosen else needle in ascii_lower(row.content)
 
 
@@ -232,7 +232,7 @@ def newest(found: Iterable[Beside]) -> tuple[Beside, ...]:
     """幾個地方找到的合起來：他給的與工具的各取最近幾則，一則各最多一份."""
     kept: dict[tuple[bool, str, str], Beside] = {}
     for one in sorted(found, key=lambda one: one.at or 0, reverse=True):
-        key = one.tool, *one.row.key
+        key = one.tool, *one.row.base_key
         if key not in kept and sum(tool == one.tool for tool, *_ in kept) < MOST:
             kept[key] = one
     return tuple(kept.values())

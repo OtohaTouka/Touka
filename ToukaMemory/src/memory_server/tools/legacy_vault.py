@@ -230,9 +230,9 @@ def _format_beside(further: Further | None, query: str, listed: list[Conversatio
             f"\n附件與工具結果太多，只找到 {day} 以後的；"
             f'要找更早的，加 date_end="{day}" 再查一次。'
         )
-    above = {row.key for row in listed}
+    above = {row.base_key for row in listed}
     lines = []
-    for one in (hit for hit in further.hits if hit.row.key not in above):
+    for one in (hit for hit in further.hits if hit.row.base_key not in above):
         text = one.section.text or one.section.name
         place = re.search(re.escape(query), text, re.IGNORECASE | re.ASCII)  # 折法和比對時一樣
         at = max(0, (place.start() if place else 0) - AROUND_HIT_CHARS)
