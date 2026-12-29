@@ -182,7 +182,7 @@ def _message(row: dict[str, Any]) -> EarlierMessage:
     return EarlierMessage(node=without_notes(node), whole=whole)
 
 
-def _archive_soul(session: dict[str, Any]) -> AgentIdentity | None:
+def soul_of(session: dict[str, Any]) -> AgentIdentity | None:
     """這段對話剪下的存在哪個靈魂的舊對話庫（和剪裁、換家同一個身分）；沒有綁靈魂是 None."""
     home_of = session.get("home_for_agent") if session.get("is_home") else None
     bound = home_of or session.get("agent_id")
@@ -215,7 +215,7 @@ async def read_page(
 
     ``session`` 要先讀好才呼叫：剛好在剪的時候（先存進舊對話庫、再剪對話）最多重複，不會漏。
     """
-    soul = _archive_soul(session)
+    soul = soul_of(session)
     if soul is None:
         return EarlierMessagesResponse(messages=[], more=False)
     trims = await read_trims(session["id"])

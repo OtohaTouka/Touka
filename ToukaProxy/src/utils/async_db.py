@@ -15,7 +15,7 @@ import sqlite3
 import uuid
 import weakref
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -825,7 +825,7 @@ class SessionService:
             SessionService.require_scope(home, identity)
         cursor = await db.execute(
             "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, title, "
-            "CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "owner_user_id, CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
             "OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
             "THEN ifnull(messages, '') END AS messages FROM user_sessions "
             "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
@@ -860,18 +860,19 @@ class SessionService:
                 return ConversationPage(0, [])
             async with get_async_db() as db:
                 await db.execute("BEGIN")
-                rows = []
+                rows, beside, asked = [], [], (query, role, date_start, date_end)
                 talks = SessionService.searchable(db, identity, like_patterns(query))
                 async for talk in talks:
                     if talk["messages"] is None:  # 存檔裡沒有這串字
                         continue
-                    rows += await asyncio.to_thread(look_in, talk, ref)
+                    found, near = await asyncio.to_thread(look_in, talk, *asked, ref)
+                    rows += found
+                    beside += near
                 page = await asyncio.to_thread(
-                    conversation_page, rows, query, role, date_start, date_end,
-                    oldest_first, limit, offset,
+                    conversation_page, rows, *asked, oldest_first, limit, offset
                 )
                 await db.commit()
-                return page
+                return replace(page, beside=tuple(beside))
         except ConversationSearchError:
             raise
         except ToukaException as exc:

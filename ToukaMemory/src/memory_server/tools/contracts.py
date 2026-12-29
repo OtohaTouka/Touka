@@ -160,7 +160,13 @@ class MemoryConversationsInput(PublicToolInput):
     """Public input model for MemoryConversations: search old conversations, read only."""
 
     action: Literal["conversations"]
-    query: str = Field("", description="只比對訊息內容的關鍵字；空字串＝不篩")
+    query: str = Field(
+        "",
+        description=(
+            "找以前對話裡的字，整句比對；附件、插話與工具結果也會找，另外列出。"
+            "給一個少見的詞最準；空字串＝不篩"
+        ),
+    )
     date_start: str | None = Field(None, description="YYYY-MM-DD 起日（台北整天，含當日）")
     date_end: str | None = Field(None, description="YYYY-MM-DD 迄日（台北整天，含當日）")
     role: Literal["user", "assistant"] | None = Field(
@@ -182,7 +188,7 @@ class MemoryConversationsInput(PublicToolInput):
         min_length=1,
         description=(
             "讀一則的全文，連同附件、插話和那一則用過的工具與結果：照抄查到的 message_ref；"
-            "只能再給 part、around 與 source，不能加其他篩選"
+            "只能再給 part、around、photo 與 source，不能加其他篩選"
         ),
     )
     part: int = Field(1, ge=1, description="配 message_ref：太長的分段讀，這是第幾段")
@@ -191,6 +197,10 @@ class MemoryConversationsInput(PublicToolInput):
         ge=0,
         le=CONVERSATION_AROUND_MAX,
         description="配 message_ref：改列那一則和前後各幾則的開頭，看前後文用",
+    )
+    photo: bool = Field(
+        False,
+        description="配 message_ref：把那一則的照片拿出來給您看，這次回覆裡看得到；使用者在場才行",
     )
 
     @field_validator("date_start", "date_end")
@@ -211,17 +221,18 @@ class MemoryConversationsInput(PublicToolInput):
         """A search, or one message by its ref: fields of the other mode are never ignored."""
         fields = type(self).model_fields
         given = {name for name in fields if getattr(self, name) != fields[name].default}
-        if self.message_ref is None and given & {"part", "around"}:
+        if self.message_ref is None and given & {"part", "around", "photo"}:
             raise PydanticCustomError(
-                "part_needs_message_ref", "part and around only apply to message_ref"
+                "part_needs_message_ref", "part, around and photo only apply to message_ref"
             )
-        if given >= {"part", "around"}:
-            raise PydanticCustomError("part_or_around", "part and around do not go together")
+        if len(given & {"part", "around", "photo"}) > 1:
+            raise PydanticCustomError("part_or_around", "Give one of part, around and photo")
         if self.message_ref is not None and given - {
-            "action", "message_ref", "part", "around", "source",
+            "action", "message_ref", "part", "around", "source", "photo",
         }:
             raise PydanticCustomError(
-                "message_ref_takes_no_filters", "message_ref only goes with part, around and source"
+                "message_ref_takes_no_filters",
+                "message_ref only goes with part, around, photo and source",
             )
         return self
 
