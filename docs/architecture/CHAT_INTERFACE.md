@@ -320,7 +320,7 @@ SystemStatus 與登入共用 `getActiveProxyUrl()`，支援預設／同源且未
 - `SystemStatusContext` 把 `/v1/memory` 的 `memory_notices` 當選填欄位解析成 `memoryNotices`：不是陣列、項目格式不對就略過，看不懂的等級當資訊級，`count` 不合法就丟掉。不改變上一節的 hybrid／standalone／degraded 判斷，降級時提示照留。型別 `MemoryNotice` 在前端自己宣告（端點沒有 openapi 回應模型）。
 - `MemoryNoticeBar`（右側欄降級橫幅下方）依代碼查翻譯 key，看不懂的代碼不顯示；`info` 平靜顯示（`role="status"`），`warning` 和降級橫幅同色（`role="alert"`）。有警告級提示時，左側 `SidebarIdentity` 顯示帶 `aria-label` 與 tooltip 的警告標記，讓右側欄收起時也看得到；判斷只在 `lib/memoryNotices.ts` 的 `hasMemoryWarning()`。
 - 設定頁舊對話同步（`useLegacySync`）只在 HTTP 成功且 `status == "success"` 時顯示同步成功；失敗顯示錯誤並重抓統計，讀統計失敗也顯示錯誤。統計的 Arch 是已處理紀錄數、Pending 是還沒處理的 JSON 數（ADR-0264：同步不搬檔）。
-- 刪除對話（ADR-0388）：側欄選單按下去，`useSessionActions.handleDelete` 先經 `SessionListProvider.findSoulCopy` 問靈魂那裡有沒有另外一份。沒有就照舊，3 秒內再按一次才刪；有或查不出來，回傳一個函式，`SessionItem` 等選單完全關掉才叫它打開 `SoulCopyDialog`（選單和視窗同時卸載時 `body` 會卡在點不動）。`findSoulCopy` 斷線、5xx、舊後端的 404 都回 `unknown`，不當成沒有；403、409 回 `none`，讓刪除自己說原因。視窗的按鈕與「不能說滿」的句子只看伺服器回的欄位；刪不成時視窗留著、對話還在。
+- 刪除對話（ADR-0388）：側欄選單按下去，`useSessionActions.handleDelete` 先經 `SessionListProvider.findSoulCopy` 問靈魂那裡有沒有另外一份。沒有就照舊，3 秒內再按一次才刪；有或查不出來，回傳一個函式，`SessionItem` 等選單完全關掉才叫它打開 `SoulCopyDialog`（選單和視窗同時卸載時 `body` 會卡在點不動）。`findSoulCopy` 斷線、5xx、舊後端的 404、15 秒沒回都回 `unknown`，不當成沒有；403、409 當場說原因、回 `null`，不進入「再按一次」。視窗的按鈕與「不能說滿」的句子只看伺服器回的欄位。`deleteSession` 回 `DeleteOutcome`：`true` 拿掉了、`false` 沒刪、`half` 選了一起刪但不知道停在哪；刪不成時視窗留著、對話還在。刪的時候按鈕標成不能按、視窗關不掉（`cancelSoulCopy` 不理會）。回 404 `SESSION_NOT_FOUND`（別處先刪了對話、靈魂那份還在）時從清單拿掉，並說靈魂那份沒有刪。
 - 「切分（較早的搬進舊對話庫）」（`SessionListProvider.splitSession`；側欄選單、太大的提示與聊天區上方的狀態列共用）：由後端做，網頁只送對話編號與還沒存進去的有多大（`pending_bytes`，見下一節「太大」）；切完接回這一頁，結果自己出提示（ADR-0264，2026-12-26 修訂）。「匯出對話」照舊是 Open WebUI 格式。
 - 端點行為見 [PROXY_INTERFACE](PROXY_INTERFACE.md) §1.10b 與「Legacy 統計端點」一節。
 
