@@ -30,6 +30,8 @@ import {
   REVIEWER_PROMPT_START,
   REVIEWER_REASON,
   SERVER_KEEP_ALIVE_MS,
+  SKILL_FOLDER_SLOT,
+  SKILL_WITH_FILES,
   toolRequestIn,
   toolSequenceIn,
 } from "./constants";
@@ -41,6 +43,8 @@ export interface ModelCall {
   lastText: string;
   /** 這次請求所有訊息的文字（看前情、舊家內容有沒有帶到）。 */
   allText: string;
+  /** 只有 system 那幾則的文字：看某一段在系統提示裡有幾份（ADR-0387）。 */
+  systemText: string;
   tools: string[];
   /** 這次帶的所有工具說明（看建清單那一輪看不看得到提醒；ADR-0343 §26）。 */
   toolText: string;
@@ -98,6 +102,12 @@ function toolCallReply(tool: string, args: string, id: string): AssistantMessage
   };
 }
 
+/** 工具結果裡這個技能的資料夾，寫成 JSON 字串裡的樣子（Windows 的路徑有反斜線）。 */
+function skillFolderIn(text: string): string {
+  const folder = text.match(new RegExp(`^${SKILL_WITH_FILES}: (.+)$`, "m"))?.[1] ?? "";
+  return JSON.stringify(folder).slice(1, -1);
+}
+
 function assistantReply(call: ModelCall): AssistantMessage {
   const sequence = toolSequenceIn(call.turnText);
   if (sequence) {
@@ -106,7 +116,8 @@ function assistantReply(call: ModelCall): AssistantMessage {
     if (step && call.tools.includes(step.tool)) {
       const args = step.args
         .replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "")
-        .replace(MESSAGE_REF_SLOT, call.lastText.match(/message_ref="?([0-9a-f]{16})/)?.[1] ?? "");
+        .replace(MESSAGE_REF_SLOT, call.lastText.match(/message_ref="?([0-9a-f]{16})/)?.[1] ?? "")
+        .replace(SKILL_FOLDER_SLOT, () => skillFolderIn(call.lastText));
       return toolCallReply(step.tool, args, `call_${done + 1}`);
     }
   }
@@ -262,6 +273,7 @@ export function createFakeModel(options: { onRestartBackend?: () => Promise<void
         lastRole: last.role ?? "",
         lastText: contentText(last.content),
         allText: (body.messages ?? []).map((message) => contentText(message.content)).join("\n"),
+        systemText: messages.filter((message) => message.role === "system").map((message) => contentText(message.content)).join("\n"),
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
         toolText: (body.tools ?? []).map((tool) => tool.function?.description ?? "").join("\n"),
         turnText,
