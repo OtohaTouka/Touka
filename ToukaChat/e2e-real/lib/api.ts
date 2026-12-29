@@ -338,6 +338,7 @@ export interface SavedMessage {
   role: string;
   content?: string;
   steps?: unknown[];
+  timestamp?: number;
   generationFailed?: boolean;
   origin?: string;
   name?: string;

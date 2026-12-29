@@ -3,9 +3,9 @@
 - 狀態：✅ 已實作（第一個 PR：心跳帶專案資訊、忙時等這一輪收尾再跑、重新觸發跑剩下的次數；第二個 PR：你說話，先接你的。兩個一起進 `dev`，要退也一起退）
 - 日期：2026-12-29
 - 決策者：維護者（2026-12-22 核准做的事與條件；規則給誰照「對話主人就是專案主人，而且擁有這個靈魂」）
-- 相關：[ADR-0276](0276-heartbeat-session-scope.md)（心跳寫進哪段對話）、[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md)（重置、清除、刪除時不跑）、[ADR-0307](0307-home-handover-work.md)（同一個「忙不忙」）、[ADR-0335](0335-dev-channel.md)（有沒有工作在跑）、[ADR-0366](0366-presence-lapse.md)（在不在場，判斷不變）、[ADR-0377](0377-soul-is-not-an-administrator.md)（專案是誰的）、[ADR-0378](0378-project-folder-on-the-users-computer.md)（資料夾在你電腦上的專案）
+- 相關：[ADR-0276](0276-heartbeat-session-scope.md)（心跳寫進哪段對話）、[ADR-0287](0287-hold-heartbeats-during-destructive-ops.md)（重置、清除、刪除時不跑）、[ADR-0307](0307-home-handover-work.md)（同一個「忙不忙」）、[ADR-0335](0335-dev-channel.md)（有沒有工作在跑）、[ADR-0366](0366-presence-lapse.md)（在不在場，判斷不變）、[ADR-0377](0377-soul-is-not-an-administrator.md)（專案是誰的）、[ADR-0378](0378-project-folder-on-the-users-computer.md)（資料夾在你電腦上的專案）、[ADR-0389](0389-skill-files-and-scripts.md)（技能帶的檔這一輪打不打得開）
 - 修訂：[ADR-0372](0372-turn-limits-and-spend-cap.md)（決定 8：忙時從略過改成等；三條「排進 D1」的已知限制）、[ADR-0323](0323-group-heartbeat-home-tool-results.md)（決定 8：心跳帶專案）、[ADR-0363](0363-soul-basic-tools.md)（決定 45：專案規則也給符合條件的心跳）、[ADR-0364](0364-turn-checkpoints.md)（心跳標記多記做到第幾個，重新觸發跑剩下的；心跳沒存進去的不等 60 秒就接回）、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（綁著靈魂的對話都等畫面存完，由畫面自己存的那一輪也等；另外等排隊的下一句；存檔被心跳推進時，畫面也接得上）、[ADR-0313](0313-retry-save-only-when-stored-unchanged.md)（你說的那句會自動接在心跳寫的後面；其他情形不變）、[ADR-0249](0249-model-layer-stage-4a-4b.md)（沒送達的插話比在等的心跳先）、[ADR-0292](0292-hooks.md)（決定 14：被 hook 擋下的那一則拿掉之後，在等的心跳才開跑）
-- 影響範圍：Proxy 新 `services/after_turn.py`；`routers/heartbeat.py`（叫醒、迴圈、重新觸發）、`services/`（`stream_buffer_service`、`dispatcher`、`chat_trim_wait`、`reply_in_flight`、`proxy_service`、`destructive_ops.conversations_with_heartbeats`、`home_handover.conversation_busy`、`autonomy.mark_pulse_done`、`continuity_service`、`continuity_events`、`active_work`）、`middleware/layers/context.project_block`、`routers/ui_sessions.py`（停止、刪對話）、`models/dev_channel.py`（`ActiveWork.waiting`）、`main.py`；第二個 PR：Proxy `services/`（`parent_turn`、`chat_trim_wait`、`stream_buffer_service`、`turn_checkpoints`、`after_turn`、`tool_executor`、`approval_flow`、`hooks/tool_hooks`）、`handlers/react_core.py`、`routers/heartbeat.py`、`utils/turn_notices.py`；Chat 新 `lib/system_graft.ts`、`lib/providers/`（`SessionListProvider`、`SessionActivityProvider`）、`hooks/useLiveSessionRefresh.ts`、`lib/chat/turnNotices.ts`
+- 影響範圍：Proxy 新 `services/after_turn.py`；`routers/heartbeat.py`（叫醒、迴圈、重新觸發）、`services/`（`stream_buffer_service`、`dispatcher`、`chat_trim_wait`、`reply_in_flight`、`proxy_service`、`destructive_ops.conversations_with_heartbeats`、`home_handover.conversation_busy`、`autonomy.mark_pulse_done`、`continuity_service`、`continuity_events`、`active_work`、`command_place.files_place`）、`middleware/layers/context.project_block`、`routers/ui_sessions.py`（停止、刪對話）、`models/dev_channel.py`（`ActiveWork.waiting`）、`main.py`；第二個 PR：Proxy `services/`（`parent_turn`、`chat_trim_wait`、`stream_buffer_service`、`turn_checkpoints`、`after_turn`、`tool_executor`、`approval_flow`、`hooks/tool_hooks`）、`handlers/react_core.py`、`routers/heartbeat.py`、`utils/turn_notices.py`；Chat 新 `lib/system_graft.ts`、`lib/providers/`（`SessionListProvider`、`SessionActivityProvider`）、`hooks/useLiveSessionRefresh.ts`、`lib/chat/turnNotices.ts`
 
 ## 背景
 
@@ -51,7 +51,7 @@
 21. **工具開始之前再看一次。** 審查員放行之後、工具真的開始之前，你說了話就不做，回給模型的原因是 `person_first`；不算被拒，不跳「沒人在場」的小提示，也不觸發 `PermissionDenied` hook。只會讓動作少做，不會多放行任何一種。工具裡面自己再送審的指令（例如互審的驗證指令）、已經在準備啟動的指令算已經開始，會做完。
 22. **停止優先。** 讓人先的收尾途中按停止，剩下的不跑，那次心跳記 `interrupted`。
 23. **排隊的下一句先送。** 回覆時你排的下一句，正常結束時還沒送達，畫面會馬上當下一則送出（ADR-0249）。所以那一輪結束時先登記「等下一句」，在等的心跳等它送到、那一輪也收尾了才開跑；沒送來（例如頁面關了）最多等 10 秒，和決定 3 同一種收尾的上限，到期由事件叫一次，不是重試。只在正常結束、而且有沒送達的時候登記。另外一種也等：脈衝做完要存，卻被你剛存好、還沒有回覆的那一則擋下，而你的請求還沒到。看的是存檔最後一則是不是人那一側的、而且不是這個脈衝接在後面的那一則，不看有沒有字：只貼圖、只附檔、按重新產生都算。這時改對話（接回、剪裁家對話）會讓你的請求對不上版本，所以先等請求到，同一個 10 秒上限。
-24. **畫面的保存接得上心跳寫的。** 你的頁面還沒讀到心跳寫的東西時，你那句會被版本擋下。多出來的**只有**系統寫的提示和靈魂對它的回覆、原本每一則都沒變、標題與模式等也沒變時，畫面以存檔為底，把你說的那句接在最後，再存一次，不跳提示；頁面打開之後第一次存也一樣。靈魂的回覆只有它的問題還是存檔最後一則時才接（例如你按了停止，做到的剛好插在你那句前面），不然要留在它的問題下面，不搬。改內容、刪訊息、切換版本不接，照舊提示。只接一次。開著的對話開始有背景活動時，畫面也先讀一次存檔。
+24. **畫面的保存接得上心跳寫的。** 你的頁面還沒讀到心跳寫的東西時，你那句會被版本擋下。多出來的**只有**系統寫的提示和靈魂對它的回覆、原本每一則都沒變、標題、模式、開著的技能與 MCP 伺服器等也沒變時，畫面以存檔為底，把你說的那句接在最後，再存一次，不跳提示；頁面打開之後第一次存也一樣。靈魂的回覆只有它的問題還是存檔最後一則時才接（例如你按了停止，做到的剛好插在你那句前面），不然要留在它的問題下面，不搬。改內容、刪訊息、切換版本不接，照舊提示。只接一次。開著的對話開始有背景活動時，畫面也先讀一次存檔。
 
 ## 考慮過、沒選的
 
@@ -76,6 +76,8 @@
 - 等的時候在排程頁停用、刪除或改了模式，在等的那一次仍照原來的設定跑（定時的最多等 1 小時）：喚醒請求裡沒有排程編號，Touka 認不出是哪一筆。要它不跑，在那段對話按停止。
 - 只跑一次的排程在等的時候按了停止，這次就沒了；心跳紀錄看得到 `stopped`。
 - 剩下超過 5 個脈衝時，重新觸發只跑 5 個。
+- 刪掉對話或重置靈魂之後，「上次沒做完的事」裡那一筆還會列著，重開 Touka 才不見。對話已經不在時，按了會說找不到。靈魂自己醒來用的那一段編號固定，之後又醒來過的話，按「重新觸發」會在清空後的那一段把剩下的幾個跑完；不按就不會跑。
+- 刪靈魂自己醒來用的那一段、連靈魂那份也刪（[ADR-0390](0390-delete-the-souls-copy-too.md)），而正在刪的那一下剛好輪到在等的心跳：側欄會再出現那一段，裡面只有一則排程的提示，心跳沒有跑。刪掉的內容沒有回來；再刪一次就好。一般的對話不會。
 - 你按了送出、那句已經存好、請求還沒到伺服器的那一瞬間，剛好有心跳開跑時，那句可能沒有回覆：話還在對話裡，再送一次或按重新產生。剛好有脈衝做完的不會（決定 23），下一條除外。
 - 同一個脈衝跑著的時候你說了兩句以上，後面那句送出的那一瞬間它剛好停下：那句可能沒有回覆，畫面說沒存進去，要再送一次。等請求的那一種只在這個脈衝開始後還沒有人說過話時才等。
 - 剩下的脈衝直接接在你那則還沒有回覆的訊息後面時，你剛好對同一則再按一次「重新產生」：那一次可能沒有回覆，再按一次就好（分不出是再送一次還是只改了標題，要分就得讓每次改標題都多等）。
@@ -86,7 +88,8 @@
 - 你改了更早的訊息或重新產生時，它前面做完的和做到一半的都留在原本那一版。剩下的看不到，只看得到再寫一次的提示，可能整件再做一次。重新觸發的沒有自己的提示，剩下的照你最後說的話做。
 - 它做到一半時你刪了它的提示、又接著說話：剩下的還是會做，排程的提示也會再寫一次。不要它做就按停止。
 - 被切斷過、重跑的那個脈衝做完時，剛好有社群的訊息寫進來、還沒回：分不出那是不是網頁剛送的，做到的與剩下的最多多等 10 秒才接著。那則照寫照回。
-- 「這個脈衝開始後有沒有人說過話」只看最近一輪，那一輪的紀錄結束後留 10 分鐘。
+- 「這個脈衝開始後有沒有人說過話」只看最近一輪，那一輪的紀錄結束後留 10 分鐘。心跳在等它派的子代理時比較容易超過：你那一輪結束 10 分鐘後那一步才回來，它認不出你說過話，這個脈衝照原本的做完，下一個脈衝才讀得到你說的。寫的照樣留著，排在你那句前面。
+- 心跳在脈衝裡開了這段對話還沒開過的技能、或連上新的 MCP 伺服器（審查員放行或 YOLO 時才做得到），而你的頁面還沒讀到時：你說的那句存不進去，也沒有送給靈魂，心跳照原本的做完。畫面說沒存進去，字還在輸入框；按「重新核對保存結果」、再按「改用存檔內容」，就能再送一次。這兩欄也是存檔的內容，決定 24 只在它們沒變時才接。
 - 補給提示寫進對話的那幾毫秒剛好撞上你的存檔，那次心跳仍以 `error` 結束。
 - 心跳做到一半，對話被刪掉、又用同一個編號建回來，而且那一刻正好有人在新的那段說話：認不出來，剩下的會在新的那段跑。做到的那一份不會寫進去。
 - 畫面那次接回只試一次；同一段時間裡既剪過又多了心跳的提示時接不上，照舊提示保存失敗。接不上時「僅重試保存」不會出現，只能「改用存檔內容」。

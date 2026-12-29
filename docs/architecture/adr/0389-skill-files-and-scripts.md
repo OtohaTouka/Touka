@@ -3,7 +3,7 @@
 - 狀態：🟡 部分實作（三個 PR 共用這一份。**第一、三個做好了**：告訴靈魂附檔的位置與清單、當輪就給說明；技能目錄裝得到新的技能、記下每個檔的雜湊，寫在 [ADR-0074](0074-skill-catalog-curated-real-skill-install.md) 的「修訂（2026-12-29）」。只剩第二個）
 - 日期：2026-12-29
 - 決策者：維護者（核准第三批計畫的技能部分：技能資料夾留在原本的位置，底線不搬、不放寬；審過的技能跑腳本不用每次按，另外開一個例外）
-- 相關：[ADR-0388](0388-programs-for-souls-commands.md)（靈魂的指令有哪些程式；同一輪的判斷共用）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊，說法要對上實際）、[ADR-0363](0363-soul-basic-tools.md)（每一輪重新建立的狀態）、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)（技能目錄），決策都不變；[ADR-0332](0332-dedicated-project-space.md)（專用空間的專案只在執行器跑）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（同一輪工具清單不變，已補記）
+- 相關：[ADR-0388](0388-programs-for-souls-commands.md)（靈魂的指令有哪些程式；同一輪的判斷共用）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊，說法要對上實際）、[ADR-0363](0363-soul-basic-tools.md)（每一輪重新建立的狀態）、[ADR-0074](0074-skill-catalog-curated-real-skill-install.md)（技能目錄），決策都不變；[ADR-0332](0332-dedicated-project-space.md)（專用空間的專案只在執行器跑）、[ADR-0393](0393-heartbeat-waits-its-turn.md)（心跳帶專案說明；專用空間的專案沒有人在場時不能跑指令）、[ADR-0269](0269-advertised-tool-list-enforcement.md)（同一輪工具清單不變，已補記）
 - 修訂：[ADR-0066](0066-skill-system-anthropic-standard-migration.md)（第 3 層的檔告訴靈魂在哪；`activate_skill` 當輪就給說明）、[ADR-0148](0148-skill-advertising-rbac-and-install-approval.md)（能用的技能多了附檔清單，授權判斷不變）、[ADR-0368](0368-in-turn-tool-result-clearing.md)、[ADR-0369](0369-in-turn-compaction.md)（技能說明不清；換成摘要後可以再拿一次）
 - 影響範圍：Proxy 新 `services/skill_files.py`、`services/command_place.py`；`services/skill_service.py`、`services/resource_manager.py`（`tree_entries`）、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/context_room.py`、`middleware/layers/context.py`、`middleware/layers/tool.py`、`handlers/react_core.py`、`tools/builtin/system.py`、`tools/builtin/schemas.py`、`tools/subagent_tools.py`；Chat `ContextMeter.tsx`（用量表的名稱）；`tests/docker/executor_check.py`
 
@@ -37,7 +37,7 @@
    | 指令在執行器裡跑 | 位置、清單；用 `cat`、`head` 讀；用 `sed`、`>`，或這一輪的指令進不了隔離時，每一種模式都要使用者按；跑腳本與複製出來要使用者按 |
    | 沒有執行器，指令和 Touka 在同一台 | 位置、清單；可以用 `execute_command` 讀，進不了隔離時每一種模式都要使用者按。不提跑腳本，也不寫指令名稱（Windows 上是 PowerShell） |
    | 沒列 `execute_command`，或專案在使用者電腦上 | 只有「帶了幾個檔，這一輪打不開」，不給位置 |
-   | 專案在專用空間，而執行器用不了、沒有掛這個空間（例如舊版），或專案的位置不對 | 同上：這時專案裡的每一條指令都直接拒絕（ADR-0332）。有設執行器、只是 Touka 剛重開還沒檢查過時不算，照第一列說：跑指令前會先檢查，真的不能用時會拒絕並說原因 |
+   | 專案在專用空間，而執行器用不了、沒有掛這個空間（例如舊版）、專案的位置不對，或這一輪是心跳（沒有人在場，[ADR-0393](0393-heartbeat-waits-its-turn.md)） | 同上：這時專案裡的每一條指令都直接拒絕（ADR-0332）。有設執行器、只是 Touka 剛重開還沒檢查過時不算，照第一列說：跑指令前會先檢查，真的不能用時會拒絕並說原因 |
 
    最後一種只影響附檔的說法（`files_place`），`<execution_environment>` 什麼時候出現照舊。位置從設定資料夾的 SSOT 拿。Docker 裡 proxy 和執行器看到的是同一個路徑（compose 掛在同一個位置），所以專案進不了執行器、由人核准後在 proxy 容器裡跑的指令也對。
 3. **清單怎麼列**：所有子資料夾，每個技能最多 50 個，超過寫還有幾個。
