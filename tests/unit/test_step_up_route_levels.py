@@ -2,7 +2,7 @@
 
 列舉正式 app 的路由：會改東西的都要列在 ``step_up_routes.ROUTE_LEVELS``；表裡沒有對不到的鍵；
 每個 API 路由與 WebSocket 的第一個依賴是驗證閘；當下驗證的路由不能收表單；公開的路由不收人類
-的登入卡；端點裡升級的四個確實呼叫 ``require_fresh_now``。
+的登入卡；端點裡升級的五個確實呼叫 ``require_fresh_now``。
 """
 
 from __future__ import annotations

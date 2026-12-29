@@ -1,11 +1,12 @@
-"""專案登記的請求模型：端點與 ``services/project_workspaces`` 共用."""
+"""專案登記與「建一個新資料夾」（ADR-0388）的模型：端點與服務共用."""
 
 from __future__ import annotations
 
 import contextlib
+from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from src.models.project_local_folders import ProjectPlaceWish  # noqa: TC002
 from src.utils.time_utils import get_current_epoch
 
@@ -42,3 +43,46 @@ class ProjectModel(BaseModel):
         with contextlib.suppress(ValueError, TypeError):
             return int(float(v))
         return int(get_current_epoch() * 1000)
+
+
+class NotCreated(StrEnum):
+    """不能建新資料夾的原因；前三個一打開表單就知道，後兩個要真的建了才知道."""
+
+    SWITCHED_OFF = "switched_off"
+    NO_SPACE = "no_space"
+    NOT_WRITABLE = "space_not_writable"
+    FULL = "space_full"
+    FAILED = "make_failed"
+
+
+class NewFolderState(BaseModel):
+    """專案頁現在能不能「建一個新資料夾」；不能時 ``reason`` 是為什麼."""
+
+    available: bool
+    reason: NotCreated | None = None
+
+
+class WorkspaceView(BaseModel):
+    """工作區設定，加上專案頁新增專案要知道的."""
+
+    workspace_root: str
+    project_space: str | None = Field(
+        description="登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null"
+    )
+    new_folder: NewFolderState
+
+
+class NewFolderProject(BaseModel):
+    """建一個新資料夾並登記成專案；編號由伺服器產生."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1)
+    folder: str = Field(description="專用空間第一層的名稱：英數開頭，之後英數、- 與 _，最多 64 字")
+    description: str = ""
+
+
+class ProjectCreated(BaseModel):
+    """建好的專案；``root_path`` 是登記的位置."""
+
+    project_id: str
+    root_path: str

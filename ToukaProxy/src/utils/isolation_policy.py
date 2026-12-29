@@ -128,7 +128,7 @@ def landlock_features(abi: int) -> frozenset[str]:
     return frozenset(name for name, min_abi in _FEATURE_MIN_ABI.items() if abi >= min_abi)
 
 
-# 技能名稱（演化工具的資料夾 ``mcp_servers/managed/<skill>``）：單層、英數開頭
+# 技能名稱（演化工具的資料夾 ``mcp_servers/managed/<skill>``）與新建的專案資料夾：單層、英數開頭
 SKILL_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 # Windows 的裝置名稱（小寫比對；COM／LPT 含 0 與上標數字）：技能名稱與 repo 路徑段共用這一份
 WINDOWS_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$"}) | {
@@ -137,13 +137,13 @@ WINDOWS_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul", "conin$", "conou
 
 
 def is_skill_segment(name: object) -> bool:
-    """技能名稱的唯一判斷（ADR-0293 P9）.
+    """技能名稱的唯一判斷（ADR-0293 P9）；專用空間新建的資料夾也用它（ADR-0388）.
 
     ``validate_skill_id``、``tool_root``、``SkillService``（含 ``SkillModel``）都只經這裡。
 
     技能名稱會成為執行器可寫掛載根 ``managed`` 的第一層；執行器把掛載根第一層是 Touka 目錄
     名稱（kernel 的 ``DATA_ROOT_NAMES``、``TOUKA_MARKERS``，``fold_name`` 後比對）判成
-    ``touka_root``、不服務，所以這些名字也不能當技能名稱。
+    ``touka_root``、不服務，所以這些名字也不能當技能名稱；專用空間也是一個掛載根。
     """
     return (
         isinstance(name, str)

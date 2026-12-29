@@ -48,6 +48,7 @@ _WRITE_TARGETS = {
     "write_json": (0,),
     "make_dir": (0,),
     "remove_dir": (0,),
+    "remove_empty_dir": (0,),
     "move_file": (0, 1),
     "create_archive": (1,),
 }

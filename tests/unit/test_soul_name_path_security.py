@@ -104,7 +104,7 @@ def _no_network_paths(monkeypatch):
 # ── 防線：寫入只在沙盒裡 ───────────────────────────────────────────────────────
 _RM_WRITES = {
     "write_file_text": (0,), "write_file_binary": (0,), "write_json": (0,), "make_dir": (0,),
-    "remove_dir": (0,), "remove_file": (0,), "move_file": (0, 1),
+    "remove_dir": (0,), "remove_empty_dir": (0,), "remove_file": (0,), "move_file": (0, 1),
 }
 _PATH_WRITES = ("write_text", "write_bytes", "mkdir", "replace", "rename", "unlink", "rmdir")
 

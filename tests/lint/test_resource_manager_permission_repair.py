@@ -41,6 +41,7 @@ EXPECTED_RETRY = {
     "read_file_binary_no_follow": True,
     "exists": True,
     "make_dir": True,
+    "can_write_dir": True,  # 只看（ADR-0388）
     "iter_files": True,
     "stat_files": True,
     "tree_entries": True,
@@ -60,6 +61,7 @@ EXPECTED_RETRY = {
     "write_file_text": False,
     "copy_file": False,
     "remove_dir": False,
+    "remove_empty_dir": False,
     "create_archive": False,
     "extract_archive": False,
     "append_file_text": False,

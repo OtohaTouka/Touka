@@ -5,8 +5,8 @@
 填別人的資料夾來停掉別人的指令；資料夾沒變（包括只是換個寫法）也不停（ADR-0363）。
 從權限起整段在 ``binding_lock`` 裡（proxy 是單一程序；呼叫端在鎖外先查一次權限、拿到鎖
 再查一次）；清除不放在資料庫交易裡（最長 60 秒，其他存檔要等鎖）。被拒的登記不會清到任何 HOME。
-專用空間外的專案完全照舊。被拒時拋 ``BindingRefusedError``（錯誤碼的名稱與原因），由路由轉成
-``ToukaException``。
+專用空間外的專案完全照舊。被拒時拋 ``BindingRefusedError``（錯誤碼的名稱與原因），呼叫端用
+``as_touka_error`` 轉成 ``ToukaException``。
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from src.core.exceptions import ErrorCode, ToukaException
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.home_wipe import HomeWipeError, wipe_project_home
 from src.services.isolation.profiles import configured_projects_root
@@ -60,6 +61,12 @@ class BindingRefusedError(Exception):
     def __init__(self, code: str, reason: str | None = None, *, detail: str | None = None) -> None:
         super().__init__(code)
         self.code, self.reason, self.detail = code, reason, detail
+
+
+def as_touka_error(exc: BindingRefusedError) -> ToukaException:
+    """轉成錯誤碼；原因只是代碼，畫面靠它挑說明."""
+    extra = {"reason": exc.reason} if exc.reason else {}
+    return ToukaException(ErrorCode[exc.code], detail_override=exc.detail, **extra)
 
 
 async def project_scope(root_path: str | None) -> ProjectScope:
@@ -165,6 +172,16 @@ async def _in_folder(
 async def owns_folder(project_id: str, scope: ProjectScope) -> bool:
     """登記裡只有這個專案綁著這個資料夾（名稱完全相同）；舊資料裡別的專案也綁著就不算."""
     return await _claims(scope) == [(project_id, scope.name or "")]
+
+
+async def is_bound(root_path: str) -> bool:
+    """登記裡有沒有專案綁著這個資料夾；讀不到登記就拋錯."""
+    return bool(await _claims(await project_scope(root_path)))
+
+
+async def refuse_if_bound(root_path: str) -> None:
+    """還沒建的資料夾：登記還綁著這個名稱就拒絕（資料夾不見了、原本的專案改到電腦上）."""
+    await _already_bound("", await project_scope(root_path))
 
 
 async def _already_bound(project_id: str, scope: ProjectScope) -> bool:

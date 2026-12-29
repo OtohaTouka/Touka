@@ -100,6 +100,7 @@ _ACTION = _levels(
     "ui_sessions.save_session",
     "ui_sessions.set_home_session", "ui_sessions.delete_session", "ui_split.split_session",
     "ui_sessions.delete_project", "ui_sessions.save_project", "chat_upload.upload_chat_file",
+    "project_creation.create_in_new_folder",
     "closed_talks.open_closed_talks",
     "waiting_list.clear_waiting_items",  # 刪對話也會刪掉這份清單：兩條路的門檻一樣（ADR-0374）
     # 核准與回答（隔離外、碰到底線的卡在 PR 2c 升級）
@@ -167,13 +168,14 @@ _SELF = _levels(
 
 ROUTE_LEVELS: dict[str, StepUpLevel] = {**_FRESH, **_ACTION, **_NONE, **_PUBLIC, **_SELF}
 
-# 表裡列 ACTION、端點裡依內容再升級成當下驗證的四個（ADR-0352 PR 2a D7）
+# 表裡列 ACTION、端點裡依內容再升級成當下驗證的五個（ADR-0352 PR 2a D7）
 UPGRADES_IN_ENDPOINT = frozenset(
     _R + name
     for name in (
         "ui_sessions.save_session",  # 把對話的模式往上切到 Auto／YOLO
         "system.import_settings",  # 真的套用（dry_run 只預覽）
         "ui_sessions.save_project",  # 新建專案、換資料夾、多加一個電腦上的（ADR-0378）
+        "project_creation.create_in_new_folder",  # 先看能不能建才驗證（ADR-0388）
         "mcp.restart_mcp_server",  # 帶 isolation_ack（同意降低隔離）
     )
 )

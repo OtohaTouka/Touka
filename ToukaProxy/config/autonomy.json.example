@@ -31,7 +31,8 @@
     "card_waits_for_owner": true,
     "readonly_commands": true,
     "dynamic_shell_review": true,
-    "yolo_chains": true
+    "yolo_chains": true,
+    "new_project_folder": true
   },
   "away_permit": {
     "enabled": false,

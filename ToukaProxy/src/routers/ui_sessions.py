@@ -37,7 +37,7 @@ from src.models.project_local_folders import (
     NoDownload,
     ProjectPlaceView,  # noqa: TC001
 )
-from src.models.projects import ProjectModel  # noqa: TC001
+from src.models.projects import ProjectModel, WorkspaceView  # noqa: TC001
 from src.models.session_activity import (
     ACTIVITY_GOAL_CHARS,
     ACTIVITY_LABEL_CHARS,
@@ -67,6 +67,7 @@ from src.routers.subagent_runs import subagent_visible
 from src.services import (
     background_commands,
     mission_boards,
+    project_creation,
     project_download,
     project_workspaces,
     recall_service,
@@ -1040,18 +1041,12 @@ async def save_project(
             if change.in_touka:
                 await project_binding.prepare_binding(project.id, change.root)
         except project_binding.BindingRefusedError as exc:
-            raise _binding_refused(exc) from exc
+            raise project_binding.as_touka_error(exc) from exc
         await _write_project(project, identity, project_workspaces.seen_of(now))
         # 換了資料夾就停掉舊的指令（ADR-0363）；在電腦上的專案原本登記的位置要從那一列拿
         await project_binding.leave_folder(project.id, now.root if now else None, change.root)
     left = await look_again(project_workspaces.folders_lost(now, change))  # 電腦上的（ADR-0378）
     return {"status": "success", "project_id": project.id, **asdict(left)}
-
-
-def _binding_refused(exc: project_binding.BindingRefusedError) -> ToukaException:
-    """專用空間的登記被拒（ADR-0332）轉成錯誤碼；原因只是代碼，畫面靠它挑說明."""
-    extra = {"reason": exc.reason} if exc.reason else {}
-    return ToukaException(ErrorCode[exc.code], detail_override=exc.detail, **extra)
 
 
 @router.delete("/projects/{project_id}")
@@ -1095,18 +1090,20 @@ async def delete_project(
 # --- Project Overview & Files ---
 
 
-@router.get("/settings/workspace")
+@router.get("/settings/workspace", response_model=WorkspaceView)
 async def get_workspace_settings(
     _identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
     """獲取目前的工作區路徑設定。
 
     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
+    ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0388）。
     """
     root = await get_system_setting("workspace_root", DEFAULT_WORKSPACE_ROOT)
     return {
         "workspace_root": root,
         "project_space": await project_binding.space_to_register_under(),
+        "new_folder": await project_creation.state(),
     }
 
 
