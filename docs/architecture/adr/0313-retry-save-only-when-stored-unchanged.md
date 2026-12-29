@@ -4,7 +4,7 @@
 - 日期：2026-11-15
 - 決策者：維護者
 - 相關：[ADR-0231](0231-session-persistence-outcomes-and-revisions.md)（保存結果與條件提交）、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（剪裁接法）、[ADR-0300](0300-session-activity-sidebar.md)（有新內容的提示）、[ADR-0276](0276-heartbeat-session-scope.md)（心跳寫進對話與歸屬防護）
-- Amended by [ADR-0388](0388-heartbeat-waits-its-turn.md)（2026-12-29）：「後果」第 3 點只剩一半。存檔多出來的只有系統寫的提示和靈魂對它的回覆、其他都沒變時，你說的那句會自動接在後面再存一次，不跳提示：現在心跳常常就在你要說話時寫，每次都要人按「改用存檔內容」再送一次太勤。靈魂的回覆照舊不接（要留在它的問題下面）；多了別的內容、或標題等也變了時，這份 ADR 的做法不變。
+- Amended by [ADR-0388](0388-heartbeat-waits-its-turn.md)（2026-12-29）：「後果」第 3 點只剩一半。存檔多出來的只有系統寫的提示和靈魂對它的回覆、其他都沒變時，你說的那句會自動接在後面再存一次，不跳提示：現在心跳常常就在你要說話時寫，每次都要人按「改用存檔內容」再送一次太勤。這份 ADR 原本不接的理由仍在：那句是沒看到心跳時寫的，接上去前後文會變，太短的回答（例如「好」）讀起來可能像在回答心跳。取捨是話先存好、看得到順序，不對時再說清楚一次。靈魂的回覆只有它的問題還是存檔最後一則時才接；多了別的內容、或標題等也變了時，這份 ADR 的做法不變。
 - 影響範圍：`ToukaChat/src/lib/providers/SessionListProvider.tsx`、`src/lib/providers/ChatProvider.tsx`、`src/lib/session_persistence.ts`、`src/components/chat/SessionPersistenceNotice.tsx`、`src/hooks/useSessionEvents.ts`、`src/locales/*/translation.json`
 
 ## 背景

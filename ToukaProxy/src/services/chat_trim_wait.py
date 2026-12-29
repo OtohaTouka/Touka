@@ -4,7 +4,7 @@
 先存，畫面那次就因版本舊被擋；畫面先存，剪裁就作罷、摘要的模型呼叫白花。所以剪裁在背景
 等畫面存好（保存端點存好時叫醒，不反覆讀檔），有上限；同一段對話只留一個在等，新的取代舊的。
 
-同一段時間另外等一件事：回覆時排的下一句還沒送達，畫面馬上會送出來，先讓它走（ADR-0388）。
+另外等一件事：畫面馬上會送出來的那一則（回覆時排的下一句、剛存好的那句），先讓它走（ADR-0388）。
 """
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ class ClosingSaveWaits:
         spawn_logged(hold(), f"closing_save:{session_id}")
 
     def expect_next(self, session_id: str) -> None:
-        """排隊的下一句馬上會送出來：先讓它走，畫面存好那一輪不算來了；在那一輪算結束之前叫."""
+        """有一則馬上會送出來：先讓它走，畫面存檔不算來了；在會放行心跳的那一步之前叫."""
         came = self._next[session_id] = asyncio.Event()
 
         async def hold() -> None:
