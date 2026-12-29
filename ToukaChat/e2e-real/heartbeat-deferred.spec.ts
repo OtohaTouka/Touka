@@ -160,6 +160,8 @@ test("心跳做到一半你說了話：先接你的，做到的留在你那句�
   const [prompt, done, words, reply, nudge, rest] = saved;
   expect(prompt.content).toContain(PROMPT);
   expect(done.steps).toHaveLength(1);
+  // 接回的那則存的是開始的時間；圖有沒有「之後改過」看步驟做完的時間（ADR-0392）
+  expect((done.steps![0] as { finishedAt: number }).finishedAt).toBeGreaterThan(done.timestamp!);
   expect(done.notices?.map((notice) => notice.kind)).toContain("person_first");
   expect(words.content).toBe("我先問一句");
   expect(reply.content).toBe(FAKE_TEXT_REPLY);
