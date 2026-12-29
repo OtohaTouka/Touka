@@ -19,7 +19,9 @@ export function PictureDialog({ path, name, onClose }: { path: string; name: str
   const url = picture?.url;
   const save = () => {
     if (!url) return;
-    const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (char) => char.charCodeAt(0));
+    const text = atob(url.slice(url.indexOf(",") + 1));
+    const bytes = new Uint8Array(text.length);
+    for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i); // Uint8Array.from 慢二十倍，20 MB 會頓一下
     saveBlob(new Blob([bytes], { type: "application/octet-stream" }), name);
   };
   return (

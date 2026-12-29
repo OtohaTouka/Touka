@@ -3617,7 +3617,10 @@
       "forbidden": "You cannot see this project's files right now",
       "on_computer": "This picture is on your computer. Open its folder to see it.",
       "broken": "This picture cannot be opened (the file may be damaged)",
-      "unavailable": "This picture cannot be read right now"
+      "unavailable": "This picture cannot be read right now",
+      "stalled": "This picture was not finished last time and may freeze the page",
+      "not_here": "This picture cannot be shown here. For a picture in the project, start the path from the project folder (for example renders/a.png)",
+      "no_project": "This picture cannot be shown here. This conversation has no project"
     }
   },
   "theme": {

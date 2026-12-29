@@ -3,7 +3,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { ImageOff, Loader2 } from "lucide-react";
-import { useSignedPicture, type PictureProblem } from "@/hooks/useSignedPicture";
+import { isVector, useSignedPicture, type PictureProblem } from "@/hooks/useSignedPicture";
 import { pictureName, projectPictureApi, type ProjectPicturesValue } from "@/lib/projectPictures";
 import { shownGitName } from "@/lib/git_display";
 import { cn } from "@/lib/utils";
@@ -19,17 +19,20 @@ const CHANGED_AFTER_MS = 5_000;
 /** 這則訊息寫完的時間；還在寫時沒有。用 context 交進來：寫完那一刻圖片元件才不會換一個、閃一下。 */
 export const WrittenAt = React.createContext<number | undefined>(undefined);
 
-/** 圖看不到時的說明；只用 span，放得進段落。 */
-export function PictureNote({ problem, path, retry }: {
-  problem: PictureProblem | "outside"; path?: string; retry?: () => void;
+const WORTH_ANOTHER_TRY = ["unavailable", "missing", "broken", "stalled"];
+
+/** 圖看不到時的說明，帶著靈魂寫的說明與路徑；只用 span，放得進段落。 */
+export function PictureNote({ problem, alt, path, retry }: {
+  problem: PictureProblem | "outside" | "not_here" | "no_project"; alt?: string; path?: string; retry?: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <span className="inline-flex max-w-full flex-wrap items-center gap-1 rounded border border-border px-2 py-0.5 text-xs text-muted-foreground not-prose">
       <ImageOff size={12} aria-hidden="true" />
       <span>{t(`pictures.problem.${problem}`)}</span>
+      {alt && <span>{alt}</span>}
       {path && <span className="break-all font-mono">{shownGitName(path)}</span>}
-      {retry && (problem === "unavailable" || problem === "missing" || problem === "broken") && (
+      {retry && WORTH_ANOTHER_TRY.includes(problem) && (
         <button type="button" onClick={retry} className="underline hover:text-primary">{t("pictures.retry")}</button>
       )}
     </span>
@@ -55,7 +58,8 @@ export function ProjectPicture({ path, alt, project }: ProjectPictureProps) {
   const { picture, retry, loaded, broken } = useSignedPicture(projectPictureApi(project.projectId, path), { enabled: seen });
 
   const { size, modifiedAt, problem } = picture ?? {};
-  const scale = size && Math.min(1, THUMBNAIL_HEIGHT / size.height);
+  // 向量圖放大不會糊；只寫比例、沒寫大小的，瀏覽器說它只有 150 高
+  const scale = size && Math.min(isVector(picture?.url) ? Infinity : 1, THUMBNAIL_HEIGHT / size.height);
   const changed = modifiedAt !== undefined && writtenAt !== undefined && modifiedAt > writtenAt + CHANGED_AFTER_MS;
   const open = (event: React.MouseEvent) => {
     event.preventDefault(); // 圖在連結裡時，點圖是放大
@@ -64,7 +68,7 @@ export function ProjectPicture({ path, alt, project }: ProjectPictureProps) {
   };
   return (
     <span ref={setBox} className={cn("inline-block max-w-full align-top not-prose", !size && !problem && "h-96")}>
-      {problem ? <PictureNote problem={problem} path={path} retry={retry} /> : picture?.url ? (
+      {problem ? <PictureNote problem={problem} alt={alt} path={path} retry={retry} /> : picture?.url ? (
         <button type="button" onClick={open} title={t("pictures.enlarge")}
           className="block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-white bg-clip-padding">
           <img

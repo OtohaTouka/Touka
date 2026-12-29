@@ -22,6 +22,7 @@ vi.mock('@/lib/connections', () => ({
 const saved = vi.hoisted(() => ({ blob: vi.fn() }));
 vi.mock('@/lib/export-utils', () => ({ saveBlob: saved.blob }));
 
+const BYTES = [0x89, 0x50, 0x00, 0xff, 0x0a];
 const drew = vi.fn<(value: ReturnType<typeof useProjectPictures>) => void>();
 const seen = () => drew.mock.lastCall?.[0];
 function Probe() {
@@ -37,7 +38,7 @@ beforeEach(() => {
   state.sessions = [{ id: 's1', project_id: 'p1' }];
   state.projects = [{ id: 'p1' }];
   saved.blob.mockReset();
-  state.fetchTouka.mockReset().mockImplementation(async () => new Response('one', {
+  state.fetchTouka.mockReset().mockImplementation(async () => new Response(new Uint8Array(BYTES), {
     headers: { 'Content-Type': 'image/png', 'X-Touka-Image-Version': 'v1' },
   }));
 });
@@ -66,7 +67,7 @@ describe('ProjectPicturesScope', () => {
     fireEvent.click(screen.getByRole('button', { name: '開' }));
     const dialog = await screen.findByRole('dialog', { name: '第 3 輪.png' });
     const img = await screen.findByRole<HTMLImageElement>('img', { name: '第 3 輪.png' });
-    expect(img.src).toBe(`data:image/png;base64,${btoa('one')}`);
+    expect(img.src).toBe(`data:image/png;base64,${btoa(String.fromCharCode(...BYTES))}`);
     expect(state.fetchTouka).toHaveBeenCalledTimes(1);
     rerender(page(null));
     expect(dialog).toBeInTheDocument();
@@ -80,7 +81,12 @@ describe('ProjectPicturesScope', () => {
     const [blob, name] = saved.blob.mock.calls[0] as [Blob, string];
     expect(name).toBe('第 3 輪.png');
     expect(blob.type).toBe('application/octet-stream'); // 不是圖片類型：在新分頁打開也不會當成網頁或 SVG
-    expect(blob.size).toBe(3);
+    const content = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve([...new Uint8Array(reader.result as ArrayBuffer)]);
+      reader.readAsArrayBuffer(blob);
+    });
+    expect(content).toEqual(BYTES); // 一個字節都不差
 
     act(() => { fireEvent.keyDown(dialog, { key: 'Escape' }); });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

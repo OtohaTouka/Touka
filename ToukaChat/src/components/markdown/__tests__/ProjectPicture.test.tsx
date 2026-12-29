@@ -6,6 +6,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SafeMarkdown } from '../SafeMarkdown';
+import { MessageItem } from '@/components/chat/MessageItem';
 import { ProjectPictures } from '@/lib/projectPictures';
 import { signalWorkEnded } from '@/hooks/useWorkEnded';
 
@@ -21,8 +22,8 @@ vi.mock('@/lib/connections', () => ({
 const WRITTEN = 'Tue, 01 Dec 2026 00:00:00 GMT';
 const FILE_TIME = Date.parse(WRITTEN);
 const ONE = `data:image/png;base64,${btoa('one')}`;
-const picture = (body = 'one', version = 'v1') =>
-  new Response(body, { headers: { 'Content-Type': 'image/png', 'X-Touka-Image-Version': version, 'Last-Modified': WRITTEN } });
+const picture = (body = 'one', type = 'image/png') =>
+  new Response(body, { headers: { 'Content-Type': type, 'X-Touka-Image-Version': 'v1', 'Last-Modified': WRITTEN } });
 const refused = (status: number, code: string, reason?: string) => new Response(
   JSON.stringify({ detail: { code, reason } }), { status, headers: { 'Content-Type': 'application/json' } });
 let answer: () => Response;
@@ -77,9 +78,10 @@ describe('回覆裡的專案圖片', () => {
     [refused(500, 'SYSTEM_ERROR'), '現在讀不到這張圖'],
   ])('拿不到時寫原因與路徑，不是破圖（%#）', async (response, words) => {
     answer = () => response.clone();
-    const { container } = render(<Reply text="![圖](renders/a.png)" />);
+    const { container } = render(<Reply text="![第三輪](renders/a.png)" />);
     expect(await screen.findByText(words)).toBeInTheDocument();
     expect(screen.getByText('renders/a.png')).toBeInTheDocument();
+    expect(screen.getByText('第三輪')).toBeInTheDocument(); // 靈魂寫的說明也留著：看不到圖時只剩它說得出是哪一張
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('p div')).toBeNull();
   });
@@ -121,6 +123,25 @@ describe('回覆裡的專案圖片', () => {
     expect(screen.queryByText('之後改過') !== null).toBe(marked);
   });
 
+  it.each([
+    [FILE_TIME - 6_000, true],
+    [(FILE_TIME - 6_000) / 1000, true], // 匯入的舊紀錄是秒
+    [FILE_TIME, false],
+    [undefined, false], // 還在寫
+  ])('對話裡的回覆把自己寫完的時間交給圖（%s）：標「之後改過」＝%s', async (timestamp, marked) => {
+    const msg = { id: 'a', role: 'assistant', content: '![圖](renders/a.png)', childrenIds: [], timestamp };
+    render(
+      <ProjectPictures.Provider value={project}>
+        <MessageItem {...({
+          msg, history: { messages: { a: msg }, currentId: 'a' }, isSending: false, isIDE: false, editingMessageId: null,
+          editValue: '', openedWith: { current: '' },
+        } as unknown as React.ComponentProps<typeof MessageItem>)} />
+      </ProjectPictures.Provider>,
+    );
+    await waitFor(() => expect(screen.getByRole<HTMLImageElement>('img', { name: '圖' }).src).toBe(ONE));
+    expect(screen.queryByText('之後改過') !== null).toBe(marked);
+  });
+
   it('還沒寫完的回覆不標', async () => {
     render(<Reply text="![圖](renders/a.png)" />);
     await shown();
@@ -153,6 +174,18 @@ describe('回覆裡的專案圖片', () => {
     fireEvent.load(img);
     expect(container.querySelector('.h-96')).toBeNull();
     expect([img.width, img.height]).toEqual([732, 366]); // 加上外框與「之後改過」那一行不超過佔住的 384
+  });
+
+  it.each([
+    ['image/svg+xml', [366, 366]], // 只寫比例的向量圖，瀏覽器說它是 150：放大不會糊，照縮圖的高度畫
+    ['image/png', [150, 150]],
+  ])('比縮圖小的圖（%s）', async (type, shownSize) => {
+    answer = () => picture('one', type);
+    render(<Reply text="![圖](renders/a)" />);
+    const img = await screen.findByRole<HTMLImageElement>('img');
+    Object.defineProperties(img, { naturalWidth: { value: 150 }, naturalHeight: { value: 150 } });
+    fireEvent.load(img);
+    expect([img.width, img.height]).toEqual(shownSize);
   });
 
   /** 真的瀏覽器才有的「進到畫面」：叫第幾個進來由測試決定。 */
@@ -208,10 +241,24 @@ describe('回覆裡的專案圖片', () => {
     expect(asked()).toEqual([]);
   });
 
-  it('沒有專案的對話：相對路徑載入失敗時換成文字，不留破圖', () => {
-    render(<Reply text="![圖](renders/a.png)" pictures={null} />);
+  it.each([
+    ['renders/第%203%20輪.png', null, '這裡顯示不出這張圖；這段對話沒有專案', 'renders/第 3 輪.png'],
+    ['/app/workspace/game/a.png', project, '這裡顯示不出這張圖；專案裡的圖，路徑要從專案資料夾寫起（例如 renders/a.png）', '/app/workspace/game/a.png'],
+    ['/v1/outputs/Soul/100%.png', project, '這裡顯示不出這張圖；專案裡的圖，路徑要從專案資料夾寫起（例如 renders/a.png）', '/v1/outputs/Soul/100%.png'],
+  ])('不是專案的圖（%s）載入失敗：說得出為什麼與是哪一張，不說檔案壞了', (address, pictures, words, written) => {
+    render(<Reply text={`![第三輪](${address})`} pictures={pictures} />);
     fireEvent.error(screen.getByRole('img'));
-    expect(screen.getByText('這張圖打不開（檔案可能壞了）')).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+    for (const text of [words, '第三輪', written]) expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText('這張圖打不開（檔案可能壞了）')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
     expect(asked()).toEqual([]);
+  });
+
+  it('前一張載入失敗，換成另一張時照常顯示', () => {
+    const { rerender } = render(<Reply text="![圖](/a.png)" />);
+    fireEvent.error(screen.getByRole('img'));
+    rerender(<Reply text="![圖](/b.png)" />);
+    expect(screen.getByRole('img')).toHaveAttribute('src', expect.stringMatching(/\/b\.png$/));
   });
 });

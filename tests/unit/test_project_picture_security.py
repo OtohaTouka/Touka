@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
+import threading
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from types import SimpleNamespace
@@ -36,7 +37,6 @@ from src.services.project_images import (
 )
 from src.services.resource_manager import resource_manager
 from src.utils.async_db import get_async_db, init_db_async
-from src.utils.one_at_a_time import OneAtATime
 
 from tests.support.links import make_dir_link
 
@@ -65,6 +65,7 @@ KINDS = [
     ("bom.svg", b"\xef\xbb\xbf" + SVG, "image/svg+xml"),
 ]
 VERSION = "X-Touka-Image-Version"
+LONG_AGO = 1_790_000_000
 
 
 @pytest.fixture
@@ -219,6 +220,28 @@ def test_an_unchanged_picture_is_not_sent_again(root: Path):
     assert _reason(root, "a.png", again.version) == "missing"
 
 
+@pytest.mark.parametrize(
+    ("data", "later"),
+    [
+        (SVG.replace(b"svg'/>", b"SVG'/>"), 60),  # 一樣大，只改了幾個字
+        (SVG + b"<!-- more -->", 0),  # 時間照舊（解壓縮、還原備份常這樣），大小不同
+    ],
+)
+def test_either_the_time_or_the_size_is_enough_to_send_it_again(
+    root: Path, data: bytes, later: int
+):
+    path = root / "a.svg"
+    path.write_bytes(SVG)
+    os.utime(path, (LONG_AGO, LONG_AGO))
+    first = read_shown_picture(str(root), "a.svg")
+    assert first is not None
+    with path.open("r+b") as same_file:  # 不換檔案編號：只剩時間或大小看得出來
+        same_file.write(data)
+    os.utime(path, (LONG_AGO + later, LONG_AGO + later))
+    again = read_shown_picture(str(root), "a.svg", first.version)
+    assert again is not None and again.data == data != SVG
+
+
 def test_a_correct_version_does_not_open_what_is_hidden(root: Path):
     """204 等於承認「你拿的版本是對的」：不給看的檔連這個都不說."""
     (root / "twin.png").write_bytes(PNG)
@@ -279,7 +302,6 @@ async def project(root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     )
     monkeypatch.setattr(resource_manager, "_is_docker", False)
     monkeypatch.setattr(ui_sessions, "_can_access_session", lambda _caller, _agent: False)
-    monkeypatch.setattr(project_files, "_PICTURES_PER_PERSON", OneAtATime(limit=4))
     (root / "a.png").write_bytes(PNG)
     return root
 
@@ -325,6 +347,21 @@ async def test_the_reason_never_says_which_kind_of_private(project: Path):
         assert (refused["status"], refused["code"]) == (422, ErrorCode.VALIDATION_ERROR.value)
         assert refused["reason"] == reason, path
         assert str(project) not in str(refused)
+
+
+async def test_reading_a_picture_does_not_hold_up_everyone_else(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """20 MB 的檔要讀一下：不能在處理所有請求的那條執行緒上讀."""
+    where: list[int] = []
+
+    def read(*args: Any) -> Any:
+        where.append(threading.get_ident())
+        return read_shown_picture(*args)
+
+    monkeypatch.setattr(project_files, "read_shown_picture", read)
+    assert (await project_files.get_project_image(P, OWNER, path="a.png")).body == PNG
+    assert len(where) == 1 and where[0] != threading.get_ident()
 
 
 async def test_at_most_four_at_once_and_the_access_check_counts(
@@ -393,6 +430,21 @@ def test_the_response_cannot_run_or_stay_anywhere(
     again = client.get(url, params={"path": name, "since": response.headers[VERSION]})
     assert (again.status_code, again.content) == (204, b"")
     assert again.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("when", [-86_400, 0, 2**35, 253_402_300_799, 10**11])
+def test_a_strange_file_time_still_shows_the_picture(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, when: int
+):
+    """檔案時間可以是任何數字；寫不進標頭的不能讓整張圖拿不到."""
+
+    def read(*_args: Any) -> project_images.ShownPicture:
+        return project_images.ShownPicture(PNG, "image/png", "v", float(when))
+
+    monkeypatch.setattr(project_files, "read_shown_picture", read)
+    response = client.get(f"/v1/ui/projects/{P}/image", params={"path": "a.png"})
+    assert (response.status_code, response.content) == (200, PNG)
+    assert parsedate_to_datetime(response.headers["last-modified"]).year in range(1970, 3001)
 
 
 def test_without_a_login_there_is_no_picture(project: Path):

@@ -34,16 +34,19 @@ function isBackendOrigin(url: URL, backend: URL | null): boolean {
 /** 有協定、以 / 開頭、含反斜線或控制字元：不是專案裡的路徑，照網址判斷。 */
 const NOT_A_PROJECT_PATH = /^[a-z][a-z\d+.-]*:|^\/|[\\\p{Cc}]/iu;
 
-function projectPicture(src: string): MarkdownImageDecision | null {
-  let path = src.split("?")[0]; // 模型常在後面加 ?v=2
-  if (!path || NOT_A_PROJECT_PATH.test(path)) return null;
+/** %xx 換回原來的字；檔名真的有 %、解不開時用原字串。 */
+export function decodedAddress(address: string): string {
   try {
-    path = decodeURIComponent(path);
+    return decodeURIComponent(address);
   } catch {
-    // 檔名真的有 %：用原字串
+    return address;
   }
-  if (NOT_A_PROJECT_PATH.test(path)) return null;
-  path = path.replace(/^(\.\/)+/, "");
+}
+
+function projectPicture(src: string): MarkdownImageDecision | null {
+  const written = src.split("?")[0]; // 模型常在後面加 ?v=2
+  if (!written || NOT_A_PROJECT_PATH.test(written) || NOT_A_PROJECT_PATH.test(decodedAddress(written))) return null;
+  const path = decodedAddress(written).replace(/^(\.\/)+/, "");
   return { kind: "project", path, inside: path.split("/").every((part) => !["", ".", ".."].includes(part)) };
 }
 

@@ -1,7 +1,7 @@
 /**
  * 用登入身分抓圖（ADR-0386）：同時最多 3 張、同一張只抓一次、沒人要就中止、429 再試、只收五種圖而且一律是
  * `data:` 網址、換帳號與登出清掉重抓、帶 since 確認、明確被拒換成原因、連線失敗留著舊圖、記憶體上限、
- * 工作結束時不在畫面上的圖回來時確認一次。fetchTouka 換成假的後端。
+ * 工作結束時不在畫面上的圖回來時確認一次、上次沒畫完的向量圖先不畫。fetchTouka 換成假的後端。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -49,9 +49,13 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => { resolve = r; });
   return { promise, resolve };
 }
+/** 瀏覽器解出來的圖。 */
+const drawn = (width: number, height: number) => Object.defineProperties(
+  document.createElement('img'), { naturalWidth: { value: width }, naturalHeight: { value: height } }) as HTMLImageElement;
 const settle = () => act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
 
 beforeEach(() => {
+  window.localStorage.clear();
   answer = () => picture('one');
   net.fetchTouka.mockReset().mockImplementation(async (_origin: string, path: string, init: { signal: AbortSignal }) =>
     answer(new URL(path, 'http://synthetic'), init));
@@ -229,6 +233,16 @@ describe('useSignedPicture', () => {
     expect(sinceOf(asked().at(-1) as string)).toBeNull();
   });
 
+  it('換過的圖到了：還沒解出來之前先用舊的長寬，畫面不跳', async () => {
+    const { result } = show('/v1/p?path=a.png');
+    await waitFor(() => expect(result.current.picture?.url).toBe(dataUrl('one')));
+    act(() => result.current.loaded(drawn(640, 480)));
+    answer = () => picture('two', 'v2');
+    act(() => signalWorkEnded());
+    await waitFor(() => expect(result.current.picture?.url).toBe(dataUrl('two')));
+    expect(result.current.picture?.size).toEqual({ width: 640, height: 480 });
+  });
+
   it('確認時連不上或後端出錯：已經顯示的留著，下次工作結束再確認', async () => {
     const { result } = show('/v1/p?path=a.png');
     await waitFor(() => expect(result.current.picture?.url).toBeDefined());
@@ -291,9 +305,7 @@ describe('useSignedPicture', () => {
   it('打不開的圖記成壞掉，檔案沒換過就不再拿出來試；長寬記下來，回來時就有', async () => {
     const first = show('/v1/p?path=a.png');
     await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
-    const img = Object.assign(document.createElement('img'), {});
-    Object.defineProperties(img, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } });
-    act(() => first.result.current.loaded(img));
+    act(() => first.result.current.loaded(drawn(640, 480)));
     first.unmount();
     const second = show('/v1/p?path=a.png');
     expect(second.result.current.picture?.size).toEqual({ width: 640, height: 480 });
@@ -310,6 +322,71 @@ describe('useSignedPicture', () => {
     expect(sinceOf(asked().at(-1) as string)).toBeNull(); // 按再試一次是整張重拿
   });
 
+  /** 畫到一半整個分頁停住、只能關掉：留在瀏覽器裡的東西就是那一刻的樣子。 */
+  async function stopHalfway(view: ReturnType<typeof show>) {
+    const left = Array.from({ length: window.localStorage.length }, (_, i) => window.localStorage.key(i) as string)
+      .map((key) => [key, window.localStorage.getItem(key) as string]);
+    view.unmount();
+    await settle();
+    left.forEach(([key, value]) => window.localStorage.setItem(key, value));
+    act(() => signIn('u1')); // 重新打開網頁：手上的圖都沒有了
+  }
+
+  it('上次沒畫完的向量圖：先不畫，按了才畫；畫得出來以後就照常', async () => {
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const first = show('/v1/p?path=heavy.svg');
+    await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
+    await stopHalfway(first);
+
+    let second = show('/v1/p?path=heavy.svg');
+    const other = show('/v1/p?path=other.svg'); // 別張不受影響
+    await waitFor(() => expect(second.result.current.picture?.problem).toBe('stalled'));
+    await waitFor(() => expect(other.result.current.picture?.url).toBeDefined());
+    expect(second.result.current.picture?.url).toBeUndefined();
+    act(() => signalWorkEnded()); // 不會自己又試一次
+    await settle();
+    expect(second.result.current.picture?.problem).toBe('stalled');
+    second.unmount(); // 捲走了再重新整理：記號還要在
+    await settle();
+    act(() => signIn('u1'));
+    second = show('/v1/p?path=heavy.svg');
+    await waitFor(() => expect(second.result.current.picture?.problem).toBe('stalled'));
+    act(() => second.result.current.retry());
+    await waitFor(() => expect(second.result.current.picture?.url).toBe(dataUrl('<svg/>', 'image/svg+xml')));
+    await stopHalfway(second); // 又停住：下次還是先不畫
+
+    const third = show('/v1/p?path=heavy.svg');
+    await waitFor(() => expect(third.result.current.picture?.problem).toBe('stalled'));
+    act(() => third.result.current.retry());
+    await waitFor(() => expect(third.result.current.picture?.url).toBeDefined());
+    act(() => third.result.current.loaded(drawn(150, 150)));
+    await stopHalfway(third);
+    const fourth = show('/v1/p?path=heavy.svg');
+    await waitFor(() => expect(fourth.result.current.picture?.url).toBeDefined());
+  });
+
+  it.each([
+    ['打不開的', (view: ReturnType<typeof show>) => act(() => view.result.current.broken())],
+    ['畫完之前就捲走的', (view: ReturnType<typeof show>) => view.unmount()],
+  ])('%s向量圖不算停住：下次照常畫', async (_name, finish) => {
+    answer = () => picture('<svg/>', 'v1', 'image/svg+xml');
+    const first = show('/v1/p?path=b.svg');
+    await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
+    finish(first);
+    await settle();
+    await stopHalfway(first);
+    const second = show('/v1/p?path=b.svg');
+    await waitFor(() => expect(second.result.current.picture?.url).toBeDefined());
+  });
+
+  it('點陣圖不記：再大也只是解碼，不會停住分頁', async () => {
+    const first = show('/v1/p?path=a.png');
+    await waitFor(() => expect(first.result.current.picture?.url).toBeDefined());
+    await stopHalfway(first);
+    const second = show('/v1/p?path=a.png');
+    await waitFor(() => expect(second.result.current.picture?.url).toBeDefined());
+  });
+
   it('記憶體有上限：最久沒用的先丟，還在畫面上的不丟', async () => {
     expect(MAX_PICTURE_MEMORY).toBe(64 * 1024 * 1024);
     const big = 'x'.repeat(18 * 1024 * 1024); // 變成文字約 24 MB，第三張就超過
@@ -323,6 +400,7 @@ describe('useSignedPicture', () => {
       await settle();
     }
     expect(kept.result.current.picture?.url).toBeDefined();
+    expect(asked().filter((path) => path.includes('kept.png'))).toHaveLength(1); // 一直都在，不是丟掉又重抓
     expect(show('/v1/p?path=old.png', { enabled: false }).result.current.picture).toBeUndefined();
     expect(show('/v1/p?path=new.png', { enabled: false }).result.current.picture?.url).toBeDefined();
   }, 30_000);

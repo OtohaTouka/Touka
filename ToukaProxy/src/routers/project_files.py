@@ -35,6 +35,7 @@ _require_authenticated = require_authenticated  # 授權閘道（ADR-0245；Guar
 MAX_PATH_CHARS = 4096
 MAX_PICTURE_READS = 4
 PICTURE_VERSION_HEADER = "X-Touka-Image-Version"
+LAST_DATE = 32_503_679_999  # 2999 年底：檔案時間可以是任何數字，再後面的 Windows 算不出日期
 _PICTURES_PER_PERSON = OneAtATime(limit=MAX_PICTURE_READS)
 # svg 裡可以有程式：就算有人直接打開這個網址，也不能在 Touka 的身分下跑、不能往外載入
 _PICTURE_HEADERS = {
@@ -87,7 +88,7 @@ async def get_project_image(
             return Response(status_code=204, headers=_PICTURE_HEADERS)
         about = {
             PICTURE_VERSION_HEADER: picture.version,
-            "Last-Modified": formatdate(picture.modified, usegmt=True),
+            "Last-Modified": formatdate(min(max(picture.modified, 0), LAST_DATE), usegmt=True),
         }
         headers = _PICTURE_HEADERS | about
         return Response(picture.data, headers=headers, media_type=picture.media_type)

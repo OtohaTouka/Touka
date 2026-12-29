@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
 import { getActiveProxyUrl } from "@/lib/connections";
 import { spacedPictures } from "@/lib/markdown/spacedPictures";
-import { decideMarkdownImage } from "@/lib/markdownImagePolicy";
+import { decideMarkdownImage, decodedAddress } from "@/lib/markdownImagePolicy";
 import { useProjectPictures } from "@/lib/projectPictures";
 import { PictureNote, ProjectPicture, WrittenAt } from "./ProjectPicture";
 
@@ -23,20 +23,23 @@ function MarkdownImage({ src, alt, title }: React.ComponentPropsWithoutRef<"img"
   const { t } = useTranslation();
   const project = useProjectPictures();
   const [broken, setBroken] = React.useState<string>();
+  const written = typeof src === "string" ? src : "";
   const decision = decideMarkdownImage(
-    typeof src === "string" ? src : undefined,
+    written,
     typeof window === "undefined" ? "" : window.location.origin,
     getActiveProxyUrl(),
     project !== null,
   );
   if (decision.kind === "project") {
     if (project?.onComputer || !decision.inside) {
-      return <PictureNote problem={project?.onComputer ? "on_computer" : "outside"} path={decision.path} />;
+      return <PictureNote problem={project?.onComputer ? "on_computer" : "outside"} alt={alt} path={decision.path} />;
     }
     return project && <ProjectPicture path={decision.path} alt={alt} project={project} />;
   }
   if (decision.kind === "load") {
-    if (broken === decision.src) return <PictureNote problem="broken" />;
+    if (broken === decision.src) {
+      return <PictureNote problem={project ? "not_here" : "no_project"} alt={alt} path={decodedAddress(written)} />;
+    }
     return <img src={decision.src} alt={alt ?? ""} title={title} referrerPolicy="no-referrer" onError={() => setBroken(decision.src)} />;
   }
   const label = (

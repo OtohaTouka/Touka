@@ -6,21 +6,27 @@
  * - 有工作結束、放大、再試一次時帶版本去問有沒有換過；每張記下上次問的時候工作結束過幾次，
  *   那時不在畫面上的圖，回來時就知道要再問一次。
  * - 明確被拒就拿掉圖；連不上時已經顯示的留著。帳號或後端換了全部清掉，還在畫面上的重抓。
+ * - 向量圖畫之前在瀏覽器裡留記號，畫好才拿掉：層層引用的小圖能讓整個分頁停住，重新整理又自動畫一次，
+ *   使用者就進不來了。記號還在的先不畫，按「再試一次」才畫。
  */
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { captureRequestScope, fetchTouka, subscribeCredentialScope, type RequestScope } from '@/lib/connections';
 import { getResponseDetailString, logSSOTError } from '@/lib/error_handler';
 import { withBusyRetry } from './useAvatarSync';
+import { getLocalStorageItem, removeLocalStorageItem, setLocalStorageItem } from './useLocalStorage';
 import { useWorkEnded } from './useWorkEnded';
 
 export const MAX_PICTURE_FETCHES = 3;
 /** 看過的圖最多留這麼多字；還在畫面上的不算進來丟。 */
 export const MAX_PICTURE_MEMORY = 64 * 1024 * 1024;
 const TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml']);
+export const isVector = (url?: string) => url?.startsWith('data:image/svg+xml') === true;
+/** 記號的鍵：這張向量圖開始畫了、還沒畫好。 */
+const drawing = (path: string) => `touka_picture_drawing:${path}`;
 const REASONS = ['missing', 'too_large', 'not_image', 'not_allowed'] as const;
 
-export type PictureProblem = (typeof REASONS)[number] | 'forbidden' | 'on_computer' | 'unavailable' | 'broken';
+export type PictureProblem = (typeof REASONS)[number] | 'forbidden' | 'on_computer' | 'unavailable' | 'broken' | 'stalled';
 
 interface SignedPicture {
   url?: string;
@@ -95,6 +101,10 @@ async function read(path: string, scope: RequestScope, abort: AbortController): 
   }
   if (!mine()) return; // 沒人要了，或換了帳號：不寫回
   running.delete(path);
+  if (isVector(next.url) && next.url !== before?.url) {
+    if (getLocalStorageItem(drawing(path), false)) next = { checked, problem: 'stalled' };
+    else setLocalStorageItem(drawing(path), true);
+  }
   if (next.problem !== 'unavailable' || !before?.url) put(path, next);
   start();
 }
@@ -139,7 +149,9 @@ function want(path: string): () => void {
     setTimeout(() => {
       if (wanted.has(path)) return;
       stop(path);
-      put(path, usePictures.getState()[path]); // 剛離開的排到最後，超過上限就從最久沒用的丟
+      const picture = usePictures.getState()[path];
+      if (picture?.url) removeLocalStorageItem(drawing(path)); // 還沒畫好就捲走，不是停住
+      put(path, picture); // 剛離開的排到最後，超過上限就從最久沒用的丟
       start();
     });
   };
@@ -160,12 +172,15 @@ export function useSignedPicture(path: string, { enabled, recheck = false }: { e
     picture,
     retry: () => {
       if (!picture?.url) put(path); // 換回「正在讀圖」，看得出有在試
+      removeLocalStorageItem(drawing(path));
       ask(path);
     },
     loaded: ({ naturalWidth: width, naturalHeight: height }: HTMLImageElement) => {
+      removeLocalStorageItem(drawing(path));
       if (picture && width && height) put(path, { ...picture, size: { width, height } });
     },
     broken: () => {
+      removeLocalStorageItem(drawing(path));
       if (picture) put(path, { ...picture, url: undefined, problem: 'broken' });
     },
   };
