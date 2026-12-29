@@ -176,6 +176,7 @@ test("打開對話時最後一則有圖：圖載入後，底部還在畫面上",
 
 test("晚一點才接回的回覆：步驟裡剛畫好的圖不標「之後改過」，真的又改過的照標", async ({ page }, info) => {
   const title = "晚一點才接回的對話";
+  const soul = "PictureLateSoul"; // 清單上一個靈魂只先列 5 段，這一段不佔同一組的位置
   const history = longHistory("接", 2);
   const reply = history.messages[history.currentId!];
   const drawnAt = Math.floor(fs.statSync(path.join(root, "renders", "round-3.png")).mtimeMs);
@@ -184,8 +185,10 @@ test("晚一點才接回的回覆：步驟裡剛畫好的圖不標「之後改�
   reply.steps = [{ id: "drew", tool: "execute_command", args: {}, status: "success", finishedAt: drawnAt + 1_000 }];
   const later = new Date(drawnAt + 60_000);
   fs.utimesSync(path.join(root, SPACED), later, later);
-  await createChat(await adminLogin(), {
-    id: "project-pictures-late", title, agentId: SOUL, projectId: PROJECT, updatedAt: SEED_EPOCH_MS, messages: { ...history },
+  const admin = await adminLogin();
+  await createSoul(admin, soul, ["read"]);
+  await createChat(admin, {
+    id: "project-pictures-late", title, agentId: soul, projectId: PROJECT, updatedAt: SEED_EPOCH_MS, messages: { ...history },
   });
   await loginInBrowser(page);
   await clickChatInList(page, title);
