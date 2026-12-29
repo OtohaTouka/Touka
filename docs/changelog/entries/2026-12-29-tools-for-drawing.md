@@ -11,7 +11,7 @@
 更新時要知道：
 
 - **從原始碼跑的人要重建映像**（`docker compose up -d --build`）。只重啟的話，靈魂會以為有這些程式，實際上還沒有。
-- **映像大約多 0.7 GB**（估計，還沒量）。
+- **映像大約多 0.8 GB**。
 - **用 `uvx`、`npx` 啟動的 MCP 伺服器也會等 3 天**。指定的版本太新時，更新後會暫時起不來，滿 3 天就好；`uvx` 用的套件站不提供上架時間時會一直起不來。要讓某一台例外，在它的環境變數加 `UV_EXCLUDE_NEWER=false`（uvx）或 `NPM_CONFIG_MIN_RELEASE_AGE=0`（npx）。
 - 要算 3D 圖或跑瀏覽器，建議把 `.env` 的 `TOUKA_EXECUTOR_MEM_LIMIT` 調到 `8g`；預設仍是 2 GB。
 
