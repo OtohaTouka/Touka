@@ -11,11 +11,12 @@ import { SessionItem } from '@/components/sidebar/left/SessionItem';
 import type { Session } from '@/lib/types';
 
 type CloseAutoFocus = (event: Event) => void;
-const captured: { onCloseAutoFocus?: CloseAutoFocus; onOpenChange?: (open: boolean) => void } = {};
+const captured: { onCloseAutoFocus?: CloseAutoFocus; onOpenChange?: (open: boolean) => void; open?: boolean } = {};
 
 vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({ children, onOpenChange }: { children: React.ReactNode; onOpenChange?: (open: boolean) => void }) => {
+  DropdownMenu: ({ children, open, onOpenChange }: { children: React.ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void }) => {
     captured.onOpenChange = onOpenChange;
+    captured.open = open;
     return <div>{children}</div>;
   },
   DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -23,7 +24,8 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
     captured.onCloseAutoFocus = onCloseAutoFocus;
     return <div>{children}</div>;
   },
-  DropdownMenuItem: ({ children, onClick }: { children: React.ReactNode; onClick?: () => void }) => <div onClick={onClick}>{children}</div>,
+  DropdownMenuItem: ({ children, onClick, onSelect }: { children: React.ReactNode; onClick?: () => void; onSelect?: (event: unknown) => void }) =>
+    <div onClick={event => { onClick?.(); onSelect?.(event); }}>{children}</div>,
   DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DropdownMenuSubContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -101,6 +103,24 @@ describe('SessionItem：選單關掉後的焦點', () => {
     act(() => captured.onOpenChange?.(true));
     closeMenu();
     expect(onSetHome).not.toHaveBeenCalled();
+  });
+
+  it('刪除，而靈魂那裡另外有一份：關掉選單，完全關掉才開視窗', async () => {
+    const openDialog = vi.fn();
+    render(<SessionItem {...props} onDelete={vi.fn(async () => openDialog)} />);
+    act(() => captured.onOpenChange?.(true));
+    await act(async () => { fireEvent.click(screen.getByText('刪除對話')); });
+    expect(captured.open).toBe(false);
+    expect(openDialog).not.toHaveBeenCalled();
+    closeMenu();
+    expect(openDialog).toHaveBeenCalledTimes(1);
+  });
+
+  it('刪除，靈魂那裡沒有第二份：選單開著，等他再按一次', async () => {
+    render(<SessionItem {...props} onDelete={vi.fn(async () => undefined)} />);
+    act(() => captured.onOpenChange?.(true));
+    await act(async () => { fireEvent.click(screen.getByText('刪除對話')); });
+    expect(captured.open).toBe(true);
   });
 
   it('焦點沒有被移走：回到這一列', () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from "react";
-import type { Session, SaveResult, SplitResult, StreamTerminalEvent, SessionSnapshot } from "../types";
+import type { Session, SaveResult, SoulCopyView, SplitResult, StreamTerminalEvent, SessionSnapshot } from "../types";
 import { captureRequestScope, isRequestScopeCurrent, subscribeCredentialScope, fetchTouka } from "../connections";
 import type { RequestScope } from "../connections";
 import { logSSOTError, errorMsg, getResponseErrorCode } from "@/lib/error_handler";
@@ -76,7 +76,10 @@ interface SessionContextType {
   /** 開著的對話跟上別處（live-refresh）：存檔比畫面新、這段沒受保護、讀的期間本頁沒動它，才換上。 */
   pullStoredSession: (id: string) => Promise<StoredPull>;
   updateSessionTitle: (id: string, title: string) => Promise<SaveResult>;
-  deleteSession: (id: string) => Promise<boolean>;
+  /** 刪除之前問：靈魂那裡有沒有另外留一份；問不出來回 `unknown`，不當成沒有。 */
+  findSoulCopy: (id: string) => Promise<SoulCopyView>;
+  /** `soulToo`：靈魂那份也刪，它的先刪；沒刪成對話還在。 */
+  deleteSession: (id: string, soulToo?: boolean) => Promise<boolean>;
   /** `overwrite`：匯入時使用者在確認視窗同意覆蓋同編號的對話；只對這一次存檔有效（ADR-0313）。 */
   syncSession: (session: Session, operation?: object, options?: { overwrite?: boolean }) => Promise<SaveResult>;
   /** `backOut`：送出一則用；太大存不進去就把這個修改拿掉，不停住整段對話（ADR-0264）。 */
@@ -108,6 +111,8 @@ const markSavedHere = (writer: SessionWriter) => { writer.requireAbsence = false
 // 沒切成的原因；沒列在這裡的用代碼自己的說法
 const SPLIT_REFUSED: Partial<Record<ErrorCode, string>> = {
   SESSION_TURN_RUNNING: 'chat.split.busy', SESSION_SAVE_FAILED: 'chat.split.unconfirmed', SYSTEM_ERROR: 'chat.split.failed' };
+const soulCopy = (kind: SoulCopyView['kind']): SoulCopyView =>
+  ({ kind, messages: 0, may_delete: false, merged: false, others_wrote: false, import_file: false });
 const isTree = (messages: unknown): messages is TreeHistory => !!(messages as TreeHistory | undefined)?.messages;
 const bytesOf = (session: Session) => new Blob([JSON.stringify(sessionWritePayload(session))]).size;
 // 家標記由設家和清單決定（ADR-0301）：保存與讀單筆存檔回來時保留現在的標記，不換成送出時或單筆存檔裡的。
@@ -796,7 +801,19 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const updateSessionTitle = useCallback((id: string, title: string) =>
     updateSession(id, current => ({ ...current, title })), [updateSession]);
 
-  const deleteSession = useCallback(async (id: string): Promise<boolean> => {
+  const findSoulCopy = useCallback(async (id: string): Promise<SoulCopyView> => {
+    const scope = ensureScope();
+    if (!scope || getSession(id)?.incognito) return soulCopy('none');
+    try {
+      const res = await fetchTouka(scope.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(id)}/soul-copy`, { requestScope: scope });
+      const body: unknown = res.ok ? await res.json() : null;
+      if (body && typeof body === 'object' && 'kind' in body) return body as SoulCopyView;
+      if (res.status === 403 || res.status === 409) return soulCopy('none'); // 不能刪：照舊走，按下去會說原因
+    } catch { /* 不知道 */ }
+    return soulCopy('unknown');
+  }, [ensureScope, getSession]);
+
+  const deleteSession = useCallback(async (id: string, soulToo?: boolean): Promise<boolean> => {
     const scope = ensureScope();
     const session = getSession(id);
     if (!session) return false;
@@ -816,7 +833,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         const controller = new AbortController();
         requests.current.add(controller);
         try {
-          const res = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${id}`, {
+          const res = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${id}${soulToo ? '?with_soul_copy=true' : ''}`, {
             method: 'DELETE', headers: { 'If-Match': writer.confirmed.revision! }, requestScope: scope, signal: controller.signal,
           });
           const body: unknown = res.status === 200 && res.ok ? await res.json() : null;
@@ -824,7 +841,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
           if (!body || typeof body !== 'object' ||
               !('status' in body) || body.status !== 'success' || !('session_id' in body) || body.session_id !== id) {
             const code = res.status === 409 ? await getResponseErrorCode(res) : undefined;
-            toast.error(errorMsg(code === 'SESSION_OLD_HOME_NOT_DELETABLE' ? code : 'DB_DELETE_FAILED'), { id: 'session-delete-failed' });
+            toast.error(code === 'SESSION_TURN_RUNNING' ? i18n.t('sidebar.soul_copy.busy')
+              : errorMsg(code === 'SESSION_OLD_HOME_NOT_DELETABLE' ? code : 'DB_DELETE_FAILED'), { id: 'session-delete-failed' });
             return false;
           }
         } catch {
@@ -922,7 +940,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       prepareResume: id => current() ? prepareResume(id) : Promise.resolve(undefined),
       refreshSessions: () => current() ? refreshSessions() : Promise.resolve([]),
       updateSessionTitle: (id, title) => current() ? updateSessionTitle(id, title) : Promise.resolve(rejectedSave()),
-      deleteSession: id => current() ? deleteSession(id) : Promise.resolve(false),
+      findSoulCopy: id => current() ? findSoulCopy(id) : Promise.resolve(soulCopy('unknown')),
+      deleteSession: (id, soulToo) => current() ? deleteSession(id, soulToo) : Promise.resolve(false),
       syncSession: (session, operation, options) => current() ? syncSession(session, operation, options) : Promise.resolve(rejectedSave()),
       updateSession: (id, change, operation, options) => current() ? updateSession(id, change, operation, options) : Promise.resolve(rejectedSave()),
       beginProducer: id => current() ? beginProducer(id) : null,
@@ -930,7 +949,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         ? completeProducer(token, change, result, generation) : Promise.resolve(rejectedSave()),
     };
   }, [sessions, scopeKey, loadedScopeKey, discoverSession, pullStoredSession, setSessions, applySavedHome, getSession, getWriter, getPersistence, refreshSessions, updateSessionTitle,
-    deleteSession, syncSession, updateSession, beginProducer, completeProducer, recheckSession, retrySaveSession, adoptStoredSession, splitSession, prepareResume]);
+    findSoulCopy, deleteSession, syncSession, updateSession, beginProducer, completeProducer, recheckSession, retrySaveSession, adoptStoredSession, splitSession, prepareResume]);
 
   return (
     <SessionListContext.Provider value={value}>

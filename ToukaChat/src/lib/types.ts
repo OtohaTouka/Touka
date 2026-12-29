@@ -378,4 +378,5 @@ export type BlockCode = components['schemas']['BlockCodeCount']['code'];
 export type AutoAllowCode = components['schemas']['AutoAllowCodeCount']['code'];
 export type ClosedTalks = components['schemas']['ClosedTalksResponse'];
 export type OpenedTalks = components['schemas']['OpenTalksResponse'];
+export type SoulCopyView = components['schemas']['SoulCopyView'];
 export type NotCountedSurface = ApprovalStatsResponse['not_counted'][number];

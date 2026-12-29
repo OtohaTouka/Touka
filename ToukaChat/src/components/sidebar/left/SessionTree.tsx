@@ -23,6 +23,7 @@ import { HomeConfirmDialog } from '@/components/chat/HomeConfirmDialog';
 import type { Session } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { SessionItem, type SessionTreeRowProps } from './SessionItem';
+import { SoulCopyDialog } from './SoulCopyDialog';
 import { SessionStatusLead, SessionStatusTail, useBreathingClass, useStatusLabel } from './SessionStatusMark';
 
 const SKELETON_ROWS = [0, 1, 2];
@@ -304,6 +305,8 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
     return <FolderRow key={node.id} node={node} arrow={arrow} rowProps={rowProps(node)} onOpen={() => openFolder(node)} />;
   };
 
+  const focusRow = () => rootRef.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus();
+
   return (
     <div ref={rootRef} role="tree" aria-label={t('layout.left_sidebar.session_history_heading')} className="flex flex-col gap-0.5" {...rootProps}>
       {folderNodes.map(renderNode)}
@@ -313,8 +316,9 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
           {otherNodes.map(renderNode)}
         </div>
       )}
-      <HomeConfirmDialog request={home.request} onCancel={home.cancel} onConfirm={home.confirm}
-        returnFocus={() => rootRef.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus()} />
+      <HomeConfirmDialog request={home.request} onCancel={home.cancel} onConfirm={home.confirm} returnFocus={focusRow} />
+      <SoulCopyDialog request={sessionActions.soulCopy} onAnswer={soulToo => void sessionActions.answerSoulCopy(soulToo)}
+        onCancel={sessionActions.cancelSoulCopy} returnFocus={focusRow} />
     </div>
   );
 }

@@ -59,7 +59,8 @@ interface SessionItemProps {
   onStartEdit: (session: Session, e?: React.MouseEvent) => void;
   onSaveTitle: (id: string) => void;
   onEditTitleChange: (val: string) => void;
-  onDelete: (id: string) => void;
+  /** 回傳函式：選單完全關掉之後叫它打開視窗。 */
+  onDelete: (id: string) => Promise<(() => void) | void>;
   onClearDeleteConfirm: () => void;
   onExport: (session: Session, e?: React.MouseEvent) => void;
   onSplitExport: (session: Session, e?: React.MouseEvent) => void;
@@ -375,10 +376,11 @@ export function SessionItem({
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
-              onSelect={(e) => {
+              onSelect={async (e) => {
                 // 等非同步結果；Radix 自動關閉會先清掉失敗確認。主動關閉仍重設。
                 e.preventDefault();
-                onDelete(session.id);
+                const ask = await onDelete(session.id);
+                if (ask) { afterMenuClosed.current = ask; setMenuOpen(false); }
               }}
               className={cn(
                 "flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer transition-colors",
