@@ -55,7 +55,10 @@ MEMORY_TOOLS_SCHEMA = {
     "type": "function",
     "function": {
         "name": "memory_tools",
-        "description": "記憶管家：存儲與檢索您的長期記憶、事實與偏好。",
+        "description": (
+            "記憶管家：存儲與檢索您的長期記憶、事實與偏好；以前每一段對話的原文、附件，"
+            "和您用過的工具與結果，用 conversations 查和讀。"
+        ),
         "parameters": action_parameters(MEMORY_ACTION_CONTRACTS),
     },
 }

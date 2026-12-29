@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-# 對話樹節點的時間是前端整棵寫回的，伺服器分不出哪個是後端寫的；給模型看時照實標示來源。
+# 對話樹節點的時間是前端寫回的，伺服器分不出哪個是後端寫的；給模型看時照實標示來源。
 CONVERSATION_RECORD_TIME_NOTE = (
     "(time from the conversation record; may come from the user's device clock)"
 )

@@ -85,6 +85,15 @@ export async function createSoul(
   });
 }
 
+/** 建一個只有說明的技能；附檔用 `writeSkillFile` 放。 */
+export async function saveSkill(adminToken: string, id: string, description: string, instructions: string): Promise<void> {
+  await call("POST", "/v1/skills", adminToken, { id, name: id, description, system_prompt: instructions });
+}
+
+export async function removeSkill(adminToken: string, id: string): Promise<void> {
+  await call("DELETE", `/v1/skills/${id}`, adminToken);
+}
+
 /** 新帳號（沒說就是一般帳號），擁有這些靈魂。回傳帳號 ID。 */
 export async function createUser(
   adminToken: string, email: string, password: string, ownedAgents: string[], role: "normal" | "admin" = "normal",

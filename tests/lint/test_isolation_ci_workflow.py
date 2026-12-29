@@ -588,6 +588,40 @@ def test_container_job_runs_the_end_to_end_assets_and_cannot_swallow_a_failure()
         assert "||" not in text and "set +e" not in text and "shell" not in each, each
 
 
+def _constant(rel: str, name: str) -> Any:
+    """檢查程式裡一個模組層級的常數；只讀原始碼，不載入專案程式."""
+    for node in ast.parse((ROOT / rel).read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == name:
+            return ast.literal_eval(node.value)
+    raise AssertionError(name)
+
+
+def test_container_job_installs_the_drawing_projects_before_the_executor_checks_them() -> None:
+    """執行器檢查沒有外網（ADR-0388）：先在同一個映像、同一個專用空間裡把 cairosvg 裝好."""
+    job = _job("container")
+    index, step = _named_step(job, "drawing projects")
+    image = _named_step(job, "End-to-end")[1]["env"]["TOUKA_ISO_IMAGE"]
+    assert _named_step(job, "Build the proxy image")[0] < index
+    assert index < _named_step(job, "End-to-end")[0]
+    projects = next(
+        volume
+        for volume in _compose_doc(E2E_COMPOSE)["services"]["iso-exec"]["volumes"]
+        if volume.startswith("projects:")
+    )
+    space = projects.partition(":")[2]
+    run = ["docker", "run", "--rm", "-v", f"{E2E_PROJECT}_{projects}", "-w", space, image]
+    names = _constant("tests/docker/executor_check.py", "DRAWING_PROJECTS")
+    assert sorted(names) == ["drawing", "drawing-uv"]
+    python = [f"{space}/{name}/.venv/bin/python" for name in ("drawing", "drawing-uv")]
+    skill = ["cairosvg>=2.9.1", "pillow>=13.0.0", "numpy", "scipy"]  # 逐字照 SVG 技能的安裝說明
+    assert _commands(step) == [
+        [*run, "python3", "-m", "venv", "drawing/.venv"],
+        [*run, python[0], "-m", "pip", "install", *skill],
+        [*run, "uv", "venv", "drawing-uv/.venv"],  # 照說明教靈魂的方式
+        [*run, "uv", "pip", "install", "--python", python[1], "cairosvg"],
+    ]
+
+
 def test_container_job_starts_the_proxy_on_settings_left_by_an_older_release() -> None:
     """換映像不會更新 proxy-config volume；0.1.6 發布前就差點讓升級的人起不來（錯誤碼清單）."""
     job = _job("container")
