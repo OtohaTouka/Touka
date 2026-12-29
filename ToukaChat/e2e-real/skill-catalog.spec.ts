@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { adminLogin, deleteSkill, disableHooks } from "./lib/api";
+import { adminLogin, disableHooks, removeSkill } from "./lib/api";
 import { RAW_SKILL_BASE, RAW_SKILL_FILES } from "./lib/constants";
 import { placeConfigTemplate, sandboxConfigText, writeSandboxConfig } from "./lib/control";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
@@ -37,7 +37,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.afterEach(async () => {
-  await deleteSkill(await adminLogin(), OWN_ID);
+  await removeSkill(await adminLogin(), OWN_ID);
   removeTemplate();
   sandboxConfigText(CATALOG, localBefore);
 });
@@ -75,7 +75,7 @@ test("更新後看得到新技能，按安裝先確認；裝好記下每個檔",
     if (request.url().includes("/skills/catalog/install")) installs.push(request.postData() ?? "");
   });
   await openSkillCenter(page);
-  await expect(page.getByText(/真技能（capability skill）含可執行腳本.*你自己加進目錄.*Touka 沒有審過/)).toBeVisible();
+  await expect(page.getByText(/真技能（capability skill）含可執行腳本.*你自己加進目錄.*維護者沒有看過/)).toBeVisible();
   await expect(card(page, SVG)).toContainText("MIT");
   await expect(card(page, OWN)).toBeVisible();
   await expect(page.getByRole("button", { name: INSTALL })).toHaveCount(6);

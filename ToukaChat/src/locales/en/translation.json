@@ -1620,7 +1620,7 @@
           "stopped": "stopped in the helper (you pressed stop, or it stopped for safety)",
           "withdrawn": "Touka stopped it",
           "paused": "stopped because the lease ended or paused, or the helper lost touch with Touka",
-          "folder": "stopped because its folder is no longer open for programs, or its internet access was turned off",
+          "folder": "stopped because its folder is no longer open for programs, or its internet access was changed",
           "screen": "stopped for safety: it might have been able to reach your screen",
           "crowded": "stopped because window resources were running out, or the helper could not check them",
           "unwatched": "stopped because the helper could no longer watch it",
