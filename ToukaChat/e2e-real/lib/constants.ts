@@ -647,7 +647,7 @@ export const codeFoldLine = (n: number) => `print("fold_line_${String(n).padStar
 export const CODE_FOLD_LINES = 60;
 export const CODE_FOLD_LONG = Array.from({ length: CODE_FOLD_LINES }, (_, i) => codeFoldLine(i + 1)).join("\n");
 const CODE_FOLD_TAIL = Array.from({ length: 30 }, (_, i) => `後面的說明第 ${i + 1} 段。`).join("\n\n");
-// 回覆裡的專案圖片（ADR-0386）：檔名有空白的、向量圖、外部網址、不存在的、寫成完整路徑的，一次寫完
+// 回覆裡的專案圖片（ADR-0392）：檔名有空白的、向量圖、外部網址、不存在的、寫成完整路徑的，一次寫完
 export const PICTURES_REQUEST = "E2E_PICTURES 把圖給我看";
 export const PICTURES_OUTSIDE = "http://picture.invalid";
 const PICTURES_REPLY = [

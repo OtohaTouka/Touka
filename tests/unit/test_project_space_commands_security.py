@@ -265,7 +265,7 @@ async def test_only_dedicated_projects_say_commands_start_here(
 
 @pytest.mark.parametrize("root", [Path("repo"), Path(".."), None])
 async def test_every_project_in_touka_says_how_to_show_a_picture(monkeypatch, tmp_path, root):
-    """回覆裡寫專案圖片的相對路徑，網頁就顯示（ADR-0386）；上限跟著端點的走."""
+    """回覆裡寫專案圖片的相對路徑，網頁就顯示（ADR-0392）；上限跟著端點的走."""
     text = await _project_text(monkeypatch, tmp_path, root)
     assert text.count(context_layer.PICTURES_SHOW_HERE) == 1
     assert "![what it shows](renders/round-3.png)" in text

@@ -4,7 +4,7 @@
 - 日期：2026-10-30
 - 決策者：維護者
 - 相關：ADR-0014（錯誤碼）、ADR-0093（i18n）、ADR-0114（artifact 預覽的 sandbox 與 CSP）、ADR-0214（測試沙盒）、ADR-0250（ToukaChat 的 runtime 產生與 knip）、ADR-0293（不跟隨連結）、ADR-0202（IDE 的 MCP 與 discovery）。
-- 修訂：2026-12-29（[ADR-0386](0386-show-project-pictures.md)）：有專案的對話裡，相對路徑的圖片是專案的檔案，見文末。
+- 修訂：2026-12-29（[ADR-0392](0392-show-project-pictures.md)）：有專案的對話裡，相對路徑的圖片是專案的檔案，見文末。
 - 影響範圍：ToukaChat 新增 `src/lib/markdownImagePolicy.ts`、`src/components/markdown/SafeMarkdown.tsx`、`src/lib/artifacts/mermaidConfig.ts`、`src/lib/artifacts/mermaidSandbox.ts`、`src/lib/artifacts/sanitizeMermaidSvg.ts`；修改 `components/chat/MessageItem.tsx`、`components/artifacts/ArtifactView.tsx`、`scripts/build-artifact-runtime.mjs`（多產生 `src/generated/mermaidRuntime.ts`）、`scripts/guard_design.ts`（不掃 `src/generated`）、`package.json`（`dev`）、`knip.config.ts`、`Dockerfile`、`Dockerfile.prod`（註解）、`README.md`、翻譯（`markdown.*`）；刪 `src/lib/terminal_server.mjs`；`docs/guides/deployment_guide.md`。ToukaIDE 新增 `src/mcp/noFollowFile.ts`、`src/mcp/discoveryFile.ts`，修改 `src/mcp/workspacePath.ts`、`src/mcp/diffManager.ts`、`src/mcp/handlers/FileHandlers.ts`、`src/extension.ts`、`README.md`；ToukaProxy 修改 `src/protocols/ide/discovery.py`。
 
 ## 背景
@@ -109,7 +109,7 @@
   - 第 4 批 10 項（PR A2）：不分線、被取代的請求拿不到結果、移除框不結束其他等待、拿到已移除的框不換新框、失敗後不清線、換框沒有上限、框被移除時不重送、結束等待時不拿掉監聽器、失敗時只通知最後一個呼叫者、載入失敗也重試。
   - 第 5 批 41 項（PR B；ToukaIDE 項目在 Windows 與 Linux 容器各跑一次，只有一個平台有的分支只在那個平台跑）：找上層改回跟隨連結、Windows 讀寫前不查連結、POSIX 開檔拿掉 `O_NOFOLLOW` 或 `O_NONBLOCK`、開好後不查一般檔案、Linux 不核對實際位置、讀不到 `/proc` 時不另外拒絕或丟原本的錯誤、開檔時就清空、接受時不重新檢查、不刪暫存資料夾（用完時、打不開差異畫面時）、暫存資料夾別人能寫、差異預覽讀原檔或 `read_file` 跟隨連結、直接寫不經不跟隨寫檔、重新檢查只回原路徑；上層暫存資料夾不查擁有者、不查 sticky 與別人能寫、不認 sticky、不查是不是資料夾、寫檔時不查上層；兩層資料夾不查擁有者、不收緊（判斷與實際收緊各一）、不查連結、開資料夾跟隨連結、新建不是 0700；檔案不是 0600、EEXIST 不再試；後端不查擁有者、別人能寫、種類、`gemini` 那層、檔案、資料夾，開檔或查資料夾跟隨連結，預設資料夾不先解析連結，先用會丟例外的 `exists()`、進不去的資料夾讓搜尋失敗。
 
-## 修訂（2026-12-29，ADR-0386）：專案的圖
+## 修訂（2026-12-29，ADR-0392）：專案的圖
 
 決定 2 的判斷多一種結果「專案的圖」。對話有專案時，不帶協定的相對路徑當成專案裡的檔案，由帶登入的請求抓來顯示；跑出專案的路徑不送請求，顯示「路徑不在這個專案裡」。
 

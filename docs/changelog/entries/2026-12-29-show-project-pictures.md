@@ -12,4 +12,4 @@
 
 更新後把開著的分頁重新整理一次。
 
-參考：[ADR-0386](../../architecture/adr/0386-show-project-pictures.md)
+參考：[ADR-0392](../../architecture/adr/0392-show-project-pictures.md)

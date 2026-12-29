@@ -1,7 +1,7 @@
 """讀專案裡的一張圖片，兩種用途，上限只在這裡定義.
 
 - 給模型與形象（``read_project_image``，ADR-0351）：png、jpg、webp，``MAX_PROJECT_IMAGE_BYTES``。
-- 在網頁給人看（``read_shown_picture``，ADR-0386）：多 gif、svg，``MAX_SHOWN_PICTURE_BYTES``。
+- 在網頁給人看（``read_shown_picture``，ADR-0392）：多 gif、svg，``MAX_SHOWN_PICTURE_BYTES``。
 - 兩種都是副檔名和內容要同一種；經 ``resource_manager.project_read``：根不解析、整條路不跟隨
   連結，開檔前後比對同一個檔。
 - 硬連結、金鑰類檔名或內容、Touka 的密碼檔名當成看不到（``git_read.hidden_file``，

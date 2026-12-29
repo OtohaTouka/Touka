@@ -41,7 +41,7 @@ export function PictureNote({ problem, alt, path, retry }: {
 
 interface ProjectPictureProps { path: string; alt?: string; project: ProjectPicturesValue }
 
-/** 回覆裡的專案圖片（ADR-0386）：捲到才抓，點了叫整頁那一個放大畫面開。 */
+/** 回覆裡的專案圖片（ADR-0392）：捲到才抓，點了叫整頁那一個放大畫面開。 */
 export function ProjectPicture({ path, alt, project }: ProjectPictureProps) {
   const { t } = useTranslation();
   const writtenAt = React.useContext(WrittenAt);

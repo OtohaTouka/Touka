@@ -11,7 +11,7 @@ import { useSessionList } from "./SessionListProvider";
 const NO_PROJECT = "default";
 
 /**
- * 目前對話的專案圖片（ADR-0386）。放大畫面整頁只有這一個：訊息捲出畫面被卸載時不會跟著關。
+ * 目前對話的專案圖片（ADR-0392）。放大畫面整頁只有這一個：訊息捲出畫面被卸載時不會跟著關。
  * 給出去的值只看專案編號與在不在電腦上：串流時對話清單每段字都換新，圖不能跟著重畫。
  */
 export function ProjectPicturesScope({ children }: { children: React.ReactNode }) {

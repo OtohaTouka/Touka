@@ -9,7 +9,7 @@ import { SandboxRepo } from "./lib/git";
 import { distanceToBottom, longHistory, pngUrl } from "./lib/history";
 import { clickChatInList, loginInBrowser, reloadAndSettle, sendMessage, shot } from "./lib/ui";
 
-// 專案裡的圖直接給你看（ADR-0386）：回覆寫相對路徑，畫面用登入身分抓來顯示、點了放大；檔案清單也點得開。
+// 專案裡的圖直接給你看（ADR-0392）：回覆寫相對路徑，畫面用登入身分抓來顯示、點了放大；檔案清單也點得開。
 
 const FOLDER = "workspace/project-pictures";
 const PROJECT = "project-pictures";

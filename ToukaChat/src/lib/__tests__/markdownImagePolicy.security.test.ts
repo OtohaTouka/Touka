@@ -69,7 +69,7 @@ describe("decideMarkdownImage", () => {
   });
 });
 
-/** ADR-0386：這段對話有專案時，相對路徑是專案裡的圖。有協定、根路徑、外部網址的判斷都不變。 */
+/** ADR-0392：這段對話有專案時，相對路徑是專案裡的圖。有協定、根路徑、外部網址的判斷都不變。 */
 describe("decideMarkdownImage in a conversation with a project", () => {
   const inProject = (src: string | undefined) => decideMarkdownImage(src, PAGE, BACKEND, true);
 

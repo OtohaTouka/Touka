@@ -43,7 +43,7 @@ COMMANDS_START_HERE = (
     "refused because of its isolation checks, it is refused outright (no approval card, never "
     "run another way); tell the user the reason."
 )
-# 專案在 Touka 裡：回覆裡寫專案圖片的相對路徑，網頁就顯示（ADR-0386）；在電腦上的看不到、不說
+# 專案在 Touka 裡：回覆裡寫專案圖片的相對路徑，網頁就顯示（ADR-0392）；在電腦上的看不到、不說
 PICTURES_SHOW_HERE = (
     "\nTo show the user a picture from this project, write Markdown with its path relative to this "
     "folder: ![what it shows](renders/round-3.png). The web chat displays png, jpg, webp, gif and "

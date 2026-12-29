@@ -346,7 +346,7 @@ async def test_a_project_in_touka_reads_as_before(projects):
 
 
 async def test_only_a_project_in_touka_is_told_how_to_show_pictures(projects, monkeypatch):
-    """在電腦上的專案網頁看不到檔案（ADR-0386）：教了只會寫出看不到的圖."""
+    """在電腦上的專案網頁看不到檔案（ADR-0392）：教了只會寫出看不到的圖."""
     assert context_layer.PICTURES_SHOW_HERE in (await _told(IN_TOUKA))[0]
     for project_id in (LISTED, BLANK, "no-such-project"):
         text, _ctx = await _told(project_id)

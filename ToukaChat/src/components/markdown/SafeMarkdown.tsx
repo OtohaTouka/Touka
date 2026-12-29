@@ -15,7 +15,7 @@ const REMARK_PLUGINS = [remarkGfm];
 /**
  * 模型輸出的 Markdown 圖片（ADR-0294）：Touka 自己的來源照常顯示、不帶 Referer；
  * 外部圖片不自動載入，改成「外部圖片（未載入）＋網站名稱」，點了才在新分頁開。
- * 這段對話有專案時，相對路徑是專案裡的圖，用登入身分去抓（ADR-0386）。
+ * 這段對話有專案時，相對路徑是專案裡的圖，用登入身分去抓（ADR-0392）。
  */
 function MarkdownImage({ src, alt, title }: React.ComponentPropsWithoutRef<"img">) {
   const { t } = useTranslation();

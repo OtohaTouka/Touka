@@ -10,7 +10,7 @@ import { saveBlob } from "@/lib/export-utils";
 import { shownGitName } from "@/lib/git_display";
 import { cn } from "@/lib/utils";
 
-/** 放大看一張要登入才拿得到的圖（ADR-0386）；打開時再問一次有沒有換過。給 API 路徑就能用，不限專案的圖。 */
+/** 放大看一張要登入才拿得到的圖（ADR-0392）；打開時再問一次有沒有換過。給 API 路徑就能用，不限專案的圖。 */
 export function PictureDialog({ path, name, onClose }: { path: string; name: string; onClose: () => void }) {
   const { t } = useTranslation();
   const [opener] = useState(() => document.activeElement); // 不是 DialogTrigger 開的，關掉後焦點要自己還

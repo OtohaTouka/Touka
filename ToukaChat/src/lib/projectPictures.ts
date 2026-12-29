@@ -1,4 +1,4 @@
-/** 專案裡的圖（ADR-0386）：目前對話的專案與「開放大畫面」。`ProjectPicturesScope` 給值，沒有專案時是 null。 */
+/** 專案裡的圖（ADR-0392）：目前對話的專案與「開放大畫面」。`ProjectPicturesScope` 給值，沒有專案時是 null。 */
 import { createContext, useContext } from "react";
 
 export interface ProjectPicturesValue {

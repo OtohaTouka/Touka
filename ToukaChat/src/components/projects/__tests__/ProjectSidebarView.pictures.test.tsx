@@ -1,4 +1,4 @@
-/** 檔案清單裡的圖（ADR-0386）：那一列是按鈕，開同一個放大畫面；資料夾和其他檔不變。 */
+/** 檔案清單裡的圖（ADR-0392）：那一列是按鈕，開同一個放大畫面；資料夾和其他檔不變。 */
 import { expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ProjectPictures } from '@/lib/projectPictures';
