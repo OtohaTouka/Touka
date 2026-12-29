@@ -231,7 +231,7 @@ GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像�
 
 從 0.1.6 升級（更早的版本做完上面兩項後也一樣），要讓子代理讀網頁，到「角色權限矩陣」幫 `Subagent` 勾 `web_fetch` 再存檔。靈魂自己不用設定：勾了 `research` 的就能讀。`auth_policies.json` 這次不用改。「深入研究協調員」技能的說明也不會更新（新版多一句「關鍵來源讀原文」），舊的照樣能用。
 
-從 0.1.7 升級，這兩個設定檔都不用改。
+從 0.1.7 升級，`auth_policies.json` 和 `permissions.json` 都不用改。以前升級時沒做上面那幾項的，現在照樣要補做。
 
 從原始碼跑、用 git 更新到含 ADR-0290 的版本時，先執行 `git restore -- ToukaProxy/config/skills/system-mcp-dispatcher/SKILL.md ToukaProxy/config/skills/system-skill-dispatcher/SKILL.md` 再更新。這兩個檔改成 Proxy 啟動時產生、不進版控（ADR-0290）；本機內容和版控不同時（加過 MCP 伺服器、裝過技能），不先還原 git 會拒絕更新。更新後重啟一次，兩個檔會依本機設定產生回來。已經更新過的資料夾不用再跑；跑了只會顯示 `pathspec ... did not match`，沒有影響。
 

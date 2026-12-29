@@ -652,6 +652,8 @@ def test_container_job_also_starts_the_proxy_on_the_settings_of_later_releases(
     # 每一條 compose 都用自己的專案名稱：抄上一步時漏改一處，看的就是別的容器
     projects = re.findall(r"docker compose -p (\S+)", text)
     assert set(projects) == {f"touka-iso-old-{short}"}
+    # 資料夾也一樣：上一步的還在，刪 *.json 那一行漏改時不會失敗，容器裡就多了映像不帶的設定檔
+    assert set(re.findall(r"\b(?:old|upgrade-data)-(\d+)", text)) == {short}
     # 容器裡讀到的真的是那一版的範本：上一版沒有前一個碼，下一版才有後一個碼
     marks = re.search(r"assert '(\w+)' in codes and '(\w+)' not in codes", text)
     assert marks is not None
