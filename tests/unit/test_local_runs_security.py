@@ -868,12 +868,15 @@ async def test_an_answer_we_cannot_read_is_not_an_ending(rig: LocalRig, data: An
     ("state", "said"),
     [
         ({"code": 0}, "ended with exit code 0"),
-        ({"code": 3}, "❌ Run run-1 ended with exit code 3"),
-        ({"why": "stopped"}, "❌ Run run-1 did not finish: the user stopped it"),
-        ({"why": "paused"}, "❌ Run run-1 did not finish: the lease ended"),
-        ({"why": "folder"}, "its folder is no longer open"),
+        ({"code": 3}, "❌ Run run-1 (internet allowed) ended with exit code 3"),
+        ({"why": "stopped"}, "❌ Run run-1 (internet allowed) did not finish: the user stopped it"),
+        ({"why": "paused"}, "❌ Run run-1 (internet allowed) did not finish: the lease ended"),
+        ({"why": "folder"}, "or the user changed whether it may reach the internet"),
         ({"code": 0, "cut": True}, "more than the local helper keeps"),
-        ({"code": None, "why": "something new"}, "❌ Run run-1 ended with exit code None"),
+        (
+            {"code": None, "why": "something new"},
+            "❌ Run run-1 (internet allowed) ended with exit code None",
+        ),
     ],
 )
 async def test_how_it_ended(rig: LocalRig, state: dict[str, Any], said: str) -> None:

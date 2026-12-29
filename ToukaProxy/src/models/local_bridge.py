@@ -119,6 +119,12 @@ def helper_shows_program_folders(version: str | None) -> bool:
     return version is not None and _at_least(version, _LOOKING_HELPER_VERSION)
 
 
+def helper_is_always_online(version: str | None) -> bool:
+    """這一版還沒有「能不能上網」的設定，裡面的程式一律可以；離線、看不懂的版本不算."""
+    known = version is not None and _HELPER_VERSION.fullmatch(version) is not None
+    return known and not helper_shows_program_folders(version)
+
+
 def _at_least(version: str, wanted: tuple[int, ...]) -> bool:
     found = _HELPER_VERSION.fullmatch(version)
     return found is not None and tuple(map(int, found.groups())) >= wanted
@@ -396,7 +402,7 @@ class LocalNetworkReport(_Strict):
 
 
 class LocalFolderSeen(LocalFolderEntry):
-    """開放名單的一筆，加上能不能上網。``None``：小幫手沒說，當成可以上網，但不說成確定。"""
+    """開放名單的一筆，加上能不能上網。``None``：小幫手沒說；審查員當成可以上網，別處都說不確定。"""
 
     network: bool | None = None
 

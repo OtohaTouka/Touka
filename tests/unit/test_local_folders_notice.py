@@ -28,9 +28,9 @@ SOUL = AgentIdentity.for_role("Hana", "Owner")
 BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
 OPEN = f"<{LOCAL_FOLDERS}>"
 ASKED = Basis(own=frozenset(), project=(), main=None, unsure=False)
-ONLINE = "the user allows them to reach the internet"
-OFFLINE = "they cannot reach the internet: the user has not allowed it"
-UNSURE = "Touka cannot tell right now whether they can reach the internet"
+ONLINE = "they may reach the internet"
+OFFLINE = "they cannot reach the internet: it is off for this folder"
+UNSURE = "Touka cannot tell right now whether they may reach the internet"
 
 
 def _folder(name: str, **changes: bool) -> LocalFolderSeen:
@@ -76,6 +76,7 @@ async def test_it_says_the_name_and_what_can_be_done_but_no_path(
     folders.append(_folder("Offline", executable=True, network=False))
     text = _text(await _sent())
     assert text.startswith(f"hi\n\n{OPEN}\n")
+    assert "as of the start of this turn" in text  # 這一輪當中改了設定，以之後的結果為準
     assert text.endswith(f"</{LOCAL_FOLDERS}>")
     run = "run programs with local_terminal"
     # 每一個都說能不能上網：只說關掉的，靈魂分不出打開的和不確定的
@@ -117,9 +118,13 @@ async def test_a_program_folder_that_can_be_looked_at_says_so(
     )
     assert f'- "Games": {run} ({UNSURE})\n' in runs
     assert "local_files" not in runs
-    for version in ("0.18.0", None):
+    # 0.19.0 以前的小幫手沒有這個設定，裡面的程式一律可以上網；離線、看不懂的版本不猜
+    for version, network in (("0.18.0", ONLINE), (None, UNSURE), ("??", UNSURE)):
         _helper_is(monkeypatch, version)
-        assert look not in _text(await _sent())
+        text = _text(await _sent())
+        assert look not in text
+        assert f'- "Games": {run} ({network})\n' in text
+        assert f'- "Offline": {run} ({OFFLINE})\n' in text
 
 
 @pytest.mark.asyncio

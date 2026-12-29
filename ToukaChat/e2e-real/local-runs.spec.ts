@@ -253,7 +253,7 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     expect(await where.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true); // 沒有被參數擠到看不見
     await expect(approveButton(page)).toHaveCount(0); // 要在小幫手按，網頁不能有核准卡
     const first = (await modelCalls()).find(({ turnText }) => turnText.includes(localRunRequest("Games")))!;
-    expect(first.allText).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(the user allows them to reach the internet\)/); // 不用先問就知道有這個資料夾、能不能上網
+    expect(first.allText).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they may reach the internet\)/); // 不用先問就知道有這個資料夾、能不能上網
     expect(asked?.args).toMatchObject({ folder: "Games", command: "python -", input: "print('e2e')", lease: helper.lease });
     expect(asked?.decision).toMatchObject({ decided_by: "helper_prompt", signature: runStamp(helper.key, asked!) });
     await shot(page, info, "waiting");
@@ -279,8 +279,8 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     const next = async () => (await modelCalls()).find(({ turnText }) => turnText.includes("現在連得出去嗎"));
     await expect.poll(next).toBeTruthy();
     const told = (await next())!.allText;
-    expect(told).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they cannot reach the internet: the user has not allowed it\)/);
-    expect(told).toContain("During this run, the user allowed programs in this folder to reach the internet.");
+    expect(told).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they cannot reach the internet: it is off for this folder\)/);
+    expect(told).toContain("→ 成功：Run run-1 (internet allowed) ended with exit code 0.");
   });
 });
 

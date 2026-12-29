@@ -6,7 +6,7 @@
 - 修訂：[ADR-0353](0353-local-helper-runs-programs.md)（PR 3b 決定 1、PR 4c-2 決定 3：籠子的能力）、[ADR-0330](0330-local-helper-folders-in-settings.md)（2b：設定頁多一種縮小）
 - 修訂（2026-12-26，[ADR-0384](0384-workspace-settings-from-touka.md)）：決定 2（Touka 可以請求打開上網，要人在小幫手按同意）、決定 4 與 6（視窗寫明可以上網、人也同意了的，不再被「已關」的記號壓住）；「審查時不能上網」已經蓋章送給小幫手核對。
 - 修訂（2026-12-29，維護者第 369 項「可以做」）：決定 8 的「靈魂照可以上網說」改成照實說不確定，並加決定 11。只改 Touka，小幫手不用更新。
-- 影響範圍：`ToukaLocal/touka_local/`（`grants.py`、`exec_records.py`、`revoke.py`、`cage_launch.py`、`runs.py`、`run_jobs.py`、`protocol.py`、`connection.py`、`folder_report.py`、`service.py`、`view.py`、`app.py`、`lease_panel.py`）；ToukaProxy `models/local_bridge.py`、`services/local_bridge.py`、`services/local_folder_access.py`、`services/local_execution.py`、`services/local_review.py`、`services/auto_reviewer.py`、`middleware/layers/local_folders.py`、`routers/local_bridge.py`；ToukaChat 設定頁「本機小幫手」
+- 影響範圍：`ToukaLocal/touka_local/`（`grants.py`、`exec_records.py`、`revoke.py`、`cage_launch.py`、`runs.py`、`run_jobs.py`、`protocol.py`、`connection.py`、`folder_report.py`、`service.py`、`view.py`、`app.py`、`lease_panel.py`）；ToukaProxy `models/local_bridge.py`、`services/local_bridge.py`、`services/local_folder_access.py`、`services/local_execution.py`、`services/local_review.py`、`services/auto_reviewer.py`、`services/local_runs.py`、`tools/builtin/local_terminal.py`、`tools/builtin/schemas.py`、`middleware/layers/local_folders.py`、`routers/local_bridge.py`；ToukaChat 設定頁「本機小幫手」
 
 ## 背景
 
@@ -25,9 +25,10 @@
 9. **審查員知道那個資料夾不能上網**，只換提示裡「可以用什麼」那一句，規則逐字不變。能上網與不確定的，照原來的提示（2026-12-28 多說一句可能連得到同一個網路的其他裝置，見「後果」）。審查員以為不能上網、程式要開始時卻不確定了，那個放行作廢，回靈魂 `network_unclear`，再送一次會重審。
 10. **設定頁照小幫手說的寫**：小幫手回了才說「已關掉」，重新開放成可以上網後就不再說那一句（之後清單讀不到也一樣）；小幫手沒說能不能上網時寫「現在看不到」。沒連上時不列資料夾，也就沒有按鈕；按下去才剛好斷線的，說沒有改、請打開小幫手後再按一次，不排隊。
 11. **靈魂事先知道，事後也對得出來**（2026-12-29）。原本只在關掉時才說，打開的和不確定的都不說；名單又不進歷史，改了設定之後，靈魂分不出是設定變了還是網路好了。現在：
-    - 每一輪的名單裡，每個可以跑程式的資料夾都寫：使用者准它上網、沒有准、或現在看不出來。說的是「准不准」，不是網路通不通。
-    - 跑過的結果也寫那一次准不准，會留在歷史裡。記的是程式開始那一刻 Touka 知道的；改這個設定會停掉裡面的程式，所以整段都一樣。
-    - 開始那一刻小幫手的回報可能還沒到：第一次看輸出時再比一次，不一樣就不寫。小幫手比 0.19.0 舊、看不出來的，結果也不寫。
+    - 每一輪的名單裡，每個可以跑程式的資料夾都寫：可以上網、關著，或現在看不出來。說的是設定，不是網路通不通。名單是那一輪開始時的，中途改了設定，以之後跑出來的結果為準。
+    - 跑過的結果，第一句就寫那一次能不能上網（`internet allowed`、`internet off for this folder`）。放在最前面，因為之後幾輪的歷史只留工具結果的前 80 字。
+    - 記的是程式開始那一刻 Touka 知道的；改這個設定會停掉裡面的程式，所以整段都一樣。那一刻小幫手的回報可能還沒到：第一次看輸出時再比一次，不一樣、或那一次沒看成，就不寫。
+    - 小幫手比 0.19.0 舊的沒有這個設定，裡面的程式一律可以上網，就說可以。審查員聽到的不變。
     - 工具說明寫怎麼打開（Touka 設定的「本機小幫手」、那一列的「放寬設定」），靈魂才不會叫人去小幫手的視窗找。
 
 ## 後果與限制
@@ -39,6 +40,7 @@
 - 啟動或開放時一直看不出有沒有記號（權限、磁碟壞了），沒關過的資料夾也會變成不能上網並存下來；修好之後要拿掉再重新開放（那時連存都存不進去、還沒補存就重開小幫手的，會變回可以上網）。
 - 關掉的回覆不等程式結束。停不掉的程式還握著原本的能力，小幫手主視窗會寫「還沒停乾淨」，停乾淨之前不跑新的。
 - 審查員聽到「不能上網」之後，資料夾重新開放成可以上網、而回報一直送不到（最多約 75 秒，之後變成不確定）時，Touka 手上還是舊的：那段時間照「不能上網」審過的指令會在能上網的資料夾裡跑。重新開放要人在小幫手前面按，換了籠子編號，舊的指令也都作廢，這一版接受；ADR-0384 起「審查時不能上網」蓋章送給小幫手，打開了就不跑。
+- 小幫手的回報一直送不到時（最多約 75 秒，之後變成不確定），名單與結果都可能還是舊的設定；小幫手自己的程式不受影響，關著的照樣連不出去。
 - 不能上網時裝不了套件，`pip`、`npm` 都連不出去。
 - 讀登錄檔的能力不變：程式照樣讀得到使用者環境變數與 Windows 的使用紀錄，只是自己送不出去。
 - 審查員「不能上網」那一句還沒有用真的模型測過；發布 0.19.0 前問維護者要不要測（要另外核准）。2026-12-28 起，提示也說可以上網的可能連得到同一個網路的其他裝置，而且沒有清楚要求就去連，要轉人；只變嚴，不放寬。所以可以上網的那份提示，也和 2026-12-25 實測時的不一樣了，還沒有重測；它跟著 Touka 走，更新 Touka 就生效，不等小幫手 0.19.0，要不要重測在那時就問。實測的題目加了這一條，也多一批不能上網的（`local_reviewer_probe.py --offline`）；兩批各自核准（`docs/proxy/live-check-backlog.md` R1、R2）。
@@ -52,4 +54,4 @@
 
 ## 測試
 
-`tests/unit/local_helper/` 的 `test_local_helper_network.py`（名單格式、關掉的順序、存不進去、重開與重新開放）、`test_local_helper_folder_report.py`（回報與舊 Touka 的 404）、`test_local_helper_cage_launch.py`（給籠子的能力）、`test_local_helper_real_windows.py`（確認視窗）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）、`tests/unit/test_local_bridge_folders.py`、`test_local_execution_security.py`、`test_local_reviewer_security.py`、`test_local_protocol_parity.py`、`tests/integration/test_local_bridge_router.py`；設定頁在 `LocalHelperFolders.test.tsx`；實際驗證 `e2e-real/local-helper.spec.ts`。
+`tests/unit/local_helper/` 的 `test_local_helper_network.py`（名單格式、關掉的順序、存不進去、重開與重新開放）、`test_local_helper_folder_report.py`（回報與舊 Touka 的 404）、`test_local_helper_cage_launch.py`（給籠子的能力）、`test_local_helper_real_windows.py`（確認視窗）、`test_local_run_both_sides_security.py`（真的小幫手接 Touka）、`tests/unit/test_local_bridge_folders.py`、`test_local_execution_security.py`、`test_local_folders_notice.py`、`test_local_reviewer_security.py`、`test_local_protocol_parity.py`、`tests/integration/test_local_bridge_router.py`；設定頁在 `LocalHelperFolders.test.tsx`；實際驗證 `e2e-real/local-helper.spec.ts`、`local-runs.spec.ts`（下一輪的名單與歷史）。

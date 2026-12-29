@@ -45,6 +45,7 @@ from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import OwnMessage
 from src.utils.presence import TURN_STREAM_ID
+from src.utils.tool_records import MAX_RESULT_CHARS
 
 from tests.support.hook_wiring import (
     SOUL,
@@ -264,8 +265,15 @@ async def test_the_helper_says_the_folder_is_online_again(
     assert rig.sent[-1] == ("auto_review", "")
 
 
-_COULD = "the user allowed programs in this folder to reach the internet"
-_COULD_NOT = "programs in this folder could not reach the internet: the user had not allowed it"
+_COULD = "Run run-1 (internet allowed) "
+_COULD_NOT = "Run run-1 (internet off for this folder) "
+
+
+async def _with_the_setting(rig: LocalRig) -> None:
+    """換成 0.19.0：有「能不能上網」的設定，沒回報就是不知道."""
+    rig.helper.version = "0.19.0"
+    while rig.bridge.helper_version != "0.19.0":
+        await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize(("on", "said"), [(True, _COULD), (False, _COULD_NOT), (None, None)])
@@ -273,11 +281,27 @@ async def test_the_result_says_whether_it_could_go_online(
     rig: LocalRig, on: bool | None, said: str | None
 ) -> None:
     """名單不進歷史：寫在結果裡，之後改了設定才對得出前後（第 369 項）；不確定的不說."""
+    await _with_the_setting(rig)
     if on is not None:
         _internet(rig, on=on)
     text = await rig.run(mode="Manual")
-    notes = text.split("The program's output is below.")[0]
-    assert [one for one in (_COULD, _COULD_NOT) if one in notes] == ([said] if said else [])
+    kept = text[: MAX_RESULT_CHARS - 1]  # 之後幾輪的歷史只留結果的開頭
+    assert [one for one in (_COULD, _COULD_NOT) if one in kept] == ([said] if said else [])
+
+
+async def test_a_helper_without_the_setting_can_always_go_online(rig: LocalRig) -> None:
+    """0.19.0 以前的小幫手沒有這個設定，也不回報：裡面的程式一律可以上網."""
+    assert rig.bridge.helper_version == "0.18.0"
+    assert _COULD in await rig.run(mode="Manual")
+
+
+async def test_it_is_what_it_was_when_it_started_not_when_it_was_sent(rig: LocalRig) -> None:
+    """等人按的時候打開了上網：說的是開始那一刻."""
+    _internet(rig, on=False)
+    rig.helper.before_confirm = lambda: _internet(rig, on=True, revision=2)
+    text = await rig.run(mode="Manual")
+    assert _COULD in text
+    assert _COULD_NOT not in text
 
 
 async def test_a_later_look_says_what_it_was_when_it_started(rig: LocalRig) -> None:
@@ -290,9 +314,14 @@ async def test_a_later_look_says_what_it_was_when_it_started(rig: LocalRig) -> N
     assert _COULD not in text
 
 
-async def test_a_setting_that_changes_while_it_starts_is_not_claimed(rig: LocalRig) -> None:
-    """小幫手已經改了、回報晚一點才到：兩次看到的不一樣，就不說是哪一種."""
-    _internet(rig, on=False)
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_setting_that_changes_while_it_starts_is_not_claimed(
+    rig: LocalRig, known: bool
+) -> None:
+    """小幫手已經改了、回報晚一點才到：兩次看到的不一樣，就不說是哪一種；開始時不知道的也不補."""
+    await _with_the_setting(rig)
+    if known:
+        _internet(rig, on=False)
 
     def late(job: LocalJob) -> LocalJobResult:
         _internet(rig, on=True, revision=2)
@@ -302,6 +331,34 @@ async def test_a_setting_that_changes_while_it_starts_is_not_claimed(rig: LocalR
     text = await rig.run(mode="Manual")
     later = await rig.call({"action": "result", "run": "run-1"})
     assert "ended with exit code 0" in text
+    assert not any(one in text + later for one in (_COULD, _COULD_NOT))
+
+
+@pytest.mark.parametrize("failed", ["output", "folder"])
+async def test_nothing_is_claimed_when_the_first_look_did_not_work(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    """第一次看沒看成、或剛好查不到資料夾還能不能用：之後再看，也不把沒核對過的當真."""
+    _internet(rig, on=False)
+    real, usual = TOOL_MODULE._kept_back, rig.helper.output_of
+
+    async def busy(_run: Any) -> str:
+        return "could not check just now"
+
+    def first(job: LocalJob) -> LocalJobResult:
+        if failed == "output":
+            return LocalJobResult(status="error", code="run_output_unreadable")
+        _internet(rig, on=True, revision=2)
+        return usual(rig.helper.program, job.args["start"])
+
+    rig.helper.on["run_output"] = first
+    if failed == "folder":
+        monkeypatch.setattr(TOOL_MODULE, "_kept_back", busy)
+    text = await rig.run(mode="Manual")
+    monkeypatch.setattr(TOOL_MODULE, "_kept_back", real)
+    del rig.helper.on["run_output"]
+    later = await rig.call({"action": "result", "run": "run-1"})
+    assert "ended with exit code 0" in later
     assert not any(one in text + later for one in (_COULD, _COULD_NOT))
 
 
