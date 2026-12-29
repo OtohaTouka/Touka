@@ -979,7 +979,8 @@ describe('R2 controlled session writes', () => {
     expect(fetchToukaMock).toHaveBeenCalledTimes(2);
     const bodies = fetchToukaMock.mock.calls.map(call => JSON.parse(call[2]!.body as string));
     expect(bodies[0]).toMatchObject({ title: 't', messages: rich, revision: 'text' });
-    expect(bodies[1]).toMatchObject({ title: 'later', messages: rich, revision: 'full' });
+    expect(bodies[1]).toMatchObject({ title: 'later', revision: 'full',
+      message_patch: { put: {}, links: {}, removed: [], currentId: 'a' } }); // 樹沒變：不送
     expect(result.current.sessions[0]).toMatchObject({ title: 'later', messages: rich });
   });
   it('scope invalidation rejects old command handles before they can insert A into B', async () => {

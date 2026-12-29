@@ -30,8 +30,8 @@ const NETWORK_VIOLATION_MARK = "自動化測試企圖連到外部網路";
 export interface RunningBackend {
   sandboxRoot: string;
   stop: () => Promise<void>;
-  /** 同一個沙盒、同一組埠關掉再起（A2：Touka 中途重開）；記憶體裡的狀態都會不見。 */
-  restart: () => Promise<void>;
+  /** 同一個沙盒、同一組埠關掉再起（A2：Touka 中途重開）；記憶體裡的狀態都會不見。`kill`：不等它收尾。 */
+  restart: (kill?: boolean) => Promise<void>;
 }
 
 function venvPython(): string {
@@ -209,6 +209,17 @@ async function stopProcess(running: Process): Promise<void> {
   if (code !== 0) throw new Error(`Backend exited with ${code}: ${nonZeroExitReason()}`);
 }
 
+/**
+ * 直接砍掉：心跳在跑時正常結束會一直等它做完，真的 Docker 等 10 秒就是這樣砍。
+ * 外連違規在正常結束前才印，砍掉的這一段看不到（還是連不出去）。
+ */
+async function killProcess(running: Process): Promise<void> {
+  forceKill(running.child);
+  const code = await closedWithin(running.closed, FORCE_KILL_WAIT_MS);
+  await endLog(running.log);
+  if (code === "timeout") throw new Error(`Backend could not be killed; see ${BACKEND_LOG}`);
+}
+
 export async function startBackend(heartbeatToken: string): Promise<RunningBackend> {
   const sandboxRoot = checkedSandboxRoot(fs.mkdtempSync(path.join(os.tmpdir(), SANDBOX_PREFIX)));
   let current = launch(heartbeatToken, sandboxRoot, false);
@@ -222,8 +233,8 @@ export async function startBackend(heartbeatToken: string): Promise<RunningBacke
     }
     throw error;
   }
-  const restart = async () => {
-    await stopProcess(current);
+  const restart = async (kill = false) => {
+    await (kill ? killProcess(current) : stopProcess(current));
     await waitPortFree(API_PORT);
     await waitPortFree(FAKE_MCP_PORT);
     current = launch(heartbeatToken, sandboxRoot, true);

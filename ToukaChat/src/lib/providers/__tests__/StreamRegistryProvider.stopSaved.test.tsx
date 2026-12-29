@@ -13,6 +13,8 @@ import { DebugProvider } from '@/lib/providers/DebugProvider';
 import { SessionListProvider, useSessionList } from '@/lib/providers/SessionListProvider';
 import { StreamRegistryProvider, useStreamRegistry } from '@/lib/providers/StreamRegistryProvider';
 
+import { patched } from '@/test/patched';
+
 vi.mock('@/hooks/useLocalStorage', () => ({
   getLocalStorageItem: (key: string, fallback: unknown) => key === 'touka_connections'
     ? [{ id: 'proxy', provider: 'proxy', enabled: true, url: 'http://synthetic.invalid', protocol: 'openai' }] : fallback,
@@ -69,7 +71,7 @@ function fakeServer(stop: () => Promise<Response>, listed = true) {
       } });
     }
     if (path === '/v1/ui/sessions/s1' && options?.method === 'POST') {
-      return json({ status: 'success', session_id: 's1', persistence: save(JSON.parse(String(options.body))) });
+      return json({ status: 'success', session_id: 's1', persistence: save(patched(stored.messages, JSON.parse(String(options.body)))) });
     }
     if (path === '/v1/chat/completions') {
       const { ui_persistence: ui } = JSON.parse(String(options!.body));

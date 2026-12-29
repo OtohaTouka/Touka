@@ -7355,6 +7355,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/earlier-messages": {
         parameters: {
             query?: never;
@@ -7369,6 +7389,26 @@ export interface paths {
          *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
          */
         get: operations["list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14312,6 +14352,26 @@ export interface components {
             leftovers_removed: number;
         };
         /**
+         * MessagePatch
+         * @description 一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動.
+         */
+        MessagePatch: {
+            /** Put */
+            put?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Links */
+            links?: {
+                [key: string]: components["schemas"]["NodeLinks"];
+            };
+            /** Removed */
+            removed?: string[];
+            /** Currentid */
+            currentId: string | null;
+        };
+        /**
          * ModelHealthRequest
          * @description 用於驗證模型可用性的請求
          */
@@ -14493,6 +14553,16 @@ export interface components {
             code: string;
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * NodeLinks
+         * @description 一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）.
+         */
+        NodeLinks: {
+            /** Parentid */
+            parentId: string | null;
+            /** Childrenids */
+            childrenIds: string[];
         };
         /**
          * OAuthKeyRotationPhase
@@ -14770,6 +14840,8 @@ export interface components {
          *
          *     ``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫
          *     送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。
+         *     ``stored_history``：本文只有這一則，歷史由伺服器從 ``revision`` 那份存檔組（ADR-0386）；舊版
+         *     伺服器不認得這一欄，會拒絕整個請求，不會把一則當成整段歷史。
          */
         PersistedStreamAdmission: {
             /**
@@ -14790,6 +14862,8 @@ export interface components {
             typed: boolean;
             /** Edited From */
             edited_from?: string | null;
+            /** Stored History */
+            stored_history?: boolean | null;
         };
         /**
          * PresenceTouchResponse
@@ -15502,9 +15576,10 @@ export interface components {
             /** Title */
             title: string;
             /** Messages */
-            messages: {
+            messages?: {
                 [key: string]: unknown;
-            };
+            } | null;
+            message_patch?: components["schemas"]["MessagePatch"] | null;
             /** Updatedat */
             updatedAt: number;
             /** Is Home */
@@ -29012,6 +29087,36 @@ export interface operations {
             };
         };
     };
+    get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get: {
         parameters: {
             query?: {
@@ -29034,6 +29139,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EarlierMessagesResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

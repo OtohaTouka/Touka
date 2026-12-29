@@ -1021,7 +1021,7 @@
       "description": "In Auto mode, before the agent runs a command (except simple read-only ones) or a high-risk tool, this model checks whether it matches what you asked for.",
       "model_label": "Reviewer model",
       "unset_option": "Not set",
-      "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
+      "suggestion": "Suggested: Claude Sonnet 5.5. Nothing is selected for you.",
       "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total), the location of the project folder, your permission list for this project (full quotes, up to 6,000 characters in total), and earlier messages of yours that the soul asks the reviewer to look at (up to 3 per turn, 1,000 characters each).",
       "cost_notice": "Review costs are charged to the soul being reviewed and shown separately as the reviewer in usage stats.",
       "unset_notice": "With no model set, every action that needs review goes to you; if you are not present, it is refused.",
@@ -2256,6 +2256,7 @@
       "save_and_resend": "Save & Resend",
       "generation_failed": "This reply failed and did not finish.",
       "generation_stopped": "This reply stops here.",
+      "original_reply": "Edited. Open to see the original",
       "delivery_failed": "This reply was not fully delivered to {{platform}}. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
       "delivery_failed_other": "This reply was not fully delivered to the external platform. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
       "generation_failed_vendor_said": "The provider said: ",
@@ -2325,6 +2326,7 @@
       "generating_hint": "AI is working: Enter queues a message, Ctrl+Enter immediately interrupts the reply being written, Esc stops",
       "marker_label": "Messages added during this reply",
       "delivered_at_step": "Your message reached the AI at step {{step}}",
+      "too_late": "This came too late to reach the AI",
       "round_interrupted_at_step": "Step {{step}}: you interrupted this round"
     },
     "chat_area": {
@@ -2359,6 +2361,13 @@
       "model_offline_button": "Model Offline",
       "send": "Send",
       "ai_disclaimer": "AI can make mistakes; please verify important information yourself."
+    },
+    "old_photo": {
+      "alt": "The photo the soul looked at",
+      "loading": "Getting this photo…",
+      "missing": "This photo cannot be read right now.",
+      "step": "looking at an earlier photo",
+      "step_from": "looked at an earlier photo: {{when}}, conversation \"{{title}}\""
     },
     "tool_step_tracker": {
       "status": {
@@ -2617,7 +2626,7 @@
       "send": "This conversation is too large, so the message was not sent. The text and attachment are kept. Press \"Split\" to move the earlier part to old conversations, then send again.",
       "edit": "This conversation is too large, so this change is not saved yet. Press \"Split\" to move the earlier part to old conversations and save again. A change to the part being moved cannot be joined back, so copy that text first.",
       "reply": "The reply is here, but its details (such as tool steps) are too large and are not saved yet. Press \"Split\" to move the earlier part to old conversations and save again.",
-      "import": "This conversation is too large to save on the server.",
+      "import": "This is too large to save on the server (at most 10 MB at a time). Please use a smaller photo.",
       "notice": "This conversation is too large to save anything new. Press \"Split\" to move the earlier part to old conversations."
     },
     "split": {

@@ -97,13 +97,25 @@ describe('persistence result and explicit recovery controls', () => {
     await act(async () => { finish(); });
   });
   it.each([
-    ['an imported conversation never saved before', { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id }],
-    ['another failure', { status: 'failed', error_code: 1307 }],
-  ])('%s has nothing to split', (_case, state) => {
+    // 這一則自己太大，或匯入的整份太大：說的和上方的提示一樣，對話本身沒有存壞、也沒有衝突（ADR-0387）
+    ['a message or an import that is too large by itself', { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id }, 'chat.too_large.import'],
+    ['another failure', { status: 'failed', error_code: 1307 }, 'chat.persistence.failed'],
+  ])('%s has nothing to split', (_case, state, says) => {
     h.state = state as PersistenceState;
     render(<SessionPersistenceNotice sessionId="s" />);
-    expect(screen.getByRole('status')).toHaveTextContent('chat.persistence.failed');
+    expect(screen.getByRole('status')).toHaveTextContent(says);
     expect(screen.queryByRole('button', { name: 'chat.split.action' })).toBeNull();
+  });
+  // 靈魂的回覆裡，步驟自己就太大（ADR-0387）：同一份再存幾次都一樣，出路是換回存檔的內容
+  it.each([
+    ['too large by itself: saving the same thing again cannot help, so take the stored version', undefined, 'adopt', 'retry'],
+    ['too large as a whole: after a split it may fit, so it can be saved again', 1, 'retry', 'adopt'],
+  ])('%s', (_case, overflow, offered, absent) => {
+    h.state = { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, overflow } as PersistenceState;
+    h.retry = true; h.adoptable = true;
+    render(<SessionPersistenceNotice sessionId="s" />);
+    expect(screen.getByRole('button', { name: `chat.persistence.${offered}` })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: `chat.persistence.${absent}` })).toBeNull();
   });
   // 「太大了」的提示不會自己消失：說的事過去了、或離開這段對話，就要收掉（ADR-0264）
   const TOO_LARGE = { status: 'failed', error_code: ERRORS.REQUEST_TOO_LARGE.id, overflow: 1 } as PersistenceState;

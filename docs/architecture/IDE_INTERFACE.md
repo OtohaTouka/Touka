@@ -148,7 +148,7 @@ Proxy 只接受合法 port、非空 token、exact modern mode 與本機絕對 pa
 
 ## 🧭 VS Code 擴充和網頁的差異（ADR-0323）
 
-擴充的聊天面板每一輪**只送最新一則使用者訊息**（Anthropic 與 OpenAI 兩種協定都一樣，`ToukaIDE/src/providers/ChatViewProvider.ts`），不送歷史；網頁是整串由 `buildApiHistory` 組好送出。擴充畫面上的對話只存在擴充裡，不會送回模型。模型每一輪看到的差別（2026-11-19 對照 dev）：
+擴充的聊天面板每一輪**只送最新一則使用者訊息**（Anthropic 與 OpenAI 兩種協定都一樣，`ToukaIDE/src/providers/ChatViewProvider.ts`），不送歷史；網頁也只送這一則，但帶 `stored_history`，伺服器從存檔把整段歷史補上（ADR-0386；無痕由 `buildApiHistory` 組好整串送出）。擴充畫面上的對話只存在擴充裡，不會送回模型。模型每一輪看到的差別（2026-11-19 對照 dev）：
 
 | 網頁有的 | 擴充的情況 | 影響 |
 |---|---|---|

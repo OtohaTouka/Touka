@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from src.models.interjection import Interjection
 from src.services import interjection_queue as queue_mod
 
 _FRONTEND = (
@@ -32,9 +33,11 @@ def test_event_builders_shape():
         "urgent": True,
         "text": "改用 B 方案",
     }
-    assert queue_mod.interjection_undelivered_event(interjection_ids=["a", "b"]) == {
+    late = Interjection(id="a", text="太晚了", status="queued", created_at=1.0)
+    assert queue_mod.interjection_undelivered_event([late]) == {
         "type": "interjection_undelivered",
-        "interjection_ids": ["a", "b"],
+        "interjection_ids": ["a"],
+        "interjections": [{**late.model_dump(mode="json"), "status": "undelivered"}],
     }
 
 
@@ -48,6 +51,7 @@ def test_frontend_constants_match():
         "urgent: 'urgent'",
         "ids: 'interjection_ids'",
         "text: 'text'",
+        "items: 'interjections'",
     ):
         assert literal in source, literal
 

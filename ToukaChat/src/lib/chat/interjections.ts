@@ -19,6 +19,7 @@ export const INTERJECTION_EVENT_FIELDS = {
   urgent: 'urgent',
   ids: 'interjection_ids',
   text: 'text',
+  items: 'interjections',
 } as const;
 
 /** 給模型看的固定格式（不是畫面文字，不走 i18n）。 */
@@ -58,6 +59,13 @@ export function parseUndeliveredEvent(event: Record<string, unknown>): string[] 
   const ids = event[INTERJECTION_EVENT_FIELDS.ids];
   if (event.type !== INTERJECTION_UNDELIVERED_EVENT || !Array.isArray(ids)) return null;
   return ids.filter((id): id is string => typeof id === 'string' && id.length > 0);
+}
+
+/** 事件帶的原文（後端照 Interjection 的形狀送）；形狀不對的略過。 */
+export function parseUndeliveredItems(event: Record<string, unknown>): Interjection[] {
+  const items = event[INTERJECTION_EVENT_FIELDS.items];
+  return Array.isArray(items) ? items.filter((item): item is Interjection =>
+    typeof item?.id === 'string' && typeof item.text === 'string' && item.status === 'undelivered') : [];
 }
 
 export function formatInterjectionNote(step: number, text: string): string {
