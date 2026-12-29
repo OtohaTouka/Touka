@@ -459,7 +459,7 @@ async def test_a_timeout_says_how_long_this_one_had(
 ) -> None:
     task = dispatch("sync", chat_ctx(SID), time_limit_minutes=7)
     await until(lambda: children.started == ["g"])
-    clocks[420.0].reschedule(asyncio.get_running_loop().time())  # 開始之後時限才到
+    clocks[420.0].reschedule(0.0)  # 開始之後時限才到
     (result,) = await asyncio.wait_for(task, GUARD_S)
     assert result["status"] == "FAILED"
     assert "逾時" in result["result_summary"] and "7 分鐘" in result["result_summary"]
