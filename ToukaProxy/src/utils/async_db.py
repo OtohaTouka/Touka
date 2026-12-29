@@ -28,6 +28,7 @@ from src.models.history import TreeHistory
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import (
     FailedResult,
+    PersistedStreamAdmission,
     SavedResult,
     SessionChanges,
     UnknownResult,
@@ -85,7 +86,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
     from src.models.review_grants import ReviewGrantView
-    from src.models.session_persistence import PersistedStreamAdmission, SaveResult
+    from src.models.session_persistence import SaveResult
     from src.models.waiting_list import WaitingItem, WaitingReason
 
     from .grant_evidence import GrantState
@@ -738,28 +739,48 @@ def _same_scope(session: dict[str, Any], row: CheckpointRow) -> bool:
 
 
 async def _merged_session(db: aiosqlite.Connection, row: CheckpointRow) -> dict[str, Any] | None:
-    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None."""
+    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None.
+
+    那則問題還是目前這一則時接在最後；後面已經有人說話就插在中間；已經有別的回覆（重新產生）就
+    當成另一個版本。後兩種目前位置都不動。
+    """
     if not row.began or row.node_fields is None:
         return None
     session = await _strict_session_row(db, row.session_id)
     if (
         session is None
         or not _same_scope(session, row)
-        or not is_ui_turn_base(session, row.user_parent_id, row.assistant_node_id)
         or await home_transitions.is_old_home(db, row.session_id)
         or await home_transitions.handover_started(db, row.session_id)
     ):
         return None
+    tree = session["messages"]
+    here, asked = tree.get("currentId"), row.user_parent_id
+    if (
+        tree["messages"].get(asked, {}).get("role") != "user"
+        or row.assistant_node_id in tree["messages"]
+    ):
+        return None
+    line = TreeMessageManager.get_linear_path(tree)
+    later = next((node for node in line if node.get("parentId") == asked), None)
     tree = TreeMessageManager.append_node(
-        session["messages"],
+        tree,
         "assistant",
         row.content,
         name=row.model_name,
-        parent_id=row.user_parent_id,
+        parent_id=asked,
         node_id=row.assistant_node_id,
     )
+    # 寫那一輪開始的時間，不是接回的時間：隔天才重開，問「那天做了什麼」才找得到
+    tree["messages"][row.assistant_node_id]["timestamp"] = row.started_at
+    if here != asked:
+        tree["currentId"] = here
+        if later is not None and later["role"] == "user":
+            TreeMessageManager.move_before(tree, row.assistant_node_id, later["id"])
+    fields = dict(row.node_fields)
+    settled = fields.pop(turn_checkpoints_db.SETTLED, False)
     TreeMessageManager.add_new_fields(
-        tree, row.assistant_node_id, interrupted_node_fields(row.node_fields)
+        tree, row.assistant_node_id, fields if settled else interrupted_node_fields(fields)
     )
     try:
         TreeHistory.model_validate(tree)
@@ -1011,6 +1032,29 @@ class SessionService:
             return _persistence_unknown()
 
     @staticmethod
+    async def open_pulse_checkpoint(
+        session_id: str, user_id: str, reply_id: str, identity: AgentIdentity
+    ) -> str | None:
+        """心跳的一個脈衝開始跑：建一列、直接標成開始了（ADR-0364）；建不成回 None、照跑."""
+        base = PersistedStreamAdmission(
+            mode="persistent", revision="pulse", user_parent_id=user_id, assistant_node_id=reply_id
+        )
+        token: str | None = None
+
+        async def write(db: aiosqlite.Connection) -> None:
+            nonlocal token
+            await db.execute("BEGIN IMMEDIATE")
+            session = await _strict_session_row(db, session_id)
+            if session is not None:
+                me = identity.agent_id
+                token = await _open_turn_checkpoint(db, session, base, me, me)
+            if token is not None:
+                await turn_checkpoints_db.mark_began(db, session_id, reply_id, token)
+
+        await _checkpoint_write(write)
+        return token
+
+    @staticmethod
     async def mark_turn_began(session_id: str, node_id: str, token: str) -> None:
         """這一輪開始生成了（ADR-0364）；失敗只記 log."""
         await _checkpoint_write(
@@ -1034,11 +1078,6 @@ class SessionService:
         await _checkpoint_write(
             lambda db: turn_checkpoints_db.discard(db, session_id, node_id, token)
         )
-
-    @staticmethod
-    def turn_checkpoint_after_write(session_id: str, node_id: str, token: str) -> AfterWrite:
-        """存這一輪的同一個交易裡刪存檔點（``conditional_save_session(after_write=...)``）."""
-        return turn_checkpoints_db.discard_with(session_id, node_id, token)
 
     @staticmethod
     async def turn_checkpoints() -> list[CheckpointRow]:
@@ -1210,6 +1249,7 @@ class SessionService:
                     updated["owner_user_id"] = owner_user_id
                 await _write_session_row(db, updated)
                 await turn_records_db.follow_save(db, row, updated, by_hand=ui)
+                await turn_checkpoints_db.follow_save(db, updated)
                 if row is not None and updated["agent_id"] != row["agent_id"]:
                     # 同一個靈魂時字串不會變
                     await _move_report_mark(db, updated, updated["messages"].get("currentId"))

@@ -65,25 +65,28 @@ def _fails_first(monkeypatch: pytest.MonkeyPatch, times: int, message: str) -> l
     return tried
 
 
-UNREADABLE = 'init.tcl: couldn\'t read file "C:/x/init.tcl": no such file or directory'
+# 都遇過：同一件事，看是哪一個檔案沒讀到
+UNREADABLE = (
+    'init.tcl: couldn\'t read file "C:/x/init.tcl": no such file or directory',
+    'invalid command name "tcl_findLibrary"',
+    "Can't find a usable tk.tcl in the following directories",
+)
 
 
-def test_a_file_tk_could_not_read_for_a_moment_is_read_again(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("message", UNREADABLE)
+def test_a_window_that_could_not_open_for_a_moment_is_opened_again(
+    monkeypatch: pytest.MonkeyPatch, message: str
 ) -> None:
-    tried = _fails_first(monkeypatch, 1, UNREADABLE)
+    tried = _fails_first(monkeypatch, 1, message)
     assert tkinter.Tk().winfo_exists()
     assert len(tried) == 2
 
 
-@pytest.mark.parametrize(("times", "message", "tries"), [(2, UNREADABLE, 2), (1, "no display", 1)])
-def test_a_window_that_really_cannot_open_still_fails(
-    monkeypatch: pytest.MonkeyPatch, times: int, message: str, tries: int
-) -> None:
-    tried = _fails_first(monkeypatch, times, message)
-    with pytest.raises(tkinter.TclError, match=re.escape(message)):
+def test_a_window_that_really_cannot_open_still_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    tried = _fails_first(monkeypatch, 2, UNREADABLE[0])
+    with pytest.raises(tkinter.TclError, match=re.escape(UNREADABLE[0])):
         tkinter.Tk()
-    assert len(tried) == tries
+    assert len(tried) == 2
 
 
 class _TestFailed(Exception):

@@ -239,7 +239,7 @@ OPEN_DEFAULT_WRITABLE: Final = False
 OPEN_TITLE: Final = "Touka 想請你開放一個資料夾"
 OPEN_NOT_OPENABLE_TITLE: Final = "Touka 請你開放的位置不能開放"
 OPEN_INTRO: Final = (
-    "這應該是你剛在 Touka 設定頁送出的。不是你送的、或不記得，請按拒絕："
+    "這應該是你剛在 Touka 的設定頁或專案頁送出的。不是你送的、或不記得，請按拒絕："
     "拿到你的 Touka 登入的人也送得出來。"
 )
 OPEN_PATH_LABEL: Final = "要開放的資料夾："
@@ -257,6 +257,14 @@ _TOUKA_CHANGES: Final = {
     "touka_removed": "Touka 設定頁拿掉了「{name}」。",
     "touka_read_only": "Touka 設定頁把「{name}」改成只能看。",
     "touka_no_network": "Touka 設定頁關掉了「{name}」裡的程式上網，正在跑的會停下。",
+    "touka_removed_unsaved": (
+        "Touka 設定頁拿掉了「{name}」，但名單存不進去（磁碟可能滿了），會再試。"
+        "重開小幫手之後，請再看一次名單。"
+    ),
+    "touka_no_network_unsaved": (
+        "Touka 設定頁關掉了「{name}」上網，但存不進去，這個資料夾先停用了，會再試。"
+        "要再用，選它按「改成可以跑程式」。重開小幫手之後，請再看一次它能不能上網。"
+    ),
 }
 _CONTAINS_OPEN: Final = (
     "這一層包住了已經開放的{names}；要開放這一層，至少要先拿掉它們（在 Touka 設定頁或主視窗）"
@@ -271,7 +279,7 @@ _UNDO_GRANT_GONE: Final = (
 )
 _UNDO_JOURNAL_WARNING: Final = "這次的紀錄沒有存好，同一批請不要再按復原。"
 _OPEN_PAUSED: Final = (
-    "從 Touka 送來的開放請求連續 3 次沒有核准，暫停接收，約 {minutes} 分鐘後恢復。"
+    "從 Touka 送來的開放請求連續 3 次沒有開成，暫停接收，約 {minutes} 分鐘後恢復。"
     "可以按「現在恢復」，或按「結束小幫手」再重新開啟。"
 )
 _ASKS_PAUSED: Final = (
@@ -365,6 +373,11 @@ STARTER_REOPENED: Final = "重新開放的資料夾裡可能還有程式，所�
 OPENING_BUSY: Final = (
     "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定。做完再試，通常等幾秒就好。"
 )
+NEW_FOLDER_WAITS: Final = (
+    "空資料夾建好了，還沒有開放：{path}。"
+    "有別的資料夾正在開放、收拾，或 Touka 送來的設定在等你決定；"
+    "做完之後按「開放成可以跑程式」選它。"
+)
 STARTER_LEAVING: Final = "正在拿掉放進去的 Python，拿掉就結束……"
 STARTER_THERE: Final = "裡面已經有 touka-python，沒有動它。"
 EXEC_NAME_TITLE: Final = "新建空資料夾"
@@ -397,12 +410,14 @@ _EXEC_RULES: Final = (
 EXEC_ALSO_SENT: Final = (
     "不只這個資料夾：程式讀得到的環境變數（常有金鑰）和 Windows 使用紀錄也送得出去。"
 )
+# 真機量過：Windows 把這個網路設成「公用」時連得到（ADR-0383）
+EXEC_ALSO_REACHED: Final = "裡面的程式也可能連得到同一個網路的其他裝置，例如路由器、放檔案的 NAS。"
 _EXEC_SEEN: Final = (
     "靈魂看得到裡面檔案的名稱與內容、程式印出來的內容，還是可能經它自己的工具送出去。"
 )
 _EXEC_ONLINE: Final = (
     "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。"
-    f"{EXEC_ALSO_SENT}不需要的話，開放後在 Touka 設定頁關掉。"
+    f"{EXEC_ALSO_SENT}{EXEC_ALSO_REACHED}不需要上網的話，開放後在 Touka 設定頁關掉。"
     f"關掉也擋不住這一條：{_EXEC_SEEN}"
 )
 _EXEC_OFFLINE: Final = (
@@ -997,7 +1012,8 @@ _LEASE_CONFIRM: Final = (
     "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
     "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
-    "・上網，包括把那個資料夾裡的東西傳出去（標「不能上網」的除外）\n"
+    "・上網，包括把那個資料夾裡的東西傳出去，也可能連得到同一個網路的其他裝置"
+    "（標「不能上網」的除外）\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
     "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
     "（例如最近開過的檔案、「執行」打過的指令）\n"
@@ -1031,6 +1047,7 @@ _NOT_STOPPED: Final = (
 LEASE_STOPPED_TEXT: Final = (
     "租約收回了，已經叫靈魂的程式和正在做的這批停下。還沒停乾淨的，主視窗會寫。"
 )
+OPENING_STOPPED_TOO: Final = "正在開放的資料夾也叫停了；來不及停的，主視窗會寫。"
 _LEASE_EVENTS: Final = {
     EVENT_ENDING_SOON: (
         "租約不到 1 天就到期。要繼續，請從系統匣選「開始租約」；"

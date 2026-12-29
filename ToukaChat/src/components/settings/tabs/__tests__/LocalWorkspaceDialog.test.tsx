@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '@/lib/i18n';
+import en from '@/locales/en/translation.json';
 import type { LocalWorkspaces, WorkspaceRefusal } from '@/hooks/settings/useLocalWorkspace';
 import type { LocalFolderView, LocalSoulChoice, LocalWorkspaceWish } from '@/lib/types';
 import { LocalWorkspaceAdd, LocalWorkspaceDialog } from '../LocalWorkspaceDialog';
@@ -147,7 +148,11 @@ describe('新增', () => {
 
     it('打開上網會停掉在跑的程式、沒勾的靈魂會先拿掉：接在那一格上', () => {
         widen({ writable: true, executable: true, network: false });
-        expect(tick('可以上網')).toHaveAccessibleDescription(/裡面的東西也就傳得出去。 打開時，正在這個資料夾裡跑的程式會停。/);
+        expect(tick('可以上網')).toHaveAccessibleDescription(/同一個網路的其他裝置.*裡面的東西也就傳得出去。 打開時，正在這個資料夾裡跑的程式會停。/);
+    });
+
+    it('英文也說可能連得到同一個網路的其他裝置', () => {
+        expect(en.settings.local_helper_tab.workspace.network_help).toContain('other devices on the same network');
     });
 
     it('新增時沒勾的靈魂會先拿掉：接在那一組上', () => {
@@ -277,5 +282,20 @@ describe('送不出去', () => {
         expect(screen.getByRole('button', { name: '取消' })).toBeDisabled();
         fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
         expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('正在送的時候改不了：不然上一份的拒絕原因會寫在新填的路徑底下，或剛填的跟著表單不見', () => {
+        const { again } = add();
+        type('x/A');
+        fireEvent.click(radio('可以跑程式'));
+        const cells = () => [screen.getByLabelText('資料夾路徑'), ...screen.getAllByRole('radio'), ...screen.getAllByRole('checkbox')];
+        const count = cells().length;
+        again({ work: { sending: true } });
+        expect(cells()).toHaveLength(count);
+        for (const cell of cells()) expect(cell).toBeDisabled();
+        again({ work: { sending: false } });
+        expect(screen.getByLabelText('資料夾路徑')).toBeEnabled();
+        expect(screen.getByLabelText('資料夾路徑')).toHaveValue('x/A');
+        expect(radio('可以跑程式').checked).toBe(true);
     });
 });

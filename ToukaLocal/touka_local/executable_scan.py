@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
 
 from touka_local.cage_folder import walk
-from touka_local.errors import Refused
+from touka_local.errors import Linked, Refused
 from touka_local.git_files import SETTINGS_FILES, is_git_folder, points_to, unusual_settings
 from touka_local.paths import (
     check_segment_syntax,
@@ -204,7 +204,7 @@ class _Walk:
         except OSError as exc:
             if self.opened and isinstance(exc, (FileNotFoundError, NotADirectoryError)):
                 return []
-            raise Refused("unreadable", rel) from exc
+            raise Refused("link" if isinstance(exc, Linked) else "unreadable", rel) from exc
 
     def _beat(self) -> None:
         if self.cancelled():

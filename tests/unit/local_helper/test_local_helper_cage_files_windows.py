@@ -106,6 +106,29 @@ def test_a_junction_is_never_followed(place, tmp_path) -> None:
     assert place.files.lstat(str(place.root / "link" / "git.exe")).is_reparse
 
 
+def test_the_folder_above_is_swapped_before_the_content_is_read(place, tmp_path) -> None:
+    """核對完、讀之前，上一層換成連結：讀到的是外面的，不能算成裡面的。"""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "git.exe").write_bytes(b"outside")
+    place.put("sub/git.exe", b"inside")
+    sub = place.root / "sub"
+    path = str(sub / "git.exe")
+    assert not place.files.lstat(path).is_reparse
+    sub.rename(place.root / "moved")
+    _winapi.CreateJunction(str(outside), str(sub))
+    # 用路徑開的話真的會走到外面
+    assert Path(path).read_bytes() == b"outside"
+    for look in (
+        lambda: place.files.read(path, 100),
+        lambda: place.files.digest(path, 7, lambda: None),
+        lambda: place.files.opened(path),
+    ):
+        with pytest.raises(Linked):
+            look()
+    sub.rmdir()
+
+
 def test_a_program_writing_to_it_does_not_stop_the_look(place) -> None:
     path = place.put("git.exe", b"abc")
     with path.open("r+b") as writing:

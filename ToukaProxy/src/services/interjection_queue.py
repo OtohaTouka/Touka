@@ -61,9 +61,26 @@ def interjection_delivered_event(
     }
 
 
-def interjection_undelivered_event(*, interjection_ids: list[str]) -> dict[str, Any]:
-    """回合結束時還沒送達的（含重試全失敗退回的）；前端在回合結束後當成下一則送出。"""
-    return {"type": INTERJECTION_UNDELIVERED_EVENT, "interjection_ids": list(interjection_ids)}
+def interjections_to_keep(items: Iterable[Interjection]) -> list[dict[str, Any]]:
+    """存進那一則回覆的插話：送達的照舊，其餘標成沒來得及交給靈魂."""
+    return [
+        (item if item.status == "delivered" else item.model_copy(update={"status": "undelivered"}))
+        .model_dump(mode="json")
+        for item in items
+    ]
+
+
+def interjection_undelivered_event(items: Iterable[Interjection]) -> dict[str, Any]:
+    """回合結束時還沒送達的（含重試全失敗退回的）；前端在回合結束後當成下一則送出。
+
+    帶原文：重整過的分頁手上沒有這幾句，要照事件記進那一則，不然存檔時會把它們蓋掉。
+    """
+    kept = interjections_to_keep(items)
+    return {
+        "type": INTERJECTION_UNDELIVERED_EVENT,
+        "interjection_ids": [item["id"] for item in kept],
+        "interjections": kept,
+    }
 
 
 def round_interrupted_by_user_event(*, step: int) -> dict[str, Any]:
@@ -239,14 +256,13 @@ class InMemoryInterjectionQueue:
         return self._queues.get((session_id, stream_id))
 
     def _sweep(self, now: float) -> None:
-        """過期的 queued 改成 undelivered；閒置超過 TTL、沒有 pending／delivered 的整串清掉。"""
+        """過期的 queued 改成 undelivered；閒置超過 TTL 的空佇列清掉（有東西的留到串流結束）。"""
         for key, queue in list(self._queues.items()):
             for interjection_id, item in list(queue.items.items()):
                 if item.status == "queued" and now - item.created_at > INTERJECTION_TTL_SECONDS:
                     queue.items[interjection_id] = item.model_copy(update={"status": "undelivered"})
             idle = now - queue.touched_at > INTERJECTION_TTL_SECONDS
-            keep = any(i.status in ("pending", "delivered") for i in queue.items.values())
-            if idle and not keep:  # 已送達的留到串流結束（存檔讀它；上限不歸零）
+            if idle and not queue.items:  # 有東西的留到串流結束：存檔讀它，上限也不歸零
                 del self._queues[key]
             self._sync_signal(key)
 

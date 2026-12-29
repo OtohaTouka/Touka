@@ -399,6 +399,7 @@ def test_the_lease_confirm_says_what_is_not_stopped() -> None:
     text = lease_confirm_text([], [], replacing=False)
     for said in (
         "上網",
+        "同一個網路的其他裝置",
         "顯示卡",
         "環境變數",
         "你裝的程式",
