@@ -255,7 +255,7 @@ describe('回覆裡的專案圖片', () => {
   });
 
   it.each([
-    ['renders/第%203%20輪.png', null, '這裡顯示不出這張圖；這段對話沒有專案', 'renders/第 3 輪.png'],
+    ['renders/第%203%20輪.png', null, '這裡顯示不出這張圖；專案裡的圖，要在有專案的對話才看得到', 'renders/第 3 輪.png'],
     ['/app/workspace/game/a.png', project, '這裡顯示不出這張圖；專案裡的圖，路徑要從專案資料夾寫起（例如 renders/a.png）', '/app/workspace/game/a.png'],
     ['/v1/outputs/Soul/100%.png', project, '這裡顯示不出這張圖；專案裡的圖，路徑要從專案資料夾寫起（例如 renders/a.png）', '/v1/outputs/Soul/100%.png'],
   ])('不是專案的圖（%s）載入失敗：說得出為什麼與是哪一張，不說檔案壞了', (address, pictures, words, written) => {
