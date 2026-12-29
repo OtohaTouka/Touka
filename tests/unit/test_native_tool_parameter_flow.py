@@ -209,6 +209,7 @@ CASES = [
                     "task_id": "task-a",
                     "sub_model": "mock-submodel",
                     "read_only": True,
+                    "time_limit_minutes": 20,
                 }
             ]
         },
@@ -380,6 +381,7 @@ async def _mission_observation(
     monkeypatch.setattr(mission_tools, "MissionManager", lambda: manager)
     callbacks = MagicMock()
     callbacks.generate_token.return_value = "generated-token"
+    callbacks.is_in_process.return_value = False  # 站內憑證一小段一小段等，看不到原本的秒數
     callbacks.wait_for_result = AsyncMock(return_value={"status": "DONE", "task_id": "task-a"})
     monkeypatch.setattr(mission_tools, "get_callback_store", lambda: callbacks)
     monkeypatch.setattr("src.services.subagent_results.read_result", lambda *_: None)
