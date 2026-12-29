@@ -75,7 +75,11 @@ _DROP_MESSAGES = (
     "DELETE FROM messages WHERE rowid IN "
     "(SELECT rowid FROM messages WHERE session_id IN (?, ?) LIMIT ?)"
 )
-_DROP_SESSIONS = "DELETE FROM sessions WHERE id IN (?, ?)"
+# 訊息都刪完的那一批連標題一起：分開刪，剛好停在中間就看不出還有
+_DROP_SESSIONS = (
+    "DELETE FROM sessions WHERE id IN (?, ?) AND NOT EXISTS ("
+    "SELECT 1 FROM messages WHERE session_id IN (?, ?))"
+)
 DROP_BATCH = 200
 DROP_PAUSE_SECONDS = 0.02
 # 這段對話從哪裡來：第一次存進來時的檔名、有沒有開頭是這個記號的使用者訊息
@@ -531,8 +535,7 @@ class LegacyStore:
             while dropped == DROP_BATCH:
                 with conn:
                     dropped = conn.execute(_DROP_MESSAGES, (*both, DROP_BATCH)).rowcount
-                    if dropped < DROP_BATCH:  # 最後一批連標題一起：分開刪，中斷後就看不出還有
-                        conn.execute(_DROP_SESSIONS, both)
+                    conn.execute(_DROP_SESSIONS, (*both, *both))
                 yield dropped
                 if dropped == DROP_BATCH:
                     sleep(DROP_PAUSE_SECONDS)

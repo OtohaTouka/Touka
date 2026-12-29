@@ -1066,11 +1066,27 @@ async def test_the_title_goes_with_the_last_messages(
     await split_chat()
     before = rows(tmp_path)
     with monkeypatch.context() as patched:
-        patched.setattr(legacy_store, "_DROP_SESSIONS", "DELETE FROM missing WHERE id IN (?, ?)")
+        patched.setattr(legacy_store, "_DROP_SESSIONS", "DELETE FROM missing WHERE id = ?")
         assert await delete(too=True) == (500, "SESSION_SAVE_FAILED")
     assert rows(tmp_path) == before
     assert await delete(too=True) == DELETED
     assert (rows(tmp_path), titles(tmp_path)) == ([], [])
+
+
+async def test_no_title_is_left_when_it_stops_right_after_the_last_full_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """剛好一整批：訊息這批就刪完了，標題要一起走，不能等下一批（停在這裡就看不出還有）."""
+    await seed()
+    keep(tmp_path, *(f"m{index}" for index in range(legacy_store.DROP_BATCH)))
+    keep(tmp_path, "z1", sid="another")
+
+    def stop(_seconds: float) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(legacy_store, "sleep", stop)
+    assert await delete(too=True) == (500, "SESSION_SAVE_FAILED")
+    assert (rows(tmp_path), titles(tmp_path)) == ([("another", "z1")], ["another"])
 
 
 async def test_an_empty_archive_file_has_nothing_in_it(tmp_path: Path) -> None:
