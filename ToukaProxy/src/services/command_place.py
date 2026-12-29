@@ -27,13 +27,14 @@ def files_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
     """這一輪的指令讀不讀得到 Touka 這邊的檔：``command_place``，再扣掉每一條都會被拒絕的時候.
 
     專用空間的專案只在執行器跑（ADR-0332）：位置不對、執行器用不了，或它沒有掛那個空間時直接拒絕。
-    剛重開還沒檢查過的不算用不了：跑指令前會先檢查。
+    有設執行器、只是剛重開還沒檢查過的不算用不了：跑指令前會先檢查。
     ``<execution_environment>`` 講的是這台有哪些程式，什麼時候出現照舊只看 ``command_place``。
     """
+    place = command_place(ctx, offered)
     space = ctx.get(PROJECT_SPACE)
-    if space and space.dedicated and (
-        space.reason
-        or isolation_monitor.dedicated_executor_issue() not in (None, PROBE_PENDING)
-    ):
-        return "nowhere"
-    return command_place(ctx, offered)
+    if place == "nowhere" or not (space and space.dedicated):
+        return place
+    issue = space.reason or isolation_monitor.dedicated_executor_issue()
+    if issue == PROBE_PENDING and isolation_monitor.snapshot().expected == "executor":
+        issue = None
+    return "nowhere" if issue else "executor"

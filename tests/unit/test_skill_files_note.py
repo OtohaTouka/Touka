@@ -223,8 +223,21 @@ async def test_right_after_a_restart_a_project_in_the_space_is_still_told_where(
     monitor, anchor = await _monitor(tmp_path)
     monitor._executor = None
     assert monitor.dedicated_executor_issue() == status_module.PROBE_PENDING
-    text, _ctx = await _round_in_project(monkeypatch, monitor, anchor, anchor / "repo")
+    text, ctx = await _round_in_project(monkeypatch, monitor, anchor, anchor / "repo")
+    assert ctx[TURN_SKILLS_KEY].place == "executor"  # 專用空間的指令只會在執行器跑
     assert str(skills) in _block(text)
+
+
+async def test_without_an_executor_waiting_for_the_check_does_not_help(
+    skills: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """這台沒有設執行器、只是本機隔離還沒檢查過：專用空間的指令檢查完照樣被拒絕."""
+    monitor, anchor = await _monitor(tmp_path)
+    waiting = pinned_snapshot("none", local_status="pending", reason=status_module.PROBE_PENDING)
+    monkeypatch.setattr(monitor, "snapshot", lambda: waiting)
+    text, ctx = await _round_in_project(monkeypatch, monitor, anchor, anchor / "repo")
+    assert ctx[TURN_SKILLS_KEY].place == "nowhere"
+    assert str(skills) not in text
 
 
 async def test_a_project_outside_the_space_can_still_be_read(

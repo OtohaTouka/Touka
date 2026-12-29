@@ -270,7 +270,7 @@ tests/
 | `unit/test_soul_keeps_harness_blocks.py` | 套用靈魂設定時系統加的說明（專案等）留下：OpenAI／Anthropic 兩種形狀、list 形狀不出錯；偽造標籤與兩則用戶端 system 照舊判斷；對不上整則算用戶端並記 log；入口每次覆寫；專案名稱的標籤字元被跳脫。 |
 | `unit/test_approval_context.py` | `<approval_context>`：三種模式 × 有沒有人與看不懂的值，說法和實際判斷一致；只有唯讀工具也注入；區塊分類全覆蓋；Claude 重排不切開說明；四處被擋建議依子代理、心跳各自的說法；只看不改指令直接跑的說法只在開關開著的網頁那一輪出現（ADR-0371）；YOLO 哪些串接直接跑的說法照自己的開關，無痕、VS Code 與層級 `landlock` 沒有，也提醒結束碼只看最後一支（ADR-0379）。 |
 | `unit/test_execution_environment_note.py` | `<execution_environment>`（ADR-0386）：執行器能用時才出現一次（網頁、子代理、心跳、無痕），沒有執行器、沒列指令工具、用戶端自帶的同名工具、專案在電腦上、群聊都沒有；只講 `execute_command`（同一輪還有在使用者電腦上跑程式的工具時也一樣）；教的裝法有 3 天的預設，沒有的照實說；提到的程式、Python 版本、天數都對到 `Dockerfile`。程式真的能用由 `tests/docker/executor_check.py` 在 CI 的執行器裡驗 |
-| `unit/test_skill_files_note.py` | `<skill_files>`（ADR-0387）：執行器、同一台、打不開各說什麼；專用空間的專案在執行器壞掉、舊版、位置不對時算打不開，和 `level_for` 同一個答案；沒有附檔時一個字都不多；這個靈魂不能用的技能不出現；列不出來照實說；走訪不佔住別人的請求；每一輪的記錄是新的 |
+| `unit/test_skill_files_note.py` | `<skill_files>`（ADR-0387）：執行器、同一台、打不開各說什麼；專用空間的專案在執行器壞掉、舊版、位置不對時算打不開，和 `level_for` 同一個答案（剛重開、還沒檢查過執行器時除外）；沒有附檔時一個字都不多；這個靈魂不能用的技能不出現；列不出來照實說；走訪不佔住別人的請求；每一輪的記錄是新的 |
 | `unit/test_skill_files_security.py` | 技能附檔清單的安全（ADR-0387）：最多 50 個與走訪上限、子資料夾讀不到時寫「至少」、隱藏檔、安裝來源與 `node_modules` 不列、連結不列不跟、技能資料夾本身是連結時不給、檔名（換行、尖括號、假標記、方向控制字元、超長）裝不成系統的話 |
 | `unit/test_skill_folder_floor_security.py` | 技能資料夾和底線（F3、F2）：這裡列的跑腳本、寫進去、複製出來的寫法，三種模式都只有人能核准；讀檔不在底線上。路徑取自三份 compose 的執行器掛載 |
 
