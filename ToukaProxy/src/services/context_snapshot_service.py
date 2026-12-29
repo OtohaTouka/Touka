@@ -31,6 +31,7 @@ from src.services.prompt_blocks import (
     CONTINUITY,
     CONVERSATION_SUMMARY,
     DEV_CHANNEL_NOTICE,
+    EXECUTION_ENVIRONMENT,
     HARNESS_CONTEXT,
     HOOK_OUTPUT,
     IDE_CONTEXT,
@@ -155,6 +156,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "build_approval_context(auth_level, ...)（有列工具就注入；ADR-0316）",
         "kind": "real",
         "mock": "Approval mode / human present or not / what happens to calls needing approval",
+    },
+    EXECUTION_ENVIRONMENT: {
+        "name": "Execution Environment",
+        "layer": "ToolLayer",
+        "source": "build_execution_environment()（指令在執行器裡跑時才注入；ADR-0386）",
+        "kind": "real",
+        "mock": "Programs in the executor / how to install packages / 3-day default",
     },
     CONTINUITY: {
         "name": "Continuity",

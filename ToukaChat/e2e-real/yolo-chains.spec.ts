@@ -16,6 +16,8 @@ const NO_EXECUTOR = /^(未隔離|隔離降級)$/;
 /** 給靈魂看的英文（prompt_blocks.py）：開著說哪些串接會跑，關掉照舊勸它一條一條下。 */
 const CHAINS_RUN = "plain commands joined by ;, && or || run in the executor as they are";
 const CHAINS_DO_NOT_RUN = "Shell commands that chain or embed other commands";
+/** 執行器裡有哪些程式可用（ADR-0386）；沒有執行器時說了就是錯的。 */
+const EXECUTOR_NOTE = "<execution_environment>";
 
 /**
  * 新的一段對話換成 YOLO，叫靈魂下一條串接的指令：跳出要人按的卡，拒絕，確定沒有跑。回傳靈魂那一輪讀到的文字。
@@ -59,6 +61,8 @@ test("YOLO 的串接：開關存得住，靈魂讀到的規則跟著變；沒有
     const whenOn = await askForChain(page, info, token, "yolo-chain-on");
     expect(whenOn).toContain(CHAINS_RUN);
     expect(whenOn).not.toContain(CHAINS_DO_NOT_RUN);
+    expect(whenOn).toContain("<approval_context>"); // 正向對照：真的讀到 Touka 加的說明
+    expect(whenOn).not.toContain(EXECUTOR_NOTE);
 
     await openSideMenu(page);
     await page.getByRole("menuitem", { name: "設定", exact: true }).click();
