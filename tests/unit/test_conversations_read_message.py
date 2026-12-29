@@ -695,3 +695,4 @@ async def test_a_message_kept_whole_only_adds_what_goes_with_it(
     assert "UNSEENTHOUGHT" not in listed and "UNSEENNOTICE" not in listed
     assert all(one in now["in full"][0] for one in ("UNSEENRESULT", "UNSEENTHOUGHT", "UNSEENWAIT"))
     assert "UNSEENIMAGE" not in str(now) and "archived_whole" not in str(now["in full"])
+    assert "UNSEENFIRSTDRAFT" not in str(now)  # what an edited reply first said (ADR-0357)

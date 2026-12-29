@@ -14,7 +14,9 @@ from typing import TYPE_CHECKING, Any
 import aiosqlite
 import pytest
 from memory_server.models.conversation_search import ConversationRow, conversation_ref
-from src.services import conversation_beside, ui_conversation_reader
+from src.models.session_persistence import PersistedStreamAdmission
+from src.routers import ui_sessions
+from src.services import conversation_beside, turn_checkpoints, ui_conversation_reader
 from src.services.earlier_messages import Trims
 from src.services.home_handover import _archive, _export_node
 from src.services.resource_manager import resource_manager
@@ -25,9 +27,10 @@ from src.utils.interjection_notes import with_interjection_notes
 from src.utils.tree_cut import cut_tree
 from src.utils.turn_record_body import pack, unpack
 
+from tests.helpers.bare_request import bare_request
 from tests.support.conversation_search import DAY, denied, search, success
 from tests.support.conversation_search import conversation_db as conversation_db
-from tests.support.session_scope import A, B
+from tests.support.session_scope import HUMAN, A, B, ui_save
 from tests.support.session_scope import scope_db as scope_db
 
 if TYPE_CHECKING:
@@ -1703,6 +1706,105 @@ class TestFindingIt:
         shown = await search(query="deer", source="legacy")
         assert re.findall(r"deer(\d)", _further(shown)) == ["2", "0"]
         assert 'date_end="2026-05-13"' in shown and "1970" not in shown
+
+
+async def _save_changed(**patch: Any) -> dict[str, Any]:
+    """網頁只送有變的那幾則（ADR-0387），走存檔端點；回存好的每一則."""
+    now = await async_db.session_service.read_persistence_snapshot("chat", HUMAN)
+    body = ui_sessions.SessionModel(
+        id="chat", title="標題", updatedAt=3000, revision=now.revision, message_patch=patch
+    )
+    done = await ui_sessions.save_session("chat", body, bare_request(), HUMAN)
+    assert done.persistence.status == "saved"
+    return (await _stored())["messages"]
+
+
+async def _stored() -> dict[str, Any]:
+    now = await async_db.session_service.read_persistence_snapshot("chat", HUMAN)
+    return now.session["messages"]
+
+
+class TestAfterTheWebSavedOnlyWhatChanged:
+    @pytest.mark.parametrize("place", ["here", "unchosen", "trimmed", "handed over"])
+    async def test_what_a_reply_first_said_is_nowhere_to_be_found(
+        self, conversation_db: ConversationDB, place: str
+    ) -> None:
+        """改過的回覆留著的原文（ADR-0357）只給人看：查不到、讀不到，查到那一則別的字時也不露出來."""
+        step = {"id": "c1", "tool": "read", "args": {}, "status": "success", "result": "櫻花 17 排"}
+        reply = _node("a1", "u1", "鯨魚是藍色的 zebra", steps=[step])
+        await ui_save("chat", messages=_tree(ASK, reply), agent_id=A)
+        success(await search(query="zebra"), 1)  # 改之前查得到
+        edited = {**reply, "content": "改好了", "replacedContent": reply["content"]}
+        put = {"a1": edited} | ({"a2": _node("a2", "u1", "重答")} if place == "unchosen" else {})
+        kept = await _save_changed(put=put, currentId=[*put][-1])
+        assert kept["a1"]["replacedContent"] == reply["content"]
+        await _record("a1", "step", "read", call="c1", args={}, result="山貓 8 隻")
+        if place == "trimmed":
+            later = _node("u2", "a1", "後來的")
+            await _save_changed(put={"u2": later}, currentId="u2")
+            await ui_save("chat", messages=_trim(await _stored(), 2))
+            assert [*(await _stored())["messages"]] == ["u2"]
+        elif place == "handed over":  # 整棵樹另存一份，對話裡也還在
+            moved = {"id": "chat", "title": "標題", "messages": [*map(_export_node, kept.values())]}
+            _archive(A, [{**moved, "agent_id": A.agent_id, "exported_at": DAY}], "moved.json")
+        for query in ("zebra", "鯨魚是藍色的", "藍色的 zebra 櫻桃"):
+            for more in ({}, {"role": "assistant"}, {"source": "ui"}, {"source": "legacy"}):
+                shown = await search(query=query, **more)
+                success(shown, 0)
+                assert "message_ref" not in shown and "藍色的" not in shown.partition("\n")[2]
+        for query in ("櫻花 17 排", "山貓 8 隻"):  # 同一則的步驟照樣找得到
+            shown = await search(query=query)
+            assert f"message_ref={_ref(edited)}" in _further(shown)
+            assert "zebra" not in shown and "replacedContent" not in shown
+        shown = await search(message_ref=_ref(edited), around=0)
+        assert "改好了" in shown and "山貓 8 隻" in shown
+        assert "zebra" not in shown and "replacedContent" not in shown
+
+    @pytest.mark.parametrize("trimmed", [False, True])
+    async def test_a_turn_a_restart_cut_short_is_still_found_by_what_it_did(
+        self, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch, trimmed: bool
+    ) -> None:
+        """重開接回來的那一則（ADR-0364），之後的存檔不再送它：步驟裡的字、沒送到的話還找得到，刪掉才沒有."""
+        await ui_save("chat", messages=_tree(ASK), agent_id=A)
+        service = async_db.session_service
+        base = PersistedStreamAdmission(
+            mode="persistent", user_parent_id="u1", assistant_node_id="a1",
+            revision=(await service.read_persistence_snapshot("chat", HUMAN)).revision,
+        )  # fmt: skip
+        begun = await service.admit_ui_stream("chat", base, HUMAN, None, turn_model="m")
+        await service.mark_turn_began("chat", "a1", begun.checkpoint)
+        steps = [
+            {"id": "c1", "tool": "grep", "args": {}, "status": "success", "result": "座位 17 排"},
+            {"id": "c2", "tool": "exec", "args": {"cmd": "print walrus"}, "status": "running"},
+        ]
+        late = {"id": "i1", "step": None, "status": "undelivered", "text": "先別寄信"}
+        fields = {"steps": steps, "interjections": [late]}
+        await service.save_turn_progress("chat", "a1", begun.checkpoint, "做到一半", fields)
+        await _record("a1", "step", "grep", call="c1", args={}, status="success",
+                      result="座位 17 排" + "內" * 3000 + "narwhal")  # fmt: skip
+        monkeypatch.setattr(async_db, "_persistence_epoch", "restarted")
+        monkeypatch.setattr(turn_checkpoints, "_interrupted", {})
+        assert len(await turn_checkpoints.merge_interrupted_turns()) == 1
+        kept = await _save_changed(  # 網頁對接回來的那一則只送接法
+            put={"u2": _node("u2", "a1", "再來")}, currentId="u2",
+            links={"a1": {"parentId": "u1", "childrenIds": ["u2"]}},
+        )  # fmt: skip
+        assert kept["a1"]["interrupted"] and kept["a1"]["steps"][0] == steps[0]
+        if trimmed:
+            await ui_save("chat", messages=_trim(await _stored(), 2))
+            assert [*(await _stored())["messages"]] == ["u2"]
+        wanted = {"座位 17 排": "工具：grep", "narwhal": "工具：grep", "walrus": "工具：exec",
+                  "先別寄信": "他說了、但當時沒有送到你的話"}  # fmt: skip
+        for query, where in wanted.items():
+            shown = await search(query=query)
+            success(shown, 0)
+            assert f"（{where}）" in shown and f"message_ref={_ref(kept['a1'])}" in _further(shown)
+            assert query in await search(message_ref=_ref(kept["a1"]))
+        if not trimmed:
+            alone = {"u1": {"parentId": None, "childrenIds": []}}
+            await _save_changed(removed=["a1", "u2"], links=alone, currentId="u1")
+            for query in wanted:
+                assert "message_ref" not in await search(query=query)
 
 
 async def test_bytes_that_are_not_text_only_break_themselves(
