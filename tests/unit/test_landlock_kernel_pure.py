@@ -297,6 +297,9 @@ def test_device_rules_mask_ioctl_by_abi(abi, ioctl):
 # ── 套用：用假的 Landlock 與假的開檔記錄每一步 ───────────────────────────────────
 
 
+ROOT_FD = 7
+
+
 class FakeLandlock:
     """記錄呼叫順序；fd 從 100 開始配。"""
 
@@ -321,6 +324,10 @@ class FakeLandlock:
     def add_port_rule(self, ruleset_fd: int, allowed: int, port: int) -> None:
         self.port_rules.append(port)
         self.port_rights.add(allowed)
+
+    def open_root(self) -> int:
+        self.calls.append(("open_root", ROOT_FD))
+        return ROOT_FD
 
     def restrict_self(self, ruleset_fd: int) -> None:
         self.calls.append(("restrict", ruleset_fd))
@@ -389,9 +396,14 @@ def test_launcher_builds_net_layer_last_when_no_shared_fd():
     creates = [c for c in api.calls if c[0] == "create"]
     assert [c[2:] for c in creates] == [
         (ll.handled_fs(7), 0, ll.handled_scopes(7)),
-        (0, _TCP, 0),
+        (ll.REFER, _TCP, 0),
     ]
     net_fd = creates[1][1]
+    # 這一層管的檔案權利只有搬移，而且整個放行：搬得到哪裡由路徑層決定；開的 ``/`` 馬上關掉
+    at = api.calls.index(creates[1])
+    assert api.calls[at + 1 : at + 4] == [
+        ("open_root", ROOT_FD), ("path", net_fd, ll.REFER, ROOT_FD), ("close", ROOT_FD),
+    ]  # fmt: skip
     assert api.calls[-2:] == [("restrict", net_fd), ("close", net_fd)]
     assert len(api.port_rules) == 65536 - 2  # 0～65535 扣掉封鎖埠；埠 0 讓程式能 bind 暫時埠
     assert 8000 not in api.port_rules and 8083 not in api.port_rules
@@ -448,7 +460,8 @@ def test_pins_are_the_fds_that_keep_returns():
 )
 def test_optional_and_symlink_rules_are_skipped_not_fatal(entry, rule):
     api, opener, pins = _apply([AGENT, rule], table={**TABLE, rule.path: entry})
-    granted = [c for c in api.calls if c[0] == "path"]
+    fs_fd = api.calls[0][1]
+    granted = [c for c in api.calls if c[:2] == ("path", fs_fd)]
     assert [c[3] for c in granted] == [opener.fds["/srv/agent"]]
     assert pins == [opener.fds["/srv/agent"]]
     if rule.path in opener.fds:  # 開到了但不授權：fd 一定要關
