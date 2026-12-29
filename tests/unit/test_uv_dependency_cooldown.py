@@ -1,6 +1,8 @@
 """依賴冷卻期（ADR-0299、禁令 69）：uv、npm、Dependabot 的數字要一致。
 
-冷卻期寫在五個地方，工具各讀各的，這裡釘住它們不會分岔。
+Touka 自己的依賴寫在五個地方，靈魂自己裝的套件由映像裡的三個設定檔給預設值（ADR-0386）。
+工具各讀各的，這裡釘住八處不會分岔。映像裡那三個真的讀得到，由 ``tests/docker/executor_check.py``
+在 CI 的執行器裡驗。
 緊急放行的規定見 ``docs/rules/deploy.md`` 禁令 69：
 Python 的例外寫在 ``pyproject.toml``，要同時列進下面的清單，PR 上看得到；
 npm 只在更新 lock 的那條命令帶例外，不寫進 ``.npmrc``。
@@ -8,6 +10,8 @@ npm 只在更新 lock 的那條命令帶例外，不寫進 ``.npmrc``。
 
 from __future__ import annotations
 
+import configparser
+import re
 import tomllib
 from pathlib import Path
 
@@ -24,6 +28,31 @@ ALLOWED_UV_EXCEPTIONS: dict[str, str] = {}
 def _npmrc(project: str) -> dict[str, str]:
     lines = (ROOT / project / ".npmrc").read_text(encoding="utf-8").splitlines()
     return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+def _image_settings() -> dict[str, str]:
+    """映像裡寫好的設定檔（位置 → 內容）；只看安裝 Touka 自己的依賴**之後**寫的.
+
+    寫在前面的話，映像自己的 ``uv sync`` 也會吃到。
+    """
+    dockerfile = (ROOT / "ToukaProxy/Dockerfile").read_text(encoding="utf-8")
+    after = dockerfile.partition("uv sync --locked")[2]
+    written = re.findall(r"printf '([^']*)' > (\S+)", after)
+    return {place: text.replace("\\n", "\n") for text, place in written}
+
+
+def test_the_image_sets_the_same_default_for_what_souls_install() -> None:
+    """指令的環境變數會濾掉，所以寫成檔案；npm 用內建檔，全域檔會跟著 prefix 搬家（ADR-0386）."""
+    settings = _image_settings()
+    npm = "/usr/local/lib/node_modules/npm/npmrc"
+    assert set(settings) == {"/etc/uv/uv.toml", npm, "/etc/pip.conf"}
+    assert tomllib.loads(settings["/etc/uv/uv.toml"]) == {"exclude-newer": f"{COOLDOWN_DAYS} days"}
+    assert settings[npm].splitlines() == [f"min-release-age={COOLDOWN_DAYS}"]
+    pip = configparser.ConfigParser()
+    pip.read_string(settings["/etc/pip.conf"])
+    assert {name: dict(pip[name]) for name in pip.sections()} == {
+        "install": {"uploaded-prior-to": f"P{COOLDOWN_DAYS}D"}
+    }
 
 
 def test_pyproject_sets_the_cooldown() -> None:
