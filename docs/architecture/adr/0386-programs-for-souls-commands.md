@@ -1,6 +1,6 @@
 # ADR-0386：靈魂的指令有哪些程式可用，自己裝的套件預設等 3 天
 
-- 狀態：✅ 已實作（映像大小與 X11 名單待確認，見「還沒確認的」）
+- 狀態：✅ 已實作（映像大小待確認，見「還沒確認的」）
 - 日期：2026-12-29
 - 決策者：維護者（核准第三批計畫：畫圖、拆影片、中文字型、編譯工具都裝進現在的映像；靈魂自己裝的套件預設也等上架滿 3 天，是預設，不是鎖）
 - 相關：[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)、[ADR-0332](0332-dedicated-project-space.md)（執行器與專用空間；決策不變）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊）、[ADR-0378](0378-project-folder-on-the-users-computer.md)（專案在使用者電腦上）、[ADR-0117](0117-uv-workspace-single-lock-migration.md)（映像大小的基準）
@@ -15,7 +15,7 @@ Touka 自己的依賴要等上架滿 3 天（ADR-0299），靈魂在專案裡裝
 
 ## 決定
 
-1. **系統套件裝進現在的映像，自成一層**，放在 git 那一層之後：`libcairo2`、`fontconfig`、`fonts-noto-cjk`、`ffmpeg`、`gcc`、`g++`、`make`、`libc6-dev`，加五個給 3D 用的 X11 程式庫。
+1. **系統套件裝進現在的映像，自成一層**，放在 git 那一層之後：`libcairo2`、`fontconfig`、`fonts-noto-cjk`、`ffmpeg`、`gcc`、`g++`、`make`、`libc6-dev`，加八個給 3D 用的畫面程式庫（`libx11-6`、`libxrender1`、`libxfixes3`、`libxi6`、`libxkbcommon0`、`libsm6`、`libice6`、`libgl1`）。
    - 從 Debian 官方來源、`--no-install-recommends`、裝完清掉清單，和現有寫法相同。
    - `libc6-dev`、`libcairo2`、`fontconfig` 明寫，不靠 `g++`、`ffmpeg` 順便帶進來。**不裝 Ghostscript**：這些用途都不需要它，少一個會去解外來檔案的程式。
    - 不另外做執行器的映像：兩份共用底層，磁碟用量一樣，卻多一個要發布、會對不上的東西。
@@ -67,7 +67,15 @@ npm 沒有這個問題：有鎖檔的 `npm ci`、`npm install` 照鎖檔裝，�
 ## 還沒確認的
 
 - **映像大小**：CI 建映像時，套件管理員報要多用 827 MB（下載 259 MB）；從 2.66 GB 算約 3.5 GB。整個映像的實際大小，更新之後量了再補。
-- **X11 程式庫的名單**是預估，等 3D 的小試驗跑過再定；少了就補在同一層。
+
+## 3D 真的跑過（2026-12-29）
+
+在一個用完就刪的執行器裡，隔離設定和正式的相同、CPU 2 顆，由程式自己裝 Python 3.13 與 `bpy` 5.2.6，再算圖。用的是這一層的程式庫，加上 [PR 423](https://github.com/OtohaTouka/Touka/pull/423) 的修正（沒有它，uv 裝 Python 時搬不動資料夾）。
+
+- 原本估的五個不夠：缺 `libSM.so.6`、`libICE.so.6`。`libGL.so.1` 也要，那次是 ffmpeg 順便帶進來的，所以明寫。
+- 記憶體上限 2 GB 就過，最高約 1.6 GB；給到 4、8 GB 沒有更快。約 50 萬個面的場景，990×960 的圖六張共約 167 秒。存 `.blend` 與匯出 `.glb` 再讀回都一樣。
+- EEVEE 用不了（沒有顯示卡，也沒有 `libEGL`）；上面的圖都是用 CPU 算的 Cycles。
+- Python、Blender 與它的套件約 1.1 GB，裝在專案自己的 HOME，不在映像裡。
 
 ## 驗證
 

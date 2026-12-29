@@ -10,7 +10,7 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 專案指令用專案的 profile（來源標成 dedicated）在執行器裡跑：碰不到旁邊的專案、個人空間，
 連結逃不出去，HOME 依專案分開；執行器容器裡沒有 ``.env`` 與工作區的其他內容。
 
-靈魂的指令能用的程式（ADR-0386）：畫圖、中文字型、拆影片、編譯、X11 程式庫，都在隔離裡真的跑一次；
+靈魂的指令能用的程式（ADR-0386）：畫圖、中文字型、拆影片、編譯、3D 要的程式庫，都在隔離裡真的跑一次；
 等上架滿 3 天的三個設定檔也在隔離裡讀。執行器沒有外網，``DRAWING_PROJECTS`` 的 ``.venv`` 由 CI 的
 前一步（``Install the drawing projects``）先裝進同一個 volume，本機手動跑時也要先裝。
 
@@ -77,6 +77,7 @@ DRAWING_PROJECTS = {"drawing": ("PIL", "numpy", "scipy"), "drawing-uv": ()}
 TOOLS_PROJECT, DEFAULTS_PROJECT = "tools", "defaults"  # 拆影片與編譯、3 天的預設值
 X11_LIBRARIES = (
     "libX11.so.6", "libXrender.so.1", "libXfixes.so.3", "libXi.so.6", "libxkbcommon.so.0",
+    "libSM.so.6", "libICE.so.6", "libGL.so.1",
 )
 NEIGHBOUR_CONTENT = "only-beta-may-read-this"
 HOME_MARK = "[user]\n\tname = alpha\n"
@@ -651,7 +652,7 @@ async def check_compilers(session: Session) -> bool:
 
 
 async def check_system_libraries(session: Session) -> bool:
-    """3D 要的 X11 程式庫載得進來；Ghostscript 沒有被順便帶進來."""
+    """3D 要的程式庫載得進來；Ghostscript 沒有被順便帶進來."""
     loaded = await run_project(session, TOOLS_PROJECT, _python(_LIBRARY_PROBE, *X11_LIBRARIES))
     script = "command -v gs || echo absent"
     ghostscript = (await run_project(session, TOOLS_PROJECT, ("sh", "-c", script))).output.strip()
