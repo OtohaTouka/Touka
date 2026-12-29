@@ -40,6 +40,11 @@ class ConversationRow:
         """給模型指這一則用的短編號（``conversation_ref``）。"""
         return conversation_ref(self.session_id, self.message_id, self.role, self.content)
 
+    @property
+    def key(self) -> tuple[str, str]:
+        """是哪一段對話的哪一則：沒走的分支、另存的版本列都算原本那一則。"""
+        return base_session_id(self.session_id), base_message_id(self.message_id)
+
 
 @dataclass(frozen=True)
 class Section:

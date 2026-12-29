@@ -33,6 +33,7 @@ from src.utils.conversation_sections import (
     newest,
     own_words,
     recorded,
+    says,
     sections,
 )
 from src.utils.time_utils import get_monotonic_ms
@@ -60,16 +61,17 @@ _KINDS: Final = {False: ("file",), True: ("step", "report")}
 class _Limit:
     """每一筆比內容之前先問：日期在不在、時間到了沒；``until``：沒找的裡面最晚的時間，找完是 0."""
 
-    def __init__(self, most_ms: int, start: int | None, end: int | None) -> None:
-        self._stop_at, self._dates, self.until = get_monotonic_ms() + most_ms, (start, end), 0
+    def __init__(self, most_ms: int, dates: tuple[int | None, int | None]) -> None:
+        self._stop_at, self.dates, self.until = get_monotonic_ms() + most_ms, dates, 0
 
     def __call__(self, timestamp: Any) -> bool:
         at = to_epoch_ms(timestamp)
-        if not in_dates(at, *self._dates):
+        if not in_dates(at, *self.dates):
             return False
-        if get_monotonic_ms() <= self._stop_at:
+        # 沒有時間的（匯入時都會補，只有很舊的幾列）說不出「找到哪天」，一律找
+        if at is None or get_monotonic_ms() <= self._stop_at:
             return True
-        self.until = max(self.until, at or 1)
+        self.until = max(self.until, at)
         return False
 
 
@@ -89,8 +91,7 @@ class ConversationBeside:
     async def read(self, identity: AgentIdentity, row: ConversationRow) -> list[Section] | None:
         """那一則的文字以外的每一份."""
         try:
-            session_id = base_session_id(row.session_id)
-            name = base_message_id(row.message_id)
+            session_id, name = row.key
             async with get_async_db() as db:
                 talk = await _talk(db, identity, session_id)
                 records = await of_message(db, session_id, name) if talk else []
@@ -123,8 +124,7 @@ class ConversationBeside:
         identity: AgentIdentity,
         query: str,
         role: str | None,
-        start: int | None,
-        end: int | None,
+        dates: tuple[int | None, int | None],
         source: str,
         near: Sequence[Beside],
     ) -> Further | None:
@@ -132,15 +132,13 @@ class ConversationBeside:
         try:
             needle, found, until = ascii_lower(query), [*near], 0
             if source != "ui":
-                limit, patterns = _Limit(ARCHIVE_MS, start, end), like_patterns(query)
+                limit, archived = _Limit(ARCHIVE_MS, dates), _store(identity).search_metadata
                 found += await asyncio.to_thread(  # 連線在同一個執行緒開與關
-                    lambda: look_through(
-                        _store(identity).search_metadata(limit, *patterns), needle, role
-                    )
+                    lambda: look_through(archived(limit, *like_patterns(query)), needle, role)
                 )
                 until = limit.until
             if source != "legacy":
-                limit = _Limit(SEARCH_MS, start, end)
+                limit = _Limit(SEARCH_MS, dates)
                 found += await _in_records(identity, needle, role, limit)
                 until = max(until, limit.until)
             return Further(newest(found), until or None)
@@ -165,14 +163,15 @@ async def _in_records(
         for tool in WANTED[role]:
             tried, enough = set(), len(found) + MOST
             async for one in newest_records(db, _KINDS[tool], [*titles]):
-                key = one["session_id"], one["node_id"]
-                if key in tried:
+                key, at = (one["session_id"], one["node_id"]), one["created_at_ms"]
+                if key in tried or not limit(at):  # 打開一段很長的對話也要時間
                     continue
                 tried.add(key)
                 row = await _row(db, identity, opened, one, titles[key[0]])
-                if row is not None and needle not in ascii_lower(row.content):
+                # 文字會列在上面的不必再列；它自己的時間不在那幾天，就不會列在上面
+                if row and not (in_dates(row.timestamp_ms, *limit.dates) and says(row, needle)):
                     hit = await asyncio.to_thread(recorded, one, {})
-                    found.append(Beside(row, hit, one["created_at_ms"], tool))
+                    found.append(Beside(row, hit, at, tool))
                     if len(found) == enough:
                         break
     return found
@@ -200,7 +199,7 @@ async def _row(
     if kept is None or base_session_id(kept["session_id"]) != session_id:
         return None
     title = UNCHOSEN * (kept["session_id"] != session_id) + (title or "")
-    at, role, content = record["created_at_ms"], kept["role"], kept["content"]
+    at, role, content = to_epoch_ms(kept["timestamp"]), kept["role"], kept["content"]
     return ConversationRow("legacy", name, kept["session_id"], at, role, content, title)
 
 
@@ -208,7 +207,7 @@ def _beside(
     talk: Talk | None, store: LegacyStore, trims: Trims, row: ConversationRow, count: int
 ) -> tuple[list[ConversationRow], list[ConversationRow]]:
     """``row`` 所在那條線上前後各 ``count`` 則：剪掉的主幹接現在的對話；沒走的分支先往上接回主線."""
-    session_id, name = base_session_id(row.session_id), base_message_id(row.message_id)
+    session_id, name = row.key
     nodes = talk.nodes if talk else {}
     here = {one.message_id: one for one in (*talk.line, *talk.others)} if talk else {}
     kept, above = {}, {}

@@ -16,7 +16,7 @@ from memory_server.models.conversation_search import (
 from memory_server.utils.legacy_time import to_epoch_ms
 
 from src.models.history import MessageNode, TreeHistory
-from src.utils.conversation_sections import ascii_lower, look_through, masked, newest, still_there
+from src.utils.conversation_sections import ascii_lower, look_through, masked, newest, says
 
 UNCHOSEN: Final = "（沒走的版本）"  # 剪裁搬進舊對話庫時標題也加這個
 REPLACED: Final = "他改過那一句、或重新回答過之前的版本"
@@ -109,8 +109,7 @@ def look_in(
     beside += [
         Beside(one, masked(Section(REPLACED, "", one.content)), one.timestamp_ms)
         for one in every
-        if one.session_id != row["id"] and role in (None, one.role)
-        if still_there(one.content, needle)
+        if one.session_id != row["id"] and role in (None, one.role) and says(one, needle)
     ]
     return talk.line, beside
 

@@ -3384,7 +3384,8 @@
       "_format_beside": {
         "parameters": [
           "further",
-          "query"
+          "query",
+          "listed"
         ],
         "kwargs": null,
         "reads": [],

@@ -9,12 +9,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Final
 
-from memory_server.models.conversation_search import (
-    Beside,
-    Section,
-    base_message_id,
-    base_session_id,
-)
+from memory_server.models.conversation_search import Beside, Section
 
 from src.utils.interjection_notes import with_interjection_notes
 from src.utils.interrupted_turn import NOT_RUN_FIELD, RESULT_UNKNOWN_FIELD, STEPS_DROPPED_FIELD
@@ -112,6 +107,12 @@ def still_there(said: str, needle: bytes) -> bool:
     return needle in ascii_lower(said) and needle in ascii_lower(_masked(said))
 
 
+def says(row: ConversationRow, needle: bytes) -> bool:
+    """它的文字裡就有整句，旁邊的不必再列；沒走的版本要遮過金鑰還在，不然它自己不會列出來."""
+    unchosen = row.source == "ui" and row.session_id != row.key[0]
+    return still_there(row.content, needle) if unchosen else needle in ascii_lower(row.content)
+
+
 def _attached(node: Mapping[str, Any], content: str) -> Iterator[tuple[Section, str]]:
     """他附的檔與插話，還沒遮金鑰；後一個是他自己的字，找的時候只比這個（不含系統加的說明）.
 
@@ -197,8 +198,8 @@ def sections(
 def _found(
     row: ConversationRow, node: Mapping[str, Any], needle: bytes, role: str | None, tools: set[bool]
 ) -> Iterator[Beside]:
-    """這一則旁邊有整句的，``tools`` 的每一種最多一份，已經遮過；它自己會列在上面的不算."""
-    if role in (None, row.role) and needle in ascii_lower(row.content):
+    """這一則旁邊有整句的，``tools`` 的每一種最多一份，已經遮過；它自己會列出來的不算."""
+    if role in (None, row.role) and says(row, needle):
         return
     if False in tools:
         for one, said in _attached(node, ""):
@@ -231,7 +232,7 @@ def newest(found: Iterable[Beside]) -> tuple[Beside, ...]:
     """幾個地方找到的合起來：他給的與工具的各取最近幾則，一則各最多一份."""
     kept: dict[tuple[bool, str, str], Beside] = {}
     for one in sorted(found, key=lambda one: one.at or 0, reverse=True):
-        key = one.tool, base_session_id(one.row.session_id), base_message_id(one.row.message_id)
+        key = one.tool, *one.row.key
         if key not in kept and sum(tool == one.tool for tool, *_ in kept) < MOST:
             kept[key] = one
     return tuple(kept.values())

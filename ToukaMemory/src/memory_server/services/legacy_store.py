@@ -82,12 +82,10 @@ _MESSAGE_TEXTS = """
     ) AS few
     FROM messages WHERE id IN (SELECT value FROM json_each(?)) ORDER BY rowid
 """
-# 附件、插話與步驟裡有沒有那串字；圖片不讀出來。先問這一列要不要找，再比整格，比到的才解開
+# 附註裡有沒有那串字；圖片不讀出來。先問這一列要不要找，再比整格，比到的才解開
 _SEARCH_METADATA = """
-    SELECT m.id, m.session_id, m.role, m.content, m.timestamp, s.title, json_extract(
-        m.metadata, '$.attachment.type', '$.attachment.name', '$.attachment.text',
-        '$.attachment.relpath', '$.interjections', '$.steps'
-    ) AS few
+    SELECT m.id, m.session_id, m.role, m.content, m.timestamp, s.title,
+        json_remove(m.metadata, '$.attachment.url')
     FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
     WHERE wanted(m.timestamp)
       AND (m.metadata LIKE ? ESCAPE '\\' OR m.metadata LIKE ? ESCAPE '\\')
@@ -484,7 +482,7 @@ class LegacyStore:
     def search_metadata(
         self, wanted: Callable[[Any], bool], *patterns: str
     ) -> Iterator[tuple[ConversationRow, dict[str, Any]]]:
-        """附註裡可能有那串字的每一則和它的附件、插話、步驟，由新到舊；呼叫的人再比一次.
+        """附註裡可能有那串字的每一則和它的附註，由新到舊；呼叫的人再比一次.
 
         ``wanted``：每一列比內容之前先拿它存著的時間問一次，日期與時限都在那裡判斷；一則照片就有
         好幾 MB，讀太久的話剪裁會存不進來。``patterns`` 是兩個 ``LIKE`` 樣式（中文原樣的、寫成跳脫
@@ -493,16 +491,12 @@ class LegacyStore:
         if not self._db_exists():
             return
         with contextlib.closing(self._read_only()) as conn:
+            conn.text_factory = lambda raw: raw.decode("utf-8", "replace")  # 壞的字只壞自己
             conn.create_function("wanted", 1, wanted)
-            for key, place, role, content, at, title, few in conn.execute(
-                _SEARCH_METADATA, patterns
-            ):
-                *file, notes, steps = json.loads(few)
-                attachment = dict(zip(("type", "name", "text", "relpath"), file, strict=True))
-                yield (
-                    ConversationRow("legacy", key, place, to_epoch_ms(at), role, content, title),
-                    {"attachment": attachment, "interjections": notes, "steps": steps},
-                )
+            found = conn.execute(_SEARCH_METADATA, patterns)
+            for key, place, role, content, at, title, node in found:
+                row = ConversationRow("legacy", key, place, to_epoch_ms(at), role, content, title)
+                yield row, json.loads(node)
 
     def get_message(self, message_id: str) -> dict[str, Any] | None:
         """依 ID 取一則訊息（記憶來源查回用）；資料庫不存在回 None、不建檔，讀取失敗往上拋."""
@@ -511,7 +505,8 @@ class LegacyStore:
         with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
-                "SELECT id, session_id, role, content FROM messages WHERE id = ?", (message_id,)
+                "SELECT id, session_id, role, content, timestamp FROM messages WHERE id = ?",
+                (message_id,),
             ).fetchone()
         return dict(row) if row else None
 

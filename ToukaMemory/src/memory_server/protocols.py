@@ -79,8 +79,7 @@ class IConversationBeside(Protocol):
         identity: Any,
         query: str,
         role: str | None,
-        start: int | None,
-        end: int | None,
+        dates: tuple[int | None, int | None],
         source: str,
         near: Sequence[Beside],
     ) -> Further | None:
