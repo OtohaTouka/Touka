@@ -6,6 +6,8 @@ import { adminLogin, createChat, createProject, createSoul, disableHooks, savedM
 import {
   FAKE_AFTER_TOOL_REPLY,
   FAKE_TEXT_REPLY,
+  LATE_WORDS,
+  MIDDLE_MARK,
   OLD_ERRAND,
   OLD_MESSAGE,
   OLD_MESSAGE_TAIL,
@@ -53,7 +55,7 @@ test("以前寫的很長的訊息：靈魂查到之後分段讀到最後一句�
   // 新的對話：開頭帶給模型的內容裡沒有那一句，只能自己去讀
   await newChatWith(page, SOUL);
   await sendMessage(page, REQUEST);
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
+  await replyShown(page);
   await shot(page, info, "read");
   const [opening] = (await modelCalls()).filter((call) => call.turnText.includes(REQUEST));
   expect(opening.allText).not.toContain(OLD_MESSAGE_TAIL);
@@ -72,7 +74,7 @@ test("以前寫的很長的訊息：靈魂查到之後分段讀到最後一句�
   await newChatWith(page, OTHER_SOUL);
   await sendMessage(page, readOldMessageRequest(ref));
   await expect.poll(async () => (await turnTexts(ref)).length).toBe(2);
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
+  await replyShown(page);
   const others = (await modelCalls()).filter((call) => call.turnText.includes(ref));
   expect(others[1].lastText).toContain('"error_class": "resource_not_found"');
   expect(others[1].lastText).toContain("None of the messages you can search has that message_ref.");
@@ -88,27 +90,33 @@ const WHOLE_CHAT = "whole-message-chat";
 const WHOLE_FOLDER = "workspace/whole-message-project";
 const SEED_EPOCH_MS = 1_790_000_000_000; // 固定的過去時間：清單照它排，截圖上也不是 1970 年
 // 存在對話裡的一步最多 2,000 字；中間這個記號只有完整紀錄裡才有（和 turn-records.spec.ts 同一種檔）
-const FILE_TEXT = `${"頭".repeat(3_000)}E2E-MIDDLE-MARK${"尾".repeat(3_000)}`;
+const FILE_TEXT = `${"頭".repeat(3_000)}${MIDDLE_MARK}${"尾".repeat(3_000)}`;
 const ATTACHED = "E2E-ATTACHED-WORDS";
 const READ_STEPS = "E2E_SEQ_READ_STEPS:go 上次那個檔案裡寫了什麼";
 const READ_BESIDE = "E2E_SEQ_READ_BESIDE:go 我那時候附了什麼給你";
 const READ_LATE = "E2E_SEQ_READ_LATE:go 你上次回我的時候，我有補充什麼嗎";
-const LATE_WORDS = "對了，先不要寄出去";
+const FIND_WORDS = "E2E_SEQ_FIND_WORDS:go 我只記得檔案中間有一個記號，是哪一次";
+const FIND_LATE = "E2E_SEQ_FIND_LATE:go 我是不是說過先別寄";
 
 test.afterEach(async () => { await releaseModel(); });
+
+/** 回覆出現了。整句相同才算：它拿同一句話去搜尋時，那一步也寫著這句話，會比回覆先出現。 */
+async function replyShown(page: Page): Promise<void> {
+  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY, { exact: true })).toBeVisible();
+}
 
 /** 新的對話裡請靈魂去查；回傳這一輪每個工具結果。 */
 async function askInNewChat(page: Page, soul: string, request: string): Promise<string[]> {
   await newChatWith(page, soul);
   await sendMessage(page, request);
-  await expect(page.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
+  await replyShown(page);
   const [, ...results] = await turnTexts(request);
   return results;
 }
 
-/** 打開最後一個工具的結果：主人看得到靈魂讀了什麼。換版面會重新掛上、又收起來，沒打開才按。 */
-async function openLastResult(page: Page, words: string | RegExp): Promise<void> {
-  const card = page.getByTestId("tool-group-row").last();
+/** 打開倒數第幾個工具的結果：主人看得到靈魂讀了什麼。換版面會重新掛上、又收起來，沒打開才按。 */
+async function openResult(page: Page, words: string | RegExp, fromEnd: number): Promise<void> {
+  const card = page.getByTestId("tool-group-row").nth(-fromEnd);
   const result = card.getByText(words);
   const buttons = card.getByRole("button");
   if ((await buttons.first().getAttribute("aria-expanded")) !== "true") await buttons.first().click();
@@ -117,8 +125,8 @@ async function openLastResult(page: Page, words: string | RegExp): Promise<void>
 }
 
 /** 淺色、深色、手機 375 寬各一張：畫面沒有改，結果變長也不能把版面撐開。 */
-async function lookAt(page: Page, info: TestInfo, step: string, words: RegExp): Promise<void> {
-  await openLastResult(page, words);
+async function lookAt(page: Page, info: TestInfo, step: string, words: RegExp, fromEnd = 1): Promise<void> {
+  await openResult(page, words, fromEnd);
   for (const theme of ["light", "dark"]) {
     await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
     await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
@@ -128,20 +136,21 @@ async function lookAt(page: Page, info: TestInfo, step: string, words: RegExp): 
   await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await openLastResult(page, words);
+  await openResult(page, words, fromEnd);
   expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
     .filter((element) => element.scrollWidth > element.clientWidth + 1).length)).toBe(0);
   await shot(page, info, `${step}-dark-phone-375`);
   await page.setViewportSize({ width: 1280, height: 720 });
 }
 
-test("一則裡的附件與工具結果，網頁關著做的也讀得到全文", async ({ page }, info) => {
+test("一則裡的附件與工具結果，網頁關著做的也讀得到全文，用裡面的字也找得到", async ({ page }, info) => {
   const admin = await adminLogin();
   await disableHooks(admin);
   const repo = new SandboxRepo(WHOLE_FOLDER);
   fs.writeFileSync(path.join(repo.root, "big.txt"), `${FILE_TEXT}\n`);
   await createProject(admin, "whole-message-project", "讀全文的專案", WHOLE_FOLDER);
   await createSoul(admin, WHOLE_SOUL, ["read", "memory_tools"]);
+  await createSoul(admin, "WholeNeighborSoul", ["memory_tools"]);
   await createChat(admin, {
     id: WHOLE_CHAT, title: "關著網頁做完的", agentId: WHOLE_SOUL, projectId: "whole-message-project", updatedAt: SEED_EPOCH_MS,
   });
@@ -160,7 +169,7 @@ test("一則裡的附件與工具結果，網頁關著做的也讀得到全文",
   // 對照：對話裡存的只有縮短過的，讀得到全文是因為另外有完整紀錄
   const reply = await replyIn();
   expect(reply?.steps).toHaveLength(3);
-  expect(JSON.stringify(reply)).not.toContain("E2E-MIDDLE-MARK");
+  expect(JSON.stringify(reply)).not.toContain(MIDDLE_MARK);
 
   await page.goto("/");
   await composer(page).waitFor();
@@ -168,9 +177,9 @@ test("一則裡的附件與工具結果，網頁關著做的也讀得到全文",
   const [found, whole, ...more] = await askInNewChat(page, WHOLE_SOUL, READ_STEPS);
   expect(more).toEqual([]);
   expect(found).toContain("加 around=3 改看它前後各 3 則");
-  expect(found).not.toContain("E2E-MIDDLE-MARK");
+  expect(found).not.toContain(MIDDLE_MARK);
   expect(whole).toContain("｜工具 3：read〕");
-  expect(whole.split("E2E-MIDDLE-MARK")).toHaveLength(4); // 三步都是全文
+  expect(whole.split(MIDDLE_MARK)).toHaveLength(4); // 三步都是全文
   expect(whole).not.toContain("可能縮短過");
   await lookAt(page, info, "steps", /｜目錄〕工具 1：read/);
 
@@ -180,9 +189,24 @@ test("一則裡的附件與工具結果，網頁關著做的也讀得到全文",
   expect(near).toContain(FAKE_AFTER_TOOL_REPLY);
   expect(his).toContain("｜附件 1：note.txt〕");
   expect(his).toContain(ATTACHED);
+
+  // 只記得檔案裡的字：訊息文字裡沒有，從工具結果找到同一則。上面讀過全文的那段對話不算
+  const [hit, read, ...rest] = await askInNewChat(page, WHOLE_SOUL, FIND_WORDS);
+  expect(rest).toEqual([]);
+  expect(hit).toContain("對話的文字裡沒有這串字。");
+  expect(hit).toContain("這串字在下面 1 則的附件、插話、工具結果或沒走的版本裡");
+  expect(hit).toMatch(new RegExp(`對話「關著網頁做完的」（工具：read）\\n.*頭${MIDDLE_MARK}尾`));
+  expect(read.split(MIDDLE_MARK)).toHaveLength(4);
+  await lookAt(page, info, "found", /這串字在下面 1 則/, 2);
+
+  await resetRecorders(); // 問的是同一句話，前一個靈魂拿到的不能混進來
+  const others = await askInNewChat(page, "WholeNeighborSoul", FIND_WORDS);
+  expect(others).toHaveLength(2);
+  expect(others[0]).toContain("沒有符合的對話。");
+  expect(others.join()).not.toContain(MIDDLE_MARK);
 });
 
-test("沒送達的補充：靈魂自己去讀那一則時看得到，寫明當時沒有送到", async ({ page }, info) => {
+test("沒送達的補充：靈魂自己去讀、去找那一則時看得到，寫明當時沒有送到", async ({ page }, info) => {
   const admin = await adminLogin();
   await disableHooks(admin);
   await createSoul(admin, "LateWordsSoul", ["memory_tools"]);
@@ -204,4 +228,8 @@ test("沒送達的補充：靈魂自己去讀那一則時看得到，寫明當�
   expect(whole).toContain(`｜他說了、但當時沒有送到你的話 1〕\n${LATE_WORDS}`);
   expect(whole).not.toContain("本回合中使用者補充");
   await lookAt(page, info, "late", /當時沒有送到你的話 1〕/);
+
+  const [hit] = await askInNewChat(page, "LateWordsSoul", FIND_LATE);
+  expect(hit).toMatch(new RegExp(`（他說了、但當時沒有送到你的話）\\n.*「…${LATE_WORDS}…」`));
+  await lookAt(page, info, "late-found", /這串字在下面 1 則/);
 });

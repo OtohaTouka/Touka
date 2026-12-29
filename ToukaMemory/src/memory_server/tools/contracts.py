@@ -160,7 +160,13 @@ class MemoryConversationsInput(PublicToolInput):
     """Public input model for MemoryConversations: search old conversations, read only."""
 
     action: Literal["conversations"]
-    query: str = Field("", description="只比對訊息內容的關鍵字；空字串＝不篩")
+    query: str = Field(
+        "",
+        description=(
+            "找以前對話裡的字，整句比對；附件、插話與工具結果也會找，另外列出。"
+            "給一個少見的詞最準；空字串＝不篩"
+        ),
+    )
     date_start: str | None = Field(None, description="YYYY-MM-DD 起日（台北整天，含當日）")
     date_end: str | None = Field(None, description="YYYY-MM-DD 迄日（台北整天，含當日）")
     role: Literal["user", "assistant"] | None = Field(
