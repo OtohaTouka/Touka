@@ -2292,6 +2292,7 @@
       "categories": {
         "persona": "Persona",
         "capabilities": "Skills",
+        "skill_files": "Skill files",
         "tools": "Tools",
         "mission_awareness": "Task list",
         "project_context": "Project",
