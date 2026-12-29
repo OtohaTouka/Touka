@@ -1,6 +1,6 @@
 # ADR-0299：依賴冷卻期 3 天、緊急修補通道與每日檢查
 
-- 狀態：✅ 已接受
+- 狀態：✅ 已接受（amended by [ADR-0386](0386-programs-for-souls-commands.md)：同一個 3 天也給靈魂自己裝的套件當預設）
 - 日期：2026-11-06
 - 決策者：維護者
 - 相關：取代 [ADR-0241](0241-model-layer-stage-0.md) 決策 9 與「緊急安全更新也要晚 7 天」；[ADR-0222](0222-dependency-audit-gate-hardening.md) 的稽核門檻不變
