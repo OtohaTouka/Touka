@@ -829,7 +829,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     const session = getSession(id);
     if (!session) {
       if (soulToo) sayNotDeleted(whyNotDeleted('SESSION_NOT_FOUND')); // 視窗開著時已經在別處刪掉
-      return !!soulToo;
+      return soulToo !== undefined; // 視窗裡按的：已經是他要的樣子
     }
     const writer = getWriter(session);
     if (writer.producer || writer.halted || writer.recoveryBusy) {

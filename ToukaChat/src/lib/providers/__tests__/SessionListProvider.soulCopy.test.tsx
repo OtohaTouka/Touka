@@ -126,13 +126,18 @@ describe('deleteSession：靈魂那份也刪', () => {
     expect(said()).toEqual(['這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。']);
   });
 
-  it('視窗開著時清單先少了這段：一樣說靈魂那份沒有刪，不叫人再按一次', async () => {
+  it.each([
+    [true, true, ['這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。']],
+    [false, true, []], // 「只刪我這邊的」、「從清單拿掉」：已經是他要的樣子
+    [undefined, false, []], // 選單裡的，和以前一樣
+  ])('視窗開著時清單先少了這段（選了 %s）：不說沒刪成、不叫人再按一次', async (soulToo, outcome, words) => {
     const result = await mount();
     act(() => result.current.setSessions([]));
     let deleted: unknown;
-    await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
-    expect(deleted).toBe(true);
-    expect(said()).toEqual(['這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。']);
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe(outcome);
+    expect(said()).toEqual(words);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([

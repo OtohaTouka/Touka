@@ -224,12 +224,14 @@ async def delete_both(
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         done: Counter[str] = Counter()
         gone: set[int] = set()
-        deleted = False
+        outcome = "not confirmed"  # 途中被取消就停在這裡
 
         async def forget(db: aiosqlite.Connection) -> None:
-            """它當過家的摘要不再帶著；併過的，來源全部是這段才拿得掉."""
-            mine, others = _trace(await segments_beside(db, session_id), session_id)
-            gone.update(mine - others)
+            """他的靈魂不再帶著這段的摘要；併過的，來源全部是這段才拿得掉."""
+            segments = await segments_beside(db, session_id)
+            mine, others = _trace(segments, session_id)
+            his = _his({one.agent_id for one in segments}, identity)  # 失效的也算，別人的不動
+            gone.update(s.id for s in segments if s.id in mine - others and s.agent_id in his)
             await forget_segments_tx(db, gone)
 
         try:
@@ -240,14 +242,14 @@ async def delete_both(
                 erase_copy=partial(asyncio.to_thread, _drop, held.copies, session_id, done),
                 after_delete=forget,
             )
-            deleted = result.status == "saved"
+            outcome = "deleted" if result.status == "saved" else "NOT deleted"
             return result
-        finally:  # 途中被取消也留一行；背景裡的那條會接著把靈魂那份刪完
+        finally:  # 取消時背景裡的那條會接著把靈魂那份刪完
             logger.log(
-                logging.INFO if deleted else logging.WARNING,
+                logging.INFO if outcome == "deleted" else logging.WARNING,
                 "Conversation %s and the soul's copy, by %s: %s; messages removed %s, %d summaries",
-                session_id, identity.agent_id, "deleted" if deleted else "NOT deleted",
-                dict(done), len(gone) if deleted else 0,
+                session_id, identity.agent_id, outcome,
+                dict(done), len(gone) if outcome != "NOT deleted" else 0,
             )
 
 

@@ -788,6 +788,26 @@ async def test_a_soul_that_only_carries_a_report_has_to_be_his_too(tmp_path: Pat
     assert await carried(C) == [("", "what C was told")]
 
 
+async def test_what_someone_elses_soul_no_longer_carries_is_not_cleared_either(
+    tmp_path: Path, conversation_db: ConversationDB
+) -> None:
+    """還原備份之後前情都失效、不再帶著，但那個靈魂的主人匯出資料時還看得到：不是他的就不動."""
+    await split_chat()
+    await merge(
+        await summary_row("child_report", key="a", soul=C),
+        await summary_row("child_report", key="b", soul=C),
+        soul=C, text="what C was told",
+    )  # fmt: skip
+    await summary_row("child_report", key="mine", soul=B)
+    await conversation_db.execute("UPDATE soul_prelude_segments SET scope_version = 0")
+    before = await list_agent_segments(C)
+    assert (await ask())["may_delete"] is True
+    assert await delete(too=True) == DELETED
+    assert await list_agent_segments(C) == before
+    assert [one["content"] for one in await list_agent_segments(B)] == [""]
+    assert rows(tmp_path) == []
+
+
 async def test_using_the_same_id_again_does_not_reach_someone_elses_soul(tmp_path: Path) -> None:
     """主人只刪了自己這邊的；別人用同一個編號存一段自己的，刪不到靈魂 A 留著的那份."""
     await split_chat()
@@ -1169,7 +1189,7 @@ async def test_stopping_half_way_says_how_much_went(
     assert await raw_row() is not None
     line = next(text for text in caplog.messages if "Conversation chat" in text)
     assert "scope-human" in line
-    assert "'ScopeA': 200" in line
+    assert "NOT deleted; messages removed {'ScopeA': 200}, 0 summaries" in line
     assert "RuntimeError" in caplog.text
     assert "private" not in caplog.text
 
@@ -1199,7 +1219,7 @@ async def test_a_request_that_was_cancelled_leaves_a_line_too(
         go_on.set()
     line = next(text for text in caplog.messages if "Conversation chat" in text)
     assert "scope-human" in line
-    assert "NOT deleted; messages removed {'ScopeA': 200}" in line
+    assert "not confirmed; messages removed {'ScopeA': 200}" in line
 
 
 async def test_an_archive_that_cannot_be_read_is_named(
