@@ -94,8 +94,8 @@ export function ProjectsView() {
             // D-fix: 後端拒絕（403 權限 / 422 越界 root_path / 5xx）時表單保持開啟並提示，
             // 不再靜默假成功；專用空間的登記規則（ADR-0332）說出被拒絕的原因。
             toast.error(projectSaveFailureText(t, result, folder === undefined ? undefined : NEW_FOLDER_FAILED));
-            // 建資料夾時斷線：不知道建了沒有，清單看得到
-            if (folder !== undefined && !result.code) await refreshProjects();
+            // 建資料夾沒成功都重抓：斷線、逾時的那一次其實建好了，清單才看得到，不會換個名稱又建一個
+            if (folder !== undefined) await refreshProjects();
         }
         return result;
     };

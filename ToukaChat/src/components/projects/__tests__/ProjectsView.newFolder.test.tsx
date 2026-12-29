@@ -74,6 +74,18 @@ describe('ProjectsView 建一個新資料夾', () => {
     expect(screen.queryByText(view('create_form_title'))).not.toBeInTheDocument();
   });
 
+  it('說明也送出去；資料夾名稱清空了就是空的，不再填回專案名稱', async () => {
+    createProjectInNewFolder.mockResolvedValueOnce({ ok: true });
+    await openNew();
+    type(name(), 'repo');
+    type(screen.getByLabelText(view('field_description_label')), '小遊戲');
+    type(folder(), '');
+    expect(folder()).toHaveValue('');
+    type(folder(), 'repo-2');
+    save();
+    await waitFor(() => expect(createProjectInNewFolder).toHaveBeenCalledWith({ name: 'repo', description: '小遊戲', folder: 'repo-2' }));
+  });
+
   it('中文名稱不猜：要自己填，沒填就說並把焦點移過去；改過的不再跟著名稱變', async () => {
     await openNew();
     type(name(), '我的遊戲');
@@ -94,7 +106,10 @@ describe('ProjectsView 建一個新資料夾', () => {
   it('改選現成的資料夾：照舊填路徑、走原本的登記', async () => {
     saveProject.mockResolvedValueOnce({ ok: true });
     await openNew();
+    save();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
     fireEvent.click(choice('existing')!);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument(); // 換了選項，剛才缺什麼就不算
     expect(screen.queryByLabelText(words('name_label'))).not.toBeInTheDocument();
     expect(screen.getByText(view('project_space_hint', { space: SPACE }))).toBeInTheDocument();
     type(name(), 'repo');
@@ -148,22 +163,29 @@ describe('ProjectsView 建一個新資料夾', () => {
     expect(screen.queryByLabelText(words('name_label'))).not.toBeInTheDocument();
   });
 
-  it('被拒絕：說原因、表單和填的字都留著；伺服器有回答就不用重抓清單', async () => {
-    createProjectInNewFolder.mockResolvedValueOnce({ ok: false, code: 'PROJECT_FOLDER_EXISTS' });
+  it.each([
+    ['已經有了（上一次逾時、其實建好了）', { code: 'PROJECT_FOLDER_EXISTS' }, 'error.project.folder_exists'],
+    ['名稱還登記著', { code: 'PROJECT_FOLDER_TAKEN' }, 'projects.new_folder.taken'],
+    ['伺服器出錯', { code: 'SYSTEM_ERROR' }, 'projects.projects_view.new_folder_failed'],
+    ['斷線', {}, 'projects.projects_view.new_folder_failed'],
+  ])('沒建成（%s）：說原因、填的字留著，也重抓清單：叫人先看清單，清單要是新的', async (_name, failure, key) => {
+    createProjectInNewFolder.mockResolvedValueOnce({ ok: false, ...failure });
     await openNew();
     type(name(), 'repo');
     save();
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(i18n.t('error.project.folder_exists')));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(i18n.t(key)));
     expect(folder()).toHaveValue('repo');
-    expect(refreshProjects).not.toHaveBeenCalled();
+    expect(refreshProjects).toHaveBeenCalledTimes(1);
   });
 
-  it('斷線：不知道建了沒有，重抓清單並請人先看', async () => {
-    createProjectInNewFolder.mockResolvedValueOnce({ ok: false });
+  it('登記現成的資料夾被拒絕：照舊不重抓', async () => {
+    saveProject.mockResolvedValueOnce({ ok: false, code: 'PROJECT_FOLDER_TAKEN' });
     await openNew();
+    fireEvent.click(choice('existing')!);
     type(name(), 'repo');
+    type(path(), `${SPACE}/repo`);
     save();
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(view('new_folder_failed')));
-    expect(refreshProjects).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(i18n.t('error.project.folder_taken')));
+    expect(refreshProjects).not.toHaveBeenCalled();
   });
 });

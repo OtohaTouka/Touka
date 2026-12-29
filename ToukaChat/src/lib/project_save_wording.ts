@@ -63,6 +63,7 @@ export function projectSaveFailureText(t: TFunction, failure: ProjectSaveFailure
     return t(`projects.projects_view.home_reasons.${reason}`);
   }
   if (code === "PROJECT_HOME_NOT_CLEARED" && fallback === NEW_FOLDER_FAILED) return t("projects.new_folder.executor");
+  if (code === "PROJECT_FOLDER_TAKEN" && fallback === NEW_FOLDER_FAILED) return t("projects.new_folder.taken");
   if (code === "VALIDATION_ERROR" && reason === "new_folder_name") return t("projects.new_folder.bad_name");
   if (code === "PROJECT_FOLDER_NOT_CREATED" && reason && NEW_FOLDER_REASONS.has(reason)) {
     return t(`projects.new_folder.reasons.${reason}`);

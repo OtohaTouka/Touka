@@ -3140,7 +3140,7 @@
   },
   "projects": {
     "projects_view": {
-      "delete_confirm_message": "Delete this project link? This will not delete the local files on disk.",
+      "delete_confirm_message": "Delete this project link? The folder and its files stay, and other people who use this Touka can later register it as their own project. If you don't want them to see the files, delete them first.",
       "delete_confirm_button": "Confirm Delete",
       "no_model_alert": "Please enable at least one agent (model) in Settings first.",
       "save_failed": "Failed to save the project. Check your permissions and the root path, then try again.",
@@ -3217,13 +3217,14 @@
       "existing": "Use an existing folder",
       "name_label": "New folder's name",
       "name_placeholder": "e.g. my-game",
-      "help": "When you save, Touka makes this folder in the dedicated space ({{space}}). Letters, digits, - and _ only, starting with a letter or digit, up to 64 characters.",
+      "help": "When you save, Touka makes this folder in the dedicated project space ({{space}}). It is inside Docker, so File Explorer doesn't show it; to take the files out, use \"Download\" on the project's card. The name can have letters, digits, - and _ only, starting with a letter or digit, up to 64 characters.",
       "bad_name": "This folder name can't be used. Letters, digits, - and _ only, starting with a letter or digit, up to 64 characters; reserved names such as soul or CON don't work either.",
-      "executor": "The executor can't be used right now, so the folder was not made. If Touka just started, wait a minute and try again.",
+      "taken": "A project is already registered under this name (its folder is gone, or it moved to a computer). Pick another name.",
+      "executor": "The executor isn't ready, or it couldn't clear what an earlier project with this name left, so the folder was not made. Wait a minute and try again; if that doesn't help, pick another name or ask an admin to check that the executor is running.",
       "reasons": {
-        "switched_off": "An admin turned off \"The projects page can make new folders\", so only an existing folder can be used here.",
-        "no_space": "This Touka has no dedicated space, so a new folder can't be made here; use an existing one. Only Docker deployments have a dedicated space.",
-        "space_not_writable": "Touka can't read or write the dedicated space right now, so a new folder can't be made. See the dedicated space section in README_QUICKSTART for the fix.",
+        "switched_off": "An admin turned off \"The projects page can make new folders\" (or the security settings can't be read), so only an existing folder can be used here.",
+        "no_space": "This Touka has no dedicated project space it can use, so a new folder can't be made here; use an existing one. Only Docker deployments have one: on Docker, update compose following the upgrade steps; if that is done, check whether \"Touka's projects root\" was changed to another place.",
+        "space_not_writable": "Touka can't read or write the dedicated project space right now, so a new folder can't be made. See the \"dedicated project space\" section of README_QUICKSTART for the fix.",
         "space_full": "The disk is full, so the folder was not made. Free some space and try again.",
         "make_failed": "The folder was not made. The reason is in Touka's log."
       }
@@ -3869,7 +3870,7 @@
       "git_unsupported": "Could not read this project's git",
       "on_computer": "This project's folder is on the user's computer and cannot be seen in Touka",
       "place_changed": "This project's folder was changed. Refresh the page and try again.",
-      "folder_exists": "The dedicated space already has a folder or file with this name. Pick another name, or choose \"Use an existing folder\" to use that folder.",
+      "folder_exists": "The dedicated project space already has a folder or file with this name. Pick another name. If you just tried once, check the list below first: it may already be made.",
       "folder_not_created": "A new project folder can't be made right now."
     }
   },

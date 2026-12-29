@@ -104,6 +104,9 @@ describe('projectSaveFailureText（專用空間的登記，ADR-0332）', () => {
     ['名稱不能用', { code: 'VALIDATION_ERROR' as ErrorCode, reason: 'new_folder_name' }, 'projects.new_folder.bad_name'],
     ['執行器沒好', { code: 'PROJECT_HOME_NOT_CLEARED' as ErrorCode, reason: 'executor_unreachable' }, 'projects.new_folder.executor'],
     ['清不掉、不會自己好的', { code: 'PROJECT_HOME_NOT_CLEARED' as ErrorCode, reason: 'scan_limit' }, 'projects.projects_view.home_reasons.scan_limit'],
+    ['名稱還登記著、資料夾不見了', { code: 'PROJECT_FOLDER_TAKEN' as ErrorCode }, 'projects.new_folder.taken'],
+    ['名稱還登記著、專案改到電腦上', { code: 'PROJECT_FOLDER_TAKEN' as ErrorCode, reason: 'left_for_computer' }, 'projects.new_folder.taken'],
+    ['伺服器出錯', { code: 'SYSTEM_ERROR' as ErrorCode }, 'projects.projects_view.new_folder_failed'],
     ['斷線', {}, 'projects.projects_view.new_folder_failed'],
   ])('建新資料夾：%s → 自己的說明（兩語都有）', (_name, failure, key) => {
     expect(i18n.exists(key, { lng: 'zh-TW' })).toBe(true);

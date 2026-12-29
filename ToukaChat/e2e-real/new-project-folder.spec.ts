@@ -56,7 +56,19 @@ test("填名稱按儲存就建好、開得了對話；中文名稱自己填資�
     await folderName(page).fill("block-two");
     await save(page);
     await expect(card(page, "方塊二號")).toContainText("touka-projects/block-two");
-    expect(fs.existsSync(path.join(projectSpace(), "block-two"))).toBe(true);
+    const second = path.join(projectSpace(), "block-two");
+    expect(fs.existsSync(second)).toBe(true);
+
+    fs.rmdirSync(second); // 資料夾不見了、登記還在：一樣請人換一個名稱
+    await page.getByRole("button", { name: "新增專案" }).click();
+    await page.getByLabel("專案名稱").fill("Block Two");
+    await folderName(page).fill("block-two");
+    await save(page);
+    await expect(page.getByText(/^這個名稱已經有專案登記了.*請換一個名稱。$/)).toBeVisible();
+    await shot(page, info, "name-registered");
+    expect(fs.existsSync(second)).toBe(false);
+    fs.mkdirSync(second);
+    await page.getByRole("button", { name: "取消" }).click();
 
     // 換成窄的整頁會重新掛上，一開始是側欄蓋著
     await page.setViewportSize({ width: 768, height: 844 });
@@ -80,7 +92,7 @@ test("執行器沒好：先說，什麼都沒建，填的還在；管理員關�
   await newForm(page);
   await page.getByLabel("專案名稱").fill("Never Made");
   await save(page);
-  await expect(page.getByText(/^執行器現在不能用，資料夾沒有建。/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^執行器還沒準備好，或清不掉同名舊專案留下的東西，所以資料夾沒有建。/)).toBeVisible({ timeout: 30_000 });
   await expect(folderName(page)).toHaveValue("Never-Made");
   await shot(page, info, "no-executor");
   expect(fs.existsSync(path.join(projectSpace(), "Never-Made"))).toBe(false);
