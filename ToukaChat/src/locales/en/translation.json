@@ -2362,6 +2362,12 @@
       "send": "Send",
       "ai_disclaimer": "AI can make mistakes; please verify important information yourself."
     },
+    "old_photo": {
+      "alt": "The photo the soul looked at",
+      "missing": "This photo cannot be read right now.",
+      "step": "looking at an earlier photo",
+      "step_from": "looked at an earlier photo: {{when}}, conversation \"{{title}}\""
+    },
     "tool_step_tracker": {
       "status": {
         "calling": "Calling",
