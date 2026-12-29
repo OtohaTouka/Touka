@@ -1898,7 +1898,7 @@ python scripts/guard_all.py
 | `e2e-real/stop-saved.spec.ts` ⭐ | ADR-0231 決定 6 實際驗證：按停止、後端停好了就存好停下來的那一則，不跳保存提示，下一則送得出去，重新整理後標示還在；等核准時停止寫「沒有執行」、沒有能按的卡，下一則也照實告訴靈魂 |
 | `e2e-real/unfinished-turns.spec.ts` ⭐ | ADR-0364 修訂的實際驗證（真的重開後端）：按停止又關掉網頁，重開後那一則寫「這一則停在這裡」、不算「上次未完成」；一分鐘內又打開看得到那一則、按兩下就存好；排了沒送達的補充，重開或切去看別的對話後留在那一則底下、不會自動送給靈魂（桌面深淺色與 375×812 截圖）；心跳做到一半時砍掉再起，對話裡有「Touka 重開，這一輪做到一半」、步驟在、能按「繼續」，和完整紀錄同一個編號；ADR-0357 修訂：改過的回覆重新整理後點開看得到原本寫的，下一則送給模型的只有改過的（桌面深淺色與 375×812 截圖） |
 | `e2e-real/phone-composer.spec.ts` | 手機寬度、靈魂名字很長時，輸入框的「傳送」「停止」「排隊」都在畫面裡 |
-| `e2e-real/project-pictures.spec.ts` ⭐ | ADR-0392 實際驗證：靈魂在回覆裡寫專案圖片的路徑就畫得出來（含空白檔名與 SVG）、只抓一次、SVG 的程式沒跑也沒有對外請求；放大、原尺寸、存檔；檔案改過與刪掉說得出來；打開對話時底部還在畫面上；上次沒畫完的向量圖按了才畫；檔案清單點得開，別的帳號拿不到 |
+| `e2e-real/project-pictures.spec.ts` ⭐ | ADR-0392 實際驗證：靈魂在回覆裡寫專案圖片的路徑就畫得出來（含空白檔名與 SVG）、只抓一次、SVG 的程式沒跑也沒有對外請求；放大、原尺寸、存檔；檔案改過與刪掉說得出來；晚一點才接回的回覆，步驟裡剛畫好的圖不標「之後改過」；打開對話時底部還在畫面上；上次沒畫完的向量圖按了才畫；檔案清單點得開，別的帳號拿不到 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `src/components/chat/__tests__/keptWords.test.tsx` | ADR-0249 修訂：沒送達的補充排在送達的後面、寫「這句沒來得及送達」；收回的不列；不送給模型。ADR-0357 修訂：改過的回覆，原本寫的預設收著；不送給模型、不進匯出檔 |

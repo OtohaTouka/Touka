@@ -131,7 +131,9 @@ export const MessageItem = React.memo(({
       );
     }
   }), [handleCopy, handleApplyCode, isIDE, msg.id]);
-  const writtenAt = toEpochMs(msg.timestamp); // 還在寫的回覆沒有
+  // 晚一點才接回的回覆存的是那一輪開始的時間，圖是在步驟裡畫的：取最晚的（ADR-0392）。還在寫的回覆沒有
+  const savedAt = toEpochMs(msg.timestamp);
+  const writtenAt = savedAt && Math.max(savedAt, ...(msg.steps ?? []).map(step => step.finishedAt ?? 0));
   const renderReplyText = React.useCallback((text: string) => (
     <div className={REPLY_TEXT_CLASS} style={{ fontSize: 'inherit' }}>
       <SafeMarkdown components={markdownComponents} writtenAt={writtenAt}>

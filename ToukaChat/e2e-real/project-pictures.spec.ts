@@ -174,6 +174,28 @@ test("打開對話時最後一則有圖：圖載入後，底部還在畫面上",
   await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
 });
 
+test("晚一點才接回的回覆：步驟裡剛畫好的圖不標「之後改過」，真的又改過的照標", async ({ page }, info) => {
+  const title = "晚一點才接回的對話";
+  const history = longHistory("接", 2);
+  const reply = history.messages[history.currentId!];
+  const drawnAt = Math.floor(fs.statSync(path.join(root, "renders", "round-3.png")).mtimeMs);
+  reply.content = `畫好了：\n\n![第三輪](renders/round-3.png)\n\n![有空白](<${SPACED}>)`;
+  reply.timestamp = drawnAt - 60_000; // 接回的回覆，存的是那一輪開始的時間（ADR-0364）
+  reply.steps = [{ id: "drew", tool: "execute_command", args: {}, status: "success", finishedAt: drawnAt + 1_000 }];
+  const later = new Date(drawnAt + 60_000);
+  fs.utimesSync(path.join(root, SPACED), later, later);
+  await createChat(await adminLogin(), {
+    id: "project-pictures-late", title, agentId: SOUL, projectId: PROJECT, updatedAt: SEED_EPOCH_MS, messages: { ...history },
+  });
+  await loginInBrowser(page);
+  await clickChatInList(page, title);
+  await seeAll(page);
+  await expect.poll(() => drawn(page.getByRole("img", { name: "第三輪" }))).toEqual([1200, 700]);
+  await expect.poll(() => drawn(page.getByRole("img", { name: "有空白" }))).toEqual([320, 900]);
+  await expect(page.getByText("之後改過")).toHaveCount(1);
+  await shot(page, info, "late", page.getByText("之後改過"));
+});
+
 test("上次沒畫完的向量圖：不會自己又畫一次，按了才畫", async ({ page }, info) => {
   const title = "沒畫完的對話";
   const history = longHistory("停", 2);
