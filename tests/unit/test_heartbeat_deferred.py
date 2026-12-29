@@ -5,6 +5,7 @@
 - 開跑時整套重查：登入過期、停權、換主人、重置、換家、配額用完、對話刪掉。
 - 跑到一半有人說話：停下，剩下的接著數；整次只記一筆結束，標記留到做完。
 - 重新觸發跑剩下的次數；按停止時在等的全部取消。
+- 跑到一半 Touka 關機：列在「上次沒做完的事」。從在等到第一個脈衝，「有沒有工作在跑」都算得到。
 全部離線：SQLite 只在測試沙盒，模型是假的。
 """
 
@@ -21,27 +22,33 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import BackgroundTasks
+from src import main
+from src.core.exceptions import ErrorCode, ToukaException
+from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import PersistedStreamAdmission
 from src.routers import heartbeat as hb
 from src.routers import ui_sessions
 from src.services import after_turn as after_turn_mod
-from src.services import chat_trim_wait, destructive_ops
+from src.services import chat_trim_wait, destructive_ops, proxy_service
 from src.services import dispatcher as dispatcher_mod
+from src.services.active_work import active_work_counts
 from src.services.after_turn import after_turn
 from src.services.autonomy import autonomy_service
 from src.services.chat_trim_wait import closing_saves
 from src.services.continuity_events import heartbeat_run_key
 from src.services.home_handover import conversation_busy
 from src.services.reply_in_flight import replying
-from src.services.running_commands import running_commands, soul_scope
+from src.services.rhythm_service import rhythm_service
+from src.services.running_commands import running_commands, soul_scope, user_scope
 from src.services.session_split import split_session
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils import async_db, user_intent
 from src.utils.history_manager import TreeMessageManager
+from src.utils.task_utils import cancel_all_background_tasks
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
 
-from tests.support.session_scope import HUMAN, A, attempt, raw_row, seed, ui_save
+from tests.support.session_scope import HUMAN, TREE, A, attempt, raw_row, seed, ui_save
 from tests.support.session_scope import scope_db as scope_db
 from tests.unit.test_heartbeat_session_scope_security import (
     awaken,
@@ -262,6 +269,109 @@ async def test_the_heartbeat_waits_until_the_screen_saved_the_reply(
     register.assert_called_once()  # 一輪只登記一次
 
 
+async def _saved_revision() -> str:
+    return (await async_db.session_service.read_persistence_snapshot("chat", HUMAN)).revision
+
+
+async def test_a_reply_without_text_is_saved_by_the_screen_first(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """伺服器沒存的那一輪由畫面用原本的版本自己存：心跳先寫的話，它就存不進去."""
+    held, buffer = await web_turn_in_the_home(monkeypatch, words=())
+    held.after = []
+    pulse_dependencies(monkeypatch, text_body)
+    base = await _saved_revision()
+    assert (await awaken(A, session_id="home"))[0]["status"] == "deferred"
+    held.gate.set()
+    await until(lambda: terminal_of(buffer, "chat") is not None)
+    await nothing_happens()
+    assert terminal_of(buffer, "chat")["persistence"] == {"status": "skipped", "reason": "no_text"}
+    assert await wakings() == [] and after_turn.counts() == 1
+    tree = json.loads((await raw_row())["messages"])
+    tree["messages"]["reply"] = {**RICH, "content": ""}
+    tree["currentId"] = "reply"
+    assert (await ui_save(messages=tree, revision=base)).persistence.status == "saved"
+    await until(lambda: quiet_run.finished.called)
+    assert len(await wakings()) == 1
+
+
+class _Sent:
+    """網頁送出的一則（只有共同入口會看的欄位）."""
+
+    session_id, ui_persistence = "chat", {"mode": "persistent"}
+
+
+async def _blocked(
+    patch: pytest.MonkeyPatch, code: ErrorCode, *, incognito: bool = False
+) -> tuple[asyncio.Task[Any], asyncio.Event]:
+    """一則停在送模型之前的請求；放行後照 ``code`` 被拒."""
+    reached, gate = asyncio.Event(), asyncio.Event()
+
+    async def refuse(*_args: Any) -> None:
+        reached.set()
+        await gate.wait()
+        raise ToukaException(code)
+
+    patch.setattr(proxy_service.pipeline, "execute", refuse)
+    ctx = PipelineContext(ui_requester=HUMAN, identity=HUMAN, incognito=incognito)
+    sent = asyncio.create_task(attempt(proxy_service.process_proxy_request(_Sent(), ctx)))
+    await reached.wait()
+    return sent, gate
+
+
+async def test_a_message_a_hook_blocked_is_taken_out_before_the_heartbeat_reads(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """畫面先存你那一則，被擋下後拿掉再存一次（ADR-0292 決定 14）：在等的心跳看不到它."""
+    await seed()
+    before = json.loads((await raw_row())["messages"])
+    said_it = TreeMessageManager.append_node(before, "user", "blocked words")
+    assert (await ui_save(messages=said_it)).persistence.status == "saved"
+    base = await _saved_revision()
+    dispatch = pulse_dependencies(monkeypatch, text_body)
+    sent, gate = await _blocked(monkeypatch, ErrorCode.HOOK_PROMPT_BLOCKED)
+    await _put_off()
+    gate.set()
+    assert (await sent).code is ErrorCode.HOOK_PROMPT_BLOCKED
+    await nothing_happens()
+    assert await wakings() == [] and after_turn.counts() == 1
+    clean = json.loads(json.dumps(TREE))
+    assert (await ui_save(messages=clean, revision=base)).persistence.status == "saved"
+    await until(lambda: quiet_run.finished.called)
+    request_ = dispatch.call_args.kwargs["request"]
+    assert "blocked words" not in str([m.content for m in request_.messages])
+    assert "blocked words" not in (await raw_row())["messages"] and len(await wakings()) == 1
+
+
+@pytest.mark.parametrize(
+    ("code", "incognito"),
+    [(ErrorCode.PROMPT_STOPPED, False), (ErrorCode.HOOK_PROMPT_BLOCKED, True)],
+)
+async def test_only_a_blocked_message_the_screen_takes_out_holds_the_heartbeat(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, code: ErrorCode, incognito: bool
+) -> None:
+    """別的拒絕畫面不會再存；無痕的不存檔，也不能拿別人的對話編號拖住他的心跳."""
+    await seed()
+    pulse_dependencies(monkeypatch, text_body)
+    sent, gate = await _blocked(monkeypatch, code, incognito=incognito)
+    with stream_buffer_service.pending_request("chat", HUMAN):
+        await _put_off()
+        gate.set()
+        assert (await sent).code is code
+        assert not closing_saves.is_waiting("chat")
+    await until(lambda: quiet_run.finished.called)
+
+
+async def test_a_blocked_message_registers_nothing_when_no_heartbeat_waits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await seed()
+    sent, gate = await _blocked(monkeypatch, ErrorCode.HOOK_PROMPT_BLOCKED)
+    gate.set()
+    assert (await sent).code is ErrorCode.HOOK_PROMPT_BLOCKED
+    assert not closing_saves.is_waiting("chat")
+
+
 @pytest.mark.parametrize("waiting", [True, False])
 async def test_a_failed_turn_waits_for_the_screen_only_when_something_waits(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, waiting: bool
@@ -337,12 +447,15 @@ async def test_a_heartbeat_for_the_home_goes_to_the_new_home(
     await seed("old")
     await seed("new")
     pulse_dependencies(monkeypatch, text_body)
+    rhythm_service.interrupt_session("new")  # 新家以前按過停止，不算這一次的
+    rhythm_service.clear_interrupt("new")
     assert await async_db.session_service.set_home("old", A, True)
     with stream_buffer_service.pending_request("old", HUMAN):
         await _put_off("home")
         assert await async_db.session_service.set_home("new", A, True)
     await until(lambda: quiet_run.finished.called)
     assert await wakings("old") == [] and len(await wakings("new")) == 1
+    assert finished(quiet_run) == [("completed", 1, 1)]
     assert not after_turn.is_claimed("old") and not after_turn.is_claimed("new")
 
 
@@ -415,6 +528,31 @@ async def test_two_wakings_at_once_run_one_after_the_other(
     assert finished(quiet_run) == [("completed", 1, 1)] * 2
 
 
+async def test_three_schedules_in_the_same_minute_all_run(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """同一段對話同一分鐘有三個不同的排程：一個接一個跑，不會只剩兩個."""
+    await seed()
+    pulse_dependencies(monkeypatch, text_body)
+    names = ("wake mail", "wake report", "wake deploy")
+    started = []
+    for name in names:
+        payload = hb.HeartbeatAwakenRequest(
+            token="synthetic-service-token", agent_id=A, session_mode="independent",
+            session_id="chat", trigger="schedule", schedule_mode="daily", init_prompt=name,
+        )
+        tasks = BackgroundTasks()
+        result = await hb.awaken_agent(
+            payload, request(), tasks, auth_service=hb.get_auth_service(), _svc_token="x"
+        )
+        started.append((result["status"], tasks))
+    assert [status for status, _tasks in started] == ["accepted", "deferred", "deferred"]
+    await started[0][1]()
+    await until(lambda: quiet_run.finished.call_count == 3)
+    assert [text.rsplit("\n", 1)[1] for text in await wakings()] == list(names)
+    assert reasons(quiet_run) == []
+
+
 async def test_nothing_else_runs_between_looking_and_holding(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
 ) -> None:
@@ -449,6 +587,45 @@ async def test_a_prompt_that_cannot_be_saved_lets_the_next_one_go(
     result, tasks = await awaken(A, session_id="chat")
     assert result.code.name == "SESSION_SAVE_FAILED" and tasks.tasks == []
     assert not after_turn.is_claimed("chat")
+
+
+@pytest.mark.parametrize("way", ["delayed", "the rest", "at once"])
+async def test_there_is_always_work_to_count_until_it_ends(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, way: str
+) -> None:
+    """更新 Touka 之前看「有沒有工作在跑」：檢查、看模型健康、換下一段時都不能剛好是零."""
+    seen: list[int] = []
+
+    async def takes_a_while() -> None:
+        for _ in range(3):
+            await _real_sleep(0.01)
+
+    async def watch() -> None:
+        while not quiet_run.finished.called:
+            seen.append(active_work_counts(restoring=False).total)
+            await _real_sleep(0)
+
+    monkeypatch.setattr(hb.model_manager, "check_models_health", takes_a_while)
+    person = Person(monkeypatch, *([1] if way == "the rest" else []))
+    if way == "the rest":
+        await _three_pulses()
+        watching = asyncio.create_task(watch())
+        person.leaves()
+    elif way == "at once":
+        await seed()
+        _result, tasks = await awaken(A, session_id="chat")
+        watching = asyncio.create_task(watch())
+        await _real_sleep(0.01)
+        await tasks()
+    else:
+        await seed()
+        with stream_buffer_service.pending_request("chat", HUMAN):
+            await _put_off()
+            watching = asyncio.create_task(watch())
+            await _real_sleep(0.01)
+    await asyncio.wait_for(watching, timeout=10)
+    assert 0 not in seen and seen[-1] == 1 and len(seen) > 3
+    assert active_work_counts(restoring=False).total == 0
 
 
 # ── 種類 ─────────────────────────────────────────────────────────────
@@ -543,14 +720,21 @@ async def test_a_run_that_steps_aside_goes_on_counting(
 
 @pytest.mark.parametrize(
     ("case", "end"),
-    [("login_expired", "interrupted"), ("new_owner", "interrupted"), ("no_quota", "quota")],
+    [
+        ("login_expired", "interrupted"), ("new_owner", "interrupted"), ("no_quota", "quota"),
+        ("old_home", "interrupted"),
+    ],
 )
 async def test_the_rest_is_checked_again_too(
     monkeypatch: pytest.MonkeyPatch, scope_db: Any, quiet_run: SimpleNamespace, case: str, end: str
 ) -> None:
     person = Person(monkeypatch, 1)
     assert await _three_pulses()
-    CHANGES[case][0](scope_db.users[0], monkeypatch)
+    if case == "old_home":
+        checked = AsyncMock(return_value=True)
+        monkeypatch.setattr(hb.session_service, "check_old_home", checked)
+    else:
+        CHANGES[case][0](scope_db.users[0], monkeypatch)
     person.leaves()
     await until(lambda: quiet_run.finished.called)
     assert finished(quiet_run) == [(end, 1, 3)] and mark() == {} and person.pulses == 1
@@ -570,6 +754,51 @@ async def test_the_rest_survives_a_restart_as_unfinished(
     loop = AsyncMock()
     monkeypatch.setattr(hb, "_process_heartbeat_loop", loop)
     assert await _again(loop) == 2
+
+
+@pytest.mark.parametrize("way", ["at once", "delayed", "the rest"])
+@pytest.mark.parametrize("reset", [False, True])
+async def test_a_shutdown_half_way_leaves_it_as_unfinished(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, way: str, reset: bool
+) -> None:
+    """三種開跑方式，做到一半 Touka 關機：重開後都列得出來、剩幾個也對；重置過的不列."""
+    stuck = asyncio.Event()
+
+    async def never_ends() -> AsyncIterator[str]:
+        stuck.set()
+        await asyncio.Event().wait()
+        yield ""
+
+    done = 0
+    if way == "the rest":
+        person = Person(monkeypatch, 1)
+        assert await _three_pulses()
+        pulse_dependencies(monkeypatch, never_ends)
+        person.leaves()
+        done = 1
+    else:
+        await seed()
+        pulse_dependencies(monkeypatch, never_ends)
+        hold = stream_buffer_service.pending_request("chat", HUMAN)
+        if way == "delayed":
+            hold.__enter__()
+        _result, tasks = await awaken(A, session_id="chat", pulse_count=3)
+        if way == "delayed":
+            hold.__exit__(None, None, None)
+        else:
+            running = asyncio.create_task(tasks())
+    await stuck.wait()
+    if reset:
+        destructive_ops.stop_heartbeats(A)
+    after_turn.bind(None)  # 關機的順序（main._cleanup_proxy_runtime）
+    if way == "at once":  # 掛在請求上：伺服器結束時才被取消
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    else:
+        assert await cancel_all_background_tasks() == 1
+    left = [(run["done"], run["total"]) for run in autonomy_service.scan_and_clear_interrupted()]
+    assert left == ([] if reset else [(done, 3)])
+    assert destructive_ops.running_heartbeats(A) == []
 
 
 # ── 重新觸發 ─────────────────────────────────────────────────────────
@@ -617,6 +846,69 @@ async def test_a_retrigger_holds_the_conversation_at_once(monkeypatch: pytest.Mo
     await _put_off()
     twice = await attempt(hb.retrigger_heartbeat(again, request(), BackgroundTasks(), HUMAN))
     assert twice.code.name == "SESSION_TURN_RUNNING"
+
+
+class Again(Person):
+    """按了重新觸發的那次：每個脈衝記下審查員會看到的原意."""
+
+    def __init__(self, patch: pytest.MonkeyPatch, *at: int) -> None:
+        super().__init__(patch, *at)
+        self.intents: list[tuple[str, ...]] = []
+
+    async def body(self) -> AsyncIterator[str]:
+        self.intents.append(self.dispatch.call_args.kwargs["context"]["user_intent"].messages)
+        async for frame in super().body():
+            yield frame
+
+    @staticmethod
+    async def pressed(pulses: int, **state: Any) -> None:
+        await seed()
+        http, tasks = request(), BackgroundTasks()
+        for key, value in state.items():
+            setattr(http.state, key, value)
+        again = hb.HeartbeatRetriggerRequest(agent_id=A, session_id="chat", pulse_count=pulses)
+        await hb.retrigger_heartbeat(again, http, tasks, HUMAN)
+        await tasks()
+
+
+async def test_what_you_said_in_between_counts_for_the_rest_of_a_retrigger(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """原意是你最後說的話：讓你先說的那一句也算，審查員才看得到「先不要做了」."""
+    person = Again(monkeypatch, 1)
+    await person.pressed(2)
+    row = json.loads((await raw_row())["messages"])
+    said_it = TreeMessageManager.append_node(row, "user", "stop working on it")
+    assert (await ui_save(messages=said_it)).persistence.status == "saved"
+    person.leaves()
+    await until(lambda: quiet_run.finished.called)
+    assert person.intents == [("private A",), ("stop working on it",)]
+    assert finished(quiet_run) == [("completed", 2, 2)]
+
+
+async def test_a_schedule_keeps_its_own_intent_for_the_rest(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    person = Again(monkeypatch, 1)
+    await _three_pulses()
+    row = json.loads((await raw_row())["messages"])
+    said_it = TreeMessageManager.append_node(row, "user", "something else")
+    assert (await ui_save(messages=said_it)).persistence.status == "saved"
+    person.leaves()
+    await until(lambda: quiet_run.finished.called)
+    assert person.intents == [("wake",)] * 3
+
+
+async def test_the_rest_stops_when_the_one_who_pressed_signed_out_everywhere(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    person = Again(monkeypatch, 1)
+    started = running_commands.mark()
+    await person.pressed(2, command_turn_mark=started, human_principal_id="the-presser")
+    running_commands.call_off({user_scope("the-presser")})
+    person.leaves()
+    await until(lambda: quiet_run.finished.called)
+    assert finished(quiet_run) == [("interrupted", 1, 2)] and person.pulses == 1
 
 
 # ── 停止 ─────────────────────────────────────────────────────────────
@@ -711,3 +1003,48 @@ async def test_a_stop_while_it_is_getting_ready_still_counts(
     await ui_sessions.stop_session_tasks("chat", None, HUMAN)
     await tasks()
     assert dispatch.await_count == 0 and finished(quiet_run) == [("interrupted", 0, 1)]
+
+
+@pytest.mark.parametrize("rest", [False, True])
+async def test_a_stop_during_the_checks_still_counts(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, rest: bool
+) -> None:
+    """輪到之後、還在重查的那一小段按了停止：在等的那筆已經取走，靠輪到那一刻的起點認得."""
+    person = Person(monkeypatch, *([1] if rest else []))
+    real, stopped = hb._refuse_old_home, []
+
+    async def stop_now(*args: Any) -> None:
+        await real(*args)
+        if not stopped:
+            stopped.append(await ui_sessions.stop_session_tasks("chat", None, HUMAN))
+
+    if rest:
+        await _three_pulses()
+        monkeypatch.setattr(hb, "_refuse_old_home", stop_now)
+        person.leaves()
+    else:
+        await seed()
+        with stream_buffer_service.pending_request("chat", HUMAN):
+            await _put_off()
+            monkeypatch.setattr(hb, "_refuse_old_home", stop_now)
+    await until(lambda: quiet_run.finished.called)
+    assert stopped and person.pulses == int(rest)
+    assert finished(quiet_run) == [("interrupted", 1, 3) if rest else ("interrupted", 0, 1)]
+
+
+# ── 啟動 ─────────────────────────────────────────────────────────────
+
+
+async def test_touka_binds_the_rule_when_it_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """真的啟動與關機流程：沒綁就永遠不開跑；無痕的也算忙的話，會被它一直擋著."""
+    await seed()
+    after_turn.bind(None)
+    monkeypatch.setattr(main.bot_service, "start_bots", AsyncMock())
+    async with main.lifespan(main.app):
+        busy = after_turn._busy
+        assert busy is not None and not busy(A, "chat")
+        with stream_buffer_service.pending_request("chat", HUMAN, incognito=True):
+            assert not busy(A, "chat")
+        with stream_buffer_service.pending_request("chat", HUMAN):
+            assert busy(A, "chat")
+    assert after_turn._busy is None

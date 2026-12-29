@@ -468,8 +468,10 @@ def _finish_run(
                 turns=run.turns, end=end, error=run.error,
             )
     finally:
-        # P5c：背景迴圈結束（正常或例外），清除 in-flight 標記（不再算「未完成」）
-        autonomy_service.clear_heartbeat_in_flight(identity, run.key)
+        # P5c：背景迴圈結束（正常或例外），清除 in-flight 標記（不再算「未完成」）。被取消（Touka
+        # 正在關機）的留著，重開後列在「上次沒做完的事」
+        if end != "cancelled" or destructive_ops.disturbed(identity, since):
+            autonomy_service.clear_heartbeat_in_flight(identity, run.key)
 
 
 def _wait_for_the_rest(
@@ -492,11 +494,15 @@ def _wait_for_the_rest(
             if running_commands.lost_since(scopes, ctx.get(TURN_MARK_KEY)):
                 raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT)  # noqa: TRY301
             await _refuse_old_home(session_id, identity)
+            if ctx.get(RERUN_SESSION):  # 重新觸發的原意是人最後說的話：讓他先說的那一句也算
+                now = (await session_service.read_execution_snapshot(session_id, identity)).session
+                linear = TreeMessageManager.get_linear_path((now or {}).get("messages") or {})
+                ctx["user_intent"] = user_intent.retrigger_intent(linear)
         except Exception:
             logger.warning("💓 [Heartbeat] The rest of a run did not start.", exc_info=True)
             dropped(None)
             return
-        ctx.update(stop_baseline(session_id))
+        ctx[STOP_BASELINE_KEY] = claim.stops
         await _process_heartbeat_loop(
             session_id, identity, model_override, ctx, run.total, pulse_slots, run.t0, "",
             run.home, not_disturbed_since=since, claim=claim, run=run,
@@ -1173,7 +1179,9 @@ def _wait_for_the_turn(
             return
         await tasks()
 
-    item = Waiting(identity, session_id, _waiting_kind(req), asked_at, since, start, dropped)
+    item = Waiting(
+        identity, session_id, _waiting_kind(req), asked_at, since, start, dropped, req.init_prompt
+    )
     waits = after_turn.defer(item)
     logger.info(
         "💓 [Heartbeat] %s: %s has a turn running; %s.", identity.agent_id, session_id,
@@ -1258,7 +1266,9 @@ async def _awaken_checked(
                 req, auth_service, app_context, identity, final_session_id, first
             )
         claim = after_turn.claim(final_session_id)
-        ctx.update(stop_baseline(final_session_id))
+        # 延後的從輪到它的那一刻算起：重查期間按的停止也認得（換了家的從現在算）
+        begun = waited.claim if waited and waited.claim.session_id == final_session_id else claim
+        ctx[STOP_BASELINE_KEY] = begun.stops
     saved = False
     try:
         saved = await session_service.append_message_to_session(

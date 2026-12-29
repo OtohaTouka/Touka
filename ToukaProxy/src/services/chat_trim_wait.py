@@ -74,13 +74,13 @@ class ClosingSaveWaits:
         finally:
             self.discard(waiter)
 
-    def hold_failed(
-        self, session_id: str, assistant_node_id: str, requester: AgentIdentity
-    ) -> None:
-        """失敗的那一輪沒有剪裁在等：有心跳在排時才替它等畫面存好（ADR-0386）；送出終態之前叫."""
+    def hold_for_screen(self, session_id: str, requester: AgentIdentity) -> None:
+        """接下來由畫面自己存的那一輪（失敗、沒有文字、被 hook 擋下）沒有剪裁在等：有心跳在排時才
+        替它等畫面存好（ADR-0386）；在那一輪算結束之前叫.
+        """
         if not after_turn.has_waiting(session_id):
             return
-        waiter = self.register(session_id, "", assistant_node_id, requester)
+        waiter = self.register(session_id, "", "", requester)
 
         async def hold() -> None:
             try:

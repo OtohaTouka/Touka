@@ -427,9 +427,7 @@ async def _settle_failed(
         logger.exception("Settling the ended turn failed; its terminal is still sent.")
     finally:
         if generation != "cancelled" and turn.admission.mode != "incognito":
-            closing_saves.hold_failed(
-                turn.session_id, turn.admission.assistant_node_id, turn.requester
-            )
+            closing_saves.hold_for_screen(turn.session_id, turn.requester)
         await stream_buffer_service.finish(
             turn.session_id, generation, stream_id=turn.stream_id, persistence=persistence
         )
@@ -471,6 +469,8 @@ async def _finish_completed_turn(
     else:
         # 完成但沒存成（沒文字、版本對不上、不明）：留著會在重開時被誤當成被打斷
         await turn.checkpoint.discard()
+        if turn.admission.mode != "incognito":  # 畫面會用原本的版本自己存這一則
+            closing_saves.hold_for_screen(turn.session_id, turn.requester)
     await stream_buffer_service.finish(
         turn.session_id, "done", stream_id=turn.stream_id, persistence=result
     )

@@ -45,6 +45,7 @@ def quiet(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
     monkeypatch.setattr(active_work.reply_in_flight, "total", lambda: 0)
     monkeypatch.setattr(active_work, "running_backup_jobs", lambda: 0)
     monkeypatch.setattr(active_work.after_turn, "counts", lambda: 0)
+    monkeypatch.setattr(active_work.destructive_ops, "conversations_with_heartbeats", set)
     return doubles
 
 
@@ -68,6 +69,12 @@ def test_nothing_running_is_zero(quiet: dict[str, MagicMock]) -> None:
             "activities",
             lambda d, m: d["activity_registry"].snapshot.configure_mock(return_value={"s": {}}),
         ),
+        (  # 已經開跑、第一個脈衝還沒登記背景活動的心跳（例如還在看模型健康）
+            "activities",
+            lambda d, m: m.setattr(
+                active_work.destructive_ops, "conversations_with_heartbeats", lambda: {"s"}
+            ),
+        ),
         ("sns_replies", lambda d, m: m.setattr(active_work.reply_in_flight, "total", lambda: 1)),
         ("subagents", lambda d, m: d["subagent_registry"].count.configure_mock(return_value=1)),
         ("processes", lambda d, m: d["process_registry"].total.configure_mock(return_value=1)),
@@ -85,6 +92,16 @@ def test_each_kind_counts(
     arrange(quiet, monkeypatch)  # type: ignore[operator]
     counts = active_work_counts(restoring=False).model_dump()
     assert counts == {**_ZERO, field: 1, "total": 1}
+
+
+def test_a_heartbeat_that_shows_as_an_activity_is_counted_once(
+    quiet: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet["activity_registry"].snapshot.return_value = {"s": {}, "sub": {}}
+    monkeypatch.setattr(
+        active_work.destructive_ops, "conversations_with_heartbeats", lambda: {"s", "t"}
+    )
+    assert active_work_counts(restoring=False).activities == 3
 
 
 def test_a_restore_in_progress_counts_as_maintenance(quiet: dict[str, MagicMock]) -> None:

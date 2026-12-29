@@ -1,7 +1,8 @@
 """忙時延後的登記簿（ADR-0386）：這一輪收尾之後才輪到，只靠事件，不靠計時器.
 
 - 忙的時候什麼都不開跑；「結束了」的事件來了才看，最早的先跑，跑完再看一次。
-- 定時與手動各只留最新一筆，一次性的各留一筆；一段對話最多 8 筆；定時的等超過 1 小時就不跑。
+- 定時與手動的，同一個提示只留最新一筆；不同的排程與一次性的各留一筆；一段對話最多 8 筆；
+  定時的等超過 1 小時就不跑。
 - 對話被停止或刪掉、靈魂被重置或刪除：在等的都丟掉。
 - 看忙與佔住是同一步；佔著的期間別人不會也開跑。沒有人拿著的佔位自己消失。
 - 事件可以從任何執行緒來；延後的那次不繼承「剛結束的那一輪」的執行環境（例如無痕的不記事件）。
@@ -20,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.models.identity import AgentIdentity
 from src.services import after_turn as after_turn_mod
-from src.services import chat_trim_wait, destructive_ops, dispatcher
+from src.services import chat_trim_wait, destructive_ops, dispatcher, proxy_service
 from src.services.after_turn import MAX_WAITING, SCHEDULE_WAIT_SECONDS, AfterTurn, Waiting
 
 if TYPE_CHECKING:
@@ -41,7 +42,10 @@ class Book:
         self.queue = AfterTurn()
         self.queue.bind(lambda _soul, sid: sid in self.busy or self.queue.is_claimed(sid))
 
-    def put(self, name: str, kind: Any = "once", asked_at: float = 0.0, sid: str = SID) -> bool:
+    def put(
+        self, name: str, kind: Any = "once", asked_at: float = 0.0, sid: str = SID,
+        prompt: str = "check",
+    ) -> bool:
         async def start(_claim: object) -> None:
             self.ran.append(name)
             if name in self.gates:
@@ -56,6 +60,7 @@ class Book:
                 since=destructive_ops.generation(SOUL) or 0,
                 start=start,
                 dropped=lambda reason: self.dropped.append((name, reason)),
+                prompt=prompt,
             )
         )
 
@@ -90,6 +95,15 @@ async def test_nothing_starts_until_the_turn_ends(book: Book) -> None:
     assert book.ran == ["a"] and book.queue.counts() == 0 and not book.queue.has_waiting(SID)
 
 
+async def test_a_turn_that_ended_while_it_was_being_put_in_line_is_not_missed(book: Book) -> None:
+    """看過在忙、還沒排進去的那一刻，那一輪剛好在別的執行緒結束：排進去之後自己再看一次."""
+    book.busy.clear()
+    book.queue.turn_ended(SID)
+    book.put("a")
+    await settle()
+    assert book.ran == ["a"]
+
+
 async def test_the_earliest_goes_first_and_the_next_waits_for_it(book: Book) -> None:
     book.gates["old"] = asyncio.Event()
     book.put("new", asked_at=2.0)
@@ -122,6 +136,17 @@ async def test_only_the_newest_scheduled_or_manual_one_is_kept(book: Book, kind:
     assert book.dropped == [("first", "busy"), ("late but older", "busy")]
     await book.ended()
     assert book.ran == ["once", "second"]
+
+
+@pytest.mark.parametrize("kind", ["schedule", "manual"])
+async def test_different_schedules_do_not_push_each_other_out(book: Book, kind: str) -> None:
+    """同一段對話有好幾個排程時，每一個都輪得到；同一個的才只留最新一筆."""
+    assert book.put("mail", kind, 1.0, prompt="mail")
+    assert book.put("report", kind, 2.0, prompt="report")
+    assert book.put("mail again", kind, 3.0, prompt="mail")
+    assert book.dropped == [("mail", "busy")]
+    await book.ended()
+    assert book.ran == ["report", "mail again"]
 
 
 async def test_one_time_ones_are_all_kept_up_to_the_limit(book: Book) -> None:
@@ -206,6 +231,17 @@ async def test_a_claim_holds_the_conversation_until_it_is_released(book: Book) -
     assert book.ran == ["a"] and not book.queue.is_claimed(SID)
 
 
+async def test_what_is_about_to_start_still_counts(book: Book) -> None:
+    """更新 Touka 之前看的就是這個數：輪到之後、開跑之前也不能是零（ADR-0335）."""
+    book.gates["a"] = asyncio.Event()
+    book.put("a")
+    await book.ended()
+    assert book.ran == ["a"] and book.queue.counts() == 1
+    book.gates["a"].set()
+    await settle()
+    assert book.queue.counts() == 0
+
+
 async def test_releasing_an_old_claim_leaves_the_new_one(book: Book) -> None:
     old = book.queue.claim(SID)
     book.queue.release(old)
@@ -220,6 +256,7 @@ async def test_releasing_an_old_claim_leaves_the_new_one(book: Book) -> None:
 async def test_a_claim_nobody_holds_goes_away_by_itself(book: Book) -> None:
     """例如背景工作沒跑成：不會永遠算忙，在等的也輪得到."""
     book.put("a")
+    await settle()
     book.busy.clear()
     claim = book.queue.claim(SID)
     assert book.queue.is_claimed(SID)
@@ -235,6 +272,7 @@ async def test_a_claim_nobody_holds_goes_away_by_itself(book: Book) -> None:
 
 async def test_the_event_may_come_from_another_thread(book: Book) -> None:
     book.put("a")
+    await settle()
     book.busy.clear()
     await asyncio.to_thread(book.queue.turn_ended, SID)
     await settle()
@@ -289,14 +327,19 @@ def _callers(module: Any, wanted: Callable[[ast.Call], bool]) -> list[str]:
 def test_only_the_turn_that_just_ended_waits_for_the_screen_and_only_once() -> None:
     """等畫面存檔最多 10 秒是收尾的一部分，不能變成延後心跳的計時器（ADR-0386）."""
     assert _callers(dispatcher, lambda c: _name(c) == "register") == ["_finish_completed_turn"]
-    assert _callers(dispatcher, lambda c: _name(c) == "hold_failed") == ["_settle_failed"]
-    assert _callers(chat_trim_wait, lambda c: _name(c) == "register") == ["hold_failed"]
+    assert sorted(_callers(dispatcher, lambda c: _name(c) == "hold_for_screen")) == [
+        "_finish_completed_turn", "_settle_failed",
+    ]
+    assert _callers(proxy_service, lambda c: _name(c) == "hold_for_screen") == [
+        "process_proxy_request",
+    ]
+    assert _callers(chat_trim_wait, lambda c: _name(c) == "register") == ["hold_for_screen"]
     services = Path(str(dispatcher.__file__)).parent.parent
     used = {
         path.name
         for path in services.rglob("*.py")
         for call in _calls(str(path))
-        if _name(call) in {"hold_failed"}
+        if _name(call) == "hold_for_screen"
         or (_name(call) == "register" and "closing_saves" in ast.unparse(call.func))
     }
-    assert used == {"dispatcher.py"}
+    assert used == {"dispatcher.py", "proxy_service.py"}

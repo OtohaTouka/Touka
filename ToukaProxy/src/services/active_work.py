@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from src.models.dev_channel import ActiveWork
-from src.services import reply_in_flight
+from src.services import destructive_ops, reply_in_flight
 from src.services.activity_registry import activity_registry
 from src.services.after_turn import after_turn
 from src.services.approval_service import approval_service
@@ -24,7 +24,10 @@ def active_work_counts(*, restoring: bool) -> ActiveWork:
     """八類各自的數量與合計。"""
     counts = {
         "streams": len(stream_buffer_service.list_active()) + stream_buffer_service.pending_total(),
-        "activities": len(activity_registry.snapshot()),
+        # 心跳從開跑就算，不等第一個脈衝登記（那之前要看模型健康，可能好幾秒）
+        "activities": len(
+            {*activity_registry.snapshot(), *destructive_ops.conversations_with_heartbeats()}
+        ),
         "sns_replies": reply_in_flight.total(),
         "subagents": subagent_registry.count(),
         "processes": process_registry.total(),

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
 from src.services import destructive_ops
+from src.services.rhythm_service import rhythm_service
 from src.utils.task_utils import spawn_logged
 from src.utils.time_utils import get_current_epoch
 
@@ -41,6 +42,7 @@ class Claim:
     """佔住一段對話：決定要跑到登記為「在跑」之間；沒有人拿著就自己放掉."""
 
     session_id: str
+    stops: int  # 佔住時這段對話被停止過幾次：之後變多就是按了停止（ADR-0292）
 
 
 @dataclass(eq=False)
@@ -54,6 +56,7 @@ class Waiting:
     since: int  # 入口當時的代數：之後被重置或刪除就不跑（ADR-0287）
     start: Callable[[Claim], Awaitable[None]]
     dropped: Callable[[HeartbeatSkip | None], None]
+    prompt: str = ""  # 喚醒請求沒有排程編號：提示一樣的當成同一個排程
 
 
 class AfterTurn:
@@ -70,10 +73,13 @@ class AfterTurn:
         self._busy = busy
 
     def defer(self, item: Waiting) -> bool:
-        """排進去；定時與手動只留最新一筆，太多時這一筆不排、回 ``False``."""
+        """排進去；定時與手動的，同一個提示只留最新一筆，太多時這一筆不排、回 ``False``."""
         self._loop = asyncio.get_running_loop()
         line = self._waiting.get(item.session_id, [])
-        same = [one for one in line if one.kind == item.kind and item.kind in _NEWEST_ONLY]
+        same = [
+            one for one in line
+            if item.kind in _NEWEST_ONLY and (one.kind, one.prompt) == (item.kind, item.prompt)
+        ]
         gone = min([*same, item], key=lambda one: one.asked_at) if same else None
         if gone is item or (gone is None and len(line) >= MAX_WAITING):
             self._drop(item, "busy")
@@ -81,6 +87,7 @@ class AfterTurn:
         self._waiting[item.session_id] = [*(one for one in line if one is not gone), item]
         if gone is not None:
             self._drop(gone, "busy")
+        self.turn_ended(item.session_id)  # 看過在忙之後、排進來之前剛好結束的（別的執行緒）
         return True
 
     def turn_ended(self, session_id: str) -> None:
@@ -139,16 +146,17 @@ class AfterTurn:
         return session_id in self._waiting
 
     def counts(self) -> int:
-        """幾筆在等；靈魂被重置或刪除的順便丟掉."""
+        """幾筆在等或正要開跑；靈魂被重置或刪除的順便丟掉."""
         for item in [one for line in self._waiting.values() for one in line]:
             if destructive_ops.disturbed(item.soul, item.since):
                 self._take(item)
                 self._drop(item, None)
-        return sum(map(len, self._waiting.values()))
+        return sum(map(len, self._waiting.values())) + len(self._claims)
 
     def claim(self, session_id: str) -> Claim:
         """佔住這段對話；呼叫端剛看過不忙，中間沒有 ``await``."""
-        claim = self._claims[session_id] = Claim(session_id)
+        claim = Claim(session_id, rhythm_service.stop_count(session_id))
+        self._claims[session_id] = claim
         weakref.finalize(claim, self.turn_ended, session_id)  # 拿著的那個背景工作沒跑成
         return claim
 

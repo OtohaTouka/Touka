@@ -100,6 +100,12 @@ def running_heartbeats(identity: AgentIdentity) -> list[str]:
         return sorted(_running.get(_key(identity), ()))
 
 
+def conversations_with_heartbeats() -> set[str]:
+    """所有靈魂正在跑的心跳的對話 ID（查「有沒有工作在跑」用）."""
+    with _lock:
+        return {session_id for sessions in _running.values() for session_id in sessions}
+
+
 def stop_heartbeats(identity: AgentIdentity) -> list[str]:
     """叫這個靈魂正在跑的心跳停下並讓代數加一，回傳它們的對話 ID（沒有就是空的）.
 

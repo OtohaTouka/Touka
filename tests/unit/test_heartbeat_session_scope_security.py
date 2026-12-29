@@ -445,7 +445,7 @@ async def test_the_default_heartbeat_channel_is_checked_too():
     assert result.code.name == "SESSION_OLD_HOME_READ_ONLY"
 
 
-async def web_turn_in_the_home(monkeypatch):
+async def web_turn_in_the_home(monkeypatch, *, words=("half",)):
     """主人在靈魂的家開一輪網頁回覆，停在做到一半；回（放行用的 Held, 緩衝）."""
     user_only = {
         "messages": {"u": {"id": "u", "role": "user", "content": "hi", "parentId": None}},
@@ -454,7 +454,7 @@ async def web_turn_in_the_home(monkeypatch):
     await seed(tree=user_only, is_home=True, home_for_agent=A.agent_id)
     monkeypatch.setattr(dispatcher_mod, "record_working_brain", Mock())
     monkeypatch.setattr(dispatcher_mod, "_maybe_trim_after_chat", AsyncMock())
-    held = Held([text("half")])
+    held = Held([text(word) for word in words])
     use(monkeypatch, held.gen)
     revision = (await async_db.session_service.read_persistence_snapshot("chat", HUMAN)).revision
     ctx = PipelineContext(session_id="chat", identity=A, agent_id=A.agent_id, is_toukasoul=True)
