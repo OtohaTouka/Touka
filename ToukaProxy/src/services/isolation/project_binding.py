@@ -82,7 +82,7 @@ async def space_to_register_under() -> str | None:
     沒有專用空間、它不在目前設定的工作區根底下，或路上有連結（照著寫也登記不了）時回 None。
     """
     written = (await resource_manager.get_workspace_jail_root() / PROJECT_ROOT_NAME).as_posix()
-    here = Path(await resource_manager.translate_path(written))
+    here = Path(await resource_manager.translate_path(written)).absolute()
     return written if here == configured_projects_root() else None
 
 
