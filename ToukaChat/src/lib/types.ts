@@ -248,6 +248,9 @@ export interface Session {
 export type ProjectFolder = components["schemas"]["ProjectFolder"];
 export type ProjectPlaceView = components["schemas"]["ProjectPlaceView"];
 export type ProjectPlaceWish = components["schemas"]["ProjectPlaceWish"];
+export type WorkspaceView = components["schemas"]["WorkspaceView"];
+export type NewFolderState = components["schemas"]["NewFolderState"];
+export type NewFolderProject = components["schemas"]["NewFolderProject"];
 
 export interface Project {
     id: string;

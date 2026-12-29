@@ -6,7 +6,7 @@ import { getResponseDetailString, getResponseErrorCode, logSSOTError } from '@/l
 import type { ProjectSaveFailure } from '@/lib/project_save_wording';
 import { projectDownloadFileName, type ProjectDownloadFailure } from '@/lib/project_download';
 import type { PlaceRead } from '@/lib/project_place';
-import type { Project, ProjectPlaceWish } from '@/lib/types';
+import type { NewFolderProject, NewFolderState, Project, ProjectPlaceWish, WorkspaceView } from '@/lib/types';
 
 // O-fix: Project is the SSOT type in lib/types; re-exported here so existing
 // `import { Project } from '@/hooks/useProjects'` consumers keep working without
@@ -20,6 +20,14 @@ export interface LeftRunning { still_stopping: number; unseen: boolean }
 export type ProjectSaveResult = { ok: true; left?: LeftRunning } | ({ ok: false } & ProjectSaveFailure);
 
 export type ProjectToSave = Pick<Project, 'id' | 'name' | 'root_path' | 'description'> & { place?: ProjectPlaceWish };
+
+/** 新增專案時要知道的；舊後端沒有的欄位是 null。 */
+export interface ProjectSpace {
+    /** 登記專用空間的專案時要寫的位置；這個部署沒有時是 null。 */
+    space: string | null;
+    /** 現在能不能在裡面建一個新的（ADR-0388）。 */
+    newFolder: NewFolderState | null;
+}
 
 /** 下載的 zip 交給瀏覽器後，blob 網址留多久才放掉。 */
 const DOWNLOAD_URL_LIFETIME_MS = 40_000;
@@ -90,6 +98,23 @@ export function useProjects() {
             return { ok: true, left: await res.json() };
         } catch (error) {
             logSSOTError(error, "useProjects:saveProject");
+            return { ok: false };
+        }
+    };
+
+    /** 建一個新資料夾並登記成專案（ADR-0388）；編號由伺服器給。 */
+    const createProjectInNewFolder = async (wanted: NewFolderProject): Promise<ProjectSaveResult> => {
+        try {
+            const res = await fetchTouka(getActiveProxyUrl(), "/v1/ui/projects/new-folder", {
+                method: 'POST',
+                body: JSON.stringify(wanted)
+            });
+            if (res.ok) return { ok: true };
+            const failure = await responseFailure(res);
+            logSSOTError(new Error(`projects/new-folder failed: HTTP ${res.status}`), "useProjects:createProjectInNewFolder");
+            return { ok: false, ...failure };
+        } catch (error) {
+            logSSOTError(error, "useProjects:createProjectInNewFolder");
             return { ok: false };
         }
     };
@@ -193,12 +218,13 @@ export function useProjects() {
         }
     }, []);
 
-    /** 登記專用空間的專案時要寫的位置；這個部署沒有、舊後端或讀不到時是 null。 */
-    const fetchProjectSpace = useCallback(async (): Promise<string | null> => {
+    /** 專用空間在哪裡、能不能建新資料夾；讀不到時是 null。 */
+    const fetchProjectSpace = useCallback(async (): Promise<ProjectSpace | null> => {
         try {
             const res = await fetchTouka(getActiveProxyUrl(), "/v1/ui/settings/workspace");
-            const space: unknown = res.ok ? (await res.json()).project_space : null;
-            return typeof space === "string" ? space : null;
+            if (!res.ok) return null;
+            const view: Partial<WorkspaceView> = await res.json();
+            return { space: view.project_space ?? null, newFolder: view.new_folder ?? null };
         } catch (error) {
             logSSOTError(error, "useProjects:fetchProjectSpace");
             return null;
@@ -221,6 +247,7 @@ export function useProjects() {
 
     return {
         saveProject,
+        createProjectInNewFolder,
         deleteProject,
         fetchProjectPlace,
         downloadProject,

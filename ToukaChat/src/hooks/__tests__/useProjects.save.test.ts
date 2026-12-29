@@ -98,18 +98,44 @@ describe('useProjects 讀專案頁的內容', () => {
   });
 });
 
+describe('useProjects.createProjectInNewFolder（ADR-0388）', () => {
+  beforeEach(() => vi.mocked(fetchTouka).mockReset());
+  const WANTED = { name: '遊戲', description: '', folder: 'my-game' };
+  const create = () => renderHook(() => useProjects()).result.current.createProjectInNewFolder(WANTED);
+
+  it('建好：只送名稱、說明、資料夾名稱，編號由伺服器給', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(200, { project_id: 'proj-1', root_path: '/w/touka-projects/my-game' }));
+    expect(await create()).toEqual({ ok: true });
+    const [, path, init] = vi.mocked(fetchTouka).mock.calls[0];
+    expect([path, init?.method, JSON.parse(String(init?.body))]).toEqual(['/v1/ui/projects/new-folder', 'POST', WANTED]);
+  });
+
+  it('被拒絕：帶回錯誤碼與原因', async () => {
+    vi.mocked(fetchTouka).mockResolvedValueOnce(reply(409, { detail: { code: 'PROJECT_FOLDER_NOT_CREATED', id: 1317, reason: 'space_full' } }));
+    expect(await create()).toEqual({ ok: false, code: 'PROJECT_FOLDER_NOT_CREATED', reason: 'space_full' });
+  });
+
+  it('斷線：兩個都沒有', async () => {
+    vi.mocked(fetchTouka).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    expect(await create()).toEqual({ ok: false });
+  });
+});
+
 describe('useProjects.fetchProjectSpace', () => {
   beforeEach(() => vi.mocked(fetchTouka).mockReset());
+  const CAN = { available: true, reason: null };
+  const CANNOT = { available: false, reason: 'no_space' };
 
   it.each([
-    ['有專用空間', 200, { workspace_root: '/app/workspace', project_space: '/app/workspace/touka-projects' }, '/app/workspace/touka-projects'],
-    ['沒有專用空間', 200, { workspace_root: 'D:/Work', project_space: null }, null],
-    ['舊後端沒有這一欄', 200, { workspace_root: '/app/workspace' }, null],
+    ['有專用空間', 200, { workspace_root: '/w', project_space: '/w/touka-projects', new_folder: CAN }, { space: '/w/touka-projects', newFolder: CAN }],
+    ['沒有專用空間', 200, { workspace_root: 'D:/Work', project_space: null, new_folder: CANNOT }, { space: null, newFolder: CANNOT }],
+    ['舊後端不會建新資料夾', 200, { workspace_root: '/w', project_space: '/w/touka-projects' }, { space: '/w/touka-projects', newFolder: null }],
+    ['舊後端兩欄都沒有', 200, { workspace_root: '/w' }, { space: null, newFolder: null }],
     ['被拒絕', 403, { project_space: '/x' }, null],
   ])('%s', async (_name, status, body, expected) => {
     vi.mocked(fetchTouka).mockResolvedValueOnce(reply(status, body));
     const { result } = renderHook(() => useProjects());
-    expect(await result.current.fetchProjectSpace()).toBe(expected);
+    expect(await result.current.fetchProjectSpace()).toEqual(expected);
     expect(vi.mocked(fetchTouka).mock.calls[0][1]).toBe('/v1/ui/settings/workspace');
   });
 

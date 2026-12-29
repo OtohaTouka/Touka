@@ -14,7 +14,7 @@ import { getSystemEpoch, formatToTaipeiDate } from '@/lib/time_utils';
 
 import { toast } from 'sonner';
 import { useProjects, Project, type LeftRunning, type ProjectSaveResult } from '@/hooks/useProjects';
-import { projectSaveFailureText } from '@/lib/project_save_wording';
+import { NEW_FOLDER_FAILED, projectSaveFailureText } from '@/lib/project_save_wording';
 import { projectDownloadFailureText } from '@/lib/project_download';
 import { useConfirmToast } from '@/hooks/useConfirmToast';
 import { helperNotice } from './computer_folders';
@@ -34,7 +34,7 @@ export function ProjectsView() {
     const { availableModels } = useModels();
     const { projects, isLoading, refreshProjects } = useProjectList();
     const { refreshSessions } = useSessionList();
-    const { saveProject, deleteProject, downloadProject } = useProjects();
+    const { saveProject, createProjectInNewFolder, deleteProject, downloadProject } = useProjects();
     const { confirmToast } = useConfirmToast();
     const { user } = useAuth();
     const isAdmin = user?.role === 'admin';
@@ -75,12 +75,14 @@ export function ProjectsView() {
         if (openedFrom.current instanceof HTMLElement) openedFrom.current.focus();
     };
 
-    const handleSave = async (values: ProjectFormValues): Promise<ProjectSaveResult> => {
+    const handleSave = async (values: ProjectFormValues, folder?: string): Promise<ProjectSaveResult> => {
         if (!openForm) return { ok: false };
 
         // 編輯帶原本的編號：後端同一個端點就是更新
         const id = openForm.project?.id ?? `proj-${getSystemEpoch()}`;
-        const result = await saveProject({ id, ...values });
+        const result = folder === undefined
+            ? await saveProject({ id, ...values })
+            : await createProjectInNewFolder({ name: values.name, description: values.description, folder });
 
         if (result.ok) {
             // 存的時候改開了別的表單（清工具暫存最長 60 秒）：那一個不關；重開的是同一個專案就一起關，
@@ -91,7 +93,9 @@ export function ProjectsView() {
         } else {
             // D-fix: 後端拒絕（403 權限 / 422 越界 root_path / 5xx）時表單保持開啟並提示，
             // 不再靜默假成功；專用空間的登記規則（ADR-0332）說出被拒絕的原因。
-            toast.error(projectSaveFailureText(t, result));
+            toast.error(projectSaveFailureText(t, result, folder === undefined ? undefined : NEW_FOLDER_FAILED));
+            // 建資料夾時斷線：不知道建了沒有，清單看得到
+            if (folder !== undefined && !result.code) await refreshProjects();
         }
         return result;
     };

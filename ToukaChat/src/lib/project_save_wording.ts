@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import type { ErrorCode } from "./error_codes";
 import { errorMsg } from "./error_handler";
+import type { NewFolderState } from "./types";
 
 /** 存專案被拒絕時伺服器給的錯誤碼與原因（`detail.code`、`detail.reason`）。 */
 export interface ProjectSaveFailure {
@@ -37,6 +38,14 @@ const PLACE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "LOCAL_HELPER_FOLDER_NOT_LISTED", "LOCAL_HELPER_NOT_PAIRED_HUMAN", "PROJECT_PLACE_CHANGED", "AUTH_STEP_UP_REQUIRED",
 ]);
 
+/** 不能建新資料夾的原因（ADR-0388）；前三個打開表單就會說。 */
+const NEW_FOLDER_REASONS: ReadonlySet<string> = new Set<NonNullable<NewFolderState["reason"]>>([
+  "switched_off", "no_space", "space_not_writable", "space_full", "make_failed",
+]);
+
+/** 建新資料夾時的 `fallback`。 */
+export const NEW_FOLDER_FAILED = "new_folder_failed";
+
 /** 錯誤碼自己的說明太籠統，不如一般的「存不了」。 */
 const VAGUE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "AUTH_PERMISSION_DENIED",
@@ -52,6 +61,11 @@ export function projectSaveFailureText(t: TFunction, failure: ProjectSaveFailure
   }
   if (code === "PROJECT_HOME_NOT_CLEARED" && reason && HOME_REASONS.has(reason)) {
     return t(`projects.projects_view.home_reasons.${reason}`);
+  }
+  if (code === "PROJECT_HOME_NOT_CLEARED" && fallback === NEW_FOLDER_FAILED) return t("projects.new_folder.executor");
+  if (code === "VALIDATION_ERROR" && reason === "new_folder_name") return t("projects.new_folder.bad_name");
+  if (code === "PROJECT_FOLDER_NOT_CREATED" && reason && NEW_FOLDER_REASONS.has(reason)) {
+    return t(`projects.new_folder.reasons.${reason}`);
   }
   if (code && reason && PLACE_REASONS.has(reason)) return t(`projects.place.reasons.${reason}`);
   if (code && PLACE_CODES.has(code)) return t(`projects.place.codes.${code}`);
