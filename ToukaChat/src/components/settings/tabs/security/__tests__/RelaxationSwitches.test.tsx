@@ -49,6 +49,11 @@ describe('RelaxationSwitches', () => {
     }
   });
 
+  it('the read-only switch says it covers the files of a skill that is on (ADR-0388)', () => {
+    expect(zhTW.settings.relaxations.readonly_commands_help).toContain('讀開著的技能附的檔');
+    expect(en.settings.relaxations.readonly_commands_help).toContain('the files of a skill that is on');
+  });
+
   it('the reviewer rules screen says read-only commands skip the rules, and names the switch', () => {
     for (const locale of [zhTW, en]) {
       const text = locale.projects.reviewer_rules.explain;

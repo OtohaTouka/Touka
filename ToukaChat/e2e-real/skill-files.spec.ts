@@ -80,6 +80,7 @@ test("開技能：同一輪拿到說明、位置與清單，讀得到參考檔�
     expect(opened.lastText).toContain(`\n- ${SKILL_REFERENCE}\n- ${SCRIPT}\n`);
     expect(opened.lastText).toContain("You can read them with execute_command, several files in one call.");
     expect(opened.lastText).not.toContain(".touka_source.json");
+    expect(opened.lastText).not.toContain("skill-copies"); // 複製一次的教法只在執行器裡說（ADR-0388）
     expect(read.lastText).toContain(REFERENCE_TEXT);
 
     for (const when of ["live", "reloaded"]) {
