@@ -7,20 +7,22 @@
 採三層 Progressive Disclosure：
   第 1 層 metadata：常駐 (frontmatter)，list/schema 用
   第 2 層 body：觸發時讀取 (get_skill / apply_skills_to_request)
-  第 3 層 resources：按需讀取 (get_skill_resource)
+  第 3 層 resources：按需讀取 (get_skill_resource)；清單由 skill_files 告訴靈魂 (ADR-0387)
 """
 
 from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import urlparse
 from uuid import uuid4
 from xml.sax.saxutils import escape, quoteattr
 
 import httpx
+from memory_server.utils.no_follow import WalkReport
 from pydantic import ValidationError
 
 from src.config import get_config_dir
@@ -33,8 +35,12 @@ from src.services.skill_catalog_service import (
     SkillCatalogService,
 )
 from src.utils import config_document
+from src.utils.hidden_text import has_hidden_characters
 from src.utils.isolation_policy import is_skill_segment
 from src.utils.time_utils import get_current_epoch
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +69,26 @@ MAX_SKILL_DOWNLOAD_BYTES = 20 * 1024 * 1024  # 20 MiB
 MAX_CATALOG_FILES = 50
 MAX_CATALOG_TOTAL_BYTES = 50 * 1024 * 1024  # 50 MiB（鏡像 archive 解壓上限）
 RAW_GITHUB_BASE = "https://raw.githubusercontent.com"
+# 告訴靈魂的附檔清單（ADR-0387）：最多列幾個、最多走訪幾項、走幾層
+MAX_FILES_SHOWN = 50
+MAX_FILES_WALKED = 500
+_FILES_DEPTH = 8
+# 檔名是別人取的：只列各國文字、數字與這幾個符號，其他的只算數量（允許名單）
+_SHOWN_NAME = re.compile(r"[\w .+@=,()/-]{1,160}")
+
+
+class SkillFiles(NamedTuple):
+    """一個技能帶的檔案：資料夾、列得出的（相對路徑）、另外還有幾個、數得完不完整."""
+
+    folder: Path
+    names: tuple[str, ...]
+    more: int
+    complete: bool
+
+    @property
+    def any_files(self) -> bool:
+        """有沒有東西可以告訴靈魂；數不完也算有。"""
+        return bool(self.names or self.more or not self.complete)
 
 
 def _xml_server_entry(server_id: str, command: str) -> str:
@@ -130,7 +156,7 @@ def _render_dispatcher_body(skill_list_xml: str) -> str:
 </skill_registry>
 
 當你判斷某個技能有助於當前任務時，調用 `activate_skill(skill_id="...")` 來啟用它。
-啟用後，該技能的完整指令將在你的「下一輪對話」注入並生效。
+它會直接回傳該技能的完整指令；有附檔時，也會回傳附檔的位置與清單。這一輪就照著做，不用等。
 請僅依上述清單啟用，勿臆測不存在的技能。"""
 
 
@@ -395,19 +421,39 @@ class SkillService:
         except OSError:
             return None
 
-    def list_skill_resources(self, skill_id: str) -> list[str]:
-        """列舉技能目錄下 scripts/ references/ assets/ 的檔案 (第 3 層)；名稱不合規回空清單。"""
-        skill_dir = self._skill_dir(skill_id)
-        if skill_dir is None:
-            return []
-        resources = []
-        for sub in ("scripts", "references", "assets"):
-            sub_dir = skill_dir / sub
-            if resource_manager.exists(sub_dir):
-                resources.extend(
-                    f"{sub}/{rel}" for rel in resource_manager.glob_search(sub_dir, "*")
-                )
-        return resources
+    def list_skill_files(self, skill_ids: Iterable[str]) -> dict[str, SkillFiles]:
+        """這些技能帶的檔案 (第 3 層，ADR-0387)；會走訪磁碟，要在別的執行緒叫。
+
+        名稱不合規、只差大小寫、不存在，或技能資料夾本身是連結的不回：說得出位置就等於叫靈魂去看。
+        """
+        folders = resource_manager.list_child_names(self._skills_dir, dirs_only=True, strict=False)
+        return {
+            sid: self._files_of(self._skills_dir / sid)
+            for sid in skill_ids
+            if is_skill_segment(sid) and sid in folders
+        }
+
+    @staticmethod
+    def _files_of(folder: Path) -> SkillFiles:
+        """不跟連結、不列隱藏的與 ``SKILL.md`` 本身；走訪有上限，數不完就記成不完整。"""
+        report = WalkReport()
+        rows = resource_manager.tree_entries(
+            folder,
+            hidden=lambda name: name.startswith(".") or name == "__pycache__",
+            list_depth=_FILES_DEPTH,
+            max_entries=MAX_FILES_WALKED,
+            report=report,
+        )
+        files = ["/".join(parts) for parts, kind, _size in rows if kind == "file"]
+        files = [name for name in files if name != _SKILL_FILE]
+        shown = [
+            name
+            for name in files
+            if _SHOWN_NAME.fullmatch(name) and not has_hidden_characters(name, ignorable=True)
+        ][:MAX_FILES_SHOWN]
+        too_deep = any(kind == "dir" and len(parts) >= _FILES_DEPTH for parts, kind, _size in rows)
+        complete = not (report.errors or report.truncated or too_deep)
+        return SkillFiles(folder, tuple(shown), len(files) - len(shown), complete)
 
     # --- 寫入 (SSOT = 目錄) ---
 

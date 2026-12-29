@@ -46,6 +46,7 @@ from src.services.compactor import (
 from src.services.completion import CompletionError
 from src.services.context_room import ContextRoom
 from src.services.rhythm_service import rhythm_service
+from src.services.skill_files import TURN_SKILLS_KEY, TurnSkills
 from src.services.soul_service import mark_history, stamp_message_times
 from src.services.tool_images import SentImage, SentImages
 from src.utils.token_estimator import IMAGE_TOKENS
@@ -236,6 +237,17 @@ async def test_below_the_line_nothing_is_summarized(monkeypatch: pytest.MonkeyPa
     assert summarizer.calls == []
     assert quiet.sent == roomy.sent  # 和只有 A4 時一字不差
     assert NOTICE_CONTEXT_COMPACTED not in compacting.text + plain.text
+
+
+async def test_a_summary_lets_an_opened_skill_be_read_again(monkeypatch: pytest.MonkeyPatch):
+    """用工具結果給的說明被摘要換掉了，再開一次要再給；系統提示裡的還在，不再給（ADR-0387）."""
+    turn = TurnSkills("executor", ("ticked",))
+    assert turn.first_time("opened")
+    upstream = FakeUpstream([*_reads(100, 100, 100, 100, FULL), _done(1_000)])
+    run = await _reply(monkeypatch, upstream, extra={TURN_SKILLS_KEY: turn})
+    assert NOTICE_CONTEXT_COMPACTED in _notice_kinds(run.text)
+    assert turn.first_time("opened")
+    assert not turn.first_time("ticked")
 
 
 async def test_still_too_full_after_clearing_summarizes_once(monkeypatch: pytest.MonkeyPatch):

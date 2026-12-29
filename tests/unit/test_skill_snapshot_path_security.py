@@ -133,7 +133,7 @@ def _url_install(content):
 def test_every_skill_operation_refuses_a_path_name(svc, tmp_path, name):
     assert svc.get_skill(name) is None
     assert svc.get_skill_resource(name, "SKILL.md") is None
-    assert svc.list_skill_resources(name) == []
+    assert svc.list_skill_files([name]) == {}
     assert svc.is_usable_name(name) is False
     for operation in (
         lambda: svc.update_skill(name, {"system_prompt": "x"}),
@@ -169,7 +169,9 @@ def test_case_alias_does_not_reach_an_existing_skill(svc):
     """分大小寫的檔案系統上，兩個讀取斷言修補前後都成立；update、package 在任何系統都分得出來。"""
     _write_skill(svc, "real-skill")
     assert svc.get_skill("Real-Skill") is None
-    assert svc.list_skill_resources("REAL-SKILL") == []
+    resource_manager.write_file_text(svc._skills_dir / "real-skill" / "a.md", "a")
+    assert svc.list_skill_files(["REAL-SKILL"]) == {}
+    assert svc.list_skill_files(["real-skill"])["real-skill"].names == ("a.md",)
     with pytest.raises(ToukaException):
         svc.update_skill("Real-Skill", {"system_prompt": "overwrite"})
     with pytest.raises(ToukaException):

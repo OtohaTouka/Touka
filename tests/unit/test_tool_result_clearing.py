@@ -2,7 +2,7 @@
 
 - 只改這一輪送出去的那份：存檔（``tool_result`` 事件）、審查員拿到的東西都不變。
 - 估計超過 context window 的 75% 就從最舊的開始清，一次清到 50% 以下；最近一步一律留著；
-  太短的與 ``ask_user`` 的回答不清。
+  太短的、``ask_user`` 的回答與 ``activate_skill`` 給的技能說明不清。
 - 廠商說太長（``context_too_long``）就把最近一步以外的清掉、圖換掉，只再送一次。
 
 全部 sandbox：廠商一律假傳輸（``FakeUpstream``／``RecordingAdapter``），不連外（禁令 61）。
@@ -46,6 +46,7 @@ from src.services.permission_service import permission_service
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
 from src.services.prompt_blocks import COMMAND_NOTICES, wrap_block
 from src.services.rhythm_service import rhythm_service
+from src.services.skill_files import TURN_SKILLS_KEY, TurnSkills
 from src.services.tool_executor import ToolExecutor
 from src.services.tool_images import OLD_IMAGE_NOTE, ToolImage
 from src.utils.review_codes import FAILURE_CODES
@@ -163,9 +164,11 @@ def test_resend_only_once_until_a_round_succeeds():
     assert room.keep_last_to_resend(has_images=False) == 1
 
 
-def test_small_results_and_ask_user_are_never_cleared():
+@pytest.mark.parametrize("kept_tool", ["ask_user", "activate_skill"])
+def test_small_results_answers_and_skills_are_never_cleared(kept_tool: str):
+    """技能說明之後每一步都要照著做：清掉的話，當輪拿到的說明會在同一輪消失（ADR-0387）."""
     short = _result("read", "Error: denied")
-    answer = _result("ask_user", "y" * (MIN_CLEARED_CHARS * 2))
+    answer = _result(kept_tool, "y" * (MIN_CLEARED_CHARS * 2))
     assert not result_clearable(short.name, short.text)
     assert not result_clearable(answer.name, answer.text)
     room = ContextRoom(window=1_000)
@@ -600,6 +603,18 @@ async def test_clearing_forgets_the_folder_rules_already_shown(
                           stream_reply(_round(), "semantic")])  # fmt: skip
     await _reply(monkeypatch, roomy, window=10**9, extra={PROJECT_RULES_KEY: kept})
     assert kept._seen == {("a",)}  # 沒清就不重設
+
+
+async def test_clearing_does_not_give_an_opened_skill_again(monkeypatch: pytest.MonkeyPatch):
+    """技能說明沒有被清掉，記錄就留著：再開一次不付第二份（ADR-0387）."""
+    turn = TurnSkills("executor", ())
+    assert turn.first_time("drawing")
+    upstream = FakeUpstream([stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round("read"), "semantic"),
+                             stream_reply(_round(), "semantic")])  # fmt: skip
+    run = await _reply(monkeypatch, upstream, window=1_200, extra={TURN_SKILLS_KEY: turn})
+    assert _notices(run.text)  # 真的有清
+    assert not turn.first_time("drawing")
 
 
 async def test_the_stored_result_is_not_cleared(monkeypatch: pytest.MonkeyPatch):

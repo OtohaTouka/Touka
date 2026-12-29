@@ -4534,11 +4534,34 @@
         "reads": [
           [
             "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
             "identity"
           ],
           [
             "kwargs",
             "session_id"
+          ],
+          [
+            "skill",
+            "is_system"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_remember_skill": {
+        "parameters": [
+          "skill_id",
+          "session_id",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "identity"
           ],
           [
             "session",

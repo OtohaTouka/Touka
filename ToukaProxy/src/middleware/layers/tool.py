@@ -19,6 +19,7 @@ from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.autonomy import autonomy_service
+from src.services.command_place import command_place
 from src.services.isolation.status import isolation_monitor
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -31,7 +32,6 @@ from src.services.mission_conversation import (
 )
 from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
-from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.prompt_blocks import (
     MCP_UNAVAILABLE,
     MISSION_AWARENESS,
@@ -42,6 +42,8 @@ from src.services.prompt_blocks import (
     build_validation_protocol,
     wrap_block,
 )
+from src.services.skill_files import TURN_SKILLS_KEY, TurnSkills, files_block
+from src.services.skill_service import RESERVED_SYSTEM_SKILL_IDS
 from src.tools.builtin import builtin_tools_schema
 from src.tools.builtin.offered_schemas import offered_builtin_schemas
 from src.tools.builtin.schemas import (
@@ -623,6 +625,8 @@ class ToolLayer(ProxyLayer):
             )
         # 11f. 指令在執行器裡有哪些程式可用（ADR-0386；條件在方法裡）
         self._inject_execution_environment(request, ctx, offered.native)
+        # 11g. 開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0387；條件在方法裡）
+        await self._inject_skill_files(request, ctx, offered.native)
 
         # 12. --- 任務感知注入 (Mission Awareness) ---
         # pipeline 中 ContextLayer 早於本層執行，無法讀取本層此刻才備妥的 mission
@@ -724,18 +728,21 @@ class ToolLayer(ProxyLayer):
     def _inject_execution_environment(
         self, request: Any, ctx: Any, offered: frozenset[str]
     ) -> None:
-        """把 <execution_environment> 注入 system（ADR-0386）；這台的執行器能用才說。
-
-        ``offered`` 是伺服器自己列出的工具（用戶端自帶的同名工具不在這個容器裡跑）；專案在使用者
-        電腦上時程式由小幫手跑，也不說。專案進不了執行器、由人核准後在 proxy 容器裡跑的照樣說：
-        兩邊是同一個映像。
-        """
-        if (
-            "execute_command" in offered
-            and isolation_monitor.snapshot().level == "executor"
-            and not ctx.get(PROJECT_ELSEWHERE)
-        ):
+        """把 <execution_environment> 注入 system（ADR-0386）；這台的執行器能用才說。"""
+        if command_place(ctx, offered) == "executor":
             self._inject_system_block(request, build_execution_environment())
+
+    async def _inject_skill_files(self, request: Any, ctx: Any, offered: frozenset[str]) -> None:
+        """把 <skill_files> 注入 system（ADR-0387），並開始這一輪的技能記錄。
+
+        ``ctx["active_skills"]`` 是 SkillLayer 查過存在與權限、說明也已經放進系統提示的；心跳不跑
+        那一層，所以沒有。內建系統技能沒有附檔，不用去看。
+        """
+        active = tuple(ctx.get("active_skills") or ())
+        turn = ctx[TURN_SKILLS_KEY] = TurnSkills(command_place(ctx, offered), active)
+        ids = [sid for sid in active if sid not in RESERVED_SYSTEM_SKILL_IDS]
+        if ids and (block := await files_block(ids, turn.place)):
+            self._inject_system_block(request, block)
 
     def _inject_harness_context(
         self, request: Any, identity: AgentIdentity, advertised: set

@@ -42,6 +42,7 @@ from src.services.prompt_blocks import (
     PROJECT_CONTEXT,
     PROJECT_RULES,
     RECALLED,
+    SKILL_FILES,
     SOUL_PRELUDE,
     TOOL_AVAILABILITY,
     VALIDATION_PROTOCOL,
@@ -163,6 +164,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "build_execution_environment()（執行器能用時才注入；ADR-0386）",
         "kind": "real",
         "mock": "Programs in the executor / how to install packages / 3-day default",
+    },
+    SKILL_FILES: {
+        "name": "Skill Files",
+        "layer": "ToolLayer",
+        "source": "skill_files.files_block()（開著的技能有附檔才注入；ADR-0387）",
+        "kind": "per_request",
+        "mock": "Files that come with the active skills / where they are / how to open them",
     },
     CONTINUITY: {
         "name": "Continuity",

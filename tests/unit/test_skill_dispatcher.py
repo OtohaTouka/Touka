@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 from src.services.resource_manager import resource_manager
 from src.services.skill_service import SkillService, skill_service
+from src.tools.builtin.schemas import ACTIVATE_SKILL_SCHEMA
 
 _DISPATCHER_MD = ("system-skill-dispatcher", "SKILL.md")
 _SRC_ROOT = Path(__file__).resolve().parents[2] / "ToukaProxy" / "src"
@@ -81,6 +82,10 @@ def test_dispatcher_body_has_activate_guidance(svc, tmp_path):
     svc.sync_skill_dispatcher()
     md = _read_dispatcher(skills_dir)
     assert "activate_skill" in md
+    # 同一輪就拿到說明（ADR-0387）：說「下一輪才生效」會讓靈魂停下來等
+    assert "下一輪" not in md
+    assert "這一輪就照著做" in md
+    assert "下一輪" not in ACTIVATE_SKILL_SCHEMA["function"]["description"]
 
 
 def test_dispatcher_version_is_content_hash(svc, tmp_path):

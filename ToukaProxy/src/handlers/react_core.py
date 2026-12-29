@@ -58,6 +58,7 @@ from src.services.models.model_rules import rules_for
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import forget_shown_rules
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, rhythm_service
+from src.services.skill_files import forget_given_skills
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.telemetry import (
     accumulate_token_usage,
@@ -511,6 +512,7 @@ async def _compact(
     room.compacted(dropped_results=cut.dropped_results, freed=done[1])
     space.sent_images.forget_first(cut.dropped_images)
     forget_shown_rules(context)  # 規則接在被換掉的結果後面：用到時再帶
+    forget_given_skills(context)  # 用結果給的技能說明也換掉了：再開一次會再給
     yield sse_line(turn_notice_event(NOTICE_CONTEXT_COMPACTED, CONTEXT_COMPACTED_TEXT,
                                      before_k=round(before / 1000),
                                      after_k=round(room.guess / 1000)))
