@@ -2,7 +2,8 @@
 
 每個 purge_* 先過安全閘 `assert_resettable` → 建 DebugAgent 身分 → 委派 owning module 的
 scoped 刪除（DB 刪除留在 owning module 以遵守 SQLITE3_IMPORT_BAN；檔案樹經 resource_manager，
-受 is_protected_path 保護）。remaining_* 供 orchestrator（Phase 3）做完整性自檢（漏清＝false-clean）。
+受 is_protected_path 保護，只有人勾了才清的舊對話庫走 soul_io 的專用通道）。remaining_* 供
+orchestrator（Phase 3）做完整性自檢（漏清＝false-clean）。
 """
 from __future__ import annotations
 
@@ -356,7 +357,8 @@ def _remove_old_conversations(identity: AgentIdentity) -> int:
 async def purge_old_conversations(candidate: str, guard: GuardFn = assert_resettable) -> int:
     """整個資料夾刪掉，匯入用的檔也刪（留著下次同步又匯回來）；刪不掉就丟，不當成清過了.
 
-    在記憶工作者上跑：靈魂的搜尋、手動同步都排在那裡；取消也等刪完才放手。
+    在記憶工作者上跑，和靈魂的搜尋、手動同步輪流；往上滑、自動想起、切分、換家不排在那裡，Windows
+    上剛好撞到就刪不掉，算沒清完。取消也等刪完才放手。
     """
     return await run_memory_job_to_end(_remove_old_conversations, _identity(candidate, guard))
 

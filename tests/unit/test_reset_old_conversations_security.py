@@ -299,6 +299,19 @@ async def test_a_reset_without_a_choice_never_includes_it() -> None:
     assert "legacy" in {name for name, _reason in primitives.RETAINED_STORES}
 
 
+async def test_the_debug_agent_reset_keeps_its_old_talks(
+    sandbox: SimpleNamespace, tmp_path: Path
+) -> None:
+    """它的重置沒有這個勾：真的跑一次，一則都不少."""
+    debug = AgentIdentity(agent_id="DebugAgent")
+    keep(tmp_path, "d1", soul=debug)
+    report = (await orchestrator.reset_debug_agent_data()).to_dict()
+    assert (len(sandbox.backups), report["clean"]) == (1, True)
+    assert rows(tmp_path, debug) == [("chat", "d1")]
+    assert about(report) is None
+    assert "legacy" in {one["name"] for one in report["retained"]}
+
+
 # ── 先備份、留紀錄 ──────────────────────────────────────────────────────────────
 
 
