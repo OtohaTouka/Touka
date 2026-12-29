@@ -307,6 +307,23 @@ async def test_his_own_words_are_still_his_after_a_trim(talk):
         ("u1", "he"), ("a1", "you"), ("u2", "he"), ("a2", "you")]
 
 
+async def test_a_changed_reply_only_says_what_it_says_now(talk):
+    """改過的回覆只收現在的字；原本寫的那份剪掉之後還在，往上滑看得到（ADR-0357 修訂）."""
+    talk.say("u1")
+    talk.answer("a1", content="綠色的", replacedContent="藍色的")
+    talk.say("u2", "a2", "u3", "a3")
+    _spread(talk)
+    here = [line.text for line in _read(talk).lines]
+    assert await talk.trim(keep=1)
+    assert "a1" in talk.cut
+    after = [line.text for line in _read(talk).lines]
+    for texts in (here, after):
+        assert "綠色的" in texts
+        assert not any("藍色的" in text for text in texts)
+    kept = {row["id"]: row for row in talk.store.read_whole(talk.trunk(), 1_000_000)}
+    assert kept["a1"]["metadata"]["replacedContent"] == "藍色的"
+
+
 @pytest.mark.parametrize(("mark", "who"), [(1, "you"), (2, "reply")])
 async def test_an_opened_talk_never_says_which_soul_replied(talk, mark, who):
     """主人打開的舊對話（ADR-0277）：剪掉的回覆也標「那時的回覆」，不是「你說的」."""

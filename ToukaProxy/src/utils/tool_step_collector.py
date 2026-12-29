@@ -9,6 +9,7 @@
 - MCP 表單互動不是工具呼叫，不存。
 - 有存檔上限（結果、工具名與參數鍵名、每個參數值、整組參數、每則步驟數），超過的註明截斷；
   步驟滿了丟最舊的已完成步驟、留新的（停下時正在跑的不會不見）；丟掉的步驟數記在節點上。
+  看了以前照片的那一步不丟：沒有先問他，回覆裡要留得住（ADR-0277 修訂；一次回覆最多幾張有上限）。
 - 帶 NaN／Infinity 的事件整個略過（存檔不接受這種值；前端 ``JSON.parse`` 失敗也是整個略過）。
 
 對話紀錄照順序（chat-readability A2）：
@@ -124,6 +125,11 @@ def _duration_ms(value: Any) -> int | float | None:
     if isinstance(value, float) and not math.isfinite(value):
         return None
     return value if value >= 0 else None
+
+
+def _saw_old_photo(step: dict[str, Any]) -> bool:
+    asked = step["args"] if step["tool"] == "memory_tools" else None
+    return isinstance(asked, dict) and asked.get("photo") is True and step["status"] == "success"
 
 
 def _reject_constant(name: str) -> NoReturn:
@@ -275,9 +281,8 @@ class ToolStepCollector:
         """執行過的滿了就丟掉最舊的已完成步驟；全部都在跑或等核准時沒得丟，回 False."""
         if self._executed < MAX_STORED_STEPS:
             return True
-        oldest = next(
-            (s for s in self._steps if not s.get("blocked") and s["status"] in _FINISHED), None
-        )
+        done = (s for s in self._steps if not s.get("blocked") and s["status"] in _FINISHED)
+        oldest = next((s for s in done if not _saw_old_photo(s)), None)
         if oldest is None:
             return False
         self._steps.remove(oldest)

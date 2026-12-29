@@ -2,7 +2,8 @@
 
 舊對話庫只新增。同一段對話在裡面可能有：剪了好幾次的、以前只存文字的、存了但那次沒剪成的、換家時
 整棵樹存過的（含沒走的分支）、內容不同而另存的版本。``trimmed_trunk`` 挑出「剪掉的那條主幹」：
-定不下來時寧可多一則，不可漏（分不出來的見它的說明）。結果只給人看，不可以拿去送給模型。
+定不下來時寧可多一則，不可漏（分不出來的見它的說明）。``read_page`` 的結果只給人看，不可以
+拿去送給模型；挑哪幾則（``read_trims``、``read_trunk``）自動想起與查對話的前後文也用。
 """
 
 from __future__ import annotations
@@ -181,7 +182,7 @@ def _message(row: dict[str, Any]) -> EarlierMessage:
     return EarlierMessage(node=without_notes(node), whole=whole)
 
 
-def _archive_soul(session: dict[str, Any]) -> AgentIdentity | None:
+def soul_of(session: dict[str, Any]) -> AgentIdentity | None:
     """這段對話剪下的存在哪個靈魂的舊對話庫（和剪裁、換家同一個身分）；沒有綁靈魂是 None."""
     home_of = session.get("home_for_agent") if session.get("is_home") else None
     bound = home_of or session.get("agent_id")
@@ -214,7 +215,7 @@ async def read_page(
 
     ``session`` 要先讀好才呼叫：剛好在剪的時候（先存進舊對話庫、再剪對話）最多重複，不會漏。
     """
-    soul = _archive_soul(session)
+    soul = soul_of(session)
     if soul is None:
         return EarlierMessagesResponse(messages=[], more=False)
     trims = await read_trims(session["id"])

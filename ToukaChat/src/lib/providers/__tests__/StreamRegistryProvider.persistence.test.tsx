@@ -40,6 +40,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 import { toast } from 'sonner';
 import { StreamRegistryProvider, useStreamRegistry } from '../StreamRegistryProvider';
+import { useInterjectionStore } from '@/lib/chat/interjectionStore';
 
 const params = (): StartStreamParams => ({
   sessionId: 's1', baseTree: { messages: {}, currentId: null }, userText: 'user', resolvedInput: 'user',
@@ -152,9 +153,8 @@ describe('actual registry user-turn persistence barrier', () => {
     expect(final.messages[userId].timestamp).toBe(sentAt);
     expect(final.messages.hb).toEqual({ ...node, childrenIds: [userId] });
   });
-  it('persistent request sends the whole linear path (backend skips home injection on it)', async () => {
-    // 後端在家對話本身不再插一份家對話（2026-10-29），靠的就是這裡送整條線性路徑；
-    // 改成只送最近幾輪前要先改後端 SoulLayer
+  it('會存檔的對話只送這一則；舊版伺服器認不得（422）就整段再送一次，只有一次（ADR-0386）', async () => {
+    // 後端在家對話本身不再插一份家對話（2026-10-29），靠的是整條線性路徑：伺服器從存檔組，或這裡送整段
     const node = (id: string, role: 'user' | 'assistant', parentId: string | null, child: string | null) =>
       ({ id, role, content: `${id}-text`, parentId, childrenIds: child ? [child] : [] });
     h.sessions[0].messages = { currentId: 'a2', messages: {
@@ -163,12 +163,30 @@ describe('actual registry user-turn persistence barrier', () => {
     } };
     const { result } = renderHook(() => useStreamRegistry(), { wrapper });
     await act(async () => { await result.current.startStream({ ...params(), parentId: 'a2', resolvedInput: 'latest' }); });
-    expect(h.wire.mock.calls[0][0]).toEqual([
+    expect(h.wire.mock.calls[0][0]).toEqual([{ role: 'user', content: 'latest' }]);
+    expect(h.wire.mock.calls[0][1].ui_persistence).toMatchObject({ mode: 'persistent', stored_history: true });
+    const refused = Object.assign(new Error('HTTP Error 422'), { status: 422 });
+    await act(async () => { h.wire.mock.calls[0][4](refused); });
+    expect(h.wire).toHaveBeenCalledTimes(2);
+    expect(result.current.getStream('s1')?.status).not.toBe('error'); // 補送那一次還在跑，不能先說出錯
+    expect(h.wire.mock.calls[1][0]).toEqual([
       { role: 'user', content: 'u1-text' }, { role: 'assistant', content: 'a1-text' },
       { role: 'user', content: 'u2-text' }, { role: 'assistant', content: 'a2-text' },
       { role: 'user', content: 'latest' },
     ]);
-    expect(h.wire.mock.calls[0][1].ui_persistence.mode).toBe('persistent');
+    const { stored_history: asked, ...first } = h.wire.mock.calls[0][1].ui_persistence;
+    expect(asked).toBe(true);
+    expect(h.wire.mock.calls[1][1].ui_persistence).toEqual(first); // 同一輪、同樣的編號與版本
+    await act(async () => { h.wire.mock.calls[1][4](refused); });
+    expect(h.wire).toHaveBeenCalledTimes(2);
+    expect(result.current.getStream('s1')?.status).toBe('error');
+  });
+  it.each([undefined, 400, 401, 409, 413, 429, 500, 503])('只有 422 才補送：%s 不再送一次，這一則標成出錯', async (status) => {
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    await act(async () => { await result.current.startStream(params()); });
+    await act(async () => { h.wire.mock.calls[0][4](Object.assign(new Error('refused'), { status })); });
+    expect(h.wire).toHaveBeenCalledTimes(1);
+    expect(result.current.getStream('s1')?.status).toBe('error');
   });
   it('actual request carries the confirmed revision and fixed user/assistant ids', async () => {
     const { result } = renderHook(() => useStreamRegistry(), { wrapper });
@@ -238,6 +256,56 @@ describe('actual registry user-turn persistence barrier', () => {
     const change: SessionChange = h.complete.mock.calls[0][1];
     expect(change(h.sessions[0]).messages.messages[state.assistantMsgId])
       .toMatchObject({ content: 'part', generationStopped: true });
+  });
+  // 背景跑完的那段沒有人會接手佇列：關掉網頁就沒了，所以記在那一則；正在看的那段由輸入框送出或放回
+  it.each([['s2', ['沒送達的']], ['s1', undefined]])('輸入框開著 %s：存回去的那則帶著 %j', async (composing, expected) => {
+    useInterjectionStore.setState({ composing, bySession: { s1: [
+      { id: 'i1', text: '沒送達的', urgent: false, status: 'queued', step: null, created_at: 1 }] } });
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    await act(async () => { await result.current.startStream(params()); });
+    const state = result.current.getStream('s1')!;
+    const started = { type: 'touka_stream_started', session_id: 's1', stream_id: 'stream',
+      user_parent_id: state.tree.messages[state.assistantMsgId].parentId, assistant_node_id: state.assistantMsgId };
+    await act(async () => {
+      h.wire.mock.calls[0][5](started);
+      await h.wire.mock.calls[0][3]({ ...started, type: 'touka_stream_terminal', generation: 'completed',
+        persistence: { status: 'saved', representation: 'text', revision: 'text' } });
+    });
+    const change: SessionChange = h.complete.mock.calls[0][1];
+    const saved = change(h.sessions[0]).messages.messages[state.assistantMsgId].interjections;
+    expect(saved?.map(({ text }: { text: string }) => text)).toEqual(expected);
+    expect(useInterjectionStore.getState().bySession.s1).toHaveLength(1);
+    useInterjectionStore.setState({ composing: null, bySession: {} });
+  });
+  it('在背景做完兩輪：同一句只記在第一則；送達過、回應晚到才放回佇列的，不改成沒送達', async () => {
+    const item = (id: string) => ({ id, text: id, urgent: false, status: 'queued' as const, step: null, created_at: 1 });
+    useInterjectionStore.setState({ composing: 's2', bySession: {} });
+    const { result } = renderHook(() => useStreamRegistry(), { wrapper });
+    const turn = async (n: number, during: (send: (event: object) => void) => void) => {
+      await act(async () => { await result.current.startStream(params()); });
+      const state = result.current.getStream('s1')!;
+      const [, , , done, , event] = h.wire.mock.calls[n];
+      const started = { type: 'touka_stream_started', session_id: 's1', stream_id: `stream${n}`,
+        user_parent_id: state.tree.messages[state.assistantMsgId].parentId, assistant_node_id: state.assistantMsgId };
+      await act(async () => {
+        event(started);
+        during(event);
+        await done({ ...started, type: 'touka_stream_terminal', generation: 'completed',
+          persistence: { status: 'saved', representation: 'text', revision: 'text' } });
+      });
+      h.sessions = [(h.complete.mock.calls[n][1] as SessionChange)(h.sessions[0])];
+      return h.sessions[0].messages.messages[state.assistantMsgId].interjections
+        ?.map((one: { id: string; status: string }) => [one.id, one.status]);
+    };
+    h.complete.mockResolvedValue({ status: 'saved', representation: 'full', revision: 'full' });
+    const { add } = useInterjectionStore.getState();
+    expect(await turn(0, event => {
+      event({ type: 'interjection_delivered', interjection_id: 'heard', step: 1, urgent: false, text: 'heard' });
+      add('s1', item('heard'));
+      add('s1', item('late'));
+    })).toEqual([['heard', 'delivered'], ['late', 'undelivered']]);
+    expect(await turn(1, () => {})).toBeUndefined();
+    useInterjectionStore.setState({ composing: null, bySession: {} });
   });
   // 後端遇到同一個靈魂的舊名字會留著原字串；本機寫成別的字串，剪裁之後就接不上（trim_graft 比 agent_id）
   it.each([['ToukaSoulAlice', 'Alice', 'ToukaSoulAlice'], ['Bob', 'Alice', 'Alice'], [undefined, 'Alice', 'Alice']])(

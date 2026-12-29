@@ -51,9 +51,11 @@ from src.models.session_persistence import (
     AbsentSessionSnapshot,
     BufferedStreamState,
     FailedResult,
+    MessagePatch,  # noqa: TC001 — SessionModel 的欄位型別，執行時要在
     PresentSessionSnapshot,
     SavedResult,
     SessionChanges,
+    SessionContentError,
     SessionDocument,
     SessionSaveResponse,
     SessionSnapshotResponse,  # noqa: TC001 — FastAPI resolves the return annotation at runtime.
@@ -112,6 +114,7 @@ from src.utils.auth_mode import (  # noqa: TC001
 )
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
+from src.utils.message_patch import apply_patch
 from src.utils.review_grants_db import FOLDER_CHANGED, PROJECT_DELETED, revoke_project
 from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS, scope_for_write
 from src.utils.task_list_events import task_list_view
@@ -296,7 +299,8 @@ class SessionModel(BaseModel):
 
     id: str
     title: str
-    messages: dict[str, Any]
+    messages: dict[str, Any] | None = None
+    message_patch: MessagePatch | None = None  # 和 messages 剛好帶一個（ADR-0387）
     updatedAt: int
     is_home: bool | None = None
     home_for_agent: AgentIdentity | None = None  # Identity SSOT
@@ -314,12 +318,16 @@ class SessionModel(BaseModel):
     @model_validator(mode="after")
     def validate_changes(self) -> SessionModel:
         """將保存專屬型別檢查留在 request validation 邊界，避免原輸入進 error log。"""
+        if (self.messages is None) == (self.message_patch is None):
+            raise SessionContentError
         self.to_changes()
         return self
 
     def to_changes(self) -> SessionChanges:
         """家欄位只由 set_home 改動；auth_level 的 None 表示保留。"""
-        fields = self.model_fields_set - {"id", "revision", "is_home", "home_for_agent"}
+        fields = self.model_fields_set - {
+            "id", "revision", "is_home", "home_for_agent", "message_patch",
+        }
         if self.auth_level is None:
             fields.discard("auth_level")
         return SessionChanges(**{name: getattr(self, name) for name in fields})
@@ -505,6 +513,24 @@ async def set_home_session(
     }
 
 
+async def _patched(session: SessionModel, existing: dict[str, Any] | None) -> SessionModel:
+    """只送有變的：接到剛核對過版本的存檔上，之後和整棵送來的走同一條路（ADR-0387）.
+
+    對不上（還沒有這段對話、接法指到沒有的那則、有一則的格式不對）→ 422，網頁改送整棵。
+    """
+    if session.message_patch is None:
+        return session
+    try:
+        if existing is None:
+            raise SessionContentError
+        tree = await asyncio.to_thread(
+            apply_patch, existing["messages"], session.message_patch
+        )
+    except ValueError:
+        raise ToukaException(ErrorCode.VALIDATION_ERROR) from None
+    return session.model_copy(update={"messages": tree})
+
+
 @persistence_router.post("/{session_id}")
 async def save_session(
     session_id: str,
@@ -546,6 +572,7 @@ async def save_session(
                 error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id,
             ),
         )
+    session = await _patched(session, existing)
     # 指派防護只對「真 agent」執行（_is_registered_agent）：裸模型 id 是顯示標籤，
     # 一律放行——否則 normal 使用者的模型對話永遠 403（owner attribution 白做）。
     new_agent_id = session.agent_id.agent_id if session.agent_id else None

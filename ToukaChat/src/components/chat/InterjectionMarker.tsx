@@ -10,7 +10,7 @@ interface InterjectionMarkerProps {
   interruptions?: RoundInterruption[];
 }
 
-/** ADR-0249：工具時間軸上標出「你的補充在第 N 步送達」與「這一輪被你打斷」，照步數排。 */
+/** ADR-0249：工具時間軸上標出「你的補充在第 N 步送達」與「這一輪被你打斷」，照步數排；沒來得及交給靈魂的排最後。 */
 export function InterjectionMarker({ interjections, interruptions = [] }: InterjectionMarkerProps) {
   const { t } = useTranslation();
   const rows = [
@@ -24,6 +24,8 @@ export function InterjectionMarker({ interjections, interruptions = [] }: Interj
         key: i.id, step: i.step as number, order: 1, text: i.text,
         label: t("chat.interjection.delivered_at_step", { step: i.step }),
       })),
+    ...interjections.filter(i => i.status === "undelivered")
+      .map(i => ({ key: i.id, step: Infinity, order: 2, text: i.text, label: t("chat.interjection.too_late") })),
   ].sort((a, b) => a.step - b.step || a.order - b.order);
   if (rows.length === 0) return null;
   return (
