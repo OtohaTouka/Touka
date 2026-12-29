@@ -10,7 +10,11 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.identity import AgentIdentity
 from src.services.identity_router import get_verified_identity
-from src.services.skill_catalog_service import SkillCatalogEntry, SkillCatalogService
+from src.services.skill_catalog_service import (
+    CatalogFile,
+    SkillCatalogEntry,
+    SkillCatalogService,
+)
 
 from tests.support.skill_catalogs import empty_config_catalogs, put_catalogs
 
@@ -183,7 +187,9 @@ def test_entry_rejects_missing_required_field():
 _OUTSIDE_THE_PIN = [
     {"repo": "owner"}, {"repo": "owner/name/main"}, {"repo": "../name"}, {"repo": "owner/.."},
     {"repo": "owner/name?x"}, {"repo": "https://example.com/owner"}, {"repo": ""},
-    {"base_path": ".."}, {"base_path": "../../../other/name/main"}, {"base_path": "skills/./x"},
+    {"repo": "owner/."},
+    {"base_path": ".."}, {"base_path": "../../../other/name/main"}, {"base_path": "a/%2e%2e/b"},
+    *({"files": [{"path": path, "sha256": "a" * 64}]} for path in ("../x/SKILL.md", "%2e%2e/x")),
 ]
 
 
@@ -196,10 +202,18 @@ def test_entry_rejects_an_address_outside_the_pinned_commit(changes):
 
 @pytest.mark.parametrize("changes", [
     {"base_path": ""}, {"base_path": "skills/.curated/x"}, {"base_path": "a..b"},
+    {"base_path": "."}, {"base_path": "./skills/x"}, {"base_path": "skills/x/."},
+    {"files": [{"path": "./assets/a..b", "sha256": "a" * 64}]},
     {"repo": "Owner-1/name_2.x"}, {"repo": "owner/.github"},
 ], ids=str)
 def test_entry_accepts_ordinary_addresses(changes):
     assert SkillCatalogEntry.model_validate({**_VALID_ENTRY, **changes})
+
+
+@pytest.mark.parametrize("path", ["", ".", "./", "/"])
+def test_entry_rejects_a_path_that_names_no_file(path):
+    with pytest.raises(ValidationError):
+        CatalogFile.model_validate({"path": path, "sha256": "a" * 64})
 
 
 def test_entry_rejects_bad_sha256():

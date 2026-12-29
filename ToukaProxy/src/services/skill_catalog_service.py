@@ -30,11 +30,27 @@ COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _stays_put(v: str) -> str:
+    """不能往上走（也不收 ``%``：對方可能會解開）：下載到的要和畫面、記錄寫的同一個版本。"""
+    if "%" in v or ".." in v.split("/"):
+        msg = "must not contain '..' segments or '%'"
+        raise ValueError(msg)
+    return v
+
+
 class CatalogFile(BaseModel):
     """策展真技能的單一檔案：相對路徑 ＋ 釘 sha256（安裝時逐檔內容驗證）。"""
 
     path: str
     sha256: str
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, v: str) -> str:
+        if set(v.split("/")) <= {"", "."}:
+            msg = "must name a file"
+            raise ValueError(msg)
+        return _stays_put(v)
 
     @field_validator("sha256")
     @classmethod
@@ -59,14 +75,18 @@ class SkillCatalogEntry(BaseModel):
     author: str = "Community"
     license: str = "Unknown"
 
-    @field_validator("repo", "base_path")
+    @field_validator("repo")
     @classmethod
-    def _check_no_way_up(cls, v: str) -> str:
-        """不能往上走：不然下載到的 repo 或分支，會和畫面、記錄寫的不同。"""
+    def _check_repo(cls, v: str) -> str:
         if {".", ".."} & set(v.split("/")):
-            msg = "must not contain '.' or '..' segments"
+            msg = "must be owner/name"
             raise ValueError(msg)
         return v
+
+    @field_validator("base_path")
+    @classmethod
+    def _check_base_path(cls, v: str) -> str:
+        return _stays_put(v)
 
 
 def _check_shape(document: dict[str, Any]) -> None:

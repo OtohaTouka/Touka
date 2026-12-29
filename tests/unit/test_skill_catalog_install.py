@@ -227,7 +227,9 @@ async def test_a_broken_template_installs_nothing(catalog_files):
 
 
 @pytest.mark.parametrize("name", ["GPL-3.0", "Unknown", "", "mit", "MIT OR GPL-3.0", None])
-async def test_a_license_that_is_not_allowed_is_refused_before_downloading(catalog_files, name):
+async def test_a_license_that_is_not_allowed_is_refused_before_downloading(
+    catalog_files, caplog, name,
+):
     entry = _real_entry("cat-license", license=name)
     if name is None:
         del entry["license"]
@@ -237,6 +239,7 @@ async def test_a_license_that_is_not_allowed_is_refused_before_downloading(catal
         await skill_service.install_skill_from_catalog("cat-license")
     assert exc.value.code == ErrorCode.VALIDATION_ERROR
     assert exc.value.detail["reason"] == "license"
+    assert "Refused to install 'cat-license': license" in caplog.text
     client.get.assert_not_awaited()
     assert skill_service.get_skill("cat-license") is None
 
@@ -345,8 +348,16 @@ _BAD_ENTRIES = {
     "files without sha256": ({"files": ["SKILL.md"]}, "files[0]", False),
     "sha256 too short": ({"files": [{"path": "x", "sha256": "0"}]}, "files[0].sha256", False),
     "file leaves the skill": (
-        {"files": [{"path": "../pkg/SKILL.md", "sha256": _SKILL_MD_SHA}]}, "../pkg/SKILL.md", True,
+        {"files": [{"path": "../pkg/SKILL.md", "sha256": _SKILL_MD_SHA}]}, "files[0].path", False,
     ),
+    "absolute file": (
+        {"files": [{"path": "/pkg/SKILL.md", "sha256": _SKILL_MD_SHA}]}, "outside the skill", True,
+    ),
+    "no file name": ({"files": [{"path": "", "sha256": _SKILL_MD_SHA}]}, "files[0].path", False),
+    "changed content": (
+        {"files": [{"path": "SKILL.md", "sha256": "0" * 64}]}, "has a different sha256", True,
+    ),
+    "no SKILL.md": ({"files": [{"path": "x", "sha256": _SKILL_MD_SHA}]}, "no SKILL.md", True),
     "no name": ({"files": [{"path": "SKILL.md", "sha256": _digest(_NO_NAME)}]}, "SKILL.md", True),
 }
 
@@ -369,7 +380,9 @@ async def test_a_refused_entry_says_why_in_the_log(catalog_files, caplog, case):
     assert _leftovers() == []
 
 
-@pytest.mark.parametrize("base_path, folder", [("", ""), ("skills/x", "/skills/x")])
+@pytest.mark.parametrize(
+    "base_path, folder", [("", ""), (".", "/."), ("skills/x", "/skills/x")],
+)
 async def test_the_download_address_has_no_empty_part(catalog_files, base_path, folder):
     """技能放在 repo 最上層時 ``base_path`` 是空的，網址不能變成雙斜線。"""
     catalog_files([_real_entry("cat-url", {"SKILL.md": _SKILL_MD}, base_path=base_path)])
