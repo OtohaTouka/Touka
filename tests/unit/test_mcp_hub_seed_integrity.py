@@ -186,7 +186,7 @@ def test_figma_recipe_carries_stdio_flag():
 def test_every_seed_entry_pins_its_package_version():
     """釘版棘輪（ADR-0191）：種子每一條的套件名位都必須釘定版本。
 
-    把禁令 55「只裝人工已審、pinned 來源」的精神延伸到 hub 的 npm/pypi
+    把禁令 55「只裝維護者核准、pinned 來源」的精神延伸到 hub 的 npm/pypi
     條目——未釘版＝安裝當下抓上游最新版，等同把供應鏈信任交給「未來某個尚未存在
     的版本」。``@latest``／``@next`` 這類浮動標記亦視為未釘版（版本段須數字起頭）。
     """

@@ -15,3 +15,4 @@
     *   **兩級都要守的防線**：版本來自官方公告，不能只看套件自己的說明；只放行那一個套件，和它必須跟著升的依賴（冷卻期對依賴一樣有效，要逐一列出）；不執行安裝腳本；跑全部測試；PR 寫明例外原因。
     *   **放行的寫法**：npm 只在更新 lock 的那條命令帶 `--min-release-age-exclude=<套件>`，不寫進 `.npmrc`（CI 與 Docker 用 `npm ci` 照 lock 裝，不需要留例外；它的依賴仍照冷卻期）。Python 寫在 root `pyproject.toml` 的 `[tool.uv.exclude-newer-package]`，值填修補版所有檔案都上架之後的時間，取下一個整點（uv 只放行在這個時間之前上架的版本，填剛好的上架時間可能選不到；不用 `false`，那等於這個套件完全不受冷卻期管），同時列進上述測試的例外清單；這個時間加冷卻期就要拿掉。
     *   **每日檢查**：`.github/workflows/dep-audit.yml` 每天跑 Guard #22、#23，掃 `main` 和 `dev`，有問題開 issue 指派給維護者，到期的 Python 例外也會列出來。掃描 job 只能讀；回報 job 才能寫 issue，只跑 `main` 上只用標準函式庫的 `scripts/dep_audit_report.py`，掃描結果一律當不可信的資料。**沒收到 issue 不等於安全**：弱點資料庫還沒收錄就查不到，排程可能被 GitHub 丟掉，回報步驟自己也可能失敗。
+    *   靈魂在專案裡自己裝的 Python、npm 套件，映像給同一個 3 天的預設值（uv、npm，以及 26.1 以上的 pip）；專案自己的設定優先。這是預設，不是鎖。（ADR-0388）
