@@ -586,7 +586,8 @@ class TestWhoMayRead:
         try:
             assert await beside.read(A, row) is None
             assert await beside.around(A, row, 1) is None
-            assert await beside.find(A, "看完了", None, (None, None), "all", ()) is None
+            nothing = await beside.find(A, "看完了", None, (None, None), "all", (), ())
+            assert nothing == ((), None)
         finally:
             resource_manager.remove_file(async_db.get_restore_pending_path())
 
@@ -1362,6 +1363,7 @@ class TestFindingIt:
             saved.append(len(looked))
             return real(*one)
 
+        assert 0 < turn_records_db._BATCH <= 200  # 正式的一批：太大就等於一個查詢開到底
         monkeypatch.setattr(turn_records_db, "_BATCH", batch)
         monkeypatch.setattr(
             conversation_beside, "own_words", lambda step: looked.append(1) or own(step)
@@ -1386,7 +1388,7 @@ class TestFindingIt:
         clock = itertools.count()
         monkeypatch.setattr(conversation_beside, "get_monotonic_ms", lambda: next(clock))
         monkeypatch.setattr(conversation_beside, "SEARCH_MS", 7)  # 看 6 筆，再打開 1 段
-        shown = await search(query="部署", source="ui")
+        shown = await search(query="部署", source="ui", page_size=1)  # 列在上面的不必打開
         success(shown, 6)
         assert len(opened) == 1 and 'date_end="2026-05-13"' in shown
 
@@ -1400,6 +1402,29 @@ class TestFindingIt:
             shown = await search(query=words)
             success(shown, 0)
             assert "拆開來找這次沒有做成，不代表沒有" in shown and "message_ref" not in shown
+
+    async def test_a_talk_that_cannot_be_read_does_not_hide_the_others(
+        self, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """壞掉的那一段用過的工具裡也有那串字：別段的照列，寫明沒有全部找成，也不反覆去打開它."""
+        file = {"type": "text", "name": "a.txt", "text": "walrus"}
+        await conversation_db.ui("ok", "", messages=_tree(_node("u1", None, "看", attachment=file)))
+        await conversation_db.ui("bad", "", messages=_tree(_node("a1", "gone", "壞")))
+        for n in range(3):
+            await _record(f"a{n}", "step", "read", session="bad", args={}, result="walrus")
+        opened, real = [], conversation_beside.open_talk
+        monkeypatch.setattr(
+            conversation_beside, "open_talk", lambda row: opened.append(row["id"]) or real(row)
+        )
+        shown = await search(query="walrus")
+        assert "（附件：a.txt）" in _further(shown) and shown.count("message_ref=") == 1
+        assert "這次沒有全部找成，不代表沒有" in shown and opened == ["bad"]
+        # 別段都沒有時也一樣：不能說成沒有，也不再拆開找
+        await conversation_db.execute("DELETE FROM user_sessions WHERE id = 'ok'")
+        shown = await search(query="walrus")
+        assert "不代表沒有" in shown and "message_ref=" not in shown
+        # 那一段自己的文字就有的：總數算不出來，整次照舊回錯誤
+        denied(await search(query="壞"), "internal_error")
 
     async def test_what_a_page_says_cannot_look_like_another_row(
         self, conversation_db: ConversationDB
@@ -1430,6 +1455,79 @@ class TestFindingIt:
             shown = await search(query=words)
             success(shown, 1)
             assert shown.count("message_ref=") == 1 and "這串字在下面" not in shown, words
+
+    @pytest.mark.parametrize("elsewhere", [False, True])
+    @pytest.mark.parametrize("what", ["interjection", "version", "step", "record"])
+    async def test_what_the_page_shows_does_not_use_up_the_places(
+        self, conversation_db: ConversationDB, what: str, elsewhere: bool
+    ) -> None:
+        """存了兩份、已經列在上面的有六則：更早、只有附件或步驟裡才有那串字的那一則照樣列出來."""
+        given = what in {"interjection", "version"}
+        step = {"id": "c", "tool": "read", "status": "success", "result": "walrus"}
+        file = {"type": "text", "name": "plan.txt", "text": "walrus"}
+        early = _node("a0", None, "好", **({"attachment": file} if given else {}))
+        if what == "step":
+            early["steps"] = [step]
+        extra: dict[str, Any] = {"steps": [step]} if what == "step" else {}
+        if what == "interjection":
+            said = {"id": "i", "step": 1, "status": "delivered", "text": "walrus"}
+            extra = {"interjections": [said]}
+        if elsewhere:
+            await conversation_db.ui("other", "", messages=_tree(early))
+        nodes, was = [_node("a9", None, "開頭") if elsewhere else early], []
+        for n in range(1, 7):
+            up = nodes[0 if what == "version" else -1]["id"]
+            text = f"第 {n} 版 walrus" if what == "version" else "後來改過的"
+            nodes.append(_node(f"a{n}", up, text, **extra) | {"timestamp": DAY + n})
+            old = text if given else f"第 {n} 則 walrus"
+            was.append(_export_node({**nodes[-1], "content": old}))
+        now = _node("u9", nodes[0]["id"] if what == "version" else "a6", "現在")
+        _archive(A, [{"id": "chat", "title": "標題", "messages": was, "agent_id": A.agent_id,
+                      "exported_at": DAY}], "moved.json")  # fmt: skip
+        await conversation_db.ui("chat", "", messages=_tree(*nodes, now))
+        for n, one in enumerate(nodes if what == "record" else []):
+            place, given_at = ("other", early) if elsewhere and not n else ("chat", one)
+            await _record(given_at["id"], "step", "read", session=place, args={},
+                          result="walrus", at=DAY + n)  # fmt: skip
+        shown = await search(query="walrus")
+        success(shown, 6)
+        rest = _further(shown)
+        assert f"message_ref={_ref(early, 'other' if elsewhere else 'chat')}" in rest
+        assert rest.count("message_ref=") == 1
+        assert ("（附件：plan.txt）" if given else "（工具：read）") in rest
+
+    @pytest.mark.parametrize("listed", [False, True])
+    async def test_saved_again_and_again_does_not_use_up_the_places(
+        self, conversation_db: ConversationDB, listed: bool
+    ) -> None:
+        """舊對話庫裡同一則改過幾次就有幾份：不能把更早、另一則的附件擠掉."""
+        file = {"type": "text", "name": "plan.txt", "text": "walrus"}
+        early, late = _node("u1", None, "看", attachment=file), _node("u2", "u1", "再看")
+        await _keep(conversation_db, early, archived=True)
+        for n in range(6):
+            again = {**late, "id": f"m{n}"} if listed else late
+            if listed:
+                await _keep(conversation_db, {**again, "content": f"walrus {n}"}, archived=True)
+            kept = {**again, "content": f"改過 {n}", "attachment": file, "timestamp": DAY + 9}
+            await _keep(conversation_db, kept, archived=True)
+        shown = await search(query="walrus", source="legacy")
+        success(shown, 6 if listed else 0)
+        rest = _further(shown)
+        assert f"message_ref={_ref(early)}" in rest
+        assert rest.count("message_ref=") == (1 if listed else 2)
+
+    async def test_an_older_version_is_found_behind_many_newer_steps(
+        self, conversation_db: ConversationDB
+    ) -> None:
+        """只看助理說的：五則比較新的步驟找滿了，更早、重新回答過之前的那一句照樣列出來."""
+        step = {"id": "c", "tool": "read", "status": "success", "result": "walrus"}
+        nodes = [_node("u0", None, "問"), _node("a0", "u0", "舊的 walrus")]
+        for n in range(1, 7):
+            up = "u0" if n == 1 else f"a{n - 1}"
+            nodes.append(_node(f"a{n}", up, "好", steps=[step]) | {"timestamp": DAY + n})
+        await conversation_db.ui("chat", "", messages=_tree(*nodes))
+        shown = _further(await search(query="walrus", role="assistant"))
+        assert shown.count("（工具：read）") == 5 and "舊的 walrus" in shown
 
     async def test_a_file_in_both_places_is_listed_once(
         self, conversation_db: ConversationDB
@@ -1577,7 +1675,7 @@ async def test_bytes_that_are_not_text_only_break_themselves(
     broken = "UPDATE messages SET metadata = CAST(replace(CAST(metadata AS BLOB), "
     await _change_old_row(path, f"{broken}CAST('第一行' AS BLOB), x'ff') AS TEXT)")
     shown = await search(query="budget 47000")
-    assert "沒有找成" not in shown and "（工具：read）" in shown and "（附件：log.txt）" in shown
+    assert "不代表沒有" not in shown and "（工具：read）" in shown and "（附件：log.txt）" in shown
 
 
 async def test_a_broken_note_on_an_old_row_does_not_break_the_search(
@@ -1587,7 +1685,7 @@ async def test_a_broken_note_on_an_old_row_does_not_break_the_search(
     conversation_db.legacy("櫻花 2", mid="m2")
     await _change_old_row(path, "UPDATE messages SET metadata = 'not json 山貓' WHERE id = 'm1'")
     success(await search(query="櫻花"), 2)
-    assert "沒有找成" not in await search(query="山貓")
+    assert "不代表沒有" not in await search(query="山貓")
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,6 @@ if TYPE_CHECKING:
         Beside,
         ConversationPage,
         ConversationRow,
-        Further,
         Section,
     )
     from memory_server.models.source_ref import SourceRef, SourceStatus
@@ -82,8 +81,12 @@ class IConversationBeside(Protocol):
         dates: tuple[int | None, int | None],
         source: str,
         near: Sequence[Beside],
-    ) -> Further | None:
-        """附件、插話、工具結果裡有整句的；``near`` 是對話那邊已經找到的."""
+        listed: Sequence[ConversationRow],
+    ) -> tuple[tuple[Beside, ...], int | None]:
+        """附件、插話、工具結果裡有整句的；``near``：對話那邊找到的，``listed``：這一頁列了的，不算.
+
+        後一個：0 是找完了，時間（毫秒）是只找到那以後的，None 是有地方沒找成。
+        """
         ...
 
 

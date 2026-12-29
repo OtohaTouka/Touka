@@ -15,7 +15,7 @@ import sqlite3
 import uuid
 import weakref
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -869,10 +869,10 @@ class SessionService:
                     rows += found
                     beside += near
                 page = await asyncio.to_thread(
-                    conversation_page, rows, beside, *asked, oldest_first, limit, offset
+                    conversation_page, rows, *asked, oldest_first, limit, offset
                 )
                 await db.commit()
-                return page
+                return replace(page, beside=tuple(beside))
         except ConversationSearchError:
             raise
         except ToukaException as exc:

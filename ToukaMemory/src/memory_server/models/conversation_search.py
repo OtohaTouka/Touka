@@ -69,14 +69,6 @@ class Beside:
 
 
 @dataclass(frozen=True)
-class Further:
-    """在附件、插話、工具結果裡找到的；``until``：沒找完，只找到這個時間（毫秒）以後的."""
-
-    hits: tuple[Beside, ...] = ()
-    until: int | None = None
-
-
-@dataclass(frozen=True)
 class ConversationPage:
     """總數在切頁前計算；未知時間數只計符合角色及文字的訊息。
 

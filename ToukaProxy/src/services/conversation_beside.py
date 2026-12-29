@@ -15,7 +15,6 @@ from memory_server.models.conversation_search import (
     BRANCHES_SUFFIX,
     Beside,
     ConversationRow,
-    Further,
     base_message_id,
     base_session_id,
 )
@@ -61,15 +60,16 @@ _KINDS: Final = {False: ("file",), True: ("step", "report")}
 class _Limit:
     """每一筆比內容之前先問：日期在不在、時間到了沒；``until``：沒找的裡面最晚的時間，找完是 0."""
 
-    def __init__(self, most_ms: int, dates: tuple[int | None, int | None]) -> None:
-        self._stop_at, self.dates, self.until = get_monotonic_ms() + most_ms, dates, 0
+    def __init__(self, dates: tuple[int | None, int | None], above: set[tuple[str, str]]) -> None:
+        self.dates, self.above = dates, above
+        self.stop_at, self.until, self.failed = 0, 0, False
 
     def __call__(self, timestamp: Any) -> bool:
         at = to_epoch_ms(timestamp)
         if not in_dates(at, *self.dates):
             return False
         # 沒有時間的（匯入時都會補，只有很舊的幾列）說不出「找到哪天」，一律找
-        if at is None or get_monotonic_ms() <= self._stop_at:
+        if at is None or get_monotonic_ms() <= self.stop_at:
             return True
         self.until = max(self.until, at)
         return False
@@ -127,24 +127,31 @@ class ConversationBeside:
         dates: tuple[int | None, int | None],
         source: str,
         near: Sequence[Beside],
-    ) -> Further | None:
-        """``near``（對話裡找到的）加上舊對話庫的附註與完整紀錄，各取最近的幾則."""
+        listed: Sequence[ConversationRow],
+    ) -> tuple[tuple[Beside, ...], int | None]:
+        """``near``（對話裡找到的）加上舊對話庫的附註與完整紀錄，各取最近的幾則；``listed`` 不算."""
         try:
-            needle, found, until = ascii_lower(query), [*near], 0
+            above = {row.base_key for row in listed}
+            needle, found, limit = ascii_lower(query), [*near], _Limit(dates, above)
+            # 已經列在上面的，會占掉同一段裡更早那幾則的位子：那幾段略過它們再看一次
+            for session_id in {one.row.base_key[0] for one in near if one.row.base_key in above}:
+                async with get_async_db() as db:
+                    talk = await _talk(db, identity, session_id)
+                held = talk.held(*dates) if talk else ()
+                found += await asyncio.to_thread(look_through, held, needle, role, above)
             if source != "ui":
-                limit, archived = _Limit(ARCHIVE_MS, dates), _store(identity).search_metadata
+                archived, patterns = _store(identity).search_metadata, like_patterns(query)
+                limit.stop_at = get_monotonic_ms() + ARCHIVE_MS
                 found += await asyncio.to_thread(  # 連線在同一個執行緒開與關
-                    lambda: look_through(archived(limit, *like_patterns(query)), needle, role)
+                    lambda: look_through(archived(limit, *patterns), needle, role, above)
                 )
-                until = limit.until
             if source != "legacy":
-                limit = _Limit(SEARCH_MS, dates)
+                limit.stop_at = get_monotonic_ms() + SEARCH_MS
                 found += await _in_records(identity, needle, role, limit)
-                until = max(until, limit.until)
-            return Further(newest(found), until or None)
+            return newest(found, above), None if limit.failed else limit.until
         except Exception as exc:
             logger.warning("Could not search beside past messages: %s", type(exc).__name__)
-            return None
+            return (), None
 
 
 async def _in_records(
@@ -161,13 +168,17 @@ async def _in_records(
             "holds", 2, lambda size, body: needle in own_words(unpack(body, size) or {})
         )
         for tool in WANTED[role]:
-            tried, enough = set(), len(found) + MOST
+            tried, enough = {*limit.above}, len(found) + MOST
             async for one in newest_records(db, _KINDS[tool], [*titles]):
                 key, at = (one["session_id"], one["node_id"]), one["created_at_ms"]
                 if key in tried or not limit(at):  # 打開一段很長的對話也要時間
                     continue
                 tried.add(key)
-                row = await _row(db, identity, opened, one, titles[key[0]])
+                try:
+                    row = await _row(db, identity, opened, one, titles[key[0]])
+                except Exception as exc:  # 那一段對話打不開：別段的照列，寫明沒有全部找成
+                    logger.warning("Could not open a past conversation: %s", type(exc).__name__)
+                    limit.failed, row = True, None
                 # 文字會列在上面的不必再列；它自己的時間不在那幾天，就不會列在上面
                 if row and not (in_dates(row.timestamp_ms, *limit.dates) and says(row, needle)):
                     hit = await asyncio.to_thread(recorded, one, {})
@@ -190,9 +201,9 @@ async def _row(
     """
     session_id, name = record["session_id"], record["node_id"]
     if session_id not in opened:
-        talk = await _talk(db, identity, session_id)
-        rows = (*talk.line, *talk.others) if talk else ()
-        opened[session_id] = {row.message_id: row for row in rows}
+        opened[session_id] = {}  # 打不開的只試一次
+        if talk := await _talk(db, identity, session_id):
+            opened[session_id] |= {row.message_id: row for row in (*talk.line, *talk.others)}
     if name in opened[session_id]:
         return opened[session_id][name]
     kept = await asyncio.to_thread(_store(identity).get_message, name)

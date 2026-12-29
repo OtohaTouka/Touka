@@ -3373,19 +3373,11 @@
         "reads": [],
         "dynamic": []
       },
-      "_format_close": {
-        "parameters": [
-          "close"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "_format_beside": {
         "parameters": [
-          "further",
-          "query",
-          "listed"
+          "hits",
+          "until",
+          "query"
         ],
         "kwargs": null,
         "reads": [],

@@ -755,10 +755,10 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | `ToukaProxy/src/services/resource_manager.py`、`src/main.py` | 啟動時 `bind_ui_conversation_reader(session_service)`；查詢只委派，未綁回 internal_error，沿 delegates 豁免，不另加權限修復類別（ADR-0277）。 |
 | `ToukaProxy/src/utils/async_db.py` 的 `SessionService.searchable`、`query_ui_conversations` | `searchable` 是唯一判斷「這個靈魂現在查得到哪幾段對話」的地方，查、讀一則、前後文、另外找到的與完整紀錄都走它，不要另寫一套；普通讀取交易先驗全部家候選再讀內容；`_canonical_session_agent`／`agent_service.identify_agent` 是兩側正式 ID 來源，`session_scope.require_conversation_actor`／`is_searchable_session` 與 `require_scope` 判身分、marker、退休 ID 及綁定（ADR-0277）。 |
 | `ToukaProxy/src/utils/async_db.py` 的 `get_restore_pending_path`／`SessionService` 還原方法 | 持久標記名稱與資料根位置的唯一來源；`mark_restore_pending` 經 ResourceManager 原子寫入，`invalidate_restored_sessions` 降全部列成功後刪標記。UI 搜尋讀列前檢查；startup migration 後經 `recover_pending_restore` 補降，失敗保留標記並記固定碼（ADR-0277）。 |
-| `ToukaProxy/src/services/ui_conversation_reader.py` | 純樹驗證、目前祖先鏈與沒走的分支（`open_talk`）、文字投影、一段對話裡找字（`look_in`，含沒走的分支）、挑對話的樣式（`like_patterns`）、內容／角色／時間（`in_dates`）篩選與分頁；不持連線（ADR-0277）。 |
-| `ToukaProxy/src/services/conversation_beside.py` | 讀一則旁邊的內容（`read`）、同一條線上的前後幾則（`around`）、另外找附件與工具結果裡的字（`find`，時限 `SEARCH_MS`、`ARCHIVE_MS`）；先用 `searchable` 或靈魂自己的舊對話庫找到那一則才讀完整紀錄，找到的字屬於哪一則也這樣核對；沒做成回 None，呈現那邊寫明（ADR-0277、0382 決定 16）。 |
-| `ToukaProxy/src/utils/conversation_sections.py` | 純函式：附件、插話、步驟、思考的先後與標題，哪一種怎麼遮金鑰，沒送達的插話、圖片、少了的步驟寫什麼；找的時候比哪些字（`own_words`）、那一則的文字算不算列過（`says`）、遮過還在才算（`still_there`）、每一邊最多幾則（`MOST`）（ADR-0277）。 |
-| `ToukaMemory/src/memory_server/models/conversation_search.py`、`tools/legacy_vault.py` | 前者定義 row/page、固定錯誤、共用排序鍵、指一則訊息用的編號（`conversation_ref`）、旁邊的一份（`Section`）與另外找到的（`Beside`、`Further`），後者選來源、合併後切頁、另外找到的怎麼寫、整句沒有時拆開找、讀一則全文的分段（`FULL_TEXT_PART_CHARS`）、目錄與系統標題、包歷史界線；LegacyStore 先正規化異常時間再計數／切頁（ADR-0277）。 |
+| `ToukaProxy/src/services/ui_conversation_reader.py` | 純樹驗證、目前祖先鏈與沒走的分支（`open_talk`）、文字投影、一段對話裡找字（`look_in`，含沒走的分支；`Talk.held` 給每一則和它帶著的）、挑對話的樣式（`like_patterns`）、內容／角色／時間（`in_dates`）篩選與分頁；不持連線（ADR-0277）。 |
+| `ToukaProxy/src/services/conversation_beside.py` | 讀一則旁邊的內容（`read`）、同一條線上的前後幾則（`around`）、另外找附件與工具結果裡的字（`find`，時限 `SEARCH_MS`、`ARCHIVE_MS`）；先用 `searchable` 或靈魂自己的舊對話庫找到那一則才讀完整紀錄，找到的字屬於哪一則也這樣核對；沒做成（`find` 是有地方沒找成）回 None，呈現那邊寫明（ADR-0277、0382 決定 16）。 |
+| `ToukaProxy/src/utils/conversation_sections.py` | 純函式：附件、插話、步驟、思考的先後與標題，哪一種怎麼遮金鑰，沒送達的插話、圖片、少了的步驟寫什麼；找的時候比哪些字（`own_words`）、那一則的文字算不算列過（`says`）、遮過還在才算（`still_there`）、每一邊最多幾則（`MOST`）、已經列過的不佔位子（`newest`）（ADR-0277）。 |
+| `ToukaMemory/src/memory_server/models/conversation_search.py`、`tools/legacy_vault.py` | 前者定義 row/page、固定錯誤、共用排序鍵、指一則訊息用的編號（`conversation_ref`）、旁邊的一份（`Section`）與另外找到的（`Beside`），後者選來源、合併後切頁、另外找到的怎麼寫、整句沒有時拆開找、讀一則全文的分段（`FULL_TEXT_PART_CHARS`）、目錄與系統標題、包歷史界線；LegacyStore 先正規化異常時間再計數／切頁（ADR-0277）。 |
 
 `session_scope_version` 舊列預設 0、公開投影不回傳、UPDATE 不提升（主人自己打開的記成 2，只影響查對話與自動想起）；聊天搜尋須同時驗精確靈魂歸屬，不能把 marker 當授權或逐則作者證明（ADR-0277）。所有 writer 一起升級；舊共享頻道不搬移、不續寫。
 

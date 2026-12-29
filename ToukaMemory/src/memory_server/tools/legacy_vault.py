@@ -20,9 +20,9 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
     from memory_server.models.conversation_search import (
+        Beside,
         ConversationPage,
         ConversationRow,
-        Further,
         Section,
     )
     from memory_server.protocols import IConversationBeside
@@ -123,14 +123,14 @@ async def search_conversations(
     header = f"已查：{label}｜日期：{span}｜共 {total} 則，{order}\n" + "\n".join(notes)
     also = ""
     if beside and query and not offset:
-        further = await beside.find(identity, query, role, dates, source, pages[0].beside)
-        also = _format_beside(further, query, rows)
-        nowhere = not total and further is not None and not further.hits
+        hits, until = await beside.find(identity, query, role, dates, source, pages[0].beside, rows)
+        also = _format_beside(hits, until, query)
+        nowhere = not total and not hits and until is not None
         if nowhere and (words := _taken_apart(query)):
             every = parameters | {"query": "", "offset": 0, "limit": SQLITE_MAX_INTEGER}
             try:
                 said = await _pages(identity, manager, source, None, every, attached=False)
-                also += _format_close(await asyncio.to_thread(_closest, said, words))
+                also += await asyncio.to_thread(_closest, said, words)
             except Exception:  # 這次要讀每一段對話，有一段壞了就讀不成；已經查好的照給
                 also += "\n拆開來找這次沒有做成，不代表沒有。"
     # 查聊天對話時不叫它帶 source：前後幾則與另外找到的可能已經搬進舊對話庫
@@ -193,46 +193,36 @@ def _taken_apart(query: str) -> list[str]:
     return words if words != [query.lower()] else []
 
 
-def _closest(
-    pages: list[ConversationPage], words: list[str]
-) -> list[tuple[ConversationRow, list[str]]]:
-    """整句沒有：對到最多的幾則，少見的詞算得多."""
+def _closest(pages: list[ConversationPage], words: list[str]) -> str:
+    """整句沒有：列出對到最多的幾則，少見的詞算得多."""
     need = 1 if len(words) <= 2 else 2
     found = []
     for row in (row for page in pages for row in page.rows):
         said = row.content.lower()
         if len(hit := [word for word in words if word in said]) >= need:
             found.append((row, hit))
+    if not found:
+        return ""
     seen = Counter(word for _, hit in found for word in hit)
     found.sort(key=lambda one: (sum(1 / seen[word] for word in one[1]), one[0].timestamp_ms or 0))
-    return found[: -MOST_CLOSE - 1 : -1]
-
-
-def _format_close(close: list[tuple[ConversationRow, list[str]]]) -> str:
-    if not close:
-        return ""
     lines = [
         f"{_format_row(number, row)}（對到：{'、'.join(hit)}）"
-        for number, (row, hit) in enumerate(close, 1)
+        for number, (row, hit) in enumerate(found[: -MOST_CLOSE - 1 : -1], 1)
     ]
-    head = f"拆開來找，對到比較多的 {len(close)} 則（不是整句，可能不相干）："
+    head = f"拆開來找，對到比較多的 {len(lines)} 則（不是整句，可能不相干）："
     return f"\n{head}\n{wrap_historical_data(BESIDE_SOURCE, chr(10).join(lines))}"
 
 
-def _format_beside(further: Further | None, query: str, listed: list[ConversationRow]) -> str:
-    """附件、插話、工具結果與沒走的分支裡有整句的那幾則；這一頁列過的（換家時另存了一份）不算."""
-    if further is None:
-        return "\n附件、插話與工具結果這次沒有找成，不代表沒有。"
-    note = ""
-    if further.until is not None:
-        day = format_taipei(further.until, with_time=False).split(" ")[0]
+def _format_beside(hits: tuple[Beside, ...], until: int | None, query: str) -> str:
+    """附件、插話、工具結果與沒走的分支裡有整句的那幾則."""
+    note = "\n附件、插話與工具結果這次沒有全部找成，不代表沒有。" * (until is None)
+    if until:
+        day = format_taipei(until, with_time=False).split(" ")[0]
         note = (
-            f"\n附件與工具結果太多，只找到 {day} 以後的；"
-            f'要找更早的，加 date_end="{day}" 再查一次。'
+            f'\n附件與工具結果太多，只找到 {day} 以後的；要找更早的，加 date_end="{day}" 再查一次。'
         )
-    above = {row.base_key for row in listed}
     lines = []
-    for one in (hit for hit in further.hits if hit.row.base_key not in above):
+    for one in hits:
         text = one.section.text or one.section.name
         place = re.search(re.escape(query), text, re.IGNORECASE | re.ASCII)  # 折法和比對時一樣
         at = max(0, (place.start() if place else 0) - AROUND_HIT_CHARS)

@@ -9,17 +9,15 @@ from memory_server.models.conversation_search import (
     ConversationPage,
     ConversationRow,
     ConversationSearchError,
-    Section,
     conversation_key,
     sort_conversations,
 )
 from memory_server.utils.legacy_time import to_epoch_ms
 
 from src.models.history import MessageNode, TreeHistory
-from src.utils.conversation_sections import ascii_lower, look_through, masked, newest, says
+from src.utils.conversation_sections import ascii_lower, look_through
 
 UNCHOSEN: Final = "（沒走的版本）"  # 剪裁搬進舊對話庫時標題也加這個
-REPLACED: Final = "他改過那一句、或重新回答過之前的版本"
 _PATTERN_CHARS: Final = 1000  # 挑對話只比前面這麼多字：太長的樣式 SQLite 會拒絕
 
 
@@ -78,6 +76,11 @@ class Talk(NamedTuple):
         """這一則的附件、插話、步驟；不在這段對話裡是空的."""
         return (self.nodes[name].model_extra or {}) if name in self.nodes else {}
 
+    def held(self, *dates: int | None) -> list[tuple[ConversationRow, dict[str, Any]]]:
+        """這幾天的每一則和它的附件、插話、步驟，由新到舊；沒走的分支也算."""
+        every = [one for one in (*self.line, *self.others) if in_dates(one.timestamp_ms, *dates)]
+        return [(one, self.extras(one.message_id)) for one in sort_conversations(every, False)]
+
 
 def open_talk(row: dict[str, Any]) -> Talk:
     """樹讀不懂、斷鏈、循環都往上拋，不當成沒有."""
@@ -95,23 +98,13 @@ def open_talk(row: dict[str, Any]) -> Talk:
 def look_in(
     row: dict[str, Any], query: str, role: str | None, start: int | None, end: int | None,
     ref: str | None,
-) -> tuple[list[ConversationRow], list[Beside]]:
+) -> tuple[list[ConversationRow], tuple[Beside, ...]]:
     """一段對話目前這條線，和附件、插話、步驟、沒走的分支裡有整句的；``ref``：只要這一則，分支也算."""
     talk = open_talk(row)
     if ref is not None:
-        return [one for one in (*talk.line, *talk.others) if one.ref == ref], []
-    if not query:
-        return talk.line, []
-    needle = ascii_lower(query)
-    every = [one for one in (*talk.line, *talk.others) if in_dates(one.timestamp_ms, start, end)]
-    held = ((one, talk.extras(one.message_id)) for one in sort_conversations(every, False))
-    beside = look_through(held, needle, role)
-    beside += [
-        Beside(one, masked(Section(REPLACED, "", one.content)), one.timestamp_ms)
-        for one in every
-        if one.session_id != row["id"] and role in (None, one.role) and says(one, needle)
-    ]
-    return talk.line, beside
+        return [one for one in (*talk.line, *talk.others) if one.ref == ref], ()
+    held = talk.held(start, end) if query else ()
+    return talk.line, look_through(held, ascii_lower(query), role)
 
 
 def in_dates(at: int | None, start: int | None, end: int | None) -> bool:
@@ -123,7 +116,6 @@ def in_dates(at: int | None, start: int | None, end: int | None) -> bool:
 
 def conversation_page(
     rows: list[ConversationRow],
-    beside: list[Beside],
     query: str,
     role: str | None,
     date_start: int | None,
@@ -147,5 +139,4 @@ def conversation_page(
         sum(row.timestamp_ms is None for row in matching),
         # 文字與角色符合的全部訊息（不套日期），給舊對話庫去重（ADR-0305）
         frozenset(conversation_key(row.session_id, row.message_id) for row in matching),
-        newest(beside),
     )

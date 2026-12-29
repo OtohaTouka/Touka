@@ -86,7 +86,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **同名重建與重置**：`create_soul`／`update_soul` 補建在寫 config 前後各降正式 ID／別名綁定或家引用列 marker，封住期間存檔，第二次失敗回滾；ToukaSoul 前綴的新／轉換 ID 不分大小寫拒絕，失效與搜尋共用正式化。不刪內容，重置只清正式 ID／別名綁定列、不刪僅由家欄引用的外靈魂列。實體世代與同一靈魂工具補建的限制見 ADR-0277。
 - **系統還原**：Proxy 子程序開始前原子寫入當次資料根的持久標記；存在時 ui／all 搜尋在讀列前回固定 `internal_error`。還原成功或失敗都將現存對話庫全部 marker 降為 0，成功才刪持久標記；降標記或刪標記失敗即回報還原失敗。缺庫不建，缺表／欄視為無列可降，交正常啟動 migration（預設 0）。啟動在 migration 後、bots 前補降；失敗記固定碼並保留標記，不阻擋啟動、搜尋仍拒絕。從備份還原的 UI 對話，主人自己打開之前不可搜尋；還原後新建的能依正常條件搜尋；續寫不提升標記，明示 legacy 搜尋不受影響。只保護 Proxy 當次使用的資料根，不涵蓋還原 `.env` 後改用另一資料根（ADR-0277）。
 - **內容與無痕**：只查已提交樹的目前祖先鏈、user／assistant 字串 content；旁支不列在查詢結果裡、也不算進總數（另外找得到，帶 `message_ref` 也讀得到）；不查摘要、buffer 或已刪列。誰看得到只在 `SessionService.searchable` 判斷，查、讀、前後文都走它。UI assistant 標「助理」並說明歸屬不等於逐則作者驗證。無痕三層阻擋：不廣告、執行拒絕未廣告工具、閘道於取來源前驗可信 `_ctx.incognito`；全部 source 一樣。
-- **篩選**：列出來的與總數只看訊息文字（`content`）；網頁一次貼上超過 8,000 字收成的附件、夾帶的檔案、`@檔案` 的內容、插話與工具結果不在裡面，它們的字另外找、另外列（見「另外找到的」）。給了 query 時，存檔裡沒有這串字的對話不解開，所以壞掉的那一段不影響這次查詢；整句沒有、要拆開找時得讀每一段，有一段壞了就只有拆開找做不成，會寫明。query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
+- **篩選**：列出來的與總數只看訊息文字（`content`）；網頁一次貼上超過 8,000 字收成的附件、夾帶的檔案、`@檔案` 的內容、插話與工具結果不在裡面，它們的字另外找、另外列（見「另外找到的」）。給了 query 時，存檔裡沒有這串字的對話不解開，所以它壞了也不影響列出來的與總數。它的完整紀錄裡有這串字時，另外找的那一塊略過它、照列別段的；整句沒有、要拆開找時得讀每一段，有一段壞了拆開找就做不成；兩種都會寫明。存檔裡有這串字的那一段壞了，整次回 `internal_error`。query 預設空，只比完整內容，`%`／`_`／反斜線照字面，ASCII 大小寫不敏感、不做 Unicode casefold；標題不比對。role 只收 user／assistant 或省略。日期 YYYY-MM-DD 為台北整天含頭含尾；格式、日曆或反向範圍錯誤回 `validation_error`。
 - **時間**：沿 `legacy_time` 將秒／毫秒轉為 epoch ms，日期邊界經 `seconds_range_to_ms`；UI 不以 updatedAt 補時間。未知時間無日期時列最後，有日期時排除並列「可見且符合 role／query，但無法按日期判定」數量，legacy 異常時間亦同。呈現標 `Asia/Taipei`，UI 提醒可能是裝置時鐘，legacy 保留原本無時間者記為匯入日的說明。
 - **排序與分頁**：有日期按毫秒、訊息 ID 升冪，無日期兩者降冪；同鍵 legacy 在 ui 前、再按 session ID 升冪，未知時間固定最後。`page_size` 1～20、預設 10，`offset ≥ 0`、預設 0，不叫 limit；all 每來源先取前 `offset + page_size` 筆，再合併切頁，不去重。總數是訊息數；各來源 count/page 在自己的讀取交易內，不保證跨庫或跨頁快照。
 - **呈現**：界線外列實際來源、日期、總數、順序與下一頁 offset；每筆標來源、時間、角色、標題前 80 字、內容前 300 字與 `message_ref`；截短的另附全文字數，夾了附件的另附附件字數。歷史資料界線依來源為 `legacy_conversation`／`chat_conversation`／`conversation_search`，資料中的 tag 先中和。刪除 UI 不會刪 legacy 歸檔副本。
@@ -97,12 +97,12 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
   - 讀不到不當成沒有：旁邊的讀不到、前後文讀不到、步驟沒有存齊、步驟只有縮短過的，都寫明；一筆壞掉只壞自己。
   - `around`（1～`CONVERSATION_AROUND_MAX`＝10）改列那一則與同一條線上前後各幾則的開頭，剪掉、切分走的與沒走的版本都接得上。
   - Memory 只認 `IConversationBeside`（`protocols.py`：`read`、`around`、`find`）；實作 `ToukaProxy/src/services/conversation_beside.py` 由記憶閘道以可信參數 `beside` 交進來，外面帶進來的同名參數一律剝掉。
-- **另外找到的（2026-12-29，ADR-0277 修訂）**：給了 `query`、又是第一頁時，附件、插話、`@檔案`、沒走的分支、步驟與子代理交回的話裡有整句的，列在結果後面、不算進總數；每一份寫明種類與名稱、前後各 `AROUND_HIT_CHARS`＝150 字與 `message_ref`。他給的與工具的分開數，各最多 `conversation_sections.MOST`＝5 則，一則在每一邊最多一份，這一頁已經列出來的不再列。節錄壓成一行，內容自己寫的字不能看起來像另一則。`role`、日期、`source` 照樣有效。
+- **另外找到的（2026-12-29，ADR-0277 修訂）**：給了 `query`、又是第一頁時，附件、插話、`@檔案`、沒走的分支、步驟與子代理交回的話裡有整句的，列在結果後面、不算進總數；每一份寫明種類與名稱、前後各 `AROUND_HIT_CHARS`＝150 字與 `message_ref`。他給的與工具的分開數，各最多 `conversation_sections.MOST`＝5 則，一則在每一邊最多一份，這一頁已經列出來的不再列（`find` 的 `listed`）：先拿掉再各取 5 則，重複的不佔位子。節錄壓成一行，內容自己寫的字不能看起來像另一則。`role`、日期、`source` 照樣有效。
   - 只比原本的字：系統加的說明、欄位名不比；`memory_tools` 自己的結果、思考、`replacedContent`（改過的回覆留下的原文）不找。沒送達的插話標「他說了、但當時沒有送到你的話」，收回的不列。
   - 金鑰：比到之後先遮、遮過還有那串字才算，所以拿被遮掉的來查，和沒有這串字一樣；不要改成「有對到但不給看」。
-  - 權限：對話經 `searchable`；完整紀錄先比到、再找它屬於的那一則，找不到就不算（ADR-0382 決定 16）。
-  - 不擋存檔：完整紀錄一批一個查詢（`turn_records_db.newest_records`），看完就放開。資料庫有人在讀就寫不進去，別人等超過 5 秒會存失敗，不要改成一個查詢從頭開到尾。
-  - 時限：完整紀錄 `conversation_beside.SEARCH_MS`＝5,000 毫秒（含回頭打開對話），舊對話庫的附註 `ARCHIVE_MS`＝3,000 毫秒。沒有時間的列不看時限。到了就停，已經找到的照列，寫「只找到某天以後的」與怎麼加 `date_end`；`find` 沒做成回 None，寫「這次沒有找成，不代表沒有」，文字的結果照給。
+  - 權限：對話經 `searchable`；完整紀錄先比到、再找它屬於的那一則，找不到就不算（ADR-0382 決定 16）。`source="ui"` 時，已經搬進舊對話庫、文字裡也有那串字的一則，步驟不列；不帶 `source` 就找得到。
+  - 不擋存檔：完整紀錄一批一個查詢（`turn_records_db.newest_records`），看完就放開。資料庫有人在讀就寫不進去，別人等超過 5 秒會存失敗，不要改成一個查詢從頭開到尾，一批（`_BATCH`）也不要超過 200。一批不看大小：很多筆都是好幾 MB 時要看兩三秒，存檔也等那麼久。
+  - 時限：完整紀錄 `conversation_beside.SEARCH_MS`＝5,000 毫秒（含回頭打開對話），舊對話庫的附註 `ARCHIVE_MS`＝3,000 毫秒。沒有時間的列不看時限。到了就停，已經找到的照列，寫「只找到某天以後的」與怎麼加 `date_end`；`find` 回（找到的, 找到哪裡）：0 是找完了，時間是只找到那以後的，None 是有地方沒找成，寫「這次沒有全部找成，不代表沒有」。一段對話打不開只略過那一段；舊對話庫或完整紀錄整個讀不到時一則都不列；文字的結果都照給。
   - 文字與旁邊都是 0 則時拆開找（`legacy_vault._taken_apart`、`_closest`）：英文數字一串一個、其他兩字一組，最多 `MAX_WORDS`＝40 個、拆了還是原本那串字的不找，列對到最多的 `MOST_CLOSE`＝5 則，寫明不是整句。
 - **讀取與錯誤**：Memory 只經資源協定委派啟動時綁好的 SessionService；缺庫在連線前判定，成功回空頁。UI 用普通連線、SELECT 與普通讀取交易，搜尋不初始化／migration，legacy 沿 mode=ro；這是正常 runtime，沒有物理零寫入承諾。不合格 UI 身分、歸屬／家矛盾或無痕回 `permission_denied`；未綁 reader、缺表／marker 欄、壞 DB／JSON／目前鏈或讀取失敗回固定 `internal_error`，不帶原始例外或路徑；任一來源失敗不回部分結果。
 

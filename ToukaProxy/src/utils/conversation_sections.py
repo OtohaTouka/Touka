@@ -20,7 +20,7 @@ from src.utils.turn_notices import NOTICE_RECORD_NOT_KEPT, NOTICES_FIELD
 from src.utils.turn_record_body import unpack
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping, Sequence
+    from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 
     from memory_server.models.conversation_search import ConversationRow
 
@@ -31,6 +31,7 @@ MOST: Final = 5  # 另外找到的，他給的與工具的各最多這麼多則
 WANTED: Final = {"user": (False,), "assistant": (True,), None: (False, True)}
 # 標題是系統加的、仿不出來：不寫第幾步，他說的時候靈魂沒有聽到（ADR-0364 2026-12-28 修訂）
 NOT_HEARD: Final = "他說了、但當時沒有送到你的話"
+REPLACED: Final = "他改過那一句、或重新回答過之前的版本"
 KEPT_ON_MESSAGE: Final = "（完整紀錄裡沒有這一步；這是對話裡存的，可能縮短過）\n"
 IMAGE_NOT_HERE: Final = (
     "（圖片的內容這裡讀不到。需要看的話請他再傳一次；"
@@ -107,10 +108,14 @@ def still_there(said: str, needle: bytes) -> bool:
     return needle in ascii_lower(said) and needle in ascii_lower(_masked(said))
 
 
+def _apart(row: ConversationRow) -> bool:
+    """還在對話裡、沒走的版本：查詢不會列出它自己."""
+    return row.source == "ui" and row.session_id != row.base_key[0]
+
+
 def says(row: ConversationRow, needle: bytes) -> bool:
     """它的文字裡就有整句，旁邊的不必再列；沒走的版本要遮過金鑰還在，不然它自己不會列出來."""
-    unchosen = row.source == "ui" and row.session_id != row.base_key[0]
-    return still_there(row.content, needle) if unchosen else needle in ascii_lower(row.content)
+    return still_there(row.content, needle) if _apart(row) else needle in ascii_lower(row.content)
 
 
 def _attached(node: Mapping[str, Any], content: str) -> Iterator[tuple[Section, str]]:
@@ -200,8 +205,10 @@ def _found(
 ) -> Iterator[Beside]:
     """這一則旁邊有整句的，``tools`` 的每一種最多一份，已經遮過；它自己會列出來的不算."""
     if role in (None, row.role) and says(row, needle):
+        if False in tools and _apart(row):
+            yield Beside(row, masked(Section(REPLACED, "", row.content)), row.timestamp_ms)
         return
-    if False in tools:
+    if False in tools and role != "assistant":
         for one, said in _attached(node, ""):
             if still_there(said, needle):
                 yield Beside(row, masked(one), row.timestamp_ms)
@@ -215,23 +222,28 @@ def _found(
 
 
 def look_through(
-    held: Iterable[tuple[ConversationRow, Mapping[str, Any]]], needle: bytes, role: str | None
-) -> list[Beside]:
+    held: Iterable[tuple[ConversationRow, Mapping[str, Any]]],
+    needle: bytes,
+    role: str | None,
+    above: Collection[tuple[str, str]] = (),
+) -> tuple[Beside, ...]:
     """每一則（由新到舊）和它的附件、插話、步驟裡有整句的；每一種找滿 ``MOST`` 則就停."""
-    found: list[Beside] = []
-    tools = set(WANTED[role])
+    found: tuple[Beside, ...] = ()
+    tools = {False, *WANTED[role]}  # 只看助理說的時，也要找它沒走的版本
     for row, node in held:
-        found += _found(row, node, needle, role, tools)
+        if hits := [*_found(row, node, needle, role, tools)]:
+            found = newest((*found, *hits), above)
         tools -= {tool for tool in tools if sum(one.tool == tool for one in found) >= MOST}
         if not tools:
             break
     return found
 
 
-def newest(found: Iterable[Beside]) -> tuple[Beside, ...]:
-    """幾個地方找到的合起來：他給的與工具的各取最近幾則，一則各最多一份."""
+def newest(found: Iterable[Beside], above: Collection[tuple[str, str]] = ()) -> tuple[Beside, ...]:
+    """幾個地方找到的合起來：他給的與工具的各取最近幾則，一則各最多一份；``above``：列過了，不算."""
     kept: dict[tuple[bool, str, str], Beside] = {}
-    for one in sorted(found, key=lambda one: one.at or 0, reverse=True):
+    left = (one for one in found if one.row.base_key not in above)
+    for one in sorted(left, key=lambda one: one.at or 0, reverse=True):
         key = one.tool, *one.row.base_key
         if key not in kept and sum(tool == one.tool for tool, *_ in kept) < MOST:
             kept[key] = one
