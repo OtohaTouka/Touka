@@ -13,8 +13,11 @@ export function oldPhotoRef(step: ToolStep): string | null {
   return args.photo === true && typeof args.message_ref === 'string' ? args.message_ref : null;
 }
 
-/** 工具結果裡那一則的開頭：時間與哪一段對話；沒有給成的（失敗）沒有這一行。 */
-const HEADING = /^\((.+?)(?: Asia\/Taipei)?\) \[[^\]]*\] \[[^\]]*\] 對話「(.*)」$/m;
+/**
+ * 工具結果裡那一則的開頭：時間與哪一段對話；沒有給成的（失敗）沒有這一行。只認歷史區塊裡、固定說明的下一行：
+ * 那一則的文字裡可能有長得一樣的一行，區塊的標記則不會在文字裡出現（後端換掉了）。
+ */
+const HEADING = /^<historical_data [^\n]*\n[^\n]*\n\((.+?)(?: Asia\/Taipei)?\) \[[^\]]*\] \[[^\]]*\] 對話「(.*)」$/m;
 
 /** 這一步看了哪一天、哪一段對話的照片；不是看照片的步驟回 null。 */
 export function describeOldPhoto(step: ToolStep, t: TFunction): string | null {
@@ -26,8 +29,10 @@ export function describeOldPhoto(step: ToolStep, t: TFunction): string | null {
 export function OldPhoto({ messageRef }: { messageRef: string }) {
   const { t } = useTranslation();
   const url = useOldPhoto(useSubagentSession(), messageRef);
-  if (url === null) return null;
-  if (url === 'missing') return <p className="ml-5 text-xs text-muted-foreground">{t('chat.old_photo.missing')}</p>;
+  if (url === null || url === 'missing') {
+    const said = t(url === null ? 'chat.old_photo.loading' : 'chat.old_photo.missing');
+    return <p role="status" className="ml-5 text-xs text-muted-foreground">{said}</p>;
+  }
   return (
     <Image
       src={url} alt={t('chat.old_photo.alt')} width={800} height={600} unoptimized

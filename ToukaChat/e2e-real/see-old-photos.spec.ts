@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { deleteChatInList, pulseTitle } from "./lib/activity";
-import { adminLogin, awakenSoulOf, createChat, createSoul, disableHooks, savedMessages } from "./lib/api";
+import { adminLogin, awakenSoulOf, createChat, createSoul, disableHooks, savedMessages, sessionIdByTitle } from "./lib/api";
 import { FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, FAKE_VISION_MODEL_ID, OLD_PHOTO_WORDS } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import { pngUrl } from "./lib/history";
@@ -21,6 +21,19 @@ const LINE = new RegExp(`看了一張以前的照片：\\d{4}-\\d\\d-\\d\\d \\d\
 
 const line = (page: Page): Locator => page.getByTestId("tool-group-row").getByRole("button", { name: LINE });
 const photo = (page: Page): Locator => page.getByRole("img", { name: "靈魂拿出來看的那張照片" });
+
+/** 他傳一張照片、說一句話，等回覆寫完、都存好。 */
+async function sendShell(page: Page, admin: string, words: string, find: () => Promise<string>): Promise<void> {
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "shell.png", mimeType: "image/png", buffer: Buffer.from(SHELL.split(",")[1], "base64"),
+  });
+  await expect(page.getByAltText("preview")).toBeVisible();
+  await sendMessage(page, words);
+  await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
+  const chat = await find();
+  await expect.poll(async () => JSON.stringify(await savedMessages(admin, chat))).toContain(SHELL);
+  await expect.poll(async () => (await savedMessages(admin, chat)).length).toBe(2);
+}
 
 /** 工具收成一行，那一行照樣看得到；點開是他當時傳的那張。 */
 async function openPhoto(page: Page): Promise<void> {
@@ -71,14 +84,7 @@ test("靈魂把以前的照片再拿出來看：留一行、點開就是那張�
   await createChat(admin, { id: OLD_CHAT, title: OLD_TITLE, agentId: SOUL, updatedAt: SEED_EPOCH_MS });
   await loginInBrowser(page);
   await clickChatInList(page, OLD_TITLE);
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "shell.png", mimeType: "image/png", buffer: Buffer.from(SHELL.split(",")[1], "base64"),
-  });
-  await expect(page.getByAltText("preview")).toBeVisible();
-  await sendMessage(page, OLD_PHOTO_WORDS);
-  await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
-  await expect.poll(async () => JSON.stringify(await savedMessages(admin, OLD_CHAT))).toContain(SHELL);
-  await expect.poll(async () => (await savedMessages(admin, OLD_CHAT)).length).toBe(2);
+  await sendShell(page, admin, OLD_PHOTO_WORDS, async () => OLD_CHAT);
 
   // 他在：查到那一則、再看照片。照片在下一次請求裡，工具結果、畫面的文字都只有一句話
   await resetRecorders();
@@ -112,30 +118,30 @@ test("靈魂把以前的照片再拿出來看：留一行、點開就是那張�
   await shot(page, info, "alone");
 });
 
-test("那段對話刪掉之後：那一行還在，照片說讀不到", async ({ page }, info) => {
+test("對話名稱是兩行的也寫得出哪一天、哪段對話；那段刪掉之後，照片說讀不到", async ({ page }, info) => {
   const admin = await adminLogin();
   await disableHooks(admin);
   await createSoul(admin, "GonePhotoSoul", ["memory_tools"], FAKE_VISION_MODEL_ID);
-  await createChat(admin, {
-    id: "gone-photo-chat", title: "等一下會刪掉的照片", agentId: "GonePhotoSoul", updatedAt: SEED_EPOCH_MS,
-    messages: {
-      messages: {
-        g1: {
-          id: "g1", parentId: null, childrenIds: [], role: "user", content: OLD_PHOTO_WORDS, timestamp: SEED_EPOCH_MS,
-          attachment: { type: "image", url: SHELL, name: "shell.png", mime: "image/png" },
-        },
-      },
-      currentId: "g1",
-    },
-  });
   await loginInBrowser(page);
+  await newChatWith(page, "GonePhotoSoul");
+  // 名稱自動取第一句的開頭，換行照留：這是平常就會有的名稱
+  const twoLines = `你看\n${OLD_PHOTO_WORDS}`;
+  const named = `你看 ${OLD_PHOTO_WORDS}`;
+  await sendShell(page, admin, twoLines, () => sessionIdByTitle(admin, twoLines));
+
   await newChatWith(page, "GonePhotoSoul");
   await sendMessage(page, ASK);
   await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
-  const kept = page.getByTestId("tool-group-row").getByRole("button", { name: /看了一張以前的照片：.+「等一下會刪掉的照片」/ });
+  const kept = page.getByTestId("tool-group-row")
+    .getByRole("button", { name: new RegExp(`看了一張以前的照片：\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d，對話「${named}」`) });
   await expect(kept).toBeVisible();
-  await deleteChatInList(page, "等一下會刪掉的照片");
-  await expect(page.getByRole("button", { name: "會話選項：等一下會刪掉的照片" })).toHaveCount(0);
+  await kept.click();
+  await expect(photo(page)).toBeVisible();
+  await shot(page, info, "two-line-title", photo(page));
+  await kept.click();
+
+  await deleteChatInList(page, named);
+  await expect(page.getByRole("button", { name: `會話選項：${named}` })).toHaveCount(0);
   await kept.click();
   await expect(page.getByText("這張照片現在讀不到。")).toBeVisible();
   await expect(photo(page)).toHaveCount(0);

@@ -2364,6 +2364,7 @@
     },
     "old_photo": {
       "alt": "The photo the soul looked at",
+      "loading": "Getting this photo…",
       "missing": "This photo cannot be read right now.",
       "step": "looking at an earlier photo",
       "step_from": "looked at an earlier photo: {{when}}, conversation \"{{title}}\""
