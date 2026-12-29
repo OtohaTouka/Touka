@@ -34,7 +34,7 @@ export function SoulCopyDialog({ request, onAnswer, onCancel, returnFocus }: Sou
         overlayClassName="bg-background/60 backdrop-blur-md"
         onOpenAutoFocus={(e) => { e.preventDefault(); cancelButton.current?.focus(); }}
         onCloseAutoFocus={(e) => { e.preventDefault(); returnFocus(); }}
-        className="bg-card border-border max-h-full w-11/12 max-w-md space-y-4 overflow-y-auto rounded-3xl border p-6 shadow-2xl"
+        className="bg-card border-border flex max-h-full w-11/12 max-w-md flex-col gap-4 overflow-y-auto rounded-3xl border p-6 shadow-2xl"
       >
         <DialogTitle className="text-foreground break-words text-lg font-black">
           {t("sidebar.soul_copy.title", { title: request?.title })}
@@ -58,7 +58,7 @@ export function SoulCopyDialog({ request, onAnswer, onCancel, returnFocus }: Sou
             {t("sidebar.soul_copy.cancel")}
           </Button>
         </div>
-        <p role="status" className="text-muted-foreground text-xs">{request?.state === "busy" && t("sidebar.soul_copy.deleting")}</p>
+        <p role="status" className="text-muted-foreground text-xs empty:sr-only">{request?.state === "busy" && t("sidebar.soul_copy.deleting")}</p>
         {mayDelete && <p id={afterId} className="text-muted-foreground text-xs leading-relaxed">{t("sidebar.soul_copy.after")}</p>}
       </DialogContent>
     </Dialog>
