@@ -72,6 +72,7 @@ class _Space:
 
     async def wipe(self, name: str, project: Path) -> None:
         assert project == self.anchor / name and project.is_dir()  # 先建好才清
+        assert project_binding.binding_lock.locked()  # 從建到登記都拿著登記鎖
         self.wiped.append(name)
         await asyncio.sleep(0)
         if self.during:
@@ -216,15 +217,15 @@ def _a_broken_link(at: Path, elsewhere: Path) -> None:
 @pytest.mark.parametrize("asked", ["taken", "TAKEN"])
 @pytest.mark.parametrize("put", [_a_folder, _a_file, _a_link, _a_broken_link])
 async def test_what_is_already_there_is_never_touched(space, tmp_path, monkeypatch, put, asked):
-    there, elsewhere = space.anchor / "taken", tmp_path / "elsewhere"
+    there, elsewhere = space.anchor / "Taken", tmp_path / "elsewhere"
     put(there, elsewhere)
     before = there.lstat()
     assert await _refused(asked) == (EXISTS, None)
     assert space.fresh.await_count == 0  # 不用先拿手機驗證才知道
     # 檢查完才出現的（別人同時 docker exec mkdir）：建的那一刻也不蓋掉
     monkeypatch.setattr(resource_manager, "list_child_names", lambda *_a, **_k: [])
-    assert await _refused("taken") == (EXISTS, None)
-    assert space.left() == ["taken"] and there.lstat() == before
+    assert await _refused("Taken") == (EXISTS, None)
+    assert space.left() == ["Taken"] and there.lstat() == before
     if put is not _a_broken_link:
         kept = there if there.is_file() else there / "keep.txt"
         assert kept.read_text(encoding="utf-8") == "mine"
@@ -327,6 +328,28 @@ async def test_an_executor_that_is_not_ready_is_said_first(space):
     space.executor_issue = EXECUTOR_UNREACHABLE
     assert await _refused("my-game") == ("PROJECT_HOME_NOT_CLEARED", EXECUTOR_UNREACHABLE)
     assert space.left() == [] and space.fresh.await_count == 0
+
+
+@pytest.mark.parametrize("meanwhile", ["switched off", "registered"])
+async def test_it_is_looked_at_again_after_the_verification(space, monkeypatch, meanwhile):
+    """拿手機驗證時管理員關掉了開關，或名稱被別人登記走了：照現在的樣子回."""
+
+    async def _changed(_request: object) -> None:
+        if meanwhile == "switched off":
+            _switches(monkeypatch, {"new_project_folder": False})
+            return
+        folder = space.anchor / "my-game"
+        folder.mkdir()
+        await _register("theirs", str(folder))
+        folder.rmdir()
+
+    space.fresh.side_effect = _changed
+    refused = await _refused("my-game")
+    assert refused == {
+        "switched off": ("PROJECT_FOLDER_NOT_CREATED", "switched_off"),
+        "registered": (TAKEN, None),
+    }[meanwhile]
+    assert space.left() == [] and space.fresh.await_count == 1
 
 
 async def test_refusing_to_verify_does_nothing(space):
