@@ -172,6 +172,14 @@ describe('AgentDataResetCard：連舊對話也清掉（ADR-0388）', () => {
         expect(option().getAttribute('aria-checked')).toBe('true');
     });
 
+    it.each([408, 413])('沒有錯誤碼的 %i 仍說結果不明：不能說什麼都沒有重置', async (status) => {
+        resetReply = () => Promise.resolve(new Response('', { status }));
+        const dialog = await openDialog();
+        submit();
+        expect(await dialog.findByText(i18n.t('settings.agent_reset.result_unknown'))).toBeDefined();
+        expect(toast.error).not.toHaveBeenCalledWith(i18n.t('settings.agent_reset.not_accepted'));
+    });
+
     it('有錯誤碼的 422 照錯誤碼說', async () => {
         const { id, i18n: key } = ERRORS.VALIDATION_ERROR;
         resetReply = () => Promise.resolve(Response.json({ detail: { code: 'VALIDATION_ERROR', id } }, { status: 422 }));

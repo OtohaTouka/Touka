@@ -347,11 +347,13 @@ def _remove_old_conversations(identity: AgentIdentity) -> int:
     names = legacy_spellings(identity.agent_id)
     for name in names:  # 和刪除靈魂同一個檢查：是別名就會刪到別人的。都查過才開始刪
         soul_io.check_soul_name(AgentIdentity(agent_id=name))
+    base = Path(resource_manager.get_base_path()) / "legacy"
+    held = [name for name in names if resource_manager.list_child_names(base / name)]
     done = {name: soul_io.remove_soul_storage_dir("legacy", name) for name in names}
     logger.warning("AUDIT: old conversations of %r: %s", identity.agent_id, done)
     if not {"removed", "absent"}.issuperset(done.values()):
         raise ToukaException(ErrorCode.SOUL_VAULT_ERROR)
-    return list(done.values()).count("removed")
+    return len(held)  # 建立靈魂時就有的空資料夾不算：不然畫面會說清掉了、備份裡還有
 
 
 async def purge_old_conversations(candidate: str, guard: GuardFn = assert_resettable) -> int:

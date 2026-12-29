@@ -214,6 +214,17 @@ async def test_a_soul_without_any_is_not_an_error(sandbox: SimpleNamespace, tmp_
     assert not folder(tmp_path).exists()  # 只看，不建
 
 
+async def test_the_empty_folder_a_new_soul_starts_with_is_not_called_cleared(
+    sandbox: SimpleNamespace, tmp_path: Path
+) -> None:
+    """建立靈魂時就先建好空的資料夾：刪掉它不算清掉了什麼，不然畫面會說備份裡還有."""
+    folder(tmp_path).mkdir(parents=True)
+    _status, report = await reset(sandbox, clear_old_conversations=True)
+    assert report["clean"]
+    assert about(report) == {**CLEARED, "purged": 0}
+    assert not folder(tmp_path).exists()
+
+
 async def test_it_can_keep_moving_talks_after_the_reset(
     sandbox: SimpleNamespace, tmp_path: Path
 ) -> None:

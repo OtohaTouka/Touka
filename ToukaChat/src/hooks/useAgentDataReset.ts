@@ -11,6 +11,9 @@ export interface ResettableAgent {
     is_agent?: boolean;
 }
 
+/** 只有新的欄位可以不送（舊的後端不認得）；確認、密碼漏了仍由型別擋下. */
+type ResetBody = Omit<AgentResetRequest, "clear_old_conversations"> & Partial<Pick<AgentResetRequest, "clear_old_conversations">>;
+
 /** 一次重置的結果：伺服器回報告、伺服器拒絕，或不知道（斷線、逾時）. */
 export type AgentResetOutcome =
     | { kind: "done"; report: AgentResetResponse }
@@ -79,7 +82,7 @@ export function useAgentDataReset() {
     }, [refreshLast]);
 
     const reset = useCallback(
-        async (agentId: string, body: Partial<AgentResetRequest>): Promise<AgentResetOutcome> => {
+        async (agentId: string, body: ResetBody): Promise<AgentResetOutcome> => {
             setBusy(true);
             const controller = new AbortController();
             try {
