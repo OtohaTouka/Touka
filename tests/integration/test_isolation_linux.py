@@ -561,6 +561,71 @@ def test_bind_is_refused_on_blocked_ports_and_allowed_elsewhere(landlock_abi, sh
     assert _report(result) == {blocked: "EACCES", "0": "ok", allowed: "ok"}
 
 
+_MOVE = """
+import errno, json, os, sys
+free, tools, outside = sys.argv[1:]
+out = {}
+def attempt(name, action, source, target):
+    try:
+        action(source, target)
+        out[name] = "ok"
+    except OSError as exc:
+        out[name] = errno.errorcode[exc.errno]
+os.makedirs(free + "/a/folder")
+os.makedirs(free + "/b")
+for name in ("file", "linked", "leaves"):
+    open(free + "/a/" + name, "w").close()
+attempt("folder", os.rename, free + "/a/folder", free + "/b/folder")
+attempt("file", os.rename, free + "/a/file", free + "/b/file")
+attempt("link", os.link, free + "/a/linked", free + "/b/linked")
+attempt("move_out", os.rename, free + "/a/leaves", outside + "/leaves")
+attempt("move_in", os.rename, tools + "/tool", free + "/b/tool")
+attempt("link_in", os.link, tools + "/tool", free + "/b/tool")
+attempt("link_outside_in", os.link, outside + "/secret", free + "/b/secret")
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.parametrize("net", ["shared-ruleset-fd", "launcher-built", "no-net-layer"])
+def test_folders_move_inside_a_writable_area_and_nowhere_else(tmp_path, landlock_abi, net):
+    """可寫的範圍裡搬得動資料夾，擋埠的那一層不能連帶擋掉（ADR-0272 2026-12-29 修訂）.
+
+    唯讀與沒授權的位置照樣搬不進、搬不出，也不能用硬連結帶進可寫的範圍（那樣就改得到它）。
+    """
+    if net != "no-net-layer" and landlock_abi < ll.MIN_NET_ABI:
+        pytest.skip("[skip:abi4] TCP 規則要 ABI 4")
+    free, tools, outside = (tmp_path / name for name in ("free", "tools", "outside"))
+    for folder in (free, tools, outside):
+        folder.mkdir()
+    (tools / "tool").write_text("tool", encoding="utf-8")
+    (outside / "secret").write_text("secret", encoding="utf-8")
+    ports = [] if net == "no-net-layer" else [int(_free_ports(1)[0])]
+    shared = net == "shared-ruleset-fd"
+    net_fd = ll.build_net_ruleset(ll.LinuxLandlock(), tuple(ports)) if shared else None
+    try:
+        result = _launch(
+            _spec(
+                {"path": str(free), "access": "rwx"},
+                {"path": str(tools), "access": "rox"},
+                block_ports=ports,
+                net_strict=False,
+            ),
+            [*PY, _MOVE, str(free), str(tools), str(outside)],
+            net_fd=net_fd,
+        )
+    finally:
+        if net_fd is not None:
+            os.close(net_fd)
+    report = _report(result)
+    assert {name: report.pop(name) for name in ("folder", "file", "link")} == {
+        "folder": "ok", "file": "ok", "link": "ok",
+    }  # fmt: skip
+    assert set(report) == {"move_out", "move_in", "link_in", "link_outside_in"}
+    assert set(report.values()) <= {"EACCES", "EXDEV"}, report
+    assert (tools / "tool").stat().st_nlink == (outside / "secret").stat().st_nlink == 1
+    assert [entry.name for entry in outside.iterdir()] == ["secret"]
+
+
 _PROC = """
 import errno, json, os
 out = {}
