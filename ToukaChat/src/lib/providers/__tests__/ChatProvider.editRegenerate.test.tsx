@@ -92,7 +92,7 @@ describe('這一輪那則怎麼來的（ADR-0357）', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
-  it('改 AI 的回覆：就地改存檔裡那一則，不送出', async () => {
+  it('改 AI 的回覆：就地改存檔裡那一則、原本寫的一起存，不送出', async () => {
     const chat = openChat();
     await act(async () => { chat.current.handleEditMessage('a1', '改過的回覆', 'a1'); });
     expect(h.sendStream).not.toHaveBeenCalled();
@@ -100,7 +100,7 @@ describe('這一輪那則怎麼來的（ADR-0357）', () => {
     const [id, change] = h.update.mock.calls[0] as [string, (current: unknown) => { messages: TreeHistory }];
     expect(id).toBe('s1');
     const saved = change(sessions[0]).messages;
-    expect(saved.messages.a1.content).toBe('改過的回覆');
+    expect(saved.messages.a1).toMatchObject({ content: '改過的回覆', replacedContent: 'a1' });
     expect(saved.currentId).toBe('a2');
     expect(Object.keys(saved.messages)).toEqual(Object.keys(tree.messages));
   });

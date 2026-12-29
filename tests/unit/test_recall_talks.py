@@ -307,6 +307,23 @@ async def test_his_own_words_are_still_his_after_a_trim(talk):
         ("u1", "he"), ("a1", "you"), ("u2", "he"), ("a2", "you")]
 
 
+async def test_a_changed_reply_only_says_what_it_says_now(talk):
+    """改過的回覆只收現在的字；原本寫的那份剪掉之後還在，往上滑看得到（ADR-0357 修訂）."""
+    talk.say("u1")
+    talk.answer("a1", content="綠色的", replacedContent="藍色的")
+    talk.say("u2", "a2", "u3", "a3")
+    _spread(talk)
+    here = [line.text for line in _read(talk).lines]
+    assert await talk.trim(keep=1)
+    assert "a1" in talk.cut
+    after = [line.text for line in _read(talk).lines]
+    for texts in (here, after):
+        assert "綠色的" in texts
+        assert not any("藍色的" in text for text in texts)
+    kept = {row["id"]: row for row in talk.store.read_whole(talk.trunk(), 1_000_000)}
+    assert kept["a1"]["metadata"]["replacedContent"] == "藍色的"
+
+
 @pytest.mark.parametrize(("mark", "who"), [(1, "you"), (2, "reply")])
 async def test_an_opened_talk_never_says_which_soul_replied(talk, mark, who):
     """主人打開的舊對話（ADR-0277）：剪掉的回覆也標「那時的回覆」，不是「你說的」."""
@@ -315,6 +332,27 @@ async def test_an_opened_talk_never_says_which_soul_replied(talk, mark, who):
     assert await talk.trim(keep=1)
     replies = [line for line in _read(talk, mark=mark).lines if line.text.startswith("answer")]
     assert [(line.moved, line.who) for line in replies] == [(True, who), (False, who)]
+
+
+@pytest.mark.parametrize("prompt", [
+    "【目前系統時間：2026-12-27 07:00】\n該醒來了", "【脈衝能量補給：07:05】第 2 次\n\n請繼續"])
+@pytest.mark.parametrize(("mark", "who"), [(1, "woke"), (2, "reply")])
+async def test_what_the_soul_said_when_nobody_spoke(talk, mark, who, prompt):
+    """心跳叫醒的那一輪：標「自己醒來時說的」，剪掉以後、只讀那一則來核對時也是；打開的舊對話不算."""
+    talk.say("u1", "a1", "u2", "a2")
+    talk.tree["messages"]["u1"]["content"] = prompt
+    _spread(talk)
+
+    def replies(**more):
+        return [(line.node_id, line.who) for line in _read(talk, mark=mark, **more).lines
+                if line.text.startswith("answer")]
+
+    spoken = "you" if mark == 1 else "reply"
+    assert replies() == [("a1", who), ("a2", spoken)]
+    assert await talk.trim(keep=1)
+    assert replies() == [("a1", who), ("a2", spoken)]
+    assert _read(talk, only=["a1"], mark=mark).lines[0].node_id == "a1"  # 提示只拿來看，不放進來
+    assert replies(only=["a1"])[0] == ("a1", who)
 
 
 async def test_a_turn_where_something_was_recalled_is_marked(conversation_db):

@@ -468,9 +468,10 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
 
     // 組 API 訊息序列（線性路徑去掉待填的 assistant；user 節點以 resolvedInput 送出）。
     // 訊息組裝、插話標註（ADR-0249）與工具紀錄（ADR-0319，群聊不加）集中於 buildApiHistory（SSOT、純函式）。
+    // 會存檔的對話只送這一則，歷史由伺服器從剛存好的那份組（ADR-0386）；無痕沒有存檔，照舊送整段。
     const isGroup = model.toLowerCase() === GROUP_CHAT_ID.toLowerCase();
-    const messagesForStream: ChatMessage[] = buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput,
-      { toolRecords: !isGroup });
+    const messagesForStream = (stored: boolean): ChatMessage[] => stored ? [{ role: 'user', content: resolvedInput }]
+      : buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput, { toolRecords: !isGroup });
     // 上一則回覆的成品預覽結果（ADR-0339）；點擊送出不附（ADR-0348 修訂 B2）
     const artifactChecks = skipArtifactChecks ? undefined
       : renderChecksBefore(tree, userMsgId, { group: isGroup, incognito: !!incognito });
@@ -481,18 +482,22 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
     // debug 模擬模式：sim handlers 餵資料給本串流的回調（需在 fetchChatStream 之前註冊）
     registerSimHandlers({ onChunk, onEvent, onDone });
 
-    void fetchChatStream(
-      messagesForStream,
+    const send = (stored: boolean): Promise<void> => fetchChatStream(
+      messagesForStream(stored),
       { provider: "proxy", baseUrl: proxyUrl, model, protocol, project_id: latest.project_id ?? undefined, session_id: sessionId,
         auth_level: authLevel, active_skills: activeSkills, incognito, deepResearch, mcpDispatcher, requestScope, artifactChecks,
         effort: isGroup ? undefined : effort, // 群聊沒有選單：換過去之前選的不能套到每一位成員
         ui_persistence: incognito ? { mode: 'incognito', user_parent_id: userMsgId, assistant_node_id: assistantMsgId } :
           { mode: 'persistent', revision: saved.status === 'saved' ? saved.revision : '',
-            user_parent_id: userMsgId, assistant_node_id: assistantMsgId,
+            user_parent_id: userMsgId, assistant_node_id: assistantMsgId, ...(stored && { stored_history: true }),
             typed: typed === true, ...(editedFrom && initialTree.messages[editedFrom.id]?.content === editedFrom.text
               && { edited_from: editedFrom.id }) } },
-      onChunk, onDone, onError, onEvent, controller.signal, onBeforeSend, onThinking,
+      onChunk, onDone,
+      // 伺服器是還不認得 stored_history 的舊版（退版後沒重新整理的分頁）：422、什麼都還沒做，整段再送一次
+      err => (stored && (err as { status?: unknown } | null)?.status === 422 ? void send(false) : onError(err)),
+      onEvent, controller.signal, onBeforeSend, onThinking,
     );
+    void send(!incognito);
 
     return true;
   }, [commit, createStreamCallbacks, registerSimHandlers, updateSession, beginProducer, getSession, isSettled, t]);

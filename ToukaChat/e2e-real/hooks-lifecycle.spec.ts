@@ -121,12 +121,12 @@ async function summaryCalls(): Promise<number> {
 
 interface HeldSave { arrived: number; released?: number }
 
-/** 拖慢畫面收尾的保存（最後一則是 AI 回覆的整棵保存）；記下每次扣住與放行的時間。 */
+/** 拖慢畫面收尾的保存（送出的差異裡，目前那則是整則的 AI 回覆，ADR-0387）；記下每次扣住與放行的時間。 */
 async function delayClosingSaves(page: Page, ms: number): Promise<HeldSave[]> {
   const saves: HeldSave[] = [];
   await page.route(SESSION_SAVE_URL, async (route) => {
-    const body = route.request().method() === "POST" ? route.request().postDataJSON() : null;
-    if (body?.messages?.messages?.[body.messages.currentId]?.role === "assistant") {
+    const patch = route.request().method() === "POST" ? route.request().postDataJSON()?.message_patch : null;
+    if (patch?.put?.[patch.currentId]?.role === "assistant") {
       const save: HeldSave = { arrived: Date.now() };
       saves.push(save);
       await new Promise((resolve) => setTimeout(resolve, ms));
@@ -523,6 +523,7 @@ for (const [name, delayMs, waits, soul] of [
       const summaries = await summaryCalls();
       await chatUntilTrimmed(page);
       const post = await expectBackgroundHook("PostCompact", soul);
+      expect(saves.length).toBeGreaterThan(0); // 真的扣到收尾保存，下面才算有測
       // 等到了：存回時沒有收尾保存還扣著。逾時：那一輪的收尾保存還扣著就先存回了
       const heldAtCommit = saves.some((save) => save.arrived < post.receivedAt &&
         (save.released ?? Number.POSITIVE_INFINITY) > post.receivedAt);

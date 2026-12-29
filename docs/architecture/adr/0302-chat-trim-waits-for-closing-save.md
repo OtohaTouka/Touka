@@ -4,13 +4,13 @@
 - 日期：2026-11-06
 - 決策者：維護者
 - 修訂：2026-12-26：剪掉的往上滑還看得到，取代「取捨與影響」第一條，見文末。
-- 修訂：ADR-0264（2026-12-26 修訂）：剪裁留下掛在保留範圍底下的分支，決定 3 的形狀與接法跟著改；手動切分改由後端做，切完也用這套接法。ADR-0319（2026-11-17，PR 2）：後端文字版存檔帶工具步驟，沒有文字但有步驟的一輪也存（原本略過、回 `no_text`），畫面的收尾保存照舊整個覆蓋。ADR-0313（2026-11-15）：接不上剪裁、存檔又有別人的內容時，「僅重試保存」不再整棵寫回，改給「改用存檔內容」。
+- 修訂：ADR-0264（2026-12-26 修訂）：剪裁留下掛在保留範圍底下的分支，決定 3 的形狀與接法跟著改；手動切分改由後端做，切完也用這套接法。ADR-0319（2026-11-17，PR 2）：後端文字版存檔帶工具步驟，沒有文字但有步驟的一輪也存（原本略過、回 `no_text`），畫面的收尾保存照舊整個覆蓋。ADR-0313（2026-11-15）：接不上剪裁、存檔又有別人的內容時，「僅重試保存」不再整棵寫回，改給「改用存檔內容」。[ADR-0387](0387-save-only-what-changed.md)（2026-12-28）：畫面的收尾保存只送有變的那幾則，不再把整棵存一次；等待、放棄條件與接法都不變。
 - 相關：ADR-0231（對話保存的版本與恢復，本 ADR 修訂它的第 6、8、10 點）、ADR-0092（滑動視窗剪裁）、ADR-0301（家標記不算進版本）、ADR-0276（換綁靈魂）、ADR-0295（實際驗證）。修訂的部分：ADR-0264（存整則、沒走的分支另外放）、ADR-0305（前情）、ADR-0307（換家存整棵樹）、ADR-0372（晚到的回覆插在中間）。
 - 影響範圍：`ToukaProxy/src/services/chat_trim_wait.py`・`src/services/dispatcher.py`・`src/services/sliding_window_service.py`・`src/services/stream_buffer_service.py`・`src/routers/ui_sessions.py`＋`ToukaChat/src/lib/trim_graft.ts`・`src/lib/providers/SessionListProvider.tsx`＋`tests/fixtures/sliding_window_trim.json`。修訂的部分：`ToukaProxy/src/routers/earlier_messages.py`・`src/services/earlier_messages.py`・`src/models/earlier_messages.py`・`src/utils/interjection_notes.py`・`src/utils/soul_prelude_db.py`・`src/utils/async_db.py`＋`ToukaMemory/src/memory_server/services/legacy_store.py`＋`ToukaChat/src/hooks/useEarlierMessages.ts`・`src/hooks/useMessageNavigation.ts`・`src/lib/chat/earlierMessages.ts`・`src/components/chat/`（`ChatArea.tsx`・`MessageFrame.tsx`・`HistoryDivider.tsx`・`EarlierStatus.tsx`・`ConversationBanners.tsx`・`PastMessageContext.ts`）。
 
 ## 背景
 
-網頁版一輪回覆結束時，後端先把文字版存起來，送出終態；畫面收到終態，再把富版（工具步驟、思考等）整棵存一次。開了滑動視窗時，後端在文字版存好後就在背景開始剪裁：讀存檔、歸檔、寫摘要（一次模型呼叫，要幾秒）、帶讀到的版本存回。
+網頁版一輪回覆結束時，後端先把文字版存起來，送出終態；畫面收到終態，再把富版（工具步驟、思考等）整棵存一次〔ADR-0387 起只送有變的那幾則〕。開了滑動視窗時，後端在文字版存好後就在背景開始剪裁：讀存檔、歸檔、寫摘要（一次模型呼叫，要幾秒）、帶讀到的版本存回。
 
 兩邊搶同一個版本。畫面的收尾保存通常先到，剪裁存回時版本對不上就作罷，摘要的模型呼叫白花，下一則再重來一次。畫面慢的時候反過來：剪裁存好，畫面那次被擋，要按「重新核對」「僅重試保存」；「僅重試保存」會把整棵舊樹寫回去，等於撤銷剪裁。實際驗證「剪裁（聊天）」那條只能先恢復再送（ADR-0295）。
 

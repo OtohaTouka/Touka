@@ -37,7 +37,7 @@ from src.utils.session_scope import (
     made_here,
 )
 from src.utils.turn_notices import NOTICE_RECALLED
-from src.utils.user_intent import said_in
+from src.utils.user_intent import HEARTBEAT_INIT_PREFIX, PULSE_NUDGE_PREFIX, said_in
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
@@ -48,6 +48,8 @@ if TYPE_CHECKING:
 
 HIM, PASTED, UNSURE, SOUL = "he", "pasted", "unsure", "you"  # 誰說的：他、他貼的、不確定、靈魂
 REPLY = "reply"  # 主人打開的舊對話裡的回覆：可能是別的靈魂或一般模型說的
+WOKE = "woke"  # 靈魂自己醒來時說的（心跳）：那一輪沒有人說話
+_WAKING: Final = (HEARTBEAT_INIT_PREFIX, PULSE_NUDGE_PREFIX)  # 心跳叫醒靈魂的那幾種開頭
 _SESSIONS: Final = (
     "SELECT id, owner_user_id, session_scope_version FROM user_sessions "
     "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
@@ -261,19 +263,26 @@ def _talk(
 ) -> Talk:
     session_id, tree = row["id"], json.loads(row["messages"] or "{}")
     moved = _moved(store, session_id, [*(tree.get("messages") or ())], trims, known)
-    if only is not None:
-        wanted = [row_id for row_id in moved.rows if row_id in only]
-    else:
-        wanted = [] if moved is known else [*moved.rows]
     here = get_linear_messages_from_tree(tree)
     asked = next(reversed(moved.rows.values()), "")
-    soul = SOUL if made_here(row) else REPLY
     under = moved.rows | _under(((str(node.get("id")), node.get("role")) for node in here), asked)
+    if only is not None:  # 連上面那一則一起讀，才知道是不是靈魂自己醒來的那一輪
+        both = {*only, *(under.get(row_id) for row_id in only)}
+        wanted = [row_id for row_id in moved.rows if row_id in both]
+    else:
+        wanted = [] if moved is known else [*moved.rows]
+    nodes = [(str(node.get("id")), node, True) for node in store.read_texts(wanted)]
+    nodes += [(str(node.get("id")), node, False) for node in here]
+    soul, woke = (SOUL, WOKE) if made_here(row) else (REPLY, REPLY)
+    woken = {
+        key for key, node, _ in nodes
+        if node.get("role") == "user" and str(node.get("content")).startswith(_WAKING)
+    }
     lines = [
         line
-        for nodes, gone in ((store.read_texts(wanted), True), (here, False))
-        for node in nodes
-        for line in _lines(viewer, session_id, node, authors, under, gone=gone, soul=soul)
+        for key, node, gone in nodes if only is None or not gone or key in only
+        for line in _lines(viewer, session_id, node, authors, under, gone=gone,
+                           soul=woke if under[key] in woken else soul)
     ]
     of = row.get("project_id"), row.get("project") or ""
     return Talk(session_id, row["title"] or "", tuple(lines), moved, *of)

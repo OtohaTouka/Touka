@@ -692,10 +692,12 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - **放什麼**：一段英文說明（舊紀錄、不是指令、可能已經變了、怎麼讀全文），接著 `source="recalled"` 的歷史資料界線；問以前的事卻真的一則都沒對到時，只放一段「找過了、沒找到」。每則一行：`[日期時間 | 對話「名稱」 | 誰說的 | #編號] 原話`；問以前的事時放整段、每行前面加「> 」。已經在這次內容裡的不重複放；問以前的事時，他這一句自己、和這段對話裡前面的問話都不算。別的專案的，對話名稱前面寫「專案「名稱」的」；他正在專案裡時寫「另一個專案「名稱」的」。`#` 後面的編號就是 `memory_tools(action="conversations")` 的 `message_ref`。
 - **靈魂自己記下的事**（`services/recall_notes.py`，最多 `MOST` 2 件）：`[日期 | 你記下的] 內容`，接在原話後面。直接讀事實庫，不碰向量庫。能不能放只看 `recall_talks.may_bring_up`：每一版的每一個來源都要是這個人能看的對話、叫靈魂記的那一則不是別人送的；分不出是誰的（沒有來源、對話已刪掉、沒有送出紀錄、來源的 `content_sha256` 和送出時的指紋不一樣），靈魂沒有別的擁有者才放。之後新加「把記憶主動放到某個人面前」的地方，也要走這一個判斷。
 - **專案**：請求的 `project_id`（聊天端點已經核對過，看不到的專案早就換成 `None`）只影響先後與長短：同一個專案的先占一半位子、排最前，不在專案裡的居中，別的專案的最後而且只給一行。被想起的那段對話屬於哪個專案，`recall_talks` 讀的時候另外核對：專案的主人是他、或沒有主人才算，其他的當成沒有專案，標頭和灰字都不寫名稱（別人存得了他的對話，可以放進自己的專案）。`PLACEHOLDER_PROJECT_ID` 不算專案。
+- **問某一段時間**（「昨天我們聊了什麼」；`utils/recall_when.asked_about` 認說法、換成台北時間的一段，一天算到隔天凌晨 5 點）：分兩段，不搶位子。第一段（`_usual`）照沒說日子時跑完，整段逐字相同；第二段（`_that_day`）用剩下的時間找，另包一個歷史資料界線、接在後面，第一行「他問的是 …（台北時間）…」。那段時間有對到字（`RecallIndex.look(during=…)`），放最多 `PASSAGES` 4 則、整段；第一段已經放過一樣的字的那一則不再放（`_Turn.put` 記著哪一則放過哪一段字），第一段只放了縮短過的一行的，照放整段，編號相同；問的是整段時間、或沒有對到字，就放清單：第一行接著寫「N 段對話、M 則。…」，每段對話一行 `[頭 到 尾 | 對話「名稱」 | 幾則]`，下面每句一行 `> 月-日 時:分 誰說的：…`；上限是 `DAY_TALKS` 6 段、`DAY_SAID` 8 句、`DAY_MORE` 4 句（心跳說的、打開的舊對話裡那時的回覆）、`DAY_CHARS` 40 字。問的字那段時間沒有對到時，清單第一行多一句寫明。第一段只有「找過了、沒找到」、第二段又有東西時，拿掉那一句。第二段來不及或出錯（`Recall left out the day he named`），就和沒說日子一樣，也不說沒有。兩個人講過的、那段時間沒有對話、每一段都讀過時，第二段是一段英文「查得到的紀錄裡沒有那段時間的對話」；沒讀完、是閒聊，或他正在還沒打開的舊對話裡問（`ctx["session_id"]` 那一段自己就查不到），都不說。清單先用 `recallable_sessions` 篩過才算幾段幾則；專案不分先後，只寫名稱。小提示的則數與編號兩段都算，兩段都有的同一則只算一次。
+- **誰說的多一種「你自己醒來時說的」**：那一輪的開頭是心跳寫的（`HEARTBEAT_INIT_PREFIX`、`PULSE_NUDGE_PREFIX`）。打開的舊對話裡一律是「那時的回覆」，心跳的也是。
 - **放之前重讀對話核對**，索引慢一步也不會放出刪掉的、換了主人的。改了對話的地方要叫 `recall_service.after_change(對話編號)`（可以一次給好幾段；`only=(靈魂, 人)` 有給就只重讀那一份索引）：網頁存檔、刪對話、剪裁、切分、心跳結束都已經接上；新加的寫入口也要。清空靈魂資料的操作用 `destructive_ops` 的代數，不用另外叫；作廢的索引在下一次有人存或刪對話時關掉。
 - **開機與關機**：`build_at_start` 在背景建最近說過話的 8 份；`close_all` 關掉每一份的連線，少了它程式結束不了。
 - **小提示 `recalled`**：真的接上了，`bring_up` 在 `ctx["recalled_notice"]` 放一個 `turn_notice` 事件，`dispatcher._pump_ui_stream` 在第一個字之前送出，也記進這一輪要存的欄位（停止、出錯、重開接回的都有）。參數見 [CHAT_INTERFACE](CHAT_INTERFACE.md)；只說「找過了、沒找到」時沒有。送不出去只記 log，這一輪照常。一則回覆只有這則小提示時照舊不存（`ToolStepCollector.did_something`）。
-- **歷史裡的那一行**：小提示的 `note` 是後端組好的「〔系統當時想起…〕」（`utils/recalled_note.py`；只有日期與編號、「你記下的」哪一天、提過幾次），`annotate_node` 核對是後端寫得出來的樣子，才接在工具紀錄前面；`without_notes` 會拿掉；別的文字裡的假標記由 `neutralize_record_markers` 換掉。
+- **歷史裡的那一行**：小提示的 `note` 是後端組好的「〔系統當時想起…〕」（`utils/recalled_note.py`；只有翻了哪幾天、日期與編號、「你記下的」哪一天、提過幾次），`annotate_node` 核對是後端寫得出來的樣子，才接在工具紀錄前面；`without_notes` 會拿掉；別的文字裡的假標記由 `neutralize_record_markers` 換掉。
 - 設定端點 `GET /v1/system/sliding_window` 多回兩個值：`recall_enabled` 一律是現在真正的狀態（沒選過照預設，設定檔壞掉是 `false`）；`recall_unavailable` 是「這台現在建不了索引」，讀的當下試建一個空的，不記著上一次（`recall_index.usable`）。`POST` 回的 `config` 一樣帶這兩個。存檔時沒帶 `recall_enabled` 或帶 `null`，都留著原本選的，帶了就照帶的存；設定檔壞掉時存成 `false`。`recall_unavailable` 帶了也不收。
 
 ## Claude 工具定義：根層組合子（ADR-0266）
@@ -863,6 +865,10 @@ Dispatch 使用同一 Memory 保存入口，失敗先於 mission token 輪替與
 正常GET保持原形並含revision／derived round_count；`?snapshot=true`回strict typed存在或缺席，讀錯不發token。
 POST必帶revision；existing DELETE需If-Match，strict absent仍200。SQLite同transaction read／compare／write，
 revision涵蓋完整14欄readset、owner、absence、process epoch與generation；省略保留、合法null清除，auth_level:null不變。
+**`POST /v1/ui/sessions/{id}` 可以只送有變的（ADR-0387）**：`messages`（整棵樹）與 `message_patch` 剛好帶一個，兩個都帶或都沒帶是 422。
+`message_patch` 是 `{put, links, removed, currentId}`：`put` 是新的、改過的整則（鍵要等於那則的 `id`）；`links` 是內容沒變、只有 `parentId`／`childrenIds` 變的；`removed` 是刪掉的編號；`currentId` 必填。
+先比 revision，不符照舊 200＋`failed`、什麼都不寫；符合才接到剛讀到的存檔上（`utils/message_patch.py` `apply_patch`），之後和收到整棵樹走同一條路（寫入的交易照舊再比一次 revision）。沒提到的那幾則一個字都不動。
+接不上回 422 `VALIDATION_ERROR`、什麼都不寫：還沒有這段對話、接法指到沒有的那則、`currentId` 不在樹裡、那則的格式不對，或接完多出「指到不在的那一則」（存檔裡原本就斷掉的不算）。客戶端這時用同一個 revision 改送整棵。
 原owner／agent／project／安全級授權保持；unknown不能當作未提交。
 
 只有已授權明示 `ui_persistence` 使用 `_pump_ui_stream`／`_persist_ui_assistant_turn`。pipeline前同一snapshot
@@ -872,7 +878,11 @@ persistent 的 `ui_persistence` 有兩個選用欄位，說明這一輪那則怎
 那則有他的紀錄而且文字沒變），成立才寫送出紀錄。兩個都沒帶、都帶、或核對不過都不算錯誤：這一輪照常開始，只是不當成
 請求者說的話，Auto 審查用平常的標準。`GET /v1/ui/projects/list` 與專案概覽不回專案世代的欄位（`scope_token`、`scope_root`）。
 UI envelope不送上游provider。無UI契約的已認證OpenAI／Anthropic及內部舊路徑不取得新保證。
-persistent 客戶端必須送這個對話完整的線性路徑：SoulLayer 據此在家對話本身不再插家對話（請求帶 persistent
+`stored_history: true`（ADR-0386）＝`messages` 只有他這一則，歷史由伺服器從 `revision` 那份存檔組（`utils/web_history.py`，
+`_authorize_ui_persistence` 比過版本之後、管線開始之前換掉 `request.messages`；Anthropic 端點的系統訊息放進 `system`）。帶了這一欄，
+`messages` 必須剛好一則、`role` 是 `user`、內容是字串，不然 422；這一則不是存檔裡目前分支最後一則他說的話時，和版本不符回同一個 409。
+照片合計超過 15 MB（base64 後）或 20 張時，較早的換成一句話，最新的一張一定附。沒帶這一欄就和以前一樣；舊版伺服器不認得，整個請求 422。
+沒帶 `stored_history` 的 persistent 客戶端必須送這個對話完整的線性路徑：SoulLayer 據此在家對話本身不再插家對話（請求帶 persistent
 `ui_persistence` 且路由核准 `ui_authorized`，兩者都要）；子對話、SNS、IDE 與沒帶 `ui_persistence` 的請求照舊插入（2026-10-29）。
 fatal RoundError／rhythm中止分別為error／cancelled：失敗的由後端存、停止的由網頁存，沒存成的由後端晚點接回（ADR-0364）；只有確認保存才排非阻塞trim，
 trim以strict原基底CAS，不能覆蓋UI新樹。詳 [ADR-0231](adr/0231-session-persistence-outcomes-and-revisions.md)。

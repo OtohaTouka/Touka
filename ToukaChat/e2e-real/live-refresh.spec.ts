@@ -219,3 +219,74 @@ test("心跳寫進開著的對話：不用點，內容自己更新、提示不�
   expect(saved.find((message) => message.id === mine?.parentId)).toMatchObject({ role: "assistant", content: FAKE_TEXT_REPLY });
   await expect(savedHints(page)).toHaveCount(0);
 });
+
+// 心跳寫的那兩則，上一則沒有記著它們；畫面自己補得起來，存檔也要跟著補，之後才對得上（ADR-0387 決定 2）
+async function heartbeatChat(name: string, soul: string, id: string, title: string): Promise<{ email: string; token: string }> {
+  const account = await newSoulAccount(adminToken, name, [soul]);
+  await seedChats(account.token, [{ id, title, agentId: soul, updatedAt: 1, messages: { messages: {
+    q: { id: "q", role: "user", content: "早安", parentId: null, childrenIds: ["r"], timestamp: 1 },
+    r: { id: "r", role: "assistant", content: "早", parentId: "q", childrenIds: [], timestamp: 2 },
+  }, currentId: "r" } }]);
+  return account;
+}
+
+/** 說一句：存進去、有回覆、收尾也存完，沒有保存失敗的提示。 */
+async function sayAndSave(page: Page, token: string, id: string, text: string): Promise<void> {
+  const before = await savedReplies(token, id);
+  await sendMessage(page, text);
+  await expect.poll(async () => (await savedMessages(token, id)).some((message) => message.content === text)).toBe(true);
+  await expect.poll(() => savedReplies(token, id)).toBe(before + 1);
+  await expect(page.getByRole("button", { name: "傳送" })).toBeVisible(); // 這一輪收完了
+  await expectNoSaveNotice(page);
+}
+
+/** 存檔裡，上一則沒有記著它的那幾則。 */
+async function unlinked(token: string, id: string): Promise<string[]> {
+  const saved = await savedMessages(token, id);
+  const children = new Map(saved.map((message) => [message.id, message.childrenIds ?? []]));
+  return saved.filter((message) => message.parentId && !children.get(message.parentId)?.includes(message.id)).map((message) => message.id);
+}
+
+test("心跳是最後寫的，才打開網頁：說的第一句存得進去", async ({ page }, info) => {
+  const id = "live-beat-a";
+  const { email, token } = await heartbeatChat("live-beat", "LiveBeat", id, "心跳乙");
+  await awakenSoulOf("LiveBeat", { sessionId: id });
+  await waitForFinished(token, id);
+  expect(await unlinked(token, id)).toHaveLength(2); // 心跳寫的兩則：這條測試要的情形
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "心跳乙");
+  await page.waitForLoadState("networkidle");
+  await sayAndSave(page, token, id, "心跳之後才打開網頁，說的第一句");
+  expect(await unlinked(token, id)).toEqual([]);
+  await shot(page, info, "said");
+});
+
+test("開著時心跳來過、再說一句：換一個視窗說的第一句也存得進去", async ({ browser }, info) => {
+  const id = "live-later-a";
+  const { email, token } = await heartbeatChat("live-later", "LiveLater", id, "心跳丙");
+  const contexts = [
+    await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" }),
+    await browser.newContext({ baseURL: WEB_ORIGIN, locale: "zh-TW" }),
+  ];
+  try {
+    const [first, other] = [await contexts[0].newPage(), await contexts[1].newPage()];
+    await loginInBrowser(first, email, PASSWORD);
+    await clickChatInList(first, "心跳丙");
+    await first.waitForLoadState("networkidle");
+    await awakenSoulOf("LiveLater", { sessionId: id });
+    await waitForFinished(token, id);
+    await expect(inChat(first, FAKE_TEXT_REPLY).first()).toBeVisible(); // 畫面自己跟上了
+    await sayAndSave(first, token, id, "開著時心跳來過，再說一句");
+
+    // 剛結束的串流十分鐘後就查不到了：這裡直接回查不到，網頁不會因為它先去讀存檔
+    await other.route("**/stream/state", async (route) => route.fulfill({ response: await route.fetch(), json: { state: null } }));
+    await loginInBrowser(other, email, PASSWORD);
+    await clickChatInList(other, "心跳丙");
+    await other.waitForLoadState("networkidle");
+    await sayAndSave(other, token, id, "換一個視窗，說的第一句");
+    expect(await unlinked(token, id)).toEqual([]);
+    await shot(other, info, "other-window");
+  } finally {
+    for (const context of contexts) await context.close();
+  }
+});

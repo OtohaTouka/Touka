@@ -6,7 +6,7 @@
 const DATE = '(?:[0-9]{4}/[0-9]{2}/[0-9]{2}|日期不明)';
 const NEXT = '(?:；(?!〕)|(?=〕))';
 const WORD = '提過「(?:[㐀-鿿]{2}|[a-z0-9_]{2,20}|[0-9]{1,2}(?:月|/[0-9]{1,2}))」[0-9]{1,7} 次';
-const NOTE_RE = new RegExp(`^〔系統當時想起（系統附加，回覆時不要寫這段）：(?!〕)(?:${DATE} #[0-9a-f]{16}${NEXT}){0,4}(?:你記下的 ${DATE}${NEXT}){0,2}(?:${WORD})?〕$`, 'u');
+const NOTE_RE = new RegExp(`^〔系統當時想起（系統附加，回覆時不要寫這段）：(?!〕)(?:${DATE}(?:～${DATE})? 的對話${NEXT})?(?:${DATE} #[0-9a-f]{16}${NEXT}){0,8}(?:你記下的 ${DATE}${NEXT}){0,2}(?:${WORD})?〕$`, 'u');
 
 /** 這則回覆的那一行；沒有、或樣子不對回空字串。 */
 export function recalledNote(notices: unknown): string {

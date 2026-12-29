@@ -8,14 +8,14 @@ import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { formatToTaipeiDate } from '@/lib/time_utils';
 
-const MOST = [1, 2, 3, 4]; // 一輪最多放四則（後端 recall_select.PASSAGES）；自己記下的最多兩件
+const MOST = [1, 2, 3, 4, 5, 6, 7, 8]; // 一輪最多放八則（平常的四則、他問的那段時間四則）；自己記下的最多兩件
 const LAST_MS = 253_402_271_999_000; // 台北 9999 年最後一天：存檔裡的怪數字不印成日期
 
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 const dayOf = (at: unknown) => (typeof at === 'number' && at > 0 && at <= LAST_MS ? formatToTaipeiDate(at) : '');
 
 /**
- * 這一輪系統想起了以前的哪幾則（ADR-0385）：收合一行灰字，點開看日期、哪段對話、靈魂自己記下的、提過幾次。
+ * 這一輪系統想起了以前的哪幾則（ADR-0385）：收合一行灰字，點開看日期、哪段對話、靈魂自己記下的、提過幾次；他問某一段時間時，收合那行也寫翻了哪幾天。
  * 只能打開那段對話，不能跳到那一則。參數來自存檔，壞掉的只少那一點。
  */
 export function RecalledNotice({ notice }: { notice: TurnNotice }) {
@@ -27,7 +27,13 @@ export function RecalledNotice({ notice }: { notice: TurnNotice }) {
   const { word, times } = params;
   const often = typeof word === 'string' && typeof times === 'number' ? { word, times } : null;
   const noted = MOST.map(n => params[`noted_${n}`]).filter(at => typeof at === 'number').map(dayOf);
-  if (shown.length === 0 && !often && noted.length === 0) return null;
+  const days = [...new Set([dayOf(params.day_from), dayOf(params.day_to)])].filter(Boolean).join('～');
+  if (shown.length === 0 && !often && noted.length === 0 && !days) return null;
+  const said = [
+    shown.length > 0 ? t('chat.turn_notice.recalled', { count: shown.length })
+      : noted.length > 0 && t('chat.turn_notice.recalled_noted_only', { count: noted.length }),
+    days && t('chat.turn_notice.recalled_days', { days }),
+  ].filter(Boolean).join(' · ') || t('chat.turn_notice.recalled_often_only', often ?? {});
   const [first, last] = [dayOf(params.first), dayOf(params.last)];
   const Arrow = open ? ChevronDown : ChevronRight;
   return (
@@ -39,11 +45,7 @@ export function RecalledNotice({ notice }: { notice: TurnNotice }) {
         className="flex min-h-6 items-center gap-1 text-left hover:text-foreground transition-colors"
       >
         <History className="w-3.5 h-3.5 shrink-0" />
-        <span className="min-w-0 break-words">
-          {shown.length > 0 ? t('chat.turn_notice.recalled', { count: shown.length })
-            : noted.length > 0 ? t('chat.turn_notice.recalled_noted_only', { count: noted.length })
-              : t('chat.turn_notice.recalled_often_only', often ?? {})}
-        </span>
+        <span className="min-w-0 break-words">{said}</span>
         <Arrow className="w-3.5 h-3.5 shrink-0" />
       </button>
       {open && (

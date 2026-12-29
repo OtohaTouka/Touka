@@ -123,12 +123,18 @@ export function continueFromUserNode(tree: TreeHistory, userId: string, text: st
   return { ...tree, currentId: userId };
 }
 
-/** 就地改一則的文字（ADR-0357：改 AI 的回覆）。工具步驟記的位置是照舊文字算的，拿掉、照舊版面排在文字之後。 */
+/**
+ * 就地改一則的文字（ADR-0357：改 AI 的回覆）。工具步驟記的位置是照舊文字算的，拿掉、照舊版面排在文字之後。
+ * 靈魂原本寫的留在 `replacedContent`；改回原樣就拿掉。
+ */
 export function editNodeContent(tree: TreeHistory, id: string, content: string): TreeHistory {
   const node = tree.messages[id];
   if (!node) return tree;
   const steps = node.steps?.map(step => ({ ...step, textAt: undefined }));
-  return { ...tree, messages: { ...tree.messages, [id]: { ...node, content, ...(steps && { steps }) } } };
+  const { replacedContent, ...rest } = node;
+  const original = replacedContent ?? node.content;
+  return { ...tree, messages: { ...tree.messages,
+    [id]: { ...rest, content, ...(steps && { steps }), ...(original !== content && { replacedContent: original }) } } };
 }
 
 /**

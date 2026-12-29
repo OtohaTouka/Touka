@@ -1,6 +1,7 @@
 /**
  * ADR-0249（R-4 ② HIGH）：回合正常結束後自動送出未送達的補充，新的 user 節點必須掛在剛答完的
- * assistant 節點下面，送給模型的歷史要包含剛答完的那一問一答（不能分岔）。
+ * assistant 節點下面，靈魂看到的歷史要包含剛答完的那一問一答（不能分岔）。
+ * 聊天請求只有這一則，前面的由後端從存檔照 `user_parent_id` 往上接（ADR-0386），所以看存檔裡這一則的整條上文。
  *
  * 用真的 ChatProvider＋StreamRegistryProvider，只 mock 對話清單、模型與連線（仿照 reviewer 的探針）。
  */
@@ -113,6 +114,12 @@ function useChatWithComposer() {
 
 type Tree = { messages: Record<string, { parentId: string | null; role: string; content: string }> };
 
+/** 送出這一則時，存檔裡從第一則到它的整條：後端就是照這條組歷史。 */
+function pathTo(id: string): Tree['messages'][string][] {
+  const { messages } = sessionsArr[0].messages as unknown as Tree;
+  return messages[id] ? [...pathTo(messages[id].parentId ?? ''), messages[id]] : [];
+}
+
 async function answerWithLeftover(question: string, answer: string, leftover: string) {
   const { result } = renderHook(() => useChatWithComposer(), { wrapper });
   act(() => { result.current.setActiveSessionId('sess-A'); });
@@ -135,6 +142,7 @@ async function answerWithLeftover(question: string, answer: string, leftover: st
     firstAssistant: first.started.assistant_node_id,
     autoUser: tree.messages[second.started.user_parent_id],
     sent: second.messages.map(m => `${m.role}:${String(m.content)}`),
+    path: pathTo(second.started.user_parent_id).map(m => `${m.role}:${m.content}`),
   };
 }
 
@@ -148,10 +156,11 @@ describe('回合結束自動送出：掛在剛答完的 assistant 節點下', ()
 
   it('新對話', async () => {
     sessionsArr = [{ id: 'sess-A', title: 'A', messages: [], updatedAt: 1, agent_id: 'm1' }];
-    const { firstAssistant, autoUser, sent } = await answerWithLeftover('first question', 'answer one', 'follow-up');
+    const { firstAssistant, autoUser, sent, path } = await answerWithLeftover('first question', 'answer one', 'follow-up');
     expect(autoUser.content).toBe('follow-up');
     expect(autoUser.parentId).toBe(firstAssistant);
-    expect(sent).toEqual(['user:first question', 'assistant:answer one', 'user:follow-up']);
+    expect(sent).toEqual(['user:follow-up']);
+    expect(path).toEqual(['user:first question', 'assistant:answer one', 'user:follow-up']);
   });
 
   it('已有歷史', async () => {
@@ -160,9 +169,10 @@ describe('回合結束自動送出：掛在剛答完的 assistant 節點下', ()
         u0: { id: 'u0', parentId: null, childrenIds: ['a0'], role: 'user', content: 'q0' },
         a0: { id: 'a0', parentId: 'u0', childrenIds: [], role: 'assistant', content: 'r0' },
       } } as unknown as Session['messages'] }];
-    const { firstAssistant, autoUser, sent } = await answerWithLeftover('q1', 'r1', 'more');
+    const { firstAssistant, autoUser, sent, path } = await answerWithLeftover('q1', 'r1', 'more');
     expect(autoUser.parentId).toBe(firstAssistant);
-    expect(sent).toEqual(['user:q0', 'assistant:r0', 'user:q1', 'assistant:r1', 'user:more']);
+    expect(sent).toEqual(['user:more']);
+    expect(path).toEqual(['user:q0', 'assistant:r0', 'user:q1', 'assistant:r1', 'user:more']);
   });
 });
 
@@ -244,7 +254,8 @@ describe('這一輪的回覆後面已經有外人的訊息（ADR-0372）：不�
     expect(getLinearMessages(result.current.history).map(m => m.content)).toEqual(['q', 'half', '外人的訊息', '回外人的話']);
     mocks.adopt = undefined;
     await act(async () => { await result.current.handleSend(); });
-    expect(captures[1].messages.map(m => m.content)).toEqual(
-      ['q', expect.stringMatching(/half$/), '外人的訊息', '回外人的話', '補充']);
+    expect(captures[1].messages.map(m => m.content)).toEqual(['補充']);
+    expect(pathTo(captures[1].started.user_parent_id).map(m => m.content)).toEqual(
+      ['q', 'half', '外人的訊息', '回外人的話', '補充']);
   });
 });

@@ -170,7 +170,7 @@
 - 子代理看得見（ADR-0342 PR B）：`SessionActivityProvider` 多回 `subagentsOf(sessionId)`（工作狀態的 `subagents`，依對話分開，內容沒變沿用同一個陣列；`parseSessionActivity` 另外驗這一欄，壞了或舊後端沒給當成沒有）。`ChatArea` 用 `RunningSubagentsScope` 包住訊息列表，把開著的這段對話的那份放進 `RunningSubagentsContext`（工作狀態更新時只有這一層重畫），最新一則回覆上方 `RunningSubagentsBar` 寫「目前 N 個子代理在跑」；`ToolStepTracker` 在 `dispatch_subagent`／`dispatch_subagent_group` 那一步下面畫 `SubagentCard`（代號、目標前 80 字、怎麼等它、還在跑用工具編號對上，群組是 `<編號>#<序號>`；沒派出去的不畫），`ToolGroupRow` 有子代理還在跑時算執行中並自己打開。統計頁 `TokenUsage` 讀 `/v1/stats` 的 `subagents` 寫出派它的靈魂與目標。
 - 子代理做了什麼（ADR-0359）：`SubagentCard` 的每個子代理下面一塊 `SubagentSteps`（對話編號由 `RunningSubagentsScope` 的 `SubagentSessionContext` 給，不在訊息列表裡就不畫）。`hooks/useSubagentRun.ts` 讀 `GET /v1/ui/sessions/{id}/subagent-run`：打開時讀一次，還在跑或派工那一步還沒結束時每 `SUBAGENT_RUN_POLL_MS`（3 秒）讀一次、分頁看不見時不讀，工作狀態說停了但紀錄還寫著 `running` 就讀到它寫完，讀不到時每 `SUBAGENT_RUN_RETRY_MS`（10 秒）再試；完整輸出（`…/subagent-run/output`）按開才讀。讀的期間換了帳號或後端，結果不用。`lib/chat/subagentRun.ts` 把回應轉成 `ToolStep`（壞的步驟只丟那一步、整份看不懂當讀不到、不帶審批與表單）。步驟列用 `ToolStepRow`（從 `ToolStepTracker` 拆出，`readOnly` 不畫審批卡與表單；派工那一步的卡片由 `ToolStepTracker` 從外面傳進去）。`state: "none"` 在跑或派工那一步還沒結束（群組排隊中）時寫輪到它才開始記，其他寫沒有紀錄；派工還在等核准時不畫。在區塊裡按開任何東西，就當成使用者選了打開，並經 `KeepToolGroupOpenContext` 叫外面的 `ToolGroupRow` 別自己收起來。紀錄的 `started_at` 比派工那一步的 `finishedAt` 晚超過 60 秒，寫被同編號的新派工蓋掉。
 - 被停止：串流結尾的 `generation` 是 `cancelled`，或自己中止（含 `PROMPT_STOPPED`）時，`stream_tree.markGenerationStopped` 在助理節點記 `generationStopped: true`；那一則寫「這一則停在這裡」（心跳、SNS 已經有「已由使用者中斷」小提示的不重複寫），網路錯誤不標。`buildApiHistory` 組下一輪時，被停止或失敗的助理節點 content 最前面加 `lib/chat/turnNotes.ts` 的固定記號（給模型看、不走 `t()`；後端 `annotate_node` 同一份文字），回合數不變（ADR-0318）。
-- 工具紀錄（ADR-0319）：`buildApiHistory(linear, userMsgId, resolvedInput, { toolRecords })` 開著時（`StreamRegistryProvider` 在群聊 `GROUP_CHAT_ID` 以外都開），助理節點存下的 `steps` 由 `lib/chat/toolRecords.ts` 寫成紀錄，放在插話標註之後、原本文字之前；視窗照 `countRounds`：最近 10～19 輪詳細（工具名、最多 3 個參數開頭、結果、結果開頭 80 字；每則 900 字）、再往前 50 輪簡短（名稱與結果，200 字）、更早不帶。沒做完就停下的那則（節點 `interrupted` 或 `generationStopped`，ADR-0372）詳寫最後 6 步，900 字放不下就從最舊的開始少寫（最後一步一定在），較早的併成一行、步數含 `stepsDropped`；其他回覆的寫法不變。每一則送出的內容（含這一輪輸入、插話文字、內嵌文字附件）裡的「〔工具紀錄」都換成「［工具紀錄」。只改送出的副本，存檔與畫面不變。`stream_tree` 把 tool_result 事件的 `error_class` 存成 `ToolStep.errorClass`。後端 `utils/tool_records.py` 同一套規則，黃金案例檔 `lib/chat/__tests__/toolRecords.golden.json` 鎖住兩邊輸出。紀錄另外遮 `Authorization` 鍵名與字串裡的 `"鍵名": "值"`（兩邊都有）；後端另外換多段與 JSON 字串形式的多模態內容裡的假標記（ADR-0324）。
+- 工具紀錄（ADR-0319）：會存檔的對話，下面這些由後端 `utils/web_history.py` 從存檔組（ADR-0386）；`buildApiHistory` 用在無痕與舊版伺服器的補送，兩邊逐字相同，改字要一起改並在 `webHistory.golden.json` 加案例。`buildApiHistory(linear, userMsgId, resolvedInput, { toolRecords })` 開著時（`StreamRegistryProvider` 在群聊 `GROUP_CHAT_ID` 以外都開），助理節點存下的 `steps` 由 `lib/chat/toolRecords.ts` 寫成紀錄，放在插話標註之後、原本文字之前；視窗照 `countRounds`：最近 10～19 輪詳細（工具名、最多 3 個參數開頭、結果、結果開頭 80 字；每則 900 字）、再往前 50 輪簡短（名稱與結果，200 字）、更早不帶。沒做完就停下的那則（節點 `interrupted` 或 `generationStopped`，ADR-0372）詳寫最後 6 步，900 字放不下就從最舊的開始少寫（最後一步一定在），較早的併成一行、步數含 `stepsDropped`；其他回覆的寫法不變。每一則送出的內容（含這一輪輸入、插話文字、內嵌文字附件）裡的「〔工具紀錄」都換成「［工具紀錄」。只改送出的副本，存檔與畫面不變。`stream_tree` 把 tool_result 事件的 `error_class` 存成 `ToolStep.errorClass`。後端 `utils/tool_records.py` 同一套規則，黃金案例檔 `lib/chat/__tests__/toolRecords.golden.json` 鎖住兩邊輸出。紀錄另外遮 `Authorization` 鍵名與字串裡的 `"鍵名": "值"`（兩邊都有）；後端另外換多段與 JSON 字串形式的多模態內容裡的假標記（ADR-0324）。
 - 回覆失敗的原因：模型失敗時後端在結束前多送一則 `touka_progress`（`kind: generation_failure`，帶 `error_type`；發請求的人是人類 admin 才另帶廠商原文 `detail`，已遮憑證與路徑、限長）。串流結束事件不動（前端逐欄比對，多一欄整個不採用）。`GenerationFailedNotice` 依代碼翻譯，認不得或舊對話沒有原因就顯示原本那句；`detail` 只當純文字。活動列濾掉這個 kind。`detail` 不進對話樹（樹會存檔、會和存檔比對，靈魂和擁有者也讀得到存檔）：`reduceProgress` 拿掉它，`lib/chat/failureDetailStore.ts` 只放記憶體，重新整理後只剩分類，換帳號或換後端時和對話清單一起清空（`SessionListProvider.ensureScope`）。分類照 HTTP 狀態碼（200 之後的錯誤看本文的型別），各家用法不同（額度用完可能回 429），要看原文才準。`context_too_long`（內容超過模型能讀的範圍，ADR-0368）有自己的一句。
 - 審查員花費（ADR-0342 PR C）：`touka_progress` 的 `kind: review_usage`（`total`、`cost`，每次送審後的累計值）照一般進度存進回覆的 `progress`；`describeProgress` 寫「審查員 $y」，`AgentActivityStrip` 把它排在本回合花費（`token_usage`）後面。本回合的數字不含這份。
 - 一輪的花費（ADR-0372）：`kind: turn_spend`（`cost`、`cap`、`estimated`，累計值，主代理、子代理、審查員、整理都算）存進 `progress.turn_spend`；`describeProgress` 寫「本輪合計 $x／$上限」（`cap` 是 null 只寫金額；`formatUsd` 不到一分錢留兩位有效數字），排最後。上限在安全設定的 `TurnCapCard`（`AutonomyBudget` 裡），隨 `POST /v1/autonomy` 寫 `turn_cap`；空的、0、超過 1000 不寫進設定；誰能改由後端擋。
@@ -240,7 +240,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 - 安全設定的「Auto 審查員」（`AutoReviewerSettings`，資料存取在 `useAutoReviewSettings`，模型清單在 `useKeyedModels`）：選項只來自 `GET /v1/autonomy/reviewer-models`，預設未設定，建議值只是提示；存檔沿用 `POST /v1/autonomy` 寫 `auto_review.model`（只有人類 admin 能改，R-2c）。說明不寫廠商名稱，也不再寫「無痕對話也一樣」（無痕一律 Manual，不會送審）；寫明平常送最近 3 則、在專用空間的專案裡工作時最多 20 則與專案位置（ADR-0356）。
 - 這一輪那則怎麼來的（`TurnSource`，ADR-0357）由 `ChatProvider` 標、原樣傳到 `startStream`：`handleSend`（輸入框送出、沒送達的插話在回合結束後自動送出）標 `typed`；改自己那則重送標 `editedFrom`；重新產生標 `reuseUserId`，前兩個都不標；點成品框標 `origin: 'touch'`。`typed`、`edited_from` 放進 persistent 的 `ui_persistence`，後端據此記下是不是你說的；無痕不帶。新的送出路徑預設什麼都不標，不會被當成你打的字。
 - 重新產生（`handleRegenerate`）：上一則是你的訊息時沿用那一則——不建新節點、附件照那則的、不動輸入框，新舊回覆在同一則底下並列（用分支箭頭切換）；被 hook 擋下時 `dropBlockedReply` 只拿掉新的空回覆、回到原本停的那一則。沒有指定接點的送出接在畫面上的最後一則（`lastVisibleId`），不接在 `currentId`，而且以清單裡最新的存檔為準（心跳或別的視窗寫進來的也算）；刪掉訊息、切換分支後 `currentId` 也停在那裡。上一則不是你的訊息（靈魂連續說了兩則）時照舊複製成新的一則。
-- 改 AI 的回覆（`handleEditMessage`，`editNodeContent`）：就地改存檔裡那一則，不送出、不開串流，存完關掉編輯框；工具步驟留著，但改用舊版面排在文字之後（原本的位置是照舊文字算的）。回覆進行中、改成空白時儲存鈕不能按。
+- 改 AI 的回覆（`handleEditMessage`，`editNodeContent`）：就地改存檔裡那一則，不送出、不開串流，存完關掉編輯框；工具步驟留著，但改用舊版面排在文字之後（原本的位置是照舊文字算的）。回覆進行中、改成空白時儲存鈕不能按。靈魂原本寫的留在那一則的 `replacedContent`（ADR-0357 的 2026-12-28 修訂）：只留第一次改之前的，改回一模一樣就拿掉；`MessageItem` 在文字下面放一個收著的 `ThinkingFold`（`title`：「這則改過，點開看原本寫的」，純文字）。只給人看：`buildApiHistory`、匯出檔都不帶，後端給靈魂、審查員、摘要、自動想起、搜尋的也都不讀它；新增讀整則的地方時不要把它帶進去。
 - 點成品框送出的訊息在 user 節點存 `origin: 'touch'`（`useChatTouchPort` → `handleSendStream` 的 `source.origin` → `startStream` → `buildUserTurnTree`）；重新產生沿用原本那則、編輯重送照抄那則的 `origin`，打字送出的沒有這個欄位。後端只用它決定那一輪不用預設放行的審查標準（ADR-0356）。
 - 心跳排程（`HeartbeatScheduler`、`heartbeat_mode`）：safe／full 顯示成 Auto／YOLO，看不懂顯示 Manual。新增連線表單的直連標示（`DirectConnectionNotice`）：直連沒有工具、不受權限模式管、不記帳。
 - 錯誤碼 1118～1120（審查員拒絕、無人在場不跑終端、需要人但沒人在場）兩語翻譯。
@@ -255,7 +255,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
   - `{"type":"interjection_undelivered","interjection_ids":[…],"interjections":[…]}`：回合結束時（[DONE] 或停止之前）送一次，列出還沒送達的（含下一輪重試全部失敗退回的）；`interjections` 是同一批的原文（形狀同 API `Interjection`，`status` 一律 `undelivered`；舊後端沒有）。前端把手上有的標成未送達，手上沒有的（重整過、別台裝置送的）寫進該助理節點的 `interjections[]`。按停止、被取代時由串流緩衝補送（ADR-0364）。
   - 兩個事件都在 `connections.ts` 的自訂事件白名單；重整後從頭重播時，送達事件的 `text` 讓節點與下一輪標註仍有原文。
 - 回合結束（`useInterjectionComposer`，同一對話 isSending 由真轉假）：正常完成 → 佇列裡未送達的（含 local、還在排的）用空行合成下一則自動送出，父節點是剛答完的 assistant 節點（`handleSend(text, assistantId)`），附件區暫存的附件會一起送出；按停止、出錯或被系統停下（主線最後一則 `lastMessage` 有 `generationFailed`；存好之後那筆串流已經刪掉），或最後一則不是這一輪的回覆（後面已經有外人的訊息，ADR-0372：掛在回覆下面會把它們岔到別的分支）→ 不自動送出，放回輸入框（接在原本的草稿後面）。串流剛結束時插話被拒（404）同樣放回輸入框。切到別的對話不算回合結束（停止旗標歸零）；背景對話的項目留在佇列，回來時可收回或修改，回合結束時也以 `undelivered` 寫進那則回覆（`unclaimedInterjections`；看的是輸入框開著哪一段 `composing`；對話裡已經有同一個編號的不再記），關掉網頁也不會不見。`InterjectionMarker` 把它們排在已送達的後面，寫「這句沒來得及送達」。
-- 歷史重組（裁定 7，`buildApiHistory`）：組下一輪 API 訊息時，帶 `interjections[]` 的助理節點在 content 前面加固定標註 `〔本回合中使用者補充（第 N 步）：…〕`（只取已送達、有文字的，照步數排、每則一行，與原文以空行分隔），角色仍是 assistant。回合數不變（`countRounds` 兩處都只看角色）。
+- 歷史重組（裁定 7，後端 `web_history`、前端 `buildApiHistory` 同一種寫法）：組下一輪 API 訊息時，帶 `interjections[]` 的助理節點在 content 前面加固定標註 `〔本回合中使用者補充（第 N 步）：…〕`（只取已送達、有文字的，照步數排、每則一行，與原文以空行分隔），角色仍是 assistant。回合數不變（`countRounds` 兩處都只看角色）。
 - 錯誤碼 1216～1219 的畫面文字在 `error.session.interjection_*`。不做心跳插話與 /btw（DB-22）。伺服器存檔時也在助理節點存同一形狀的 `interjections[]`（已送達的，與沒來得及送達的 `undelivered`），伺服器組給模型的歷史用同一個標註、只取已送達的（ADR-0249）。
 
 ## 模型溝通層第 4b 段：Ctrl+Enter 中斷（ADR-0249）
@@ -363,6 +363,10 @@ text／no_text／generation_failed 不是 full；completed no_text 與 error gen
 
 列表沒有 revision；首次 strict snapshot 必核對內容或綁定明確缺席，不能替舊樹配上最新 token。
 POST 送 confirmed revision；DELETE 送 If-Match，缺席仍等待明確 DELETE 200 才移除。
+**存檔只送有變的（ADR-0387）**：`save()` 用 `lib/message_patch.ts` 的 `diffTree(底, 這次的)` 算差異、送 `message_patch`；底就是 `writer.confirmed`，和送出的 revision 是同一份，不另外記狀態；**不可以就地改它**（`migrateFlatToTree` 補接法是補在複本上），改了差異就看不出存檔少了什麼。新的、改過的送整則（`put`），只有 `parentId`／`childrenIds` 變的送接法（`links`），刪掉的送編號（`removed`）。
+- 一開始就送整棵（`messages`）的：這一頁新建的對話、匯入同意蓋掉既有的（底是 `null`）、樹讀不懂的。
+- 送差異得到 422（接不上，或伺服器是不認得它的舊版）：同一個 revision 改送整棵，只補一次。
+- 攔請求的測試別只看 `body.messages`：一般存檔沒有這一欄；要完整的樹時用 `src/test/patched.ts`。
 `setSessions`／ref 共用 transition，外部 ingress 不視為保存證據；pending／failed／unknown／unconfirmed
 草稿在 state、refresh returned list 與 resume 都受到保護；`set_home` 成功後只有家欄位跟著存檔改（`applySavedHome`）；家標記由設家和清單決定，讀單筆存檔不換（`withSavedHome`，例外是 `pullStoredSession`、`discoverSession`），設家後才送出的清單對受保護的草稿也更新這三個欄位（ADR-0301）。
 省略保留，取消 project 綁定送 explicit null。
@@ -372,14 +376,15 @@ scope 綁 proxy origin、實際 credential principal／epoch；明確登入／cl
 history、input、attachment、Debug payload 與 artifacts，舊 callback 不得回填。這不取代 server auth。
 
 user full 成功才送模型。只有同 generation typed terminal 能證生成結果；EOF／DONE不是保存成功。
-一般聊天（persistent）送的是這個對話完整的線性路徑（`StreamRegistryProvider` 的 `buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput)`：去掉待填的 assistant，這一句用 resolvedInput），後端據此在家對話本身不再插家對話；
-改成只送最近幾輪之前要先改後端 SoulLayer，否則家對話會失去前文（2026-10-29）。
+一般聊天（persistent）只送這一則：`messages` 是 `[{ role: 'user', content: resolvedInput }]`，`ui_persistence` 帶 `stored_history: true`，前面的歷史由伺服器從 `revision` 那份存檔組（ADR-0386）。所以送模型之前一定要先存成功，畫面上有、存檔裡沒有的東西模型看不到。
+無痕沒有存檔，照舊送完整的線性路徑（`buildApiHistory(getLinearMessages(tree).slice(0, -1), userMsgId, resolvedInput)`）。舊版伺服器不認得 `stored_history` 會回 422、什麼都還沒開始：`StreamRegistryProvider` 把同一則改送整段，只補一次。
+照片合計超過 15 MB 或 20 張時，伺服器把較早的換成一句話（數字在後端 `web_history`），畫面與存檔不變；除錯面板的「送出的請求」只有這一則。實際驗證 `e2e-real/long-history.spec.ts`。
 full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對；同內容才 saved，不同保留 conflict。
 確認 failed 且取得新 revision、而且存檔和失敗那次存檔的底對得上（沒人寫過）時，才可按「僅重試保存」單送一次 POST，不重送模型／工具。底：一般保存與沒寫進後端的回覆比最後確認的內容（只比重試會送出的欄位）；後端已存回覆文字版的比版本號；判斷不了一律不准（ADR-0313）。對不上時改給「改用存檔內容」：確認後重讀存檔換上，捨棄這一頁沒存進去的修改，再重新載入這段對話。
 保存因版本舊被擋時讀一次存檔：形狀是剪裁造成的（`trim_graft.ts` 的 `graftOntoTrim`），以剪過的存檔為底接上這一頁的改動、存一次，不跳提示；剪掉的前段與分支、摘要以存檔為準，這一頁刪掉或切分掉的不寫回去。剪裁會留下掛在保留範圍底下的分支（ADR-0264 修訂）：這一頁本來就有、內容與上一則都沒變、往上走得到留下的主幹，才算剪裁留下的。一般保存、回覆收尾、「僅重試保存」都這樣接；只接一次，接不上照舊提示（ADR-0302）。
 **自動想起以前的對話（ADR-0385，2026-12-27）**：後端把想起的幾則只接在送給模型的那一次請求裡，不存進對話樹，所以 `history` 裡沒有原話。前端要做三件事：
-- 灰字：小提示 `recalled` 在第一個字之前到，存在那則助理節點的 `notices`。參數是平的：`count`；每則 `session_n`、`title_n`、`at_n`（毫秒）、`ref_n`、`project_n`（專案當時的名稱，改名或刪掉以後不會跟著變；不在專案裡、或那個專案他看不到，是空字串；n＝1～4）；靈魂自己記下的 `noted`（幾件）、`noted_1`、`noted_2`（哪天記的，毫秒；不帶內容）；提過幾次 `word`、`times`、`first`、`last`；`note`。`components/chat/RecalledNotice.tsx` 收合成一行，只寫一件，先後是幾則舊話、自己記下的幾件、常提到的；點開列日期、對話名稱與專案，記下的一件一行只有日期（對話名稱是那段現在的名稱，清單裡沒有才用存下的），按名稱用 `handleSwitchSession` 打開那段；清單讀好了還找不到才說已刪除；就是現在開著的這一段時不寫名稱、沒有按鈕，只寫「這段對話較早的部分」。參數壞掉的只少那一點（日期讀不懂就不寫），一則都讀不懂就不顯示。
-- 歷史那一行：`buildApiHistory` 把 `note` 原樣接在工具紀錄前面（`lib/chat/recalledNote.ts` 只核對樣子，不組字；段落的先後與段數固定：最多四段「日期 #編號」、最多兩段「你記下的 日期」、最多一段「提過…」；和後端 `annotate_node` 同一組黃金案例 `toolRecords.golden.json`）。沒有文字也沒有工具紀錄的那則不加；群聊也照加。`neutralizeRecordMarkers` 多換一種假標記「〔系統當時想起」。
+- 灰字：小提示 `recalled` 在第一個字之前到，存在那則助理節點的 `notices`。參數是平的：`count`；每則 `session_n`、`title_n`、`at_n`（毫秒）、`ref_n`、`project_n`（專案當時的名稱，改名或刪掉以後不會跟著變；不在專案裡、或那個專案他看不到，是空字串；n＝1～8）；靈魂自己記下的 `noted`（幾件）、`noted_1`、`noted_2`（哪天記的，毫秒；不帶內容）；他問某一段時間、列了那幾天的對話時 `day_from`、`day_to`（第一天與最後一天，毫秒）；提過幾次 `word`、`times`、`first`、`last`；`note`。`components/chat/RecalledNotice.tsx` 收合成一行，只寫一件，先後是幾則舊話、自己記下的幾件、常提到的；翻了哪幾天的，加寫在前兩件後面（「想起了 2 則以前說過的話 · 翻了 2026/12/26 的對話」），沒有前兩件就只寫這個；點開列日期、對話名稱與專案，記下的一件一行只有日期（對話名稱是那段現在的名稱，清單裡沒有才用存下的），按名稱用 `handleSwitchSession` 打開那段；清單讀好了還找不到才說已刪除；就是現在開著的這一段時不寫名稱、沒有按鈕，只寫「這段對話較早的部分」。參數壞掉的只少那一點（日期讀不懂就不寫），一則都讀不懂就不顯示。
+- 歷史那一行：後端 `annotate_node` 與前端 `buildApiHistory` 把 `note` 原樣接在工具紀錄前面（`lib/chat/recalledNote.ts` 只核對樣子，不組字；段落的先後與段數固定：最多一段「哪幾天 的對話」、最多八段「日期 #編號」、最多兩段「你記下的 日期」、最多一段「提過…」；和後端 `annotate_node` 同一組黃金案例 `toolRecords.golden.json`）。沒有文字也沒有工具紀錄的那則不加；群聊也照加。`neutralizeRecordMarkers` 多換一種假標記「〔系統當時想起」。
 - 開關：設定頁「滑動視窗」。`useSlidingWindowSettings` 把端點回的 `recall_enabled`、`recall_unavailable` 拆到 `recall`，`config` 裡沒有；**人這次動過開關，要存的那份才有 `recall_enabled`**，所以舊分頁存別的設定不會把舊的選擇存回去。讀不到設定時 `recall.enabled` 沒有值，開關停用。
 實際驗證 `e2e-real/recall.spec.ts`；沙盒預設先關（`global-setup.ts`），別的案例才能逐字核對送出去的內容。
 
@@ -390,10 +395,10 @@ full 補存未確認保留非 active registry 富樹。Notice 提供唯讀核對
 - 畫法：每一則包在 `MessageFrame`。較早的一律 `readOnly`，步驟先過 `endedStep`；會讓讀屏馬上唸的標示用 `useLiveRole('alert'|'status')` 給 `role`（`PastMessageContext`），新加這類提示也要用它。細線 `HistoryDivider` 只吃 `name`、`hint`，畫在最後一則較早的下緣、原有的留白裡，不可以讓那一列變高；`whole: false` 的在交界寫「只留下文字」，什麼都沒留下的寫一行說明。`EarlierStatus` 說拿到幾則、拿不到時在清單下緣給「再試一次」。
 - 已知限制：VS Code 外掛（`ToukaIDE/src/webview/main.js`）自己畫訊息，看不到較早的；手機上細線太長會截短、提示那句不顯示（`aria-label` 有整句）。
 匯入時確認視窗算進「會覆蓋」的編號，使用者同意後那一次存檔讀存檔、帶它的版本送出（`syncSession` 的 `overwrite`，只對那一次有效；ADR-0313）。
-**太大（413，ADR-0264 修訂）**：`save()` 先看 HTTP 狀態碼（反向代理擋下的內容不是 JSON），回 `REQUEST_TOO_LARGE`，多帶 `overflow`＝比最後確認的存檔多出多少位元組；判斷用 `isTooLarge`，不當成保存失敗。
+**太大（413，ADR-0264 修訂）**：`save()` 先看 HTTP 狀態碼（反向代理擋下的內容不是 JSON），回 `REQUEST_TOO_LARGE`；判斷用 `isTooLarge`，不當成保存失敗。送整棵太大（送差異得到 422 之後，或這一頁新建的對話第一則）才多帶 `overflow`＝比最後確認的存檔多出多少位元組，有它才給「切分」。送差異還太大是**這一則自己太大**：沒有 `overflow`，提示與聊天區上方的狀態列都說 `chat.too_large.import`（這次要存的內容太大，照片請縮小），不給「切分」；停住的那種（修改、收尾保存）核對之後給「改用存檔內容」，不給「僅重試保存」，再存一樣太大（ADR-0387）。
 - 送出一則（`updateSession` 的 `backOut`，`startStream` 與送出前的換綁用）：拿掉這一則、畫面退回，不停住整段對話；已經因為太大停住時，這一則也不進清單。`onHookBlocked(sessionId, tooLarge)` 讓 `ChatProvider` 把打的、改過重送的、排隊的字放回輸入框或那段對話的草稿；重新產生、「繼續」不用放。附件不動。
 - 其他修改與收尾保存：照舊停住、內容留在畫面。匯入的（新的、或同意整份蓋掉舊的）沒有 `overflow`，不給「切分」：切的會是伺服器上原本那段。
-- 提示（編號 `tooLargeToast(id)`）不會自己消失、帶「切分」，放在畫面上方，右下角會蓋住「傳送」。不再太大、或離開這段對話時由 `SessionPersistenceNotice` 收掉；關掉之後狀態列還有同一顆。
+- 提示（編號 `tooLargeToast(id)`）不會自己消失，切分有用時帶「切分」，放在畫面上方，右下角會蓋住「傳送」。不再太大、或離開這段對話時由 `SessionPersistenceNotice` 收掉；關掉之後狀態列還有同一顆。
 - 太大是確定沒存進去：按「重新核對」、或切分時斷線，都照舊說太大，「切分」一直按得到；存檔已經換成接不上的內容才改說保存失敗。
 
 切分進行中說「正在切分」，再按不會多送一次。切分之後：這一頁沒有還沒存的就 `pullStoredSession`；停住的先 `recheckSession`，存檔是接得上的形狀才 `retrySaveSession` 一次。**不自動 `adoptStoredSession`**。`SESSION_SAVE_FAILED` 與斷線都當成「沒有確認切了沒有」，一樣重新讀過。
