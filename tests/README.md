@@ -83,7 +83,7 @@ tests/
 | `unit/test_local_words_security.py` | ADR-0353 PR 5：審查員看得到哪些人話：碰到看不到的就停並標出來、上限、重新產生、沒有綁專案、還原中；哪些情況整個不能用 |
 | `unit/test_local_reviewer_security.py` | ADR-0353 PR 5：本機標準的提示與輸入逐字釘住、沒有核對過的話不問模型、中途說話與停止、專案規則照舊、執行器怎麼送審 |
 | `unit/test_local_run_channel_security.py` | ADR-0353 PR 6a：跑程式的通道：章和小幫手同一組固定測資、派工當下的條件、只回一次「要」、停止不佔名額 |
-| `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡 |
+| `unit/test_local_execution_security.py` | ADR-0353 PR 6a：走真的執行器：誰能用、一份值走到底、起點與帳號、拒絕之後都要人按、開始前那一刻的每個條件、不建審批卡、結果寫那一次能不能上網 |
 | `unit/test_local_run_gate_security.py` | ADR-0353 PR 6a：誰能用的每一個條件一次改一個；嚴格查帳號：讀不到、還原中、停權、降級都不能跑 |
 | `unit/test_local_runs_security.py` | ADR-0353 PR 6a：開過的程式：只給開它的人、停止重送到成功、先遮再截短、一頁一頁讀、看不懂的回覆不算結束；PR 7-0：四種私鑰跨段、跨頁、比一頁長、標記切成一半、兩把接在同一行都遮 |
 | `unit/test_local_run_offer_security.py` | ADR-0353 PR 6a：從聊天端點那一步到工具清單：列不列、缺什麼時告訴本人、複製的 ctx 清掉起點；ADR-0378：資料庫剛好忙時，列工具與附名單只問一次、先等一下，別種回合不查也不等，執行時重新問（真的資料庫與鎖） |
@@ -464,7 +464,7 @@ tests/
 | `unit/test_local_folder_recheck_security.py` | ADR-0378：專案少了電腦資料夾、對話搬走時馬上收回與停掉；查不到的不停、背景再看；誰能把對話搬進去；小幫手收回時專案一起拿掉；每個會改變「誰能用」的寫入都有登記 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
-| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料 |
+| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料、每個可以跑程式的都寫能不能上網（ADR-0383 決定 11） |
 | `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
@@ -868,7 +868,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `ToukaChat/src/hooks/settings/__tests__/useMcpSettings.test.ts` | **新增**：busy／waiting 翻譯提示、刷新清單並解除等待、完整同意且不沿用、三種隔離拒絕碼翻譯與刷新 |
 | `ToukaChat/src/components/sidebar/__tests__/IsolationBanner.test.tsx` | **新增**：四組 MCP 計數在隔離正常時仍顯示且不洩明細；五種無效計數不影響其他警告、保留有效計數與埠警告；預期為 none 時不計未隔離台數。來源只能往嚴與資料夾錯誤保留輸入沿用 `McpIsolationSection.test.tsx` 的案例 |
 | `test_executor_compose_security.py`、`test_executor_server_cli.py`、`test_executor_e2e_assets.py` | （第 3 輪 +1：README 建議的 `docker-compose.override.yml` 被 git 忽略）：三份 compose 的執行器（允許的鍵、禁止項目、只接 `touka-exec-net`、volume 只在該在的服務、sysctl 只有 Fast Open、command 和預期的 roots 一致、healthcheck 與 `start_period`、GHCR 的 long syntax 與 subpath、`.env.example` 的三個上限）、Dockerfile 預建目錄、git 層與靈魂指令要用的程式那一層（ADR-0388）；`executor_check.py` 的每一項檢查都有跑（含技能資料夾在隔離裡讀得到、改不了，ADR-0389），任何一項沒過或出錯整支就失敗；`python -m` 命令列在設定有錯時保持存活；`tests/docker` 的端到端 compose 和正式的執行器逐鍵相同 |
-| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟（含用 0.1.5 的設定資料夾起 proxy）與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`；ADR-0388 起端到端之前先把 cairosvg 裝進專用空間的兩個專案） |
+| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟（含用 0.1.5、0.1.6、0.1.7 的設定資料夾起 proxy）與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`；ADR-0388 起端到端之前先把 cairosvg 裝進專用空間的兩個專案） |
 | `test_deployment_permissions.py` | GHCR `touka-init`（`ToukaHeartbeat/permission_init.py`）的契約，只用模擬中繼資料：帳號與權限能力、掛載重疊與別名、漂移、上限、描述元預算、只經描述元修改、輸出不含名稱；ADR-0279 的略過規則（符號連結、FIFO、socket、裝置、多連結檔、setid 檔不開啟；延伸屬性只讀不改；根目錄與兩個工作區根照舊失敗；只需改擁有者的 setgid 資料夾照常處理、還要補權限位元的在盤點時就拒絕；工具資料夾只在代理人或伺服器資料夾底下略過、只限資料夾、名單和 `SCAN_SKIP_NAMES` 相同；略過算進項目數、層數與清單位元組上限；無法解碼的檔名照常處理；略過的項目被換掉仍失敗）。真核心那一半在 `tests/docker/permission_init_real.py`（主機上用 docker 跑三種情況，資料只在 `touka-pinit-test-*` volume） |
 | `tests/lint/test_executor_server_imports.py`、`test_isolation_boundary_no_full_env.py` | 執行器伺服器只匯入允許的模組、匯入的專案模組都在 `EXECUTOR_CODE_FILES`、沿路的 `__init__.py` 不匯入東西、不用 `Any`／SimpleNamespace；隔離邊界（含 `protocols/mcp/isolated_stdio.py`）不碰 `child_python_env`／`get_full_env`／`get_clean_env`（含別名、相對匯入、字串取用） |
 | `tests/lint/test_proxy_import_order.py` | 只解析原始碼模擬匯入順序（不匯入專案）：單獨先匯入 `react_core`、`compactor`、`subagent_tools`、`sns_gateway`、`claude_handler`、`main` 都不會碰到初始化到一半的模組；自我測試抓得到兩個檔互相 `from … import`（ADR-0369） |

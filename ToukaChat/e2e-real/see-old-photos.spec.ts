@@ -30,9 +30,12 @@ async function sendShell(page: Page, admin: string, words: string, find: () => P
   await expect(page.getByAltText("preview")).toBeVisible();
   await sendMessage(page, words);
   await expect(page.getByText(FAKE_TEXT_REPLY)).toBeVisible();
-  const chat = await find();
-  await expect.poll(async () => JSON.stringify(await savedMessages(admin, chat))).toContain(SHELL);
-  await expect.poll(async () => (await savedMessages(admin, chat)).length).toBe(2);
+  // 回覆出現時，網頁可能還沒把這段對話存好：連「找對話」也一起重試
+  await expect(async () => {
+    const saved = await savedMessages(admin, await find());
+    expect(JSON.stringify(saved)).toContain(SHELL);
+    expect(saved).toHaveLength(2);
+  }).toPass({ timeout: 30_000 });
 }
 
 /** 工具收成一行，那一行照樣看得到；點開是他當時傳的那張。 */
