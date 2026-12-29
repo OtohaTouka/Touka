@@ -25,7 +25,7 @@ def test_frontend_constant_matches_backend() -> None:
 
 
 def test_frontend_prompt_prefix_matches_backend() -> None:
-    """心跳的初始提示沒有名字，畫面靠開頭這幾個字認（ADR-0388）."""
+    """心跳的初始提示沒有名字，畫面靠開頭這幾個字認（ADR-0393）."""
     source = (_ROOT / "ToukaChat" / "src" / "lib" / "system_graft.ts").read_text(encoding="utf-8")
     match = re.search(r"const HEARTBEAT_PROMPT_PREFIX = '([^']*)';", source)
     assert match is not None
@@ -48,7 +48,7 @@ def _user_append_calls(tree: ast.AST) -> list[ast.Call]:
 
 
 def test_heartbeat_writes_nudges_with_the_shared_name() -> None:
-    """「請繼續」掛共用的名字；只有再寫一次的排程提示不掛（ADR-0388）.
+    """「請繼續」掛共用的名字；只有再寫一次的排程提示不掛（ADR-0393）.
 
     排程的提示第一次就由 ``/awaken`` 寫成沒有名字，畫面與審查員靠它開頭那幾個字認。人改了更早的
     訊息之後再寫的那一次要和第一次一樣，所以兩種寫法共用同一個條件，名字與內容一起換。

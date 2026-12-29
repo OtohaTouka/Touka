@@ -708,7 +708,7 @@ async def ensure_own_session(session_id: str, identity: AgentIdentity) -> None:
 
 
 async def _stop_permit(session_id: str, *, checked: bool = True) -> None:
-    """按停止也結束離開許可（ADR-0374）、取消在等的心跳（ADR-0388）；沒查過權限的不做，做不到只記錄."""
+    """按停止也結束離開許可（ADR-0374）、取消在等的心跳（ADR-0393）；沒查過權限的不做，做不到只記錄."""
     if not checked:
         return
     after_turn.discard(session_id, "stopped")

@@ -1,4 +1,4 @@
-"""忙時延後的登記簿（ADR-0388）：這一輪收尾之後才輪到，只靠事件，不靠計時器.
+"""忙時延後的登記簿（ADR-0393）：這一輪收尾之後才輪到，只靠事件，不靠計時器.
 
 - 忙的時候什麼都不開跑；「結束了」的事件來了才看，最早的先跑，跑完再看一次。
 - 定時與手動的，同一個提示只留最新一筆；不同的排程與一次性的各留一筆；一段對話最多 8 筆；
@@ -343,7 +343,7 @@ def _callers(module: Any, wanted: Callable[[ast.Call], bool]) -> list[str]:
 
 
 def test_only_the_turn_that_just_ended_waits_for_the_screen_and_only_once() -> None:
-    """等畫面存檔最多 10 秒是收尾的一部分，不能變成延後心跳的計時器（ADR-0388）."""
+    """等畫面存檔最多 10 秒是收尾的一部分，不能變成延後心跳的計時器（ADR-0393）."""
     assert _callers(dispatcher, lambda c: _name(c) == "register") == ["_finish_completed_turn"]
     assert sorted(_callers(dispatcher, lambda c: _name(c) == "hold_for_screen")) == [
         "_finish_completed_turn", "_settle_failed",

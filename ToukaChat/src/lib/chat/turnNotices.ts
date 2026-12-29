@@ -49,7 +49,7 @@ const TURN_NOTICE_KINDS = [
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */
 const GRANT_NOTICE_KINDS: readonly string[] = ['review_grant_created', 'review_grant_revoked'];
 
-/** 一輪內整理（ADR-0369）、寫到輸出上限自動接著寫（ADR-0373）、心跳讓你先（ADR-0388）：畫成分隔線，不算警告。 */
+/** 一輪內整理（ADR-0369）、寫到輸出上限自動接著寫（ADR-0373）、心跳讓你先（ADR-0393）：畫成分隔線，不算警告。 */
 const DIVIDER_NOTICE_KINDS: readonly string[] = ['context_compacted', 'auto_continued', 'person_first'];
 
 export type TurnNoticeKind = (typeof TURN_NOTICE_KINDS)[number];

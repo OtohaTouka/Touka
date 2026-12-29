@@ -285,7 +285,7 @@ WAKE_FIELD_MAX = 32  # /awaken 的 trigger、schedule_mode 最長幾個字（ADR
 # 補充句在固定開頭之後寫第幾個脈衝（ADR-0322 PR 3 心跳-2）
 PULSE_NUDGE_COUNT = "（第 {pulse}／{total} 個脈衝）"
 RERUN_SESSION = "rerun_session"  # ctx 的鍵：重新觸發的是哪段對話；只有 /retrigger 會寫
-PUT_BACK_NEXT = "put_back_next"  # ctx 的鍵：這個脈衝寫的還沒進對話，剩下的要等它接回（ADR-0388）
+PUT_BACK_NEXT = "put_back_next"  # ctx 的鍵：這個脈衝寫的還沒進對話，剩下的要等它接回（ADR-0393）
 
 
 class HeartbeatAwakenRequest(BaseModel):
@@ -331,7 +331,7 @@ class HeartbeatRetriggerRequest(BaseModel):
 
     agent_id: AgentIdentity  # Identity SSOT
     session_id: str
-    pulse_count: int | None = None  # 沒帶就跑上次剩下的（ADR-0388）
+    pulse_count: int | None = None  # 沒帶就跑上次剩下的（ADR-0393）
 
 
 def _resolve_pulse_model(identity: AgentIdentity, model_override: str | None) -> str:
@@ -366,7 +366,7 @@ def _autonomy_limit(identity: AgentIdentity) -> Literal["quota", "budget"] | Non
 
 @dataclass
 class _Run:
-    """一次心跳做到哪：中途讓人先時，剩下的帶著它接著數（ADR-0388）."""
+    """一次心跳做到哪：中途讓人先時，剩下的帶著它接著數（ADR-0393）."""
 
     key: str
     total: int
@@ -445,7 +445,7 @@ async def _run_pulse(
     ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-0372）
     ctx[CUT_BEFORE] = bool(ctx.get(CUT_FOR_PERSON))  # 這次是被切斷的那個脈衝重跑
     ctx[CUT_FOR_PERSON] = ctx[PUT_BACK_NEXT] = False
-    ctx[YIELDS_TO_PERSON] = get_current_epoch()  # 從這裡起有人說話，下一步就停下（ADR-0388）
+    ctx[YIELDS_TO_PERSON] = get_current_epoch()  # 從這裡起有人說話，下一步就停下（ADR-0393）
     turns = await _execute_single_pulse(
         session_id, identity, model_override, ctx, pulse_slots, run.t0, run.prompt
     )
@@ -490,7 +490,7 @@ def _wait_for_the_rest(
     session_id: str, identity: AgentIdentity, model_override: str | None, ctx: PipelineContext,
     pulse_slots: int | None, run: _Run, since: int,
 ) -> None:
-    """剩下的脈衝排到那一輪收尾之後；不跑了才記這次心跳的結束（ADR-0388）."""
+    """剩下的脈衝排到那一輪收尾之後；不跑了才記這次心跳的結束（ADR-0393）."""
 
     def dropped(reason: HeartbeatSkip | None) -> None:
         _finish_run(
@@ -613,7 +613,7 @@ async def _store_pulse(
     save: Callable[[], Awaitable[None]], checkpoint: TurnCheckpoint, identity: AgentIdentity,
     ctx: PipelineContext, text: str, fields: dict[str, Any],
 ) -> None:
-    """這個脈衝寫的存進對話；有人在等或存不進去時定稿，輪到時接在他那句前面（ADR-0388）."""
+    """這個脈衝寫的存進對話；有人在等或存不進去時定稿，輪到時接在他那句前面（ADR-0393）."""
     if checkpoint is NO_CHECKPOINT or not person_waiting(ctx):
         try:
             await save()
@@ -664,7 +664,7 @@ async def _add_project(
     request: OpenAIChatRequest, ctx: PipelineContext, session: dict[str, Any],
     identity: AgentIdentity,
 ) -> None:
-    """專案說明與規則接在 system 後面（ADR-0388）；讀不到就不帶、心跳照跑。每個脈衝重讀一次."""
+    """專案說明與規則接在 system 後面（ADR-0393）；讀不到就不帶、心跳照跑。每個脈衝重讀一次."""
     ctx["project_rules_allowed"] = False
     ctx[PROJECT_RULES_KEY] = None
     ctx[PROJECT_ELSEWHERE] = False
@@ -736,7 +736,7 @@ async def _execute_single_pulse(
 
     # 0.1 角色結構檢查 (修正 Claude 400 Error)
     linear_before = TreeMessageManager.get_linear_path(tree_history)
-    # 他改了更早的訊息或重新產生時，排程的提示留在原本那一版：在現在這一版再寫一次（ADR-0388）
+    # 他改了更早的訊息或重新產生時，排程的提示留在原本那一版：在現在這一版再寫一次（ADR-0393）
     unseen = bool(init_prompt) and not any(
         str(node["content"]).endswith(init_prompt)
         and (node.get("timestamp") or 0) >= int(t0 * 1000)  # 昨天同一個排程寫的不算
@@ -1090,7 +1090,7 @@ async def awaken_agent(
 ) -> dict:
     """接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
 
-    對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0388）。Service token 由
+    對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
     """
     client_host = request.client.host if request.client else "unknown"
@@ -1106,7 +1106,7 @@ async def awaken_agent(
 
 @dataclass(frozen=True)
 class _Waited:
-    """忙時延後、現在輪到的那一次：原本什麼時候、當時的代數與序號、佔著的對話（ADR-0388）."""
+    """忙時延後、現在輪到的那一次：原本什麼時候、當時的代數與序號、佔著的對話（ADR-0393）."""
 
     asked_at: float
     since: int
@@ -1181,7 +1181,7 @@ async def _home_for_waking(identity: AgentIdentity) -> str:
 async def _session_for_waking(
     req: HeartbeatAwakenRequest, identity: AgentIdentity, *, may_create: bool
 ) -> str:
-    """這次在哪段對話跑：家、心跳頻道或指定的；延後的那次不把刪掉的對話建回來（ADR-0388）."""
+    """這次在哪段對話跑：家、心跳頻道或指定的；延後的那次不把刪掉的對話建回來（ADR-0393）."""
     if _wants_home(req):
         return await _home_for_waking(identity)
     title = f"Pulse: {identity.agent_id}"
@@ -1225,7 +1225,7 @@ def _wait_for_the_turn(
     waited: tuple[float, int, int],
     begun: Claim | None,
 ) -> dict:
-    """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0388）.
+    """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0393）.
 
     ``begun``：上次輪到它時佔住的那一筆；重查途中按過停止就不再排。
     """
@@ -1329,7 +1329,7 @@ async def _awaken_checked(
     # 探針照舊先寫再回、不檢查（ADR-0250 A3 的大腦檢查原本也排在探針之後）。
     if not is_probe:
         _refuse_unrunnable(identity, req.model_override, since, final_session_id)
-        # 從這裡到佔住之間沒有 await：兩個同時到的不會都開跑（ADR-0388）
+        # 從這裡到佔住之間沒有 await：兩個同時到的不會都開跑（ADR-0393）
         # 延後的從輪到它的那一刻算起：重查期間按的停止也認得（換了家的從現在算）
         begun = waited.claim if waited and waited.claim.session_id == final_session_id else None
         if waited is not None:

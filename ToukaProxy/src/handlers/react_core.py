@@ -623,7 +623,7 @@ async def _guard_notice_lines(
 async def _stopped_lines(context: dict[str, Any], unsent: list[str]) -> AsyncGenerator[str]:
     """使用者按停：先回還沒送達的插話；UI 對話收流（拋 UiGenerationStopped），其他回中斷小提示.
 
-    心跳沒有被按停止就是讓人先（ADR-0388）：做到的不標成停止，記下這個脈衝沒做完。
+    心跳沒有被按停止就是讓人先（ADR-0393）：做到的不標成停止，記下這個脈衝沒做完。
     """
     for _line in unsent:
         yield _line

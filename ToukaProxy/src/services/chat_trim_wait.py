@@ -4,7 +4,7 @@
 先存，畫面那次就因版本舊被擋；畫面先存，剪裁就作罷、摘要的模型呼叫白花。所以剪裁在背景
 等畫面存好（保存端點存好時叫醒，不反覆讀檔），有上限；同一段對話只留一個在等，新的取代舊的。
 
-另外等一件事：畫面馬上會送出來的那一則（回覆時排的下一句、剛存好的那句），先讓它走（ADR-0388）。
+另外等一件事：畫面馬上會送出來的那一則（回覆時排的下一句、剛存好的那句），先讓它走（ADR-0393）。
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ class ClosingSaveWaits:
     def hold_for_screen(self, session_id: str, requester: AgentIdentity) -> None:
         """由畫面自己存的那一輪（失敗、沒有文字、被 hook 擋下）：有心跳在排時才替它等畫面存好.
 
-        沒有剪裁在等它（ADR-0388）；在那一輪算結束之前叫。
+        沒有剪裁在等它（ADR-0393）；在那一輪算結束之前叫。
         """
         if not after_turn.has_waiting(session_id):
             return

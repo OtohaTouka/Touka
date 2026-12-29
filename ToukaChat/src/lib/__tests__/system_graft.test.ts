@@ -31,7 +31,7 @@ const path = (session: Session | null) => {
 };
 const messagesOf = (session: Session | null) => (session!.messages as TreeHistory).messages;
 
-describe('graftOverSystem（ADR-0388）', () => {
+describe('graftOverSystem（ADR-0393）', () => {
   it.each<[string, Line[], string[]]>([
     ['提示接在最後', [...TALK, WAKE], ['u1', 'a1', 'u2', 'a2', 'wake', 'mine']],
     ['提示和回覆都寫了、又補了一次提示', [...TALK, WAKE, ['r1', 'assistant'], NUDGE, ['r2', 'assistant']],

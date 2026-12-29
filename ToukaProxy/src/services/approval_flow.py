@@ -690,7 +690,7 @@ def turn_stopped_error(name: str, *, suggestion: str | None = None) -> str:
 
 
 def person_first_error(name: str) -> str:
-    """心跳做到一半有人說了話：還沒開始的這一步不做，之後再跑（ADR-0388）；不算被拒."""
+    """心跳做到一半有人說了話：還沒開始的這一步不做，之後再跑（ADR-0393）；不算被拒."""
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
         f"Someone just asked for a reply in this conversation, so '{name}' was not run.",

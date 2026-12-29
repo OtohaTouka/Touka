@@ -98,7 +98,7 @@ async def process_proxy_request(
         try:
             return await _run_request(request, ctx, is_anthropic)
         except ToukaException as exc:
-            # 畫面會把被 hook 擋下的那一則拿掉再存：在等的心跳等它存好，才讀不到它（ADR-0388）
+            # 畫面會把被 hook 擋下的那一則拿掉再存：在等的心跳等它存好，才讀不到它（ADR-0393）
             blocked = exc.code is ErrorCode.HOOK_PROMPT_BLOCKED
             if blocked and pending is not None and not pending.incognito:
                 closing_saves.hold_for_screen(session_id, pending.requester)

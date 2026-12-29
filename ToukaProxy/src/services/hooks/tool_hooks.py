@@ -45,7 +45,7 @@ POST_FAILURE_EVENT: Final[str] = "PostToolUseFailure"
 PERMISSION_DENIED_EVENT: Final[str] = "PermissionDenied"
 MAX_REASON_CHARS: Final[int] = 2_000
 STOPPED_REASON: Final[str] = "stopped_by_user"
-PERSON_FIRST_REASON: Final[str] = "person_first"  # 心跳讓人先：還沒開始的這一步沒有做（ADR-0388）
+PERSON_FIRST_REASON: Final[str] = "person_first"  # 心跳讓人先：還沒開始的這一步沒有做（ADR-0393）
 HOOK_DENIED_REASON: Final[str] = "hook_denied"
 OTHER_REASON: Final[str] = "other"
 # 被拒原因的固定代碼；將來新的拒絕出口如果放了文字，不會原樣送給 hook

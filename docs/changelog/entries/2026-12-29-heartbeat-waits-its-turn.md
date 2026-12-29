@@ -26,4 +26,4 @@
 - 回覆剛結束的那一兩秒按「切分」，可能會說有一輪在跑，再按一次就好。
 - 以前略過的現在會跑，所以花費可能比以前多一點；不會超過排程本來的次數。
 
-參考：[ADR-0388](../../architecture/adr/0388-heartbeat-waits-its-turn.md)
+參考：[ADR-0393](../../architecture/adr/0393-heartbeat-waits-its-turn.md)

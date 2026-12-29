@@ -319,7 +319,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     void refreshProjects?.();
   }, [refreshProjects]);
 
-  // 版本舊被擋：是聊天側剪裁或心跳寫的提示造成的，就以存檔為底接上去再存一次；只接一次（ADR-0302、ADR-0388）
+  // 版本舊被擋：是聊天側剪裁或心跳寫的提示造成的，就以存檔為底接上去再存一次；只接一次（ADR-0302、ADR-0393）
   const saveOverTrim = useCallback(async (result: SaveResult, writer: SessionWriter, intended: Session,
     scope: RequestScope | null): Promise<[SaveResult, Session]> => {
     if (result.status !== 'failed' || intended.incognito) return [result, intended];

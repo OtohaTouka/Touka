@@ -7,7 +7,7 @@
 判斷是否有窄開關（``SUBAGENT_PROJECT_COMMANDS``）在 ``utils.presence``；這裡只多看串流狀態，
 所以放在 services（presence 維持純函式）。
 
-心跳的每一步也在這裡問「有沒有人在這段對話說了話」：有就停下，先接他的（ADR-0388）。
+心跳的每一步也在這裡問「有沒有人在這段對話說了話」：有就停下，先接他的（ADR-0393）。
 """
 
 from __future__ import annotations

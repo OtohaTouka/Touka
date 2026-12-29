@@ -314,7 +314,7 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_READ_LATE: [{ query: FAKE_TEXT_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
   // 讀一個檔之後下一次呼叫扣住，等 Touka 重開（A2 restart-continue）
   E2E_SEQ_RESTART: [{ tool: "read", args: { scope: "personal", path: MISSING_FILE } }],
-  // 讀兩次：心跳做完第一次、還要讀第二次時讓你先（ADR-0388）
+  // 讀兩次：心跳做完第一次、還要讀第二次時讓你先（ADR-0393）
   E2E_SEQ_READ_TWICE: Array.from({ length: 2 }, () => ({ tool: "read", args: { scope: "personal", path: MISSING_FILE } })),
   // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
   E2E_SEQ_LOOK_AROUND: [

@@ -243,7 +243,7 @@ def conversation_busy(
     """這段對話還有回覆、心跳在跑（或正要開始），或收尾保存還在等.
 
     心跳問的時候無痕的不算（ADR-0372）；自己跑到一半時不算自己（``own_heartbeat=False``）。
-    每一種結束時都要叫 ``after_turn.turn_ended``（ADR-0388）。
+    每一種結束時都要叫 ``after_turn.turn_ended``（ADR-0393）。
     """
     return (
         stream_buffer_service.is_busy(session_id, incognito=incognito)

@@ -892,7 +892,7 @@ class ToolExecutor:
                 call.name, suggestion=_review_denied_suggestion(call.ctx)
             )
             return _Clearance(blocked=await _emit_held(call, stopped, CODE_STOPPED))
-        if person_waiting(call.ctx):  # 心跳：有人說了話，還沒開始的先不做（ADR-0388）
+        if person_waiting(call.ctx):  # 心跳：有人說了話，還沒開始的先不做（ADR-0393）
             later = approval_flow.person_first_error(call.name)
             return _Clearance(blocked=await _emit_held(call, later, PERSON_FIRST_REASON))
         attended_basis = (

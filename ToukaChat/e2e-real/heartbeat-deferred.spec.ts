@@ -12,7 +12,7 @@ import { addHttpHook, clickChatInList, composer, enableHooks, expectNoSaveNotice
 // 那一輪被 hook 擋下時，先等畫面把那一則從對話拿掉再跑。
 // 心跳做到一半你說了話：先接你的，做到的留在你那句前面，剩下的之後做完。你那句還在路上、或你按了停止時
 // 心跳剛好做完：你那句照樣有回覆，也存得進去；只貼一張圖、沒有打字的也一樣。
-// 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0388）。
+// 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0393）。
 
 const PROMPT = "實際驗證：排到這一輪之後的心跳";
 

@@ -71,7 +71,7 @@ export function useLiveSessionRefresh(input: LiveSessionRefreshInput): void {
     if (enabled && sessionId && remoteStreams.includes(sessionId)) void run('remote');
   }, [enabled, sessionId, remoteStreams, run]);
 
-  // 開始時心跳剛寫了提示：先讀進來，你的下一句才接在它後面（ADR-0388）
+  // 開始時心跳剛寫了提示：先讀進來，你的下一句才接在它後面（ADR-0393）
   useEffect(() => {
     if (enabled && sessionId && inBackground) void run('background');
   }, [enabled, sessionId, inBackground, run]);

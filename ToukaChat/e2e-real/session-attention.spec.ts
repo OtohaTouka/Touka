@@ -430,7 +430,7 @@ test("開著的對話被心跳寫入：出現提示，點了內容更新，再�
   await expect(savedHints(page)).toHaveCount(0);
 });
 
-test("提示還在時就送一則：接在心跳寫的後面存好，提示消失（ADR-0388）", async ({ page }, info) => {
+test("提示還在時就送一則：接在心跳寫的後面存好，提示消失（ADR-0393）", async ({ page }, info) => {
   const soul = "AttentionFailed";
   const { email, token } = await newSoulAccount(adminToken, "failed-notice", [soul]);
   await seedChats(token, [{ id: "failed-a", title: "失敗甲", agentId: soul, updatedAt: 1 }]);

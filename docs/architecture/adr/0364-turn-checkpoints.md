@@ -2,7 +2,7 @@
 
 - 狀態：✅ 已實作（第二批 A1）
 - Amended by [ADR-0372](0372-turn-limits-and-spend-cap.md)：系統結束也走失敗收尾，終態是 saved、插話保留、可以「繼續」；版本對不上而基底還在時再存一次。下面「B1b 會改」的已知限制已解除。
-- Amended by [ADR-0388](0388-heartbeat-waits-its-turn.md)：決定 9 的心跳標記多一欄 `done`（做到第幾個脈衝），重新觸發跑剩下的；心跳的脈衝因為你說話而停下、或當下存不進去時，不等 60 秒：對話一空下來就接回，排在剩下的脈衝前面（沒接成照舊等 60 秒）。
+- Amended by [ADR-0393](0393-heartbeat-waits-its-turn.md)：決定 9 的心跳標記多一欄 `done`（做到第幾個脈衝），重新觸發跑剩下的；心跳的脈衝因為你說話而停下、或當下存不進去時，不等 60 秒：對話一空下來就接回，排在剩下的脈衝前面（沒接成照舊等 60 秒）。
 - 修訂（2026-12-22，[ADR-0367](0367-continue-interrupted-turn.md)，第二批 A2）：被打斷那則的專屬畫面與「繼續」、`interrupted_runs` 的 `kind: "turn"` 前端不再濾掉、`/stats` 可見性那條已知限制解除、「Touka 中途重開」的實際驗證。
 - 修訂（2026-12-28，「不要忘記任何事」）：心跳也有存檔點；按停止、做完或失敗但沒存成的，內容定稿留著，沒有人存就由後端晚點接回；沒送達的插話留在那一則。下面 2、3、4、5、6、7 節與已知限制照改，新的一節在文末「修訂（2026-12-28）：沒走完的也留下」。一起修訂 [ADR-0231](0231-session-persistence-outcomes-and-revisions.md)、[ADR-0249](0249-model-layer-stage-4a-4b.md)、[ADR-0318](0318-stop-timeout-failure-made-clear.md)、[ADR-0341](0341-git-visible-and-usable.md)、[ADR-0372](0372-turn-limits-and-spend-cap.md)、[ADR-0382](0382-full-record-of-every-reply.md)（已回指）。
 - 日期：2026-12-22

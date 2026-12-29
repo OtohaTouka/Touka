@@ -568,7 +568,7 @@ async def test_a_replaced_closing_save_schedules_nothing(souls: dict[str, dict])
 async def test_every_soul_conversation_waits_for_its_closing_save_before_scheduling(
     souls: dict[str, dict],
 ) -> None:
-    """不是家的也等畫面存好才排（舊家、子對話）：交接與等著的心跳才不會比富版早（ADR-0388）。"""
+    """不是家的也等畫面存好才排（舊家、子對話）：交接與等著的心跳才不會比富版早（ADR-0393）。"""
     waiter = _waiter("old-1")
     with patch(_SS) as mock_ss, patch(_SW), patch(_SCHEDULE) as schedule:
         mock_ss.get_session_by_id = AsyncMock(return_value={"is_home": False, "agent_id": _SOUL})

@@ -414,7 +414,7 @@ class StreamBufferService:
         entry.citations = TurnCitations()
         entry.changed.set()
         if entry.admission is None or entry.admission.mode != "incognito":
-            # 正常寫完而有沒送達的：畫面會把它當下一則送出，在等的心跳不能搶在前面（ADR-0388）
+            # 正常寫完而有沒送達的：畫面會把它當下一則送出，在等的心跳不能搶在前面（ADR-0393）
             if status == "done" and any(i.status != "delivered" for i in entry.interjections):
                 closing_saves.expect_next(entry.session_id)
             after_turn.turn_ended(entry.session_id)
