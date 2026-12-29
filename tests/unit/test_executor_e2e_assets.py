@@ -244,6 +244,54 @@ async def test_a_check_that_blows_up_fails_the_whole_run(monkeypatch):
     assert await _exit_code(monkeypatch, "check_video", RuntimeError("no ffmpeg")) == 1
 
 
+async def test_nothing_checked_is_not_a_pass(monkeypatch):
+    """執行器沒起來時一項都沒檢查，不能算過."""
+
+    async def connect(_args):
+        return None
+
+    monkeypatch.setattr(executor_check, "connect", connect)
+    assert await executor_check.run_checks(Namespace(ipc=None, internal="", port=0)) == 1
+
+
+async def test_every_drawing_project_is_checked(monkeypatch):
+    """照說明教的 uv 裝的那一份也要畫過：只有它證明有 3 天預設時照樣裝得起來."""
+    drawn = []
+
+    async def check(_session, name):
+        drawn.append(name)
+        return True
+
+    async def fine(*_args):
+        return True
+
+    async def connect(_args):
+        return object()
+
+    monkeypatch.setattr(executor_check, "connect", connect)
+    for name in ("_prepare", "_prepare_projects"):
+        monkeypatch.setattr(executor_check, name, lambda _session: None)
+    for name in EXECUTOR_CHECKS:
+        monkeypatch.setattr(executor_check, name, check if name == "check_drawing" else fine)
+    assert await executor_check.run_checks(Namespace(ipc=None, internal="", port=0)) == 0
+    assert drawn == list(executor_check.DRAWING_PROJECTS) == ["drawing", "drawing-uv"]
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_result_becomes_the_exit_code(monkeypatch, code):
+    """CI 只看結束碼：檢查的結果要一路傳出去."""
+
+    async def run_checks(_args):
+        return code
+
+    monkeypatch.setattr(executor_check.network_guard, "is_installed", lambda: True)
+    monkeypatch.setattr(executor_check, "parse_args", lambda _argv: None)
+    monkeypatch.setattr(executor_check, "run_checks", run_checks)
+    assert executor_check.main() == code
+    last = Path(executor_check.__file__).read_text(encoding="utf-8").rstrip().splitlines()[-2:]
+    assert last == ['if __name__ == "__main__":', "    sys.exit(main())"]
+
+
 def test_compose_documents_the_ci_parameters():
     text = (ROOT / E2E).read_text(encoding="utf-8")
     for needle in ("TOUKA_ISO_IMAGE", "ghcr.io/ci/touka-proxy:ci", "TOUKA_ISO_DATA", "touka-iso-"):
