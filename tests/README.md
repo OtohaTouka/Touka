@@ -235,7 +235,7 @@ tests/
 | `project_save_wording.test.ts`、`useProjects.save.test.ts`、`ProjectsView.saveFailure.test.tsx`（ToukaChat） | **專案頁說得出原因**：每個專用空間的原因與錯誤碼有自己的說明（兩語），其他錯誤碼用自己的說明，說得太籠統的三個才是一般的「存不了」；`saveProject` 帶回錯誤碼與原因；被拒時表單保持開啟；`fetchProjectSpace` 沒有專用空間、舊後端、被拒或斷線都是 null |
 | `ProjectProvider.list.test.tsx`、`ProjectsView.edit.test.tsx`、`ProjectSidebarView.folder.test.tsx`（ToukaChat） | **專案清單只有一份、專案可以編輯**（遊戲彩排第 1、7、8 點）：清單永遠是陣列、比已經放上去的新才收、換登入狀態就清空；編輯存同一個編號、換資料夾才提醒、焦點移到表單再還回來、儲存中不能連按、存檔中換開別張不受影響、刪除後對話清單也重抓、路徑範例照部署寫；右欄跟著改名與換資料夾、重新整理也重抓清單 |
 | `project_place.test.ts`、`ProjectsView.place.test.tsx`、`ProjectSidebarView.computer.test.tsx`、`SessionListProvider.projectRefused.test.tsx`（ToukaChat） | **專案的資料夾在電腦上的畫面**（ADR-0378）：誰看得到哪些選項、送出什麼、什麼時候先提醒；用讀到的位置，不用清單上的舊位置；看不到小幫手時不說成沒開放；右側欄說靈魂缺什麼、不讀檔案與 git；放不進專案的對話退回原本的專案並說原因，不停在「還沒存好」 |
-| `useSignedPicture.test.ts`、`ProjectPicture.test.tsx`、`ProjectPicturesScope.test.tsx`、`spacedPictures.test.tsx`、`ProjectSidebarView.pictures.test.tsx`（ToukaChat） | **專案的圖在回覆與檔案清單裡看得到**（ADR-0386）：同時幾張、共用同一次、沒人看就中止、登出清掉、換過才換圖、記憶體上限；每種看不到的說明、之後改過、串流與寫完時不重掛；放大畫面整頁一個、焦點回到原處；檔名有空白的補成圖片，外部網址與程式碼不碰 |
+| `useSignedPicture.test.ts`、`ProjectPicture.test.tsx`、`ProjectPicturesScope.test.tsx`、`spacedPictures.test.tsx`、`ProjectSidebarView.pictures.test.tsx`（ToukaChat） | **專案的圖在回覆與檔案清單裡看得到**（ADR-0386）：同時幾張、共用同一次、沒人看就中止、登出清掉、換過才換圖、記憶體上限；上次沒畫完的向量圖先不畫；每種看不到的說明（寫成完整路徑、沒有專案也說得出來）、之後改過、串流與寫完時不重掛；放大畫面整頁一個、焦點回到原處；檔名有空白的補成圖片，外部網址與程式碼不碰 |
 | `useEvolution.transport.test.ts`、`useEvolution.confirmInstall.test.ts`、`EvolutionModal.creation.test.tsx`（ToukaChat） | **確認安裝失敗說出原因**：不是管理員（403）、申請過期（404）、其他錯誤碼、沒有錯誤碼、斷線各自的錯誤碼與畫面文字，失敗時視窗不關；`useEvolution.transport.test.ts` 走真的 `fetchTouka`：申請過期時根路徑 404、改打 `/v1` 拿回通用 404，仍是 `TERMINAL_APPROVAL_NOT_FOUND`；不是管理員的 403 不重打 |
 
 既有測試照計畫放寬（只放過專用空間那一筆）：`test_executor_compose_security.py`（執行器多一個掛載，目標是 `--project-root`、來源是 `touka-projects`；proxy 同位置同 volume；映像預建）、`test_hard_floor_roots_security.py`（`mounts_separate` 的 `project_space`）、`test_executor_server_cli.py`、`test_executor_e2e_assets.py`；Linux 真核心 `integration/test_isolation_linux.py` 加三條；容器 `tests/docker/executor_check.py` 加六項。
@@ -450,7 +450,7 @@ tests/
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
 | `unit/test_local_folder_souls_security.py` | ADR-0376：名單檔：沒挑就不能用、讀不懂與讀不到、換人配對、同名靈魂、上限 |
 | `unit/test_project_place_security.py` | ADR-0378：專案的資料夾在 Touka 裡、電腦上、沒有或無法確認；在電腦上時誰都拿不到專案根、網頁端點說明原因、靈魂聽到的說法 |
-| `unit/test_project_picture_security.py` | ADR-0386：給人看的專案圖片——五種格式與中文、空白檔名、誰看得到、連結與金鑰類檔案不給、大小剛好在上限、SVG 的回應標頭、`since` 沒變才回 204 而且不給看的檔案問不到、每人同時張數；給模型與形象的讀圖沒有放寬 |
+| `unit/test_project_picture_security.py` | ADR-0386：給人看的專案圖片——五種格式與中文、空白檔名、誰看得到、連結與金鑰類檔案不給、大小剛好在上限、SVG 的回應標頭、`since` 沒變才回 204 而且不給看的檔案問不到（時間或大小變了都算變）、每人同時張數、離譜的檔案時間也拿得到圖；給模型與形象的讀圖沒有放寬 |
 | `unit/test_project_workspaces_security.py` | ADR-0378：怎麼改專案的資料夾：每一種改動要不要當下驗證、誰能改、舊分頁與等待時被改掉、多一個和改回來會換專案世代、讀不到就不寫、清單與概覽不洩漏 |
 | `unit/test_project_elsewhere_security.py` | ADR-0378：專案在電腦上時每個內建工具怎麼辦（分類）、三種模式都拒絕、終端不改到個人空間、看板互審等人確認、子代理只能看而且工具說的原因和提示一樣、寫進個人空間會說明；和 ADR-0377 合起來時先問是誰的、讀不到就拒絕 |
 | `unit/test_project_folders_in_use_security.py` | ADR-0378：專案選的電腦資料夾給誰用：對話、專案、清單都要是同一個人的，資料庫忙、還原中或讀錯時不猜，送出前、開跑前、給看輸出前各再查一次；真的資料庫 |
@@ -1867,7 +1867,7 @@ python scripts/guard_all.py
 | `e2e-real/stop-not-sent.spec.ts` ⭐ | ADR-0353 PR 7-0 實際驗證：停止沒送到後端時畫面說得出來、不會自己消失；「再停一次」真的停得掉；重新整理後接回那一輪、停止鈕還在，也停得掉 |
 | `e2e-real/stop-saved.spec.ts` ⭐ | ADR-0231 決定 6 實際驗證：按停止、後端停好了就存好停下來的那一則，不跳保存提示，下一則送得出去，重新整理後標示還在；等核准時停止寫「沒有執行」、沒有能按的卡，下一則也照實告訴靈魂 |
 | `e2e-real/phone-composer.spec.ts` | 手機寬度、靈魂名字很長時，輸入框的「傳送」「停止」「排隊」都在畫面裡 |
-| `e2e-real/project-pictures.spec.ts` ⭐ | ADR-0386 實際驗證：靈魂在回覆裡寫專案圖片的路徑就畫得出來（含空白檔名與 SVG）、只抓一次、SVG 的程式沒跑也沒有對外請求；放大、原尺寸、存檔；檔案改過與刪掉說得出來；打開對話時底部還在畫面上；檔案清單點得開，別的帳號拿不到 |
+| `e2e-real/project-pictures.spec.ts` ⭐ | ADR-0386 實際驗證：靈魂在回覆裡寫專案圖片的路徑就畫得出來（含空白檔名與 SVG）、只抓一次、SVG 的程式沒跑也沒有對外請求；放大、原尺寸、存檔；檔案改過與刪掉說得出來；打開對話時底部還在畫面上；上次沒畫完的向量圖按了才畫；檔案清單點得開，別的帳號拿不到 |
 | `src/lib/__tests__/visible_text.test.ts`、`src/hooks/settings/__tests__/useDevChannel.test.ts`、`useDevChannelHistory.test.ts`、`src/components/settings/tabs/__tests__/DevChannelSwitchCard.test.tsx`、`DevChannelReports.test.tsx`、`DevChannelAnnouncements.test.tsx`、`DevChannelTab.test.tsx` | ADR-0335 PR 2：開發者通道設定頁：每一類看不見的字元跳脫、回報與公告保留的空白不同；憑證只在記憶體、作廢或換人時清掉；打開與換人的確認文案條件、關閉直接送；錯誤碼對到訊息；不可信標示、純文字、最新的在上；讀不到或壞檔照實顯示；晚回來的舊請求不蓋新結果 |
 | `src/components/chat/__tests__/IncognitoHookNotice.test.tsx` ⭐ | ADR-0292 無痕提示：有 hook 才提示、一般對話不查、中途打開下一則就提示、查不到維持上次 |
 | `e2e/mcp-oauth.spec.ts` ⭐ | ADR-0206 P8-A Playwright：callback 當前 URL 無 state/code canary、local/session storage 與 console/message surface 無秘密、exact origin/source opaque message。 |

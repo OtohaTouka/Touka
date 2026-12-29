@@ -97,12 +97,16 @@ test("回覆裡的專案圖片：看得到、點了放大、改過與刪掉都�
   await expect.poll(async () => Math.round((await round.boundingBox())!.height)).toBeLessThanOrEqual(366);
   const box = (await spaced.boundingBox())!;
   expect(Math.abs(box.width / box.height - 320 / 900)).toBeLessThan(0.02);
+  await expect.poll(async () => (await logo.boundingBox())!.width).toBeGreaterThan(400); // 只寫比例的向量圖不會縮成一小張
   // 向量圖的程式沒有跑、裡外都沒有對外抓；外部圖片照舊不載入
   expect(await page.evaluate(() => (window as unknown as { pictureRan?: boolean }).pictureRan)).toBeUndefined();
   await expect(page.getByText("外部圖片（未載入）")).toBeVisible();
   expect(seen.outside).toEqual([]);
   await lookAt(page, info, "reply", round);
-  await shot(page, info, "reply-end", page.getByText("找不到這張圖（可能改名或刪掉了）"));
+  const misplaced = page.getByText("這裡顯示不出這張圖；專案裡的圖，路徑要從專案資料夾寫起（例如 renders/a.png）");
+  await expect(misplaced).toBeVisible();
+  await expect(page.getByText("/app/workspace/project-pictures/logo.svg", { exact: true })).toBeVisible();
+  await lookAt(page, info, "reply-end", misplaced);
 
   // 放大：Esc 關掉，焦點回到那張圖
   await round.click();
@@ -168,6 +172,35 @@ test("打開對話時最後一則有圖：圖載入後，底部還在畫面上",
   await expect.poll(() => drawn(page.getByRole("img", { name: "最後一張" }))).toEqual([1200, 700]);
   await expect(page.getByText("結尾的一句")).toBeInViewport();
   await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+});
+
+test("上次沒畫完的向量圖：不會自己又畫一次，按了才畫", async ({ page }, info) => {
+  const title = "沒畫完的對話";
+  const history = longHistory("停", 2);
+  history.messages[history.currentId!].content = "畫好了：\n\n![標誌](logo.svg)\n\n![第三輪](renders/round-3.png)";
+  await createChat(await adminLogin(), {
+    id: "project-pictures-stalled", title, agentId: SOUL, projectId: PROJECT, updatedAt: SEED_EPOCH_MS, messages: { ...history },
+  });
+  await loginInBrowser(page);
+  // 分頁在畫這張圖的時候停住、只能關掉，留下來的就是這個記號
+  const mark = `touka_picture_drawing:/v1/ui/projects/${PROJECT}/image?path=logo.svg`;
+  await page.evaluate((key) => window.localStorage.setItem(key, "true"), mark);
+  await clickChatInList(page, title);
+  const note = page.getByText("這張圖上次沒有畫完，可能會讓網頁停住");
+  const logo = page.getByRole("img", { name: "標誌" });
+  await expect(note).toBeVisible();
+  await reloadAndSettle(page);
+  await expect(note).toBeVisible();
+  await expect(logo).toHaveCount(0);
+  await expect.poll(() => drawn(page.getByRole("img", { name: "第三輪" }))).toEqual([1200, 700]); // 別張照常
+  await shot(page, info, "stalled", note);
+
+  await page.getByRole("button", { name: "再試一次" }).click();
+  await expect.poll(async () => (await drawn(logo))[0]).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate((key) => window.localStorage.getItem(key), mark)).toBeNull();
+  await reloadAndSettle(page);
+  await expect.poll(async () => (await drawn(logo))[0]).toBeGreaterThan(0);
+  await expect(note).toHaveCount(0);
 });
 
 test("寫的時候只抓一次：串流到寫完，同一張圖沒有重抓整張", async ({ page }) => {

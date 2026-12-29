@@ -647,12 +647,13 @@ export const codeFoldLine = (n: number) => `print("fold_line_${String(n).padStar
 export const CODE_FOLD_LINES = 60;
 export const CODE_FOLD_LONG = Array.from({ length: CODE_FOLD_LINES }, (_, i) => codeFoldLine(i + 1)).join("\n");
 const CODE_FOLD_TAIL = Array.from({ length: 30 }, (_, i) => `後面的說明第 ${i + 1} 段。`).join("\n\n");
-// 回覆裡的專案圖片（ADR-0386）：檔名有空白又沒用 <> 包住的、向量圖、外部網址、不存在的，一次寫完
+// 回覆裡的專案圖片（ADR-0386）：檔名有空白又沒用 <> 包住的、向量圖、外部網址、不存在的、寫成完整路徑的，一次寫完
 export const PICTURES_REQUEST = "E2E_PICTURES 把圖給我看";
 export const PICTURES_OUTSIDE = "http://picture.invalid";
 const PICTURES_REPLY = [
   "這一輪的三張：", "", "![第三輪](renders/round-3.png)", "", "![有空白](renders/第 3 輪 大圖.png)", "", "![標誌](logo.svg)", "",
-  `外面的 ![外部](${PICTURES_OUTSIDE}/a.png)，還有沒畫好的 ![還沒畫好](renders/none.png)`,
+  `外面的 ![外部](${PICTURES_OUTSIDE}/a.png)，還有沒畫好的 ![還沒畫好](renders/none.png)`, "",
+  "寫成完整路徑的 ![寫錯路徑](/app/workspace/project-pictures/logo.svg)",
 ].join("\n");
 // 照請求回固定內容：成品之外也放在這裡（假模型只查這一張）
 export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
