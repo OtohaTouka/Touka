@@ -245,8 +245,8 @@ def remove_soul_storage_dir(base_name: str, agent_id: str) -> str:
 
     Soul Protection（resource_manager.is_protected_path）對 soul/legacy 下的刪除**無差別**
     raise——本函式是「人類發起的合法管理操作」（create 失敗回滾／admin 刪除靈魂／重置時勾了
-    連舊對話也清掉）的特權通道，僅存在於本看守者：目標逐 base 過 validate_no_symlink_escape 監獄（agent_id 含
-    ``../`` 等逃逸、或解析等於 base 本身〔空字串／"."〕一律拒），best-effort 不拋。
+    清舊對話）的特權通道，僅存在於本看守者：目標逐 base 過 validate_no_symlink_escape 監獄
+    （agent_id 含 ``../`` 等逃逸、或解析等於 base 本身〔空字串／"."〕一律拒），best-effort 不拋。
 
     Returns:
         "removed"（已刪）／"absent"（本就不存在）／"violation"（監獄拒絕）／"error"（IO 失敗）。
