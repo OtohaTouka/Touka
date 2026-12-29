@@ -247,9 +247,10 @@ async def delete_both(
         return result
 
 
-async def drop_model_copy(session: Mapping[str, Any], identity: AgentIdentity) -> None:
+async def drop_model_copy(
+    session_id: str, session: Mapping[str, Any], identity: AgentIdentity
+) -> None:
     """對話刪掉之後，它用的一般模型的那份一起刪；刪不掉只記 log，和以前一樣留在那裡."""
-    session_id = session["id"]
     done: Counter[str] = Counter()
     try:
         copies = await asyncio.to_thread(_copies, session, of_souls=False)

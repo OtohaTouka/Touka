@@ -1013,7 +1013,7 @@ async def delete_session(
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
-    await soul_copies.drop_model_copy(session, identity)
+    await soul_copies.drop_model_copy(session_id, session, identity)
     recall_service.after_change(session_id)
     return {"status": "success", "session_id": session_id}
 
