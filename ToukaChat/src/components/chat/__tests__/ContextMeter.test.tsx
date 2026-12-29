@@ -59,4 +59,11 @@ describe('ContextMeter — ADR-0092 Phase B 真實 token%', () => {
     expect(screen.getByText('前情')).toBeInTheDocument();
     expect(screen.queryByText('soul_prelude')).not.toBeInTheDocument();
   });
+
+  it('技能帶的附檔也有看得懂的名稱（ADR-0389）', () => {
+    render(<ContextMeter messages={withUsage(50, { skill_files: 500, conversation: 50000 })} />);
+    fireEvent.click(screen.getByTestId('context-meter'));
+    expect(screen.getByText('技能附檔')).toBeInTheDocument();
+    expect(screen.queryByText('skill_files')).not.toBeInTheDocument();
+  });
 });

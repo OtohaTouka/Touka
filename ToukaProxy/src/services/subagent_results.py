@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _SUBDIR = "dispatch_results"
-# 只為「重啟後還拿得回結果」：站內憑證在記憶體最多約 40 分鐘，7 天涵蓋隔夜與週末（ADR-0324）
+# 只為「重啟後還拿得回結果」：站內憑證交回後半小時就清掉，7 天涵蓋隔夜與週末（ADR-0324）
 RESULT_RETENTION_SECONDS = 7 * 24 * 3600
 
 

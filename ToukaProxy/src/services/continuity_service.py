@@ -10,7 +10,7 @@
 - 現在時間：伺服器時鐘。
 - 這段對話上一輪：先看記憶體裡這個 (agent, session) 上一次前景請求的時間（伺服器）；沒有時看可信
   活動事件的 user_turn（同一個對話、不含這一輪）；再沒有就在目前分支上往回找帶時間戳的節點——
-  對話樹是前端整棵寫回的，節點時間可能來自使用者裝置的時鐘，照實標示，也絕不寫進事件表。
+  對話樹是前端寫回的，節點時間可能來自使用者裝置的時鐘，照實標示，也絕不寫進事件表。
 - 這段對話較早幾輪的時間（舊到新，最近幾輪；隔一小時以上標出間隔，最近一次長間隔就在
   最舊那一輪前面時也標在它後面；更早的話補在行尾）：可信活動事件的 user_turn。
   前一輪送出的區塊不存進紀錄，沒有這行時模型回頭看自己說過的「隔了幾天」找不到依據，
@@ -188,6 +188,7 @@ ELSEWHERE_PLACES = {"group_turn": "group chats", "sns_turn": "SNS channels"}
 ELSEWHERE_NOT_HERE = "their content is not in this conversation"
 MISSION_LABEL = "Mission board"
 RUNNING_SUBAGENTS_LABEL = "Sub-agents you dispatched in this conversation, still running"
+WAITING_FOR_SLOT = "waiting for a free slot"
 RUNNING_SUBAGENTS_SHOWN = 5  # 最多列幾個，其餘只寫數量（ADR-0318）
 FINISHED_SUBAGENTS_LABEL = (
     "Sub-agents you dispatched in this conversation whose results you can still read, finished in "
@@ -480,10 +481,11 @@ def running_subagents_line(soul: AgentIdentity, session_id: str | None, now_s: f
     running = subagent_registry.running_in(soul.agent_id, session_id)
     if not running:
         return None
-    items = [
-        f"{safe_ref(entry.label)} (started {_when(now_s, int(entry.started_at * _MS_PER_SECOND))})"
-        for entry in running[:RUNNING_SUBAGENTS_SHOWN]
-    ]
+    items = []
+    for entry in running[:RUNNING_SUBAGENTS_SHOWN]:
+        started = f"started {_when(now_s, int(entry.started_at * _MS_PER_SECOND))}"
+        state = WAITING_FOR_SLOT if entry.waiting else started
+        items.append(f"{safe_ref(entry.label)} ({state})")
     extra = len(running) - RUNNING_SUBAGENTS_SHOWN
     if extra > 0:
         items.append(f"and {extra} more")

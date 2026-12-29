@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.interjection import Interjection
+from src.utils.presence import TURN_STREAM_ID
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -34,8 +35,9 @@ if TYPE_CHECKING:
 INTERJECTION_MAX_PER_STREAM = 10
 # 每則最多幾個字元
 INTERJECTION_MAX_CHARS = 4000
-# queued 的有效秒數；也是整串閒置後清掉的秒數
-INTERJECTION_TTL_SECONDS = 600
+# queued 的有效秒數；也是整串閒置後清掉的秒數。和一輪的上限一樣長：等子代理一小時，下一步仍看得到
+# 這段期間說的話（ADR-0391）；串流結束時本來就會清掉，這只是保險
+INTERJECTION_TTL_SECONDS = 12 * 3600
 
 # SSE 契約（ADR-0249）：前端 ToukaChat/src/lib/chat/interjections.ts 同名常數；
 # 取出點（U4a-2）照這份送，不另起名稱。
@@ -61,9 +63,26 @@ def interjection_delivered_event(
     }
 
 
-def interjection_undelivered_event(*, interjection_ids: list[str]) -> dict[str, Any]:
-    """回合結束時還沒送達的（含重試全失敗退回的）；前端在回合結束後當成下一則送出。"""
-    return {"type": INTERJECTION_UNDELIVERED_EVENT, "interjection_ids": list(interjection_ids)}
+def interjections_to_keep(items: Iterable[Interjection]) -> list[dict[str, Any]]:
+    """存進那一則回覆的插話：送達的照舊，其餘標成沒來得及交給靈魂."""
+    return [
+        (item if item.status == "delivered" else item.model_copy(update={"status": "undelivered"}))
+        .model_dump(mode="json")
+        for item in items
+    ]
+
+
+def interjection_undelivered_event(items: Iterable[Interjection]) -> dict[str, Any]:
+    """回合結束時還沒送達的（含重試全失敗退回的）；前端在回合結束後當成下一則送出。
+
+    帶原文：重整過的分頁手上沒有這幾句，要照事件記進那一則，不然存檔時會把它們蓋掉。
+    """
+    kept = interjections_to_keep(items)
+    return {
+        "type": INTERJECTION_UNDELIVERED_EVENT,
+        "interjection_ids": [item["id"] for item in kept],
+        "interjections": kept,
+    }
 
 
 def round_interrupted_by_user_event(*, step: int) -> dict[str, Any]:
@@ -239,14 +258,13 @@ class InMemoryInterjectionQueue:
         return self._queues.get((session_id, stream_id))
 
     def _sweep(self, now: float) -> None:
-        """過期的 queued 改成 undelivered；閒置超過 TTL、沒有 pending／delivered 的整串清掉。"""
+        """過期的 queued 改成 undelivered；閒置超過 TTL 的空佇列清掉（有東西的留到串流結束）。"""
         for key, queue in list(self._queues.items()):
             for interjection_id, item in list(queue.items.items()):
                 if item.status == "queued" and now - item.created_at > INTERJECTION_TTL_SECONDS:
                     queue.items[interjection_id] = item.model_copy(update={"status": "undelivered"})
             idle = now - queue.touched_at > INTERJECTION_TTL_SECONDS
-            keep = any(i.status in ("pending", "delivered") for i in queue.items.values())
-            if idle and not keep:  # 已送達的留到串流結束（存檔讀它；上限不歸零）
+            if idle and not queue.items:  # 有東西的留到串流結束：存檔讀它，上限也不歸零
                 del self._queues[key]
             self._sync_signal(key)
 
@@ -273,3 +291,12 @@ class InMemoryInterjectionQueue:
 
 # 模組級單例（SSOT）；StreamBufferService 預設注入同一個實例
 interjection_queue: InterjectionQueue = InMemoryInterjectionQueue()
+
+
+def interjection_waiting(ctx: Any) -> bool:
+    """這一輪有人插話、還沒交給模型（含 Ctrl+Enter）；沒有串流編號的那一輪沒有插話."""
+    session_id, stream_id = ctx.get("session_id"), ctx.get(TURN_STREAM_ID)
+    if not session_id or not stream_id:
+        return False
+    items = interjection_queue.list_items(str(session_id), str(stream_id))
+    return any(item.status == "queued" for item in items)

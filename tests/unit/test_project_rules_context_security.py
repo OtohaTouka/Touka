@@ -21,6 +21,7 @@ from src.routers import proxy as proxy_router
 from src.services import project_rules_context as rules_module
 from src.services import tool_errors
 from src.services.context_breakdown import compute_context_breakdown
+from src.services.isolation.project_space import OUTSIDE
 from src.services.permission_service import permission_service
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.project_rules_context import (
@@ -338,7 +339,7 @@ async def _layer(
     monkeypatch.setattr(rules_module, "check_project_root", AsyncMock(return_value=verdict))
     monkeypatch.setattr(context_layer, "get_project_context", AsyncMock(return_value="[name]"))
     monkeypatch.setattr(
-        context_layer, "_commands_start_in_project", AsyncMock(return_value=False)
+        context_layer, "_project_space", AsyncMock(return_value=OUTSIDE)
     )
     request = SimpleNamespace(
         model="m", project_id="p1", ide_context=None, messages=[{"role": "user", "content": "hi"}]

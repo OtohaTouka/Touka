@@ -837,7 +837,8 @@
         "self",
         "identity",
         "manager",
-        "resource_proxy"
+        "resource_proxy",
+        "beside"
       ],
       "receivers": [
         "kwargs"
@@ -3286,19 +3287,19 @@
           "offset",
           "source",
           "message_ref",
-          "part"
+          "part",
+          "around",
+          "beside"
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": [
-          "Name(id='parameters', ctx=Load())"
-        ]
+        "dynamic": []
       },
       "_format_part": {
         "parameters": [
-          "pages",
+          "row",
+          "found",
           "source",
-          "ref",
           "part"
         ],
         "kwargs": null,
@@ -3325,6 +3326,74 @@
       "_row_heading": {
         "parameters": [
           "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_pages": {
+        "parameters": [
+          "identity",
+          "manager",
+          "source",
+          "ref",
+          "parameters",
+          "attached"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": [
+          "Name(id='parameters', ctx=Load())"
+        ]
+      },
+      "_format_around": {
+        "parameters": [
+          "row",
+          "near"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_laid_out": {
+        "parameters": [
+          "row",
+          "found"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_closest": {
+        "parameters": [
+          "pages",
+          "words"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_format_beside": {
+        "parameters": [
+          "hits",
+          "until",
+          "query"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_named": {
+        "parameters": [
+          "one"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_taken_apart": {
+        "parameters": [
+          "query"
         ],
         "kwargs": null,
         "reads": [],
@@ -4069,6 +4138,10 @@
             "include_sources"
           ],
           [
+            "clean_kwargs",
+            "operation"
+          ],
+          [
             "kwargs",
             "_ctx"
           ],
@@ -4534,11 +4607,34 @@
         "reads": [
           [
             "kwargs",
+            "_ctx"
+          ],
+          [
+            "kwargs",
             "identity"
           ],
           [
             "kwargs",
             "session_id"
+          ],
+          [
+            "skill",
+            "is_system"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_remember_skill": {
+        "parameters": [
+          "skill_id",
+          "session_id",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "identity"
           ],
           [
             "session",
@@ -5496,6 +5592,29 @@
         "kwargs": null,
         "reads": [],
         "dynamic": []
+      },
+      "_wait_for_result": {
+        "parameters": [
+          "token",
+          "seconds",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "result",
+            "status"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_subagent_progress": {
+        "parameters": [
+          "token"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       }
     },
     "ToukaProxy/src/tools/project_tools.py": {
@@ -5641,7 +5760,8 @@
           "base_ctx",
           "model",
           "scope",
-          "parent_label"
+          "parent_label",
+          "limit"
         ],
         "kwargs": null,
         "reads": [
@@ -5699,7 +5819,10 @@
           "notices",
           "parent_stream_id",
           "call_id",
-          "steps"
+          "steps",
+          "minutes",
+          "token",
+          "called_off"
         ],
         "kwargs": null,
         "reads": [
@@ -5744,7 +5867,9 @@
           "task_id",
           "read_only",
           "parent_stream_id",
-          "call_id"
+          "call_id",
+          "minutes",
+          "called_off"
         ],
         "kwargs": null,
         "reads": [],
@@ -5788,6 +5913,10 @@
           [
             "spec",
             "task_id"
+          ],
+          [
+            "spec",
+            "time_limit_minutes"
           ]
         ],
         "dynamic": []
@@ -5801,7 +5930,8 @@
           "request_id",
           "model",
           "_ctx",
-          "read_only"
+          "read_only",
+          "time_limit_minutes"
         ],
         "kwargs": "_kwargs",
         "reads": [
@@ -5825,6 +5955,10 @@
           [
             "_kwargs",
             "_call_id"
+          ],
+          [
+            "spec",
+            "time_limit_minutes"
           ]
         ],
         "dynamic": []
@@ -5873,7 +6007,8 @@
       "_dispatch_situation": {
         "parameters": [
           "base_ctx",
-          "parent_label"
+          "parent_label",
+          "limit"
         ],
         "kwargs": null,
         "reads": [
@@ -5912,7 +6047,9 @@
           "read_only",
           "parent_stream_id",
           "why",
-          "call_id"
+          "call_id",
+          "minutes",
+          "called_off"
         ],
         "kwargs": null,
         "reads": [],
@@ -5921,7 +6058,8 @@
       "SubagentTimeoutError.__init__": {
         "parameters": [
           "self",
-          "partial"
+          "partial",
+          "seconds"
         ],
         "kwargs": null,
         "reads": [],
@@ -5951,12 +6089,6 @@
           "model",
           "content"
         ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
-      "_limit_minutes": {
-        "parameters": [],
         "kwargs": null,
         "reads": [],
         "dynamic": []
@@ -6006,7 +6138,8 @@
           "parent_label",
           "parts",
           "notices",
-          "steps"
+          "steps",
+          "limit"
         ],
         "kwargs": null,
         "reads": [],
@@ -6015,7 +6148,7 @@
       "_unless_parent_stops": {
         "parameters": [
           "work",
-          "base_ctx",
+          "called_off",
           "turn"
         ],
         "kwargs": null,
@@ -6024,18 +6157,13 @@
       },
       "_cancel_when_parent_stops": {
         "parameters": [
-          "base_ctx",
+          "called_off",
           "task",
           "stopped",
           "turn"
         ],
         "kwargs": null,
-        "reads": [
-          [
-            "base_ctx",
-            "session_id"
-          ]
-        ],
+        "reads": [],
         "dynamic": []
       },
       "_log_failure": {
@@ -6288,6 +6416,84 @@
             "incognito"
           ]
         ],
+        "dynamic": []
+      },
+      "_time_limit": {
+        "parameters": [
+          "base_ctx",
+          "minutes"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_bad_time_limit": {
+        "parameters": [
+          "minutes"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_slot_key": {
+        "parameters": [
+          "base_ctx",
+          "parent_label"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ],
+          [
+            "base_ctx",
+            "session_id"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_called_off": {
+        "parameters": [
+          "base_ctx",
+          "parent",
+          "since"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_run_in_slot": {
+        "parameters": [
+          "goal",
+          "parent_identity",
+          "parent_request_id",
+          "base_ctx",
+          "model",
+          "read_only",
+          "label",
+          "notices",
+          "parent_stream_id",
+          "steps",
+          "limit",
+          "called_off"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "base_ctx",
+            "incognito"
+          ]
+        ],
+        "dynamic": []
+      },
+      "_stop_check": {
+        "parameters": [
+          "base_ctx",
+          "parent"
+        ],
+        "kwargs": null,
+        "reads": [],
         "dynamic": []
       }
     },
@@ -7093,19 +7299,6 @@
           [
             "kept",
             "result"
-          ]
-        ],
-        "dynamic": []
-      },
-      "_interjection_waiting": {
-        "parameters": [
-          "ctx"
-        ],
-        "kwargs": null,
-        "reads": [
-          [
-            "ctx",
-            "session_id"
           ]
         ],
         "dynamic": []

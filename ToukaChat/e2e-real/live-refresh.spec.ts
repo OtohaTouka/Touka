@@ -220,7 +220,7 @@ test("心跳寫進開著的對話：不用點，內容自己更新、提示不�
   await expect(savedHints(page)).toHaveCount(0);
 });
 
-// 心跳寫的那兩則，上一則沒有記著它們；畫面自己補得起來，存檔也要跟著補，之後才對得上
+// 心跳寫的那兩則，上一則沒有記著它們；畫面自己補得起來，存檔也要跟著補，之後才對得上（ADR-0387 決定 2）
 async function heartbeatChat(name: string, soul: string, id: string, title: string): Promise<{ email: string; token: string }> {
   const account = await newSoulAccount(adminToken, name, [soul]);
   await seedChats(account.token, [{ id, title, agentId: soul, updatedAt: 1, messages: { messages: {

@@ -378,4 +378,7 @@ export type BlockCode = components['schemas']['BlockCodeCount']['code'];
 export type AutoAllowCode = components['schemas']['AutoAllowCodeCount']['code'];
 export type ClosedTalks = components['schemas']['ClosedTalksResponse'];
 export type OpenedTalks = components['schemas']['OpenTalksResponse'];
+export type SoulCopyView = components['schemas']['SoulCopyView'];
+/** 刪對話的結果；`half`：選了連靈魂那份也刪，不知道停在哪，它那份可能已經少了一部分。 */
+export type DeleteOutcome = boolean | 'half';
 export type NotCountedSurface = ApprovalStatsResponse['not_counted'][number];

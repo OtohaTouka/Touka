@@ -296,6 +296,9 @@ export const MessageItem = React.memo(({
               ) : (
                 renderReplyText(msg.content)
               )}
+              {msg.role === 'assistant' && msg.replacedContent && (
+                <ThinkingFold thinking={msg.replacedContent} title={t('chat.message_item.original_reply')} />
+              )}
               {msg.role === 'assistant' && msg.generationFailed && !interrupted && (
                 <GenerationFailedNotice messageId={msg.id} failure={msg.progress?.[GENERATION_FAILURE_KIND]} />
               )}

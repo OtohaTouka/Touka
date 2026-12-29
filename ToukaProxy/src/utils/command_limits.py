@@ -9,7 +9,7 @@ FOREGROUND_MAX_SECONDS: Final = 600
 BACKGROUND_DEFAULT_SECONDS: Final = 600
 BACKGROUND_MIN_SECONDS: Final = 60
 BACKGROUND_MAX_SECONDS: Final = 8 * 3600
-# 子代理（整趟最長 10 分鐘）與無痕對話的背景指令：照舊 10 分鐘
+# 子代理（結束時指令一起收掉，讓它跑幾小時沒有意義）與無痕對話的背景指令：照舊 10 分鐘
 SHORT_BACKGROUND_MAX_SECONDS: Final = 600
 MAX_RUNNING_IN_BACKGROUND: Final = 4  # 每個代理人同時還在跑的背景指令
 

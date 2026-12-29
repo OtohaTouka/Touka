@@ -1,6 +1,6 @@
 # ADR-0299：依賴冷卻期 3 天、緊急修補通道與每日檢查
 
-- 狀態：✅ 已接受
+- 狀態：✅ 已接受（amended by [ADR-0388](0388-programs-for-souls-commands.md)：同一個 3 天也給靈魂自己裝的套件當預設）
 - 日期：2026-11-06
 - 決策者：維護者
 - 相關：取代 [ADR-0241](0241-model-layer-stage-0.md) 決策 9 與「緊急安全更新也要晚 7 天」；[ADR-0222](0222-dependency-audit-gate-hardening.md) 的稽核門檻不變
@@ -17,7 +17,7 @@ ADR-0241 定了 Python 套件 7 天冷卻期，連緊急安全更新也要等。
 
 ## 決定
 
-1. **冷卻期 3 天，三邊一致**：uv `exclude-newer`（重新解析時）、npm `min-release-age`（`npm install` 時，兩份 `.npmrc`）、Dependabot `cooldown`（它自己開的 PR）。手動換 action 的 SHA 沒有工具會擋。五處數字由 `tests/unit/test_uv_dependency_cooldown.py` 釘住。
+1. **冷卻期 3 天，三邊一致**：uv `exclude-newer`（重新解析時）、npm `min-release-age`（`npm install` 時，兩份 `.npmrc`）、Dependabot `cooldown`（它自己開的 PR）。手動換 action 的 SHA 沒有工具會擋。五處數字由 `tests/unit/test_uv_dependency_cooldown.py` 釘住（2026-12-29 起八處，見修訂）。
 2. **npm 實測**（2026-11-06，npm 11.19.1）：`npm ci` 不受影響，照 lock 裝；`npm install` 遇到太新的版本明確報錯；`min-release-age-exclude` 只放行指定的套件，它的依賴仍照冷卻期。CI 和 Docker 建置都用 `npm ci`。
 3. **緊急修補兩級**，條件與流程全文在 `docs/rules/deploy.md` 禁令 69，這裡不重複。一般緊急修到 dev 再通知維護者；嚴重漏洞每次先問維護者，同意一次就包含合併 main 與發版。
 4. **放行的寫法**：npm 只在更新 lock 的那條命令帶例外，不寫進 `.npmrc`，因為 lock 才是安裝的依據，而且 Guard #23 逐字比對 `.npmrc`。Python 要寫進 `pyproject.toml`，同時列進測試的例外清單。2026-11-06 實測（uv 0.12.1）：值要填所有檔案都上架之後的時間，填剛好的上架時間選不到；修補版要求的新依賴一樣受冷卻期管，要一起列（boto3 新版要求同樣新的 botocore，只放行 boto3 選不到新版）。
@@ -31,6 +31,7 @@ ADR-0241 定了 Python 套件 7 天冷卻期，連緊急安全更新也要等。
 ## 修訂
 
 - 2026-12-17：決定 1～3 沒寫過了冷卻期的一般升級由誰決定，代理人誤以為可以直接做。禁令 69 補上：一般升級，以及外部公告讓檢查變紅但不屬於兩級的，一批寫一頁計畫給維護者決定先後；代理人不自行放寬檢查，只有維護者核准的公告例外可以放行（[ADR-0321](0321-guard23-approved-advisory-exceptions.md)）。兩級緊急修補不變。
+- 2026-12-29（[ADR-0388](0388-programs-for-souls-commands.md)）：靈魂自己裝的 Python、npm 套件，映像給同一個 3 天的預設值（uv、npm、pip 各一個設定檔）。這是預設，不是鎖，專案自己的設定優先；本 ADR 的決定仍只管 Touka 自己的依賴，緊急修補兩級也只用在那裡。
 
 ## 後果
 
@@ -45,7 +46,7 @@ ADR-0241 定了 Python 套件 7 天冷卻期，連緊急安全更新也要等。
 
 ## 驗證
 
-- `tests/unit/test_uv_dependency_cooldown.py`：五處數字一致、Python 例外要列在清單裡。
+- `tests/unit/test_uv_dependency_cooldown.py`：八處數字一致（Touka 自己的依賴五處，映像給靈魂的預設值三處）、Python 例外要列在清單裡。
 - `tests/unit/test_dep_audit_report.py`：回報邏輯與不可信輸入，用存好的輸出，不連網。
 - `tests/lint/test_dep_audit_workflow.py`：權限分開、回報只從 main 跑、action 釘 commit SHA。
 - 手動連網的驗證結果寫在 PR 說明。進 main 之後要手動試跑一次，含一次模擬有問題，確認通知收得到。

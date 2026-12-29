@@ -383,9 +383,31 @@ def test_subagent_rows_are_whitelisted_and_trimmed(
         "label": "look-1",
         "goal_preview": ("看一下 " + "a" * 200)[:ACTIVITY_GOAL_CHARS],
         "started_at": 1_796_000_000_500,
+        "waiting": False,
     }
     assert len(rows["call_2"]["label"]) == ACTIVITY_LABEL_CHARS
     assert "Alice" not in str(rows) and "Bob" not in str(rows)
+
+
+def test_a_queued_subagent_says_so_until_it_starts(client: TestClient) -> None:
+    """排隊中的也列出來（ADR-0391）：誰看得到照舊，輪到之後就不再寫排隊."""
+    shown = subagent_registry.add(RunningSubagent(
+        "queued", "Alice", "sess-alice", 1_796_000_007.0, call_id="call_q", waiting=True,
+    ))  # fmt: skip
+    hidden = subagent_registry.add(RunningSubagent(
+        "queued", "Alice", "sess-incognito", 1_796_000_007.0,
+        call_id="call_h", incognito=True, requester=_human("user-a"), waiting=True,
+    ))  # fmt: skip
+    try:
+        rows = _subagents(_activity(client, _human("user-a")))
+        assert rows["call_q"]["waiting"] is True and rows["call_h"]["waiting"] is True
+        assert _subagents(_activity(client, _human("user-b"))) == {}
+        assert set(_subagents(_activity(client, HUMAN_ADMIN))) == {"call_q"}
+        subagent_registry.start(shown, 1_796_000_100.0, 3600)
+        assert _subagents(_activity(client, HUMAN_ADMIN))["call_q"]["waiting"] is False
+    finally:
+        subagent_registry.finish(shown)
+        subagent_registry.finish(hidden)
 
 
 def test_an_incognito_subagent_has_no_goal(client: TestClient, running_subagents: None) -> None:

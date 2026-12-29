@@ -33,11 +33,40 @@ class ConversationRow:
     role: str
     content: str
     title: str | None
+    attached: int = 0  # 附件的文字有幾個字；圖片與另外存的檔不算
+    photo: bool = False  # 附的是照片
 
     @property
     def ref(self) -> str:
         """給模型指這一則用的短編號（``conversation_ref``）。"""
         return conversation_ref(self.session_id, self.message_id, self.role, self.content)
+
+    @property
+    def base_key(self) -> tuple[str, str]:
+        """是哪一段對話的哪一則：沒走的分支、另存的版本列都算原本那一則。"""
+        return base_session_id(self.session_id), base_message_id(self.message_id)
+
+
+@dataclass(frozen=True)
+class Section:
+    """一則訊息的文字以外、跟著它的一份：附件、插話、一步工具.
+
+    ``kind`` 是系統寫的；``name``（檔名、工具名）和 ``text`` 是他或模型寫的，只能放在界線裡。
+    """
+
+    kind: str
+    name: str
+    text: str  # 空的：讀不到內容（圖片、壞掉的紀錄）
+
+
+@dataclass(frozen=True)
+class Beside:
+    """整句不在訊息文字裡，在它的附件、插話、工具結果，或沒走的分支裡找到的一份."""
+
+    row: ConversationRow
+    section: Section
+    at: int | None
+    tool: bool = False
 
 
 @dataclass(frozen=True)
@@ -45,13 +74,15 @@ class ConversationPage:
     """總數在切頁前計算；未知時間數只計符合角色及文字的訊息。
 
     ``matched_keys``：聊天對話這邊文字與角色符合的全部訊息（不套日期），以 ``conversation_key``
-    表示；合併查詢時舊對話庫據此排除同一則（ADR-0305）。
+    表示；合併查詢時舊對話庫據此排除同一則（ADR-0305）。``beside``：附件、插話、沒走的分支裡
+    有整句的，不算進總數。
     """
 
     total: int
     rows: list[ConversationRow]
     unknown_time_count: int = 0
     matched_keys: frozenset[str] = frozenset()
+    beside: tuple[Beside, ...] = ()
 
 
 def base_session_id(session_id: str) -> str:

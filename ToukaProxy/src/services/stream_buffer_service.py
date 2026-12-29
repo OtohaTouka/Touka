@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
+from src.models.interjection import Interjection
 from src.models.session_persistence import (
     SaveResult,
     SkippedResult,
@@ -41,7 +42,11 @@ from src.models.session_persistence import (
     UiPersistence,
     UnknownResult,
 )
-from src.services.interjection_queue import InterjectionQueue, interjection_queue
+from src.services.interjection_queue import (
+    InterjectionQueue,
+    interjection_queue,
+    interjection_undelivered_event,
+)
 from src.services.rhythm_service import rhythm_service
 from src.utils.away_permit import AwayTurn
 from src.utils.owner_citation import TurnCitations
@@ -117,6 +122,7 @@ class StreamEntry:
     settling_since: float | None = None
     incognito: bool = False
     away: AwayTurn | None = None  # 這一輪能不能用離開許可的事實（ADR-0374）；不能用的沒有
+    interjections: list[Interjection] = field(default_factory=list)  # 結束時從佇列清出來的
 
 
 @dataclass(eq=False)
@@ -374,6 +380,12 @@ class StreamBufferService:
         """單 event-loop 的無 await 原子轉移；terminal frame/status/通知一起完成。"""
         if entry.status != "active":
             return
+        # 清掉的留在 entry：停止那則由後端補存時要用；被取消的一輪來不及送事件（含過期的），在這裡補
+        entry.interjections = self._interjections.clear(entry.session_id, entry.stream_id)
+        told = ("delivered",) if status == "cancelled" else ("delivered", "undelivered")
+        cut = [item for item in entry.interjections if item.status not in told]
+        if cut and entry.started is not None:
+            entry.chunks.append(sse_line(interjection_undelivered_event(cut)))
         if entry.started is not None:
             if persistence is None:
                 persistence = (
@@ -397,7 +409,6 @@ class StreamBufferService:
         entry.status = status
         entry.finished_at = float(get_current_epoch())
         self._log_size(entry, status)
-        self._interjections.clear(entry.session_id, entry.stream_id)
         entry.citations = TurnCitations()
         entry.changed.set()
 

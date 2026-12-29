@@ -1,4 +1,4 @@
-import { useTranslation, Trans } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { Database, RefreshCw, HardDrive, FileText, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
 import { useLegacySync } from "@/hooks/useLegacySync";
 
@@ -106,7 +106,7 @@ export function LegacyMonitorTab() {
                 <div className="space-y-1">
                     <p className="text-xs font-bold text-primary">{t('settings.legacy_monitor_tab.guard_tip_title')}</p>
                     <p className="text-xs leading-relaxed text-muted-foreground">
-                        <Trans i18nKey="settings.legacy_monitor_tab.guard_tip_body" components={{ code: <code /> }} />
+                        {t('settings.legacy_monitor_tab.guard_tip_body')}
                     </p>
                 </div>
             </div>

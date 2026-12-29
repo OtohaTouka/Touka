@@ -150,12 +150,13 @@ async def _refused(vault: Path, expected: tuple[int, str], **press: Any) -> None
 
 
 async def test_after_a_split_every_message_is_still_somewhere(vault: Path) -> None:
-    """照片、長的工具結果、分支、第二個起點、孤兒、繞圈的：兩邊合起來等於全部，一字不差."""
+    """照片、長的工具結果、改過的回覆原本寫的、分支、第二個起點、孤兒、繞圈的：兩邊合起來等於全部，一字不差."""
     tree = _chat(40)
     asked, reply = whole_messages()
     tree["messages"]["u0"].update(attachment=asked["attachment"], origin="touch")
     tree["messages"]["a0"].update(
-        steps=[{**reply["steps"][0], "result": {"text": "長結果" * 20_000}}], thinking="想"
+        steps=[{**reply["steps"][0], "result": {"text": "長結果" * 20_000}}], thinking="想",
+        replacedContent=reply["replacedContent"],
     )
     # 掛在搬走那段、留下那段的分支，和掛在哪裡都不是的
     for key, parent in (("old-version", "u1"), ("new-version", "u39"), ("root2", None),

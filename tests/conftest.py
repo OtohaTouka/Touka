@@ -165,6 +165,7 @@ from src.services.running_commands import running_commands  # noqa: E402
 from src.services.skill_service import skill_service  # noqa: E402
 from src.services.step_up_service import clear_restore_running  # noqa: E402
 from src.services.subagent_registry import subagent_registry  # noqa: E402
+from src.services.subagent_slots import subagent_slots  # noqa: E402
 from src.utils.async_db import session_service  # noqa: E402
 
 # 隔離層替身（iso-c2）：模組會載入產品程式，必須等上面的沙盒環境就緒後才載入。
@@ -729,6 +730,7 @@ def setup_test_environment(global_test_sandbox):
     skill_service.reset_for_test()
     model_manager.reset_for_test()
     subagent_registry.reset_for_test()
+    subagent_slots.reset_for_test()  # 子代理的名額
     subagent_outputs.reset_for_test()
     subagent_runs.reset_for_test()
     unattended_breakers.reset_for_test()  # 審查員沒人在場那張表（ADR-0354）
