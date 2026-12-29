@@ -143,7 +143,7 @@ _FINISH_REASONS = {"max_tokens": "length", "safety": "content_filter", "refusal"
 _SAFETY_NOTICE = "⚠️ 回應被廠商的安全過濾擋下。"
 _REFUSAL_NOTICE = "⚠️ 模型拒絕回答。"
 _INTERRUPTED_NOTICE = "⏹️ 已由使用者中斷。"
-_PERSON_FIRST_NOTICE = "⏸️ 你說了話，先接你的；剩下的之後再做。"
+_PERSON_FIRST_NOTICE = "⏸️ 先回這裡的訊息，剩下的之後再做。"
 # 「在場」降級與恢復（ADR-0366）：給擴充顯示的那一行，網頁照種類翻譯
 _PRESENCE_NOTICES = {
     NOTICE_PRESENCE_LAPSED: "⏸️ 改用沒人在場的規則（你先離開了，或超過 1 小時沒有操作）。",

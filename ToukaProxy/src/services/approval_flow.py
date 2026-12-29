@@ -693,8 +693,8 @@ def person_first_error(name: str) -> str:
     """心跳做到一半有人說了話：還沒開始的這一步不做，之後再跑（ADR-0388）；不算被拒."""
     return tool_errors.build_tool_error(
         tool_errors.PERMISSION_DENIED,
-        f"The user just spoke in this conversation, so '{name}' was not run.",
-        suggestion="Their message goes first; this run continues afterwards.",
+        f"Someone just asked for a reply in this conversation, so '{name}' was not run.",
+        suggestion="That reply goes first; this run continues afterwards.",
         denied_tool=name,
         reason=PERSON_FIRST_REASON,
     )
