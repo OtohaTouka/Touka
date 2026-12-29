@@ -118,12 +118,26 @@ describe('SessionItem：選單關掉後的焦點', () => {
 
   it('按了刪除、還在問伺服器：那一項說查詢中，問完換回來', async () => {
     let answer!: (value: undefined) => void;
-    render(<SessionItem {...props} onDelete={vi.fn(() => new Promise<undefined>(resolve => { answer = resolve; }))} />);
+    // 照真的 handleDelete：還在問的時候再按，馬上回來、什麼都不做
+    const onDelete = vi.fn().mockResolvedValue(undefined).mockReturnValueOnce(new Promise<undefined>(resolve => { answer = resolve; }));
+    render(<SessionItem {...props} onDelete={onDelete} />);
     act(() => captured.onOpenChange?.(true));
     fireEvent.click(screen.getByText('刪除對話'));
+    await act(async () => { fireEvent.click(screen.getByText('查詢中…')); }); // 再按一次：還是在查
     expect(screen.getByText('查詢中…')).toBeInTheDocument();
     await act(async () => { answer(undefined); });
     expect(screen.getByText('刪除對話')).toBeInTheDocument();
+  });
+
+  it('還在問的時候關掉選單：下次打開是「刪除對話」，按得下去', () => {
+    const onDelete = vi.fn(() => new Promise<undefined>(() => {}));
+    render(<SessionItem {...props} onDelete={onDelete} />);
+    act(() => captured.onOpenChange?.(true));
+    fireEvent.click(screen.getByText('刪除對話'));
+    act(() => captured.onOpenChange?.(false));
+    act(() => captured.onOpenChange?.(true));
+    fireEvent.click(screen.getByText('刪除對話'));
+    expect(onDelete).toHaveBeenCalledTimes(2);
   });
 
   it('刪除，靈魂那裡沒有第二份：選單開著，等他再按一次', async () => {

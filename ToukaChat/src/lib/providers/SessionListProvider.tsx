@@ -76,7 +76,7 @@ interface SessionContextType {
   /** 開著的對話跟上別處（live-refresh）：存檔比畫面新、這段沒受保護、讀的期間本頁沒動它，才換上。 */
   pullStoredSession: (id: string) => Promise<StoredPull>;
   updateSessionTitle: (id: string, title: string) => Promise<SaveResult>;
-  /** 刪除之前問：靈魂那裡有沒有另外留一份；問不出來回 `unknown`，不當成沒有。 */
+  /** 刪除之前問：靈魂那裡有沒有另外留一份；問不出來回 `unknown`，不當成沒有。現在不能刪（原因已經說了）回 null。 */
   findSoulCopy: (id: string) => Promise<SoulCopyView | null>;
   /** `soulToo`：靈魂那份也刪，它的先刪；沒刪成對話還在。 */
   deleteSession: (id: string, soulToo?: boolean) => Promise<DeleteOutcome>;
