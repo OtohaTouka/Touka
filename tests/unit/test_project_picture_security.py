@@ -169,7 +169,7 @@ def test_nothing_outside_the_project_or_private(root: Path):
     os.link(root / "twin.png", root / "hard.png")
     refused = ("../other.png", str(root / "twin.png"), "/etc/a.png", "a/../b.png", "./a.png", "",
                "a//b.png", ".git/a.png", "folder.png", ".env.png", "key.png", "key.svg",
-               "hard.png", "twin.png", "img~1.png", "a?.png", "C:/a.png", "a\\b.png")  # fmt: skip
+               "hard.png", "twin.png", "img~1.png", "a?.png", "a:b.png", "a\\b.png")  # fmt: skip
     for path in refused:
         assert _reason(root, path) == "not_allowed", path
     assert _reason(root, "no.png") == "missing"
