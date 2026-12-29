@@ -3420,7 +3420,8 @@
       "bots_saved": "SNS bot settings saved and reloaded!"
     },
     "use_skill_settings": {
-      "install_success": "Installation successful! You can now use this Skill in your agent settings."
+      "install_success": "Installation successful! You can now use this Skill in your agent settings.",
+      "license_not_allowed": "This skill's license is not on the allowed list, so it can't be installed."
     },
     "use_mcp_settings": {
       "restart_success": "Restarted MCP server \"{{key}}\"",

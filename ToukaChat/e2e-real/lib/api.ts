@@ -129,6 +129,11 @@ export async function switchWorkspace(adminToken: string, root: string): Promise
   return before.workspace_root;
 }
 
+/** 刪掉裝好的技能；沒有這個技能也不會出錯。 */
+export async function deleteSkill(token: string, skillId: string): Promise<void> {
+  await call("DELETE", `/v1/skills/${skillId}`, token);
+}
+
 /** 根目錄放沙盒裡（`folder` 是沙盒裡的資料夾名，或另外建的暫存資料夾的完整路徑）：相對路徑會落到後端的工作目錄。 */
 export async function createProject(token: string, id: string, name: string, folder = "e2e-real-project"): Promise<void> {
   const sandboxRoot = process.env[ENV_SANDBOX_ROOT];

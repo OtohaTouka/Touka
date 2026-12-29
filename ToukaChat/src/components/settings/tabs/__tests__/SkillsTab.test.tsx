@@ -101,6 +101,16 @@ describe('SkillsTab (Baseline)', () => {
         expect(mockProps.installCatalogSkill).toHaveBeenCalledWith("cat_1");
     });
 
+    it('選「創意」看得到 SVG 角色重繪，其他分類的收起來', () => {
+        const svg = { ...mockProps.catalogItems[0], id: "svg-character-redraw", name: "SVG 角色重繪", category: "Creative", license: "MIT" };
+        render(<SkillsTab {...mockProps} catalogItems={[...mockProps.catalogItems, svg]} />);
+        fireEvent.click(screen.getByText(/技能中心/));
+        fireEvent.click(screen.getByRole('button', { name: '創意' }));
+        expect(screen.getByText('SVG 角色重繪')).toBeDefined();
+        expect(screen.getByText('MIT')).toBeDefined();
+        expect(screen.queryByText('Skill Creator')).toBeNull();
+    });
+
     it('opens install modal when clicking install from URL', () => {
         render(<SkillsTab {...mockProps} />);
         fireEvent.click(screen.getByText('從 URL 安裝'));

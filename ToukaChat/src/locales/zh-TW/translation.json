@@ -3548,7 +3548,8 @@
       "bots_saved": "SNS 機器人設定已儲存並重新載入！"
     },
     "use_skill_settings": {
-      "install_success": "安裝成功！您現在可以在 Agent 設定中使用此技能。"
+      "install_success": "安裝成功！您現在可以在 Agent 設定中使用此技能。",
+      "license_not_allowed": "這個技能的授權不在允許的名單裡，不能安裝。"
     },
     "use_mcp_settings": {
       "restart_success": "已重啟 MCP 伺服器「{{key}}」",

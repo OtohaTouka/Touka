@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { Skill, CatalogSkill } from '@/lib/types';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
-import { logSSOTError, errorMsg } from '@/lib/error_handler';
+import { logSSOTError, errorMsg, getConfigProblem, getErrorMessage, getResponseDetailString } from '@/lib/error_handler';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 
@@ -40,6 +40,7 @@ export function useSkillSettings() {
         try {
             const res = await fetchTouka(proxyUrl, "/v1/skills/catalog");
             if (res.ok) setCatalogItems((await res.json()).catalog || []);
+            else toast.error(await getConfigProblem(res) ?? errorMsg("CONFIG_LOAD_FAILED"));
         } catch (e) {
             logSSOTError(e, "useSkillSettings:fetchSkillCatalog");
         }
@@ -142,7 +143,10 @@ export function useSkillSettings() {
                 toast.success(t('hooks.use_skill_settings.install_success'));
                 return true;
             }
-            toast.error(errorMsg("CONFIG_SAVE_FAILED"));
+            const badLicense = await getResponseDetailString(res, "reason") === "license";
+            toast.error(badLicense
+                ? t('hooks.use_skill_settings.license_not_allowed')
+                : await getConfigProblem(res) ?? await getErrorMessage(res, "CONFIG_SAVE_FAILED"));
         } catch (e) {
             logSSOTError(e, "useSkillSettings:installCatalogSkill");
             toast.error(errorMsg("SYSTEM_ERROR"));
