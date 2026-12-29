@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from .user_intent import UserIntent
 
 GENERATION_FAILED_FIELD: Final = "generationFailed"
+GENERATION_STOPPED_FIELD: Final = "generationStopped"
 INTERRUPTED_FIELD: Final = "interrupted"
 RESULT_UNKNOWN_FIELD: Final = "resultUnknown"
 NOT_RUN_FIELD: Final = "notRun"
@@ -67,14 +68,19 @@ def _marked_step(step: Any) -> Any:
     return step
 
 
+def stopped_node_fields(node_fields: dict[str, Any]) -> dict[str, Any]:
+    """人按了停止的那則：步驟的標法和被打斷的一樣，只是不算失敗、不能按「繼續」."""
+    fields = {**node_fields, GENERATION_STOPPED_FIELD: True}
+    if isinstance(steps := fields.get("steps"), list):
+        fields["steps"] = [_marked_step(step) for step in steps]
+    return fields
+
+
 def interrupted_node_fields(node_fields: dict[str, Any]) -> dict[str, Any]:
     """存檔點的節點欄位加上被打斷的標記；不改傳進來的那份."""
-    fields = dict(node_fields)
-    steps = fields.get("steps")
-    if isinstance(steps, list):
+    fields = {**node_fields, GENERATION_FAILED_FIELD: True, INTERRUPTED_FIELD: True}
+    if isinstance(steps := fields.get("steps"), list):
         fields["steps"] = [_marked_step(step) for step in steps]
-    fields[GENERATION_FAILED_FIELD] = True
-    fields[INTERRUPTED_FIELD] = True
     return fields
 
 

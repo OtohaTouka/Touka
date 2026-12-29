@@ -287,9 +287,10 @@ export async function receivedFor(event: string): Promise<ReceivedHook[]> {
  * 同一個沙盒重開後端（A2，Touka 中途重開）：先讓頁面離開對話（開著的串流會讓後端關不掉）。
  * 沙盒裡的登入密鑰每個行程不同，重開後要重新登入。
  * 請假模型開始重開、再輪詢做完沒有：重開最久要好幾分鐘，一個請求等下去會先碰到 fetch 等回應標頭的上限。
+ * 心跳還在跑時用 `kill`：正常結束會等它做完（真的 Docker 等 10 秒就砍掉）。
  */
-export async function restartBackend(): Promise<void> {
-  const started = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/restart`);
+export async function restartBackend(how: "restart" | "kill" = "restart"): Promise<void> {
+  const started = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/${how}`);
   if (!started.ok) throw new Error(`Backend restart did not start: ${started.error}`);
   const state = () => getJson<BackendRestartState>(`${FAKE_MODEL_ORIGIN}/_backend/restart/state`);
   await expect.poll(async () => (await state()).state, { timeout: BACKEND_RESTART_TIMEOUT_MS, intervals: [1_000] })
@@ -298,15 +299,25 @@ export async function restartBackend(): Promise<void> {
   if (finished.state !== "done") throw new Error(`Backend restart failed: ${finished.error}`);
 }
 
-/** 這段對話存檔點裡的步驟（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
-export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
+/** 這段對話每一列存檔點的節點欄位（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+function turnCheckpointFields(sessionId: string): { settled?: boolean; steps?: { tool: string; status: string }[] }[] {
   const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {
     return db
       .prepare("SELECT node_fields FROM turn_checkpoints WHERE session_id = ?")
       .all(sessionId)
-      .flatMap((row) => (JSON.parse(String(row.node_fields)) as { steps?: { tool: string; status: string }[] }).steps ?? []);
+      .map((row) => JSON.parse(String(row.node_fields)) as { settled?: boolean });
   } finally {
     db.close();
   }
+}
+
+/** 這段對話存檔點裡的步驟。 */
+export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
+  return turnCheckpointFields(sessionId).flatMap((fields) => fields.steps ?? []);
+}
+
+/** 那一輪結束了、內容定稿，在等有沒有人存。 */
+export function turnCheckpointSettled(sessionId: string): boolean {
+  return turnCheckpointFields(sessionId).some((fields) => fields.settled === true);
 }

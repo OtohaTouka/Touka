@@ -2256,6 +2256,7 @@
       "save_and_resend": "Save & Resend",
       "generation_failed": "This reply failed and did not finish.",
       "generation_stopped": "This reply stops here.",
+      "original_reply": "Edited. Open to see the original",
       "delivery_failed": "This reply was not fully delivered to {{platform}}. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
       "delivery_failed_other": "This reply was not fully delivered to the external platform. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
       "generation_failed_vendor_said": "The provider said: ",
@@ -2325,6 +2326,7 @@
       "generating_hint": "AI is working: Enter queues a message, Ctrl+Enter immediately interrupts the reply being written, Esc stops",
       "marker_label": "Messages added during this reply",
       "delivered_at_step": "Your message reached the AI at step {{step}}",
+      "too_late": "This came too late to reach the AI",
       "round_interrupted_at_step": "Step {{step}}: you interrupted this round"
     },
     "chat_area": {
