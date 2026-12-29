@@ -275,6 +275,22 @@ async def test_a_ticket_that_was_admitted_but_never_woke_up_is_returned() -> Non
     assert not slots._tickets
 
 
+async def test_a_newcomer_with_fewer_running_does_not_make_it_seventeen() -> None:
+    """同上，但新來的那段對話在跑的比較少：被叫到、還沒醒的那個也算在跑."""
+    crowd = Crowd()
+    crowd.join_many(8, "a")
+    crowd.join_many(7, "b")
+    crowd.join("c0", "c")
+    crowd.join("c1", "c")
+    await settle()
+    crowd.gates["a0"].set()
+    crowd.join("d0", "d")  # 它那段對話在跑的比較少，而 c1 還沒醒
+    await settle()
+    assert crowd.order[-1] == "c1" and "d0" not in crowd.order
+    await crowd.everyone_leaves()
+    assert crowd.most == MAX_SUBAGENTS_IN_SYSTEM
+
+
 async def test_a_random_crowd_never_goes_over_the_limits_and_never_gets_stuck() -> None:
     """五段對話亂排、亂離開、亂取消：任何時刻都不超過 8／16，最後全部輪到或被取消."""
     crowd = Crowd()

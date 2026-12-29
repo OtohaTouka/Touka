@@ -87,7 +87,12 @@ async def background(ctx: dict[str, Any], goal: str = "g", **kwargs: Any) -> str
     """背景派一個只能看的；回憑證."""
     reply = json.loads(
         await st.dispatch_subagent(
-            goal=goal, identity=kwargs.pop("soul", SOUL), _ctx=ctx, read_only=True, **kwargs
+            goal=goal,
+            identity=kwargs.pop("soul", SOUL),
+            _ctx=ctx,
+            _call_id="step",
+            read_only=True,
+            **kwargs,
         )
     )
     return reply["callback_token"]
@@ -105,10 +110,12 @@ def dispatch(route: str, ctx: dict[str, Any], **task: Any) -> asyncio.Task[list[
             return [await result_of(await background(ctx, **task))]
         if route == "sync":  # 這一輪沒有 mission_tools：等它做完
             ctx["advertised_tools"] = AdvertisedTools(native=frozenset({"dispatch_subagent"}))
-            reply = await st.dispatch_subagent(goal="g", identity=SOUL, _ctx=ctx, **task)
+            reply = await st.dispatch_subagent(
+                goal="g", identity=SOUL, _ctx=ctx, _call_id="step", **task
+            )
             return [json.loads(reply)["result"]]
         reply = await st.dispatch_subagent_group(
-            subtasks=[{"goal": "g", **task}], identity=SOUL, _ctx=ctx
+            subtasks=[{"goal": "g", **task}], identity=SOUL, _ctx=ctx, _call_id="step"
         )
         return json.loads(reply)["results"]
 
@@ -396,6 +403,7 @@ async def test_the_asked_limit_reaches_the_clock_and_the_child(
 async def test_a_bad_limit_is_refused_the_same_way_everywhere(
     children: Children, asked: Any
 ) -> None:
+    children.release()  # 誤收的話會馬上做完，下面的斷言才看得到
     single = await st.dispatch_subagent(
         goal="g", identity=SOUL, _ctx=chat_ctx(SID), time_limit_minutes=asked
     )
