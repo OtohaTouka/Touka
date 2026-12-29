@@ -28,6 +28,7 @@ from src.services.skill_files import (
     forget_given_skills,
 )
 from src.services.skill_service import skill_service
+from src.tools import subagent_tools
 from src.tools.builtin import system
 from src.tools.builtin.system import activate_skill
 from src.utils import async_db
@@ -281,8 +282,8 @@ async def talk(skills, empty_session_db):
     return "s1"
 
 
-def _turn(place="executor", in_prompt=()):
-    return {TURN_SKILLS_KEY: TurnSkills(place, tuple(in_prompt))}
+def _turn(place="executor", in_prompt=(), mcp=()):
+    return {TURN_SKILLS_KEY: TurnSkills(place, tuple(in_prompt), frozenset(mcp))}
 
 
 async def _open(skill_id, ctx=None):
@@ -361,6 +362,20 @@ async def test_three_skills_in_one_reply_are_all_opened(talk):
     for name, result in zip(names, results, strict=True):
         assert f"{name.upper()} {HOW}" in result
     assert sorted(await _open_skills()) == sorted(names)
+
+
+async def test_many_skills_in_one_reply_are_all_opened(talk, skills):
+    """比重試的次數多：同一段對話的排隊存，不會自己人撞自己人."""
+    names = [f"n{number}" for number in range(8)]
+    for name in names:
+        text = f"---\nname: {name}\ndescription: d\n---\n{name.upper()} {HOW}"
+        resource_manager.write_file_text(skills / name / "SKILL.md", text, make_parents=True)
+    skill_service.load_config()
+    ctx = _turn()
+    results = await asyncio.gather(*(_open(name, ctx) for name in names))
+    for name, result in zip(names, results, strict=True):
+        assert f"{name.upper()} {HOW}" in result
+    assert sorted(await _open_skills()) == names
 
 
 async def _retitle(title):
@@ -446,6 +461,31 @@ async def test_a_long_skill_is_cut_from_the_end_and_says_so(skills, talk):
     assert str(skills) not in nowhere
 
 
+async def test_a_cut_skill_opened_again_is_not_called_complete(skills, talk):
+    text = "---\nname: one\ndescription: d\n---\n" + "x" * 60_000
+    resource_manager.write_file_text(skills / "one" / "SKILL.md", text)
+    ctx = _turn()
+    await _open("one", ctx)
+    again = await _open("one", ctx)
+    assert ALREADY_TOLD in again
+    assert "full" not in again
+
+
+async def test_a_long_skill_whose_files_cannot_be_listed_is_still_cut(skills, talk, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise OSError(13, "db at D drive")
+
+    text = "---\nname: one\ndescription: d\n---\nSTART " + "x" * 60_000
+    resource_manager.write_file_text(skills / "one" / "SKILL.md", text)
+    monkeypatch.setattr(resource_manager, "tree_entries", broken)
+    result = await _open("one", _turn())
+    assert "START x" in result
+    assert len(result) <= MAX_REPLY_CHARS
+    assert "could not be listed this time" in result
+    assert "All of it is in your system prompt from the next turn" in result[-500:]
+    assert str(skills) not in result
+
+
 async def test_the_cut_says_how_much_was_given(skills, talk):
     body = "".join(chr(0x4E00 + n % 5000) for n in range(50_000))
     text = f"---\nname: one\ndescription: d\n---\n{body}"
@@ -456,11 +496,31 @@ async def test_the_cut_says_how_much_was_given(skills, talk):
     assert body[: given + 1] not in result
 
 
+MCP_SERVER = "secret-server <b>"
+
+
 async def test_a_skill_with_mcp_tools_says_when_they_come(talk):
-    result = await _open("mcp", _turn())
-    assert "They can only be listed from your next turn." in result
+    result = await _open("mcp", _turn(mcp=["another"]))
+    assert "MCP tools that are not in your tool list yet" in result
+    assert "can only be listed from your next turn." in result
     assert "secret-server" not in result
     assert "MCP tools" not in await _open("one", _turn())
+
+
+async def test_mcp_tools_that_are_already_listed_are_not_put_off(talk, monkeypatch):
+    """伺服器早就連著（平常就是這樣）：工具這一輪已經在清單裡，說要等下一輪會讓靈魂停下來."""
+    schema = {
+        "type": "function", "server": MCP_SERVER, "tool": "make",
+        "function": {"name": "srv__make", "description": "x", "parameters": {}},
+    }
+    manager = SimpleNamespace(get_all_tools=AsyncMock(return_value=[schema]), registry=None)
+    for tools, put_off in (([schema], False), ([], True)):
+        manager.get_all_tools.return_value = tools
+        ctx = _layer_ctx(resumable_stream=True, protocol_manager=manager)
+        request = await _layer_request(["execute_command"], ctx)
+        listed = {tool["function"]["name"] for tool in request.tools}
+        assert ("srv__make" in listed) is not put_off
+        assert ("next turn" in await _open("mcp", ctx)) is put_off
 
 
 async def test_a_system_skill_keeps_its_old_answer(talk):
@@ -492,13 +552,18 @@ async def test_two_pulses_of_one_heartbeat_each_get_the_instructions(talk):
     assert await _open_skills() == ["one"]
 
 
-async def test_a_helper_agent_does_not_touch_its_parents_record(talk):
+@pytest.mark.parametrize("assembled", [False, True], ids=["running", "assembling"])
+async def test_a_helper_agent_does_not_touch_its_parents_record(talk, assembled):
+    """組裝那份 ``ctx`` 會跑 ``ToolLayer``，真的在跑的那份不會：兩份都從父代理複製."""
     parent = _layer_ctx(resumable_stream=True)
     await _layer_request(["execute_command"], parent)
     await _open("one", parent)
-    child = parent.model_copy()
-    child["active_skills"] = []
-    await _layer_request(["execute_command"], child)
+    child = subagent_tools._derive_context(parent)
+    subagent_tools._mark_subagent_run(child, parent, "goal", subagent_tools._NO_SCOPE)
+    if assembled:
+        child["active_skills"] = []
+        await _layer_request(["execute_command"], child)
+    forget_given_skills(child)  # 子代理自己整理成摘要時做的事
     assert HOW not in await _open("one", parent)
 
 

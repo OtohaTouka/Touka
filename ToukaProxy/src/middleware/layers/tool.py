@@ -19,7 +19,7 @@ from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.autonomy import autonomy_service
-from src.services.command_place import command_place
+from src.services.command_place import command_place, files_place
 from src.services.isolation.status import isolation_monitor
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -626,7 +626,7 @@ class ToolLayer(ProxyLayer):
         # 11f. 指令在執行器裡有哪些程式可用（ADR-0386；條件在方法裡）
         self._inject_execution_environment(request, ctx, offered.native)
         # 11g. 開著的技能帶了哪些檔、這一輪怎麼打開（ADR-0387；條件在方法裡）
-        await self._inject_skill_files(request, ctx, offered.native)
+        await self._inject_skill_files(request, ctx, offered)
 
         # 12. --- 任務感知注入 (Mission Awareness) ---
         # pipeline 中 ContextLayer 早於本層執行，無法讀取本層此刻才備妥的 mission
@@ -732,14 +732,16 @@ class ToolLayer(ProxyLayer):
         if command_place(ctx, offered) == "executor":
             self._inject_system_block(request, build_execution_environment())
 
-    async def _inject_skill_files(self, request: Any, ctx: Any, offered: frozenset[str]) -> None:
+    async def _inject_skill_files(self, request: Any, ctx: Any, offered: AdvertisedTools) -> None:
         """把 <skill_files> 注入 system（ADR-0387），並開始這一輪的技能記錄。
 
         ``ctx["active_skills"]`` 是 SkillLayer 查過存在與權限、說明也已經放進系統提示的；心跳不跑
         那一層，所以沒有。內建系統技能沒有附檔，不用去看。
         """
         active = tuple(ctx.get("active_skills") or ())
-        turn = ctx[TURN_SKILLS_KEY] = TurnSkills(command_place(ctx, offered), active)
+        turn = ctx[TURN_SKILLS_KEY] = TurnSkills(
+            files_place(ctx, offered.native), active, frozenset(server for server, _ in offered.mcp)
+        )
         ids = [sid for sid in active if sid not in RESERVED_SYSTEM_SKILL_IDS]
         if ids and (block := await files_block(ids, turn.place)):
             self._inject_system_block(request, block)

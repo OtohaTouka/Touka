@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from src.services.isolation.status import isolation_monitor
 from src.services.project_place import PROJECT_ELSEWHERE
 
 type CommandPlace = Literal["executor", "here", "nowhere"]
+PROJECT_SPACE: Final = "project_space"  # ContextLayer 寫進 ctx：專案在不在專用空間（ProjectScope）
 
 
 def command_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
@@ -20,3 +21,17 @@ def command_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
     if "execute_command" not in offered or ctx.get(PROJECT_ELSEWHERE):
         return "nowhere"
     return "executor" if isolation_monitor.snapshot().level == "executor" else "here"
+
+
+def files_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
+    """這一輪的指令讀不讀得到 Touka 這邊的檔：``command_place``，再扣掉每一條都會被拒絕的時候.
+
+    專用空間的專案只在執行器跑（ADR-0332）：位置不對、執行器用不了，或它沒有掛那個空間時直接拒絕。
+    ``<execution_environment>`` 講的是這台有哪些程式，什麼時候出現照舊只看 ``command_place``。
+    """
+    space = ctx.get(PROJECT_SPACE)
+    if space and space.dedicated and (
+        space.reason or isolation_monitor.dedicated_executor_issue()
+    ):
+        return "nowhere"
+    return command_place(ctx, offered)

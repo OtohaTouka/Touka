@@ -83,6 +83,7 @@ from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
 from src.services.prompt_blocks import PROJECT_CONTEXT, wrap_block
 from src.services.resource_manager import resource_manager
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
+from src.services.skill_files import TURN_SKILLS_KEY
 from src.services.subagent_outputs import save_output
 from src.services.subagent_registry import (
     GOAL_KEEP_CHARS,
@@ -413,6 +414,7 @@ def _mark_subagent_run(
     ctx[PARENT_REFUSAL] = scope.elsewhere if scope.elsewhere in _ELSEWHERE_NOTES else None
     ctx["subagent_read_only"] = scope.read_only
     ctx[PROJECT_RULES_KEY] = scope.rules.fresh() if scope.rules else None  # 不和父代理共用
+    ctx[TURN_SKILLS_KEY] = None  # 同上：子代理整理時會清掉「給過哪些技能說明」（ADR-0387）
     # 窄開關（ADR-0333）：每次都覆寫，不從父 ctx 繼承；記帳身分只收真的身分物件
     parent_identity = base_ctx.get("identity")
     ctx[SUBAGENT_PROJECT_COMMANDS] = scope.project_commands

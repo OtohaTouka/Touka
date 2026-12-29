@@ -73,6 +73,7 @@ RAW_GITHUB_BASE = "https://raw.githubusercontent.com"
 MAX_FILES_SHOWN = 50
 MAX_FILES_WALKED = 500
 _FILES_DEPTH = 8
+_NOT_SKILL_FILES = frozenset({"__pycache__", "node_modules"})  # 執行或裝套件產生的，不是附檔
 # 檔名是別人取的：只列各國文字、數字與這幾個符號，其他的只算數量（允許名單）
 _SHOWN_NAME = re.compile(r"[\w .+@=,()/-]{1,160}")
 
@@ -439,7 +440,7 @@ class SkillService:
         report = WalkReport()
         rows = resource_manager.tree_entries(
             folder,
-            hidden=lambda name: name.startswith(".") or name == "__pycache__",
+            hidden=lambda name: name.startswith(".") or name in _NOT_SKILL_FILES,
             list_depth=_FILES_DEPTH,
             max_entries=MAX_FILES_WALKED,
             report=report,

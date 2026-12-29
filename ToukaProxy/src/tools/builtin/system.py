@@ -4,10 +4,12 @@
 這是 ToukaProxy 的神經中樞，支援 Agent 的環境感知與主動演化。
 """
 
+import asyncio
 import json
 import logging
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from src.config import get_config_dir
 from src.core.exceptions import ErrorCode, ToukaException
@@ -43,6 +45,8 @@ logger = logging.getLogger(__name__)
 MARKET_FILENAME = "skill_market.json"
 _ACTIVATE_TRIES = 5  # 開技能時撞到別人先存，最多存幾次（ADR-0387）
 _VERSION_MOVED = ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
+# 一則回覆開好幾個技能時，同一段對話的排隊存；沒有人用的鎖自己消失
+_opening: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 # 技能安裝視窗畫不出市場項目時給模型的說明（ADR-0347）：模型改不了，要使用者改市場檔
 _INSTALL_UNSHOWABLE_DETAIL = (
     "The skill market entry has characters the install window cannot show the way they would "
@@ -469,7 +473,8 @@ async def activate_skill(
         return f"Error: You are not authorized to use skill '{skill_id}'."
 
     try:
-        done, refused = await _remember_skill(skill_id, session_id, kwargs)
+        async with _opening.setdefault(session_id, asyncio.Lock()):
+            done, refused = await _remember_skill(skill_id, session_id, kwargs)
     except ToukaException as exc:
         return _activation_error(exc)
     except Exception:
@@ -487,8 +492,8 @@ async def _remember_skill(
 ) -> tuple[str, str]:
     """記進對話；回（成功的那一句, 不能開的原因），其中一個是空的.
 
-    同一則回覆開好幾個技能時會同時存：版本不合就重讀、重查是誰的對話再存。其他失敗（舊家唯讀、
-    沒有權限、不知道存了沒）不重試。
+    網頁或別的工具可能剛好先存了：版本不合就重讀、重查是誰的對話再存。其他失敗（舊家唯讀、沒有
+    權限、不知道存了沒）不重試。
     """
     identity = kwargs.get("identity")
     for _ in range(_ACTIVATE_TRIES):

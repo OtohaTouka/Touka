@@ -78,7 +78,7 @@ test("開技能：同一輪拿到說明、位置與清單，讀得到參考檔�
     expect(opened.lastText).toContain(HOW);
     expect(opened.lastText).toContain(`${FILES}\n`);
     expect(opened.lastText).toContain(`\n- ${SKILL_REFERENCE}\n- ${SCRIPT}\n`);
-    expect(opened.lastText).toContain("You can read them with execute_command.");
+    expect(opened.lastText).toContain("You can read them with execute_command, several files in one call.");
     expect(opened.lastText).not.toContain(".touka_source.json");
     expect(read.lastText).toContain(REFERENCE_TEXT);
 

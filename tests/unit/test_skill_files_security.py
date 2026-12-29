@@ -106,6 +106,13 @@ def test_its_own_records_and_hidden_files_are_not_listed(skills: Path) -> None:
     assert _files()[1:] == (("scripts/b.py",), 0, True)
 
 
+def test_installed_packages_do_not_push_out_its_own_files(skills: Path) -> None:
+    """``node_modules`` 照名稱排在 ``scripts`` 前面，會先把 50 個用完."""
+    packages = tuple(f"node_modules/p{n:02}/index.js" for n in range(60))
+    _skill(skills, files=(*packages, "lib/node_modules/x.js", "scripts/run.py"))
+    assert _files()[1:] == (("scripts/run.py",), 0, True)
+
+
 async def test_a_skill_without_files_says_nothing(skills: Path) -> None:
     _skill(skills, files=(".touka_source.json", "scripts/__pycache__/b.pyc"))
     (skills / "demo" / "empty").mkdir()
