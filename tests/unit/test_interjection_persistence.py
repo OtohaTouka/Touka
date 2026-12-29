@@ -1,8 +1,8 @@
 """插話存檔（ADR-0249 第 4a 段 U4a-3）：伺服器把這個串流已送達的插話存進助理節點 interjections[]。
 
-- 來源是插話佇列 ``list_items(session_id, stream_id)`` 裡 status=delivered 的項目，形狀同 API
-  ``Interjection``（id、text、urgent、status、step、created_at），和前端寫進節點的一致。
-- 沒有已送達的插話時節點不多出欄位；停止、錯誤、無痕都不存。
+- 來源是插話佇列 ``list_items(session_id, stream_id)``，形狀同 API ``Interjection``（id、text、
+  urgent、status、step、created_at），和前端寫進節點的一致；沒送達的標 ``undelivered``。
+- 沒有插話（或都收回了）時節點不多出欄位；無痕不存。
 - 存檔在 StreamBufferService 清空佇列（串流結束）之前完成。
 """
 
@@ -93,7 +93,7 @@ async def test_delivered_interjections_are_saved_on_the_assistant_node(sandbox_d
     admission = await _seed("s1")
     second = _deliver(queue, "s1", "st", "第二則", 4, urgent=True)
     first = _deliver(queue, "s1", "st", "只看 2026 年", 2)
-    queue.enqueue("s1", "st", "還在排隊")
+    waiting = queue.enqueue("s1", "st", "還在排隊")
     pending = queue.enqueue("s1", "st", "交出但還沒確認")
     queue.mark_pending("s1", "st", [pending.id], step=5)
     lost = queue.enqueue("s1", "st", "沒送到")
@@ -107,7 +107,10 @@ async def test_delivered_interjections_are_saved_on_the_assistant_node(sandbox_d
     assert isinstance(result, SavedResult)
     node = await _saved_node("s1")
     assert node["content"] == "回答"
-    assert node["interjections"] == [
+    assert [(i["id"], i["status"]) for i in node["interjections"][2:]] == [
+        (one.id, "undelivered") for one in (waiting, pending, lost)
+    ]
+    assert node["interjections"][:2] == [
         {
             "id": second.id,
             "text": "第二則",
@@ -127,17 +130,11 @@ async def test_delivered_interjections_are_saved_on_the_assistant_node(sandbox_d
     ]
 
 
-@pytest.mark.parametrize("state", ["none", "queued", "pending", "undelivered", "retracted"])
-async def test_no_delivered_interjection_leaves_the_node_unchanged(sandbox_db, queue, state):
+@pytest.mark.parametrize("state", ["none", "retracted"])
+async def test_no_interjection_leaves_the_node_unchanged(sandbox_db, queue, state):
     admission = await _seed("s1")
-    if state != "none":
-        item = queue.enqueue("s1", "st", "text")
-        if state == "pending":
-            queue.mark_pending("s1", "st", [item.id], step=1)
-        elif state == "undelivered":
-            queue.mark_undelivered("s1", "st", [item.id])
-        elif state == "retracted":
-            queue.retract("s1", "st", item.id)
+    if state == "retracted":
+        queue.retract("s1", "st", queue.enqueue("s1", "st", "text").id)
 
     assert isinstance(await _persist("s1", admission, queue), SavedResult)
 
@@ -164,7 +161,9 @@ async def test_pump_saves_before_the_stream_end_clears_the_queue(sandbox_db, buf
     assert queue.list_items("s1", entry.stream_id) == []  # 存完才由串流結束清空
 
 
-async def test_stopped_generation_saves_nothing(sandbox_db, buffer, queue, monkeypatch):
+async def test_stopped_generation_is_left_for_the_page_to_save(
+    sandbox_db, buffer, queue, monkeypatch
+):
     admission = await _seed("s1")
     entry = await buffer.create("s1", identity=UI_OWNER, admission=admission)
     _deliver(queue, "s1", entry.stream_id, "補充", 1)

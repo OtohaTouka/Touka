@@ -3,6 +3,7 @@
 - 狀態：✅ 已實作（PR 1 存下來：表、四條路與子代理、刪對話與還原、沒存齊的提示；PR 2 `@檔案` 當時的內容、刪掉一則、啟動清除，決定 13～15）；讀的入口另外做，照決定 16
 - 日期：2026-12-27
 - 決策者：維護者（2026-12-26 第 334 項「不要忘記任何事」的計畫；2026-12-27 第 341 項「都照建議」：程式上限 950 行、刪掉的一則紀錄留 30 天才從資料庫刪、子代理的紀錄跟著對話一直留）
+- 被修訂：2026-12-28 心跳被重開打斷時，對話裡會有那一則，全文有地方掛（by [ADR-0364](0364-turn-checkpoints.md) 同日修訂）
 - 修訂：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（步驟的縮短版之外，多一份全文）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（小提示多一種 `record_not_kept`）、[ADR-0359](0359-subagent-output-and-steps-visible.md)（子代理的步驟與全文不再只有 7 天那一份）
 - 相關：[ADR-0036](0036-unified-round-count-ssot.md)、[ADR-0086](0086-incognito-mode.md)（無痕不留）、[ADR-0264](0264-conversation-time-and-legacy-archive.md)（舊對話庫）、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（網頁結束後補存整份）、[ADR-0364](0364-turn-checkpoints.md)（回合存檔點）
 - 影響範圍：ToukaProxy 新檔 `services/turn_records.py`、`services/turn_record_cleanup.py`、`utils/turn_records_db.py`、`utils/turn_record_body.py`；接點在 `services/dispatcher.py`、`routers/proxy.py`、`routers/heartbeat.py`、`services/sns_gateway.py`、`services/subagent_runs.py`、`tools/subagent_tools.py`、`utils/tool_step_collector.py`、`utils/async_db.py`、`services/resource_manager.py`、`main.py`；ToukaMemory `services/legacy_store.py`；ToukaChat `lib/chat/turnNotices.ts` 與兩份翻譯
@@ -80,7 +81,7 @@
 - 說了「可能沒有存齊」之後，背景可能又全部寫完了，那行字不會消失。好幾則回覆同時交出幾 MB 的結果時要排隊，排在後面的（內容很少也一樣）等滿 5 秒就會這樣說。
 - 背景子代理在那則回覆存完之後才寫失敗，畫面不會說，只有 log。
 - 被拒絕的步驟只有核准卡上的短版參數；還沒開始就失敗的（沒有這個工具、少必要的參數、沒有權限）沒有參數。
-- 心跳或社群那一輪中途出例外時，做完的步驟都存了，但沒有節點可以掛，讀不到；做到一半的那步與最後一段思考沒有。舊串流失敗、被取消或緩衝滿時也一樣，但做到一半的那步有存。心跳或網頁那一輪只有想、沒寫字也沒用工具時，對話不會多一則，那段思考也讀不到。整段對話刪掉時會一起走。
+- 社群那一輪中途出例外時，做完的步驟都存了，但沒有節點可以掛，讀不到；做到一半的那步與最後一段思考沒有。心跳被重開打斷、或遇到 dispatcher 沒接到的例外時以前也這樣，2026-12-28 起那一則會留在對話裡（ADR-0364），全文讀得到；存檔點建不成的例外。舊串流失敗、被取消或緩衝滿時也一樣，但做到一半的那步有存。心跳或網頁那一輪只有想、沒寫字也沒用工具時，對話不會多一則，那段思考也讀不到。整段對話刪掉時會一起走。
 - 重置靈魂或刪掉對話之後，還在跑的背景子代理晚交來的不會寫進後來用同一個編號重建的對話。這是在這次啟動裡比對的；重啟之後子代理本來就不在了。對話已經不在、也沒有重建時直接放掉，log 也不記。
 - 外部程式用舊串流帶一個還沒建立的對話編號、跑到一半才建立那段對話時，只存建立之後的；建立之前的沒有地方可以寫，那則會說可能沒有存齊。
 - 資料庫檔損壞、剛好壞在這張表時，整段對話會刪不掉（刪除是同一個交易）；聊天照常，那則會說沒有存齊。

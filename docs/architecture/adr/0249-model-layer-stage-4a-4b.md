@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（維護者 2026-10-13 看過模型層總計畫的最後報告後核准，PR #79 已合併進 dev（`2e15da49`）；4a、4b 實作完成；R-4 對抗式複審與跨段最終審查通過附註；維護者 2026-10-12 核准總計畫；DB-20、DB-21、DB-22、DB-24 第 6、8 點；4a 計畫審查裁定 1～11、追加 6～8；4b 計畫審查裁定 1～8）
 - 2026-12-23 [ADR-0373](0373-wait-when-busy-and-write-on.md) 修訂：等重試時 Ctrl+Enter 立刻結束等待，插話放進下一次送出；自動接著寫的途中插話後，那次失敗照一般失敗處理。
+- 2026-12-28 修訂（[ADR-0364](0364-turn-checkpoints.md) 同日修訂）：沒送達的插話存在那一則，狀態 `undelivered`，畫面寫「這句沒來得及送達」，只給人看、不送給模型；`interjection_undelivered` 多帶原文，任務被取消時也送得出去；過期的留到串流結束。改第 1、3、6、8、9 節。
 - 日期：2026-10-12（4a、4b 定稿 2026-10-13）
 - 決策者：維護者
 - 影響範圍：（4a）新 `services/interjection_queue.py`、`models/interjection.py`、`routers/ui_interjections.py`、`handlers/interjections.py`、`utils/interjection_notes.py`；`services/authorization_gateway.py`（`require_human_requester`）、`services/stream_buffer_service.py`（清空佇列）、`handlers/react_core.py`、`handlers/adapters/{base,claude_adapter,openai_adapter,gemini_adapter,responses_adapter}.py`、`services/dispatcher.py`、`routers/heartbeat.py`、`utils/async_db.py`、`services/dialogue_summarizer.py`、`main.py`、`config/errors.json.example`；ToukaChat（`lib/chat/interjections.ts`、`lib/chat/interjectionStore.ts`、`buildApiMessage`、`stream_tree`、`connections`、`StreamRegistryProvider`、`useInterjectionQueue`、`useInterjectionComposer`、`QueuedMessageList`、`InterjectionMarker`、`ChatArea`、`MessageItem`、兩語 locales）、openapi.json／api.ts、AGENTS.md（§3、禁令 65）；（4b）`services/interjection_queue.py`（`urgent_signal`、打斷事件）、`handlers/react_core.py`（`pump_send_round` 的 `urgent`、`RoundInterrupted`）、`handlers/interjections.py`、`handlers/adapters/*`（`interrupted=`、`INTERRUPT_TEMPLATE`）；ToukaChat（`interjections.ts`、`stream_tree`、`connections`、`InterjectionMarker`、`MessageItem`、兩語 locales）
@@ -21,7 +22,7 @@ AI 跑多步工具時，使用者想補一句（改方向、補條件）只能�
 ### 1. 佇列（U4a-1）
 
 - `services/interjection_queue.py`：`typing.Protocol` `InterjectionQueue`＋記憶體實作，鍵是 (session_id, stream_id)，和 rhythm_service 的中斷旗標分開放（心跳會清同一個 session 的旗標）。
-- 模組常數：每個串流 10 則（含已送達，收回的不算）、每則 4,000 字、TTL 600 秒（queued 過期改 undelivered、不再交給模型；閒置超過 TTL、而且沒有 pending 也沒有 delivered 的整串清掉；已送達的留到串流結束的 `clear()`，存檔讀得到，10 則上限也不會中途歸零；R-4 ①）。
+- 模組常數：每個串流 10 則（含已送達，收回的不算）、每則 4,000 字、TTL 600 秒（queued 過期改 undelivered、不再交給模型；2026-12-28 起，閒置超過 TTL 時只清空的佇列，有東西的一律留到串流結束的 `clear()`，存檔讀得到，10 則上限也不會中途歸零；R-4 ①）。
 - 狀態：queued → pending(step=N) → delivered；或 → undelivered、retracted。`drain` 原子地把 queued 改成 pending，同一則不會取出兩次；只有 queued 能收回。
 - 清空：StreamBufferService 在串流結束（完成、錯誤、停止、刪除退休、逾時收割）時清該串流，同一對話開新串流時清整個 session。只放記憶體，重啟就清。
 
@@ -38,7 +39,7 @@ AI 跑多步工具時，使用者想補一句（改方向、補條件）只能�
 - 只在 UI 對話：`ui_authorized`、有 session、不是子代理、串流進行中。ctx 沒有 stream_id，所以回合開始時從串流緩衝讀一次（`stream_state`，預設 `stream_buffer_service.get_state`），只有 active 才開佇列，讀不到就不取出（fail-closed）。新串流取代舊串流時，舊的 producer 會在下一個 await 被取消，讀不到新串流的佇列。心跳、子代理、`complete_once` 拿不到佇列。
 - step：這次 run 的第 N 個工具步驟（每次 `append_tool_results` 加一）。
 - 取出＝pending(step=N)。下一輪送出成功後才標 delivered，送 `interjection_delivered`（`interjection_id`、`step`、`urgent`、`text`），位置在那一輪送出之後、該輪文字之前；下一輪重試全部失敗就標 undelivered。
-- 回合結束（純文字結束、預算閘、收尾輪、按停止、錯誤）時，還在 queued／pending 的一律 undelivered，送一次 `interjection_undelivered`（`interjection_ids`），位置在 [DONE] 或 `UiGenerationStopped` 之前，也就是串流緩衝清空佇列之前。
+- 回合結束（純文字結束、預算閘、收尾輪、按停止、錯誤）時，還在 queued／pending 的一律 undelivered，送一次 `interjection_undelivered`（`interjection_ids`；2026-12-28 起多 `interjections`，形狀同 API `Interjection`），位置在 [DONE] 或 `UiGenerationStopped` 之前，也就是串流緩衝清空佇列之前。
 - 佇列是空的時候一個事件都不送；40 份 golden 零差異。
 - 事件名稱與欄位是雙端常數：後端 `services/interjection_queue.py`（含產生事件的函式），前端 `lib/chat/interjections.ts`。
 
@@ -56,7 +57,8 @@ AI 跑多步工具時，使用者想補一句（改方向、補條件）只能�
 ### 6. 存檔（U4a-3，DB-21）
 
 - `dispatcher._persist_ui_assistant_turn` 把這個串流 delivered 的插話存進助理節點 `interjections[]`，形狀同 API `Interjection`（id、text、urgent、status、step、created_at），和前端寫進節點的相同。讀佇列發生在 `finish` 清空之前，禁令 28／57 不動。
-- 沒有已送達的插話時不加欄位（存檔逐位元不變）；停止、錯誤、無痕照舊不存。
+- 2026-12-28 起，沒送達的也存，狀態一律 `undelivered`（`interjections_to_keep`）；停止、出錯的那則由存檔點或失敗那則帶著（ADR-0364）。組給模型的歷史照舊只取已送達的。
+- 沒有插話時不加欄位（存檔逐位元不變）；無痕照舊不存。
 
 ### 7. 回合與重組（裁定 7）
 
@@ -68,19 +70,21 @@ AI 跑多步工具時，使用者想補一句（改方向、補條件）只能�
 
 - 生成中輸入框可用：Enter 排隊、Ctrl／Cmd+Enter 優先排隊、Esc 停止（@ 選單開著時先關選單）；沒在生成時 Enter 照舊送出。
 - `useInterjectionQueue` 經 `fetchTouka` 打端點、帶 stream_id；送不出去時文字留在前端。`QueuedMessageList`（灰色，可收回或修改）、`InterjectionMarker`（第 N 步送達）。
-- 回合正常結束時，未送達的合成下一則自動送出，掛在剛答完的 assistant 節點下（`handleSend` 的 `parentIdOverride`；R-4 修正前會掛到送出前的舊節點而分岔）；按停止或出錯時放回輸入框（切到別的對話時停止旗標歸零）；串流剛結束時插話被拒（404）也放回輸入框；背景對話不自動送出。不做心跳插話與 /btw（DB-22）。
+- 回合正常結束時，未送達的合成下一則自動送出，掛在剛答完的 assistant 節點下（`handleSend` 的 `parentIdOverride`；R-4 修正前會掛到送出前的舊節點而分岔）；按停止或出錯時放回輸入框（切到別的對話時停止旗標歸零）；串流剛結束時插話被拒（404）也放回輸入框；背景對話不自動送出，2026-12-28 起回合結束時也記在那一則（關掉網頁才不會不見；佇列照留，回來仍可收回或修改；對話裡已經記過的，包括已經送達的，不再記一次）。這一頁手上沒有的（重整過、別台裝置送的）照事件記進那一則。不做心跳插話與 /btw（DB-22）。
 
 ### 9. 已知限制
 
-- 串流任務被取消時（停止端點取消 producer、串流被取代）送不出 `interjection_undelivered`；前端在回合結束時直接從本地佇列取剩下的項目（停止時放回輸入框），使用者的文字不會消失。
+- ~~串流任務被取消時（停止端點取消 producer、串流被取代）送不出 `interjection_undelivered`；前端在回合結束時直接從本地佇列取剩下的項目（停止時放回輸入框），使用者的文字不會消失。~~ 2026-12-28 起由 `StreamBufferService` 清空佇列時補送，含過期的；手上還有這幾句的那一頁照舊放回輸入框。
 - 滑動視窗估 token 時不算插話文字。
-- 停止或錯誤時伺服器不存（照舊）；已送達的插話只留在前端的樹裡，前端停止時存不存檔照現行行為。
-- 佇列只在記憶體，伺服器重啟後未送達的項目消失；重整後重播靠 `interjection_delivered` 的 `text` 還原節點。
+- ~~停止或錯誤時伺服器不存（照舊）；已送達的插話只留在前端的樹裡，前端停止時存不存檔照現行行為。~~ 錯誤的由後端存（ADR-0364）；停止的由網頁存，沒存成時由後端補存（ADR-0364 2026-12-28 修訂），插話都帶著。
+- 佇列只在記憶體；伺服器重啟時未送達的留在被打斷的那一則（最多差最後 30 秒）；重整後重播靠 `interjection_delivered` 的 `text` 還原節點。
 - ~~AGENTS.md §2 的授權閘道函式清單沒有列 `require_human_requester`~~：維護者 2026-10-13 同意後，已在 `0b9ace28` 補進 AGENTS.md 第 161 行。
 - Claude `mid_conversation_system` 為真時，使用者原文放在 system 角色（已核准的設計），使用者文字因此有 system 權威，可能蓋過系統提示的規則；HITL、模式與工具權限由程式強制，不受影響。
 - 同一步有多則插話、urgent 又不是最先加入時，伺服器存的順序（加入順序）和前端（取出順序）可能不同，只影響標註順序。
 - 自動送出會帶走當時暫存的附件。
-- 佇列裡只剩從沒被取出的插話時，它過期改成 undelivered 的那次清理會連整串一起刪掉，回合結束的 `interjection_undelivered` 不會列到它；前端回合結束時直接從本地佇列取剩下的項目，不靠這個事件。這時同一串流的 10 則上限也會歸零。
+- ~~佇列裡只剩從沒被取出的插話時，它過期改成 undelivered 的那次清理會連整串一起刪掉，回合結束的 `interjection_undelivered` 不會列到它；前端回合結束時直接從本地佇列取剩下的項目，不靠這個事件。這時同一串流的 10 則上限也會歸零。~~ 2026-12-28 已修：有東西的佇列留到串流結束。
+- 沒送達的話：放回輸入框、沒有送出就關掉網頁，那句話不見，和任何沒送出的草稿一樣。兩個分頁一個送、另一個接手，或切走後回來又送出，會多一份：那則底下有註記，同一句又送了一次。搜尋與自動想起找不到它（只看訊息的本文）。
+- 留過沒送達插話的對話，審查員之後只看得到那一則之後使用者說的話，並且知道前面還有沒列出來的；「照剛才說的」這種要看前面才懂的會改成問人。已送達的插話本來就這樣。
 - 歷史標註〔…〕沒有跳脫，模型可以寫出長得一樣的文字；審查員只讀 user 訊息，不影響核准。
 
 ## 第 4b 段：生成中途插話
