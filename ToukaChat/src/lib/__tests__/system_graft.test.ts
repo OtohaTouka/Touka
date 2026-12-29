@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import type { Session } from '@/lib/types';
+import type { MessageNode, TreeHistory } from '@/lib/tree_history';
+import { graftOverSystem } from '../system_graft';
+
+type Line = [id: string, role: MessageNode['role'], extra?: Partial<MessageNode>];
+/** 一條線：每一則接在前一則下面；目前位置是最後一則。 */
+function line(...rows: Line[]): Session {
+  const messages: Record<string, MessageNode> = {};
+  rows.forEach(([id, role, extra], index) => {
+    const above = rows[index - 1]?.[0] ?? null;
+    messages[id] = { id, role, content: `said ${id}`, parentId: above, childrenIds: [], ...extra };
+    const parent = messages[id].parentId;
+    if (parent) messages[parent].childrenIds.push(id);
+  });
+  return { id: 's', title: 'chat', updatedAt: 1, messages: { messages, currentId: rows[rows.length - 1][0] } };
+}
+const TALK: Line[] = [['u1', 'user'], ['a1', 'assistant'], ['u2', 'user'], ['a2', 'assistant']];
+const WAKE: Line = ['wake', 'user', { content: '【目前系統時間：2026-12-29 14:00:00 (週二)】\n\ncheck' }];
+const NUDGE: Line = ['nudge', 'user', { name: 'System' }];
+const base = () => line(...TALK);
+const mine = (parent = 'a2', extra: Partial<MessageNode> = {}): Session => {
+  const local = line(...TALK, ['mine', 'user', { parentId: parent, ...extra }]);
+  return local;
+};
+const path = (session: Session | null) => {
+  const { messages, currentId } = session!.messages as TreeHistory;
+  const ids: string[] = [];
+  for (let id = currentId; id; id = messages[id].parentId) ids.unshift(id);
+  return ids;
+};
+const messagesOf = (session: Session | null) => (session!.messages as TreeHistory).messages;
+
+describe('graftOverSystem（ADR-0388）', () => {
+  it.each<[string, Line[], string[]]>([
+    ['提示接在最後', [...TALK, WAKE], ['u1', 'a1', 'u2', 'a2', 'wake', 'mine']],
+    ['提示和回覆都寫了、又補了一次提示', [...TALK, WAKE, ['r1', 'assistant'], NUDGE, ['r2', 'assistant']],
+      ['u1', 'a1', 'u2', 'a2', 'wake', 'r1', 'nudge', 'r2', 'mine']],
+    ['靈魂做到的插在中間', [['u1', 'user'], ['a1', 'assistant'], WAKE, ['r1', 'assistant'], ['u2', 'user'], ['a2', 'assistant']],
+      ['u1', 'a1', 'wake', 'r1', 'u2', 'a2', 'mine']],
+    ['中間和最後都有', [['u1', 'user'], ['a1', 'assistant'], WAKE, ['r1', 'assistant'], ['u2', 'user'], ['a2', 'assistant'], NUDGE],
+      ['u1', 'a1', 'wake', 'r1', 'u2', 'a2', 'nudge', 'mine']],
+  ])('%s：你那句接在存檔的最後', (_name, rows, expected) => {
+    const [stored, local] = [line(...rows), mine()];
+    const before = structuredClone([stored, local]);
+    const result = graftOverSystem(stored, base(), local);
+    expect(path(result)).toEqual(expected);
+    expect(messagesOf(result).mine).toMatchObject({ content: 'said mine', childrenIds: [] });
+    expect(messagesOf(result)[expected[expected.length - 2]].childrenIds).toContain('mine');
+    expect([stored, local]).toEqual(before); // 傳進來的兩棵樹都沒有動到
+  });
+
+  it('改較早的訊息：接在原來的地方，心跳寫的留在另一支', () => {
+    const result = graftOverSystem(line(...TALK, WAKE, ['r1', 'assistant']), base(), mine('a1'));
+    expect(path(result)).toEqual(['u1', 'a1', 'mine']);
+    expect(messagesOf(result).a1.childrenIds).toEqual(['u2', 'mine']);
+    expect(messagesOf(result).r1.parentId).toBe('wake');
+  });
+
+  it('重新產生：目前位置放回那句話，心跳寫的還在', () => {
+    const local = base();
+    (local.messages as TreeHistory).currentId = 'u2';
+    const result = graftOverSystem(line(...TALK, WAKE), base(), local);
+    expect(path(result)).toEqual(['u1', 'a1', 'u2']);
+    expect(messagesOf(result).wake.parentId).toBe('a2');
+  });
+
+  it('第一句話就碰上：空的對話也接得上', () => {
+    const empty = { ...base(), messages: { messages: {}, currentId: null } } as Session;
+    expect(path(graftOverSystem(line(WAKE), empty, line(['mine', 'user'])))).toEqual(['wake', 'mine']);
+  });
+
+  it('回覆收尾碰上提示：不搬，回覆要留在它的問題下面', () => {
+    const asked = line(['u1', 'user'], ['a1', 'assistant'], ['u2', 'user']);
+    expect(graftOverSystem(line(['u1', 'user'], ['a1', 'assistant'], ['u2', 'user'], WAKE), asked, base())).toBeNull();
+  });
+
+  const stored = (edit: (nodes: Record<string, MessageNode>, session: Session) => void): Session => {
+    const session = line(...TALK, WAKE, ['r1', 'assistant']);
+    edit(messagesOf(session), session);
+    return session;
+  };
+  it.each<[string, Session]>([
+    ['多出來的是別人說的話', stored(nodes => { nodes.wake.content = 'hello from elsewhere'; })],
+    ['多出來的是「繼續」', stored(nodes => { Object.assign(nodes.wake, { content: 'go on', name: 'System', origin: 'continue' }); })],
+    ['多出來的回覆不是回提示的', stored(nodes => { nodes.r1.parentId = 'a2'; nodes.wake.childrenIds = []; })],
+    ['原本的內容被改過', stored(nodes => { nodes.u1.content = 'edited'; })],
+    ['少了一則', stored(nodes => { delete nodes.a1; })],
+    ['原本的順序變了', stored(nodes => { nodes.u2.parentId = null; })],
+    ['沒有多出什麼', base()],
+    ['標題也改了', stored((_nodes, session) => { session.title = 'renamed'; })],
+    ['讀不懂的樹', stored((_nodes, session) => { (session.messages as TreeHistory).messages = null as never; })],
+  ])('%s：不接', (_name, other) => {
+    expect(graftOverSystem(stored(() => {}), base(), mine())).not.toBeNull(); // 沒動的那份接得上
+    expect(graftOverSystem(other, base(), mine())).toBeNull();
+  });
+
+  it.each<[string, (nodes: Record<string, MessageNode>, tree: TreeHistory) => void]>([
+    ['改了一則的內容', nodes => { nodes.a2.content = 'fixed by hand'; }],
+    ['刪了一則', (nodes, tree) => { delete nodes.a2; nodes.u2.childrenIds = []; tree.currentId = 'u2'; }],
+    ['切換到別的版本', (_nodes, tree) => { tree.currentId = 'a1'; }],
+    ['什麼都沒改', () => {}],
+  ])('這一頁%s：不接', (_name, edit) => {
+    const local = base();
+    edit(messagesOf(local), local.messages as TreeHistory);
+    expect(graftOverSystem(stored(() => {}), base(), local)).toBeNull();
+  });
+});

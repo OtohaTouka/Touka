@@ -660,7 +660,13 @@ describe('開著的對話有新內容', () => {
     await poll({ streams: ['a', 'b'] });
     expect(state.liveInputs.at(-1)).toMatchObject({ remoteStreams: ['a', 'b'] });
     await poll({ streams: ['b'] });
-    expect(state.liveInputs.at(-1)).toMatchObject({ remoteStreams: ['b'], staleSessionId: 'a' });
+    expect(state.liveInputs.at(-1)).toMatchObject({ remoteStreams: ['b'], staleSessionId: 'a', inBackground: false });
+    await poll({ background: [heartbeat('b')] });
+    expect(state.liveInputs.at(-1)).toMatchObject({ inBackground: false });
+    await poll({ background: [heartbeat('b'), heartbeat('a')] });
+    expect(state.liveInputs.at(-1)).toMatchObject({ inBackground: true });
+    await poll({ streams: ['a'] });
+    await poll({});
     act(() => state.liveInputs.at(-1)!.clearStale());
     expect(value.staleSessionId).toBeNull();
   });

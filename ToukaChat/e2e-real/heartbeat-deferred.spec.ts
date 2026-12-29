@@ -1,15 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats } from "./lib/activity";
 import { adminLogin, awakenSoulOf, createProject, createSoul, disableHooks, savedMessages, waitForFinished, type SavedMessage } from "./lib/api";
 import { ENV_SANDBOX_ROOT, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY } from "./lib/constants";
 import { holdModelCall, modelCalls, modelHolding, moveToProjectSpace, receivedFor, releaseModel, resetRecorders } from "./lib/control";
 import { BLOCK_REASON, hookUrl } from "./lib/hook_sink";
-import { addHttpHook, clickChatInList, enableHooks, expectNoSaveNotice, loginInBrowser, openChat, openHooksTab, saveHooks, sendMessage, shot } from "./lib/ui";
+import { addHttpHook, clickChatInList, enableHooks, expectNoSaveNotice, loginInBrowser, openChat, openHooksTab, reloadAndSettle, saveHooks, sendMessage, shot } from "./lib/ui";
 
 // 心跳到的時候這段對話有一輪在跑：什麼都不寫，那一輪收尾之後自己跑；人那一則的步驟還在。
 // 那一輪被 hook 擋下時，先等畫面把那一則從對話拿掉再跑。
+// 心跳做到一半你說了話：先接你的，做到的留在你那句前面，剩下的之後做完。
 // 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0388）。
 
 const PROMPT = "實際驗證：排到這一輪之後的心跳";
@@ -34,18 +35,24 @@ function line(saved: SavedMessage[]): SavedMessage[] {
 }
 
 /** 三張：淺色、深色、手機寬。只在沒有回覆在跑時用：收起抽屜按的 Esc 在回覆中是停止。 */
-async function shots(page: Page, info: TestInfo, step: string): Promise<void> {
+async function shots(page: Page, info: TestInfo, step: string, focus?: Locator): Promise<void> {
   for (const theme of ["light", "dark"]) {
     await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
     await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
-    await shot(page, info, `${step}-${theme}`);
+    await shot(page, info, `${step}-${theme}`, focus);
   }
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("main").getByText(FAKE_TEXT_REPLY, { exact: true }).first()).toBeVisible();
-  await shot(page, info, `${step}-phone`);
+  await expect(async () => {
+    if (focus) { // 換成手機版面會捲回最後，要看的那一行在上面
+      await page.getByRole("main").hover();
+      await page.mouse.wheel(0, -5_000);
+    }
+    await expect(focus ?? page.getByRole("main").getByText(FAKE_TEXT_REPLY, { exact: true }).first()).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await shot(page, info, `${step}-phone`, focus);
 }
 
 test("人的一輪還在跑時叫醒：先不寫，那一輪收尾之後自己跑，人那一則的步驟還在", async ({ page }, info) => {
@@ -82,6 +89,92 @@ test("人的一輪還在跑時叫醒：先不寫，那一輪收尾之後自己�
   await expect(page.getByRole("main").getByText(FAKE_TEXT_REPLY, { exact: true }).first()).toBeVisible();
   await expectNoSaveNotice(page);
   await shots(page, info, "after");
+});
+
+/** AI 還在回的時候補一句：排在輸入框上面。 */
+async function queueWords(page: Page, words: string): Promise<void> {
+  const box = page.locator("textarea"); // 回覆中的提示字和平常不一樣，所以不用提示字找
+  await box.fill(words);
+  await box.press("Enter");
+  await expect(page.getByRole("list", { name: "排隊中的補充" })).toContainText(words);
+}
+
+test("排隊的下一句碰上在等的心跳：下一句和它的回覆先存好，心跳才寫；重新整理後還在", async ({ page }, info) => {
+  const id = "deferred-queued";
+  const soul = "DeferQueuedSoul";
+  const { email, token } = await newSoulAccount(adminToken, "deferred-queued", [soul]);
+  await seedChats(token, [{ id, title: "排了下一句", agentId: soul, updatedAt: 1 }]);
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "排了下一句");
+  await resetRecorders();
+  await holdModelCall(1);
+
+  await sendMessage(page, "第一句在這裡");
+  await modelHolding();
+  await queueWords(page, "第二句接著說");
+  expect(await awakenSoulOf(soul, { sessionId: id, initPrompt: PROMPT })).toMatchObject({ status: "deferred", session_id: id });
+  await releaseModel();
+  await waitForFinished(token, id);
+
+  const saved = line(await savedMessages(token, id));
+  expect(saved.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant", "user", "assistant"]);
+  expect(saved.map((message) => message.content).slice(0, 4)).toEqual(["第一句在這裡", FAKE_TEXT_REPLY, "第二句接著說", FAKE_TEXT_REPLY]);
+  expect(saved[4].content).toContain(PROMPT);
+  await expectNoSaveNotice(page);
+  await reloadAndSettle(page);
+  await clickChatInList(page, "排了下一句");
+  await page.getByRole("button", { name: "跳到第 2 則：第二句接著說" }).click(); // 捲出去的不在畫面上
+  await expect(page.getByRole("main").getByText("第二句接著說", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^跳到第 3 則：.*實際驗證：排到這一輪之後的心跳/ })).toBeVisible();
+  await expectNoSaveNotice(page);
+  await shots(page, info, "queued");
+});
+
+test("心跳做到一半你說了話：先接你的，做到的留在你那句前面，剩下的之後做完", async ({ page }, info) => {
+  const id = "deferred-person-first";
+  const soul = "DeferPersonSoul";
+  const { email, token } = await newSoulAccount(adminToken, "deferred-person", [soul]);
+  await seedChats(token, [{ id, title: "做到一半說話", agentId: soul, updatedAt: 1 }]);
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "做到一半說話");
+  await page.waitForLoadState("networkidle");
+  await page.route("**/v1/ui/activity**", (route) => route.abort()); // 這一頁還不知道心跳來過
+  await resetRecorders();
+  await holdModelCall(2); // 心跳讀完一次、還要讀第二次時扣住
+
+  await awakenSoulOf(soul, { sessionId: id, initPrompt: `E2E_SEQ_READ_TWICE:once ${PROMPT}` });
+  await modelHolding();
+  await sendMessage(page, "我先問一句");
+  await expect.poll(async () => line(await savedMessages(token, id)).map((message) => message.role)).toEqual(["user", "user", "assistant"]);
+  await expect(page.getByRole("main").getByText("我先問一句", { exact: true })).toBeVisible();
+  await expectNoSaveNotice(page); // 存得進去：接在心跳的提示後面
+  await modelHolding(); // 你的回完了，心跳還扣著
+
+  await page.unroute("**/v1/ui/activity**");
+  await releaseModel();
+  // 做到的先接回去，剩下的接著跑完
+  await expect.poll(async () => line(await savedMessages(token, id)).map((message) => message.role))
+    .toEqual(["user", "assistant", "user", "assistant", "user", "assistant"]);
+  const saved = line(await savedMessages(token, id)) as (SavedMessage & { notices?: { kind: string }[] })[];
+  const [prompt, done, words, reply, nudge, rest] = saved;
+  expect(prompt.content).toContain(PROMPT);
+  expect(done.steps).toHaveLength(1);
+  expect(done.notices?.map((notice) => notice.kind)).toContain("person_first");
+  expect(words.content).toBe("我先問一句");
+  expect(reply.content).toBe(FAKE_TEXT_REPLY);
+  expect(nudge.content).toContain("請繼續"); // 沒做完的那個再跑一次
+  expect(rest.content).toBe(FAKE_TEXT_REPLY);
+
+  await sendMessage(page, "再說一句");
+  await expect.poll(async () => line(await savedMessages(token, id)).slice(6).map((message) => message.role)).toEqual(["user", "assistant"]);
+  await expectNoSaveNotice(page);
+  await reloadAndSettle(page);
+  await clickChatInList(page, "做到一半說話");
+  await expectNoSaveNotice(page);
+  await page.getByRole("button", { name: /^跳到第 1 則：/ }).click();
+  const noticed = page.getByRole("separator").getByText("你說了話，先接你的；剩下的之後再做。");
+  await expect(noticed).toBeVisible();
+  await shots(page, info, "person-first", noticed);
 });
 
 test("訊息被 hook 擋下時有心跳在等：畫面先拿掉那一則，心跳才開跑", async ({ page }, info) => {

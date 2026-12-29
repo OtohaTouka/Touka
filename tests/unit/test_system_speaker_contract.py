@@ -24,6 +24,14 @@ def test_frontend_constant_matches_backend() -> None:
     assert match.group(1) == user_intent.SYSTEM_SPEAKER
 
 
+def test_frontend_prompt_prefix_matches_backend() -> None:
+    """心跳的初始提示沒有名字，畫面靠開頭這幾個字認（ADR-0388）."""
+    source = (_ROOT / "ToukaChat" / "src" / "lib" / "system_graft.ts").read_text(encoding="utf-8")
+    match = re.search(r"const HEARTBEAT_PROMPT_PREFIX = '([^']*)';", source)
+    assert match is not None
+    assert match.group(1) == user_intent.HEARTBEAT_INIT_PREFIX
+
+
 def _user_append_calls(tree: ast.AST) -> list[ast.Call]:
     calls = []
     for node in ast.walk(tree):
