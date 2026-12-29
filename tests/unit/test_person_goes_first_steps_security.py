@@ -19,6 +19,7 @@ from src.services import stream_buffer_service as buffer_module
 from src.services import tool_executor as executor_module
 from src.services.hooks import tool_hooks
 from src.services.parent_turn import (
+    CUT_BEFORE,
     CUT_FOR_PERSON,
     YIELDS_TO_PERSON,
     person_waiting,
@@ -204,6 +205,10 @@ async def test_only_what_a_person_said_after_the_pulse_began_counts() -> None:
     await you_speak(incognito=True)
     assert not person_waiting(ctx)
     with replying(_SESSION):  # 社群的回覆
+        assert person_waiting(ctx)
+        ctx[CUT_BEFORE] = True  # 被切斷過、重跑的那一次：外人的不再算，網頁的人照算
+        assert not person_waiting(ctx)
+        await you_speak()
         assert person_waiting(ctx)
 
 

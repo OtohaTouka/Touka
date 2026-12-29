@@ -81,7 +81,8 @@ class AfterTurn:
             if item.kind in _NEWEST_ONLY and (one.kind, one.prompt) == (item.kind, item.prompt)
         ]
         gone = min([*same, item], key=lambda one: one.asked_at) if same else None
-        if gone is item or (gone is None and len(line) >= MAX_WAITING):
+        full = sum(one.kind != "graft" for one in line) >= MAX_WAITING  # 接回不開新的一輪，不佔位
+        if gone is item or (gone is None and full and item.kind != "graft"):
             self._drop(item, "busy")
             return False
         self._waiting[item.session_id] = [*(one for one in line if one is not gone), item]

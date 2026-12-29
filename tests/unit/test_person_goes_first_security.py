@@ -3,6 +3,8 @@
 - 心跳跑到一半有人說話：在下一個步驟停下，做到的馬上放回他那句話前面，剩下的之後接著跑。
 - 停止照舊優先：重查途中、收尾途中按的都算數。
 - 回覆時排的下一句：那一輪一結束就在等的心跳先讓它走，最多等到收尾本來的上限。
+- 你那句存好了、請求還在路上：接回與剪裁都等它到。
+- 你改了更早的訊息：剩下的還知道排程要它做什麼。外人的訊息對同一個脈衝只切斷一次。
 全部離線：SQLite 只在測試沙盒，模型是假的。
 """
 
@@ -13,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from src.models.session_persistence import PersistedStreamAdmission
 from src.routers import heartbeat as hb
 from src.routers import ui_sessions
 from src.services import chat_trim_wait, turn_checkpoints
@@ -20,13 +23,16 @@ from src.services import dispatcher as dispatcher_mod
 from src.services.after_turn import after_turn
 from src.services.chat_trim_wait import closing_saves
 from src.services.interjection_queue import interjection_queue
-from src.services.parent_turn import CUT_FOR_PERSON
+from src.services.parent_turn import CUT_FOR_PERSON, person_waiting
+from src.services.reply_in_flight import replying
 from src.services.stream_buffer_service import stream_buffer_service
-from src.utils import async_db
-from src.utils.async_db import SessionPersistenceError
+from src.utils import async_db, turn_checkpoints_db
+from src.utils.async_db import SessionPersistenceError, SessionSnapshot
 from src.utils.history_manager import TreeMessageManager
 from src.utils.sse import sse_line
+from src.utils.time_utils import get_current_epoch
 from src.utils.turn_notices import NOTICE_PERSON_FIRST, turn_notice_event
+from src.utils.user_intent import HEARTBEAT_INIT_PREFIX
 
 from tests.support.session_scope import HUMAN, A, B, raw_row, seed, ui_save
 from tests.support.session_scope import scope_db as scope_db
@@ -160,6 +166,29 @@ async def test_the_minute_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> 
     assert await last_lines() == ["wake", "first note", "are you there"]
 
 
+async def test_a_first_write_that_failed_is_written_again_before_it_is_put_back(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """定稿的那次寫入剛好碰上資料庫忙：接回之前再寫一次，不用多等一分鐘."""
+    await seed()
+    real = turn_checkpoints_db.save_progress
+    failed: list[object] = []
+
+    async def busy_once(db: Any, *row: Any) -> None:
+        if "settled" in row[-1] and not failed:
+            failed.append(row)
+            raise OSError
+        await real(db, *row)
+
+    monkeypatch.setattr(turn_checkpoints_db, "save_progress", busy_once)
+    you = You()
+    pulse_dependencies(monkeypatch, writes("first note", after=you.speak))
+    await beat()
+    you.done()
+    await until(lambda: not after_turn.counts())
+    assert len(failed) == 1 and await last_lines() == ["wake", "first note", "are you there"]
+
+
 async def test_a_pulse_that_was_cut_is_not_counted_and_runs_again(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
 ) -> None:
@@ -271,6 +300,33 @@ async def test_a_conversation_deleted_meanwhile_ends_the_run(
     assert finished(quiet_run) == [("error", 0, 3)] and after_turn.counts() == 0
 
 
+@pytest.mark.parametrize("how", ["made again", "the prompt was deleted"])
+async def test_another_conversation_or_a_deleted_prompt_ends_the_run_too(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, how: str
+) -> None:
+    """同一個編號的對話刪掉又建回來、或你把心跳的提示刪了：不寫進去，剩下的也不跑."""
+    await seed()
+
+    async def not_the_same_any_more() -> None:
+        if how == "made again":
+            revision = (
+                await async_db.session_service.read_persistence_snapshot("chat", HUMAN)
+            ).revision
+            await ui_sessions.delete_session("chat", if_match=revision, identity=HUMAN)
+            await seed()
+            return
+        tree = json.loads((await raw_row())["messages"])
+        gone = tree["messages"].pop(tree["currentId"])
+        tree["currentId"] = gone["parentId"]
+        tree["messages"][gone["parentId"]]["childrenIds"] = []
+        assert (await ui_save(messages=tree)).persistence.status == "saved"
+
+    dispatch = pulse_dependencies(monkeypatch, writes("a note", after=not_the_same_any_more))
+    await beat(3)
+    assert finished(quiet_run) == [("error", 0, 3)] and after_turn.counts() == 0
+    assert dispatch.await_count == 1 and await last_lines() == []
+
+
 async def test_what_you_said_and_then_deleted_does_not_run_the_rest(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
 ) -> None:
@@ -339,6 +395,213 @@ async def test_a_message_nobody_answered_does_not_change_what_was_asked_for(
     person.leaves()
     await until(lambda: quiet_run.finished.called)
     assert person.intents == [("private A",)] * 2
+
+
+# ── 你改了更早的訊息：剩下的還知道要做什麼 ──────────────────────────────
+
+
+async def edits_the_first_message(*, answered: bool = True) -> None:
+    """人把更早的那一則改了重送：目前這一版裡沒有心跳的提示."""
+    tree = json.loads((await raw_row())["messages"])
+    above = tree["messages"]["u"]["parentId"]
+    asked = TreeMessageManager.append_node(tree, "user", "edited", parent_id=above, reply_id="u2")
+    asked["messages"]["u2"]["parentId"] = above
+    if answered:
+        asked = TreeMessageManager.append_node(asked, "assistant", "reply to your edit")
+    assert (await ui_save(messages=asked)).persistence.status == "saved"
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_the_rest_is_told_again_what_to_do_when_you_changed_an_earlier_message(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, answered: bool
+) -> None:
+    """排程的提示留在原本那一版：在現在這一版再寫一次；昨天同一個排程的提示不算數."""
+    yesterday = {
+        "messages": {
+            "p": {"id": "p", "role": "user", "content": f"{HEARTBEAT_INIT_PREFIX}…】\n\nwake",
+                  "parentId": None, "timestamp": int((get_current_epoch() - 86400) * 1000)},
+            "r": {"id": "r", "role": "assistant", "content": "done yesterday", "parentId": "p"},
+            "u": {"id": "u", "role": "user", "content": "private A", "parentId": "r"},
+            "a": {"id": "a", "role": "assistant", "content": "answer A", "parentId": "u"},
+        },
+        "currentId": "a",
+    }
+    await seed(tree=yesterday)
+    you = You()
+
+    async def speak() -> None:
+        you.turn.__enter__()
+        await edits_the_first_message(answered=answered)
+
+    pulse_dependencies(monkeypatch, cut("half a note", after=speak))
+    await beat(2)
+    dispatch = pulse_dependencies(monkeypatch, writes("a note"))
+    you.done()
+    await until(lambda: quiet_run.finished.called)
+    first, second = [call.kwargs["request"].messages for call in dispatch.await_args_list]
+    assert first[-1].content.startswith(HEARTBEAT_INIT_PREFIX)
+    assert first[-1].content.endswith("\n\nwake")
+    assert "請繼續" in second[-1].content  # 寫過一次就看得到了
+    mine = ["edited", "reply to your edit"] if answered else ["edited"]
+    lines = await last_lines()
+    assert lines[:-2] == [*mine, "wake", "a note"] and lines[-1] == "a note"
+    assert finished(quiet_run) == [("completed", 2, 2)]
+    nodes = json.loads((await raw_row())["messages"])["messages"].values()
+    (half,) = [node for node in nodes if node["content"] == "half a note"]
+    assert half["id"] not in {node["parentId"] for node in nodes}  # 做到的留在原本那一版
+    told = [node for node in nodes if node["content"].endswith("\n\nwake")]
+    assert len(told) == 3 and not any(node.get("name") for node in told)  # 昨天、原本、再寫的
+
+
+async def test_the_rest_of_a_retrigger_has_no_prompt_to_write_again(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    person = Again(monkeypatch, 1)
+    await person.pressed(2)
+    await edits_the_first_message()
+    person.leaves()
+    await until(lambda: quiet_run.finished.called)
+    nodes = json.loads((await raw_row())["messages"])["messages"].values()
+    assert not any(HEARTBEAT_INIT_PREFIX in node["content"] for node in nodes)
+    assert person.intents == [("private A",), ("edited",)]
+
+
+# ── 外人的訊息不能一直切斷它 ────────────────────────────────────────────
+
+
+async def test_an_outsider_can_cut_the_same_pulse_only_once(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """外人連發：被切斷過的那個脈衝重跑時做完，不會把當天的次數用光；網頁的人照樣能切斷."""
+    await seed()
+    replies: list[Any] = []
+
+    async def body() -> AsyncIterator[str]:
+        context = hb.dispatch_request.call_args.kwargs["context"]
+        replies.append(replying("chat"))
+        replies[-1].__enter__()
+        gives_way = person_waiting(context)
+        async for frame in (cut("half a note") if gives_way else writes("whole note"))():
+            yield frame
+
+    pulse_dependencies(monkeypatch, body)
+    await beat()
+    assert finished(quiet_run) == [] and len(replies) == 1
+    replies[0].__exit__(None, None, None)
+    await until(lambda: quiet_run.finished.called)
+    replies[1].__exit__(None, None, None)
+    assert finished(quiet_run) == [("completed", 1, 1)] and len(replies) == 2
+    lines = await last_lines()
+    assert (lines[1], lines[-1], len(lines)) == ("half a note", "whole note", 4)
+
+
+# ── 你那句存好了，請求還在路上 ──────────────────────────────────────────
+
+
+async def saves_first(kept: list[tuple[str, str]]) -> None:
+    """畫面先把你那句存好；開始一輪的請求要帶這次的版本，還沒到."""
+    tree = json.loads((await raw_row())["messages"])
+    asked = TreeMessageManager.append_node(tree, "user", "are you there")
+    saved = await ui_save(messages=asked)
+    kept.append((saved.persistence.revision, asked["currentId"]))
+
+
+@pytest.mark.parametrize("pulses", [1, 2])
+async def test_nothing_is_put_back_while_your_request_is_on_its_way(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, pulses: int
+) -> None:
+    """脈衝剛好在這一刻做完：先等你的請求到，它才對得上版本；做到的之後再放回你那句前面."""
+    await seed()
+    kept: list[tuple[str, str]] = []
+    pulse_dependencies(monkeypatch, writes("first note", after=lambda: saves_first(kept)))
+    await beat(pulses)
+    pulse_dependencies(monkeypatch, writes("second note"))
+    await nothing_happens()
+    assert await last_lines() == ["wake", "are you there"]
+    ((revision, mine),) = kept
+    admission = PersistedStreamAdmission(
+        mode="persistent", revision=revision, user_parent_id=mine, assistant_node_id="reply"
+    )
+    with stream_buffer_service.pending_request("chat", HUMAN):
+        begun = await async_db.session_service.admit_ui_stream("chat", admission, HUMAN, None)
+        assert isinstance(begun, SessionSnapshot)
+    await until(lambda: quiet_run.finished.called and not after_turn.counts())
+    rest = ["second note"] * (pulses - 1)
+    assert await last_lines() == ["wake", "first note", "are you there", *rest]
+    assert finished(quiet_run) == [("completed", pulses, pulses)]
+
+
+async def test_a_request_that_came_while_it_was_being_stored_is_not_waited_for_again(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """存的那一刻你的請求剛好到了：你那一輪結束就接回，不再多等."""
+    await seed()
+    you = You()
+    real = hb.session_service.conditional_save_session
+
+    async def you_come_first(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(hb.session_service, "conditional_save_session", real)
+        await you.speak()
+        return await real(*args, **kwargs)
+
+    async def is_done() -> None:
+        monkeypatch.setattr(hb.session_service, "conditional_save_session", you_come_first)
+
+    pulse_dependencies(monkeypatch, writes("first note", after=is_done))
+    await beat()
+    assert await last_lines() == ["wake", "are you there"] and not closing_saves.is_waiting("chat")
+    you.done()
+    await until(lambda: not after_turn.counts())
+    assert await last_lines() == ["wake", "first note", "are you there"]
+
+
+async def test_a_conversation_changed_without_a_new_message_waits_for_nobody(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """只是改了標題：沒有請求在路上，做到的馬上接回."""
+    await seed()
+
+    async def renamed() -> None:
+        tree = json.loads((await raw_row())["messages"])
+        assert (await ui_save(messages=tree, title="renamed")).persistence.status == "saved"
+
+    pulse_dependencies(monkeypatch, writes("first note", after=renamed))
+    await beat()
+    await until(lambda: not after_turn.counts())
+    assert await last_lines() == ["wake", "first note"]
+    assert finished(quiet_run) == [("completed", 1, 1)] and not closing_saves.is_waiting("chat")
+
+
+async def test_a_request_that_never_comes_is_waited_for_only_so_long(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat_trim_wait, "CLOSING_SAVE_WAIT_SECONDS", 0.05)
+    await seed()
+    pulse_dependencies(monkeypatch, writes("first note", after=lambda: saves_first([])))
+    await beat()
+    await until(lambda: not after_turn.counts())
+    await nothing_happens()
+    assert await last_lines() == ["wake", "first note", "are you there"]
+
+
+async def test_the_home_is_not_trimmed_while_your_request_is_on_its_way(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
+) -> None:
+    """心跳做完本來會剪家對話：剪了也會讓你的請求對不上版本，留給你那一輪收尾時剪."""
+    await seed(is_home=True, home_for_agent=A.agent_id)
+    given_up: list[bool] = []
+
+    async def trim(_soul: Any, _sid: str, abandon: Any) -> None:
+        given_up.append(abandon(None))
+
+    monkeypatch.setattr(hb.sliding_window_service, "check_and_trim", trim)
+    for after in (lambda: saves_first([]), None):
+        pulse_dependencies(monkeypatch, writes("first note", after=after))
+        _result, tasks = await awaken(A, session_id="home", pulse_count=1)
+        await tasks()
+        closing_saves.next_came("chat")
+        await until(lambda: not after_turn.counts() and not closing_saves.is_waiting("chat"))
+    assert given_up == [True, False]
 
 
 # ── 排隊的下一句先走 ──────────────────────────────────────────────────

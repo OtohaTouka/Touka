@@ -54,6 +54,7 @@ from src.services.auth_service import AuthService  # noqa: TC001
 from src.services.authorization_gateway import project_requester, require_admin_authority
 from src.services.auto_reviewer import NO_REVIEW_USAGE, REVIEW_USAGE_CTX
 from src.services.autonomy import autonomy_service
+from src.services.chat_trim_wait import closing_saves
 from src.services.continuity_events import (
     heartbeat_run_key,
     record_heartbeat_finished,
@@ -84,7 +85,7 @@ from src.services.identity_service import identity_service
 from src.services.isolation.policy import owner_refusal, usable_project
 from src.services.mainline_service import inject_mainline
 from src.services.model_manager import model_manager
-from src.services.parent_turn import CUT_FOR_PERSON, YIELDS_TO_PERSON, person_waiting
+from src.services.parent_turn import CUT_BEFORE, CUT_FOR_PERSON, YIELDS_TO_PERSON, person_waiting
 from src.services.permission_service import permission_service
 from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.project_rules_context import PROJECT_RULES_KEY
@@ -371,6 +372,7 @@ class _Run:
     total: int
     home: bool
     t0: float
+    prompt: str = ""  # 排程的提示；重新觸發的沒有
     started: bool = False  # 已經記過開始
     done: int = 0
     turns: int = 0
@@ -418,7 +420,7 @@ def _why_stop(
 
 async def _run_pulse(
     session_id: str, identity: AgentIdentity, model_override: str | None, ctx: PipelineContext,
-    pulse_slots: int | None, run: _Run, *, init_prompt: str,
+    pulse_slots: int | None, run: _Run,
 ) -> _LoopEnd | None:
     """跑下一個脈衝，記下做到第幾個；沒有可用的模型、模型失敗或讓人先時回結束的原因."""
     # P4：背景活動登記（→ /stats background_activity → UI「背景跑中」脈衝 i/N）
@@ -441,11 +443,11 @@ async def _run_pulse(
     ctx["model_error_type"] = None
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE
     ctx[TURN_SPEND] = None  # 每個脈衝一本新的帳、一份上限（ADR-0372）
+    ctx[CUT_BEFORE] = bool(ctx.get(CUT_FOR_PERSON))  # 這次是被切斷的那個脈衝重跑
     ctx[CUT_FOR_PERSON] = ctx[PUT_BACK_NEXT] = False
     ctx[YIELDS_TO_PERSON] = get_current_epoch()  # 從這裡起有人說話，下一步就停下（ADR-0388）
     turns = await _execute_single_pulse(
-        session_id, identity, model_override, ctx, pulse_slots, run.t0,
-        init_prompt=init_prompt if run.done == 0 else "",
+        session_id, identity, model_override, ctx, pulse_slots, run.t0, run.prompt
     )
     if turns is None:  # 沒有可用的模型（ADR-0250 A3）：已記 log，結束這次迴圈
         return "no_model"
@@ -684,7 +686,7 @@ async def _execute_single_pulse(
     ctx: PipelineContext,
     pulse_slots: int | None,
     t0: float,
-    init_prompt: str,  # noqa: ARG001
+    init_prompt: str,
 ) -> int | None:
     """執行單次脈衝任務：載入最新歷史 -> 確保以 User 結尾 -> 調度請求 -> 解析並持久化。
 
@@ -705,6 +707,7 @@ async def _execute_single_pulse(
         return 0
 
     tree_history = session_data["messages"]
+    before = tree_history["currentId"]
     revision = snapshot.revision
 
     async def save_pulse() -> None:
@@ -716,11 +719,16 @@ async def _execute_single_pulse(
             identity,
         )
         if not isinstance(result, SavedResult):
-            # CAS 失敗也可能是綁定在串流期間改變，先保留精確的歸屬拒絕；對話刪掉的也分開。
+            # CAS 失敗也可能是綁定在串流期間改變，先保留精確的歸屬拒絕；
+            # 對話不在了（刪掉、又建了別的）、回的那一則被刪掉的也分開。
             now = await session_service.read_execution_snapshot(final_session_id, identity)
-            raise ToukaException(
-                ErrorCode.SESSION_SAVE_FAILED if now.session else ErrorCode.SESSION_NOT_FOUND
-            )
+            if now.session is None or before not in now.session["messages"]["messages"]:
+                raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+            line = TreeMessageManager.get_linear_path(now.session["messages"])
+            if line and user_intent.said_in(line[-1]) and not person_waiting(ctx):
+                # 他那句存好了、請求還在路上：等它先到，現在改對話會讓它對不上版本
+                closing_saves.expect_next(final_session_id)
+            raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
         revision = result.revision
 
     # nudge 前綴與 <continuity> 的現在時間用同一個值（同一時鐘、同為台北時間）
@@ -728,9 +736,15 @@ async def _execute_single_pulse(
 
     # 0.1 角色結構檢查 (修正 Claude 400 Error)
     linear_before = TreeMessageManager.get_linear_path(tree_history)
+    # 他改了更早的訊息或重新產生時，排程的提示留在原本那一版：在現在這一版再寫一次（ADR-0388）
+    unseen = bool(init_prompt) and not any(
+        str(node["content"]).endswith(init_prompt)
+        and (node.get("timestamp") or 0) >= int(t0 * 1000)  # 昨天同一個排程寫的不算
+        for node in linear_before
+    )
     if linear_before:
         last_msg = linear_before[-1]
-        if last_msg["role"] == "assistant":
+        if unseen or last_msg["role"] == "assistant":
             # 自動補上一條微小的脈衝觸發訊息，維持 User-Assistant 交替
             t_now, _ = format_epoch_to_taipei(now_s)
             wake = ctx.get("heartbeat_wake")
@@ -739,12 +753,16 @@ async def _execute_single_pulse(
                 if isinstance(wake, HeartbeatWake) and wake.pulse > 0 else ""
             )
             nudge_content = (
-                f"{user_intent.PULSE_NUDGE_PREFIX}{t_now}】{count}\n\n請繼續執行您的任務或檢查進度。"
+                _init_content(init_prompt, None)
+                if unseen
+                else f"{user_intent.PULSE_NUDGE_PREFIX}{t_now}】{count}"
+                "\n\n請繼續執行您的任務或檢查進度。"
             )
 
             # 重要：更新 tree_history 物件本身
             tree_history = TreeMessageManager.append_node(
-                tree_history, "user", nudge_content, name=user_intent.SYSTEM_SPEAKER
+                tree_history, "user", nudge_content,
+                name=None if unseen else user_intent.SYSTEM_SPEAKER,
             )
             # 同步到 DB 以便前端觀察
             await save_pulse()
@@ -915,7 +933,8 @@ async def _process_heartbeat_loop(
     )
     # 可信活動事件：in-flight 標記寫入後記開始、finally 記結束（被取消時維持 cancelled）
     run = run or _Run(
-        heartbeat_run_key(final_session_id, t0), pulse_count, home=is_home_mode, t0=t0
+        heartbeat_run_key(final_session_id, t0), pulse_count, home=is_home_mode, t0=t0,
+        prompt=init_prompt,
     )
     end: _LoopEnd = "cancelled"
 
@@ -959,8 +978,7 @@ async def _process_heartbeat_loop(
             why = _why_stop(
                 final_session_id, identity, run_stop, started_at, run
             ) or await _run_pulse(
-                final_session_id, identity, model_override, ctx, pulse_slots, run,
-                init_prompt=init_prompt,
+                final_session_id, identity, model_override, ctx, pulse_slots, run
             )
             if why is not None:
                 end = why
@@ -1022,8 +1040,8 @@ async def _process_heartbeat_loop(
                 try:
                     await sliding_window_service.check_and_trim(
                         identity, final_session_id,
-                        lambda _stored: stream_buffer_service.is_busy(
-                            final_session_id, incognito=False),
+                        lambda _stored: closing_saves.is_waiting(final_session_id)
+                        or stream_buffer_service.is_busy(final_session_id, incognito=False),
                     )
                 except Exception:
                     logger.exception(

@@ -27,9 +27,11 @@ from src.utils.presence import (
     attended_turn,
 )
 
-# 心跳寫進 ctx 的兩格：這個脈衝什麼時候開始（有這格的才讓人先）、它有沒有因此沒做完
+# 心跳寫進 ctx 的三格：這個脈衝什麼時候開始（有這格的才讓人先）、它有沒有因此沒做完；
+# 被切斷過、重跑的那一次不再看社群的，免得外人連發幾則就用完靈魂當天的次數
 YIELDS_TO_PERSON: Final = "yields_to_person"
 CUT_FOR_PERSON: Final = "cut_for_person"
+CUT_BEFORE: Final = "cut_before"
 
 
 class ParentTurnEndedError(Exception):
@@ -85,7 +87,8 @@ def person_waiting(ctx: Any) -> bool:
     since, session_id = ctx.get(YIELDS_TO_PERSON), ctx.get("session_id")
     if since is None or ctx.get("subagent_run"):
         return False
-    return stream_buffer_service.spoken_since(session_id, since) or is_replying(session_id)
+    spoken = stream_buffer_service.spoken_since(session_id, since)
+    return spoken or (not ctx.get(CUT_BEFORE) and is_replying(session_id))
 
 
 def should_stop(ctx: Any, *, more: bool = True) -> bool:
