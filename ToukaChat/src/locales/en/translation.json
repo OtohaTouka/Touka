@@ -944,7 +944,7 @@
       "category_life": "Life",
       "search_placeholder": "Search skills (name, description)...",
       "no_results": "No skills match your search",
-      "security_warning": "Capability skills include executable scripts that run on the server when the agent uses them. Only sources that Touka has manually reviewed and commit-pinned are listed here; install only Skills you trust.",
+      "security_warning": "Capability skills include executable scripts that run on the server when the agent uses them. The ones that ship with Touka were reviewed by a person and are commit-pinned; entries you added yourself, or that came with imported settings, were not reviewed by Touka. Install only Skills you trust.",
       "empty_state": "No capability skills available yet (the curated catalog is being built)."
     },
     "my_skills_view": {
@@ -3421,7 +3421,10 @@
       "bots_saved": "SNS bot settings saved and reloaded!"
     },
     "use_skill_settings": {
-      "install_success": "Installation successful! You can now use this Skill in your agent settings."
+      "install_success": "Installation successful! You can now use this Skill in your agent settings.",
+      "license_not_allowed": "This skill's license is not on the allowed list, so it can't be installed.",
+      "download_failed": "This skill's files could not be downloaded from GitHub (no connection, or a file is no longer there), so nothing was installed. The backend log says which file and why.",
+      "check_failed": "This skill did not pass the checks, so it was not installed: the download differs from what the catalog lists, or its catalog entry is wrong. The backend log says what is wrong."
     },
     "use_mcp_settings": {
       "restart_success": "Restarted MCP server \"{{key}}\"",
@@ -3681,6 +3684,7 @@
       "save_failed": "Failed to save configuration",
       "unreadable": "A settings file cannot be understood, so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
       "unreadable_at": "\"{{file}}\" cannot be understood (at: {{where}}), so nothing was changed. Fix the file, or move it elsewhere and restart Touka to rebuild it from the template (keys must be entered again).",
+      "template_unreadable_at": "\"{{file}}\", which ships with Touka, cannot be understood (at: {{where}}), so nothing can be listed or installed from it right now; what is already installed keeps working. Put back the copy that comes with this version of Touka (if you installed from an image, do that step of the upgrade notes again). Do not just move it away: it will not be rebuilt.",
       "unavailable": "The settings file cannot be read or written right now (another program may be using it, or permission is missing). Try again later; if it keeps happening, the backend log says which file.",
       "embedding_switch_needs_confirmation": "This embedding model change would stop semantic search on existing memories, so nothing was saved. Use the setup wizard (it asks first), or edit EMBEDDING_MODEL in .env and restart (with Docker, recreate the container; change the environment variable instead only if it sets the model and TOUKA_ENV_FILE is not set).",
       "value_rejected": "Nothing was saved: a value cannot contain $, a # after a space, or a line break, cannot start with a quote or \"# \", and cannot start or end with unusual spaces such as full-width ones.",

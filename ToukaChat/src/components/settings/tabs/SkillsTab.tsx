@@ -21,6 +21,7 @@ interface Props {
     exportSkill: (skill: Skill) => Promise<boolean>;
     installSkillFromUrl: (url: string) => Promise<boolean>;
     catalogItems: CatalogSkill[];
+    catalogProblem: string | null;
     installCatalogSkill: (catalogId: string) => Promise<boolean>;
     getSkill: (id: string) => Promise<Skill | null>;
     systemTools: Tool[];
@@ -30,7 +31,7 @@ interface Props {
 export function SkillsTab({
     skills, editingSkill, isSavingSkill,
     setEditingSkill, saveSkill, deleteSkill,
-    exportSkill, installSkillFromUrl, catalogItems, installCatalogSkill, getSkill, systemTools
+    exportSkill, installSkillFromUrl, catalogItems, catalogProblem, installCatalogSkill, getSkill, systemTools
 }: Props) {
     const { t } = useTranslation();
     const { confirmToast } = useConfirmToast();
@@ -154,6 +155,7 @@ export function SkillsTab({
                         <SkillCatalogView
                             skills={skills}
                             catalogItems={catalogItems}
+                            loadProblem={catalogProblem}
                             onInstall={handleInstallCatalog}
                             onPreview={handlePreviewCatalog}
                         />

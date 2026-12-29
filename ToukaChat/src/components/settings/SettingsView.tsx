@@ -188,6 +188,7 @@ export function SettingsView() {
     exportSkill,
     installSkillFromUrl,
     catalogItems,
+    catalogProblem,
     installCatalogSkill,
     getSkill,
   } = useSkillSettings();
@@ -499,6 +500,7 @@ export function SettingsView() {
                     exportSkill={exportSkill}
                     installSkillFromUrl={installSkillFromUrl}
                     catalogItems={catalogItems}
+                    catalogProblem={catalogProblem}
                     installCatalogSkill={installCatalogSkill}
                     getSkill={getSkill}
                     systemTools={systemTools}

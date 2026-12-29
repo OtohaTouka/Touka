@@ -732,6 +732,14 @@ export const ARTIFACT_REPLIES: ReadonlyArray<readonly [string, string]> = [
   ].join("\n")],
 ];
 
+// 技能目錄（ADR-0074）：後端向假模型的 `/_raw/<repo>/<commit>/` 要檔，不連 GitHub（`serve_real_backend.py`）。
+export const RAW_SKILL_BASE = "pkg";
+export const RAW_SKILL_FILES: Record<string, string> = {
+  "SKILL.md": "---\nname: e2e-own-skill\ndescription: 這台自己加的技能\n---\n照著做就好。\n",
+  LICENSE: "MIT License\n",
+  "scripts/run.py": "print('hi')\n",
+};
+
 // global-setup 交給測試行程的環境變數（只有沙盒帳號）。
 export const ENV_EMAIL = "E2E_REAL_EMAIL";
 export const ENV_PASSWORD = "E2E_REAL_PASSWORD";

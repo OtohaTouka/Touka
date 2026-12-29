@@ -1331,6 +1331,7 @@ Touka 的 Skill 系統已完全遷移至 [Anthropic Agent Skills 開放標準](h
 - **技能名稱（2026-11-06）**：所有接技能名稱的操作（讀、寫、刪、打包、安裝、`activate_skill`）只經 `SkillService._skill_dir`：名稱要過 `is_skill_segment`，已有同名資料夾時要和目錄列表的實際名稱完全相同（擋只差大小寫的別名），目錄列不完整時拒絕。讀取回「不存在」（`GET` 與匯出 404、資源清單空、`activate_skill` 回找不到）；新增或更新、刪除、安裝回 `VALIDATION_ERROR`（422）；`SkillModel.id` 也驗證（OpenAPI 不變）。名稱不合規的資料夾不列出。
 - **系統技能（2026-11-06）**：內建名稱（兩個調度員、`deep-research-coordinator`，不分大小寫，資料夾不在也算）、載入的清單或磁碟上的 `SKILL.md` 任一標成系統技能就算；`POST /v1/skills`、兩種安裝覆蓋它、`DELETE` 都回 `AUTH_PERMISSION_DENIED`（403）。安裝包自稱系統技能回 422；`POST /v1/creation/skill` 帶 `is_system: true` 只有管理員可以，其他人 403。調度員同步不經這些端點。
 - **端點**：`GET /v1/skills/list`、`GET /v1/skills/{skill_id}`、`POST /v1/skills`（建立/更新）、`DELETE /v1/skills/{skill_id}`（`is_system` 受保護不可刪）、`GET /v1/skills/{skill_id}/export`（打包為 `.skill` ZIP 下載）、`POST /v1/skills/install`（管理員由 URL 安裝）。安裝只收 https，受 `ALLOWED_SKILL_DOMAINS` SSRF 白名單 + `follow_redirects=False` + zip-bomb 防護（entry/解壓/下載上限）+ `.bak` 原子覆寫保護。
+- **技能目錄（ADR-0074，2026-12-29 修訂）**：`GET /v1/skills/catalog`（管理員、DebugAgent）回範本加上這台才有的條目，同 id 以範本為準；範本讀不懂時回 409（`CONFIG_UNREADABLE`，帶 `file`、`where`），暫時讀不到回 500，不退到這台的。`POST /v1/skills/catalog/install`（管理員）的失敗：授權不在名單是 `VALIDATION_ERROR` 帶 `reason=license`；連不上、對方回錯誤是 `NETWORK_CONNECTION_ERROR`，哪個網址、什麼狀態碼在 log；條目格式、sha256 不對，檔案路徑往上走、跑出技能資料夾或沒有檔名，`SKILL.md` 不見或沒有名稱，是 `VALIDATION_ERROR`，哪裡不對在 log。失敗時舊版照用。
 
 ---
 

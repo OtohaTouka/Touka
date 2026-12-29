@@ -1251,7 +1251,7 @@
       "category_life": "生活",
       "search_placeholder": "搜尋技能 (名稱、描述)...",
       "no_results": "找不到符合搜尋的技能",
-      "security_warning": "真技能（capability skill）含可執行腳本，安裝後 agent 使用時會在伺服器執行。 此處只列出 Touka 已人工審核、釘版（commit-pinned）的來源；請僅安裝你信任的技能。",
+      "security_warning": "真技能（capability skill）含可執行腳本，安裝後 agent 使用時會在伺服器執行。隨 Touka 附的都經過人工審核並釘住版本（commit-pinned）；你自己加進目錄、或匯入設定帶來的，Touka 沒有審過。請僅安裝你信任的技能。",
       "empty_state": "目前沒有可用的真技能（策展清單建置中）。"
     },
     "mcp_server_item": {
@@ -3549,7 +3549,10 @@
       "bots_saved": "SNS 機器人設定已儲存並重新載入！"
     },
     "use_skill_settings": {
-      "install_success": "安裝成功！您現在可以在 Agent 設定中使用此技能。"
+      "install_success": "安裝成功！您現在可以在 Agent 設定中使用此技能。",
+      "license_not_allowed": "這個技能的授權不在允許的名單裡，不能安裝。",
+      "download_failed": "從 GitHub 下載不到這個技能的檔案（連不上，或檔案已經不在），所以沒有安裝。是哪個檔、為什麼，寫在後端紀錄裡。",
+      "check_failed": "這個技能沒有通過檢查，所以沒有安裝：下載到的內容和目錄記的不同，或目錄裡這一筆寫得不對。哪裡不對寫在後端紀錄裡。"
     },
     "use_mcp_settings": {
       "restart_success": "已重啟 MCP 伺服器「{{key}}」",
@@ -3665,6 +3668,7 @@
       "save_failed": "儲存設定失敗",
       "unreadable": "設定檔的內容讀不懂，所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
       "unreadable_at": "「{{file}}」的內容讀不懂（位置：{{where}}），所以沒有改動。請修好它；或把它移到別處再重開 Touka，會從範本重建（金鑰要重新填）。",
+      "template_unreadable_at": "隨 Touka 附的「{{file}}」讀不懂（位置：{{where}}），所以現在列不出來，也裝不了新的；已經裝好的照用。請換回這一版 Touka 附的那一份（用映像安裝的，照升級說明再換一次）。不要只是把它移走：它不會自己重建。",
       "unavailable": "現在讀不到或寫不進設定檔（可能正被別的程式使用，或沒有權限），請稍後再試；一直這樣的話，看後端紀錄是哪個檔。",
       "embedding_switch_needs_confirmation": "這樣換嵌入模型會讓既有記憶的語意搜尋失效，沒有存檔。請用首次設定精靈換（會先問你），或改 .env 的 EMBEDDING_MODEL 後重新啟動（Docker 要重建容器；沒設 TOUKA_ENV_FILE、模型又是用環境變數給的，才是改環境變數）。",
       "value_rejected": "值不能有 $、空白後面的 #、換行，不能用引號或「# 」開頭，前後也不能有全形空白之類的特殊空白，所以沒有存檔。",

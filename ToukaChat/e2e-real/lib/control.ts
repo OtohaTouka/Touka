@@ -54,6 +54,15 @@ export function sandboxConfigText(fileName: string, text?: string): string {
   return sandboxText(["config", fileName], text);
 }
 
+/** 沙盒只放複製好的設定，沒有範本：要測範本時把 repo 的那一份放進去。回傳的函式拿掉它。 */
+export function placeConfigTemplate(fileName: string): () => void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, "config", `${fileName}.example`);
+  fs.copyFileSync(path.join(REPO_ROOT, "ToukaProxy", "config", `${fileName}.example`), file);
+  return () => fs.rmSync(file);
+}
+
 /** 沙盒的 ``.env``（後端的 ``TOUKA_ENV_FILE`` 指到這裡；存設定時才讀）。後端在 Windows 上寫的換行不一樣。 */
 export function sandboxEnvText(text?: string): string {
   return sandboxText([".env"], text).replaceAll("\r\n", "\n");
