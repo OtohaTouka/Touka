@@ -52,7 +52,7 @@ export function HeartbeatScheduler() {
                 <button
                     onClick={() => form ? setForm(null) : openForm()}
                     className={cn(
-                        "flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black shadow-lg hover:scale-105 transition-transform",
+                        "shrink-0 flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black shadow-lg hover:scale-105 transition-transform",
                         editing ? "bg-status-warning text-white" : "bg-primary-button text-primary-foreground"
                     )}
                 >
