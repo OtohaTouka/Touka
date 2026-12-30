@@ -8,7 +8,7 @@ import {
     Calendar, Timer, Repeat, X, Home, Edit2, Brain
 } from "lucide-react";
 import { getActiveProxyUrl, fetchTouka } from "@/lib/connections";
-import { formatToTaipeiTime } from "@/lib/time_utils";
+import { epochToTaipeiInput, formatToTaipeiTime, taipeiInputToEpoch } from "@/lib/time_utils";
 import { heartbeatMode } from "@/lib/heartbeat_mode";
 import { cn } from "@/lib/utils";
 import { useAgents } from "@/lib/providers/AgentProvider";
@@ -41,6 +41,7 @@ export function HeartbeatScheduler() {
     const [interval, setIntervalVal] = useState(60);
     const [dailyTimes, setDailyTimes] = useState<string[]>([]);
     const [newDailyTime, setNewDailyTime] = useState("08:00");
+    const [dailyTimePicked, setDailyTimePicked] = useState(false);
     const [onceDatetime, setOnceDatetime] = useState("");
     const [pulseCount, setPulseCount] = useState(1);
     const [pulseSlots, setPulseSlots] = useState<number | null>(null);
@@ -52,6 +53,9 @@ export function HeartbeatScheduler() {
     const [availableModels, setAvailableModels] = useState<{ id: string; name?: string }[]>([]);
 
     const effectiveAgentId = agents.some(agent => agent.id === agentId) ? agentId : (agents[0]?.id ?? "");
+    const timesWithNew = newDailyTime && !dailyTimes.includes(newDailyTime) ? [...dailyTimes, newDailyTime].sort() : dailyTimes;
+    // 挑了時間還沒按加就送出，幫他加；沒動過的那一格只是預設的 08:00，不算
+    const dailyTimesToSave = dailyTimePicked ? timesWithNew : dailyTimes;
 
     const fetchModels = useCallback(async () => {
         const proxyUrl = getActiveProxyUrl();
@@ -75,34 +79,19 @@ export function HeartbeatScheduler() {
             pulse_slots: pulseSlots,
             security_level: securityLevel,
             init_prompt: initPrompt,
-            active: true,
+            active: schedules.find(s => s.id === editingId)?.active ?? true,
             session_mode: sessionMode,
             session_id: sessionMode === "independent" ? selectedSessionId : "home",
             model_override: modelOverride,
             ...(mode === "interval" && { 
                 interval_minutes: interval,
             }),
-            ...(mode === "daily" && { daily_times: [...dailyTimes] }),
-            ...(mode === "once" && { 
-                once_datetime: onceDatetime ? new Date(onceDatetime).getTime() : null
-            })
+            ...(mode === "daily" && { daily_times: dailyTimesToSave }),
+            ...(mode === "once" && { once_datetime: taipeiInputToEpoch(onceDatetime) })
         };
 
-        // UX 優化：如果 daily 模式下輸入框還有值且未加入列表，自動幫忙加入
-        if (mode === "daily" && newDailyTime && !dailyTimes.includes(newDailyTime)) {
-            if (payload.daily_times) {
-                payload.daily_times.push(newDailyTime);
-                payload.daily_times.sort();
-            } else {
-                payload.daily_times = [newDailyTime];
-            }
-        }
-
         const success = await saveSchedule(isEditing ? editingId : null, payload);
-        if (success) {
-            setIsAdding(false);
-            setEditingId(null);
-        }
+        if (success) closeForm();
     };
 
     const handleToggle = async (id: string) => {
@@ -117,49 +106,42 @@ export function HeartbeatScheduler() {
     };
 
     const addDailyTime = () => {
-        if (newDailyTime && !dailyTimes.includes(newDailyTime)) {
-            setDailyTimes([...dailyTimes, newDailyTime].sort());
-        }
+        setDailyTimes(timesWithNew);
+        setDailyTimePicked(false);
     };
 
     const removeDailyTime = (t: string) => {
         setDailyTimes(dailyTimes.filter(item => item !== t));
     };
 
-    const handleEditInitiate = (s: Schedule) => {
-        setEditingId(s.id);
-        setMode(s.mode);
-        setAgentId(s.agent_id);
-        if (s.mode === "interval") {
-            setIntervalVal(s.interval_minutes || 60);
-        } else if (s.mode === "daily") {
-            setDailyTimes(s.daily_times || []);
-        } else if (s.mode === "once") {
-            if (typeof s.once_datetime === "number") {
-                setOnceDatetime(new Date(s.once_datetime).toISOString().slice(0, 16));
-            } else {
-                setOnceDatetime("");
-            }
-        }
-        setPulseCount(s.pulse_count || 1);
-        setPulseSlots(s.pulse_slots ?? null);
-        setSecurityLevel(s.security_level ?? "safe");
-        setSessionMode(s.session_mode === "independent" ? "independent" : "home");
-        setSelectedSessionId(s.session_id || "");
-        setInitPrompt(s.init_prompt ?? "");
-        setModelOverride(s.model_override || null);
-        
+    /** 打開表單，每一格都重填：編輯填那筆排程的，新增（沒有給排程）填預設值。 */
+    const openForm = (s?: Schedule) => {
+        setEditingId(s?.id ?? null);
+        setMode(s?.mode ?? "interval");
+        setAgentId(s?.agent_id ?? "");
+        setIntervalVal(s?.interval_minutes || 60);
+        setDailyTimes(s?.daily_times || []);
+        setNewDailyTime("08:00");
+        setDailyTimePicked(false);
+        setOnceDatetime(epochToTaipeiInput(s?.once_datetime));
+        setPulseCount(s?.pulse_count || 1);
+        setPulseSlots(s?.pulse_slots ?? null);
+        setSecurityLevel(s?.security_level ?? "safe");
+        setSessionMode(s?.session_mode === "independent" ? "independent" : "home");
+        setSelectedSessionId(s?.session_id || "");
+        setInitPrompt(s ? s.init_prompt ?? "" : t("dashboard.heartbeat_scheduler.default_init_prompt"));
+        setModelOverride(s?.model_override || null);
         setIsAdding(true);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
-    const handleCancelEdit = () => {
+    const closeForm = () => {
         setEditingId(null);
         setIsAdding(false);
-        setPulseCount(1);
-        setPulseSlots(null);
-        setInitPrompt(t("dashboard.heartbeat_scheduler.default_init_prompt"));
-        setModelOverride(null);
+    };
+
+    const handleEditInitiate = (s: Schedule) => {
+        openForm(s);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     useEffect(() => {
@@ -174,7 +156,7 @@ export function HeartbeatScheduler() {
                     <Clock className="w-5 h-5 text-primary" /> {t("dashboard.heartbeat_scheduler.title")}
                 </h3>
                 <button 
-                    onClick={() => isEditing ? handleCancelEdit() : setIsAdding(!isAdding)}
+                    onClick={() => isAdding ? closeForm() : openForm()}
                     className={cn(
                         "flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black shadow-lg hover:scale-105 transition-transform",
                         isEditing ? "bg-status-warning text-white" : "bg-primary-button text-primary-foreground"
@@ -260,7 +242,7 @@ export function HeartbeatScheduler() {
                                             id="daily-time-input"
                                             type="time"
                                             value={newDailyTime}
-                                            onChange={e => setNewDailyTime(e.target.value)}
+                                            onChange={e => { setNewDailyTime(e.target.value); setDailyTimePicked(true); }}
                                             className="flex-1 bg-sidebar border border-input rounded-xl px-4 py-2 text-sm focus:ring-2 ring-primary/50 outline-none"
                                         />
                                         <button 
@@ -407,7 +389,7 @@ export function HeartbeatScheduler() {
                     
                     <button 
                         onClick={handleAdd}
-                        disabled={isSaving || isLoading || !!loadError || !effectiveAgentId || (mode === "daily" && dailyTimes.length === 0)}
+                        disabled={isSaving || isLoading || !!loadError || !effectiveAgentId || (mode === "daily" && dailyTimesToSave.length === 0)}
                         className={cn(
                             "w-full py-3 rounded-2xl font-black text-sm shadow-xl disabled:opacity-50 disabled:grayscale transition-all",
                             isEditing ? "bg-status-warning text-white shadow-status-warning/20" : "bg-primary-button text-primary-foreground shadow-primary/20"
