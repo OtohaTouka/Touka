@@ -55,7 +55,7 @@ test("工作區設定的章和 Touka、小幫手的固定測資相同", () => {
 
 test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒勾的用不到；放寬要再按一次；拒絕說得出原因", async ({ page, request }, info) => {
   const admin = await adminLogin();
-  await createSoul(admin, "WorkspaceSoul", ["local_files", "local_terminal"]);
+  await createSoul(admin, "PcWorkspaceSoul", ["local_files", "local_terminal"]);
   await createSoul(admin, "LeftOutSoul", ["local_files", "local_terminal"]);
   const { token, key } = await pairAndConnect(page, request);
   const helper = new FakeHelper(request, token, key);
@@ -69,20 +69,20 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
     await expect(page.getByText("請小幫手開放資料夾")).toHaveCount(0);
 
     await askToAdd(page, "畫圖環境");
-    await page.getByRole("dialog").getByRole("checkbox", { name: /^WorkspaceSoul/ }).check();
+    await page.getByRole("dialog").getByRole("checkbox", { name: /^PcWorkspaceSoul/ }).check();
     await shot(page, info, "add");
     const asked = atTheWindow(helper, AGREED);
     await submit(page);
     const job = await asked;
     expect(job.args).toEqual({
-      path: place("畫圖環境"), writable: true, executable: true, network: false, python: true, souls: ["WorkspaceSoul"],
+      path: place("畫圖環境"), writable: true, executable: true, network: false, python: true, souls: ["PcWorkspaceSoul"],
     });
     await expect(page.getByText(/^「畫圖環境」：小幫手正在檢查和設定/)).toBeVisible();
     await helper.open([], { workspace: { job: job.id, working: true } });
     await shot(page, info, "checking");
     await helper.open([folder("畫圖環境")], { workspace: { job: job.id, working: false } });
     await expect(page.getByText("「畫圖環境」開放好了。")).toBeVisible();
-    await expect(page.getByText("可以用的靈魂：WorkspaceSoul")).toBeVisible();
+    await expect(page.getByText("可以用的靈魂：PcWorkspaceSoul")).toBeVisible();
     await shot(page, info, "added");
 
     await page.getByRole("button", { name: "放寬「畫圖環境」的設定" }).click();
@@ -91,7 +91,7 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
     await shot(page, info, "widen");
     const rejected = atTheWindow(helper, REJECTED);
     await submit(page);
-    expect((await rejected).args).toMatchObject({ network: true, python: false, souls: ["WorkspaceSoul"] });
+    expect((await rejected).args).toMatchObject({ network: true, python: false, souls: ["PcWorkspaceSoul"] });
     const why = page.getByText(/^上次送的「畫圖環境」沒有改。你在小幫手按了拒絕/);
     await expect(why).toBeVisible();
     await page.reload();
@@ -100,7 +100,7 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
     await shot(page, info, "rejected");
 
     await openChat(page);
-    await newChatWith(page, "WorkspaceSoul");
+    await newChatWith(page, "PcWorkspaceSoul");
     expect(await told(page, "你看得到哪些資料夾？")).toContain('"畫圖環境"');
     await newChatWith(page, "LeftOutSoul");
     expect(await told(page, "那你看得到哪些資料夾？")).not.toContain('"畫圖環境"');
