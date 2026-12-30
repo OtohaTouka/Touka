@@ -40,12 +40,16 @@ COPY ToukaDispatch/pyproject.toml ToukaDispatch/
 # --no-dev：測試工具（dev group）不進生產映像；
 # --package：整合映像安裝四個產品 workspace 成員。Heartbeat 仍列入以免引入
 #   「Proxy 必為其相依超集」的不變量。
+# --group browser：Playwright 只有映像裝。它自帶的 Node 換成映像那一份，漏洞檢查才看得到、升版時一起升；
+#   在同一個 RUN 換，舊的那份才不會留在映像裡（test -f：換了擺法就在這裡失敗）。
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev \
+    uv sync --locked --no-dev --group browser \
       --package toukaproxy \
       --package toukamemory \
       --package toukaheartbeat \
-      --package toukadispatch
+      --package toukadispatch && \
+    cd /app/.venv/lib/python3.12/site-packages/playwright/driver && test -f node && \
+    ln -sf /usr/local/bin/node node
 
 # venv 進 PATH：CMD 的 uvicorn 與 MCP／子進程的 python 均解析至 /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
@@ -65,6 +69,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN mkdir -p /etc/uv && printf 'exclude-newer = "3 days"\n' > /etc/uv/uv.toml && \
     printf 'min-release-age=3\n' > /usr/local/lib/node_modules/npm/npmrc && \
     printf '[install]\nuploaded-prior-to = P3D\n' > /etc/pip.conf
+
+# 無畫面的瀏覽器，給執行器裡的指令用。另成一層：改這一層不動上面幾層。不釘版本：Debian 的安全更新庫
+# 只留最新的一份；裝到哪一版印在建置紀錄裡，要配哪一版 Playwright 寫在 ToukaProxy/pyproject.toml。
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell && \
+    dpkg-query -W chromium-headless-shell && rm -rf /var/lib/apt/lists/*
 
 # 複製整個 repo 進 /app（COPY . . ＋根 .dockerignore，物理完整性）：
 # ToukaProxy/ → /app/ToukaProxy、ToukaMemory/ → /app/ToukaMemory、ToukaDispatch/ → /app/ToukaDispatch
