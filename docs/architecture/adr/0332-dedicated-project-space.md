@@ -148,9 +148,9 @@ ADR-0272 之後，綁了專案的對話一律不在執行器裡跑：每條代�
 
 - **規則**：登記的資料夾就在專用空間的某個專案資料夾裡（或就是它），才碰得到專用空間，而且只碰得到那一個。其他專案的檔案工具（含子代理的）、畫面的檔案清單、`@檔案`、圖片、git（畫面、`git` 工具、回合變更）、規則檔的載入與匯入都不進去。登記照舊可以，專用空間以外的檔照舊能用；下載、形象來源與 `git_write` 本來就只收專用空間裡的專案。
 - **一個來源、一個判斷**：和代理人資料夾（ADR-0293）同一條路。`resource_manager` 登記的 `ZoneRoots` 多帶 `TOUKA_PROJECTS_DIR`，判斷在 ToukaMemory `utils/zone_paths.py` 的 `ProjectSpace` 與 `space_closed_to`。它不是錨點，專案照舊用字串路徑。比的是解析後的位置與檔案身分，所以 `..`、連結、Windows 的大小寫與會去掉的結尾字元、同一個資料夾掛在別處都算同一個；還沒建立時只比位置；沒有設定專用空間時什麼都不變。
-- **在四個地方問**，不是每個工具各問一次：檔案工具的 `core_file_ops._place`；走訪的 `no_follow._walk_dir`（列出、搜尋、檔案清單、git 狀態共用）；讀 git 與專案檔案的 `ResourceManager._git_root`、`_zone_checked`；規則檔的 `ResourceManager.read_project_rules_file`。新的入口要經過其中一個；自己開檔的要自己問 `space_closed_to`。
+- **在四個地方問**，不是每個工具各問一次：檔案工具的 `core_file_ops._place`；走訪的 `no_follow._walk_dir`（列出、搜尋、檔案清單、git 狀態共用）；讀 git 與專案檔案的 `ResourceManager._git_root`、`_zone_checked`；規則檔的 `ResourceManager.read_project_rules_file`。走訪只看底下的資料夾，起點由呼叫的一方看：檔案工具與 git 在上面兩個地方看過，檔案清單在 `ResourceManager.tree_entries` 看。新的入口要經過其中一個；自己開檔的要自己問 `space_closed_to`。
 - **說得出原因**：直接指定時，檔案工具回結構化錯誤 `permission_denied`，請靈魂找使用者把那個資料夾登記成自己的專案；git 是 `outside` 加 `reason=git_other_projects`；規則檔當成讀不到。列出、搜尋與檔案清單留著那個資料夾的名稱，寫明裡面是其他專案。
-- **git**：上層的 repo 追蹤到裡面的檔時，不算刪掉，也不比對，狀態標成 `approximate`。
+- **git**：上層的 repo 可能記得裡面的檔（在暫存區或 HEAD）。狀態一項都不列、也不算進數目（已修改、已暫存、從暫存區拿掉、衝突都一樣），標成 `approximate`；diff 不管看工作區還是暫存區都拒絕。畫面與 `git` 工具說明「可能不準」的那句話，原因多寫了其他專案的資料夾。
 - **沒有改的**：這次只動讀寫專案檔案的路；登記的規則（決定 5）、指令在哪裡跑與要不要核准（決定 2、3）都照舊。
 - **已知限制**：
   - 搜尋在走到那個資料夾之前就到了筆數或時間上限時，結果不附那句說明（一樣沒有搜尋裡面）。
