@@ -63,7 +63,7 @@ python={shlex.quote(sys.executable)}
 driver=$("$python" -I -c 'import playwright as p; print(p.__path__[0])')/driver
 echo "playwright=$("$python" -I -c \
 'import importlib.metadata as m; print(m.version("playwright"))')"
-echo "chromium=$(timeout 30 {CHROMIUM} --version 2>&1 | tail -n 1)"
+echo "chromium=$(timeout -k 5 30 {CHROMIUM} --version 2>&1 | tail -n 1)"
 echo "node=$(node --version)"
 echo "driver_node=$("$driver/node" --version)"
 echo "node_file=$(readlink -f "$(command -v node)")"
@@ -79,7 +79,7 @@ size chromium_mb {CHROMIUM_FOLDER}
 size playwright_mb "$("$python" -I -c 'import playwright as p; print(p.__path__[0])')"
 dpkg-query -W -f '${{Package}}=${{Version}}\\n' chromium-headless-shell chromium-common
 """
-_DUMP = f"timeout 30 {CHROMIUM} --no-sandbox --disable-dev-shm-usage --enable-logging=stderr"
+_DUMP = f"timeout -k 5 30 {CHROMIUM} --no-sandbox --disable-dev-shm-usage --enable-logging=stderr"
 # 哪一項沒過都問
 _QUESTIONS = {
     "surroundings": (
@@ -101,7 +101,7 @@ _QUESTIONS = {
 }
 # 開不起來時再問的：不經過 Playwright，直接叫瀏覽器做事
 _OPENING_QUESTIONS = {
-    "--version": f"timeout 20 {CHROMIUM} --version; echo \"exit $?\"",
+    "--version": f"timeout -k 5 20 {CHROMIUM} --version; echo \"exit $?\"",
     "--dump-dom": f"{_DUMP} --dump-dom about:blank; echo \"exit $?\"",
     "--dump-dom, no zygote, no gpu": (
         f"{_DUMP} --no-zygote --disable-gpu --dump-dom about:blank; echo \"exit $?\""
