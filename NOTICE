@@ -60,9 +60,10 @@ Docker images, which are based on Debian. Each image carries this NOTICE
 and the project LICENSE in /app.
 
 The Debian packages in the images (for example bash, coreutils, glibc and,
-in touka-proxy, git, ffmpeg, cairo, gcc and the Noto CJK fonts) keep their own
-licenses, including GPL, LGPL and the SIL Open Font License; Debian installs
-the license of each package as /usr/share/doc/<package>/copyright.
+in touka-proxy, git, ffmpeg, cairo, gcc, the Noto CJK fonts and Chromium) keep
+their own licenses, including GPL, LGPL, BSD and the SIL Open Font License;
+Debian installs the license of each package as
+/usr/share/doc/<package>/copyright.
 Their source code is available from the Debian archive at
 https://snapshot.debian.org. The base images are pinned by digest in
 ToukaProxy/Dockerfile, ToukaHeartbeat/Dockerfile and ToukaChat/Dockerfile.prod.
@@ -80,6 +81,17 @@ touka-proxy also carries two programs copied from their official images:
   That image has no license file, so both texts are kept in this repository
   under ToukaProxy/licenses/uv and copied to
   /usr/local/share/doc/uv/LICENSE-MIT and /usr/local/share/doc/uv/LICENSE-APACHE.
+
+touka-proxy also installs Playwright for Python, which drives Chromium:
+  Playwright, Copyright (c) Microsoft Corporation, licensed under Apache-2.0
+  (https://github.com/microsoft/playwright-python). It contains code derived
+  from the Puppeteer project (https://github.com/puppeteer/puppeteer),
+  available under the Apache-2.0 license.
+The notices of the npm packages bundled in it are in
+playwright/driver/package/ThirdPartyNotices.txt, next to the Python package. It
+is shipped with its own copy of Node.js; the image replaces that copy with a
+link to the Node.js named above, so /usr/local/share/doc/node/LICENSE applies to
+it and playwright/driver/LICENSE, which came with the replaced copy, does not.
 
 touka-chat runs on the official node image itself, which keeps the Node.js
 license in /usr/local/LICENSE.

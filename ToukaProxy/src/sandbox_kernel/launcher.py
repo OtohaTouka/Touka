@@ -10,7 +10,8 @@
 
 1. 從繼承來的 pipe fd 讀 spec（上限 1 MiB，讀完就關），用 ``spec.parse_spec`` 驗證；
 2. ``NO_NEW_PRIVS``、不准改別的行程的資源上限（``landlock.limits_filter``）、
-   ``PDEATHSIG(SIGKILL)``、``oom_score_adj=500``（失敗只略過）、``umask(022)``；
+   ``PDEATHSIG(SIGKILL)``、``oom_score_adj=500``（失敗只略過）、``umask(022)``；spec 帶
+   ``no_network`` 時接著多裝一個過濾並自己試開（``_cut_network``）；
 3. 查 ABI：沒有 Landlock 或 ABI<3 就失敗；超過 7 當 7；``net_strict`` 而且有 TCP 規則時，每次都讀
    Fast Open／MPTCP 設定，不安全就以 ``net_*`` 拒絕（``check_net_sysctls``）；
 4. **路徑層**：每條規則從 ``/`` 逐段用 ``O_PATH|O_NOFOLLOW`` 開啟（中間段加 ``O_DIRECTORY``），
@@ -344,6 +345,7 @@ def apply_sandbox(
     except BaseException:
         api.close(fs_fd)
         raise
+    # 從這裡起碰不到別人的行程：拿不走已經開好的連線，``no_network`` 也靠這一層（ADR-0396）
     _restrict_and_close(api, fs_fd, "fs")
     if net_fd is not None:
         _restrict_and_close(api, net_fd, "net")
@@ -405,6 +407,42 @@ def _set_process_attributes(api: landlock.LinuxLandlock) -> None:
     os.umask(0o022)
 
 
+def _open(family: int, kind: int) -> None:
+    socket.socket(family, kind).close()
+
+
+def _network_trials() -> dict[str, Callable[[], None]]:
+    return {
+        "ipv4": lambda: _open(socket.AF_INET, socket.SOCK_STREAM),
+        "ipv6": lambda: _open(socket.AF_INET6, socket.SOCK_STREAM),
+        "netlink": lambda: _open(socket.AF_NETLINK, socket.SOCK_RAW),
+        "unix_datagram": lambda: _open(socket.AF_UNIX, socket.SOCK_DGRAM),
+        "unix_connect": lambda: _connect(socket.AF_UNIX, "/"),
+    }
+
+
+def _cut_network(api: landlock.LinuxLandlock) -> None:
+    """``no_network``：多裝一個過濾，再自己逐項試開；裝不上或有一項沒被擋就不執行指令.
+
+    只認 EPERM：主機本來就沒有 IPv6 時也開不了，但那不是這裡擋的，不能當成已經套用。
+    """
+    try:
+        api.install_filter(landlock.no_network_filter(platform.machine()))
+    except OSError as exc:
+        said = errno.errorcode.get(exc.errno or 0, "unknown")
+        raise LaunchError("process_setup", f"no_network filter:{said}") from exc
+    missed = []
+    for name, attempt in _network_trials().items():
+        try:
+            attempt()
+            missed.append(f"{name}:allowed")
+        except OSError as exc:
+            if exc.errno != errno.EPERM:
+                missed.append(f"{name}:{errno.errorcode.get(exc.errno or 0, 'unknown')}")
+    if missed:
+        raise LaunchError("process_setup", " ".join(("no_network", *missed)))
+
+
 def _apply_rlimits(limits: tuple[tuple[str, int], ...]) -> None:
     if not limits:
         return
@@ -463,6 +501,8 @@ def launch(command: Command) -> int:
     launch_spec = spec.parse_spec(_read_spec(command.spec_fd))
     api, abi = _linux_landlock()
     _set_process_attributes(api)
+    if launch_spec.no_network:
+        _cut_network(api)
     if launch_spec.parent_pid and os.getppid() != launch_spec.parent_pid:
         raise LaunchError("process_setup", "parent_gone")  # PDEATHSIG 生效前 spawn 端就結束了
     check_net_sysctls(launch_spec, abi, command.net_fd)

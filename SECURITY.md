@@ -290,7 +290,8 @@ Touka 的權限是以「使用者都互相信任」來設計的：擁有靈魂�
 
 ### 代理人指令隔離的其他已知限制
 
-- **AF_SMC 沒有處理**（ADR-0272）：沒有可靠的唯讀方法判斷主機能不能建立 SMC socket。【推測】SMC 連線退回 TCP 時，核心內部的 socket 可能不經過 Landlock 的埠檢查，因此有機會繞過封鎖埠；Docker 預設的 seccomp 不擋 AF_SMC。對策見 README_QUICKSTART 的隔離說明。
+- **AF_SMC 沒有處理**（ADR-0272）：沒有可靠的唯讀方法判斷主機能不能建立 SMC socket。【推測】SMC 連線退回 TCP 時，核心內部的 socket 可能不經過 Landlock 的埠檢查，因此有機會繞過封鎖埠；Docker 預設的 seccomp 不擋 AF_SMC。對策見 README_QUICKSTART 的隔離說明。要求「完全沒有網路」的執行不受影響：那時 SMC 也開不了（ADR-0396）。
+- **一般指令之間沒有隔開檔案路徑型的 unix socket**（ADR-0396 記下的既有限制）：執行器裡的指令是同一個帳號，一個專案的指令連得到別的專案開的這種 socket；Landlock 要到 ABI 9 才管得到，目前最高用到 7。不要讓專案裡常駐的程式開著不檢查對方的 socket。原生 Linux 沒有執行器、直接用本機 Landlock 時也一樣，而且範圍更大：是主機上同一個帳號連得到的全部這種 socket，不只別的專案；要避免就用有執行器的 Docker 跑法。要求「完全沒有網路」的執行一律連不出去。
 - **Landlock ABI 3～5 沒有隔開信號**（ADR-0272）：核心 6.2～6.11 上，執行器裡的代理人可以讓執行器伺服器停掉。結果會 fail-closed（之後的代理人指令一律要人核准），屬於阻斷服務，不會放寬權限；核心 6.12 以上（ABI 6）沒有這個問題。
 - **proxy 自己的 HOME 與 `/tmp` 不在永不授權的範圍內**（ADR-0272）：admin 或 Debugger 可以把專案根設在工作區外。專案根涵蓋 proxy 的 HOME 或 `/tmp` 時，綁定這個專案、在 Touka 主容器內以檔案隔離執行的代理人指令，讀得到那裡的憑證，例如先前未隔離指令留在 `~` 的。`config/skills` 所有代理人都讀得到，`.mcp.json` 的 env 不要放金鑰。
 
