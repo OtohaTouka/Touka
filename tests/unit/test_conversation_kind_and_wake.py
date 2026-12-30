@@ -177,6 +177,7 @@ async def test_heartbeat_says_which_pulse_and_how_many_are_left(
     [
         ("schedule", "interval", "a schedule (repeating interval)"),
         ("schedule", "daily", "a schedule (daily time)"),
+        ("schedule", "weekly", "a schedule (chosen days of the week)"),
         ("schedule", "once", "a schedule (one-time)"),
         ("schedule", None, "a schedule"),
         ("manual", "daily", "a manual trigger"),
@@ -219,10 +220,11 @@ async def test_a_rerun_explains_itself_only_on_its_first_pulse(
     ("fields", "expected"),
     [
         ({"trigger": "schedule", "schedule_mode": "daily"}, ("schedule", "daily")),
+        ({"trigger": "schedule", "schedule_mode": "weekly"}, ("schedule", "weekly")),
         ({"trigger": "manual"}, ("manual", None)),
         ({}, (None, None)),
         ({"trigger": "retrigger"}, (None, None)),  # 內部值不能從外面進來
-        ({"trigger": "cron", "schedule_mode": "weekly"}, (None, None)),
+        ({"trigger": "cron", "schedule_mode": "fortnightly"}, (None, None)),
     ],
 )
 def test_awaken_accepts_only_known_wake_values(
@@ -233,16 +235,20 @@ def test_awaken_accepts_only_known_wake_values(
     with caplog.at_level(logging.WARNING):
         req = hb.HeartbeatAwakenRequest(token="t", agent_id="DebugAgent", **fields)
     assert (req.trigger, req.schedule_mode) == expected
-    for value in ("cron", "weekly", "retrigger"):  # 看不懂的值只記「看不懂」，不寫原值
+    for value in ("cron", "fortnightly", "retrigger"):  # 看不懂的值只記「看不懂」，不寫原值
         assert value not in caplog.text
     if fields.get("trigger") == "cron":
         assert caplog.records
 
 
 def test_schedule_modes_follow_the_schedule_projection() -> None:
-    """排程種類只有一份來源：ToukaHeartbeat 新增種類時這裡跟著變，不會靜靜當成沒有說明。"""
+    """排程種類只有一份來源：ToukaHeartbeat 新增種類時這裡跟著變，不會靜靜當成沒有說明。
+
+    ``weekly`` 是每日排程有選星期幾時送的，不是另一種 ``mode``。
+    """
     projection = get_args(HeartbeatSchedule.model_fields["mode"].annotation)
-    assert projection == cs.SCHEDULE_MODES
+    assert (*projection, "weekly") == cs.SCHEDULE_MODES
+    assert set(cs.SCHEDULE_MODE_TEXTS) == set(cs.SCHEDULE_MODES)
 
 
 def test_awaken_wake_fields_have_a_length_cap() -> None:

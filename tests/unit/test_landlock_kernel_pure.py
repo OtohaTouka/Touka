@@ -2,7 +2,8 @@
 
 涵蓋 spec 的版本與驗證（SSOT）、ABI 3～7 的權利遮罩、每條路徑規則的授權判定
 （上層公開設定檔遇 ELOOP／符號連結／硬連結略過、系統路徑 ENOTDIR 略過），以及
-套用順序：先路徑層、最後才套共用網路規則集。
+套用順序：先路徑層、最後才套共用網路規則集。「完全沒有網路」（ADR-0396）的過濾逐條算過、
+啟動器裝完自己試開也在這裡；真核心的案例在 ``test_isolation_linux.py``。
 """
 
 from __future__ import annotations
@@ -616,10 +617,12 @@ def test_self_test_skips_the_net_check_when_tcp_is_not_restricted(monkeypatch, c
 # ── 每次啟動都讀網路設定（net_strict）：不安全就不執行指令 ───────────────────────────────
 
 
-def _fake_launch(monkeypatch, *, abi=7, sysctls=None, mark=(), limits=None, **spec_fields):
+def _fake_launch(
+    monkeypatch, *, abi=7, sysctls=None, mark=(), limits=None, api=None, steps=None, **spec_fields
+):
     """用假的 Landlock 跑 ``launch``；回（讀了哪些設定、到了哪些步驟、結果或 LaunchError）。"""
     reads: list[str] = []
-    steps: list[str] = []
+    steps = [] if steps is None else steps
     values = dict(zip(launcher.NET_SYSCTL_PATHS, sysctls or ("0\n", None), strict=True))
     net_fd = spec_fields.pop("_net_fd", None)
     document = json.dumps(_spec(**spec_fields)).encode("utf-8")
@@ -629,7 +632,7 @@ def _fake_launch(monkeypatch, *, abi=7, sysctls=None, mark=(), limits=None, **sp
         return values[path]
 
     monkeypatch.setattr(launcher, "_read_spec", lambda _fd: document)
-    monkeypatch.setattr(launcher, "_linux_landlock", lambda: (FakeLandlock(), abi))
+    monkeypatch.setattr(launcher, "_linux_landlock", lambda: (api or FakeLandlock(), abi))
     monkeypatch.setattr(launcher, "_set_process_attributes", lambda _api: steps.append("attrs"))
     monkeypatch.setattr(launcher, "_read_sysctl", _read)
     monkeypatch.setattr(launcher, "apply_sandbox", lambda *_a: steps.append("sandbox") or [])
@@ -690,16 +693,18 @@ def test_shared_net_ruleset_counts_as_tcp_rules(monkeypatch):
 _OTHER_LIMITS = {"x86_64": (0xC000003E, 302), "aarch64": (0xC00000B7, 261)}
 
 
-def _verdict(machine, *, arch, number, pid=0):
-    """照 BPF 的規則跑一次過濾；回 allow 或 errno."""
-    code = struct.iter_unpack("HBBI", landlock.limits_filter(machine))
-    program, data = list(code), {0: number, 4: arch, 16: pid}
+def _verdict(code, *, arch, number, first=0, second=0):
+    """照 BPF 的規則跑一次過濾（``first``、``second`` 是呼叫的頭兩個參數）；回 allow 或 errno."""
+    program = list(struct.iter_unpack("HBBI", code))
+    data = {0: number, 4: arch, 16: first, 24: second}
     at = loaded = 0
     while True:
         what, jump_true, jump_false, value = program[at]
         at += 1
         if what == 0x20:  # 讀一個欄位
             loaded = data[value]
+        elif what == 0x54:  # 只留幾個位元
+            loaded &= value
         elif what == 0x06:  # 結果
             return "allow" if value == 0x7FFF0000 else value - 0x50000
         else:
@@ -711,17 +716,195 @@ def _verdict(machine, *, arch, number, pid=0):
 def test_only_its_own_limits_can_be_changed(machine):
     """同一個帳號的行程本來改得到別人的上限：能殺別人的指令、弄壞執行器、改掉標記（ADR-0363）."""
     arch, prlimit = _OTHER_LIMITS[machine]
-    assert _verdict(machine, arch=arch, number=prlimit, pid=0) == "allow"
+    code = landlock.limits_filter(machine)
+    assert _verdict(code, arch=arch, number=prlimit, first=0) == "allow"
     for pid in (1, 4321):
-        assert _verdict(machine, arch=arch, number=prlimit, pid=pid) == errno.EPERM
-    assert _verdict(machine, arch=arch, number=prlimit + 1, pid=1) == "allow"
-    assert _verdict(machine, arch=0x40000003, number=1) == errno.EPERM  # 32 位元的進入點
-    assert _verdict(machine, arch=arch, number=0x40000000 + 302) == errno.EPERM  # x32
+        assert _verdict(code, arch=arch, number=prlimit, first=pid) == errno.EPERM
+    assert _verdict(code, arch=arch, number=prlimit + 1, first=1) == "allow"
+    assert _verdict(code, arch=0x40000003, number=1) == errno.EPERM  # 32 位元的進入點
+    assert _verdict(code, arch=arch, number=0x40000000 + 302) == errno.EPERM  # x32
 
 
 def test_an_unknown_machine_is_refused():
-    with pytest.raises(OSError):
-        landlock.limits_filter("riscv64")
+    for build in (landlock.limits_filter, landlock.no_network_filter):
+        with pytest.raises(OSError):
+            build("riscv64")
+
+
+# ── 完全沒有網路（ADR-0396）：第二個過濾 ─────────────────────────────────────────────
+
+# socket、connect、socketpair、add_key；request_key 與 keyctl 接在 add_key 後面
+_NETWORK = {"x86_64": (41, 42, 53, 248), "aarch64": (198, 203, 199, 217)}
+_IO_URING = (425, 426, 427)  # io_uring_setup、enter、register，兩種機器相同
+_CLOEXEC, _NONBLOCK = 0o2000000, 0o4000
+# 不是 unix 的一個都不准：沒指定、INET、INET6、NETLINK、PACKET、RDS、ALG、VSOCK、KCM、SMC、XDP、
+# 還沒有的
+_OTHER_FAMILIES = (0, 2, 10, 16, 17, 21, 38, 40, 41, 43, 44, 45, 99)
+
+
+@pytest.mark.parametrize("machine", _OTHER_LIMITS)
+def test_every_command_still_gets_the_same_first_filter(machine):
+    """沒有網路是另外多裝一個：原本那個（ADR-0363）一個位元組都不變."""
+    arch, prlimit = _OTHER_LIMITS[machine]
+    program = (
+        (0x20, 0, 0, 4), (0x15, 0, 5, arch), (0x20, 0, 0, 0), (0x35, 3, 0, 0x40000000),
+        (0x15, 0, 3, prlimit), (0x20, 0, 0, 16), (0x15, 1, 0, 0),
+        (0x06, 0, 0, 0x50001), (0x06, 0, 0, 0x7FFF0000),
+    )  # fmt: skip
+    assert landlock.limits_filter(machine) == b"".join(struct.pack("HBBI", *x) for x in program)
+
+
+@pytest.mark.parametrize("machine", _NETWORK)
+def test_no_network_only_opens_unix_stream_and_seqpacket(machine):
+    code, arch = landlock.no_network_filter(machine), _OTHER_LIMITS[machine][0]
+    socket_call, _connect, pair, _keys = _NETWORK[machine]
+    for number in (socket_call, pair):
+        for extra in (0, _CLOEXEC, _NONBLOCK, _CLOEXEC | _NONBLOCK):
+            seen = {
+                kind: _verdict(code, arch=arch, number=number, first=1, second=kind | extra)
+                for kind in range(16)
+            }
+            # 1 是 STREAM、5 是 SEQPACKET；DGRAM（2）與 RAW（3，核心會改成 DGRAM）都不准
+            assert [kind for kind, verdict in seen.items() if verdict == "allow"] == [1, 5]
+            assert set(seen.values()) == {"allow", errno.EPERM}
+
+
+@pytest.mark.parametrize("machine", _NETWORK)
+def test_no_network_opens_no_other_family(machine):
+    code, arch = landlock.no_network_filter(machine), _OTHER_LIMITS[machine][0]
+    socket_call, _connect, pair, _keys = _NETWORK[machine]
+    for number in (socket_call, pair):
+        for family in _OTHER_FAMILIES:
+            for kind in (1, 2, 3, 5):
+                verdict = _verdict(code, arch=arch, number=number, first=family, second=kind)
+                assert verdict == errno.EPERM, (number, family, kind)
+
+
+@pytest.mark.parametrize("machine", _NETWORK)
+def test_no_network_refuses_connect_keys_and_io_uring(machine):
+    code, arch = landlock.no_network_filter(machine), _OTHER_LIMITS[machine][0]
+    socket_call, connect, pair, keys = _NETWORK[machine]
+    refused = {connect, keys, keys + 1, keys + 2, *_IO_URING}
+    for number in refused:  # 參數是什麼都一樣
+        for first, second in ((0, 0), (1, 1), (3, 5)):
+            verdict = _verdict(code, arch=arch, number=number, first=first, second=second)
+            assert verdict == errno.EPERM, number
+    around = {step + number for number in refused for step in (-1, 1)} | {0, 1, 2, 3, 1000}
+    for number in around - refused - {socket_call, pair}:  # 前後的號碼不受影響
+        assert _verdict(code, arch=arch, number=number, first=2, second=2) == "allow", number
+
+
+@pytest.mark.parametrize("machine", _NETWORK)
+def test_no_network_refuses_other_numbering_by_itself(machine):
+    """別種架構、x32 的號碼：這個過濾自己也查，不靠第一個."""
+    code, arch = landlock.no_network_filter(machine), _OTHER_LIMITS[machine][0]
+    foreign = [other for name, (other, _) in _OTHER_LIMITS.items() if name != machine]
+    for other in (*foreign, 0x40000003, 0):
+        assert _verdict(code, arch=other, number=1) == errno.EPERM
+    for number in (0x40000000, 0x40000000 + 41, 0x40000000 + 1, 0xFFFFFFFF):
+        assert _verdict(code, arch=arch, number=number, first=1, second=1) == errno.EPERM
+
+
+# ── 完全沒有網路：啟動器裝完自己試開，一項不對就不執行 ─────────────────────────────────
+
+
+class _TrySockets:
+    """``launcher.socket`` 的替身：每一項照 ``results`` 給的結果（沒寫的是 EPERM），記進 steps."""
+
+    AF_UNIX, AF_INET, AF_INET6, AF_NETLINK = 1, 2, 10, 16
+    SOCK_STREAM, SOCK_DGRAM, SOCK_RAW = 1, 2, 3
+    NAMES = {(2, 1): "ipv4", (10, 1): "ipv6", (16, 3): "netlink", (1, 2): "unix_datagram"}
+
+    def __init__(self, steps, results):
+        self.steps, self.results = steps, results
+
+    def _attempt(self, name):
+        self.steps.append(name)
+        code = self.results.get(name, errno.EPERM)
+        if code is not None:
+            raise OSError(code, "x")
+
+    def socket(self, family, kind, _proto=0):
+        if (family, kind) != (self.AF_UNIX, self.SOCK_STREAM):
+            self._attempt(self.NAMES[family, kind])
+        return self
+
+    def connect(self, address):
+        assert address == "/"
+        self._attempt("unix_connect")
+
+    def settimeout(self, _seconds):
+        return None
+
+    def close(self):
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return None
+
+
+_TRIALS = ["ipv4", "ipv6", "netlink", "unix_datagram", "unix_connect"]
+
+
+def _no_network_launch(monkeypatch, *, install=None, results=None, **fields):
+    """帶 ``no_network`` 跑一次；回（裝了哪些過濾、到了哪些步驟、結果或 LaunchError）."""
+    steps: list[str] = []
+    installed: list[bytes] = []
+
+    def _install(program):
+        steps.append("filter")
+        if install is not None:
+            raise install
+        installed.append(program)
+
+    monkeypatch.setattr(launcher.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(launcher, "socket", _TrySockets(steps, results or {}))
+    api = SimpleNamespace(install_filter=_install)
+    _reads, _steps, outcome = _fake_launch(
+        monkeypatch, api=api, steps=steps, **{"no_network": True, **fields}
+    )
+    return installed, steps, outcome
+
+
+def test_no_network_is_cut_and_tried_before_anything_else(monkeypatch):
+    installed, steps, outcome = _no_network_launch(monkeypatch)
+    assert outcome == 0
+    assert installed == [landlock.no_network_filter("x86_64")]
+    assert steps == ["attrs", "filter", *_TRIALS, "sandbox", "exec"]
+
+
+def test_other_commands_get_no_extra_filter(monkeypatch):
+    installed, steps, outcome = _no_network_launch(monkeypatch, no_network=False)
+    assert (installed, steps, outcome) == ([], ["attrs", "sandbox", "exec"], 0)
+
+
+def test_a_filter_that_does_not_go_in_stops_the_command(monkeypatch):
+    refused = OSError(errno.EINVAL, "x")
+    _installed, steps, outcome = _no_network_launch(monkeypatch, install=refused)
+    assert isinstance(outcome, launcher.LaunchError)
+    assert (outcome.code, outcome.detail) == ("process_setup", "no_network filter:EINVAL")
+    assert steps == ["attrs", "filter"]
+
+
+# None＝開得了；EAFNOSUPPORT 是主機本來就沒有，不能當成這裡擋的
+@pytest.mark.parametrize("code", [None, errno.EAFNOSUPPORT, errno.EACCES])
+@pytest.mark.parametrize("trial", _TRIALS)
+def test_anything_but_our_own_refusal_stops_the_command(monkeypatch, trial, code):
+    _installed, steps, outcome = _no_network_launch(monkeypatch, results={trial: code})
+    said = errno.errorcode[code] if code else "allowed"
+    assert isinstance(outcome, launcher.LaunchError)
+    assert (outcome.code, outcome.detail) == ("process_setup", f"no_network {trial}:{said}")
+    assert steps == ["attrs", "filter", *_TRIALS]  # 五項都試完才說，沒套規則、沒 exec
+
+
+def test_every_trial_that_failed_is_named(monkeypatch):
+    results = {"ipv6": errno.EAFNOSUPPORT, "unix_connect": errno.ECONNREFUSED}
+    _installed, _steps, outcome = _no_network_launch(monkeypatch, results=results)
+    names = [f"{trial}:{errno.errorcode[code]}" for trial, code in results.items()]
+    assert outcome.detail == " ".join(("no_network", *names))
 
 
 def test_the_filter_goes_in_right_after_no_new_privs(monkeypatch):

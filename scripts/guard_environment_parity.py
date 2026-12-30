@@ -4,13 +4,13 @@
 單一 ``uv.lock`` 世界的「開發 ↔ 部署」一致性不變量（fail-closed、**純讀檔、無網路、秒級**）：
 
 1. **鎖檔新鮮度**：每個 workspace 成員 ``pyproject.toml`` 的 ``[project].dependencies``
-   （與 root ``[dependency-groups].dev``）必須與 ``uv.lock`` 內記錄的
+   （與 root、每個成員 ``[dependency-groups]`` 的每個群組）必須與 ``uv.lock`` 內記錄的
    ``requires-dist``／``requires-dev`` **逐項一致（名稱＋規格）**——離線、決定性地擋掉
    「改了 pyproject 卻忘了 ``uv lock``」。（Docker build 的 ``uv sync --locked`` 亦會擋，
    此處把防線前移到 ``guard_all``；取代 ADR-0071 的 ``# lock-input-sha256:`` 戳記制。）
 2. **Python 版本一致**：``.python-version`` / root＋成員 pyproject ``requires-python``
    / 各 ``FROM python:`` Dockerfile / ``ruff target-version`` 全部對齊同一個 minor。
-3. **釘版政策**：pyproject 依賴（含 dev group）不得含 ``>=``（只允許 ``~=`` / ``==``）。
+3. **釘版政策**：pyproject 依賴（含每個依賴群組）不得含 ``>=``（只允許 ``~=`` / ``==``）。
 
 Checks 1–3 為檔案級、確定性、無 venv 依賴（``guard_all.py`` 即跑這三項，跨機一致）。
 
@@ -74,10 +74,10 @@ def pyproject_req_pairs(doc: dict) -> set[tuple[str, str]]:
     return {parse_req(r) for r in deps}
 
 
-def pyproject_dev_pairs(doc: dict) -> set[tuple[str, str]]:
-    """Root pyproject dict → ``[dependency-groups].dev`` 的 ``(名, 規格)`` 集合。"""
-    deps = doc.get("dependency-groups", {}).get("dev", []) or []
-    return {parse_req(r) for r in deps}
+def pyproject_group_pairs(doc: dict) -> dict[str, set[tuple[str, str]]]:
+    """``[dependency-groups]`` 的每個群組 → ``(名, 規格)`` 集合。"""
+    groups = doc.get("dependency-groups", {}) or {}
+    return {name: {parse_req(r) for r in reqs} for name, reqs in groups.items()}
 
 
 def _entry_pairs(entries: list[dict]) -> set[tuple[str, str]]:
@@ -88,22 +88,27 @@ def _entry_pairs(entries: list[dict]) -> set[tuple[str, str]]:
     }
 
 
-def lock_member_pairs(lock: dict, member: str) -> set[tuple[str, str]] | None:
-    """Return one virtual or installable-editable workspace member's requirements."""
+def _lock_member(lock: dict, member: str) -> dict | None:
+    """The metadata of one virtual or installable-editable workspace member."""
     for pkg in lock.get("package", []) or []:
         source = pkg.get("source") or {}
         if pkg.get("name") == member and ("virtual" in source or "editable" in source):
-            return _entry_pairs((pkg.get("metadata") or {}).get("requires-dist", []) or [])
+            return pkg.get("metadata") or {}
     return None
 
 
-def lock_root_dev_pairs(lock: dict) -> set[tuple[str, str]] | None:
-    """uv.lock dict → root 成員記錄的 requires-dev(dev group) 集合（找不到回 None）。"""
-    for pkg in lock.get("package", []) or []:
-        if pkg.get("name") == _ROOT_MEMBER and "virtual" in (pkg.get("source") or {}):
-            meta = pkg.get("metadata") or {}
-            return _entry_pairs((meta.get("requires-dev") or {}).get("dev", []) or [])
-    return None
+def lock_member_pairs(lock: dict, member: str) -> set[tuple[str, str]] | None:
+    """Return one workspace member's requirements."""
+    meta = _lock_member(lock, member)
+    return None if meta is None else _entry_pairs(meta.get("requires-dist", []) or [])
+
+
+def lock_group_pairs(lock: dict, member: str) -> dict[str, set[tuple[str, str]]] | None:
+    """uv.lock 記錄的那個成員每個依賴群組（requires-dev）；找不到成員回 None。"""
+    meta = _lock_member(lock, member)
+    if meta is None:
+        return None
+    return {name: _entry_pairs(reqs) for name, reqs in (meta.get("requires-dev") or {}).items()}
 
 
 def diff_pairs(declared: set[tuple[str, str]], locked: set[tuple[str, str]]) -> list[str]:
@@ -114,6 +119,17 @@ def diff_pairs(declared: set[tuple[str, str]], locked: set[tuple[str, str]]) -> 
     for name, spec in sorted(locked - declared):
         out.append(f"uv.lock 記錄 {name}{spec}，但 pyproject 已無此宣告")
     return out
+
+
+def diff_groups(
+    declared: dict[str, set[tuple[str, str]]], locked: dict[str, set[tuple[str, str]]]
+) -> list[str]:
+    """逐個依賴群組比對；只在一邊的群組當成另一邊是空的。"""
+    return [
+        f"群組 {name}：{msg}"
+        for name in sorted(declared.keys() | locked.keys())
+        for msg in diff_pairs(declared.get(name, set()), locked.get(name, set()))
+    ]
 
 
 # ── Check 2：Python 版本一致（純函式）──────────────────────────
@@ -187,6 +203,14 @@ def py_from_ruff(text: str) -> str | None:
 def scan_ge_reqs(reqs: list[str]) -> list[str]:
     """回傳依賴字串清單中使用 ``>=`` 者（依賴主權：只允許 ``~=`` / ``==``）。"""
     return [r for r in reqs if ">=" in r]
+
+
+def _group_pin_errors(place: str, doc: dict) -> list[str]:
+    return [
+        f"[PIN] {place} 群組 {name} 禁用 '>='（請用 '~='）： {line}"
+        for name, reqs in (doc.get("dependency-groups", {}) or {}).items()
+        for line in scan_ge_reqs(reqs)
+    ]
 
 
 def _read(path: Path) -> str:
@@ -301,15 +325,18 @@ def run_all() -> list[str]:
             if locked is None:
                 errors.append(f"[LOCK] uv.lock 找不到 workspace 成員 '{member}' → 跑 `uv lock`")
                 continue
-            for msg in diff_pairs(pyproject_req_pairs(doc), locked):
+            for msg in [
+                *diff_pairs(pyproject_req_pairs(doc), locked),
+                *diff_groups(pyproject_group_pairs(doc), lock_group_pairs(lock, member) or {}),
+            ]:
                 errors.append(f"[LOCK] {sp}：{msg} → 跑 `uv lock`")
         if root_doc is not None:
-            locked_dev = lock_root_dev_pairs(lock)
-            if locked_dev is None:
+            locked_groups = lock_group_pairs(lock, _ROOT_MEMBER)
+            if locked_groups is None:
                 errors.append(f"[LOCK] uv.lock 找不到 root 成員 '{_ROOT_MEMBER}' → 跑 `uv lock`")
             else:
-                for msg in diff_pairs(pyproject_dev_pairs(root_doc), locked_dev):
-                    errors.append(f"[LOCK] root dev group：{msg} → 跑 `uv lock`")
+                for msg in diff_groups(pyproject_group_pairs(root_doc), locked_groups):
+                    errors.append(f"[LOCK] root {msg} → 跑 `uv lock`")
 
     # Check 2：Python 版本一致（以 .python-version 為基準）
     versions: dict[str, str] = {}
@@ -350,10 +377,9 @@ def run_all() -> list[str]:
         deps = doc.get("project", {}).get("dependencies", []) or []
         for line in scan_ge_reqs(deps):
             errors.append(f"[PIN] {sp}/pyproject.toml 禁用 '>='（請用 '~='）： {line}")
+        errors += _group_pin_errors(sp, doc)
     if root_doc is not None:
-        dev_deps = root_doc.get("dependency-groups", {}).get("dev", []) or []
-        for line in scan_ge_reqs(dev_deps):
-            errors.append(f"[PIN] root dev group 禁用 '>='（請用 '~='）： {line}")
+        errors += _group_pin_errors("root", root_doc)
 
     return errors
 

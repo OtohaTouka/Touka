@@ -21,7 +21,7 @@
 | 心跳跑到一半有沒有人說話、下一步要不要停（ADR-0393） | `ToukaProxy/src/services/parent_turn.py` 的 `person_waiting()`、`should_stop()`；ctx 的鍵 `YIELDS_TO_PERSON`（只有 `routers/heartbeat._run_pulse` 寫）、`CUT_FOR_PERSON` 與 `CUT_BEFORE`（重跑的那一次不再看社群）；「這段對話有沒有人說過話」是 `stream_buffer_service.spoken_since()`；工具沒開始的原因碼 `PERSON_FIRST_REASON`（`services/hooks/tool_hooks.py`） | `handlers/react_core.py`（五處）、`services/tool_executor.py`、`routers/heartbeat.py` |
 | 馬上會送出來的那一則（排隊的下一句、剛存好的那句）還沒送達，先等它（ADR-0393） | `ToukaProxy/src/services/chat_trim_wait.py` 的 `expect_next()`、`next_came()`（上限和收尾保存同一個 `CLOSING_SAVE_WAIT_SECONDS`） | 只有 `StreamBufferService._complete` 與 `routers/heartbeat.py` 的 `save_pulse` 登記（測試釘住）；`pending_request` 放行；`home_handover.conversation_busy` 經 `is_waiting` 看 |
 | 這次請求是不是群聊（模型名 `ToukaGroup` 不分大小寫，ADR-0323） | `ToukaProxy/src/utils/mcp_request_identity.py` `is_group_model`（`GROUP_MODEL`） | `SoulLayer`、`ToolLayer`、`SkillLayer`、`services/dispatcher.py` 群聊路由、`user_scoped_mcp_allowed`、`utils/local_bridge_gate.py` |
-| 對話種類、心跳第幾個脈衝與被誰叫醒（觸發與排程種類只認固定值，ADR-0322 PR 3） | `services/continuity_service.py` `KIND_*`、`HeartbeatWake`、`HEARTBEAT_TRIGGERS`、`SCHEDULE_MODES`、`RETRIGGER` | `routers/heartbeat.py` 的 `/awaken`、`/retrigger`、背景迴圈與補充句 |
+| 對話種類、心跳第幾個脈衝與被誰叫醒（觸發與排程種類只認固定值，ADR-0322 PR 3；選了星期幾的每日排程是 `weekly`，ToukaHeartbeat 送的時候才算，不是排程的模式） | `services/continuity_service.py` `KIND_*`、`HeartbeatWake`、`HEARTBEAT_TRIGGERS`、`SCHEDULE_MODES`、`RETRIGGER` | `routers/heartbeat.py` 的 `/awaken`、`/retrigger`、背景迴圈與補充句 |
 | SNS 訊息開頭的發言者行（名稱中和、代號、附件數） | `utils/sns_sender.py` `sns_message_content`、`SENDER_NAME_MAX` | `services/sns_gateway.py`、`adapters/discord_bot.py`、`adapters/telegram_bot.py` |
 | 誰核准的說明、審查員理由的上限、停止時多久看一次待審的卡 | `services/approval_flow.py` `APPROVED_BY_PERSON_NOTE`、`APPROVED_BY_REVIEWER_NOTE`、`MAX_REVIEW_REASON_CHARS`、`APPROVAL_STOP_CHECK_SECONDS` | `tool_executor` 的核准路徑、`approval_denied_error` |
 | 子代理的名額：一段對話同時幾個、全系統幾個、沒人在場的最多排多久、多久看一次該不該停（ADR-0391） | `services/subagent_slots.py`（`MAX_SUBAGENTS_PER_CONVERSATION`、`MAX_SUBAGENTS_IN_SYSTEM`、`UNATTENDED_QUEUE_SECONDS`、`STOP_CHECK_SECONDS`；`subagent_slots.hold`） | `subagent_tools._run_subagent`（三條派工路都經過）、`_cancel_when_parent_stops`、`mission_tools`（等結果時多久看一次插話）、`tools/builtin/schemas.py`（給靈魂的說明） |
@@ -189,6 +189,7 @@
 |---|---|---|
 | 隔離層級的值與正規化（缺值、看不懂當 `none`）、要隔離的工具、已接上 runner 的動作、要隔離卻沒接 runner 的工具（審批卡依工具標「未隔離」）、feature 對照、Touka 目錄底下不能授權的頂層名稱（和 `git ls-files`、`.gitignore` 雙向同步） | `ToukaProxy/src/utils/isolation_policy.py`（`ISOLATION_REQUIRED_TOOLS`、`ISOLATION_WIRED_ACTIONS`、`ISOLATION_UNWIRED_TOOLS`、`RUNNER_NOT_WIRED`、`normalize_isolation`、`landlock_features`、`TOUKA_TOPLEVEL_PROTECTED`） | `models/safety.py`、`permission_service`、`approval_flow`、`tools/terminal.py`、`services/isolation/*`、`utils/touka_dirs.py` |
 | Landlock ABI 門檻（`MIN_ABI` 3、`MIN_NET_ABI` 4、`VERIFIED_ABI_MAX` 7、`effective_abi`） | `ToukaProxy/src/sandbox_kernel/landlock.py`（`isolation_policy` 以 `EXECUTOR_LAYER_MIN_ABI`、`LANDLOCK_LAYER_MIN_ABI` 別名匯入，不另存） | 啟動器、`isolation_policy`、`status` |
+| 一次執行「完全沒有網路」（ADR-0396） | 擋什麼：`sandbox_kernel/landlock.py` `no_network_filter`；套用與試開：`launcher.py` `_cut_network`；要求的入口只有 `services/isolation/agent_command.py` `prepare_command(no_network=True)`（`ExecRequest.no_network`） | 兩種 runner；`DirectRunner` 一律拒絕。目前產品裡沒有人要求（`tests/unit/test_no_network_security.py` 逐處核對） |
 | 啟動器 spec 的版本、欄位（含 `parent_pid`）、上限、九個公開設定檔名、失敗標記與代碼、自測的網路設定代碼（也是卡片原因）、kernel 雜湊、自測輸出解析 | `ToukaProxy/src/sandbox_kernel/spec.py`（`SPEC_VERSION`、`parse_spec`、`PUBLIC_CONFIG_NAMES`、`FAILURE_CODES`、`NET_SYSCTL_CODES`、`kernel_digest`、`parse_selftest_output`） | `launcher.py`、`services/isolation/{profiles,runners,status}` |
 | 唯一能 exec 的地方（只用標準函式庫、`python -I -S`） | `ToukaProxy/src/sandbox_kernel/launcher.py`；容器內只從 `TOUKA_SANDBOX_KERNEL_DIR`（映像 `/opt/touka-sandbox`）載入 | `LandlockRunner`、`IsolationMonitor` 自測；`tests/lint/test_security_kernel_ratchet.py` 執法 |
 | 層級判定（`local_landlock` 與 `level`、時序、重探） | `services/isolation/status.py` `isolation_monitor`（`IsolationMonitor`：`snapshot`、`ensure_ready`、`level_for`、`fallback_for`、`report_failure`；`CHECK_FAILED` 只在這裡定義） | `policy`、`runners`、`agent_command`、`approval_flow`、`auto_reviewer`、`permission_service` |
@@ -491,6 +492,7 @@
 | Manual 下不跳卡的內部記帳（ADR-0354） | `models/safety.py` `MANUAL_NO_CARD_ACTIONS`、`_manual_own_task_list`；參數判斷 `utils/task_list_bookkeeping.own_task_list_bookkeeping`（和 `MissionManager._resolve_target_agent_id` 一致，測試釘住） | `tool_executor._own_task_list`（environment 的 `own_task_list`、`attended_turn`） |
 | 審查員核准的可信欄位 | `tools/execution_context.py` 的 `_approved_by`＝`APPROVED_BY_AUTO_REVIEWER` | ToolExecutor → terminal（只滿足 `REVIEW`） |
 | 心跳 `security_level` → 模式 | `routers/heartbeat._SECURITY_LEVEL_TO_AUTH` | `/awaken`、`/retrigger`；前端 `heartbeat_mode.ts` 只做顯示對照 |
+| 排程到點時是不是在家對話跑 | `routers/heartbeat._wants_home` | `/awaken`；前端 `heartbeat_mode.ts` 的 `wakesAtHome()` 只做顯示對照 |
 | IDE「由人核准」標記格式 | Proxy `utils/ide_human_approval.py`（產生）＋ `ToukaIDE/src/mcp/humanApproval.ts`（驗證），兩邊共用測試向量 | `call_ide_tool`、IDE MCP server |
 
 ## 模型溝通層第 3b 段（2026-10-13，ADR-0248）
@@ -558,6 +560,7 @@
 | 責任 | 唯一來源 | 消費／驗證 |
 | --- | --- | --- |
 | HB排程／持久模型 | `ToukaHeartbeat/models.py` | HB驗證；sync_heartbeat_models生成Proxy投影；OpenAPI→Chat |
+| 排程的星期幾（0＝週一，空的＝每天） | `ToukaHeartbeat/models.py` 的 `HeartbeatSchedule.weekdays` | `schedule_service._plan_schedule`；`/status` 的 `knows_weekdays` 從模型推出，bridge 的 `_require_weekdays` 看它；前端 `WeekdayPicker.tsx`、`ScheduleForm.tsx` |
 | 設定原bytes／原子提交 | `ToukaHeartbeat/storage_service.py` | owned fault injection／舊原件保留 |
 | revision／jobs協調 | `ToukaHeartbeat/schedule_service.py` | 同一transaction lock、precise job snapshot／補償 |
 | token解析 | `ToukaHeartbeat/token_provider.py` | 管理／trigger／client共用；不宣稱遠端ready |

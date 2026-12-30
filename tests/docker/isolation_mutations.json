@@ -498,5 +498,124 @@
     "old": "        code = _code_env(name) and not (",
     "new": "        code = False and not (",
     "tests": ["tests/unit/test_mcp_origin_classification_security.py::test_package_env_directory_is_code"]
+  },
+  {
+    "id": "no_network_any_family",
+    "file": "ToukaProxy/src/sandbox_kernel/landlock.py",
+    "old": "(_IF_EQUAL, 0, 4, _FAMILY_UNIX)",
+    "new": "(_IF_EQUAL, 0, 0, _FAMILY_UNIX)",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_no_network_opens_no_other_family", "tests/integration/test_isolation_linux.py::test_without_network_only_two_kinds_of_unix_socket_open", "tests/integration/test_isolation_linux.py::test_nothing_reaches_a_receiver_without_network"]
+  },
+  {
+    "id": "no_network_any_type",
+    "file": "ToukaProxy/src/sandbox_kernel/landlock.py",
+    "old": "(_IF_EQUAL, 1, 0, _TYPE_SEQPACKET)",
+    "new": "(_IF_EQUAL, 1, 1, _TYPE_SEQPACKET)",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_no_network_only_opens_unix_stream_and_seqpacket", "tests/integration/test_isolation_linux.py::test_without_network_only_two_kinds_of_unix_socket_open", "tests/integration/test_isolation_linux.py::test_without_network_nobody_elses_unix_socket_can_be_reached"]
+  },
+  {
+    "id": "no_network_connect_allowed",
+    "file": "ToukaProxy/src/sandbox_kernel/landlock.py",
+    "old": "(_IF_EQUAL, 12, 0, connect)",
+    "new": "(_IF_EQUAL, 0, 0, connect)",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_no_network_refuses_connect_keys_and_io_uring", "tests/integration/test_isolation_linux.py::test_without_network_nobody_elses_unix_socket_can_be_reached"]
+  },
+  {
+    "id": "no_network_keys_allowed",
+    "file": "ToukaProxy/src/sandbox_kernel/landlock.py",
+    "old": "_KEY_CALLS = 3",
+    "new": "_KEY_CALLS = 0",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_no_network_refuses_connect_keys_and_io_uring", "tests/integration/test_isolation_linux.py::test_without_network_kernel_keys_and_io_uring_are_refused"]
+  },
+  {
+    "id": "no_network_io_uring_allowed",
+    "file": "ToukaProxy/src/sandbox_kernel/landlock.py",
+    "old": "_IO_URING_FIRST, _IO_URING_END = 425, 428",
+    "new": "_IO_URING_FIRST, _IO_URING_END = 425, 425",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_no_network_refuses_connect_keys_and_io_uring", "tests/integration/test_isolation_linux.py::test_without_network_kernel_keys_and_io_uring_are_refused"]
+  },
+  {
+    "id": "no_network_other_numbering_allowed",
+    "file": "ToukaProxy/src/sandbox_kernel/landlock.py",
+    "old": "(_IF_EQUAL, 0, 15, arch)",
+    "new": "(_IF_EQUAL, 0, 0, arch)",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_no_network_refuses_other_numbering_by_itself"]
+  },
+  {
+    "id": "no_network_filter_not_installed",
+    "file": "ToukaProxy/src/sandbox_kernel/launcher.py",
+    "old": "        _cut_network(api)\n",
+    "new": "        pass\n",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_no_network_is_cut_and_tried_before_anything_else", "tests/integration/test_isolation_linux.py::test_without_network_only_two_kinds_of_unix_socket_open", "tests/integration/test_isolation_linux.py::test_nothing_reaches_a_receiver_without_network"]
+  },
+  {
+    "id": "no_network_not_tried",
+    "file": "ToukaProxy/src/sandbox_kernel/launcher.py",
+    "old": "    for name, attempt in _network_trials().items():",
+    "new": "    for name, attempt in ():",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_anything_but_our_own_refusal_stops_the_command"]
+  },
+  {
+    "id": "no_network_any_error_counts",
+    "file": "ToukaProxy/src/sandbox_kernel/launcher.py",
+    "old": "            if exc.errno != errno.EPERM:",
+    "new": "            if False:",
+    "tests": ["tests/unit/test_landlock_kernel_pure.py::test_anything_but_our_own_refusal_stops_the_command"]
+  },
+  {
+    "id": "no_network_spec_value_ignored",
+    "file": "ToukaProxy/src/sandbox_kernel/spec.py",
+    "old": "no_network=_flag(document, \"no_network\", False),",
+    "new": "no_network=False,",
+    "tests": ["tests/unit/test_no_network_security.py::test_no_network_is_off_unless_the_spec_says_so", "tests/integration/test_isolation_linux.py::test_nothing_reaches_a_receiver_without_network"]
+  },
+  {
+    "id": "no_network_left_out_of_the_spec",
+    "file": "ToukaProxy/src/services/isolation/runners.py",
+    "old": "        fields[\"no_network\"] = True",
+    "new": "        pass",
+    "tests": ["tests/unit/test_no_network_security.py::test_both_runners_pass_no_network_on_and_nothing_else_changes"]
+  },
+  {
+    "id": "no_network_not_passed_by_landlock",
+    "file": "ToukaProxy/src/services/isolation/runners.py",
+    "old": "exec_env=request.exec_env, no_network=request.no_network\n",
+    "new": "exec_env=request.exec_env\n",
+    "tests": ["tests/unit/test_no_network_security.py::test_both_runners_pass_no_network_on_and_nothing_else_changes"]
+  },
+  {
+    "id": "no_network_not_passed_by_executor",
+    "file": "ToukaProxy/src/services/isolation/runners.py",
+    "old": "                no_network=request.no_network,\n",
+    "new": "",
+    "tests": ["tests/unit/test_no_network_security.py::test_both_runners_pass_no_network_on_and_nothing_else_changes"]
+  },
+  {
+    "id": "no_network_runs_unisolated",
+    "file": "ToukaProxy/src/services/isolation/runners.py",
+    "old": "        if request.no_network:",
+    "new": "        if False:",
+    "tests": ["tests/unit/test_no_network_security.py::test_running_without_isolation_refuses_no_network", "tests/unit/test_no_network_security.py::test_a_person_allowing_unisolated_does_not_allow_no_network"]
+  },
+  {
+    "id": "open_connection_can_be_taken",
+    "file": "ToukaProxy/src/sandbox_kernel/launcher.py",
+    "old": "    _restrict_and_close(api, fs_fd, \"fs\")",
+    "new": "    api.close(fs_fd)",
+    "tests": ["tests/integration/test_isolation_linux.py::test_an_open_connection_cannot_be_taken_from_another_process"]
+  },
+  {
+    "id": "no_network_any_value_accepted",
+    "file": "ToukaProxy/src/services/isolation/runners.py",
+    "old": "        if not isinstance(self.no_network, bool):",
+    "new": "        if False:",
+    "tests": ["tests/unit/test_no_network_security.py::test_asking_with_anything_but_a_plain_yes_or_no_runs_nothing", "tests/unit/test_no_network_security.py::test_prepare_command_does_not_read_a_wrong_value_as_no"]
+  },
+  {
+    "id": "no_network_dropped_by_prepare_command",
+    "file": "ToukaProxy/src/services/isolation/agent_command.py",
+    "old": "        no_network=no_network,\n",
+    "new": "",
+    "tests": ["tests/unit/test_no_network_security.py::test_prepare_command_carries_no_network_to_the_launcher"]
   }
 ]

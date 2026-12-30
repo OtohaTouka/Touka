@@ -9,6 +9,7 @@ POST 帶 ``?method=tools/call`` 時只斷那一種請求（測「斷在工具呼
 """
 
 import json
+import socket
 import sys
 import threading
 import time
@@ -191,10 +192,17 @@ def start_in_background(port: int) -> None:
         )
     )
     switch.uvicorn_server = uvicorn_server
-    thread = threading.Thread(target=uvicorn_server.run, daemon=True)
+    run_in_background(uvicorn_server, "Fake MCP server")
+
+
+def run_in_background(
+    uvicorn_server: uvicorn.Server, name: str, sockets: list[socket.socket] | None = None
+) -> None:
+    """在 daemon 執行緒跑一個伺服器，等到它起來才回來；起不來就整個結束。"""
+    thread = threading.Thread(target=uvicorn_server.run, args=(sockets,), daemon=True)
     thread.start()
     deadline = time.monotonic() + STARTUP_TIMEOUT_S
     while not uvicorn_server.started:
         if not thread.is_alive() or time.monotonic() > deadline:
-            sys.exit("Fake MCP server did not start")
+            sys.exit(f"{name} did not start")
         time.sleep(STARTUP_POLL_S)

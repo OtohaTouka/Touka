@@ -552,6 +552,28 @@ def test_notice_says_where_each_image_keeps_those_licenses() -> None:
     assert sorted(destination for destination in landed if destination not in notice) == []
 
 
+def test_notice_covers_the_browser_the_proxy_image_installs() -> None:
+    """The browser comes from Debian, Playwright from PyPI; NOTICE says where to look for each."""
+    recipe = PROXY_RECIPE.read_text(encoding="utf-8")
+    notice = " ".join((ROOT / "NOTICE").read_text(encoding="utf-8").split())
+    images = notice.partition("Container images")[2]
+
+    assert "chromium-headless-shell" in recipe and "--group browser" in recipe
+    debian = images.partition("The Debian packages in the images")[2].partition("keep their own")[0]
+    assert "Chromium" in debian
+    playwright = images.partition("Playwright")[2]
+    # Its own LICENSE is for the Node.js it was shipped with, which the image replaces.
+    for needed in (
+        "Copyright (c) Microsoft Corporation",
+        "Apache-2.0",
+        "https://github.com/microsoft/playwright-python",
+        "playwright/driver/package/ThirdPartyNotices.txt",
+        "playwright/driver/LICENSE",
+        "/usr/local/share/doc/node/LICENSE",
+    ):
+        assert needed in playwright, needed
+
+
 def test_uv_license_texts_are_the_upstream_files() -> None:
     for name, blob in UV_LICENSES.items():
         data = (ROOT / UV_LICENSE_DIR / name).read_bytes()

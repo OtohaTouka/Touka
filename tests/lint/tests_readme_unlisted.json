@@ -73,8 +73,6 @@
   "unit/test_heartbeat_env_selection.py",
   "unit/test_heartbeat_gitignore.py",
   "unit/test_heartbeat_interrupt.py",
-  "unit/test_heartbeat_schedule_bridge.py",
-  "unit/test_heartbeat_schedule_transactions.py",
   "unit/test_heartbeat_storage_failures.py",
   "unit/test_heartbeat_token_auto_persist.py",
   "unit/test_history_manager.py",

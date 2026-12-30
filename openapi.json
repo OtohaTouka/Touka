@@ -28896,6 +28896,15 @@
             ],
             "title": "Daily Times"
           },
+          "weekdays": {
+            "items": {
+              "type": "integer",
+              "maximum": 6.0,
+              "minimum": 0.0
+            },
+            "type": "array",
+            "title": "Weekdays"
+          },
           "once_datetime": {
             "anyOf": [
               {

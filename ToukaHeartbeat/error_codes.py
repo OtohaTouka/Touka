@@ -64,7 +64,7 @@ ERRORS = {
     "HEARTBEAT_REVISION_CONFLICT": {
         "id": 5107,
         "status": 409,
-        "msg": "排程已被其他操作修改；請重新載入",
+        "msg": "排程已在別處改過，這次的變更沒有生效；請看過現在的清單再試一次",
         "i18n": "error.heartbeat.revision_conflict",
     },
     "HEARTBEAT_REVISION_REQUIRED": {
@@ -96,5 +96,17 @@ ERRORS = {
         "status": 503,
         "msg": "心跳共享憑證尚未就緒；請完成設定並重啟",
         "i18n": "error.heartbeat.shared_credential_not_ready",
+    },
+    "HEARTBEAT_ONCE_IN_PAST": {
+        "id": 5113,
+        "status": 400,
+        "msg": "單次排程的時間已經過了，沒有存；請改成之後的時間",
+        "i18n": "error.heartbeat.once_in_past",
+    },
+    "HEARTBEAT_WEEKDAYS_UNSUPPORTED": {
+        "id": 5114,
+        "status": 409,
+        "msg": "心跳服務還是舊版，會把每週幾當成每天跑，所以沒有存；請把兩個服務一起更新",
+        "i18n": "error.heartbeat.weekdays_unsupported",
     },
 }

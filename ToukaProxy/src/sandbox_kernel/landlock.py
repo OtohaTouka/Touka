@@ -29,7 +29,13 @@ PR_SET_SECCOMP, _SECCOMP_MODE_FILTER = 22, 2
 _PRLIMIT = {"x86_64": (0xC000003E, 302), "aarch64": (0xC00000B7, 261)}
 _X32 = 0x40000000  # x86_64 的另一套號碼從這裡起
 _LOAD, _IF_EQUAL, _IF_AT_LEAST, _RETURN = 0x20, 0x15, 0x35, 0x06  # BPF 指令
+_AND = 0x54
 _REFUSE, _ALLOW = 0x00050000 | errno.EPERM, 0x7FFF0000
+# 沒有網路時要看的呼叫：socket、connect、socketpair、add_key（後面緊接 request_key、keyctl）
+_NETWORK_CALLS = {"x86_64": (41, 42, 53, 248), "aarch64": (198, 203, 199, 217)}
+_KEY_CALLS = 3
+_IO_URING_FIRST, _IO_URING_END = 425, 428  # io_uring_setup、enter、register，兩種機器相同
+_FAMILY_UNIX, _TYPE_STREAM, _TYPE_SEQPACKET, _TYPE_BITS = 1, 1, 5, 0xF
 SIGKILL = 9
 
 # 檔案系統權利（ABI 1：EXECUTE..MAKE_SYM；2：REFER；3：TRUNCATE；5：IOCTL_DEV）
@@ -128,6 +134,30 @@ def limits_filter(machine: str) -> bytes:
         (_LOAD, 0, 0, 4), (_IF_EQUAL, 0, 5, arch),
         (_LOAD, 0, 0, 0), (_IF_AT_LEAST, 3, 0, _X32), (_IF_EQUAL, 0, 3, prlimit),
         (_LOAD, 0, 0, 16), (_IF_EQUAL, 1, 0, 0),
+        (_RETURN, 0, 0, _REFUSE), (_RETURN, 0, 0, _ALLOW),
+    )  # fmt: skip
+    return b"".join(struct.pack("HBBI", *line) for line in program)
+
+
+def no_network_filter(machine: str) -> bytes:
+    """完全沒有網路的執行另外多裝的過濾（ADR-0396）：只開得了 unix 的 stream 與 seqpacket.
+
+    寫成「只放行這兩種」，以後新增的家族也擋得到；datagram 送的時候可以直接指定對象，不經過
+    ``connect``。``connect``、``io_uring``（繞得過這兩項）與核心金鑰（會請主機代查名稱）一律拒絕。
+    兩個過濾疊起來，核心取最嚴的結果；不認得的機器拋 OSError。
+    """
+    if machine not in _NETWORK_CALLS:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    arch, (opened, connect, pair, keys) = _PRLIMIT[machine][0], _NETWORK_CALLS[machine]
+    program = (  # 位移：0 號碼、4 架構、16 與 24 是第一、二個參數；類型只看低 4 位元，和核心相同
+        (_LOAD, 0, 0, 4), (_IF_EQUAL, 0, 15, arch),
+        (_LOAD, 0, 0, 0), (_IF_AT_LEAST, 13, 0, _X32), (_IF_EQUAL, 12, 0, connect),
+        (_IF_AT_LEAST, 0, 1, keys), (_IF_AT_LEAST, 0, 10, keys + _KEY_CALLS),
+        (_IF_AT_LEAST, 0, 1, _IO_URING_FIRST), (_IF_AT_LEAST, 0, 8, _IO_URING_END),
+        (_IF_EQUAL, 1, 0, opened), (_IF_EQUAL, 0, 7, pair),
+        (_LOAD, 0, 0, 16), (_IF_EQUAL, 0, 4, _FAMILY_UNIX),
+        (_LOAD, 0, 0, 24), (_AND, 0, 0, _TYPE_BITS),
+        (_IF_EQUAL, 2, 0, _TYPE_STREAM), (_IF_EQUAL, 1, 0, _TYPE_SEQPACKET),
         (_RETURN, 0, 0, _REFUSE), (_RETURN, 0, 0, _ALLOW),
     )  # fmt: skip
     return b"".join(struct.pack("HBBI", *line) for line in program)

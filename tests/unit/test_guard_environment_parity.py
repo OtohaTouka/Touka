@@ -135,7 +135,62 @@ def test_lock_member_missing_returns_none():
 def test_root_dev_group_pairs():
     doc = tomllib.loads(_PYPROJECT)
     lock = tomllib.loads(_LOCK_OK)
-    assert g.diff_pairs(g.pyproject_dev_pairs(doc), g.lock_root_dev_pairs(lock)) == []
+    assert g.lock_group_pairs(lock, "touka") == {"dev": {("pytest", "~=9.1.1")}}
+    assert g.diff_groups(g.pyproject_group_pairs(doc), g.lock_group_pairs(lock, "touka")) == []
+    assert g.lock_group_pairs(lock, "demo") == {}  # 沒有群組不是找不到
+    assert g.lock_group_pairs(lock, "no-such-member") is None
+
+
+_WORKSPACE = {
+    ".python-version": "3.12\n",
+    "pyproject.toml": (
+        '[project]\nname="touka"\nrequires-python="==3.12.*"\n'
+        '[dependency-groups]\ndev=["pytest~=9.1.1"]\n'
+    ),
+    "Service/pyproject.toml": (
+        '[project]\nname="service"\nrequires-python="==3.12.*"\ndependencies=["httpx~=0.28.1"]\n'
+        '[dependency-groups]\nbrowser=["playwright==1.64.1"]\n'
+    ),
+    "uv.lock": (
+        '[[package]]\nname="service"\nsource={virtual="Service"}\n[package.metadata]\n'
+        'requires-dist=[{name="httpx",specifier="~=0.28.1"}]\n[package.metadata.requires-dev]\n'
+        'browser=[{name="playwright",specifier="==1.64.1"}]\n'
+        '[[package]]\nname="touka"\nsource={virtual="."}\n[package.metadata.requires-dev]\n'
+        'dev=[{name="pytest",specifier="~=9.1.1"}]\n'
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("place", "old", "new", "says"),
+    [
+        (None, "", "", []),  # 對照：一致就沒有話說
+        ("Service/pyproject.toml", "==1.64.1", "==1.66.0", ["[LOCK] Service", "群組 browser"]),
+        ("Service/pyproject.toml", 'browser=["play', 'other=["play', ["[LOCK] Service", "browser"]),
+        ("Service/pyproject.toml", "browser=", "extra=", ["[LOCK] Service", "群組 extra"]),
+        ("uv.lock", "browser=", "gone=", ["[LOCK] Service", "群組 gone"]),
+        ("pyproject.toml", "~=9.1.1", "~=9.2.0", ["[LOCK] root", "群組 dev"]),
+        ("Service/pyproject.toml", "==1.64.1", ">=1.64.1", ["[PIN] Service", "群組 browser"]),
+        ("pyproject.toml", "~=9.1.1", ">=9.1.1", ["[PIN] root", "群組 dev"]),
+    ],
+)
+def test_every_group_of_every_member_is_compared_and_pinned(
+    tmp_path, monkeypatch, place, old, new, says
+):
+    """群組裡改了沒重鎖、多一個、少一個、寫成 ``>=`` 都要紅；不只看根目錄的 ``dev``."""
+    monkeypatch.setattr(g, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(g, "_MEMBERS", {"Service": "service"})
+    monkeypatch.setattr(g, "_DOCKER_PY", ())
+    (tmp_path / "Service").mkdir()
+    for name, text in _WORKSPACE.items():
+        assert name != place or old in text
+        changed = text.replace(old, new) if name == place else text
+        (tmp_path / name).write_text(changed, encoding="utf-8")
+    errors = g.run_all()
+    if not says:
+        assert errors == []
+    else:
+        assert any(all(word in error for word in says) for error in errors), errors
 
 
 # ── Check 2：Python 版本一致（沿用純函式）────────────────────────────────────

@@ -101,7 +101,9 @@ class ExecRequest:
 
     ``io``：merged（stderr 併進 stdout）或 stdio（MCP 伺服器）；``max_seconds`` 給執行器（沒給時
     kind mcp 不限時，其他用上限）。``exec_env``：條目自己的環境變數，只放 spec（啟動器套完限制
-    才交給目標，啟動器自己的環境沒有）；值不能寫進 log。
+    才交給目標，啟動器自己的環境沒有）；值不能寫進 log。``no_network``：完全沒有網路（ADR-0396），
+    只由 Touka 的程式決定，不能接到模型給的參數；做不到就不執行。放在這裡不放 profile：人核准
+    「未隔離」時 profile 會整份換掉。
     """
 
     argv: tuple[str, ...]
@@ -111,6 +113,12 @@ class ExecRequest:
     max_seconds: int | None = None
     preexec_fn: Callable[[], None] | None = None
     exec_env: Mapping[str, str] = field(default_factory=dict, repr=False)
+    no_network: bool = False
+
+    def __post_init__(self) -> None:
+        """``no_network`` 只收布林：``None``、``0`` 會被當成沒有要求、照常有網路，所以不執行."""
+        if not isinstance(self.no_network, bool):
+            raise IsolationUnavailableError(ISOLATION_UNAVAILABLE)
 
 
 class StatusPipe:
@@ -298,29 +306,36 @@ def checked_exec_env(exec_env: Mapping[str, str], *, label: str) -> dict[str, st
 
 
 def spec_document(
-    profile: SandboxProfile, *, net_strict: bool, exec_env: Mapping[str, str] | None = None
+    profile: SandboxProfile, *, net_strict: bool, exec_env: Mapping[str, str] | None = None,
+    no_network: bool = False,
 ) -> dict:
     """啟動器 spec 的欄位（``launcher_spec_fields`` 加上 spawn 端的 pid 與 ``net_strict``）.
 
-    ``exec_env`` 濾過之後有東西才帶這個鍵：``/opt`` 的舊啟動器不認得它（代理人指令不受影響）。
+    ``exec_env`` 濾過之後有東西才帶這個鍵：``/opt`` 的舊啟動器不認得它（代理人指令不受影響）；
+    ``no_network`` 也一樣，有要求才帶。
     """
     fields = {**launcher_spec_fields(profile), "parent_pid": os.getpid()}  # spawn 端就是本行程
     fields["net_strict"] = net_strict
     kept = checked_exec_env(exec_env or {}, label=profile.name)
     if kept:
         fields["exec_env"] = kept
+    if no_network:
+        fields["no_network"] = True
     return fields
 
 
 def launcher_spec(
-    profile: SandboxProfile, *, net_strict: bool = True, exec_env: Mapping[str, str] | None = None
+    profile: SandboxProfile, *, net_strict: bool = True, exec_env: Mapping[str, str] | None = None,
+    no_network: bool = False,
 ) -> str:
     """啟動器 spec 的 JSON 文字；欄位來自 ``spec_document``。
 
     ``net_strict`` 等於 runner 的 features 有沒有 tcp：有 tcp 時網路設定不安全就不執行；人核准、
     features 不含 tcp 的降級照常執行（卡片已照實標示埠擋不住）。
     """
-    fields = spec_document(profile, net_strict=net_strict, exec_env=exec_env)
+    fields = spec_document(
+        profile, net_strict=net_strict, exec_env=exec_env, no_network=no_network
+    )
     text = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     if len(text.encode("utf-8")) > MAX_SPEC_BYTES:
         raise IsolationUnavailableError("spec_too_large")
@@ -381,7 +396,12 @@ class DirectRunner:
     level: IsolationLevel = "none"
 
     def plan(self, request: ExecRequest) -> LaunchPlan:
-        """原樣啟動（保留呼叫端的 rlimit preexec）；沒有啟動器，``exec_env`` 直接併進環境."""
+        """原樣啟動（保留呼叫端的 rlimit preexec）；沒有啟動器，``exec_env`` 直接併進環境.
+
+        也就擋不了網路：要求 ``no_network`` 的一律拒絕，人核准過「未隔離」也一樣。
+        """
+        if request.no_network:
+            raise IsolationUnavailableError(ISOLATION_UNAVAILABLE)
         return LaunchPlan(
             argv=tuple(request.argv),
             cwd=request.profile.cwd,
@@ -428,7 +448,9 @@ class LandlockRunner:
         profile = request.profile
         fd = self._net_rulesets(profile.block_ports, self._features) if self._net_rulesets else None
         strict = TCP_FEATURE in self._features
-        spec = launcher_spec(profile, net_strict=strict, exec_env=request.exec_env)
+        spec = launcher_spec(
+            profile, net_strict=strict, exec_env=request.exec_env, no_network=request.no_network
+        )
         spec_fd = spec_pipe(spec.encode("utf-8"))
         status, status_fd = status_pipe()
         argv = [self._python, "-I", "-S", str(self._launcher), "--spec-fd", str(spec_fd)]
@@ -509,7 +531,8 @@ class ExecutorRunner:
             "cwd": str(profile.cwd),
             "env": executor_env(request.env, profile),
             "spec": spec_document(
-                profile, net_strict=TCP_FEATURE in self._features, exec_env=request.exec_env
+                profile, net_strict=TCP_FEATURE in self._features, exec_env=request.exec_env,
+                no_network=request.no_network,
             ),
             "kind": kind,
             "owner": profile.owner,
