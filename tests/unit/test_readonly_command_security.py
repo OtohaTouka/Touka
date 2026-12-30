@@ -444,14 +444,27 @@ BYPASSES = [
 ]
 
 
+_OPEN_SKILL = ("/srv/skills/drawing",)  # 這段對話開著的技能（ADR-0394）
+
+
+@pytest.mark.parametrize("folders", [(), _OPEN_SKILL], ids=["no-skill", "open-skill"])
 @pytest.mark.parametrize("command", ALLOWED)
-def test_allowed_table(command: str):
-    assert is_readonly_command(command) is True
+def test_allowed_table(command: str, folders: tuple[str, ...]):
+    assert is_readonly_command(command, folders) is True
 
 
+@pytest.mark.parametrize("folders", [(), _OPEN_SKILL], ids=["no-skill", "open-skill"])
 @pytest.mark.parametrize("command", BYPASSES)
-def test_bypass_table(command: str):
+def test_bypass_table(command: str, folders: tuple[str, ...]):
+    """開著技能只多了讀它附的檔：這張表一格都不能變."""
+    assert is_readonly_command(command, folders) is False
+
+
+def test_without_folders_a_full_path_is_never_readonly():
+    """漏傳就是照舊；給了才算。"""
+    command = f"cat {_OPEN_SKILL[0]}/references/a.md"
     assert is_readonly_command(command) is False
+    assert is_readonly_command(command, _OPEN_SKILL) is True
 
 
 @pytest.mark.parametrize("command", ALLOWED)
@@ -649,7 +662,7 @@ def _policy() -> AuthPoliciesConfig:
 def test_floor_wins_over_readonly(monkeypatch):
     """讀金鑰的本來就不算只看不改；就算判斷錯成 True，底線照樣最後覆蓋。"""
     assert is_readonly_command("cat .env") is False
-    monkeypatch.setattr(safety, "is_readonly_command", lambda _command: True)
+    monkeypatch.setattr(safety, "is_readonly_command", lambda *_args: True)
     decision = _policy().evaluate(_relaxed("Auto", "cat .env"))
     assert decision.effect == "HUMAN_ONLY"
     assert decision.metadata.get("hard_floor") == "F2"

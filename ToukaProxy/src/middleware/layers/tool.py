@@ -747,7 +747,7 @@ class ToolLayer(ProxyLayer):
             files_place(ctx, offered.native), active, frozenset(server for server, _ in offered.mcp)
         )
         ids = [sid for sid in active if sid not in RESERVED_SYSTEM_SKILL_IDS]
-        if ids and (block := await files_block(ids, turn.place)):
+        if ids and (block := await files_block(ids, turn)):
             self._inject_system_block(request, block)
 
     def _inject_harness_context(
