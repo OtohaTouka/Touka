@@ -3806,7 +3806,9 @@
       "autonomy_limit_reached": "這個代理人今天的自主配額用完了，或已經到花費上限，這次心跳沒有跑。",
       "invalid_token": "無效的心跳服務金鑰",
       "orphan_agent": "代理人處於孤兒狀態或擁有者的 Refresh Token 已過期",
-      "unauthorized_agent": "代理人未獲得心跳喚醒授權"
+      "unauthorized_agent": "代理人未獲得心跳喚醒授權",
+      "once_in_past": "單次排程的時間已經過了，沒有存；請改成之後的時間",
+      "weekdays_unsupported": "心跳服務還是舊版，會把每週幾當成每天跑，所以沒有存；請把兩個服務一起更新"
     },
     "identity": {
       "not_found": "找不到目標身分"

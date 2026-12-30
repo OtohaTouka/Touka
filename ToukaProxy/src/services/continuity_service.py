@@ -134,7 +134,8 @@ CONVERSATION_ID_TEMPLATE = (
 KIND_UNKNOWN = "unknown (your home could not be determined)"
 # 心跳第幾個脈衝、被誰叫醒（ADR-0322 PR 3 心跳-2、心跳-3）；觸發種類只認這幾個值
 HEARTBEAT_TRIGGERS = ("schedule", "manual")
-SCHEDULE_MODES = get_args(HeartbeatSchedule.model_fields["mode"].annotation)  # 投影是 SSOT
+# 投影是 SSOT；每日排程有選星期幾時送的是 weekly
+SCHEDULE_MODES = (*get_args(HeartbeatSchedule.model_fields["mode"].annotation), "weekly")
 RETRIGGER = "retrigger"  # 內部值：只有 /v1/heartbeat/retrigger 會設，/awaken 收不到
 PULSE_LINE = "- Pulse {pulse} of {total}: replying with text ends this pulse only; {after}"
 PULSE_MORE = "{left} more pulse(s) will wake you again."
@@ -145,7 +146,12 @@ WAKE_TEXTS = {
     "manual": "a manual trigger",
     RETRIGGER: "a re-run of an interrupted background run",
 }
-SCHEDULE_MODE_TEXTS = {"interval": "repeating interval", "daily": "daily time", "once": "one-time"}
+SCHEDULE_MODE_TEXTS = {
+    "interval": "repeating interval",
+    "daily": "daily time",
+    "weekly": "chosen days of the week",
+    "once": "one-time",
+}
 WAKE_UNSTATED = "not stated"
 RERUN_FIRST = (
     "- Re-run: the previous background run did not finish ({when}). "

@@ -2,6 +2,7 @@
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -9,9 +10,11 @@ import pytest
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from ToukaHeartbeat import awaken
 from ToukaHeartbeat.errors import HeartbeatError
+from ToukaHeartbeat.models import schedules_revision
 from ToukaHeartbeat.proxy_client import ProxyClient
 from ToukaHeartbeat.storage_service import StorageService
 from ToukaHeartbeat.token_provider import StorageTokenProvider
@@ -161,6 +164,10 @@ def test_precommit_save_failure_has_structured_failure_and_no_engine_changes(
     [
         ({"interval_minutes": 10}, "interval"),
         ({"mode": "daily", "daily_times": ["08:30"]}, "daily"),
+        ({"mode": "daily", "daily_times": ["08:30"], "weekdays": []}, "daily"),
+        ({"mode": "daily", "daily_times": ["08:30"], "weekdays": [0, 4]}, "weekly"),
+        # 換過模式的那筆可能還留著星期幾：沒有作用，也不說成每週幾
+        ({"interval_minutes": 10, "weekdays": [0]}, "interval"),
     ],
 )
 def test_scheduled_jobs_say_they_come_from_a_schedule(transaction_app, fields, mode) -> None:
@@ -414,3 +421,180 @@ async def test_mutation_read_failure_degrades_existing_engine(
     assert outbound.await_count == 0
     if failure == "parse":
         assert storage.config_file.read_bytes() == original
+
+
+# --------------------------------------------------------------------------- #
+# 每週幾（0＝週一、空的＝每天，照台北時間）
+# --------------------------------------------------------------------------- #
+
+MONDAY = datetime(2026, 12, 28, tzinfo=awaken.TAIPEI_TZ)
+
+
+def fire_times(engine, start: datetime, count: int) -> list[datetime]:
+    """從 start 起，接下來幾次會在什麼時候到點；看得到的只有工作的時間表，和現在幾點無關。"""
+    trigger = engine.get_jobs()[0].trigger
+    found: list[datetime] = []
+    while len(found) < count:
+        after = found[-1] + timedelta(seconds=1) if found else start
+        found.append(trigger.get_next_fire_time(None, after))
+    return found
+
+
+@pytest.mark.parametrize("day", range(7))
+def test_each_weekday_runs_on_that_day_only(transaction_app, day) -> None:
+    client, _storage, engine, _outbound = transaction_app
+    create(client, mode="daily", daily_times=["08:30"], weekdays=[day])
+    first = MONDAY + timedelta(days=day, hours=8, minutes=30)
+    assert fire_times(engine, MONDAY, 2) == [first, first + timedelta(days=7)]
+    assert first.weekday() == day
+
+
+@pytest.mark.parametrize(
+    ("times", "weekdays", "start", "expected"),
+    [
+        # 選的順序不影響
+        (["09:00"], [4, 0], (2026, 12, 21), [(2026, 12, 21, 9), (2026, 12, 25, 9)]),
+        # 跨年：週四接週五，再來是下一週
+        (["08:00"], [3, 4], (2026, 12, 31), [(2026, 12, 31, 8), (2027, 1, 1, 8), (2027, 1, 7, 8)]),
+        # 午夜前後：照台北那一刻算星期幾
+        (["23:30"], [6], (2027, 1, 3), [(2027, 1, 3, 23, 30), (2027, 1, 10, 23, 30)]),
+        (["00:10"], [0], (2027, 1, 3, 23, 59), [(2027, 1, 4, 0, 10), (2027, 1, 11, 0, 10)]),
+        # 沒選就是每天
+        (["08:00"], [], (2027, 1, 1), [(2027, 1, 1, 8), (2027, 1, 2, 8), (2027, 1, 3, 8)]),
+    ],
+)
+def test_weekday_schedules_follow_the_taipei_calendar(
+    transaction_app, times, weekdays, start, expected
+) -> None:
+    client, _storage, engine, _outbound = transaction_app
+    create(client, mode="daily", daily_times=times, weekdays=weekdays)
+    found = fire_times(engine, datetime(*start, tzinfo=awaken.TAIPEI_TZ), len(expected))
+    assert found == [datetime(*when, tzinfo=awaken.TAIPEI_TZ) for when in expected]
+
+
+@pytest.mark.parametrize("weekdays", [[7], [-1], [0, 0], ["0"], [True], [1.5], "0", None])
+def test_unusable_weekdays_are_rejected_without_side_effects(transaction_app, weekdays) -> None:
+    client, storage, engine, _outbound = transaction_app
+    old = storage.config_file.read_bytes()
+    response = client.post(
+        "/v1/schedules",
+        headers=headers(),
+        json={
+            "agent_id": "DebugAgent", "mode": "daily", "daily_times": ["08:00"],
+            "weekdays": weekdays,
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "HEARTBEAT_SCHEDULE_INVALID"
+    assert storage.config_file.read_bytes() == old
+    assert engine.get_jobs() == []
+
+
+def test_leaving_daily_clears_the_weekdays_and_an_older_page_keeps_them(transaction_app) -> None:
+    client, storage, engine, _outbound = transaction_app
+    create(client, mode="daily", daily_times=["08:00"], weekdays=[0, 2])
+    create(client, mode="daily", daily_times=["09:00"])  # 還開著的舊分頁不會送這一欄
+    assert storage.load_config()["schedules"][0]["weekdays"] == [0, 2]
+    create(client, mode="interval", weekdays=[])
+    create(client, mode="daily", daily_times=["09:00"])
+    assert storage.load_config()["schedules"][0]["weekdays"] == []
+    days = [when.weekday() for when in fire_times(engine, MONDAY, 7)]
+    assert days == list(range(7))
+
+
+def test_status_says_whether_this_build_knows_weekdays(
+    transaction_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker 只掛 awaken.py：映像沒重建時，新的 awaken.py 配到的是舊模型。"""
+
+    class OlderSchedule(BaseModel):
+        daily_times: list[str]
+
+    client, _storage, _engine, _outbound = transaction_app
+    assert client.get("/status").json()["knows_weekdays"] is True
+    monkeypatch.setattr(awaken, "HeartbeatSchedule", OlderSchedule)
+    assert client.get("/status").json()["knows_weekdays"] is False
+
+
+def test_a_config_from_before_this_version_still_loads_unchanged(frozen_app) -> None:
+    _client, storage, engine, _outbound = frozen_app
+    rows = [
+        {"id": "every", "agent_id": "DebugAgent", "interval_minutes": 10},
+        {"id": "day", "agent_id": "DebugAgent", "mode": "daily", "daily_times": ["9:00", "22:00"]},
+        {"id": "past", "agent_id": "DebugAgent", "mode": "once", "once_datetime": PAST_MS},
+        {"id": "off", "agent_id": "DebugAgent", "active": False, "mode": "once"},
+    ]
+    storage.save_config({"schedules": rows})
+    before = storage.config_file.read_bytes()
+    with TestClient(awaken.app, raise_server_exceptions=False) as client:
+        assert client.get("/status").json()["status"] == "running"
+        listed = client.get("/v1/schedules", headers=headers())
+        assert (listed.json(), listed.headers["ETag"]) == (rows, schedules_revision(rows))
+        assert {job.id.rsplit(":", 1)[-1] for job in engine.get_jobs()} == {
+            "interval", "0900", "2200",
+        }
+    assert storage.config_file.read_bytes() == before
+
+
+# --------------------------------------------------------------------------- #
+# 單次的時間已經過了
+# --------------------------------------------------------------------------- #
+
+NOW_MS = int(datetime(2026, 12, 30, 12, tzinfo=awaken.TAIPEI_TZ).timestamp() * 1000)
+PAST_MS = NOW_MS - 1
+FUTURE_MS = NOW_MS + 1000
+
+
+@pytest.fixture
+def frozen_app(transaction_app, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(awaken.get_schedule_service(), "current_epoch", lambda: NOW_MS / 1000)
+    return transaction_app
+
+
+def save(client: TestClient, identifier: str, **fields):
+    return client.post(
+        "/v1/schedules",
+        headers=headers(),
+        json={"id": identifier, "agent_id": "DebugAgent", **fields},
+    )
+
+
+def assert_refused_as_past(response) -> None:
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == "HEARTBEAT_ONCE_IN_PAST"
+    assert response.json()["detail"]["committed"] is False
+
+
+@pytest.mark.parametrize("when", [PAST_MS, NOW_MS])
+def test_a_one_time_schedule_that_already_passed_is_refused(frozen_app, when) -> None:
+    client, storage, engine, _outbound = frozen_app
+    old = storage.config_file.read_bytes()
+    assert_refused_as_past(save(client, "one", mode="once", once_datetime=when))
+    assert storage.config_file.read_bytes() == old
+    assert engine.get_jobs() == []
+    assert save(client, "one", mode="once", once_datetime=FUTURE_MS).status_code == 200
+    assert len(engine.get_jobs()) == 1
+
+
+def test_a_passed_one_time_schedule_can_be_kept_off_but_not_turned_on(frozen_app) -> None:
+    client, storage, engine, _outbound = frozen_app
+    off = {"mode": "once", "once_datetime": PAST_MS, "active": False}
+    assert save(client, "one", **off).status_code == 200
+    assert_refused_as_past(save(client, "one", active=True))
+    assert storage.load_config()["schedules"][0]["active"] is False
+    assert engine.get_jobs() == []
+
+
+def test_one_passed_schedule_does_not_block_the_others(frozen_app) -> None:
+    client, storage, engine, _outbound = frozen_app
+    storage.save_config({"schedules": [
+        {"id": "past", "agent_id": "DebugAgent", "mode": "once", "once_datetime": PAST_MS},
+        {"id": "other", "agent_id": "DebugAgent"},
+    ]})
+    assert save(client, "other", interval_minutes=5).status_code == 200
+    assert save(client, "new", interval_minutes=7).status_code == 200
+    assert save(client, "other", active=False).status_code == 200
+    assert client.delete("/v1/schedules/other", headers=headers()).status_code == 200
+    assert_refused_as_past(save(client, "past", init_prompt="still in the past"))
+    assert save(client, "past", active=False).status_code == 200
+    assert [job.id for job in engine.get_jobs()] == ["hb:3:new:interval"]

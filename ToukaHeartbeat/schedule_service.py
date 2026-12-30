@@ -164,6 +164,7 @@ class ScheduleService:
         identifier = schedule.id
         assert identifier is not None
         prefix = f"hb:{len(identifier)}:{identifier}:"
+        weekdays = ",".join(map(str, schedule.weekdays)) if schedule.mode == "daily" else ""
         arguments = {
             "agent_id": schedule.agent_id,
             "pulse_count": schedule.pulse_count,
@@ -175,7 +176,7 @@ class ScheduleService:
             "session_id": schedule.session_id,
             # 被誰叫醒（ADR-0322 PR 3）：Proxy 寫進心跳的 <continuity>
             "trigger": "schedule",
-            "schedule_mode": schedule.mode,
+            "schedule_mode": "weekly" if weekdays else schedule.mode,
         }
         if schedule.mode == "interval":
             trigger = IntervalTrigger(minutes=schedule.interval_minutes, timezone=self.timezone)
@@ -184,7 +185,9 @@ class ScheduleService:
             jobs = []
             for value in schedule.daily_times or []:
                 hour, minute = parse_daily_time(value)
-                trigger = CronTrigger(hour=hour, minute=minute, timezone=self.timezone)
+                trigger = CronTrigger(
+                    day_of_week=weekdays or None, hour=hour, minute=minute, timezone=self.timezone
+                )
                 jobs.append(JobPlan(prefix + f"daily:{hour:02d}{minute:02d}", trigger, arguments))
             return jobs
         assert schedule.once_datetime is not None
@@ -343,9 +346,14 @@ class ScheduleService:
                 saved = {**schedules[index], **updates}
                 schedules[index] = saved
             new_plans = self.plan(candidate)
+            result = HeartbeatSchedule.model_validate(saved)
+            # On, valid and still nothing to run: a one-time schedule whose time has passed. Checked
+            # for this row only; in plan() one such row would block every other save and startup.
+            if result.active and not new_plans[identifier]:
+                raise HeartbeatError("once_in_past", phase="plan")
             affected = {job.job_id for job in old_plans.get(identifier, []) + new_plans[identifier]}
             self._commit(original, candidate, affected, new_plans[identifier])
-            return HeartbeatSchedule.model_validate(saved).model_dump()
+            return result.model_dump()
 
     def delete(self, identifier: str, expected_revision: str | None = None) -> None:
         """Remove one schedule in the same persistence/engine transaction."""

@@ -3824,7 +3824,9 @@
       "autonomy_limit_reached": "This agent has used up today's autonomy quota or reached its cost cap, so the heartbeat did not run.",
       "invalid_token": "Invalid Heartbeat service key",
       "orphan_agent": "The agent is orphaned, or the owner's Refresh Token has expired",
-      "unauthorized_agent": "The agent is not authorized for Heartbeat wake-up"
+      "unauthorized_agent": "The agent is not authorized for Heartbeat wake-up",
+      "once_in_past": "Not saved: that time has already passed. Pick a later time.",
+      "weekdays_unsupported": "Not saved: the heartbeat service is an older version that would run this every day. Update both services together."
     },
     "identity": {
       "not_found": "Target identity not found"
