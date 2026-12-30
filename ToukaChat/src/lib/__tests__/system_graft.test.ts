@@ -88,6 +88,38 @@ describe('graftOverSystem（ADR-0393）', () => {
     edit(messagesOf(session), session);
     return session;
   };
+  const OPEN = { active_skills: ['draw'], active_mcp_servers: ['notes'] };
+  it.each<[string, Partial<Session>, Partial<Session>, Partial<Session>]>([
+    ['多開了技能', { active_skills: ['draw', 'cook'] }, {}, { active_skills: ['draw', 'cook'] }],
+    ['多連了 MCP 伺服器', { active_mcp_servers: ['notes', 'maps'] }, {}, { active_mcp_servers: ['notes', 'maps'] }],
+    ['多開了技能，這一頁自己關掉一個又開了同一個', { active_skills: ['draw', 'cook'] }, { active_skills: ['cook'] }, { active_skills: ['cook'] }],
+    ['多開了技能，這一頁自己也開了別的', { active_skills: ['draw', 'cook'] }, { active_skills: ['draw', 'sing'] }, { active_skills: ['draw', 'sing', 'cook'] }],
+  ])('心跳%s：你那句照樣接上，兩邊開的都留著', (_name, theirs, ours, expected) => {
+    const result = graftOverSystem(stored((_nodes, session) => Object.assign(session, OPEN, theirs)),
+      { ...base(), ...OPEN }, { ...mine(), ...OPEN, ...ours });
+    expect(path(result).at(-1)).toBe('mine');
+    expect(result).toMatchObject({ ...OPEN, ...expected });
+  });
+
+  it('頁面已經讀到提示，之後心跳才開技能：一則都沒多，你那句也接得上；什麼都沒多就不是它的事', () => {
+    const result = graftOverSystem({ ...base(), active_skills: ['cook'] }, base(), mine());
+    expect(path(result)).toEqual(['u1', 'a1', 'u2', 'a2', 'mine']);
+    expect(result?.active_skills).toEqual(['cook']);
+    expect(graftOverSystem(base(), base(), mine())).toBeNull();
+  });
+
+  it.each<[string, Partial<Session>]>([
+    ['少了一個技能', { active_skills: [] }],
+    ['換成別的技能', { active_skills: ['cook'] }],
+    ['換掉一個又多一個', { active_skills: ['cook', 'sing'] }],
+    ['斷開 MCP 伺服器', { active_mcp_servers: [] }],
+    ['多開了技能，模式也變了', { active_skills: ['draw', 'cook'], auth_level: 'YOLO' }],
+  ])('%s：照舊不接', (_name, theirs) => {
+    const before = { ...base(), ...OPEN, auth_level: 'Manual' as const };
+    const other = stored((_nodes, session) => Object.assign(session, OPEN, { auth_level: 'Manual' }, theirs));
+    expect(graftOverSystem(other, before, { ...mine(), ...OPEN, auth_level: 'Manual' })).toBeNull();
+  });
+
   it.each<[string, Session]>([
     ['多出來的是別人說的話', stored(nodes => { nodes.wake.content = 'hello from elsewhere'; })],
     ['多出來的是「繼續」', stored(nodes => { Object.assign(nodes.wake, { content: 'go on', name: 'System', origin: 'continue' }); })],

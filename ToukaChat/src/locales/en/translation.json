@@ -1847,6 +1847,7 @@
       "deleting": "Deleting…",
       "failed": "Not deleted; the conversation is still here. Please press it again.",
       "half": "Not finished; the conversation is still here, but part of the soul's copy may already be gone. Please press \"Delete the soul's copy too\" again.",
+      "changed": "The conversation just got something new. Please press it again.",
       "already_gone": "This conversation was already deleted somewhere else; the soul's copy was not deleted this time and may still be there.",
       "unsaved": "This page still has changes that were not saved. Save them (or switch to the saved version) before deleting.",
       "busy": "This conversation is being tidied up. Please wait a moment before deleting it."

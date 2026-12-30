@@ -18,12 +18,15 @@ from typing import TYPE_CHECKING
 from src.services.rhythm_service import rhythm_service
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from src.models.identity import AgentIdentity
 
 _lock = threading.Lock()
 _held: Counter[str] = Counter()
 _generation: Counter[str] = Counter()
 _running: dict[str, Counter[str]] = {}
+_released: list[Callable[[], None]] = []  # 放開標記之後叫誰，最多一個
 
 
 def _key(identity: AgentIdentity) -> str:
@@ -43,6 +46,13 @@ def release(identity: AgentIdentity) -> None:
         _held[key] -= 1
         if _held[key] <= 0:
             del _held[key]
+    for look in _released:
+        look()
+
+
+def when_released(look: Callable[[], None]) -> None:
+    """每次放開標記之後叫 ``look``（在等的執行再看一次，ADR-0393）；可能在工作執行緒上叫."""
+    _released[:] = [look]
 
 
 def is_held(identity: AgentIdentity) -> bool:

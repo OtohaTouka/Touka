@@ -14,7 +14,7 @@ export interface SoulCopyRequest {
   id: string;
   title: string;
   view: SoulCopyView;
-  state?: 'busy' | 'failed' | 'half';
+  state?: 'busy' | 'failed' | 'half' | 'changed';
 }
 
 /**

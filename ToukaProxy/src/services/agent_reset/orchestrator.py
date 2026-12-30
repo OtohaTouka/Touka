@@ -27,6 +27,7 @@ from src.services.agent_reset import last_result, primitives
 from src.services.agent_reset.guard import assert_agent_resettable, assert_resettable
 from src.services.agent_reset.primitives import ALL_STORES, OLD_CONVERSATIONS, RETAINED_STORES
 from src.services.authorization_gateway import require_admin_human
+from src.services.autonomy import autonomy_service
 from src.services.memory_scrub import orchestrator as scrub_orchestrator
 from src.services.resource_manager import resource_manager
 from src.tools import terminal
@@ -240,6 +241,7 @@ async def _reset_stores(
     # 鎖仍持有到備份真的結束。
     if do_backup:
         report.backup = await system_backup.run_backup_job(system_backup.create_backup)
+    autonomy_service.forget_interrupted_runs(AgentIdentity(agent_id=normalized))
 
     # ② 逐 store 清除（best-effort：單 store 失敗不中斷其餘）。
     for store in stores:

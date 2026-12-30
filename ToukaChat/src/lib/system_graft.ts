@@ -12,10 +12,18 @@ const HEARTBEAT_PROMPT_PREFIX = '【目前系統時間：';
 const isSystemPrompt = (node?: MessageNode) => node?.role === 'user' && node.origin !== CONTINUE_ORIGIN &&
   (node.name === SYSTEM_SPEAKER || node.content.startsWith(HEARTBEAT_PROMPT_PREFIX));
 
+/** 心跳開的技能、連上的 MCP 伺服器接在原本的後面：`stored` 比 `base` 多的那幾個也放進 `session`。 */
+const withOpened = (session: Session, base: Session, stored: Session): Session => ({ ...session,
+  ...Object.fromEntries((['active_skills', 'active_mcp_servers'] as const).flatMap(key => {
+    const more = stored[key]?.slice(base[key]?.length ?? 0) ?? [];
+    return more.length ? [[key, [...new Set([...(session[key] ?? []), ...more])]]] : [];
+  })) });
+
 /**
  * 存檔因版本舊被擋，而多出來的只有系統提示和靈魂對它的回覆（心跳寫的）時，以存檔為底，
  * 把這一頁新說的話接上去（ADR-0393）。其他情形、或樹讀不懂就回 null，照舊提示。
  *
+ * 其他欄位都要一樣，只有開著的技能、連上的 MCP 伺服器可以多（一則都沒多、只多了這兩種也算）；多的留著。
  * 只搬人說的話：回覆要留在它的問題下面，那個問題還是存檔的最後一則才接。改內容、刪訊息、切換版本不接。
  */
 export function graftOverSystem(stored: Session, base: Session, local: Session): Session | null {
@@ -29,9 +37,10 @@ export function graftOverSystem(stored: Session, base: Session, local: Session):
 function graft(stored: Session, base: Session, local: Session): Session | null {
   const [theirs, before, mine] = [stored, base, local].map(treeOf);
   const [kept, old, now] = [theirs, before, mine].map(tree => tree.messages);
-  const otherFields = { ...base, messages: undefined, updatedAt: undefined } as unknown as Session;
+  const rest = { ...base, messages: undefined, updatedAt: undefined } as unknown as Session;
+  const opened = withOpened(rest, base, stored);
   const extra = Object.values(kept).filter(node => !old[node.id]);
-  if (!extra.length || !matchesSessionContent(otherFields, stored) || !extra.every(node =>
+  if ((!extra.length && matchesSessionContent(opened, rest)) || !matchesSessionContent(opened, stored) || !extra.every(node =>
     isSystemPrompt(node) || (node.role === 'assistant' && isSystemPrompt(kept[node.parentId ?? ''])))) return null;
   // 往上跳過多出來的那幾則：原本的每一則都還在、內容與上一則都沒變，兩邊都是
   const above = (id: string | null): string | null => {
@@ -51,5 +60,5 @@ function graft(stored: Session, base: Session, local: Session): Session | null {
     if (node.parentId === wasLast) node.parentId = theirs.currentId; // 接在較早地方的不動，兩支都留
     if (node.parentId) messages[node.parentId].childrenIds.push(node.id);
   }
-  return { ...local, messages: { messages, currentId: mine.currentId } };
+  return withOpened({ ...local, messages: { messages, currentId: mine.currentId } }, base, stored);
 }

@@ -152,6 +152,75 @@ describe('deleteSession：靈魂那份也刪', () => {
     expect(said()).toHaveLength(1);
   });
 
+  // 沒開著的對話被心跳寫了：清單還是舊的，存檔已經往前
+  const beaten = (text: string): Session => session('a/1', { updatedAt: 2, messages: { currentId: text,
+    messages: { [text]: { id: text, role: 'assistant', content: text, parentId: null, childrenIds: [] } } } });
+  const stored = (now: Session, revision: string) =>
+    reply(200, { exists: true, revision, session: { ...now, last_activity_at: 1 } });
+  const versions = () => fetchMock.mock.calls.filter(([, , options]) => options?.method === 'DELETE')
+    .map(([, , options]) => (options!.headers as Record<string, string>)['If-Match']);
+
+  it.each([true, false, undefined])('頁面還沒讀到的新內容不擋：用存檔現在的版本刪（選了 %s）', async soulToo => {
+    const result = await mount();
+    fetchMock.mockImplementation(async (_origin, _path, options) =>
+      options?.method === 'DELETE' ? gone() : stored(beaten('noted'), 'r7'));
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe(true);
+    expect(versions()).toEqual(['r7']);
+    expect(result.current.sessions).toEqual([]);
+    expect(said()).toEqual([]);
+  });
+
+  it('這一頁聊過、版本已經舊了：也用現在的版本刪', async () => {
+    const result = await mount();
+    const saved = { status: 'saved', representation: 'full', revision: 'r2' };
+    fetchMock.mockImplementation(async (_origin, _path, options) => options?.method === 'POST'
+      ? reply(200, { status: 'success', session_id: 'a/1', persistence: saved }) : stored(session('a/1'), 'r1'));
+    await act(async () => { await result.current.updateSession('a/1', now => ({ ...now, title: 'mine' })); });
+    expect(result.current.getSession('a/1')).toMatchObject({ title: 'mine', revision: 'r2' });
+    fetchMock.mockImplementation(async (_origin, _path, options) =>
+      options?.method === 'DELETE' ? gone() : stored({ ...beaten('noted'), title: 'mine' }, 'r3'));
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
+    expect(deleted).toBe(true);
+    expect(versions()).toEqual(['r3']);
+  });
+
+  it.each([true, undefined])('按下去的同時又有新內容：說實話，再按一次就刪得掉（選了 %s）', async soulToo => {
+    const result = await mount();
+    let now = stored(beaten('first'), 'r7');
+    fetchMock.mockImplementation(async (_origin, _path, options) => {
+      if (options?.method !== 'DELETE') return now.clone();
+      if (versions().length > 1) return gone();
+      now = stored(beaten('second'), 'r8');
+      return refused('SESSION_SAVE_FAILED');
+    });
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe('changed');
+    expect(said()).toEqual(['對話剛有新內容，請再按一次。']);
+    expect(result.current.sessions.map(item => item.id)).toEqual(['a/1']);
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe(true);
+    expect(versions()).toEqual(['r7', 'r8']);
+  });
+
+  it('這一頁有還沒存好的內容：照舊不刪，也不換成存檔的樣子', async () => {
+    const result = await mount();
+    fetchMock.mockImplementation(async (_origin, _path, options) =>
+      options?.method === 'POST' ? refused('SESSION_SAVE_FAILED') : stored(session('a/1'), 'r1'));
+    await act(async () => { await result.current.updateSession('a/1', now => ({ ...now, title: 'mine' })); });
+    vi.mocked(toast.error).mockClear();
+    fetchMock.mockImplementation(async () => stored(beaten('noted'), 'r7'));
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
+    expect(deleted).toBe(false);
+    expect(versions()).toEqual([]);
+    expect(result.current.getSession('a/1')).toMatchObject({ title: 'mine' });
+    expect(said()).toEqual(['這一頁的內容還沒存好，先把它存好（或換成存檔的版本）才能刪。']);
+  });
+
   it('正在回覆：不送出，說等一下', async () => {
     const result = await mount();
     act(() => { result.current.beginProducer('a/1'); });

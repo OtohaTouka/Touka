@@ -845,23 +845,32 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       if (writers.current.get(id) !== writer || writer.generation !== generation || writer.halted ||
           (!session.incognito && !isRequestScopeCurrent(scope))) return false;
       if (!session.incognito) {
+        await pullStoredSession(id); // 這一頁沒有沒存好的內容（心跳寫了、還沒讀到）：刪存檔現在的版本
         const baseError = await bindBase(writer, scope, true);
         if (baseError || writers.current.get(id) !== writer || writer.generation !== generation) {
           writer.result = baseError ?? unknownSave(); writer.halted = true;
           setSessions(previous => [...previous]);
           return false;
         }
+        const revision = writer.confirmed.revision!;
         const controller = new AbortController();
         requests.current.add(controller);
         try {
           const res = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${id}${soulToo ? '?with_soul_copy=true' : ''}`, {
-            method: 'DELETE', headers: { 'If-Match': writer.confirmed.revision! }, requestScope: scope, signal: controller.signal,
+            method: 'DELETE', headers: { 'If-Match': revision }, requestScope: scope, signal: controller.signal,
           });
           const body: unknown = res.status === 200 && res.ok ? await res.json() : null;
           if (!isRequestScopeCurrent(scope) || controller.signal.aborted) return false;
           if (!body || typeof body !== 'object' ||
               !('status' in body) || body.status !== 'success' || !('session_id' in body) || body.session_id !== id) {
             const code = await getResponseErrorCode(res);
+            if (code === 'SESSION_SAVE_FAILED') { // 剛好又寫了新的：版本對不上，再按一次就是新的那份
+              await pullStoredSession(id);
+              if (writer.confirmed.revision !== revision) {
+                sayNotDeleted(i18n.t('sidebar.soul_copy.changed'));
+                return 'changed';
+              }
+            }
             sayNotDeleted(whyNotDeleted(code));
             // 已經在別處刪掉的照樣從清單拿掉
             if (code !== 'SESSION_NOT_FOUND') return res.status === 403 || res.status === 409 ? false : unsure;
@@ -882,7 +891,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     });
     writer.tail = run;
     return run;
-  }, [ensureScope, getSession, getWriter, setSessions, bindBase]);
+  }, [ensureScope, getSession, getWriter, setSessions, bindBase, pullStoredSession]);
 
   useEffect(() => {
     const activeRequests = requests.current;

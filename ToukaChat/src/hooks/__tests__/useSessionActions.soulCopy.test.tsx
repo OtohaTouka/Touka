@@ -140,11 +140,11 @@ describe('刪除前先問靈魂那裡有沒有第二份', () => {
     expect(result.current.soulCopy).toBeNull();
   });
 
-  it('刪到一半不知道停在哪：另外說，和「什麼都沒刪」不一樣', async () => {
-    mocks.deleteSession.mockResolvedValue('half');
+  it.each(['half', 'changed'])('刪到一半不知道停在哪、剛好又有新內容：各自說，和「什麼都沒刪」不一樣（%s）', async outcome => {
+    mocks.deleteSession.mockResolvedValue(outcome);
     const result = await opened();
     await act(async () => { await result.current.answerSoulCopy(true); });
-    expect(result.current.soulCopy).toMatchObject({ id: 'a', state: 'half' });
+    expect(result.current.soulCopy).toMatchObject({ id: 'a', state: outcome });
   });
 
   it('已經開始刪了：取消、Esc、點外面都關不掉視窗，刪完照結果走', async () => {

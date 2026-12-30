@@ -33,6 +33,7 @@ from src.routers.auth import get_auth_service, get_current_user
 from src.services import destructive_ops, home_handover, system_backup
 from src.services.after_turn import after_turn
 from src.services.agent_reset import last_result, orchestrator, primitives
+from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
 from src.services.password_work import sign_in_card
 from src.services.stream_buffer_service import stream_buffer_service
@@ -609,6 +610,27 @@ async def test_a_heartbeat_half_way_through_brings_nothing_back(
     assert pulses == [1, 2] and await raw_row(sid) is None
     assert rows(tmp_path) == ([] if ticked else kept) and kept
     assert await saved_checkpoints() == []
+
+
+async def test_what_a_reset_soul_left_unfinished_is_not_listed(
+    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """「上次沒做完的事」不再列它的（大小寫不同也算同一個）；別的靈魂的、看不懂的留著."""
+    others = [{"session_id": "b", "agent": B.agent_id}, {"raw": "?"}]
+    mine = [{"session_id": f"s{i}", "agent": name, "total": 3}
+            for i, name in enumerate((A.agent_id, A.agent_id.upper()))]  # fmt: skip
+    monkeypatch.setattr(autonomy_service, "_interrupted_runs", [*mine, *others])
+
+    def broken(**_kwargs: Any) -> None:
+        raise ToukaException(ErrorCode.SYSTEM_BACKUP_FAILED)
+
+    with monkeypatch.context() as no_backup:
+        no_backup.setattr(system_backup, "create_backup", broken)
+        with contextlib.suppress(ToukaException):
+            await reset(sandbox)
+    assert autonomy_service.get_interrupted_runs() == [*mine, *others]  # 備份失敗：什麼都沒重置
+    assert (await reset(sandbox))[1]["clean"]
+    assert autonomy_service.get_interrupted_runs() == others
 
 
 @pytest.mark.parametrize("ticked", [False, True])
