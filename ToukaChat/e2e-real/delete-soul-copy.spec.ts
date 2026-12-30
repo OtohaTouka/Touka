@@ -1,11 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { deleteChatInList, newSoulAccount, PASSWORD, row, seedChats } from "./lib/activity";
-import { adminLogin, disableHooks, savedMessages, setChatHome, setSlidingWindow } from "./lib/api";
+import { adminLogin, awakenSoulOf, disableHooks, savedMessages, setChatHome, setSlidingWindow, waitForFinished } from "./lib/api";
 import { FAKE_MODEL_ID, FAKE_TEXT_REPLY } from "./lib/constants";
 import { archivedMessages, archivedUnder, carriedSummaries, modelCalls, resetRecorders } from "./lib/control";
 import { longHistory } from "./lib/history";
-import { loginInBrowser, sendMessage, shot, splitFromSidebar } from "./lib/ui";
+import { clickChatInList, loginInBrowser, sendMessage, shot, splitFromSidebar } from "./lib/ui";
 
 // 刪除對話時，靈魂那裡另外有一份才問：以前的家、切分搬走的。要一起刪，先刪靈魂那份再刪對話；
 // 沒有第二份的照舊點兩下。
@@ -47,9 +47,10 @@ const expectClickable = (page: Page) => expect(page.locator("body")).not.toHaveC
 
 /** 送一則，等回覆存好。 */
 async function say(page: Page, token: string, chat: string, text: string): Promise<void> {
-  const before = (await savedMessages(token, chat)).length;
+  const replies = async () => (await savedMessages(token, chat)).filter((one) => one.content === FAKE_TEXT_REPLY).length;
+  const before = await replies();
   await sendMessage(page, text);
-  await expect.poll(async () => (await savedMessages(token, chat)).filter((one) => one.content === FAKE_TEXT_REPLY).length).toBe(before / 2 + 1);
+  await expect.poll(replies).toBe(before + 1);
   await page.waitForLoadState("networkidle");
 }
 
@@ -120,6 +121,97 @@ test("以前的家：問了才刪；取消什麼都不動，只刪我這邊的�
   await row(page, `${soul}，家對話：賞楓那年`).getByText(soul).click();
   await sendMessage(page, "刪完之後再說一句");
   await expect.poll(async () => (await modelCalls()).some((call) => call.lastText.includes("刪完之後再說一句"))).toBe(true);
+});
+
+test("看別段時被心跳寫了東西的：連靈魂那份、只有一份的，都按一次就刪得掉", async ({ page }) => {
+  test.setTimeout(240_000);
+  const admin = await adminLogin();
+  await disableHooks(admin);
+  const soul = "DropCopyBeaten";
+  const { email, token } = await newSoulAccount(admin, "drop-copy-beaten", [soul]);
+  const image = () => `data:image/png;base64,${randomBytes(920_000).toString("base64")}`;
+  await seedChats(token, [
+    { id: "drop-beaten", title: "切過又被叫醒", agentId: soul, updatedAt: 30, messages: longHistory("DropBeaten", 10, { withImage: [1, 2, 3, 4, 5, 6, 7], image }) },
+    { id: "drop-talked", title: "剛聊過又被叫醒", agentId: soul, updatedAt: 20, messages: longHistory("DropTalked", 1) },
+    { id: "drop-other", title: "正在看的這段", agentId: soul, updatedAt: 10, messages: longHistory("DropOther", 1) },
+  ]);
+  await loginInBrowser(page, email, PASSWORD);
+  await splitFromSidebar(page, "切過又被叫醒");
+  await expect(page.getByText(/切分好了：較早的 \d+ 輪搬進舊對話庫/)).toBeVisible();
+  expect(Object.keys(archivedMessages(soul)).length).toBeGreaterThanOrEqual(2);
+  await clickChatInList(page, "剛聊過又被叫醒"); // 這一段在這一頁存過，記著當時的版本
+  await say(page, token, "drop-talked", "再說一句");
+  await clickChatInList(page, "正在看的這段");
+
+  for (const id of ["drop-beaten", "drop-talked"]) {
+    const before = (await savedMessages(token, id)).length;
+    await awakenSoulOf(soul, { sessionId: id, initPrompt: "看一下這段" });
+    await waitForFinished(token, id);
+    expect((await savedMessages(token, id)).length).toBeGreaterThan(before);
+  }
+
+  const asked = await askToDelete(page, "切過又被叫醒");
+  await asked.getByRole("button", { name: BOTH }).click();
+  await expectGone(page, "切過又被叫醒");
+  expect(archivedMessages(soul)).toEqual({});
+  await deleteChatInList(page, "剛聊過又被叫醒");
+  await expectGone(page, "剛聊過又被叫醒");
+  await expectClickable(page);
+});
+
+test("按下刪除之後別的視窗才說話：先說剛有新內容、什麼都不刪，再按一次才刪", async ({ page, browser }) => {
+  test.setTimeout(300_000);
+  const admin = await adminLogin();
+  await disableHooks(admin);
+  const soul = "DropCopySpoken";
+  const { email, token } = await newSoulAccount(admin, "drop-copy-spoken", [soul]);
+  const image = () => `data:image/png;base64,${randomBytes(920_000).toString("base64")}`;
+  await seedChats(token, [
+    { id: "drop-said", title: "切過又在手機說", agentId: soul, updatedAt: 30, messages: longHistory("DropSaid", 10, { withImage: [1, 2, 3, 4, 5, 6, 7], image }) },
+    { id: "drop-said-plain", title: "一般又在手機說", agentId: soul, updatedAt: 20, messages: longHistory("DropSaidPlain", 1) },
+    { id: "drop-said-other", title: "停在這段", agentId: soul, updatedAt: 10, messages: longHistory("DropSaidOther", 1) },
+  ]);
+  await loginInBrowser(page, email, PASSWORD);
+  await splitFromSidebar(page, "切過又在手機說");
+  await expect(page.getByText(/切分好了：較早的 \d+ 輪搬進舊對話庫/)).toBeVisible();
+  const moved = Object.keys(archivedMessages(soul)).length;
+  expect(moved).toBeGreaterThanOrEqual(2);
+  await clickChatInList(page, "停在這段");
+  await page.waitForLoadState("networkidle");
+  const asked = await askToDelete(page, "切過又在手機說"); // 視窗先開著，別處才說話
+
+  const phone = await browser.newContext();
+  const other = await phone.newPage();
+  await loginInBrowser(other, email, PASSWORD);
+  for (const [id, title] of [["drop-said", "切過又在手機說"], ["drop-said-plain", "一般又在手機說"]]) {
+    await clickChatInList(other, title);
+    await say(other, token, id, `在手機上說的 ${title}`);
+    if (id !== "drop-said") continue; // 第二段：這一頁還沒讀到
+    // 第一段：這一頁的清單自己重抓了（同一個瀏覽器的別的分頁收合側欄就會），那句話他也還沒看過
+    const listed = page.waitForResponse((one) => one.request().method() === "GET" && new URL(one.url()).pathname.endsWith("/ui/sessions"));
+    await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "touka_sidebar_collapsed" })));
+    await (await listed).finished();
+  }
+  await phone.close();
+  const saved = async (id: string) => (await savedMessages(token, id)).map((one) => one.content);
+  const [split, plain] = [await saved("drop-said"), await saved("drop-said-plain")];
+
+  await asked.getByRole("button", { name: BOTH }).click();
+  await expect(asked.getByRole("alert")).toHaveText("對話剛有新內容，請再按一次。");
+  expect(await saved("drop-said")).toEqual(split);
+  expect(split).toContain("在手機上說的 切過又在手機說");
+  expect(Object.keys(archivedMessages(soul))).toHaveLength(moved);
+  await asked.getByRole("button", { name: BOTH }).click();
+  await expectGone(page, "切過又在手機說");
+  expect(archivedMessages(soul)).toEqual({});
+
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0); // 上面那一句收掉了，下面看到的才是新的
+  await deleteChatInList(page, "一般又在手機說");
+  await expect(page.locator("[data-sonner-toast]").getByText("對話剛有新內容，請再按一次。")).toBeVisible();
+  expect(await saved("drop-said-plain")).toEqual(plain);
+  await page.getByRole("menuitem", { name: /確認刪除/ }).click();
+  await expectGone(page, "一般又在手機說");
+  await expectClickable(page);
 });
 
 test("切分搬走的：說大約幾則，伺服器查不出來就不給一起刪；沒有第二份的照舊點兩下", async ({ page }, info) => {

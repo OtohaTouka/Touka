@@ -22,8 +22,10 @@ from fastapi.testclient import TestClient
 from src.core.exceptions import ErrorCode, ToukaException
 from src.core.security import AuthSecretManager
 from src.main import app, protocol_manager
+from src.models.projects import ProjectCreated
 from src.routers import ui_sessions as ui_sessions_module
 from src.routers.step_up import _step_up_attempts
+from src.services import project_creation
 from src.services.auth_service import AuthService, access_token_principal
 from src.services.identity_router import get_optional_identity
 from src.services.step_up_service import StepUpService
@@ -241,6 +243,22 @@ def test_new_project_or_moved_root_needs_a_ticket_but_rename_does_not(client, tm
     assert renamed.status_code == 200
     moved = {**project, "root_path": str(tmp_path / "elsewhere")}
     _digest(client.post(path, json=moved, headers=_bearer(token)))
+
+
+def test_making_a_project_folder_needs_a_ticket(client, monkeypatch):
+    """先看能不能建才要驗證；沒有票就什麼都沒建（ADR-0395）。"""
+    user_id, sid_login, token = _enrolled_admin()
+    checked, made = AsyncMock(), AsyncMock()
+    made.return_value = ProjectCreated(project_id="proj-1", root_path="/w/touka-projects/a")
+    monkeypatch.setattr(project_creation, "check", checked)
+    monkeypatch.setattr(project_creation, "create", made)
+    path, body = "/v1/ui/projects/new-folder", {"name": "a", "folder": "a"}
+    _digest(client.post(path, json=body, headers=_bearer(token)))
+    assert (checked.await_count, made.await_count) == (1, 0)
+    created = _with_ticket(client, token, user_id, sid_login, path, body)
+    assert created.status_code == 200, created.text
+    assert created.json() == {"project_id": "proj-1", "root_path": "/w/touka-projects/a"}
+    assert made.await_count == 1
 
 
 # ── D7-7：帶隔離同意重啟 MCP ─────────────────────────────────────────

@@ -24,6 +24,7 @@ from src.services.autonomy import autonomy_service
 from src.services.isolation.status import LevelDecision, isolation_monitor
 from src.services.permission_service import permission_service
 from src.services.prompt_blocks import YOLO_CHAIN_RULE
+from src.services.skill_files import TURN_SKILLS_KEY, TurnSkills
 from src.services.stream_buffer_service import stream_buffer_service
 from src.tools import terminal
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
@@ -56,6 +57,7 @@ from tests.unit.test_dispatcher_resumable import (
 )
 from tests.unit.test_presence_lapse_permissions_security import project_space  # noqa: F401
 from tests.unit.test_project_space_commands_security import space  # noqa: F401 — fixture
+from tests.unit.test_skill_folder_floor_security import MOUNTED
 from tests.unit.test_subagent_project_commands_security import (
     SUB,
     _sub_ctx,
@@ -636,6 +638,85 @@ async def test_an_approved_card_does_not_depend_on_presence(
     assert _ran(own_space) == [command]
 
 
+# --- 這段對話開著的技能附的檔（ADR-0394）--------------------------------------------------------
+
+_SKILL = f"{MOUNTED[0]}/drawing"
+_READ_SKILL = f"cat {_SKILL}/references/a.md"
+_CHAIN_IN_SKILL = f"cd {_SKILL}/references && cat a.md"
+
+
+def _with_skill(*folders: str) -> dict[str, Any]:
+    turn = TurnSkills("executor", ("drawing",))
+    turn.folders.update(folders or (_SKILL,))
+    return {TURN_SKILLS_KEY: turn}
+
+
+@pytest.mark.parametrize("command", [_READ_SKILL, _CHAIN_IN_SKILL])
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+async def test_reading_an_open_skill_runs_without_asking_anyone(
+    monkeypatch, executor, own_space, stats, mode: str, command: str
+):
+    """執行器與終端各判一次，兩次都要看得到開著的技能；YOLO 漏了只有串接看得出來。"""
+    _relaxations(monkeypatch, yolo_chains=False)  # 靠的是「只看不改」，不是 YOLO 串接的開關
+    completer = use_reviewer(monkeypatch)
+    result, events = await _run(executor, mode, command, **_with_skill())
+    assert _RAN in result
+    assert _ran(own_space) == [command]
+    assert completer.calls == 0 and cards(events) == []
+    asked_nobody = [("execute_command", "readonly_command", False)] if mode == "Auto" else []
+    assert stats.auto_allows == asked_nobody and stats.blocks == []
+
+
+@pytest.mark.parametrize("why", ["not-open", "another-skill", "switch-off"])
+async def test_reading_a_skill_that_is_not_open_is_as_before(
+    monkeypatch, executor, own_space, stats, why: str
+):
+    completer = use_reviewer(monkeypatch)
+    monkeypatch.setattr(executor_module, "session_project_id_strict", AsyncMock(return_value=None))
+    extra = {} if why == "not-open" else _with_skill()
+    if why == "another-skill":
+        extra = _with_skill(f"{MOUNTED[0]}/other")
+    if why == "switch-off":
+        _relaxations(monkeypatch, readonly_commands=False)
+    await _run(executor, "Auto", _READ_SKILL, **extra)
+    assert completer.calls == 1 and stats.auto_allows == []
+    assert _ran(own_space) == [_READ_SKILL]  # 審查員放行才跑
+    result, _events = await _run(executor, "YOLO", _CHAIN_IN_SKILL, **extra)
+    assert _reason(result) == "ui_unavailable"
+    assert _ran(own_space) == [_READ_SKILL]
+
+
+@pytest.mark.parametrize(
+    ("mode", "command"), [("Auto", _READ_SKILL), ("YOLO", _CHAIN_IN_SKILL)]
+)
+async def test_an_open_skill_is_not_read_after_the_hour(
+    monkeypatch, executor, own_space, stats, mode: str, command: str
+):
+    completer = use_reviewer(monkeypatch)
+    extra = {**_with_skill(), TURN_PRESENCE: fresh(idle=3600)}
+    result, _events = await _run(executor, mode, command, **extra)
+    assert _reason(result) == PRESENCE_LAPSED
+    assert _ran(own_space) == [] and completer.calls == 0
+
+
+async def test_running_a_script_of_an_open_skill_still_needs_a_human(
+    monkeypatch, executor, own_space, stats
+):
+    completer = use_reviewer(monkeypatch)
+    for mode in ("Auto", "YOLO"):
+        _result, events = await run_tool(
+            executor,
+            "execute_command",
+            {"command": f"python {_SKILL}/scripts/b.py"},
+            mode=mode,
+            extra=_turn(**_with_skill()),
+            approve=False,
+        )
+        (card,) = cards(events)
+        assert card.get("human_only") is True
+    assert completer.calls == 0 and _ran(own_space) == []
+
+
 # --- 只有網頁的那一輪：VS Code 走舊的串流路徑 ------------------------------------------------
 
 
@@ -773,6 +854,27 @@ async def test_a_project_subagent_without_review_is_not_auto_allowed(space, stre
         _ctx=_sub_terminal(stream_id, "Auto"),
     )
     assert _RAN not in result
+    assert space.spawn.calls == []
+
+
+async def test_a_project_subagent_with_an_open_skill_is_as_before(
+    space,  # noqa: F811 — fixture
+    stream,  # noqa: F811 — fixture
+    monkeypatch,
+):
+    """子代理組裝時會有自己的名單：終端靠「不是可放寬的一輪」擋住，不是靠名單是空的。"""
+    monkeypatch.setattr(terminal, "_is_touka_ui_available", lambda: True)
+    stream_id = await stream("s-parent")
+    for mode, command in (("Auto", _READ_SKILL), ("YOLO", _CHAIN_IN_SKILL)):
+        result = await terminal.execute_command(
+            command,
+            SUB,
+            auth_level=mode,
+            session_id=None,
+            _call_id=f"c-sub-skill-{mode}",
+            _ctx={**_sub_terminal(stream_id, mode), **_with_skill()},
+        )
+        assert _RAN not in result
     assert space.spawn.calls == []
 
 

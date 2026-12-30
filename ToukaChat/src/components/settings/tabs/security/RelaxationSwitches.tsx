@@ -29,6 +29,11 @@ const RELAXATION_SWITCHES: readonly { key: RelaxationKey; label: string; help: s
     label: "settings.relaxations.yolo_chains",
     help: "settings.relaxations.yolo_chains_help",
   },
+  {
+    key: "new_project_folder",
+    label: "settings.relaxations.new_project_folder",
+    help: "settings.relaxations.new_project_folder_help",
+  },
 ];
 
 interface Props {

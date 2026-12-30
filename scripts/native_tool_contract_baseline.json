@@ -6476,7 +6476,8 @@
           "parent_stream_id",
           "steps",
           "limit",
-          "called_off"
+          "called_off",
+          "spend"
         ],
         "kwargs": null,
         "reads": [

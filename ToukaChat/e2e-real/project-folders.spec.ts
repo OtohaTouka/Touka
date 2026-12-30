@@ -148,8 +148,9 @@ test("一般使用者：看不到電腦上的選項，也不問小幫手", async
   await openChat(page);
   await openProjects(page);
   await page.getByRole("button", { name: "新增專案" }).click();
+  await page.getByRole("radio", { name: "用現成的資料夾" }).check();
   await expect(page.getByLabel("Touka 裡的資料夾路徑 (絕對路徑)")).toBeVisible();
-  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "我的電腦上" })).toHaveCount(0);
   expect(asked).toEqual([]);
   await shot(page, info, "plain-user");
 });

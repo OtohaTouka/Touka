@@ -52,6 +52,7 @@ import { useChat } from '@/lib/providers/ChatProvider';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
 import { useProjects } from '@/lib/providers/ProjectProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
+import { useStreamRegistry } from '@/lib/providers/StreamRegistryProvider';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import { RunningSubagentsScope } from './RunningSubagentsContext';
 import { getSystemEpoch } from '@/lib/time_utils';
@@ -102,6 +103,7 @@ export function ChatArea({
 
   const { availableModels, selectedModel, setSelectedModel } = useModels();
   const { sessions, setSessions } = useSessionList();
+  const { getStream } = useStreamRegistry();
   const { projects } = useProjects();
 
   // HAX G15：細粒度回饋狀態與倒讚原因彈窗。
@@ -214,9 +216,19 @@ export function ChatArea({
   // --- Auto-scroll to bottom ---
   const { scrollKey } = earlier; // 一般對話是則數；家對話剛好被剪、上面多了一頁時不捲
 
-  // 當正在發送（流式輸出）時，確保虛擬列表跟隨底部
+  // 人自己捲過、又不在底部：多了訊息（心跳、社群、別的裝置寫的）不把他拉走。
+  // 沒捲過就算不在底部也照舊跟著：剛打開、或剛跟過去的那則比畫面長時，停在它的開頭
+  const scrolled = React.useRef(false);
+  const atBottom = React.useRef(true);
+  const markScrolled = () => { scrolled.current = true; };
+  const readingAbove = () => scrolled.current && !atBottom.current;
+  React.useEffect(() => { scrolled.current = false; }, [activeSessionId, earlier.opened]); // 剛打開、換對話、整份從頭來過
+
+  // 當正在發送（流式輸出）時，確保虛擬列表跟隨底部；接回別的視窗送的那一輪時（一開始就有 `started`），正在看上面的不動
+  const joined = !!getStream(activeSessionId)?.started;
   React.useEffect(() => {
-    if (isSending && virtuosoRef.current) {
+    if (isSending && virtuosoRef.current && !(joined && readingAbove())) {
+      scrolled.current = false;
       virtuosoRef.current.scrollToIndex({
         index: earlier.items.length - 1,
         align: 'end', // 停在開頭的話，回覆長過畫面就不在底部，之後不再跟著新內容
@@ -225,26 +237,31 @@ export function ChatArea({
     }
   }, [scrollKey, isSending]);
 
-  // 組件掛載時滾動到底部；回覆中由上面那段捲（這裡捲到的是最後一則的開頭）
+  // 剛打開或多了訊息時滾動到底部；回覆中由上面那段捲（這裡捲到的是最後一則的開頭）
   const sendingNow = React.useRef(isSending);
   React.useEffect(() => { sendingNow.current = isSending; }, [isSending]);
   React.useEffect(() => {
     const timer = setTimeout(() => {
-      if (!sendingNow.current) virtuosoRef.current?.scrollToIndex({
+      if (sendingNow.current || readingAbove()) return;
+      scrolled.current = false;
+      virtuosoRef.current?.scrollToIndex({
         index: 'LAST', // 這 200 毫秒裡上面可能多了一頁
         behavior: 'auto',
       });
     }, 200);
     return () => clearTimeout(timer);
-  }, [scrollKey]);
+  }, [scrollKey, activeSessionId]); // 換到則數一樣的對話也要捲
 
   const [showScrollBottom, setShowScrollBottom] = React.useState(false);
 
-  const handleScroll = (atBottom: boolean) => {
-    setShowScrollBottom(!atBottom);
+  const handleScroll = (isAtBottom: boolean) => {
+    atBottom.current = isAtBottom;
+    if (isAtBottom) scrolled.current = false; // 回來了：之後最後一則自己變高（圖晚一點才載入）不算他往上捲
+    setShowScrollBottom(!isAtBottom);
   };
 
   const manualScrollToBottom = () => {
+    scrolled.current = false;
     virtuosoRef.current?.scrollToIndex({
       index: earlier.items.length - 1,
       behavior: 'smooth',
@@ -323,7 +340,7 @@ export function ChatArea({
       <IncognitoHookNotice key={activeSessionId} sessionId={activeSessionId} recheckKey={isSending} />
       {keepsPast && (currentProject || isModelOffline) && <div className="flex flex-col gap-4 py-4">{banners}</div>}
       {/* 訊息捲動區：導覽列以它為定位基準，不會壓到下方輸入區 */}
-      <div ref={messageAreaRef} className="relative flex-1 min-h-0">
+      <div ref={messageAreaRef} onWheel={markScrolled} onTouchMove={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled} className="relative flex-1 min-h-0">
       <RunningSubagentsScope sessionId={activeSessionId || ''}>
       <ChatFooterContext.Provider value={footer}>
       <Virtuoso

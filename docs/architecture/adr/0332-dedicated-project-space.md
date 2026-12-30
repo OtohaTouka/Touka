@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作（融合段 2 PR B：從網頁下載專案〔決定 9〕；PR A：專用空間、執行器 kind `project`、登記規則、部署、兩個列檔不跟隨連結的小洞、專案頁的原因說明）。一頁計畫由維護者核准（2026-11-25，總覽板第 58 項全部照建議）；產品程式超過計畫的停止線，維護者 2026-11-25 決定照計畫做完（PR A 總覽板第 108 項、PR B 第 109 項）。[ADR-0333](0333-subagent-project-commands.md) 修訂決定 2：專用空間的「有人在場」改看 `commands_attended`（窄開關打開的子代理也算）。[ADR-0341](0341-git-visible-and-usable.md) 修訂決定 9：proxy 與執行器照舊不為了讀而跑 git，讀取從 index 擴大到物件與 refs；寫入只在 `git_write` 的固定流程、在執行器裡跑。
 - 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md)）：專案的資料夾也可以在使用者的電腦上；那種專案沒有專案根，在 Touka 裡什麼都不跑。它改過去之前在專用空間裡的資料夾還算它的：登記時查重複也看那個位置（決定 12）。
+- 修訂（2026-12-30，[ADR-0395](0395-make-a-project-folder-from-the-page.md)）：資料夾可以由人在專案頁按鈕建，不用先打 `mkdir`（決定 5）；靈魂照舊不能建。
 - 日期：2026-11-25
 - 決策者：維護者
 - 相關：[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器；本 ADR 修訂它「綁了專案一律不在執行器範圍」：只剩專用空間以外的專案）、[ADR-0292](0292-hooks.md)（決定 12：檔案動詞不跟隨連結）、[ADR-0293](0293-agent-folders-no-follow.md)（區與 ResourceManager 的區內方法）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)／[ADR-0328](0328-retired-archives-for-reused-soul-names.md)（同名不繼承）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
@@ -54,6 +55,7 @@ ADR-0272 之後，綁了專案的對話一律不在執行器裡跑：每條代�
 - 資料夾第一次被這個專案綁定（新列，或改指到另一個資料夾）時先清它的 HOME（`home_wipe.wipe_project_home`，經執行器、和刪靈魂清 home 同一套）。清除前先核對 READY 的專案根，不對就不送 START（送了會被執行器拒絕，relay 回報的拒絕讓整台執行器暫時被判 none）。清不掉：503 `PROJECT_HOME_NOT_CLEARED`，不寫入；`detail.reason` 是清除的原因，多半暫時，掃描不過（`protected_location`、`scan_limit`）與執行器設定不對（`executor_no_project_root`、`executor_project_root_mismatch`）要人處理，專案頁說原因。清除不放在資料庫交易裡（最長 60 秒，會鎖住其他存檔）。
 - 刪除之後（專案頁刪除、刪使用者、自己清資料）盡力清一次，失敗（含讀不到登記）只記 log、不擋刪除；拿到鎖時已有別的專案登記同一個資料夾就不清（那是它的 HOME）。下次登記本來就會先清。
 - 專用空間以外的專案完全照舊（不清、不查重複）。
+- 兩條路（2026-12-30 修訂，[ADR-0395](0395-make-a-project-folder-from-the-page.md)）：登記自己建好的資料夾照上面的順序；在專案頁按鈕建新的，是看能不能建 → 當下驗證 → 拿登記鎖再看一次 → 建資料夾 → 清 HOME → 寫入，失敗就收回那個空資料夾。兩條用同一把登記鎖、同一個清除與同一個寫入。
 
 ### 6. 底線的掛載證明
 

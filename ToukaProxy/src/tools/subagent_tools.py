@@ -40,7 +40,7 @@ import json
 import logging
 import uuid
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -157,6 +157,7 @@ if TYPE_CHECKING:
 
     from src.models.subagent_run import SubagentOutcome
     from src.services.subagent_runs import SubagentRun
+    from src.services.turn_spend import TurnSpend
     from src.utils.tool_step_collector import ToolStepCollector
 
 logger = logging.getLogger(__name__)
@@ -275,6 +276,7 @@ class SubagentScope:
     parent_stream_id: str | None = None
     rules: ProjectRules | None = None  # 派它那一輪可以帶的專案規則（ADR-0363 PR 4）
     elsewhere: str | None = None  # 專案不能在 Touka 裡用的原因（ADR-0378）
+    spend: TurnSpend | None = None  # 派出那一刻的帳：心跳每個脈衝換一本，輪到時可能已經換了
 
 
 _NO_SCOPE = SubagentScope()
@@ -470,7 +472,7 @@ def _mark_subagent_run(
     ctx["model_error_type"] = None
     ctx["final_stop_reason"] = None  # 主代理那份不帶過來，不然正常做完也像被切斷
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE  # 審查員花費從零算，不帶父代理那份（ADR-0342 PR C）
-    ctx[TURN_SPEND] = turn_spend(base_ctx)  # 和派它的那一輪同一本帳、同一個上限（ADR-0372）
+    ctx[TURN_SPEND] = scope.spend or turn_spend(base_ctx)  # 和派它的那一輪同一本帳（ADR-0372）
     # 主代理的看板不給子代理（子代理的任務已寫在派工情境裡；看板只由 ToolLayer 讀自己的身分注入）
     ctx["mission_awareness"] = None
 
@@ -640,6 +642,7 @@ async def _run_subagent(
     parent_label = parent_identity.agent_id if parent_identity else "unknown"
     called_off = called_off or _stop_check(base_ctx, parent_identity)
     limit = _time_limit(base_ctx, minutes)
+    spend = turn_spend(base_ctx)
     key = subagent_registry.add(
         RunningSubagent(
             label,
@@ -674,6 +677,7 @@ async def _run_subagent(
                 steps=steps,
                 limit=limit,
                 called_off=called_off,
+                spend=spend,
             )
     except StoppedInQueueError:
         raise SubagentCancelledError from None
@@ -731,6 +735,7 @@ async def _run_in_slot(
     steps: ToolStepCollector | None,
     limit: float,
     called_off: Callable[[], bool],
+    spend: TurnSpend,
 ) -> str:
     """輪到之後：開一個 in-process 子 ReAct loop 跑到完成。
 
@@ -768,6 +773,7 @@ async def _run_in_slot(
         )
         async with deadline:
             scope = await _subagent_scope(base_ctx, sub_identity, read_only, parent_stream_id)
+            scope = replace(scope, spend=spend)
             if notices is not None and subagent_writes_held(base_ctx, read_only=scope.read_only):
                 notices.append({"kind": NOTICE_MANUAL_WRITES})
             reply = await _unless_parent_stops(

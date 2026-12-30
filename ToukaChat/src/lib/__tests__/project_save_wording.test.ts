@@ -3,13 +3,16 @@
  * 原因（detail.reason）優先，再來是專用空間的錯誤碼，其他一律是一般的「存不了」。
  * 清不掉 HOME 時，不會自己好的原因（掃描、執行器設定）說原因，其他說稍後再試。
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import i18n from '@/lib/i18n';
 import type { ErrorCode } from '@/lib/error_codes';
-import { projectSaveFailureText } from '../project_save_wording';
+import { NEW_FOLDER_FAILED, projectSaveFailureText } from '../project_save_wording';
 
 const t = i18n.t.bind(i18n);
 const GENERIC = i18n.t('projects.projects_view.save_failed');
+const NOT_CREATED: string[] = JSON.parse(readFileSync(resolve(__dirname, '../../../../openapi.json'), 'utf-8')).components.schemas.NotCreated.enum;
 const REASONS = [
   'project_space_root',
   'project_not_top_level',
@@ -30,6 +33,8 @@ const CODES: Array<[ErrorCode, string]> = [
   ['PROJECT_HOME_NOT_CLEARED', 'error.project.home_not_cleared'],
   ['LOCAL_HELPER_NOT_PAIRED', 'error.local_helper.not_paired'],
   ['AUTH_ADMIN_REQUIRED', 'error.auth.admin_required'],
+  ['PROJECT_FOLDER_EXISTS', 'error.project.folder_exists'],
+  ['PROJECT_FOLDER_NOT_CREATED', 'error.project.folder_not_created'],
 ];
 // 資料夾在哪裡（ADR-0378）：原因、錯誤碼 → 專案頁自己的說明
 const PLACE_REASONS: Array<[ErrorCode, string]> = [
@@ -86,6 +91,27 @@ describe('projectSaveFailureText（專用空間的登記，ADR-0332）', () => {
     const text = projectSaveFailureText(t, { code: 'PROJECT_HOME_NOT_CLEARED', reason });
     expect(text).toBe(i18n.t(key));
     expect(text).not.toBe(i18n.t('error.project.home_not_cleared'));
+  });
+
+  it.each(NOT_CREATED)('不能建新資料夾的原因 %s → 自己的說明（兩語都有）', (reason) => {
+    const key = `projects.new_folder.reasons.${reason}`;
+    expect(i18n.exists(key, { lng: 'zh-TW' })).toBe(true);
+    expect(i18n.exists(key, { lng: 'en' })).toBe(true);
+    expect(projectSaveFailureText(t, { code: 'PROJECT_FOLDER_NOT_CREATED', reason }, NEW_FOLDER_FAILED)).toBe(i18n.t(key));
+  });
+
+  it.each([
+    ['名稱不能用', { code: 'VALIDATION_ERROR' as ErrorCode, reason: 'new_folder_name' }, 'projects.new_folder.bad_name'],
+    ['執行器沒好', { code: 'PROJECT_HOME_NOT_CLEARED' as ErrorCode, reason: 'executor_unreachable' }, 'projects.new_folder.executor'],
+    ['清不掉、不會自己好的', { code: 'PROJECT_HOME_NOT_CLEARED' as ErrorCode, reason: 'scan_limit' }, 'projects.projects_view.home_reasons.scan_limit'],
+    ['名稱還登記著、資料夾不見了', { code: 'PROJECT_FOLDER_TAKEN' as ErrorCode }, 'projects.new_folder.taken'],
+    ['名稱還登記著、專案改到電腦上', { code: 'PROJECT_FOLDER_TAKEN' as ErrorCode, reason: 'left_for_computer' }, 'projects.new_folder.taken'],
+    ['伺服器出錯', { code: 'SYSTEM_ERROR' as ErrorCode }, 'projects.projects_view.new_folder_failed'],
+    ['斷線', {}, 'projects.projects_view.new_folder_failed'],
+  ])('建新資料夾：%s → 自己的說明（兩語都有）', (_name, failure, key) => {
+    expect(i18n.exists(key, { lng: 'zh-TW' })).toBe(true);
+    expect(i18n.exists(key, { lng: 'en' })).toBe(true);
+    expect(projectSaveFailureText(t, failure, NEW_FOLDER_FAILED)).toBe(i18n.t(key));
   });
 
   it.each([

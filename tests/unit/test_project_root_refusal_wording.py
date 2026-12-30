@@ -240,6 +240,17 @@ async def test_no_example_when_the_space_is_not_under_the_workspace_root(docker,
     assert await _space_field() is None
 
 
+async def test_a_relative_workspace_root_still_has_an_example(docker, monkeypatch):
+    """工作區根寫成相對路徑（``./workspace``）：登記得了，範例照給."""
+    mount, workspace_root = docker
+    monkeypatch.setattr(resource_manager, "_is_docker", False)
+    monkeypatch.chdir(mount.parent)
+    workspace_root(mount.name)
+    assert await _space_field() == f"{mount.name}/{PROJECT_ROOT_NAME}"
+    scope = await project_binding.project_scope(f"{await _space_field()}/MyApp")
+    assert (scope.kind, scope.name) == ("ok", "MyApp")
+
+
 async def test_the_example_can_really_be_registered(docker, monkeypatch):
     """範例接一個資料夾名就是專用空間第一層（和登記同一個判斷）."""
     mount, workspace_root = docker

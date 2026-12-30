@@ -208,6 +208,21 @@ async def test_three_conversations_share_the_sixteen(children: Children) -> None
     assert len(children.started) == 24
 
 
+async def test_it_spends_from_the_pulse_that_sent_it(children: Children) -> None:
+    """心跳每個脈衝換一本新的帳：排隊到下一個脈衝才輪到，照樣記在派它的那一本（ADR-0372）."""
+    beat = SOURCES["heartbeat"]()
+    first = beat[TURN_SPEND] = TurnSpend(1.0)
+    async with slots_taken(16) as others:
+        token = await background(beat)
+        await until(lambda: waiting() == [True])
+        beat[TURN_SPEND] = TurnSpend(1.0)  # 下一個脈衝
+        await others.aclose()
+        await until(lambda: children.contexts)
+    assert children.contexts[0][TURN_SPEND] is first
+    children.release()
+    await result_of(token)
+
+
 async def test_with_a_free_slot_it_is_never_listed_as_waiting(
     children: Children, monkeypatch: pytest.MonkeyPatch
 ) -> None:

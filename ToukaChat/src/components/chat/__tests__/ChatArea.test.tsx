@@ -10,6 +10,7 @@
  * - 對話左側的訊息導覽列：顯示條件、點擊跳轉、捲動範圍標亮。
  * - 群聊旗標（ADR-0342）：這段對話的模型是群聊時，回覆照舊排、不照位置穿插。
  * - 會跟著新內容往下捲（清單開頭沒有外距、回覆中捲到結尾）；「快到點」的預告在輸入框上方的固定位置（ADR-0374）。
+ * - 多了訊息（心跳、別的裝置寫的）時，人自己往上捲了就不動；剛打開、換對話、自己送出照舊捲到底。
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -46,7 +47,7 @@ vi.mock('react-virtuoso', async () => {
 });
 const chat = vi.hoisted(() => ({
   history: [] as unknown, isSending: false, isUploading: false, activeSessionId: 's1', setAttachment: vi.fn(),
-  attachment: null as unknown,
+  attachment: null as unknown, stream: undefined as unknown,
 }));
 const media = vi.hoisted(() => ({ mobile: false }));
 const models = vi.hoisted(() => ({ selected: 'm1' }));
@@ -132,7 +133,7 @@ vi.mock('@/lib/connections', () => ({
   getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn(), subscribeCredentialScope: () => () => {},
 }));
 // ADR-0249：輸入框的插話行為會讀目前串流（未在生成時為 undefined）
-vi.mock('@/lib/providers/StreamRegistryProvider', () => ({ useStreamRegistry: () => ({ getStream: () => undefined }) }));
+vi.mock('@/lib/providers/StreamRegistryProvider', () => ({ useStreamRegistry: () => ({ getStream: () => chat.stream }) }));
 vi.mock('@/lib/bridge', () => ({ bridgeApplyArtifact: vi.fn() }));
 vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
@@ -176,7 +177,7 @@ function linearHistory(userCount: number) {
 }
 
 // 測試順序會打亂（vitest.config 的 shuffle）：每一條都從同一段對話開始
-beforeEach(() => { chat.activeSessionId = 's1'; chat.isSending = false; });
+beforeEach(() => { chat.activeSessionId = 's1'; chat.isSending = false; chat.stream = undefined; });
 
 describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
   beforeEach(() => {
@@ -554,5 +555,99 @@ describe('ChatArea 的任務清單（ADR-0343 PR 4）', () => {
     chat.isSending = true;
     renderChatArea({ revision: 'r7' });
     expect(taskListSync).toHaveBeenLastCalledWith('s1', true, 'r7');
+  });
+});
+
+describe('多了訊息（心跳、社群、別的裝置寫的）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    media.mobile = false;
+    chat.history = linearHistory(2);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+  const area = () => screen.getByTestId('task-list-dock');
+  const atBottom = (value: boolean) => act(() => virtuoso.props.atBottomStateChange!(value));
+  /** 等晚 200 毫秒的那一次過去，回傳這段時間捲了幾次、捲到哪裡。 */
+  const settled = () => {
+    act(() => { vi.advanceTimersByTime(1_000); });
+    const calls = virtuoso.scrollToIndex.mock.calls.map(([to]) => to);
+    virtuoso.scrollToIndex.mockClear();
+    return calls;
+  };
+  const TO_LAST = { index: 'LAST', behavior: 'auto' };
+  function open() {
+    const { rerender } = renderChatArea();
+    expect(settled()).toEqual([TO_LAST]); // 剛打開：照舊捲到底
+    let rounds = 2;
+    return { rerender, more: () => { rounds += 1; chat.history = linearHistory(rounds); rerender(); return settled(); } };
+  }
+  const GESTURES: [string, () => void][] = [
+    ['滾輪', () => fireEvent.wheel(area())], ['手指滑', () => fireEvent.touchMove(area())],
+    ['拖捲軸、點導覽列', () => fireEvent.pointerDown(area())], ['鍵盤', () => fireEvent.keyDown(area(), { key: 'PageUp' })],
+  ];
+
+  it.each(GESTURES)('人往上捲了（%s）：不動；回到底部之後照舊跟著', (_name, scroll) => {
+    const { more } = open();
+    scroll();
+    atBottom(false);
+    expect(more()).toEqual([]);
+    expect(more()).toEqual([]);
+    atBottom(true);
+    atBottom(false); // 回到底部之後沒有再捲過，只是最後一則自己變高（例如圖晚一點才載入）
+    expect(more()).toEqual([TO_LAST]);
+  });
+
+  it('在底部捲過、點過：照舊跟著。跟過去的那則很長、停在它的開頭，之後又多的也跟著', () => {
+    const { more } = open();
+    fireEvent.wheel(area());
+    expect(more()).toEqual([TO_LAST]);
+    atBottom(false); // 最後一則比畫面長：捲到的是它的開頭，不算在底部
+    expect(more()).toEqual([TO_LAST]);
+  });
+
+  it('打開時停在很長的最後一則開頭、人還沒動過：照舊跟著（切過來之後才讀到的新內容）', () => {
+    const { more } = open();
+    atBottom(false);
+    expect(more()).toEqual([TO_LAST]);
+  });
+
+  it('按了「回到最底」：之後照舊跟著，即使停在很長的最後一則開頭', () => {
+    const { more } = open();
+    fireEvent.wheel(area());
+    atBottom(false);
+    fireEvent.click(screen.getByTitle('chat.chat_area.scroll_to_bottom'));
+    expect(settled()).toEqual([{ index: 3, behavior: 'smooth' }]);
+    expect(more()).toEqual([TO_LAST]);
+  });
+
+  it('往上捲了再換到別段對話：照舊捲到底，則數一樣也是', () => {
+    const { rerender } = open();
+    fireEvent.wheel(area());
+    atBottom(false);
+    chat.activeSessionId = 's2';
+    rerender();
+    expect(settled()).toEqual([TO_LAST]);
+  });
+
+  it('往上捲了：自己送出的照舊到底部，接回別的視窗送的那一輪不動', () => {
+    const { rerender } = open();
+    const send = (started: unknown) => {
+      fireEvent.wheel(area());
+      atBottom(false);
+      Object.assign(chat, { isSending: true, stream: { started }, history: linearHistory(3) });
+      rerender();
+      const calls = settled();
+      Object.assign(chat, { isSending: false, stream: undefined, history: linearHistory(2) });
+      rerender();
+      settled();
+      return calls;
+    };
+    expect(send({ stream_id: 'st1' })).toEqual([]);
+    expect(send(undefined)).toEqual([{ index: 5, align: 'end', behavior: 'auto' }]);
+    atBottom(false); // 自己送出之後沒有再捲過，只是下面又多了東西：之後多的照舊跟著
+    chat.history = linearHistory(4);
+    rerender();
+    expect(settled()).toEqual([TO_LAST]);
   });
 });

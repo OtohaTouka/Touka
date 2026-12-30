@@ -488,6 +488,18 @@ export const ERRORS = {
     msg: "這個專案的資料夾已經改過，請重新整理",
     i18n: "error.project.place_changed"
   },
+  PROJECT_FOLDER_EXISTS: {
+    id: 1316,
+    status: 409,
+    msg: "已經有這個名稱的資料夾了，請換一個名稱",
+    i18n: "error.project.folder_exists"
+  },
+  PROJECT_FOLDER_NOT_CREATED: {
+    id: 1317,
+    status: 409,
+    msg: "現在不能建新的專案資料夾",
+    i18n: "error.project.folder_not_created"
+  },
   TERMINAL_APPROVAL_NOT_FOUND: {
     id: 1208,
     status: 404,

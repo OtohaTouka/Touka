@@ -1,0 +1,600 @@
+"""專案頁「建一個新資料夾」（ADR-0395）.
+
+- 只有人類、每次當下驗證；名稱、同名、登記、執行器都先看過才驗證，不行就什麼都沒發生。
+- 已經有同名的東西（資料夾、檔案、好的或斷掉的連結，只差大小寫也算）一律請人換一個，原本的內容不動。
+- 建好之後任何一步失敗就收回空資料夾；裡面有東西、登記裡有它、或連登記都讀不到就留著，不遞迴刪。
+- 登記的寫法是工作區根的寫法，建與收回用這個行程裡真正的位置。
+- 不能建的原因，專案頁先問到的和按下去得到的是同一個；兩種語言都有話說。
+全部在測試沙盒：工作區、專用空間在 tmp_path，執行器與清 HOME 是替身。擁有者與權限由
+``tests/docker/executor_check.py`` 在真的映像裡驗。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import json
+import logging
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
+
+import pytest
+from pydantic import ValidationError
+from src.core.exceptions import ErrorCode, ToukaException
+from src.models.autonomy import RelaxationsConfig
+from src.models.identity import AgentIdentity
+from src.models.projects import NewFolderProject, NotCreated, ProjectModel
+from src.routers import project_creation as endpoint
+from src.routers import ui_sessions
+from src.services import project_creation, project_workspaces
+from src.services import resource_manager as rm_module
+from src.services.autonomy import autonomy_service
+from src.services.isolation import profiles, project_binding
+from src.services.isolation.executor_session import PROJECT_ROOT_NAME
+from src.services.isolation.home_wipe import HomeWipeError
+from src.services.isolation.status import EXECUTOR_UNREACHABLE
+from src.services.project_root_gate import check_project_root
+from src.services.resource_manager import resource_manager
+from src.utils import async_db
+from src.utils.async_db import get_async_db, get_project_root_path, init_db_async
+from src.utils.touka_dirs import PROTECTED_LOCATION, SCAN_LIMIT
+
+from tests.helpers.bare_request import bare_request
+from tests.support.links import make_dir_link
+from tests.support.project_places import point_at_computer
+from tests.support.zone_roots import point_zone_roots
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+USER = AgentIdentity.for_role(agent_id="newUser", role="Base", is_human=True, capabilities=[])
+OTHER = AgentIdentity.for_role(agent_id="newOther", role="Base", is_human=True, capabilities=[])
+ADMIN = AgentIdentity.for_role(agent_id="newAdmin", role="admin", is_human=True, capabilities=[])
+SOUL = AgentIdentity.for_role(agent_id="NewSoul", role="Owner", is_human=False, capabilities=[])
+AS_SOUL = AgentIdentity.for_role(agent_id="NewSoul", role="admin", is_human=False, capabilities=[])
+DEBUGGER = AgentIdentity.for_role(
+    agent_id="DebugAgent", role="Debugger", is_human=False, capabilities=[]
+)
+_LOCALES = Path(__file__).resolve().parents[2] / "ToukaChat" / "src" / "locales"
+EXISTS = ErrorCode.PROJECT_FOLDER_EXISTS.value
+NOT_CREATED = ErrorCode.PROJECT_FOLDER_NOT_CREATED.value
+TAKEN = ErrorCode.PROJECT_FOLDER_TAKEN.value
+
+
+class _Space:
+    """假的執行器：清 HOME 只記下來；``fail`` 是清不掉的原因，``during`` 在清的時候做."""
+
+    def __init__(self, workspace: Path, anchor: Path) -> None:
+        self.workspace, self.anchor = workspace, anchor
+        self.fresh = AsyncMock()
+        self.wiped: list[str] = []
+        self.fail: str | None = None
+        self.during: Callable[[], Awaitable[None]] | None = None
+        self.executor_issue: str | None = None
+
+    async def wipe(self, name: str, project: Path) -> None:
+        assert project == self.anchor / name and project.is_dir()  # 先建好才清
+        assert project_binding.binding_lock.locked()  # 從建到登記都拿著登記鎖
+        self.wiped.append(name)
+        await asyncio.sleep(0)
+        if self.during:
+            await self.during()
+        if self.fail:
+            raise HomeWipeError(self.fail)
+
+    def left(self) -> list[str]:
+        return sorted(one.name for one in self.anchor.iterdir())
+
+
+@pytest.fixture
+async def space(tmp_path, monkeypatch) -> _Space:
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "new.db")
+    await init_db_async()
+    workspace = (tmp_path / "workspace").resolve()
+    anchor = workspace / PROJECT_ROOT_NAME
+    anchor.mkdir(parents=True)
+    rig = _Space(workspace, anchor)
+
+    async def _workspace_root() -> Path:
+        return workspace
+
+    monkeypatch.setattr(resource_manager, "_get_workspace_root", _workspace_root)
+    monkeypatch.setattr(resource_manager, "_is_docker", False)
+    for module in (project_binding, project_creation, profiles):
+        monkeypatch.setattr(module, "configured_projects_root", lambda: anchor)
+    monkeypatch.setattr(project_binding, "binding_lock", asyncio.Lock())
+    monkeypatch.setattr(project_binding, "wipe_project_home", rig.wipe)
+    monitor = project_creation.isolation_monitor
+    monkeypatch.setattr(monitor, "ensure_ready", AsyncMock())
+    monkeypatch.setattr(monitor, "dedicated_executor_issue", lambda: rig.executor_issue)
+    monkeypatch.setattr(endpoint, "require_fresh_now", rig.fresh)
+    return rig
+
+
+async def _press(
+    folder: str, who: AgentIdentity = USER, name: str = "My game"
+) -> tuple[str, str]:
+    """按下「儲存」；回（專案編號, 登記的位置）."""
+    wanted = NewFolderProject(name=name, folder=folder, description="d")
+    made = await endpoint.create_in_new_folder(wanted, bare_request(), who)
+    return made.project_id, made.root_path
+
+
+async def _refused(folder: str, who: AgentIdentity = USER) -> tuple[str, str | None]:
+    with pytest.raises(ToukaException) as raised:
+        await _press(folder, who)
+    return raised.value.detail["code"], raised.value.detail.get("reason")
+
+
+async def _rows() -> list[dict[str, Any]]:
+    async with get_async_db() as db:
+        cursor = await db.execute("SELECT * FROM projects ORDER BY id")
+        return [dict(row) for row in await cursor.fetchall()]
+
+
+async def _register(project_id: str, root: str, who: AgentIdentity = OTHER) -> None:
+    body = ProjectModel(id=project_id, name=project_id, root_path=root)
+    await ui_sessions.save_project(body, bare_request(), who)
+
+
+def _switches(monkeypatch: pytest.MonkeyPatch, stored: object) -> None:
+    monkeypatch.setitem(autonomy_service.config, "relaxations", stored)
+
+
+# --- 建好 -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("who", [USER, ADMIN])
+async def test_the_folder_is_made_and_registered_to_whoever_pressed(space, caplog, who):
+    with caplog.at_level(logging.WARNING):
+        project_id, root = await _press("my-game", who)
+    assert root == f"{space.workspace.as_posix()}/{PROJECT_ROOT_NAME}/my-game"
+    assert space.left() == ["my-game"] and not list((space.anchor / "my-game").iterdir())
+    assert space.wiped == ["my-game"]  # 同名的舊專案留下的 HOME 不沿用
+    assert space.fresh.await_count == 1
+    [row] = await _rows()
+    assert (row["id"], row["name"], row["root_path"]) == (project_id, "My game", root)
+    assert (row["owner_user_id"], row["description"]) == (who.agent_id, "d")
+    said = [record.getMessage() for record in caplog.records if "AUDIT" in record.getMessage()]
+    assert len(said) == 1 and all(word in said[0] for word in (who.agent_id, "my-game", project_id))
+
+
+async def test_the_folder_is_made_where_the_space_really_is(space, monkeypatch, tmp_path):
+    """工作區根是主機上的路徑：登記照那個寫法，資料夾建在容器裡掛著的位置."""
+    host = tmp_path / "on-the-host"
+
+    async def _host_root() -> Path:
+        return host
+
+    monkeypatch.setattr(resource_manager, "_is_docker", True)
+    monkeypatch.setattr(resource_manager, "_container_mount", space.workspace)
+    monkeypatch.setattr(resource_manager, "_get_workspace_root", _host_root)
+    _project_id, root = await _press("my-game")
+    view = await ui_sessions.get_workspace_settings(USER)
+    assert root == f"{view['project_space']}/my-game" == f"{host.as_posix()}/touka-projects/my-game"
+    assert space.left() == ["my-game"] and not host.exists()
+
+
+async def test_a_plain_user_can_use_what_the_button_made(space):
+    """登記時的根目錄檢查這條路沒有做（位置是 Touka 算的）：做出來的要過得了每次使用時的那一道."""
+    project_id, root = await _press("my-game")
+    verdict = await check_project_root(project_id, USER, structural=True)
+    assert verdict.reason is None and Path(str(verdict.root)) == Path(root)
+
+
+# --- 名稱、同名 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "folder",
+    ["", " ", "我的遊戲", "my game", "a/b", "a\\b", "..", ".", ".git", "-x", "a" * 65, "CON", "nul",
+     "a:b", "x\n", "soul", "Personal_Drive", "toukaproxy"],
+)  # fmt: skip
+async def test_a_name_touka_cannot_use_does_nothing(space, folder):
+    assert await _refused(folder) == ("VALIDATION_ERROR", "new_folder_name")
+    assert space.left() == [] and await _rows() == []
+    assert space.fresh.await_count == 0
+
+
+def _a_folder(at: Path, _elsewhere: Path) -> None:
+    at.mkdir()
+    (at / "keep.txt").write_text("mine", encoding="utf-8")
+
+
+def _a_file(at: Path, _elsewhere: Path) -> None:
+    at.write_text("mine", encoding="utf-8")
+
+
+def _a_link(at: Path, elsewhere: Path) -> None:
+    _a_folder(elsewhere, at)
+    make_dir_link(at, elsewhere)
+
+
+def _a_broken_link(at: Path, elsewhere: Path) -> None:
+    elsewhere.mkdir()
+    make_dir_link(at, elsewhere)
+    elsewhere.rmdir()
+
+
+@pytest.mark.parametrize("asked", ["taken", "TAKEN"])
+@pytest.mark.parametrize("put", [_a_folder, _a_file, _a_link, _a_broken_link])
+async def test_what_is_already_there_is_never_touched(space, tmp_path, monkeypatch, put, asked):
+    there, elsewhere = space.anchor / "Taken", tmp_path / "elsewhere"
+    put(there, elsewhere)
+    before = there.lstat()
+    assert await _refused(asked) == (EXISTS, None)
+    assert space.fresh.await_count == 0  # 不用先拿手機驗證才知道
+    # 檢查完才出現的（別人同時 docker exec mkdir）：建的那一刻也不蓋掉
+    monkeypatch.setattr(resource_manager, "list_child_names", lambda *_a, **_k: [])
+    assert await _refused("Taken") == (EXISTS, None)
+    assert space.left() == ["Taken"] and there.lstat() == before
+    if put is not _a_broken_link:
+        kept = there if there.is_file() else there / "keep.txt"
+        assert kept.read_text(encoding="utf-8") == "mine"
+    assert elsewhere.exists() == (put is _a_link)
+    assert await _rows() == [] and space.wiped == []
+
+
+@pytest.mark.parametrize("second", [USER, OTHER])
+async def test_two_presses_at_once_make_one_project(space, second):
+    results = await asyncio.gather(
+        _press("my-game"), _press("My-Game", second), return_exceptions=True
+    )
+    errors = [one for one in results if isinstance(one, ToukaException)]
+    assert [one.detail["code"] for one in errors] == [EXISTS]
+    assert len(space.left()) == 1 and len(await _rows()) == 1
+
+
+@pytest.mark.parametrize("old", ["old", ""])
+async def test_a_name_still_registered_is_not_given_away(space, monkeypatch, old):
+    """資料夾不見了，登記還在；或原本的專案改到電腦上：名稱都還是別人的（編號是空字串的也算）."""
+    folder = space.anchor / "gone"
+    folder.mkdir()
+    await _register(old, str(folder))
+    folder.rmdir()
+    assert await _refused("Gone") == (TAKEN, None)
+    folder.mkdir()
+    await point_at_computer(monkeypatch, old, OTHER)
+    folder.rmdir()
+    assert await _refused("gone") == (TAKEN, "left_for_computer")
+    assert space.left() == [] and space.fresh.await_count == 0
+
+
+# --- 登記不見之後，資料夾還在 -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "gone",
+    [
+        "deleted", "data cleared", "account deleted", "moved to another folder",
+        "on the computer, then deleted",
+    ],
+)
+async def test_the_folder_left_behind_can_be_registered_by_somebody_else(space, monkeypatch, gone):
+    """四個確認、換資料夾的提醒與文件都這樣說（ADR-0395「限制」）：改了這條規則，那幾句話要一起改."""
+    project_id, root = await _press("my-game")
+    kept = space.anchor / "my-game" / "keep.txt"
+    kept.write_text("mine", encoding="utf-8")
+    if gone.startswith("on the computer"):
+        await point_at_computer(monkeypatch, project_id, USER)
+        with pytest.raises(ToukaException) as raised:  # 還沒刪：原本的資料夾還算它的
+            await _register("theirs", root)
+        assert raised.value.detail["code"] == TAKEN
+    if gone in {"data cleared", "account deleted"}:
+        ended = gone == "account deleted"
+        assert await project_binding.clear_owned_projects(USER.agent_id, account_gone=ended) == 1
+    elif gone == "moved to another folder":
+        (space.anchor / "second").mkdir()
+        await _register(project_id, str(space.anchor / "second"), USER)
+    else:
+        await ui_sessions.delete_project(project_id, USER)
+    await _register("theirs", root)
+    [row] = [one for one in await _rows() if one["root_path"] == root]
+    assert (row["id"], row["owner_user_id"]) == ("theirs", OTHER.agent_id)
+    assert kept.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize(
+    ("language", "said", "all_of_it"),
+    [
+        ("zh-TW", "其他使用者之後可以把它登記成", "全部刪掉"),
+        ("en", "can later register", "delete everything"),
+    ],
+)
+def test_every_confirmation_says_somebody_else_can_register_it(language, said, all_of_it):
+    text = json.loads((_LOCALES / language / "translation.json").read_text(encoding="utf-8"))
+    projects, settings = text["projects"], text["settings"]
+    for told in (
+        projects["projects_view"]["delete_confirm_message"],
+        projects["place"]["delete_confirm"],
+        projects["place"]["notice"]["moved"],
+        settings["general_tab"]["clear_data_confirm_body"],
+    ):
+        assert said in told
+        assert all_of_it in told and ".git" in told  # 檔案清單不列點開頭的：只刪看得到的不夠
+    assert said in settings["users_tab"]["delete_confirm_message"]
+
+
+async def test_what_the_file_list_leaves_out_is_still_there(space):
+    """看得到的都刪了，清單是空的，以前的版本還在：確認才要點名 ``.git``."""
+    project_id, _ = await _press("my-game")
+    folder = space.anchor / "my-game"
+    (folder / ".git").mkdir()
+    (folder / ".git" / "HEAD").write_text("ref: refs/heads/main", encoding="utf-8")
+    listed = await ui_sessions.get_project_files(project_id, USER)
+    assert listed["tree"] == [] and (folder / ".git" / "HEAD").is_file()
+
+
+# --- 建到一半失敗 -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("why", ["timeout", PROTECTED_LOCATION, SCAN_LIMIT])
+async def test_a_home_that_cannot_be_wiped_leaves_nothing(space, why):
+    space.fail = why
+    assert await _refused("my-game") == ("PROJECT_HOME_NOT_CLEARED", why)
+    assert space.left() == [] and await _rows() == []
+    space.fail = None
+    await _press("my-game")  # 名稱沒有被占走
+
+
+async def test_a_write_that_fails_leaves_nothing(space, monkeypatch):
+    monkeypatch.setattr(project_workspaces, "revoke_project", AsyncMock(side_effect=OSError))
+    assert await _refused("my-game") == ("SYSTEM_ERROR", None)
+    assert space.left() == [] and await _rows() == []
+
+
+async def test_files_put_in_meanwhile_are_kept(space, caplog):
+    async def _copied_in() -> None:
+        (space.anchor / "my-game" / "keep.txt").write_text("mine", encoding="utf-8")
+
+    space.during, space.fail = _copied_in, "timeout"
+    assert await _refused("my-game") == ("PROJECT_HOME_NOT_CLEARED", "timeout")
+    assert (space.anchor / "my-game" / "keep.txt").read_text(encoding="utf-8") == "mine"
+    assert "left behind" in caplog.text
+
+
+async def test_a_folder_that_got_registered_is_kept(space, monkeypatch):
+    """寫進去了才出錯：以登記為準，不把已經登記的專案的資料夾刪掉."""
+    write = project_workspaces.write_project
+
+    async def _then_fails(*args: Any) -> None:
+        await write(*args)
+        raise ToukaException(ErrorCode.SYSTEM_ERROR)
+
+    monkeypatch.setattr(project_workspaces, "write_project", _then_fails)
+    assert (await _refused("my-game"))[0] == "SYSTEM_ERROR"
+    assert space.left() == ["my-game"] and len(await _rows()) == 1
+
+
+async def test_when_the_registrations_cannot_be_read_the_folder_stays(space, monkeypatch, caplog):
+    """不知道登記裡有沒有它就不刪；說出去的還是原本的錯誤."""
+    async def _database_gone() -> None:
+        monkeypatch.setattr(project_binding, "get_async_db", _unreadable)
+
+    def _unreadable() -> Any:
+        raise OSError
+
+    space.during, space.fail = _database_gone, "timeout"
+    assert await _refused("my-game") == ("PROJECT_HOME_NOT_CLEARED", "timeout")
+    assert space.left() == ["my-game"] and "left behind" in caplog.text
+
+
+# --- 不能建 -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("who", [SOUL, AS_SOUL, DEBUGGER])
+async def test_only_a_person_can_make_one(space, who):
+    assert await _refused("my-game", who) == ("AUTH_PERMISSION_DENIED", None)
+    wanted = NewFolderProject(name="n", folder="my-game")
+    with pytest.raises(ToukaException) as raised:
+        await project_creation.create(who, wanted)  # 之後別的入口也用它
+    assert raised.value.detail["code"] == "AUTH_PERMISSION_DENIED"
+    assert space.left() == [] and space.fresh.await_count == 0
+
+
+async def test_an_executor_that_is_not_ready_is_said_first(space):
+    space.executor_issue = EXECUTOR_UNREACHABLE
+    assert await _refused("my-game") == ("PROJECT_HOME_NOT_CLEARED", EXECUTOR_UNREACHABLE)
+    assert space.left() == [] and space.fresh.await_count == 0
+
+
+async def test_an_executor_that_is_just_starting_is_waited_for(space, monkeypatch):
+    """剛啟動還沒問過執行器：等第一次問完再看，不馬上說不能用."""
+    space.executor_issue = EXECUTOR_UNREACHABLE
+
+    async def _asked_once() -> None:
+        space.executor_issue = None
+
+    monkeypatch.setattr(project_creation.isolation_monitor, "ensure_ready", _asked_once)
+    await _press("my-game")
+    assert space.left() == ["my-game"]
+
+
+@pytest.mark.parametrize("sent", [{"name": ""}, {"root_path": "/etc"}, {"owner_user_id": "x"}])
+def test_only_a_name_a_folder_and_a_description_are_taken(sent):
+    with pytest.raises(ValidationError):
+        NewFolderProject(**{"name": "n", "folder": "my-game"} | sent)
+
+
+@pytest.mark.parametrize("meanwhile", ["switched off", "registered"])
+async def test_it_is_looked_at_again_after_the_verification(space, monkeypatch, meanwhile):
+    """拿手機驗證時管理員關掉了開關，或名稱被別人登記走了：照現在的樣子回."""
+
+    async def _changed(_request: object) -> None:
+        if meanwhile == "switched off":
+            _switches(monkeypatch, {"new_project_folder": False})
+            return
+        folder = space.anchor / "my-game"
+        folder.mkdir()
+        await _register("theirs", str(folder))
+        folder.rmdir()
+
+    space.fresh.side_effect = _changed
+    refused = await _refused("my-game")
+    assert refused == {
+        "switched off": ("PROJECT_FOLDER_NOT_CREATED", "switched_off"),
+        "registered": (TAKEN, None),
+    }[meanwhile]
+    assert space.left() == [] and space.fresh.await_count == 1
+
+
+async def test_refusing_to_verify_does_nothing(space):
+    space.fresh.side_effect = ToukaException(ErrorCode.AUTH_STEP_UP_REQUIRED)
+    assert (await _refused("my-game"))[0] == "AUTH_STEP_UP_REQUIRED"
+    assert space.left() == [] and space.wiped == [] and await _rows() == []
+
+
+def _switched_off(monkeypatch: pytest.MonkeyPatch, _space: _Space) -> None:
+    _switches(monkeypatch, {"new_project_folder": False})
+
+
+def _broken_switches(monkeypatch: pytest.MonkeyPatch, _space: _Space) -> None:
+    _switches(monkeypatch, {"new_project_foldr": True})
+
+
+def _no_space(monkeypatch: pytest.MonkeyPatch, _space: _Space) -> None:
+    for module in (project_binding, project_creation):
+        monkeypatch.setattr(module, "configured_projects_root", lambda: None)
+
+
+def _workspace_moved(monkeypatch: pytest.MonkeyPatch, space: _Space) -> None:
+    async def _elsewhere() -> Path:
+        return space.workspace.parent / "elsewhere"
+
+    monkeypatch.setattr(resource_manager, "_get_workspace_root", _elsewhere)
+
+
+def _read_only(monkeypatch: pytest.MonkeyPatch, _space: _Space) -> None:
+    real = resource_manager.can_write_dir
+    monkeypatch.setattr("os.access", lambda *_args: False)
+    assert real(_space.anchor) is False
+
+
+def _missing(_monkeypatch: pytest.MonkeyPatch, space: _Space) -> None:
+    space.anchor.rmdir()
+
+
+def _unreachable(number: int) -> Callable[[pytest.MonkeyPatch, _Space], None]:
+    """上一層進不去、磁碟讀不到：連問它是不是資料夾都會丟錯."""
+
+    def _break(monkeypatch: pytest.MonkeyPatch, space: _Space) -> None:
+        real = Path.stat
+
+        def _stat(self: Path, **kwargs: Any) -> os.stat_result:
+            if self == space.anchor:
+                raise OSError(number, "secret detail", str(self))
+            return real(self, **kwargs)
+
+        monkeypatch.setattr(Path, "stat", _stat)
+
+    return _break
+
+
+def _linked_workspace(monkeypatch: pytest.MonkeyPatch, space: _Space) -> None:
+    """工作區根是連結：照那個寫法本來就登記不了."""
+    link = space.workspace.parent / "link"
+    make_dir_link(link, space.workspace)
+
+    async def _through_the_link() -> Path:
+        return link
+
+    monkeypatch.setattr(resource_manager, "_get_workspace_root", _through_the_link)
+
+
+@pytest.mark.parametrize(
+    ("broken", "why"),
+    [
+        (_switched_off, "switched_off"), (_broken_switches, "switched_off"),
+        (_no_space, "no_space"), (_workspace_moved, "no_space"),
+        (_linked_workspace, "no_space"),
+        (_read_only, "space_not_writable"), (_missing, "space_not_writable"),
+        (_unreachable(errno.EACCES), "space_not_writable"),
+        (_unreachable(errno.EIO), "space_not_writable"),
+    ],
+)  # fmt: skip
+async def test_the_page_knows_beforehand_why_it_cannot(space, monkeypatch, broken, why):
+    assert (await ui_sessions.get_workspace_settings(USER))["new_folder"].model_dump() == {
+        "available": True, "reason": None,
+    }  # fmt: skip
+    broken(monkeypatch, space)
+    view = await ui_sessions.get_workspace_settings(USER)  # 別的欄照樣讀得到
+    assert view["workspace_root"] and view["new_folder"].model_dump() == {
+        "available": False, "reason": why,
+    }  # fmt: skip
+    assert (view["project_space"] is None) == (why == "no_space")
+    assert await _refused("my-game") == (NOT_CREATED, why)
+    assert space.fresh.await_count == 0 and await _rows() == []
+
+
+async def test_switched_off_still_registers_an_existing_folder(space, monkeypatch):
+    _switched_off(monkeypatch, space)
+    (space.anchor / "mine").mkdir()
+    await _register("old", str(space.anchor / "mine"))
+    assert await get_project_root_path("old") == str(space.anchor / "mine")
+
+
+def test_the_switch_is_on_by_default():
+    assert RelaxationsConfig().new_project_folder is True
+
+
+async def test_a_listing_that_cannot_be_finished_is_not_an_empty_one(space, monkeypatch):
+    walk = rm_module._walk_plain
+
+    def _unfinished(path: Path, report: Any, **options: Any) -> Any:
+        yield from walk(path, report, **options)
+        report.errors.append(("taken", "PermissionError"))
+
+    monkeypatch.setattr(rm_module, "_walk_plain", _unfinished)
+    assert await _refused("my-game") == (NOT_CREATED, "space_not_writable")
+    assert space.left() == [] and space.fresh.await_count == 0
+
+
+@pytest.mark.parametrize("missing", [os.R_OK, os.W_OK, os.X_OK])
+def test_a_space_that_cannot_be_read_written_or_entered_is_not_usable(
+    tmp_path, monkeypatch, missing
+):
+    assert resource_manager.can_write_dir(tmp_path) is True
+    monkeypatch.setattr("os.access", lambda _path, mode: not mode & missing)
+    assert resource_manager.can_write_dir(tmp_path) is False
+
+
+@pytest.mark.parametrize("place", ["soul", "legacy"])
+def test_the_new_delete_refuses_protected_places(tmp_path, monkeypatch, place):
+    """``remove_empty_dir`` 之後別的地方也會用：靈魂與舊資料底下的空資料夾也不刪."""
+    point_zone_roots(monkeypatch, tmp_path, tmp_path / "zone_state")
+    kept = tmp_path / place / "empty"
+    kept.mkdir(parents=True)
+    with pytest.raises(PermissionError, match="Soul Protection"):
+        resource_manager.remove_empty_dir(kept)
+    assert kept.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("number", "why"),
+    [
+        (errno.EROFS, "space_not_writable"), (errno.EACCES, "space_not_writable"),
+        (errno.EPERM, "space_not_writable"), (errno.ENOSPC, "space_full"),
+        (errno.EDQUOT, "space_full"), (errno.EIO, "make_failed"),
+    ],
+)  # fmt: skip
+async def test_why_the_folder_was_not_made(space, monkeypatch, number, why):
+    def _fails(path: Path, **_kwargs: Any) -> None:
+        raise OSError(number, "secret detail", str(path))
+
+    monkeypatch.setattr(resource_manager, "make_dir", _fails)
+    with pytest.raises(ToukaException) as raised:
+        await _press("my-game")
+    detail = raised.value.detail
+    assert (detail["code"], detail["reason"]) == (NOT_CREATED, why)
+    said = json.dumps(detail, ensure_ascii=False)
+    assert "secret detail" not in said and PROJECT_ROOT_NAME not in said
+    assert space.left() == [] and await _rows() == []
+
+
+@pytest.mark.parametrize("language", ["zh-TW", "en"])
+def test_every_reason_has_words(language):
+    text = json.loads((_LOCALES / language / "translation.json").read_text(encoding="utf-8"))
+    said = text["projects"]["new_folder"]["reasons"]
+    assert set(said) == {why.value for why in NotCreated} and all(said.values())

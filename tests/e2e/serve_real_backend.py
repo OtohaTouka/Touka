@@ -29,6 +29,7 @@ from lib.sandbox_env import enable_smoke_sandbox  # noqa: E402
 HOST = "127.0.0.1"
 # 每個頁面載入都會換一次 refresh token，預設上限（15 分鐘 30 次）不夠跑完整套；只放寬這個沙盒。
 AUTH_RATE_LIMIT_MAX_FOR_E2E = "1000"
+EXECUTOR_READY_FLAG = "executor-ready.flag"  # 由 ``e2e-real/lib/control.ts`` 放
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--api-port", type=int, required=True)
@@ -108,6 +109,8 @@ import uvicorn  # noqa: E402
 from src.config import get_app_data_dir, get_config_dir  # noqa: E402
 from src.main import app  # noqa: E402
 from src.services.approval_stats import approval_stats  # noqa: E402
+from src.services.isolation import project_binding  # noqa: E402
+from src.services.isolation.status import isolation_monitor  # noqa: E402
 
 for resolved in (Path(get_app_data_dir()), get_config_dir()):
     if not resolved.resolve().is_relative_to(sandbox_root):
@@ -121,6 +124,25 @@ importlib.import_module("src.services.skill_service").RAW_GITHUB_BASE = f"{fake_
 # 只看不改的指令免審（ADR-0371）只在執行器裡、有人在場時發生，這個沙盒沒有執行器，真的走不到：
 # 先在沙盒的統計檔記一列，統計頁那一段才有東西可看（判斷本身由 pytest 與 Linux 整合測試驗）
 approval_stats.record_auto_allow("execute_command", "readonly_command", skip=False)
+
+
+# 這個沙盒沒有執行器，建新的專案資料夾要它（ADR-0395）：測試放了旗標檔才把「執行器準備好了」與
+# 「清掉舊 HOME」當成功，平常照舊失敗。指令能不能跑不看這兩個，照樣跑不了；它們自己由單元測試與
+# 容器檢查驗。
+executor_flag = sandbox_root / EXECUTOR_READY_FLAG
+real_issue = isolation_monitor.dedicated_executor_issue
+real_wipe = project_binding.wipe_project_home
+
+
+async def _wipe_or_pretend(name: str, project: Path) -> None:
+    if not executor_flag.exists():
+        await real_wipe(name, project)
+
+
+isolation_monitor.dedicated_executor_issue = lambda: (
+    None if executor_flag.exists() else real_issue()
+)
+project_binding.wipe_project_home = _wipe_or_pretend
 
 
 # uvicorn 預設閒置 5 秒就關連線；測試兩次請求剛好隔 5 秒時，會拿正在關的連線送出

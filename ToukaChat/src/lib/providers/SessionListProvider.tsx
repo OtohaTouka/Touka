@@ -19,7 +19,7 @@ import type { PersistenceState, SessionChange } from '../session_persistence';
 import { diffTree } from '../message_patch';
 import type { TreeHistory } from '../tree_history';
 import { graftOntoTrim } from '../trim_graft';
-import { graftOverSystem } from '../system_graft';
+import { graftOverSystem, someoneSpoke } from '../system_graft';
 import { clearFailureDetails } from '../chat/failureDetailStore';
 import { clearTaskLists } from '../chat/taskListStore';
 import { clearInterjections } from '../chat/interjectionStore';
@@ -143,6 +143,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const operations = useRef(new WeakMap<object, Map<string, Promise<SaveResult>>>());
   const requests = useRef(new Set<AbortController>());
   const fromRefresh = useRef(new WeakSet<Session>());
+  const asked = useRef(new Map<string, Session>()); // 按下刪除時（或上次說「剛有新內容」時）這一頁的那一份：之後多的要先說
   // 清單請求的先後（ADR-0301）：最後送出的號碼、已換上的號碼、設家當下已送出的號碼
   const listOrder = useRef({ sent: 0, applied: 0, beforeHome: 0 });
   const splitRef = useRef<SessionContextType['splitSession'] | null>(null); // 提示上的「切分」按下去時才讀
@@ -813,7 +814,9 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
 
   const findSoulCopy = useCallback(async (id: string): Promise<SoulCopyView | null> => {
     const scope = ensureScope();
-    if (!scope || getSession(id)?.incognito) return soulCopy('none');
+    const session = getSession(id);
+    if (session) asked.current.set(id, session);
+    if (!scope || session?.incognito) return soulCopy('none');
     try {
       const res = await fetchTouka(scope.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(id)}/soul-copy`,
         { requestScope: scope, signal: AbortSignal.timeout(SOUL_COPY_TIMEOUT_MS) });
@@ -841,27 +844,40 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     }
     const generation = writer.generation;
     const unsure: DeleteOutcome = soulToo ? 'half' : false; // 不知道停在哪：靈魂那份可能已經刪了一部分
+    const changed = (): DeleteOutcome => { // 這一頁已經換成新的：說一聲，再按一次就是刪這一份
+      asked.current.set(id, getSession(id) ?? session);
+      sayNotDeleted(i18n.t('sidebar.soul_copy.changed'));
+      return 'changed';
+    };
     const run = writer.tail.then(async (): Promise<DeleteOutcome> => {
       if (writers.current.get(id) !== writer || writer.generation !== generation || writer.halted ||
           (!session.incognito && !isRequestScopeCurrent(scope))) return false;
       if (!session.incognito) {
+        await pullStoredSession(id); // 這一頁沒有沒存好的內容：刪存檔現在的版本
+        const [latest, seen] = [getSession(id), asked.current.get(id) ?? session];
+        if (latest && latest !== seen && someoneSpoke(latest, seen)) return changed(); // 心跳寫的不擋；他按下刪除之後有人說的，先說
         const baseError = await bindBase(writer, scope, true);
         if (baseError || writers.current.get(id) !== writer || writer.generation !== generation) {
           writer.result = baseError ?? unknownSave(); writer.halted = true;
           setSessions(previous => [...previous]);
           return false;
         }
+        const tried = writer.confirmed;
         const controller = new AbortController();
         requests.current.add(controller);
         try {
           const res = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${id}${soulToo ? '?with_soul_copy=true' : ''}`, {
-            method: 'DELETE', headers: { 'If-Match': writer.confirmed.revision! }, requestScope: scope, signal: controller.signal,
+            method: 'DELETE', headers: { 'If-Match': tried.revision! }, requestScope: scope, signal: controller.signal,
           });
           const body: unknown = res.status === 200 && res.ok ? await res.json() : null;
           if (!isRequestScopeCurrent(scope) || controller.signal.aborted) return false;
           if (!body || typeof body !== 'object' ||
               !('status' in body) || body.status !== 'success' || !('session_id' in body) || body.session_id !== id) {
             const code = await getResponseErrorCode(res);
+            if (code === 'SESSION_SAVE_FAILED') { // 剛好又寫了新的：再按一次就是新的那份。看內容：刪到最後沒存成時只有版本會變
+              await pullStoredSession(id);
+              if (!matchesSessionContent(tried, getSession(id) ?? tried)) return changed();
+            }
             sayNotDeleted(whyNotDeleted(code));
             // 已經在別處刪掉的照樣從清單拿掉
             if (code !== 'SESSION_NOT_FOUND') return res.status === 403 || res.status === 409 ? false : unsure;
@@ -877,12 +893,13 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       writer.halted = true;
       // 心跳對話的編號固定，刪掉後下次心跳會重建同一個編號：退役的 writer 不能留著等它回來
       writers.current.delete(id);
+      asked.current.delete(id);
       setSessions(previous => previous.filter(item => item.id !== id));
       return true;
     });
     writer.tail = run;
     return run;
-  }, [ensureScope, getSession, getWriter, setSessions, bindBase]);
+  }, [ensureScope, getSession, getWriter, setSessions, bindBase, pullStoredSession]);
 
   useEffect(() => {
     const activeRequests = requests.current;

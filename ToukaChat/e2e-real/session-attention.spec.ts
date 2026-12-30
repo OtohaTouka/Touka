@@ -29,7 +29,7 @@ import {
   writeRequest,
 } from "./lib/constants";
 import { holdModelCall, modelCalls, modelHolding, releaseModel } from "./lib/control";
-import { approveButton } from "./lib/hook_checks";
+import { approveButton, approveIfShown } from "./lib/hook_checks";
 import { ensureMcpConnected } from "./lib/mcp";
 import { clickChatInList, composer, loginInBrowser, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
 
@@ -129,7 +129,7 @@ test("提問與外掛工具要回應：亮等您處理，答完消失", async ({
   const submit = page.getByRole("button", { name: "送出並繼續" });
   await expect
     .poll(async () => {
-      if (await approveButton(page).isVisible()) await approveButton(page).click();
+      await approveIfShown(page);
       return submit.isVisible();
     })
     .toBe(true);

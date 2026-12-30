@@ -9,13 +9,16 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 專用空間（ADR-0332）：proxy 與執行器掛同一個 volume，位置照設定（``TOUKA_PROJECTS_DIR``）；
 專案指令用專案的 profile（來源標成 dedicated）在執行器裡跑：碰不到旁邊的專案、個人空間，
 連結逃不出去，HOME 依專案分開；執行器容器裡沒有 ``.env`` 與工作區的其他內容。
+專案頁「建一個新資料夾」（ADR-0395）建的，擁有者與權限和 README 的 ``mkdir`` 建的一樣，
+執行器寫得進去。
 
 靈魂的指令能用的程式（ADR-0388）：畫圖、中文字型、拆影片、編譯、3D 程式庫，都在隔離裡真的跑一次；
 等上架滿 3 天的三個設定檔也在隔離裡讀。執行器沒有外網，``DRAWING_PROJECTS`` 的 ``.venv`` 由 CI 的
 前一步（``Install the drawing projects``）先裝進同一個 volume，本機手動跑時也要先裝。
 
-技能帶的檔（ADR-0389）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了。這裡
-直接交給執行器，不經核准，所以不證明「跑腳本不用人按」。
+技能帶的檔（ADR-0389）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了；教它的
+那條複製指令跑得完，腳本從專案裡的那一份跑得起來，最上層點開頭的檔沒有跟過去（ADR-0394）。這裡直接
+交給執行器，不經核准，所以不證明「跑腳本不用人按」。
 
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
 需要從主機控制 Docker 的項目（執行器重啟後 boot_id 換掉、升級順序、OOM）不在這裡，交 U2j 手動做。
@@ -31,6 +34,7 @@ import os
 import shlex
 import shutil
 import signal
+import stat
 import struct
 import sys
 import time
@@ -40,10 +44,11 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.sandbox_kernel.framing import SOCKET_NAME, TOKEN_NAME
 from src.sandbox_kernel.spec import DEFAULT_BLOCK_PORTS
-from src.services import git_write
+from src.services import git_write, project_creation
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep
 from src.services.isolation.consent import ExecutionGrant
@@ -55,6 +60,7 @@ from src.services.isolation.profiles import (
 )
 from src.services.isolation.runners import ExecRequest, ProfileSource, RunnerBroker
 from src.services.isolation.status import IsolationMonitor
+from src.services.skill_files import COPY_ONCE
 from src.utils.git_command import GIT_SEARCH_PATH, hardened_git_argv
 
 from tests import network_guard
@@ -75,6 +81,8 @@ STOP_WITHIN_SECONDS = 2.0  # 遠端要在這段時間內停下
 MAX_SECONDS = 2  # 執行器端的上限（START 的 max_seconds）
 PROJECT, NEIGHBOUR = "alpha", "beta"  # 專用空間裡的兩個專案
 GIT_PROJECT, PREFIX_PROJECT = "gamma", "delta"  # git_write 的 repo（ADR-0341）
+NEW_PROJECT, BY_HAND = "epsilon", "zeta"  # 按鈕建的、照 README 的 mkdir 建的（ADR-0395）
+PROJECT_FOLDER = (1001, 1001, 0o755)  # 擁有者、群組、權限
 # 先裝好 cairosvg 的專案 → 另外要載入的套件（SVG 技能一起裝的）；CI 工作流程的測試也讀這一行
 DRAWING_PROJECTS = {"drawing": ("PIL", "numpy", "scipy"), "drawing-uv": ()}
 TOOLS_PROJECT, DEFAULTS_PROJECT = "tools", "defaults"  # 拆影片與編譯、3 天的預設值
@@ -84,9 +92,10 @@ X11_LIBRARIES = (
 )
 # 放進技能資料夾的測試技能：開頭與結束只清這個名字
 CHECK_SKILL = "touka-executor-check"
+CHECK_SKILL_SETTINGS = ".mcp.json"  # 可能有金鑰：複製進專案時不能帶走
 CHECK_SKILL_FILES = {
     "SKILL.md": "how\n", "references/a.md": "a=one\n", "references/b.md": "b=two\n",
-    "scripts/run.py": "print('script=ran')\n",
+    "scripts/run.py": "print('script=ran')\n", CHECK_SKILL_SETTINGS: "{}\n",
 }
 NEIGHBOUR_CONTENT = "only-beta-may-read-this"
 HOME_MARK = "[user]\n\tname = alpha\n"
@@ -557,6 +566,31 @@ async def check_project_writes_and_home(session: Session) -> bool:
     return emit("project_writes_and_separate_home", ok, wrote=wrote.output[-200:], peek=peek.output)
 
 
+async def check_new_project_folder(session: Session) -> bool:
+    """按鈕建的和 README 的 mkdir 建的一樣，執行器寫得進去；比寫死的數字：umask 錯了會一起錯."""
+    new, by_hand = session.project(NEW_PROJECT), session.project(BY_HAND)
+    for path in (new, by_hand):
+        shutil.rmtree(path, ignore_errors=True)
+    project_creation.make_folder(new)
+    made = await spawn_exec("mkdir", str(by_hand), env={"PATH": AGENT_PATH})
+    await made.wait()
+    kinds = [
+        (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode))
+        for info in map(os.stat, (new, by_hand))
+    ]
+    script = "mkdir -p src && echo own > src/own && cat src/own"
+    wrote = await run_project(session, NEW_PROJECT, ("sh", "-c", script))
+    try:
+        project_creation.make_folder(new)
+        again = "made"
+    except ToukaException as exc:
+        again = exc.detail["code"]
+    kept = (new / "src" / "own").read_text(encoding="utf-8").strip()
+    ok = kinds == [PROJECT_FOLDER, PROJECT_FOLDER] and wrote.code == 0
+    ok = ok and again == ErrorCode.PROJECT_FOLDER_EXISTS.value and kept == "own"
+    return emit("new_project_folder", ok, kinds=kinds, wrote=wrote.output[-200:], again=again)
+
+
 async def check_no_secrets_in_the_executor(session: Session) -> bool:
     workspace = session.project(PROJECT).parent.parent
     absent = [workspace / name for name in ABSENT_IN_WORKSPACE]
@@ -709,14 +743,21 @@ mv {at}/scripts {at}/moved || echo move=refused
 """
 
 
+def _files_in(folder: Path) -> dict[str, str]:
+    files = (path for path in folder.rglob("*") if path.is_file())
+    return {path.relative_to(folder).as_posix(): path.read_text("utf-8") for path in files}
+
+
 async def check_skill_folder(session: Session) -> bool:
-    """告訴靈魂的位置在隔離裡讀得到、跑得起，新增、改寫、刪除、改名都不行.
+    """告訴靈魂的位置在隔離裡讀得到、跑得起，新增、改寫、刪除、改名都不行；複製進專案之後從那裡跑.
 
     檔案放在和執行器共用的那個主機資料夾，指令用執行器裡的位置。這個檢查容器在後面那個位置看到的是
     映像自己的技能，所以要從前面那個確認內容沒變。
     """
     folder = session.layout.data_root / "skills" / CHECK_SKILL
-    shutil.rmtree(folder, ignore_errors=True)
+    copies = session.project(PROJECT) / "skill-copies"
+    for old in (folder, copies):
+        shutil.rmtree(old, ignore_errors=True)
     try:
         for name, text in CHECK_SKILL_FILES.items():
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
@@ -727,18 +768,27 @@ async def check_skill_folder(session: Session) -> bool:
             "project": (await run_project(session, PROJECT, argv)).output,
             "personal": (await run_agent(session, argv)).output,
         }
-        left = {
-            path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
-            for path in folder.rglob("*")
-            if path.is_file()
-        }
+        copy = COPY_ONCE.format(sid=CHECK_SKILL, folder=at)
+        run_the_copy = f"{copy} && python3 skill-copies/{CHECK_SKILL}/scripts/run.py"
+        for when in ("copy", "copy_again"):  # 技能更新之後會再複製一次：同一條指令要能重跑
+            outcome = await run_project(session, PROJECT, ("sh", "-c", run_the_copy))
+            outputs[when] = outcome.output
+        left, copied = _files_in(folder), _files_in(copies / CHECK_SKILL)
     finally:
-        shutil.rmtree(folder, ignore_errors=True)
+        for made in (folder, copies):
+            shutil.rmtree(made, ignore_errors=True)
     refused = dict.fromkeys(("add", "change", "remove", "move"), "refused")
-    ok = all(_says(text, a="one", b="two", script="ran", **refused) for text in outputs.values())
+    ok = all(
+        _says(outputs[where], a="one", b="two", script="ran", **refused)
+        for where in ("project", "personal")
+    )
     ok = ok and left == CHECK_SKILL_FILES
+    without_settings = {k: v for k, v in CHECK_SKILL_FILES.items() if k != CHECK_SKILL_SETTINGS}
+    ok = ok and copied == without_settings
+    ok = ok and all(_says(outputs[when], script="ran") for when in ("copy", "copy_again"))
     detail = {name: text[-600:] for name, text in outputs.items()}
-    return emit("skill_folder_is_readable_and_read_only", ok, left=sorted(left), **detail)
+    detail |= {"left": sorted(left), "copied": sorted(copied)}
+    return emit("skill_folder_is_readable_and_read_only", ok, **detail)
 
 
 def _prepare_projects(session: Session) -> None:
@@ -801,6 +851,7 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_project_identity(session),
         lambda: check_project_boundary(session),
         lambda: check_project_writes_and_home(session),
+        lambda: check_new_project_folder(session),
         lambda: check_no_secrets_in_the_executor(session),
         lambda: check_identity(session),
         lambda: check_control_channel(session, args.ipc),
