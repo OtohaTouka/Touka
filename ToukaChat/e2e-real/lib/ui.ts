@@ -70,10 +70,17 @@ export async function newChatWith(page: Page, soul: string = SOUL_ID): Promise<v
   await selectSoul(page, soul);
 }
 
-/** 用 Enter 送：換模型的提示可能還蓋在「傳送」鈕上，點按鈕要等提示消失。 */
+/** 用 Enter 送：換模型的提示可能還蓋在「傳送」鈕上，點按鈕要等提示消失。字沒打進去時在這裡就失敗，不會等到少一則才發現。 */
 export async function sendMessage(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
+  await expect(composer(page)).toHaveValue(text);
   await composer(page).press("Enter");
+}
+
+/** 從手機寬度換回電腦寬度：整頁會重新掛上，輸入框也是新的。側欄回來了才算換好，不然下一句會打進正要拿掉的舊框。 */
+export async function backToDesktop(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(page.getByRole("button", { name: "無痕對話" })).toBeVisible();
 }
 
 /** 重新整理，等畫面查完這段對話的串流狀態、該做的請求都做完。 */

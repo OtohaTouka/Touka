@@ -16,7 +16,7 @@ import {
 } from "./lib/constants";
 import { holdModelCall, modelCalls, modelHolding, releaseModel, resetRecorders } from "./lib/control";
 import { SandboxRepo } from "./lib/git";
-import { clickChatInList, composer, loginInBrowser, newChatWith, sendMessage, shot } from "./lib/ui";
+import { backToDesktop, clickChatInList, composer, loginInBrowser, newChatWith, sendMessage, shot } from "./lib/ui";
 
 // ADR-0277（2026-12-26 修訂）：查以前的對話時，太長的訊息只列開頭、附一個編號；靈魂照抄編號再查，
 // 就分段讀到全文。編號不是憑證：同一個人的另一個靈魂拿去也讀不到。
@@ -140,7 +140,7 @@ async function lookAt(page: Page, info: TestInfo, step: string, words: RegExp, f
   expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
     .filter((element) => element.scrollWidth > element.clientWidth + 1).length)).toBe(0);
   await shot(page, info, `${step}-dark-phone-375`);
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await backToDesktop(page);
 }
 
 test("一則裡的附件與工具結果，網頁關著做的也讀得到全文，用裡面的字也找得到", async ({ page }, info) => {
