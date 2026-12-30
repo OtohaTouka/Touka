@@ -561,7 +561,7 @@ export function StreamRegistryProvider({ children }: { children: React.ReactNode
       const response = await fetchTouka(scope!.proxyOrigin, `/v1/ui/sessions/${encodeURIComponent(sessionId)}/stream/state`, { requestScope: scope });
       const body: unknown = response.ok ? await response.json() : null;
       if (!isRequestScopeCurrent(scope) || !body || typeof body !== 'object' || !('state' in body)) return false;
-      // 跟上別處只接還在跑的；已結束、還在緩衝裡的由讀存檔處理（不重播，也不進會擋送出的 prepareResume）
+      // 跟上別處只接還在跑的；已結束、還在緩衝裡的由讀存檔處理（不重播，也不進 prepareResume）
       if (options.recheck && parseBufferedStreamState(body.state, sessionId)?.status !== 'active') return false;
       await resumeStream(sessionId, body.state);
       return !!streamsRef.current[sessionId];

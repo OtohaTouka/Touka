@@ -88,7 +88,14 @@ export async function pauseActivity(page: Page): Promise<() => void> {
 }
 
 /** 查詢已經拿到後端的回應，但晚一點才交給畫面。回傳 `fetched`（拿到了）與放行的函式。 */
-export async function delayActivityResponse(page: Page): Promise<{ fetched: Promise<void>; deliver: () => void }> {
+export function delayActivityResponse(page: Page): Promise<{ fetched: Promise<void>; deliver: () => void }> {
+  return delayResponse(page, ACTIVITY_URL);
+}
+
+/** 同上，任何網址都行；`first` 是只扣住前幾個，之後的照常。 */
+export async function delayResponse(
+  page: Page, url: string | RegExp, first = Infinity,
+): Promise<{ fetched: Promise<void>; deliver: () => void }> {
   let markFetched!: () => void;
   const fetched = new Promise<void>((resolve) => {
     markFetched = resolve;
@@ -97,7 +104,10 @@ export async function delayActivityResponse(page: Page): Promise<{ fetched: Prom
   const gate = new Promise<void>((resolve) => {
     deliver = resolve;
   });
-  await page.route(ACTIVITY_URL, async (route) => {
+  let seen = 0;
+  await page.route(url, async (route) => {
+    seen += 1;
+    if (seen > first) return route.continue();
     const response = await route.fetch();
     markFetched();
     await gate;
