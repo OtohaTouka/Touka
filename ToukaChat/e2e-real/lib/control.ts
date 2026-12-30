@@ -68,6 +68,20 @@ export function sandboxEnvText(text?: string): string {
   return sandboxText([".env"], text).replaceAll("\r\n", "\n");
 }
 
+/** 沙盒裡的專用空間（``serve_real_backend.py`` 設的 ``TOUKA_PROJECTS_DIR``）。 */
+export function projectSpace(): string {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  return path.join(root, "workspace", "touka-projects");
+}
+
+/** 建新的專案資料夾時當作執行器準備好了（``serve_real_backend.py`` 的 ``EXECUTOR_READY_FLAG``）。回傳的函式收回。 */
+export function pretendExecutor(): () => void {
+  const flag = path.join(projectSpace(), "..", "..", "executor-ready.flag");
+  fs.writeFileSync(flag, "", "utf8");
+  return () => fs.rmSync(flag);
+}
+
 /** 把 repo 的 ``.env.example`` 放到沙盒的 ``.env`` 旁邊：金鑰頁照它的欄位顯示「已設定」。回傳的函式拿掉它。 */
 export function placeEnvExample(): () => void {
   const root = process.env[ENV_SANDBOX_ROOT];

@@ -36,8 +36,8 @@ from src.models.project_local_folders import (
     LeavingTouka,
     NoDownload,
     ProjectPlaceView,  # noqa: TC001
-    ProjectPlaceWish,  # noqa: TC001
 )
+from src.models.projects import ProjectModel, WorkspaceView  # noqa: TC001
 from src.models.session_activity import (
     ACTIVITY_GOAL_CHARS,
     ACTIVITY_LABEL_CHARS,
@@ -68,6 +68,7 @@ from src.routers.subagent_runs import subagent_visible
 from src.services import (
     background_commands,
     mission_boards,
+    project_creation,
     project_download,
     project_workspaces,
     recall_service,
@@ -119,11 +120,11 @@ from src.utils.auth_mode import (  # noqa: TC001
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.message_patch import apply_patch
-from src.utils.review_grants_db import FOLDER_CHANGED, PROJECT_DELETED, revoke_project
-from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS, scope_for_write
+from src.utils.review_grants_db import PROJECT_DELETED, revoke_project
+from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS
 from src.utils.task_list_events import task_list_view
 from src.utils.temp_file_response import TempFileResponse
-from src.utils.time_utils import get_current_epoch, get_current_epoch_ms
+from src.utils.time_utils import get_current_epoch_ms
 from src.utils.touka_dirs import SCAN_LIMIT
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,8 @@ _require_admin_role = require_admin_authority
 
 
 _can_access_session = can_access_session  # ADR-0245 修補：共用授權閘道
+
+_write_project = project_workspaces.write_project
 
 
 def _is_registered_agent(candidate_id: str) -> bool:
@@ -356,40 +359,6 @@ class SessionModel(BaseModel):
                 return int(float(v))
         msg = "updatedAt must be a valid integer timestamp"
         raise ValueError(msg)
-
-
-class ProjectModel(BaseModel):
-    """專案元數據模型。"""
-
-    id: str
-    name: str
-    root_path: str
-    description: str | None = ""
-    updatedAt: int | None = None
-    place: ProjectPlaceWish | None = Field(
-        default=None,
-        description="資料夾在哪裡（ADR-0378）。專案主人每次存都帶：seen 來自 GET …/place，"
-        "新專案是 null；別的管理員、沒有主人的專案不帶。放在電腦上時 root_path 送空的",
-    )
-
-    @model_validator(mode="after")
-    def _one_place(self) -> ProjectModel:
-        if self.place and (self.place.to == "touka") != bool(self.root_path.strip()):
-            msg = "root_path is for a folder in Touka, and place.folders for the computer"
-            raise ValueError(msg)
-        return self
-
-    @field_validator("updatedAt", mode="before")
-    @classmethod
-    def ensure_int_timestamp(cls, v: Any) -> int:
-        """確保專案更新時間為整數時間戳，若無則核發當前時間。"""
-        if v is None:
-            return int(get_current_epoch() * 1000)
-        if isinstance(v, int):
-            return v
-        with contextlib.suppress(ValueError, TypeError):
-            return int(float(v))
-        return int(get_current_epoch() * 1000)
 
 
 class SetHomeRequest(BaseModel):
@@ -1110,74 +1079,12 @@ async def save_project(
             if change.in_touka:
                 await project_binding.prepare_binding(project.id, change.root)
         except project_binding.BindingRefusedError as exc:
-            raise _binding_refused(exc) from exc
+            raise project_binding.as_touka_error(exc) from exc
         await _write_project(project, identity, project_workspaces.seen_of(now))
         # 換了資料夾就停掉舊的指令（ADR-0363）；在電腦上的專案原本登記的位置要從那一列拿
         await project_binding.leave_folder(project.id, now.root if now else None, change.root)
     left = await look_again(project_workspaces.folders_lost(now, change))  # 電腦上的（ADR-0378）
     return {"status": "success", "project_id": project.id, **asdict(left)}
-
-
-def _binding_refused(exc: project_binding.BindingRefusedError) -> ToukaException:
-    """專用空間的登記被拒（ADR-0332）轉成錯誤碼；原因只是代碼，畫面靠它挑說明."""
-    extra = {"reason": exc.reason} if exc.reason else {}
-    return ToukaException(ErrorCode[exc.code], detail_override=exc.detail, **extra)
-
-
-async def _write_project(
-    project: ProjectModel,
-    identity: AgentIdentity,
-    seen: str | None = project_workspaces.ANY_SEEN,
-) -> None:
-    """``seen``：檢查時看到的樣子；等驗證、清 HOME 的時候被刪掉或改過就不寫."""
-    try:
-        async with get_async_db() as db:
-            updated_at = project.updatedAt or int(get_current_epoch() * 1000)
-
-            # ADR-0107: attribute new projects to the creating human (JWT sub == agent_id
-            # for humans). On update, owner_user_id is preserved (not in the UPDATE set).
-            owner_user_id = identity.agent_id if identity.is_human else None
-            # 換了資料夾就換專案世代，同一個交易裡讀和寫：先前對這個專案說的話不再算
-            await db.execute("BEGIN IMMEDIATE")
-            change = await project_workspaces.settle(
-                db, project.id, project.root_path, project.place, identity, seen
-            )
-            scope_token, scope_root = await scope_for_write(
-                db, project.id, change.root, renew=change.kind.new_scope
-            )
-            await db.execute(
-                """
-                INSERT INTO projects (id, name, root_path, description, owner_user_id, updatedAt,
-                    scope_token, scope_root)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name=excluded.name,
-                    root_path=excluded.root_path,
-                    description=excluded.description,
-                    updatedAt=excluded.updatedAt,
-                    scope_token=excluded.scope_token,
-                    scope_root=excluded.scope_root
-            """,
-                (
-                    project.id,
-                    project.name,
-                    change.root,
-                    project.description,
-                    owner_user_id,
-                    updated_at,
-                    scope_token,
-                    scope_root,
-                ),
-            )
-            await project_workspaces.write_listing(db, project.id, change)
-            await revoke_project(db, project.id, FOLDER_CHANGED, keep_scope=scope_token)
-            await away_permits_db.end_if_moved(db, project.id, scope_token)  # 離開許可（ADR-0374）
-            await db.commit()
-    except ToukaException:
-        raise
-    except Exception as e:
-        logger.exception("Failed to save project %s", project.id)
-        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
 
 
 @router.delete("/projects/{project_id}")
@@ -1221,18 +1128,20 @@ async def delete_project(
 # --- Project Overview & Files ---
 
 
-@router.get("/settings/workspace")
+@router.get("/settings/workspace", response_model=WorkspaceView)
 async def get_workspace_settings(
     _identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> dict[str, Any]:
     """獲取目前的工作區路徑設定。
 
     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
+    ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0395）。
     """
     root = await get_system_setting("workspace_root", DEFAULT_WORKSPACE_ROOT)
     return {
         "workspace_root": root,
         "project_space": await project_binding.space_to_register_under(),
+        "new_folder": await project_creation.state(),
     }
 
 

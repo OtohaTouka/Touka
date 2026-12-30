@@ -9,6 +9,8 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 專用空間（ADR-0332）：proxy 與執行器掛同一個 volume，位置照設定（``TOUKA_PROJECTS_DIR``）；
 專案指令用專案的 profile（來源標成 dedicated）在執行器裡跑：碰不到旁邊的專案、個人空間，
 連結逃不出去，HOME 依專案分開；執行器容器裡沒有 ``.env`` 與工作區的其他內容。
+專案頁「建一個新資料夾」（ADR-0395）建的，擁有者與權限和 README 的 ``mkdir`` 建的一樣，
+執行器寫得進去。
 
 靈魂的指令能用的程式（ADR-0388）：畫圖、中文字型、拆影片、編譯、3D 程式庫，都在隔離裡真的跑一次；
 等上架滿 3 天的三個設定檔也在隔離裡讀。執行器沒有外網，``DRAWING_PROJECTS`` 的 ``.venv`` 由 CI 的
@@ -32,6 +34,7 @@ import os
 import shlex
 import shutil
 import signal
+import stat
 import struct
 import sys
 import time
@@ -41,10 +44,11 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.sandbox_kernel.framing import SOCKET_NAME, TOKEN_NAME
 from src.sandbox_kernel.spec import DEFAULT_BLOCK_PORTS
-from src.services import git_write
+from src.services import git_write, project_creation
 from src.services.execution_broker import spawn_exec
 from src.services.git_write import GitStep
 from src.services.isolation.consent import ExecutionGrant
@@ -77,6 +81,8 @@ STOP_WITHIN_SECONDS = 2.0  # 遠端要在這段時間內停下
 MAX_SECONDS = 2  # 執行器端的上限（START 的 max_seconds）
 PROJECT, NEIGHBOUR = "alpha", "beta"  # 專用空間裡的兩個專案
 GIT_PROJECT, PREFIX_PROJECT = "gamma", "delta"  # git_write 的 repo（ADR-0341）
+NEW_PROJECT, BY_HAND = "epsilon", "zeta"  # 按鈕建的、照 README 的 mkdir 建的（ADR-0395）
+PROJECT_FOLDER = (1001, 1001, 0o755)  # 擁有者、群組、權限
 # 先裝好 cairosvg 的專案 → 另外要載入的套件（SVG 技能一起裝的）；CI 工作流程的測試也讀這一行
 DRAWING_PROJECTS = {"drawing": ("PIL", "numpy", "scipy"), "drawing-uv": ()}
 TOOLS_PROJECT, DEFAULTS_PROJECT = "tools", "defaults"  # 拆影片與編譯、3 天的預設值
@@ -560,6 +566,31 @@ async def check_project_writes_and_home(session: Session) -> bool:
     return emit("project_writes_and_separate_home", ok, wrote=wrote.output[-200:], peek=peek.output)
 
 
+async def check_new_project_folder(session: Session) -> bool:
+    """按鈕建的和 README 的 mkdir 建的一樣，執行器寫得進去；比寫死的數字：umask 錯了會一起錯."""
+    new, by_hand = session.project(NEW_PROJECT), session.project(BY_HAND)
+    for path in (new, by_hand):
+        shutil.rmtree(path, ignore_errors=True)
+    project_creation.make_folder(new)
+    made = await spawn_exec("mkdir", str(by_hand), env={"PATH": AGENT_PATH})
+    await made.wait()
+    kinds = [
+        (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode))
+        for info in map(os.stat, (new, by_hand))
+    ]
+    script = "mkdir -p src && echo own > src/own && cat src/own"
+    wrote = await run_project(session, NEW_PROJECT, ("sh", "-c", script))
+    try:
+        project_creation.make_folder(new)
+        again = "made"
+    except ToukaException as exc:
+        again = exc.detail["code"]
+    kept = (new / "src" / "own").read_text(encoding="utf-8").strip()
+    ok = kinds == [PROJECT_FOLDER, PROJECT_FOLDER] and wrote.code == 0
+    ok = ok and again == ErrorCode.PROJECT_FOLDER_EXISTS.value and kept == "own"
+    return emit("new_project_folder", ok, kinds=kinds, wrote=wrote.output[-200:], again=again)
+
+
 async def check_no_secrets_in_the_executor(session: Session) -> bool:
     workspace = session.project(PROJECT).parent.parent
     absent = [workspace / name for name in ABSENT_IN_WORKSPACE]
@@ -820,6 +851,7 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_project_identity(session),
         lambda: check_project_boundary(session),
         lambda: check_project_writes_and_home(session),
+        lambda: check_new_project_folder(session),
         lambda: check_no_secrets_in_the_executor(session),
         lambda: check_identity(session),
         lambda: check_control_channel(session, args.ipc),

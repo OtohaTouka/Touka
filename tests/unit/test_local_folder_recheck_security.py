@@ -643,9 +643,9 @@ _RUNS_STOPPED: Final = (
     "Touka 重開過就停不到（限制）"
 )
 WHO_LOOKS_AGAIN: Final = {
-    "routers/ui_sessions.py::_write_project": "save_project 寫完叫 look_again",
     "routers/ui_sessions.py::delete_project": "自己叫 look_again",
     "services/closed_talks.py::_OPEN": _NOT_WHO,
+    "services/project_workspaces.py::write_project": "save_project 寫完叫 look_again",
     "services/user_service.py::UserService.add_owned_agent": "還沒有人用；建立靈魂時的主人",
     "services/user_service.py::UserService.admin_update_user": "端點寫完叫 forget_shared",
     "services/user_service.py::UserService.create_user": "端點不給靈魂；給了要叫 forget_shared",

@@ -107,6 +107,15 @@ describe('專案的資料夾在哪裡（ADR-0378）', () => {
     expect(draft(PROJECT, mine(), { to: 'computer', root: '/x' })).toMatchObject({ to: 'computer', root: '/x', from: 'touka' });
   });
 
+  it('建新資料夾時看的是資料夾名稱，不是路徑；改到電腦上就不看', () => {
+    const fresh = draft(undefined, null);
+    expect(placeMissing('n', fresh)).toBe('root');
+    expect(placeMissing('n', fresh, ' ')).toBe('folder');
+    expect(placeMissing('', fresh, 'a')).toBe('name');
+    expect(placeMissing('n', fresh, 'a')).toBeNull();
+    expect(placeMissing('n', draft(undefined, null, { to: 'computer' }), 'a')).toBe('folders');
+  });
+
   it('從零個開始勾第一個時自動算主要的；拿掉主要的不自動換', () => {
     const step = (from: PlaceDraft, folder: typeof A, on: boolean) => ({ ...from, ...withFolder(from, folder, on) }) as PlaceDraft;
     const one = step(draft(undefined, null, { to: 'computer' }), A, true);

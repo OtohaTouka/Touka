@@ -6,7 +6,7 @@ import {
   BACKEND_RESTART_TIMEOUT_MS, modelCalls, modelHolding, releaseModel, resetRecorders, restartBackend, turnCheckpointSettled,
   turnCheckpointSteps, turnRecords,
 } from "./lib/control";
-import { clickChatInList, composer, expectNoSaveNotice, loginInBrowser, openSystemPanel, sendMessage, shot } from "./lib/ui";
+import { backToDesktop, clickChatInList, composer, expectNoSaveNotice, loginInBrowser, openSystemPanel, sendMessage, shot } from "./lib/ui";
 
 // 沒走完的也留下（ADR-0364 修訂）：按停止又關掉網頁、排了沒送達的補充、靈魂自己醒來做到一半，Touka 重開後
 // 都還在那段對話裡。停止那則平常等一分鐘才由後端接回；這裡用重開代替等，走的是同一支接回。
@@ -72,7 +72,7 @@ async function lookAt(page: Page, info: TestInfo, step: string, mark: Locator, f
   expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
     .filter((element) => element.scrollWidth > element.clientWidth + 1).length)).toBe(0);
   await shot(page, info, `${step}-dark-phone-375`, mark);
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await backToDesktop(page);
 }
 
 /** 送出、扣住、按停止，而網頁來不及存：停止照常送到，其他寫入都送不出去。 */
