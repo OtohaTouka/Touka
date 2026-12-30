@@ -18,7 +18,6 @@ from tests.unit.test_executor_compose_security import DOCKERFILE, _dockerfile_li
 ROOT = Path(__file__).resolve().parents[2]
 MEMBERS = ("ToukaProxy", "ToukaMemory", "ToukaHeartbeat", "ToukaDispatch")
 CHROMIUM = "chromium-headless-shell"
-DRIVER = "/app/.venv/lib/python3.12/site-packages/playwright/driver"
 
 
 def _layers() -> list[str]:
@@ -45,11 +44,12 @@ def test_playwright_runs_on_the_node_of_the_image():
     """換 Node 和安裝在同一個 ``RUN``：分開寫，舊的那一份還會留在映像裡."""
     [install] = [line for line in _layers() if "uv sync" in line]
     assert "uv sync --locked --no-dev --group browser --package" in install
-    swap = f" && cd {DRIVER} && test -f node && ln -sf /usr/local/bin/node node"
-    assert install.endswith(swap)
+    # Playwright 裝在哪裡由 Dockerfile 自己決定：環境的位置（PATH）與基底映像的 Python 版本
+    environment = re.search(r'(?m)^ENV PATH="(\S+)/bin:', DOCKERFILE)[1]
+    python = re.search(r"(?m)^FROM python:(3\.\d+)-", DOCKERFILE)[1]
+    driver = f"{environment}/lib/python{python}/site-packages/playwright/driver"
+    assert install.endswith(f" && cd {driver} && test -f node && ln -sf /usr/local/bin/node node")
     assert [line for line in _layers() if "playwright" in line] == [install]
-    # 路徑裡的 Python 版本就是基底映像的那一版
-    assert re.search(r"(?m)^FROM python:3\.12-", DOCKERFILE)
 
 
 def test_nothing_downloads_another_browser():
