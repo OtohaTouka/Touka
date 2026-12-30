@@ -116,7 +116,7 @@
 - 順序：身分 → 能不能建 → 當下驗證（打開了本人驗證的帳號；403 `AUTH_STEP_UP_REQUIRED`）→ 拿登記鎖（別人正在清 HOME 時要等，最長 60 秒）再看一次 → 建 → 清 HOME → 寫入。清 HOME 或寫入失敗會收回那個空資料夾。
 - 錯誤：
   - 422 `VALIDATION_ERROR` `reason=new_folder_name`：只收英文字母、數字、`-`、`_`，第一個字是字母或數字，最多 64 字，保留名稱不收（`isolation_policy.is_skill_segment`）；沒帶 `name` 或 `folder` 是一般的 422。
-  - 409 `PROJECT_FOLDER_EXISTS`（1316）：專用空間裡已經有同名的（只差大小寫、連結、檔案都算），沒有動到它。409 `PROJECT_FOLDER_TAKEN`：資料夾已經不在，但登記裡還有專案綁著這個名稱（原本的專案改到電腦上時帶 `reason=left_for_computer`）；資料夾還在時先回 `PROJECT_FOLDER_EXISTS`。
+  - 409 `PROJECT_FOLDER_EXISTS`（1316）：專用空間裡已經有同名的（只差大小寫、連結、檔案都算），沒有動到它。409 `PROJECT_FOLDER_TAKEN`：資料夾已經不在，但登記裡還有專案綁著這個名稱（原本的專案改到電腦上時帶 `reason=left_for_computer`）；上一位主人是別人不擋這條路（資料夾是剛建的）；資料夾還在時先回 `PROJECT_FOLDER_EXISTS`。
   - 409 `PROJECT_FOLDER_NOT_CREATED`（1317），`reason`：`switched_off`、`no_space`、`space_not_writable`、`space_full`、`make_failed`。
   - 503 `PROJECT_HOME_NOT_CLEARED`：執行器不可用或清不掉同名舊專案的 HOME，和登記時的原因一樣。
 - `GET /v1/ui/settings/workspace` 多 `new_folder: {available, reason}`：不建東西就看得出來的三種原因（`switched_off`、`no_space`、`space_not_writable`），和按下去會回的是同一段判斷。舊後端沒有這一欄，新前端當成不能建、照舊填路徑。這個端點補上回應模型 `WorkspaceView`。
@@ -137,14 +137,15 @@
 - 專用空間是 compose 的 named volume `touka-projects`，proxy 與執行器都掛在 `/app/workspace/touka-projects`；位置只從部署設定 `TOUKA_PROJECTS_DIR` 來（`profiles.configured_projects_root`），和工作區設定脫鉤。執行器由 `--project-root` 帶入、另外驗；READY 多一個 `project_root`（沒給或驗不過是 null，這時 kind `project` 一律拒絕，其他 kind 照常）。
 - 第一層的每個資料夾是一個專案。綁這種專案的對話，終端與互審的驗證指令只在執行器裡跑（kind `project`）：工作目錄是專案根，讀寫只有這個專案與它自己的 HOME／TMP（`state/project/<名稱>`，依專案分），看不到個人空間與其他專案。有人在場時是 `executor`；沒人在場是 `none`（`project_unattended`），照舊交給沒人在場的拒絕。「有人在場」看這一輪請求者最後一次操作：滿 1 小時沒操作就是 `none`，模型看到 `presence_lapsed`（ADR-0366）；例外是主人離開前開了離開許可，那個專案的終端指令照樣是 `executor`，但每一條都要審查員照許可放行（ADR-0374）；執行當下再看一次，政策放行之後才降級的（審查員想的時候到點）也不跑，不沿用政策當下的層級。
 - 檢查沒過（錨點本身、第二層以下、不安全的名稱、路上有連結、這個部署沒有專用空間卻用了這個名稱、執行器不可用、READY 的 `project_root` 是 null 或不同、掃描沒過）一律拒絕：任何模式都是 DENY、不跳卡、不降級；給模型的訊息分暫時（可以稍後再試）與永久。互審的驗證指令回 `NO_ISOLATED_ENVIRONMENT`。新原因碼（畫面文字，不在 `errors.json`）：`project_space_root`、`project_not_top_level`、`project_name_unsafe`、`project_linked`、`project_space_unavailable`、`executor_no_project_root`、`executor_project_root_mismatch`、`project_unattended`。判定本身出錯（`isolation_check_failed`，暫時的）也直接拒絕。執行器的讀寫根不能用 `touka-projects` 這個名稱（設定問題 `roots`，那個位置只經 `--project-root` 驗過才服務）。
-- `POST /v1/ui/projects/save` 在專用空間多幾條規則，順序是權限（拿到登記鎖之後再查一次）→ 根目錄檢查 → 結構 → 工作區寫法 → 資料夾存在 → 重複 → 清 HOME → 寫入：
+- `POST /v1/ui/projects/save` 在專用空間多幾條規則，順序是權限（拿到登記鎖之後再查一次）→ 根目錄檢查 → 結構 → 工作區寫法 → 資料夾存在 → 重複 → 上一位主人 → 清 HOME → 寫入：
   - 被拒的形狀、寫法不對：422 `VALIDATION_ERROR`，`detail.reason` 是上面五個結構原因之一或 `project_path_form`；
   - 資料夾還不存在：422 `PROJECT_FOLDER_MISSING`；
   - 同一個資料夾已是別的專案（比解析出的資料夾名稱、不分大小寫，所有身分都一樣），或別的專案改到使用者電腦上之前就在那裡（ADR-0378；`reason=left_for_computer`，清單上看不出來，那個專案改到別處或刪掉才放開）：409 `PROJECT_FOLDER_TAKEN`；只差大小寫的是另一個資料夾，改指過去照樣先清；
+  - 上一個用這個資料夾的專案是別人的（刪掉了、改用別的資料夾、清空自己的資料、帳號刪掉；2026-12-30）：409 `PROJECT_FOLDER_TAKEN`，`reason=left_by_someone_else`，不說是誰。上一位主人自己照舊可以；人類管理員可以登記，或編輯別人的專案把資料夾改成它（之後就算那個人的）。沒有記錄的照舊（更新前就刪掉專案或改用別的資料夾的、在容器裡改過名稱的）；專用空間以外不看；
   - 第一次綁定（新列或改指到另一個資料夾）先清那個資料夾的 HOME，清不掉：503 `PROJECT_HOME_NOT_CLEARED`，不寫入。`detail.reason` 是清除的原因：多半是暫時的；`protected_location`、`scan_limit`（掃描不過）與 `executor_no_project_root`、`executor_project_root_mismatch`（執行器設定不對）要人處理，專案頁說原因。READY 的專案根不對時不送 START。
   `DELETE /v1/ui/projects/{id}`、刪使用者與自己清資料之後盡力清 HOME，失敗只記 log；拿到登記鎖時已經有別的專案登記了同一個資料夾就不清。專用空間以外的專案完全照舊。
 - 列檔：沒有 proxy 的 `core_list`（專案工具）與 `GET /v1/ui/projects/{id}/files` 都不跟隨連結、代理人資料夾剪掉；檔案清單頁連指向根裡的連結也不列，根在專用空間被拒的形狀（錨點本身、第二層以下、路上有連結）回 403，根是專用空間掛在別處的那一份時清單是空的。回應形狀不變（2026-12-30 起專用空間那一個節點多 `other_projects`，見下一條）。
-- 登記在專用空間上層（例如整個工作區）或專用空間本身的專案（2026-12-30）：碰不到裡面任何一個專案。檔案工具直接指定時回 `error_class=permission_denied`，`suggestion` 請靈魂找使用者把那個資料夾登記成自己的專案；`list` 把那個資料夾列成一行並寫明裡面是其他專案，`find`、`grep` 略過並在結果後面說。`GET /v1/ui/projects/{id}/files` 那個節點是 `type=directory`、`children=[]`、`other_projects=true`（其他節點沒有這一欄）；`/file-text`、`/image` 照不能看的檔案回；`/git/diff` 回 409 `PROJECT_GIT_UNSUPPORTED`，`reason=git_other_projects`，`git` 工具的 diff（含看暫存區的 `staged`）同一個原因；`/git` 的狀態不列裡面的檔（暫存區與 HEAD 記得的也不列，`counts` 不算）並標 `approximate`；規則檔不載入，`/reviewer-rules/import` 照讀不到回。登記的規則不變。
+- 登記在專用空間上層（例如整個工作區）或專用空間本身的專案（2026-12-30）：碰不到裡面任何一個專案。檔案工具直接指定時回 `error_class=permission_denied`，`suggestion` 請靈魂找使用者把那個資料夾登記成自己的專案；`list` 把那個資料夾列成一行並寫明裡面是其他專案，`find`、`grep` 略過並在結果後面說。`GET /v1/ui/projects/{id}/files` 那個節點是 `type=directory`、`children=[]`、`other_projects=true`（其他節點沒有這一欄）；`/file-text`、`/image` 照不能看的檔案回；`/git/diff` 回 409 `PROJECT_GIT_UNSUPPORTED`，`reason=git_other_projects`，`git` 工具的 diff（含看暫存區的 `staged`）同一個原因；`/git` 的狀態不列裡面的檔（暫存區與 HEAD 記得的也不列，`counts` 不算）並標 `approximate`；規則檔不載入，`/reviewer-rules/import` 照讀不到回。登記在上層的，指令每條都只有人能核准：有執行器的部署原因是 `project_not_in_executor`，用本機 Landlock 的是 `contains_project_space`；登記工作區根本身的，用本機 Landlock 時原因是 `protected_location`，核准後兩種部署都是 `fallback: direct`。專用空間本身的指令照舊一律拒絕。登記的規則不變。
 - 資料夾在使用者電腦上的專案（2026-12-24，ADR-0378）：`GET /v1/ui/projects/{id}/files`、`/file-text`、`/image`、`/download`、`/git*`、`/reviewer-rules/import` 與設形象來源都回 409 `PROJECT_ON_COMPUTER`（先查權限，看不到專案的人照舊 403）。`POST /v1/ui/projects/save` 把資料夾存成空的回 422 `VALIDATION_ERROR` `reason=folder_required`；已經在電腦上的，`root_path` 留空就只改名稱和說明。靈魂的工具（終端、git、`scope=project` 的檔案動詞、看板互審）回的 `reason` 是 `project_on_computer`；查不到在哪裡時是 `project_place_unread`，可以稍後再試。
 - 改專案的資料夾在哪裡（2026-12-24，ADR-0378 W1b-2）：
   - `GET /v1/ui/projects/{id}/place`：只有專案主人。看不到這個專案的人、專案不存在：403，沒有 `reason`；看得到但不是主人的（管理員、共用靈魂的人）：403，`reason` 是 `not_your_project` 或 `project_has_no_owner`；讀不到是 500 `SYSTEM_ERROR` `reason=place_unknown`，稍後再試。回 `{where: "touka"|"computer", chosen, folders: [{key, name}], main, touka_root, seen}`；`where` 是 `computer` 而 `chosen=false` 是要重新選（在 Touka 裡一律是 `false`），`touka_root` 是在 Touka 裡的位置（現在在電腦上時是原本的位置；存 Touka 裡的位置要從這裡填，和 `seen` 是同一次讀到的，專案清單可能是舊的；被降級的主人不一定能改回那裡，工作區外是 422 `outside_workspace`），`seen` 是比對碼。現在在 Touka 裡、而且專案主人是管理員時多一欄 `leaving: {no_download, avatar_of}`，給畫面在改到電腦上之前先說：`no_download` 是 `{code, reason}` 時，和 `GET /projects/{id}/download` 會回的一樣（查的時候出錯是 `SYSTEM_ERROR`，代表查不出來）；`null` 是沒有看到不能下載的原因，但檔案數、大小、走訪的上限要打包時才知道，按下載還是可能回 413。`avatar_of` 是他把這個專案設成形象來源、而且資料夾現在用得了的靈魂。
@@ -816,6 +817,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 | `sandbox_state_unconfigured` | 暫存區沒設（`reason_detail: unset`）或寫不進去（`not_writable`）；組 profile 時才發現的也是這個原因 | 同上 |
 | `protected_location` | 專案根在受保護位置，或本身是 Touka 目錄 | 卡片 |
 | `scan_limit` | 專案太大或 2 秒內掃不完（背景掃完後下一條指令會用結果）；結果快取 10 分鐘，之後只有專案根第一層新增或換掉資料夾時補掃那些，所以多半只在第一次綁定或 TTL 到期時出現 | 卡片 |
+| `contains_project_space` | 沒有執行器、用本機 Landlock 時，專案的資料夾包住專用空間（ADR-0332）：每條只有人能核准，核准後是 `fallback: landlock`，那一條碰得到裡面的專案。工作區根本身是 `protected_location` | 卡片 |
 | `runner_not_wired` | 要隔離但不在 `ISOLATION_WIRED_ACTIONS` 的工具 | 卡片 |
 | `isolation_check_failed` | 判定本身出錯，或健康檢查讀不到 kernel（讀得到後自動恢復），當 `none` | 卡片、工具錯誤 |
 | `executor_runner_unavailable`、`spec_too_large`、`legacy_approval_channel` | 預期層級沒有對應的 runner／要開放的路徑太多／舊 ToukaUI 審批通道標不出隔離 | 工具錯誤 |

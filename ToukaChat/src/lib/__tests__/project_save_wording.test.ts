@@ -44,6 +44,7 @@ const PLACE_REASONS: Array<[ErrorCode, string]> = [
   ['AUTH_PERMISSION_DENIED', 'project_has_no_owner'],
   ['LOCAL_HELPER_FOLDER_NOT_LISTED', 'folders_unknown'],
   ['PROJECT_FOLDER_TAKEN', 'left_for_computer'],
+  ['PROJECT_FOLDER_TAKEN', 'left_by_someone_else'],
   ['SYSTEM_ERROR', 'place_unknown'],
 ];
 const PLACE_CODES: ErrorCode[] = [

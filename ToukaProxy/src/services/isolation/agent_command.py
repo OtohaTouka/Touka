@@ -30,7 +30,7 @@ from src.services.isolation.profiles import (
     build_project_command_profile,
     current_layout,
 )
-from src.services.isolation.project_space import structural_scope
+from src.services.isolation.project_space import contains_space, structural_scope
 from src.services.isolation.runners import (
     ISOLATION_UNAVAILABLE,
     ExecRequest,
@@ -131,6 +131,14 @@ def _in_project_space(project_root: Path | None) -> bool:
     )
 
 
+def _no_longer_holds(level: IsolationLevel, project_root: Path | None, *, attended: bool) -> bool:
+    """政策當下記的層級現在不能沿用了（見 ``command_scope``）."""
+    if level == "executor":
+        return not attended and _in_project_space(project_root)
+    around = level == "landlock" and project_root is not None
+    return around and contains_space(project_root, current_layout())
+
+
 async def command_scope(
     identity: AgentIdentity,
     project_root: Path | None,
@@ -142,13 +150,14 @@ async def command_scope(
 
     ``attended`` 是執行當下的在場（呼叫端用 ``get_current_epoch()`` 重算），沒給也算沒人在場。
     專用空間的專案要有人在場才在執行器跑（ADR-0332）：政策當下記下 executor、之後才降級的
-    （審查員想的時候到點，ADR-0366）在這裡降成 ``none``，不沿用政策當下的層級。
+    （審查員想的時候到點，ADR-0366）在這裡降成 ``none``，不沿用政策當下的層級。政策當下是 landlock、
+    現在專案包住專用空間的也一樣（和 ``level_for`` 同一個判斷）。
     """
     if grant is None:
         grant = ExecutionGrant(await command_level(identity, project_root, attended=attended))
     else:
         await isolation_monitor.ensure_ready()  # 等人核准期間狀態可能變了：spawn 前重看
-        if grant.policy_level == "executor" and not attended and _in_project_space(project_root):
+        if _no_longer_holds(grant.policy_level, project_root, attended=attended):
             grant = ExecutionGrant("none")
     return CommandScope(identity, grant, project_root)
 

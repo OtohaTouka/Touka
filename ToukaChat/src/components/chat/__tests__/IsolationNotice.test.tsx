@@ -60,6 +60,17 @@ describe('IsolationNotice — executor deployments (C2-2)', () => {
     expect(net).toContain('touka-proxy 與 touka-executor');
   });
 
+  it('a project around the project space keeps file isolation and says what it cannot keep apart', () => {
+    notice({
+      level: 'none', fallback: 'landlock', features: [...NO_TCP, 'tcp'], reason: 'contains_project_space',
+      expected: 'landlock',
+    });
+    expect(screen.getByText('隔離降級')).toBeInTheDocument();
+    expect(lead()).toMatch(/^這次無法使用完整隔離，會在 Touka 主容器內以檔案隔離執行：/);
+    expect(reasonLines()).toHaveLength(1);
+    expect(reasonLines()[0]).toContain('碰得到那些專案');
+  });
+
   it('an unreadable connections.json without a project still runs in the executor', () => {
     notice({
       level: 'none', fallback: 'executor', features: ['fs'], reason: 'block_ports_incomplete',
@@ -172,6 +183,7 @@ describe('IsolationNotice — executor deployments (C2-2)', () => {
     ['executor_rejected', /執行器拒絕了這條指令/],
     ['agent_dir_not_in_executor', /代理人的資料夾不在執行器裡/],
     ['project_not_in_executor', /專案不在專用空間[\s\S]*放進專用空間再登記/],
+    ['contains_project_space', /包住專用空間[\s\S]*每條指令都要你核准[\s\S]*碰得到那些專案[\s\S]*只有它自己的資料夾，而且放在專用空間外面/],
     ['block_ports_incomplete', /約半分鐘內會自動恢復/],
     ['block_ports_overflow', /超過 1024 個/],
     ['interpreter_untrusted', /啟動隔離的 Python 不可信[\s\S]*docker compose up -d --build[\s\S]*Python 的安裝位置/],

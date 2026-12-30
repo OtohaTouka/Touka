@@ -99,7 +99,7 @@ from src.services.rhythm_service import rhythm_service
 from src.services.running_commands import running_commands, session_scope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.subagent_registry import subagent_registry
-from src.utils import avatar_sources_db, away_permits_db, project_folders_db
+from src.utils import avatar_sources_db, away_permits_db, folder_owners_db, project_folders_db
 from src.utils.activity_visibility import agent_visibility, record_agent
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
@@ -1077,7 +1077,7 @@ async def save_project(
             await require_fresh_now(request)
         try:
             if change.in_touka:
-                await project_binding.prepare_binding(project.id, change.root)
+                await project_binding.prepare_binding(project.id, change.root, identity)
         except project_binding.BindingRefusedError as exc:
             raise project_binding.as_touka_error(exc) from exc
         await _write_project(project, identity, project_workspaces.seen_of(now))
@@ -1102,6 +1102,7 @@ async def delete_project(
             await db.execute("BEGIN IMMEDIATE")
             now = await project_workspaces.read_now(db, project_id)
             project_workspaces.refuse_if_someone_elses(now, identity)
+            await folder_owners_db.note(db, project_id)  # 留下的資料夾不給別人（ADR-0332）
             await db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
             await project_folders_db.forget(db, project_id)
             await db.execute(
