@@ -1591,7 +1591,8 @@ CI 的 `smoke` job 在每個 PR 與合進 dev 後都跑（2026-12-18 起，先�
 需要 live 診斷時，先停止並向人類揭露：exact command、script、provider、model、case／scenario／
 retry 與最大 request 數、budget／token 上限、送出內容類型及本機寫入範圍。取得**該次或明列
 bounded batch** 的同意後，才能在命令加 `--human-approved-live-api`。方案核准、已有 API key、
-先前同意、YOLO 或 mock failure 都不是本次授權；未知是否計量時按會計量處理，禁止未核准的
+先前同意、YOLO 或 mock failure 都不是本次授權（唯一的常設同意是更新 Docker 後的
+`scripts/after_update_check.py`，ADR-0344）；未知是否計量時按會計量處理，禁止未核准的
 fallback／retry。若未核准，唯一正確狀態是 `NOT RUN`，不得冒充 PASS 或自動 suite FAIL。
 ---
 
