@@ -679,6 +679,16 @@ async def test_the_time_is_exact_only_when_the_last_look_was_recent(pc: Computer
     ]
 
 
+async def test_looks_that_found_nothing_keep_the_time_exact(pc: Computer) -> None:
+    """一直有在比、只是沒有變：下一次變動的時間仍然是準的，不是從很久以前算起."""
+    for may in [RUN] * 10 + [READ]:
+        pc.clock.go(30)
+        await pc.poll()
+        await pc.folders("Games", may=may)
+    [row] = await changes("folder")
+    assert (row["value"], row["since_ms"], row["after_ms"]) == ("read", pc.clock.wall, None)
+
+
 async def test_a_clock_set_back_keeps_the_order(pc: Computer) -> None:
     await pc.folders("Games", may=WRITE)
     pc.clock.wall -= 3_600_000
