@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Calendar, Clock, Plus, Repeat, Timer, X } from "lucide-react";
+import { AlertTriangle, Calendar, Clock, Plus, Repeat, Timer, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Schedule } from "@/hooks/useHeartbeatSchedules";
 import { getActiveProxyUrl, fetchTouka } from "@/lib/connections";
@@ -39,6 +39,10 @@ function Choice({ label, value, options, unlisted, onChange }: {
     );
 }
 
+/** 打開之後，清單上的那筆改過了。開關不算：存的時候本來就看清單上的。 */
+const changedSince = (opened: Schedule, now: Schedule) => Object.keys({ ...opened, ...now })
+    .some(key => key !== "active" && JSON.stringify(opened[key] ?? null) !== JSON.stringify(now[key] ?? null));
+
 /** 新增或編輯一筆排程。每一格從打開時的那筆（或預設值）開始，換一筆時由外面給新的 `key` 重新掛載。 */
 export function ScheduleForm({ schedule, current, agents, disabled, onSave }: {
     /** 打開時的那筆；沒有就是新增。 */
@@ -54,7 +58,7 @@ export function ScheduleForm({ schedule, current, agents, disabled, onSave }: {
     const [mode, setMode] = useState(schedule?.mode ?? "interval");
     const [pickedAgent, setPickedAgent] = useState(schedule?.agent_id ?? "");
     const [minutes, setMinutes] = useState(String(schedule?.interval_minutes || 60));
-    const [weekdays, setWeekdays] = useState(schedule?.weekdays ?? []);
+    const [weekdays, setWeekdays] = useState([...new Set(schedule?.weekdays)]); // API 存得進重複的，會被數成七天全選
     const [dailyTimes, setDailyTimes] = useState(schedule?.daily_times ?? []);
     const [newDailyTime, setNewDailyTime] = useState("08:00");
     const [dailyTimePicked, setDailyTimePicked] = useState(false);
@@ -79,14 +83,22 @@ export function ScheduleForm({ schedule, current, agents, disabled, onSave }: {
     const onceAt = taipeiInputToEpoch(onceDatetime);
     const active = current?.active ?? true;
 
+    const say = (key: string, field?: string) => t(`dashboard.heartbeat_scheduler.${key}`, { field });
     /** 不能存的原因，沒有就是 null。停用的不會跑，時間過了也照樣能存（和 Heartbeat 一樣）。 */
     const problem = (() => {
-        if (schedule && !current) return "problem_deleted";
-        if (mode === "interval") return Number.isInteger(Number(minutes)) && Number(minutes) >= 1 ? null : "problem_interval";
-        if (mode === "daily") return dailyTimesToSave.length > 0 ? null : "problem_no_time";
-        if (!onceAt) return "problem_once_empty";
-        return active && onceAt <= getSystemEpoch() ? "problem_once_past" : null;
+        if (schedule && !current) return say("problem_deleted");
+        if (mode === "interval" && !(Number.isInteger(Number(minutes)) && Number(minutes) >= 1)) return say("problem_number", say("label_interval_minutes"));
+        if (mode === "daily" && dailyTimesToSave.length === 0) return say("problem_no_time");
+        if (mode === "once") {
+            if (onceAt === null) return say("problem_once_empty");
+            if (Number.isNaN(onceAt)) return say("problem_once_year"); // 格子裡有值卻不是時間：年份超過四位數
+            if (active && onceAt <= getSystemEpoch()) return say("problem_once_past");
+        }
+        if (pulseCount < 1) return say("problem_number", say("label_pulse_count"));
+        if (pulseSlots !== null && pulseSlots < 0) return say("problem_number", say("label_react_slots"));
+        return null;
     })();
+    const overwrites = schedule && current && changedSince(schedule, current) ? say("overwrites_newer") : null;
 
     const submit = () => onSave({
         id: schedule?.id,
@@ -140,6 +152,7 @@ export function ScheduleForm({ schedule, current, agents, disabled, onSave }: {
                 ] as const).map(m => (
                     <button
                         key={m.id}
+                        aria-pressed={mode === m.id}
                         onClick={() => setMode(m.id)}
                         className={cn(
                             "flex-1 flex items-center justify-center gap-2 py-2 rounded-xl text-xs font-black uppercase transition-all",
@@ -278,7 +291,10 @@ export function ScheduleForm({ schedule, current, agents, disabled, onSave }: {
                         { id: CHANNEL.session_id, name: t("dashboard.heartbeat_scheduler.default_pulse_channel") },
                         ...talks.map(s => ({ id: s.id, name: `${s.title} (${s.id.slice(0, 8)}...)` })),
                     ]}
-                    onChange={id => setTarget({ ...CHANNEL, session_id: id })}
+                    onChange={id => {
+                        setTarget({ ...CHANNEL, session_id: id });
+                        setPickedAgent(agentId); // 對話是這個靈魂的：清單順序變了也不能換成別的靈魂
+                    }}
                 />
             )}
 
@@ -286,9 +302,11 @@ export function ScheduleForm({ schedule, current, agents, disabled, onSave }: {
                 <textarea value={initPrompt} onChange={e => setInitPrompt(e.target.value)} className={cn(BOX, "h-20 resize-none")} />
             </Field>
 
-            {problem && (
-                <p role="status" className="px-1 text-sm font-bold text-status-warning">{t(`dashboard.heartbeat_scheduler.${problem}`)}</p>
-            )}
+            {[problem, overwrites].map(text => text && (
+                <p key={text} role="status" className="flex items-start gap-2 px-1 text-sm font-bold text-foreground">
+                    <AlertTriangle className="mt-0.5 w-4 h-4 shrink-0 text-status-warning" />{text}
+                </p>
+            ))}
             <button
                 onClick={submit}
                 disabled={disabled || !agentId || !!problem}

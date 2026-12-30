@@ -857,7 +857,7 @@ export const ERRORS = {
   HEARTBEAT_REVISION_CONFLICT: {
     id: 5107,
     status: 409,
-    msg: "排程已被其他操作修改；請重新載入",
+    msg: "排程已在別處改過，這次的變更沒有生效；請看過現在的清單再試一次",
     i18n: "error.heartbeat.revision_conflict"
   },
   HEARTBEAT_REVISION_REQUIRED: {

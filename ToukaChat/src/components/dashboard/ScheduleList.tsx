@@ -50,13 +50,13 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
                                         </div>
                                     </div>
                                     <div className="flex gap-2">
-                                        <button disabled={isSaving} onClick={() => onEdit(s)} className="p-2 hover:bg-sidebar rounded-lg transition-colors text-muted-foreground hover:text-status-warning">
+                                        <button aria-label={t("dashboard.heartbeat_scheduler.edit_schedule")} disabled={isSaving} onClick={() => onEdit(s)} className="p-2 hover:bg-sidebar rounded-lg transition-colors text-muted-foreground hover:text-status-warning">
                                             <Edit2 className="w-4 h-4" />
                                         </button>
-                                        <button disabled={isSaving || stale} onClick={() => onToggle(s)} className="p-2 hover:bg-sidebar rounded-lg transition-colors text-muted-foreground hover:text-primary">
+                                        <button aria-label={t(`dashboard.heartbeat_scheduler.${s.active ? "turn_off" : "turn_on"}`)} disabled={isSaving || stale} onClick={() => onToggle(s)} className="p-2 hover:bg-sidebar rounded-lg transition-colors text-muted-foreground hover:text-primary">
                                             <Power className={cn("w-4 h-4", s.active && "text-primary")} />
                                         </button>
-                                        <button disabled={isSaving || stale} onClick={() => onDelete(s.id)} className="p-2 hover:bg-sidebar rounded-lg transition-colors text-muted-foreground hover:text-status-error">
+                                        <button aria-label={t("dashboard.heartbeat_scheduler.delete_schedule")} disabled={isSaving || stale} onClick={() => onDelete(s.id)} className="p-2 hover:bg-sidebar rounded-lg transition-colors text-muted-foreground hover:text-status-error">
                                             <Trash2 className="w-4 h-4" />
                                         </button>
                                     </div>

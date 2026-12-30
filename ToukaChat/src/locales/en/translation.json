@@ -2812,12 +2812,18 @@
       "default_pulse_channel": "Default independent channel (Pulse)",
       "label_init_prompt": "Initial Prompt",
       "problem_deleted": "This schedule has been deleted from the list, so it cannot be saved. Cancel and add a new one if you still want it.",
-      "problem_interval": "\"Interval (minutes)\" must be a whole number of 1 or more.",
-      "problem_no_time": "Add at least one time.",
+      "problem_number": "\"{{field}}\" must be a whole number of 1 or more.",
+      "problem_no_time": "No time added yet. Pick one under \"Add Time\", then press + to the right of it.",
       "problem_once_empty": "\"Execution Time (Taipei time)\" is not set yet.",
+      "problem_once_year": "The year in \"Execution Time (Taipei time)\" can only have four digits.",
       "problem_once_past": "\"Execution Time (Taipei time)\" has already passed. Pick a later time.",
+      "overwrites_newer": "This schedule was changed after you opened it; the list below shows the new version. Saving now replaces all of it, including the security level. To keep the new version, press Cancel Edit and edit it again.",
       "submit_edit": "Confirm Schedule Changes",
       "submit_create": "Create Schedule",
+      "edit_schedule": "Edit schedule",
+      "turn_on": "Turn schedule on",
+      "turn_off": "Turn schedule off",
+      "delete_schedule": "Delete schedule",
       "interval_every": "Every {{minutes}} min",
       "synced": "(synced)",
       "run_limit": "| limit {{count}}/{{max}} runs",
@@ -3469,7 +3475,8 @@
     "use_heartbeat_schedules": {
       "schedule_updated": "Schedule updated",
       "schedule_created": "Schedule created",
-      "schedule_deleted": "Schedule deleted"
+      "schedule_deleted": "Schedule deleted",
+      "not_deleted_while_saving": "Another change was still being saved, so nothing was deleted. Press delete again when it is done."
     },
     "use_confirm_toast": {
       "confirm_label": "Confirm",
@@ -3832,6 +3839,8 @@
       "invalid_token": "Invalid Heartbeat service key",
       "orphan_agent": "The agent is orphaned, or the owner's Refresh Token has expired",
       "unauthorized_agent": "The agent is not authorized for Heartbeat wake-up",
+      "revision_conflict": "Nothing was changed: the schedules were changed elsewhere first. Look at the list as it is now, then try again.",
+      "revision_required": "Not sent: the list may be out of date. Press Reload first.",
       "once_in_past": "Not saved: that time has already passed. Pick a later time.",
       "weekdays_unsupported": "Not saved: the heartbeat service is an older version that would run this every day. Update both services together."
     },

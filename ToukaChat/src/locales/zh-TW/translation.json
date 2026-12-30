@@ -2796,12 +2796,18 @@
       "default_pulse_channel": "預設獨立通道 (Pulse)",
       "label_init_prompt": "初始提示詞",
       "problem_deleted": "這個排程已經從清單上刪掉了，不能存。要的話請取消，再新增一個。",
-      "problem_interval": "「間隔 (分鐘)」要填 1 以上的整數。",
-      "problem_no_time": "至少要有一個時間點。",
+      "problem_number": "「{{field}}」要填 1 以上的整數。",
+      "problem_no_time": "還沒有時間點。在「新增時間點」挑好時間，按右邊的＋加進去。",
       "problem_once_empty": "「執行時間（台北時間）」還沒選。",
+      "problem_once_year": "「執行時間（台北時間）」的年份只能是四位數。",
       "problem_once_past": "「執行時間（台北時間）」已經過了，請改成之後的時間。",
+      "overwrites_newer": "這個排程在你打開之後改過了，新的內容在下面的清單。現在存會整個蓋掉，安全等級也一樣；想留著新的，請按「取消編輯」再重新編輯。",
       "submit_edit": "確認修改排程",
       "submit_create": "確認建立排程",
+      "edit_schedule": "編輯排程",
+      "turn_on": "打開排程",
+      "turn_off": "停用排程",
+      "delete_schedule": "刪除排程",
       "interval_every": "每 {{minutes}} 分鐘",
       "synced": "(同步)",
       "run_limit": "| 限制 {{count}}/{{max}} 次",
@@ -3595,7 +3601,8 @@
     "use_heartbeat_schedules": {
       "schedule_updated": "排程已更新",
       "schedule_created": "排程已建立",
-      "schedule_deleted": "排程已刪除"
+      "schedule_deleted": "排程已刪除",
+      "not_deleted_while_saving": "剛才還在存別的變更，所以沒有刪除；存好之後請再按一次刪除。"
     },
     "use_confirm_toast": {
       "confirm_label": "確認",
@@ -3814,6 +3821,8 @@
       "invalid_token": "無效的心跳服務金鑰",
       "orphan_agent": "代理人處於孤兒狀態或擁有者的 Refresh Token 已過期",
       "unauthorized_agent": "代理人未獲得心跳喚醒授權",
+      "revision_conflict": "排程已在別處改過，這次的變更沒有生效；請看過現在的清單再試一次",
+      "revision_required": "這次沒有送出：清單可能不是最新的，請先按「重新載入」",
       "once_in_past": "單次排程的時間已經過了，沒有存；請改成之後的時間",
       "weekdays_unsupported": "心跳服務還是舊版，會把每週幾當成每天跑，所以沒有存；請把兩個服務一起更新"
     },

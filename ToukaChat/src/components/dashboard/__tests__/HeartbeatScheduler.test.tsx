@@ -4,7 +4,9 @@ import { HeartbeatScheduler } from '../HeartbeatScheduler';
 import React from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHeartbeatSchedules, type Schedule } from '@/hooks/useHeartbeatSchedules';
+import { useAgents } from '@/lib/providers/AgentProvider';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
+import { toast } from 'sonner';
 
 // 現在是台北 2026-12-30 12:00；真的時鐘會讓寫死的單次時間有一天變成過去
 const NOW = Date.UTC(2026, 11, 30, 4, 0);
@@ -37,9 +39,8 @@ vi.mock('@/lib/connections', () => ({
     }),
 }));
 
-vi.mock('@/lib/providers/AgentProvider', () => ({
-    useAgents: vi.fn(() => ({ agents: [{ id: 'AgentAlpha', name: 'AgentAlpha' }, { id: 'Other', name: 'Other' }] })),
-}));
+vi.mock('sonner', () => ({ toast: { warning: vi.fn() } }));
+vi.mock('@/lib/providers/AgentProvider', () => ({ useAgents: vi.fn() }));
 
 vi.mock('@/lib/providers/SessionListProvider', () => ({
     useSessionList: vi.fn(() => ({ sessions: [] })),
@@ -55,16 +56,22 @@ global.fetch = vi.fn().mockResolvedValue({
 const withTalks = (...sessions: Partial<ReturnType<typeof useSessionList>['sessions'][number]>[]) =>
     vi.mocked(useSessionList).mockReturnValue({ sessions } as ReturnType<typeof useSessionList>);
 
+/** 靈魂清單，照這個順序。 */
+const withAgents = (...ids: string[]) =>
+    vi.mocked(useAgents).mockReturnValue({ agents: ids.map(id => ({ id, name: id })) } as ReturnType<typeof useAgents>);
+
 describe('HeartbeatScheduler', () => {
     const save = vi.fn();
+    const remove = vi.fn();
     beforeEach(() => {
         vi.clearAllMocks();
         save.mockResolvedValue(false);
         vi.mocked(useHeartbeatSchedules).mockReturnValue({
             schedules: [], isLoading: false, isSaving: false, loadError: null, mutationError: null,
-            mutationState: 'idle', loadSchedules: vi.fn(), saveSchedule: save, deleteSchedule: vi.fn(),
+            mutationState: 'idle', loadSchedules: vi.fn(), saveSchedule: save, deleteSchedule: remove,
         } as ReturnType<typeof useHeartbeatSchedules>);
         vi.mocked(useAuth).mockReturnValue(authState());
+        withAgents('AgentAlpha', 'Other');
         withTalks();
     });
     it('應該能在每日模式下新增、顯示與刪除時間點標籤', async () => {
@@ -146,12 +153,41 @@ describe('HeartbeatScheduler', () => {
     });
 
     it('清單失敗顯示錯誤和重試，不能當成空排程', () => {
-        const current = vi.mocked(useHeartbeatSchedules).getMockImplementation()!();
-        vi.mocked(useHeartbeatSchedules).mockReturnValue({ ...current, loadError: 'owned visible error' });
-        render(<HeartbeatScheduler />);
+        const view = render(<HeartbeatScheduler />);
+        expect(screen.getByText(/尚未建立任何/)).toBeInTheDocument();
+        hook({ loadError: 'owned visible error' });
+        view.rerender(<HeartbeatScheduler />);
         expect(screen.getByRole('alert')).toHaveTextContent('owned visible error');
         expect(screen.getByRole('button', { name: /重新載入/ })).toBeDefined();
-        expect(screen.queryByText(/目前沒有|沒有排程/)).toBeNull();
+        expect(screen.queryByText(/尚未建立任何/)).toBeNull();
+    });
+
+    it.each([['清單沒讀到', { loadError: '讀不到' }], ['正在存', { isSaving: true }]])('%s：不能開關、刪除，表單也不能存', (_name, state) => {
+        const { edit, relist } = withSchedules({});
+        edit();
+        const buttons = ['停用排程', '刪除排程', '確認修改排程'].map(name => screen.getByRole('button', { name }));
+        buttons.forEach(button => expect(button).toBeEnabled());
+        hook(state);
+        relist({});
+        buttons.forEach(button => expect(button).toBeDisabled());
+    });
+
+    it('按電源鍵只換開關：開著的停用，停用的打開，其他欄位原樣送回', () => {
+        const { rows } = withSchedules({ ...CHANGED, ...EVERY_TIME, weekdays: [0] }, { active: false });
+        click('停用排程');
+        expect(save).toHaveBeenLastCalledWith('job-0', { ...rows()[0], active: false });
+        click('打開排程');
+        expect(save).toHaveBeenLastCalledWith('job-1', { ...rows()[1], active: true });
+    });
+
+    it('按刪除要先確認，刪的是那一筆', () => {
+        withSchedules({}, {}, {});
+        fireEvent.click(screen.getAllByRole('button', { name: '刪除排程' })[1]);
+        expect(remove).not.toHaveBeenCalled();
+        const { action } = vi.mocked(toast.warning).mock.calls[0][1] as { action: { label: string; onClick: () => void } };
+        expect(action.label).toBe('確認刪除');
+        action.onClick();
+        expect(remove.mock.calls).toEqual([['job-1']]);
     });
 
     // 編輯與新增的表單：存進去的只能是看得到、改過的
@@ -170,21 +206,24 @@ describe('HeartbeatScheduler', () => {
     // Heartbeat 換模式時留著舊的時間，所以一筆可以三種都有
     const EVERY_TIME: Partial<Schedule> = { interval_minutes: 5, daily_times: ['22:00'], once_datetime: ONCE_MS };
 
-    /** 清單上放這些排程；沒寫的欄位是一筆普通的每小時一次。 */
-    function listed(...rows: Partial<Schedule>[]) {
-        const current = vi.mocked(useHeartbeatSchedules).getMockImplementation()!();
-        vi.mocked(useHeartbeatSchedules).mockReturnValue({
-            ...current,
-            schedules: rows.map((row, n) => ({ id: `job-${n}`, agent_id: 'AgentAlpha', active: true, mode: 'interval',
-                interval_minutes: 60, pulse_count: 1, security_level: 'safe', session_mode: 'home', session_id: 'home', ...row })),
-        });
+    /** 換掉 hook 回的幾個欄位，其他照舊；回傳換好的樣子。 */
+    function hook(part: Partial<ReturnType<typeof useHeartbeatSchedules>> = {}) {
+        const next = { ...vi.mocked(useHeartbeatSchedules).getMockImplementation()!(), ...part };
+        vi.mocked(useHeartbeatSchedules).mockReturnValue(next);
+        return next;
     }
-    /** 清單上放這些排程，畫出來；`edit(n)` 按第 n 筆的鉛筆；`relist` 換掉清單（別處改了、刪了）。 */
+    /** 清單上放這些排程；沒寫的欄位是一筆普通的每小時一次。 */
+    const listed = (...rows: Partial<Schedule>[]) => hook({
+        schedules: rows.map((row, n) => ({ id: `job-${n}`, agent_id: 'AgentAlpha', active: true, mode: 'interval',
+            interval_minutes: 60, pulse_count: 1, security_level: 'safe', session_mode: 'home', session_id: 'home', ...row })),
+    });
+    /** 清單上放這些排程，畫出來；`edit(n)` 按第 n 筆的編輯；`relist` 換掉清單（別處改了、刪了）。 */
     function withSchedules(...rows: Partial<Schedule>[]) {
         listed(...rows);
         const { container, rerender } = render(<HeartbeatScheduler />);
         return {
-            edit: (n = 0) => fireEvent.click(container.querySelectorAll('svg.lucide-pen')[n].closest('button')!),
+            edit: (n = 0) => fireEvent.click(screen.getAllByRole('button', { name: '編輯排程' })[n]),
+            rows: () => hook().schedules,
             when: () => container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!,
             relist: (...next: Partial<Schedule>[]) => { listed(...next); rerender(<HeartbeatScheduler />); },
         };
@@ -321,13 +360,12 @@ describe('HeartbeatScheduler', () => {
         click('新增任務');
         click('每日固定');
         const create = screen.getByRole('button', { name: '確認建立排程' });
-        expect(create).toBeDisabled();
+        blocked(/挑好時間.*右邊的＋/); // 格子裡已經寫著 08:00，要說得出下一步
         pickTime('12:30');
         expect(create).toBeEnabled();
         expect((await submit('確認建立排程')).daily_times).toEqual(['12:30']);
         pickTime('');
-        expect(create).toBeDisabled();
-        blocked(/至少要有一個時間/);
+        blocked(/還沒有時間點/);
     });
 
     // 每週幾：0＝週一，和後端一樣；都沒選就是每天
@@ -363,6 +401,21 @@ describe('HeartbeatScheduler', () => {
         expect(screen.queryByRole('group', { name: /星期幾/ })).toBeNull();
     });
 
+    it('星期幾有重複的（只有從 API 存得進去），不會被當成七天全選', async () => {
+        const { edit } = withSchedules({ active: false, mode: 'daily', daily_times: ['09:00'], weekdays: [0, 0, 1, 1, 2, 2, 3] });
+        edit();
+        expect((await submit('確認修改排程')).weekdays).toEqual([0, 1, 2, 3]);
+    });
+
+    it('三個模式按鈕說得出目前選的是哪一個', () => {
+        withSchedules();
+        click('新增任務');
+        const chosen = () => screen.getAllByRole('button', { pressed: true }).map(button => button.textContent?.trim());
+        expect(chosen()).toEqual(['時間間隔']);
+        click('單次觸發');
+        expect(chosen()).toEqual(['單次觸發']);
+    });
+
     it.each(['', '0', '-5', '1.5'])('間隔填「%s」不能存，說得出是哪一欄；填對就可以', async (value) => {
         withSchedules();
         click('新增任務');
@@ -371,6 +424,27 @@ describe('HeartbeatScheduler', () => {
         choose(/^間隔/, '15');
         ready();
         expect((await submit('確認建立排程')).interval_minutes).toBe(15);
+    });
+
+    it('脈衝次數、工具輪上限填負數不能存，說得出是哪一欄；工具輪上限原本是 0 的照樣存得了', async () => {
+        const { edit } = withSchedules({ pulse_slots: 0 });
+        edit();
+        choose(/^脈衝次數/, '-3');
+        blocked(/脈衝次數.*1 以上的整數/);
+        choose(/^脈衝次數/, '3');
+        choose(/^工具輪上限/, '-1');
+        blocked(/工具輪上限.*1 以上的整數/);
+        choose(/^工具輪上限/, '0');
+        ready();
+        expect(await submit('確認修改排程')).toMatchObject({ pulse_count: 3, pulse_slots: 0 });
+    });
+
+    it('單次的年份多打一位：說年份不對，不說還沒選', () => {
+        const { edit, when } = withSchedules({ mode: 'once', once_datetime: ONCE_MS, active: false });
+        edit();
+        fireEvent.change(when(), { target: { value: '12026-12-31T08:15' } });
+        blocked(/執行時間.*年份/);
+        expect(screen.getByRole('status')).not.toHaveTextContent('還沒選');
     });
 
     it('單次的時間已經過了不能存，改成之後的就可以；停用的照樣存得了', async () => {
@@ -389,7 +463,9 @@ describe('HeartbeatScheduler', () => {
 
     it('過了的單次寫「時間已過」，不說它還在等；卡片不再寫從來沒跑過', () => {
         withSchedules({ mode: 'once', once_datetime: NOW - 1 }, { mode: 'once', once_datetime: NOW - 1, active: false });
-        expect(screen.getAllByText('時間已過')).toHaveLength(2);
+        const passed = screen.getAllByText('時間已過');
+        expect(passed).toHaveLength(2);
+        passed.forEach(text => expect(text.closest('.rounded-3xl')).toHaveClass('opacity-60')); // 開著的也不亮
         expect(screen.queryByText('Monitoring...')).toBeNull();
         expect(screen.queryByText(/Never|上次執行/)).toBeNull();
         expect(screen.getByText(/有沒有跑過，這裡還看不到/)).toBeInTheDocument();
@@ -401,6 +477,13 @@ describe('HeartbeatScheduler', () => {
         expect(screen.queryByText('時間已過')).toBeNull();
         relist();
         expect(screen.queryByText(/有沒有跑過/)).toBeNull();
+    });
+
+    it('單次改成每日之後留著舊的時間，不寫「時間已過」；換掉的星期幾也不寫', () => {
+        withSchedules({ mode: 'daily', daily_times: ['22:00'], once_datetime: NOW - 1 }, { weekdays: [0], once_datetime: NOW - 1 });
+        expect(screen.queryByText('時間已過')).toBeNull();
+        expect(screen.queryByText(/週一/)).toBeNull();
+        expect(screen.getAllByText('Monitoring...')).toHaveLength(2);
     });
 
     it('指定對話只列這個靈魂的、叫得醒的；換靈魂就改回預設獨立通道', async () => {
@@ -419,6 +502,18 @@ describe('HeartbeatScheduler', () => {
         choose(/目標 Agent/, 'Other');
         expect(choices(/選擇目標對話/)).toEqual(['pulse_channel_default', 'other']);
         expect(await submit('確認建立排程')).toMatchObject({ agent_id: 'Other', session_mode: 'independent', session_id: 'pulse_channel_default' });
+    });
+
+    it('新增時選好對話，靈魂清單的順序變了，也不會換成別的靈魂', async () => {
+        vi.mocked(useAuth).mockReturnValue(authState('admin'));
+        withTalks({ id: 'mine-1', title: '我的', agent_id: 'AgentAlpha' });
+        const { relist } = withSchedules();
+        click('新增任務');
+        choose(/發送目標/, 'independent');
+        choose(/選擇目標對話/, 'mine-1');
+        withAgents('Other', 'AgentAlpha');
+        relist();
+        expect(await submit('確認建立排程')).toMatchObject({ agent_id: 'AgentAlpha', session_id: 'mine-1' });
     });
 
     it('靈魂、對話、模型、安全等級不在選單裡時照原樣列出來，存了也不換成別的', async () => {
@@ -456,8 +551,22 @@ describe('HeartbeatScheduler', () => {
         const { edit, relist } = withSchedules({});
         edit();
         relist({ active: false });
+        ready(); // 開關本來就看清單上的，不算別處改過
         expect((await submit('確認修改排程')).active).toBe(false);
     });
+
+    it.each<Partial<Schedule>>([{ security_level: 'full' }, { init_prompt: '別人改的' }, { mode: 'daily', daily_times: ['09:00'] }])(
+        '編輯中那筆在別處改過（%o）：說存下去會蓋掉，還是可以存；取消再打開就是新的', async (change) => {
+            const { edit, relist } = withSchedules({ init_prompt: '本來的' });
+            edit();
+            relist({ init_prompt: '本來的', ...change });
+            expect(screen.getByRole('status')).toHaveTextContent(/改過了.*蓋掉.*安全等級/);
+            expect((await submit('確認修改排程')).init_prompt).toBe('本來的');
+            click('取消編輯');
+            edit();
+            ready();
+            expect(await submit('確認修改排程')).toMatchObject(change);
+        });
 
     it('存檔還沒回來就取消、再打開新增：存好之後新的表單還在，填的也還在', async () => {
         let done = (_ok: boolean) => {};
