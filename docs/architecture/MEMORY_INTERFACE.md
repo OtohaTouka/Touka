@@ -166,7 +166,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
   - `already_archived`：資訊性的成功「Memory … was already archived; nothing changed.」，不改 `updated_at`、不記事件、不動索引（forget 冪等）。
   - `not_found`：「❌ Fact ID '…' not found.」（同身分沒有這筆；別人的也一樣）。
   - 資料庫寫入失敗丟 `FactWriteError`（SQLite 原文只進日誌），閘道回 `internal_error`，不再說成查無。
-- **已知限制**：安全標記只有英文樣式、不回填舊記憶；記憶承諾閘只認這一輪存成功的 `memory_tools.save`（見 ADR-0263、ADR-0281 T3）。
+- **已知限制**：安全標記只有英文樣式、不回填舊記憶；記憶承諾閘只認這一輪存成功的 `memory_tools.save`，或換掉舊記憶的 `manage_dups`；是照字面規則判斷的（見 ADR-0281 T3 第 6 點）。
 
 ## 查重門檻與查詢下限依模型家族（記憶系統第二批段 C，ADR-0265）
 

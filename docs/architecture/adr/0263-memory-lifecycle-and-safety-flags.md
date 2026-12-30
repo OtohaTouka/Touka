@@ -97,7 +97,7 @@
 
 ## 已知限制
 
-- 記憶承諾閘（`guard_service.MEMORY_SAVE_SIGNAL`）只認 `memory_tools.save`：模型說「記住了」卻只用了 supersede 時會誤報提醒（限定名由 tool_executor 產生，`manage_dups` 又包含 scan／resolve，不能直接算成 save）。
+- 記憶承諾閘（`guard_service.MEMORY_SAVE_SIGNAL`）只認 `memory_tools.save`：模型說「記住了」卻只用了 supersede 時會誤報提醒（限定名由 tool_executor 產生，`manage_dups` 又包含 scan／resolve，不能直接算成 save）。〔ADR-0281 T3 第 6 點已解決（2026-12-30）：`manage_dups` 也算存了，只掃描或封存過也不提醒〕
 - `query_vectors` 自己吞錯回空清單時（例如嵌入模型載入失敗），query 不知道語意半失效、不會註明。〔ADR-0286 已解決：改丟 `SemanticSearchUnavailableError`〕
 - 安全標記只有英文樣式；舊記憶不回填；較新版本的結構與換回舊版期間不讀不寫旗標、不做取代。標記只影響排序與附註，擋不住模型自己決定照做（界線見 ADR-0257）。
 - 封存前已是 ready、當時向量封存靜默失敗的舊事實，`reindex` 不會修（語意結果回查事實庫，不會冒出來）。
