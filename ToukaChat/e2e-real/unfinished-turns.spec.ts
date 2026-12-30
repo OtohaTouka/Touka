@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request, type TestInfo } from "@playwright/test";
 import { newSoulAccount, PASSWORD, seedChats, sendHeld } from "./lib/activity";
 import { adminLogin, awakenSoulOf, login, savedMessages, type SavedMessage } from "./lib/api";
 import { FAKE_BEFORE_TOOL_TEXT, FAKE_TEXT_REPLY } from "./lib/constants";
@@ -79,9 +79,14 @@ async function lookAt(page: Page, info: TestInfo, step: string, mark: Locator, f
 async function stopWithoutSaving(page: Page, id: string): Promise<void> {
   await sendMessage(page, REQUEST);
   await modelHolding();
-  await page.route(new RegExp(`/v1/ui/sessions/${id}`), (route) =>
-    route.request().method() === "GET" || /\/stop(\?|$)/.test(route.request().url()) ? route.continue() : route.abort());
+  const chat = new RegExp(`/v1/ui/sessions/${id}`);
+  const isSave = (request: Request) =>
+    chat.test(request.url()) && request.method() !== "GET" && !/\/stop(\?|$)/.test(request.url());
+  await page.route(chat, (route) => isSave(route.request()) ? route.abort() : route.continue());
+  // 要等到網頁自己那次存檔被擋下：後端先定稿、網頁慢一點才存的話，太早解除就真的存進去了
+  const refused = page.waitForEvent("requestfailed", isSave);
   await stopButton(page).click();
+  await refused;
   await expect.poll(() => turnCheckpointSettled(id)).toBe(true);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 }
