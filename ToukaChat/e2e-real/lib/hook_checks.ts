@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { errors, expect, type Page } from "@playwright/test";
 import { CANARY_API_KEY, CANARY_HOOK_HEADER, FAKE_AFTER_TOOL_REPLY, SOUL_ID } from "./constants";
 import { modelCalls, receivedFor } from "./control";
 import type { ReceivedHook } from "./hook_sink";
@@ -52,6 +52,18 @@ export async function expectBackgroundHook(event: string, agentId: string | null
 
 export function approveButton(page: Page) {
   return page.getByRole("button", { name: "批准", exact: true });
+}
+
+/**
+ * 畫面上有核准卡就批准，給一輪一輪等的測試用。按過的那顆會先留著、按不動，處理完才不見：
+ * 再去按它會一直等到逾時，所以只按還按得動的；按不到就算了，下一輪再看。
+ */
+export async function approveIfShown(page: Page): Promise<void> {
+  const ready = page.getByRole("button", { name: "批准", exact: true, disabled: false });
+  if (!(await ready.isVisible())) return;
+  await ready.click({ timeout: 2_000 }).catch((error) => {
+    if (!(error instanceof errors.TimeoutError)) throw error;
+  });
 }
 
 export function afterToolReply(page: Page) {
