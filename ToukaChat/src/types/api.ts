@@ -13300,7 +13300,9 @@ export interface components {
         };
         /**
          * LocalRunReport
-         * @description 小幫手回報的租約與程式（ADR-0353 PR 7a）。沒有蓋章，只拿來顯示：能不能跑只看 poll 的租約。
+         * @description 小幫手回報的租約與程式（ADR-0353 PR 7a）。
+         *
+         *     沒有蓋章，只拿來顯示與告訴靈魂什麼時候變；能不能跑只看 poll 的租約。
          */
         LocalRunReport: {
             /** Protocol */

@@ -12,7 +12,9 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import TRUSTED_TIMELINE_EPOCH_KEY, get_async_db
+from src.utils.environment_changes_db import forget_soul
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
@@ -106,10 +108,11 @@ async def count_agent_events(identity: AgentIdentity) -> int:
 
 
 async def purge_agent_events(identity: AgentIdentity, *, marker_ms: int) -> int:
-    """刪掉某靈魂的全部事件，同一個交易寫它的可信紀錄起點；回刪除筆數."""
+    """刪掉某靈魂的全部事件和只說給它聽的設定變動，同一個交易寫可信紀錄起點；回刪除的事件數."""
     async with get_async_db() as db:
         cursor = await db.execute(_DELETE, (identity.agent_id,))
         await db.execute(_SET_START, (agent_epoch_key(identity), str(marker_ms)))
+        await forget_soul(db, legacy_spellings(identity.agent_id), gone=False)  # ADR-0397
         await db.commit()
         return cursor.rowcount or 0
 
