@@ -151,9 +151,11 @@ from src.services import (  # noqa: E402
     subagent_outputs,
     subagent_runs,
 )
+from src.services.after_turn import after_turn  # noqa: E402
 from src.services.audit_service import PolicyAuditService  # noqa: E402
 from src.services.auto_reviewer import unattended_breakers  # noqa: E402
 from src.services.autonomy import autonomy_service  # noqa: E402
+from src.services.chat_trim_wait import closing_saves  # noqa: E402
 from src.services.command_notices import command_notices  # noqa: E402
 from src.services.identity_router import get_verified_identity  # noqa: E402
 from src.services.identity_service import identity_service  # noqa: E402
@@ -739,6 +741,9 @@ def setup_test_environment(global_test_sandbox):
     rhythm_service.reload_all()
     autonomy_service.reload_all()
     destructive_ops.reload_all()
+    after_turn.bind(None)  # 忙時延後的心跳（ADR-0393）：綁著的話，下一個測試在等的會自己開跑
+    after_turn.reload_all()
+    closing_saves._waiting.clear()  # 留著的話，同名的對話在下一個測試裡會一直算在忙
     running_commands.reload_all()  # 叫停的紀錄與「還原中」（ADR-0363）
     command_notices.reset_for_test()  # 背景指令結束的通知（ADR-0365）
 

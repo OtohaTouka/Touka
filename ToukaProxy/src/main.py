@@ -14,6 +14,7 @@ import os
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -123,6 +124,7 @@ from .routers.ui_sessions import router as ui_sessions_router
 from .routers.ui_split import router as ui_split_router
 from .routers.waiting_list import router as waiting_list_router
 from .services import audit_service, avatar_service, compactor, recall_service
+from .services.after_turn import after_turn
 from .services.auth_service import AuthService
 from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
@@ -138,6 +140,7 @@ from .services.continuity_events import (
 from .services.creation.evaluation import eval_runner
 from .services.creation.model_judge import ModelJudge, resolve_judge_model
 from .services.dispatch_supervisor import DispatchSupervisor
+from .services.home_handover import conversation_busy
 from .services.hooks.notifications import IsolationLevelNotifier
 from .services.identity_router import get_verified_identity
 from .services.identity_service import identity_service
@@ -622,6 +625,7 @@ async def _lifespan_runtime(
     # 啟動 Bot 服務 (排程引擎已遷移至外部 ToukaHeartbeat)
     resources.bot_cleanup_required = True
     sns_gateway.context = app.state.context
+    after_turn.bind(partial(conversation_busy, incognito=False))  # 忙時延後的心跳（ADR-0393）
     await bot_service.start_bots()
 
     # ADR-0109：proxy 內自動備份排程器（每小時檢查；預設停用，
@@ -668,6 +672,7 @@ async def _cleanup_proxy_runtime(app: FastAPI, resources: _LifespanResources) ->
     # 即使中途 cleanup 失敗也會繼續。
     cleanup_stack.push_async_callback(cancel_all_background_tasks)
     cleanup_stack.callback(protocol_manager.begin_shutdown)
+    cleanup_stack.callback(after_turn.bind, None)  # 關機後在等的不再開跑
     cleanup_stack.callback(stop_recording)  # 最先執行：關機後不再排新的事件寫入
     await cleanup_stack.aclose()
 

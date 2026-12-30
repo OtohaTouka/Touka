@@ -565,14 +565,13 @@ async def test_a_replaced_closing_save_schedules_nothing(souls: dict[str, dict])
     closing_saves.discard(newer)
 
 
-async def test_an_old_home_waits_for_its_closing_save_before_scheduling(
+async def test_every_soul_conversation_waits_for_its_closing_save_before_scheduling(
     souls: dict[str, dict],
 ) -> None:
-    """舊家的最後一輪：等畫面存好才排，交接才不會比富版早。"""
+    """不是家的也等畫面存好才排（舊家、子對話）：交接與等著的心跳才不會比富版早（ADR-0393）。"""
     waiter = _waiter("old-1")
     with patch(_SS) as mock_ss, patch(_SW), patch(_SCHEDULE) as schedule:
         mock_ss.get_session_by_id = AsyncMock(return_value={"is_home": False, "agent_id": _SOUL})
-        mock_ss.is_old_home = AsyncMock(return_value=True)
         mock_ss.read_persistence_snapshot = AsyncMock(return_value=MagicMock(revision="r1"))
         task = asyncio.create_task(_maybe_trim_after_chat("old-1", waiter))
         await asyncio.sleep(0.05)
@@ -584,16 +583,14 @@ async def test_an_old_home_waits_for_its_closing_save_before_scheduling(
     assert not closing_saves.is_waiting("old-1")
 
 
-@pytest.mark.parametrize(
-    "old_home", [False, SessionPersistenceError()], ids=["child", "unreadable"]
-)
-async def test_a_plain_child_does_not_wait_for_a_closing_save(
-    souls: dict[str, dict], monkeypatch: pytest.MonkeyPatch, old_home: Any
+@pytest.mark.parametrize("agent_id", [None, "gpt-model"])
+async def test_a_conversation_without_a_soul_does_not_wait_for_a_closing_save(
+    souls: dict[str, dict], monkeypatch: pytest.MonkeyPatch, agent_id: str | None
 ) -> None:
     monkeypatch.setattr(chat_trim_wait, "CLOSING_SAVE_WAIT_SECONDS", 60)
-    waiter = _waiter("child-1")
+    waiter = _waiter("plain-1")
     with patch(_SS) as mock_ss, patch(_SW), patch(_SCHEDULE) as schedule:
-        mock_ss.get_session_by_id = AsyncMock(return_value={"is_home": False, "agent_id": _SOUL})
-        mock_ss.is_old_home = AsyncMock(side_effect=[old_home])
-        await asyncio.wait_for(_maybe_trim_after_chat("child-1", waiter), 5)
-    schedule.assert_called_once()
+        mock_ss.get_session_by_id = AsyncMock(return_value={"is_home": False, "agent_id": agent_id})
+        await asyncio.wait_for(_maybe_trim_after_chat("plain-1", waiter), 5)
+    schedule.assert_not_called()
+    assert not closing_saves.is_waiting("plain-1")

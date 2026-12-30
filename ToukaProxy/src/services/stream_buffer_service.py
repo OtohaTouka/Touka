@@ -42,6 +42,7 @@ from src.models.session_persistence import (
     UiPersistence,
     UnknownResult,
 )
+from src.services.after_turn import after_turn
 from src.services.interjection_queue import (
     InterjectionQueue,
     interjection_queue,
@@ -411,6 +412,8 @@ class StreamBufferService:
         self._log_size(entry, status)
         entry.citations = TurnCitations()
         entry.changed.set()
+        if entry.admission is None or entry.admission.mode != "incognito":
+            after_turn.turn_ended(entry.session_id)
 
     def is_owned_by(self, session_id: str, identity: AgentIdentity) -> bool:
         """UI buffer 私密內容只可供原 requester，不以 sid/stream_id 代替認證。"""
@@ -440,6 +443,8 @@ class StreamBufferService:
             waiting.discard(request)
             if not waiting:
                 self._pending.pop(session_id, None)
+            if not incognito:
+                after_turn.turn_ended(session_id)
 
     def has_pending_request(self, session_id: str, identity: AgentIdentity) -> bool:
         """``identity`` 在這個對話有還沒開始串流的請求，而且沒有進行中的串流。

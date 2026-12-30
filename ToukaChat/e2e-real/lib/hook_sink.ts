@@ -5,6 +5,7 @@ export type HookReply =
   | "ok"
   | "allow"
   | "block_prompt"
+  | "block_prompt_slowly"
   | "fail"
   | "allow_permission"
   | "deny_permission"
@@ -28,6 +29,8 @@ export const SUBAGENT_CONTEXT = "實際驗證：給子代理的補充說明";
 export const HOOK_FORM_ANSWER = "hook 代填的答案";
 // 卡住的 hook 回得比這久：等它的話聊天會看得出來
 export const HANG_MS = 30_000;
+// 慢慢擋下：中間夠測試叫醒一次心跳
+export const SLOW_BLOCK_MS = 5_000;
 // hook 想把工具改寫成寫這個檔：Touka 不採用，這個檔不該出現（禁令 67 ①）
 export const HOOK_REWRITTEN_FILE = "e2e-written-by-hook.txt";
 
@@ -39,6 +42,7 @@ const REPLIES: Record<HookReply, { status: number; body: object; delayMs?: numbe
     body: { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } },
   },
   block_prompt: { status: 200, body: { decision: "block", reason: BLOCK_REASON } },
+  block_prompt_slowly: { status: 200, body: { decision: "block", reason: BLOCK_REASON }, delayMs: SLOW_BLOCK_MS },
   fail: { status: 500, body: {} },
   allow_permission: {
     status: 200,

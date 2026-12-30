@@ -209,7 +209,7 @@ npm run package
 搬走的小節只留摘要，以全文為準。
 
 ### 1. 脈衝驅動架構 (Pulse-Driven Architecture)
-〔模組：heartbeat、proxy〕Heartbeat 管排程，Proxy 只接 /awaken，不得加回排程。全文：docs/rules/heartbeat.md
+〔模組：heartbeat、proxy〕Heartbeat 管排程，Proxy 只接 /awaken，不得加回排程；例外只有對話忙時延到這一輪收尾之後（ADR-0393）。全文：docs/rules/heartbeat.md
 
 ### 2. 身分憑證化與能力的 SSOT 解耦 (Identity & JWT Authentication) ⭐
 〔模組：proxy、memory、heartbeat、dispatch、isolation、chat〕JWT、AgentIdentity、RBAC、執行模式、底線與隔離層級。全文：docs/rules/proxy.md

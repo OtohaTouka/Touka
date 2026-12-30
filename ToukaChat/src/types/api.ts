@@ -4784,11 +4784,10 @@ export interface paths {
         put?: never;
         /**
          * Awaken Agent
-         * @description 接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務。
+         * @description 接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
          *
-         *     SOLID-SRP: Service token validation is fully delegated to
-         *     verify_heartbeat_token() via Depends(_svc_token). This body only
-         *     handles human-owner authorization (守衛 B) and pulse execution.
+         *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
+         *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
          */
         post: operations["awaken_agent_v1_heartbeat_awaken_post"];
         delete?: never;
@@ -4897,11 +4896,10 @@ export interface paths {
         put?: never;
         /**
          * Awaken Agent
-         * @description 接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務。
+         * @description 接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
          *
-         *     SOLID-SRP: Service token validation is fully delegated to
-         *     verify_heartbeat_token() via Depends(_svc_token). This body only
-         *     handles human-owner authorization (守衛 B) and pulse execution.
+         *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
+         *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
          */
         post: operations["awaken_agent_heartbeat_awaken_post"];
         delete?: never;
@@ -10171,6 +10169,8 @@ export interface components {
             pending_approvals: number;
             /** Maintenance */
             maintenance: number;
+            /** Waiting */
+            waiting: number;
             /** Total */
             total: number;
         };
@@ -11966,11 +11966,8 @@ export interface components {
             agent_id: components["schemas"]["AgentIdentity"];
             /** Session Id */
             session_id: string;
-            /**
-             * Pulse Count
-             * @default 1
-             */
-            pulse_count: number;
+            /** Pulse Count */
+            pulse_count?: number | null;
         };
         /**
          * HeartbeatSchedule

@@ -75,6 +75,7 @@ from src.services import (
     soul_prelude_service,
 )
 from src.services.activity_registry import activity_registry
+from src.services.after_turn import after_turn
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import (
     can_access_session,
@@ -709,9 +710,10 @@ async def ensure_own_session(session_id: str, identity: AgentIdentity) -> None:
 
 
 async def _stop_permit(session_id: str, *, checked: bool = True) -> None:
-    """按停止也結束離開許可（ADR-0374）；沒查過權限的不做，做不到只記錄、不擋停止."""
+    """按停止也結束離開許可（ADR-0374）、取消在等的心跳（ADR-0393）；沒查過權限的不做，做不到只記錄."""
     if not checked:
         return
+    after_turn.discard(session_id, "stopped")
     try:
         await away_permits.end(session_id, "stopped")
     except Exception:
@@ -787,6 +789,7 @@ async def stop_session_tasks(
             killed = 0
             if session is not None:
                 rhythm_service.interrupt_session(session_id)
+                after_turn.discard(session_id, "stopped")
                 procs = process_registry.pop_session(session_id)
                 killed = await asyncio.to_thread(terminate_processes, procs, session_id)
                 await _stop_permit(session_id)
@@ -1012,6 +1015,7 @@ async def delete_session(
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
     rhythm_service.interrupt_session(session_id)  # 它派的背景子代理，含排隊的
+    after_turn.discard(session_id, None)
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)

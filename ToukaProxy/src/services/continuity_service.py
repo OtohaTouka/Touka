@@ -93,12 +93,22 @@ _MINUTE_PRECISION = 16
 _MISSION_REF_CHARS = 8
 
 HEARTBEAT_LINE = "- Run type: autonomous heartbeat; no human is present in this run."
-# 心跳不帶聊天的技能與專案說明（ADR-0323）：靈魂另有人格與前情，不是靈魂的只有列出的工具
+# 心跳不帶聊天的技能（ADR-0323）；這次帶了專案的換一句，ctx 的鍵由心跳寫（ADR-0393）。靈魂另有
+# 人格與前情，不是靈魂的只有列出的工具
+HEARTBEAT_PROJECT = "heartbeat_project"
 _HEARTBEAT_SCOPE = (
     "Heartbeat runs do not load chat skills or the conversation's project context; only "
 )
 HEARTBEAT_SCOPE_SOUL = f"{_HEARTBEAT_SCOPE}your persona, prelude and the listed tools."
 HEARTBEAT_SCOPE_OTHER = f"{_HEARTBEAT_SCOPE}the listed tools."
+_HEARTBEAT_SCOPE_PROJECT = (
+    "Heartbeat runs do not load chat skills; this conversation's project context is included. "
+    "Otherwise only "
+)
+HEARTBEAT_SCOPE_SOUL_PROJECT = (
+    f"{_HEARTBEAT_SCOPE_PROJECT}your persona, prelude and the listed tools."
+)
+HEARTBEAT_SCOPE_OTHER_PROJECT = f"{_HEARTBEAT_SCOPE_PROJECT}the listed tools."
 # 這段對話是什麼（ADR-0322 PR 3 家-1）：先看觸發來源（SNS 一律外人），再看是不是家
 KIND_SNS = (
     "messages come from outsiders through an SNS platform, not from your owner - even when "
@@ -711,6 +721,7 @@ async def build_continuity_block(
     heartbeat: bool = False,
     sns: bool = False,
     wake: HeartbeatWake | None = None,
+    project: bool = False,
     current_message_id: Any = None,
     now_s: float | None = None,
     mission_ctx: Any,
@@ -749,7 +760,7 @@ async def build_continuity_block(
         if heartbeat:
             lines.append(HEARTBEAT_LINE)
             lines.extend(_wake_lines(wake or HeartbeatWake(), now_s))
-            lines.append(f"- {HEARTBEAT_SCOPE_SOUL}")
+            lines.append(f"- {HEARTBEAT_SCOPE_SOUL_PROJECT if project else HEARTBEAT_SCOPE_SOUL}")
         else:
             lines.append(await _previous_turn_line(soul, session_id, now_s, timeline))
             lines.extend(await _interrupted_lines(session_id, sns=sns))
@@ -784,7 +795,7 @@ async def build_continuity_block(
 
 
 def build_heartbeat_minimal_continuity(
-    wake: HeartbeatWake | None, *, now_s: float | None = None
+    wake: HeartbeatWake | None, *, now_s: float | None = None, project: bool = False
 ) -> str:
     """不是靈魂的代理人跑心跳（例如 DebugAgent）：時間、沒人在場、第幾個脈衝與被誰叫醒。
 
@@ -796,7 +807,7 @@ def build_heartbeat_minimal_continuity(
         current_time_line(now_s),
         HEARTBEAT_LINE,
         *_wake_lines(wake or HeartbeatWake(), now_s),
-        f"- {HEARTBEAT_SCOPE_OTHER}",
+        f"- {HEARTBEAT_SCOPE_OTHER_PROJECT if project else HEARTBEAT_SCOPE_OTHER}",
     ]
     return wrap_block(CONTINUITY, "\n".join(lines))
 
@@ -807,7 +818,9 @@ def inject_heartbeat_minimal_continuity(
     """把精簡版附在這次請求最後一則 user 訊息尾端（不寫回對話樹）。"""
     wake = ctx.get("heartbeat_wake")
     block = build_heartbeat_minimal_continuity(
-        wake if isinstance(wake, HeartbeatWake) else None, now_s=now_s
+        wake if isinstance(wake, HeartbeatWake) else None,
+        now_s=now_s,
+        project=bool(ctx.get(HEARTBEAT_PROJECT)),
     )
     append_to_last_user(request, "\n\n" + block)
 
@@ -825,6 +838,7 @@ async def inject_continuity(
         heartbeat=bool(ctx.get("heartbeat_run")),
         sns=bool(ctx.get("sns_source")),
         wake=wake if isinstance(wake, HeartbeatWake) else None,
+        project=bool(ctx.get(HEARTBEAT_PROJECT)),
         current_message_id=ctx.get("source_message_id"),
         now_s=now_s,
         # 用哪段對話和 ToolLayer 同一處決定、同一次請求只查一次（ADR-0343）
