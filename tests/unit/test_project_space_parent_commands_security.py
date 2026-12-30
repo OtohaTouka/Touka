@@ -6,12 +6,14 @@
 - 判斷用 ``ProjectSpace``（和檔案工具同一套）：解析後的位置，加上檔案身分。
 - 執行前再看一次：政策當下還不在專用空間上層、之後才變的，不沿用當時的層級。
 - 人核准後照卡片寫的在本機 Landlock 裡跑，整個專案資料夾都碰得到（ADR 的限制寫明）。
+- 工作區根本身不一樣：它本來就是受保護位置（``protected_location``），核准後是未隔離。
 
-版面都在 ``tmp_path``；不起行程、不碰 ``data/``。
+版面都在 ``tmp_path``，鏡像根用真的 ``current_layout`` 算；不起行程、不碰 ``data/``。
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,9 +31,11 @@ from src.services.isolation.profiles import settings
 from src.services.isolation.project_space import CONTAINS_PROJECT_SPACE
 from src.services.isolation.runners import RunnerBroker, runner_broker
 from src.services.isolation.status import LevelDecision, isolation_monitor
+from src.services.resource_manager import resource_manager
 from src.services.review import evidence
 from src.tools import terminal
 from src.utils.presence import TURN_PRESENCE
+from src.utils.touka_dirs import PROTECTED_LOCATION
 
 from tests.support.isolation import MONITOR_METHODS, fixed_interpreter
 from tests.support.links import make_dir_link
@@ -41,37 +45,49 @@ from tests.unit.test_executor_runner_security import ALICE, REAL_COMMAND_PROFILE
 from tests.unit.test_isolation_status import _Executor, _executor_monitor, _monitor, _status_layout
 
 if TYPE_CHECKING:
+    from src.services.approval_flow import CardIsolation
     from src.services.isolation.profiles import SandboxLayout
     from src.services.isolation.status import IsolationMonitor
 
 LANDLOCK = LevelDecision("landlock")
 CONTAINS = LevelDecision("none", CONTAINS_PROJECT_SPACE)
 COMMAND = {"command": "ls"}
+_LOCALES = Path(__file__).resolve().parents[2] / "ToukaChat" / "src" / "locales"
 
 
 class World:
-    """裝 Touka 的資料夾、旁邊的工作區，專用空間在工作區裡."""
+    """裝 Touka 的資料夾，旁邊是工作區；工作區裡的 ``around`` 把專用空間包在裡面."""
 
     def __init__(self, base: Path) -> None:
         self.base = base
         self.touka = base / "touka"
-        self.workspace = base / "work" / "all"
-        self.space = self.workspace / PROJECT_ROOT_NAME
+        self.root = base / "work"
+        self.around = self.root / "group" / "all"
+        self.space = self.around / PROJECT_ROOT_NAME
+
+    def options(self, **overrides: Any) -> dict[str, Any]:
+        """版面的選項；鏡像根（含工作區根）用真的 ``current_layout`` 算."""
+        mirrors = profiles.current_layout().mirror_roots
+        values = {"in_container": False, "projects_root": self.space, "mirror_roots": mirrors}
+        return {**values, **overrides}
 
     def layout(self, **overrides: Any) -> SandboxLayout:
-        values = {"in_container": False, "projects_root": self.space, **overrides}
-        return _status_layout(self.touka, **values)
+        return _status_layout(self.touka, **self.options(**overrides))
 
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     made = World(tmp_path.resolve())
     for folder in (
-        made.space / "mine", made.space / "theirs", made.workspace / "other",
-        made.workspace / f"{PROJECT_ROOT_NAME}-old", made.base / "elsewhere" / "app", made.touka,
+        made.space / "mine", made.space / "theirs", made.around / "other",
+        made.around / f"{PROJECT_ROOT_NAME}-old", made.base / "elsewhere" / "app", made.touka,
     ):
         folder.mkdir(parents=True)
     point_zone_roots(monkeypatch, made.touka / "data", made.touka / "state")
+    monkeypatch.setattr(profiles, "is_container_runtime", lambda: False)
+    monkeypatch.setattr(profiles, "HOST_WORKSPACE_ROOT", str(made.root))
+    monkeypatch.setattr(resource_manager, "_is_docker", False)
+    monkeypatch.setattr(resource_manager, "_workspace_root_cached", made.root)
     return made
 
 
@@ -159,8 +175,8 @@ def test_another_mount_of_the_same_folder_counts(
 @pytest.mark.parametrize("made", [True, False])
 async def test_a_project_around_the_space_is_not_isolated(world: World, made: bool) -> None:
     """包住專用空間的專案（專用空間還沒建立也一樣）：層級 none，有自己的原因."""
-    layout = world.layout() if made else world.layout(projects_root=world.workspace / "later")
-    for folder in (world.workspace, world.workspace.parent):
+    layout = world.layout() if made else world.layout(projects_root=world.around / "later")
+    for folder in (world.around, world.around.parent):
         assert await _level(_monitor(layout), folder) == CONTAINS
 
 
@@ -171,7 +187,7 @@ async def test_the_space_under_another_mount_is_not_isolated(
     app = world.base / "elsewhere" / "app"
     monitor = _monitor(world.layout())
     assert await _level(monitor, app) == LANDLOCK
-    for folder in (world.space, world.workspace):
+    for folder in (world.space, world.around):
         with monkeypatch.context() as patched:
             _same_folder(patched, app, folder)
             assert await _level(monitor, app) == CONTAINS
@@ -180,7 +196,7 @@ async def test_the_space_under_another_mount_is_not_isolated(
 async def test_other_projects_keep_their_level(world: World) -> None:
     monitor = _monitor(world.layout())
     for folder in (
-        world.workspace / "other", world.workspace / f"{PROJECT_ROOT_NAME}-old",
+        world.around / "other", world.around / f"{PROJECT_ROOT_NAME}-old",
         world.base / "elsewhere" / "app", None,
     ):
         assert await _level(monitor, folder) == LANDLOCK, folder
@@ -199,7 +215,7 @@ async def test_projects_in_the_space_are_judged_as_before(world: World) -> None:
 
 async def test_without_a_project_space_nothing_changes(world: World) -> None:
     monitor = _monitor(world.layout(projects_root=None))
-    for folder in (world.workspace, world.workspace.parent, world.workspace / "other"):
+    for folder in (world.around, world.around.parent, world.around / "other"):
         assert await _level(monitor, folder) == LANDLOCK
 
 
@@ -207,10 +223,10 @@ async def test_without_a_project_space_nothing_changes(world: World) -> None:
 async def test_the_executor_deployment_keeps_its_reason(world: World, down: bool) -> None:
     """有執行器的部署本來就是 none（不在執行器範圍），執行器連不上時也一樣：原因不變."""
     monitor, _executor, _layout = _executor_monitor(
-        world.touka, in_container=False, projects_root=world.space,
-        executor=_Executor(reason="executor_unreachable") if down else None,
+        world.touka, executor=_Executor(reason="executor_unreachable") if down else None,
+        **world.options(),
     )
-    for folder in (world.workspace, world.workspace / "other"):
+    for folder in (world.root, world.around, world.around / "other"):
         assert await _level(monitor, folder) == LevelDecision("none", "project_not_in_executor")
 
 
@@ -223,9 +239,24 @@ async def test_a_reason_from_the_project_check_still_comes_first(
         return "scan_limit"
 
     monkeypatch.setattr(profiles, "touka_directory_verdict", _verdict)
-    assert await _level(_monitor(world.layout()), world.workspace) == LevelDecision(
+    assert await _level(_monitor(world.layout()), world.around) == LevelDecision(
         "none", "scan_limit"
     )
+
+
+@pytest.mark.parametrize("setting", ["host", "admin"])
+async def test_the_workspace_root_itself_stays_a_protected_location(
+    world: World, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    """工作區根（部署設定的、管理員改的）本來就只有人能核准，原因是受保護位置，不是新的原因."""
+    elsewhere = str(world.base / "elsewhere")
+    if setting == "host":
+        monkeypatch.setattr(resource_manager, "_workspace_root_cached", Path(elsewhere))
+    else:
+        monkeypatch.setattr(profiles, "HOST_WORKSPACE_ROOT", elsewhere)
+    monitor = _monitor(world.layout())
+    assert await _level(monitor, world.root) == LevelDecision("none", PROTECTED_LOCATION)
+    assert await _level(monitor, world.around) == CONTAINS
 
 
 # --- 政策、審批卡、核准後怎麼跑 -----------------------------------------------------------------
@@ -247,10 +278,16 @@ class Session:
 
 
 @pytest.fixture
-async def session(world: World, monkeypatch: pytest.MonkeyPatch) -> Session:
-    layout = world.layout()
+async def session(
+    world: World, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Session:
+    """預設是沒有執行器的部署；間接參數 ``executor`` 換成有執行器的."""
+    if getattr(request, "param", None) == "executor":
+        monitor, _executor, layout = _executor_monitor(world.touka, **world.options())
+    else:
+        layout = world.layout()
+        monitor = _monitor(layout)
     (layout.data_root / "personal_drive" / "Alice").mkdir(parents=True)
-    monitor = _monitor(layout)
     await monitor.ensure_ready()
     for name in MONITOR_METHODS:
         monkeypatch.setattr(isolation_monitor, name, getattr(monitor, name))
@@ -305,10 +342,10 @@ async def _policy(call_id: str, tool: str = "execute_command") -> LevelDecision:
 async def test_only_a_person_can_approve_these_commands(
     session: Session, world: World, tool: str
 ) -> None:
-    session.root = world.workspace / "other"
+    session.root = world.around / "other"
     before = await _policy("c0", tool)
     assert [_effect(mode, before.level) for mode in ("Auto", "YOLO")] == ["REVIEW", "ALLOW"]
-    session.root = world.workspace
+    session.root = world.around
     decision = await _policy("c1", tool)
     assert decision == CONTAINS
     assert [_effect(mode, decision.level) for mode in ("Manual", "Auto", "YOLO")] == [
@@ -317,32 +354,59 @@ async def test_only_a_person_can_approve_these_commands(
     assert _effect("YOLO", decision.level, present=False) == "HUMAN_ONLY"
 
 
-async def test_the_card_says_why_and_the_approved_command_stays_in_landlock(
-    session: Session, world: World
-) -> None:
-    """卡片寫原因與降級去處；核准的那一條照卡片在本機 Landlock 裡跑，專案資料夾整個給它."""
-    session.root = world.workspace
+async def _approve_and_run(session: Session) -> tuple[CardIsolation, bool]:
+    """跳卡、人照卡片核准、跑一條：回卡片，和那一條有沒有經過隔離的啟動器."""
     await _policy("c1")
     key = ConsentKey.of(ALICE, "s1", "c1")
     card = await approval_flow.card_isolation(key, "execute_command")
-    assert card is not None
-    assert (card.level, card.fallback, card.reason) == ("none", "landlock", CONTAINS_PROJECT_SPACE)
-    assert "fs" in card.features
-    assert consent_ledger.grant(key, fallback="landlock", features=card.features)
+    assert card is not None and card.fallback is not None
+    assert consent_ledger.grant(key, fallback=card.fallback, features=card.features)
     result = await terminal.execute_command(
         "ls", ALICE, auth_level="YOLO", _hitl_preapproved=True, session_id="s1",
         _call_id="c1", _ctx=_context(),
     )
     assert "[EXIT_CODE: 0]" in result, result
     ((*argv,),) = session.started
-    assert any(part.endswith("launcher.py") for part in argv), argv
+    return card, any(part.endswith("launcher.py") for part in argv)
+
+
+async def test_the_card_says_why_and_the_approved_command_stays_in_landlock(
+    session: Session, world: World
+) -> None:
+    """卡片寫原因與降級去處；核准的那一條照卡片在本機 Landlock 裡跑，專案資料夾整個給它."""
+    session.root = world.around
+    card, isolated = await _approve_and_run(session)
+    assert (card.level, card.fallback, card.reason) == ("none", "landlock", CONTAINS_PROJECT_SPACE)
+    assert "fs" in card.features and isolated
     scope = await agent_command.command_scope(
         ALICE, session.root, ExecutionGrant("none", Consent("x", "landlock", card.features))
     )
     drive = world.touka / "data" / "personal_drive" / "Alice"
     profile = await REAL_COMMAND_PROFILE(scope, drive)
     assert profile.ungranted == ()
-    assert [rule.access for rule in profile.rules if rule.path == world.workspace] == ["rwx"]
+    assert [rule.access for rule in profile.rules if rule.path == world.around] == ["rwx"]
+
+
+@pytest.mark.parametrize(
+    ("session", "reason"),
+    [("landlock", PROTECTED_LOCATION), ("executor", "project_not_in_executor")],
+    indirect=["session"],
+)
+async def test_the_workspace_root_runs_without_isolation_once_approved(
+    session: Session, world: World, reason: str
+) -> None:
+    """登記工作區根本身的：卡片寫未隔離，核准的那一條用 Touka 自己的權限跑（文件照這個寫）."""
+    session.root = world.root
+    card, isolated = await _approve_and_run(session)
+    assert (card.level, card.fallback, card.reason) == ("none", "direct", reason)
+    assert not card.features and not isolated
+
+
+@pytest.mark.parametrize("language", ["zh-TW", "en"])
+def test_the_reason_has_wording_on_the_card(language: str) -> None:
+    """後端的原因代碼在審批卡有說明：改了一邊的名字，另一邊要跟著改."""
+    catalog = json.loads((_LOCALES / language / "translation.json").read_text(encoding="utf-8"))
+    assert CONTAINS_PROJECT_SPACE in catalog["chat"]["tool_approval_card"]["isolation"]["reasons"]
 
 
 @pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
@@ -350,7 +414,7 @@ async def test_a_command_nobody_approved_does_not_run(
     session: Session, world: World, mode: str
 ) -> None:
     """沒有政策的紀錄時照現在的層級：不跑、不落到舊的核准通道."""
-    session.root = world.workspace
+    session.root = world.around
     result = await terminal.execute_command(
         "pytest -q", ALICE, auth_level=mode, session_id="s1", _call_id="c9", _ctx=_context()
     )
@@ -370,20 +434,20 @@ async def test_a_level_recorded_before_the_project_changed_is_not_reused(
 ) -> None:
     """審查員想的時候專案換到專用空間上層：不沿用政策當下的 landlock."""
     before = ExecutionGrant("landlock")
-    assert (await _grant_after(world.workspace, before)).policy_level == "none"
-    for folder in (world.workspace / "other", world.base / "elsewhere" / "app"):
+    assert (await _grant_after(world.around, before)).policy_level == "none"
+    for folder in (world.around / "other", world.base / "elsewhere" / "app"):
         assert await _grant_after(folder, before) is before
     approved = ExecutionGrant("none", Consent("x", "landlock"))
-    assert await _grant_after(world.workspace, approved) is approved
+    assert await _grant_after(world.around, approved) is approved
 
 
 @pytest.mark.parametrize("mode", ["Auto", "YOLO"])
 async def test_a_command_checked_for_another_project_does_not_run_here(
     session: Session, world: World, mode: str
 ) -> None:
-    session.root = world.workspace / "other"
+    session.root = world.around / "other"
     assert await _policy("c2") == LANDLOCK
-    session.root = world.workspace
+    session.root = world.around
     result = await terminal.execute_command(
         "ls", ALICE, auth_level=mode, _approved_by="auto_reviewer", session_id="s1",
         _call_id="c2", _ctx=_context(),
@@ -407,6 +471,6 @@ async def test_a_verification_command_checked_for_another_project_does_not_run(
         )
         return bundle.cmd_results[0]
 
-    assert (await _verify(world.workspace / "other")).exit_code == 0
-    assert (await _verify(world.workspace)).rejected_reason == evidence.NO_ISOLATED_ENVIRONMENT
+    assert (await _verify(world.around / "other")).exit_code == 0
+    assert (await _verify(world.around)).rejected_reason == evidence.NO_ISOLATED_ENVIRONMENT
     assert len(session.started) == 1

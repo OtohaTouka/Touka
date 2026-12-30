@@ -3,7 +3,7 @@
 - 狀態：✅ 已實作（融合段 2 PR B：從網頁下載專案〔決定 9〕；PR A：專用空間、執行器 kind `project`、登記規則、部署、兩個列檔不跟隨連結的小洞、專案頁的原因說明）。一頁計畫由維護者核准（2026-11-25，總覽板第 58 項全部照建議）；產品程式超過計畫的停止線，維護者 2026-11-25 決定照計畫做完（PR A 總覽板第 108 項、PR B 第 109 項）。[ADR-0333](0333-subagent-project-commands.md) 修訂決定 2：專用空間的「有人在場」改看 `commands_attended`（窄開關打開的子代理也算）。[ADR-0341](0341-git-visible-and-usable.md) 修訂決定 9：proxy 與執行器照舊不為了讀而跑 git，讀取從 index 擴大到物件與 refs；寫入只在 `git_write` 的固定流程、在執行器裡跑。
 - 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md)）：專案的資料夾也可以在使用者的電腦上；那種專案沒有專案根，在 Touka 裡什麼都不跑。它改過去之前在專用空間裡的資料夾還算它的：登記時查重複也看那個位置（決定 12）。
 - 修訂（2026-12-30，[ADR-0395](0395-make-a-project-folder-from-the-page.md)）：資料夾可以由人在專案頁按鈕建，不用先打 `mkdir`（決定 5）；靈魂照舊不能建。
-- 補記（2026-12-30）：登記在專用空間上層（例如整個工作區）或專用空間本身的專案，檔案工具、清單、圖片、git 與規則檔都碰不到裡面的專案；沒有執行器、用本機 Landlock 的部署，這種專案的指令每條都只有人能核准。見最後一節。
+- 補記（2026-12-30）：登記在專用空間上層（例如整個工作區）或專用空間本身的專案，檔案工具、清單、圖片、git 與規則檔都碰不到裡面的專案；登記在上層的，指令每條都只有人能核准（沒有執行器、用本機 Landlock 的部署也一樣）。見「2026-12-30 補記：登記在上層的專案碰不到裡面的專案」一節。
 - 日期：2026-11-25
 - 決策者：維護者
 - 相關：[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（執行器；本 ADR 修訂它「綁了專案一律不在執行器範圍」：只剩專用空間以外的專案）、[ADR-0292](0292-hooks.md)（決定 12：檔案動詞不跟隨連結）、[ADR-0293](0293-agent-folders-no-follow.md)（區與 ResourceManager 的區內方法）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)／[ADR-0328](0328-retired-archives-for-reused-soul-names.md)（同名不繼承）、[ADR-0331](0331-complexity-ratchet.md)（複雜度棘輪）
@@ -155,13 +155,16 @@ ADR-0272 之後，綁了專案的對話一律不在執行器裡跑：每條代�
 - **git**：上層的 repo 可能記得裡面的檔（在暫存區或 HEAD）。狀態一項都不列、也不算進數目（已修改、已暫存、從暫存區拿掉、衝突都一樣），標成 `approximate`；diff 不管看工作區還是暫存區都拒絕。畫面與 `git` 工具說明「可能不準」的那句話，原因多寫了其他專案的資料夾。
 - **指令：每條都只有人能核准**（同日第二次補記）。Landlock 是把整個專案資料夾給出去，沒辦法從裡面挖掉專用空間，所以這種專案不能算「有隔離」：
   - 有執行器的部署本來就這樣（不在執行器範圍，`project_not_in_executor`），不變。
-  - 沒有執行器、用本機 Landlock 的部署，`IsolationMonitor.level_for` 從 `landlock` 改判 `none`，原因 `contains_project_space`。Manual、Auto、YOLO 都跳卡問人，審查員不能放行；沒人在場就拒絕。本來就放不進隔離的（`protected_location`、`scan_limit`）原因照舊。
+  - 沒有執行器、用本機 Landlock 的部署，`IsolationMonitor.level_for` 從 `landlock` 改判 `none`，原因 `contains_project_space`。Manual、Auto、YOLO 都跳卡問人，審查員不能放行；沒人在場就拒絕。
+  - 本來就放不進隔離的，原因排在前面、行為不變：登記工作區根本身是 `protected_location`（它在版面的鏡像根裡），掃描不完是 `scan_limit`。
   - 判斷也是 `ProjectSpace`（`is_under`，經 `project_space.contains_space`）：專用空間在專案資料夾底下，或專案資料夾就是它的另一個掛載點。直接登記專用空間本身照舊在任何模式都拒絕（決定 2）。
   - 執行前再看一次（`agent_command.command_scope`，終端與互審的驗證指令共用）：政策當下是 `landlock`、開始執行時專案已經包住專用空間的，不沿用，那條不執行。
   - 不改專案登記；專用空間裡的、和專用空間無關的專案，以及沒有設定專用空間的部署都不變。
 - **沒有改的**：登記的規則（決定 5），專用空間裡的專案怎麼跑指令（決定 2、3）。
 - **已知限制**：
-  - 人核准的那一條，和裡面別的專案之間沒有隔離：它讀得到也改得到。沒有執行器的部署裡，它照卡片寫的「隔離降級」在本機 Landlock 裡跑，仍看不到 Touka 的金鑰、設定、原始碼與其他代理人的資料；核准到執行之間 Landlock 變得不能用時，那條不執行，不會改成完全沒有隔離。
+  - 人核准的那一條，和裡面別的專案之間沒有隔離：它讀得到也改得到。其他碰得到什麼照審批卡寫的：
+    - 「隔離降級」（原因是 `contains_project_space` 的）：在本機 Landlock 裡跑，仍看不到 Touka 的金鑰、設定、原始碼與其他代理人的資料；核准到執行之間 Landlock 變得不能用時，那條不執行，不會改成完全沒有隔離。
+    - 「未隔離」（登記工作區根本身的，有沒有執行器都一樣）：用 Touka 自己的權限跑，讀得到 Touka 的金鑰與設定。這次沒有改它。
   - 搜尋在走到那個資料夾之前就到了筆數或時間上限時，結果不附那句說明（一樣沒有搜尋裡面）。
   - 只看目前的設定：把專用空間換到別的位置之後，留在舊位置的資料夾就是一般資料夾。
 - 驗證：`tests/unit/test_project_space_parent_security.py`、`tests/unit/test_project_space_parent_commands_security.py`、`IsolationNotice.test.tsx`、`ProjectSidebarView.pictures.test.tsx`、`e2e-real/mention-file.spec.ts`。
