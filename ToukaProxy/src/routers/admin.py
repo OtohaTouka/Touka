@@ -25,6 +25,7 @@ from src.services.authorization_gateway import (
     require_admin_human,
 )
 from src.services.away_permits import away_permits
+from src.services.environment_record import get_environment_record
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.isolation.project_binding import clear_owned_projects
 from src.services.local_folder_settings import forget_shared
@@ -162,6 +163,10 @@ async def delete_user(
         logger.info("Cleared %d owned project(s) for deleted user %s", cleared, user_id)
     except Exception:
         logger.exception("Failed to clear owned projects for deleted user %s", user_id)
+    try:
+        await get_environment_record().forget_person(user_id)  # ADR-0397
+    except Exception:
+        logger.exception("Failed to clear setting changes for deleted user %s", user_id)
     return {"message": "User deleted successfully"}
 
 

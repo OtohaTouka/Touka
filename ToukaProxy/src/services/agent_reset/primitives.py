@@ -29,6 +29,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.services import memory_collection_guard
 from src.services.agent_reset.guard import assert_resettable
+from src.services.environment_record import get_environment_record
 from src.services.feedback_store import FeedbackStore
 from src.services.resource_manager import resource_manager
 from src.utils import brain_persistence, soul_io
@@ -334,7 +335,8 @@ async def remaining_snapshot(candidate: str, guard: GuardFn = assert_resettable)
 async def purge_timeline(candidate: str, guard: GuardFn = assert_resettable) -> int:
     """刪掉活動事件，同一個交易寫這個 ID 的「可信紀錄起點」（之前的紀錄已不在）。"""
     identity = _identity(candidate, guard)
-    return await purge_agent_events(identity, marker_ms=get_current_epoch_ms())
+    async with get_environment_record().set_aside():  # 只說給它聽的設定變動一起刪
+        return await purge_agent_events(identity, marker_ms=get_current_epoch_ms())
 
 
 async def remaining_timeline(candidate: str, guard: GuardFn = assert_resettable) -> int:

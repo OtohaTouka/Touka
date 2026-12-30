@@ -39,6 +39,7 @@ from src.services.autonomy import autonomy_service
 from src.services.away_permits import away_permits
 from src.services.backup_crypto import encrypt_backup_zip
 from src.services.backup_scheduler_service import load_schedule_config, persist_policy
+from src.services.environment_record import get_environment_record
 from src.services.execution_broker import run_sync
 from src.services.hooks.lifecycle import notify_config_change
 from src.services.memory_scrub import in_progress as memory_scrub_in_progress
@@ -273,6 +274,7 @@ def _execute_restore(script_path: Path, zip_path: Path) -> None:
                 env=child_python_env(),
             )
         finally:
+            get_environment_record().read_again()  # 記憶體裡的是還原前的（ADR-0397）
             # 子程序失敗也可能已覆蓋對話庫；在 Proxy 的背景執行緒完成降標記。
             asyncio.run(session_service.invalidate_restored_sessions())
         # connections.json 可能已換掉：隔離封鎖埠立刻跟上（失敗、行程沒重啟時也一樣）。
