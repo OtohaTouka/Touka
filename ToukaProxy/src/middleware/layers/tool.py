@@ -31,11 +31,13 @@ from src.services.mission_conversation import (
 )
 from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
+from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.prompt_blocks import (
     MCP_UNAVAILABLE,
     MISSION_AWARENESS,
     TOOL_AVAILABILITY,
     build_approval_context,
+    build_execution_environment,
     build_harness_context,
     build_validation_protocol,
     wrap_block,
@@ -567,9 +569,8 @@ class ToolLayer(ProxyLayer):
 
         # 這一輪實際列給模型的伺服器端工具（去重後；被客戶端同名 schema 蓋掉的不算）。
         # 一律覆寫：心跳與子代理組裝共用 ctx，舊清單不得沿用。
-        ctx["advertised_tools"] = AdvertisedTools.from_schemas(
-            self._inject_tools(request, combined_schemas)
-        )
+        offered = AdvertisedTools.from_schemas(self._inject_tools(request, combined_schemas))
+        ctx["advertised_tools"] = offered
 
         # 11b. Tier 1（可讀拒絕）：有任何 builtin 被過濾時，記錄到 ctx 並注入說明。
         # 注意：pipeline 中 ContextLayer 先於 ToolLayer 執行，故說明由本層自行注入。
@@ -620,6 +621,8 @@ class ToolLayer(ProxyLayer):
                     attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
                 ),
             )
+        # 11f. 指令在執行器裡有哪些程式可用（ADR-0388；條件在方法裡）
+        self._inject_execution_environment(request, ctx, offered.native)
 
         # 12. --- 任務感知注入 (Mission Awareness) ---
         # pipeline 中 ContextLayer 早於本層執行，無法讀取本層此刻才備妥的 mission
@@ -717,6 +720,22 @@ class ToolLayer(ProxyLayer):
         messages = getattr(request, "messages", None)
         if messages is not None:
             inject_openai_system(messages, block)
+
+    def _inject_execution_environment(
+        self, request: Any, ctx: Any, offered: frozenset[str]
+    ) -> None:
+        """把 <execution_environment> 注入 system（ADR-0388）；這台的執行器能用才說。
+
+        ``offered`` 是伺服器自己列出的工具（用戶端自帶的同名工具不在這個容器裡跑）；專案在使用者
+        電腦上時程式由小幫手跑，也不說。專案進不了執行器、由人核准後在 proxy 容器裡跑的照樣說：
+        兩邊是同一個映像。
+        """
+        if (
+            "execute_command" in offered
+            and isolation_monitor.snapshot().level == "executor"
+            and not ctx.get(PROJECT_ELSEWHERE)
+        ):
+            self._inject_system_block(request, build_execution_environment())
 
     def _inject_harness_context(
         self, request: Any, identity: AgentIdentity, advertised: set

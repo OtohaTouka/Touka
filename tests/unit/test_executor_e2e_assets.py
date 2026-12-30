@@ -8,7 +8,8 @@
   （ADR-0332：同一個 volume、同一個位置，位置由設定帶入）；
 - 映像名稱與資料夾可以從外面給（CI 用 ``ghcr.io/ci/touka-proxy:ci``、
   ``$RUNNER_TEMP/compose/data``）；
-- 檢查程式一律經 ``sandboxed.py`` 先開 smoke 沙盒才載入專案程式（ADR-0214、禁令 63）。
+- 檢查程式一律經 ``sandboxed.py`` 先開 smoke 沙盒才載入專案程式（ADR-0214、禁令 63）；
+- 執行器檢查的每一項都有跑，任何一項沒過整支就失敗（ADR-0388）。
 """
 
 from __future__ import annotations
@@ -16,11 +17,13 @@ from __future__ import annotations
 import ast
 import re
 import sys
+from argparse import Namespace
 from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
 
+from tests.docker import executor_check
 from tests.unit.test_executor_compose_security import (
     DOCKERFILE,
     EXECUTOR,
@@ -199,6 +202,94 @@ def test_launcher_loads_no_project_code_before_the_sandbox():
 def test_check_modules_refuse_to_run_outside_the_sandbox(module):
     text = (ROOT / Path(*module.split("."))).with_suffix(".py").read_text(encoding="utf-8")
     assert "network_guard.is_installed()" in text
+
+
+EXECUTOR_CHECKS = sorted(name for name in vars(executor_check) if name.startswith("check_"))
+
+
+async def _exit_code(monkeypatch, broken=None, outcome=False):
+    """每一項檢查換成固定的結果（``broken`` 那一項沒過或出錯），真的跑一次 ``run_checks``."""
+
+    def fixed(name):
+        async def check(*_args):
+            if name == broken and isinstance(outcome, Exception):
+                raise outcome
+            return outcome if name == broken else True
+
+        return check
+
+    async def connect(_args):
+        return object()
+
+    monkeypatch.setattr(executor_check, "connect", connect)
+    for name in ("_prepare", "_prepare_projects"):
+        monkeypatch.setattr(executor_check, name, lambda _session: None)
+    for name in EXECUTOR_CHECKS:
+        monkeypatch.setattr(executor_check, name, fixed(name))
+    return await executor_check.run_checks(Namespace(ipc=None, internal="", port=0))
+
+
+async def test_the_executor_checks_pass_when_every_one_does(monkeypatch):
+    assert "check_drawing" in EXECUTOR_CHECKS
+    assert await _exit_code(monkeypatch) == 0
+
+
+@pytest.mark.parametrize("broken", EXECUTOR_CHECKS)
+async def test_any_failed_executor_check_fails_the_whole_run(monkeypatch, broken):
+    """結束碼就是 CI 的結果：少叫一項、或只要一項過就算過，都會讓壞掉的映像照樣綠."""
+    assert await _exit_code(monkeypatch, broken) == 1
+
+
+async def test_a_check_that_blows_up_fails_the_whole_run(monkeypatch):
+    assert await _exit_code(monkeypatch, "check_video", RuntimeError("no ffmpeg")) == 1
+
+
+async def test_nothing_checked_is_not_a_pass(monkeypatch):
+    """執行器沒起來時一項都沒檢查，不能算過."""
+
+    async def connect(_args):
+        return None
+
+    monkeypatch.setattr(executor_check, "connect", connect)
+    assert await executor_check.run_checks(Namespace(ipc=None, internal="", port=0)) == 1
+
+
+async def test_every_drawing_project_is_checked(monkeypatch):
+    """照說明教的 uv 裝的那一份也要畫過：只有它證明有 3 天預設時照樣裝得起來."""
+    drawn = []
+
+    async def check(_session, name):
+        drawn.append(name)
+        return True
+
+    async def fine(*_args):
+        return True
+
+    async def connect(_args):
+        return object()
+
+    monkeypatch.setattr(executor_check, "connect", connect)
+    for name in ("_prepare", "_prepare_projects"):
+        monkeypatch.setattr(executor_check, name, lambda _session: None)
+    for name in EXECUTOR_CHECKS:
+        monkeypatch.setattr(executor_check, name, check if name == "check_drawing" else fine)
+    assert await executor_check.run_checks(Namespace(ipc=None, internal="", port=0)) == 0
+    assert drawn == list(executor_check.DRAWING_PROJECTS) == ["drawing", "drawing-uv"]
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_result_becomes_the_exit_code(monkeypatch, code):
+    """CI 只看結束碼：檢查的結果要一路傳出去."""
+
+    async def run_checks(_args):
+        return code
+
+    monkeypatch.setattr(executor_check.network_guard, "is_installed", lambda: True)
+    monkeypatch.setattr(executor_check, "parse_args", lambda _argv: None)
+    monkeypatch.setattr(executor_check, "run_checks", run_checks)
+    assert executor_check.main() == code
+    last = Path(executor_check.__file__).read_text(encoding="utf-8").rstrip().splitlines()[-2:]
+    assert last == ['if __name__ == "__main__":', "    sys.exit(main())"]
 
 
 def test_compose_documents_the_ci_parameters():

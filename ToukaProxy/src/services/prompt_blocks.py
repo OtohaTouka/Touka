@@ -50,6 +50,7 @@ CONTINUITY = "continuity"  # 現在時間／距上一輪多久／任務看板時
 MCP_UNAVAILABLE = "mcp_unavailable"  # ADR-0281 T1：設定好但現在沒連上的共用 MCP（每輪會變）
 HOOK_OUTPUT = "hook_output"  # ADR-0292：管理員設定的 hook 給模型的補充說明（資料，不是指令）
 APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場與核准（有列工具就有）
+EXECUTION_ENVIRONMENT = "execution_environment"  # ADR-0388：指令在執行器裡有哪些程式、套件怎麼裝
 DEV_CHANNEL_NOTICE = "dev_channel_notice"  # ADR-0335：有沒看的開發者公告時一行提醒（只有則數）
 ARTIFACT_CHECKS = "artifact_checks"  # ADR-0339：上一則回覆的成品預覽有沒有出錯（網頁送來的資料）
 COMMAND_NOTICES = "command_notices"  # A5：背景指令結束的通知（資料，接在給模型的工具結果後面）
@@ -73,6 +74,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     MCP_UNAVAILABLE,
     HOOK_OUTPUT,
     APPROVAL_CONTEXT,
+    EXECUTION_ENVIRONMENT,
     DEV_CHANNEL_NOTICE,
     ARTIFACT_CHECKS,
     COMMAND_NOTICES,
@@ -111,6 +113,7 @@ STABLE_SYSTEM_TAGS: tuple[str, ...] = (
     # 同一段對話裡不變；歸「會變」組會讓 Claude 的 system 一定多切一個快取斷點，
     # 原生用戶端自己帶斷點時可能超過 4 個（ADR-0316）
     APPROVAL_CONTEXT,
+    EXECUTION_ENVIRONMENT,
 )
 
 
@@ -228,6 +231,33 @@ def build_approval_context(
     if not human_present:
         lines.append(f"If a call is denied, do not retry it; {followup}.")
     return "\n" + wrap_block(APPROVAL_CONTEXT, "\n".join(lines)) + "\n"
+
+
+def build_execution_environment() -> str:
+    """建構 <execution_environment> 區塊：執行器裡有哪些程式、套件怎麼裝（ADR-0388）。
+
+    內容固定，和映像（``ToukaProxy/Dockerfile``）對得上由測試把關；何時注入由 ToolLayer 決定。
+    只講 ``execute_command``：同一輪可能還有在使用者電腦上跑程式的工具，那邊沒有這些。
+    """
+    lines = (
+        "This is about execute_command only: it runs in Touka's Linux container (Debian, no root, "
+        "no apt). Tools that run programs on the user's own computer have none of this.",
+        "Already there: Python 3.12, uv, node, npm, git, gcc, g++, make, ffmpeg, ffprobe, cairo, "
+        "fc-match and the Noto CJK fonts.",
+        "The shared Python is read-only. For packages, make an environment in your folder first: "
+        "uv venv, then uv pip install <packages>, then .venv/bin/python. Install npm packages in "
+        "the folder, not with -g.",
+        "By default uv and npm here skip versions published in the last 3 days; a project's own "
+        "setting wins. The pip that python -m venv makes does not, so prefer uv.",
+        "If a repo already has uv.lock, add --frozen to uv sync and uv run: that installs exactly "
+        "what the lock says, however new. Without it uv rewrites the lock and can move packages to "
+        "older versions. When you mean to change the lock, also put "
+        'exclude-newer = "3 days" under [tool.uv] in pyproject.toml and tell the user, or '
+        "--locked fails outside this container.",
+        "For a video, let ffmpeg put frames on one .jpg sheet (each 640 px wide, 4x3), then look "
+        "at it with read if you have that tool.",
+    )
+    return "\n" + wrap_block(EXECUTION_ENVIRONMENT, "\n".join(lines)) + "\n"
 
 
 # 膨脹紀律：<harness_context> 完整工具面渲染後的 token 上限（測試 import 同一常數，
