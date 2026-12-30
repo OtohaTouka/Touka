@@ -27,7 +27,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 from src.routers import ui_sessions
 from src.routers.ui_sessions import ProjectModel
-from src.services.isolation import project_binding, project_space
+from src.services.isolation import profiles, project_binding, project_space
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.home_wipe import HomeWipeError
 from src.services.isolation.status import (
@@ -83,7 +83,8 @@ async def space(tmp_path, monkeypatch) -> _Space:
 
     monkeypatch.setattr(resource_manager, "_get_workspace_root", _workspace_root)
     monkeypatch.setattr(resource_manager, "_is_docker", False)
-    monkeypatch.setattr(project_binding, "configured_projects_root", lambda: anchor)
+    for module in (project_binding, profiles):
+        monkeypatch.setattr(module, "configured_projects_root", lambda: anchor)
     monkeypatch.setattr(project_binding, "binding_lock", asyncio.Lock())
     wipes = _Wipes()
     monkeypatch.setattr(project_binding, "wipe_project_home", wipes)
@@ -96,6 +97,7 @@ async def space(tmp_path, monkeypatch) -> _Space:
     async with get_async_db() as db:
         await db.execute("DELETE FROM projects WHERE id LIKE 'bind-%'")
         await db.execute("DELETE FROM project_local_folders WHERE project_id LIKE 'bind-%'")
+        await db.execute("DROP TABLE IF EXISTS project_folder_owners")  # 記的是資料夾名稱，會重複
         await db.commit()
 
 
@@ -245,7 +247,7 @@ async def test_deleting_a_project_on_the_computer_wipes_the_home_it_left(space, 
     else:
         assert await project_binding.clear_owned_projects(USER.agent_id) == 1
     assert [name for name, _path in space.wipes.calls] == ["repo"]
-    await _save("bind-b", root, OTHER)  # 之後就能登記
+    await _save("bind-b", root)  # 之後他自己登記得到（別人見 test_new_project_folder_security.py）
 
 
 async def test_a_project_gone_while_the_home_is_wiped_is_not_brought_back(space):

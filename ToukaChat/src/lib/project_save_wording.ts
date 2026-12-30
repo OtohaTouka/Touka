@@ -30,7 +30,7 @@ const HOME_REASONS: ReadonlySet<string> = new Set([
 /** 資料夾在哪裡被拒絕的原因（ADR-0378），兩種語言都有自己的說明。 */
 const PLACE_REASONS: ReadonlySet<string> = new Set([
   "folder_required", "outside_workspace", "not_your_project", "project_has_no_owner",
-  "folders_unknown", "left_for_computer", "place_unknown",
+  "folders_unknown", "left_for_computer", "left_by_someone_else", "place_unknown",
 ]);
 
 /** 在專案頁要說得更清楚的錯誤碼。 */

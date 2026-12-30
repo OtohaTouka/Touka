@@ -45,6 +45,7 @@ from src.services.ui_conversation_reader import (
 
 from . import (
     away_permits_db,
+    folder_owners_db,
     home_transitions,
     project_folders_db,
     review_grants_db,
@@ -1692,11 +1693,12 @@ class SessionService:
             raise ToukaException(ErrorCode.SYSTEM_ERROR) from exc
 
     @staticmethod
-    async def clear_projects_owned_by(user_id: str) -> int:
+    async def clear_projects_owned_by(user_id: str, *, account_gone: bool = False) -> int:
         """ADR-0107：刪除某使用者擁有專案的「設定列」，回傳清除的專案數。
 
         其底下 sessions 的 project_id 置 NULL（**保留對話內容**，只解除專案標籤）。
         ⚠️**不刪除實體 root_path 資料夾**——僅移除 Touka 的專案登記。
+        帳號已經刪掉的（``account_gone``），「上一位主人」的記錄也不留他的編號（ADR-0332）。
         """
         if not user_id:
             return 0
@@ -1712,7 +1714,8 @@ class SessionService:
                     await db.execute(
                         "UPDATE user_sessions SET project_id = NULL WHERE project_id = ?", (pid,)
                     )
-                # 刪除專案設定列（不觸碰 root_path 實體資料夾）
+                # 刪除專案設定列（不觸碰 root_path 實體資料夾，記下是誰留的，ADR-0332）
+                await folder_owners_db.note(db, pid)
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
                 await project_folders_db.forget(db, pid)
@@ -1720,6 +1723,8 @@ class SessionService:
                 await away_permits_db.forget_project(db, pid)  # 離開許可（ADR-0374）
             if await _has_table(db, "avatar_sources"):  # ADR-0351：這位人類設的形象來源
                 await db.execute(_FORGET_PERSON_AVATAR_SQL, (user_id,))
+            if account_gone:
+                await folder_owners_db.forget_person(db, user_id)
             await db.commit()
         return len(pids)
 
@@ -2527,4 +2532,5 @@ async def init_db_async() -> None:
         await db.commit()
         await waiting_items_db.drop_expired(db)
         await away_permits_db.drop_expired(db)
+        await folder_owners_db.note_registered(db)  # 資料夾是誰的專案（ADR-0332）
     logger.info("📁 Async Database initialized at %s", get_db_path())

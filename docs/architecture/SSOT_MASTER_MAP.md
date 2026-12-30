@@ -843,13 +843,14 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 項目 | SSOT |
 |---|---|
 | 專用空間的位置（錨點） | `ToukaProxy/src/config.py` 的 `TOUKA_PROJECTS_DIR`（compose 設）→ `services/isolation/profiles.configured_projects_root()` → `SandboxLayout.projects_root`；資料夾名 `services/isolation/executor_session.PROJECT_ROOT_NAME`。不跟著工作區設定 |
-| 上層的專案碰不碰得到裡面（2026-12-30） | ToukaMemory `utils/zone_paths.space_closed_to`、`ProjectSpace`；位置經 `resource_manager._zone_roots` 帶進 `ZoneRoots.space_root`。問的地方：`core_file_ops._place`、`no_follow._walk_dir`、`ResourceManager._git_root`／`_zone_checked`／`read_project_rules_file`／`tree_entries`（起點） |
+| 上層的專案碰不碰得到裡面（2026-12-30） | ToukaMemory `utils/zone_paths.space_closed_to`、`ProjectSpace`；位置經 `resource_manager._zone_roots` 帶進 `ZoneRoots.space_root`。問的地方：`core_file_ops._place`、`no_follow._walk_dir`、`ResourceManager._git_root`／`_zone_checked`／`read_project_rules_file`／`tree_entries`（起點）。指令：`services/isolation/project_space.contains_space`（問 `ProjectSpace.is_under`），`status.level_for` 與 `agent_command.command_scope` 用它，層級 `none`、原因 `contains_project_space` |
 | 結構層（在不在、被拒的原因） | `services/isolation/project_space.structural_scope`（純函式；原因常數在同檔）、`is_project_folder` |
 | 執行層（執行器、READY 的專案根、掃描、在場） | `services/isolation/status.IsolationMonitor.level_for(..., attended)` 的 `_dedicated_level`、`_dedicated_executor_issue` |
 | 被拒時的政策與給模型的訊息 | `models/safety.PROJECT_SPACE_DENY_PREFIX`、`_refused_project`；`services/isolation/policy.denial_text` |
 | 專案指令的 profile 與 runner 的最後一道 | `services/isolation/profiles.build_project_command_profile`（只有執行器位置）；`runners.ProfileSource.dedicated` |
 | 執行器端的專案根與 kind | `services/isolation/executor_server.checked_project_root`；`executor_session.KIND_LAYOUT["project"]`、`PROJECT_KIND` |
 | 登記規則與順序、清 HOME | `services/isolation/project_binding`（`binding_lock`、`prepare_binding`、`forget_bindings`、`clear_owned_projects`）；清除經 `home_wipe.wipe_project_home` |
+| 資料夾上一位主人是誰、誰能再登記（2026-12-30） | 表 `ui_sessions.db` 的 `project_folder_owners`，讀寫只在 `utils/folder_owners_db.py`；會放開專案資料夾的寫入（存專案、刪專案、`clear_projects_owned_by`）在同一個交易裡叫 `note`，啟動時 `note_registered` 把登記著的都記一次；存的是資料夾名稱；誰能登記是 `project_binding._kept_from` |
 | 底線的掛載證明 | `utils/hard_floor.mounts_separate` 的 `project_space` 參數（呼叫端 `_project_space()`） |
 | 列樹的排版與預設隱藏 | ToukaMemory `utils/no_follow.render_tree`、`LIST_HIDDEN`、`tree_lines`；專案檔案清單頁、技能附檔清單經 `ResourceManager.tree_entries`（`max_entries` 限走訪與每個資料夾讀幾個名稱，`report` 回報列不完整） |
 | 專案頁的原因說明 | `ToukaChat/src/lib/project_save_wording.ts`（`projectSaveFailureText`） |

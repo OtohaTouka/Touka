@@ -131,7 +131,7 @@ async def create(owner: AgentIdentity, wanted: NewFolderProject) -> ProjectCreat
             description=wanted.description,
         )  # fmt: skip
         try:
-            await project_binding.prepare_binding(project.id, new.written)
+            await project_binding.prepare_binding(project.id, new.written, None)
             await project_workspaces.write_project(project, owner, None)
         except Exception as exc:
             await _take_back(new)

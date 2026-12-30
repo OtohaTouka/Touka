@@ -26,7 +26,7 @@ from src.services.local_folder_access import open_folders, pairing_of
 from src.services.local_folder_recheck import taken_from_project
 from src.services.local_folder_souls import folder_key
 from src.services.project_place import folders_of
-from src.utils import async_db, away_permits_db, project_folders_db
+from src.utils import async_db, away_permits_db, folder_owners_db, project_folders_db
 from src.utils.review_grants_db import FOLDER_CHANGED, revoke_project
 from src.utils.sent_messages_db import scope_for_write
 from src.utils.time_utils import get_current_epoch
@@ -346,6 +346,7 @@ async def write_project(
             change = await settle(
                 db, project.id, project.root_path, project.place, identity, seen
             )
+            await folder_owners_db.note(db, project.id)  # 要放開的：更新前登記的還沒有記過
             scope_token, scope_root = await scope_for_write(
                 db, project.id, change.root, renew=change.kind.new_scope
             )
@@ -374,6 +375,7 @@ async def write_project(
                 ),
             )
             await write_listing(db, project.id, change)
+            await folder_owners_db.note(db, project.id)
             await revoke_project(db, project.id, FOLDER_CHANGED, keep_scope=scope_token)
             await away_permits_db.end_if_moved(db, project.id, scope_token)  # 離開許可（ADR-0374）
             await db.commit()

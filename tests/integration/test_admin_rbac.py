@@ -49,8 +49,8 @@ def test_admin_delete_user_clears_owned_projects(client, monkeypatch, unreadable
     )
     cleared = {}
 
-    async def _clear(uid):
-        cleared["uid"] = uid
+    async def _clear(uid, *, account_gone=False):
+        cleared.update(uid=uid, account_gone=account_gone)
         return 3
 
     mock_user_service = MagicMock()
@@ -71,7 +71,7 @@ def test_admin_delete_user_clears_owned_projects(client, monkeypatch, unreadable
             # user removed first (last-admin guard runs), THEN owned projects cleared;
             # the acting human is passed for the ADR-0352 cross-account rule
             mock_user_service.delete_user.assert_called_once_with("u_target", actor_id="admin-id")
-            assert cleared.get("uid") == "u_target"
+            assert cleared == {"uid": "u_target", "account_gone": True}
     finally:
         app.dependency_overrides.pop(get_user_service, None)
 

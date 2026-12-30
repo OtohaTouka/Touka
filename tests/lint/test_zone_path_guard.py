@@ -4055,6 +4055,12 @@ T3_ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "讓 gitdir 路上的資料夾以身分是區，證明找 gitdir 時讀 commondir 前就拒絕（ADR-0341 PR 1b）",
     ),
+    "tests.unit.test_project_space_parent_commands_security:_same_folder": (1, _ALIAS),
+    "tests.unit.test_project_space_parent_commands_security:"
+    "test_a_link_is_followed_when_the_file_identity_is_unknown": (
+        1,
+        "模擬不給檔案身分的檔案系統：只靠解析後的位置也要認得（ADR-0332）",
+    ),
     "tests.unit.test_project_space_parent_security:"
     "test_a_drive_written_the_long_way": (
         2,

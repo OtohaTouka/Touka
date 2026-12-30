@@ -1,8 +1,8 @@
 """專用空間的專案登記（ADR-0332）：一資料夾一專案、綁定前清 HOME、刪除後盡力清.
 
-登記順序寫死：權限 → 根目錄檢查（呼叫端）→ 結構層 → 寫法 → 資料夾存在 → 重複 → 停掉新資料夾
-的指令 → 清 HOME → 寫入 → 停掉它在舊資料夾的指令（``leave_folder``）。被拒絕時什麼都不停，免得有人
-填別人的資料夾來停掉別人的指令；資料夾沒變（包括只是換個寫法）也不停（ADR-0363）。
+登記順序寫死：權限 → 根目錄檢查（呼叫端）→ 結構層 → 寫法 → 資料夾存在 → 重複 → 上一位主人 → 停掉
+新資料夾的指令 → 清 HOME → 寫入 → 停掉它在舊資料夾的指令（``leave_folder``）。被拒絕時什麼都不停，
+免得有人填別人的資料夾來停掉別人的指令；資料夾沒變（包括只是換個寫法）也不停（ADR-0363）。
 從權限起整段在 ``binding_lock`` 裡（proxy 是單一程序；呼叫端在鎖外先查一次權限、拿到鎖
 再查一次）；清除不放在資料庫交易裡（最長 60 秒，其他存檔要等鎖）。被拒的登記不會清到任何 HOME。
 專用空間外的專案完全照舊。被拒時拋 ``BindingRefusedError``（錯誤碼的名稱與原因），呼叫端用
@@ -30,12 +30,13 @@ from src.services.project_place import folders_of
 from src.services.resource_manager import resource_manager
 from src.services.running_commands import folder_scope, running_commands
 from src.services.running_commands import project_scope as project_scope_id
-from src.utils import project_folders_db
+from src.utils import folder_owners_db, project_folders_db
 from src.utils.async_db import get_async_db, session_service
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
+    from src.models.identity import AgentIdentity
     from src.services.isolation.project_space import ProjectScope
     from src.services.local_folder_recheck import Taken
 
@@ -52,6 +53,8 @@ _SPACE_RULE = (
 
 # 登記著它的專案改到使用者電腦上了，專案清單上看不出來（ADR-0378）
 LEFT_FOR_COMPUTER: Final = "left_for_computer"
+# 上一位主人是別人：他的檔案還在裡面
+LEFT_BY_SOMEONE: Final = "left_by_someone_else"
 
 
 class BindingRefusedError(Exception):
@@ -86,8 +89,13 @@ async def space_to_register_under() -> str | None:
     return written if here == configured_projects_root() else None
 
 
-async def prepare_binding(project_id: str, root_path: str | None) -> None:
-    """寫入前的檢查與清除（呼叫端拿著 ``binding_lock``）；不合格拋 ``BindingRefusedError``."""
+async def prepare_binding(
+    project_id: str, root_path: str | None, who: AgentIdentity | None
+) -> None:
+    """寫入前的檢查與清除（呼叫端拿著 ``binding_lock``）；不合格拋 ``BindingRefusedError``.
+
+    ``who`` 是送出的人；``None`` 只給 Touka 剛建好的新資料夾用（裡面沒有別人的東西）。
+    """
     scope = await project_scope(root_path)
     if scope.kind == "outside":
         return
@@ -99,6 +107,8 @@ async def prepare_binding(project_id: str, root_path: str | None) -> None:
         raise BindingRefusedError("PROJECT_FOLDER_MISSING")
     if await _already_bound(project_id, scope):
         return
+    if who is not None and await _kept_from(who, scope):
+        raise BindingRefusedError("PROJECT_FOLDER_TAKEN", LEFT_BY_SOMEONE)
     try:
         await _stop_and_wipe(scope)
     except HomeWipeError as exc:
@@ -205,6 +215,18 @@ async def _already_bound(project_id: str, scope: ProjectScope) -> bool:
     return False
 
 
+async def _kept_from(who: AgentIdentity, scope: ProjectScope) -> bool:
+    """留下這個資料夾的是別人：只有他自己和人類管理員能再登記；讀不到記錄就拋錯.
+
+    沒有記錄的（例如更新前就刪掉專案的）照舊可以；只差大小寫的，這個名稱自己沒有記錄時也算。
+    """
+    if who.is_admin_human():
+        return False
+    async with get_async_db() as db:
+        owners = await folder_owners_db.last_owners(db, scope.name or "")
+    return bool(owners) and not (who.is_human and owners == {who.agent_id})
+
+
 async def forget_bindings(root_paths: Iterable[str | None]) -> None:
     """專案列刪掉之後盡力清它們的 HOME；失敗只記 log，不擋刪除（下次登記會再清）.
 
@@ -256,7 +278,7 @@ async def clear_owned_projects(user_id: str, *, account_gone: bool = False) -> i
             raise
         logger.exception("Could not read where the projects of deleted user %s were", user_id)
         roots, taken = {}, []
-    cleared = await session_service.clear_projects_owned_by(user_id)
+    cleared = await session_service.clear_projects_owned_by(user_id, account_gone=account_gone)
     look_again_soon(taken)  # 在他電腦上跑的（ADR-0378）
     await project_deleted(roots)
     return cleared
