@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import http.client
 import importlib.util
+import inspect
 import json
 import re
 import socket
@@ -487,9 +488,30 @@ Tcp: {tcp} 9
 Udp: InDatagrams OutDatagrams
 Udp: 9 {udp}
 """
-START = """
+
+
+def _patiently(work):
+    """Windows：對方剛好在讀或在換同一個檔時會被拒絕，等一下再試；Linux 沒有這回事."""
+
+    def call(*args, **options):
+        until = time.monotonic() + 10
+        while True:
+            try:
+                return work(*args, **options)
+            except PermissionError:
+                if time.monotonic() > until:
+                    raise
+            time.sleep(0.01)
+
+    return call
+
+
+START = f"""
 import sys
+import time
 from pathlib import Path
+{inspect.getsource(_patiently)}
+Path.replace, Path.read_text = _patiently(Path.replace), _patiently(Path.read_text)
 sys.path.insert(0, sys.argv[1])
 import network_receiver as receiver
 receiver.PROC, receiver.EVERY_ADDRESS = Path("proc"), "127.0.0.1"
@@ -502,7 +524,12 @@ def _count(folder: Path, ip: int, tcp: int, udp: int) -> None:
     (folder / "proc" / "net").mkdir(parents=True, exist_ok=True)
     text = SNMP.format(ip=ip, tcp=tcp, udp=udp)
     (folder / "proc" / "net" / "snmp.new").write_text(text, encoding="utf-8")
-    (folder / "proc" / "net" / "snmp.new").replace(folder / "proc" / "net" / "snmp")
+    _patiently((folder / "proc" / "net" / "snmp.new").replace)(folder / "proc" / "net" / "snmp")
+
+
+class PatientReceiver(Receiver):
+    def seen(self) -> dict:
+        return _patiently(super().seen)()
 
 
 @asynccontextmanager
@@ -519,7 +546,7 @@ async def _real_receiver(folder: Path):
                 assert proc.returncode is None, (await proc.stderr.read()).decode()
                 await asyncio.sleep(0.05)
         ready = json.loads((folder / "ready.json").read_text(encoding="utf-8"))
-        yield Receiver(folder, ready)
+        yield PatientReceiver(folder, ready)
     finally:
         (folder / "stop").touch()
         _, said = await asyncio.wait_for(proc.communicate(), 20)
@@ -604,7 +631,7 @@ async def test_the_receiver_keeps_the_totals_and_the_processes(tmp_path):
         (tmp_path / "proc" / str(pid) / "cmdline").write_text(command, encoding="utf-8")
     async with _real_receiver(tmp_path) as receiver:
         first = await receiver.look()
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1.5)
         still = await receiver.look()
         _count(tmp_path, 11, 20, 30)
         (tmp_path / "proc" / "net" / "snmp6").write_text(
@@ -613,7 +640,8 @@ async def test_the_receiver_keeps_the_totals_and_the_processes(tmp_path):
         changed = await receiver.look()
     before = {"IpOutRequests": 10, "UdpOutDatagrams": 30, "TcpActiveOpens": 20}
     assert first["totals"] == still["totals"] == before
-    assert still["quiet_for"] >= first["quiet_for"] + 0.4 > changed["quiet_for"]
+    assert still["quiet_for"] >= first["quiet_for"] + 1.4
+    assert changed["quiet_for"] < still["quiet_for"]
     assert changed["totals"] == {
         **before, "IpOutRequests": 11, "Ip6OutRequests": 4, "Udp6OutDatagrams": 2,
     }
