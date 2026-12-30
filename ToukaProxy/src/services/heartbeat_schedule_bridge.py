@@ -169,6 +169,25 @@ class HeartbeatScheduleBridge:
             raise ToukaException(ErrorCode.HEARTBEAT_REVISION_REQUIRED)
         return revision
 
+    async def _require_weekdays(
+        self, schedule: HeartbeatSchedule, existing: HeartbeatSchedule | None
+    ) -> None:
+        """Refuse a running weekday schedule unless Heartbeat says it knows weekdays.
+
+        An older Heartbeat ignores the days and would run every day. Stopping is never refused.
+        """
+        before = existing or HeartbeatSchedule(agent_id=schedule.agent_id)
+        saved = {**before.model_dump(), **schedule.model_dump(exclude_unset=True)}
+        if not (saved["active"] and saved["mode"] == "daily" and saved["weekdays"]):
+            return
+        response = await self._request("GET", "/status")
+        try:
+            knows = response.json().get("knows_weekdays")
+        except (ValueError, AttributeError):
+            knows = None
+        if knows is not True:
+            raise ToukaException(ErrorCode.HEARTBEAT_WEEKDAYS_UNSUPPORTED)
+
     async def upsert(self, schedule: HeartbeatSchedule, revision: str | None) -> HeartbeatSchedule:
         """Authorize old and new owners, then mutate once with the exact revision."""
         expected = self._require_revision(revision)
@@ -180,6 +199,7 @@ class HeartbeatScheduleBridge:
             raise ToukaException(ErrorCode.HEARTBEAT_UNAUTHORIZED_AGENT)
         if expected != current:
             raise ToukaException(ErrorCode.HEARTBEAT_REVISION_CONFLICT)
+        await self._require_weekdays(schedule, existing)
         response = await self._request(
             "POST", revision=expected, body=schedule.model_dump(exclude_unset=True)
         )

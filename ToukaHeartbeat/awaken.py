@@ -260,6 +260,8 @@ async def get_status() -> dict[str, Any]:
         "persisted": get_schedule_service().persisted_state,
         "engine": get_schedule_service().engine_state,
         "active_jobs": len(scheduler.get_jobs()),
+        # 看模型、不寫死：Docker 只掛這個檔，映像沒重建時配到的是舊模型，星期幾沒有作用
+        "knows_weekdays": "weekdays" in HeartbeatSchedule.model_fields,
         "time_taipei": get_taipei_time_info()[0],
         "time_utc": datetime.now(UTC).isoformat(),
     }

@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -33,6 +33,8 @@ class HeartbeatSchedule(BaseModel):
     mode: Literal["interval", "daily", "once"] = "interval"
     interval_minutes: int | None = 60
     daily_times: list[str] | None = Field(default_factory=list)
+    # Daily schedules only, in Taipei time: 0 is Monday, empty means every day.
+    weekdays: list[Annotated[int, Field(ge=0, le=6)]] = Field(default_factory=list)
     once_datetime: int | None = None
     pulse_count: int = Field(default=1, ge=1)
     pulse_slots: int | None = Field(default=None, ge=0)
@@ -55,7 +57,7 @@ class HeartbeatSchedule(BaseModel):
             if not self.daily_times:
                 raise ValueError("active daily schedule requires valid HH:MM entries")  # noqa: TRY003, RAISE_STRING_BAN
             clock_times = [parse_daily_time(value) for value in self.daily_times]
-            if len(set(clock_times)) != len(clock_times):
+            if any(len(set(entries)) != len(entries) for entries in (clock_times, self.weekdays)):
                 raise ValueError("daily entries must be unique")  # noqa: TRY003, RAISE_STRING_BAN
         if self.mode == "once" and (self.once_datetime is None or self.once_datetime <= 0):
             raise ValueError("active once schedule requires epoch milliseconds")  # noqa: TRY003, RAISE_STRING_BAN

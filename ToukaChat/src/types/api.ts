@@ -12052,6 +12052,8 @@ export interface components {
             interval_minutes: number | null;
             /** Daily Times */
             daily_times?: string[] | null;
+            /** Weekdays */
+            weekdays?: number[];
             /** Once Datetime */
             once_datetime?: number | null;
             /**
