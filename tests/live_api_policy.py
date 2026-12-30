@@ -123,6 +123,8 @@ class LiveApiOperation:
     metered_api: bool
     requires_human_approval: bool = True
     automated: bool = False
+    # 人類對固定內容與上限給過常設同意，依據寫在這裡；空的就是每次都要問
+    standing_consent: str = ""
 
 
 @dataclass(slots=True)
@@ -195,6 +197,12 @@ LIVE_API_OPERATIONS: tuple[LiveApiOperation, ...] = (
         operation_id="manual_local_reviewer_probe",
         entrypoint="tests/smoke/manual/local_reviewer_probe.py",
         metered_api=True,
+    ),
+    LiveApiOperation(
+        operation_id="after_update_check",
+        entrypoint="scripts/after_update_check.py",
+        metered_api=True,
+        standing_consent="ADR-0344（2026-12-30 修訂）：每次更新維護者的 Docker 後一次，固定兩則",
     ),
     LiveApiOperation(
         operation_id="scorecard_cli",

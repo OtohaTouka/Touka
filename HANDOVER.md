@@ -63,4 +63,4 @@
 ## 4. 邊界
 
 - 不直接修改或管理真 `data/`、`soul/`；沒有必要時不讀取 `data/`，不小心讀到或搜尋到不算違規，照實回報即可。`.env` 與私有設定照舊不直接瀏覽、修改或管理；自動化測試一律 sandbox／mock。
-- 發版、部署與付費 provider probe 都需要維護者當次授權。
+- 發版、部署與付費 provider probe 都需要維護者當次授權；`AGENTS.md` DATA_PROTECTION 寫明常設同意的除外（例如更新維護者的 Docker 後跑一次 `scripts/after_update_check.py`，ADR-0344）。

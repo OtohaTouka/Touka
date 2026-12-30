@@ -1,7 +1,7 @@
 # ADR-0214：Standalone smoke 資料隔離與計量 API 人工閘
 
 - 狀態：✅ 已實作；經維護者人工審查後提交為 `a8f63e33`
-- 被修訂：2026-11-30 `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（by [ADR-0335](0335-dev-channel.md) §8）；2026-12-04 再多一段代試例外（by [ADR-0344](0344-browser-probe-toukatester-exception.md)）；2026-12-08 遊戲彩排期間暫時多一段彩排代操作例外（by [ADR-0349](0349-rehearsal-owner-account-exception.md)，彩排結束移除）
+- 被修訂：2026-11-30 `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（by [ADR-0335](0335-dev-channel.md) §8）；2026-12-04 再多一段代試例外（by [ADR-0344](0344-browser-probe-toukatester-exception.md)）；2026-12-08 遊戲彩排期間暫時多一段彩排代操作例外（by [ADR-0349](0349-rehearsal-owner-account-exception.md)，彩排結束移除）；2026-12-30 代試例外多一種常設同意，是決策 6 的例外：更新維護者的 Docker 後跑一次 `scripts/after_update_check.py`（by [ADR-0344](0344-browser-probe-toukatester-exception.md) 的「2026-12-30 修訂」）
 - 日期：2026-08-14
 - 決策者：維護者（計畫與成果都由維護者親自審查）
 - 影響範圍：`tests/smoke/`、manual live probes、tool eval／scorecard CLI、
@@ -155,3 +155,5 @@ production repairs、focused tests 與本 ADR／文件索引。回滾不得恢�
 > **補記（2026-12-04，[ADR-0344](0344-browser-probe-toukatester-exception.md)）**：`AGENTS.md` DATA_PROTECTION 再多一段代試例外：維護者逐批核准（照禁令 61 揭露並寫明寫入範圍）的瀏覽器代試，継初、継燈可用測試帳號經 Touka 網頁寫入 ToukaTester 的對話、清單、記憶與該帳號自己的紀錄；其他靈魂、全域設定、`soul/` 與建立、停用、刪除帳號或改它的權限與密碼不含，也不直接動 `data/`。沒有常設同意，自動化測試照舊全在沙盒。
 
 > **補記（2026-12-08，[ADR-0349](0349-rehearsal-owner-account-exception.md)，暫時）**：遊戲開發彩排期間，`AGENTS.md` DATA_PROTECTION 再多一段彩排代操作例外：継初、継燈可經 Touka 網頁、用維護者自己登入的帳號登記或刪除遊戲專案，並在 ToukaGame 的彩排對話開新對話、送三種訊息，花費在彩排期間常設同意。核准卡、計畫核准、對話模式、設定、金鑰、其他靈魂、帳號管理與直接讀寫 `data/` 都不含；彩排結束就移除那一段。
+
+> **補記（2026-12-30，[ADR-0344](0344-browser-probe-toukatester-exception.md) 的「2026-12-30 修訂」）**：代試例外多一種常設同意，也算禁令 61 的同意：每次更新維護者的 Docker 後，跑一次 `scripts/after_update_check.py`，固定兩則、合計最多 US$0.3、不重試。改內容、則數或上限要重新核准；其他代試照舊逐批核准。

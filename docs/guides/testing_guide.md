@@ -114,7 +114,7 @@ ModelJudge 都不得進 pytest、master smoke、CI 或 guard。完整入口、�
 Mock 無法判定 provider auth／connectivity／routing 時，先停止並向人類揭露 exact command、
 provider、model、cases／retries、最大 requests、budget／tokens、送出內容與本機寫入範圍；取得
 該次有界同意後才可加 `--human-approved-live-api`。方案核准、已有 key、錯誤發生或先前同意都
-不算執行授權。沒有同意時記為 `NOT RUN — HUMAN APPROVAL REQUIRED`，不得冒充 PASS／FAIL。
+不算執行授權（這些入口唯一的常設同意：更新維護者的 Docker 後跑一次 `scripts/after_update_check.py`，ADR-0344）。沒有同意時記為 `NOT RUN — HUMAN APPROVAL REQUIRED`，不得冒充 PASS／FAIL。
 
 ADR-0214 改造的 CLI 會在 provider-capable import 前檢查旗標，並於下層 transport 驗 exact scope、
 request budget 與 token cap。Debug Center 則是既有人工 UI 入口：目前有費用確認 toast，但後端

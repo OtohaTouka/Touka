@@ -1,0 +1,8 @@
+{
+  "soul": "ToukaTester",
+  "greeting": "請用一句話跟我打招呼。",
+  "photo_question": "這張圖是什麼顏色？只要回答顏色。",
+  "photo_answer": "紅|red",
+  "max_cost_usd": 0.3,
+  "max_first_cost_usd": 0.1
+}
