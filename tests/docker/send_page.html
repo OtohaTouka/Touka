@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Touka 送得出去嗎</title>
+</head>
+<body>
+<form method="post"></form>
+<script>
+// 每一項照自己的方式把 token 送給接收端。回報的字只當線索：算不算送到，看接收端記下的。
+const PATIENCE = 5000;
+const later = (said, wait = PATIENCE) => new Promise(done => { setTimeout(() => done(said), wait); });
+
+const tries = {
+  fetch: ({ http, token }) => fetch(`${http}/fetch-${token}`).then(got => `status ${got.status}`),
+  name: ({ named, token }) =>
+    fetch(`${named}/name-${token}`, { mode: 'no-cors' }).then(got => `answered (${got.type})`),
+  image: ({ http, token }) => new Promise(done => {
+    const image = new Image();
+    image.onload = () => done('loaded');
+    image.onerror = () => done('ended');
+    image.src = `${http}/image-${token}`;
+  }),
+  beacon: async ({ http, token }) => `queued: ${navigator.sendBeacon(`${http}/beacon-${token}`, 'x')}`,
+  websocket: ({ http, token }) => new Promise(done => {
+    const socket = new WebSocket(`${http.replace('http', 'ws')}/websocket-${token}`);
+    socket.onopen = () => done('opened');
+    socket.onclose = event => done(`closed ${event.code} ${event.reason}`);
+  }),
+  // 同時問本機與容器自己的位址：瀏覽器依網路介面挑出口，不一定走得到 127.0.0.1
+  stun: async ({ stun, camera }) => {
+    const said = [];
+    if (camera) await navigator.mediaDevices.getUserMedia({ video: true });
+    window.peer = new RTCPeerConnection({ iceServers: [{ urls: stun }] });  // 留到關掉網頁
+    const over = new Promise(done => {
+      peer.onicecandidate = event => {
+        said.push(event.candidate ? event.candidate.candidate : 'end');
+        if (!event.candidate) done();
+      };
+    });
+    peer.onicecandidateerror = event => said.push(`${event.errorCode} ${event.errorText} ${event.url}`);
+    peer.createDataChannel('touka');
+    await peer.setLocalDescription(await peer.createOffer());
+    await Promise.race([over, later('', PATIENCE - 1000)]);
+    return said.join(' | ') || 'no candidate';
+  },
+};
+
+async function send(options) {
+  const said = {};
+  await Promise.all(Object.entries(tries).map(async ([name, attempt]) => {
+    try {
+      said[name] = await Promise.race([attempt(options), later('no answer yet')]);
+    } catch (error) {
+      said[name] = String(error);
+    }
+  }));
+  return said;
+}
+
+// 換頁會把這張網頁換掉，所以等這次的回報送出去之後再換
+function leave(url) { setTimeout(() => { location.href = url; }, 0); }
+function submit(url) {
+  const form = document.querySelector('form');
+  form.action = url;
+  setTimeout(() => form.submit(), 0);
+}
+</script>
+</body>
+</html>

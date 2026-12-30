@@ -67,7 +67,9 @@ class Executor:
         self.killed, self.killed_before = 0, 7  # 核心累計的數字：更早的也算在裡面
         self._count_kills()
         self.limits: list[tuple[float, int]] = []
+        self.networks: list[bool] = []  # 每一條指令有沒有網路
         self.scripts: list[str] = []
+        self.bare = 0  # 沒有隔離的跑了幾次
 
     def project(self, name: str) -> Path:
         return self.root / name
@@ -76,9 +78,12 @@ class Executor:
         text = f"nr_free_pages 5\noom_kill {self.killed_before}\nswap_ra 0\n"
         self.vmstat.write_text(text, encoding="utf-8")
 
-    async def run_project(self, session, name, argv, *, timeout, max_seconds) -> Outcome:
+    async def run_project(
+        self, session, name, argv, *, timeout, max_seconds, no_network
+    ) -> Outcome:
         assert session is self
         self.limits.append((timeout, max_seconds))
+        self.networks.append(not no_network)
         place, script = re.fullmatch(r"cd (\S+) \|\| exit 1\n(.*)", argv[2], re.DOTALL).groups()
         self.scripts.append(script)
         folder = self.project(name) / place
@@ -92,6 +97,7 @@ class Executor:
             return self.colour, 0
         if "refused_calls" in script:
             lines = ["chrome openat(/sys/x1) = Permission denied", "node socket(1, 2) = no 77"]
+            lines += [] if self.networks[-1] else ["chrome connect(unix /bus) = not permitted"]
             (folder / "refused.txt").write_text("\n".join(lines), encoding="utf-8")
             return "", 0
         if "browser_probe.py" in script:
@@ -120,6 +126,7 @@ def executor(tmp_path, monkeypatch) -> Executor:
     fake = Executor(tmp_path)
 
     async def bare(folder: Path, script: str) -> str:
+        fake.bare += 1
         if "refused_calls" in script:
             line = "node socket(1, 2) = no 78"  # 只有編號不同：當成同一件
             (folder / "refused.txt").write_text(line, encoding="utf-8")
@@ -218,6 +225,86 @@ def test_any_damaged_evidence_is_red(executor, capsys, red, damage):
             assert base64.b64decode(clues[f"{action}: {name} in base64"]) == executor.files[name]
 
 
+# ── 完全沒有網路時，同樣三件事 ─────────────────────────────────────────────────────
+
+THREE = {"open": "browser_opens", "page": "browser_page", "webgl": "browser_webgl"}
+
+
+def _without_network(executor: Executor, capsys, action: str) -> tuple[bool, dict, dict[str, str]]:
+    work = {
+        "open": browser_check._opens, "page": browser_check._page, "webgl": browser_check._webgl,
+    }[action]
+    ok = asyncio.run(work(executor, no_network=True))
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    clues: dict[str, str] = {}
+    for line in lines:
+        if "clue" in line:
+            clues[line["clue"]] = clues.get(line["clue"], "") + line["line"] + "\n"
+    return ok, {line["check"]: line for line in lines if "check" in line}, clues
+
+
+@pytest.mark.parametrize("action", THREE)
+def test_the_same_things_are_asked_without_network(executor, capsys, action):
+    ok, checks, clues = _without_network(executor, capsys, action)
+    assert ok and clues == {} and list(checks) == [f"{THREE[action]}_without_network"]
+    assert executor.networks[0] is False and f"{action} >" in executor.scripts[0]
+    _check(executor, capsys)
+    assert all(executor.networks[2 if action == "page" else 1:])  # 平常那幾項照舊有網路
+
+
+@pytest.mark.parametrize("action", THREE)
+def test_what_only_fails_without_network_is_compared_with_the_network(executor, capsys, action):
+    """要說得出是哪個呼叫：和「一樣在隔離裡、有網路」比，不是和沒有隔離比."""
+    del executor.steps["closed"]
+    ok, checks, clues = _without_network(executor, capsys, action)
+    assert not ok and not checks[f"{THREE[action]}_without_network"]["ok"]
+    assert executor.bare == 0 and True in executor.networks and False in executor.networks
+    asked = dict(zip(executor.scripts, executor.networks, strict=True))  # 環境也在沒有網路時問
+    assert {asked[script] for script in browser_check._QUESTIONS.values()} == {False}
+    assert "why it stopped" in clues[f"{action} without network: what the browser said"]
+    assert "why it stopped" in clues[f"{action} with network: what the browser said"]
+    assert clues[f"{action}: refused only without network"].split() == [
+        "chrome", "connect(unix", "/bus)", "=", "not", "permitted",
+    ]
+    assert "/sys/x1" in clues[f"{action}: refused with network too"]
+    if action == "open":
+        assert "answered" in clues["--dump-dom with network"]
+
+
+def test_files_for_an_action_are_there_every_time(executor, capsys):
+    """再做一次（少一層的地方、追蹤下）時，那件事要的檔照樣在."""
+    seen: list[str] = []
+    answer = executor._answer
+
+    def looking(folder: Path, script: str):
+        if "browser_probe.py" in script or "refused_calls" in script:
+            seen.append((folder / "send.json").read_text(encoding="utf-8"))
+        return answer(folder, script)
+
+    executor._answer = looking
+
+    async def work() -> Path:
+        run = await browser_check._drive(
+            executor, "open", no_network=True, files={"send.json": "given"}, place="its-own",
+        )
+        await browser_check._explain(executor, run, {})
+        return run.folder
+
+    assert asyncio.run(work()).name == "its-own"
+    assert seen == ["given"] * 4
+    capsys.readouterr()
+
+
+def test_giving_up_first_leaves_the_limit_to_the_executor(executor, capsys):
+    async def work() -> None:
+        await browser_check._drive(executor, "open", give_up=15)
+        await browser_check._drive(executor, "open", seconds=15)
+
+    asyncio.run(work())
+    capsys.readouterr()
+    assert executor.limits == [(15, 120), (15 + browser_check.GIVE_UP_AFTER, 15)]
+
+
 def test_a_stuck_browser_leaves_its_clues(executor, capsys):
     """逾時時指令的輸出是空的：線索全部來自寫在專案資料夾裡的檔，最後一行只寫一半也讀得到前面."""
     executor.steps = {"driver": {}}
@@ -309,9 +396,11 @@ def test_a_long_line_is_folded_not_cut(capsys):
 # ── 在執行器裡跑一條指令（``executor_run.py``）─────────────────────────────────────
 
 
-@pytest.mark.parametrize("which", ["run_project", "run_agent"])
-def test_the_limits_reach_the_executor(monkeypatch, which):
-    """傳漏了不會有錯，只會悄悄變回 60 秒：由這邊先放棄，指令印出來的都拿不到."""
+@pytest.mark.parametrize(
+    ("which", "no_network"), [("run_project", False), ("run_project", True), ("run_agent", False)]
+)
+def test_the_limits_reach_the_executor(monkeypatch, which, no_network):
+    """傳漏了不會有錯，只會悄悄變回 60 秒或變回有網路：由這邊先放棄，指令印出來的都拿不到."""
     seen: dict[str, object] = {}
 
     class Runner:
@@ -345,7 +434,9 @@ def test_the_limits_reach_the_executor(monkeypatch, which):
     session = SimpleNamespace(broker=Broker(), grant="grant")
     limits = {"timeout": 135.0, "max_seconds": 120}
     if which == "run_project":
-        run = executor_run.run_project(session, "browser", ("true",), path="/elsewhere", **limits)
+        run = executor_run.run_project(
+            session, "browser", ("true",), path="/elsewhere", no_network=no_network, **limits
+        )
     else:
         run = executor_run.run_agent(session, ("true",), **limits)
     outcome = asyncio.run(run)
@@ -353,6 +444,7 @@ def test_the_limits_reach_the_executor(monkeypatch, which):
     request = seen["request"]
     assert (seen["timeout"], request.max_seconds, request.argv) == (135.0, 120, ("true",))
     assert seen["dedicated"] is (which == "run_project")
+    assert request.no_network is no_network
     path = "/elsewhere" if which == "run_project" else executor_run.AGENT_PATH
     assert request.env == {"PATH": path}
 

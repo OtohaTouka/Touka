@@ -7,7 +7,8 @@
 沒過時要一次就看得出原因（真的執行器只有 CI 有，試一次要等十幾分鐘），所以接著印：走到哪一步、
 瀏覽器的訊息、上限與哪裡寫得進去、缺哪個程式庫、有沒有字型、直接叫它做最簡單的事的結果、同一支
 程式沒有隔離時的結果，以及 ``refused_calls.c`` 追蹤到的「哪個行程的哪個呼叫、對誰，被拒絕了」（也有
-沒有隔離時的對照）。線索每行一個 JSON（``clue`` 與內容），省略或折行都看得出來。
+沒有隔離時的對照）。同樣三件事「完全沒有網路」時也要做得到，由 ``no_network_check.py`` 呼叫；那時
+比的是「一樣在隔離裡、有網路」的那一次。線索每行一個 JSON（``clue`` 與內容），省略或折行都看得出來。
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import shlex
 import shutil
 import signal
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -109,11 +110,19 @@ _OPENING_QUESTIONS = {
 }
 
 
+# 沒過時和少一層的地方比：在哪裡做、拿哪裡來比、「只有這裡」與「那裡」怎麼說
+_COMPARED = {
+    False: ("isolated", "bare", "in isolation", "without isolation"),
+    True: ("no network", "isolated", "without network", "with network"),
+}
+
+
 @dataclass(frozen=True)
 class Run:
     """瀏覽器做了一件事：那次的資料夾、結果，與 ``browser_probe.py`` 記下的每一步.
 
     ``memory_kills``：這段時間核心因為記憶體不夠殺掉幾個行程；讀不到就是 None。
+    ``files``：那件事另外要的檔，再做一次時照樣放。
     """
 
     action: str
@@ -121,6 +130,12 @@ class Run:
     outcome: Outcome
     steps: dict[str, dict]
     memory_kills: int | None
+    no_network: bool = False
+    files: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def title(self) -> str:
+        return f"{self.action} without network" if self.no_network else self.action
 
     @property
     def finished(self) -> bool:
@@ -176,13 +191,15 @@ def _steps(folder: Path) -> dict[str, dict]:
     return steps
 
 
-def _folder(session: Session, place: str) -> Path:
-    """專案底下一個新的資料夾，放好要跑的程式與網頁."""
+def _folder(session: Session, place: str, files: dict[str, str] | None = None) -> Path:
+    """專案底下一個新的資料夾，放好要跑的程式、網頁與 ``files``（檔名 → 內容）."""
     folder = session.project(BROWSER_PROJECT) / place
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     shutil.copyfile(HERE / "browser_probe.py", folder / "browser_probe.py")
     shutil.copyfile(HERE / "browser_page.html", folder / "page.html")
+    for name, text in (files or {}).items():
+        (folder / name).write_text(text, encoding="utf-8")
     return folder
 
 
@@ -193,12 +210,14 @@ def _probe(action: str, *flags: str) -> str:
 
 
 async def _isolated(
-    session: Session, folder: Path, script: str, *, seconds: int = BROWSER_SECONDS
+    session: Session, folder: Path, script: str, *, seconds: int = BROWSER_SECONDS,
+    no_network: bool = False, give_up: float | None = None,
 ) -> Outcome:
-    """在執行器的隔離裡，從那個資料夾跑一段 shell."""
+    """在執行器的隔離裡，從那個資料夾跑一段 shell；``give_up`` 才由這邊先放棄（殺掉 relay）."""
     argv = ("sh", "-c", f"cd {folder.name} || exit 1\n{script}")
     return await run_project(
-        session, BROWSER_PROJECT, argv, timeout=seconds + GIVE_UP_AFTER, max_seconds=seconds
+        session, BROWSER_PROJECT, argv, timeout=give_up or seconds + GIVE_UP_AFTER,
+        max_seconds=seconds, no_network=no_network,
     )
 
 
@@ -228,14 +247,25 @@ def _memory_kills() -> int | None:
     return int(found[1]) if found else None
 
 
-async def _drive(session: Session, action: str, *flags: str) -> Run:
-    folder = _folder(session, action)
+async def _drive(
+    session: Session, action: str, *flags: str, no_network: bool = False,
+    files: dict[str, str] | None = None, seconds: int = BROWSER_SECONDS,
+    give_up: float | None = None, place: str | None = None,
+) -> Run:
+    """叫瀏覽器做一件事；``place`` 是資料夾的名字，同一件事做好幾次又都要留著時才給."""
+    folder = _folder(session, place or f"{action}{'-no-network' * no_network}", files)
     script = f"exec {_probe(action, *flags)} > browser.log 2>&1"
     before = _memory_kills()
-    outcome = await _isolated(session, folder, script)
+    outcome = await _isolated(
+        session, folder, script, seconds=seconds, no_network=no_network, give_up=give_up
+    )
     after = _memory_kills()
     killed = None if before is None or after is None else after - before
-    return Run(action, folder, outcome, _steps(folder), killed)
+    return Run(action, folder, outcome, _steps(folder), killed, no_network, files or {})
+
+
+def _named(check: str, no_network: bool) -> str:
+    return f"{check}_without_network" if no_network else check
 
 
 async def check_browser(session: Session) -> bool:
@@ -262,21 +292,24 @@ async def _versions(session: Session) -> bool:
     return emit("browser_versions", ok, **found, sizes=sizes, output=outcome.output[-1500:])
 
 
-async def _opens(session: Session) -> bool:
-    run = await _drive(session, "open")
+async def _opens(session: Session, *, no_network: bool = False) -> bool:
+    run = await _drive(session, "open", no_network=no_network)
     ok = run.finished and run.steps["title"].get("title") == TITLE
     ok = ok and _png_size(run.folder / "blank.png") == PICTURE
-    emit("browser_opens", ok, version=run.steps.get("launched", {}).get("version"), **run.numbers())
+    version = run.steps.get("launched", {}).get("version")
+    emit(_named("browser_opens", no_network), ok, version=version, **run.numbers())
     if not ok:
         await _explain(session, run, _QUESTIONS | _OPENING_QUESTIONS)
-        said = await _bare(_folder(session, "bare"), _OPENING_QUESTIONS["--dump-dom"])
-        _clue("--dump-dom without isolation", said)
+        _, elsewhere, _, there = _COMPARED[no_network]
+        folder = _folder(session, "dump-dom")
+        said = await _at(session, elsewhere, folder, _OPENING_QUESTIONS["--dump-dom"])
+        _clue(f"--dump-dom {there}", said)
     return ok
 
 
-async def _page(session: Session) -> bool:
+async def _page(session: Session, *, no_network: bool = False) -> bool:
     """按了按鈕字會變；截圖的尺寸與色塊的顏色都對；兩個中文字與空白畫出來都不一樣."""
-    run = await _drive(session, "page")
+    run = await _drive(session, "page", no_network=no_network)
     clicked = run.steps.get("clicked", {})
     pictures = {name: run.folder / f"{name}.png" for name in ("blank", "page")}
     words = [run.folder / f"word-{number}.png" for number in range(3)]
@@ -289,7 +322,7 @@ async def _page(session: Session) -> bool:
     ok = ok and pictures["blank"].read_bytes() != pictures["page"].read_bytes()
     ok = ok and colour == PATCH and len(different) == len(words)
     emit(
-        "browser_page", ok, clicked=clicked.get("after"), colour=colour,
+        _named("browser_page", no_network), ok, clicked=clicked.get("after"), colour=colour,
         different_words=len(different), **run.numbers(),
     )
     if not ok:
@@ -319,18 +352,18 @@ def _drew(run: Run) -> bool:
     )
 
 
-async def _webgl(session: Session) -> bool:
-    run = await _drive(session, "webgl")
+async def _webgl(session: Session, *, no_network: bool = False) -> bool:
+    run = await _drive(session, "webgl", no_network=no_network)
     ok = _drew(run)
-    emit("browser_webgl", ok, drawn=run.steps.get("webgl"), **run.numbers())
+    emit(_named("browser_webgl", no_network), ok, drawn=run.steps.get("webgl"), **run.numbers())
     if not ok:
         await _explain(session, run, _QUESTIONS)
         for flags in OTHER_WAYS_TO_DRAW:
-            again = await _drive(session, "webgl", *flags)
+            again = await _drive(session, "webgl", *flags, no_network=no_network)
             told = ("webgl", "error", "driver_error")
             answer = {name: again.steps[name] for name in told if name in again.steps}
             answer = {"ok": _drew(again), **again.numbers(), **answer}
-            _clue(f"webgl with {' '.join(flags)}", json.dumps(answer, ensure_ascii=False))
+            _clue(f"{run.title} with {' '.join(flags)}", json.dumps(answer, ensure_ascii=False))
     return ok
 
 
@@ -338,31 +371,43 @@ async def _webgl(session: Session) -> bool:
 
 
 async def _explain(session: Session, run: Run, questions: dict[str, str]) -> None:
-    """先印已經寫下的，再問環境，再和沒有隔離時比；追蹤最慢，放最後."""
+    """先印已經寫下的，再問環境，再和少一層的地方比；追蹤最慢，放最後."""
     _show(run)
     for title, script in questions.items():
-        answer = await _isolated(session, run.folder, script, seconds=QUESTION_SECONDS)
+        answer = await _isolated(
+            session, run.folder, script, seconds=QUESTION_SECONDS, no_network=run.no_network
+        )
         _clue(title, f"{answer.output}\n(exit {answer.code}, failure {answer.failure})")
-    await _without_isolation(session, run.action)
-    await _trace(session, run.action)
+    await _elsewhere(session, run)
+    await _trace(session, run)
 
 
-async def _without_isolation(session: Session, action: str) -> None:
-    """同一件事在同一個映像、沒有隔離時做一次：也做不到就是映像的問題，不是隔離的."""
-    folder = _folder(session, f"{action}-bare")
-    said = await _bare(folder, f'{_probe(action)} > browser.log 2>&1; echo "exit $?"')
-    title = f"{action} without isolation"
+async def _at(session: Session, where: str, folder: Path, script: str) -> str:
+    """同一段 shell 在 ``_COMPARED`` 說的那個地方跑，回傳它印的."""
+    if where == "bare":
+        return await _bare(folder, script)
+    no_network = where == "no network"
+    return (await _isolated(session, folder, script, no_network=no_network)).output
+
+
+async def _elsewhere(session: Session, run: Run) -> None:
+    """同一件事在少一層的地方做一次：也做不到，就不是這一層的問題."""
+    _, elsewhere, _, there = _COMPARED[run.no_network]
+    folder = _folder(session, f"{run.action}-elsewhere", run.files)
+    script = f'{_probe(run.action)} > browser.log 2>&1; echo "exit $?"'
+    said = await _at(session, elsewhere, folder, script)
+    title = f"{run.action} {there}"
     _clue(f"{title}: how far it got", _read(folder / "progress.jsonl") + said)
     _clue(f"{title}: what the browser said", _read(folder / "browser.log"))
 
 
 def _show(run: Run) -> None:
-    _clue(f"{run.action}: how far it got", _read(run.folder / "progress.jsonl"))
-    _clue(f"{run.action}: what the browser said", _read(run.folder / "browser.log"))
-    _clue(f"{run.action}: what the command said", run.outcome.output)
+    _clue(f"{run.title}: how far it got", _read(run.folder / "progress.jsonl"))
+    _clue(f"{run.title}: what the browser said", _read(run.folder / "browser.log"))
+    _clue(f"{run.title}: what the command said", run.outcome.output)
     for picture in sorted(run.folder.glob("*.png")):  # 都很小：整張印，折成幾行的接起來就能解
         code = base64.b64encode(picture.read_bytes()).decode()
-        _clue(f"{run.action}: {picture.name} in base64", code)
+        _clue(f"{run.title}: {picture.name} in base64", code)
 
 
 def _shape(line: str) -> str:
@@ -370,26 +415,25 @@ def _shape(line: str) -> str:
     return re.sub(r"[0-9a-fA-F]{6,}|\d+", "#", line)
 
 
-async def _trace(session: Session, action: str) -> None:
-    """同一件事在追蹤下各做一次：隔離裡被拒絕的呼叫，和沒有隔離時一樣被拒絕的分開印."""
+async def _trace(session: Session, run: Run) -> None:
+    """同一件事在追蹤下各做一次：只有這裡被拒絕的呼叫，和少一層的地方一樣被拒絕的分開印."""
+    action = run.action
+    here, elsewhere, only_here, there = _COMPARED[run.no_network]
     build = "gcc -O1 -w -o refused_calls refused_calls.c || exit 1"
     script = (
         f"{build}\nexec ./refused_calls {TRACE_SECONDS} refused.txt {_probe(action)}"
         " > browser.log 2>&1"
     )
     refused = {}
-    for where in ("isolated", "bare"):
-        folder = _folder(session, f"{action}-traced-{where}")
+    for where in (here, elsewhere):
+        folder = _folder(session, f"{action}-traced-{where.replace(' ', '-')}", run.files)
         shutil.copyfile(HERE / "refused_calls.c", folder / "refused_calls.c")
-        if where == "bare":
-            said = await _bare(folder, script)
-        else:
-            said = (await _isolated(session, folder, script)).output
+        said = await _at(session, where, folder, script)
         refused[where] = _read(folder / "refused.txt").splitlines()
         reached = list(_steps(folder))
         ending = _read(folder / "browser.log").splitlines()[-10:]
         _clue(f"{action}, traced, {where}", "\n".join([f"steps: {reached}", said, *ending]))
-    usual = {_shape(line) for line in refused["bare"]}
-    only = [line for line in refused["isolated"] if _shape(line) not in usual]
-    _clue(f"{action}: refused only in isolation", "\n".join(only))
-    _clue(f"{action}: refused without isolation too", "\n".join(refused["bare"]))
+    usual = {_shape(line) for line in refused[elsewhere]}
+    only = [line for line in refused[here] if _shape(line) not in usual]
+    _clue(f"{action}: refused only {only_here}", "\n".join(only))
+    _clue(f"{action}: refused {there} too", "\n".join(refused[elsewhere]))

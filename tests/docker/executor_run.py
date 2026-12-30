@@ -104,6 +104,7 @@ async def run_project(
     timeout: float = COMMAND_SECONDS,
     max_seconds: int | None = None,
     path: str = AGENT_PATH,
+    no_network: bool = False,
 ) -> Outcome:
     """專用空間的專案指令（ADR-0332）：專案的 profile、來源標成 dedicated（只用執行器）."""
 
@@ -115,7 +116,10 @@ async def run_project(
         )
 
     source = ProfileSource(build, None, dedicated=True)
-    return await _run(session, source, argv, timeout=timeout, max_seconds=max_seconds, path=path)
+    return await _run(
+        session, source, argv, timeout=timeout, max_seconds=max_seconds, path=path,
+        no_network=no_network,
+    )
 
 
 async def _run(
@@ -126,10 +130,12 @@ async def _run(
     timeout: float = COMMAND_SECONDS,
     max_seconds: int | None = None,
     path: str = AGENT_PATH,
+    no_network: bool = False,
 ) -> Outcome:
     acquired = await session.broker.acquire(session.grant, source)
     request = ExecRequest(
-        argv=argv, env={"PATH": path}, profile=acquired.profile, max_seconds=max_seconds
+        argv=argv, env={"PATH": path}, profile=acquired.profile, max_seconds=max_seconds,
+        no_network=no_network,
     )
     plan = acquired.runner.plan(request)
     started = time.monotonic()

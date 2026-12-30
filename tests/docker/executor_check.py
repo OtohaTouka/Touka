@@ -17,7 +17,8 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 技能帶的檔（ADR-0389）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了。這裡
 直接交給執行器，不經核准，所以不證明「跑腳本不用人按」。
 
-無畫面的瀏覽器在隔離裡開不開得起來，在 ``browser_check.py``。
+無畫面的瀏覽器在隔離裡開不開得起來，在 ``browser_check.py``；「完全沒有網路」時一樣開得起來、什麼都
+送不出去、不留下行程，在 ``no_network_check.py``（ADR-0394）。
 
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
 需要從主機控制 Docker 的項目（執行器重啟後 boot_id 換掉、升級順序、OOM）不在這裡，交 U2j 手動做。
@@ -64,6 +65,7 @@ from tests.docker.executor_run import (
     run_agent,
     run_project,
 )
+from tests.docker.no_network_check import check_no_network
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -699,6 +701,7 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_skill_folder(session),
         *(partial(check_drawing, session, name) for name in DRAWING_PROJECTS),
         lambda: check_browser(session),
+        lambda: check_no_network(session),
     ]
     results = []
     for check in checks:
