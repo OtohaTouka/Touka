@@ -832,7 +832,7 @@ class SkillService:
     async def install_skill_from_catalog(self, catalog_id: str) -> str:
         """從策展目錄安裝真技能：逐檔釘 commit 從 raw.githubusercontent.com 抓取（ADR-0074）。
 
-        安全：只接受 catalog 內已審 id（使用者不自填 URL）；釘 40-hex commit（不可變）；
+        安全：只接受 catalog 內維護者核准的 id（使用者不自填 URL）；釘 40-hex commit（不可變）；
         授權在名單上；runtime 只 raw（零 api.github.com）；no-redirect + 單檔/總量上限 +
         逐檔路徑穿越；驗證通過才以 .bak 原子上線；finally 清臨時（回滾）。
         """
