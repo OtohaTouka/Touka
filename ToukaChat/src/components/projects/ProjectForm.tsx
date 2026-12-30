@@ -8,11 +8,13 @@ import type { ErrorCode } from '@/lib/error_codes';
 import { projectDownloadFailureText } from '@/lib/project_download';
 import type { LocalHelperFolders } from '@/hooks/settings/useLocalHelperFolders';
 import { useLocalWorkspace } from '@/hooks/settings/useLocalWorkspace';
-import { useProjects, type Project, type ProjectSaveResult, type ProjectToSave } from '@/hooks/useProjects';
+import { useProjects, type Project, type ProjectSaveResult, type ProjectSpace, type ProjectToSave } from '@/hooks/useProjects';
+import { suggestFolder } from '@/lib/new_folder';
 import {
     MAX_PROJECT_FOLDERS, placeDraft, placeMissing, placeNotices, placeToSend, withFolder, type PlaceEdit, type PlaceRead,
 } from '@/lib/project_place';
 import { openFolders } from './computer_folders';
+import { FolderWayChoice, NewFolderName, type FolderWay } from './NewFolderField';
 import { ProjectComputerField, ProjectPlaceChoice } from './ProjectPlaceField';
 
 export type ProjectFormValues = Omit<ProjectToSave, 'id'>;
@@ -42,7 +44,8 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
     onDownload: (project: Project) => void;
     /** 現在選的是不是「我的電腦上」：是的時候才問小幫手。 */
     onComputer: (chosen: boolean) => void;
-    onSave: (values: ProjectFormValues) => Promise<ProjectSaveResult>;
+    /** `folder`：要新建的資料夾名稱；沒有就是登記現成的。 */
+    onSave: (values: ProjectFormValues, folder?: string) => Promise<ProjectSaveResult>;
     /** 手上的專案清單舊了，重抓好才繼續。 */
     onStale: () => Promise<void>;
     onCancel: () => void;
@@ -52,7 +55,9 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
     const rootRef = useRef<HTMLInputElement>(null);
     const folderRef = useRef<HTMLInputElement>(null);
     const { fetchProjectSpace, fetchProjectPlace } = useProjects();
-    const [space, setSpace] = useState<string | null>(null);
+    const newFolderRef = useRef<HTMLInputElement>(null);
+    const [here, setHere] = useState<ProjectSpace | null>(null);
+    const space = here?.space ?? null;
     const [found, setFound] = useState<PlaceRead | null>(null);
     const [edit, setEdit] = useState<PlaceEdit>({});
     const [missing, setMissing] = useState<ReturnType<typeof placeMissing>>(null);
@@ -72,6 +77,12 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
         why: refused && projectDownloadFailureText(t, { code: refused.code as ErrorCode, reason: refused.reason ?? undefined }),
         root: place?.touka_root,
     };
+    const onTouka = known && draft.ask !== 'nothing' && draft.to === 'touka';
+    // 建一個新資料夾（ADR-0395）：只有新增時；能建就預設建，打過路徑的不把字收掉
+    const newFolder = !project && onTouka ? here?.newFolder : null;
+    const [way, setWay] = useState<FolderWay>('make');
+    const [typedFolder, setTypedFolder] = useState<string>();
+    const folder = newFolder?.available && way === 'make' ? typedFolder ?? suggestFolder(form.name) : undefined;
     const onPc = known && draft.ask !== 'nothing' && draft.to === 'computer';
     useEffect(() => { onComputer(onPc); return () => onComputer(false); }, [onPc, onComputer]);
     const change = (next: PlaceEdit) => {
@@ -104,20 +115,20 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
 
     useEffect(() => {
         let shown = true;
-        fetchProjectSpace().then(found => { if (shown) setSpace(found); });
+        fetchProjectSpace().then(found => { if (shown) setHere(found); });
         return () => { shown = false; };
     }, [fetchProjectSpace]);
 
     const save = async () => {
-        const lacking = placeMissing(form.name, draft);
+        const lacking = placeMissing(form.name, draft, folder);
         setMissing(lacking);
         if (lacking) {
-            ({ name: nameRef, root: rootRef, folders: folderRef })[lacking].current?.focus();
+            ({ name: nameRef, root: rootRef, folder: newFolderRef, folders: folderRef })[lacking].current?.focus();
             return;
         }
         setIsSaving(true);
         try {
-            const result = await onSave({ ...form, ...placeToSend(found, draft) });
+            const result = await onSave({ ...form, ...placeToSend(found, draft) }, folder?.trim());
             if (!isOutdated(result)) return;
             await readPlace();
         } finally {
@@ -134,6 +145,9 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
                 {t(project ? 'projects.projects_view.edit_form_title' : 'projects.projects_view.create_form_title')}
             </h3>
             {known && draft.ask === 'both' && <ProjectPlaceChoice draft={draft} onChange={change} />}
+            {newFolder?.available && (
+                <FolderWayChoice way={way} onChange={next => { setMissing(null); setWay(next); }} legendClass={LABEL_CLASS} />
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                 <div className="space-y-2">
                     <label htmlFor="project-name" className={LABEL_CLASS}>{t('projects.projects_view.field_name_label')}</label>
@@ -147,7 +161,18 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
                     />
                     {lacks('name') && <p role="alert" className="text-sm text-destructive">{lacks('name')}</p>}
                 </div>
-                {known && draft.ask !== 'nothing' && draft.to === 'touka' && <div className="space-y-2 min-w-0">
+                {folder !== undefined && (
+                    <NewFolderName
+                        value={folder}
+                        onChange={next => { setMissing(null); setTypedFolder(next); }}
+                        space={space}
+                        missing={lacks('folder')}
+                        focusRef={newFolderRef}
+                        labelClass={LABEL_CLASS}
+                        fieldClass={FIELD_CLASS}
+                    />
+                )}
+                {onTouka && folder === undefined && <div className="space-y-2 min-w-0">
                     <label htmlFor="project-root" className={LABEL_CLASS}>{t('projects.projects_view.field_root_path_label')}</label>
                     <input
                         id="project-root"
@@ -158,11 +183,12 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
                             ? t('projects.projects_view.field_root_path_example', { path: `${space}/MyApp` })
                             : t('projects.projects_view.field_root_path_placeholder')}
                         value={draft.root}
-                        onChange={e => change({ root: e.target.value })}
+                        onChange={e => { setWay('existing'); change({ root: e.target.value }); }}
                     />
                     {lacks('root') && <p role="alert" className="text-sm text-destructive">{lacks('root')}</p>}
                     <div id="project-root-help" className="space-y-2 text-xs leading-relaxed break-words">
                         {draft.lost && <p className="text-foreground">{t('projects.place.lost')}</p>}
+                        {newFolder?.reason && <p className="text-foreground">{t(`projects.new_folder.reasons.${newFolder.reason}`)}</p>}
                         {space && (
                             <p className="text-muted-foreground">
                                 {t('projects.projects_view.project_space_hint', { space })}

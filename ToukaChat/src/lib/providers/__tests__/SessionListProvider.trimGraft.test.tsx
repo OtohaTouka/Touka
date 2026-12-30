@@ -132,6 +132,25 @@ describe('剪裁之後的保存（ADR-0302）', () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it('頁面讀過提示之後，心跳才開技能（還沒寫回覆）：下一句照樣存好', async () => {
+    const { result } = await mount(session(tree(fixture.before)), 'r2');
+    serve({ ...session(tree(fixture.before)), active_skills: ['draw'] }, failed(), saved('r4'));
+    await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'saved', revision: 'r4' }); });
+    expect(posts()[1]).toMatchObject({ revision: 'r3', active_skills: ['draw'] });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it('心跳還開了技能、連上 MCP 伺服器：下一句照樣存好，兩樣都留著', async () => {
+    const { result } = await mount(session(tree(fixture.before)), 'r2');
+    const opened = { active_skills: ['draw'], active_mcp_servers: ['notes'] };
+    serve({ ...beaten(), ...opened }, failed(), saved('r4'));
+    await act(async () => { expect(await result.current.updateSession('s1', appendNext)).toMatchObject({ status: 'saved', revision: 'r4' }); });
+    expect(patched(beaten().messages, posts()[1]).messages.messages.u8.parentId).toBe('h9');
+    expect(result.current.getSession('s1')).toMatchObject(opened);
+    expect(posts()[1]).toMatchObject(opened);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
   // 剛開的頁面：清單給的對話沒有版本，第一次存之前才核對
   async function mountListed(listed: Session) {
     vi.clearAllMocks();

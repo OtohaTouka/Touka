@@ -15,6 +15,7 @@ import importlib
 import json
 import logging
 import os
+import socket
 import sys
 import threading
 from pathlib import Path
@@ -28,6 +29,7 @@ from lib.sandbox_env import enable_smoke_sandbox  # noqa: E402
 HOST = "127.0.0.1"
 # 每個頁面載入都會換一次 refresh token，預設上限（15 分鐘 30 次）不夠跑完整套；只放寬這個沙盒。
 AUTH_RATE_LIMIT_MAX_FOR_E2E = "1000"
+EXECUTOR_READY_FLAG = "executor-ready.flag"  # 由 ``e2e-real/lib/control.ts`` 放
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--api-port", type=int, required=True)
@@ -47,6 +49,8 @@ sandbox_root = Path(enable_smoke_sandbox("e2e_real", root=args.sandbox_root, res
 # 專用空間（ADR-0332）：放在這裡的專案才走得到審查員的新標準；沒有執行器，指令照樣跑不了
 projects_dir = sandbox_root.resolve() / "workspace" / "touka-projects"
 projects_dir.mkdir(parents=True, exist_ok=True)
+# 排程服務的埠由系統給：不佔那五個固定的埠，重開時可以換（ADR-0295 決定 20）
+heartbeat_socket = socket.create_server((HOST, 0))
 os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產品之前
     {
         # 沙盒預設關掉模型探索；假模型要靠它進選單，連線又只有本機假模型（ADR-0295）
@@ -56,8 +60,10 @@ os.environ.update(  # noqa: ENV_SSOT_VIOLATION - 沙盒建好之後、載入產�
         # 後端只信任開在網頁埠的本機網頁（ADR-0337）；localhost 與 127.0.0.1 兩種名字都要能用
         "CHAT_PORT": str(urlsplit(args.web_origin).port),
         "AUTH_RATE_LIMIT_MAX": AUTH_RATE_LIMIT_MAX_FOR_E2E,
-        # 排程服務沒有跑，測試自己帶這個權杖打喚醒端點
+        # 排程服務和 Touka 共用這個權杖；要馬上叫醒靈魂時，測試自己帶它打喚醒端點
         "HEARTBEAT_TOKEN": args.heartbeat_token,
+        "HEARTBEAT_EXTERNAL_URL": f"http://{HOST}:{heartbeat_socket.getsockname()[1]}",
+        "API_BASE_URL": f"http://{HOST}:{args.api_port}",
         "TOUKA_PROJECTS_DIR": str(projects_dir),
     }
 )
@@ -95,6 +101,7 @@ sys.stdout.write(f"SANDBOX_ROOT={sandbox_root}\n")
 sys.stdout.flush()
 
 sys.path[:0] = [str(REPO_ROOT / "ToukaProxy"), str(REPO_ROOT / "ToukaMemory" / "src")]
+sys.path.append(str(REPO_ROOT))
 
 import fake_mcp_server  # noqa: E402
 import proactor_close_fix  # noqa: E402
@@ -102,6 +109,8 @@ import uvicorn  # noqa: E402
 from src.config import get_app_data_dir, get_config_dir  # noqa: E402
 from src.main import app  # noqa: E402
 from src.services.approval_stats import approval_stats  # noqa: E402
+from src.services.isolation import project_binding  # noqa: E402
+from src.services.isolation.status import isolation_monitor  # noqa: E402
 
 for resolved in (Path(get_app_data_dir()), get_config_dir()):
     if not resolved.resolve().is_relative_to(sandbox_root):
@@ -115,6 +124,25 @@ importlib.import_module("src.services.skill_service").RAW_GITHUB_BASE = f"{fake_
 # 只看不改的指令免審（ADR-0371）只在執行器裡、有人在場時發生，這個沙盒沒有執行器，真的走不到：
 # 先在沙盒的統計檔記一列，統計頁那一段才有東西可看（判斷本身由 pytest 與 Linux 整合測試驗）
 approval_stats.record_auto_allow("execute_command", "readonly_command", skip=False)
+
+
+# 這個沙盒沒有執行器，建新的專案資料夾要它（ADR-0395）：測試放了旗標檔才把「執行器準備好了」與
+# 「清掉舊 HOME」當成功，平常照舊失敗。指令能不能跑不看這兩個，照樣跑不了；它們自己由單元測試與
+# 容器檢查驗。
+executor_flag = sandbox_root / EXECUTOR_READY_FLAG
+real_issue = isolation_monitor.dedicated_executor_issue
+real_wipe = project_binding.wipe_project_home
+
+
+async def _wipe_or_pretend(name: str, project: Path) -> None:
+    if not executor_flag.exists():
+        await real_wipe(name, project)
+
+
+isolation_monitor.dedicated_executor_issue = lambda: (
+    None if executor_flag.exists() else real_issue()
+)
+project_binding.wipe_project_home = _wipe_or_pretend
 
 
 # uvicorn 預設閒置 5 秒就關連線；測試兩次請求剛好隔 5 秒時，會拿正在關的連線送出
@@ -141,6 +169,17 @@ log_to_stderr = logging.StreamHandler(sys.stderr)
 log_to_stderr.setLevel(logging.WARNING)
 log_to_stderr.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
 logging.getLogger().addHandler(log_to_stderr)
+
+# 真的排程服務，設定檔在沙盒裡。紀錄的去處設好才匯入：它匯入時會設定自己的記錄檔（在 repo 裡），
+# 已經有去處就不會。建立靈魂時 Touka 會先問它，所以要比 Touka 早起來
+heartbeat = importlib.import_module("ToukaHeartbeat.awaken")
+if not heartbeat.CONFIG_FILE.resolve().is_relative_to(sandbox_root):
+    sys.exit(f"Refusing to serve: {heartbeat.CONFIG_FILE} is outside the sandbox {sandbox_root}")
+fake_mcp_server.run_in_background(
+    uvicorn.Server(uvicorn.Config(heartbeat.app, access_log=False, log_level="warning")),
+    "Heartbeat",
+    [heartbeat_socket],
+)
 
 uvicorn_server = uvicorn.Server(
     uvicorn.Config(

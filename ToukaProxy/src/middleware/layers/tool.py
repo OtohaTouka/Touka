@@ -728,8 +728,12 @@ class ToolLayer(ProxyLayer):
     def _inject_execution_environment(
         self, request: Any, ctx: Any, offered: frozenset[str]
     ) -> None:
-        """把 <execution_environment> 注入 system（ADR-0388）；這台的執行器能用才說。"""
-        if command_place(ctx, offered) == "executor":
+        """把 <execution_environment> 注入 system（ADR-0388）；這台的執行器能用才說。
+
+        心跳在專用空間的專案裡，每一條指令都會被拒絕：不教它用指令裝東西（ADR-0393）。
+        """
+        place = files_place if ctx.get("heartbeat_run") else command_place
+        if place(ctx, offered) == "executor":
             self._inject_system_block(request, build_execution_environment())
 
     async def _inject_skill_files(self, request: Any, ctx: Any, offered: AdvertisedTools) -> None:
@@ -743,7 +747,7 @@ class ToolLayer(ProxyLayer):
             files_place(ctx, offered.native), active, frozenset(server for server, _ in offered.mcp)
         )
         ids = [sid for sid in active if sid not in RESERVED_SYSTEM_SKILL_IDS]
-        if ids and (block := await files_block(ids, turn.place)):
+        if ids and (block := await files_block(ids, turn)):
             self._inject_system_block(request, block)
 
     def _inject_harness_context(

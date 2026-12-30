@@ -1,10 +1,11 @@
 """對話忙的時候來的執行先排著，這一輪收尾之後才輪到（忙時延後，ADR-0393）.
 
 只有登記與「有事件就看一下」：沒有計時器、輪詢或迴圈（守衛 ``test_after_turn_security``）。
-每一種「忙」結束時呼叫 ``turn_ended``，少一種就會一直等下去。忙不忙的判斷在 ``main`` 啟動時
-綁進來，這裡不匯入串流緩衝、dispatcher 或前情維護（會循環匯入）。
+每一種「忙」結束時呼叫 ``turn_ended``，少一種就會一直等下去；靈魂正在重置或刪除時先留著，
+標記放開時再看。忙不忙的判斷在 ``main`` 啟動時綁進來，這裡不匯入串流緩衝、dispatcher 或前情維護
+（會循環匯入）。
 
-只在記憶體：Touka 重開時在等的就沒了。除了 ``turn_ended`` 都只在事件迴圈上呼叫，不需要鎖。
+只在記憶體：Touka 重開時在等的就沒了。除了「結束了」和「標記放開」都只在事件迴圈上呼叫，不需要鎖。
 """
 
 from __future__ import annotations
@@ -59,6 +60,11 @@ class Waiting:
     prompt: str = ""  # 喚醒請求沒有排程編號：提示一樣的當成同一個排程
 
 
+def _outdated(item: Waiting) -> bool:
+    """排進來之後靈魂被重置或刪除叫停過；只有標記的不算，可能還沒動手就擋下."""
+    return destructive_ops.generation(item.soul) not in (None, item.since)
+
+
 class AfterTurn:
     """每段對話在等的執行，和誰佔著哪段對話."""
 
@@ -71,10 +77,18 @@ class AfterTurn:
     def bind(self, busy: Callable[[AgentIdentity, str], bool] | None) -> None:
         """綁上忙不忙的判斷；沒綁（啟動前、開始關機）就不開跑."""
         self._busy = busy
+        destructive_ops.when_released(self._look_again)
+
+    def _drop_outdated(self, session_id: str) -> None:
+        """重置前排的不等那一輪結束就丟：不占位子、不算太忙，當掉後也不列成「上次沒做完的事」."""
+        for one in [one for one in self._waiting.get(session_id, ()) if _outdated(one)]:
+            self._take(one)
+            self._drop(one, None)
 
     def defer(self, item: Waiting) -> bool:
         """排進去；定時與手動的，同一個提示只留最新一筆，太多時這一筆不排、回 ``False``."""
         self._loop = asyncio.get_running_loop()
+        self._drop_outdated(item.session_id)
         line = self._waiting.get(item.session_id, [])
         same = [
             one for one in line
@@ -100,13 +114,22 @@ class AfterTurn:
             with contextlib.suppress(RuntimeError):  # 事件迴圈已經關了
                 self._loop.call_soon_threadsafe(self._look, session_id, context=Context())
 
+    def _look_again(self) -> None:
+        """有一個重置、清除或刪除放開了標記（任何執行緒）：被它擋著的再看一次."""
+        for session_id in list(self._waiting):
+            self.turn_ended(session_id)
+
     def _look(self, session_id: str) -> None:
         """不忙就讓最早的一筆開跑；看忙與佔住之間沒有 ``await``."""
+        self._drop_outdated(session_id)
         for item in sorted(self._waiting.get(session_id, ()), key=lambda one: one.asked_at):
             if self._busy is None or self._busy(item.soul, session_id):
                 return
+            now = destructive_ops.generation(item.soul)
+            if now is None:  # 正在重置、清除或刪除，還不知道會不會叫停：留著，放開標記時再看
+                continue
             self._take(item)
-            if destructive_ops.disturbed(item.soul, item.since):
+            if now != item.since:
                 self._drop(item, None)
             elif (
                 item.kind == "schedule"
@@ -147,12 +170,9 @@ class AfterTurn:
         return session_id in self._waiting
 
     def counts(self) -> int:
-        """幾筆在等或正要開跑；靈魂被重置或刪除的順便丟掉."""
-        for item in [one for line in self._waiting.values() for one in line]:
-            if destructive_ops.disturbed(item.soul, item.since):
-                self._take(item)
-                self._drop(item, None)
-        return sum(map(len, self._waiting.values())) + len(self._claims)
+        """幾筆在等或正要開跑；只看不動，靈魂已經被重置或刪除的不算."""
+        waiting = sum(not _outdated(one) for line in self._waiting.values() for one in line)
+        return waiting + len(self._claims)
 
     def claim(self, session_id: str) -> Claim:
         """佔住這段對話；呼叫端剛看過不忙，中間沒有 ``await``."""

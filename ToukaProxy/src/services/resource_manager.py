@@ -76,6 +76,7 @@ from memory_server.utils.zone_paths import (
     ensure_anchor,
     is_zone_segment,
     set_roots_provider,
+    space_closed_to,
     zone_display,
     zone_of,
 )
@@ -93,6 +94,7 @@ from src.utils.git_objects import (
     GIT_INVALID,
     GIT_LINK,
     GIT_MISSING,
+    GIT_OTHER_PROJECTS,
     GIT_TOO_LARGE,
     GIT_ZONE,
     GitReadError,
@@ -232,6 +234,8 @@ def _git_root(root: Path | str, method: str) -> GitRoot:
     start = checked.markers.start(checked)
     if start is not None and start.kind == "zone":
         raise ZonePathRequiredError(zone_display(start.anchor, start.parts), method)
+    if checked.markers.space.project_of(checked) == ():
+        raise GitReadError(GIT_OTHER_PROJECTS)  # 根就是專用空間：裡面都是別的專案（ADR-0332）
     checked.states = {(): start}
     return checked
 
@@ -247,6 +251,8 @@ def _zone_checked(root: GitRoot, parts: tuple[str, ...]) -> None:
             info = lstat_no_follow(path)  # 上層是連結丟 LinkRefusedError
             if info is None or not stat.S_ISDIR(info.st_mode):
                 return  # 不存在或不是資料夾：開檔時照常回不存在或拒絕
+            if root.markers.space.is_at(str(path), info):
+                raise GitReadError(GIT_OTHER_PROJECTS)
             parent = root.states[parts[: n - 1]]
             root.states[parts[:n]] = root.markers.child(parent, str(path), parts[n - 1], info)
         found = root.states[parts[:n]]
@@ -1422,6 +1428,12 @@ class ResourceManager:
         """建立目錄."""
         Path(_plain(path, "make_dir")).mkdir(parents=parents, exist_ok=exist_ok)
 
+    @permission_repair(retry=True)
+    def can_write_dir(self, path: Path | str) -> bool:
+        """是資料夾，而且列得出、寫得進、進得去；只看、不寫."""
+        text = _plain(path, "can_write_dir")
+        return Path(text).is_dir() and os.access(text, os.R_OK | os.W_OK | os.X_OK)
+
     @permission_repair_exempt(
         category="swap_semantics", reason="刪暫存與快照：權限錯誤要原樣往上丟"
     )
@@ -1465,6 +1477,15 @@ class ResourceManager:
         _refuse_pruned(report, "remove_dir")
         shutil.rmtree(p, onexc=partial(_unlock_and_retry, p, set()) if unlock else None)
 
+    @permission_repair(retry=False)
+    def remove_empty_dir(self, path: Path | str) -> None:
+        """只刪空的資料夾；裡面有東西就丟 ``OSError``，不遞迴."""
+        p = Path(_plain_tree(path, "remove_empty_dir"))
+        if self.is_protected_path(p):
+            msg = "Soul Protection Error: Cannot delete a protected directory."
+            raise PermissionError(msg)
+        p.rmdir()
+
     # --- Archive (skill 打包/解壓) ---
 
     @permission_repair(retry=True)
@@ -1505,12 +1526,12 @@ class ResourceManager:
 
         根解析一次（人做的連結照舊跟隨），之後不跟隨也不列出 symlink 與 junction，代理人資料夾
         剪掉（R4）。種類只有 ``dir``／``file``；``hidden`` 為真的名稱任何深度都不列（資料夾
-        不進入）；段落數到 ``list_depth`` 的資料夾只列出、不進入。路徑不是資料夾時回空清單。
+        不進入）；段落數到 ``list_depth`` 的資料夾只列出、不進入。不是資料夾或就是專用空間時回空的。
         ``max_entries``：最多走訪幾項，每個資料夾也最多讀這麼多個名稱；沒走完時 ``report.truncated``
-        為真，讀不到的記在 ``report.errors``。
+        為真，讀不到的記在 ``report.errors``。專用空間的種類是 ``projects``，不進入（ADR-0332）。
         """
         text = _plain(path, "tree_entries")
-        if not Path(text).is_dir():
+        if not Path(text).is_dir() or space_closed_to(text, text, current_roots()):
             return []
         report = report or WalkReport()
         walk = _walk_plain(
@@ -1524,7 +1545,7 @@ class ResourceManager:
                 if entry.kind in {"dir", "file"} and not hidden(entry.parts[-1])
             ]
             report.truncated |= next(walk, None) is not None
-        return rows
+        return rows + [(tuple(rel.split("/")), "projects", 0) for rel in report.projects]
 
     @permission_repair(retry=True)
     def read_git_index(self, root: Path | str, max_bytes: int) -> tuple[str, bytes]:
@@ -1765,6 +1786,8 @@ class ResourceManager:
         if not all(is_safe_part(part) for part in (*folder, name)):  # 有一段能跳出專案根
             return rules_file.RULES_FILE_NOT_FILE, b""
         path = Path(_plain(Path(root, *folder, name), "read_project_rules_file"))
+        if space_closed_to(path, root, current_roots()):  # 專用空間裡別的專案的（ADR-0332）
+            return rules_file.RULES_FILE_NOT_FILE, b""
         kind = kind_no_follow(path)
         if kind != "file":
             status = rules_file.RULES_FILE_MISSING
@@ -2189,7 +2212,7 @@ def _state_setting_or_default() -> str:
 
 def _zone_roots() -> ZoneRoots:
     """目前的 data 根與 sandbox state 根：判斷代理人資料夾的唯一來源（ADR-0293 R14）。"""
-    return ZoneRoots(get_app_data_dir(), _state_setting_or_default())
+    return ZoneRoots(get_app_data_dir(), _state_setting_or_default(), settings.TOUKA_PROJECTS_DIR)
 
 
 set_roots_provider(_zone_roots)

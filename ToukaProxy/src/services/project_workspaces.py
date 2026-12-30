@@ -26,7 +26,10 @@ from src.services.local_folder_access import open_folders, pairing_of
 from src.services.local_folder_recheck import taken_from_project
 from src.services.local_folder_souls import folder_key
 from src.services.project_place import folders_of
-from src.utils import async_db, project_folders_db
+from src.utils import async_db, away_permits_db, project_folders_db
+from src.utils.review_grants_db import FOLDER_CHANGED, revoke_project
+from src.utils.sent_messages_db import scope_for_write
+from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -35,6 +38,7 @@ if TYPE_CHECKING:
 
     from src.models.identity import AgentIdentity
     from src.models.project_local_folders import ProjectPlaceWish
+    from src.models.projects import ProjectModel
     from src.services.local_folder_recheck import Taken
 
     Said = Callable[[Mapping[str, Any], str | None], dict[str, Any]]
@@ -322,6 +326,62 @@ async def write_listing(db: aiosqlite.Connection, project_id: str, change: Chang
         await project_folders_db.forget(db, project_id)
     elif change.listing is not None:
         await project_folders_db.write(db, project_id, change.listing, change.touka_root)
+
+
+async def write_project(
+    project: ProjectModel,
+    identity: AgentIdentity,
+    seen: str | None = ANY_SEEN,
+) -> None:
+    """``seen``：檢查時看到的樣子；等驗證、清 HOME 的時候被刪掉或改過就不寫."""
+    try:
+        async with async_db.get_async_db() as db:
+            updated_at = project.updatedAt or int(get_current_epoch() * 1000)
+
+            # ADR-0107: attribute new projects to the creating human (JWT sub == agent_id
+            # for humans). On update, owner_user_id is preserved (not in the UPDATE set).
+            owner_user_id = identity.agent_id if identity.is_human else None
+            # 換了資料夾就換專案世代，同一個交易裡讀和寫：先前對這個專案說的話不再算
+            await db.execute("BEGIN IMMEDIATE")
+            change = await settle(
+                db, project.id, project.root_path, project.place, identity, seen
+            )
+            scope_token, scope_root = await scope_for_write(
+                db, project.id, change.root, renew=change.kind.new_scope
+            )
+            await db.execute(
+                """
+                INSERT INTO projects (id, name, root_path, description, owner_user_id, updatedAt,
+                    scope_token, scope_root)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    root_path=excluded.root_path,
+                    description=excluded.description,
+                    updatedAt=excluded.updatedAt,
+                    scope_token=excluded.scope_token,
+                    scope_root=excluded.scope_root
+            """,
+                (
+                    project.id,
+                    project.name,
+                    change.root,
+                    project.description,
+                    owner_user_id,
+                    updated_at,
+                    scope_token,
+                    scope_root,
+                ),
+            )
+            await write_listing(db, project.id, change)
+            await revoke_project(db, project.id, FOLDER_CHANGED, keep_scope=scope_token)
+            await away_permits_db.end_if_moved(db, project.id, scope_token)  # 離開許可（ADR-0374）
+            await db.commit()
+    except ToukaException:
+        raise
+    except Exception as e:
+        logger.exception("Failed to save project %s", project.id)
+        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
 
 
 def view_of(now: Now, person: str | None) -> ProjectPlaceView:

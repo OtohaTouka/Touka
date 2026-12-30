@@ -6,6 +6,7 @@
 - 修訂：[ADR-0246](0246-model-layer-stage-2b-2c.md) 決定 3 與決策表、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（「有隔離不放寬任何規則」的例外）、[ADR-0089](0089-read-only-tool-auto-allow.md)（回歸鎖不變，只加註記）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（Auto 的說法）、[ADR-0355](0355-approval-card-stats.md)（統計多一種列）
 - 2026-12-23 由 [ADR-0375](0375-dynamic-shell-to-reviewer.md) 修訂（第二批 C2）：規則 0 照舊讓動態 shell 不算只看不改；其中看得懂的改交審查員，不再一律只有人能核准（見文末）
 - 2026-12-25 由 [ADR-0379](0379-yolo-chains-same-as-one-by-one.md) 修訂（第二批 C5）：決定 3 移到之後的 PR 的「YOLO 的一般串接」做好了，只有和一句一句分開下一樣的才直接跑（見文末）
+- 2026-12-30 由 [ADR-0394](0394-read-skill-files-without-approval.md) 修訂：決定 2 的「路徑」多收這段對話開著的技能的資料夾（見文末）
 - 影響範圍：ToukaProxy 新 `utils/shell_parse.py`（從 `hard_floor` 搬來的拆句器）、新 `utils/readonly_command.py`；`utils/presence.py`（`relaxable_turn`、`RELAXABLE_TURN`）、`services/parent_turn.py`（`on_web_stream`，和 C4 共用）、`models/safety.py`（`attended_executor_relaxation`、`_readonly_command`、`check_statements`）、`utils/hard_floor.py`（`may_match_secret`、`classify_shell_paths`；底線找指令開頭時多跳過保留字與 `exec -a`、`env -a` 的值，兩種都排在原本要試的之後，所以只會多擋）、`services/permission_service.py`（`relaxation`、`RELAXATION_KEYS`）、`tools/terminal.py`、`services/tool_executor.py`、`models/autonomy.py`（`RelaxationsConfig` 加一欄）・`config/autonomy.json.example`（開關）、`utils/review_codes.py`・`approval_stats_rows.py`・`services/approval_stats.py`・`models/approval_stats.py`（統計）、`services/prompt_blocks.py`・`middleware/layers/tool.py`（說明文字）；ToukaChat `ApprovalStats.tsx`・`RelaxationSwitches.tsx`（加一列）・`useSecuritySettings.ts`（存檔只送有改的與關著的開關）・四句說明（決定 10）
 
 ## 背景
@@ -28,7 +29,7 @@
    - **照 POSIX 拆句**（執行器一律是 Linux 的 bash；日後換別的 shell，C1 不得套用）；每一句第一個字正好是 `ls cat head tail wc grep rg find pwd echo stat du which diff file sort uniq cut tr cd` 之一，不含 `git`（ADR-0341：repo 設定可能讓 git 執行程式，看 git 用唯讀的 git 工具）。
    - **參數逐指令列名單，不用排除法**：會執行程式或寫檔的（`rg --pre`、`sort -o`、`find -exec`／`-delete`／`-fprint*`、`file -C` 等）、跟著連結走出專案的（`-L`、`grep -R`）、會啟動別的程式的（`diff -l`）、永遠不結束的（`tail -f`）、會卡住的（`grep -d`）都不在名單裡。帶值旗標的值預設要過路徑檢查，只有樣式與格式不用；長旗標的值只收 `--x=值`（`--color` 這種可有可無的值，後面的字其實是檔案）；黏在短旗標後面、以 `=` 開頭的值一律不算（`rg -f=/etc/passwd`：rg 會拿掉 `=` 再開檔，路徑檢查看到的卻是 `=/etc/passwd`；`cut -d= -f1` 也因此送審，寫成 `cut -d '=' -f 1` 就免審）；用 `-e`／`-f` 給樣式時第一個位置參數照樣過路徑檢查。`echo` 只有 `-n`、`-e`、`-E`（可合寫）是旗標，其他 `-` 開頭的字 bash 照印，所以 `echo "---"` 這種分隔線免審。`find` 只收名單上的述詞，起點寫在述詞之前。清單裡寫什麼檔就讀什麼檔的（`wc --files0-from`）、搜得到隱藏檔的（`rg --hidden`、`--no-ignore`）、遞迴比對時跟著連結走的（`diff -r`）也不收；`tail +1f` 是 `tail -n +1 -f` 的舊寫法，`head`、`tail` 的位置參數以 `+` 開頭一律不算。
    - **萬用字元**：只有 `ls cat head wc grep du stat echo` 可以有沒加引號的 `*`、`?`；展開後不能以 `-` 開頭（第一個字元是普通字元，或前面有 `--`），檔名就夾帶不了旗標。沒加引號的 `[` 一律不算；以 `.` 開頭又帶萬用字元的一段不收（`.*` 可能展開成 `..`）。旗標帶萬用字元的只收 `--include=*.py`（`rg` 的 `--glob=`、`--iglob=` 一樣）這一種：bash 只會把它展開成 `--include=` 開頭、`.py` 結尾的檔名，還是同一個旗標；`-g *.py`、`--exclude-from=*` 這些照舊不收。`echo` 的字帶萬用字元時也過路徑檢查（`echo /etc/*` 會列出那裡的檔名）。
-   - **路徑**：不以 `/` 開頭、沒有 `..` 這一段、沒有磁碟代號；`cd` 只收一個相對路徑。
+   - **路徑**：不以 `/` 開頭、沒有 `..` 這一段、沒有磁碟代號；`cd` 只收一個相對路徑。（2026-12-30 起，這段對話開著的技能的資料夾底下也算，[ADR-0394](0394-read-skill-files-without-approval.md)。）
    - **再看一次底線**：底線 F1～F7 看的是原文，看不到引號接起來的檔名（`cat .e"nv"`）、黏在短旗標上的值（`grep -f.env x`）與 `cd` 之後的相對路徑（`cd ToukaHeartbeat && cat config.json`）。這裡把去掉引號、接上 `cd` 過的資料夾、拆開旗標值之後的字再給底線看一次，命中就不算只看不改、照舊送審。`cd` 不一定成功，每一種組合都看；超過 3 個 `cd`，或各種組合加起來超過 40,000 字就不算（判斷在事件迴圈裡同步跑，太長會卡住整個伺服器）。這裡不看 F8：程式名單沒有 `git`，原文那次已經看過。
    - **讀內容的程式另外不收這幾種路徑**（`_needs_review`；帶路徑的旗標值也看）：隱藏檔與隱藏資料夾（`.env.local`、`.git/config`、`.npmrc`；`cat .gitignore` 也因此照舊送審）、私鑰與帳密檔名（`id_rsa`、`*.key`，名單和 git 工具同一份）、檔名裡含有這些或 Touka 密碼檔名的備份與改名（`id_rsa.bak`、`old_id_rsa`、`server.key.old`、`users.json.bak`；`id_rsa.pub` 也因此送審；要看上層資料夾才認得的兩個也算：`ToukaHeartbeat/config.json.bak`、`local_bridge/pairing.json.old`）、名稱後面接 `.env` 的（`prod.env`、`prod.env.local`）、主機的 SSH 金鑰（`ssh_host_*`）、放金鑰的資料夾（`diff config.json ToukaHeartbeat`），以及可能展開成這些的萬用字元（`cat users.jso?`、`head -- *`）：最後一段有萬用字元時，副檔名只收 `SOURCE_KINDS` 加 `txt`、`log`、`csv`（`*.py`、`src/*.md`），所以 `cat id_rs?`、`cat certs/server.ke?`、`cat s*`、`cat README*`、`cat *.bak`、`cat *.yaml` 都送審。沒給路徑就當作讀現在的資料夾：`rg`、`grep -r` 預設搜那裡，所以 `cd .git && rg x` 照舊送審，`cd sub && rg x` 免審；讀標準輸入的也照這樣算，不逐程式列（`cd .github && ls | grep x` 因此也送審）。空的一段與 `.` 不算一段，所以 `cat Touka*/./config.json`、`cat Touka*//config.json` 也擋得住。`.env.<任何字>` 列不完，樣式只拿常見的幾個比，是盡力而為。`ls du stat echo find cd pwd` 只列檔名與大小，不看這一項。備份字樣寫在副檔名前面的（`users.bak.json`、`users_backup.json`）、字母直接黏在後面的（`server.keybak`）、前面直接接字母或數字的（`oldusers.json`、`myid_rsa`）認不出來，會免審；公開的範本與檔名像金鑰的原始碼（`docker.env.example`、`tests/test_id_rsa.py`）反而會送審，寧可偏嚴。
    - **挑檔案的旗標**：`rg -g`／`--glob`／`--iglob`、`-t`／`--type` 與 `grep --include` 只收 `SOURCE_KINDS` 裡的程式碼副檔名（`*.py`）與類型（`py`），其他樣式一律送審。類型不收 `java`：rg 的一個類型是一組樣式，java 還包括 `*.properties`（設定檔）；`-g '*.java'` 照收。rg 連比對到的隱藏檔與隱藏資料夾都搜：`-g '*rc'` 讀得到 `.npmrc`，`-t sh`、`-t all` 讀得到 `.bashrc`。
@@ -73,3 +74,11 @@
 - 決定 8：多一個自己的開關 `relaxations.yolo_chains`，預設開。兩個開關各管各的：只關「只看不改的指令直接跑」時，YOLO 裡整條只看不改的串接照新的規則還是會跑，所以以前關掉過它的人，要連新的開關一起關才會和更新前一樣；設定頁的說明已寫明。
 - 決定 10：YOLO 的說法改了，新開關開著、有人在場的網頁那一輪，說明寫哪些串接會直接跑、其他的怎麼拆。
 - 只看不改的名單沒有改，多一個地方用它：新規則裡 `|` 後面能放的程式。
+
+## 2026-12-30 修訂（[ADR-0394](0394-read-skill-files-without-approval.md)）
+
+- 決定 2 的「路徑」：除了專案裡的相對路徑，多收**這段對話開著的技能的資料夾**底下的絕對路徑。哪幾個由伺服器給（告訴過靈魂位置的那幾個），呼叫端帶不進來；沒給就和以前一樣。
+- 那裡比專案嚴：任何一段以點開頭的都不算（不分程式），資料夾本身只給 `ls`、`find`、`du`、`stat`。
+- 程式與參數的名單、六個條件、開關、底線與黑名單都沒有變。Auto 不送審；YOLO 裡整條只看不改的串接照跑，和讀專案的檔相同。Manual 照舊跳卡。
+- 剩餘風險裡「整個資料夾搜尋會讀到點開頭的檔」「連結會跟著走」「專案規則與授權清單管不到」，對技能的資料夾也成立。
+- ADR-0379 的一般串接與看板互審的驗證指令沒有用到這一條。

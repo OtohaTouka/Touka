@@ -33,7 +33,7 @@ export function formerAgentName(session: Session): string | null {
 }
 
 /** 內部頻道與退休頻道不能當家，規則和後端 `can_be_home` 相同（ADR-0306）。 */
-const isChannel = (id: string): boolean =>
+export const isChannel = (id: string): boolean =>
   id.startsWith('touka.') || id.startsWith('sns_') || id === 'pulse_channel_default';
 
 /** 這段對話固定由哪個靈魂回：家和內部頻道後端不准換綁（`can_rebind_session`），其他的回 null。 */

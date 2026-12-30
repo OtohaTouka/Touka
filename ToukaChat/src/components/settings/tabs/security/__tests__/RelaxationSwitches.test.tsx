@@ -12,7 +12,7 @@ import type { AutonomyConfig } from '@/lib/types';
 import en from '@/locales/en/translation.json';
 import zhTW from '@/locales/zh-TW/translation.json';
 
-const KEYS = ['card_waits_for_owner', 'readonly_commands', 'dynamic_shell_review', 'yolo_chains'] as const;
+const KEYS = ['card_waits_for_owner', 'readonly_commands', 'dynamic_shell_review', 'yolo_chains', 'new_project_folder'] as const;
 const ALL_ON = Object.fromEntries(KEYS.map(key => [key, true]));
 const BASE = { quota: { daily_max: 7 }, relaxations: ALL_ON } as unknown as AutonomyConfig;
 
@@ -47,6 +47,11 @@ describe('RelaxationSwitches', () => {
       expect(relaxations.readonly_commands_help).toContain(relaxations.yolo_chains);
       expect(relaxations.yolo_chains_help).toContain(relaxations.readonly_commands);
     }
+  });
+
+  it('the read-only switch says it covers the files of a skill that is on (ADR-0394)', () => {
+    expect(zhTW.settings.relaxations.readonly_commands_help).toContain('讀開著的技能附的檔');
+    expect(en.settings.relaxations.readonly_commands_help).toContain('the files of a skill that is on');
   });
 
   it('the reviewer rules screen says read-only commands skip the rules, and names the switch', () => {

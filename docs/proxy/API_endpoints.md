@@ -38,6 +38,7 @@
 ### 專案管理 (UI Projects) ⭐
 - `GET /ui/projects/list` - 列出所有專案
 - `POST /ui/projects/save` - 建立或同步新專案 (ProjectModel)
+- `POST /ui/projects/new-folder` - 在專用空間建一個新資料夾並登記成自己的專案（只收人類；打開了本人驗證的帳號要當下驗證，ADR-0395）
 - `GET /ui/projects/{project_id}/place` - 專案的資料夾在哪裡、改它時要送回的比對碼（只有專案主人，ADR-0378）
 - `DELETE /ui/projects/{project_id}` - 刪除專案標記
 - `GET /ui/projects/{project_id}/overview` - 取得專案概觀 (審計、參與者、相關對話)
@@ -47,7 +48,7 @@
 - `GET /ui/projects/{project_id}/image?path=&since=` - 給人看的一張圖（回覆與檔案清單，最多 20 MB）；`since` 還是現在的版本回 204
 
 ### 系統設定 (UI Settings) ⭐
-- `GET /ui/settings/workspace` - 獲取主機工作區路徑設定；`project_space` 是登記專用空間的專案時要寫的位置（沒有專用空間時是 null）
+- `GET /ui/settings/workspace` - 獲取主機工作區路徑設定；`project_space` 是登記專用空間的專案時要寫的位置（沒有專用空間時是 null）；`new_folder` 是現在能不能在裡面建新資料夾、不能的原因
 - `POST /ui/settings/workspace` - 更新主機工作區路徑設定
 
 ### 技能、權限與身分管理 (New) ⭐

@@ -5,7 +5,7 @@
 - 決策者：維護者（2026-12-29 選「讓他選」）
 - 相關：[ADR-0286](0286-memory-data-reported-as-stored.md)（同一則內容不同另存成版本，決策不變）、[ADR-0306](0306-home-handover-state.md)（舊家交接完才能刪，決策不變）、[ADR-0382](0382-full-record-of-every-reply.md)（完整紀錄當場刪、刪掉不等於抹掉硬碟，決策不變）、[ADR-0359](0359-subagent-output-and-steps-visible.md)、[ADR-0289](0289-last-agent-reset-result.md)（最後一次重置的結果，決策不變）
 - 修訂：[ADR-0104](0104-debugagent-destructive-reset.md)（舊對話庫不可由重置刪，只剩 DebugAgent 重置還是這樣）、[ADR-0113](0113-per-agent-data-reset.md)（重置永不碰 `legacy/`）、[ADR-0264](0264-conversation-time-and-legacy-archive.md)（舊對話庫只新增、刪掉對話照舊不刪它）、[ADR-0270](0270-memory-scrub-with-backups.md)（重置卡：沒有錯誤碼的 422 不再算「結果不明」；快照裡的對話照舊不清）、[ADR-0277](0277-chat-conversation-search.md)（刪掉對話之後歸檔過的仍查得到）、[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（剪掉的刪不掉）、[ADR-0305](0305-soul-prelude-mainline.md)（前情段落失效的時機多一種）、[ADR-0307](0307-home-handover-work.md)（舊家的那份是完整備份）、[ADR-0357](0357-sent-message-records.md)（收進舊對話庫的拿不掉）、[ADR-0385](0385-recall-past-talks.md)（決定 10 的前提：舊對話庫只新增不刪）
-- 影響範圍：Proxy 新 `services/soul_copies.py`；`routers/ui_sessions.py`（`GET …/soul-copy`、`DELETE` 的 `with_soul_copy`）、`utils/async_db.py`（`conditional_delete_session`）、`utils/soul_prelude_db.py`（`segments_beside`、`forget_segments_tx`）、`services/resource_manager.py`（`legacy_archive_files` 多回名字）、`models/session_persistence.py`（`SoulCopyView`）；Memory `services/legacy_store.py`（`drop_session`、`origins`）；ToukaChat 新 `components/sidebar/left/SoulCopyDialog.tsx`；`useSessionActions`、`SessionListProvider`、`SessionItem`、`SessionTree`。重置（決定 7）：Proxy `routers/admin.py`（`clear_old_conversations`）、`services/agent_reset/`（`OLD_CONVERSATIONS`）；ToukaChat `AgentDataResetCard`、`useAgentDataReset`、新 `AgentResetOldConversations.tsx`；`LegacyStore` 每次用完就關檔
+- 影響範圍：Proxy 新 `services/soul_copies.py`；`routers/ui_sessions.py`（`GET …/soul-copy`、`DELETE` 的 `with_soul_copy`）、`utils/async_db.py`（`conditional_delete_session`）、`utils/soul_prelude_db.py`（`segments_beside`、`forget_segments_tx`）、`services/resource_manager.py`（`legacy_archive_files` 多回名字）、`models/session_persistence.py`（`SoulCopyView`）；Memory `services/legacy_store.py`（`drop_session`、`origins`）；ToukaChat 新 `components/sidebar/left/SoulCopyDialog.tsx`；`useSessionActions`、`SessionListProvider`、`lib/system_graft.ts`（`someoneSpoke`）、`SessionItem`、`SessionTree`。重置（決定 7）：Proxy `routers/admin.py`（`clear_old_conversations`）、`services/agent_reset/`（`OLD_CONVERSATIONS`）；ToukaChat `AgentDataResetCard`、`useAgentDataReset`、新 `AgentResetOldConversations.tsx`；`LegacyStore` 每次用完就關檔
 
 ## 背景
 
@@ -34,6 +34,10 @@
 - **現在不能刪**（還是家、交接沒做完、沒有權限）：當場說原因，不走到「再按一次」。
 
 按了刪之後就停不下來，所以刪的時候三個按鈕都不能按，按 Esc、點外面也不關視窗。
+
+這一頁還沒讀到的新內容，是心跳寫的就不擋著刪（例如開著別段對話時，心跳在這段寫了東西）：這一頁對它沒有還沒存好的內容，就先讀一次存檔，刪的是存檔現在的版本，一般的刪除也一樣（2026-12-30）。多出來的還有別的，就先不刪，說「對話剛有新內容，請再按一次」：有人說了話（別的視窗、手機、共同主人、社群）、改了內容、換了靈魂，或認不出是心跳寫的。心跳寫的那幾則裡有人的字也算：回覆被改寫、途中插了話、重新產生時回答了它的問題或填了工具要的表單，或把心跳的提示改過重送。核准卡只有按鈕，沒有地方寫字，不看。這一頁看過的每一則都已經被剪掉時，看不出中間有沒有人說過話，也先說。「多出來」是和他按下刪除那一刻這一頁的內容比，所以視窗開著時這一頁自己讀到的（正開著的那一段、清單重抓）也算。這時這一頁已經換成現在的內容，視窗的說明也重查過，再按一次才刪。有還沒存好的照舊不刪，要先存好或換成存檔的版本。
+
+讀完到真的刪之間剛好又有新內容，伺服器照舊因為版本不同而不刪，畫面說同一句。比的是內容，不是版本：靈魂那份刪完、最後一步沒存成的時候，內容沒變、版本會變，那時照舊說「靈魂那份可能已經少了一部分」。
 
 不預設一起刪：整理側欄不等於叫靈魂忘記。
 
@@ -123,11 +127,14 @@ DebugAgent 重置沒有這個勾，照舊留著；在重置卡上看它那次的
 其他：
 
 - **沒有復原**，只能還原整份備份。
+- 自己打的一則，開頭剛好和心跳的提示一模一樣（例如整段貼上來再說），會被當成心跳寫的，刪除前不另外說。把心跳的提示改過重送、又把原本那一版刪掉的，也認不出來。重新產生時，回覆還沒寫完就關掉分頁的也有兩種：填了工具要的表單（伺服器代存的回覆不記有過表單），或回答了它的問題、之後它又做了 30 步以上（伺服器代存的只留最後 30 步）。
+- 離開許可裡寫的目標不在訊息裡，跟著對話一起刪，刪除前不另外說。
 - **共同擁有者或管理員先刪掉對話的話，真正的主人之後就沒有地方選了**。以前已經刪掉的對話也一樣，沒有補刪的地方。
 - **舊對話庫沒有記那是誰的對話。** 「誰能一起刪」看的是現在這段對話的主人，加上那個靈魂是不是他的。靈魂有好幾位主人時，他們之間分不出搬走的那份原本是誰的；靈魂不是他的就不能一起刪；管理員視為每個靈魂的擁有者，本來就能重置或刪除靈魂。
 - 靈魂的資料夾不在、登記簿沒有、也沒有人擁有時（例如只還原了一部分備份），分不出它和一般模型：對話現在綁的是它的話，刪對話時那份會一起刪，紀錄裡有一行。
 - 一起刪的途中請求被取消的話，靈魂那份會在背景刪完，對話通常還在；紀錄寫「not confirmed」，則數是取消那一刻的。
-- 刪到一半失敗或當掉的話，靈魂那份可能已經少了、對話還在。再按一次就好。
+- 刪到一半失敗或當掉的話，靈魂那份可能已經少了、對話還在。再按一次就好。失敗的同一瞬間對話剛好又有新內容的話，畫面只說「剛有新內容」，沒有提那份可能少了；一樣再按一次就接著刪完。
+- 視窗的說明（例如「裡面也有別人說的話」）是打開時查的，之後只在說「剛有新內容」時重查一次。伺服器刪的時候照樣重查對話和靈魂是不是他的。
 - 有一個靈魂的舊對話庫壞掉或讀不到時，每一段對話都會說「查不出來」，要修好才能一起刪；被別的程式占住時，問一次要等七秒多。空的檔（0 位元組）當成沒有資料。只刪這邊的不受影響。
 - 對話換過模型的話，以前那個模型的那份留在電腦裡，和以前一樣。
 - 2026-12-15 以前別人送的訊息沒有紀錄，看不出來有別人說的話。
@@ -152,7 +159,7 @@ DebugAgent 重置沒有這個勾，照舊留著；在重置卡上看它那次的
 
 ## 測試
 
-- `test_delete_soul_copy_security.py`：真的切分、換家、合併前情（摘要的字是假的），對話庫與舊對話庫都是真的。
-- 前端 `useSessionActions.soulCopy`、`SoulCopyDialog`、`SessionListProvider.soulCopy`；選單關掉才開視窗在 `SessionItem.closeFocus`。
-- 真的瀏覽器 `e2e-real/delete-soul-copy.spec.ts`。
-- 重置：`test_reset_old_conversations_security.py`（經端點，真的切分與換家；心跳做到一半或在等的時候重置，也不會把對話建回來）、`test_memory_scrub_orchestrator.py` o01b（兩個都勾）、`test_legacy_archive.py`（用完就關檔）；前端 `AgentDataResetCard.oldConversations`；真的瀏覽器 `e2e-real/reset-old-talks.spec.ts`。
+- `test_delete_soul_copy_security.py`：真的切分、換家、合併前情（摘要的字是假的），對話庫與舊對話庫都是真的；刪掉的對話不再列在「上次沒做完的事」。
+- 前端 `useSessionActions.soulCopy`、`SoulCopyDialog`、`SessionListProvider.soulCopy`、`system_graft`（哪些算心跳寫的）；選單關掉才開視窗在 `SessionItem.closeFocus`。
+- 真的瀏覽器 `e2e-real/delete-soul-copy.spec.ts`，含開著別段時被心跳寫了東西的那一段，和視窗開著時別的視窗才說話的那一段。
+- 重置：`test_reset_old_conversations_security.py`（經端點，真的切分與換家；心跳做到一半或在等的時候重置，也不會把對話建回來；它的「上次沒做完的事」也不再列）、`test_memory_scrub_orchestrator.py` o01b（兩個都勾）、`test_legacy_archive.py`（用完就關檔）；前端 `AgentDataResetCard.oldConversations`；真的瀏覽器 `e2e-real/reset-old-talks.spec.ts`。

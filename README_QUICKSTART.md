@@ -192,21 +192,22 @@ compose 多一個 named volume `touka-projects`，proxy 與執行器都掛在 `/
 
 下面的指令是從原始碼跑的寫法；GHCR 安裝每一段都要加 `-f docker-compose.ghcr.yml`（例如 `docker compose -f docker-compose.ghcr.yml exec touka-proxy ...`）。
 
-- **建資料夾**：`docker compose exec touka-proxy mkdir /app/workspace/touka-projects/myapp`（以 Touka 的身分建，擁有者就對了）。代理人碰不到專用空間本身，資料夾要先由你建好。
+- **建資料夾**：到「專案管理 → 新增專案」，選「建一個新資料夾」、填名稱、按「儲存專案」，Touka 會建好並登記，下面「登記」那一條就不用做了。名稱只收英文字母、數字、`-` 和 `_`，已經有同名的會請你換一個。代理人不能自己建，要由你來。想自己建時用 `docker compose exec touka-proxy mkdir /app/workspace/touka-projects/myapp`（以 Touka 的身分建，擁有者就對了），再到專案頁選「用現成的資料夾」登記。管理員可以在「設定 → 安全設定 → 少按卡」關掉這個按鈕。
 - **放內容**：建好、登記之後請代理人在裡面 `git clone <網址> .`；或從電腦複製：`docker compose cp ./myapp/. touka-proxy:/app/workspace/touka-projects/myapp`。複製進去的檔案是 root 的，代理人改不了，要照下一條改回來。
 - **修擁有者與權限**（複製之後，或權限被改壞時）：
   - 從原始碼跑：`docker compose exec -u 0 touka-proxy sh -c 'chown -R 1001:1001 /app/workspace/touka-projects/myapp && chmod -R u+rwX /app/workspace/touka-projects/myapp'`
   - GHCR：proxy 拿掉了所有特權（`cap_drop`），`exec -u 0` 也改不了，要用同一個映像另開一個暫時容器：先 `docker volume ls` 找名稱結尾是 `touka-projects` 的 volume（例如 `touka_touka-projects`），再 `docker run --rm -u 0 --entrypoint sh -v <那個 volume>:/p <proxy 的映像> -c 'chown -R 1001:1001 /p/myapp && chmod -R u+rwX /p/myapp'`（映像名稱與版本用 `docker compose -f docker-compose.ghcr.yml images touka-proxy` 查，就是正在跑的那個，不用另外下載）。
   - 整個專用空間都打不開時，把路徑換成專用空間本身（`/app/workspace/touka-projects`；GHCR 是 `/p`）。
-- **登記**：專案頁的根目錄填 `/app/workspace/touka-projects/<資料夾>`。`.env` 有設 `WORKSPACE_ROOT` 時要用工作區根的寫法（例如工作區根是 `D:/Projects` 就填 `D:/Projects/touka-projects/myapp`），靈魂與子代理才過得了工作區檢查。只能是第一層的資料夾，資料夾要先存在，一個資料夾只能登記成一個專案（只差大小寫也算同一個）。登記時 Touka 會先清掉這個資料夾上次留下的 HOME；被拒絕時專案頁會說原因，只有執行器暫時不能用時才是「稍後再試」。
+- **登記**自己建的資料夾：專案頁選「用現成的資料夾」，根目錄填 `/app/workspace/touka-projects/<資料夾>`。`.env` 有設 `WORKSPACE_ROOT` 時要用工作區根的寫法（例如工作區根是 `D:/Projects` 就填 `D:/Projects/touka-projects/myapp`），靈魂與子代理才過得了工作區檢查。只能是第一層的資料夾，資料夾要先存在，一個資料夾只能登記成一個專案（只差大小寫也算同一個）。登記時 Touka 會先清掉這個資料夾上次留下的 HOME；被拒絕時專案頁會說原因，只有執行器暫時不能用時才是「稍後再試」。
+- **登記更上層的資料夾**（例如整個工作區）照舊可以：那個專案的檔案清單和檔案工具只用得到專用空間以外的檔案；裡面的每個專案要各自登記，在各自的對話裡用。
 - **擋不住改權限位元**：一個專案裡的指令可以改掉別的專案（或專用空間本身）的權限位元，讓它打不開（讀不到、也改不了內容）。代理人說專案「檢查不完」、或指令一直被拒時，照上面的修法改回來；專用空間本身執行器每分鐘會修一次。
 - **專案之間共用執行器的網路**：一個專案開在 `127.0.0.1` 的服務（開發伺服器、Jupyter 這類），別的專案的指令連得到。不要在專案裡開不設密碼的服務。
-- **名稱**：專用空間第一層不要有叫 `soul`、`personal_drive`、`ui_sessions.db` 的資料夾或檔案（不分大小寫），否則所有專案都被拒；專案裡有 Touka 的標記（例如把 Touka 自己的 repo 放進來）時，那個專案被拒。
+- **名稱**：專用空間第一層不要有叫 `soul`、`personal_drive`、`ui_sessions.db`、`toukaproxy`、`toukamemory`、`toukaheartbeat`、`toukadispatch`、`heartbeat-config`、`docker-compose.ghcr.yml` 的資料夾或檔案（不分大小寫；專案頁的按鈕不會讓你建這些），否則所有專案都被拒；專案裡有 Touka 的標記（例如把 Touka 自己的 repo 放進來）時，那個專案被拒。
 - **沒人在場**（心跳、SNS）時，這些專案的指令照舊不跑。用你的帳號權杖打聊天端點的腳本算有人在場。
 - **子代理也能跑指令**（ADR-0333）：對話是 Auto 或 YOLO、靈魂正在回覆時，靈魂派出的子代理（不是只能看的）能在這個專案裡跑指令，例如自己跑測試；靈魂會等它做完。只在那一輪回覆還沒結束時能跑，按停止或回覆結束就收掉。Auto 每條都先給審查員看（設定的安全分頁「Auto 審查員」要先選好審查員模型），審查員只看你自己說的話，而且跑代理人自己寫的程式預設會被擋：要子代理跑測試，請在訊息裡寫明（例如「讓子代理寫完自己跑測試」）。被擋 3 次後，這段對話裡靈魂的指令也要你按卡，重開 Touka 或換一段對話才恢復。不想讓子代理跑指令時把對話切成 Manual；不要在設定頁的權限表拿掉子代理的指令工具（那個檔被 git 追蹤，改了下次更新會卡住）。
-- **刪除或改指專案**：還在跑的指令（背景最長可以到 8 小時）會先停掉，確定停好才清 HOME；改指時停不乾淨會請你稍後再試，刪除時會等下次有人用這個資料夾再清。改密碼、登出所有地方、停權、刪對話也會停掉相關的指令。
+- **刪除或改指專案**：還在跑的指令（背景最長可以到 8 小時）會先停掉，確定停好才清 HOME；改指時停不乾淨會請你稍後再試，刪除時會等下次有人用這個資料夾再清。改密碼、登出所有地方、停權、刪對話也會停掉相關的指令。**資料夾和裡面的檔案會留著**，這個 Touka 的其他使用者之後可以把它登記成自己的專案；改用另一個資料夾、清空自己的資料、帳號刪掉、把專案改到電腦上之後再刪，原本在 Touka 裡的資料夾也一樣。不想給人看，先把裡面的東西全部刪掉，包括 `.git`（裡面有以前的版本）和其他點開頭的檔案：專案頁的檔案清單不列這些，可以請靈魂刪。
 - **不在備份裡**：`docker compose down -v` 會連同裡面所有專案一起刪掉，不要把唯一的一份放在這裡；要拿回來用 `docker compose cp touka-proxy:/app/workspace/touka-projects/myapp ./myapp`。
-- **從網頁下載**：專案頁每張卡片有「下載」，只有登記這個專案的人（本人）能用。zip 只放 git 追蹤的檔案（`git add` 過的，內容是現在磁碟上的，含還沒 commit 的修改）；專案還沒用 git 管理時不能下載。`.git` 本身、`.env`、連結、子模組、硬連結、Windows 不能用的名稱與檔案總管會自動處理的捷徑類檔案不放，放不進去的列在 zip 裡的 `TOUKA_DOWNLOAD_REPORT.txt`。上限是 5 萬個檔案、512 MB，同時只能有一個人在下載。**zip 裡是代理人寫的程式**：用 VS Code 開時選「不信任」（受限模式），看過再信任，不要直接執行裡面的程式。
+- **從網頁下載**：專案頁每張卡片有「下載」，只有登記這個專案的人（本人）能用。zip 只放 git 追蹤的檔案（`git add` 過的，內容是現在磁碟上的，含還沒 commit 的修改）；專案裡還沒有 `git init`，或還沒 `git add` 任何檔案時不能下載。`.git` 本身、`.env`、連結、子模組、硬連結、Windows 不能用的名稱與檔案總管會自動處理的捷徑類檔案不放，放不進去的列在 zip 裡的 `TOUKA_DOWNLOAD_REPORT.txt`。上限是 5 萬個檔案、512 MB，同時只能有一個人在下載。**zip 裡是代理人寫的程式**：用 VS Code 開時選「不信任」（受限模式），看過再信任，不要直接執行裡面的程式。
 - 工作區掛載點的來源裡會多一個空的 `touka-projects` 資料夾（Docker 建的掛載點）。**放在這裡的東西容器裡看不到**（被 volume 蓋住），專案要照上面放進 volume。
 - 沒有執行器的部署（原生 Windows 開發模式）：路徑用了 `touka-projects` 的專案一律拒絕，不會改用別的方式跑。
 - 你在 Touka 裝了會讀專案內容的 lint 類 hook 時，那個 hook 以 Touka 的權限跑，不受隔離。

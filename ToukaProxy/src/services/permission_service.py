@@ -37,7 +37,7 @@ from src.utils.permission_defaults import (
 )
 from src.utils.permission_grants import McpGrant, NameGrant, RoleGrants
 from src.utils.presence import AWAY_PERMIT_COMMAND, RELAXABLE_TURN
-from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS
+from src.utils.readonly_command import READONLY_COMMAND_REASON, READONLY_COMMANDS, SKILL_FOLDERS
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -81,11 +81,18 @@ _NON_AGENT_ROLE = "Base"
 
 # 呼叫端能帶進政策 environment 的放寬值（ADR-0371）：只收這幾個鍵，帶不進模式、層級或子代理的鍵
 RELAXATION_KEYS: Final = frozenset(
-    {RELAXABLE_TURN, AWAY_PERMIT_COMMAND, READONLY_COMMANDS, DYNAMIC_SHELL_REVIEW, YOLO_CHAINS}
+    {
+        RELAXABLE_TURN,
+        AWAY_PERMIT_COMMAND,
+        READONLY_COMMANDS,
+        SKILL_FOLDERS,
+        DYNAMIC_SHELL_REVIEW,
+        YOLO_CHAINS,
+    }
 )
 
 
-def _relaxation_values(relaxation: Mapping[str, bool] | None) -> dict[str, bool]:
+def _relaxation_values(relaxation: Mapping[str, object] | None) -> dict[str, object]:
     return {k: v for k, v in (relaxation or {}).items() if k in RELAXATION_KEYS}
 
 
@@ -720,7 +727,7 @@ class PermissionService:
         ctx: dict[str, Any],
         *,
         isolation: IsolationLevel | None = None,
-        relaxation: Mapping[str, bool] | None = None,
+        relaxation: Mapping[str, object] | None = None,
     ) -> PolicyDecision:
         """獲取執行策略與決議 (Identity SSOT).
 
@@ -760,7 +767,7 @@ class PermissionService:
         auth_level: str = "Manual",
         isolation: IsolationLevel | None = None,
         *,
-        relaxation: Mapping[str, bool] | None = None,
+        relaxation: Mapping[str, object] | None = None,
     ) -> str:
         """代理人撰寫指令的終端政策（execute_command 與互審蒐證共用 SSOT）.
 

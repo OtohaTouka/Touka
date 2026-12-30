@@ -199,9 +199,10 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "write",
     args: (name) => ({ scope: "personal", path: unshowablePath(name), content: "x" }),
   },
+  // `typed`：另外有一格可以自己打字
   E2E_CALL_ASK: {
     tool: "ask_user",
-    args: () => ({ questions: [{ question: ASK_QUESTION, options: [ASK_ANSWER, "停下"] }] }),
+    args: (kind) => ({ questions: [{ question: ASK_QUESTION, options: [ASK_ANSWER, "停下"], ...(kind === "typed" && { allowOther: true }) }] }),
   },
   // 等待時間縮短：沒回答時這一輪要停下
   E2E_CALL_EXPIRINGASK: {
@@ -535,8 +536,8 @@ export function evolveRequest(): string {
   return "E2E_SEQ_EVOLVE:go 請自己寫一個工具";
 }
 
-export function askRequest(): string {
-  return "E2E_CALL_ASK:question 請問我問題";
+export function askRequest(kind: "question" | "typed" = "question"): string {
+  return `E2E_CALL_ASK:${kind} 請問我問題`;
 }
 
 export function expiringAskRequest(): string {

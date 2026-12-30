@@ -241,7 +241,7 @@ describe('ProjectsView', () => {
   });
 
   it('有專用空間：範例寫它底下的資料夾，並說要先建好', async () => {
-    fetchProjectSpace.mockResolvedValue('/app/workspace/touka-projects');
+    fetchProjectSpace.mockResolvedValue({ space: '/app/workspace/touka-projects', newFolder: null });
     await show();
     fireEvent.click(screen.getByRole('button', { name: t('add_project_button') }));
     const example = t('field_root_path_example', { path: '/app/workspace/touka-projects/MyApp' });

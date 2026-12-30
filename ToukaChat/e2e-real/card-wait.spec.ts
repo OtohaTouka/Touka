@@ -100,6 +100,26 @@ test("少按卡：全部關掉存檔，重新開頁還是關、其他設定不�
   }
 });
 
+test("少按卡：說明寫到開著的技能附的檔，淺色、深色、手機寬都看得完整", async ({ page }, info) => {
+  await loginInBrowser(page);
+  await relaxationSwitches(page);
+  const help = page.getByText("讀開著的技能附的檔也一樣"); // ADR-0394：和「只看不改」同一個開關
+  await expect(help).toHaveCount(1);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
+    await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
+    await shot(page, info, `help-${theme}`, help);
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByRole("dialog")).toBeVisible(); // 縮成手機寬度會整頁重新掛上，對話清單的抽屜也會打開
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(help).toBeVisible();
+  expect(await help.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await shot(page, info, "help-dark-phone-375", help);
+});
+
 test("一般使用者的設定裡沒有安全設定，看不到「少按卡」", async ({ page }) => {
   const { email } = await newSoulAccount(await adminLogin(), "card-wait-member", ["CardWaitMemberSoul"]);
   await loginInBrowser(page, email, PASSWORD);

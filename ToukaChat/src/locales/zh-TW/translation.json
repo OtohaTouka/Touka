@@ -605,7 +605,7 @@
       "clear_data_hint": "清除你的顯示名稱、自我介紹、頭像、你建立之專案的設定,以及你給靈魂選的形象來源。對話紀錄、AI 代理人、帳號與專案資料夾內的實體檔案都會保留。此操作不可復原。",
       "clear_data_button": "清空個人資料",
       "clear_data_confirm_title": "確定要清空個人資料嗎?",
-      "clear_data_confirm_body": "此操作將清除你的顯示名稱、自我介紹、頭像與你擁有專案的設定(不刪除專案資料夾實體檔案、不動對話與代理人、保留帳號)。不可復原。請輸入密碼以確認。",
+      "clear_data_confirm_body": "此操作將清除你的顯示名稱、自我介紹、頭像與你擁有專案的設定(不刪除專案資料夾實體檔案、不動對話與代理人、保留帳號)。專案在 Touka 裡的資料夾會留著,這個 Touka 的其他使用者之後可以把它登記成自己的專案。不想給人看,請先把裡面的東西全部刪掉,包括 .git(裡面有以前的版本)和其他點開頭的檔案;專案頁的檔案清單不會顯示這些,可以請靈魂刪。不可復原。請輸入密碼以確認。",
       "clear_data_password_label": "目前密碼",
       "clear_data_cancel": "取消",
       "clear_data_confirm_action": "確認清空",
@@ -875,7 +875,7 @@
       "no_users_found": "找不到符合的使用者",
       "unnamed_user": "未命名使用者",
       "edit_user_tooltip": "編輯資料",
-      "delete_confirm_message": "確定要刪除此使用者嗎？此操作無法還原。",
+      "delete_confirm_message": "確定要刪除此使用者嗎？此操作無法還原。這個人的專案在 Touka 裡的資料夾和檔案會留著，這個 Touka 的其他使用者之後可以把它登記成自己的專案。",
       "delete_confirm_title": "確認刪除",
       "delete_user_tooltip": "刪除使用者",
       "form_edit_title": "編輯使用者資料",
@@ -1128,16 +1128,18 @@
     },
     "relaxations": {
       "title": "少按卡",
-      "description": "這幾項讓你少按幾次核准卡；只有人類管理員能改。直接讀 .env、推送這些照舊只有你能按。",
+      "description": "前四項讓你少按幾次核准卡，最後一項讓專案頁能建新資料夾；只有人類管理員能改。直接讀 .env、推送這些照舊只有你能按。",
       "save_button": "儲存開關",
       "card_waits_for_owner": "核准卡等你回來",
       "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
       "readonly_commands": "只看不改的指令直接跑",
-      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員（YOLO 的串接看下面「YOLO 可以把指令串在一起跑」）。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。",
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，讀開著的技能附的檔也一樣（YOLO 的串接看下面「YOLO 可以把指令串在一起跑」）。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。",
       "dynamic_shell_review": "寫進專案的 > 與變數改交審查員",
       "dynamic_shell_review_help": "關掉後，Auto 的指令裡有寫檔的 >、heredoc 或變數時，照舊每次都要你按；你開了離開許可離開時就不做。主要對專用空間的專案有效。",
       "yolo_chains": "YOLO 可以把指令串在一起跑",
-      "yolo_chains_help": "關掉後，YOLO 裡用 &&、; 或 | 串起來的指令不會自己跑，靈魂要一條一條下；整條都只是查看的，要連上面的「只看不改的指令直接跑」一起關才會停。只在執行器裡、你在場的那一輪有效；看不懂的寫法本來就不跑。"
+      "yolo_chains_help": "關掉後，YOLO 裡用 &&、; 或 | 串起來的指令不會自己跑，靈魂要一條一條下；整條都只是查看的，要連上面的「只看不改的指令直接跑」一起關才會停。只在執行器裡、你在場的那一輪有效；看不懂的寫法本來就不跑。",
+      "new_project_folder": "專案頁可以建新資料夾",
+      "new_project_folder_help": "關掉後，新增專案時只能填現成的資料夾；已經建好的專案不受影響。"
     },
     "away_permit": {
       "title": "離開許可",
@@ -1841,6 +1843,7 @@
       "deleting": "正在刪…",
       "failed": "沒刪成，對話還在，請再按一次。",
       "half": "沒刪完，對話還在；靈魂那份可能已經少了一部分。請再按一次「連靈魂那份也刪」。",
+      "changed": "對話剛有新內容，請再按一次。",
       "already_gone": "這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。",
       "unsaved": "這一頁的內容還沒存好，先把它存好（或換成存檔的版本）才能刪。",
       "busy": "正在整理這段對話，請等一下再刪。"
@@ -2776,6 +2779,7 @@
       "mode_once": "單次觸發",
       "label_target_agent": "目標 Agent",
       "label_interval_minutes": "間隔 (分鐘)",
+      "label_weekdays": "星期幾（台北時間；都沒選就是每天）",
       "label_add_time": "新增時間點",
       "label_configured_times": "已設定的時間清單",
       "label_execution_time": "執行時間（台北時間）",
@@ -2792,17 +2796,29 @@
       "placeholder_follow_global_budget": "跟隨全域保險絲",
       "budget_hint": "💡 未指定時採「安全設定」的工具迴圈保險絲；全域為 0（不限）時，無人心跳自動退保底 50",
       "label_select_session": "選擇目標對話 (Session List)",
-      "select_session_placeholder": "請選擇一個對話...",
       "default_pulse_channel": "預設獨立通道 (Pulse)",
       "label_init_prompt": "初始提示詞",
+      "problem_deleted": "這個排程已經從清單上刪掉了，不能存。要的話請取消，再新增一個。",
+      "problem_number": "「{{field}}」要填 1 以上的整數。",
+      "problem_no_time": "還沒有時間點。在「新增時間點」挑好時間，按右邊的＋加進去。",
+      "problem_once_empty": "「執行時間（台北時間）」還沒選。",
+      "problem_once_year": "「執行時間（台北時間）」的年份只能是四位數。",
+      "problem_once_past": "「執行時間（台北時間）」已經過了，請改成之後的時間。",
+      "overwrites_newer": "這個排程在你打開之後改過了，新的內容在下面的清單。現在存會整個蓋掉，安全等級也一樣；想留著新的，請按「取消編輯」再重新編輯。",
       "submit_edit": "確認修改排程",
       "submit_create": "確認建立排程",
+      "edit_schedule": "編輯排程",
+      "turn_on": "打開排程",
+      "turn_off": "停用排程",
+      "delete_schedule": "刪除排程",
       "interval_every": "每 {{minutes}} 分鐘",
       "synced": "(同步)",
       "run_limit": "| 限制 {{count}}/{{max}} 次",
       "daily_times_label": "每日固定時段:",
       "once_trigger_label": "單次觸發:",
-      "last_run_label": "上次執行:",
+      "once_passed": "時間已過",
+      "runs_not_shown": "有沒有跑過，這裡還看不到。",
+      "reload": "重新載入",
       "empty_state": "尚未建立任何脈衝排程任務",
       "footer_notice": "提示：排程系統現在由 ToukaHeartbeat 獨立運作。修改後的排程將即時存儲於節律器中，確保系統穩定性。"
     },
@@ -3166,10 +3182,11 @@
   },
   "projects": {
     "projects_view": {
-      "delete_confirm_message": "確定要刪除此專案連結嗎？這不會刪除本機實體檔案。",
+      "delete_confirm_message": "確定要刪除此專案連結嗎？資料夾和裡面的檔案會留著，這個 Touka 的其他使用者之後可以把它登記成自己的專案。不想給人看，請先把裡面的東西全部刪掉，包括 .git（裡面有以前的版本）和其他點開頭的檔案；檔案清單不會顯示這些，可以請靈魂刪。",
       "delete_confirm_button": "確認刪除",
       "no_model_alert": "請先在設定中開啟至少一個代理人（模型）。",
       "save_failed": "儲存專案失敗，請確認權限與根目錄路徑後再試。",
+      "new_folder_failed": "沒有建好，或還不知道結果。先看下面的清單有沒有這個專案，沒有的話再試一次。",
       "delete_failed": "刪除專案失敗，請稍後再試。",
       "page_title": "專案管理",
       "page_subtitle": "把資料夾登記成專案，代理人就知道在哪裡做事、能用裡面的檔案",
@@ -3236,6 +3253,24 @@
         "scan_limit": "Touka 還沒檢查完這個專案的資料夾（可能還在背景檢查），請稍後再試。一直這樣的話，可能是專案太大，或裡面有資料夾的權限被改掉、讀不到：太大的話請縮小專案；權限的修法見 README_QUICKSTART 的「專用空間」一節。"
       }
     },
+    "new_folder": {
+      "way_label": "要用哪個資料夾",
+      "make": "建一個新資料夾",
+      "existing": "用現成的資料夾",
+      "name_label": "新資料夾的名稱",
+      "name_placeholder": "例如：my-game",
+      "help": "儲存時，Touka 會在專用空間（{{space}}）建好這個資料夾。它在 Docker 裡，用檔案總管看不到。要把檔案拿出來，按專案卡片的「下載」：只放 git 追蹤的檔案，所以要先在專案裡 git init、git add（不用 commit）。名稱只能用英文字母、數字、- 和 _，第一個要是字母或數字，最多 64 個字。",
+      "bad_name": "這個資料夾名稱不能用。只能用英文字母、數字、- 和 _，第一個要是字母或數字，最多 64 個字；soul、CON 這類保留的名稱也不行。",
+      "taken": "這個名稱已經有專案登記了（它的資料夾不見了，或改到電腦上了），請換一個名稱。",
+      "executor": "執行器還沒準備好，或清不掉同名舊專案留下的東西，所以資料夾沒有建。等一分鐘再試；還是不行就換一個名稱，或請管理員看看執行器有沒有在跑。",
+      "reasons": {
+        "switched_off": "管理員關掉了「專案頁可以建新資料夾」（或讀不到安全設定），所以這裡只能填現成的資料夾。",
+        "no_space": "這個 Touka 沒有可以用的專用空間，所以不能在這裡建新資料夾，只能填現成的。專用空間只有 Docker 部署有：是 Docker 的話，請照升級說明更新 compose；已經更新過，就看「Touka 的專案根目錄」有沒有被改到別處。",
+        "space_not_writable": "Touka 現在讀不到專用空間，或寫不進去，所以不能建新資料夾。修法見 README_QUICKSTART 的「專用空間」一節。",
+        "space_full": "磁碟滿了，資料夾沒有建。先清出空間再試。",
+        "make_failed": "資料夾沒有建成，原因在 Touka 的紀錄檔裡。"
+      }
+    },
     "place": {
       "where_label": "資料夾在",
       "touka": "Touka 裡",
@@ -3247,6 +3282,7 @@
       "missing": {
         "name": "請填專案名稱。",
         "root": "請填資料夾路徑。",
+        "folder": "請填新資料夾的名稱。",
         "folders": "請至少勾一個資料夾。"
       },
       "folders_label": "用哪些資料夾",
@@ -3264,7 +3300,7 @@
         "closed": "現在沒有開放，用不到"
       },
       "notice": {
-        "moved": "換資料夾之前，先等這個專案裡進行中的回覆和背景指令結束：已經在跑的指令還碰得到舊資料夾。換了之後：檔案不會搬過去，新的動作只會碰新的資料夾；「不用再問的事」和你之前說過的放行都不再算，換回來也不會恢復；在專用空間裡，新資料夾上次留下的工具暫存（HOME）會清掉。",
+        "moved": "換資料夾之前，先等這個專案裡進行中的回覆和背景指令結束：已經在跑的指令還碰得到舊資料夾。換了之後：檔案不會搬過去，會留在原本的資料夾，這個 Touka 的其他使用者之後可以把它登記成自己的專案（不想給人看，先把裡面的東西全部刪掉，包括檔案清單不顯示的 .git 和其他點開頭的檔案）；新的動作只會碰新的資料夾；「不用再問的事」和你之前說過的放行都不再算，換回來也不會恢復；在專用空間裡，新資料夾上次留下的工具暫存（HOME）會清掉。",
         "to_computer": "Touka 裡的檔案不會搬過去，也不會刪；但改完之後這裡看不到也下載不了，改回來才拿得到。靈魂在這個專案裡不能再用容器的指令，正在跑的會停。「不用再問的事」和離開許可會作廢，改回來也不會恢復。",
         "download_first": "要留一份的話，現在先下載（只有 git 追蹤的檔案；檔案太多或太大時下載不了，按了才知道）。",
         "cannot_download": "現在不能從這裡下載：{{why}}",
@@ -3312,7 +3348,7 @@
         "not_your_conversation": "這段對話是別人的，不能放進電腦上的專案。",
         "unlinked": "已改成一般對話。"
       },
-      "delete_confirm": "確定要刪除此專案連結嗎？電腦上的檔案不會刪。靈魂因為這個專案才用得到資料夾的，在裡面跑的程式會停。",
+      "delete_confirm": "確定要刪除此專案連結嗎？電腦上的檔案不會刪。靈魂因為這個專案才用得到資料夾的，在裡面跑的程式會停。這個專案以前放在 Touka 裡的話，那個資料夾和裡面的檔案也會留著，這個 Touka 的其他使用者之後可以把它登記成自己的專案。不想給人看，請先把專案改回那個資料夾，再請靈魂把裡面的東西全部刪掉，包括檔案清單不顯示的 .git（裡面有以前的版本）和其他點開頭的檔案。",
       "left": {
         "still": "處理「{{name}}」之後，電腦上還有 {{n}} 個程式沒確認停下來，",
         "unseen": "處理「{{name}}」之後，看不到電腦上的程式停了沒，",
@@ -3385,6 +3421,7 @@
       "refresh_project_data": "重新整理專案資料",
       "file_tree_heading": "專案檔案樹 (預覽 4 層)",
       "empty_or_loading_directory": "空目錄或讀取中",
+      "other_projects": "裡面是其他專案的資料夾，這裡不列",
       "participating_agents": "參與代理人",
       "no_info": "無資訊",
       "related_sessions": "相關對話",
@@ -3588,7 +3625,8 @@
     "use_heartbeat_schedules": {
       "schedule_updated": "排程已更新",
       "schedule_created": "排程已建立",
-      "schedule_deleted": "排程已刪除"
+      "schedule_deleted": "排程已刪除",
+      "not_deleted_while_saving": "剛才還在存別的變更，所以沒有刪除；存好之後請再按一次刪除。"
     },
     "use_confirm_toast": {
       "confirm_label": "確認",
@@ -3806,7 +3844,11 @@
       "autonomy_limit_reached": "這個代理人今天的自主配額用完了，或已經到花費上限，這次心跳沒有跑。",
       "invalid_token": "無效的心跳服務金鑰",
       "orphan_agent": "代理人處於孤兒狀態或擁有者的 Refresh Token 已過期",
-      "unauthorized_agent": "代理人未獲得心跳喚醒授權"
+      "unauthorized_agent": "代理人未獲得心跳喚醒授權",
+      "revision_conflict": "排程已在別處改過，這次的變更沒有生效；請看過現在的清單再試一次",
+      "revision_required": "這次沒有送出：清單可能不是最新的，請先按「重新載入」",
+      "once_in_past": "單次排程的時間已經過了，沒有存；請改成之後的時間",
+      "weekdays_unsupported": "心跳服務還是舊版，會把每週幾當成每天跑，所以沒有存；請把兩個服務一起更新"
     },
     "identity": {
       "not_found": "找不到目標身分"
@@ -3904,7 +3946,9 @@
       "image_busy": "同時讀的圖太多，請稍後再試",
       "git_unsupported": "讀不了這個專案的 git",
       "on_computer": "這個專案的資料夾在使用者的電腦上，Touka 裡看不到",
-      "place_changed": "這個專案的資料夾已經改過，請重新整理"
+      "place_changed": "這個專案的資料夾已經改過，請重新整理",
+      "folder_exists": "專用空間裡已經有這個名稱的資料夾或檔案了，請換一個名稱。剛才按過一次的話，先看下面的清單是不是已經建好了。",
+      "folder_not_created": "現在不能建新的專案資料夾。"
     }
   },
   "git": {
@@ -3924,7 +3968,7 @@
       "unstaged": "已修改",
       "untracked": "新檔"
     },
-    "approximate": "這個 repo 有 Touka 不讀的設定（換行轉換、include 等），狀態可能和 git 算的不同",
+    "approximate": "這個 repo 有 Touka 不讀的設定或資料夾（換行轉換、include、其他專案的資料夾等），狀態可能和 git 算的不同",
     "untracked_not_listed": "忽略規則太多，新檔不列",
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",

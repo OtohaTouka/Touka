@@ -1,4 +1,5 @@
 import type { components } from '@/types/api';
+import type { HeartbeatSchedule } from '@/lib/types';
 
 type AuthMode = components['schemas']['SessionDocument']['auth_level'];
 
@@ -11,3 +12,7 @@ export function heartbeatMode(securityLevel: string | null | undefined): AuthMod
     ? HEARTBEAT_MODES[securityLevel]
     : 'Manual';
 }
+
+/** 到點時是不是在家對話跑；和後端 `_wants_home` 同一個判斷：對話填成 home 的也是。 */
+export const wakesAtHome = (schedule: Pick<HeartbeatSchedule, 'session_mode' | 'session_id'>): boolean =>
+  schedule.session_mode === 'home' || schedule.session_id === 'home';

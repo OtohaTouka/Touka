@@ -3,8 +3,9 @@
 破壞性操作把目標登記在這裡（``hold``／``release``）；真的要動手時叫停（``stop_heartbeats``：
 重置在預檢通過後、刪除在查心跳時），叫停也讓這個靈魂的代數加一。心跳迴圈開跑時登記自己並記下
 代數（``start_heartbeat``），每個脈衝前與結束時看 ``disturbed``：標記還在、或開跑之後被叫停過
-（代數變了）就停。重置先結束、或中斷旗標被別的流程清掉，都照樣在下一個脈衝前停。沒做成的操作
-（預檢沒過、備份失敗）不叫停，正在跑的心跳照常跑完。看標記和登記在同一把鎖裡。
+（代數變了）就停。重置先結束、或中斷旗標被別的流程清掉，都照樣在下一個脈衝前停。預檢沒過的
+重置不叫停，正在跑的心跳照常跑完；叫停之後才失敗的（備份沒做成、刪除被擋下）一樣停。看標記和
+登記在同一把鎖裡。
 
 記憶清除在工作執行緒裡結束，所以用執行緒鎖。ID 不分大小寫比對（寧可多擋）。
 """
@@ -18,12 +19,15 @@ from typing import TYPE_CHECKING
 from src.services.rhythm_service import rhythm_service
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from src.models.identity import AgentIdentity
 
 _lock = threading.Lock()
 _held: Counter[str] = Counter()
 _generation: Counter[str] = Counter()
 _running: dict[str, Counter[str]] = {}
+_released: list[Callable[[], None]] = []  # 放開標記之後叫誰，最多一個
 
 
 def _key(identity: AgentIdentity) -> str:
@@ -43,6 +47,13 @@ def release(identity: AgentIdentity) -> None:
         _held[key] -= 1
         if _held[key] <= 0:
             del _held[key]
+    for look in _released:
+        look()
+
+
+def when_released(look: Callable[[], None]) -> None:
+    """每次放開標記之後叫 ``look``（在等的執行再看一次，ADR-0393）；可能在工作執行緒上叫."""
+    _released[:] = [look]
 
 
 def is_held(identity: AgentIdentity) -> bool:

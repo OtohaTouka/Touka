@@ -24,6 +24,7 @@ async function loadedHook() {
 describe('useHeartbeatSchedules Proxy contract', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mockFetch.mockReset(); // 上一條失敗時沒用掉的回應不留給下一條
         mockFetch.mockImplementation(async (_base, _path, options) =>
             options?.method ? new Response(JSON.stringify(row)) : listResponse());
     });
@@ -87,6 +88,57 @@ describe('useHeartbeatSchedules Proxy contract', () => {
         expect(result.current.mutationError).toBeTruthy();
         expect(toast.success).not.toHaveBeenCalled();
         expect(mockFetch.mock.calls.filter((c) => c[2]?.method === 'DELETE')).toHaveLength(1);
+    });
+    const refusal = (status: number, id: number) => new Response(JSON.stringify({ detail: { id } }), { status });
+    /** 送出去的每一次寫入帶的版本號。 */
+    const revisions = () => mockFetch.mock.calls.filter((c) => c[2]?.method).map((c) => new Headers(c[2]?.headers).get('If-Match'));
+
+    it.each([[409, 5107], [400, 5113], [409, 5114]])('被拒絕（%i、%i）：自動重讀清單，改好就能直接存；原因留到存好為止', async (status, id) => {
+        const { result } = await loadedHook();
+        const changed = { ...row, security_level: 'full' };
+        mockFetch.mockResolvedValueOnce(refusal(status, id))
+            .mockResolvedValueOnce(new Response(JSON.stringify([changed]), { headers: { ETag: '"newer"' } }));
+        await act(async () => { expect(await result.current.saveSchedule('owned', { agent_id: 'TestAgent' })).toBe(false); });
+        expect(result.current.schedules).toEqual([changed]); // 別人改的看得到了
+        expect(result.current.mutationError).toBeTruthy();
+        await act(async () => { expect(await result.current.saveSchedule('owned', { agent_id: 'TestAgent' })).toBe(true); });
+        expect(revisions()).toEqual(['"revision"', '"newer"']);
+        expect(result.current.mutationError).toBeNull();
+    });
+    it('被拒絕之後清單也讀不到：不能再送，兩個原因都還在', async () => {
+        const { result } = await loadedHook();
+        mockFetch.mockResolvedValueOnce(refusal(409, 5107)).mockResolvedValueOnce(new Response('{}', { status: 503 }));
+        await act(async () => { await result.current.saveSchedule('owned', { agent_id: 'TestAgent' }); });
+        expect(result.current.mutationError).toBeTruthy();
+        expect(result.current.loadError).toBeTruthy();
+        await act(async () => { expect(await result.current.saveSchedule('owned', { agent_id: 'TestAgent' })).toBe(false); });
+        expect(revisions()).toHaveLength(1);
+    });
+    it.each(['unknown', 'network'])('結果不明（%s）不自動重讀：按重新載入、讀到了才能再存，紅字也跟著消失', async (failure) => {
+        const { result } = await loadedHook();
+        if (failure === 'network') mockFetch.mockRejectedValueOnce(new TypeError('owned mutation timeout'));
+        else mockFetch.mockResolvedValueOnce(refusal(503, 5111));
+        await act(async () => { await result.current.saveSchedule(null, { agent_id: 'TestAgent' }); });
+        await act(async () => { expect(await result.current.saveSchedule(null, { agent_id: 'TestAgent' })).toBe(false); });
+        expect(revisions()).toHaveLength(1);
+        expect(result.current.mutationError).toMatch(/沒有送出.*重新載入/);
+        mockFetch.mockResolvedValueOnce(new Response('{}', { status: 503 }));
+        await act(async () => { await result.current.loadSchedules(); });
+        expect(result.current.mutationError).toBeTruthy(); // 沒讀到，原因留著
+        await act(async () => { await result.current.loadSchedules(); });
+        expect(result.current.mutationError).toBeNull();
+        await act(async () => { expect(await result.current.saveSchedule(null, { agent_id: 'TestAgent' })).toBe(true); });
+    });
+    it('正在存的時候確認刪除：沒有刪，而且說得出來', async () => {
+        const { result } = await loadedHook();
+        let done = (_response: Response) => {};
+        mockFetch.mockImplementationOnce(() => new Promise<Response>(resolve => { done = resolve; }));
+        let saving: Promise<boolean> | undefined;
+        act(() => { saving = result.current.saveSchedule('owned', { agent_id: 'TestAgent' }); });
+        await act(async () => { expect(await result.current.deleteSchedule('owned')).toBe(false); });
+        expect(vi.mocked(toast.warning).mock.calls).toEqual([[expect.stringMatching(/沒有刪除/)]]);
+        await act(async () => { done(new Response(JSON.stringify(row))); expect(await saving).toBe(true); });
+        expect(mockFetch.mock.calls.some((c) => c[2]?.method === 'DELETE')).toBe(false);
     });
     it.each(['body', 'exception'])('never displays unknown server or exception content (%s)', async (failure) => {
         const { result } = await loadedHook();

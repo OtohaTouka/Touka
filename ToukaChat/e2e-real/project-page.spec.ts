@@ -30,6 +30,7 @@ test("新增、編輯、刪除專案後，聊天那邊不用重新整理就跟�
 
   await openProjects(page);
   await page.getByRole("button", { name: "新增專案" }).click();
+  await page.getByRole("radio", { name: "用現成的資料夾" }).check(); // 預設是建一個新的（new-project-folder.spec.ts）
   const folder = page.getByLabel("Touka 裡的資料夾路徑 (絕對路徑)");
   // 沙盒有專用空間：範例是它底下的資料夾，下面說要先建好
   await expect(folder).toHaveAttribute("placeholder", /\/workspace\/touka-projects\/MyApp$/);
@@ -69,6 +70,9 @@ test("新增、編輯、刪除專案後，聊天那邊不用重新整理就跟�
   await openProjects(page);
   await page.getByRole("heading", { name: "落磚" }).hover();
   await page.getByRole("button", { name: "刪除專案 落磚" }).click();
+  // 刪之前就說：資料夾和檔案會留著，別人登記得到（ADR-0395）
+  await expect(page.getByText(/資料夾和裡面的檔案會留著.*其他使用者之後可以把它登記成自己的專案/)).toBeVisible();
+  await shot(page, info, "delete-confirm");
   await page.getByRole("button", { name: "確認刪除" }).click();
   await expect(page.getByRole("heading", { name: "落磚" })).toHaveCount(0);
   await backToChat(page);

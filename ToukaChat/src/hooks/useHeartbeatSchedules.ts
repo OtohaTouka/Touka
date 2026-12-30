@@ -39,7 +39,8 @@ export function useHeartbeatSchedules() {
   const loadingGeneration = useRef(0);
   const mutating = useRef(false);
 
-  const loadSchedules = useCallback(async (): Promise<boolean> => {
+  /** 讀到了就把上一次沒存成的原因收掉；被拒絕之後自動重讀的不收（`keepReason`），人還沒看到。 */
+  const loadSchedules = useCallback(async (keepReason = false): Promise<boolean> => {
     const generation = ++loadingGeneration.current;
     revision.current = null;
     setIsLoading(true);
@@ -60,6 +61,7 @@ export function useHeartbeatSchedules() {
       setSchedules(data as Schedule[]);
       revision.current = nextRevision;
       setLoadError(null);
+      if (!keepReason) setMutationError(null);
       return true;
     } catch {
       if (generation === loadingGeneration.current) {
@@ -72,7 +74,11 @@ export function useHeartbeatSchedules() {
   }, []);
 
   const mutate = async (method: 'POST' | 'DELETE', id: string | null, payload?: Partial<HeartbeatSchedule>) => {
-    if (mutating.current) return false;
+    if (mutating.current) {
+      // 正在存的時候按鈕都是灰的，只有早就開著的刪除確認框走得到這裡
+      if (method === 'DELETE') toast.warning(t('hooks.use_heartbeat_schedules.not_deleted_while_saving'));
+      return false;
+    }
     if (!revision.current) {
       const message = errorMsg('HEARTBEAT_REVISION_REQUIRED');
       setMutationError(message);
@@ -83,6 +89,7 @@ export function useHeartbeatSchedules() {
     setIsSaving(true);
     setMutationError(null);
     let failureMessage = errorMsg('HEARTBEAT_OUTCOME_UNKNOWN');
+    let refused = false;
     try {
       const escaped = encodeURIComponent(id ?? '').replace(/\./g, '%2E');
       const res = await fetchTouka(getActiveProxyUrl(), method === 'POST' ? PATH : `${PATH}/${escaped}`, {
@@ -91,6 +98,7 @@ export function useHeartbeatSchedules() {
         ...(method === 'POST' ? { body: JSON.stringify({ ...payload, ...(id ? { id } : {}) }) } : {}),
       });
       if (!res.ok) {
+        refused = res.status < 500;
         failureMessage = await safeResponseMessage(res, 'HEARTBEAT_OUTCOME_UNKNOWN');
         throw new Error();
       }
@@ -111,6 +119,8 @@ export function useHeartbeatSchedules() {
       setMutationState('failed');
       setMutationError(failureMessage);
       toast.error(failureMessage);
+      // 4xx 一定沒有存：重讀清單，改好就能直接存。結果不明的要人自己重新載入、看過再決定
+      if (refused) await loadSchedules(true);
       return false;
     } finally {
       mutating.current = false;
@@ -120,6 +130,7 @@ export function useHeartbeatSchedules() {
 
   const saveSchedule = (id: string | null, payload: Partial<HeartbeatSchedule>) => mutate('POST', id, payload);
   const deleteSchedule = (id: string) => mutate('DELETE', id);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- 掛載時讀一次清單（非同步 setState 屬預期）
   useEffect(() => { void loadSchedules(); }, [loadSchedules]);
   return { schedules, isLoading, isSaving, loadError, mutationError, mutationState, loadSchedules, saveSchedule, deleteSchedule };
 }

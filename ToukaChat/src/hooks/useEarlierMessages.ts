@@ -79,5 +79,6 @@ export function useEarlierMessages(sessionId: string, history: TreeHistory, live
     pastAt: (index: number) => earlier[index - firstItemIndex],
     retry: () => setView(current => ({ ...current, failed: false })),
     scrollKey: sessionId ? `home:${view.scrollKey}` : live.length,
+    opened: view.opened,
   };
 }

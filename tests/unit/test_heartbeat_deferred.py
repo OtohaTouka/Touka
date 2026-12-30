@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import threading
+import time
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -630,6 +631,7 @@ async def test_there_is_always_work_to_count_until_it_ends(
     async def watch() -> None:
         while not quiet_run.finished.called:
             seen.append(active_work_counts(restoring=False).total)
+            time.sleep(0.0001)  # 讓資料庫的執行緒跑：一直空轉的話，Linux 上 0.01 秒的一步要好幾秒
             await _real_sleep(0)
 
     monkeypatch.setattr(hb.model_manager, "check_models_health", takes_a_while)
@@ -650,7 +652,7 @@ async def test_there_is_always_work_to_count_until_it_ends(
             await _put_off()
             watching = asyncio.create_task(watch())
             await _real_sleep(0.01)
-    await asyncio.wait_for(watching, timeout=10)
+    await asyncio.wait_for(watching, timeout=60)
     assert 0 not in seen and seen[-1] == 1 and len(seen) > 3
     assert active_work_counts(restoring=False).total == 0
 
@@ -783,6 +785,23 @@ async def test_the_rest_survives_a_restart_as_unfinished(
     loop = AsyncMock()
     monkeypatch.setattr(hb, "_process_heartbeat_loop", loop)
     assert await _again(loop) == 2
+
+
+@pytest.mark.parametrize("reset", [False, True])
+async def test_a_reset_while_the_rest_waits_leaves_nothing_unfinished(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, reset: bool
+) -> None:
+    """你還在說話時重置了靈魂、Touka 接著當掉：重開後不列；沒動手就擋下的重置照列."""
+    Person(monkeypatch, 1)
+    assert await _three_pulses()
+    destructive_ops.hold(A)
+    if reset:
+        destructive_ops.stop_heartbeats(A)
+    destructive_ops.release(A)
+    await nothing_happens()
+    assert after_turn.has_waiting("chat") is not reset
+    left = autonomy_service.scan_and_clear_interrupted()  # Touka 重開
+    assert [(one["done"], one["total"]) for one in left] == ([] if reset else [(1, 3)])
 
 
 @pytest.mark.parametrize("way", ["at once", "delayed", "the rest"])
