@@ -32,8 +32,10 @@ export interface HomeView {
   loaded: number;
   /** 換對話也不歸零：歸零時清單會整片空白。 */
   firstItemIndex: number;
-  /** 變了就捲到最底：則數和最後一則都換了，或從頭來過。 */
+  /** 變了就捲到最底（人往上捲了就不動）：則數和最後一則都換了，或從頭來過。 */
   scrollKey: number;
+  /** 打開或從頭來過幾次：變了就當成剛打開，人往上捲了也捲到最底。 */
+  opened: number;
 }
 
 export function openHomeView(sessionId: string, tree: TreeHistory, previous?: HomeView): HomeView {
@@ -41,6 +43,7 @@ export function openHomeView(sessionId: string, tree: TreeHistory, previous?: Ho
     sessionId, tree, earlier: [], cursor: undefined, more: sessionId !== '', failed: false, loaded: 0,
     firstItemIndex: previous?.firstItemIndex ?? FIRST_ITEM_INDEX,
     scrollKey: (previous?.scrollKey ?? 0) + 1,
+    opened: (previous?.opened ?? 0) + 1,
   };
 }
 

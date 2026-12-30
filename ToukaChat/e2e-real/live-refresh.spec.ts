@@ -1,8 +1,9 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { newSoulAccount, PASSWORD, row, savedHints, seedChats, sendHeld, setTabVisibility } from "./lib/activity";
+import { newSoulAccount, PASSWORD, row, savedHints, seedChats, sendHeld, setTabVisibility, SNAPSHOT_URL } from "./lib/activity";
 import { adminLogin, awakenSoulOf, savedMessages, setChatHome, waitForFinished } from "./lib/api";
-import { FAKE_TEXT_REPLY, MODEL_HOLD_REQUEST, WEB_ORIGIN } from "./lib/constants";
+import { FAKE_TEXT_REPLY, LONG_REPLY_HEAD, LONG_REPLY_REQUEST, MODEL_HOLD_REQUEST, WEB_ORIGIN } from "./lib/constants";
 import { releaseModel } from "./lib/control";
+import { asked, distanceToBottom, longHistory, overList, topSpot, trackSpot, wheelUntil } from "./lib/history";
 import { clickChatInList, expectNoSaveNotice, loginInBrowser, sendMessage, setChatAsHome, shot } from "./lib/ui";
 
 // 開著的對話跟上別處（live-refresh，ADR-0081 修訂 2026-12-08）：別的視窗送的、心跳寫的，不用按 F5。
@@ -218,6 +219,66 @@ test("心跳寫進開著的對話：不用點，內容自己更新、提示不�
   const mine = saved.find((message) => message.content === followUp);
   expect(saved.find((message) => message.id === mine?.parentId)).toMatchObject({ role: "assistant", content: FAKE_TEXT_REPLY });
   await expect(savedHints(page)).toHaveCount(0);
+});
+
+test("往上捲看舊訊息時，心跳和別的視窗寫進來：畫面不動；在底部時照樣跟著，自己送出照舊到底部", async ({ browser }, info) => {
+  const soul = "LiveScroll";
+  const id = "live-scroll-a";
+  const { email, token } = await newSoulAccount(adminToken, "live-scroll", [soul]);
+  await seedChats(token, [{ id, title: "捲動甲", agentId: soul, updatedAt: 1, messages: longHistory("捲", 10) }]);
+  const { a, b, contexts } = await openBoth(browser, email, "捲動甲");
+  /** 心跳寫一次，等 A 讀到有新回覆的存檔。 */
+  const beat = async (initPrompt?: string) => {
+    const before = (await savedMessages(token, id)).length;
+    const read = a.waitForResponse(async (response) => SNAPSHOT_URL.test(response.url()) &&
+      Object.values(((await response.json()) as { session: { messages: { messages: Record<string, { role: string }> } } }).session.messages.messages)
+        .slice(before).some(({ role }) => role === "assistant"));
+    await awakenSoulOf(soul, { sessionId: id, initPrompt });
+    await read;
+  };
+  try {
+    await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
+    await wheelUntil(a, async () => (await topSpot(a)).mark === asked("捲", 5));
+    const { mark } = await topSpot(a);
+    const y = (await trackSpot(a, mark, 500)).at(-1);
+    const stays = async () => expect(await trackSpot(a, mark, 1_500)).toEqual([y]);
+    await beat();
+    await stays();
+    await shot(a, info, "still-reading");
+
+    await sendHeld(b);
+    await expect(a.getByTitle("停止", { exact: true })).toBeVisible(); // A 接上了別的視窗送的那一輪
+    await stays();
+    await releaseModel();
+    await expect(a.getByTitle("停止", { exact: true })).toHaveCount(0);
+    await stays();
+
+    await a.getByTitle("跳至底部").click(); // 寫進來的真的都在下面
+    await expect(inChat(a, MODEL_HOLD_REQUEST)).toBeInViewport();
+    await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
+
+    // 往上捲過又回到底部：照樣跟著。跟過去的那則比畫面長、停在它的開頭，之後又多的也跟著
+    await overList(a);
+    await a.mouse.wheel(0, -600);
+    await expect.poll(() => distanceToBottom(a)).toBeGreaterThan(100);
+    await wheelUntil(a, async () => (await distanceToBottom(a)) <= 2, 250);
+    await beat(LONG_REPLY_REQUEST);
+    await expect(a.getByText(LONG_REPLY_HEAD)).toBeInViewport();
+    await expect.poll(() => distanceToBottom(a)).toBeGreaterThan(1_000);
+    await shot(a, info, "followed-long");
+    await beat();
+    await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
+    await expect(inChat(a, FAKE_TEXT_REPLY).last()).toBeInViewport();
+
+    await a.mouse.wheel(0, -2_000);
+    await expect.poll(() => distanceToBottom(a)).toBeGreaterThan(1_000);
+    await sendMessage(a, "往上捲著的時候自己送出的");
+    await expect(a.locator("[data-item-index]").getByText("往上捲著的時候自己送出的")).toBeInViewport();
+    await expect(a.getByTitle("停止", { exact: true })).toHaveCount(0);
+    await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
+  } finally {
+    for (const context of contexts) await context.close();
+  }
 });
 
 // 心跳寫的那兩則，上一則沒有記著它們；畫面自己補得起來，存檔也要跟著補，之後才對得上（ADR-0387 決定 2）
