@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { delayResponse } from "./lib/activity";
 import { adminLogin, createSoul, disableHooks, latestSessionId, retitleChat, savedMessages, savedSnapshot, setChatHome } from "./lib/api";
 import { CANARY_API_KEY, FAKE_AFTER_TOOL_REPLY, FAKE_BEFORE_TOOL_TEXT, FAKE_TEXT_REPLY, MODEL_400_REQUEST, MODEL_HOLD_REQUEST, SOUL_ID, writeRequest } from "./lib/constants";
 import { modelCalls, modelHolding, releaseModel, resetRecorders } from "./lib/control";
@@ -304,6 +305,37 @@ test("回覆之後重新整理：存檔不變、沒有提示，下一則直接�
 
   await send(page, "重新整理之後");
   expect(await savedUserTexts(id)).toEqual(expect.arrayContaining(["重新整理之前", "重新整理之後"]));
+});
+
+// 重新整理後，網頁讀一次存檔、確認要不要接回剛做完的那一輪。以前這時候送出：話存好了、靈魂沒被問到，也沒有提示
+test("剛做完一輪就重新整理，確認要不要接回的讀取還沒回來就送出：照常有回覆，只存一則", async ({ page }, info) => {
+  await send(page, "重新整理之前");
+  const id = await latestSessionId(adminToken);
+  const read = await delayResponse(page, new RegExp(`/v1/ui/sessions/${id}\\?snapshot=true`), 1);
+  await page.reload();
+  await composer(page).waitFor();
+  await waitForModelPicker(page);
+  await read.fetched;
+
+  await send(page, "讀到一半就送");
+  await expect(composer(page)).toHaveValue("");
+  await shot(page, info, "answered-before-the-read");
+
+  // 舊的那份存檔現在才回來：不蓋掉剛說的，也不把上一輪再接回來
+  read.deliver();
+  await page.waitForLoadState("networkidle");
+  await turnEnded(page);
+  await expectNoSaveNotice(page);
+  await expect(page.locator("[data-index]").getByText("讀到一半就送", { exact: true })).toBeVisible();
+  const saved = await savedMessages(adminToken, id);
+  expect(saved.map(({ role }) => role).sort()).toEqual(["assistant", "assistant", "user", "user"]);
+  const mine = saved.find(({ content }) => content === "讀到一半就送");
+  expect(saved.find((message) => message.id === mine?.parentId)).toMatchObject({ role: "assistant" });
+  expect(saved.filter((message) => message.parentId === mine?.id)).toEqual([expect.objectContaining({ role: "assistant", content: FAKE_TEXT_REPLY })]);
+  expect((await modelCalls()).filter((call) => call.lastText.includes("讀到一半就送"))).toHaveLength(1);
+
+  await send(page, "放行之後");
+  expect(await savedUserTexts(id)).toEqual(expect.arrayContaining(["重新整理之前", "讀到一半就送", "放行之後"]));
 });
 
 /** 這一輪收尾存好了，存檔裡最後一則回覆有工具步驟。 */

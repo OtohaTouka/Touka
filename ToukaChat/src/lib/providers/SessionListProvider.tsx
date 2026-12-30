@@ -49,7 +49,8 @@ type FailedBase = { kind: 'content'; session: Session } | { kind: 'revision'; re
 interface SessionWriter {
   unconfirmed?: boolean;
   intent: number;
-  recoveryBusy?: boolean;
+  /** `true`：在重新核對、重試或換上存檔。物件：在讀存檔、確認要不要接回上一輪；別的動作照樣等它，只有開始新的一輪不等，而且讓它作廢。 */
+  recoveryBusy?: boolean | object;
   splitting?: boolean;
   requireAbsence?: boolean;
   savedHere?: boolean; // 這一頁存過；畫面更新會清掉 revision，不能用 revision 判斷
@@ -492,7 +493,8 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     const session = getSession(id);
     if (!session) return null;
     const writer = getWriter(session);
-    if (writer.halted || writer.pending.length || writer.producer || writer.recoveryBusy) return null;
+    if (writer.halted || writer.pending.length || writer.producer || writer.recoveryBusy === true) return null;
+    writer.recoveryBusy = false;
     let release!: () => void;
     const done = new Promise<void>(resolve => { release = resolve; });
     const token = { sessionId: id, scope, generation: writer.generation };
@@ -694,8 +696,10 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
     if (current.incognito) return current;
     const intent = writer.intent;
     const generation = writer.generation;
-    writer.recoveryBusy = true;
+    const reading = {};
+    writer.recoveryBusy = reading;
     const snapshot = await readSnapshot(id, scope);
+    if (writer.recoveryBusy !== reading) return undefined; // 讀的期間已經開始新的一輪
     writer.recoveryBusy = false;
     if (!isRequestScopeCurrent(scope) || writers.current.get(id) !== writer || writer.generation !== generation ||
         writer.intent !== intent || writer.pending.length || writer.producer) return undefined;
