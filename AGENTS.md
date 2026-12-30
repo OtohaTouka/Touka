@@ -46,7 +46,7 @@
 - **測試主權**: Agent 在修改核心代碼後，具備執行測試並確保 **100% Green** 的義務。
     - **後端 (ToukaProxy/Memory)**: 使用 `pytest tests/`。
     - **前端 (ToukaChat)**: 使用 `npm run test` 或 `vitest`。
-- **沙盒隔離**: 所有自動化測試必須遵循 `conftest.py`、Vitest Mocks 或 standalone smoke sandbox，禁止繞過沙盒直接讀寫實體 `data/`。人工 live probe 僅能使用本檔 `DATA_PROTECTION` 的受管狹義例外，且仍須逐次取得人類同意。
+- **沙盒隔離**: 所有自動化測試必須遵循 `conftest.py`、Vitest Mocks 或 standalone smoke sandbox，禁止繞過沙盒直接讀寫實體 `data/`。人工 live probe 僅能使用本檔 `DATA_PROTECTION` 的受管狹義例外，且仍須逐次取得人類同意（該段寫明常設同意的除外）。
 
 ## 以上不可以更改，如需更改，必須徵求使用者同意。
 ---
