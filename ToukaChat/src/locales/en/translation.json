@@ -428,7 +428,7 @@
       "clear_data_hint": "Clears your display name, bio, avatar, the settings of projects you created, and the avatar sources you chose for souls. Your conversations, AI agents, account, and the physical files inside project folders are all kept. This cannot be undone.",
       "clear_data_button": "Clear personal data",
       "clear_data_confirm_title": "Clear your personal data?",
-      "clear_data_confirm_body": "This clears your display name, bio, avatar, and the settings of projects you own (physical project files, conversations, agents, and your account are kept). This cannot be undone. Enter your password to confirm.",
+      "clear_data_confirm_body": "This clears your display name, bio, avatar, and the settings of projects you own (physical project files, conversations, agents, and your account are kept). Project folders in Touka stay, and other people who use this Touka can later register them as their own projects. If you don't want them to see the files, delete the files first. This cannot be undone. Enter your password to confirm.",
       "clear_data_password_label": "Current password",
       "clear_data_cancel": "Cancel",
       "clear_data_confirm_action": "Confirm clear",
@@ -3187,7 +3187,7 @@
   },
   "projects": {
     "projects_view": {
-      "delete_confirm_message": "Delete this project link? The folder and its files stay, and other people who use this Touka can later register it as their own project. If you don't want them to see the files, delete them first.",
+      "delete_confirm_message": "Delete this project link? The folder and its files stay, and other people who use this Touka can later register it as their own project. If you don't want them to see the files, delete the files first.",
       "delete_confirm_button": "Confirm Delete",
       "no_model_alert": "Please enable at least one agent (model) in Settings first.",
       "save_failed": "Failed to save the project. Check your permissions and the root path, then try again.",
@@ -3264,7 +3264,7 @@
       "existing": "Use an existing folder",
       "name_label": "New folder's name",
       "name_placeholder": "e.g. my-game",
-      "help": "When you save, Touka makes this folder in the dedicated project space ({{space}}). It is inside Docker, so File Explorer doesn't show it; to take the files out, use \"Download\" on the project's card. The name can have letters, digits, - and _ only, starting with a letter or digit, up to 64 characters.",
+      "help": "When you save, Touka makes this folder in the dedicated project space ({{space}}). It is inside Docker, so File Explorer doesn't show it. To take the files out, use \"Download\" on the project's card; it holds only files git tracks, so run git init and git add in the project first (no commit needed). The name can have letters, digits, - and _ only, starting with a letter or digit, up to 64 characters.",
       "bad_name": "This folder name can't be used. Letters, digits, - and _ only, starting with a letter or digit, up to 64 characters; reserved names such as soul or CON don't work either.",
       "taken": "A project is already registered under this name (its folder is gone, or it moved to a computer). Pick another name.",
       "executor": "The executor isn't ready, or it couldn't clear what an earlier project with this name left, so the folder was not made. Wait a minute and try again; if that doesn't help, pick another name or ask an admin to check that the executor is running.",
@@ -3353,7 +3353,7 @@
         "not_your_conversation": "This conversation belongs to someone else, so it cannot go into a project on a computer. ",
         "unlinked": "It is now a normal conversation."
       },
-      "delete_confirm": "Delete this project link? Files on the computer are not deleted. Programs in folders that souls could use only because of this project will stop.",
+      "delete_confirm": "Delete this project link? Files on the computer are not deleted. Programs in folders that souls could use only because of this project will stop. If this project used to be in a folder in Touka, that folder and its files stay too, and other people who use this Touka can later register it as their own project. If you don't want them to see those files, delete the files in that folder first.",
       "left": {
         "still": "After the change to \"{{name}}\", {{n}} programs on the computer are not confirmed as stopped. ",
         "unseen": "After the change to \"{{name}}\", Touka cannot see whether the programs on the computer stopped. ",

@@ -262,6 +262,41 @@ async def test_a_name_still_registered_is_not_given_away(space, monkeypatch, old
     assert space.left() == [] and space.fresh.await_count == 0
 
 
+# --- 登記不見之後，資料夾還在 -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("gone", ["deleted", "data cleared", "on the computer, then deleted"])
+async def test_the_folder_left_behind_can_be_registered_by_somebody_else(space, monkeypatch, gone):
+    """三個確認與文件都這樣說（ADR-0397「限制」）：改了這條規則，那幾句話要一起改."""
+    project_id, root = await _press("my-game")
+    kept = space.anchor / "my-game" / "keep.txt"
+    kept.write_text("mine", encoding="utf-8")
+    if gone.startswith("on the computer"):
+        await point_at_computer(monkeypatch, project_id, USER)
+        with pytest.raises(ToukaException) as raised:  # 還沒刪：原本的資料夾還算它的
+            await _register("theirs", root)
+        assert raised.value.detail["code"] == TAKEN
+    if gone == "data cleared":
+        assert await project_binding.clear_owned_projects(USER.agent_id) == 1
+    else:
+        await ui_sessions.delete_project(project_id, USER)
+    await _register("theirs", root)
+    [row] = await _rows()
+    assert (row["id"], row["owner_user_id"]) == ("theirs", OTHER.agent_id)
+    assert kept.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize(
+    ("language", "said"), [("zh-TW", "其他使用者之後可以把它登記成"), ("en", "can later register")]
+)
+def test_every_confirmation_says_somebody_else_can_register_it(language, said):
+    text = json.loads((_LOCALES / language / "translation.json").read_text(encoding="utf-8"))
+    projects, general = text["projects"], text["settings"]["general_tab"]
+    assert said in projects["projects_view"]["delete_confirm_message"]
+    assert said in projects["place"]["delete_confirm"]
+    assert said in general["clear_data_confirm_body"]
+
+
 # --- 建到一半失敗 -------------------------------------------------------------------------
 
 
