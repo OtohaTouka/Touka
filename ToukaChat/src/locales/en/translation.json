@@ -428,7 +428,7 @@
       "clear_data_hint": "Clears your display name, bio, avatar, the settings of projects you created, and the avatar sources you chose for souls. Your conversations, AI agents, account, and the physical files inside project folders are all kept. This cannot be undone.",
       "clear_data_button": "Clear personal data",
       "clear_data_confirm_title": "Clear your personal data?",
-      "clear_data_confirm_body": "This clears your display name, bio, avatar, and the settings of projects you own (physical project files, conversations, agents, and your account are kept). This cannot be undone. Enter your password to confirm.",
+      "clear_data_confirm_body": "This clears your display name, bio, avatar, and the settings of projects you own (physical project files, conversations, agents, and your account are kept). Project folders in Touka stay, and other people who use this Touka can later register them as their own projects. If you don't want them to see anything, delete everything in the folder first, including .git (it holds earlier versions) and everything else whose name starts with a dot. The file list on the project page does not show those; you can ask a soul to delete them. This cannot be undone. Enter your password to confirm.",
       "clear_data_password_label": "Current password",
       "clear_data_cancel": "Cancel",
       "clear_data_confirm_action": "Confirm clear",
@@ -877,7 +877,7 @@
       "no_users_found": "No matching users found",
       "unnamed_user": "Unnamed user",
       "edit_user_tooltip": "Edit details",
-      "delete_confirm_message": "Delete this user? This action cannot be undone.",
+      "delete_confirm_message": "Delete this user? This action cannot be undone. The folders of this person's projects in Touka stay with their files, and other people who use this Touka can later register them as their own projects.",
       "delete_confirm_title": "Confirm Delete",
       "delete_user_tooltip": "Delete user",
       "form_edit_title": "Edit User Details",
@@ -1001,7 +1001,7 @@
     },
     "relaxations": {
       "title": "Fewer approval cards",
-      "description": "These save you some approval cards; only a human admin can change them. Reading .env directly or pushing still needs you.",
+      "description": "The first four save you some approval cards; the last lets the projects page make new folders. Only a human admin can change them. Reading .env directly or pushing still needs you.",
       "save_button": "Save switches",
       "card_waits_for_owner": "Approval cards wait for you",
       "card_waits_for_owner_help": "Turned off, new approval cards are rejected automatically if nobody answers within 3 minutes.",
@@ -1010,7 +1010,9 @@
       "dynamic_shell_review": "Writing into the project with > and variables go to the reviewer",
       "dynamic_shell_review_help": "Turned off, commands in Auto that write files with >, use a heredoc or use variables need your click every time, and are not run while you're away with a permit. Mainly for projects in a dedicated space.",
       "yolo_chains": "YOLO can run commands chained together",
-      "yolo_chains_help": "Turned off, commands joined with &&, ; or | in YOLO do not run on their own, so the soul has to send them one at a time. Chains that only look at things stop only if \"Read-only commands run directly\" above is off too. Only works in the executor, in a turn where you are here; anything Touka cannot read is never run this way."
+      "yolo_chains_help": "Turned off, commands joined with &&, ; or | in YOLO do not run on their own, so the soul has to send them one at a time. Chains that only look at things stop only if \"Read-only commands run directly\" above is off too. Only works in the executor, in a turn where you are here; anything Touka cannot read is never run this way.",
+      "new_project_folder": "The projects page can make new folders",
+      "new_project_folder_help": "Turned off, adding a project only takes a folder that already exists. Projects already made are not affected."
     },
     "away_permit": {
       "title": "Away permit",
@@ -3185,10 +3187,11 @@
   },
   "projects": {
     "projects_view": {
-      "delete_confirm_message": "Delete this project link? This will not delete the local files on disk.",
+      "delete_confirm_message": "Delete this project link? The folder and its files stay, and other people who use this Touka can later register it as their own project. If you don't want them to see anything, delete everything in the folder first, including .git (it holds earlier versions) and everything else whose name starts with a dot. The file list does not show those; you can ask a soul to delete them.",
       "delete_confirm_button": "Confirm Delete",
       "no_model_alert": "Please enable at least one agent (model) in Settings first.",
       "save_failed": "Failed to save the project. Check your permissions and the root path, then try again.",
+      "new_folder_failed": "The project was not made, or the result is not known yet. Check the list below first; if the project isn't there, try again.",
       "delete_failed": "Failed to delete the project. Please try again.",
       "page_title": "Projects",
       "page_subtitle": "Register a folder as a project, so agents know where to work and can use its files",
@@ -3255,6 +3258,24 @@
         "scan_limit": "Touka hasn't finished checking this project's folder yet (it may still be checking in the background). Try again in a little while. If this keeps happening, the project may be too large, or a folder in it has had its permissions changed and can't be read: make the project smaller, or see the \"Project space\" section of README_QUICKSTART for permissions."
       }
     },
+    "new_folder": {
+      "way_label": "Which folder to use",
+      "make": "Make a new folder",
+      "existing": "Use an existing folder",
+      "name_label": "New folder's name",
+      "name_placeholder": "e.g. my-game",
+      "help": "When you save, Touka makes this folder in the dedicated project space ({{space}}). It is inside Docker, so File Explorer doesn't show it. To take the files out, use \"Download\" on the project's card; it holds only files git tracks, so run git init and git add in the project first (no commit needed). The name can have letters, digits, - and _ only, starting with a letter or digit, up to 64 characters.",
+      "bad_name": "This folder name can't be used. Letters, digits, - and _ only, starting with a letter or digit, up to 64 characters; reserved names such as soul or CON don't work either.",
+      "taken": "A project is already registered under this name (its folder is gone, or it moved to a computer). Pick another name.",
+      "executor": "The executor isn't ready, or it couldn't clear what an earlier project with this name left, so the folder was not made. Wait a minute and try again; if that doesn't help, pick another name or ask an admin to check that the executor is running.",
+      "reasons": {
+        "switched_off": "An admin turned off \"The projects page can make new folders\" (or the security settings can't be read), so only an existing folder can be used here.",
+        "no_space": "This Touka has no dedicated project space it can use, so a new folder can't be made here; use an existing one. Only Docker deployments have one: on Docker, update compose following the upgrade steps; if that is done, check whether \"Touka's projects root\" was changed to another place.",
+        "space_not_writable": "Touka can't read or write the dedicated project space right now, so a new folder can't be made. See the \"dedicated project space\" section of README_QUICKSTART for the fix.",
+        "space_full": "The disk is full, so the folder was not made. Free some space and try again.",
+        "make_failed": "The folder was not made. The reason is in Touka's log."
+      }
+    },
     "place": {
       "where_label": "The folder is",
       "touka": "In Touka",
@@ -3266,6 +3287,7 @@
       "missing": {
         "name": "Fill in a project name.",
         "root": "Fill in the folder path.",
+        "folder": "Fill in the new folder's name.",
         "folders": "Tick at least one folder."
       },
       "folders_label": "Folders to use",
@@ -3283,7 +3305,7 @@
         "closed": "Not open now, cannot be used"
       },
       "notice": {
-        "moved": "Before changing the folder, wait for replies and background commands still running in this project: a command that already started can still reach the old folder. After the change: files are not moved, and new actions only touch the new folder; \"no need to ask again\" entries and permissions you gave earlier no longer count, even if you change it back; in the dedicated project space, tool leftovers (HOME) from the new folder's last use are cleared.",
+        "moved": "Before changing the folder, wait for replies and background commands still running in this project: a command that already started can still reach the old folder. After the change: files are not moved; they stay in the old folder, and other people who use this Touka can later register it as their own project (if you don't want them to see anything, delete everything in it first, including .git and everything else whose name starts with a dot, which the file list does not show); new actions only touch the new folder; \"no need to ask again\" entries and permissions you gave earlier no longer count, even if you change it back; in the dedicated project space, tool leftovers (HOME) from the new folder's last use are cleared.",
         "to_computer": "Files in Touka are neither moved nor deleted, but after this change you cannot see or download them here until you change it back. Souls can no longer use container commands in this project, and running ones stop. Things that need no more asking and away permits end, and do not come back if you change it back.",
         "download_first": "To keep a copy, download it now (only files that git tracks; too many or too large files are refused once you press it).",
         "cannot_download": "It cannot be downloaded from here now: {{why}}",
@@ -3331,7 +3353,7 @@
         "not_your_conversation": "This conversation belongs to someone else, so it cannot go into a project on a computer. ",
         "unlinked": "It is now a normal conversation."
       },
-      "delete_confirm": "Delete this project link? Files on the computer are not deleted. Programs in folders that souls could use only because of this project will stop.",
+      "delete_confirm": "Delete this project link? Files on the computer are not deleted. Programs in folders that souls could use only because of this project will stop. If this project used to be in a folder in Touka, that folder and its files stay too, and other people who use this Touka can later register it as their own project. If you don't want them to see anything, change the project back to that folder first and ask a soul to delete everything in it, including .git (it holds earlier versions) and everything else whose name starts with a dot, which the file list does not show.",
       "left": {
         "still": "After the change to \"{{name}}\", {{n}} programs on the computer are not confirmed as stopped. ",
         "unseen": "After the change to \"{{name}}\", Touka cannot see whether the programs on the computer stopped. ",
@@ -3924,7 +3946,9 @@
       "image_busy": "Too many pictures are being read at once. Try again in a moment.",
       "git_unsupported": "Could not read this project's git",
       "on_computer": "This project's folder is on the user's computer and cannot be seen in Touka",
-      "place_changed": "This project's folder was changed. Refresh the page and try again."
+      "place_changed": "This project's folder was changed. Refresh the page and try again.",
+      "folder_exists": "The dedicated project space already has a folder or file with this name. Pick another name. If you just tried once, check the list below first: it may already be made.",
+      "folder_not_created": "A new project folder can't be made right now."
     }
   },
   "git": {

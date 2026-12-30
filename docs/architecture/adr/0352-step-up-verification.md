@@ -3,6 +3,7 @@
 - 狀態：🚧 實作中（PR 1a 後端核心、1b 通行密鑰與還原比對與管理員重設、2a 套到每個端點；PR 2c 隔離外的執行、2b 前端）
 - 修訂（2026-12-24，[ADR-0378](0378-project-folder-on-the-users-computer.md) 決定 9）：存專案什麼時候要當下驗證，改看是哪一種改動；讀不到那一列就拒絕，不當作新建。
 - 修訂（2026-12-25，[ADR-0380](0380-sign-in-limits-and-password-work.md)）：被刪帳號留下的登入卡改成無效，不再當代理卡（第 24 點、「已知限制」兩條）；登記與恢復的端點在結果已經定了時不算密碼，回答不變。功能開放之前，密碼的計算要先搬進 `services/password_work.run_password_retry`（見「已知限制」）。
+- 修訂（2026-12-30，[ADR-0395](0395-make-a-project-folder-from-the-page.md) 決定 4）：端點裡升級的多一個，在專案頁建新資料夾；能不能建先說，再要票。
 - 日期：2026-12-09
 - 決策者：維護者（總覽板第 191 項回「191 1到7照建議 8丙③④，③④要拿掉…」，第 1 題用 08:09 改過的版本「兩種都做，但是多一個兩個都關掉的選項，讓使用者自己決定要不要開這個功能」，2026-12-09 08:39）
 - 相關：[ADR-0334](0334-refresh-session-per-device.md)（每處一張續期卡）、[ADR-0336](0336-logout-here-or-everywhere.md)（只登出這一處、登出所有地方）、[ADR-0337](0337-trust-only-touka-web-pages.md)（`verify_origin`）、[ADR-0239](0239-authorization-gateway-and-execution-broker.md)（授權閘道）、[ADR-0312](0312-local-helper-for-host-files.md)（本機小幫手）
@@ -96,11 +97,12 @@ Owner 12/10 回「201 甲」（PR 2 拆 2a 後端、2b 前端）、「203 甲」
 25. **24 小時在閘道擋，續期不擋**：續期照常換卡、不登出；`VIEW` 以上超過 24 小時回 403 `AUTH_STEP_UP_REQUIRED`（`step_up.level` 是 `view`），前端開驗證視窗（PR 2b）。新登入一律是「沒驗證」，打開了的帳號每次新登入後第一個畫面就要驗證。
 26. **摘要多綁三個標頭**：`X-Touka-Soul-ID`、`X-Touka-Session-ID`、`X-ToukaChat-Session-ID`（`DIGEST_CONTEXT_HEADERS`）。從請求取欄位只有一份（`authorization_gateway.fresh_request_from`）。
 27. **有管理員打開之後，沒打開的帳號受限**（修訂決定 1，Owner 第 203 項甲）：觸發條件是有啟用中、角色 admin、打開了本人驗證的帳號（只有一般使用者登記時不觸發：任何人都能經公開註冊建一般帳號）。這時沒打開的管理員只能做 `VIEW`、`NONE`（看畫面與保護動作）；沒打開的一般使用者不能做 `FRESH`。執行者看 Bearer 那位使用者，不看 `X-Agent-ID` 換出的身分（一般使用者代打自己的靈魂時身分是 Owner，打得到全域設定）。「只影響自己」的路由（`SELF_ONLY_ROUTES`：改自己的密碼、匯出與清除自己的資料、改個人資料與頭像）不擋，懷疑被盜的人要能先換密碼。`/auth/step-up/*`（等級 `SELF`）也不擋，包括端點自己掛的 `require_fresh_verification`：不然第一位管理員打開後，其他帳號永遠打不開（DEV-B 兩位都找到的 HIGH）。拒絕用 1126 `AUTH_STEP_UP_ENROLL_FIRST`。帳號之間的規則（`check_global_change`，使用者管理、還原、下載備份、換嵌入模型、寫 `.env` 原本的呼叫處）也改看管理員、改用 1126；閘道是第一道，原本的那道留著。
-28. **要看內容才知道的四個端點**（`UPGRADES_IN_ENDPOINT`；表裡 `ACTION`，端點裡用 `authorization_gateway.require_fresh_now` 升級：先查來源、再套第 27 點、最後才作廢票）：
+28. **要看內容才知道的五個端點**（`UPGRADES_IN_ENDPOINT`；表裡 `ACTION`，端點裡用 `authorization_gateway.require_fresh_now` 升級：先查來源、再套第 27 點、最後才作廢票）：
    - 存檔把對話的模式往上切（Manual < Auto < YOLO；對話還不存在時當作 Manual）。
    - 設定快照真的套用（`dry_run` 只預覽，照 `ACTION`）。
    - 新建專案、換資料夾（含改到使用者電腦上、改回來）、多加一個電腦上的資料夾（ADR-0378；在 `binding_lock` 裡對照當下那一列，讀不到就拒絕）。拿掉一個、換主要的不用。
    - 帶 `isolation_ack`（同意降低隔離，可能是不隔離直接跑）重啟 MCP。
+   - 在專案頁建一個新資料夾並登記（ADR-0395）：每次都要，但名稱不行、已經有了、執行器沒開這些先說，不花票。
    新入口 `POST /ui/sessions/{id}/manual`（`NONE`）：把對話切回 Manual，沒驗證也能做；和存檔同一條路（同一把鎖、交易內重驗權限），不收前端的版本，本來就是 Manual 不寫，回新版本讓前端接著整份存檔。
 29. **其他後端項目**：
    - 首裝流程在有人打開本人驗證時不發卡（讀不到使用者清單也不發）。

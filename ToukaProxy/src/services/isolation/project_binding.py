@@ -5,8 +5,8 @@
 填別人的資料夾來停掉別人的指令；資料夾沒變（包括只是換個寫法）也不停（ADR-0363）。
 從權限起整段在 ``binding_lock`` 裡（proxy 是單一程序；呼叫端在鎖外先查一次權限、拿到鎖
 再查一次）；清除不放在資料庫交易裡（最長 60 秒，其他存檔要等鎖）。被拒的登記不會清到任何 HOME。
-專用空間外的專案完全照舊。被拒時拋 ``BindingRefusedError``（錯誤碼的名稱與原因），由路由轉成
-``ToukaException``。
+專用空間外的專案完全照舊。被拒時拋 ``BindingRefusedError``（錯誤碼的名稱與原因），呼叫端用
+``as_touka_error`` 轉成 ``ToukaException``。
 """
 
 from __future__ import annotations
@@ -16,12 +16,12 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from src.core.exceptions import ErrorCode, ToukaException
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.home_wipe import HomeWipeError, wipe_project_home
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import (
     OUTSIDE,
-    PROJECT_SPACE_ROOT,
     is_project_folder,
     structural_scope,
 )
@@ -62,6 +62,12 @@ class BindingRefusedError(Exception):
         self.code, self.reason, self.detail = code, reason, detail
 
 
+def as_touka_error(exc: BindingRefusedError) -> ToukaException:
+    """轉成錯誤碼；原因只是代碼，畫面靠它挑說明."""
+    extra = {"reason": exc.reason} if exc.reason else {}
+    return ToukaException(ErrorCode[exc.code], detail_override=exc.detail, **extra)
+
+
 async def project_scope(root_path: str | None) -> ProjectScope:
     """登記的根目錄翻譯成這個部署的路徑後的結構層範圍."""
     if not root_path:
@@ -73,11 +79,11 @@ async def project_scope(root_path: str | None) -> ProjectScope:
 async def space_to_register_under() -> str | None:
     """專用空間在登記時要寫的位置（工作區根的寫法），給專案頁當範例.
 
-    沒有專用空間，或它不在目前設定的工作區根底下（照著寫也登記不了）時回 None。
+    沒有專用空間、它不在目前設定的工作區根底下，或路上有連結（照著寫也登記不了）時回 None。
     """
     written = (await resource_manager.get_workspace_jail_root() / PROJECT_ROOT_NAME).as_posix()
-    scope = await project_scope(written)
-    return written if scope.reason == PROJECT_SPACE_ROOT else None
+    here = Path(await resource_manager.translate_path(written)).absolute()
+    return written if here == configured_projects_root() else None
 
 
 async def prepare_binding(project_id: str, root_path: str | None) -> None:
@@ -142,8 +148,11 @@ async def _claims(scope: ProjectScope) -> list[tuple[str, str]]:
     return await _in_folder(scope, rows)
 
 
-async def _left_by_another(project_id: str, scope: ProjectScope) -> bool:
-    """別的專案改到使用者電腦上之前是不是在這個資料夾：檔案還在裡面，不能給人用（ADR-0378）."""
+async def _left_by_another(project_id: str | None, scope: ProjectScope) -> bool:
+    """別的專案改到使用者電腦上之前是不是在這個資料夾：檔案還在裡面，不能給人用（ADR-0378）.
+
+    ``None`` 是還沒有專案：哪一個都算別的。
+    """
     async with get_async_db() as db:
         left = await project_folders_db.listed_rows(db)
     rows = [(row["project_id"], row["touka_root"]) for row in left]
@@ -165,6 +174,20 @@ async def _in_folder(
 async def owns_folder(project_id: str, scope: ProjectScope) -> bool:
     """登記裡只有這個專案綁著這個資料夾（名稱完全相同）；舊資料裡別的專案也綁著就不算."""
     return await _claims(scope) == [(project_id, scope.name or "")]
+
+
+async def is_bound(root_path: str) -> bool:
+    """登記裡有沒有專案綁著這個資料夾；讀不到登記就拋錯."""
+    return bool(await _claims(await project_scope(root_path)))
+
+
+async def refuse_if_bound(root_path: str) -> None:
+    """還沒建的資料夾：登記還綁著這個名稱就拒絕（資料夾不見了、原本的專案改到電腦上）."""
+    scope = await project_scope(root_path)
+    if await _claims(scope):
+        raise BindingRefusedError("PROJECT_FOLDER_TAKEN")
+    if await _left_by_another(None, scope):
+        raise BindingRefusedError("PROJECT_FOLDER_TAKEN", LEFT_FOR_COMPUTER)
 
 
 async def _already_bound(project_id: str, scope: ProjectScope) -> bool:

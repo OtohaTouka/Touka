@@ -13729,7 +13729,7 @@
           "UI Sessions"
         ],
         "summary": "Get Workspace Settings",
-        "description": "獲取目前的工作區路徑設定。\n\n``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。",
+        "description": "獲取目前的工作區路徑設定。\n\n``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。\n``new_folder`` 是現在能不能在裡面建一個新的（ADR-0395）。",
         "operationId": "get_workspace_settings_v1_ui_settings_workspace_get",
         "responses": {
           "200": {
@@ -13737,9 +13737,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Workspace Settings V1 Ui Settings Workspace Get"
+                  "$ref": "#/components/schemas/WorkspaceView"
                 }
               }
             }
@@ -14924,7 +14922,7 @@
           "UI Sessions"
         ],
         "summary": "Get Workspace Settings",
-        "description": "獲取目前的工作區路徑設定。\n\n``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。",
+        "description": "獲取目前的工作區路徑設定。\n\n``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。\n``new_folder`` 是現在能不能在裡面建一個新的（ADR-0395）。",
         "operationId": "get_workspace_settings_ui_settings_workspace_get",
         "responses": {
           "200": {
@@ -14932,9 +14930,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Workspace Settings Ui Settings Workspace Get"
+                  "$ref": "#/components/schemas/WorkspaceView"
                 }
               }
             }
@@ -15284,6 +15280,100 @@
             }
           }
         }
+      }
+    },
+    "/v1/ui/projects/new-folder": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Create In New Folder",
+        "description": "在專用空間建一個新資料夾並登記成專案；主人是按下去的這個人，每次都要當下驗證.\n\n名稱不能用是 422（``new_folder_name``）；已經有了是 409 ``PROJECT_FOLDER_EXISTS``；現在不能建是\n409 ``PROJECT_FOLDER_NOT_CREATED`` 帶 ``reason``。能不能建先問 ``GET /ui/settings/workspace``。",
+        "operationId": "create_in_new_folder_v1_ui_projects_new_folder_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewFolderProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/ui/projects/new-folder": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Create In New Folder",
+        "description": "在專用空間建一個新資料夾並登記成專案；主人是按下去的這個人，每次都要當下驗證.\n\n名稱不能用是 422（``new_folder_name``）；已經有了是 409 ``PROJECT_FOLDER_EXISTS``；現在不能建是\n409 ``PROJECT_FOLDER_NOT_CREATED`` 帶 ``reason``。能不能建先問 ``GET /ui/settings/workspace``。",
+        "operationId": "create_in_new_folder_ui_projects_new_folder_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewFolderProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCreated"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/ui/projects/{project_id}/reviewer-rules": {
@@ -35140,6 +35230,57 @@
         "title": "ModelsListResponse",
         "description": "模型列表響應。"
       },
+      "NewFolderProject": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Name"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "description": "專用空間第一層的名稱：英數開頭，之後英數、- 與 _，最多 64 字"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "folder"
+        ],
+        "title": "NewFolderProject",
+        "description": "建一個新資料夾並登記成專案；編號由伺服器產生."
+      },
+      "NewFolderState": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotCreated"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "title": "NewFolderState",
+        "description": "專案頁現在能不能「建一個新資料夾」；不能時 ``reason`` 是為什麼."
+      },
       "NoDownload": {
         "properties": {
           "code": {
@@ -35194,6 +35335,18 @@
         ],
         "title": "NodeLinks",
         "description": "一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）."
+      },
+      "NotCreated": {
+        "type": "string",
+        "enum": [
+          "switched_off",
+          "no_space",
+          "space_not_writable",
+          "space_full",
+          "make_failed"
+        ],
+        "title": "NotCreated",
+        "description": "不能建新資料夾的原因；前三個一打開表單就知道，後兩個要真的建了才知道."
       },
       "OAuthKeyRotationPhase": {
         "type": "string",
@@ -36004,6 +36157,25 @@
         "title": "PresentSessionSnapshot",
         "type": "object"
       },
+      "ProjectCreated": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "root_path": {
+            "type": "string",
+            "title": "Root Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id",
+          "root_path"
+        ],
+        "title": "ProjectCreated",
+        "description": "建好的專案；``root_path`` 是登記的位置."
+      },
       "ProjectFileText": {
         "properties": {
           "path": {
@@ -36419,6 +36591,11 @@
           "yolo_chains": {
             "type": "boolean",
             "title": "Yolo Chains",
+            "default": true
+          },
+          "new_project_folder": {
+            "type": "boolean",
+            "title": "New Project Folder",
             "default": true
           }
         },
@@ -40431,6 +40608,37 @@
         ],
         "title": "WorkspaceSettings",
         "description": "工作區設定模型。"
+      },
+      "WorkspaceView": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "project_space": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Space",
+            "description": "登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null"
+          },
+          "new_folder": {
+            "$ref": "#/components/schemas/NewFolderState"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "project_space",
+          "new_folder"
+        ],
+        "title": "WorkspaceView",
+        "description": "工作區設定，加上專案頁新增專案要知道的."
       },
       "TriggerPayload": {
         "properties": {

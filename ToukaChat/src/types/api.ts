@@ -5822,6 +5822,7 @@ export interface paths {
          * @description 獲取目前的工作區路徑設定。
          *
          *     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
+         *     ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0395）。
          */
         get: operations["get_workspace_settings_v1_ui_settings_workspace_get"];
         put?: never;
@@ -6286,6 +6287,7 @@ export interface paths {
          * @description 獲取目前的工作區路徑設定。
          *
          *     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
+         *     ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0395）。
          */
         get: operations["get_workspace_settings_ui_settings_workspace_get"];
         put?: never;
@@ -6425,6 +6427,52 @@ export interface paths {
          *     停止不用本人驗證，所以不回任何內容（ADR-0352）。
          */
         post: operations["stop_session_command_ui_sessions__session_id__commands__execution_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/projects/new-folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create In New Folder
+         * @description 在專用空間建一個新資料夾並登記成專案；主人是按下去的這個人，每次都要當下驗證.
+         *
+         *     名稱不能用是 422（``new_folder_name``）；已經有了是 409 ``PROJECT_FOLDER_EXISTS``；現在不能建是
+         *     409 ``PROJECT_FOLDER_NOT_CREATED`` 帶 ``reason``。能不能建先問 ``GET /ui/settings/workspace``。
+         */
+        post: operations["create_in_new_folder_v1_ui_projects_new_folder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/new-folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create In New Folder
+         * @description 在專用空間建一個新資料夾並登記成專案；主人是按下去的這個人，每次都要當下驗證.
+         *
+         *     名稱不能用是 422（``new_folder_name``）；已經有了是 409 ``PROJECT_FOLDER_EXISTS``；現在不能建是
+         *     409 ``PROJECT_FOLDER_NOT_CREATED`` 帶 ``reason``。能不能建先問 ``GET /ui/settings/workspace``。
+         */
+        post: operations["create_in_new_folder_ui_projects_new_folder_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14630,6 +14678,33 @@ export interface components {
             data: components["schemas"]["ModelInfo"][];
         };
         /**
+         * NewFolderProject
+         * @description 建一個新資料夾並登記成專案；編號由伺服器產生.
+         */
+        NewFolderProject: {
+            /** Name */
+            name: string;
+            /**
+             * Folder
+             * @description 專用空間第一層的名稱：英數開頭，之後英數、- 與 _，最多 64 字
+             */
+            folder: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+        };
+        /**
+         * NewFolderState
+         * @description 專案頁現在能不能「建一個新資料夾」；不能時 ``reason`` 是為什麼.
+         */
+        NewFolderState: {
+            /** Available */
+            available: boolean;
+            reason?: components["schemas"]["NotCreated"] | null;
+        };
+        /**
          * NoDownload
          * @description 不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來.
          */
@@ -14649,6 +14724,12 @@ export interface components {
             /** Childrenids */
             childrenIds: string[];
         };
+        /**
+         * NotCreated
+         * @description 不能建新資料夾的原因；前三個一打開表單就知道，後兩個要真的建了才知道.
+         * @enum {string}
+         */
+        NotCreated: "switched_off" | "no_space" | "space_not_writable" | "space_full" | "make_failed";
         /**
          * OAuthKeyRotationPhase
          * @description Crash-resumable OAuth key rotation phases.
@@ -14975,6 +15056,16 @@ export interface components {
             session: components["schemas"]["SessionDocument"];
         };
         /**
+         * ProjectCreated
+         * @description 建好的專案；``root_path`` 是登記的位置.
+         */
+        ProjectCreated: {
+            /** Project Id */
+            project_id: string;
+            /** Root Path */
+            root_path: string;
+        };
+        /**
          * ProjectFileText
          * @description 一個檔的全文；``path`` 照請求的寫法.
          */
@@ -15182,6 +15273,11 @@ export interface components {
              * @default true
              */
             yolo_chains: boolean;
+            /**
+             * New Project Folder
+             * @default true
+             */
+            new_project_folder: boolean;
         };
         /**
          * ResetRetained
@@ -17060,6 +17156,20 @@ export interface components {
              * @description 工作區根目錄
              */
             workspace_root: string;
+        };
+        /**
+         * WorkspaceView
+         * @description 工作區設定，加上專案頁新增專案要知道的.
+         */
+        WorkspaceView: {
+            /** Workspace Root */
+            workspace_root: string;
+            /**
+             * Project Space
+             * @description 登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null
+             */
+            project_space: string | null;
+            new_folder: components["schemas"]["NewFolderState"];
         };
         /**
          * TriggerPayload
@@ -26509,9 +26619,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WorkspaceView"];
                 };
             };
         };
@@ -27255,9 +27363,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["WorkspaceView"];
                 };
             };
         };
@@ -27474,6 +27580,72 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_in_new_folder_v1_ui_projects_new_folder_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewFolderProject"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_in_new_folder_ui_projects_new_folder_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewFolderProject"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectCreated"];
+                };
             };
             /** @description Validation Error */
             422: {

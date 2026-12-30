@@ -1428,6 +1428,12 @@ class ResourceManager:
         """建立目錄."""
         Path(_plain(path, "make_dir")).mkdir(parents=parents, exist_ok=exist_ok)
 
+    @permission_repair(retry=True)
+    def can_write_dir(self, path: Path | str) -> bool:
+        """是資料夾，而且列得出、寫得進、進得去；只看、不寫."""
+        text = _plain(path, "can_write_dir")
+        return Path(text).is_dir() and os.access(text, os.R_OK | os.W_OK | os.X_OK)
+
     @permission_repair_exempt(
         category="swap_semantics", reason="刪暫存與快照：權限錯誤要原樣往上丟"
     )
@@ -1470,6 +1476,15 @@ class ResourceManager:
                     break
         _refuse_pruned(report, "remove_dir")
         shutil.rmtree(p, onexc=partial(_unlock_and_retry, p, set()) if unlock else None)
+
+    @permission_repair(retry=False)
+    def remove_empty_dir(self, path: Path | str) -> None:
+        """只刪空的資料夾；裡面有東西就丟 ``OSError``，不遞迴."""
+        p = Path(_plain_tree(path, "remove_empty_dir"))
+        if self.is_protected_path(p):
+            msg = "Soul Protection Error: Cannot delete a protected directory."
+            raise PermissionError(msg)
+        p.rmdir()
 
     # --- Archive (skill 打包/解壓) ---
 
