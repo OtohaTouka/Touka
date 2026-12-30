@@ -325,6 +325,14 @@ def test_a_container_that_is_still_starting_says_to_wait(
     assert "等一分鐘" in capsys.readouterr().out
 
 
+def test_the_backend_and_the_program_container_are_switched_together(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.newest["touka-proxy"] = "sha256:" + "f" * 64
+    assert _main(world, "--free-only") == cli.EXIT_PROBLEM
+    assert "--force-recreate touka-proxy touka-executor" in capsys.readouterr().out
+
+
 def test_debug_logs_of_the_browser_tool_are_never_on(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

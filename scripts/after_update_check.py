@@ -48,6 +48,7 @@ EXECUTOR: Final = "touka-executor"
 HEARTBEAT: Final = "touka-heartbeat"
 CHAT_CONTAINER: Final = "touka-chat"
 CONTAINERS: Final = (PROXY, EXECUTOR, HEARTBEAT, CHAT_CONTAINER)
+SWITCH: Final = "docker compose up -d --force-recreate"
 BACKEND_SOURCES: Final = ("ToukaProxy/src", "ToukaMemory/src", "ToukaDispatch")
 HEARTBEAT_SOURCES: Final = "ToukaHeartbeat/"
 HEARTBEAT_MOUNTED: Final = "ToukaHeartbeat/awaken.py"
@@ -159,7 +160,7 @@ class Check:
                     f"{name}：{state['Status']}、{health}、重啟過 {item['RestartCount']} 次"
                 )
         if self._content(PROXY) != self._content(EXECUTOR):
-            raise Wrong("後端和執行程式的容器不是同一個映像")
+            raise Wrong(f"後端和執行程式的容器不是同一個映像；{SWITCH} {PROXY} {EXECUTOR} 可以換上")
         return "四個容器都在跑，沒有重啟過"
 
     def _tracked(self, *places: str) -> list[str]:
@@ -193,10 +194,9 @@ class Check:
         look = ["docker", "image", "inspect", "--platform", platform, name]
         built = json.loads(_output(look))[0]
         if built["Id"] != used:
-            raise Wrong(
-                f"{container} 的新映像建好了，但容器還是舊的；"
-                f"docker compose up -d --force-recreate {container} 可以換上"
-            )
+            # 執行程式的容器用後端的映像，要一起換
+            which = f"{PROXY} {EXECUTOR}" if container == PROXY else container
+            raise Wrong(f"{container} 的新映像建好了，但容器還是舊的；{SWITCH} {which} 可以換上")
         told = f"{container} 要重新建置（剛退回舊版的話，替映像多貼一個新名字就好）"
         self._nothing_changed_since(built["Metadata"]["LastTagTime"], files, told)
 
