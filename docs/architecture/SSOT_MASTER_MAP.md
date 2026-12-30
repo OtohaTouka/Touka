@@ -84,6 +84,7 @@
 ## 模型輸出的外部資源不自動載入、本機連線資訊只給自己（2026-10-30，ADR-0294）
 
 - Markdown 圖片載不載入：ToukaChat `src/lib/markdownImagePolicy.ts` 的 `decideMarkdownImage`（純函式，解析後比來源；後端來源由呼叫端傳 `getActiveProxyUrl()`）。
+- 要登入才拿得到的圖（ADR-0392）：抓、共用、清掉只有 ToukaChat `src/hooks/useSignedPicture.ts`（`MAX_PICTURE_FETCHES`、`MAX_PICTURE_MEMORY`）；例外是靈魂拿出來的舊照片（ADR-0277），走 `src/hooks/useOldPhoto.ts`，伺服器只給一般圖片；放大畫面只有 `src/components/ui/PictureDialog.tsx`；專案圖片的網址與哪些檔名算圖片在 `src/lib/projectPictures.ts`。
 - 顯示模型輸出的 Markdown：只用 `src/components/markdown/SafeMarkdown.tsx`（`img` 固定交給 `MarkdownImage`、不收 rehype 外掛）；`tests/lint/test_chat_markdown_render_security.py` 釘住只有它能匯入 `react-markdown`。
 - 流程圖：畫圖只經 `src/lib/artifacts/mermaidSandbox.ts` 的 `renderMermaidInSandbox`（隱藏沙箱框，沿用 `sandbox.ts` 的 `ARTIFACT_SANDBOX`／`ARTIFACT_CSP`；框裡的 mermaid 瀏覽器版由 `gen:artifact-runtime` 產生成 `src/generated/mermaidRuntime.ts`，產品程式不匯入 `mermaid`）；設定只有 `src/lib/artifacts/mermaidConfig.ts` 的 `MERMAID_CONFIG`（`secure` 的預設項目與三個樣式欄位），輸出消毒只有 `src/lib/artifacts/sanitizeMermaidSvg.ts`（專屬 DOMPurify 實例）。
 - ToukaIDE 讀寫檔：路徑只經 `src/mcp/workspacePath.ts` 的 `resolveWorkspacePath`（找最近存在的上層用 `lstat`），讀寫只經 `src/mcp/noFollowFile.ts` 的 `readFileNoFollow`、`writeFileNoFollow`；`read_file`、`FileHandlers` 直接寫與 `diffManager` 讀原檔、按接受都用這些。
@@ -442,7 +443,7 @@
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
 | git 指令名單：git 2.47 內建子指令、F8 的推送一類與代管平台工具、看與整理暫存區的子指令、每個子指令准許的選項、全域選項、受保護分支名、私鑰與帳密檔名（`PRIVATE_KEY_NAMES`、`PRIVATE_KEY_SUFFIXES`、`CREDENTIAL_FILE_NAMES`、`CREDENTIAL_FILE_SUFFIXES`）、`git_write` 的加固前綴與檢查（ADR-0341） | `src/utils/git_command.py` | `hard_floor` 的 F8；`git_write`（受保護分支名與 `is_writable_branch`、私鑰與不能 commit 的檔名、`has_bidi_control`、`hardened_git_argv`、執行器的固定 PATH `GIT_SEARCH_PATH`）；之後讀 git 的狀態（私鑰與帳密檔名不顯示內容） |
-| 讀專案裡的圖片（ADR-0351）：收哪幾種（副檔名與檔頭同一種）、單張上限、被拒的原因代碼 | `src/services/project_images.py`（`MAX_PROJECT_IMAGE_BYTES`、`image_kind`、`read_project_image`、`ProjectImageError`）；檔頭判斷沿用 `services/avatar_service.detect_image`，看不到的檔沿用 `services/git_read.hidden_file` | 形象來源（`services/avatar_source.py`）；之後生圖的參考圖與看圖 |
+| 讀專案裡的圖片（ADR-0351；給人看的 ADR-0392）：收哪幾種（副檔名與檔頭同一種）、單張上限、被拒的原因代碼、版本怎麼算 | `src/services/project_images.py`（給模型與形象：`MAX_PROJECT_IMAGE_BYTES`、`image_kind`、`read_project_image`；給人看：`MAX_SHOWN_PICTURE_BYTES`、`SHOWN_MEDIA_TYPES`、`read_shown_picture`；`ProjectImageError`）；每人同時幾張 `src/routers/project_files.py` `MAX_PICTURE_READS`；檔頭判斷沿用 `services/avatar_service.detect_image`，看不到的檔沿用 `services/git_read.hidden_file` | 形象來源（`services/avatar_source.py`）；之後生圖的參考圖與看圖 |
 | 形象來源（ADR-0351）：資料夾與入口名稱、入口與張數與合計上限、資料夾第一層項數、略過與讀不了的原因代碼、版本長度；每人同時數 | `src/services/avatar_source.py`（`AVATAR_DIR`、`AVATAR_ENTRY`、`MAX_AVATAR_ENTRY_BYTES`、`MAX_AVATAR_IMAGES`、`MAX_AVATAR_TOTAL_BYTES`、`MAX_AVATAR_DIR_ENTRIES`、`HASH_CACHE_SIZE`、`VERSION_CHARS`）；`src/routers/avatar.py`（`MAX_IMAGE_READS`）；表 `avatar_sources` 的讀寫 `src/utils/avatar_sources_db.py`，建表、失效、家紀錄與刪專案在 `src/utils/async_db.py` | `routers/avatar.py`；前端形象（PR 4） |
 | 硬地板類別（F1–F8）與「只有人能核准」的類別（程式常數，設定檔關不掉） | `src/utils/hard_floor.py`（`classify_hard_floor`、`HUMAN_ONLY_CATEGORIES`） | `AuthPoliciesConfig.evaluate` 最前面（Gate 2、`classify_command`、MCP MRTR、工具廣告都經過它） |
 | 照 shell 規則拆句、去掉引號（底線與只看不改共用；ADR-0371） | `src/utils/shell_parse.py`（`shell_statements`、`shell_words`、`substitutions`） | `hard_floor`（F8 與 find）、`readonly_command` |

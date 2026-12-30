@@ -19,6 +19,7 @@ from src.services.mission_status import (
     task_reason,
     task_status_parts,
 )
+from src.services.project_images import MAX_SHOWN_PICTURE_BYTES
 from src.services.project_place import PROJECT_ELSEWHERE, Place, place_of, told_to_soul
 from src.services.project_rules_context import open_project_rules
 from src.services.prompt_blocks import (
@@ -42,6 +43,13 @@ COMMANDS_START_HERE = (
     "\nCommands you run start in this folder; use paths relative to it. If a command here is "
     "refused because of its isolation checks, it is refused outright (no approval card, never "
     "run another way); tell the user the reason."
+)
+# 專案在 Touka 裡：回覆裡寫專案圖片的相對路徑，網頁就顯示（ADR-0392）；在電腦上的看不到、不說
+PICTURES_SHOW_HERE = (
+    "\nTo show the user a picture from this project, write Markdown with its path relative to this "
+    "folder: ![what it shows](renders/round-3.png). The web chat displays png, jpg, webp, gif and "
+    f"svg up to {MAX_SHOWN_PICTURE_BYTES // (1024 * 1024)} MB. Wrap a path that has spaces in <>. "
+    "Use a new file name each round: older replies show the file as it is now."
 )
 # 試用時靈魂對使用者說 t1、DONE、看板（2026-12-03）：清單是給模型看的，跟人說進度用一般說法
 MISSION_PLAIN_WORDS_HINT = f"（這份清單是給你看的內部狀態；{PLAIN_PROGRESS_WORDS}）"
@@ -69,7 +77,7 @@ def _may_hear_names(ctx: PipelineContext) -> str | None:
 
 
 async def _project_context(project_id: str, ctx: PipelineContext) -> str:
-    """專案說明；專用空間的專案多一句指令從這裡開始、用相對路徑、被擋時直接拒絕.
+    """專案說明、怎麼給人看圖；專用空間的專案多一句指令從這裡開始、用相對路徑、被擋時直接拒絕.
 
     資料夾在使用者電腦上（或讀不到在哪裡）時換一種說法；這件事與在不在專用空間都記進 ctx，給後面的
     ToolLayer。
@@ -81,7 +89,10 @@ async def _project_context(project_id: str, ctx: PipelineContext) -> str:
         return elsewhere
     text = await get_project_context(project_id)
     space = ctx[PROJECT_SPACE] = await _project_space(project_id)
-    return text + COMMANDS_START_HERE if text and space.kind == "ok" else text
+    if not text:
+        return text
+    starts_here = COMMANDS_START_HERE if space.kind == "ok" else ""
+    return text + starts_here + PICTURES_SHOW_HERE
 
 
 def inject_anthropic_system(request: Any, ctx_str: str) -> None:

@@ -6,6 +6,8 @@
 
 ## 現況
 
+- **專案圖片的端點（2026-12-29，ADR-0392；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。`GET /v1/ui/projects/{id}/image` 只給人看；給模型與形象的讀圖仍是 4 MB、三種，兩種上限都在 `services/project_images.py`。
+  - 專案說明多一段怎麼在回覆裡放圖，只在專案放在 Touka 裡時說；還沒有用真的模型看過它會不會照寫。畫面見 [Chat 交班](chat.md)。
 - **子代理可以跑 60 分鐘、同時跑的有上限（2026-12-29，ADR-0391；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端先更新、網頁還是舊的也能用（排隊中的會顯示成「還在跑」），不用搬資料。
   - 名額只在 `services/subagent_slots.py` 拿，新的派工路一律走 `subagent_tools._run_subagent`；不要另外開一條不占名額的。
   - 加新的「這時候子代理也該停」：放進 `subagent_tools._called_off`，排隊中與在跑的一起生效。起點用 `_stop_check` 在派工工具第一個 await 之前記一次、整批共用；輪到才記的話，排隊時已經發生過的會漏掉。

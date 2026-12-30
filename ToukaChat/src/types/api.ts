@@ -6739,6 +6739,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/projects/{project_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Image
+         * @description 一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.
+         */
+        get: operations["get_project_image_v1_ui_projects__project_id__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ui/projects/{project_id}/file-text": {
         parameters: {
             query?: never;
@@ -6751,6 +6771,26 @@ export interface paths {
          * @description 一個檔的全文，最多 64 KB.
          */
         get: operations["get_file_text_ui_projects__project_id__file_text_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/projects/{project_id}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Image
+         * @description 一張給人看的圖，最多 20 MB；版本在標頭，下次帶 ``since`` 來問有沒有換過.
+         */
+        get: operations["get_project_image_ui_projects__project_id__image_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -27996,6 +28036,51 @@ export interface operations {
             };
         };
     };
+    get_project_image_v1_ui_projects__project_id__image_get: {
+        parameters: {
+            query: {
+                path: string;
+                since?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                    "image/gif": unknown;
+                    "image/svg+xml": unknown;
+                };
+            };
+            /** @description ``since`` 還是現在的版本 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_file_text_ui_projects__project_id__file_text_get: {
         parameters: {
             query: {
@@ -28017,6 +28102,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectFileText"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_image_ui_projects__project_id__image_get: {
+        parameters: {
+            query: {
+                path: string;
+                since?: string | null;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 圖片本身 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
+                    "image/jpeg": unknown;
+                    "image/webp": unknown;
+                    "image/gif": unknown;
+                    "image/svg+xml": unknown;
+                };
+            };
+            /** @description ``since`` 還是現在的版本 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

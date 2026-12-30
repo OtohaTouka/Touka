@@ -3643,6 +3643,30 @@
     "external_image_blocked": "External image (not loaded)",
     "external_image_open": "Open the external image in a new tab"
   },
+  "pictures": {
+    "loading": "Loading the picture…",
+    "enlarge": "Click to enlarge",
+    "changed_since": "Changed since",
+    "retry": "Try again",
+    "fit": "Fit to screen",
+    "actual_size": "Actual size",
+    "save": "Save",
+    "close": "Close",
+    "problem": {
+      "missing": "This picture was not found (it may have been renamed or deleted)",
+      "too_large": "This picture is over 20 MB and is not shown here",
+      "not_image": "This file is not a picture Touka can show",
+      "not_allowed": "This file cannot be viewed here",
+      "outside": "This path is not inside the project",
+      "forbidden": "You cannot see this project's files right now",
+      "on_computer": "This picture is on your computer. Open its folder to see it.",
+      "broken": "This picture cannot be opened (the file may be damaged)",
+      "unavailable": "This picture cannot be read right now",
+      "stalled": "This picture was not finished last time and may freeze the page",
+      "not_here": "This picture cannot be shown here. For a picture in the project, start the path from the project folder (for example renders/a.png)",
+      "no_project": "This picture cannot be shown here. Pictures in a project are only shown in a conversation that has the project"
+    }
+  },
   "theme": {
     "names": {
       "touka": "Touka Classic",
@@ -3881,6 +3905,7 @@
       "rules_file_too_large": "AGENTS.md is larger than 256 KB. Paste only the part the reviewer needs into the field.",
       "rules_hidden_characters": "The rules contain invisible characters (such as zero-width or text-direction characters, or soft hyphens copied from a web page). Remove them and save again.",
       "git_busy": "Too many git reads at once. Refresh again in a moment.",
+      "image_busy": "Too many pictures are being read at once. Try again in a moment.",
       "git_unsupported": "Could not read this project's git",
       "on_computer": "This project's folder is on the user's computer and cannot be seen in Touka",
       "place_changed": "This project's folder was changed. Refresh the page and try again."
