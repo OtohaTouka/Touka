@@ -265,9 +265,15 @@ async def test_a_name_still_registered_is_not_given_away(space, monkeypatch, old
 # --- 登記不見之後，資料夾還在 -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("gone", ["deleted", "data cleared", "on the computer, then deleted"])
+@pytest.mark.parametrize(
+    "gone",
+    [
+        "deleted", "data cleared", "account deleted", "moved to another folder",
+        "on the computer, then deleted",
+    ],
+)
 async def test_the_folder_left_behind_can_be_registered_by_somebody_else(space, monkeypatch, gone):
-    """三個確認與文件都這樣說（ADR-0397「限制」）：改了這條規則，那幾句話要一起改."""
+    """四個確認、換資料夾的提醒與文件都這樣說（ADR-0397「限制」）：改了這條規則，那幾句話要一起改."""
     project_id, root = await _press("my-game")
     kept = space.anchor / "my-game" / "keep.txt"
     kept.write_text("mine", encoding="utf-8")
@@ -276,25 +282,49 @@ async def test_the_folder_left_behind_can_be_registered_by_somebody_else(space, 
         with pytest.raises(ToukaException) as raised:  # 還沒刪：原本的資料夾還算它的
             await _register("theirs", root)
         assert raised.value.detail["code"] == TAKEN
-    if gone == "data cleared":
-        assert await project_binding.clear_owned_projects(USER.agent_id) == 1
+    if gone in {"data cleared", "account deleted"}:
+        ended = gone == "account deleted"
+        assert await project_binding.clear_owned_projects(USER.agent_id, account_gone=ended) == 1
+    elif gone == "moved to another folder":
+        (space.anchor / "second").mkdir()
+        await _register(project_id, str(space.anchor / "second"), USER)
     else:
         await ui_sessions.delete_project(project_id, USER)
     await _register("theirs", root)
-    [row] = await _rows()
+    [row] = [one for one in await _rows() if one["root_path"] == root]
     assert (row["id"], row["owner_user_id"]) == ("theirs", OTHER.agent_id)
     assert kept.read_text(encoding="utf-8") == "mine"
 
 
 @pytest.mark.parametrize(
-    ("language", "said"), [("zh-TW", "其他使用者之後可以把它登記成"), ("en", "can later register")]
+    ("language", "said", "all_of_it"),
+    [
+        ("zh-TW", "其他使用者之後可以把它登記成", "全部刪掉"),
+        ("en", "can later register", "delete everything"),
+    ],
 )
-def test_every_confirmation_says_somebody_else_can_register_it(language, said):
+def test_every_confirmation_says_somebody_else_can_register_it(language, said, all_of_it):
     text = json.loads((_LOCALES / language / "translation.json").read_text(encoding="utf-8"))
-    projects, general = text["projects"], text["settings"]["general_tab"]
-    assert said in projects["projects_view"]["delete_confirm_message"]
-    assert said in projects["place"]["delete_confirm"]
-    assert said in general["clear_data_confirm_body"]
+    projects, settings = text["projects"], text["settings"]
+    for told in (
+        projects["projects_view"]["delete_confirm_message"],
+        projects["place"]["delete_confirm"],
+        projects["place"]["notice"]["moved"],
+        settings["general_tab"]["clear_data_confirm_body"],
+    ):
+        assert said in told
+        assert all_of_it in told and ".git" in told  # 檔案清單不列點開頭的：只刪看得到的不夠
+    assert said in settings["users_tab"]["delete_confirm_message"]
+
+
+async def test_what_the_file_list_leaves_out_is_still_there(space):
+    """看得到的都刪了，清單是空的，以前的版本還在：確認才要點名 ``.git``."""
+    project_id, _ = await _press("my-game")
+    folder = space.anchor / "my-game"
+    (folder / ".git").mkdir()
+    (folder / ".git" / "HEAD").write_text("ref: refs/heads/main", encoding="utf-8")
+    listed = await ui_sessions.get_project_files(project_id, USER)
+    assert listed["tree"] == [] and (folder / ".git" / "HEAD").is_file()
 
 
 # --- 建到一半失敗 -------------------------------------------------------------------------
