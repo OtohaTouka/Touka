@@ -141,7 +141,7 @@
   - 被拒的形狀、寫法不對：422 `VALIDATION_ERROR`，`detail.reason` 是上面五個結構原因之一或 `project_path_form`；
   - 資料夾還不存在：422 `PROJECT_FOLDER_MISSING`；
   - 同一個資料夾已是別的專案（比解析出的資料夾名稱、不分大小寫，所有身分都一樣），或別的專案改到使用者電腦上之前就在那裡（ADR-0378；`reason=left_for_computer`，清單上看不出來，那個專案改到別處或刪掉才放開）：409 `PROJECT_FOLDER_TAKEN`；只差大小寫的是另一個資料夾，改指過去照樣先清；
-  - 上一個用這個資料夾的專案是別人的（刪掉了、改用別的資料夾、清空自己的資料、帳號刪掉；2026-12-30）：409 `PROJECT_FOLDER_TAKEN`，`reason=left_by_someone_else`，不說是誰。上一位主人自己照舊可以；人類管理員可以登記，或編輯別人的專案把資料夾改成它（之後就算那個人的）。更新前就刪掉專案的沒有記錄，照舊；專用空間以外不看；
+  - 上一個用這個資料夾的專案是別人的（刪掉了、改用別的資料夾、清空自己的資料、帳號刪掉；2026-12-30）：409 `PROJECT_FOLDER_TAKEN`，`reason=left_by_someone_else`，不說是誰。上一位主人自己照舊可以；人類管理員可以登記，或編輯別人的專案把資料夾改成它（之後就算那個人的）。沒有記錄的照舊（更新前就刪掉專案或改用別的資料夾的、在容器裡改過名稱的）；專用空間以外不看；
   - 第一次綁定（新列或改指到另一個資料夾）先清那個資料夾的 HOME，清不掉：503 `PROJECT_HOME_NOT_CLEARED`，不寫入。`detail.reason` 是清除的原因：多半是暫時的；`protected_location`、`scan_limit`（掃描不過）與 `executor_no_project_root`、`executor_project_root_mismatch`（執行器設定不對）要人處理，專案頁說原因。READY 的專案根不對時不送 START。
   `DELETE /v1/ui/projects/{id}`、刪使用者與自己清資料之後盡力清 HOME，失敗只記 log；拿到登記鎖時已經有別的專案登記了同一個資料夾就不清。專用空間以外的專案完全照舊。
 - 列檔：沒有 proxy 的 `core_list`（專案工具）與 `GET /v1/ui/projects/{id}/files` 都不跟隨連結、代理人資料夾剪掉；檔案清單頁連指向根裡的連結也不列，根在專用空間被拒的形狀（錨點本身、第二層以下、路上有連結）回 403，根是專用空間掛在別處的那一份時清單是空的。回應形狀不變（2026-12-30 起專用空間那一個節點多 `other_projects`，見下一條）。
