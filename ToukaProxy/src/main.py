@@ -744,7 +744,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-New-Auth-Token"],  # 確保瀏覽器能正確讀取領取的通行證
+    expose_headers=["X-New-Auth-Token", "ETag"],  # 網頁讀得到：領取的通行證、排程清單的版本
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
