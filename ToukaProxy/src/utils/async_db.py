@@ -17,7 +17,7 @@ import weakref
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import aiosqlite
 from memory_server.models.conversation_search import ConversationPage, ConversationSearchError
@@ -128,6 +128,11 @@ def get_db_dir() -> Path:
     return path
 
 
+# 別人正在存時最多等多久。整段對話每次都重寫，在 Docker 掛進來的 Windows 資料夾上約每 MB 半秒
+# （12/30 實測：10 MB 5.2 秒、20 MB 10.5 秒）；SQLite 預設的 5 秒會讓別段對話存不進去（ADR-0387）
+DATABASE_WAIT_SECONDS: Final = 30
+
+
 def get_db_path() -> Path:
     """獲取資料庫實體路徑 (SSOT)。"""
     return Path(resource_manager.get_base_path()) / "ui_sessions.db"
@@ -185,7 +190,9 @@ class ReleasingConnection(sqlite3.Connection):
 async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
     """提供 aiosqlite 的非同步連線內容管理器。"""
     get_db_dir()
-    db = await aiosqlite.connect(str(get_db_path()), factory=ReleasingConnection)
+    db = await aiosqlite.connect(
+        str(get_db_path()), timeout=DATABASE_WAIT_SECONDS, factory=ReleasingConnection
+    )
     db.row_factory = aiosqlite.Row
     try:
         yield db
@@ -1027,6 +1034,7 @@ class SessionService:
         except ToukaException:
             raise
         except Exception:
+            logger.exception("A turn could not be started")
             return _persistence_unknown()
 
     @staticmethod
@@ -1372,7 +1380,7 @@ class SessionService:
 
     @staticmethod
     async def get_all_sessions() -> list[dict[str, Any]]:
-        """獲取所有對話，按更新時間排序。"""
+        """獲取所有對話，按更新時間排序；讀不到丟 ``SessionPersistenceError``，不回空清單."""
         try:
             async with get_async_db() as db:
                 cursor = await db.execute("SELECT * FROM user_sessions ORDER BY updatedAt DESC")
@@ -1412,7 +1420,7 @@ class SessionService:
                 sessions.append(s)
         except Exception:
             logger.exception("Error listing sessions")
-            return []
+            raise SessionPersistenceError from None
         else:
             return sessions
 

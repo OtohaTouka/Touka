@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
-from src.utils.async_db import session_service
+from src.utils.async_db import DATABASE_WAIT_SECONDS, session_service
 from src.utils.grant_evidence import LATEST, build_evidence
 from src.utils.presence import PARENT_SESSION_ID
 from src.utils.review_codes import GRANT_CREATED, GRANT_REJECTED, GRANT_REVOKED
@@ -27,7 +27,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-READ_TIMEOUT_S: Final = 5.0  # 握著那一格的鎖在讀，不能無限等
+# 握著那一格的鎖在讀，不能無限等；但要比資料庫自己等的久，不然等一樣久、讀到的卻丟掉
+READ_TIMEOUT_S: Final = DATABASE_WAIT_SECONDS + 2
 
 
 async def words_taken_back(ctx: Any, session_id: str | None) -> bool:
