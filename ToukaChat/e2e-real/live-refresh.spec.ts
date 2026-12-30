@@ -267,7 +267,7 @@ test("往上捲看舊訊息時，心跳和別的視窗寫進來：畫面不動�
   const beat = (initPrompt?: string) => beatInto(a, token, { soul, id, initPrompt });
   try {
     await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
-    await wheelUntil(a, async () => (await topSpot(a)).mark === asked("捲", 5));
+    await wheelUntil(a, async () => (await topSpot(a)).mark === asked("捲", 5), -60); // 那則不高，一格 250 會整則跳過
     const { mark } = await topSpot(a);
     const y = (await trackSpot(a, mark, 500)).at(-1);
     const stays = async () => expect(await trackSpot(a, mark, 1_500)).toEqual([y]);

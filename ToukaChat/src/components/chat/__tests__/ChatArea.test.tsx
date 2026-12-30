@@ -623,6 +623,16 @@ describe('多了訊息（心跳、社群、別的裝置寫的）', () => {
     expect(more()).toEqual([]);
   });
 
+  it('往上捲過、剛回到底部，最後一則馬上就變高：已經重新算起，照舊跟著', () => {
+    const { more } = open();
+    fireEvent.wheel(area());
+    atBottom(false);
+    fireEvent.wheel(area());
+    atBottom(true);
+    atBottom(false); // 離剛才那一下還不到一秒
+    expect(more()).toEqual([TO_LAST]);
+  });
+
   it('打開時停在很長的最後一則開頭、人還沒動過：照舊跟著（切過來之後才讀到的新內容）', () => {
     const { more } = open();
     atBottom(false);
