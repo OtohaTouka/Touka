@@ -265,6 +265,8 @@ async def test_a_pulse_runs_even_if_its_checkpoint_cannot_be_opened(
 async def test_the_late_save_waits_for_the_heartbeat_to_end(
     channel: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """排不進「一空下來就接」時（在等的太多）由補存接手：還有心跳在跑就再等."""
+    monkeypatch.setattr(turn_checkpoints.after_turn, "defer", MagicMock(return_value=False))
     busy = MagicMock(snapshot=MagicMock(return_value={channel: {}}))
     monkeypatch.setattr(turn_checkpoints, "activity_registry", busy)
     async with beating(channel, Model(said("好了")), monkeypatch):

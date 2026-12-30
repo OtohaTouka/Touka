@@ -80,6 +80,7 @@ def quiet_run(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
     """綁上忙不忙的判斷（正式程式在啟動時綁）；記錄、健康檢查、剪裁與前情維護換成假的."""
     after_turn.bind(partial(conversation_busy, incognito=False))
     monkeypatch.setattr(closing_saves, "_waiting", {})
+    monkeypatch.setattr(closing_saves, "_next", {})
     monkeypatch.setattr(autonomy_service, "_interrupted_runs", [])
     autonomy_service.scan_and_clear_interrupted()  # 別的測試留在沙盒裡的標記
     monkeypatch.setattr(hb.model_manager, "check_models_health", AsyncMock())
@@ -734,16 +735,18 @@ async def test_a_run_that_steps_aside_goes_on_counting(
     ((key, entry),) = left.items()
     assert (entry["done"], entry["total"], entry["session_id"]) == (1, 3, "chat")
     assert key == heartbeat_run_key("chat", entry["started_at"])
-    assert quiet_run.finished.call_args_list == [] and after_turn.counts() == 1
+    # 在等的兩筆：這個脈衝寫的接回去、剩下的脈衝
+    assert quiet_run.finished.call_args_list == [] and after_turn.counts() == 2
     person.leaves()
-    await until(lambda: mark().get(key, {}).get("done") == 2 and after_turn.counts() == 1)
+    await until(lambda: mark().get(key, {}).get("done") == 2 and after_turn.counts() == 2)
     person.leaves()
     await until(lambda: quiet_run.finished.called)
     assert person.numbers == [(1, 3), (2, 3), (3, 3)] and len(await wakings()) == 1
     assert finished(quiet_run) == [("completed", 3, 3)] and quiet_run.started.call_count == 1
     assert quiet_run.finished.call_args.kwargs["turns"] == 3
     assert quiet_run.finished.call_args.args[2] == quiet_run.started.call_args.args[2] == key
-    assert mark() == {} and sidebar.call_count == 3  # 側欄每一段都記
+    noted = [call.args[1] for call in sidebar.call_args_list]
+    assert mark() == {} and noted.count("heartbeat") == 3  # 側欄每一段都記
 
 
 @pytest.mark.parametrize(
@@ -822,8 +825,8 @@ async def test_a_shutdown_half_way_leaves_it_as_unfinished(
     if way == "at once":  # 掛在請求上：伺服器結束時才被取消
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
-    else:
-        assert await cancel_all_background_tasks() == 1
+    else:  # 剩下的那種多一個：上一個脈衝的補存還在等
+        assert await cancel_all_background_tasks() == 1 + done
     left = [(run["done"], run["total"]) for run in autonomy_service.scan_and_clear_interrupted()]
     assert left == ([] if reset else [(done, 3)])
     assert destructive_ops.running_heartbeats(A) == []
@@ -876,7 +879,7 @@ async def test_a_pulse_cut_half_way_is_kept_and_what_is_left_runs_later(
     person.leaves()
     await stuck.wait()
     after_turn.bind(None)
-    assert await cancel_all_background_tasks() == 1
+    assert await cancel_all_background_tasks() == 2  # 這次心跳、上一個脈衝的補存
     assert await replies() == ["answer A", ANSWER]
 
     assert len(await turn_checkpoints.merge_interrupted_turns()) == 1  # 重開
@@ -894,10 +897,10 @@ async def test_a_pulse_cut_half_way_is_kept_and_what_is_left_runs_later(
     assert any("half a note" in one for one in sent)
 
 
-async def test_a_pulse_that_could_not_be_saved_comes_back_after_the_one_that_waited(
+async def test_what_a_pulse_wrote_comes_back_before_the_heartbeat_that_waited(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace
 ) -> None:
-    """脈衝跑的時候有人說話：它寫的留著；補存等排在後面的心跳跑完，兩邊誰都不會擋掉誰."""
+    """脈衝跑的時候有人說話：它寫的先放回去，排在後面的心跳才開跑，也讀得到它."""
     monkeypatch.setattr(turn_checkpoints, "LATE_SAVE_SECONDS", LATE)
     await seed()
     person = stream_buffer_service.pending_request("chat", HUMAN)
@@ -911,15 +914,16 @@ async def test_a_pulse_that_could_not_be_saved_comes_back_after_the_one_that_wai
     pulse_dependencies(monkeypatch, writes("first note", after=speaks))
     _result, tasks = await awaken(A, session_id="chat")
     await tasks()
-    assert finished(quiet_run) == [("error", 0, 1)] and await replies() == ["answer A"]
+    assert finished(quiet_run) == [("completed", 1, 1)] and await replies() == ["answer A"]
 
     gate = asyncio.Event()
     pulse_dependencies(monkeypatch, writes("second note", after=gate.wait))
     await _put_off()
     person.__exit__(None, None, None)
     await until(lambda: hb.dispatch_request.await_count == 1)
-    await _real_sleep(3 * LATE)
-    assert await replies() == ["answer A"], "saved while another heartbeat was running"
+    assert await replies() == ["answer A", "first note"]
+    await _real_sleep(3 * LATE)  # 補存也到了：不會再放一次
+    assert await replies() == ["answer A", "first note"]
     gate.set()
     assert await saved_replies(3) == ["answer A", "first note", "second note"]
     order = [text.rsplit("\n", 1)[-1] for _role, text in await said()]
@@ -1080,6 +1084,7 @@ async def test_what_you_said_in_between_counts_for_the_rest_of_a_retrigger(
     await person.pressed(2)
     row = json.loads((await raw_row())["messages"])
     said_it = TreeMessageManager.append_node(row, "user", "stop working on it")
+    said_it = TreeMessageManager.append_node(said_it, "assistant", "all right")
     assert (await ui_save(messages=said_it)).persistence.status == "saved"
     person.leaves()
     await until(lambda: quiet_run.finished.called)
@@ -1120,7 +1125,7 @@ async def test_a_role_lowered_while_waiting_counts_from_there(
     before = person.pulses
     person.leaves()
     if before:  # 第二次讓人先之後也一樣
-        await until(lambda: person.pulses == 2 and after_turn.counts() == 1)
+        await until(lambda: person.pulses == 2 and after_turn.counts() == 2)
         person.leaves()
     await until(lambda: quiet_run.finished.called)
     assert person.roles == [("Owner", "Owner")] * before + [("Base", "Base")] * (3 - before)

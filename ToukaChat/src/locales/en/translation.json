@@ -2254,6 +2254,7 @@
       "recalled_gone": " (deleted)",
       "recalled_here": "Earlier in this conversation",
       "recalled_hint": "Found automatically and shown to the soul; it may not have used all of them.",
+      "person_first": "Replying to a message here first. The rest will be done later.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",

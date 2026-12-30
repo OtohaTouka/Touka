@@ -29,7 +29,7 @@ vi.mock('@/lib/connections', () => ({
 
 const clearStale = vi.fn();
 const base = (extra: Partial<LiveSessionRefreshInput> = {}): LiveSessionRefreshInput =>
-  ({ sessionId: 'a', enabled: true, remoteStreams: [], staleSessionId: null, clearStale, ...extra });
+  ({ sessionId: 'a', enabled: true, remoteStreams: [], inBackground: false, staleSessionId: null, clearStale, ...extra });
 
 function mount(initial = base()) {
   return renderHook((input: LiveSessionRefreshInput) => useLiveSessionRefresh(input), { initialProps: initial });
@@ -83,6 +83,30 @@ describe('別處正在跑開著的這段', () => {
     rerender(base({ remoteStreams: ['b', 'a'] }));
     await settle();
     expect(h.check).toHaveBeenCalledExactlyOnceWith('a', { recheck: true });
+    expect(h.pull).not.toHaveBeenCalled();
+  });
+});
+
+describe('開著的這段開始有背景活動（心跳）', () => {
+  it('開始時讀一次存檔，心跳寫的提示才在畫面上；還在跑的期間不重讀，下一次開始再讀', async () => {
+    const { rerender } = mount();
+    rerender(base({ inBackground: true }));
+    await settle();
+    expect(h.pull).toHaveBeenCalledExactlyOnceWith('a');
+    expect(h.check).not.toHaveBeenCalled();
+    rerender(base({ inBackground: true, remoteStreams: ['b'] }));
+    await settle();
+    expect(h.pull).toHaveBeenCalledOnce();
+    rerender(base());
+    rerender(base({ inBackground: true }));
+    await settle();
+    expect(h.pull).toHaveBeenCalledTimes(2);
+  });
+
+  it('本頁有這段的回覆在跑時不讀', async () => {
+    h.streams.add('a');
+    mount(base({ inBackground: true }));
+    await settle();
     expect(h.pull).not.toHaveBeenCalled();
   });
 });

@@ -6,11 +6,17 @@
 
 ## 現況
 
+- **你說話，先接你的（2026-12-29，ADR-0393 第二個 PR；和下一條一起進 `dev`、要退也一起退）**：做完，還沒更新 Docker。前後端要一起更新，不用搬資料；開著的舊分頁要重新整理，不然 `person_first` 會顯示成一行代號。
+  - 在 `run_react_loop` 加新的「停下來」的地方：問 `parent_turn.should_stop`，不要只問 `request_stopped`；那一步沒有「還要再做」的，帶 `more=False` 或照跑工具前那處算出來，不然寫完的會被當成做到一半重跑。
+  - 新的心跳入口要讓人先，就在 ctx 寫 `YIELDS_TO_PERSON`；別的路（網頁、社群、派工、子代理）不要寫。
+  - 多一種「工具沒開始、不算被拒」的原因碼時，`tool_executor._emit_held` 和 `hooks/tool_hooks.notify_permission_denied` 兩處都要認。
+  - `closing_saves.expect_next` 只有兩處叫（測試釘住）：`StreamBufferService._complete`（在 `turn_ended` 之前）、脈衝存不進去時的 `save_pulse`；不要從保存端點登記，改標題也走那裡，心跳、切分會白等 10 秒。
+  - 還沒做：正在等模型或跑工具時立刻停下（決定不做，付過錢的會白花）；那句存好、請求還沒到的一瞬間撞上心跳開跑（撞上脈衝做完的已經處理，同一個脈衝裡的第二句還沒有）；那一輪失敗、畫面還沒存好的一瞬間撞上剩下的脈衝寫提示。
 - **心跳等這一輪講完再跑、知道這段對話的專案（2026-12-29，ADR-0393；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。後端就夠，前端只有型別跟著更新；不用搬資料。
   - 更新時告訴使用者：以前撞到就略過的排程現在會跑，花費可能多一點；在等的時候改排程不影響那一次，要取消就在那段對話按停止。更新前查「有沒有工作在跑」的 `waiting`：重開會讓還在等的那幾次不見。
   - 改「忙不忙」時：`home_handover.conversation_busy` 多一種忙，就要在那一種結束的地方加一次 `after_turn.turn_ended`，不然等著的心跳不會開跑（`test_heartbeat_deferred.py` 每一種忙各一條）。`services/after_turn.py` 不准放計時器或等待（`test_after_turn_security.py` 用語法樹釘住）。
   - 看忙不忙和 `after_turn.claim` 之間不要加 `await`，否則兩個同時到的會一起跑。
-  - 還沒做：心跳跑到一半你說話時先接你的（下一個 PR，接在存檔點那個分支之後）；背景做完叫醒靈魂（會共用 `after_turn`）；停止端點停不到剛接在一輪後面開跑的心跳（那一輪的紀錄留 10 分鐘，回 404）；刪對話、重置靈魂成功之後，把「上次沒做完的事」那一筆也清掉（`autonomy.clear_interrupted_run`，現在留到重開）。
+  - 還沒做：背景做完叫醒靈魂（會共用 `after_turn`）；停止端點停不到剛接在一輪後面開跑的心跳（那一輪的紀錄留 10 分鐘，回 404）；刪對話、重置靈魂成功之後，把「上次沒做完的事」那一筆也清掉（`autonomy.clear_interrupted_run`，現在留到重開）。
   - 多一種「畫面自己存」的結束，就要在那一輪算結束之前叫一次 `closing_saves.hold_for_screen`，不然在等的心跳會搶先寫進去、畫面那一次存不進去。
 - **專案圖片的端點（2026-12-29，ADR-0392；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。`GET /v1/ui/projects/{id}/image` 只給人看；給模型與形象的讀圖仍是 4 MB、三種，兩種上限都在 `services/project_images.py`。
   - 專案說明多一段怎麼在回覆裡放圖，只在專案放在 Touka 裡時說；還沒有用真的模型看過它會不會照寫。畫面見 [Chat 交班](chat.md)。

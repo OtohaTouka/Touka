@@ -14,14 +14,22 @@ from __future__ import annotations
 import ast
 import asyncio
 import gc
+import inspect
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
+from src.routers import heartbeat
 from src.services import after_turn as after_turn_mod
-from src.services import chat_trim_wait, destructive_ops, dispatcher, proxy_service
+from src.services import (
+    chat_trim_wait,
+    destructive_ops,
+    dispatcher,
+    proxy_service,
+    stream_buffer_service,
+)
 from src.services.after_turn import MAX_WAITING, SCHEDULE_WAIT_SECONDS, AfterTurn, Waiting
 
 if TYPE_CHECKING:
@@ -158,6 +166,16 @@ async def test_one_time_ones_are_all_kept_up_to_the_limit(book: Book) -> None:
     assert book.dropped[-1] == ("one too many", "busy") and book.queue.counts() == MAX_WAITING == 8
     await book.ended()
     assert book.ran == [*names, "tock"]
+
+
+async def test_what_goes_back_into_the_conversation_takes_no_place_in_line(book: Book) -> None:
+    """接回做到的不開新的一輪：在等的滿了照樣排得進去，也不會把剩下的脈衝擠掉."""
+    assert all(book.put(f"once-{i}", asked_at=float(i + 1)) for i in range(MAX_WAITING - 1))
+    assert book.put("what was done", "graft") and book.put("the rest", "rest", 50.0)
+    assert not book.put("one too many", asked_at=60.0)
+    assert book.put("done again", "graft")
+    await book.ended()
+    assert book.ran[:2] == ["what was done", "done again"] and "the rest" in book.ran
 
 
 @pytest.mark.parametrize("over", [0, 1])
@@ -343,3 +361,22 @@ def test_only_the_turn_that_just_ended_waits_for_the_screen_and_only_once() -> N
         or (_name(call) == "register" and "closing_saves" in ast.unparse(call.func))
     }
     assert used == {"dispatcher.py", "proxy_service.py"}
+
+
+def test_only_two_places_wait_for_the_message_that_is_about_to_come() -> None:
+    """等下一句只有兩處登記，同一個上限；到了或到期一定叫 ``turn_ended``.
+
+    剛結束的那一輪有沒送達的；脈衝存不進去，而最後一則是人剛存好、還沒有回覆的那句。
+    """
+    services = Path(str(dispatcher.__file__)).parent.parent
+    used = [
+        path.name
+        for path in services.rglob("*.py")
+        for call in _calls(str(path))
+        if _name(call) == "expect_next"
+    ]
+    assert sorted(used) == ["heartbeat.py", "stream_buffer_service.py"]
+    assert _callers(stream_buffer_service, lambda c: _name(c) == "expect_next") == ["_complete"]
+    assert "save_pulse" in _callers(heartbeat, lambda c: _name(c) == "expect_next")
+    source = inspect.getsource(chat_trim_wait.ClosingSaveWaits.expect_next)
+    assert "CLOSING_SAVE_WAIT_SECONDS" in source and "sleep" not in source

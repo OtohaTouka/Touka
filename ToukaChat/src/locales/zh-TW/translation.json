@@ -2241,6 +2241,7 @@
       "recalled_gone": "（已刪除）",
       "recalled_here": "這段對話較早的部分",
       "recalled_hint": "系統自動找出來放到靈魂面前的，不一定都用上了。",
+      "person_first": "先回這裡的訊息，剩下的之後再做。",
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",
       "review_grant_open": "看完整原話或刪除",

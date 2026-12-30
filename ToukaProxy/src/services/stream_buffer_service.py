@@ -43,6 +43,7 @@ from src.models.session_persistence import (
     UnknownResult,
 )
 from src.services.after_turn import after_turn
+from src.services.chat_trim_wait import closing_saves
 from src.services.interjection_queue import (
     InterjectionQueue,
     interjection_queue,
@@ -413,6 +414,9 @@ class StreamBufferService:
         entry.citations = TurnCitations()
         entry.changed.set()
         if entry.admission is None or entry.admission.mode != "incognito":
+            # 正常寫完而有沒送達的：畫面會把它當下一則送出，在等的心跳不能搶在前面（ADR-0393）
+            if status == "done" and any(i.status != "delivered" for i in entry.interjections):
+                closing_saves.expect_next(entry.session_id)
             after_turn.turn_ended(entry.session_id)
 
     def is_owned_by(self, session_id: str, identity: AgentIdentity) -> bool:
@@ -436,6 +440,8 @@ class StreamBufferService:
         self.note_human_input(session_id, active)
         self.note_owner_action(session_id, active, requester)
         self._pending.setdefault(session_id, set()).add(request)
+        if not incognito:
+            closing_saves.next_came(session_id)
         try:
             yield request
         finally:
@@ -476,6 +482,13 @@ class StreamBufferService:
         if entry is not None and entry.status == "active":
             found.append(entry)
         return any(incognito or not item.incognito for item in found)
+
+    def spoken_since(self, session_id: str, since: float) -> bool:
+        """之後有沒有人在這段對話開過一輪（無痕的不算）；只看得到最近一輪，結束後留 10 分鐘."""
+        if self.is_busy(session_id, incognito=False):
+            return True
+        entry = self._streams.get(session_id)
+        return entry is not None and not entry.incognito and entry.started_at >= since
 
     def is_latest_request(self, session_id: str, stream_id: str) -> bool:
         """指定的那一輪沒有被取代，後面也沒有還沒開始串流的請求."""
