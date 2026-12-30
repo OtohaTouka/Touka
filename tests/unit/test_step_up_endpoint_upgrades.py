@@ -261,6 +261,20 @@ def test_making_a_project_folder_needs_a_ticket(client, monkeypatch):
     assert made.await_count == 1
 
 
+def test_plain_account_makes_a_project_folder_until_an_admin_enrolled(client, monkeypatch):
+    """沒打開的帳號不問；有管理員打開之後，要先打開自己的（ADR-0395 決定 4）。"""
+    _, _, token = real_login("plain-folder@test.com")
+    made = AsyncMock(return_value=ProjectCreated(project_id="p", root_path="/w/touka-projects/a"))
+    monkeypatch.setattr(project_creation, "check", AsyncMock())
+    monkeypatch.setattr(project_creation, "create", made)
+    path, body = "/v1/ui/projects/new-folder", {"name": "a", "folder": "a"}
+    assert client.post(path, json=body, headers=_bearer(token)).status_code == 200
+    _enrolled_admin()
+    refused = client.post(path, json=body, headers=_bearer(token))
+    assert (refused.status_code, _code(refused)) == (403, "AUTH_STEP_UP_ENROLL_FIRST")
+    assert made.await_count == 1
+
+
 # ── D7-7：帶隔離同意重啟 MCP ─────────────────────────────────────────
 
 
