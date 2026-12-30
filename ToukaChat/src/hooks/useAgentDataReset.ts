@@ -11,6 +11,9 @@ export interface ResettableAgent {
     is_agent?: boolean;
 }
 
+/** 只有新的欄位可以不送（舊的後端不認得）；確認、密碼漏了仍由型別擋下. */
+type ResetBody = Omit<AgentResetRequest, "clear_old_conversations"> & Partial<Pick<AgentResetRequest, "clear_old_conversations">>;
+
 /** 一次重置的結果：伺服器回報告、伺服器拒絕，或不知道（斷線、逾時）. */
 export type AgentResetOutcome =
     | { kind: "done"; report: AgentResetResponse }
@@ -79,7 +82,7 @@ export function useAgentDataReset() {
     }, [refreshLast]);
 
     const reset = useCallback(
-        async (agentId: string, body: AgentResetRequest): Promise<AgentResetOutcome> => {
+        async (agentId: string, body: ResetBody): Promise<AgentResetOutcome> => {
             setBusy(true);
             const controller = new AbortController();
             try {
@@ -91,8 +94,9 @@ export function useAgentDataReset() {
                 });
                 if (!res.ok) {
                     const code = await getResponseErrorCode(res);
-                    // 沒有 Touka 錯誤碼（代理的 HTML 錯誤頁等）或閘道逾時：伺服器可能照樣跑完，不能說失敗
-                    if (code === undefined || GATEWAY_STATUSES.has(res.status)) return { kind: "unknown" };
+                    // 沒有 Touka 錯誤碼（代理的 HTML 錯誤頁等）或閘道逾時：伺服器可能照樣跑完，不能說失敗。
+                    // 422 除外：格式就沒過（後端比網頁舊，不認得新的欄位），什麼都還沒做，算拒絕
+                    if ((code === undefined && res.status !== 422) || GATEWAY_STATUSES.has(res.status)) return { kind: "unknown" };
                     const collidesWith =
                         code === "MEMORY_SCRUB_COLLECTION_SHARED"
                             ? await getResponseDetailString(res, "collides_with")

@@ -173,7 +173,9 @@ async def test_a_refused_reset_does_not_stop_heartbeats(monkeypatch):
         before = destructive_ops.start_heartbeat(_who("Jin"), "hb-keep")
         assert before is not None
         with pytest.raises(ToukaException):
-            await O._execute_reset("Jin", lambda c: c, do_backup=False, scrub=True, actor_label="x")
+            await O._execute_reset(
+                "Jin", lambda c: c, (), do_backup=False, scrub=True, actor_label="x"
+            )
         stopped = rhythm_service.is_interrupted("hb-keep")
         disturbed = destructive_ops.disturbed(_who("Jin"), before)
     finally:

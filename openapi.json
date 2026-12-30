@@ -10709,7 +10709,7 @@
           "admin"
         ],
         "summary": "Reset Agent",
-        "description": "ADR-0113：破壞性重置**單一 agent** 累積的執行期資料（保留身分/註冊），**admin only**。\n\n安全層（缺一即零刪除中止）：admin 角色 → CSRF Origin → **密碼重輸（DA25）** → 雙重確認\n（`confirm=true` 且 `confirm_agent_id` 與 target 字面相符）→ `assert_agent_resettable`\n（存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。身分（soul/legacy）受\n`is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及。",
+        "description": "ADR-0113：破壞性重置**單一 agent** 累積的執行期資料（保留身分/註冊），**admin only**。\n\n安全層（缺一即零刪除中止）：admin 角色 → CSRF Origin → **密碼重輸（DA25）** → 雙重確認\n（`confirm=true` 且 `confirm_agent_id` 與 target 字面相符）→ `assert_agent_resettable`\n（存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。靈魂設定（soul/）受\n`is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及；舊對話庫\n（legacy/）勾了 ``clear_old_conversations`` 才清。",
         "operationId": "reset_agent_v1_admin_agents__target__reset_post",
         "security": [
           {
@@ -11072,7 +11072,7 @@
           "admin"
         ],
         "summary": "Reset Agent",
-        "description": "ADR-0113：破壞性重置**單一 agent** 累積的執行期資料（保留身分/註冊），**admin only**。\n\n安全層（缺一即零刪除中止）：admin 角色 → CSRF Origin → **密碼重輸（DA25）** → 雙重確認\n（`confirm=true` 且 `confirm_agent_id` 與 target 字面相符）→ `assert_agent_resettable`\n（存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。身分（soul/legacy）受\n`is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及。",
+        "description": "ADR-0113：破壞性重置**單一 agent** 累積的執行期資料（保留身分/註冊），**admin only**。\n\n安全層（缺一即零刪除中止）：admin 角色 → CSRF Origin → **密碼重輸（DA25）** → 雙重確認\n（`confirm=true` 且 `confirm_agent_id` 與 target 字面相符）→ `assert_agent_resettable`\n（存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。靈魂設定（soul/）受\n`is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及；舊對話庫\n（legacy/）勾了 ``clear_old_conversations`` 才清。",
         "operationId": "reset_agent_admin_agents__target__reset_post",
         "security": [
           {
@@ -25198,12 +25198,17 @@
             "type": "boolean",
             "title": "Scrub Acknowledged",
             "default": false
+          },
+          "clear_old_conversations": {
+            "type": "boolean",
+            "title": "Clear Old Conversations",
+            "default": false
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "AgentResetRequest",
-        "description": "Per-agent 資料重置請求（ADR-0113）：雙重確認＋密碼重輸，防誤觸。\n\n`confirm_agent_id` 為字面字串確認（須與目標代理人相符），非身分傳遞 → 不適用 IDENTITY_SSOT。\n``scrub_backups``：一併清除備份裡這個靈魂的記憶（預設不勾）；``scrub_acknowledged``：第二段確認。\n多送或打錯的欄位一律 422（打錯會變成「以為清了其實沒清」）。"
+        "description": "Per-agent 資料重置請求（ADR-0113）：雙重確認＋密碼重輸，防誤觸。\n\n`confirm_agent_id` 為字面字串確認（須與目標代理人相符），非身分傳遞 → 不適用 IDENTITY_SSOT。\n``scrub_backups``：一併清除備份裡這個靈魂的記憶（預設不勾）；``scrub_acknowledged``：第二段確認。\n``clear_old_conversations``：連舊對話庫整個資料夾也清掉（預設不勾，ADR-0390）。\n多送或打錯的欄位一律 422（打錯會變成「以為清了其實沒清」）。"
       },
       "AgentResetResponse": {
         "properties": {

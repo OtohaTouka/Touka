@@ -304,7 +304,7 @@ class LegacyStore:
 
     def _init_db(self) -> None:
         """建立資料庫表結構與索引；失敗直接往上拋 (Internal)."""
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
 
             # 1. 會話表 (Sessions)
@@ -371,7 +371,7 @@ class LegacyStore:
             updated_at (int): 更新時間戳。
         """
         self._init_db()
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute(
                 _SESSION_UPSERT,
                 (session_id, identity.agent_id, filename, title, created_at, updated_at),
@@ -386,7 +386,7 @@ class LegacyStore:
             messages (list[dict[str, Any]]): 訊息物件列表。
         """
         self._init_db()
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.executemany(_MESSAGE_UPSERT, [_message_row(msg) for msg in messages])
 
     def archive(
@@ -645,7 +645,7 @@ class LegacyStore:
         results = []
         if not self._db_exists():
             return results
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(sql, (f"%{BRANCHES_SUFFIX}", limit))
@@ -664,7 +664,7 @@ class LegacyStore:
         """
         if not self._db_exists():
             return {"session_count": 0, "message_count": 0}
-        with sqlite3.connect(self.db_path) as conn:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM sessions")
             session_count = cursor.fetchone()[0]

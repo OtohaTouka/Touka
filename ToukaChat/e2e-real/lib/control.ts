@@ -262,6 +262,23 @@ export function archivedUnder(soulId: string): Record<string, string> {
   return Object.fromEntries(rows.map((row) => [String(row.id), String(row.session_id)]));
 }
 
+/** 這個靈魂的舊對話庫資料夾還在不在（連放進去匯入的檔案一起算）。 */
+export function hasOldTalksFolder(soulId: string): boolean {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  return fs.existsSync(path.join(root, "legacy", soulId));
+}
+
+/** 沙盒的系統快照裡，有幾份帶著這個靈魂的舊對話庫：壓縮檔的目錄沒有壓縮，直接找檔名。 */
+export function backupsWithOldTalks(soulId: string): number {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const folder = path.join(root, "backups");
+  if (!fs.existsSync(folder)) return 0;
+  return fs.readdirSync(folder).filter((name) => name.endsWith(".zip") &&
+    fs.readFileSync(path.join(folder, name)).includes(`legacy/${soulId}/legacy_history.db`)).length;
+}
+
 /** 靈魂每次說話都會帶著的，以前的家的摘要還有哪幾段：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
 export function carriedSummaries(soulId: string): string[] {
   const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });

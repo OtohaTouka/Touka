@@ -4576,8 +4576,9 @@ export interface paths {
          *
          *     安全層（缺一即零刪除中止）：admin 角色 → CSRF Origin → **密碼重輸（DA25）** → 雙重確認
          *     （`confirm=true` 且 `confirm_agent_id` 與 target 字面相符）→ `assert_agent_resettable`
-         *     （存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。身分（soul/legacy）受
-         *     `is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及。
+         *     （存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。靈魂設定（soul/）受
+         *     `is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及；舊對話庫
+         *     （legacy/）勾了 ``clear_old_conversations`` 才清。
          */
         post: operations["reset_agent_v1_admin_agents__target__reset_post"];
         delete?: never;
@@ -4697,8 +4698,9 @@ export interface paths {
          *
          *     安全層（缺一即零刪除中止）：admin 角色 → CSRF Origin → **密碼重輸（DA25）** → 雙重確認
          *     （`confirm=true` 且 `confirm_agent_id` 與 target 字面相符）→ `assert_agent_resettable`
-         *     （存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。身分（soul/legacy）受
-         *     `is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及。
+         *     （存在＋被擁有＋非系統保護）→ **備份優先**（失敗即中止）。靈魂設定（soul/）受
+         *     `is_protected_path` 物理保護、custom config 由清除原語範圍排除——永不被觸及；舊對話庫
+         *     （legacy/）勾了 ``clear_old_conversations`` 才清。
          */
         post: operations["reset_agent_admin_agents__target__reset_post"];
         delete?: never;
@@ -10260,6 +10262,7 @@ export interface components {
          *
          *     `confirm_agent_id` 為字面字串確認（須與目標代理人相符），非身分傳遞 → 不適用 IDENTITY_SSOT。
          *     ``scrub_backups``：一併清除備份裡這個靈魂的記憶（預設不勾）；``scrub_acknowledged``：第二段確認。
+         *     ``clear_old_conversations``：連舊對話庫整個資料夾也清掉（預設不勾，ADR-0390）。
          *     多送或打錯的欄位一律 422（打錯會變成「以為清了其實沒清」）。
          */
         AgentResetRequest: {
@@ -10288,6 +10291,11 @@ export interface components {
              * @default false
              */
             scrub_acknowledged: boolean;
+            /**
+             * Clear Old Conversations
+             * @default false
+             */
+            clear_old_conversations: boolean;
         };
         /**
          * AgentResetResponse

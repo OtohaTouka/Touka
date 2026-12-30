@@ -582,6 +582,49 @@ def owner_client() -> Any:
     app.dependency_overrides.clear()
 
 
+def test_every_use_lets_go_of_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """用完就關：開著的檔在 Windows 上刪不掉（ADR-0390），等記憶體回收才放就是看運氣."""
+    opened: list[Any] = []
+    closed: list[Any] = []
+    connect = sqlite3.connect
+
+    class Watched(sqlite3.Connection):
+        def close(self) -> None:
+            closed.append(self)
+            super().close()
+
+    def watched(*args: Any, **kwargs: Any) -> Any:
+        opened.append(connect(*args, factory=Watched, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", watched)
+    store = LegacyStore(str(tmp_path / "legacy_history.db"))
+    session = {"id": "s", "filename": "f", "title": "t", "created_at": 1, "updated_at": 1}
+    message = {"id": "m1", "session_id": "s", "role": "user", "content": "hello"}
+    uses = [
+        lambda: store.archive(IDENTITY, [session], [message]),
+        lambda: store.upsert_session("s", IDENTITY, "f", "t", 1, 1),
+        lambda: store.upsert_messages([message]),
+        lambda: store.get_random_messages(1),
+        store.get_stats,
+        store.processed_keys,
+        lambda: store.query_messages("hello"),
+        lambda: store.get_message("m1"),
+        lambda: store.session_links("s"),
+        lambda: store.last_row("s"),
+        lambda: store.origins("s", ""),
+        lambda: store.read_texts(["m1"]),
+        lambda: store.stored_ids(["m1"]),
+        lambda: store.read_whole(["m1"], 100),
+        lambda: list(store.drop_session("s")),
+    ]
+    for number, use in enumerate(uses):
+        before = len(opened)
+        assert use() is not None or number in {1, 2}
+        assert len(opened) > before
+        assert closed == opened, f"use {number} left the file open"
+
+
 def test_settings_sync_and_stats_endpoints(owner_client: Any) -> None:
     """設定頁：放進來的檔顯示待處理；手動同步成功（不再因搬檔被擋）；之後算已處理。"""
     client, agent = owner_client
