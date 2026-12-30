@@ -28,7 +28,7 @@ from tests.docker.executor_run import Outcome
 DOCKER = Path(browser_check.__file__).parent
 PAGE = (DOCKER / "browser_page.html").read_text(encoding="utf-8")
 PROBE = (DOCKER / "browser_probe.py").read_text(encoding="utf-8")
-PEAK = {"mb": 300, "processes": 9, "threads": 120}
+PEAK = {"mb": 300, "processes": 9, "threads": 120, "container_threads": 130}
 VERSIONS = {
     "playwright": "1.2.3", "chromium": "Chromium 156.0.8078.159 built on Debian",
     "node": "v1.2.3", "driver_node": "v1.2.3",
@@ -62,11 +62,19 @@ class Executor:
         self.colour = "  200  30  60\n"
         self.code: int | None = 0
         self.stuck_line = ""
+        self.peak: dict[str, int] | None = PEAK
+        self.vmstat = root / "vmstat"
+        self.killed, self.killed_before = 0, 7  # 核心累計的數字：更早的也算在裡面
+        self._count_kills()
         self.limits: list[tuple[float, int]] = []
         self.scripts: list[str] = []
 
     def project(self, name: str) -> Path:
         return self.root / name
+
+    def _count_kills(self) -> None:
+        text = f"nr_free_pages 5\noom_kill {self.killed_before}\nswap_ra 0\n"
+        self.vmstat.write_text(text, encoding="utf-8")
 
     async def run_project(self, session, name, argv, *, timeout, max_seconds) -> Outcome:
         assert session is self
@@ -97,6 +105,10 @@ class Executor:
                 "\n".join([*lines, self.stuck_line]), encoding="utf-8"
             )
             (folder / "browser.log").write_text("[pid=7][err] why it stopped", encoding="utf-8")
+            if self.peak is not None:
+                (folder / "peak.json").write_text(json.dumps(self.peak), encoding="utf-8")
+            self.killed_before += self.killed
+            self._count_kills()
             for name, content in self.files.items():
                 (folder / name).write_bytes(content)
             return "", self.code
@@ -111,10 +123,14 @@ def executor(tmp_path, monkeypatch) -> Executor:
         if "refused_calls" in script:
             line = "node socket(1, 2) = no 78"  # 只有編號不同：當成同一件
             (folder / "refused.txt").write_text(line, encoding="utf-8")
+        elif "browser_probe.py" in script:
+            (folder / "progress.jsonl").write_text('{"step": "bare step"}\n', encoding="utf-8")
+            (folder / "browser.log").write_text("bare browser", encoding="utf-8")
         return "image_mb=3000\n" if script == browser_check._SIZES else "bare\n"
 
     monkeypatch.setattr(browser_check, "run_project", fake.run_project)
     monkeypatch.setattr(browser_check, "_bare", bare)
+    monkeypatch.setattr(browser_check, "VMSTAT", fake.vmstat)
     return fake
 
 
@@ -135,7 +151,7 @@ def test_good_evidence_passes_and_prints_the_numbers(executor, capsys):
     assert all(check["ok"] for check in checks.values())
     assert checks["browser_versions"]["sizes"] == {"image_mb": "3000"}
     for name in ("browser_opens", "browser_page", "browser_webgl"):
-        assert checks[name]["peak"] == PEAK, name
+        assert (checks[name]["peak"], checks[name]["memory_kills"]) == (PEAK, 0), name
         assert checks[name]["first_picture_at"] == 0.5, name
     assert checks["browser_webgl"]["drawn"]["renderer"] == "SwiftShader"
 
@@ -195,6 +211,9 @@ def test_any_damaged_evidence_is_red(executor, capsys, red, damage):
         action = red.removeprefix("browser_")
         action = "open" if action == "opens" else action
         assert "why it stopped" in clues[f"{action}: what the browser said"]
+        assert all("answered" in clues[title] for title in browser_check._QUESTIONS)
+        assert "bare step" in clues[f"{action} without isolation: how far it got"]
+        assert "bare browser" in clues[f"{action} without isolation: what the browser said"]
         for name in filter(executor.files.get, executor.files):  # 空的檔沒有東西可以印
             assert base64.b64decode(clues[f"{action}: {name} in base64"]) == executor.files[name]
 
@@ -205,16 +224,32 @@ def test_a_stuck_browser_leaves_its_clues(executor, capsys):
     executor.files = {}
     executor.code = None
     executor.stuck_line = '{"step": "laun'
+    executor.peak = {**PEAK, "mb": 1900}  # 最後一步之後才長大的
     ok, checks, clues = _check(executor, capsys)
     assert not ok
     assert list(checks) == ["browser_versions", "browser_opens"]  # 開不起來就不試後面兩項
     assert checks["browser_opens"]["last_step"] == "driver"
     assert checks["browser_opens"]["exit"] is None
+    assert checks["browser_opens"]["peak"]["mb"] == 1900
     assert '"driver"' in clues["open: how far it got"]
-    assert clues.keys() >= browser_check._QUESTIONS.keys() | {"--dump-dom without isolation"}
+    asked = browser_check._QUESTIONS.keys() | browser_check._OPENING_QUESTIONS.keys()
+    assert clues.keys() >= asked | {"--dump-dom without isolation"}
     assert "/sys/x1" in clues["open: refused only in isolation"]
     assert "socket" not in clues["open: refused only in isolation"]
     assert "socket" in clues["open: refused without isolation too"]
+
+
+def test_a_kill_for_lack_of_memory_is_told_apart(executor, capsys):
+    """記憶體不夠被核心殺掉，和逾時、自己當掉都是信號 9：靠核心的計數分得出來."""
+    executor.code, executor.killed = 137, 2
+    _, checks, _ = _check(executor, capsys)
+    assert checks["browser_opens"]["memory_kills"] == 2
+    executor.vmstat = executor.root / "elsewhere"  # 讀不到就說不知道，不說 0
+    browser_check.VMSTAT.unlink()
+    executor.peak = None  # 連程式都沒跑起來
+    _, checks, _ = _check(executor, capsys)
+    opened = checks["browser_opens"]
+    assert (opened["memory_kills"], opened["peak"]) == (None, None)
 
 
 def test_other_ways_to_draw_are_tried_when_3d_fails(executor, capsys):
@@ -230,7 +265,7 @@ def test_another_way_to_draw_that_breaks_says_why(executor, capsys):
     del executor.steps["webgl"]
     executor.steps |= {"error": {"error": "no gpu"}, "driver_error": {"error": "driver gone"}}
     _, _, clues = _check(executor, capsys)
-    answers = [text for title, text in clues.items() if title.startswith("webgl with")]
+    answers = [text for title, text in clues.items() if title.startswith("webgl with --")]
     assert len(answers) == len(browser_check.OTHER_WAYS_TO_DRAW)
     assert all("no gpu" in answer and "driver gone" in answer for answer in answers)
 
@@ -329,6 +364,17 @@ def test_the_run_without_isolation_answers_and_gives_up(tmp_path, monkeypatch):
     assert said.split() == [str(tmp_path), str(tmp_path), "wrong"]
     monkeypatch.setattr(browser_check, "BROWSER_SECONDS", 1)
     assert "no answer" in asyncio.run(browser_check._bare(tmp_path, "sleep 25; echo late"))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the container is Linux")
+def test_the_question_about_writing_names_each_place(tmp_path):
+    """寫不進去的說原因，後面的照樣問；試寫的檔不留下."""
+    script = browser_check._QUESTIONS["where it can write"]
+    script = script.replace("for one in", f"for one in {tmp_path}/missing", 1)
+    said = asyncio.run(browser_check._bare(tmp_path, script))
+    assert said.count(f"can write: {tmp_path}\n") == 2  # 家目錄與暫存
+    assert "can write: .\n" in said and "cannot touch" in said and " / " in said
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_page_says_what_the_check_expects():
@@ -541,10 +587,14 @@ def test_the_probe_counts_its_whole_tree(probe, tmp_path, monkeypatch):
     (tmp_path / "proc" / "13").mkdir()  # 剛好結束的行程
     tree = probe.Tree()
     tree.sample()
-    assert tree.peak == {"mb": 90, "processes": 3, "threads": 12}
+    peak = {"mb": 90, "processes": 3, "threads": 12, "container_threads": 16}
+    assert tree.peak == peak
     shutil.rmtree(tmp_path / "proc" / "11")
     tree.sample()
-    assert tree.peak == {"mb": 90, "processes": 3, "threads": 12}
+    assert tree.peak == peak
+    process(14, 10, 50, 50)
+    tree.sample()  # 不等下一步就寫下：被殺掉時才看得到後來長到多大
+    assert json.loads(Path("peak.json").read_text("utf-8")) == {**peak, "mb": 100}
 
 
 # ── 被拒絕的呼叫 ────────────────────────────────────────────────────────────────

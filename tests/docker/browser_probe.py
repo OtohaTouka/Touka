@@ -6,6 +6,7 @@ Playwright，不匯入專案程式。參數：第一個是要做什麼（``ACTIO
 ``progress.jsonl`` 每行一步：``step``、``at``（這個行程開始後幾秒，Python 開起來與匯入 Playwright 都
 算在內）、``peak``（到那時為止，連瀏覽器在內整棵行程樹的記憶體、行程數與執行緒數各自的最大值），和那一步
 自己的內容。做事時出的錯記成 ``error``；Playwright 自己開不起來或收尾時出的錯記成 ``driver_error``。
+``peak.json`` 是同一份最大值，每看一次就更新：卡在某一步到被殺掉時，後來長到多大也看得到。
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ class Tree(threading.Thread):
 
     def __init__(self) -> None:
         super().__init__(daemon=True)
-        self.peak = {"mb": 0, "processes": 0, "threads": 0}
+        self.peak = {"mb": 0, "processes": 0, "threads": 0, "container_threads": 0}
         self._ours = {os.getpid()}
 
     def run(self) -> None:
@@ -61,8 +62,12 @@ class Tree(threading.Thread):
             "mb": sum(_kilobytes(pid, row) for pid, row in ours.items()) // 1024,
             "processes": len(ours),
             "threads": sum(int(row["Threads"]) for row in ours.values()),
+            # 行程數的上限算整個容器的執行緒，別人留下的也算
+            "container_threads": sum(int(row["Threads"]) for row in rows.values()),
         }
         self.peak = {name: max(self.peak[name], now[name]) for name in now}
+        Path("peak.new").write_text(json.dumps(self.peak), encoding="utf-8")
+        Path("peak.new").replace("peak.json")
 
 
 def _pids() -> list[int]:

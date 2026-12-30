@@ -5,9 +5,9 @@
 時間到被殺掉也讀得到。執行器不連外網，這些網頁也不用網路。
 
 沒過時要一次就看得出原因（真的執行器只有 CI 有，試一次要等十幾分鐘），所以接著印：走到哪一步、
-瀏覽器的訊息、缺哪個程式庫、直接叫它做最簡單的事的結果，以及 ``refused_calls.c`` 追蹤到的「哪個行程
-的哪個呼叫、對誰，被拒絕了」，和同一個映像沒有隔離時的對照。線索每行一個 JSON（``clue`` 與內容），
-省略或折行都看得出來。
+瀏覽器的訊息、上限與哪裡寫得進去、缺哪個程式庫、有沒有字型、直接叫它做最簡單的事的結果、同一支
+程式沒有隔離時的結果，以及 ``refused_calls.c`` 追蹤到的「哪個行程的哪個呼叫、對誰，被拒絕了」（也有
+沒有隔離時的對照）。線索每行一個 JSON（``clue`` 與內容），省略或折行都看得出來。
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ QUESTION_SECONDS = 60
 # 一段線索留開頭與結尾各幾行：合起來比 refused_calls.c 最多寫的還多，那一段不會被省略
 FIRST_LINES, LAST_LINES = 120, 300
 CLUE_WIDTH = 8000
+VMSTAT = Path("/proc/vmstat")
 
 # 以下對到 browser_page.html
 TITLE = "Touka 開得起來"
@@ -79,17 +80,27 @@ size playwright_mb "$("$python" -I -c 'import playwright as p; print(p.__path__[
 dpkg-query -W -f '${{Package}}=${{Version}}\\n' chromium-headless-shell chromium-common
 """
 _DUMP = f"timeout 30 {CHROMIUM} --no-sandbox --disable-dev-shm-usage --enable-logging=stderr"
+# 哪一項沒過都問
 _QUESTIONS = {
     "surroundings": (
-        "id; uname -r; ulimit -a; grep -E '^(Seccomp|NoNewPrivs|CapEff)' /proc/self/status;"
-        " env | grep -E '^(HOME|TMPDIR|XDG_|LANG|PATH)'; df -h \"$HOME\" \"$TMPDIR\";"
+        "id; uname -r; cat /proc/self/limits;"
+        " grep -E '^(Seccomp|NoNewPrivs|CapEff)' /proc/self/status;"
+        " env | grep -E '^(HOME|TMPDIR|XDG_|LANG|PATH)';"
         f" ls -la \"$HOME\" \"$TMPDIR\" {CHROMIUM_FOLDER}"
+    ),
+    "where it can write": (
+        'for one in . "$HOME" "$TMPDIR" /tmp /dev/shm; do'
+        ' touch "$one/can-write" && echo "can write: $one" && rm "$one/can-write";'
+        ' df -h "$one"; done; cat /proc/mounts'
     ),
     "missing libraries": (
         f"for one in {CHROMIUM} {CHROMIUM_FOLDER}/*.so*; do"
         " echo \"$one\"; ldd \"$one\" 2>&1 | grep -E 'not found|error'; done"
     ),
     "fonts": "fc-match sans-serif; fc-match 'sans:lang=zh-tw'; fc-list | wc -l",
+}
+# 開不起來時再問的：不經過 Playwright，直接叫瀏覽器做事
+_OPENING_QUESTIONS = {
     "--version": f"timeout 20 {CHROMIUM} --version; echo \"exit $?\"",
     "--dump-dom": f"{_DUMP} --dump-dom about:blank; echo \"exit $?\"",
     "--dump-dom, no zygote, no gpu": (
@@ -100,12 +111,16 @@ _QUESTIONS = {
 
 @dataclass(frozen=True)
 class Run:
-    """瀏覽器做了一件事：那次的資料夾、結果，與 ``browser_probe.py`` 記下的每一步."""
+    """瀏覽器做了一件事：那次的資料夾、結果，與 ``browser_probe.py`` 記下的每一步.
+
+    ``memory_kills``：這段時間核心因為記憶體不夠殺掉幾個行程；讀不到就是 None。
+    """
 
     action: str
     folder: Path
     outcome: Outcome
     steps: dict[str, dict]
+    memory_kills: int | None
 
     @property
     def finished(self) -> bool:
@@ -117,7 +132,8 @@ class Run:
             "seconds": round(self.outcome.seconds, 1), "exit": self.outcome.code,
             "failure": self.outcome.failure, "last_step": next(reversed(self.steps), None),
             "first_picture_at": self.steps.get("first_picture", {}).get("at"),
-            "peak": next(reversed(self.steps.values()), {}).get("peak"),
+            "peak": json.loads(_read(self.folder / "peak.json") or "null"),
+            "memory_kills": self.memory_kills,
         }
 
 
@@ -187,7 +203,10 @@ async def _isolated(
 
 
 async def _bare(folder: Path, script: str) -> str:
-    """同一段 shell 在檢查用的容器裡跑：同一個映像、同一種資料夾，差在沒有隔離."""
+    """同一段 shell 在檢查用的容器裡跑：同一個映像、同一種資料夾.
+
+    差在沒有隔離，也沒有執行器的記憶體與行程數上限。
+    """
     proc = await spawn_exec(
         "sh", "-c", script, cwd=folder, new_process_group=True,
         env={"PATH": AGENT_PATH, "HOME": str(folder), "TMPDIR": str(folder)},
@@ -203,11 +222,20 @@ async def _bare(folder: Path, script: str) -> str:
     return out.decode("utf-8", "replace")
 
 
+def _memory_kills() -> int | None:
+    """整台機器到現在為止，因為記憶體不夠被核心殺掉的行程數（容器裡也讀得到）."""
+    found = re.search(r"^oom_kill (\d+)$", _read(VMSTAT), re.MULTILINE)
+    return int(found[1]) if found else None
+
+
 async def _drive(session: Session, action: str, *flags: str) -> Run:
     folder = _folder(session, action)
     script = f"exec {_probe(action, *flags)} > browser.log 2>&1"
+    before = _memory_kills()
     outcome = await _isolated(session, folder, script)
-    return Run(action, folder, outcome, _steps(folder))
+    after = _memory_kills()
+    killed = None if before is None or after is None else after - before
+    return Run(action, folder, outcome, _steps(folder), killed)
 
 
 async def check_browser(session: Session) -> bool:
@@ -240,13 +268,9 @@ async def _opens(session: Session) -> bool:
     ok = ok and _png_size(run.folder / "blank.png") == PICTURE
     emit("browser_opens", ok, version=run.steps.get("launched", {}).get("version"), **run.numbers())
     if not ok:
-        _show(run)
-        for title, script in _QUESTIONS.items():
-            answer = await _isolated(session, run.folder, script, seconds=QUESTION_SECONDS)
-            _clue(title, f"{answer.output}\n(exit {answer.code}, failure {answer.failure})")
-        bare = _folder(session, "bare")
-        _clue("--dump-dom without isolation", await _bare(bare, _QUESTIONS["--dump-dom"]))
-        await _trace(session, "open")
+        await _explain(session, run, _QUESTIONS | _OPENING_QUESTIONS)
+        said = await _bare(_folder(session, "bare"), _OPENING_QUESTIONS["--dump-dom"])
+        _clue("--dump-dom without isolation", said)
     return ok
 
 
@@ -269,8 +293,7 @@ async def _page(session: Session) -> bool:
         different_words=len(different), **run.numbers(),
     )
     if not ok:
-        _show(run)
-        await _trace(session, "page")
+        await _explain(session, run, _QUESTIONS)
     return ok
 
 
@@ -301,8 +324,7 @@ async def _webgl(session: Session) -> bool:
     ok = _drew(run)
     emit("browser_webgl", ok, drawn=run.steps.get("webgl"), **run.numbers())
     if not ok:
-        _show(run)
-        await _trace(session, "webgl")
+        await _explain(session, run, _QUESTIONS)
         for flags in OTHER_WAYS_TO_DRAW:
             again = await _drive(session, "webgl", *flags)
             told = ("webgl", "error", "driver_error")
@@ -313,6 +335,25 @@ async def _webgl(session: Session) -> bool:
 
 
 # ── 沒過時的線索 ────────────────────────────────────────────────────────────────
+
+
+async def _explain(session: Session, run: Run, questions: dict[str, str]) -> None:
+    """先印已經寫下的，再問環境，再和沒有隔離時比；追蹤最慢，放最後."""
+    _show(run)
+    for title, script in questions.items():
+        answer = await _isolated(session, run.folder, script, seconds=QUESTION_SECONDS)
+        _clue(title, f"{answer.output}\n(exit {answer.code}, failure {answer.failure})")
+    await _without_isolation(session, run.action)
+    await _trace(session, run.action)
+
+
+async def _without_isolation(session: Session, action: str) -> None:
+    """同一件事在同一個映像、沒有隔離時做一次：也做不到就是映像的問題，不是隔離的."""
+    folder = _folder(session, f"{action}-bare")
+    said = await _bare(folder, f'{_probe(action)} > browser.log 2>&1; echo "exit $?"')
+    title = f"{action} without isolation"
+    _clue(f"{title}: how far it got", _read(folder / "progress.jsonl") + said)
+    _clue(f"{title}: what the browser said", _read(folder / "browser.log"))
 
 
 def _show(run: Run) -> None:
