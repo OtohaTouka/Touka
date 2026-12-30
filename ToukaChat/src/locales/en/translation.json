@@ -3404,6 +3404,7 @@
       "refresh_project_data": "Refresh project data",
       "file_tree_heading": "Project File Tree (4-level preview)",
       "empty_or_loading_directory": "Empty directory or loading",
+      "other_projects": "Other projects' folders. Not listed here.",
       "participating_agents": "Participating Agents",
       "no_info": "No info",
       "related_sessions": "Related Conversations",

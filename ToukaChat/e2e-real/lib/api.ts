@@ -151,6 +151,11 @@ export async function createProject(token: string, id: string, name: string, fol
   });
 }
 
+/** 只刪登記，資料夾不動。 */
+export async function deleteProject(token: string, id: string): Promise<void> {
+  await call("DELETE", `/v1/ui/projects/${encodeURIComponent(id)}`, token);
+}
+
 /** 設定頁看到的：小幫手開放了哪些資料夾、這一版做得到什麼。 */
 export function localFolders(token: string): Promise<LocalFolderPage> {
   return call("GET", "/v1/local-bridge/folders", token);
