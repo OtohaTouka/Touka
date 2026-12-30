@@ -15,6 +15,8 @@
 > [ADR-0374](0374-away-permit-and-waiting-list.md) 補註（2026-12-24）：上一項例外多一種情況，主人不在、照離開許可跑的那一條也適用（見文末）。
 >
 > [ADR-0379](0379-yolo-chains-same-as-one-by-one.md) 補註（2026-12-25）：再多一項例外，和一句一句分開下一樣的串接在 YOLO 直接跑（條件同第一項，見文末）。
+>
+> [ADR-0394](0394-look-at-web-pages.md) 補註（2026-12-30）：啟動器的 spec 多一個鍵 `no_network`，帶了就完全沒有網路，只由 Touka 的程式決定；沒帶時和本文完全相同。
 
 - 狀態：✅ 已接受（隔離第二批（iso-c2）第一、二段；維護者 2026-10-15 核准隔離計畫第二批；2026-10-16 決定 C2-1＋C2-2 合成這一個 PR，C2-3〔MCP 伺服器的隔離〕另開 PR、另一份 ADR、另做一次對抗式審查。本 ADR 只寫這個 PR 合併後的實際行為：C2-3 合併前，MCP 伺服器〔Hub 第三方、自建、演化部署的〕和合併前一樣沒有隔離，見「已知限制」）
 - 日期：2026-10-15（C2-2：2026-10-16）
@@ -274,7 +276,7 @@ scaffold 在隔離試跑時將 APPDATA 參數對映到 personal_drive 根，與�
 - 「未隔離」卡在內容被截斷時仍可核准：演化程式碼只顯示 200 字、`verify_mcp_locally` 的 subject 不含程式碼、指令超過 8 KB 截斷。這個 PR 沒有改；列在 C2-3 的範圍（另一個 PR）。
 - P 不含 proxy 自己的 HOME 與 `/tmp`（admin／Debugger 把專案根設在工作區外時，未隔離指令存在 `~` 的憑證不受保護）；`config/skills` 所有代理人都讀得到，`.mcp.json` 的 env 不要放金鑰。
 - 原生 Linux 用 systemd-resolved 時，`/etc/resolv.conf` 指到沒授權的 `/run/...`，隔離內沒有 DNS（pip、npm 失敗）；Docker 不受影響。【推測】舊版 Docker Engine 的預設 seccomp 可能擋掉 landlock 系統呼叫，一律 `landlock_unavailable`。Docker Desktop 的 VHDX 清掉 ST 後不會自己縮小。
-- AF_SMC 沒處理：沒有可靠的只讀判斷（`/proc/net/protocols`、`/proc/sys/net/smc` 只反映已載入的模組，smc 可能被自動載入；`/proc/config.gz` 不是每台都有）。【推測】Docker 預設 seccomp 不擋 AF_SMC，SMC 退回 TCP 時核心內部的 socket 不經 Landlock 的 connect 檢查。維護者測試環境的核心沒載入 smc，`/proc/config.gz` 也沒有 `CONFIG_SMC`。一般 Linux 主機的對策寫在 README_QUICKSTART：用 modprobe 設定封鎖 `smc` 模組（`/etc/modprobe.d/touka-no-smc.conf` 寫 `install smc /bin/false`），README「6.12 以上完整隔離」那列也加了 SMC 的但書。
+- AF_SMC 沒處理：沒有可靠的只讀判斷（`/proc/net/protocols`、`/proc/sys/net/smc` 只反映已載入的模組，smc 可能被自動載入；`/proc/config.gz` 不是每台都有）。【推測】Docker 預設 seccomp 不擋 AF_SMC，SMC 退回 TCP 時核心內部的 socket 不經 Landlock 的 connect 檢查。維護者測試環境的核心沒載入 smc，`/proc/config.gz` 也沒有 `CONFIG_SMC`。一般 Linux 主機的對策寫在 README_QUICKSTART：用 modprobe 設定封鎖 `smc` 模組（`/etc/modprobe.d/touka-no-smc.conf` 寫 `install smc /bin/false`），README「6.12 以上完整隔離」那列也加了 SMC 的但書。要求「完全沒有網路」的執行不受影響：那時只開得了兩種 unix socket（[ADR-0394](0394-look-at-web-pages.md)）。
 - 殘留自測資料夾的清理假設同一份 data 只有一個 proxy 行程（兩個共用時可能刪到對方的，結果是 `fs_9p` 10 分鐘，fail-closed）。C2-2 起失敗代碼只認獨立的狀態 fd，指令自己印出的代碼不再觸發自測。
 - 代理人自己資料夾裡的 `.touka`（ADR-0255）仍可經終端改寫，和以前一樣，只影響該代理人。
 - HOME 搬到 ST（執行器裡是 `touka-executor-state`）：`~` 裡的舊東西看不到、快取要重新下載；兩個 volume 都沒有大小上限；`docker compose down -v` 會刪掉它們。
