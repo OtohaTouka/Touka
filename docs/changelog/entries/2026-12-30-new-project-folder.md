@@ -23,4 +23,4 @@
 
 更新前請看：不用搬資料。更新後把開著的分頁重新整理一次。**如果之後裝回舊版**，而且更新後存過安全設定，舊版會把「少按卡」整組開關當成關，卡片會變多；升回來就恢復。在舊版裡又存過一次的話，要請管理員把那幾個開關再打開。
 
-參考：[ADR-0397](../../architecture/adr/0397-make-a-project-folder-from-the-page.md)
+參考：[ADR-0395](../../architecture/adr/0395-make-a-project-folder-from-the-page.md)

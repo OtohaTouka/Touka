@@ -9,7 +9,7 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 專用空間（ADR-0332）：proxy 與執行器掛同一個 volume，位置照設定（``TOUKA_PROJECTS_DIR``）；
 專案指令用專案的 profile（來源標成 dedicated）在執行器裡跑：碰不到旁邊的專案、個人空間，
 連結逃不出去，HOME 依專案分開；執行器容器裡沒有 ``.env`` 與工作區的其他內容。
-專案頁「建一個新資料夾」（ADR-0397）建的，擁有者與權限和 README 的 ``mkdir`` 建的一樣，
+專案頁「建一個新資料夾」（ADR-0395）建的，擁有者與權限和 README 的 ``mkdir`` 建的一樣，
 執行器寫得進去。
 
 靈魂的指令能用的程式（ADR-0388）：畫圖、中文字型、拆影片、編譯、3D 程式庫，都在隔離裡真的跑一次；
@@ -81,7 +81,7 @@ STOP_WITHIN_SECONDS = 2.0  # 遠端要在這段時間內停下
 MAX_SECONDS = 2  # 執行器端的上限（START 的 max_seconds）
 PROJECT, NEIGHBOUR = "alpha", "beta"  # 專用空間裡的兩個專案
 GIT_PROJECT, PREFIX_PROJECT = "gamma", "delta"  # git_write 的 repo（ADR-0341）
-NEW_PROJECT, BY_HAND = "epsilon", "zeta"  # 按鈕建的、照 README 的 mkdir 建的（ADR-0397）
+NEW_PROJECT, BY_HAND = "epsilon", "zeta"  # 按鈕建的、照 README 的 mkdir 建的（ADR-0395）
 PROJECT_FOLDER = (1001, 1001, 0o755)  # 擁有者、群組、權限
 # 先裝好 cairosvg 的專案 → 另外要載入的套件（SVG 技能一起裝的）；CI 工作流程的測試也讀這一行
 DRAWING_PROJECTS = {"drawing": ("PIL", "numpy", "scipy"), "drawing-uv": ()}

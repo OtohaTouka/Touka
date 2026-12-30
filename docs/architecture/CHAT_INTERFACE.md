@@ -77,7 +77,7 @@
 
 - 專案清單只有 `ProjectProvider` 這一份（專案頁、側欄分組、頂列、右欄專案分頁都讀它）。專案頁新增、編輯、刪除成功後呼叫 `refreshProjects()`；刪除另外重抓對話清單（後端會清掉對話的專案欄，對話版本跟著變）。只收比已經放上去的新的那次；登入狀態翻轉時清空重讀，還在路上的不收。右欄的重新整理也會重抓。
 - 表單是 `components/projects/ProjectForm.tsx`，新增與編輯共用，在清單上方；按編輯或新增時焦點移到名稱欄（畫面跟著捲上去）。編輯帶原本的編號打 `POST /v1/ui/projects/save`。換資料夾時先提醒後果（檔案不搬、授權不再算、專用空間清 HOME）；右欄發現資料夾換了會重讀檔案樹、git 與授權。路徑範例取自 `GET /v1/ui/settings/workspace` 的 `project_space`，沒有就用本機寫法。
-- 新增專案時可以「建一個新資料夾」（`NewFolderField.tsx`，ADR-0397）：回應的 `new_folder.available` 是真的才有這兩個選項，預設選它；人已經打了路徑、位置是「我的電腦上」、編輯現有專案時都不出現或不搶。資料夾名稱從專案名稱建議（`lib/new_folder.ts` 的 `suggestFolder`；有英文以外的字就留空），人改過就不再跟。儲存打 `POST /v1/ui/projects/new-folder`，成功後重抓清單。不能建時只剩路徑欄，照 `new_folder.reason` 說為什麼；舊後端沒有這一欄，畫面和以前一樣。
+- 新增專案時可以「建一個新資料夾」（`NewFolderField.tsx`，ADR-0395）：回應的 `new_folder.available` 是真的才有這兩個選項，預設選它；人已經打了路徑、位置是「我的電腦上」、編輯現有專案時都不出現或不搶。資料夾名稱從專案名稱建議（`lib/new_folder.ts` 的 `suggestFolder`；有英文以外的字就留空），人改過就不再跟。儲存打 `POST /v1/ui/projects/new-folder`，成功後重抓清單。不能建時只剩路徑欄，照 `new_folder.reason` 說為什麼；舊後端沒有這一欄，畫面和以前一樣。
 - 側欄的專案分組用名稱記收合狀態，改名後那一組會重新展開。
 
 ## 專案的資料夾在電腦上（ADR-0378）
@@ -302,7 +302,7 @@ MCP 設定的重啟回應為 `busy`／`waiting` 時，`useMcpSettings` 刷新清
 ## 審查員等待秒數、IDE 行內補全（ADR-0271）
 
 - 安全設定「Auto 審查員」卡片多一欄「審查員等待秒數」（數字輸入 1～120、步進 1），寫進 `auto_review.timeout_s`，其他欄位原樣；仍經 `POST /v1/autonomy` 存檔，權限不變（`auto_review` 有變更走人類 admin）。空白、0 以下或超過 120 時顯示提示、存檔鈕停用（對齊後端 `gt=0, le=120`）。上限常數 `REVIEWER_TIMEOUT_MAX_S` 在 `useAutoReviewSettings`，元件經 hook 回傳的 `timeoutMaxS` 取用。新翻譯 key `settings.auto_reviewer.timeout_label`／`timeout_help`／`timeout_invalid`。新安裝預設 60；live 設定若已存 20 會照顯示 20，要自己改成 60。
-- 安全設定的「少按卡」（放寬類的開關；`RelaxationSwitches`，資料存取在 `useRelaxationSettings`，ADR-0370）：清單常數一列一個開關（OCP，之後的放寬加列），現在五列：「核准卡等你回來」`card_waits_for_owner`（ADR-0370）、「只看不改的指令直接跑」`readonly_commands`（ADR-0371）、「寫進專案的 > 與變數改交審查員」`dynamic_shell_review`（ADR-0375）、「YOLO 可以把指令串在一起跑」`yolo_chains`（ADR-0379；它和「只看不改的指令直接跑」的說明互相指到對方，因為兩個都關 YOLO 才完全不跑串接）、「專案頁可以建新資料夾」`new_project_folder`（ADR-0397；不是少按卡，這一區的說明另外講），每列一句說明寫關掉之後會怎樣，用 `@/components/ui/switch`；只改 `relaxations` 的那一欄、其他設定原樣，經 `saveAutonomy`（`POST /v1/autonomy`）存。審查員與預算那兩區存檔時不送 `relaxations`（後端沿用現值，畫面上的值留著）；這一區打開的開關只送和載入時或上次存成功時不同的，關著的每次都送（`useSecuritySettings.saveAutonomy`）：早先開著的分頁不會把別處關掉的開關又打開，畫面上關著的按儲存就真的關掉。顯示的是後端給的實際生效值；整個安全設定分頁是 `adminOnly`，不是管理員的人看不到；後端另外擋：不是人類管理員改了開關回 403。設定沒有這一段時不能改。
+- 安全設定的「少按卡」（放寬類的開關；`RelaxationSwitches`，資料存取在 `useRelaxationSettings`，ADR-0370）：清單常數一列一個開關（OCP，之後的放寬加列），現在五列：「核准卡等你回來」`card_waits_for_owner`（ADR-0370）、「只看不改的指令直接跑」`readonly_commands`（ADR-0371）、「寫進專案的 > 與變數改交審查員」`dynamic_shell_review`（ADR-0375）、「YOLO 可以把指令串在一起跑」`yolo_chains`（ADR-0379；它和「只看不改的指令直接跑」的說明互相指到對方，因為兩個都關 YOLO 才完全不跑串接）、「專案頁可以建新資料夾」`new_project_folder`（ADR-0395；不是少按卡，這一區的說明另外講），每列一句說明寫關掉之後會怎樣，用 `@/components/ui/switch`；只改 `relaxations` 的那一欄、其他設定原樣，經 `saveAutonomy`（`POST /v1/autonomy`）存。審查員與預算那兩區存檔時不送 `relaxations`（後端沿用現值，畫面上的值留著）；這一區打開的開關只送和載入時或上次存成功時不同的，關著的每次都送（`useSecuritySettings.saveAutonomy`）：早先開著的分頁不會把別處關掉的開關又打開，畫面上關著的按儲存就真的關掉。顯示的是後端給的實際生效值；整個安全設定分頁是 `adminOnly`，不是管理員的人看不到；後端另外擋：不是人類管理員改了開關回 403。設定沒有這一段時不能改。
 - ToukaIDE 行內補全送 `X-Touka-Purpose: inline-completion`（Proxy 只拿來讓 Claude 5.5 少想），10 秒逾時與 VS Code 取消合成同一個 signal，取消時回 null，逾時與取消不印錯誤。IDE 中止後 Proxy 端的非串流請求不會跟著停（已知限制）。
 
 ## 隔離第二批（iso-c2）第一段：審批卡的隔離標示（ADR-0272）

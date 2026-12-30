@@ -55,7 +55,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "ui_sessions.stop_session_tasks", "ui_sessions.stop_session_command",
         "ui_sessions.delete_session", "ui_split.split_session", "ui_sessions.save_project",
         "ui_sessions.delete_project", "project_rules.save_reviewer_rules",
-        "project_creation.create_in_new_folder",  # 建資料夾並登記成專案（ADR-0397）
+        "project_creation.create_in_new_folder",  # 建資料夾並登記成專案（ADR-0395）
         "review_grants.delete_review_grant",
         "avatar.put_avatar_source", "avatar.delete_avatar_source",
         "ui_interjections.add_interjection", "ui_continue.continue_interrupted_turn",

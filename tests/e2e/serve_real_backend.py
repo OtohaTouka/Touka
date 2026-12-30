@@ -120,7 +120,7 @@ importlib.import_module("src.services.skill_service").RAW_GITHUB_BASE = f"{fake_
 approval_stats.record_auto_allow("execute_command", "readonly_command", skip=False)
 
 
-# 這個沙盒沒有執行器，建新的專案資料夾要它（ADR-0397）：測試放了旗標檔才把「執行器準備好了」與
+# 這個沙盒沒有執行器，建新的專案資料夾要它（ADR-0395）：測試放了旗標檔才把「執行器準備好了」與
 # 「清掉舊 HOME」當成功，平常照舊失敗。指令能不能跑不看這兩個，照樣跑不了；它們自己由單元測試與
 # 容器檢查驗。
 executor_flag = sandbox_root / EXECUTOR_READY_FLAG

@@ -1,4 +1,4 @@
-"""專案頁「建一個新資料夾」（ADR-0397）.
+"""專案頁「建一個新資料夾」（ADR-0395）.
 
 - 只有人類、每次當下驗證；名稱、同名、登記、執行器都先看過才驗證，不行就什麼都沒發生。
 - 已經有同名的東西（資料夾、檔案、好的或斷掉的連結，只差大小寫也算）一律請人換一個，原本的內容不動。
@@ -273,7 +273,7 @@ async def test_a_name_still_registered_is_not_given_away(space, monkeypatch, old
     ],
 )
 async def test_the_folder_left_behind_can_be_registered_by_somebody_else(space, monkeypatch, gone):
-    """四個確認、換資料夾的提醒與文件都這樣說（ADR-0397「限制」）：改了這條規則，那幾句話要一起改."""
+    """四個確認、換資料夾的提醒與文件都這樣說（ADR-0395「限制」）：改了這條規則，那幾句話要一起改."""
     project_id, root = await _press("my-game")
     kept = space.anchor / "my-game" / "keep.txt"
     kept.write_text("mine", encoding="utf-8")

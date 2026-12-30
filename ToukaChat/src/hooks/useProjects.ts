@@ -26,7 +26,7 @@ export type ProjectToSave = Pick<Project, 'id' | 'name' | 'root_path' | 'descrip
 export interface ProjectSpace {
     /** 登記專用空間的專案時要寫的位置；這個部署沒有時是 null。 */
     space: string | null;
-    /** 現在能不能在裡面建一個新的（ADR-0397）。 */
+    /** 現在能不能在裡面建一個新的（ADR-0395）。 */
     newFolder: NewFolderState | null;
 }
 
@@ -100,7 +100,7 @@ export function useProjects() {
         }
     };
 
-    /** 建一個新資料夾並登記成專案（ADR-0397）；編號由伺服器給。 */
+    /** 建一個新資料夾並登記成專案（ADR-0395）；編號由伺服器給。 */
     const createProjectInNewFolder = async (wanted: NewFolderProject): Promise<ProjectSaveResult> => {
         try {
             const res = await fetchTouka(getActiveProxyUrl(), "/v1/ui/projects/new-folder", {

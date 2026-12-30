@@ -5,7 +5,7 @@ import { adminLogin, setRelaxation } from "./lib/api";
 import { pretendExecutor, projectSpace } from "./lib/control";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
-// 專案頁「建一個新資料夾」（ADR-0397）：填名稱、按儲存，專用空間裡就有資料夾、清單上就有專案。
+// 專案頁「建一個新資料夾」（ADR-0395）：填名稱、按儲存，專用空間裡就有資料夾、清單上就有專案。
 // 沙盒沒有執行器：要建成功的那幾步用旗標檔假裝它準備好了，平常照舊說不能用。擁有者與權限由容器檢查驗。
 const card = (page: Page, name: string) => page.locator(".group").filter({ has: page.getByRole("heading", { name, exact: true }) });
 const make = (page: Page) => page.getByRole("radio", { name: "建一個新資料夾" });

@@ -810,7 +810,7 @@ CORE_ROUTERS = [
     config_router,
     system_router,
     ui_sessions_router,
-    project_creation_router,  # ADR-0397：建一個新資料夾並登記成專案
+    project_creation_router,  # ADR-0395：建一個新資料夾並登記成專案
     project_rules_router,  # ADR-0340 E3：給審查員的專案規則
     review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）

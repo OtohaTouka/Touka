@@ -38,7 +38,7 @@
 ### 專案管理 (UI Projects) ⭐
 - `GET /ui/projects/list` - 列出所有專案
 - `POST /ui/projects/save` - 建立或同步新專案 (ProjectModel)
-- `POST /ui/projects/new-folder` - 在專用空間建一個新資料夾並登記成自己的專案（只收人類；打開了本人驗證的帳號要當下驗證，ADR-0397）
+- `POST /ui/projects/new-folder` - 在專用空間建一個新資料夾並登記成自己的專案（只收人類；打開了本人驗證的帳號要當下驗證，ADR-0395）
 - `GET /ui/projects/{project_id}/place` - 專案的資料夾在哪裡、改它時要送回的比對碼（只有專案主人，ADR-0378）
 - `DELETE /ui/projects/{project_id}` - 刪除專案標記
 - `GET /ui/projects/{project_id}/overview` - 取得專案概觀 (審計、參與者、相關對話)

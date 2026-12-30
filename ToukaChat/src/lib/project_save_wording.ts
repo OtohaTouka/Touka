@@ -38,7 +38,7 @@ const PLACE_CODES: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
   "LOCAL_HELPER_FOLDER_NOT_LISTED", "LOCAL_HELPER_NOT_PAIRED_HUMAN", "PROJECT_PLACE_CHANGED", "AUTH_STEP_UP_REQUIRED",
 ]);
 
-/** 不能建新資料夾的原因（ADR-0397）；前三個打開表單就會說。 */
+/** 不能建新資料夾的原因（ADR-0395）；前三個打開表單就會說。 */
 const NEW_FOLDER_REASONS: ReadonlySet<string> = new Set<NonNullable<NewFolderState["reason"]>>([
   "switched_off", "no_space", "space_not_writable", "space_full", "make_failed",
 ]);

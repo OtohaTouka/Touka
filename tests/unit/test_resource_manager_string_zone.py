@@ -50,8 +50,8 @@ SINGLE: dict[str, Callable[[Path], Any]] = {
     "append_file_text_no_follow": lambda p: rm.append_file_text_no_follow(p, "x"),
     "append_csv_row": lambda p: rm.append_csv_row(p, ["x"]),
     "make_dir": lambda p: rm.make_dir(p),
-    "can_write_dir": lambda p: rm.can_write_dir(p),  # ADR-0397
-    "remove_empty_dir": lambda p: rm.remove_empty_dir(p),  # ADR-0397
+    "can_write_dir": lambda p: rm.can_write_dir(p),  # ADR-0395
+    "remove_empty_dir": lambda p: rm.remove_empty_dir(p),  # ADR-0395
     "remove_file": lambda p: rm.remove_file(p),
     "remove_file_no_follow": lambda p: rm.remove_file_no_follow(p),
     "make_writable": lambda p: rm.make_writable(p),

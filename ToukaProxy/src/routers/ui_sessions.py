@@ -1132,7 +1132,7 @@ async def get_workspace_settings(
     """獲取目前的工作區路徑設定。
 
     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
-    ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0397）。
+    ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0395）。
     """
     root = await get_system_setting("workspace_root", DEFAULT_WORKSPACE_ROOT)
     return {

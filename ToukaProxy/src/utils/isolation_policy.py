@@ -137,7 +137,7 @@ WINDOWS_RESERVED_NAMES = frozenset({"con", "prn", "aux", "nul", "conin$", "conou
 
 
 def is_skill_segment(name: object) -> bool:
-    """技能名稱的唯一判斷（ADR-0293 P9）；專用空間新建的資料夾也用它（ADR-0397）.
+    """技能名稱的唯一判斷（ADR-0293 P9）；專用空間新建的資料夾也用它（ADR-0395）.
 
     ``validate_skill_id``、``tool_root``、``SkillService``（含 ``SkillModel``）都只經這裡。
 
