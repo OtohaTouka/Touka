@@ -2282,6 +2282,7 @@
       "categories": {
         "persona": "人格",
         "capabilities": "技能",
+        "skill_files": "技能附檔",
         "tools": "工具",
         "mission_awareness": "任務清單",
         "project_context": "專案",

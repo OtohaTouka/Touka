@@ -4,6 +4,8 @@
 
 ✅ 已接受
 
+〔[ADR-0389](0389-skill-files-and-scripts.md) 修訂（2026-12-29）：第 3 層的檔，系統提示會告訴靈魂在哪裡、有哪些；`activate_skill` 當輪就給完整說明，不用等下一輪。〕
+
 > 🔧 **兩處決策描述與現行碼不符（無對應修訂 ADR，屬碼-doc 漂移）**：①**frontmatter `is_system`/`author`/`category` 由 ADR 示的「扁平頂層鍵」改為巢狀 `metadata:` 子鍵**（`skill_parser.build_frontmatter`；因頂層未知欄位過不了 Anthropic `quick_validate` 的 `ALLOWED_PROPERTIES`，與 ADR「標準工具會忽略未知頂層欄位」的相容性論證相反）；②**Phase P3「auto-trigger（description 匹配引擎）」與 `/skill-name` user-invoked 型未落地**——實際出貨為 **Pull 模式**（`render_skill_registry` 無條件列全部非系統 skill＋agent 顯式呼叫 `activate_skill`；`argument-hint` 後端/前端零讀取）。SKILL.md SSOT／`.mcp.json`／三層 Progressive Disclosure 核心遷移仍有效。
 
 ## 日期

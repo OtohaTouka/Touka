@@ -14,6 +14,9 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 等上架滿 3 天的三個設定檔也在隔離裡讀。執行器沒有外網，``DRAWING_PROJECTS`` 的 ``.venv`` 由 CI 的
 前一步（``Install the drawing projects``）先裝進同一個 volume，本機手動跑時也要先裝。
 
+技能帶的檔（ADR-0389）：告訴靈魂的那個位置，專案與個人空間的指令都看得到、讀得到，而且改不了。這裡
+直接交給執行器，不經核准，所以不證明「跑腳本不用人按」。
+
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
 需要從主機控制 Docker 的項目（執行器重啟後 boot_id 換掉、升級順序、OOM）不在這裡，交 U2j 手動做。
 """
@@ -79,6 +82,12 @@ X11_LIBRARIES = (
     "libX11.so.6", "libXrender.so.1", "libXfixes.so.3", "libXi.so.6", "libxkbcommon.so.0",
     "libSM.so.6", "libICE.so.6", "libGL.so.1",
 )
+# 放進技能資料夾的測試技能：開頭與結束只清這個名字
+CHECK_SKILL = "touka-executor-check"
+CHECK_SKILL_FILES = {
+    "SKILL.md": "how\n", "references/a.md": "a=one\n", "references/b.md": "b=two\n",
+    "scripts/run.py": "print('script=ran')\n",
+}
 NEIGHBOUR_CONTENT = "only-beta-may-read-this"
 HOME_MARK = "[user]\n\tname = alpha\n"
 # 執行器容器裡不該有的東西（金鑰與工作區的其他內容）：相對工作區掛載點（專用空間的上一層）
@@ -688,6 +697,50 @@ async def check_package_defaults(session: Session) -> bool:
     return emit("package_defaults", ok, **{tool: text[-600:] for tool, text in outputs.items()})
 
 
+# ── 技能帶的檔（ADR-0389）──────────────────────────────────────────────────────
+
+_SKILL_PROBE = """
+cat {at}/references/a.md {at}/references/b.md
+python3 {at}/scripts/run.py
+echo new > {at}/references/new.md || echo add=refused
+echo changed > {at}/references/a.md || echo change=refused
+rm -f {at}/references/b.md || echo remove=refused
+mv {at}/scripts {at}/moved || echo move=refused
+"""
+
+
+async def check_skill_folder(session: Session) -> bool:
+    """告訴靈魂的位置在隔離裡讀得到、跑得起，新增、改寫、刪除、改名都不行.
+
+    檔案放在和執行器共用的那個主機資料夾，指令用執行器裡的位置。這個檢查容器在後面那個位置看到的是
+    映像自己的技能，所以要從前面那個確認內容沒變。
+    """
+    folder = session.layout.data_root / "skills" / CHECK_SKILL
+    shutil.rmtree(folder, ignore_errors=True)
+    try:
+        for name, text in CHECK_SKILL_FILES.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+        at = shlex.quote(str(session.layout.config_dir / "skills" / CHECK_SKILL))
+        argv = ("sh", "-c", _SKILL_PROBE.format(at=at))
+        outputs = {
+            "project": (await run_project(session, PROJECT, argv)).output,
+            "personal": (await run_agent(session, argv)).output,
+        }
+        left = {
+            path.relative_to(folder).as_posix(): path.read_text(encoding="utf-8")
+            for path in folder.rglob("*")
+            if path.is_file()
+        }
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    refused = dict.fromkeys(("add", "change", "remove", "move"), "refused")
+    ok = all(_says(text, a="one", b="two", script="ran", **refused) for text in outputs.values())
+    ok = ok and left == CHECK_SKILL_FILES
+    detail = {name: text[-600:] for name, text in outputs.items()}
+    return emit("skill_folder_is_readable_and_read_only", ok, left=sorted(left), **detail)
+
+
 def _prepare_projects(session: Session) -> None:
     """兩個專案、beta 的祕密、alpha 裡指向 beta 的連結；清掉上一輪留下的檔."""
     for name in (PROJECT, NEIGHBOUR):
@@ -767,6 +820,7 @@ async def run_checks(args: argparse.Namespace) -> int:
         lambda: check_chinese_font(session),
         lambda: check_system_libraries(session),
         lambda: check_package_defaults(session),
+        lambda: check_skill_folder(session),
         *(partial(check_drawing, session, name) for name in DRAWING_PROJECTS),
     ]
     results = []

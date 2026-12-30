@@ -38,6 +38,8 @@
 | 系統區塊的分類：不變、會變、接在訊息尾端（`ALL_BLOCK_TAGS` 每個剛好一組） | `services/prompt_blocks.py` `STABLE_SYSTEM_TAGS`、`VOLATILE_SYSTEM_TAGS`、`REQUEST_TAIL_TAGS` | Claude 快取重排、快照、測試 |
 | 模式、在場與核准的說法 | `prompt_blocks.build_approval_context`（區塊 `APPROVAL_CONTEXT`） | ToolLayer（有列工具就注入） |
 | 靈魂的指令在執行器裡有哪些程式、套件怎麼裝的說法（ADR-0388） | `prompt_blocks.build_execution_environment`（區塊 `EXECUTION_ENVIRONMENT`）；真的裝了什麼看 `ToukaProxy/Dockerfile`，測試核對兩邊 | ToolLayer（`_inject_execution_environment` 的三個條件都成立才注入） |
+| 這一輪的 `execute_command` 在哪裡跑：執行器、和 Touka 同一台、打不開（ADR-0389） | `services/command_place.py`：`command_place`；`files_place` 再扣掉專用空間的專案跑不了指令的時候（專案的範圍由 ContextLayer 寫進 ctx 的 `PROJECT_SPACE`） | `<execution_environment>`（`command_place`）；`<skill_files>`、`activate_skill` 的回覆（`files_place`） |
+| 開著的技能帶了哪些檔、怎麼打開的說法；這一輪給過哪些技能說明（ADR-0389） | `services/skill_files.py`（`files_block`、`opened_reply`、`TurnSkills`，區塊 `SKILL_FILES`）；有哪些檔、哪些檔名能列只在 `SkillService.list_skill_files`（`MAX_FILES_SHOWN`、`MAX_FILES_WALKED`） | ToolLayer（每次建新的 `TurnSkills`）、`activate_skill`、`react_core._compact`（換成摘要後重設） |
 | 靈魂自己裝的套件預設等幾天（ADR-0388） | `ToukaProxy/Dockerfile` 寫的三個設定檔：`/etc/uv/uv.toml`、npm 內建的 `npmrc`、`/etc/pip.conf`；數字和 Touka 自己的依賴（ADR-0299）由 `tests/unit/test_uv_dependency_cooldown.py` 釘成同一個 | 映像裡的 uv、npm、pip（含用 `uvx`、`npx` 啟動的 MCP 伺服器）；專案自己的設定優先 |
 | 記憶工具不能用的說明（ADR-0323） | `prompt_blocks.build_degraded_note`（`DEGRADED_NOTE_TEMPLATE`） | 四家轉接器的 `prepare_request`（`convert_to_openai` 不再加） |
 | 給模型的單一工具結果上限與截斷說明（ADR-0323） | `ToukaProxy/src/utils/tool_result_cap.py`（`MAX_TOOL_RESULT_CHARS`、`TRUNCATION_NOTE_TEMPLATE`、`cap_tool_result`；讀檔結果給畫面的上限 `MAX_SCREEN_CHARS`、`cap_for_screen`，ADR-0363） | `tool_executor.execute_to_queue(for_model=True)`（只有 ReAct 迴圈，給模型和給畫面的兩份都是） |
@@ -836,7 +838,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 執行器端的專案根與 kind | `services/isolation/executor_server.checked_project_root`；`executor_session.KIND_LAYOUT["project"]`、`PROJECT_KIND` |
 | 登記規則與順序、清 HOME | `services/isolation/project_binding`（`binding_lock`、`prepare_binding`、`forget_bindings`、`clear_owned_projects`）；清除經 `home_wipe.wipe_project_home` |
 | 底線的掛載證明 | `utils/hard_floor.mounts_separate` 的 `project_space` 參數（呼叫端 `_project_space()`） |
-| 列樹的排版與預設隱藏 | ToukaMemory `utils/no_follow.render_tree`、`LIST_HIDDEN`、`tree_lines`；專案檔案清單頁經 `ResourceManager.tree_entries` |
+| 列樹的排版與預設隱藏 | ToukaMemory `utils/no_follow.render_tree`、`LIST_HIDDEN`、`tree_lines`；專案檔案清單頁、技能附檔清單經 `ResourceManager.tree_entries`（`max_entries` 限走訪與每個資料夾讀幾個名稱，`report` 回報列不完整） |
 | 專案頁的原因說明 | `ToukaChat/src/lib/project_save_wording.ts`（`projectSaveFailureText`） |
 | 下載專案的上限、略過規則與報告（PR B） | `services/project_download.py`（`MAX_*`、`SKIP_*`、`REPORT_NAME`、同時一個的 `_DOWNLOAD_SLOT`）；名稱的判斷、比對鍵與顯示 `utils/archive_names.py`（`name_problem`、`case_key`、`shown`；Windows 名稱與 `.git` 寫法的底層判斷在 `utils/repo_paths.py`）；名單 `utils/git_index.read_index`（index 的原因常數在同檔）；讀名單與走訪 `ResourceManager.read_git_index`、`project_walk`（`no_follow.walk_select_pruned`）；`.env` 判定 `utils/hard_floor.is_env_file_name` |
 | 下載的權限 | `routers/ui_sessions._can_download_project`（比讀取窄）；資料夾只屬於這個專案 `project_binding.owns_folder` |
