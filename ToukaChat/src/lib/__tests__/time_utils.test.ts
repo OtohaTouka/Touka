@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { formatToTaipeiTime, setTimeFormat12h } from '../time_utils';
+import { epochToTaipeiInput, formatToTaipeiTime, setTimeFormat12h, taipeiInputToEpoch } from '../time_utils';
 
 // 固定 epoch（下午時段），用於驗證 12/24 制差異。
 const EPOCH = 1_735_968_300_000;
@@ -30,5 +30,16 @@ describe('formatToTaipeiTime 12/24 小時制偏好（外觀打磨包）', () => 
     setTimeFormat12h(false);
     const out = formatToTaipeiTime(EPOCH, { year: 'numeric', month: 'numeric', day: 'numeric' });
     expect(out).not.toMatch(/上午|下午|:/);
+  });
+});
+
+describe('datetime-local 欄位和 epoch 毫秒互換（台北時間）', () => {
+  it.each([undefined, null, NaN, 1e18])('沒有值或無效的 %s 是空欄位，不會丟例外', (value) => {
+    expect(epochToTaipeiInput(value)).toBe('');
+  });
+
+  it('來回換一次，秒與毫秒都還在', () => {
+    for (const ms of [EPOCH, EPOCH + 1_000, EPOCH + 7]) expect(taipeiInputToEpoch(epochToTaipeiInput(ms))).toBe(ms);
+    expect(taipeiInputToEpoch('')).toBeNull();
   });
 });
