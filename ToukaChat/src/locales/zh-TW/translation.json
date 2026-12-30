@@ -2778,7 +2778,7 @@
       "label_interval_minutes": "間隔 (分鐘)",
       "label_add_time": "新增時間點",
       "label_configured_times": "已設定的時間清單",
-      "label_execution_time": "執行時間",
+      "label_execution_time": "執行時間（台北時間）",
       "label_session_mode": "發送目標 (Session Mode)",
       "session_mode_home": "🏠 家對話 (推薦)",
       "session_mode_independent": "📡 指定對話 (Custom Session)",
