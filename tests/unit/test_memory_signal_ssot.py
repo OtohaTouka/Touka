@@ -123,6 +123,8 @@ def test_memory_promise_without_save_still_warns():
     "我記住了～晚餐想吃什麼？",
     "好喔～幫你記下來了！",
     "沒問題～已經記下來了～",
+    "沒問題～幫你記下來了！",
+    "當然可以～幫你記住了！",
     "好的……都記下來了。",
     "好的，沒問題，記下來了！",
     "好的，這件事記下來了！",
@@ -132,6 +134,11 @@ def test_memory_promise_without_save_still_warns():
     "你說的都幫你記下來了。",
     "香菜也會幫你記下來。",
     "我把 3～5 點開會記下來了。",
+    "我把週一～週五的班表記下來了。",
+    "我把你的事——不吃辣、怕吵——都記下來了。",
+    "我會……好好記在心裡。",
+    "課表已經幫你記下來了。",
+    "常用的 App 也幫你記下來了。",
     # 「告訴我」「的話」「主要是」不都是提議
     "很高興你願意告訴我，我會記在心裡的。",
     "還好你有告訴我，我會記下來，下次不點辣的。",
@@ -140,6 +147,9 @@ def test_memory_promise_without_save_still_warns():
     # 常見的說法和語氣
     "我已經照你說的記下來了。",
     "我不僅記下來了，還設了提醒。",
+    "抱歉，這回我記住了。",
+    "知道～我記下來了！",
+    "偷偷跟你說～我都記在心裡了。",
     "我一字不漏地記下來了。",
     "我會記在心裡的唷！",
     "幫你記下來呀！",
@@ -213,10 +223,17 @@ def test_her_own_promise_is_noticed(reply: str) -> None:
     "你提的改進已經幫你記下來了。",
     "他說我的意見都記下來了。",
     "他們說我回報的問題都記下來了。",
+    "他們說我這次回報的問題都記下來了。",
+    "你說的問題工程師已經幫你記下來了。",
+    "你提的改進～已經幫你記下來了！",
+    "開發者說……已經幫你記下來了。",
     "謝謝你幫我記下來！",
     # 說明功能
     "每次執行指令，系統會幫你把輸出記錄下來。",
     "勾選之後，瀏覽器會幫你記住。",
+    "這張表會幫你把花費都記錄下來。",
+    "我執行的每個指令都會被記錄下來。",
+    "你輸入的內容都會幫你記錄下來。",
     "開發者說～已經幫你記下來了。",
     "公告上寫：我記下來了，下一版會做。",
     "log 顯示：已經把這次的錯誤記下來了。",
@@ -229,6 +246,7 @@ def test_her_own_promise_is_noticed(reply: str) -> None:
     "只要你同意，我會記下來。",
     "你隨時丟給我，我會記下來。",
     "有什麼開心的事告訴我，我會記下來。",
+    "很高興你喜歡這個推薦，之後有想吃的再告訴我，我會記下來。",
     # 沒做、還沒做、在問
     "我不會記下來。",
     "我當時記下來了。",
@@ -250,14 +268,17 @@ def test_saying_a_file_was_saved_is_not_a_memory_promise() -> None:
     """「存檔了」「記錄下來」也可能是檔案：這一輪寫了別的東西就不提醒，只查過不算."""
     reply = "報告寫好了，我已經存檔了。"
     notes = "我把重點記錄下來了，放在 notes.md。"
+    done = "好的，已經把會議重點記下來了，放在 notes.md。"
     used = ToolUsage()
     record_tool_succeeded(used, "memory_tools", {"action": "query"})
     record_tool_succeeded(used, "read", {"scope": "personal"})
     assert guard_service.check_memory_hallucination(reply, used) is True
     assert guard_service.check_memory_hallucination(notes, used) is True
+    assert guard_service.check_memory_hallucination(done, used) is True
     record_tool_succeeded(used, "write", {"scope": "personal"})
     assert guard_service.check_memory_hallucination(reply, used) is False
     assert guard_service.check_memory_hallucination(notes, used) is False
+    assert guard_service.check_memory_hallucination(done, used) is False
     assert guard_service.check_memory_hallucination("我記下來了。", used) is True
     record_tool_usage(used, "memory_tools", {"action": "save"})  # 試過存記憶、沒成功
     assert guard_service.check_memory_hallucination(reply, used) is True
@@ -271,10 +292,10 @@ def test_replacing_an_older_memory_counts_as_saving() -> None:
 
 @pytest.mark.parametrize("reply", [
     "你記下來" * 10_000,
-    "好，記下來" * 10_000,
+    "x" + "，記下來" * 10_000,
     (" " * 50 + "你幫你記下來") * 10_000,
     "好" * 199 + "我看，記下來了",
-    "「" * 50_000,
+    "「" * 100_000,
 ], ids=["words", "clauses", "spaces", "yes", "quotes"])
 def test_a_reply_stuck_in_a_loop_does_not_stall_touka(reply: str) -> None:
     """往前只看固定的長度：字數加倍，時間不會變四倍."""
