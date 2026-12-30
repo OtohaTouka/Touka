@@ -1,6 +1,6 @@
 import path from "node:path";
 import type {
-  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, LocalFolderPage, McpServerStatus, SessionActivity, WaitingListResponse,
+  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, HeartbeatSchedule, LocalFolderPage, McpServerStatus, SessionActivity, WaitingListResponse,
 } from "@/lib/types";
 import type { components } from "@/types/api";
 import {
@@ -27,7 +27,9 @@ export interface HookRunRow {
   incognito: boolean;
 }
 
-async function call<T>(method: string, url: string, token: string | null, body?: unknown): Promise<T> {
+async function send(
+  method: string, url: string, token: string | null, body?: unknown, headers: Record<string, string> = {},
+): Promise<{ text: string; headers: Headers }> {
   // eslint-disable-next-line no-restricted-globals -- 測試直接打後端，沒有前端的 fetchTouka
   const response = await fetch(API_ORIGIN + url, {
     method,
@@ -36,11 +38,17 @@ async function call<T>(method: string, url: string, token: string | null, body?:
       // 寫入端點查 CSRF Origin；前端來源是後端信任的 UI_DEFAULT_URL
       origin: WEB_ORIGIN,
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   if (!response.ok) throw new Error(`${method} ${url} returned ${response.status}: ${text.slice(0, 300)}`);
+  return { text, headers: response.headers };
+}
+
+async function call<T>(method: string, url: string, token: string | null, body?: unknown): Promise<T> {
+  const { text } = await send(method, url, token, body);
   return (text ? JSON.parse(text) : {}) as T;
 }
 
@@ -239,7 +247,27 @@ export async function setSlidingWindow(token: string, config: object): Promise<v
   await call("POST", "/v1/system/sliding_window", token, config);
 }
 
-/** 排程服務喚醒靈魂時打的端點；這裡沒有跑排程服務，權杖由 global-setup 產生。 */
+const SCHEDULES = "/v1/heartbeat/schedules";
+
+/** 排程服務裡現在的清單，和存、刪都要帶的版本號。 */
+export async function readSchedules(token: string): Promise<{ rows: HeartbeatSchedule[]; revision: string }> {
+  const { text, headers } = await send("GET", SCHEDULES, token);
+  return { rows: JSON.parse(text) as HeartbeatSchedule[], revision: headers.get("etag") ?? "" };
+}
+
+/** 把清單換成這幾筆。排程服務是真的，到點會叫醒靈魂：測試完用空的清掉。 */
+export async function setSchedules(token: string, rows: HeartbeatSchedule[]): Promise<void> {
+  let now = await readSchedules(token);
+  while (now.rows.length > 0) {
+    await send("DELETE", `${SCHEDULES}/${encodeURIComponent(now.rows[0].id ?? "")}`, token, undefined, { "if-match": now.revision });
+    now = await readSchedules(token);
+  }
+  for (const row of rows) {
+    await send("POST", SCHEDULES, token, row, { "if-match": (await readSchedules(token)).revision });
+  }
+}
+
+/** 排程服務喚醒靈魂時打的端點；要馬上叫醒時測試自己打，不等到點。權杖由 global-setup 產生。 */
 export async function awakenSoul(initPrompt: string, sessionMode: "independent" | "home" = "independent", pulseCount = 1): Promise<void> {
   await call("POST", "/v1/heartbeat/awaken", null, {
     token: process.env[ENV_HEARTBEAT_TOKEN] ?? "",
