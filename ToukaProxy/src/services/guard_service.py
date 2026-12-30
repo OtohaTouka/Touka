@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Any
 
+from src.utils.memory_promise import says_it_will_remember
 from src.utils.tool_record_marks import contains_record_marker
 from src.utils.tool_usage import executed_tools, succeeded_tools
 
@@ -24,6 +25,8 @@ VERIFICATION_TOOLS = frozenset({
 
 # 記憶儲存訊號（記憶承諾閘）：memory_tools(action=save) 的限定名。
 MEMORY_SAVE_SIGNAL = "memory_tools.save"
+# 換成新內容（supersede）也是存了；紀錄裡和只掃描的分不開，都算存了
+MEMORY_REPLACE_SIGNAL = "memory_tools.manage_dups"
 
 # 記憶查詢訊號：memory_tools(action=query) 的限定名。
 MEMORY_QUERY_SIGNAL = "memory_tools.query"
@@ -36,16 +39,12 @@ class GuardService:
     def __init__(self):
         """初始化防護服務.
 
-        建立工具日誌特徵、記憶承諾與誠實度觸發的正則表達式 Pattern。
+        建立工具日誌特徵與誠實度觸發的正則表達式 Pattern。
         """
         # 僅攔截帶有日誌特徵的模擬（必須在同一行或極近距離）
         # 防止單純提到工具名與無關勾選符號觸發誤判
         # 支援格式：> search, search ✅, (開始調用工具): search, > 正在執行工具：search
         self.log_features_pattern = r"(?:> ?{tool_name}|{tool_name} ?[✅✓]|[✅✓] ?{tool_name}|\(開始調用工具\)\:? ?{tool_name}|> ?正在執行工具[\:：]? ?`?{tool_name}`?)"
-        # 記憶承諾相關關鍵字
-        self.memory_promise_pattern = (
-            r"(記下來|存入記憶|記在心裡|紀錄下來|幫你記住|已經存檔)"
-        )
         # 誠實度偵測關鍵字 (偵測：提到「外部」過去或檔案但沒用工具)
         # 排除掉單純的「記得」、「上次」、「妳說過」，因為這些可能指當前對話
         self.honesty_trigger_pattern = r"(過去的記憶系統|大腦記憶庫|遠端檔案內容|系統文件資料|儲存硬碟裡|過去的完整紀錄)"
@@ -119,17 +118,22 @@ class GuardService:
     def check_memory_hallucination(
         self, response_text: str, actually_used_tools: set[str]
     ) -> bool:
-        """檢查是否口頭承諾記錄記憶，但這一輪 memory_tools(action=save) 沒有成功。
+        """檢查是否自己答應要記住，但這一輪 memory_tools(action=save) 沒有成功。
 
         C2：舊判定閘在已退役的工具名 ``save_memory``（記憶大一統後僅存為
         ToukaMemory 內部函式、永不出現在 actually_used_tools）＝抑制分支死碼、
         誤報恆真；改讀執行器產生的限定名 SSOT。T3：只看「存成功」，被擋下或失敗的
         save 不算存了。
         """
-        if MEMORY_SAVE_SIGNAL in succeeded_tools(actually_used_tools):
+        done = succeeded_tools(actually_used_tools)
+        if MEMORY_SAVE_SIGNAL in done or MEMORY_REPLACE_SIGNAL in done:
             return False
-
-        return bool(re.search(self.memory_promise_pattern, response_text))
+        # 「存檔了、記錄下來」可能是說檔案：這一輪用過查證清單以外的工具，而且沒有試著存記憶
+        wrote = done - VERIFICATION_TOOLS - {"memory_tools"}
+        return says_it_will_remember(
+            response_text,
+            made_something=bool(wrote) and MEMORY_SAVE_SIGNAL not in actually_used_tools,
+        )
 
     def check_fact_without_tools(
         self, response_text: str, actually_used_tools: set[str]

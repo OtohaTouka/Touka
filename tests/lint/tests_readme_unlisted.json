@@ -106,7 +106,6 @@
   "unit/test_memory_embedding_prefix.py",
   "unit/test_memory_env_selection.py",
   "unit/test_memory_list_dto.py",
-  "unit/test_memory_signal_ssot.py",
   "unit/test_mission_awareness_pipeline_order.py",
   "unit/test_mission_cross_identity_idor.py",
   "unit/test_mission_finalize.py",

@@ -95,7 +95,7 @@ _NEWEST = (
     "AND later.node_id = one.node_id AND later.kind = 'file' AND later.id > one.id)) "
     "ORDER BY id DESC"
 )
-_BATCH: Final = 200  # 看完一批就放開：查詢開著時別人的對話存不進來，等超過 5 秒就存失敗
+_BATCH: Final = 200  # 看完一批就放開：查詢開著時別人的對話存不進來，都要等
 
 
 class TurnRecord(NamedTuple):
