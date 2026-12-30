@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>Touka 開得起來</title>
+<style>
+body { margin: 0; background: #fff; }
+#patch { position: absolute; left: 20px; top: 20px; width: 60px; height: 40px;
+         background: rgb(200, 30, 60); }
+button { position: absolute; left: 120px; top: 20px; }
+#said { position: absolute; left: 120px; top: 50px; margin: 0; }
+#word { position: absolute; left: 20px; top: 100px; width: 48px; height: 48px;
+        font: 32px/48px sans-serif; }
+canvas { position: absolute; left: 120px; top: 100px; }
+</style>
+</head>
+<body>
+<div id="patch"></div>
+<button>go</button><p id="said">before</p>
+<div id="word"></div>
+<canvas width="64" height="64"></canvas>
+<script>
+document.querySelector('button').addEventListener('click', () => {
+  document.getElementById('said').textContent = 'after';
+});
+function say(word) { document.getElementById('word').textContent = word; }
+function triangle() {
+  const gl = document.querySelector('canvas').getContext('webgl');
+  if (!gl) return { problem: 'no webgl context' };
+  const program = gl.createProgram();
+  for (const [kind, text] of [
+    [gl.VERTEX_SHADER, 'attribute vec2 at; void main() { gl_Position = vec4(at, 0.0, 1.0); }'],
+    [gl.FRAGMENT_SHADER,
+     'precision mediump float; void main() { gl_FragColor = vec4(0.2, 0.4, 0.8, 1.0); }'],
+  ]) {
+    const shader = gl.createShader(kind);
+    gl.shaderSource(shader, text);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+  }
+  gl.linkProgram(program);
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 0, 1]), gl.STATIC_DRAW);
+  const at = gl.getAttribLocation(program, 'at');
+  gl.enableVertexAttribArray(at);
+  gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const read = (x, y) => {
+    const pixel = new Uint8Array(4);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    return Array.from(pixel);
+  };
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return {
+    inside: read(32, 16), outside: read(2, 62), error: gl.getError(),
+    renderer: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+  };
+}
+</script>
+</body>
+</html>
