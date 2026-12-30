@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sys
 import threading
 from functools import partial
 from types import SimpleNamespace
@@ -615,6 +616,16 @@ async def test_a_prompt_that_cannot_be_saved_lets_the_next_one_go(
     assert not after_turn.is_claimed("chat")
 
 
+@pytest.fixture
+def threads_take_turns() -> Iterator[None]:
+    """一直空轉著看會搶走資料庫執行緒的時間：在 Linux 上 0.01 秒的一步變成好幾秒."""
+    before = sys.getswitchinterval()
+    sys.setswitchinterval(1e-5)
+    yield
+    sys.setswitchinterval(before)
+
+
+@pytest.mark.usefixtures("threads_take_turns")
 @pytest.mark.parametrize("way", ["delayed", "the rest", "at once"])
 async def test_there_is_always_work_to_count_until_it_ends(
     monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, way: str
@@ -649,7 +660,7 @@ async def test_there_is_always_work_to_count_until_it_ends(
             await _put_off()
             watching = asyncio.create_task(watch())
             await _real_sleep(0.01)
-    await asyncio.wait_for(watching, timeout=10)
+    await asyncio.wait_for(watching, timeout=60)
     assert 0 not in seen and seen[-1] == 1 and len(seen) > 3
     assert active_work_counts(restoring=False).total == 0
 
