@@ -9,12 +9,14 @@ import { SkillCatalogItem } from "./SkillCatalogItem";
 interface Props {
   skills: Skill[];
   catalogItems: CatalogSkill[];
+  /** 目錄讀不到的原因；有就一直顯示在清單的位置。 */
+  loadProblem?: string | null;
   onInstall: (catalogSkill: CatalogSkill, isUpgrade: boolean) => void;
   onPreview: (catalogSkill: CatalogSkill) => void;
 }
 
 
-export function SkillCatalogView({ skills, catalogItems, onInstall, onPreview }: Props) {
+export function SkillCatalogView({ skills, catalogItems, loadProblem = null, onInstall, onPreview }: Props) {
     const { t } = useTranslation();
     const [selectedCategory, setSelectedCategory] = useState("All");
     const [search, setSearch] = useState("");
@@ -68,7 +70,12 @@ export function SkillCatalogView({ skills, catalogItems, onInstall, onPreview }:
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {filtered.map(item => (
+                {loadProblem && (
+                    <div role="alert" className="col-span-full rounded-3xl border border-destructive/30 bg-destructive/5 p-6 text-sm leading-relaxed text-foreground">
+                        {loadProblem}
+                    </div>
+                )}
+                {!loadProblem && filtered.map(item => (
                     <SkillCatalogItem
                         key={item.id}
                         catalogSkill={item}
@@ -77,7 +84,7 @@ export function SkillCatalogView({ skills, catalogItems, onInstall, onPreview }:
                         onPreview={onPreview}
                     />
                 ))}
-                {filtered.length === 0 && (
+                {!loadProblem && filtered.length === 0 && (
                     <div className="col-span-full rounded-3xl border-2 border-dashed border-border/50 bg-muted/10 py-16 text-center text-xs italic text-muted-foreground">
                         {search.trim() ? t('settings.skill_catalog_view.no_results') : t('settings.skill_catalog_view.empty_state')}
                     </div>

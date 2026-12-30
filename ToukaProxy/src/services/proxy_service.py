@@ -14,10 +14,12 @@ from src.middleware.layers.local_folders import LocalFoldersLayer
 from src.middleware.layers.monitor import turn_session_id
 from src.models.identity import AgentIdentity
 from src.services import human_voice
+from src.services.chat_trim_wait import closing_saves
 from src.services.dispatchers.route_family import same_route_family
 from src.services.resource_manager import resource_manager
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils.async_db import SessionPersistenceError, session_service
+from src.utils.log_pictures import without_pictures
 
 from ..middleware.layers.context import ContextLayer
 from ..middleware.layers.custom_model_layer import CustomModelLayer
@@ -54,7 +56,7 @@ pipeline = ProxyPipeline([
 # Note: get_project_context lives in src/utils/async_db.py; home messages come from the mainline
 
 def log_payload(request_id: str, identity: AgentIdentity, model: str, payload: Any) -> None:
-    """紀錄請求 Payload 至旋轉日誌檔案 (Identity SSOT)."""
+    """紀錄請求 Payload 至旋轉日誌檔案 (Identity SSOT)；圖片只記是什麼、多大."""
     log_path = Path(resource_manager.get_base_path()) / "logs" / "proxy_payload.log"
     resource_manager.make_dir(log_path.parent)
 
@@ -72,7 +74,7 @@ def log_payload(request_id: str, identity: AgentIdentity, model: str, payload: A
         "request_id": request_id,
         "agent_id": identity.agent_id,
         "model": model,
-        "payload": payload,
+        "payload": without_pictures(payload),
     }
     payload_logger.info(json.dumps(log_entry, ensure_ascii=False))
 
@@ -94,7 +96,14 @@ async def process_proxy_request(
     )
     with waiting as pending:
         ctx["ui_pending"] = pending
-        return await _run_request(request, ctx, is_anthropic)
+        try:
+            return await _run_request(request, ctx, is_anthropic)
+        except ToukaException as exc:
+            # 畫面會把被 hook 擋下的那一則拿掉再存：在等的心跳等它存好，才讀不到它（ADR-0393）
+            blocked = exc.code is ErrorCode.HOOK_PROMPT_BLOCKED
+            if blocked and pending is not None and not pending.incognito:
+                closing_saves.hold_for_screen(session_id, pending.requester)
+            raise
 
 
 async def _refuse_old_home(request: Any, ctx: PipelineContext) -> None:

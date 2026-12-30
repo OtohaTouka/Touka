@@ -87,7 +87,7 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     await shot(page, info, "chat");
 
     // 小幫手 0.19.0 起：不用跑程式，也直接看得到可以跑程式的資料夾（ADR-0353 決定 6 的修訂）；舊的不說看得到
-    const looks = /"ComfyUI" [^\n]*local_terminal; look at its files \(list and read only\) with local_files/;
+    const looks = /"ComfyUI" [^\n]*local_terminal[^\n]*; look at its files \(list and read only\) with local_files/;
     expect(inside).not.toMatch(looks);
     helper.version = "0.19.0";
     await expect.poll(async () => (await localFolders(admin)).sets_workspaces, { timeout: 30_000 }).toBe(true);

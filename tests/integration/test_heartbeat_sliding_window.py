@@ -112,11 +112,11 @@ async def test_home_session_triggers_check_and_trim():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("busy", "trims"),
-    [((True, True), 0), ((False, True), 1), ((True, False), 1)],
-    ids=["every_pulse_skipped", "last_pulse_skipped", "first_pulse_skipped"],
+    [((True,), 0), ((False, True), 0), ((False, False, True), 1), ((False, False), 1)],
+    ids=["first_pulse_waits", "last_pulse_waits", "busy_while_trimming", "never_busy"],
 )
 async def test_a_busy_home_is_not_trimmed(busy: tuple[bool, ...], trims: int):
-    """禁令 28：有一輪正在跑時不剪；沒有整個略過的，剪裁每一步之前再問一次還忙不忙."""
+    """禁令 28：讓人先、剩下的在等時不剪（那一輪自己會剪）；跑完的，剪裁每一步之前再問一次."""
     answers = list(busy)
     with (
         _patch_pulse(),

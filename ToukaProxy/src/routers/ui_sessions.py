@@ -60,6 +60,7 @@ from src.models.session_persistence import (
     SessionSaveResponse,
     SessionSnapshotResponse,  # noqa: TC001 — FastAPI resolves the return annotation at runtime.
     SessionStreamStateResponse,
+    SoulCopyView,
     UnknownResult,
 )
 from src.models.task_list import TaskListResponse
@@ -71,9 +72,11 @@ from src.services import (
     project_download,
     project_workspaces,
     recall_service,
+    soul_copies,
     soul_prelude_service,
 )
 from src.services.activity_registry import activity_registry
+from src.services.after_turn import after_turn
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import (
     can_access_session,
@@ -81,6 +84,7 @@ from src.services.authorization_gateway import (
     require_authenticated,
     require_fresh_now,
 )
+from src.services.autonomy import autonomy_service
 from src.services.away_permits import away_permits
 from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
@@ -676,9 +680,10 @@ async def ensure_own_session(session_id: str, identity: AgentIdentity) -> None:
 
 
 async def _stop_permit(session_id: str, *, checked: bool = True) -> None:
-    """按停止也結束離開許可（ADR-0374）；沒查過權限的不做，做不到只記錄、不擋停止."""
+    """按停止也結束離開許可（ADR-0374）、取消在等的心跳（ADR-0393）；沒查過權限的不做，做不到只記錄."""
     if not checked:
         return
+    after_turn.discard(session_id, "stopped")
     try:
         await away_permits.end(session_id, "stopped")
     except Exception:
@@ -754,6 +759,7 @@ async def stop_session_tasks(
             killed = 0
             if session is not None:
                 rhythm_service.interrupt_session(session_id)
+                after_turn.discard(session_id, "stopped")
                 procs = process_registry.pop_session(session_id)
                 killed = await asyncio.to_thread(terminate_processes, procs, session_id)
                 await _stop_permit(session_id)
@@ -914,6 +920,7 @@ def _running_subagents(
                     label=entry.label[:ACTIVITY_LABEL_CHARS],
                     goal_preview=None if entry.incognito else entry.goal[:ACTIVITY_GOAL_CHARS],
                     started_at=round(entry.started_at * _MS_PER_SECOND),
+                    waiting=entry.waiting,
                 )
             )
         except (ValidationError, TypeError):
@@ -921,22 +928,15 @@ def _running_subagents(
     return rows
 
 
-@router.delete("/sessions/{session_id}")
-async def delete_session(
-    session_id: str,
-    if_match: str | None = Header(default=None),
-    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
-) -> dict[str, Any]:
-    """Delete a specific chat session."""
-    captured_stream = stream_buffer_service.get_state(session_id)
+async def _deletable(session_id: str, identity: AgentIdentity) -> dict[str, Any] | None:
+    """他要刪的這段對話；不能刪就丟例外，本來就不在回 None."""
     try:
         current = await session_service.read_persistence_snapshot(session_id, identity)
     except SessionPersistenceError:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
     session = current.session
     if session is None:
-        # 沿既有刪除冪等合約；只確認目前不存在，不宣稱先前 DELETE 的提交時點。
-        return {"status": "success", "session_id": session_id}
+        return None
     if not _can_access_session(identity, session.get("agent_id"), session.get("owner_user_id")):
         raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     if session["is_home"]:
@@ -946,16 +946,51 @@ async def delete_session(
             raise ToukaException(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
     except SessionPersistenceError:
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
-    result = await session_service.conditional_delete_session(session_id, if_match or "", identity)
+    return session
+
+
+@router.get("/sessions/{session_id}/soul-copy", response_model=SoulCopyView)
+async def get_soul_copy(
+    session_id: str, identity: Annotated[AgentIdentity, Depends(_require_authenticated)]
+) -> SoulCopyView:
+    """刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。"""
+    return await soul_copies.look(session_id, await _deletable(session_id, identity), identity)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str,
+    if_match: str | None = Header(default=None),
+    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
+    with_soul_copy: bool = False,
+) -> dict[str, Any]:
+    """刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。"""
+    captured_stream = stream_buffer_service.get_state(session_id)
+    session = await _deletable(session_id, identity)
+    if session is None:
+        # 別處先刪了對話、靈魂那份還在（或查不出來）：不能說一起刪好了
+        if with_soul_copy and (await soul_copies.look(session_id, None, identity)).kind != "none":
+            raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+        # 沿既有刪除冪等合約；只確認目前不存在，不宣稱先前 DELETE 的提交時點。
+        return {"status": "success", "session_id": session_id}
+    revision = if_match or ""
+    if with_soul_copy:
+        result = await soul_copies.delete_both(session, revision, identity)
+    else:
+        result = await session_service.conditional_delete_session(session_id, revision, identity)
     if result.status != "saved":
         if result.error_code == _OLD_HOME_NOT_DELETABLE_ID:  # 檢查之後才變成舊家
             raise ToukaException(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
         raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
     if captured_stream is not None:
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
+    rhythm_service.interrupt_session(session_id)  # 它派的背景子代理，含排隊的
+    after_turn.discard(session_id, None)
+    autonomy_service.clear_interrupted_run(session_id)  # 「上次沒做完的事」不再列它
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
+    await soul_copies.drop_model_copy(session_id, session, identity)
     recall_service.after_change(session_id)
     return {"status": "success", "session_id": session_id}
 
@@ -1097,7 +1132,7 @@ async def get_workspace_settings(
     """獲取目前的工作區路徑設定。
 
     ``project_space`` 是登記專用空間的專案時要寫的位置；這個部署沒有專用空間時是 null。
-    ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0388）。
+    ``new_folder`` 是現在能不能在裡面建一個新的（ADR-0397）。
     """
     root = await get_system_setting("workspace_root", DEFAULT_WORKSPACE_ROOT)
     return {

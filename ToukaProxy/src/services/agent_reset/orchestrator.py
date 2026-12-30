@@ -25,8 +25,9 @@ from src.models.memory_scrub import MemoryScrubReport
 from src.services import destructive_ops, memory_collection_guard, memory_scrub, system_backup
 from src.services.agent_reset import last_result, primitives
 from src.services.agent_reset.guard import assert_agent_resettable, assert_resettable
-from src.services.agent_reset.primitives import ALL_STORES, RETAINED_STORES
+from src.services.agent_reset.primitives import ALL_STORES, OLD_CONVERSATIONS, RETAINED_STORES
 from src.services.authorization_gateway import require_admin_human
+from src.services.autonomy import autonomy_service
 from src.services.memory_scrub import orchestrator as scrub_orchestrator
 from src.services.resource_manager import resource_manager
 from src.tools import terminal
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from memory_server.utils.zone_paths import ZonePath
 
     from src.models.memory_scrub import ScrubReason
+    from src.services.agent_reset.primitives import StorePurger
     from src.services.memory_scrub.ports import ScrubFactStore
 
 logger = logging.getLogger(__name__)
@@ -115,9 +117,11 @@ class ResetReport:
 
         `retained` 明列刻意保留、未清除的 store（稽核帳本等），使 `clean=True` 不被誤讀為
         「連審計軌跡也清光」（ADR-0104 R3/R4/R12 決策：保留並透明揭露）。清除連備份有跑時，
-        升級備份那一列改由 ``scrub`` 呈現（不再說「保留」）。
+        升級備份那一列改由 ``scrub`` 呈現（不再說「保留」）；勾了清舊對話庫時它列在 ``stores``。
         """
-        scrubbed = self.scrub is not None and self.scrub.ran
+        cleared = {s.name for s in self.stores}
+        if self.scrub is not None and self.scrub.ran:
+            cleared.add(FACTS_BACKUP_DIR_NAME)
         return {
             "agent_id": self.agent,
             "backup": self.backup,
@@ -126,11 +130,7 @@ class ResetReport:
                 {"name": s.name, "purged": s.purged, "remaining": s.remaining, "error": s.error}
                 for s in self.stores
             ],
-            "retained": [
-                {"name": n, "reason": r}
-                for n, r in RETAINED_STORES
-                if not (scrubbed and n == FACTS_BACKUP_DIR_NAME)
-            ],
+            "retained": [{"name": n, "reason": r} for n, r in RETAINED_STORES if n not in cleared],
             "scrub": self.scrub.model_dump() if self.scrub is not None else None,
         }
 
@@ -138,6 +138,7 @@ class ResetReport:
 async def _execute_reset(
     normalized: str,
     guard: Callable[[str], str],
+    stores: tuple[StorePurger, ...],
     *,
     do_backup: bool,
     scrub: bool = False,
@@ -175,7 +176,7 @@ async def _execute_reset(
             if scrub:
                 session = memory_scrub.begin(target)
             try:
-                await _reset_stores(report, normalized, guard, do_backup=do_backup)
+                await _reset_stores(report, normalized, guard, stores, do_backup=do_backup)
                 if session is not None:
                     report.scrub = await _scrub_after(
                         report, identity, actor_label, store, known, session, run
@@ -227,7 +228,12 @@ def _not_run_reason(exc: Exception) -> ScrubReason:
 
 
 async def _reset_stores(
-    report: ResetReport, normalized: str, guard: Callable[[str], str], *, do_backup: bool
+    report: ResetReport,
+    normalized: str,
+    guard: Callable[[str], str],
+    stores: tuple[StorePurger, ...],
+    *,
+    do_backup: bool,
 ) -> None:
     """備份優先 → 逐 store 清除 → 完整性自檢（原本的重置本體，行為不變）."""
     # ① 備份優先：失敗則整個中止（create_backup 失敗會 raise SYSTEM_BACKUP_FAILED）。
@@ -235,9 +241,10 @@ async def _reset_stores(
     # 鎖仍持有到備份真的結束。
     if do_backup:
         report.backup = await system_backup.run_backup_job(system_backup.create_backup)
+    autonomy_service.forget_interrupted_runs(AgentIdentity(agent_id=normalized))
 
     # ② 逐 store 清除（best-effort：單 store 失敗不中斷其餘）。
-    for store in ALL_STORES:
+    for store in stores:
         res = StoreResult(name=store.name)
         try:
             res.purged = await store.purge(normalized, guard)
@@ -248,7 +255,7 @@ async def _reset_stores(
         report.stores.append(res)
 
     # ③ 完整性自檢：清完仍有殘留（或查詢出錯）→ false-clean（防漏 store）。
-    by_name = {s.name: s for s in ALL_STORES}
+    by_name = {s.name: s for s in stores}
     for res in report.stores:
         try:
             res.remaining = await by_name[res.name].remaining(normalized, guard)
@@ -348,23 +355,30 @@ async def reset_debug_agent_data(
     序列化：若已有一次 reset 進行中，第二個直接 raise（拒絕並行，避免 TOCTOU）。
     """
     normalized = assert_resettable(candidate)
-    return await _execute_reset(normalized, assert_resettable, do_backup=do_backup)
+    return await _execute_reset(normalized, assert_resettable, ALL_STORES, do_backup=do_backup)
 
 
 async def reset_agent_data(
-    candidate: str, actor: AgentIdentity, *, do_backup: bool = True, scrub: bool = False
+    candidate: str,
+    actor: AgentIdentity,
+    *,
+    do_backup: bool = True,
+    scrub: bool = False,
+    clear_old_conversations: bool = False,
 ) -> ResetReport:
     """ADR-0113：破壞性清除**單一真實 agent**全部累積執行期資料（保留身分/註冊）。
 
-    經 `assert_agent_resettable`（存在＋被 actor 擁有＋非系統保護）驗證；身分（soul/legacy）受
-    `is_protected_path` 物理保護、custom config 由原語範圍排除——**永不被觸及**。其餘同 DebugAgent
-    路徑：備份優先、`_reset_lock` 序列化、逐 store best-effort＋完整性自檢。
+    經 `assert_agent_resettable`（存在＋被 actor 擁有＋非系統保護）驗證；靈魂設定（soul/）受
+    `is_protected_path` 物理保護、custom config 由原語範圍排除——**永不被觸及**。舊對話庫（legacy/）
+    只有 ``clear_old_conversations`` 才清（ADR-0390）。其餘同 DebugAgent 路徑：備份優先、
+    `_reset_lock` 序列化、逐 store best-effort＋完整性自檢。
     """
-    if scrub:  # 不只靠路由：清除只給非代打的人類 admin
+    if scrub or clear_old_conversations:  # 不只靠路由：這兩個勾只給非代打的人類 admin
         try:
             require_admin_human(actor)
         except ToukaException:
-            scrub_orchestrator.audit_rejected(actor.agent_id, candidate, "not_human")
+            if scrub:
+                scrub_orchestrator.audit_rejected(actor.agent_id, candidate, "not_human")
             raise
     try:
         normalized = assert_agent_resettable(candidate, actor)
@@ -376,6 +390,8 @@ async def reset_agent_data(
     def _guard(c: str) -> str:
         return assert_agent_resettable(c, actor)
 
+    # 舊對話庫最先清：之後重建的頻道才不會記著清掉以前的列號
+    stores = (OLD_CONVERSATIONS, *ALL_STORES) if clear_old_conversations else ALL_STORES
     return await _execute_reset(
-        normalized, _guard, do_backup=do_backup, scrub=scrub, actor_label=actor.agent_id
+        normalized, _guard, stores, do_backup=do_backup, scrub=scrub, actor_label=actor.agent_id
     )

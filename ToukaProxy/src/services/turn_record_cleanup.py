@@ -25,7 +25,7 @@ KEEP_REMOVED_MS: Final = 30 * 24 * 60 * 60 * 1000  # 刪錯了還可以放回來
 def _archived(nodes: set[str]) -> set[str]:
     """還在任何一個靈魂的舊對話庫裡的；有一個讀不到就丟例外."""
     found: set[str] = set()
-    for path in resource_manager.legacy_archive_files() if nodes else ():
+    for _name, path in resource_manager.legacy_archive_files() if nodes else ():
         found |= LegacyStore(str(path)).stored_ids(nodes)
     return found
 

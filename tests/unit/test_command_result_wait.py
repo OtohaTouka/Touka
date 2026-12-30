@@ -22,7 +22,7 @@ from src.services.hooks.stopping import stop_baseline
 from src.services.interjection_queue import interjection_queue
 from src.services.rhythm_service import rhythm_service
 from src.tools import terminal
-from src.tools.contracts import SUBAGENT_TIMEOUT_SECONDS
+from src.tools.contracts import UNATTENDED_SUBAGENT_TIMEOUT_SECONDS
 from src.utils.presence import (
     PARENT_IDENTITY,
     PARENT_SESSION_ID,
@@ -175,8 +175,8 @@ async def test_wait_is_capped_at_600(
 async def test_a_subagents_wait_hands_control_back_well_before_its_deadline(
     _clean: asyncio.Event, monkeypatch: pytest.MonkeyPatch, flagged: bool
 ):
-    """子代理整段最多 ``SUBAGENT_TIMEOUT_SECONDS``，等待中通常也沒有提早回的理由（沒有自己的對話、
-    派它的那一輪還在等它）：一次最多等 60 秒，報告才寫得出來；角色是子代理也算."""
+    """子代理有總時限（沒人在場派的最短），等待中通常也沒有提早回的理由（沒有自己的對話、派它的那
+    一輪還在等它）：一次最多等 60 秒，報告才寫得出來；角色是子代理也算."""
     _clean.clear()
     sent = {"subagent_run": True, PARENT_SESSION_ID: "s1", PARENT_IDENTITY: ALICE}
     execution_id = await _start(WORKER, sent)
@@ -194,7 +194,7 @@ async def test_a_subagents_wait_hands_control_back_well_before_its_deadline(
     finally:
         monkeypatch.setattr(asyncio, "sleep", original)
     assert count["n"] == 1_200  # 60 秒
-    assert count["n"] * terminal._RESULT_POLL_INTERVAL * 5 <= SUBAGENT_TIMEOUT_SECONDS
+    assert count["n"] * terminal._RESULT_POLL_INTERVAL * 5 <= UNATTENDED_SUBAGENT_TIMEOUT_SECONDS
     _clean.set()
 
 

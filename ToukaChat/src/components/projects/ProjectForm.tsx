@@ -78,7 +78,7 @@ export function ProjectForm({ request, project, isAdmin, read, onReread, downloa
         root: place?.touka_root,
     };
     const onTouka = known && draft.ask !== 'nothing' && draft.to === 'touka';
-    // 建一個新資料夾（ADR-0388）：只有新增時；能建就預設建，打過路徑的不把字收掉
+    // 建一個新資料夾（ADR-0397）：只有新增時；能建就預設建，打過路徑的不把字收掉
     const newFolder = !project && onTouka ? here?.newFolder : null;
     const [way, setWay] = useState<FolderWay>('make');
     const [typedFolder, setTypedFolder] = useState<string>();

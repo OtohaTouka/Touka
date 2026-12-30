@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { getActiveProxyUrl, fetchTouka } from '@/lib/connections';
 import { getSystemEpoch, getSystemNow } from '@/lib/time_utils';
 import { getResponseDetailString, getResponseErrorCode, logSSOTError } from '@/lib/error_handler';
+import { saveBlob } from '@/lib/export-utils';
 import type { ProjectSaveFailure } from '@/lib/project_save_wording';
 import { projectDownloadFileName, type ProjectDownloadFailure } from '@/lib/project_download';
 import type { PlaceRead } from '@/lib/project_place';
@@ -25,12 +26,9 @@ export type ProjectToSave = Pick<Project, 'id' | 'name' | 'root_path' | 'descrip
 export interface ProjectSpace {
     /** 登記專用空間的專案時要寫的位置；這個部署沒有時是 null。 */
     space: string | null;
-    /** 現在能不能在裡面建一個新的（ADR-0388）。 */
+    /** 現在能不能在裡面建一個新的（ADR-0397）。 */
     newFolder: NewFolderState | null;
 }
-
-/** 下載的 zip 交給瀏覽器後，blob 網址留多久才放掉。 */
-const DOWNLOAD_URL_LIFETIME_MS = 40_000;
 
 /** 下載專案的結果：成功（已交給瀏覽器存檔），或被拒絕（帶錯誤碼與原因；斷線時兩個都沒有）。 */
 export type ProjectDownloadResult = { ok: true } | ({ ok: false } & ProjectDownloadFailure);
@@ -102,7 +100,7 @@ export function useProjects() {
         }
     };
 
-    /** 建一個新資料夾並登記成專案（ADR-0388）；編號由伺服器給。 */
+    /** 建一個新資料夾並登記成專案（ADR-0397）；編號由伺服器給。 */
     const createProjectInNewFolder = async (wanted: NewFolderProject): Promise<ProjectSaveResult> => {
         try {
             const res = await fetchTouka(getActiveProxyUrl(), "/v1/ui/projects/new-folder", {
@@ -162,15 +160,7 @@ export function useProjects() {
                 logSSOTError(new Error(`projects/download failed: HTTP ${res.status}`), "useProjects:downloadProject");
                 return { ok: false, ...failure };
             }
-            const url = URL.createObjectURL(await res.blob());
-            const link = document.createElement("a");
-            link.href = url;
-            link.download = projectDownloadFileName(project.name, getSystemNow());
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            // 有些瀏覽器在點下去之後才開始讀 blob：等一下再放掉（和 FileSaver.js 相同的 40 秒）
-            setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_URL_LIFETIME_MS);
+            saveBlob(await res.blob(), projectDownloadFileName(project.name, getSystemNow()));
             return { ok: true };
         } catch (error) {
             logSSOTError(error, "useProjects:downloadProject");

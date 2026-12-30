@@ -14,6 +14,7 @@ import os
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -103,6 +104,7 @@ from .routers.observability import check_embedding_index_at_startup, collect_mem
 from .routers.observability import router as observability_router
 from .routers.permissions import router as permissions_router
 from .routers.project_creation import router as project_creation_router
+from .routers.project_files import PICTURE_VERSION_HEADER
 from .routers.project_files import router as project_files_router
 from .routers.project_git import router as project_git_router
 from .routers.project_rules import router as project_rules_router
@@ -123,6 +125,7 @@ from .routers.ui_sessions import router as ui_sessions_router
 from .routers.ui_split import router as ui_split_router
 from .routers.waiting_list import router as waiting_list_router
 from .services import audit_service, avatar_service, compactor, recall_service
+from .services.after_turn import after_turn
 from .services.auth_service import AuthService
 from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
@@ -138,6 +141,7 @@ from .services.continuity_events import (
 from .services.creation.evaluation import eval_runner
 from .services.creation.model_judge import ModelJudge, resolve_judge_model
 from .services.dispatch_supervisor import DispatchSupervisor
+from .services.home_handover import conversation_busy
 from .services.hooks.notifications import IsolationLevelNotifier
 from .services.identity_router import get_verified_identity
 from .services.identity_service import identity_service
@@ -622,6 +626,7 @@ async def _lifespan_runtime(
     # 啟動 Bot 服務 (排程引擎已遷移至外部 ToukaHeartbeat)
     resources.bot_cleanup_required = True
     sns_gateway.context = app.state.context
+    after_turn.bind(partial(conversation_busy, incognito=False))  # 忙時延後的心跳（ADR-0393）
     await bot_service.start_bots()
 
     # ADR-0109：proxy 內自動備份排程器（每小時檢查；預設停用，
@@ -668,6 +673,7 @@ async def _cleanup_proxy_runtime(app: FastAPI, resources: _LifespanResources) ->
     # 即使中途 cleanup 失敗也會繼續。
     cleanup_stack.push_async_callback(cancel_all_background_tasks)
     cleanup_stack.callback(protocol_manager.begin_shutdown)
+    cleanup_stack.callback(after_turn.bind, None)  # 關機後在等的不再開跑
     cleanup_stack.callback(stop_recording)  # 最先執行：關機後不再排新的事件寫入
     await cleanup_stack.aclose()
 
@@ -745,7 +751,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-New-Auth-Token"],  # 確保瀏覽器能正確讀取領取的通行證
+    # 網頁讀得到：領取的通行證、專案圖片的版本（ADR-0392）、排程清單的版本
+    expose_headers=["X-New-Auth-Token", PICTURE_VERSION_HEADER, "ETag"],
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
@@ -803,11 +810,11 @@ CORE_ROUTERS = [
     config_router,
     system_router,
     ui_sessions_router,
-    project_creation_router,  # ADR-0388：建一個新資料夾並登記成專案
+    project_creation_router,  # ADR-0397：建一個新資料夾並登記成專案
     project_rules_router,  # ADR-0340 E3：給審查員的專案規則
     review_grants_router,  # ADR-0357：專案的授權清單（看與刪）
     project_git_router,  # ADR-0341 PR 2：專案的 git 畫面（只讀）
-    project_files_router,  # ADR-0363 PR 6：輸入框的 @檔案（只讀）
+    project_files_router,  # 輸入框的 @檔案（ADR-0363 PR 6）、給人看的圖（ADR-0392）；只讀
     effort_router,  # ADR-0363 PR 7：思考強度選單（只讀）
     avatar_router,  # ADR-0351：靈魂的形象來源
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）

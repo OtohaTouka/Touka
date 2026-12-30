@@ -73,15 +73,19 @@ function describeMode(step: ToolStep, t: TFunction): string | null {
   return null;
 }
 
-/** 一個子代理：代號、還在不在跑、目標前幾個字，下面按開看它做了什麼。 */
-function SubagentLine({ item, running, step }: { item: CardItem; running: boolean; step: ToolStep }) {
+/** 一個子代理：代號、在跑還是在排隊、目標前幾個字，下面按開看它做了什麼。 */
+function SubagentLine({ item, step }: { item: CardItem; step: ToolStep }) {
   const { t } = useTranslation();
   const sessionId = useSubagentSession();
+  const row = useRunningSubagents().find(entry => entry.call_id === item.callId);
+  const waiting = row?.waiting === true; // 舊後端沒有這個欄位：當成在跑
+  const running = !!row && !waiting;
   return (
     <div>
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="font-bold">{item.label}</span>
         {running && <span className="text-primary">{t('chat.subagent.running')}</span>}
+        {waiting && <span className="text-muted-foreground">{t('chat.subagent.waiting')}</span>}
         {item.goal && <span className="min-w-0 break-words text-muted-foreground">{item.goal}</span>}
       </div>
       {/* 還在等人核准時沒有派出去：編號會重複的連線，這時查到的是上一次的紀錄。
@@ -92,7 +96,7 @@ function SubagentLine({ item, running, step }: { item: CardItem; running: boolea
           callId={item.callId}
           label={item.label}
           running={running}
-          dispatching={step.status === 'running' && step.resultUnknown !== true}
+          dispatching={waiting || (step.status === 'running' && step.resultUnknown !== true)}
           dispatchedAt={step.finishedAt}
         />
       )}
@@ -103,10 +107,8 @@ function SubagentLine({ item, running, step }: { item: CardItem; running: boolea
 /** 派工那一步下面的子代理卡片（chat-readability A2 PR B；步驟是 ADR-0359 PR 3）。 */
 export function SubagentCard({ step }: { step: ToolStep }) {
   const { t } = useTranslation();
-  const running = useRunningSubagents();
   if (neverDispatched(step)) return null;
   const items = cardItems(step);
-  const isRunning = (item: CardItem) => running.some(row => row.call_id === item.callId);
   const mode = describeMode(step, t);
 
   return (
@@ -117,14 +119,12 @@ export function SubagentCard({ step }: { step: ToolStep }) {
     >
       {mode && <div className="text-muted-foreground">{mode}</div>}
       {step.tool === SINGLE_TOOL ? (
-        items.map(item => (
-          <SubagentLine key={item.callId} item={item} running={isRunning(item)} step={step} />
-        ))
+        items.map(item => <SubagentLine key={item.callId} item={item} step={step} />)
       ) : (
         <ul className="flex flex-col gap-0.5">
           {items.map(item => (
             <li key={item.callId}>
-              <SubagentLine item={item} running={isRunning(item)} step={step} />
+              <SubagentLine item={item} step={step} />
             </li>
           ))}
         </ul>

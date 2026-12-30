@@ -2,7 +2,7 @@
 
 - 狀態：✅ 已實作（第二批 C4）
 - 2026-12-23 由 [ADR-0374](0374-away-permit-and-waiting-list.md) 修訂：收回的卡記進清單；「我先離開」多立一個旗標（見文末）
-- 2026-12-30 由 [ADR-0388](0388-make-a-project-folder-from-the-page.md) 修訂：開關多一欄 `new_project_folder`（決定 11）。它不是少按卡，借的是同一條規則
+- 2026-12-30 由 [ADR-0397](0397-make-a-project-folder-from-the-page.md) 修訂：開關多一欄 `new_project_folder`（決定 11）。它不是少按卡，借的是同一條規則
 - 日期：2026-12-22
 - 決策者：維護者（第二批計畫第 6 版，第 290 項「全部照建議」）
 - 修訂：[ADR-0143](0143-hitl-unification.md)（180 秒自動拒）、[ADR-0318](0318-stop-timeout-failure-made-clear.md)（卡片的出口）、[ADR-0355](0355-approval-card-stats.md)（結局多 `card_stale`）、[ADR-0272](0272-iso-c2-agent-command-isolation-and-executor.md)（核准時重記帳本、比對降級去處）、[ADR-0366](0366-presence-lapse.md)（決定 3 的 `left`、降級的說法）、[ADR-0096](0096-live-config-boot-validation.md)（啟動健檢的例外：放寬那一段寫錯不中止啟動）

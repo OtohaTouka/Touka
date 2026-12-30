@@ -74,6 +74,10 @@ function fillAndSubmit() {
     fireEvent.click(screen.getByRole('button', { name: /確認重置/ }));
 }
 
+function scrubBox(): HTMLElement {
+    return screen.getByRole('checkbox', { name: i18n.t('settings.agent_reset.scrub.option_label') });
+}
+
 function confirmButton(): HTMLButtonElement {
     return screen.getByRole('button', { name: /確認重置/ }) as HTMLButtonElement;
 }
@@ -105,7 +109,7 @@ describe('AgentDataResetCard：清除連備份', () => {
 
     it('V01 預設不勾，送出的兩個旗標都是 false', async () => {
         await openDialog();
-        expect((screen.getByRole('checkbox') as HTMLButtonElement).getAttribute('aria-checked')).toBe('false');
+        expect(scrubBox().getAttribute('aria-checked')).toBe('false');
         fillAndSubmit();
         const body = await sentBody();
         expect(body.scrub_backups).toBe(false);
@@ -117,7 +121,7 @@ describe('AgentDataResetCard：清除連備份', () => {
         fireEvent.change(screen.getByPlaceholderText('jin-soul'), { target: { value: 'jin-soul' } });
         fireEvent.change(screen.getByPlaceholderText(/你的帳號密碼/), { target: { value: 'pw' } });
         expect(confirmButton().disabled).toBe(false);
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         expect(confirmButton().disabled).toBe(true);
         expect(screen.getByText(i18n.t('settings.agent_reset.scrub.guarantee'))).toBeDefined();
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
@@ -130,13 +134,13 @@ describe('AgentDataResetCard：清除連備份', () => {
 
     it('V03 取消勾選後歸零：再勾要重新確認，不勾就送 false', async () => {
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         expect(screen.queryByText(i18n.t('settings.agent_reset.scrub.acknowledged'))).toBeNull();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         expect(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') })).toBeDefined();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fillAndSubmit();
         const body = await sentBody();
         expect([body.scrub_backups, body.scrub_acknowledged]).toEqual([false, false]);
@@ -144,13 +148,13 @@ describe('AgentDataResetCard：清除連備份', () => {
 
     it('V04 關閉對話框後歸零', async () => {
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fireEvent.click(screen.getByRole('button', { name: /取消/ }));
         await waitFor(() => expect(screen.queryByText(/重置代理人/)).toBeNull());
         fireEvent.click(screen.getByRole('button', { name: /重置資料/ }));
         await screen.findByText(/重置代理人/);
-        expect(screen.getByRole('checkbox').getAttribute('aria-checked')).toBe('false');
+        expect(scrubBox().getAttribute('aria-checked')).toBe('false');
         expect(screen.queryByText(i18n.t('settings.agent_reset.scrub.acknowledged'))).toBeNull();
     });
 
@@ -165,7 +169,7 @@ describe('AgentDataResetCard：清除連備份', () => {
         };
         replyWith(report({ scrub: withLegacy }));
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fillAndSubmit();
         // 數字是還留著這類資料的備份份數（每份一個資訊項），筆數在下方清單
@@ -206,7 +210,7 @@ describe('AgentDataResetCard：清除連備份', () => {
         };
         replyWith(report({ scrub: failedList }));
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fillAndSubmit();
         const listFailed = i18n.t('settings.agent_reset.scrub.reasons.list_failed');
@@ -315,7 +319,7 @@ describe('AgentDataResetCard：清除連備份', () => {
         const { id } = ERRORS.MEMORY_SCRUB_UNAVAILABLE;
         resetReply = () => Promise.resolve(Response.json({ detail: { code: 'MEMORY_SCRUB_UNAVAILABLE', id } }, { status: 503 }));
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fillAndSubmit();
         await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
@@ -325,7 +329,7 @@ describe('AgentDataResetCard：清除連備份', () => {
     it('V08 勾了，但回應沒有 scrub → 顯示伺服器沒有執行清除', async () => {
         replyWith(report({ scrub: undefined }));
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fillAndSubmit();
         expect(await screen.findByText(i18n.t('settings.agent_reset.scrub.not_run'))).toBeDefined();
@@ -335,7 +339,7 @@ describe('AgentDataResetCard：清除連備份', () => {
     it('V09 clean 為真但清除沒完成 → 不跳重置成功', async () => {
         replyWith(report({ scrub: { ...SCRUB_DONE, complete: false, reason: 'own_snapshot_missing' } }));
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fillAndSubmit();
         await waitFor(() => expect(toast.error).toHaveBeenCalledWith(i18n.t('settings.agent_reset.scrub.toast_incomplete', { id: 'jin-soul' })));
@@ -352,7 +356,7 @@ describe('AgentDataResetCard：清除連備份', () => {
         replyWith(report({ scrub: SCRUB_DONE, retained: [{ name: 'legacy', reason: '...' }] }));
         await openDialog();
         expect(screen.getByText(i18n.t('settings.agent_reset.wipe_list'))).toBeDefined();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         expect(screen.getByText(i18n.t('settings.agent_reset.scrub.wipe_list'))).toBeDefined();
         expect(screen.getByText(i18n.t('settings.agent_reset.scrub.keep_list'))).toBeDefined();
         expect(screen.queryByText(i18n.t('settings.agent_reset.keep_list'))).toBeNull();
@@ -367,7 +371,7 @@ describe('AgentDataResetCard：清除連備份', () => {
     it('V11 清除完成時改提醒對話與其他資料還在快照裡（不提升級備份與勾選）；沒完成時照樣完整提醒', async () => {
         replyWith(report({ scrub: SCRUB_DONE }));
         const view = await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fillAndSubmit();
         expect(await screen.findByText(i18n.t('settings.agent_reset.scrub.summary_complete'))).toBeDefined();
@@ -380,7 +384,7 @@ describe('AgentDataResetCard：清除連備份', () => {
 
         replyWith(report({ scrub: { ...SCRUB_DONE, complete: false, reason: 'own_snapshot_missing' } }));
         await openDialog();
-        fireEvent.click(screen.getByRole('checkbox'));
+        fireEvent.click(scrubBox());
         fireEvent.click(screen.getByRole('button', { name: i18n.t('settings.agent_reset.scrub.acknowledge') }));
         fillAndSubmit();
         await waitFor(() => expect(toast.error).toHaveBeenCalled());

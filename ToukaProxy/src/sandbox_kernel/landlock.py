@@ -169,6 +169,10 @@ class LandlockApi(Protocol):
         """加一條 TCP 埠規則。"""
         ...
 
+    def open_root(self) -> int:
+        """開 ``/``（只能定位、不能讀），回 fd；呼叫端負責關。"""
+        ...
+
     def restrict_self(self, ruleset_fd: int) -> None:
         """把規則集套到目前行程（不可逆）。"""
         ...
@@ -266,6 +270,10 @@ class LinuxLandlock:
             ctypes.c_uint32(0),
         )
 
+    def open_root(self) -> int:
+        """``/`` 的 ``O_PATH`` fd。"""
+        return os.open("/", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+
     def restrict_self(self, ruleset_fd: int) -> None:
         """套用規則集；之後的子孫都繼承。"""
         self._syscall(SYS_RESTRICT_SELF, ctypes.c_int(ruleset_fd), ctypes.c_uint32(0))
@@ -280,10 +288,19 @@ def build_net_ruleset(api: LandlockApi, block_ports: tuple[int, ...]) -> int:
 
     埠 0 一定允許（bind 暫時埠）。需要 ABI≥4（呼叫端先判斷）。建置約 0.1 秒（U1a 量測），
     proxy 在執行緒裡建。
+
+    這一層另外處理 ``REFER``，並對 ``/`` 整個放行：沒修 Landlock errata 5 的核心，會把「完全不管
+    檔案」的一層當成不准任何跨資料夾的搬移與硬連結，路徑層放行也沒用。每一層都准才算數，所以
+    搬得到哪裡仍然只看路徑層（ADR-0272 2026-12-29 修訂）。
     """
     blocked = set(block_ports)
-    ruleset_fd = api.create_ruleset(0, NET_TCP, 0)
+    ruleset_fd = api.create_ruleset(REFER, NET_TCP, 0)
     try:
+        root_fd = api.open_root()
+        try:
+            api.add_path_rule(ruleset_fd, REFER, root_fd)
+        finally:
+            api.close(root_fd)
         for port in range(65536):
             if port not in blocked:
                 api.add_port_rule(ruleset_fd, NET_TCP, port)

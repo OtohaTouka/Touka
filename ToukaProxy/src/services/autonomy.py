@@ -408,6 +408,15 @@ class AutonomyService:
             agent_logs["heartbeat_in_flight"] = runs
             self._save_logs(identity, agent_logs)
 
+    def mark_pulse_done(self, identity: AgentIdentity, run_key: str, done: int) -> None:
+        """這次心跳做完第 ``done`` 個脈衝：重新觸發據此跑剩下的（ADR-0393）；標記不在就不寫."""
+        with _autonomy_lock:
+            agent_logs = self._load_logs(identity)
+            runs = agent_logs.get("heartbeat_in_flight")
+            if isinstance(runs, dict) and isinstance(runs.get(run_key), dict):
+                runs[run_key]["done"] = done
+                self._save_logs(identity, agent_logs)
+
     def clear_heartbeat_in_flight(self, identity: AgentIdentity, run_key: str) -> None:
         """背景迴圈結束（finally）：只清掉自己這次的標記 (Identity SSOT).
 
@@ -486,6 +495,13 @@ class AutonomyService:
         """
         self._interrupted_runs = [
             r for r in self._interrupted_runs if r.get("session_id") != session_id
+        ]
+
+    def forget_interrupted_runs(self, soul: AgentIdentity) -> None:
+        """靈魂被重置：它上次沒做完的都不再列（ID 不分大小寫）."""
+        gone = soul.agent_id.casefold()
+        self._interrupted_runs = [
+            r for r in self._interrupted_runs if str(r.get("agent")).casefold() != gone
         ]
 
     def reset_quota(self, identity: AgentIdentity) -> None:

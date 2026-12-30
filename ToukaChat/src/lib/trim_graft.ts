@@ -48,7 +48,7 @@ function graft(stored: Session, base: Session, local: Session): Session | null {
 }
 
 // 複製一份再正規化：舊格式的修補會改到傳進來的陣列
-const treeOf = (session: Session): TreeHistory => migrateFlatToTree(structuredClone(session.messages));
+export const treeOf = (session: Session): TreeHistory => migrateFlatToTree(structuredClone(session.messages));
 
 // 和後端一樣，從 currentId 往上找到根
 function trunk(tree: TreeHistory): MessageNode[] {
@@ -59,7 +59,7 @@ function trunk(tree: TreeHistory): MessageNode[] {
   return path;
 }
 
-const unlinked = (node: MessageNode) => sessionContentKey({ ...node, parentId: null, childrenIds: [] });
+export const unlinked = (node: MessageNode) => sessionContentKey({ ...node, parentId: null, childrenIds: [] });
 const sameNode = (node: MessageNode, other: MessageNode | undefined) =>
   other !== undefined && sessionContentKey(node) === sessionContentKey(other);
 

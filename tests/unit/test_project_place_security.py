@@ -345,6 +345,16 @@ async def test_a_project_in_touka_reads_as_before(projects):
     assert "Working Directory" in text and "computer" not in text
 
 
+async def test_only_a_project_in_touka_is_told_how_to_show_pictures(projects, monkeypatch):
+    """在電腦上的專案網頁看不到檔案（ADR-0392）：教了只會寫出看不到的圖."""
+    assert context_layer.PICTURES_SHOW_HERE in (await _told(IN_TOUKA))[0]
+    for project_id in (LISTED, BLANK, "no-such-project"):
+        text, _ctx = await _told(project_id)
+        assert "renders/round-3.png" not in text, project_id
+    break_database(monkeypatch)
+    assert "renders/round-3.png" not in (await _told(IN_TOUKA))[0]
+
+
 def _offers_citing(ctx: PipelineContext) -> bool:
     listed = offered_builtin_schemas(ctx, ctx["asked"])
     return "cite_owner_message" in {one["function"]["name"] for one in listed}
@@ -373,6 +383,7 @@ def _reads(project_id: str, who: AgentIdentity) -> dict[str, Awaitable[Any]]:
         "download": ui_sessions.download_project(project_id, who),
         "git": project_git.readable_root(project_id, who),
         "file-text": project_files.get_file_text(project_id, who, "a.txt"),
+        "image": project_files.get_project_image(project_id, who, "a.png"),
         "rules": project_rules.import_reviewer_rules(project_id, who),
         "avatar": avatar._dedicated_root(who, project_id, reading=False),
     }

@@ -1,4 +1,4 @@
-"""開發者通道查有沒有工作在跑（ADR-0335 PR 1b）：七類各自算得到，合計是總和.
+"""開發者通道查有沒有工作在跑（ADR-0335 PR 1b）：八類各自算得到，合計是總和.
 
 第 2 題甲的 Docker 更新只在合計是零時做，所以每一類都要真的從各自的登記表算出來。
 """
@@ -24,12 +24,13 @@ _ZERO = {
     "processes": 0,
     "pending_approvals": 0,
     "maintenance": 0,
+    "waiting": 0,
 }
 
 
 @pytest.fixture
 def quiet(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
-    """七個來源都換成空的，各測試再放一筆。"""
+    """八個來源都換成空的，各測試再放一筆。"""
     doubles = {
         "stream_buffer_service": MagicMock(
             list_active=MagicMock(return_value=[]), pending_total=MagicMock(return_value=0)
@@ -43,6 +44,8 @@ def quiet(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
         monkeypatch.setattr(active_work, name, double)
     monkeypatch.setattr(active_work.reply_in_flight, "total", lambda: 0)
     monkeypatch.setattr(active_work, "running_backup_jobs", lambda: 0)
+    monkeypatch.setattr(active_work.after_turn, "counts", lambda: 0)
+    monkeypatch.setattr(active_work.destructive_ops, "conversations_with_heartbeats", set)
     return doubles
 
 
@@ -66,6 +69,12 @@ def test_nothing_running_is_zero(quiet: dict[str, MagicMock]) -> None:
             "activities",
             lambda d, m: d["activity_registry"].snapshot.configure_mock(return_value={"s": {}}),
         ),
+        (  # 已經開跑、第一個脈衝還沒登記背景活動的心跳（例如還在看模型健康）
+            "activities",
+            lambda d, m: m.setattr(
+                active_work.destructive_ops, "conversations_with_heartbeats", lambda: {"s"}
+            ),
+        ),
         ("sns_replies", lambda d, m: m.setattr(active_work.reply_in_flight, "total", lambda: 1)),
         ("subagents", lambda d, m: d["subagent_registry"].count.configure_mock(return_value=1)),
         ("processes", lambda d, m: d["process_registry"].total.configure_mock(return_value=1)),
@@ -74,6 +83,7 @@ def test_nothing_running_is_zero(quiet: dict[str, MagicMock]) -> None:
             lambda d, m: d["approval_service"].pending_count.configure_mock(return_value=1),
         ),
         ("maintenance", lambda d, m: m.setattr(active_work, "running_backup_jobs", lambda: 1)),
+        ("waiting", lambda d, m: m.setattr(active_work.after_turn, "counts", lambda: 1)),
     ],
 )
 def test_each_kind_counts(
@@ -82,6 +92,16 @@ def test_each_kind_counts(
     arrange(quiet, monkeypatch)  # type: ignore[operator]
     counts = active_work_counts(restoring=False).model_dump()
     assert counts == {**_ZERO, field: 1, "total": 1}
+
+
+def test_a_heartbeat_that_shows_as_an_activity_is_counted_once(
+    quiet: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet["activity_registry"].snapshot.return_value = {"s": {}, "sub": {}}
+    monkeypatch.setattr(
+        active_work.destructive_ops, "conversations_with_heartbeats", lambda: {"s", "t"}
+    )
+    assert active_work_counts(restoring=False).activities == 3
 
 
 def test_a_restore_in_progress_counts_as_maintenance(quiet: dict[str, MagicMock]) -> None:

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({ deleteSession: vi.fn(), updateSessionTitle: vi
 vi.mock('@/lib/providers/SessionListProvider', () => ({
   useSessionList: () => ({
     deleteSession: mocks.deleteSession, updateSessionTitle: mocks.updateSessionTitle,
+    findSoulCopy: async () => ({ kind: 'none' }),
     sessions: [{ id: 'a' }, { id: 'b' }, { id: 'home', is_home: true }],
   }),
 }));
@@ -45,7 +46,7 @@ describe('刪除確認等待與失敗狀態', () => {
     let finish!: (result: boolean) => void;
     mocks.deleteSession.mockReturnValue(new Promise<boolean>(resolve => { finish = resolve; }));
     const { result } = renderHook(() => useSessionActions());
-    act(() => { result.current.handleDelete('a'); });
+    await act(async () => { await result.current.handleDelete('a'); });
     act(() => { result.current.handleDelete('a'); result.current.handleDelete('a'); });
     expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
     expect(result.current.deleteConfirmId).toBe('a');
@@ -58,10 +59,11 @@ describe('刪除確認等待與失敗狀態', () => {
   it('成功才清除；使用者主動關閉仍可清除閒置確認', async () => {
     mocks.deleteSession.mockResolvedValue(true);
     const { result } = renderHook(() => useSessionActions());
-    act(() => { result.current.handleDelete('a'); });
+    await act(async () => { await result.current.handleDelete('a'); });
     await act(async () => { await result.current.handleDelete('a'); });
     expect(result.current.deleteConfirmId).toBeNull();
-    act(() => { result.current.handleDelete('b'); });
+    await act(async () => { await result.current.handleDelete('b'); });
+    expect(result.current.deleteConfirmId).toBe('b');
     act(() => { result.current.clearDeleteConfirm(); });
     expect(result.current.deleteConfirmId).toBeNull();
   });
@@ -69,7 +71,7 @@ describe('刪除確認等待與失敗狀態', () => {
   it('未預期 rejection 被接住並可見，不清除確認或回傳未處理拒絕', async () => {
     mocks.deleteSession.mockRejectedValue(new Error('synthetic-private-input'));
     const { result } = renderHook(() => useSessionActions());
-    act(() => { result.current.handleDelete('a'); });
+    await act(async () => { await result.current.handleDelete('a'); });
     await act(async () => { await expect(result.current.handleDelete('a')).resolves.toBeUndefined(); });
     expect(result.current.deleteConfirmId).toBe('a');
     expect(toast.error).toHaveBeenCalledTimes(1);
@@ -77,12 +79,14 @@ describe('刪除確認等待與失敗狀態', () => {
     expect(observedMessages).not.toContain('synthetic-private-input');
   });
 
-  it('home 仍拒絕，首次確認過期仍自動清除', () => {
+  it('home 仍拒絕，首次確認過期仍自動清除', async () => {
     const { result } = renderHook(() => useSessionActions());
-    act(() => { result.current.handleDelete('home'); });
+    await act(async () => { await result.current.handleDelete('home'); });
     expect(mocks.deleteSession).not.toHaveBeenCalled();
     expect(toast.warning).toHaveBeenCalledTimes(1);
-    act(() => { result.current.handleDelete('a'); vi.advanceTimersByTime(3000); });
+    await act(async () => { await result.current.handleDelete('a'); });
+    expect(result.current.deleteConfirmId).toBe('a');
+    act(() => { vi.advanceTimersByTime(3000); });
     expect(result.current.deleteConfirmId).toBeNull();
   });
 
@@ -106,7 +110,7 @@ describe('刪除確認等待與失敗狀態', () => {
     const trigger = screen.getByRole('button', { expanded: false });
     fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(await screen.findByText('刪除對話'));
-    fireEvent.click(screen.getByText('確認刪除？不可復原'));
+    fireEvent.click(await screen.findByText('確認刪除？不可復原'));
     expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('menu')).toBeInTheDocument();
     expect(screen.getByText('確認刪除？不可復原')).toBeInTheDocument();

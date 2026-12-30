@@ -15,7 +15,7 @@ import { SessionListProvider, useSessionList } from '../SessionListProvider';
 import { fetchTouka } from '@/lib/connections';
 import { errorMsg, logSSOTError } from '@/lib/error_handler';
 import { toast } from 'sonner';
-import type { SaveResult, Session } from '@/lib/types';
+import type { DeleteOutcome, SaveResult, Session } from '@/lib/types';
 import { captureRequestScope, isRequestScopeCurrent, subscribeCredentialScope } from '@/lib/connections';
 import { ERRORS } from '@/lib/error_codes';
 import { buildUserTurnTree } from '@/lib/stream_tree';
@@ -697,7 +697,7 @@ describe('R2 snapshot binding and explicit recovery', () => {
     const response = deferred<Response>();
     fetchToukaMock.mockImplementation(async (_proxy, _path, options) => options?.method === 'DELETE'
       ? response.promise : okJson({ exists: false, revision: 'absent', session: null }));
-    let deletion!: Promise<boolean>;
+    let deletion!: Promise<DeleteOutcome>;
     act(() => { deletion = result.current.deleteSession('s1'); });
     await act(async () => {});
     expect(result.current.getSession('s1')).toBeDefined();

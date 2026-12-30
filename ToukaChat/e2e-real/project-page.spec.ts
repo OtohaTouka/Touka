@@ -70,7 +70,7 @@ test("新增、編輯、刪除專案後，聊天那邊不用重新整理就跟�
   await openProjects(page);
   await page.getByRole("heading", { name: "落磚" }).hover();
   await page.getByRole("button", { name: "刪除專案 落磚" }).click();
-  // 刪之前就說：資料夾和檔案會留著，別人登記得到（ADR-0388）
+  // 刪之前就說：資料夾和檔案會留著，別人登記得到（ADR-0397）
   await expect(page.getByText(/資料夾和裡面的檔案會留著.*其他使用者之後可以把它登記成自己的專案/)).toBeVisible();
   await shot(page, info, "delete-confirm");
   await page.getByRole("button", { name: "確認刪除" }).click();

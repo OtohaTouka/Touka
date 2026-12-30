@@ -57,7 +57,7 @@ export function withFolder(draft: PlaceDraft, folder: ProjectFolder, chosen: boo
   return { folders: folders.filter((one) => one.key !== folder.key), main: main === folder.key ? null : main };
 }
 
-/** 還缺什麼才能存；`folder` 是要新建的資料夾名稱（ADR-0388）。原本就在電腦上的可以全部拿掉。 */
+/** 還缺什麼才能存；`folder` 是要新建的資料夾名稱（ADR-0397）。原本就在電腦上的可以全部拿掉。 */
 export function placeMissing(name: string, draft: PlaceDraft, folder?: string): "name" | "root" | "folder" | "folders" | null {
   if (!name.trim()) return "name";
   if (draft.ask === "nothing") return null;

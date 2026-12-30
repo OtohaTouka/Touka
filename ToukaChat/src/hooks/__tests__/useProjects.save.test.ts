@@ -98,7 +98,7 @@ describe('useProjects 讀專案頁的內容', () => {
   });
 });
 
-describe('useProjects.createProjectInNewFolder（ADR-0388）', () => {
+describe('useProjects.createProjectInNewFolder（ADR-0397）', () => {
   beforeEach(() => vi.mocked(fetchTouka).mockReset());
   const WANTED = { name: '遊戲', description: '', folder: 'my-game' };
   const create = () => renderHook(() => useProjects()).result.current.createProjectInNewFolder(WANTED);

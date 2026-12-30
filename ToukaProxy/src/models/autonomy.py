@@ -87,7 +87,7 @@ class RelaxationsConfig(BaseModel):
     readonly_commands: bool = True  # C1：只看不改的指令直接跑（ADR-0371）
     dynamic_shell_review: bool = True  # C2：看得懂的動態 shell 在 Auto 改交審查員（ADR-0375）
     yolo_chains: bool = True  # C5：等於一句一句下的串接在 YOLO 直接跑（ADR-0379）
-    new_project_folder: bool = True  # 專案頁「建一個新資料夾」（ADR-0388）
+    new_project_folder: bool = True  # 專案頁「建一個新資料夾」（ADR-0397）
 
     @field_validator("*", mode="before")
     @classmethod

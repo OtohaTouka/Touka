@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 const WAYS = ['make', 'existing'] as const;
 export type FolderWay = (typeof WAYS)[number];
 
-/** 新增專案時資料夾從哪來（ADR-0388）；只有現在能建新的才出現。 */
+/** 新增專案時資料夾從哪來（ADR-0397）；只有現在能建新的才出現。 */
 export function FolderWayChoice({ way, onChange, legendClass }: {
     way: FolderWay;
     onChange: (way: FolderWay) => void;

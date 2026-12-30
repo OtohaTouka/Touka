@@ -462,7 +462,7 @@ async def test_a_failed_handover_retries_after_a_restart_and_after_a_day(archive
 @pytest.mark.parametrize("busy", ["stream", "heartbeat", "closing", "sns"])
 async def test_a_busy_old_home_waits_for_the_next_turn(archive, monkeypatch, busy):
     if busy == "stream":
-        monkeypatch.setattr(stream_buffer_service, "is_busy", lambda sid: sid == "A")
+        monkeypatch.setattr(stream_buffer_service, "is_busy", lambda sid, **_: sid == "A")
     elif busy == "heartbeat":
         monkeypatch.setattr(home_handover, "running_heartbeats", lambda _identity: ["A"])
     elif busy == "sns":
@@ -481,7 +481,7 @@ async def test_an_old_home_back_as_home_does_not_wait_for_its_turns(archive, mon
     assert await service.set_home("B", A, True)
     await start("B")
     assert await service.set_home("A", A, True)
-    monkeypatch.setattr(stream_buffer_service, "is_busy", lambda sid: sid == "A")
+    monkeypatch.setattr(stream_buffer_service, "is_busy", lambda sid, **_: sid == "A")
     await home_handover.maintain(A)
     assert (await records())[0][2] == "done"
 
@@ -631,7 +631,7 @@ async def test_homes_and_old_homes_are_not_reported(summaries):
 
 @pytest.mark.usefixtures("unset_home", "child")
 async def test_a_busy_child_is_not_reported(summaries, monkeypatch):
-    monkeypatch.setattr(stream_buffer_service, "is_busy", lambda sid: sid == "kid")
+    monkeypatch.setattr(stream_buffer_service, "is_busy", lambda sid, **_: sid == "kid")
     await home_handover.maintain(A)
     assert not [k for k in await segments() if k[0] == "child_report"]
     assert await mark_of("kid") is None

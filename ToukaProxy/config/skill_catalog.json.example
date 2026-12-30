@@ -211,6 +211,111 @@
       ],
       "author": "OpenAI",
       "license": "Apache-2.0"
+    },
+    {
+      "id": "svg-character-redraw",
+      "name": "SVG 角色重繪",
+      "category": "Creative",
+      "description": "照參考圖把角色用手寫的分層 SVG 重畫出來，附量座標、並排比對與檢查的工具；也能修舊的 SVG 角色、換裝或換髮型。",
+      "repo": "OtohaTouka/svg-character-redraw",
+      "commit": "9b745066117a90e2e2f9a5fdfb6303ee0328f6b1",
+      "base_path": "svg-character-redraw",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "sha256": "8f23c22b81cd5bbb6e37e133c5cf18417a4269055b28e7b315817da2c7340aa9"
+        },
+        {
+          "path": "LICENSE",
+          "sha256": "dbf460b41afa4106387b9cc98ccc31fb30ec2cec40a8eb76d8da877e56953566"
+        },
+        {
+          "path": "assets/BRIEF.md",
+          "sha256": "c2bd97dffb599f4052fb844ea56165c2a8a99056c7159fb5cb66a16bcf497e41"
+        },
+        {
+          "path": "assets/construction.py",
+          "sha256": "6ad04916a96beffa5109f22b2c27e8e4014e07162a79c8be5dc214438f7fe572"
+        },
+        {
+          "path": "assets/figure.py",
+          "sha256": "bce7b90167070179a3905c325a71f9727f9a9e5087f6d8982663f9c9a44ab357"
+        },
+        {
+          "path": "assets/part_template.py",
+          "sha256": "fbc0e9cb089b65ff95ea0dda8c80c325255d60895044f107689bcdd1ab497e80"
+        },
+        {
+          "path": "references/animation.md",
+          "sha256": "64492e3d70bb5deb0000845ffe4ee339abd0802598ac8105426b3a6bc39ee0cf"
+        },
+        {
+          "path": "references/figure.md",
+          "sha256": "13ededdaa468b0904856692ee762829e7a58b40759c7812c4478ec1e57978cd9"
+        },
+        {
+          "path": "references/hair.md",
+          "sha256": "82e5fd27de68c329075a81f608cbb595361e226ae575eb3ede0abd3ff0273a83"
+        },
+        {
+          "path": "references/outfits.md",
+          "sha256": "ec6058f22f6c84c8fd4fb2c7e27e4e4f49a75264f187e8d88a8066308223a902"
+        },
+        {
+          "path": "references/seams.md",
+          "sha256": "d51fba16db10e8030e77bd4e0b4030cf880b707ebc2040462ab6bdd960da9512"
+        },
+        {
+          "path": "references/tracing.md",
+          "sha256": "e54856623707238902bef8c9b05aa111b2a878be5337a6f3c9c53f1dc9bbbb72"
+        },
+        {
+          "path": "references/trimmings.md",
+          "sha256": "e17c0c7f330ee0487d93794d14a3342fdba4e5a109878e419cc3a0611a992991"
+        },
+        {
+          "path": "scripts/align_ref.py",
+          "sha256": "dd1214bcdedd73036fa7eba675068d3e1f3d627a5d8ac77e96f5488af4cfb3cd"
+        },
+        {
+          "path": "scripts/assemble.py",
+          "sha256": "31a67c42b9ef16984a2bb4829bac0f1561bbd4d98d81b90fd1723ad3adc70256"
+        },
+        {
+          "path": "scripts/check.py",
+          "sha256": "50c7cc8f837ecacb8807ed54e33d4f992f10b37adba37109f2eb97426b981230"
+        },
+        {
+          "path": "scripts/keep.py",
+          "sha256": "1e28b076c57e97c28aaebc81cfd2fef4653cdd18fd5f95ff0cdb36f87d5d1097"
+        },
+        {
+          "path": "scripts/look.py",
+          "sha256": "0cea8a6ed1c74bb0caa22b7ddc722e9ac8e610852639e938daec32980b3dfde9"
+        },
+        {
+          "path": "scripts/new_project.py",
+          "sha256": "eb857b1270230cd94ffcaa7af4e55aa02aaf22313e5b364f0ae79bd8da87e25d"
+        },
+        {
+          "path": "scripts/palette.py",
+          "sha256": "041f5e46d0ef0fd3b20be372449913d8b913d23864b07a0c766638b4b546021c"
+        },
+        {
+          "path": "scripts/snap_strokes.py",
+          "sha256": "626f6bc7c518279a75a00ced5619dab47bec8fce8e68dd5bb2b1a5f59ffde946"
+        },
+        {
+          "path": "scripts/svgkit.py",
+          "sha256": "d6fb82512389c501a044cd837aa3fd10d7203f6fc38ca6e3bf8da61885fb1e99"
+        },
+        {
+          "path": "scripts/trimkit.py",
+          "sha256": "075d133dfd65214dde7805f085caf1dee9ab9999cd953b4075186297dcee3b5e"
+        }
+      ],
+      "author": "OtohaTouka",
+      "license": "MIT"
     }
   ]
 }

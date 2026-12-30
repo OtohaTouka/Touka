@@ -32,6 +32,15 @@ export function writeSandboxConfig(fileName: string, data: unknown): void {
   fs.writeFileSync(path.join(root, "config", fileName), JSON.stringify(data), "utf8");
 }
 
+/** 在沙盒的技能資料夾放一個附檔（技能要先用 `saveSkill` 建好）。 */
+export function writeSkillFile(skillId: string, name: string, text: string): void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, "config", "skills", skillId, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, "utf8");
+}
+
 /** 沙盒裡某個檔現在的內容；``text`` 有給就先換成它（可以不是 JSON，用來弄壞設定）。 */
 function sandboxText(parts: string[], text?: string): string {
   const root = process.env[ENV_SANDBOX_ROOT];
@@ -43,6 +52,15 @@ function sandboxText(parts: string[], text?: string): string {
 
 export function sandboxConfigText(fileName: string, text?: string): string {
   return sandboxText(["config", fileName], text);
+}
+
+/** 沙盒只放複製好的設定，沒有範本：要測範本時把 repo 的那一份放進去。回傳的函式拿掉它。 */
+export function placeConfigTemplate(fileName: string): () => void {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const file = path.join(root, "config", `${fileName}.example`);
+  fs.copyFileSync(path.join(REPO_ROOT, "ToukaProxy", "config", `${fileName}.example`), file);
+  return () => fs.rmSync(file);
 }
 
 /** 沙盒的 ``.env``（後端的 ``TOUKA_ENV_FILE`` 指到這裡；存設定時才讀）。後端在 Windows 上寫的換行不一樣。 */
@@ -256,6 +274,36 @@ export function archivedMessages(soulId: string): Record<string, Record<string, 
 export function archivedUnder(soulId: string): Record<string, string> {
   const rows = legacyRows(soulId, "SELECT id, session_id FROM messages");
   return Object.fromEntries(rows.map((row) => [String(row.id), String(row.session_id)]));
+}
+
+/** 這個靈魂的舊對話庫資料夾還在不在（連放進去匯入的檔案一起算）。 */
+export function hasOldTalksFolder(soulId: string): boolean {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  return fs.existsSync(path.join(root, "legacy", soulId));
+}
+
+/** 沙盒的系統快照裡，有幾份帶著這個靈魂的舊對話庫：壓縮檔的目錄沒有壓縮，直接找檔名。 */
+export function backupsWithOldTalks(soulId: string): number {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const folder = path.join(root, "backups");
+  if (!fs.existsSync(folder)) return 0;
+  return fs.readdirSync(folder).filter((name) => name.endsWith(".zip") &&
+    fs.readFileSync(path.join(folder, name)).includes(`legacy/${soulId}/legacy_history.db`)).length;
+}
+
+/** 靈魂每次說話都會帶著的，以前的家的摘要還有哪幾段：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function carriedSummaries(soulId: string): string[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
+  try {
+    return db
+      .prepare("SELECT source_session FROM soul_prelude_segments WHERE agent_id = ? AND kind = 'home_retired' AND scope_version = 1 AND content <> '' ORDER BY id")
+      .all(soulId)
+      .map((row) => String(row.source_session));
+  } finally {
+    db.close();
+  }
 }
 
 export async function resetRecorders(): Promise<void> {

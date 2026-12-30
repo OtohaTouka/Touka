@@ -246,7 +246,7 @@ def test_new_project_or_moved_root_needs_a_ticket_but_rename_does_not(client, tm
 
 
 def test_making_a_project_folder_needs_a_ticket(client, monkeypatch):
-    """先看能不能建才要驗證；沒有票就什麼都沒建（ADR-0388）。"""
+    """先看能不能建才要驗證；沒有票就什麼都沒建（ADR-0397）。"""
     user_id, sid_login, token = _enrolled_admin()
     checked, made = AsyncMock(), AsyncMock()
     made.return_value = ProjectCreated(project_id="proj-1", root_path="/w/touka-projects/a")

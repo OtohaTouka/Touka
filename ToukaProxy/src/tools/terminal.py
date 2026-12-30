@@ -61,7 +61,7 @@ from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.hooks.stopping import request_stopped, stop_marks
 from src.services.hooks.tool_hooks import STOPPED_REASON
-from src.services.interjection_queue import interjection_queue
+from src.services.interjection_queue import interjection_waiting
 from src.services.isolation.agent_command import (
     CommandScope,
     command_scope,
@@ -100,6 +100,7 @@ from src.services.running_commands import (
     RunningCommand,
     running_commands,
 )
+from src.services.skill_files import open_skill_folders
 from src.services.turn_spend import follow_permit, turn_spend
 from src.tools.execution_context import APPROVED_BY_AUTO_REVIEWER
 from src.utils import approval_window
@@ -127,7 +128,6 @@ from src.utils.presence import (
     PARENT_TURN_ENDED,
     PRESENCE_LAPSED,
     RELAXABLE_TURN,
-    TURN_STREAM_ID,
     blocked_call_suggestion,
     commands_attended,
     commands_lapsed,
@@ -137,7 +137,7 @@ from src.utils.presence import (
     relaxable_turn,
     turn_lapsed,
 )
-from src.utils.readonly_command import READONLY_COMMANDS
+from src.utils.readonly_command import READONLY_COMMANDS, SKILL_FOLDERS
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
 
@@ -154,13 +154,13 @@ def _classify_command_strategy(
     identity: AgentIdentity,
     auth_level: str = "Manual",
     isolation: IsolationLevel | None = None,
-    relaxation: Mapping[str, bool] | None = None,
+    relaxation: Mapping[str, object] | None = None,
 ) -> str:
     """終端指令政策（SSOT：``permission_service.classify_command``，含 C5 升級）。
 
     ``isolation`` 是這次執行取回的 grant 層級；沒給才退回代理人層級（全域預設）。
-    ``relaxation`` 是這裡當下算的放寬值（ADR-0371）：這一輪、照不照離開許可（ADR-0374）與
-    兩個開關（ADR-0375）。
+    ``relaxation`` 是這裡當下算的放寬值（ADR-0371）：這一輪、照不照離開許可（ADR-0374）、
+    各自的開關（ADR-0375、0379）與開著的技能的資料夾（ADR-0394）。
     """
     return permission_service.classify_command(
         command, identity, auth_level, isolation=isolation, relaxation=relaxation
@@ -229,8 +229,8 @@ _EVICTED: OrderedDict[str, str] = OrderedDict()  # 執行編號 → 開它的 ag
 _UNFINISHED = ("approval_pending", "running")
 _RESULT_POLL_INTERVAL = 0.05
 _MAX_WAIT_SECONDS = 600
-# 子代理整段最多 SUBAGENT_TIMEOUT_SECONDS（600），等待中通常也沒有提早回的理由：一次最多等這麼久，
-# 總時限到之前一定交回控制權，報告才寫得出來（ADR-0365 決定 7）
+# 子代理有自己的總時限（最短 1 分鐘、沒人在場的 10 分鐘），等待中通常也沒有提早回的理由：
+# 一次最多等這麼久，多半在總時限到之前交回控制權，報告才寫得出來（ADR-0365 決定 7）
 _SUBAGENT_MAX_WAIT_SECONDS = 60
 _FINISHED_LISTED_SECONDS = 600  # 結束的在畫面清單上多留多久
 
@@ -1333,6 +1333,7 @@ async def execute_command(
             RELAXABLE_TURN: relaxable_turn(ctx, now, web_turn=on_web_stream(ctx)),
             AWAY_PERMIT_COMMAND: covered,  # 照「現在這一張」審過的才算（ADR-0374）
             READONLY_COMMANDS: autonomy_service.relaxations().readonly_commands,
+            SKILL_FOLDERS: open_skill_folders(ctx),  # 讀開著的技能附的檔（ADR-0394）
             DYNAMIC_SHELL_REVIEW: autonomy_service.relaxations().dynamic_shell_review,
             YOLO_CHAINS: autonomy_service.relaxations().yolo_chains,
         },
@@ -1538,19 +1539,10 @@ async def _wait_until_settled(
             record["status"] not in _UNFINISHED
             or own_turn_over(ctx)
             or subagent_turn_over(ctx)
-            or _interjection_waiting(ctx)
+            or interjection_waiting(ctx)
         ):
             return
         await asyncio.sleep(_RESULT_POLL_INTERVAL)
-
-
-def _interjection_waiting(ctx: Mapping[str, Any]) -> bool:
-    """這一輪有人插話、還沒交給模型（含 Ctrl+Enter）；沒有串流編號的那一輪沒有插話."""
-    session_id, stream_id = ctx.get("session_id"), ctx.get(TURN_STREAM_ID)
-    if not session_id or not stream_id:
-        return False
-    items = interjection_queue.list_items(str(session_id), str(stream_id))
-    return any(item.status == "queued" for item in items)
 
 
 async def stop_command(execution_id: str, **kwargs: Any) -> str:
