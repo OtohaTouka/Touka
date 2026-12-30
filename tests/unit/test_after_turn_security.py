@@ -209,13 +209,65 @@ async def test_a_stop_or_a_deleted_conversation_drops_everything(book: Book) -> 
 
 
 async def test_a_reset_soul_has_nothing_waiting(book: Book) -> None:
+    """問「有沒有工作在跑」只看不動：重置過的不算進去，輪到時才丟、不留紀錄（ADR-0287）."""
     book.put("a")
     destructive_ops.stop_heartbeats(SOUL)
-    assert book.queue.counts() == 0 and book.dropped == [("a", None)]  # 重置中不留紀錄（ADR-0287）
-    book.put("b")
-    destructive_ops.stop_heartbeats(SOUL)
+    assert book.queue.counts() == 0 and book.dropped == [] and book.queue.has_waiting(SID)
     await book.ended()
-    assert book.ran == []
+    assert book.ran == [] and book.dropped == [("a", None)] and not book.queue.has_waiting(SID)
+
+
+@pytest.mark.parametrize("in_a_thread", [False, True])
+@pytest.mark.parametrize("done", [False, True])
+async def test_what_waits_is_looked_at_again_when_the_mark_is_gone(
+    book: Book, done: bool, in_a_thread: bool
+) -> None:
+    """標記還在時不知道會不會叫停：先留著。還沒動手就擋下的照樣輪得到，叫停過的才丟."""
+    book.put("a")
+    destructive_ops.hold(SOUL)
+    destructive_ops.hold(SOUL)  # 重置和它後面的清除各算一次
+    assert book.queue.counts() == 1
+    await book.ended()
+    assert (book.ran, book.dropped, book.queue.counts()) == ([], [], 1)
+    if done:
+        destructive_ops.stop_heartbeats(SOUL)
+    destructive_ops.release(SOUL)
+    await settle()
+    assert (book.ran, book.dropped) == ([], [])
+    if in_a_thread:  # 清除連備份在工作執行緒裡結束
+        await asyncio.to_thread(destructive_ops.release, SOUL)
+    else:
+        destructive_ops.release(SOUL)
+    await settle()
+    assert (book.ran, book.dropped) == (([], [("a", None)]) if done else (["a"], []))
+
+
+async def test_a_reset_drops_what_waits_even_while_somebody_is_talking(book: Book) -> None:
+    """重置放開標記時，那一輪還沒結束也丟：這時當掉，重開後不會列成「上次沒做完的事」."""
+    book.put("a")
+    destructive_ops.hold(SOUL)
+    destructive_ops.stop_heartbeats(SOUL)
+    await settle()
+    assert book.dropped == []  # 還在重置：留著
+    destructive_ops.release(SOUL)
+    await settle()
+    assert book.dropped == [("a", None)] and not book.queue.has_waiting(SID)
+    book.put("b")  # 還是忙：之後排的不受影響
+    destructive_ops.hold(SOUL)
+    destructive_ops.release(SOUL)
+    await settle()
+    assert book.dropped == [("a", None)] and book.queue.has_waiting(SID)
+
+
+async def test_what_was_reset_leaves_its_place_before_the_next_one_comes(book: Book) -> None:
+    """重置前排的先拿掉再算位子：不占名額，也不會被記成「太忙、略過」."""
+    names = [f"once-{i}" for i in range(MAX_WAITING - 1)]
+    assert all(book.put(name) for name in names) and book.put("tick", "schedule")
+    destructive_ops.stop_heartbeats(SOUL)
+    assert book.put("tock", "schedule", 1.0)
+    assert book.dropped == [(name, None) for name in [*names, "tick"]]
+    await book.ended()
+    assert book.ran == ["tock"]
 
 
 async def test_one_that_cannot_be_dropped_cleanly_does_not_hold_the_others(book: Book) -> None:

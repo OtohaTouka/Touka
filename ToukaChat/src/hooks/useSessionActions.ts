@@ -14,7 +14,7 @@ export interface SoulCopyRequest {
   id: string;
   title: string;
   view: SoulCopyView;
-  state?: 'busy' | 'failed' | 'half';
+  state?: 'busy' | 'failed' | 'half' | 'changed';
 }
 
 /**
@@ -83,11 +83,13 @@ export function useSessionActions() {
   }, [sessions, deleteConfirmId, remove, findSoulCopy, cancelDeleteConfirmTimer, t]);
 
   const answerSoulCopy = useCallback(async (soulToo: boolean) => {
-    if (!soulCopy || pendingDeletes.current.has(soulCopy.id)) return;
+    if (!soulCopy || soulCopy.state === 'busy' || pendingDeletes.current.has(soulCopy.id)) return;
     setSoulCopy({ ...soulCopy, state: 'busy' });
     const removed = await remove(soulCopy.id, soulToo);
-    setSoulCopy(removed === true ? null : { ...soulCopy, state: removed || 'failed' });
-  }, [soulCopy, remove]);
+    const now = removed === 'changed' ? await findSoulCopy(soulCopy.id) : null; // 視窗說的（有沒有別人說的話）也重查
+    const view = now && now.kind !== 'none' ? now : soulCopy.view;
+    setSoulCopy(removed === true ? null : { ...soulCopy, view, state: removed || 'failed' });
+  }, [soulCopy, remove, findSoulCopy]);
   // 已經開始刪就停不下來：這時候按取消不關視窗，不然像是沒刪
   const cancelSoulCopy = useCallback(() => setSoulCopy(current => current?.state === 'busy' ? current : null), []);
 

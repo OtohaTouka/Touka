@@ -787,6 +787,23 @@ async def test_the_rest_survives_a_restart_as_unfinished(
     assert await _again(loop) == 2
 
 
+@pytest.mark.parametrize("reset", [False, True])
+async def test_a_reset_while_the_rest_waits_leaves_nothing_unfinished(
+    monkeypatch: pytest.MonkeyPatch, quiet_run: SimpleNamespace, reset: bool
+) -> None:
+    """你還在說話時重置了靈魂、Touka 接著當掉：重開後不列；沒動手就擋下的重置照列."""
+    Person(monkeypatch, 1)
+    assert await _three_pulses()
+    destructive_ops.hold(A)
+    if reset:
+        destructive_ops.stop_heartbeats(A)
+    destructive_ops.release(A)
+    await nothing_happens()
+    assert after_turn.has_waiting("chat") is not reset
+    left = autonomy_service.scan_and_clear_interrupted()  # Touka 重開
+    assert [(one["done"], one["total"]) for one in left] == ([] if reset else [(1, 3)])
+
+
 @pytest.mark.parametrize("way", ["at once", "delayed", "the rest"])
 @pytest.mark.parametrize("reset", [False, True])
 async def test_a_shutdown_half_way_leaves_it_as_unfinished(

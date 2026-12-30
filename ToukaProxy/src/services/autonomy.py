@@ -497,6 +497,13 @@ class AutonomyService:
             r for r in self._interrupted_runs if r.get("session_id") != session_id
         ]
 
+    def forget_interrupted_runs(self, soul: AgentIdentity) -> None:
+        """靈魂被重置：它上次沒做完的都不再列（ID 不分大小寫）."""
+        gone = soul.agent_id.casefold()
+        self._interrupted_runs = [
+            r for r in self._interrupted_runs if str(r.get("agent")).casefold() != gone
+        ]
+
     def reset_quota(self, identity: AgentIdentity) -> None:
         """手動強制重置特定代理人的每日配額 (Identity SSOT).
 

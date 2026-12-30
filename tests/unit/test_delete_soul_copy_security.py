@@ -32,6 +32,7 @@ from src.routers import ui_sessions
 from src.services import home_handover, session_split, soul_copies, soul_prelude_merge
 from src.services.after_turn import after_turn
 from src.services.agent_service import agent_service
+from src.services.autonomy import autonomy_service
 from src.services.identity_router import get_verified_identity
 from src.services.resource_manager import resource_manager
 from src.services.soul_prelude_service import prelude_agent, retired_note
@@ -606,6 +607,22 @@ async def test_a_heartbeat_that_waits_goes_with_the_talk(
     after_turn.reload_all()
     assert dispatch.await_count == 0 and await raw_row() is None
     assert (rows(tmp_path) == []) is bool(too)
+
+
+@pytest.mark.parametrize("too", [None, True])
+async def test_what_was_left_unfinished_goes_with_the_talk(
+    monkeypatch: pytest.MonkeyPatch, too: bool | None
+) -> None:
+    """「上次沒做完的事」不再列刪掉的那段；沒刪成、別段的都留著."""
+    await split_chat()
+    left = [{"session_id": sid, "agent": A.agent_id, "total": 3} for sid in ("chat", "other")]
+    monkeypatch.setattr(autonomy_service, "_interrupted_runs", list(left))
+    params = {} if too is None else {"with_soul_copy": "true"}
+    stale = await _call("DELETE", "chat", HUMAN, params=params, headers={"If-Match": "old"})
+    assert stale == (500, "SESSION_SAVE_FAILED")
+    assert autonomy_service.get_interrupted_runs() == left
+    assert await delete(too=too) == DELETED
+    assert autonomy_service.get_interrupted_runs() == left[1:]
 
 
 # ── 一般模型的那份：沒有靈魂會查，直接一起刪 ────────────────────────────────────────

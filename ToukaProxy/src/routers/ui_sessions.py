@@ -83,6 +83,7 @@ from src.services.authorization_gateway import (
     require_authenticated,
     require_fresh_now,
 )
+from src.services.autonomy import autonomy_service
 from src.services.away_permits import away_permits
 from src.services.chat_trim_wait import closing_saves
 from src.services.hooks.lifecycle import notify_config_change
@@ -1019,6 +1020,7 @@ async def delete_session(
         stream_buffer_service.retire_persistent(session_id, captured_stream["stream_id"])
     rhythm_service.interrupt_session(session_id)  # 它派的背景子代理，含排隊的
     after_turn.discard(session_id, None)
+    autonomy_service.clear_interrupted_run(session_id)  # 「上次沒做完的事」不再列它
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)

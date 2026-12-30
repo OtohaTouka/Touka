@@ -122,6 +122,7 @@ describe('SoulCopyDialog', () => {
   it.each([
     ['failed' as const, '沒刪成，對話還在，請再按一次。'],
     ['half' as const, '沒刪完，對話還在；靈魂那份可能已經少了一部分。請再按一次「連靈魂那份也刪」。'],
+    ['changed' as const, '對話剛有新內容，請再按一次。'],
   ])('沒刪成說對話還在（%s）', (state, text) => {
     show({}, state);
     expect(screen.getByRole('alert')).toHaveTextContent(text);
