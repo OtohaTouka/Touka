@@ -1081,7 +1081,8 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_model_lifecycle.py` | （ADR-0310）：模型下架提醒的核心：Anthropic、OpenAI、Gemini 的解析（欄位不見、格式壞都當不知道）、30 天邊界、別名窄規則、一天一次與失敗冷卻、只跑一次、沒金鑰與關閉設定不查、金鑰不跟轉址、紀錄不含金鑰 |
 | `test_model_lifecycle_sources.py` | （ADR-0310）：Gemini 回覆的 `modelStatus`（串流與非串流）、`complete_once` 記下「找不到模型」與成功後清掉、Gemini 非主迴圈補標失敗類型但不重試 |
 | `test_usage_normalization.py` | （ADR-0244）：三家 `extract_usage` 回四欄＋本輪總輸入；OpenAI 扣 `cached_tokens`、Gemini 扣 `cachedContentTokenCount` |
-| `test_tool_usage_tracking.py` | （ADR-0281 T3）：工具使用分成試過／執行過／存成功——記錄函式只填自己的集合、限定名 `name.action`、只給一個集合的舊呼叫端照舊；存記憶被擋或失敗仍跳記憶提醒、真的存成功才不跳、提醒保留 `[記憶幻覺警告]` 標籤；被擋的查證工具不算查過；被擋的呼叫不算幻覺；真執行器：沒列出、PaC 拒絕、無人在場要審批、只有人能核准、審批被拒、參數驗證錯誤、沒帶參數都只算試過，成功的算執行過與存成功，回結構化錯誤、丟例外或舊式失敗文字只算執行過，記憶系統的重複提示照現況算存成功 |
+| `test_tool_usage_tracking.py` | （ADR-0281 T3）：工具使用分成試過／執行過／存成功——記錄函式只填自己的集合、限定名 `name.action`、只給一個集合的舊呼叫端照舊；存記憶被擋或失敗仍跳記憶提醒、真的存成功才不跳、提醒保留 `[記憶幻覺警告]` 標籤（哪些話算答應要記住，在 `test_memory_signal_ssot.py`）；被擋的查證工具不算查過；被擋的呼叫不算幻覺；真執行器：沒列出、PaC 拒絕、無人在場要審批、只有人能核准、審批被拒、參數驗證錯誤、沒帶參數都只算試過，成功的算執行過與存成功，回結構化錯誤、丟例外或舊式失敗文字只算執行過，記憶系統的重複提示照現況算存成功 |
+| `test_memory_signal_ssot.py` | （ADR-0155 C2、ADR-0281 T3 第 6 點）：查證與記憶訊號只看執行器記的限定名；哪些話算靈魂自己答應要記住（直接答應要抓到，轉述、提議、否定、說明功能、引號裡的字不算）；換掉舊記憶算存了；「存檔了、記錄下來」在寫過檔案的那一輪不算；很長又沒有句號的回覆不會越看越慢；警告文字不教已退役的工具名 |
 | `test_per_round_accounting.py` | （ADR-0244；ADR-0291 起不記 E-Index）：每輪入帳、run 沒有 E-Index 歷史且遙測沒有 `e_index`、CSV 一列含快取、事件為整次加總且 `usage_pct` 用最後一輪、原生出口記帳但不送事件 |
 | `test_emergence_index_removed.py` | （ADR-0291）：`/stats/emergence`（含 `/v1`）回 404；計算函式、`utils/metrics.py`、`accumulate_token_usage` 的 `e_index` 參數都不在；舊 `e_index_history` 原樣、新供應商項目沒有這個鍵；新稽核檔 12 欄；舊稽核檔表頭與舊列不變，新列在 `e_index` 欄補空字串、其他欄對得上 |
 | `MemoryStatus.test.tsx`（ToukaChat） | **新增**（ADR-0291）：記憶狀態只顯示事實節點、同步與 Vector／Legacy／Drive 標籤，不再有湧現指數；`useSystemMonitoring.test.ts` 同批改為不再請求 `/v1/stats/emergence`、結果索引前移後 token 用量與記憶數量仍對 |

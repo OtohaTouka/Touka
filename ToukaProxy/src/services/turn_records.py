@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 TURN_RECORDS_KEY: Final = "turn_records"  # ctx 裡這一輪的紀錄；子代理從父 ctx 拿到同一個
 # 開始時對話還沒建立（舊串流）：建立之後它是第幾代，寫進去時照這個核對
 AWAITED_GENERATION_KEY: Final = "turn_records_generation"
-SETTLE_SECONDS: Final = 5  # 收尾時每一批最多等多久；資料庫鎖住這麼久時，這一輪本身也存不進去
+SETTLE_SECONDS: Final = 5  # 收尾時每一批最多等多久，再久就先說可能沒存齊：不讓這一則晚很久才結束
 WRITE_EVERY_MS: Final = 1000  # 處理了這麼久就先把好的寫進去，不讓一筆很慢的拖住（或拖掉）整批
 MAX_REPLY_BYTES: Final = 200 * 1024 * 1024  # 一則回覆（含它派的子代理）最多存多少，壓縮前
 MIN_FREE_BYTES: Final = 1024 * 1024 * 1024  # 硬碟剩不到這麼多就不寫，留給對話本身
