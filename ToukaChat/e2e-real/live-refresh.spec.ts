@@ -234,7 +234,7 @@ async function beatInto(page: Page, token: string, { soul, id, initPrompt }: { s
 test("長對話按 Home 再按 End：真的到最底，之後寫進來的照樣跟著", async ({ page }) => {
   const [soul, id] = ["LiveEnd", "live-end-a"];
   const { email, token } = await newSoulAccount(adminToken, "live-end", [soul]);
-  await seedChats(token, [{ id, title: "長對話甲", agentId: soul, updatedAt: 1, messages: longHistory("尾", 24) }]);
+  await seedChats(token, [{ id, title: "長對話甲", agentId: soul, updatedAt: 1, messages: longHistory("尾", 25) }]); // 最後一則是一句話，比清單矮
   await loginInBrowser(page, email, PASSWORD);
   await clickChatInList(page, "長對話甲");
   await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
