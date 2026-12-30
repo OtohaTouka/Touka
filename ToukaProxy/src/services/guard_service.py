@@ -25,6 +25,8 @@ VERIFICATION_TOOLS = frozenset({
 
 # 記憶儲存訊號（記憶承諾閘）：memory_tools(action=save) 的限定名。
 MEMORY_SAVE_SIGNAL = "memory_tools.save"
+# 換成新內容（supersede）也是存了；紀錄裡和只掃描的分不開，都算存了
+MEMORY_REPLACE_SIGNAL = "memory_tools.manage_dups"
 
 # 記憶查詢訊號：memory_tools(action=query) 的限定名。
 MEMORY_QUERY_SIGNAL = "memory_tools.query"
@@ -124,9 +126,14 @@ class GuardService:
         save 不算存了。
         """
         done = succeeded_tools(actually_used_tools)
-        if MEMORY_SAVE_SIGNAL in done:
+        if MEMORY_SAVE_SIGNAL in done or MEMORY_REPLACE_SIGNAL in done:
             return False
-        return says_it_will_remember(response_text, did_something=bool(done))
+        # 「存檔了」可能是說檔案：這一輪寫了別的東西（不只是查），而且沒有試著存記憶
+        wrote = done - VERIFICATION_TOOLS - {"memory_tools"}
+        return says_it_will_remember(
+            response_text,
+            made_something=bool(wrote) and MEMORY_SAVE_SIGNAL not in actually_used_tools,
+        )
 
     def check_fact_without_tools(
         self, response_text: str, actually_used_tools: set[str]

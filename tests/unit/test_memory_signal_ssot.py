@@ -16,6 +16,7 @@ handler 私有 block-walking 旗標另行實作＝三份拷貝的漂移。
 from __future__ import annotations
 
 import inspect
+from time import perf_counter
 
 import pytest
 from src.handlers import react_core
@@ -94,6 +95,28 @@ def test_memory_promise_without_save_still_warns():
     "你告訴我的生日我記下來了。",
     "我沒想到的這一點我記下來了。",
     "如果明天下雨就改期。我記下來了。",
+    # 後面接著問別的事
+    "我記下來了，要我順便提醒你嗎？",
+    "好的，我已經幫你記下來了，還有其他要記的嗎？",
+    # 「不、說、以前」是要記的內容，不是沒答應
+    "我會把你不吃辣這件事記下來。",
+    "我把你之前說的喜好都記下來了：香菜、苦瓜。",
+    "幫你把不吃辣記下來了。",
+    "你說如果下雨就不去，我記下來了。",
+    "你想要的禮物我記下來了。",
+    "你說過的話，我都記在心裡。",
+    "謝謝你願意告訴我，我會記在心裡的。",
+    "我不但記下來了，還設了提醒。",
+    # 粗體、清單、引號、表情符號
+    "好的，**記下來了**！",
+    "- **記下來了**！你對花生過敏。",
+    "✅ 記下來了：你不吃辣",
+    "我把「生日 3/14」記下來了。",
+    "「不吃辣」，記下來了！",
+    "謝謝你告訴我，記下來了。",
+    "好的，這些都記下來了。",
+    "好，我記下了。",
+    "會幫你記住的。",
 ])
 def test_her_own_promise_is_noticed(reply: str) -> None:
     """說了自己會記住、這一輪卻沒有存：要提醒."""
@@ -106,6 +129,15 @@ def test_her_own_promise_is_noticed(reply: str) -> None:
     "我看了一下，你提的改進有記下來。",
     "公告說「我們已經記下來了」。",
     "他們回我「我記下來了」，之後會處理。",
+    "他們回我『我記下來了』。",
+    "他們回我“我記下來了”。",
+    '他們回我 "我記下來了" 就走了。',
+    "「好的！我記下來了！」他點頭。",
+    "按下去會顯示 `我記下來了`。",
+    "> 謝謝妳。我記下來了，下一版會做。",
+    "他們說我提的三點都記下來了。",
+    "我提的建議被記下來了。",
+    "我看到公告裡把你的意見記下來了。",
     "> 我記下來了，謝謝妳。",
     "開發者那邊回了，已經記下來了。",
     "我們的團隊記下來了。",
@@ -117,8 +149,25 @@ def test_her_own_promise_is_noticed(reply: str) -> None:
     "如果你記得大概是哪一天說的，告訴我日期，我可以幫你把它記下來。",
     "如果你記得大概是哪一天，告訴我，我可以幫你記下來。",
     "告訴我日期，我就幫你記下來。",
+    "有想到什麼隨時告訴我，我會記下來。",
+    "你想好了告訴我，我幫你記下來。",
+    "你說一聲，我就幫你記下來。",
+    "需要的話我幫你記下來。",
+    "等你決定，我就記下來。",
     # 沒有答應，或是在問
     "以前你說改喝美式的那件事我沒記下來。",
+    "這是我記下來的內容：你喜歡烏龍茶。",
+    "我昨天記下來了，你喜歡美式。",
+    "我早就記住了，你喜歡烏龍茶。",
+    "我試著記下來，但工具失敗了。",
+    "我把它存入記憶時失敗了。",
+    "我以為我記下來了，但其實沒有。",
+    "我平常會把重要的事存入記憶。",
+    "我建議把步驟記下來。",
+    "我希望你把這句話記在心裡。",
+    "老師要我把它記下來。",
+    "你要我幫你記下來嗎",
+    "這個口訣能幫你記住順序。",
     "我沒辦法幫你把這件事記下來。",
     "我還沒幫你把那件事記下來。",
     "抱歉，我忘了把它記下來。",
@@ -132,13 +181,37 @@ def test_words_that_are_not_her_promise_are_left_alone(reply: str) -> None:
 
 
 def test_saying_a_file_was_saved_is_not_a_memory_promise() -> None:
-    """「存檔了」也可能是檔案：這一輪有工具做成了就不提醒."""
+    """「存檔了」也可能是檔案：這一輪寫了別的東西就不提醒，只查過不算."""
     reply = "報告寫好了，我已經存檔了。"
     used = ToolUsage()
+    record_tool_succeeded(used, "memory_tools", {"action": "query"})
+    record_tool_succeeded(used, "read", {"scope": "personal"})
     assert guard_service.check_memory_hallucination(reply, used) is True
     record_tool_succeeded(used, "write", {"scope": "personal"})
     assert guard_service.check_memory_hallucination(reply, used) is False
     assert guard_service.check_memory_hallucination("我記下來了。", used) is True
+    record_tool_usage(used, "memory_tools", {"action": "save"})  # 試過存記憶、沒成功
+    assert guard_service.check_memory_hallucination(reply, used) is True
+
+
+def test_replacing_an_older_memory_counts_as_saving() -> None:
+    used = ToolUsage()
+    record_tool_succeeded(used, "memory_tools", {"action": "manage_dups"})
+    assert guard_service.check_memory_hallucination("我記下來了。", used) is False
+
+
+@pytest.mark.parametrize("reply", [
+    "你記下來" * 40_000,
+    "x" + "，記下來" * 40_000,
+    " " * 200_000 + "x，記下來",
+    "已經" * 100_000,
+    "「" * 200_000,
+], ids=["words", "clauses", "spaces", "already", "quotes"])
+def test_a_reply_stuck_in_a_loop_does_not_stall_touka(reply: str) -> None:
+    """往前只看固定的長度：字數加倍，時間不會變四倍."""
+    started = perf_counter()
+    guard_service.check_memory_hallucination(reply, set())
+    assert perf_counter() - started < 5
 
 
 @pytest.mark.parametrize(
