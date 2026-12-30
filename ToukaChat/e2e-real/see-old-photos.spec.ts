@@ -4,7 +4,7 @@ import { adminLogin, awakenSoulOf, createChat, createSoul, disableHooks, savedMe
 import { FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY, FAKE_VISION_MODEL_ID, OLD_PHOTO_WORDS } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import { pngUrl } from "./lib/history";
-import { clickChatInList, loginInBrowser, newChatWith, reloadAndSettle, sendMessage, shot } from "./lib/ui";
+import { backToDesktop, clickChatInList, loginInBrowser, newChatWith, reloadAndSettle, sendMessage, shot } from "./lib/ui";
 
 // ADR-0277（2026-12-29 照片修訂）：他在網頁上時，靈魂可以把以前的照片再拿出來看一次；回覆裡留一行，
 // 寫是哪一天、哪段對話，點開就是那張。他不在的時候只有文字。
@@ -77,7 +77,7 @@ async function lookAt(page: Page, info: TestInfo): Promise<void> {
   expect(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("[data-virtuoso-scroller]")]
     .filter((element) => element.scrollWidth > element.clientWidth + 1).length)).toBe(0);
   await shot(page, info, "phone-375", photo(page));
-  await page.setViewportSize({ width: 1280, height: 720 });
+  await backToDesktop(page);
 }
 
 test("靈魂把以前的照片再拿出來看：留一行、點開就是那張，他不在的時候只有文字", async ({ page }, info) => {
