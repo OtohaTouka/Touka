@@ -186,6 +186,7 @@ tests/
 | `unit/test_project_space_runner_security.py` | **profile 與 runner 的最後一道**：專案 profile 只在執行器位置、不給個人空間、掃描不過標成沒授權；組不出來一律拒絕；broker 有降級同意也不退回本機 |
 | `unit/test_project_space_commands_security.py` | **指令從哪裡開始**：終端（前景、背景）與互審驗證指令的 START cwd 是專案根、relay 從 kernel 資料夾啟動；在場一路帶到層級；被拒時互審回 `NO_ISOLATED_ENVIRONMENT`；專案說明多兩句（含被擋時直接拒絕），只讀登記的根、不經工作區檢查 |
 | `unit/test_project_space_binding_security.py` | **登記規則**：一資料夾一專案（三種寫法 × 三種身分）、順序（被拒的不清 HOME）、同時兩個存檔、第一次綁定才清、清不掉不寫入、清除期間資料庫不被鎖、刪除後盡力清（等鎖時已被別人登記就不清）；只差大小寫是另一個資料夾、拿到鎖再查權限、別處的連結迴圈不讓登記出錯；後端每個被拒原因與清不掉 HOME 的永久原因在專案頁都有兩語文案 |
+| `unit/test_project_space_parent_security.py` | **登記在上層的專案碰不到裡面的專案**（ADR-0332 補記）：管理員與一般帳號登記整個工作區、專用空間本身；讀、寫、改、插入、復原、刪、列、找、搜尋、子代理、舊工具名、畫面的檔案清單、`@檔案`、圖片、git 狀態與 diff（含暫存區與 HEAD 記得的檔）、回合變更、規則檔載入與匯入、下載、形象都碰不到，也不會多出東西；說得出原因、略過時寫明；大小寫、`..`、連結、別的掛載點、還沒建立、設在別處與沒設定都對；專用空間以外的檔、專用空間裡自己的檔照舊能用 |
 | `unit/test_core_list_no_follow_security.py` | **列檔案沒有 proxy 時也不跟隨連結**（禁令 20）：「是不是連結」問完才換成連結也不進入；和經 proxy 的列法同樣隱藏、深度與標示；三條路都有項目上限、截斷會說明而且可能沒列完的每一層都標出來、走訪有關掉、不擋別的工作 |
 | `unit/test_git_index_security.py` | **讀 git 的 index**（ADR-0332 PR B）：v2～v4（延伸旗標、v4 前綴壓縮）與真的 git 產生的 index；連結、子模組分開、衝突算一個；split／sparse index、SHA-256（含加了 skipHash 的）、不認得的必要擴充段讀不懂；長度、填充、名稱、檢查碼不對是壞掉；項目數與展開後的名稱總長有上限 |
 | `unit/test_git_index_entries.py` | **index 的每一項**（讀 git，ADR-0341）：stat（含 ctime）、物件編號、stage、intent-to-add／skip-worktree／assume-unchanged；和 `read_index` 同一套檢查，另外拒絕保留的延伸旗標；`read_index` 不變；和真的 git `ls-files -s` 對照 |
@@ -1844,7 +1845,7 @@ python scripts/guard_all.py
 | `e2e-real/task-list.spec.ts` ⭐ | ADR-0343 PR 4 實際驗證：同一輪連續改清單（假模型 `E2E_SEQ_TASK_RUN:step` 逐步扣住），停靠列在最新訊息下面、看得到進行中、回覆結束前打勾、收合展開、右欄按「看完整版」才打開；加、改、拿掉一步，重新整理後還在；兩段對話各一張，做完的到你下一則訊息前還看得到 |
 | `e2e-real/effort.spec.ts` ⭐ | ADR-0363 PR 7 實際驗證：模型不收就沒有選單；選了之後請求帶著它，重新整理後還在，別的對話不受影響 |
 | `src/lib/__tests__/effort.test.ts`、`src/components/chat/__tests__/EffortSelector.test.tsx` | ADR-0363 PR 7：每段對話各記各的、太多時忘掉最舊的；選過的等級這個模型沒有就顯示預設 |
-| `e2e-real/mention-file.spec.ts` ⭐ | ADR-0363 PR 6 實際驗證：輸入 `@` 列得出專案的檔，送出後模型收到內容（接在原文後面），畫面上仍是原文 |
+| `e2e-real/mention-file.spec.ts` ⭐ | ADR-0363 PR 6 實際驗證：輸入 `@` 列得出專案的檔，送出後模型收到內容（接在原文後面），畫面上仍是原文；整個工作區登記成專案時，專用空間裡別的專案不列、提不到，檔案清單說為什麼（ADR-0332 補記） |
 | `e2e-real/upload-file.spec.ts` ⭐ | ADR-0154（2026-12-26 修訂）實際驗證：新對話先夾檔再選靈魂，靈魂照提示的路徑讀得到、看得到原本的中文檔名；同名再傳一個變成 `-2`，兩個檔各自的內容都在；後端不收的檔會說原因、拿掉附件就送得出去；回覆中排隊的一句帶著存不成的檔，字回到輸入框；無痕對話當場說不收 |
 | `src/lib/chat/__tests__/uploadFile.test.ts` | 選好的文件送出時才存：帶對話編號，回來的附件沒有 `File`、檔名是原本的；圖片與以前存過的不重傳；後端不收就丟帶錯誤碼的錯 |
 | `e2e-real/model-switch.spec.ts` ⭐ | 實際驗證：和靈魂聊過的對話換成一般模型，下一則就不帶靈魂的人設；家對話選別的模型只跳說明，照樣能聊 |

@@ -3404,6 +3404,7 @@
       "refresh_project_data": "Refresh project data",
       "file_tree_heading": "Project File Tree (4-level preview)",
       "empty_or_loading_directory": "Empty directory or loading",
+      "other_projects": "Other projects' folders. Not listed here.",
       "participating_agents": "Participating Agents",
       "no_info": "No info",
       "related_sessions": "Related Conversations",
@@ -3943,7 +3944,7 @@
       "unstaged": "Modified",
       "untracked": "New files"
     },
-    "approximate": "This repo has settings Touka does not read (line-ending conversion, include, and so on). The status may differ from git's.",
+    "approximate": "This repo has settings or folders Touka does not read (line-ending conversion, include, other projects' folders, and so on). The status may differ from git's.",
     "untracked_not_listed": "Too many ignore rules; new files are not listed",
     "truncated": "Only the first {{count}} files are listed",
     "push_to_main": "Note: a plain git push in the terminal may push to main or master (this repo's settings, or this branch's upstream is main)",

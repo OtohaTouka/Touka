@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { adminLogin, createChat, createProject, createSoul, savedMessages } from "./lib/api";
+import { adminLogin, createChat, createProject, createSoul, deleteProject, savedMessages } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
 import { SandboxRepo } from "./lib/git";
@@ -45,4 +45,44 @@ test("@檔案：從清單選一個檔，模型收到內容", async ({ page }, in
   // 存檔只有你寫的字、不存檔案內容；後端看得出這則提到檔，不全是你的話
   const [said] = (await savedMessages(admin, "mention-file-chat")).filter((one) => one.role === "user");
   expect(said).toMatchObject({ content: "照這個做 @docs/todo.md " });
+});
+
+test("整個工作區登記成專案：其他專案的檔案不列、提不到，清單說為什麼", async ({ page }, info) => {
+  const admin = await adminLogin();
+  const id = "whole-workspace";
+  const title = "整個工作區的對話";
+  const mine = new SandboxRepo("workspace/workspace-notes");
+  mine.write("next-door-plan.md", "E2E-WORKSPACE-WORDS\n");
+  const nextDoor = new SandboxRepo("workspace/touka-projects/next-door"); // 別的專案的資料夾
+  nextDoor.write("next-door-secret.md", "E2E-OTHER-PROJECT-WORDS\n");
+  await createProject(admin, id, "整個工作區", "workspace");
+  try {
+    await createSoul(admin, "WorkspaceSoul", []);
+    await createChat(admin, { id: "whole-workspace-chat", title, agentId: "WorkspaceSoul", projectId: id, updatedAt: SEED_EPOCH_MS });
+    await loginInBrowser(page);
+    await resetRecorders();
+    await clickChatInList(page, title);
+
+    await composer(page).pressSequentially("看 @next-door");
+    await expect(page.getByText("workspace-notes/next-door-plan.md")).toBeVisible();
+    await expect(page.getByText(/next-door-secret/)).toHaveCount(0);
+    await shot(page, info, "workspace-list");
+    await composer(page).fill("看 @touka-projects/next-door/next-door-secret.md 和 @workspace-notes/next-door-plan.md ");
+    await composer(page).press("Enter");
+    await expect(page.getByText(FAKE_TEXT_REPLY).first()).toBeVisible();
+    const [call] = (await modelCalls()).filter((one) => !one.reviewer);
+    expect(call.lastText).toContain("E2E-WORKSPACE-WORDS");
+    expect(call.allText).not.toContain("E2E-OTHER-PROJECT-WORDS");
+
+    await page.getByRole("button", { name: "工具面板" }).click();
+    await page.getByRole("button", { name: "PROJECT" }).click();
+    const note = page.getByText("裡面是其他專案的資料夾，這裡不列");
+    await note.scrollIntoViewIfNeeded();
+    await expect(note).toHaveCount(1);
+    await page.getByRole("button", { name: "touka-projects", exact: true }).click(); // 展開也是空的
+    await expect(page.getByRole("button", { name: "next-door", exact: true })).toHaveCount(0);
+    await shot(page, info, "workspace-tree");
+  } finally {
+    await deleteProject(admin, id);
+  }
 });

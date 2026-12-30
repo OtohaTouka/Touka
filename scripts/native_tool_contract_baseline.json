@@ -2336,7 +2336,8 @@
         "parameters": [
           "root",
           "skipped",
-          "resource_proxy"
+          "resource_proxy",
+          "report"
         ],
         "kwargs": null,
         "reads": [],
@@ -2591,6 +2592,15 @@
       "_SearchArea.files": {
         "parameters": [
           "self"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_SearchArea.noted": {
+        "parameters": [
+          "self",
+          "result"
         ],
         "kwargs": null,
         "reads": [],
