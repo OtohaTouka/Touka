@@ -850,6 +850,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 專案指令的 profile 與 runner 的最後一道 | `services/isolation/profiles.build_project_command_profile`（只有執行器位置）；`runners.ProfileSource.dedicated` |
 | 執行器端的專案根與 kind | `services/isolation/executor_server.checked_project_root`；`executor_session.KIND_LAYOUT["project"]`、`PROJECT_KIND` |
 | 登記規則與順序、清 HOME | `services/isolation/project_binding`（`binding_lock`、`prepare_binding`、`forget_bindings`、`clear_owned_projects`）；清除經 `home_wipe.wipe_project_home` |
+| 資料夾上一位主人是誰、誰能再登記（2026-12-30） | 表 `ui_sessions.db` 的 `project_folder_owners`，讀寫只在 `utils/folder_owners_db.py`；會放開專案資料夾的寫入（存專案、刪專案、`clear_projects_owned_by`）在同一個交易裡叫 `note`；誰能登記是 `project_binding._kept_from` |
 | 底線的掛載證明 | `utils/hard_floor.mounts_separate` 的 `project_space` 參數（呼叫端 `_project_space()`） |
 | 列樹的排版與預設隱藏 | ToukaMemory `utils/no_follow.render_tree`、`LIST_HIDDEN`、`tree_lines`；專案檔案清單頁、技能附檔清單經 `ResourceManager.tree_entries`（`max_entries` 限走訪與每個資料夾讀幾個名稱，`report` 回報列不完整） |
 | 專案頁的原因說明 | `ToukaChat/src/lib/project_save_wording.ts`（`projectSaveFailureText`） |
