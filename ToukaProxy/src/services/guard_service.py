@@ -7,6 +7,7 @@ import logging
 import re
 from typing import Any
 
+from src.utils.memory_promise import says_it_will_remember
 from src.utils.tool_record_marks import contains_record_marker
 from src.utils.tool_usage import executed_tools, succeeded_tools
 
@@ -42,10 +43,6 @@ class GuardService:
         # 防止單純提到工具名與無關勾選符號觸發誤判
         # 支援格式：> search, search ✅, (開始調用工具): search, > 正在執行工具：search
         self.log_features_pattern = r"(?:> ?{tool_name}|{tool_name} ?[✅✓]|[✅✓] ?{tool_name}|\(開始調用工具\)\:? ?{tool_name}|> ?正在執行工具[\:：]? ?`?{tool_name}`?)"
-        # 記憶承諾相關關鍵字
-        self.memory_promise_pattern = (
-            r"(記下來|存入記憶|記在心裡|紀錄下來|幫你記住|已經存檔)"
-        )
         # 誠實度偵測關鍵字 (偵測：提到「外部」過去或檔案但沒用工具)
         # 排除掉單純的「記得」、「上次」、「妳說過」，因為這些可能指當前對話
         self.honesty_trigger_pattern = r"(過去的記憶系統|大腦記憶庫|遠端檔案內容|系統文件資料|儲存硬碟裡|過去的完整紀錄)"
@@ -119,17 +116,17 @@ class GuardService:
     def check_memory_hallucination(
         self, response_text: str, actually_used_tools: set[str]
     ) -> bool:
-        """檢查是否口頭承諾記錄記憶，但這一輪 memory_tools(action=save) 沒有成功。
+        """檢查是否自己答應要記住，但這一輪 memory_tools(action=save) 沒有成功。
 
         C2：舊判定閘在已退役的工具名 ``save_memory``（記憶大一統後僅存為
         ToukaMemory 內部函式、永不出現在 actually_used_tools）＝抑制分支死碼、
         誤報恆真；改讀執行器產生的限定名 SSOT。T3：只看「存成功」，被擋下或失敗的
         save 不算存了。
         """
-        if MEMORY_SAVE_SIGNAL in succeeded_tools(actually_used_tools):
+        done = succeeded_tools(actually_used_tools)
+        if MEMORY_SAVE_SIGNAL in done:
             return False
-
-        return bool(re.search(self.memory_promise_pattern, response_text))
+        return says_it_will_remember(response_text, did_something=bool(done))
 
     def check_fact_without_tools(
         self, response_text: str, actually_used_tools: set[str]

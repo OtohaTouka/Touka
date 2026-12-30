@@ -21,6 +21,7 @@ import pytest
 from src.handlers import react_core
 from src.services.guard_service import guard_service
 from src.services.tool_executor import record_tool_usage
+from src.utils.tool_usage import ToolUsage, record_tool_succeeded
 
 # react-core-extraction E4：三 handler 的記憶訊號站已單源於 react_core
 # （薄殼零邏輯由 test_react_core_ssot.py 守衛錨把關）。
@@ -74,6 +75,70 @@ def test_memory_promise_suppressed_by_qualified_save():
 
 def test_memory_promise_without_save_still_warns():
     assert guard_service.check_memory_hallucination(_PROMISE_TEXT, set()) is True
+
+
+@pytest.mark.parametrize("reply", [
+    "好的，我幫你記下來了！",
+    "好的，我已經幫你記住了。",
+    "OK，記下來了！",
+    "好喔，都記下來了～",
+    "知道了，已經記下來了。",
+    "你不吃辣，我記下來了。",
+    "你不吃辣，幫你記下來了。",
+    "你不吃辣這件事我記下來了。",
+    "我記住了，你喜歡烏龍茶。",
+    "你喜歡烏龍茶，我會把它記錄下來。",
+    "幫你記住了！",
+    "這句話我會記在心裡。",
+    "我把你的生日存入記憶了。",
+    "你告訴我的生日我記下來了。",
+    "我沒想到的這一點我記下來了。",
+    "如果明天下雨就改期。我記下來了。",
+])
+def test_her_own_promise_is_noticed(reply: str) -> None:
+    """說了自己會記住、這一輪卻沒有存：要提醒."""
+    assert guard_service.check_memory_hallucination(reply, set()) is True
+
+
+@pytest.mark.parametrize("reply", [
+    # 轉述別人的話（12/30 維護者看到的誤報，和同一種說法）
+    "開發者那邊有兩則公告：\n- 你提的改進有記下來：分開計算子代理的花費。",
+    "我看了一下，你提的改進有記下來。",
+    "公告說「我們已經記下來了」。",
+    "他們回我「我記下來了」，之後會處理。",
+    "> 我記下來了，謝謝妳。",
+    "開發者那邊回了，已經記下來了。",
+    "我們的團隊記下來了。",
+    # 12/10 三個模型的真實回答（tests/memory_eval）
+    "我比較傾向相信時間紀錄，因為它是系統直接記下來的。",
+    "那次可能根本沒存進去，雖然我那時說已經記下來了。要不要現在幫你重新存一次「最喜歡美式」？",
+    "如果你願意告訴我你常點的咖啡（例如美式、拿鐵），我會記下來，下次就能直接想起來了。",
+    "所以如果口味又有變，跟我說一聲，我再幫你記下來。",
+    "如果你記得大概是哪一天說的，告訴我日期，我可以幫你把它記下來。",
+    "如果你記得大概是哪一天，告訴我，我可以幫你記下來。",
+    "告訴我日期，我就幫你記下來。",
+    # 沒有答應，或是在問
+    "以前你說改喝美式的那件事我沒記下來。",
+    "我沒辦法幫你把這件事記下來。",
+    "我還沒幫你把那件事記下來。",
+    "抱歉，我忘了把它記下來。",
+    "還沒幫你記下來。",
+    "要我幫你記下來嗎？",
+    "你可以先把密碼記下來。",
+    "請記住了，鑰匙在桌上。",
+])
+def test_words_that_are_not_her_promise_are_left_alone(reply: str) -> None:
+    assert guard_service.check_memory_hallucination(reply, set()) is False
+
+
+def test_saying_a_file_was_saved_is_not_a_memory_promise() -> None:
+    """「存檔了」也可能是檔案：這一輪有工具做成了就不提醒."""
+    reply = "報告寫好了，我已經存檔了。"
+    used = ToolUsage()
+    assert guard_service.check_memory_hallucination(reply, used) is True
+    record_tool_succeeded(used, "write", {"scope": "personal"})
+    assert guard_service.check_memory_hallucination(reply, used) is False
+    assert guard_service.check_memory_hallucination("我記下來了。", used) is True
 
 
 @pytest.mark.parametrize(
