@@ -52,6 +52,8 @@ BACKEND_SOURCES: Final = ("ToukaProxy/src", "ToukaMemory/src", "ToukaDispatch")
 HEARTBEAT_SOURCES: Final = "ToukaHeartbeat/"
 HEARTBEAT_MOUNTED: Final = "ToukaHeartbeat/awaken.py"
 LOCKED: Final = "uv.lock"
+# 只改這兩個，後端的映像也要重建
+BACKEND_IMAGE: Final = (LOCKED, "ToukaProxy/Dockerfile")
 WEB_SOURCES: Final = (
     "ToukaChat",
     ":(exclude)ToukaChat/e2e",
@@ -130,10 +132,16 @@ class Check:
     def _git(self, *words: str) -> str:
         return _output(["git", "-C", str(self.repo), *words])
 
+    def _content(self, name: str) -> str:
+        """容器用的映像的內容代號。不用 ``Image``：內容沒變，重建後那個編號也會變."""
+        try:
+            return self.containers[name]["ImageManifestDescriptor"]["digest"]
+        except KeyError:
+            raise Wrong(f"這個 Docker 看不出 {name} 用的是哪個映像") from None
+
     def version(self) -> str:
-        """同一版的代號：後端與網頁的映像都一樣才算同一版。"""
-        images = (self.containers[name]["Image"] for name in (PROXY, CHAT_CONTAINER))
-        return "-".join(image.split(":")[-1][:12] for image in images)
+        """同一版的代號：後端與網頁的內容都一樣就是同一版。"""
+        return "-".join(self._content(n).split(":")[-1][:12] for n in (PROXY, CHAT_CONTAINER))
 
     def running(self) -> str:
         """四個容器都在跑、健康、沒有自己重啟過。"""
@@ -150,7 +158,7 @@ class Check:
                 raise Wrong(
                     f"{name}：{state['Status']}、{health}、重啟過 {item['RestartCount']} 次"
                 )
-        if self.containers[PROXY]["Image"] != self.containers[EXECUTOR]["Image"]:
+        if self._content(PROXY) != self._content(EXECUTOR):
             raise Wrong("後端和執行程式的容器不是同一個映像")
         return "四個容器都在跑，沒有重啟過"
 
@@ -176,14 +184,20 @@ class Check:
         """容器用的就是最後建好的映像，而且是在這些檔改過之後建的.
 
         看貼名字的時間，不看 ``Created``：內容沒變、整份用快取時，``Created`` 還是舊的。
-        比每一層的內容，不比編號：內容一樣，重建後編號也會變，Docker 不會因此換掉容器。
+        只查現在的名字：重建後舊的那個可能已經查不到。
         """
-        item = self.containers[container]
-        both = ["docker", "image", "inspect", item["Config"]["Image"], item["Image"]]
-        built, used = json.loads(_output(both))
-        if built["RootFS"]["Layers"] != used["RootFS"]["Layers"]:
-            raise Wrong(f"{container} 的新映像建好了，但容器還是舊的")
-        told = f"{container} 要重新建置（剛退回舊版的話，把映像的名字再貼一次）"
+        used = self._content(container)
+        place = self.containers[container]["ImageManifestDescriptor"]["platform"]
+        platform = f"{place['os']}/{place['architecture']}"
+        name = self.containers[container]["Config"]["Image"]
+        look = ["docker", "image", "inspect", "--platform", platform, name]
+        built = json.loads(_output(look))[0]
+        if built["Id"] != used:
+            raise Wrong(
+                f"{container} 的新映像建好了，但容器還是舊的；"
+                f"docker compose up -d --force-recreate {container} 可以換上"
+            )
+        told = f"{container} 要重新建置（剛退回舊版的話，替映像多貼一個新名字就好）"
         self._nothing_changed_since(built["Metadata"]["LastTagTime"], files, told)
 
     def code(self) -> str:
@@ -199,7 +213,7 @@ class Check:
         beat_code = [name for name in beat if name.endswith(".py")]
         self._same_inside(EXECUTOR, backend_code)
         self._same_inside(HEARTBEAT, beat_code, HEARTBEAT_SOURCES)
-        self._image_is_newer(PROXY, [*backend, LOCKED])
+        self._image_is_newer(PROXY, [*backend, *BACKEND_IMAGE])
         self._image_is_newer(HEARTBEAT, [*beat, LOCKED])
         self._image_is_newer(CHAT_CONTAINER, self._tracked(*WEB_SOURCES))
         # 這兩個容器直接用資料夾裡的檔：改過以後要重新啟動才會用到

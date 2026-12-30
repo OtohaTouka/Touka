@@ -29,7 +29,7 @@ cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
 
 FILES = ("ToukaProxy/src/main.py", "ToukaHeartbeat/models.py", "ToukaChat/src/page.tsx")
-OTHERS = ("uv.lock", "ToukaHeartbeat/awaken.py")
+OTHERS = ("uv.lock", "ToukaProxy/Dockerfile", "ToukaHeartbeat/awaken.py")
 SOURCE = b"print('touka')\r\n"
 CHECKED_OUT = datetime(2026, 12, 30, 8, 39, 57, tzinfo=UTC)
 STARTED = "2026-12-30T08:40:48.68767077Z"
@@ -49,7 +49,12 @@ def _container(
         "Name": f"/{name}",
         "State": state,
         "RestartCount": 0,
-        "Image": image,
+        # 每次重建都會變，拿它來比會一直說不對
+        "Image": f"sha256:index-of-{name}",
+        "ImageManifestDescriptor": {
+            "digest": image,
+            "platform": {"os": "linux", "architecture": "amd64"},
+        },
         "Config": {"Image": f"{name}:local"},
     }
 
@@ -72,7 +77,7 @@ class World:
         self.mismatch: dict[str, str] = {}
         self.checked: dict[str, str] = {}
         self.built: dict[str, str] = {}
-        self.layers = {"touka-chat": ["web"], "touka-proxy": ["backend"]}
+        self.newest: dict[str, str] = {}
         self.pages = {
             (8000, "/health"): (200, HEALTHY),
             (3001, "/login"): (200, "<html>"),
@@ -89,18 +94,16 @@ class World:
         if command[:2] == ["docker", "inspect"]:
             out = json.dumps(self.containers)
         elif command[:3] == ["docker", "image", "inspect"]:
-            name, used = command[3].removesuffix(":local"), command[4]
-            assert used == next(c["Image"] for c in self.containers if c["Name"] == f"/{name}")
-            # 內容沒變也重建過：編號不同、``Created`` 是舊的，都不能拿來比
-            old = {"Id": used, "Created": "2026-12-01T00:00:00Z", "Metadata": {}}
-            new = {"Id": "sha256:rebuilt", "Metadata": {"LastTagTime": self.built.get(name, BUILT)}}
-            layers = {"touka-chat": ["web"], "touka-proxy": ["backend"]}.get(name, ["beat"])
-            out = json.dumps(
-                [
-                    {**old, **new, "RootFS": {"Layers": self.layers.get(name, ["beat"])}},
-                    {**old, "RootFS": {"Layers": layers}},
-                ]
-            )
+            assert command[3:5] == ["--platform", "linux/amd64"]
+            assert len(command) == 6  # 只查名字：重建後用舊的編號會查不到
+            name = command[5].removesuffix(":local")
+            used = next(c for c in self.containers if c["Name"] == f"/{name}")
+            image = {
+                "Id": self.newest.get(name, used["ImageManifestDescriptor"]["digest"]),
+                "Created": "2026-12-01T00:00:00Z",  # 整份用快取時是舊的，不能拿來比
+                "Metadata": {"LastTagTime": self.built.get(name, BUILT)},
+            }
+            out = json.dumps([image])
         elif command[:2] == ["docker", "logs"]:
             out, code = self.logs.get(command[-1], ""), self.logs_exit
         elif command[:2] == ["docker", "exec"]:
@@ -178,8 +181,12 @@ def test_the_paid_part_runs_only_once_for_the_same_version(world: World) -> None
     assert _paid(world) == cli.EXIT_OK
     assert _paid(world) == cli.EXIT_PROBLEM
     assert world.browser_runs() == 1
-    for backend in world.containers[:2]:  # 又更新了一版
-        backend["Image"] = "sha256:" + "d" * 64
+    for container in world.containers:  # 重建過但內容沒變：還是同一版
+        container["Image"] = "sha256:rebuilt"
+    assert _paid(world) == cli.EXIT_PROBLEM
+    assert world.browser_runs() == 1
+    for backend in (0, 1):  # 又更新了一版
+        _use(world, backend, "d")
     assert _paid(world) == cli.EXIT_OK
     assert world.browser_runs() == 2
 
@@ -254,12 +261,18 @@ def _set_page(world: World, port: int, path: str, answer: object) -> None:
     world.pages[port, path] = (200, answer if isinstance(answer, str) else json.dumps(answer))
 
 
+def _use(world: World, which: int, mark: str) -> None:
+    """這個容器換成另一個內容的映像。"""
+    world.containers[which]["ImageManifestDescriptor"]["digest"] = "sha256:" + mark * 64
+
+
 BREAKS: dict[str, Callable[[World], object]] = {
     "stopped": lambda w: w.containers[0]["State"].update(Status="exited"),
     "unhealthy": lambda w: w.containers[0]["State"]["Health"].update(Status="unhealthy"),
     "starting": lambda w: w.containers[0]["State"]["Health"].update(Status="starting"),
     "restarted": lambda w: w.containers[0].update(RestartCount=2),
-    "another image": lambda w: w.containers[1].update(Image="sha256:" + "e" * 64),
+    "another image": lambda w: _use(w, 1, "e"),
+    "unknown image": lambda w: w.containers[3].pop("ImageManifestDescriptor"),
     "missing": lambda w: w.containers.pop(),
     # 後端直接用資料夾裡的檔：比內容永遠一樣，要看它是不是在那之後才啟動
     "backend not restarted": lambda w: w.containers[0]["State"].update(
@@ -273,8 +286,9 @@ BREAKS: dict[str, Callable[[World], object]] = {
     "heartbeat not rebuilt": lambda w: w.built.update({"touka-heartbeat": "2026-12-30T08:39:00Z"}),
     # 只有依賴更新：程式碼一樣，但映像裡是舊套件
     "packages changed": lambda w: os.utime(w.repo / "uv.lock"),
+    "base image changed": lambda w: os.utime(w.repo / "ToukaProxy/Dockerfile"),
     "heartbeat not restarted": lambda w: os.utime(w.repo / "ToukaHeartbeat/awaken.py"),
-    "built but not switched": lambda w: w.layers.update({"touka-chat": ["new web"]}),
+    "built but not switched": lambda w: w.newest.update({"touka-chat": "sha256:" + "f" * 64}),
     "dirty": lambda w: setattr(w, "dirty", " M ToukaProxy/src/main.py\n"),
     "health": lambda w: _set_page(
         w, 8000, "/health", {"status": "healthy", "permission_config_degraded": True}
