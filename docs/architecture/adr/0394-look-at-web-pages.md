@@ -44,7 +44,7 @@
    | 要求的值不是布林（例如 `None`、`0`） | 拒絕，不會當成「沒有要求」 |
    | 沒有隔離（含原生 Windows），人按過「未隔離」也一樣 | 拒絕 |
 
-6. **只有 Touka 自己的程式能要求，而且只能收緊**。`prepare_command(..., no_network=True)` → `ExecRequest.no_network` → spec 的 `no_network` → 啟動器。不接任何模型給的參數，沒有工具的參數表有它。沒帶時 spec 沒有這個鍵，一般指令和以前一模一樣。這一段合併時，產品裡還沒有人要求它。
+6. **只有 Touka 自己的程式能要求，而且只能收緊**。`prepare_command(..., no_network=True)` → `ExecRequest.no_network` → spec 的 `no_network` → 啟動器。不接任何模型給的參數，沒有工具的參數表有它。沒帶時 spec 沒有這個鍵，一般指令和以前一模一樣。這一段合併時，產品裡還沒有人要求它。規則寫在禁令 66 ⑫（`docs/rules/isolation.md`）。
    - 放在 `ExecRequest`，不放在 `SandboxProfile`：人核准「未隔離」時 profile 會整份換掉，放在那裡的要求會不見。
    - 名稱不用 `offline`：本機小幫手已經有別的意思。
    - **MCP 伺服器、演化、清理隔離家目錄都不支援**，也不會帶到。
