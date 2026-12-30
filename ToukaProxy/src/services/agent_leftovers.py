@@ -33,6 +33,7 @@ from src.config import HEARTBEAT_EXTERNAL_URL, HEARTBEAT_TOKEN
 from src.core.exceptions import ErrorCode, ToukaException
 from src.services import mission_boards
 from src.services.bot_service import BotsDisabled, bot_service
+from src.services.environment_record import get_environment_record
 from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
 from src.services.local_folder_souls import get_local_folder_souls
 from src.services.permission_service import permission_service
@@ -142,7 +143,8 @@ def _clear_old_files(identity: AgentIdentity) -> None:
 
 async def _release_sessions(identity: AgentIdentity) -> None:
     """解除綁著這個名字的舊對話、刪它自己的頻道；失敗往外丟 ``SESSION_SAVE_FAILED``."""
-    released = await session_service.release_agent_sessions(identity)
+    async with get_environment_record().set_aside():  # ADR-0397
+        released = await session_service.release_agent_sessions(identity)
     if released.channels or released.sessions:
         logger.info(
             "🧹 Released %d old conversation(s) and removed %d channel(s) of %s",

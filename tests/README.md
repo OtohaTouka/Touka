@@ -480,6 +480,8 @@ tests/
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
 | `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料、每個可以跑程式的都寫能不能上網（ADR-0383 決定 11） |
+| `unit/test_environment_changes_db.py` | ADR-0397：設定變動的兩張表：只收固定的值與完整的指紋、號碼不重用、太舊與太多的刪掉、缺欄位時換新的、刪對話與忘掉靈魂或帳號、有這兩張表的備份舊版也能還原 |
+| `unit/test_environment_record.py` | ADR-0397：什麼算變了：第一次看到、重開、名單不完整、沒連上、租約的五種狀態、換配對；誰改的、什麼時候、要告訴誰；兩個同時比只有一筆；寫不進去下次補 |
 | `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
@@ -519,6 +521,7 @@ tests/
 | `integration/test_local_workspace_router_security.py` | ADR-0384：送一整份工作區設定的端點：只有配對的人本人、要當下驗證、每一格都要說、太舊的小幫手收不到、不認得的回報是不確定 |
 | `integration/test_local_workspace_progress_security.py` | ADR-0384：新增、放寬工作區：什麼時候才算做好、結論只定一次、一次一件、勾的靈魂什麼時候才算數、等的時候變了就不存 |
 | `integration/test_local_folder_souls_router.py` | ADR-0376：給與拿掉靈魂的端點：只有配對的人本人、給要本人驗證、拿掉時停程式、刪除靈魂一起拿掉 |
+| `integration/test_environment_record_endpoints.py` | ADR-0397：從端點走完整條路：在 Touka 縮小、給與收回、結束租約、換配對，和小幫手的回報；記不下來時照常成功；重置、刪靈魂、刪帳號、還原之後；哪些檔案碰得到這兩張表 |
 | `integration/test_local_run_confirm_security.py` | ADR-0353 PR 6a：確認的端點：小幫手自己的程式核對得過回覆的章、舊的搬移刪除照舊、號碼不齊拒絕 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束；連線日誌不含秘密與帳號名稱 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |

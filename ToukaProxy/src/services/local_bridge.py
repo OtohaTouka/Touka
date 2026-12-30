@@ -17,7 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 from src.models.local_bridge import (
     INSTANCE_PATTERN,
@@ -33,6 +33,7 @@ from src.models.local_bridge import (
     LocalFolderSeen,
     LocalJob,
     LocalJobResult,
+    LocalLeaseSeen,
     LocalLeaseStatus,
     LocalOpenResult,
     LocalPollResponse,
@@ -42,6 +43,7 @@ from src.models.local_bridge import (
     LocalRunList,
     LocalRunView,
     LocalWorkspaceResult,
+    helper_reports_runs,
     helper_sets_workspaces,
 )
 from src.services.local_bridge_log import HelperConnectionLog
@@ -56,7 +58,7 @@ from src.utils.local_bridge_signing import (
     sign_workspace,
     text_fingerprint,
 )
-from src.utils.time_utils import get_monotonic_ms
+from src.utils.time_utils import get_current_epoch_ms, get_monotonic_ms
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
@@ -91,6 +93,8 @@ EXECUTION_WAIT_SECONDS: Final = 330.0
 POLL_HOLD_SECONDS: Final = 5.0
 ONLINE_WINDOW_SECONDS: Final = 20.0
 CHECK_INTERVAL_SECONDS: Final = 1.0
+# 這麼久沒來輪詢才說「小幫手沒連上」（ADR-0397）；比上線的判斷寬，偶爾慢一點不算
+AWAY_SECONDS: Final = 120.0
 # 開放名單（ADR-0330）：小幫手名單沒變也每 30 秒送一次，超過這麼久沒有新的就當作沒有
 FOLDER_REPORT_MAX_AGE_SECONDS: Final = 75.0
 # 記下被拒絕的輪詢帶的版本號，只收這個範圍
@@ -159,6 +163,8 @@ _REVOKE_HELPER_CODES: Final = frozenset(
         "stopped_not_saved",
     }
 )
+# 沒有說成功，但可能已經改了
+REVOKE_UNSURE: Final = (CODE_RESULT_UNKNOWN, CODE_BAD_RESULT, "io_error", "stopped_not_saved")
 _REVOKE_STAMP_FIELDS: Final = frozenset({"name", "instance", "revision"})
 _INSTANCE: Final = re.compile(INSTANCE_PATTERN)
 # 小幫手回的代碼與名稱會顯示在設定頁：代碼只收小寫英數與底線，名稱不收控制字元與改變顯示方向的字元
@@ -303,6 +309,17 @@ class _RunReport:
     received_at: float
 
 
+class HelperNow(NamedTuple):
+    """小幫手現在的樣子，記設定變動用（ADR-0397）；能不能做什麼都不看它。``None`` 是還不知道。"""
+
+    online: bool | None = None
+    version: str | None = None
+    since_ms: int | None = None  # 這次連上的時間；沒連上時是最後一次來的時間
+    gone_ms: int | None = None  # 這次連上之前，最後一次來的時間
+    lease: LocalLeaseSeen | None = None
+    lease_ends_ms: int | None = None  # 最後一個租約到期的時間
+
+
 class LocalBridge:
     """一次只服務一個小幫手；後來的輪詢取代先前的。"""
 
@@ -326,14 +343,23 @@ class LocalBridge:
         self._report: _FolderReport | None = None
         self._network: _NetworkReport | None = None
         self._mismatch: tuple[float, int] | None = None
-        # 租約與程式現在怎麼樣（ADR-0353 PR 7a），只拿來顯示
+        # 租約與程式現在怎麼樣（ADR-0353 PR 7a），只拿來顯示與告訴靈魂什麼時候變
         self._run_report: _RunReport | None = None
         # 小幫手回報的租約（編號, 用 Touka 時鐘算的到期時間）與「要結束哪個」，只在記憶體。
         # 只供參考：真正決定能不能跑的是小幫手；有權杖的人也能假造回報。
         self._lease: tuple[str, float] | None = None
         # 配對的人要結束的租約（編號、它自己到期的時間）
         self._end_lease: tuple[str, float] | None = None
+        self._forget_contact()
         self.log = HelperConnectionLog(clock)
+
+    def _forget_contact(self) -> None:
+        """``helper_now`` 要的：從什麼時候開始等它來、連上沒有、最後說的租約。時間是 epoch。"""
+        self._watched_from = self._clock()
+        self._last_poll_ms: int | None = None
+        self._connected: tuple[int, int | None] | None = None
+        self._lease_seen: LocalLeaseSeen | None = None
+        self._lease_ends_ms: int | None = None
 
     def _seen_recently(self) -> bool:
         return (
@@ -453,13 +479,35 @@ class LocalBridge:
         剛重開的小幫手也不回報。
         """
         self.log.lease(None if self._lease is None else self._lease[0], lease, refused)
+        if self._connected is None or self._away():  # （又）連上了：斷線前說的租約不算，等它再說
+            self._connected = (get_current_epoch_ms(), self._last_poll_ms)
+            self._lease_seen = None
         if lease is None:
             self._lease = None
+            if not helper_reports_runs(self._helper_version):  # 太舊的不說是暫停還是結束
+                self._lease_seen = None
         else:
             self._lease = (lease.id, self._clock() + lease.remaining_seconds)
+            told = lease.model_dump() | {"state": "active", "paused": [], "last_end": None}
+            self._lease_seen = LocalLeaseSeen.model_validate(told)
+            self._lease_ends_ms = get_current_epoch_ms() + lease.remaining_seconds * 1000
         reported = lease or refused
         if reported is not None and self._end_lease and reported.id != self._end_lease[0]:
             self._end_lease = None
+
+    def _away(self) -> bool:
+        """太久沒來輪詢；從沒來過的，從開始等它算起。"""
+        since = self._watched_from if self._last_poll is None else self._last_poll
+        return self._clock() - since > AWAY_SECONDS
+
+    def helper_now(self) -> HelperNow:
+        """現在的樣子。剛啟動、剛換配對、還沒來過的不算沒連上。"""
+        if self._away():
+            return HelperNow(online=False, since_ms=self._last_poll_ms)
+        if self._connected is None:
+            return HelperNow()
+        told = (self._lease_seen, self._lease_ends_ms)
+        return HelperNow(True, self._helper_version, *self._connected, *told)
 
     def _end_lease_reply(self) -> LocalEndLease | None:
         end = self._end_lease
@@ -551,6 +599,9 @@ class LocalBridge:
         if generation != self._generation or _is_older(report, current.told if current else None):
             return
         self._run_report = _RunReport(report, self._clock())
+        if report.lease.state != "active":
+            # 還開著的照 poll 說的：帳號一時讀不到時 poll 不算數，但不是結束
+            self._lease_seen = report.lease
 
     def _fresh_run_report(self) -> _RunReport | None:
         """這個配對的、沒有過時的回報。"""
@@ -660,6 +711,7 @@ class LocalBridge:
         self._mismatch = None
         self._lease = None
         self._end_lease = None
+        self._forget_contact()
         self.log.reset()
         for job in self._jobs.values():
             job.result = _failure(CODE_RESULT_UNKNOWN if job.may_have_run else CODE_PAIRING_CHANGED)
@@ -740,7 +792,7 @@ class LocalBridge:
                 return LocalPollResponse()
             before = self._helper_version
             self.log.polled(self._seen_recently(), self._last_poll, before, helper_version)
-            self._last_poll = self._clock()
+            self._last_poll, self._last_poll_ms = self._clock(), get_current_epoch_ms()
             self._helper_version = helper_version
             job = self._next_job()
             cancelled = self._drain_cancelled()

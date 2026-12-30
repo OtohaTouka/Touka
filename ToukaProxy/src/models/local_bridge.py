@@ -62,7 +62,7 @@ _WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
 _LOOKING_HELPER_VERSION: Final = (0, 19, 0)
 # 每個資料夾能不能上網各自分開的第一版（ADR-0383）
 _NETWORK_HELPER_VERSION: Final = (0, 19, 0)
-_HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
+HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
 # 和小幫手的 _path_ok 一樣：它不收的，這裡先擋，不然畫面會說成章不對
@@ -123,12 +123,12 @@ def helper_shows_program_folders(version: str | None) -> bool:
 
 def helper_is_always_online(version: str | None) -> bool:
     """這一版還沒有「能不能上網」的設定，裡面的程式一律可以；離線、看不懂的版本不算."""
-    known = version is not None and _HELPER_VERSION.fullmatch(version) is not None
+    known = version is not None and HELPER_VERSION.fullmatch(version) is not None
     return known and not _at_least(version, _NETWORK_HELPER_VERSION)
 
 
 def _at_least(version: str, wanted: tuple[int, ...]) -> bool:
-    found = _HELPER_VERSION.fullmatch(version)
+    found = HELPER_VERSION.fullmatch(version)
     return found is not None and tuple(map(int, found.groups())) >= wanted
 
 
@@ -474,7 +474,10 @@ class LocalRunEnded(_RunRow):
 
 
 class LocalRunReport(_Strict):
-    """小幫手回報的租約與程式（ADR-0353 PR 7a）。沒有蓋章，只拿來顯示：能不能跑只看 poll 的租約。"""
+    """小幫手回報的租約與程式（ADR-0353 PR 7a）。
+
+    沒有蓋章，只拿來顯示與告訴靈魂什麼時候變；能不能跑只看 poll 的租約。
+    """
 
     protocol: int
     instance: str = Field(pattern=INSTANCE_PATTERN)

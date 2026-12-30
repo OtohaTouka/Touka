@@ -36,9 +36,10 @@ from src.services.project_workspaces import names_of
 from src.services.resource_manager import resource_manager
 from src.services.tool_errors import is_tool_error
 from src.tools.builtin.memory import memory_tools
-from src.utils.async_db import SessionPersistenceError, session_service
+from src.utils.async_db import SessionPersistenceError, guarded_db, session_service
 from src.utils.avatar_sources_db import list_person_sources
 from src.utils.continuity_events_db import list_agent_events
+from src.utils.environment_changes_db import of_person
 from src.utils.soul_prelude_db import list_agent_segments
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
 
@@ -67,6 +68,7 @@ EXPORT_EXCLUDED: tuple[str, ...] = (
     "subagent_outputs (full sub-agent output in system temp, kept up to 7 days; ADR-0359)",
     "subagent_runs (sub-agent step records in system temp, unreadable after 7 days; ADR-0359)",
     "turn_records (full tool results, thinking, sub-agent reports and @files per reply; ADR-0382)",
+    "environment_seen (how the computer settings looked last time, only to compare; ADR-0397)",
     "project_folder_owners (who last had a project folder, kept to refuse others; ADR-0332)",
     "legacy_conversations (old messages trimmed, split off or imported into the archive; ADR-0264)",
 )
@@ -192,6 +194,16 @@ async def _fetch_review_grants(user_id: str) -> list[dict[str, Any]] | None:
         return None
 
 
+async def _fetch_setting_changes(user_id: str) -> list[dict[str, Any]] | None:
+    """他電腦的設定什麼時候變了（ADR-0397）；讀不到（含還原還沒收尾）回 None."""
+    try:
+        async with guarded_db() as db:
+            return await of_person(db, user_id)
+    except Exception:
+        logger.warning("GDPR export: setting changes unavailable for %s", user_id)
+        return None
+
+
 _DRIVE_LABEL = "files"
 
 
@@ -298,6 +310,7 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - projects.json       你擁有的專案設定\n"
         "  - avatar_sources.json  你給靈魂選的形象來源專案（含不是你擁有的靈魂）\n"
         "  - review_grants.json  審查員從你說過的話記下的授權\n"
+        "  - setting_changes.json  你電腦的設定什麼時候變了（資料夾名稱、時間）\n"
         "  - agents/<id>/facts.json   該 agent 的事實記憶\n"
         "  - agents/<id>/activity_timeline.json  該 agent 的活動時間軸（只有時間與識別碼）\n"
         "  - agents/<id>/soul_prelude.json  該 agent 的前情（對話的摘要與來源註記）\n"
@@ -377,6 +390,10 @@ async def _collect(
     review_grants = await _fetch_review_grants(user.id)
     _add_json(text_entries, state, "review_grants", review_grants)
 
+    # 4d) 設定變動（ADR-0397）：他自己的電腦
+    setting_changes = await _fetch_setting_changes(user.id)
+    _add_json(text_entries, state, "setting_changes", setting_changes)
+
     # 5) 每個自有 agent：事實記憶 + 個人硬碟檔案
     facts_count = events_count = prelude_count = home_count = 0
     for agent_id in owned:
@@ -448,6 +465,7 @@ async def _collect(
             "home_handover_records": home_count,
             "avatar_sources": len(avatar_sources or []),
             "review_grants": len(review_grants or []),
+            "setting_changes": len(setting_changes or []),
         },
         "included": [
             "profile",
@@ -456,6 +474,7 @@ async def _collect(
             "projects",
             "avatar_sources",
             "review_grants",
+            "setting_changes",
             "agent_facts",
             "agent_activity_timeline",
             "agent_soul_prelude",

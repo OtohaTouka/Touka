@@ -6,6 +6,11 @@
 
 ## 現況
 
+- **記下使用者電腦的設定什麼時候變了（2026-12-31，ADR-0397，四個 PR 的第一個；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。只有後端，不用搬資料，不用更新小幫手；畫面與對話都沒有變化，靈魂還聽不到。
+  - 更新 Docker 之後第一次看到的樣子不算變動；可以從「匯出我的資料」的 `setting_changes.json` 看它記得對不對。
+  - 第二個 PR（說給靈魂聽）要在每一輪開始時叫 `environment_record.look()`：現在只有小幫手來訊息、在 Touka 按了什麼的時候才比，小幫手一直沒回來時，「沒連上」要等它下次來才寫。
+  - 新的會改到電腦設定的入口：動手前叫 `mark`（縮小資料夾用 `mark_folder`，名單清掉之前就查好），做完叫 `look`；確定沒做叫 `unmark`。能不能做什麼的判斷不准讀這兩張表，多一個檔案碰到它們時測試會紅。
+  - 測試預設不真的比對（`tests/conftest.py` 的 `_no_background_environment_record`）；要真的比對時請求 `real_environment_record`，一台配對好的電腦用 `tests/support/environment.py`。
 - **專案頁按一個鈕建新資料夾（2026-12-30，ADR-0395，第三批 23-a；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。前後端哪一個先更新都能用，不用搬資料、不用改 compose。
   - 共用的函式在 `services/project_creation.py`（`check`、`create`）。靈魂提議開專案（23-b）與從 GitHub 帶專案進來（G2b）接它，不要另寫一份；讓呼叫端自己給路徑時，要把一般帳號的根目錄檢查補回來（ADR-0395 決定 12）。
   - 刪掉專案、改用另一個資料夾、主人清空自己的資料或帳號刪掉之後，專用空間裡留下的資料夾只有上一位主人和管理員能再登記（ADR-0332 最後一節）。更新前就刪掉專案或改用別的資料夾的、在容器裡改過名稱的沒有記錄，擋不到。新的「會放開專案資料夾」的寫入，要在同一個交易裡先叫 `folder_owners_db.note`。
@@ -71,6 +76,7 @@
   - 告訴使用者：資料庫與每日備份會變大、備份變久（更新日誌的「更新前請看」；備份的部分見 [deploy.md](deploy.md)）；靈魂查得到那一則就讀得到它的紀錄（ADR-0277 的 2026-12-28 修訂），畫面上還沒有地方可以看；他在網頁刪掉的一則，紀錄 30 天後才從資料庫刪掉，整段對話刪掉時當場一起刪。
   - 測試走到社群、心跳、舊串流這幾條路而且有工具步驟時，要用 `tests/support/session_db.py` 的 `empty_session_db`：預設沙盒的資料庫單獨跑時沒有這張表，那則會多一則 `record_not_kept`。
   - 以後新增刪對話的路徑，要在同一個交易裡呼叫 `turn_records_db.forget_session`（或 `forget_agent`）：這張表沒有觸發器。加欄位只用 `ALTER TABLE ADD COLUMN`。
+  - 新增刪對話的路徑時，同一個交易裡也要呼叫 `environment_changes_db.forget_strays`（ADR-0397，同樣沒有觸發器）。
   - 新的「一輪」入口要在開始前定好助理節點的編號、給收集器一個 `TurnRecorder`，收尾時等 `close_records`；子代理的登記要交 `records`。
   - 更新後第一次啟動看一下 log：有 `Old full records were left in place until the next start` 就是啟動清除沒做完（舊對話庫讀不到、對話看不懂或還原沒收尾），紀錄都還留著，下次啟動再試。
   - 改存檔的人：`turn_records_db.follow_save` 比的是存之前和合併好之後的兩棵整樹（網頁只送差異之後也一樣：`_patched` 先接成整棵才走到它）；不是人在網頁刪的（剪裁、換家、切分）`by_hand` 要是 False。

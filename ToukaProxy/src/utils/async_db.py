@@ -45,6 +45,7 @@ from src.services.ui_conversation_reader import (
 
 from . import (
     away_permits_db,
+    environment_changes_db,
     folder_owners_db,
     home_transitions,
     project_folders_db,
@@ -1361,6 +1362,7 @@ class SessionService:
                         return refused
                     await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
                     await turn_records_db.forget_session(db, session_id)
+                    await environment_changes_db.forget_strays(db)
                     await home_transitions.forget_session(db, session_id)  # ADR-0306
                     if after_delete is not None:
                         await after_delete(db)
@@ -1895,6 +1897,7 @@ class SessionService:
             async with get_async_db() as db:
                 await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
                 await turn_records_db.forget_session(db, session_id)
+                await environment_changes_db.forget_strays(db)
                 await db.commit()
         except Exception:
             logger.exception("Error deleting session %s", session_id)
@@ -1955,6 +1958,9 @@ class SessionService:
                 released = cursor.rowcount or 0
                 if await _has_table(db, "soul_child_report_marks"):
                     await db.execute(_FORGET_AGENT_MARKS_SQL, (target, alias))
+                if await _has_table(db, "environment_changes"):  # 只說給它聽的設定變動
+                    await environment_changes_db.forget_strays(db)
+                    await environment_changes_db.forget_soul(db, (target, alias), gone=True)
                 if await _has_table(db, "avatar_sources"):  # 靈魂刪掉了，形象來源不留
                     await db.execute(_FORGET_AGENT_AVATAR_SQL, (target, alias))
                 for table in ("soul_prelude_segments", "soul_home_transitions", "away_permits"):
@@ -1993,6 +1999,7 @@ class SessionService:
                     await waiting_items_db.forget_all(db)  # 「等你回來」清單也不信
                     await away_permits_db.forget_all(db)  # 備份帶回來的離開許可一律不算
                     await turn_records_db.create_table(db)  # 內容跟著回來；形狀不對的不用
+                    await environment_changes_db.create_table(db)  # 一樣
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -2020,6 +2027,7 @@ class SessionService:
                 "DELETE FROM user_sessions WHERE agent_id IN (?, ?)",
                 _session_agent_candidates(identity),
             )
+            await environment_changes_db.forget_strays(db)
             await db.commit()
             return cur.rowcount or 0
 
@@ -2528,6 +2536,7 @@ async def init_db_async() -> None:
         await waiting_items_db.create_table(db)  # 「等你回來」清單（ADR-0374）
         await away_permits_db.create_table(db)  # 離開許可（ADR-0374）
         await turn_records_db.create_table(db)  # 完整紀錄（ADR-0382）
+        await environment_changes_db.create_table(db)  # 設定什麼時候變了（ADR-0397）
 
         await db.commit()
         await waiting_items_db.drop_expired(db)

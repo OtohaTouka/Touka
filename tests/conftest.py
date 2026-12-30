@@ -182,6 +182,8 @@ async_db_module = importlib.import_module("src.utils.async_db")
 memory_tools_module = importlib.import_module("memory_server.tools")
 # 自動想起的預設（ADR-0385）：autouse fixture 每個測試都當成關著。
 sliding_window_config = importlib.import_module("src.services.sliding_window_config")
+# 設定變動的紀錄（ADR-0397）：autouse fixture 每個測試前換新的，平常不比對。
+environment_record_module = importlib.import_module("src.services.environment_record")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")
 zone_roots = importlib.import_module("tests.support.zone_roots")
@@ -525,6 +527,26 @@ def _recall_is_off():
     """
     with pytest.MonkeyPatch.context() as recall_patch:
         recall_patch.setattr(sliding_window_config, "RECALL_BY_DEFAULT", False)
+        yield
+
+
+@pytest.fixture
+def real_environment_record():
+    """要真的比對、寫設定變動的測試請求這個 fixture（ADR-0397）。"""
+
+
+@pytest.fixture(autouse=True)
+def _no_background_environment_record(request):
+    """觸發點照跑、背景不比對，免得連線留到測試結束之後；要真做的請求 real_environment_record。"""
+
+    async def nothing(_record) -> None:
+        return None
+
+    environment_record_module.get_environment_record.cache_clear()  # 鎖認得上一個測試的事件迴圈
+    with pytest.MonkeyPatch.context() as record_patch:
+        if "real_environment_record" not in request.fixturenames:
+            record = environment_record_module.EnvironmentRecord
+            record_patch.setattr(record, "_compare_with_now", nothing)
         yield
 
 

@@ -141,6 +141,7 @@ from .services.continuity_events import (
 from .services.creation.evaluation import eval_runner
 from .services.creation.model_judge import ModelJudge, resolve_judge_model
 from .services.dispatch_supervisor import DispatchSupervisor
+from .services.environment_record import get_environment_record
 from .services.home_handover import conversation_busy
 from .services.hooks.notifications import IsolationLevelNotifier
 from .services.identity_router import get_verified_identity
@@ -598,6 +599,7 @@ async def _lifespan_runtime(
     # ADR-0364：上次重開時沒做完的一輪接回對話；開始服務之前做，不會和請求競爭、不丟例外
     await merge_interrupted_turns()
     spawn_logged(clean_turn_records(), name="turn-record-cleanup")  # ADR-0382；不擋啟動
+    get_environment_record().look_soon()  # ADR-0397；同時清掉太舊的
     # ADR-0343：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
     await prepare_conversation_boards()
     resource_manager.bind_ui_conversation_reader(session_service)
