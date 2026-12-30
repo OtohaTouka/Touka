@@ -214,6 +214,54 @@ test("按下刪除之後別的視窗才說話：先說剛有新內容、什麼�
   await expectClickable(page);
 });
 
+test("在別的視窗改寫了心跳的回覆，或把心跳的提示改過重送：也先說剛有新內容，再按一次才刪", async ({ page, browser }) => {
+  test.setTimeout(240_000);
+  const admin = await adminLogin();
+  await disableHooks(admin);
+  const soul = "DropCopyEdited";
+  const { email, token } = await newSoulAccount(admin, "drop-copy-edited", [soul]);
+  await seedChats(token, [
+    { id: "drop-rewrote", title: "改寫過它的回覆", agentId: soul, updatedAt: 30, messages: longHistory("DropRewrote", 1) },
+    { id: "drop-resent", title: "改過它的提示", agentId: soul, updatedAt: 20, messages: longHistory("DropResent", 1) },
+    { id: "drop-edited-other", title: "一直停在這段", agentId: soul, updatedAt: 10, messages: longHistory("DropEditedOther", 1) },
+  ]);
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "一直停在這段");
+  await page.waitForLoadState("networkidle");
+  const phone = await browser.newContext();
+  const other = await phone.newPage();
+  await loginInBrowser(other, email, PASSWORD);
+
+  for (const [id, title, text, save] of [
+    ["drop-rewrote", "改寫過它的回覆", FAKE_TEXT_REPLY, "儲存修改"], ["drop-resent", "改過它的提示", "看一下這段", "儲存並重送"],
+  ]) {
+    await awakenSoulOf(soul, { sessionId: id, initPrompt: "看一下這段" });
+    await waitForFinished(token, id);
+    const saved = async () => (await savedMessages(token, id)).map((one) => one.content);
+    const before = await saved();
+    await clickChatInList(other, title);
+    const written = other.locator("[data-item-index]").filter({ hasText: text }).last();
+    await written.hover();
+    await written.getByTitle("編輯").click();
+    const box = other.locator("[data-item-index] textarea");
+    await box.fill(`${await box.inputValue()} 記得提醒我回診`);
+    await other.getByRole("button", { name: save }).click();
+    await expect.poll(async () => (await saved()).filter((one) => one?.includes("回診")).length).toBe(1);
+    if (id === "drop-resent") await expect.poll(async () => (await saved()).length).toBe(before.length + 2); // 多了改過的提示和它的回覆
+    await other.waitForLoadState("networkidle");
+    const after = await saved();
+
+    await deleteChatInList(page, title);
+    await expect(page.locator("[data-sonner-toast]").getByText("對話剛有新內容，請再按一次。")).toBeVisible();
+    expect(await saved()).toEqual(after);
+    await page.getByRole("menuitem", { name: /確認刪除/ }).click();
+    await expectGone(page, title);
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0); // 收掉了，下一段看到的才是新的
+  }
+  await phone.close();
+  await expectClickable(page);
+});
+
 test("切分搬走的：說大約幾則，伺服器查不出來就不給一起刪；沒有第二份的照舊點兩下", async ({ page }, info) => {
   test.setTimeout(240_000);
   const admin = await adminLogin();

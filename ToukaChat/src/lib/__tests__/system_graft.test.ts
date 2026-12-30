@@ -182,6 +182,27 @@ describe('someoneSpoke（ADR-0390：刪除前，這一頁還沒讀到的有沒�
     expect(someoneSpoke(stored, base())).toBe(true);
   });
 
+  const asked = (text: string): Partial<MessageNode> => ({ ...WAKE[2], content: `${WAKE[2]!.content}${text}` });
+  it.each<[string, Session]>([
+    ['回覆被改寫', line(...TALK, WAKE, ['r1', 'assistant', { content: 'my own words', replacedContent: 'said r1' }])],
+    ['本來沒有字的回覆被寫了字', line(...TALK, WAKE, ['r1', 'assistant', { content: 'my own words', replacedContent: '' }])],
+    ['途中插了話', line(...TALK, WAKE, ['r1', 'assistant', { interjections: [{ id: 'i1', text: 'call mom', status: 'delivered' }] as never }])],
+    ['提示被改過重送，開頭沒變', line(...TALK, WAKE, ['r1', 'assistant'], ['again', 'user', { parentId: 'a2', ...asked(' and call mom') }], ['r2', 'assistant'])],
+    ['人說的那幾則已經被剪掉，這一頁看過的一則都不剩', line(WAKE, ['r1', 'assistant'])],
+  ])('這一頁還沒讀到的心跳那幾則裡有人的字（%s）：也算有', (_name, stored) => {
+    expect(someoneSpoke(stored, base())).toBe(true);
+  });
+
+  it('心跳寫的重新產生過、寫了兩次，或這一頁還沒有任何內容：沒有', () => {
+    const twice = line(...TALK, WAKE, ['r1', 'assistant', { interjections: [] }], ['r2', 'assistant', { parentId: 'wake' }], ['wake2', 'user', asked('')], ['r3', 'assistant']);
+    expect(someoneSpoke(twice, base())).toBe(false);
+    const besides = line(['u1', 'user'], ['a1', 'assistant'], ['old', 'user'], [WAKE[0], 'user', { ...WAKE[2], parentId: 'a1' }], ['r1', 'assistant']);
+    expect(someoneSpoke(besides, line(['u1', 'user'], ['a1', 'assistant'], ['old', 'user']))).toBe(false); // 接在你改過重送的那一處
+    const late = line(...TALK, WAKE, ['wake2', 'user', asked('')], ['r1', 'assistant', { parentId: 'wake' }]);
+    expect(someoneSpoke(late, base())).toBe(false); // 第一次的回覆晚到，和第二次的提示同一處
+    expect(someoneSpoke(line(WAKE, ['r1', 'assistant']), { ...base(), messages: { messages: {}, currentId: null } })).toBe(false);
+  });
+
   it.each(['wake', 'r1'])('這一頁已經讀過的心跳提示或回覆（%s）被改了內容：也算有', id => {
     expect(someoneSpoke(nudged(), nudged())).toBe(false);
     expect(someoneSpoke(changed(nodes => { nodes[id].content += ' (fixed by hand)'; }), nudged())).toBe(true);

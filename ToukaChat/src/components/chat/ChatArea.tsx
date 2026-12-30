@@ -82,6 +82,9 @@ interface ChatAreaProps {
 /** 家對話的清單頂端要是空的：有東西的話，往上載入時正在看的那則會跳開。給一個空的，換對話時高度才會重新量成 0。 */
 const NoHeader = () => null;
 
+/** 人捲動或按下之後這麼久才離開底部，就不是他捲的。 */
+const SCROLL_SETTLED_MS = 1_000;
+
 export function ChatArea({
   isIDE, fileInputRef, handleScreenshot,
   editingMessageId, setEditingMessageId, editValue, setEditValue
@@ -219,8 +222,9 @@ export function ChatArea({
   // 人自己捲過、又不在底部：多了訊息（心跳、社群、別的裝置寫的）不把他拉走。
   // 沒捲過就算不在底部也照舊跟著：剛打開、或剛跟過去的那則比畫面長時，停在它的開頭
   const scrolled = React.useRef(false);
+  const touchedAt = React.useRef(0);
   const atBottom = React.useRef(true);
-  const markScrolled = () => { scrolled.current = true; };
+  const markScrolled = () => { scrolled.current = true; touchedAt.current = getSystemEpoch(); };
   const readingAbove = () => scrolled.current && !atBottom.current;
   React.useEffect(() => { scrolled.current = false; }, [activeSessionId, earlier.opened]); // 剛打開、換對話、整份從頭來過
 
@@ -255,8 +259,9 @@ export function ChatArea({
   const [showScrollBottom, setShowScrollBottom] = React.useState(false);
 
   const handleScroll = (isAtBottom: boolean) => {
+    // 回來了，或他早就沒在動、是最後一則自己變高（圖晚一點才載入）才離開底部：不算他往上捲
+    if (isAtBottom || (atBottom.current && getSystemEpoch() - touchedAt.current > SCROLL_SETTLED_MS)) scrolled.current = false;
     atBottom.current = isAtBottom;
-    if (isAtBottom) scrolled.current = false; // 回來了：之後最後一則自己變高（圖晚一點才載入）不算他往上捲
     setShowScrollBottom(!isAtBottom);
   };
 
