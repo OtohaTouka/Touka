@@ -427,6 +427,23 @@ describe('什麼時候捲到最底', () => {
     expect(virtuoso.scrollToIndex).toHaveBeenLastCalledWith({ index: 12, align: 'end', behavior: 'auto' }); // 較早的 9 則＋現在的 4 則
   });
 
+  it('往上捲了：多了新的一輪不動；中間剪了不只一次、整份從頭來過的照舊捲到最底', async () => {
+    const show = open(HOME, history);
+    await settle();
+    fireEvent.wheel(item('u5'));
+    act(() => list().atBottomStateChange(false));
+    virtuoso.scrollToIndex.mockClear();
+    const longer = chain([...EVERYTHING, ['u6'], ['a6']]);
+    show(longer);
+    await settle();
+    expect(shown()).toEqual([...EVERYTHING.map(([id]) => id), 'u6', 'a6']);
+    expect(virtuoso.scrollToIndex).not.toHaveBeenCalled();
+    show(chain([['u8'], ['a8'], ['u9'], ['a9']]));
+    await settle();
+    expect(shown()).toEqual(['u8', 'a8', 'u9', 'a9']);
+    expect(virtuoso.scrollToIndex).toHaveBeenLastCalledWith({ index: 'LAST', behavior: 'auto' });
+  });
+
   it('「回到最底」也是整份清單的最後一則', () => {
     open(HOME, history)(trimTo(history, 'u5'));
     act(() => list().atBottomStateChange(false));
