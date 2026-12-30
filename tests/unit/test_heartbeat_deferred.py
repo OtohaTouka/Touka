@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import threading
+import time
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -630,6 +631,7 @@ async def test_there_is_always_work_to_count_until_it_ends(
     async def watch() -> None:
         while not quiet_run.finished.called:
             seen.append(active_work_counts(restoring=False).total)
+            time.sleep(0.0001)  # 讓資料庫的執行緒跑：一直空轉的話，Linux 上 0.01 秒的一步要好幾秒
             await _real_sleep(0)
 
     monkeypatch.setattr(hb.model_manager, "check_models_health", takes_a_while)
@@ -650,7 +652,7 @@ async def test_there_is_always_work_to_count_until_it_ends(
             await _put_off()
             watching = asyncio.create_task(watch())
             await _real_sleep(0.01)
-    await asyncio.wait_for(watching, timeout=10)
+    await asyncio.wait_for(watching, timeout=60)
     assert 0 not in seen and seen[-1] == 1 and len(seen) > 3
     assert active_work_counts(restoring=False).total == 0
 
