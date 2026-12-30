@@ -10,6 +10,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.environment import ChangedBy, ChangeKind
 from src.models.local_folder_souls import (
     LocalFolderPage,
     LocalFolderRemembered,
@@ -18,6 +19,7 @@ from src.models.local_folder_souls import (
     LocalSoulChoice,
 )
 from src.services.authorization_gateway import souls_of_others
+from src.services.environment_record import get_environment_record
 from src.services.local_bridge_pairing import get_local_pairing_store
 from src.services.local_folder_access import open_folders
 from src.services.local_folder_recheck import Taken, look_again, look_again_soon
@@ -120,16 +122,20 @@ async def let_use(
         check_souls(person, souls)
         name_now()
         check()
+        get_environment_record().mark(person, folder, ChangedBy.USER)
 
     await get_local_folder_souls().add(person, folder, name_now(), souls, still_allowed)
+    await get_environment_record().look()
 
 
 async def take_away(person: str, folder: str, souls: Iterable[str]) -> LocalFolderSoulsResult:
     """拿掉這些靈魂；回還有幾個程式沒確認停下來，和看不看得到小幫手在跑什麼."""
     store = get_local_folder_souls()
     name = next((one.name for one in store.entries(person) if one.key == folder), "")
+    get_environment_record().mark(person, folder, ChangedBy.USER)
     gone = await store.drop(person, folder, souls)
     left = await look_again([Taken(person, folder, name, frozenset(gone))] if gone else [])
+    await get_environment_record().look()
     return LocalFolderSoulsResult(still_stopping=left.still_stopping, unseen=left.unseen)
 
 
@@ -143,6 +149,7 @@ async def forget_shared() -> None:
     if pairing is None or pairing.human_id is None:
         return
     person, store, shared = pairing.human_id, get_local_folder_souls(), frozenset()
+    get_environment_record().mark(person, ChangeKind.GIVEN, ChangedBy.TOUKA)
     try:
         shared = frozenset(await asyncio.to_thread(souls_of_others, person))
         # 等開放的還沒寫進名單檔，不能只看檔案裡有沒有
@@ -152,3 +159,4 @@ async def forget_shared() -> None:
     except Exception:
         logger.exception("Souls with another owner were not removed from the local folders")
     look_again_soon([Taken(person, None, "", shared)] if shared else [])
+    await get_environment_record().look()

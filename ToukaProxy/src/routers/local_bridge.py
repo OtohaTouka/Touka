@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.config import settings
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.environment import ChangedBy, ChangeKind
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import (
     ACCOUNT_BLOCKED,
@@ -68,11 +69,13 @@ from src.models.local_folder_souls import (
 )
 from src.services import local_folder_settings, local_workspaces
 from src.services.authorization_gateway import require_admin_human
+from src.services.environment_record import get_environment_record
 from src.services.local_bridge import (
     ACTION_REQUEST_OPEN,
     ACTION_REVOKE,
     CODE_NEEDS_NEW_PAIRING,
     POLL_HOLD_SECONDS,
+    REVOKE_UNSURE,
     get_local_bridge,
     host_mount_roots,
     open_request_signer,
@@ -119,6 +122,14 @@ async def _require_local_helper_token(
     return pairing
 
 
+def _mark_pairing(admin: str) -> None:
+    """換配對、解除之前登記是誰（ADR-0397）：原本配對的人自己按的才說是他。"""
+    old = get_local_pairing_store().current()
+    if old is not None and old.human_id:
+        get_environment_record().mark(old.human_id, ChangeKind.PAIRING, ChangedBy.TOUKA)
+    get_environment_record().mark(admin, ChangeKind.PAIRING, ChangedBy.USER)
+
+
 @router.post("/pairing", response_model=LocalPairingCreated)
 async def create_pairing(
     request: Request,
@@ -127,6 +138,7 @@ async def create_pairing(
     """產生配對碼；已經有配對時舊的立刻失效。"""
     verify_origin(request)
     store = get_local_pairing_store()
+    _mark_pairing(admin.agent_id)
     # 先清別人配對時挑的靈魂，清不掉就不換（ADR-0376）；同一個人換配對碼時留著
     await get_local_folder_souls().keep_only(admin.agent_id)
     created = await store.create(admin.agent_id)
@@ -134,23 +146,26 @@ async def create_pairing(
     bridge.invalidate(generation)
     get_local_workspace_wishes().clear()
     bridge.log.write("pairing %d created; any earlier pairing stopped working", generation)
+    await get_environment_record().look()
     return LocalPairingCreated(code=created.code)
 
 
 @router.delete("/pairing", response_model=LocalJobAck)
 async def delete_pairing(
     request: Request,
-    _admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
+    admin: Annotated[AgentIdentity, Depends(_require_admin_human)],
 ) -> LocalJobAck:
     """解除配對，小幫手馬上斷開。"""
     verify_origin(request)
     store = get_local_pairing_store()
+    _mark_pairing(admin.agent_id)
     await store.revoke()
     # 等鎖時可能有別的請求改過，這裡讀當下最新的世代號，兩步之間沒有 await
     bridge = get_local_bridge()
     bridge.invalidate(store.generation())
     get_local_workspace_wishes().clear()
     bridge.log.write("pairing removed")
+    await get_environment_record().look()
     return LocalJobAck()
 
 
@@ -234,7 +249,8 @@ async def revoke_folder(
     key = decision_key_from_hex(record.decision_key)
     if key is None:
         return LocalRevokeResult(status="error", code=CODE_NEEDS_NEW_PAIRING)
-    bridge = get_local_bridge()
+    bridge, changes, folder = get_local_bridge(), get_environment_record(), folder_key(body.path)
+    await changes.mark_folder(admin.agent_id, folder)
     result = await bridge.submit(
         ACTION_REVOKE,
         body.model_dump(),
@@ -244,15 +260,18 @@ async def revoke_folder(
     revoked, stamp = revoke_result_from(result)
     if stamp is not None:
         bridge.apply_revoke(record.generation, body, stamp, revoked)
+    elif revoked.code not in REVOKE_UNSURE:
+        changes.unmark(admin.agent_id, folder)
     if revoked.removed is True:
         # 拿掉了就不記得給誰；之後再開放同一個，要重新挑（ADR-0376）
         try:
-            await get_local_folder_souls().drop(admin.agent_id, folder_key(body.path), None)
+            await get_local_folder_souls().drop(admin.agent_id, folder, None)
         except ToukaException:  # 已經寫日誌；資料夾真的拿掉了，不能說成沒有改
             revoked.souls_kept = True
-        names = await take_out(admin.agent_id, folder_key(body.path))
+        names = await take_out(admin.agent_id, folder)
         revoked.projects, revoked.projects_kept = names or [], names is None
         look_again_soon()  # 收回等人按的；在跑的程式小幫手收回時自己先停了
+    await changes.look()
     return revoked
 
 
@@ -357,6 +376,8 @@ async def poll(
         # 讀使用者檔是阻塞的，放到執行緒
         account = await asyncio.to_thread(read_paired_account, pairing.human_id)
         counts = account not in (ACCOUNT_BLOCKED, ACCOUNT_UNKNOWN)
+    # 在等工作的那幾秒之前排：輪到它的時候，這次輪詢帶來的已經記下了
+    get_environment_record().look_soon()
     response = await get_local_bridge().poll(
         pairing.generation,
         req.helper_version,
@@ -404,6 +425,8 @@ async def end_lease(
     require_trusted_origin(request)
     pairing_of(admin)
     ending = get_local_bridge().request_end_lease(body.lease_id)
+    if ending:
+        get_environment_record().mark(admin.agent_id, ChangeKind.LEASE, ChangedBy.USER)
     return LocalLeaseEndResult(status="ending" if ending else "changed")
 
 
@@ -416,6 +439,7 @@ async def report_folders(
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_report(pairing.generation, report)
+    get_environment_record().look_soon()
     local_workspaces.note_report()
     return LocalJobAck()
 
@@ -429,6 +453,7 @@ async def report_network(
     if report.protocol != PROTOCOL_VERSION:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PROTOCOL_MISMATCH)
     get_local_bridge().accept_network(pairing.generation, report)
+    get_environment_record().look_soon()
     local_workspaces.note_report()
     return LocalJobAck()
 
@@ -444,6 +469,7 @@ async def report_runs(
     shown = await asyncio.to_thread(shown_run_report, report)
     # 遮的時候可能換了配對、更新的那份先到：收下的這一刻才比
     get_local_bridge().accept_run_report(pairing.generation, shown)
+    get_environment_record().look_soon()
     return LocalJobAck()
 
 
