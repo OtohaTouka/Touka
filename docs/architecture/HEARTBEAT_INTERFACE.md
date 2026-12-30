@@ -30,7 +30,7 @@
 - KF-4：脈衝在 `dispatch_request` 前跑 ToolLayer，請求第一次帶工具；靈魂 `config.json` 的 `enabled_tools` 照樣收斂。ToolLayer 採排程設定時決定的模式，不採家對話 session row 上人類選的模式；脈衝不跑 MonitorLayer。
 - 心跳看得到 MCP 工具：YOLO 下會在無人在場時執行（MCP 工具不經底線分類），Auto 下未列名 MCP 屬 dangerous、直接拒絕；workload OAuth 仍維持關閉。
 - 原意（審查員的資料）：`/awaken` 用消毒後的 `init_prompt`，`/retrigger` 用 session 樹最後一則人類節點。
-- 被誰叫醒（ADR-0322 PR 3）：`/awaken` 選填 `trigger`（`schedule`／`manual`）與 `schedule_mode`（`interval`／`daily`／`once`），最長 32 字；沒帶或看不懂的字串當沒有說明、記 warning（不含原值）、不回 422（超過 32 字或不是字串仍回 422），`retrigger` 從這裡進不來。ToukaHeartbeat 排程帶 `schedule` 與種類、手動 `/trigger` 帶 `manual`。每個脈衝的 `<continuity>` 寫第幾個、還有幾個、被誰叫醒；`/retrigger` 另寫重跑說明（開始時間在派發前讀出），不寫進對話、不傳初始提示。補充句寫「（第 i／n 個脈衝）」。
+- 被誰叫醒（ADR-0322 PR 3）：`/awaken` 選填 `trigger`（`schedule`／`manual`）與 `schedule_mode`（`interval`／`daily`／`once`，選了星期幾的每日排程是 `weekly`），最長 32 字；沒帶或看不懂的字串當沒有說明、記 warning（不含原值）、不回 422（超過 32 字或不是字串仍回 422），`retrigger` 從這裡進不來。ToukaHeartbeat 排程帶 `schedule` 與種類、手動 `/trigger` 帶 `manual`。每個脈衝的 `<continuity>` 寫第幾個、還有幾個、被誰叫醒；`/retrigger` 另寫重跑說明（開始時間在派發前讀出），不寫進對話、不傳初始提示。補充句寫「（第 i／n 個脈衝）」。
 
 ## 沒設主要模型（ADR-0250）
 
@@ -76,6 +76,10 @@
 - HB `GET/POST /v1/schedules`、`DELETE /v1/schedules/{id}` 沿 Bearer secret。GET 保留原欄位 presence，ETag 是 schedules-only canonical revision，不包含 token；mutation 在同一交易 lock 內檢查可選 If-Match。
 - 真人管理走 Proxy `/v1/heartbeat/schedules`：fresh human JWT、一般 user 限 owned agents、admin 全域；更新驗舊／新 agent，隱藏 ID 不洩漏。bridge 必帶 If-Match，409 無副作用。
 - `models.py` 是純模型 SSOT，`sync_heartbeat_models.py` 生成 Proxy 投影；舊合法 `9:00`／`09:00` 與未指定欄位保持。重複 schedule ID、等價 daily 時間、無效工作及非有限 JSON 拒絕。
+- 每週幾（2026-12-30）：每日排程可以帶 `weekdays`（0＝週一到 6＝週日，看台北那一刻是星期幾；空的或沒有這一欄＝每天；重複、超出範圍、不是整數都拒絕）。只有 `daily` 看它，別的模式帶了沒有作用。
+- 時間過了的單次：`POST /v1/schedules` 存成開著、而那個時間已經到了，回 400 `HEARTBEAT_ONCE_IN_PAST`（5113），什麼都不改；停用的照收。只看正在存的那一筆：清單裡有別筆過期時，其他排程照常存、停、刪，開機也照常。
+- 兩個服務版本不一致：`GET /status` 的 `knows_weekdays` 說它懂不懂星期幾（看載入的模型有沒有這一欄，不是寫死的）。bridge 存「開著、每日、有星期幾」的排程（和原本那筆合併之後）之前先問；不是明確的 `true`、或問不到，就不送出，回 409 `HEARTBEAT_WEEKDAYS_UNSUPPORTED`（5114）或 502。停用與沒選星期幾的不多問。Docker 只掛 `awaken.py`，更新時要重建 ToukaHeartbeat 的映像，只重啟不夠。
+- 退回舊版：舊的 ToukaHeartbeat 不看 `weekdays`，選了星期幾的排程會變成每天跑。退之前先停用它們，兩個映像一起退；設定檔裡的星期幾會留著，再升回來就照舊。
 - StorageService 僅確定缺檔時初始化；讀取／解析失敗及 dangling link 保留原件、不生成 token。保存採原子 replace 與 durability 回報；ScheduleService 保存實際 trigger／next_run_time，套用失敗補償一次，不能證明恢復時 degraded。
 - runtime 讀取或解析失敗的 persisted state 為 UNKNOWN；pause 失敗的 engine state 為 UNKNOWN。應用 callback 閘阻擋後續 outbound，不宣稱已撤銷既有 in-flight 工作。
 - 同一 TokenProvider 供管理、trigger、ProxyClient；共享設定優先，持久 fallback／產品生成維持本機管理用途。共享設定未就緒時 trigger 不建立工作、client 不建 HTTP；shared_ready 只表示本機可提供憑證，不代表 Proxy 健康。
@@ -158,6 +162,7 @@ TokenProvider 優先採用共享設定，再由 StorageService 讀持久 token�
     "mode": "interval | daily | once",
     "interval_minutes": 60,
     "daily_times": ["08:00", "22:00"],
+    "weekdays": [0, 2, 4], // Optional. 每日排程只在這幾天跑：0＝週一；空的＝每天
     "once_datetime": 171XXXXX, // UNIX Epoch MS
     "pulse_count": 1,
     "pulse_slots": null, // Optional. 若為 null 則自動跟隨 ToukaProxy 的全域「安全設定」
@@ -191,6 +196,7 @@ TokenProvider 優先採用共享設定，再由 StorageService 讀持久 token�
   {
     "status": "running",
     "active_jobs": 5,
+    "knows_weekdays": true, // 看得懂排程的 weekdays；沒有這一欄就是舊版
     "time_taipei": "2026-04-01 22:40:00",
     "time_utc": "2026-04-01T14:40:00Z"
   }

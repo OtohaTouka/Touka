@@ -438,6 +438,14 @@ POST upsert／DELETE 必帶 If-Match；mutation mutex 防重送，stale generati
 修改成功才清除編輯內容；daily_times 先複製再排序，失敗不改 React state array。
 已儲存／刪除但刷新失敗顯示獨立警告，不當作未寫入、不自動重送mutation。
 已知錯誤沿生成ERRORS訊息，未知detail或Error.message用固定安全fallback，不能把後端原文反射到alert／toast。
+
+排程頁（2026-12-30）：`HeartbeatScheduler` 是外框（開哪一張表單、刪除確認），表單在 `ScheduleForm`、卡片在 `ScheduleList`、選星期幾在 `WeekdayPicker`。
+
+- 表單每打開一次就重新掛載，每一格從那一筆或預設值開始；存好只關掉按存檔的那一張。開關不在表單裡，存的時候看清單上現在的那一筆。
+- 不能存時送出鍵變灰、上面寫原因：編輯中那筆已經從清單刪掉、間隔不是 1 以上的整數、每日沒有時間、單次沒選時間或時間已經過了（停用的不擋）。
+- 下拉選單現在的值不在選項裡（靈魂、對話、模型、安全等級）就照原值列出來，不換成第一個。指定對話只列這個靈魂的，不列無痕、舊家與內部頻道；換靈魂就改回預設獨立通道。沒動過的 `session_mode`、`session_id` 原樣送回；是不是回家跑看 `wakesAtHome()`，和後端 `_wants_home` 同一個判斷。
+- `weekdays` 每次都送：七天全選與不是每日的都送空的，才不會合併後留著舊的星期幾。
+- 單次的時間過了寫「時間已過」、不亮；這裡不知道有沒有跑過，清單下方照實說。畫面重畫才更新，沒有計時器。
 `sync_to_clock`／`max_runs` 本次沒有新增功能，也不顯示成功生效的承諾。
 
 `guard:typecheck` 先檢查 tsconfig.guard 的 app source（含未使用的匯入），再用 `tsconfig.json`

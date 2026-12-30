@@ -25,7 +25,7 @@
 8. **GitHub 上的自動檢查先不列為必過**：每個進 dev 和 main 的 PR 都跑，不用 secrets。瀏覽器測試可能不穩，連續 20 次沒有因為測試不穩而失敗，再由維護者決定要不要改成必過。〔2026-12-04 修訂：合進 dev 後與每天也跑，見決定 17；20 次的數法見決定 18。〕
 9. **模型探索打開，和一般 smoke 沙盒不同**：沙盒預設關掉模型探索，但假模型要靠它才進得了模型選單，所以 `serve_real_backend.py` 打開 `ENABLE_DYNAMIC_MODELS`；連線設定只有本機的假模型，探索也只會連到它。代價是 ADR-0103 提過的關機風險：探索留下的背景工作可能讓 Windows 上的關機卡住。這裡有 60 秒的關機逾時，逾時就強制結束並判失敗，不會默默過去。
 10. **假 MCP 跑在後端的行程裡**：`tests/e2e/fake_mcp_server.py` 是真的 `MCPServer`，在 `serve_real_backend.py` 的另一個執行緒啟動，產品經真的 HTTP 連過去；一個工具用表單向人要資料，把答案回傳。測試結束時跟著行程結束。
-11. **心跳帶權杖打喚醒端點**：這裡沒有跑排程服務。`global-setup.ts` 每次產生一個權杖，以參數交給後端、以環境變數交給測試行程，teardown 確認它沒有落到 `backend.log`。測試用的靈魂有 `heartbeat_awakening`，擁有者是登入過的沙盒管理員。設定 hook 與看紀錄照樣走畫面。
+11. **心跳帶權杖打喚醒端點**：這裡沒有跑排程服務〔2026-12-30 修訂：現在有，見決定 20；要馬上叫醒靈魂時仍由測試自己打〕。`global-setup.ts` 每次產生一個權杖，以參數交給後端、以環境變數交給測試行程，teardown 確認它沒有落到 `backend.log`。測試用的靈魂有 `heartbeat_awakening`，擁有者是登入過的沙盒管理員。設定 hook 與看紀錄照樣走畫面。
 12. **Windows 上被對方重置的連線照樣收尾（2026-11-09）**：本機偶爾全部測試通過，後端卻停不下來，整次判失敗。Python 3.12 的 Windows 事件迴圈關連線時先呼叫 `sock.shutdown()`，對方已重置時它丟例外，排在後面的關 socket 與通知 `asyncio.Server` 都被跳過；`Server` 以為連線還在，uvicorn 關機時等 `wait_closed()` 又沒有上限，所以卡在應用程式的關閉流程之前，記錄檔最後一行是 `Shutting down`。Linux 的事件迴圈沒有這個 `shutdown`，CI 不會發生。`tests/e2e/proactor_close_fix.py` 只讓這一步的網路錯誤不再中斷收尾，其餘仍由標準函式庫做，只在這個後端行程生效；不用 uvicorn 的 `timeout_graceful_shutdown`，因為時間到會取消還在跑的請求再正常結束，真的卡住的請求會變成通過（違反決定 3）。決定 9 說的風險（ADR-0103，應用程式關閉之後的框架拆除）是另一回事，仍然存在。修正依賴標準函式庫的私有名稱，專案只釘到 3.12，小版本升級時由 `tests/unit/test_e2e_proactor_close_fix.py` 把關。
     - 本機對照（Windows、Python 3.12.13，每次 85 條）：修之前 3 次有 1 次卡住；卡住那次唯一一筆收尾錯誤落在主服務接受的連線上，20 秒後 `connections=0 tasks=0`，伺服器的連線計數還是 1，主執行緒閒置。修之後 8 次收尾全部乾淨，其中 1 次實際修復了主服務的連線，照常結束。瀏覽器斷線後做了什麼讓這一步報錯，細節沒有查到；用 Python 客戶端重現不出來。
     - 產品不受這個修正影響。正式部署只有 Linux（ADR-0116），`run_proxy.ps1` 用 `--reload`，uvicorn 這時選 Selector 迴圈，都不走這段；其他沒有 reload 的 Windows 啟動方式（`src/main.py` 直接跑、Heartbeat、Dispatch）仍可能遇到，連按兩次 Ctrl+C 也出不來，不在這次範圍。
@@ -61,12 +61,17 @@
     - PR 上顯示 `e2e-real (1)`、`e2e-real (2)`，產物是 `e2e-real-output-1`、`e2e-real-output-2`。一份紅了另一份照樣跑完（`fail-fast: false`）。
     - 決定 18 的一次＝同一次執行的兩份都第一次就成功、都沒有「Unexpected MCP drop」；任何一份無故變紅就歸零。排程那次兩份各自 checkout dev，兩份的「Tested commit」不同時，那次不算也不歸零。
     - 之後要改成必過時，不要直接列 `e2e-real (1)`（改份數就對不上），照 ADR-0360 加一個總結的 job。
+20. **沙盒裡起真的 ToukaHeartbeat（2026-12-30，修訂決定 11）**：排程頁的存、改、刪以前是在瀏覽器這邊接住、照著規則回，兩個服務接起來那一段沒有走到。
+    - `serve_real_backend.py` 在同一個行程的另一個執行緒起 `ToukaHeartbeat.awaken` 的 app，和假 MCP 同一種做法。埠由系統給，不加第六個固定埠；設定檔在沙盒裡，啟動時核對過，重開後端時沿用同一份。
+    - Touka 建立、刪除靈魂時會先問它，所以它比 Touka 早起來；這也讓那兩條路在整套裡走到。
+    - 它是真的，到點會叫醒靈魂。測試把時間排在離現在好幾小時之後，跑完把清單清空（`lib/api.ts` 的 `setSchedules`）。
+    - 沒走到的：真的等到點、兩個服務在不同容器、版本不一致；這些由 `tests/unit/test_heartbeat_schedule_transactions.py` 與 `test_heartbeat_schedule_bridge.py` 驗。
 
 ## 碰不到的地方
 
 - 不經 nginx 與 Docker（部署路徑另有測試）。
 - 產品的 MCP 連線斷了不會自動重連（`_on_connection_lost` 只記錯誤）：`mcp-recovery.spec.ts` 釘住這個現況，產品改成自動重連時要改這支。真的 MCP 伺服器若也用 uvicorn 預設的 5 秒閒置，平常使用也可能遇到同一種斷線（決定 15），這裡不驗。
-- 不起心跳服務：喚醒由測試打端點（決定 11），排程與 Heartbeat 服務那一段沒有走到。
+- 排程不會真的等到點：喚醒由測試打端點（決定 11、20）。
 - 手動切分（2026-12-26 起由後端做，ADR-0264 修訂）不發 PreCompact、PostCompact，這兩個只走自動剪裁；切分本身由 `split-conversation.spec.ts` 驗。
 - PostCompact 心跳與聊天兩條都驗。聊天側剪裁和收尾保存搶版本 2026-11-06 修好（ADR-0302），聊天那條另驗存檔真的變短、摘要只叫一次模型、下一則不用恢復，收尾保存拖慢在上限內與超過上限各一條。
 - 精選 MCP 清單在沙盒裡是空的：清單不空時，打開設定頁就會去 npm 查下載量，那在這裡算違規，所以這份清單的畫面沒有走到。
