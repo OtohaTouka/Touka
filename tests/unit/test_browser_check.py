@@ -224,6 +224,15 @@ def test_other_ways_to_draw_are_tried_when_3d_fails(executor, capsys):
         assert any(" ".join(("webgl", *flags)) in script for script in executor.scripts)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the container is Linux")
+def test_the_run_without_isolation_answers_and_gives_up(tmp_path, monkeypatch):
+    """對照的那一次也要拿得到輸出，家目錄是那個資料夾；停不下來的到時間就殺掉."""
+    said = asyncio.run(browser_check._bare(tmp_path, 'echo "$HOME"; pwd; echo wrong >&2'))
+    assert said.split() == [str(tmp_path), str(tmp_path), "wrong"]
+    monkeypatch.setattr(browser_check, "BROWSER_SECONDS", 1)
+    assert "no answer" in asyncio.run(browser_check._bare(tmp_path, "sleep 25; echo late"))
+
+
 def test_the_page_says_what_the_check_expects():
     assert f"<title>{browser_check.TITLE}</title>" in PAGE
     assert f"rgb({', '.join(map(str, browser_check.PATCH))})" in PAGE
