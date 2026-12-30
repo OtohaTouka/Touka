@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { adminLogin, createSoul, createUser } from "./lib/api";
-import { API_ORIGIN, FAKE_TEXT_REPLY, FAKE_VISION_MODEL_ID, subagentRequest, WEB_ORIGIN } from "./lib/constants";
+import type { HeartbeatSchedule } from "@/lib/types";
+import { adminLogin, createSoul, createUser, setSchedules } from "./lib/api";
+import { FAKE_TEXT_REPLY, FAKE_VISION_MODEL_ID, subagentRequest } from "./lib/constants";
 import { holdModelCall, modelCalls, modelHeldCount, releaseModel, resetRecorders } from "./lib/control";
 import real from "./live/after_update.json";
 import { afterUpdateCheck, type Plan, type Step } from "./live/after_update";
@@ -11,19 +12,14 @@ const PASSWORD = "after-update-Passw0rd!";
 const IDLE = { picture: async () => {}, claim: () => {} };
 const NAMES = ["登入測試帳號", "打開排程", "說一句話", "重新整理還在", "傳一張照片", "登出測試帳號"];
 
-/** 沙盒沒有 Heartbeat 服務，排程的讀取在瀏覽器這邊接住。 */
-async function answerSchedules(page: Page, rows: object[]): Promise<void> {
-  const backend = (await page.request.get(`${API_ORIGIN}/health`, { headers: { Origin: WEB_ORIGIN } })).headers();
-  const opened = Object.fromEntries(Object.entries(backend).filter(([name]) => name.startsWith("access-control-")));
-  await page.route("**/v1/heartbeat/schedules", (route) => route.fulfill({ headers: { ...opened, etag: '"1"' }, json: rows }));
-}
+test.afterEach(async () => setSchedules(await adminLogin(), []));
 
-async function prepare(page: Page, soul: string, rows: object[] = [], tools = ["read"]): Promise<{ account: { email: string; password: string }; plan: Plan }> {
+async function prepare(page: Page, soul: string, rows: HeartbeatSchedule[] = [], tools = ["read"]): Promise<{ account: { email: string; password: string }; plan: Plan }> {
   const admin = await adminLogin();
   await createSoul(admin, soul, tools, FAKE_VISION_MODEL_ID);
   const email = `${soul.toLowerCase()}@example.com`;
   await createUser(admin, email, PASSWORD, [soul]);
-  await answerSchedules(page, rows);
+  await setSchedules(admin, rows);
   await resetRecorders();
   return { account: { email, password: PASSWORD }, plan: { ...real, soul, photo_answer: FAKE_TEXT_REPLY } };
 }
@@ -99,7 +95,13 @@ for (const [what, soul, leave] of [
 
 test("更新後代試：靈魂有開著的排程，一則都不送", async ({ page }) => {
   const soul = "AfterUpdateAwake";
-  const row = { id: "nightly", agent_id: soul, active: true, mode: "daily", daily_times: ["22:00"], init_prompt: "晚安" };
+  // 排程服務是真的，到點會叫醒靈魂：時間選台北六小時後
+  const later = `${new Date(Date.now() + 14 * 3_600_000).toISOString().slice(11, 13)}:10`;
+  const row: HeartbeatSchedule = {
+    id: "nightly", agent_id: soul, active: true, mode: "daily", daily_times: [later], interval_minutes: 60, once_datetime: null,
+    security_level: "safe", pulse_count: 1, pulse_slots: null, session_mode: "home", session_id: "home", init_prompt: "晚安",
+    model_override: null, weekdays: [],
+  };
   const { account, plan } = await prepare(page, soul, [row]);
   const steps: Step[] = [];
   await expect(afterUpdateCheck(page, account, plan, steps, IDLE)).rejects.toThrow("有開著的排程");
