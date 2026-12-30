@@ -90,6 +90,7 @@ export async function saveSkill(adminToken: string, id: string, description: str
   await call("POST", "/v1/skills", adminToken, { id, name: id, description, system_prompt: instructions });
 }
 
+/** 刪掉技能；沒有這個技能也不會出錯。 */
 export async function removeSkill(adminToken: string, id: string): Promise<void> {
   await call("DELETE", `/v1/skills/${id}`, adminToken);
 }

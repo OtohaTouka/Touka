@@ -98,6 +98,25 @@ describe('getConfigProblem — 換了去處要重填金鑰（ADR-0361 決定 14 
   });
 });
 
+describe('getConfigProblem — 讀不懂的是哪一種檔', () => {
+  const unreadable = (file: string) => getConfigProblem(new Response(JSON.stringify({ detail: {
+    code: 'CONFIG_UNREADABLE', id: 1313, message: 'x', file, where: 'top level',
+  } }), { status: 409 }));
+
+  it('一般設定檔可以移走重建；範本不行，不能叫人移走', async () => {
+    expect(await unreadable('server_config.json')).toContain('把它移到別處再重開 Touka，會從範本重建');
+    const template = await unreadable('skill_catalog.json.example');
+    expect(template).toContain('「skill_catalog.json.example」讀不懂（位置：top level）');
+    expect(template).toContain('不要只是把它移走');
+    expect(template).not.toContain('會從範本重建');
+  });
+
+  it('英文也有', async () => {
+    const en = (await import('@/locales/en/translation.json')).default;
+    expect(en.error.config.template_unreadable_at).toContain('Do not just move it away');
+  });
+});
+
 describe('envSaveError — 存檔被拒時的說明', () => {
   const refusedList = { detail: [{ type: 'value_error', input: 'made-up-secret' }] };
 

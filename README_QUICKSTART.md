@@ -233,6 +233,12 @@ GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像�
 
 從 0.1.7 升級，`auth_policies.json` 和 `permissions.json` 都不用改。以前升級時沒做上面那幾項的，現在照樣要補做。
 
+技能中心的目錄範本也在這個 volume 裡：想看到新版加的技能（例如「SVG 角色重繪」），更新後換一次範本，之後目錄每次有新技能都要再做一次。先用 `docker volume ls` 找到名稱結尾是 `_proxy-config` 的那一個，換掉下面的 `<專案名稱>` 與 `<版本>` 再執行，做好後重新整理頁面，不用重啟。你自己加的條目和已經裝好的技能都不受影響；不做的話只是看不到新技能。這一步還沒在 Docker 裡實際試過。
+
+```powershell
+docker run --rm --entrypoint cp -v <專案名稱>_proxy-config:/to ghcr.io/otohatouka/touka-proxy:<版本> /app/ToukaProxy/config/skill_catalog.json.example /to/
+```
+
 更新到含 ADR-0388 的版本時（GHCR 與從原始碼跑的都一樣）：
 
 - 從原始碼跑的人要重建映像（`docker compose up -d --build`）。只重啟的話，靈魂會以為有畫圖、拆影片、編譯的程式，實際上映像裡還沒有。

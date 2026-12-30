@@ -48,6 +48,7 @@ _WRITE_TARGETS = {
     "write_json": (0,),
     "make_dir": (0,),
     "remove_dir": (0,),
+    "remove_file": (0,),
     "move_file": (0, 1),
     "create_archive": (1,),
 }
@@ -405,7 +406,7 @@ def _catalog_entry(catalog_id):
     return {
         "id": catalog_id, "name": "n", "category": "c", "description": "d",
         "repo": "owner/repo", "commit": "0" * 40, "base_path": "skills/x",
-        "files": [{"path": "SKILL.md", "sha256": "0" * 64}],
+        "files": [{"path": "SKILL.md", "sha256": "0" * 64}], "license": "MIT",
     }
 
 
@@ -420,6 +421,7 @@ async def test_catalog_install_refuses_a_bad_id_before_downloading(svc, catalog_
         catalog.return_value.get_catalog.return_value = [_catalog_entry(catalog_id)]
         await svc.install_skill_from_catalog(catalog_id)
     assert exc.value.code == ErrorCode.VALIDATION_ERROR
+    assert "reason" not in exc.value.detail  # 名稱擋下的，不是授權
     client.assert_not_called()
 
 

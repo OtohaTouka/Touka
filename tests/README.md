@@ -230,6 +230,7 @@ tests/
 | `unit/test_git_tool.py` | **靈魂看 git 的工具 `git`**（ADR-0341 PR 4b）：沙盒 tmp 的真 git；status、diff（`staged` 的兩邊、沒給 `path` 列檔名）、log、branches，隱藏檔只說隱藏、每次呼叫只讀一次 git；名稱、訊息與 diff 行的跳脫（字元和前端對照、寫成 `\u{XXXX}`）、跳脫字元緊接在金鑰前面照樣遮、CRLF（全部或部分）、沒有換行的標記、第一行被切時接「…」、時間換算不了；遮金鑰（私鑰遮到最後並說明，公鑰換成私鑰時本體不露出）、組到 60 KB 就停、截斷點上的金鑰先遮、多看那段的尾端不留半個金鑰、沒有空白的長行照樣顯示到截斷點、最壞情況的遮罩不卡住事件迴圈；檔案清單被截斷時明說；沒有專案或閘門拒絕時不讀、專案不收參數、錯誤的 `reason`、每個靈魂（含它派出的子代理）同時一個讀取；三種模式都放行、只能看的子代理可用、合約與註冊。 |
 | `support/dynamic_shell.py` | （ADR-0375）試用時的兩條動態指令原文，與「讀法和真的 bash 對照」：隨機指令、在執行器裡跑的對照腳本、哪裡讀錯；無獨立測試。 |
 | `support/yolo_chains.py` | （ADR-0379）YOLO 串接的例子：要跑的、照舊擋的、使用者自己加的黑名單，和兩個固定種子的產生器（隨機串接、`cd` 加短路徑）；只拿來判斷，不會執行；無獨立測試。 |
+| `support/skill_catalogs.py` | （ADR-0074）技能目錄的測試共用：在設定資料夾放範本與這台的目錄、把沙盒原本那兩份收起來再放回去；無獨立測試。 |
 | `support/git_builders.py` | 手工組 git 的物件、pack、idx、index 與記憶體裡的 `GitFiles` 替身（讀 git 的測試共用；無獨立測試）。 |
 | `support/real_git.py` | 在沙盒跑真的 git（和讀 git 的結果比對）：不讀使用者與系統的 git 設定、HOME 指沙盒、關掉 hook、簽章、範本與 fsmonitor（讀 git 的測試共用；無獨立測試）。 |
 | `unit/test_project_download_security.py` | **從網頁下載專案**（ADR-0332 PR B）：只有主人本人（沒主人的舊專案只給人類管理員）；只有專用空間；根目錄檢查與別的專案也綁著時說得出原因；git 的問題各有原因；只放名單上的檔案、在專案資料夾底下；每一種略過（名稱、會變成 repository 的、連結、子模組、硬連結、不是檔案、不見了、讀不到）寫進報告且跳脫、截短；解壓後用真的 git 確認不是 repository；時間夾邊界；上限；沒追蹤的資料夾不進去；碰到代理人資料夾整個拒絕；同時一個；取消與斷線時刪 zip；每個原因兩語都有說明 |
@@ -1292,10 +1293,10 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_deep_research.py` ⭐ | ADR-0087 Deep Research：`deep_research` 旗標啟用時 `SkillLayer` 強制注入 deep-research-coordinator（bypass RBAC、不授予工具）、旗標關閉不注入、請求 schema 與 PipelineContext 預設 False |
 | `test_tool_layer_skill_mcp.py` ⭐ | `ToolLayer` 偵測 `system-skill-dispatcher` active → 注入 `ACTIVATE_SKILL_SCHEMA` |
 | `test_session_active_skills_persist.py` ⭐ | `session.active_skills` 跨輪持久化（`upsert_session` 寫入與讀回） |
-| `test_skill_export_import.py` ⭐ | `package_skill`（`.skill` ZIP，`<id>/` 前綴）+ `install_skill_from_url`（`ALLOWED_SKILL_DOMAINS` SSRF + `follow_redirects=False` + `.bak` 原子覆寫 + finally 回滾） |
+| `test_skill_export_import.py` ⭐ | `package_skill`（`.skill` ZIP，`<id>/` 前綴）+ `install_skill_from_url`（`ALLOWED_SKILL_DOMAINS` SSRF + `follow_redirects=False` + `.bak` 原子覆寫 + finally 回滾；包裡自帶的來源記錄會拿掉、匯出再匯入裝得起來、資料與設定在兩個掛載也裝得起來） |
 | `test_resource_manager_archive.py` ⭐ | `resource_manager` archive 能力：`create_archive`/`extract_archive`/`iter_files`，path traversal（resolve+parents）+ zip bomb 防護（entry 2000 / 解壓 50MiB / 下載 20MiB）；ADR-0270 R01～R05：`rewrite_archive` 照原順序拿掉／換掉成員並保留中繼資料、`copy_file_metadata`、`fsync_file`／`fsync_dir`、`read_file_prefix`、`make_writable`，寫入類方法拒絕受保護路徑 |
 | `test_skill_header_integration.py` ⭐ | `x-touka-skills` header 與 `session.active_skills` 合併注入整合 |
-| `test_skill_catalog_service.py` / `test_skill_catalog_install.py` / `test_skill_catalog_seed_integrity.py` ⭐ | **ADR-0074** 真技能策展安裝：`get_catalog()` 讀 .json／fallback `.example`、`install_skill_from_catalog`（逐檔釘 commit raw 抓取＋路徑穿越拒＋超量拒＋非釘版 commit 拒＋happy 落地含 scripts＋`.bak` 共用上線）、`.example` 4 筆真 skill 釘版/開源授權誠信 ＋ `test_curate_skill_catalog.py`（dev-time 策展工具純函式：raw URL／license 偵測／files 過濾） |
+| `test_skill_catalog_service.py` / `test_skill_catalog_install.py` / `test_skill_catalog_seed_integrity.py` ⭐ | **ADR-0074** 真技能策展安裝：`get_catalog()` 把範本和這台的合併（範本優先、只在這台才有的留著、範本讀不懂時不給、不寫檔）、`install_skill_from_catalog`（逐檔釘 commit raw 抓取＋路徑穿越拒＋超量拒＋非釘版 commit 拒＋授權不在名單拒＋來源往上走拒＋下載失敗有錯誤碼＋被擋下時紀錄說得出原因＋同時裝兩次＋happy 落地含 scripts＋`.bak` 共用上線＋記下每個檔的 sha256、重裝換新、失敗時舊檔與舊記錄都在）、`.example` 每筆真 skill 釘版/開源授權誠信 ＋ `test_curate_skill_catalog.py`（dev-time 策展工具純函式：raw URL／license 偵測／files 過濾） |
 | `test_dispatch_hooks.py` ⭐ | **ADR-0067／0201** `dispatch_hooks.json` 自動召喚：`_load_dispatch_hooks`（fail-closed）、`_build_child_env` 安全核心（全域 master 不進 child env values、密鑰全擋、`mission_token` 注入、`DISPATCH_URL` 為完整 `/mcp`）、`_invoke_external_ai`（Popen 位置參、`shell≠True`、executor 白名單與錯誤降級）、initialize auto_invoke 整合與外部 session 授權邊界 |
 | `test_dispatch_supervisor.py` ⭐ | **ADR-0082**：子程序環境與 PYTHONPATH（PROXY_ROOT／Memory 優先；ADR-0262 起由 `utils/child_env.child_python_env()` 組，斷言不變）、DISPATCH_TOKEN 生成持久化、fresh child resource proxy（子程序讀寫範圍檢查；Claude 桌面版把 Python 檔案導到套件私有區時，只多允許標準函式庫實際所在、同名的安裝資料夾；反向案例證明 Python 資料夾旁邊的路徑仍算範圍外，沙盒假根的 `.env`、`data/` 仍被擋，venv 放在 repo 外時 repo 根也在保護清單）、看門狗退避重生；`stop()` 先 graceful 群組訊號，群組未靜默／探測失敗／非零結束／逾時一律強制終止並標 failed，已結束或看門狗已偵測退出不得標成 stopped；硬殺行程樹與 Windows 的強制殺群組在執行緒裡跑、不卡事件迴圈（ADR-0254 H2，假的 terminate 卡在只有事件迴圈能開的閘上）。 |
 
@@ -1867,6 +1868,7 @@ python scripts/guard_all.py
 | `src/components/settings/tabs/mcp/__tests__/InvalidMcpServers.test.tsx` | ADR-0361：MCP 頁列出看不懂的伺服器，刪除要先確認、只點名那一台；整份讀不出來時說明原因、可以重讀 |
 | `tests/auth/AuthPagesProxyUrl.test.tsx` | ADR-0297 登入與註冊頁顯示目前的網址，別的分頁改網址時跟著變，沒有設定時顯示前端來源 |
 | `e2e-real/connection-switch.spec.ts` ⭐ | ADR-0297 實際驗證：真瀏覽器、真後端、一支放行 CORS 的小伺服器當新後端。確認後兩個分頁都回登入頁、另一個瀏覽器也被登出（ADR-0336：換後端打登出所有地方），小伺服器沒收到憑證、預檢沒要求憑證、沒收到 refresh cookie（同主機換埠）、沒收到清單；連不上時不換、可以重試 |
+| `e2e-real/skill-catalog.spec.ts` ⭐ | ADR-0074 實際驗證：這台的目錄是舊的時，技能中心看得到範本新加的技能，自己加的也在；按安裝先確認、按取消沒有送出；裝好記下每個檔（下載來源是假模型，不連外）；下載不到時說原因；範本讀不懂時原因一直留在技能中心、換回來就看得到；深淺色與 375 寬都截圖、不能橫向捲動 |
 | `e2e-real/config-unreadable.spec.ts` ⭐ | ADR-0361 實際驗證：沙盒裡弄壞連線設定，頁面說出哪個檔哪裡、存不了也蓋不掉、修好後重讀就能用；MCP 一台寫錯時列出來、其他台照常、按刪除才刪 |
 | `e2e-real/provider-key-pending-restart.spec.ts` ⭐ | 實際驗證（ADR-0151 修訂）：設定檔裡的廠商網址改過、後端還沒重開時，金鑰頁與精靈都說新金鑰存好但還沒開始用、不拿去試；精靈再按一次才前進、不重送，建立使用者被退回時畫面還在；手機看得完說明、不橫向捲動；換網址沒給新金鑰就整筆不存，沙盒的 `.env` 不變 |
 | `e2e-real/env-value-rejected.spec.ts` ⭐ | ADR-0151 修訂實際驗證：設定頁與設定精靈（金鑰、資料目錄）送出帶 `#` 註解的值被後端擋下時，畫面還在、說得出原因；沙盒的 `.env` 不變 |

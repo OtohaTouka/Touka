@@ -24,6 +24,8 @@ import {
   MODEL_LENGTH_REQUEST,
   MODEL_NO_REPLY_REQUEST,
   OUTPUT_ID_SLOT,
+  RAW_SKILL_BASE,
+  RAW_SKILL_FILES,
   REVIEW_ESCALATE_REQUEST,
   REVIEWER_ESCALATE_REASON,
   REVIEWER_GRANT_SCOPE,
@@ -254,6 +256,12 @@ export function createFakeModel(options: { onRestartBackend?: (kill: boolean) =>
         for (const item of held) answer(item.res, item.call);
         held = [];
         return writeJson(res, {});
+      }
+      if (url.startsWith("/_raw/")) {
+        // 技能目錄的下載來源：只給寫好的那幾個檔，其他都是 404
+        const file = RAW_SKILL_FILES[url.split(`/${RAW_SKILL_BASE}/`)[1] ?? ""];
+        res.statusCode = file === undefined ? 404 : 200;
+        return res.end(file);
       }
       if (url.endsWith("/models")) {
         return writeJson(res, { object: "list", data: [FAKE_MODEL_ID, FAKE_VISION_MODEL_ID].map((id) => ({ id, object: "model" })) });
