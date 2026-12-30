@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { deleteChatInList, newSoulAccount, PASSWORD, row, seedChats } from "./lib/activity";
 import { adminLogin, awakenSoulOf, disableHooks, savedMessages, setChatHome, setSlidingWindow, waitForFinished } from "./lib/api";
-import { FAKE_MODEL_ID, FAKE_TEXT_REPLY } from "./lib/constants";
+import { ASK_QUESTION, askRequest, FAKE_AFTER_TOOL_REPLY, FAKE_MODEL_ID, FAKE_TEXT_REPLY } from "./lib/constants";
 import { archivedMessages, archivedUnder, carriedSummaries, modelCalls, resetRecorders } from "./lib/control";
 import { longHistory } from "./lib/history";
 import { clickChatInList, loginInBrowser, sendMessage, shot, splitFromSidebar } from "./lib/ui";
@@ -214,7 +214,7 @@ test("按下刪除之後別的視窗才說話：先說剛有新內容、什麼�
   await expectClickable(page);
 });
 
-test("在別的視窗改寫了心跳的回覆，或把心跳的提示改過重送：也先說剛有新內容，再按一次才刪", async ({ page, browser }) => {
+test("在別的視窗改寫了心跳的回覆、把心跳的提示改過重送，或重新產生時回答了它的問題：也先說剛有新內容，再按一次才刪", async ({ page, browser }) => {
   test.setTimeout(240_000);
   const admin = await adminLogin();
   await disableHooks(admin);
@@ -223,6 +223,7 @@ test("在別的視窗改寫了心跳的回覆，或把心跳的提示改過重�
   await seedChats(token, [
     { id: "drop-rewrote", title: "改寫過它的回覆", agentId: soul, updatedAt: 30, messages: longHistory("DropRewrote", 1) },
     { id: "drop-resent", title: "改過它的提示", agentId: soul, updatedAt: 20, messages: longHistory("DropResent", 1) },
+    { id: "drop-answered", title: "回答過它的問題", agentId: soul, updatedAt: 15, messages: longHistory("DropAnswered", 1) },
     { id: "drop-edited-other", title: "一直停在這段", agentId: soul, updatedAt: 10, messages: longHistory("DropEditedOther", 1) },
   ]);
   await loginInBrowser(page, email, PASSWORD);
@@ -232,22 +233,38 @@ test("在別的視窗改寫了心跳的回覆，或把心跳的提示改過重�
   const other = await phone.newPage();
   await loginInBrowser(other, email, PASSWORD);
 
-  for (const [id, title, text, save] of [
-    ["drop-rewrote", "改寫過它的回覆", FAKE_TEXT_REPLY, "儲存修改"], ["drop-resent", "改過它的提示", "看一下這段", "儲存並重送"],
-  ]) {
-    await awakenSoulOf(soul, { sessionId: id, initPrompt: "看一下這段" });
-    await waitForFinished(token, id);
-    const saved = async () => (await savedMessages(token, id)).map((one) => one.content);
-    const before = await saved();
-    await clickChatInList(other, title);
+  const press = async (text: string, button: string) => {
     const written = other.locator("[data-item-index]").filter({ hasText: text }).last();
     await written.hover();
-    await written.getByTitle("編輯").click();
+    await written.getByTitle(button).click();
+  };
+  const edit = async (text: string, save: string) => {
+    await press(text, "編輯");
     const box = other.locator("[data-item-index] textarea");
     await box.fill(`${await box.inputValue()} 記得提醒我回診`);
     await other.getByRole("button", { name: save }).click();
-    await expect.poll(async () => (await saved()).filter((one) => one?.includes("回診")).length).toBe(1);
-    if (id === "drop-resent") await expect.poll(async () => (await saved()).length).toBe(before.length + 2); // 多了改過的提示和它的回覆
+  };
+  const answer = async () => {
+    await press(FAKE_TEXT_REPLY, "重新產生");
+    const question = other.getByRole("dialog").filter({ hasText: ASK_QUESTION });
+    await question.getByRole("textbox").fill("記得提醒我回診");
+    await question.getByRole("button", { name: "送出回答" }).click();
+    await expect(other.getByText(FAKE_AFTER_TOOL_REPLY)).toBeVisible();
+  };
+
+  for (const { id, title, initPrompt, act, more } of [
+    { id: "drop-rewrote", title: "改寫過它的回覆", initPrompt: "看一下這段", act: () => edit(FAKE_TEXT_REPLY, "儲存修改"), more: 0 },
+    { id: "drop-resent", title: "改過它的提示", initPrompt: "看一下這段", act: () => edit("看一下這段", "儲存並重送"), more: 2 }, // 改過的提示和它的回覆
+    { id: "drop-answered", title: "回答過它的問題", initPrompt: askRequest("typed"), act: answer, more: 1 }, // 另一版回覆
+  ]) {
+    await awakenSoulOf(soul, { sessionId: id, initPrompt });
+    await waitForFinished(token, id);
+    const saved = async () => (await savedMessages(token, id)).map(({ content, steps }) => JSON.stringify([content, steps]));
+    const before = (await saved()).length;
+    await clickChatInList(other, title);
+    await act();
+    await expect.poll(async () => (await saved()).filter((one) => one.includes("回診")).length).toBe(1);
+    await expect.poll(async () => (await saved()).length).toBe(before + more);
     await other.waitForLoadState("networkidle");
     const after = await saved();
 
