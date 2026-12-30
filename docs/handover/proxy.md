@@ -76,7 +76,7 @@
   - 告訴使用者：資料庫與每日備份會變大、備份變久（更新日誌的「更新前請看」；備份的部分見 [deploy.md](deploy.md)）；靈魂查得到那一則就讀得到它的紀錄（ADR-0277 的 2026-12-28 修訂），畫面上還沒有地方可以看；他在網頁刪掉的一則，紀錄 30 天後才從資料庫刪掉，整段對話刪掉時當場一起刪。
   - 測試走到社群、心跳、舊串流這幾條路而且有工具步驟時，要用 `tests/support/session_db.py` 的 `empty_session_db`：預設沙盒的資料庫單獨跑時沒有這張表，那則會多一則 `record_not_kept`。
   - 以後新增刪對話的路徑，要在同一個交易裡呼叫 `turn_records_db.forget_session`（或 `forget_agent`）：這張表沒有觸發器。加欄位只用 `ALTER TABLE ADD COLUMN`。
-    也要呼叫 `environment_changes_db.forget_strays`（ADR-0397，同樣沒有觸發器）。
+  - 新增刪對話的路徑時，同一個交易裡也要呼叫 `environment_changes_db.forget_strays`（ADR-0397，同樣沒有觸發器）。
   - 新的「一輪」入口要在開始前定好助理節點的編號、給收集器一個 `TurnRecorder`，收尾時等 `close_records`；子代理的登記要交 `records`。
   - 更新後第一次啟動看一下 log：有 `Old full records were left in place until the next start` 就是啟動清除沒做完（舊對話庫讀不到、對話看不懂或還原沒收尾），紀錄都還留著，下次啟動再試。
   - 改存檔的人：`turn_records_db.follow_save` 比的是存之前和合併好之後的兩棵整樹（網頁只送差異之後也一樣：`_patched` 先接成整棵才走到它）；不是人在網頁刪的（剪裁、換家、切分）`by_hand` 要是 False。
