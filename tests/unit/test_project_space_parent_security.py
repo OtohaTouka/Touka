@@ -501,6 +501,15 @@ async def test_git_leaves_the_space_out(world: World) -> None:
     assert (seen.state, seen.reason, seen.files) == ("outside", GIT_OTHER_PROJECTS, ())
 
 
+async def test_git_says_a_part_was_not_looked_at(world: World, repo: Any) -> None:
+    """裡面沒有追蹤到的檔時也說有一塊沒看；沒有專用空間的 repo 不說."""
+    repo(world.workspace, "rm", "-q", "--cached", f"{PROJECT_ROOT_NAME}/mine/a.txt")
+    repo(world.workspace, "commit", "-q", "-m", "only the workspace")
+    seen = await git_read.status(str(world.workspace))
+    assert (seen.state, seen.approximate) == ("ok", True)
+    assert not (await git_read.status(str(world.space / "theirs"))).approximate
+
+
 @pytest.mark.usefixtures("repo")
 async def test_the_turns_changes_leave_the_space_out(world: World) -> None:
     root = str(world.workspace)
@@ -579,6 +588,41 @@ def test_another_way_to_the_same_folder(tmp_path: Path) -> None:
         for name in ("real", "link"):
             assert space_closed_to(base / name / "one" / "a", base, roots), (setting, name)
             assert not space_closed_to(base / name / "one" / "a", base / "real" / "one", roots)
+
+
+def test_a_link_straight_to_one_project(tmp_path: Path) -> None:
+    """連結直接指進某個專案資料夾：路上看不到專用空間，要看解析後的位置."""
+    base = tmp_path.resolve()
+    (base / "space" / "one").mkdir(parents=True)
+    make_dir_link(base / "door", base / "space" / "one")
+    roots = ZoneRoots(base / "data", None, base / "space")
+    assert space_closed_to(base / "door" / "a", base, roots)
+    assert not space_closed_to(base / "door" / "a", base / "door", roots)
+    assert not space_closed_to(base / "space" / "one" / "a", base / "door", roots)
+
+
+def test_a_space_set_through_a_link_and_not_there_yet(tmp_path: Path) -> None:
+    """設定的寫法經過連結、資料夾還沒建立：沒有身分可以比，要比解析後的位置."""
+    base = tmp_path.resolve()
+    (base / "real").mkdir()
+    make_dir_link(base / "link", base / "real")
+    roots = ZoneRoots(base / "data", None, base / "link" / "space")
+    assert space_closed_to(base / "real" / "space" / "one" / "a", base / "real", roots)
+    assert not space_closed_to(base / "real" / "a", base / "real", roots)
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_names_windows_treats_as_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool
+) -> None:
+    """Windows 會去掉的結尾字元不算另一個名稱；別的系統上那就是另一個資料夾（CI 只跑 Linux）."""
+    monkeypatch.setattr(zone_paths, "_WINDOWS", windows)
+    base = tmp_path.resolve()
+    space = ProjectSpace(ZoneRoots(base / "data", None, base / "space"))
+    for name in ("space.", "space. .", "space:x", "space::$INDEX_ALLOCATION"):
+        assert space.is_at(str(base / name), None) is windows, name
+    assert space.is_at(str(base / "space"), None)
+    assert not space.is_at(str(base / "space-2"), None)
 
 
 def test_the_same_folder_under_another_mount(

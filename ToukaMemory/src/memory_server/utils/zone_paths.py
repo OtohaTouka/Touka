@@ -414,7 +414,7 @@ def _identity(path: str | Path) -> tuple[int, int] | None:
 class ZoneRoots:
     """各錨點的字面絕對路徑；解析後的路徑與身分每次判斷時現算（錨點之後才建也認得）。"""
 
-    __slots__ = ("_literals", "projects")
+    __slots__ = ("_literals", "space_root")
 
     def __init__(
         self,
@@ -426,7 +426,7 @@ class ZoneRoots:
 
         ``projects_root`` 是專案的專用空間（ADR-0332，``ProjectSpace``），不是代理人資料夾。
         """
-        self.projects = absolute_text(projects_root) if projects_root else None
+        self.space_root = absolute_text(projects_root) if projects_root else None
         data = Path(absolute_text(data_root))
         literals = {anchor: str(data.joinpath(*parts)) for anchor, parts in _DATA_DIRS.items()}
         if state_root is not None and os.fspath(state_root):
@@ -651,12 +651,12 @@ class ProjectSpace:
 
     def __init__(self, roots: ZoneRoots) -> None:
         """位置與身分在這裡算一次；一次判斷或一次走訪用一個。"""
-        where = roots.projects
-        self._places = {self._key(where), self._key(_real(where))} if where else set()
+        where = roots.space_root
+        self._places = {self._space_key(where), self._space_key(_real(where))} if where else set()
         self._id = _identity_of(_stat_or_none(where)) if where else None
 
     @staticmethod
-    def _key(path: str) -> tuple[str, ...]:
+    def _space_key(path: str) -> tuple[str, ...]:
         parts = _parts_of(path)
         if _WINDOWS:  # 系統會去掉每段結尾的點、空白與 ``:`` 之後：都是同一個資料夾
             parts = tuple(part.split(":")[0].rstrip(". ") for part in parts)
@@ -667,7 +667,7 @@ class ProjectSpace:
         if not self._places:
             return False
         known = self._id is not None and _identity_of(info) == self._id
-        return known or self._key(path) in self._places
+        return known or self._space_key(path) in self._places
 
     def project_of(self, path: str | os.PathLike[str]) -> tuple[str, ...] | None:
         """在哪個專案資料夾裡（或就是它）：``(名稱,)``；專用空間本身是 ``()``，不在裡面是 None。"""

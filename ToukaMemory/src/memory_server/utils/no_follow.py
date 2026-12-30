@@ -933,12 +933,9 @@ def _walk_dir[H](
         child_parts = (*parts, name)
         if settings.skip_dir is not None and settings.skip_dir(child_parts):
             continue
-        if settings.markers is not None and settings.markers.space.is_at(str(shown / name), info):
-            found.projects.append("/".join(child_parts))
-            yield WalkEntry(child_parts, "other", info), None
-            continue
-        if settings.list_depth is not None and len(child_parts) >= settings.list_depth:
-            yield WalkEntry(child_parts, "dir", info), None  # 列出、不進入
+        kind = _listed_only(shown / name, child_parts, info, settings)
+        if kind is not None:
+            yield WalkEntry(child_parts, kind, info), None  # 列出、不進入
             continue
         opened = _open_child(ops, holder, shown / name, child_parts, info, state, settings)
         if opened is None:
@@ -949,6 +946,17 @@ def _walk_dir[H](
             yield from _walk_dir(ops, child, shown / name, child_parts, child_state, settings)
         finally:
             ops.close(child)
+
+
+def _listed_only(
+    shown: Path, parts: tuple[str, ...], info: os.stat_result, settings: _WalkSettings
+) -> str | None:
+    """只列出、不進入：專用空間（ADR-0332）是 ``other``，最深一層是 ``dir``；要進去是 None。"""
+    if settings.markers is not None and settings.markers.space.is_at(str(shown), info):
+        settings.report.projects.append("/".join(parts))
+        return "other"
+    deepest = settings.list_depth is not None and len(parts) >= settings.list_depth
+    return "dir" if deepest else None
 
 
 def _open_child[H](
