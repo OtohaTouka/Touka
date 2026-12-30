@@ -39,7 +39,7 @@ class GuardService:
     def __init__(self):
         """初始化防護服務.
 
-        建立工具日誌特徵、記憶承諾與誠實度觸發的正則表達式 Pattern。
+        建立工具日誌特徵與誠實度觸發的正則表達式 Pattern。
         """
         # 僅攔截帶有日誌特徵的模擬（必須在同一行或極近距離）
         # 防止單純提到工具名與無關勾選符號觸發誤判
@@ -128,7 +128,7 @@ class GuardService:
         done = succeeded_tools(actually_used_tools)
         if MEMORY_SAVE_SIGNAL in done or MEMORY_REPLACE_SIGNAL in done:
             return False
-        # 「存檔了」可能是說檔案：這一輪寫了別的東西（不只是查），而且沒有試著存記憶
+        # 「存檔了、記錄下來」可能是說檔案：這一輪用過查證清單以外的工具，而且沒有試著存記憶
         wrote = done - VERIFICATION_TOOLS - {"memory_tools"}
         return says_it_will_remember(
             response_text,

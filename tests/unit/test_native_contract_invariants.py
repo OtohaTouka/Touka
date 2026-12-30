@@ -9,6 +9,7 @@ from memory_server.tools import VAULT_ACTIONS
 from memory_server.tools.contracts import MEMORY_INTERNAL_ACTIONS
 from src.services.guard_service import (
     MEMORY_QUERY_SIGNAL,
+    MEMORY_REPLACE_SIGNAL,
     MEMORY_SAVE_SIGNAL,
     VERIFICATION_TOOLS,
 )
@@ -43,7 +44,8 @@ def test_real_public_schemas_do_not_advertise_runtime_fields() -> None:
 
 
 def test_memory_signal_actions_exist_in_contracts() -> None:
-    for qualified in set(VERIFICATION_TOOLS) | {MEMORY_SAVE_SIGNAL, MEMORY_QUERY_SIGNAL}:
+    signals = {MEMORY_SAVE_SIGNAL, MEMORY_REPLACE_SIGNAL, MEMORY_QUERY_SIGNAL}
+    for qualified in set(VERIFICATION_TOOLS) | signals:
         tool, _, action = qualified.partition(".")
         if not action:
             assert tool in tool_registry, qualified
