@@ -605,10 +605,14 @@ def test_a_passed_one_time_schedule_can_be_kept_off_but_not_turned_on(frozen_app
 
 def test_one_passed_schedule_does_not_block_the_others(frozen_app) -> None:
     client, storage, engine, _outbound = frozen_app
-    storage.save_config({"schedules": [
-        {"id": "past", "agent_id": "DebugAgent", "mode": "once", "once_datetime": PAST_MS},
-        {"id": "other", "agent_id": "DebugAgent"},
-    ]})
+    storage.save_config(
+        {
+            "schedules": [
+                {"id": "past", "agent_id": "DebugAgent", "mode": "once", "once_datetime": PAST_MS},
+                {"id": "other", "agent_id": "DebugAgent"},
+            ]
+        }
+    )
     assert save(client, "other", interval_minutes=5).status_code == 200
     assert save(client, "new", interval_minutes=7).status_code == 200
     assert save(client, "other", active=False).status_code == 200
