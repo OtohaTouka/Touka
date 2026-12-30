@@ -2733,10 +2733,13 @@
     "subagent": {
       "card_label": "Subagent",
       "running": "Running",
+      "waiting": "Waiting for a free slot",
       "mode_background": "Runs in the background; the result is read later",
       "mode_sync": "Waits for it to finish",
       "mode_group": "Waits for all of them to finish",
       "running_count": "Subagents running: {{count}}",
+      "running_and_waiting": "Subagents running: {{count}}, waiting for a free slot: {{waiting}}",
+      "waiting_count": "Subagents waiting for a free slot: {{count}}",
       "goal_hidden": "Incognito chat: goal not shown",
       "separator": ": ",
       "steps": "What the subagent did",

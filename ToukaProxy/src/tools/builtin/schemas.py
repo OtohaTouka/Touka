@@ -4,7 +4,20 @@ from collections.abc import Mapping
 from typing import Any
 
 from src.services import tool_errors
-from src.tools.contracts import native_parameters
+from src.services.subagent_slots import (
+    MAX_SUBAGENTS_IN_SYSTEM,
+    MAX_SUBAGENTS_PER_CONVERSATION,
+    UNATTENDED_QUEUE_SECONDS,
+)
+from src.tools.contracts import (
+    MAX_SUBAGENT_MINUTES,
+    SUBAGENT_GROUP_CONCURRENCY,
+    SUBAGENT_MINUTES_RULE,
+    SUBAGENT_TIMEOUT_SECONDS,
+    UNATTENDED_SUBAGENT_TIMEOUT_SECONDS,
+    limit_minutes,
+    native_parameters,
+)
 from src.tools.editor import IDE_OPEN_DIFF_SCHEMA
 from src.tools.file_verbs import FILE_VERB_SCHEMAS
 from src.tools.mission_tools import MISSION_TOOLS_SCHEMA
@@ -638,6 +651,19 @@ MANUAL_SUBAGENT_RULE = (
     "（子代理刪檔只有 YOLO 能做）。"
 )
 MANUAL_GROUP_RULE = "模式是 Manual 時，可寫的子代理同 dispatch_subagent 寫不了檔、跑不了指令。"
+# 時限與名額：dispatch_subagent 放整句，群組指回它
+SUBAGENT_LIMITS_RULE = (
+    f"最長跑 {limit_minutes(SUBAGENT_TIMEOUT_SECONDS)} 分鐘（心跳、社群平台等一開始就沒有人在場的那一輪 "
+    f"{limit_minutes(UNATTENDED_SUBAGENT_TIMEOUT_SECONDS)} 分鐘；使用者中途離開不影響），"
+    "到了就中止、交回已做到的部分。"
+    f"這段對話同時最多 {MAX_SUBAGENTS_PER_CONVERSATION} 個、全系統 {MAX_SUBAGENTS_IN_SYSTEM} 個，"
+    "滿了會自己排隊、輪到才開始（排隊不算時間），不用重派；一開始就沒有人在場的那一輪"
+    f"最多排 {limit_minutes(UNATTENDED_QUEUE_SECONDS)} 分鐘，沒輪到會交回沒有開始。"
+    "等它做完的那種跑的時候，使用者插的話要等它交回你才看得到。"
+)
+GROUP_LIMITS_RULE = (
+    f"一批裡同時跑 {SUBAGENT_GROUP_CONCURRENCY} 個；每個最長跑多久、滿了會排隊，同 dispatch_subagent。"
+)
 DISPATCH_SUBAGENT_SCHEMA = {
     "type": "function",
     "function": {
@@ -654,9 +680,13 @@ DISPATCH_SUBAGENT_SCHEMA = {
             + SUBAGENT_WRITE_RULE
             + NO_PROJECT_DISPATCH_RULE
             + MANUAL_SUBAGENT_RULE
+            + SUBAGENT_LIMITS_RULE
             + "專案在專用空間（touka-projects）、"
             "這一輪有人在場、模式是 Auto 或 YOLO 時，可寫的子代理也能在專案裡跑指令"
             "（Auto 每條交審查員）；這時會等它做完才回，你這一輪結束後它就不能再跑。"
+            "例：用便宜的型號找東西——sub_model 給比較便宜的型號、read_only=true、"
+            "time_limit_minutes 給短一點，goal 寫要找什麼、回檔名與行號"
+            "（換了型號，Auto 會照平常的標準審，可能要人按核准卡）。"
             "何時不要用：任務依賴目前對話上下文，"
             "或你幾步內就能自己完成時。"
         ),
@@ -688,6 +718,12 @@ DISPATCH_SUBAGENT_SCHEMA = {
                         "對話沒綁專案時不論給什麼都只能查看"
                     ),
                 },
+                "time_limit_minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_SUBAGENT_MINUTES,
+                    "description": f"（選）{SUBAGENT_MINUTES_RULE}",
+                },
             },
             "required": ["goal"],
         },
@@ -707,7 +743,10 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
             + SUBAGENT_WRITE_RULE
             + NO_PROJECT_GROUP_RULE
             + MANUAL_GROUP_RULE
-            + "何時不要用：子任務彼此相依（改逐一"
+            + GROUP_LIMITS_RULE
+            + "例：只看圖挑毛病（這一輪就要結果）——放一項、read_only=true，goal 寫圖的路徑和「只看圖，"
+            "列出哪裡和參考圖不同、先改哪三項；不要讀程式猜原因」。"
+            "何時不要用：子任務彼此相依（改逐一"
             "派）、或只能看的子代理需要「先派了先做別的」的非阻塞語義（改用 dispatch_subagent 拿 token）。"
         ),
         "parameters": native_parameters("dispatch_subagent_group"),

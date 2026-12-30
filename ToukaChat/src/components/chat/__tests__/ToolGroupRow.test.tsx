@@ -121,7 +121,7 @@ describe('ToolGroupRow', () => {
 describe('ToolGroupRow：子代理還在跑（chat-readability A2 PR B）', () => {
   const dispatched = (id: string) => step(id, { tool: 'dispatch_subagent', args: { goal: 'g' } });
   const groupStep = (id: string) => step(id, { tool: 'dispatch_subagent_group', args: { subtasks: [{ goal: 'a' }, { goal: 'b' }] } });
-  const running = (callId: string) => ({ call_id: callId, session_id: 's1', label: 'subagent', goal_preview: null, started_at: 1 });
+  const running = (callId: string) => ({ call_id: callId, session_id: 's1', label: 'subagent', goal_preview: null, started_at: 1, waiting: false });
 
   it('背景派出的那一步已經回成功，子代理還在跑：算執行中、自己打開', () => {
     render(

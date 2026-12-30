@@ -61,7 +61,7 @@ from src.services.evolution_security import EvolutionPathGuard
 from src.services.execution_broker import spawn_exec
 from src.services.hooks.stopping import request_stopped, stop_marks
 from src.services.hooks.tool_hooks import STOPPED_REASON
-from src.services.interjection_queue import interjection_queue
+from src.services.interjection_queue import interjection_waiting
 from src.services.isolation.agent_command import (
     CommandScope,
     command_scope,
@@ -127,7 +127,6 @@ from src.utils.presence import (
     PARENT_TURN_ENDED,
     PRESENCE_LAPSED,
     RELAXABLE_TURN,
-    TURN_STREAM_ID,
     blocked_call_suggestion,
     commands_attended,
     commands_lapsed,
@@ -229,8 +228,8 @@ _EVICTED: OrderedDict[str, str] = OrderedDict()  # 執行編號 → 開它的 ag
 _UNFINISHED = ("approval_pending", "running")
 _RESULT_POLL_INTERVAL = 0.05
 _MAX_WAIT_SECONDS = 600
-# 子代理整段最多 SUBAGENT_TIMEOUT_SECONDS（600），等待中通常也沒有提早回的理由：一次最多等這麼久，
-# 總時限到之前一定交回控制權，報告才寫得出來（ADR-0365 決定 7）
+# 子代理有自己的總時限（最短 1 分鐘、沒人在場的 10 分鐘），等待中通常也沒有提早回的理由：
+# 一次最多等這麼久，多半在總時限到之前交回控制權，報告才寫得出來（ADR-0365 決定 7）
 _SUBAGENT_MAX_WAIT_SECONDS = 60
 _FINISHED_LISTED_SECONDS = 600  # 結束的在畫面清單上多留多久
 
@@ -1538,19 +1537,10 @@ async def _wait_until_settled(
             record["status"] not in _UNFINISHED
             or own_turn_over(ctx)
             or subagent_turn_over(ctx)
-            or _interjection_waiting(ctx)
+            or interjection_waiting(ctx)
         ):
             return
         await asyncio.sleep(_RESULT_POLL_INTERVAL)
-
-
-def _interjection_waiting(ctx: Mapping[str, Any]) -> bool:
-    """這一輪有人插話、還沒交給模型（含 Ctrl+Enter）；沒有串流編號的那一輪沒有插話."""
-    session_id, stream_id = ctx.get("session_id"), ctx.get(TURN_STREAM_ID)
-    if not session_id or not stream_id:
-        return False
-    items = interjection_queue.list_items(str(session_id), str(stream_id))
-    return any(item.status == "queued" for item in items)
 
 
 async def stop_command(execution_id: str, **kwargs: Any) -> str:

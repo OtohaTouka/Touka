@@ -2717,10 +2717,13 @@
     "subagent": {
       "card_label": "子代理",
       "running": "還在跑",
+      "waiting": "排隊中",
       "mode_background": "背景執行，之後讀結果",
       "mode_sync": "等它做完",
       "mode_group": "等全部做完",
       "running_count": "目前 {{count}} 個子代理在跑",
+      "running_and_waiting": "目前 {{count}} 個子代理在跑、{{waiting}} 個排隊中",
+      "waiting_count": "{{count}} 個子代理排隊中",
       "goal_hidden": "無痕對話，不顯示目標",
       "separator": "：",
       "steps": "子代理做了什麼",

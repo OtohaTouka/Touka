@@ -1,7 +1,8 @@
 """子代理登記表：給主代理下一輪的 ``<continuity>`` 看.
 
-- 還在跑的（ADR-0318 PR 2）：只記標籤、派它的靈魂、對話與開始時間；不放 task、不做取消（取消由每個
-  子代理自己的停止監看負責）。子代理開始時登記、結束時（不論成敗或取消）`finish`。
+- 還沒結束的（ADR-0318 PR 2）：只記標籤、派它的靈魂、對話與開始時間；不放 task、不做取消（取消由
+  每個子代理自己的停止監看負責）。派出時登記成排隊中（``waiting``），輪到名額時 `start`，
+  結束時（不論成敗或取消）`finish`。
 - 最近結束的（ADR-0319 PR 4）：背景派出的子代理結束時記標籤、結果種類（固定值）、結束時間、讀結果的
   憑證與讀過沒有；每段對話只留最新 ``FINISHED_PER_CONVERSATION`` 筆，``FINISHED_KEEP_SECONDS``
   之後清掉。等它做完與群組的，結果放不下、全文另存時才記（讀取編號，ADR-0359），另外算
@@ -35,7 +36,8 @@ class RunningSubagent:
     """一個還在跑的子代理。``label`` 是模型給的 task_id，顯示前要先中和。
 
     ``call_id`` 是派它的那一步的工具編號（沒有就是 None），``goal`` 已截到 ``GOAL_KEEP_CHARS`` 字；
-    ``requester`` 是送出那一輪的人（心跳等沒有人送出的是 None）。
+    ``requester`` 是送出那一輪的人（心跳等沒有人送出的是 None）；``token`` 是背景派出的讀結果憑證，
+    ``time_limit`` 是這一次最多跑幾秒（輪到才有）。
     """
 
     label: str
@@ -46,6 +48,9 @@ class RunningSubagent:
     goal: str = ""
     incognito: bool = False
     requester: AgentIdentity | None = None
+    waiting: bool = False
+    token: str = ""
+    time_limit: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -79,12 +84,22 @@ class SubagentRegistry:
         self._running[key] = entry
         return key
 
+    def start(self, key: int, now_s: float, time_limit: float) -> None:
+        """輪到它了：從現在起算（排隊的時間不算）。"""
+        self._running[key] = replace(
+            self._running[key], waiting=False, started_at=now_s, time_limit=time_limit
+        )
+
+    def with_token(self, token: str) -> RunningSubagent | None:
+        """這個憑證的子代理（在跑或在排隊）；結束了或不是站內派的回 None。"""
+        return next((entry for entry in self._running.values() if entry.token == token), None)
+
     def finish(self, key: int) -> None:
         """結束時移除（重複移除不報錯）。"""
         self._running.pop(key, None)
 
     def count(self) -> int:
-        """全系統正在跑的子代理數（開發者通道查工作用，ADR-0335）。"""
+        """全系統還沒結束的子代理數，含排隊的（開發者通道查工作用，ADR-0335）。"""
         return len(self._running)
 
     def running(self) -> list[RunningSubagent]:

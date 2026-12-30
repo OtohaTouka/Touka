@@ -67,6 +67,7 @@ export const MCP_RECONNECTS_LOG = path.join(OUTPUT_DIR, "mcp-reconnects.log");
 export const SUBAGENT_GOAL = "實際驗證：子代理的目標";
 // 子代理卡片（ADR-0342 PR B）：每個情境的目標後面帶不同的字，Token Usage 才分得出是哪一次
 export const SUBAGENT_HOLD_GOAL = "實際驗證：扣住的子代理";
+export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 export const MISSING_FILE = "e2e-no-such-file.txt";
 export const SUBAGENT_STEPS_GOAL = "實際驗證：看步驟的子代理 E2E_SEQ_LOOK_AROUND:step";
 // 子代理的完整結果（ADR-0359）：目標帶這個字，假模型就回一段超過結果欄上限（4000 字）的文字
@@ -343,6 +344,10 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 連派 4 次子代理（Auto 會送審）：前 3 次審查員轉人、人按拒絕，第 4 次熔斷不送審（ADR-0355）
   E2E_SEQ_REVIEW_BREAKER: Array.from({ length: 4 }, () => ({ tool: "dispatch_subagent", args: { goal: SUBAGENT_GOAL } })),
+  // 連派 9 個扣住的子代理：一段對話同時最多 8 個，第 9 個排隊（ADR-0391）
+  E2E_SEQ_SUBAGENT_QUEUE: Array.from({ length: 9 }, (_, i) => (
+    { tool: "dispatch_subagent", args: { goal: subagentHoldGoal(`第 ${i + 1} 個`) } }
+  )),
   // 寫一個自己的工具並送審兩次：先沒有套件，再加一個套件（ADR-0275）
   E2E_SEQ_EVOLVE: [
     {
@@ -557,6 +562,11 @@ export function subagentHoldRequest(tag: string): string {
   return `E2E_CALL_SUBAGENT_HOLD:${tag} 請派子代理`;
 }
 
+/** 同一輪連派 9 個扣住的子代理：多的那個要排隊（ADR-0391）。 */
+export function subagentQueueRequest(): string {
+  return "E2E_SEQ_SUBAGENT_QUEUE:go 請連派九個子代理";
+}
+
 /** 主代理派子代理；子代理的任務是寫專案裡的這個檔（假模型取目標裡的標記），開頭先被扣住。 */
 export function subagentProjectWriteRequest(fileName: string): string {
   return `E2E_CALL_SUBAGENT_PROJECTWRITE:${fileName} 請派子代理改專案裡的檔`;
@@ -602,7 +612,6 @@ export const FAKE_REST_REPLY = "接上來，寫完了。";
 export function busyRequest(retryAfterSeconds: number): string {
   return `E2E_MODEL_BUSY:${retryAfterSeconds} 忙線之後再回`;
 }
-export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
 // 串流叫工具的那一輪先寫的字（chat-readability A2：畫面照順序把工具放在這段字和後面的回覆之間）
 export const FAKE_BEFORE_TOOL_TEXT = "假模型：先用工具看一下。";
 // 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，

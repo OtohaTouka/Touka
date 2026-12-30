@@ -727,7 +727,7 @@ async def test_the_watch_keeps_collecting_commands_after_the_turn_ends(monkeypat
     turn = subagent_tools._TurnCommands(SUB, "s-parent", stream_id)
     watch = asyncio.create_task(
         subagent_tools._cancel_when_parent_stops(
-            {"session_id": "s-parent"}, work, asyncio.Event(), turn
+            lambda: False, work, asyncio.Event(), turn
         )
     )
     await asyncio.sleep(0.05)
@@ -756,7 +756,7 @@ async def test_the_watch_survives_a_failed_collection(monkeypatch, stream):
     turn = subagent_tools._TurnCommands(SUB, "s-parent", stream_id)
     watch = asyncio.create_task(
         subagent_tools._cancel_when_parent_stops(
-            {"session_id": "s-parent"}, work, asyncio.Event(), turn
+            lambda: False, work, asyncio.Event(), turn
         )
     )
     await stream_buffer_service.finish("s-parent", stream_id=stream_id)

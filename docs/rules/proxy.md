@@ -105,6 +105,7 @@
 *   **預算決策鏈 (Decision Chain)**：系統在執行 ReAct 循環時，工具輪上限由 `RhythmService.get_effective_rounds()` 判定（全域設定由 `AutonomyService` 讀 `autonomy.json`），遵循：**心跳排程指定的輪數（正整數）> 全域 `react_loop.max_tool_rounds`（0＝不限）> 沒人在場的執行（心跳及其鏈路）保底 `HEADLESS_FALLBACK_ROUNDS`（50）**；互動預設不限。**實施 `smoke_autonomy_enforcement.py` 驗證預算耗盡時的強制攔截。**（2026-11-19 ADR-0323 更正：舊寫「請求指定＞全域＞保底 5」，與程式不符；nudge 已在 ADR-0146 移除。）有人在場的一輪超過 1 小時沒操作後，從那一刻起最多再 `HEADLESS_FALLBACK_ROUNDS`（50）輪，檢查在不限輪數的判斷之前（ADR-0366）；照離開許可做事時改成許可的輪數（ADR-0374）。
 *   **一輪的花費上限（ADR-0372）**：和工具輪上限並列，`autonomy.json` 的 `turn_cap`（預設開、US$5），主代理、子代理、審查員、整理加起來，每次送出前比對實際花費；到了就停下、做過的事照存、可以按「繼續」。只有人類管理員能改；記帳只經 `services/turn_spend.py`。照離開許可做事的那一段改記進許可的總額，每輪上限只管主人在場的那一段（ADR-0374）。
 *   **離開許可（ADR-0374）**：`autonomy.json` 的 `away_permit`（預設關；開關與名單只有人類管理員能改）。能不能用**只准**問 `utils/away_permit.permit_rules`（指令再經 `isolation/policy.away_rules` 比資料夾），每次即時查、不留答案；**嚴禁**另外寫判斷、把許可給子代理或沒有人開始的執行，或讓終端跑沒照現在這一張審過的指令（可信參數 `_away_permit_id`）。
+*   **子代理的時限與名額（ADR-0391）**：有人在場派的最長 60 分鐘，其他 10 分鐘；一段對話同時最多 8 個、全系統 16 個，超過的排隊。名額只經 `services/subagent_slots.py`；**嚴禁**另開一條不占名額的派工路，或讓子代理再派子代理。
 *   **跨場景一致性**：標準對話與主動心跳喚醒共享同一套判定邏輯，確保代理人的行為預期在各類觸發方式下完全一致。
 *   **SSOT 降級 (Fallback)**：心跳排程若未指定輪數，必須自動「優雅降級」吸納使用者在安全設定中定義的全域預算。
 

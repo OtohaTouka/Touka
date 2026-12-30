@@ -36691,6 +36691,11 @@
           "started_at": {
             "type": "integer",
             "title": "Started At"
+          },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -36703,7 +36708,7 @@
           "started_at"
         ],
         "title": "RunningSubagentActivity",
-        "description": "這段對話還在跑的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。"
+        "description": "這段對話還沒結束的子代理；``call_id`` 是派它的那一步（群組是 ``<編號>#<序號>``）。\n\n``waiting``：在排隊、還沒開始，這時 ``started_at`` 是開始排的時間。"
       },
       "SandboxLimits": {
         "properties": {
