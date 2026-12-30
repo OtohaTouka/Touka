@@ -76,6 +76,7 @@ async function closeNetwork(page: Page, helper: FakeHelper): Promise<void> {
 }
 
 async function talkWithHelper(page: Page, request: APIRequestContext, info: TestInfo, helper: FakeHelper, admin: string): Promise<void> {
+  helper.lease = "settings-changed-lease"; // 開著租約才列得出跑程式的工具，資料夾那一行才會寫能不能上網
   await helper.open([FOLDER], { online: [PATH] });
   await helper.report();
   await page.getByRole("button", { name: `選哪些靈魂可以用「${NAME}」` }).click();
@@ -87,6 +88,7 @@ async function talkWithHelper(page: Page, request: APIRequestContext, info: Test
   await newChatWith(page, SOUL);
   const first = await say(page, admin, "現在可以上網嗎", 1);
   expect(first.lastText).toContain(`"${NAME}"`);
+  expect(first.lastText).toContain("(they may reach the internet)"); // 第一次看到的不算變動，沒有時間
   expect(first.allText).not.toContain(BLOCK);
   expect(first.systemText.split("Touka adds an environment_changes block").length - 1).toBe(1);
   await expect(page.getByTestId("environment-notice")).toHaveCount(0);
