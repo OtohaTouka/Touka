@@ -228,17 +228,22 @@ export function ChatArea({
   const readingAbove = () => scrolled.current && !atBottom.current;
   React.useEffect(() => { scrolled.current = false; }, [activeSessionId, earlier.opened]); // 剛打開、換對話、整份從頭來過
 
+  const scrollToEnd = () => {
+    scrolled.current = false;
+    virtuosoRef.current?.scrollToIndex({ index: earlier.items.length - 1, align: 'end', behavior: 'auto' }); // 停在開頭的話，回覆長過畫面就不在底部，之後不再跟著新內容
+  };
+  const handleKeyDown = (event: React.KeyboardEvent) => {
+    markScrolled();
+    // 高度邊捲邊量，瀏覽器自己的 End 會停在離底一截。焦點在清單裡的輸入框、按鈕時照舊
+    if (event.key !== 'End' || event.shiftKey || !(event.target as Element).matches('[data-virtuoso-scroller]')) return;
+    event.preventDefault();
+    scrollToEnd();
+  };
+
   // 當正在發送（流式輸出）時，確保虛擬列表跟隨底部；接回別的視窗送的那一輪時（一開始就有 `started`），正在看上面的不動
   const joined = !!getStream(activeSessionId)?.started;
   React.useEffect(() => {
-    if (isSending && virtuosoRef.current && !(joined && readingAbove())) {
-      scrolled.current = false;
-      virtuosoRef.current.scrollToIndex({
-        index: earlier.items.length - 1,
-        align: 'end', // 停在開頭的話，回覆長過畫面就不在底部，之後不再跟著新內容
-        behavior: 'auto',
-      });
-    }
+    if (isSending && !(joined && readingAbove())) scrollToEnd();
   }, [scrollKey, isSending]);
 
   // 剛打開或多了訊息時滾動到底部；回覆中由上面那段捲（這裡捲到的是最後一則的開頭）
@@ -345,7 +350,7 @@ export function ChatArea({
       <IncognitoHookNotice key={activeSessionId} sessionId={activeSessionId} recheckKey={isSending} />
       {keepsPast && (currentProject || isModelOffline) && <div className="flex flex-col gap-4 py-4">{banners}</div>}
       {/* 訊息捲動區：導覽列以它為定位基準，不會壓到下方輸入區 */}
-      <div ref={messageAreaRef} onWheel={markScrolled} onTouchMove={markScrolled} onPointerDown={markScrolled} onKeyDown={markScrolled} className="relative flex-1 min-h-0">
+      <div ref={messageAreaRef} onWheel={markScrolled} onTouchMove={markScrolled} onPointerDown={markScrolled} onKeyDown={handleKeyDown} className="relative flex-1 min-h-0">
       <RunningSubagentsScope sessionId={activeSessionId || ''}>
       <ChatFooterContext.Provider value={footer}>
       <Virtuoso
