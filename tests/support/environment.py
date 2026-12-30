@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -30,6 +32,7 @@ from src.utils.async_db import get_async_db
 from tests.support.local_turn import LEASE, PERSON, folder_report, lease_seen, place_of, run_report
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
     from pathlib import Path
 
     import pytest
@@ -140,6 +143,24 @@ async def changes(*kinds: str) -> list[dict[str, Any]]:
 async def said(*kinds: str) -> list[tuple[str, str, str, str]]:
     """（種類、以前、變成、誰）."""
     return [(row["kind"], row["before"], row["value"], row["by"]) for row in await changes(*kinds)]
+
+
+@contextlib.asynccontextmanager
+async def about_to_write(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[Any, Any]]:
+    """比完了、還沒開始寫就停住；交出「比完了」和「可以寫了」."""
+    compared, go_on, real = asyncio.Event(), asyncio.Event(), record_module.guarded_db
+
+    @contextlib.asynccontextmanager
+    async def slow() -> AsyncIterator[Any]:
+        compared.set()
+        await go_on.wait()
+        async with real() as db:
+            yield db
+
+    with monkeypatch.context() as slowly:
+        slowly.setattr(record_module, "guarded_db", slow)
+        async with asyncio.timeout(20):  # 一直沒有要寫的時候要失敗，不要停在那裡
+            yield compared, go_on
 
 
 async def computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Computer:

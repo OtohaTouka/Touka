@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from src.models.environment import ChangedBy, ChangeKind
@@ -22,6 +22,7 @@ from tests.support.environment import (
     OLD,
     SOUL_NAME,
     START_MS,
+    about_to_write,
     changes,
     computer,
     ended,
@@ -257,6 +258,7 @@ async def test_folders_left_out_of_the_list_are_not_gone(pc: Computer) -> None:
     await _forget_rows()
     await pc.folders("Notes", online=(), omitted=1)
     await pc.folders("Notes", "More", online=(), omitted=1)
+    assert await changes() == []
     await pc.folders("Notes", "More", "Left out before", online=())
     assert await said() == [("folder", "run", "none", "unknown")]  # 只有整份都在時才知道 Games 沒了
 
@@ -385,9 +387,25 @@ async def test_a_lease_that_ran_out_asleep_has_its_own_time(pc: Computer) -> Non
 
 
 async def test_a_helper_too_old_to_say_leaves_the_lease_open(pc: Computer) -> None:
-    await _start_lease(pc)
     await pc.poll(version="0.17.0")
+    await pc.poll(version="0.17.0", lease=LEASE)
+    known = pc.clock.wall
+    for _ in range(4):
+        pc.clock.go(60)
+        await pc.poll(version="0.17.0")
     assert await said("lease") == []
+    await pc.poll()  # 更新了，說早就沒有租約：不是剛剛結束的
+    await pc.lease("none")
+    assert [row["after_ms"] for row in await changes("lease")] == [known]
+
+
+async def test_a_lease_that_ended_during_an_outage_did_not_end_just_now(pc: Computer) -> None:
+    await _start_lease(pc)
+    known = pc.clock.wall
+    pc.clock.go(600)
+    await pc.poll()
+    await pc.lease("none")
+    assert [row["after_ms"] for row in await changes("lease")] == [known]
 
 
 async def test_the_lease_only_concerns_folders_that_run_programs(pc: Computer) -> None:
@@ -441,11 +459,14 @@ async def test_an_unusable_pairing_file_is_not_an_unpairing(pc: Computer, tmp_pa
     assert await changes() == []
 
 
-async def test_a_deleted_account_is_no_longer_followed(pc: Computer) -> None:
+async def test_a_deleted_account_is_no_longer_followed(
+    pc: Computer, caplog: pytest.LogCaptureFixture
+) -> None:
     del pc.owned[PERSON]
     await pc.record.forget_person(PERSON)
     await pc.folders("Games", may=READ)
     assert await changes() == []
+    assert "not recorded" not in caplog.text
 
 
 # ── 誰改的、什麼時候 ──────────────────────────────────────────────
@@ -507,10 +528,11 @@ async def test_looking_up_the_audience_never_holds_the_request(
     pc: Computer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(record_module, "WAIT_SECONDS", 0.02)
-    never = asyncio.Event()
-    monkeypatch.setattr(record_module, "projects_using", AsyncMock(side_effect=never.wait))
+    stuck = Mock(side_effect=lambda _person: asyncio.sleep(60))
+    monkeypatch.setattr(record_module, "projects_using", stuck)
     async with asyncio.timeout(2):
         await pc.record.mark_folder(PERSON, GAMES)
+    assert stuck.call_count == 1
     monkeypatch.setattr(record_module, "projects_using", AsyncMock(side_effect=OSError))
     await pc.record.mark_folder(PERSON, GAMES)
     monkeypatch.setattr(record_module, "projects_using", AsyncMock(return_value={}))
@@ -574,7 +596,8 @@ async def _writing(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     with monkeypatch.context() as slowly:
         slowly.setattr(environment_changes_db, "save", slow)
-        yield started, go_on
+        async with asyncio.timeout(20):  # 一直沒有要寫的時候要失敗，不要停在那裡
+            yield started, go_on
 
 
 @pytest.mark.parametrize("report_first", [True, False])
@@ -609,11 +632,15 @@ async def test_calls_while_one_is_waiting_do_not_pile_up(
     """17 節第 5 點：資料庫忙的時候，輪詢每 5 秒一次也只排一個；排著的那個看得到最後的樣子."""
     looks = AsyncMock(side_effect=pc.record._compare_with_now)
     monkeypatch.setattr(pc.record, "_compare_with_now", looks)
+    with monkeypatch.context() as only_received:
+        only_received.setattr(pc, "look", AsyncMock())
+        await pc.folders("Games", may=WRITE)
     async with _writing(monkeypatch) as (started, go_on):
-        first = asyncio.create_task(pc.folders("Games", may=WRITE))
+        first = pc.record.look_soon()
         await started.wait()
         waiting = {pc.record.look_soon() for _ in range(20)}
         assert len(waiting) == 1
+        assert first not in waiting  # 正在寫的那個已經讀過了，看不到接下來變的
         report = pc.bridge._report
         assert report is not None
         read_only = [one.model_copy(update={"writable": False}) for one in report.folders]
@@ -700,11 +727,11 @@ async def test_a_look_that_is_writing_finishes_before_a_soul_is_forgotten(
 ) -> None:
     """先刪再寫的話，刪掉的靈魂會多一筆，同名的新靈魂聽得到."""
     await pc.souls.forget_soul(AgentIdentity(agent_id=SOUL_NAME))
-    async with _writing(monkeypatch) as (started, go_on):
+    async with about_to_write(monkeypatch) as (compared, go_on):
         look = asyncio.create_task(pc.look())
-        await started.wait()
+        await compared.wait()
         forget = asyncio.create_task(_forget(pc, SOUL_NAME, gone=True))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
         go_on.set()
         await asyncio.gather(look, forget)
     await pc.look()

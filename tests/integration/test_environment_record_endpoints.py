@@ -29,6 +29,7 @@ from src.utils.async_db import get_async_db
 from tests.support.environment import (
     NEW,
     SOUL_NAME,
+    about_to_write,
     changes,
     computer,
     ended,
@@ -195,6 +196,9 @@ async def test_given_and_taken_back_in_the_settings_page(pc: Computer) -> None:
     for url in ("folders/souls", "folders/souls/remove"):
         answer = await ask("POST", f"{BRIDGE}/{url}", body)
         assert answer.status_code == 200, answer.text
+        for _ in range(2):
+            pc.clock.go(60)  # 給的那一次登記過了，收回的要自己登記
+            await pc.poll()
     assert [(row["soul"], row["value"], row["by"]) for row in await changes()] == [
         ("Soul", "yes", "user"),
         ("Soul", "none", "user"),
@@ -386,6 +390,39 @@ async def _kept_for(pc: Computer) -> None:
     await pc.poll()
 
 
+def _only_the_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """刪靈魂時其他要清的東西（檔案、心跳、機器人、統計、授權）不在這裡測."""
+    monkeypatch.setattr(agent_leftovers, "_clear_old_files", lambda _who: None)
+    monkeypatch.setattr(agent_leftovers, "_remove_schedules", AsyncMock(return_value=0))
+    monkeypatch.setattr(agent_leftovers, "_remove_stats", lambda _who: True)
+    monkeypatch.setattr(agent_leftovers, "bot_service", MagicMock(stop_adapters=AsyncMock()))
+    monkeypatch.setattr(agent_leftovers, "permission_service", MagicMock())
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_look_that_is_about_to_write_finishes_first(
+    pc: Computer, monkeypatch: pytest.MonkeyPatch, *, deleted: bool
+) -> None:
+    """不等它的話，刪完之後又多出一筆只說給它聽的."""
+    _only_the_sessions(monkeypatch)
+    monkeypatch.setattr(local_folder_settings.soul_io, "list_soul_ids", lambda: ["Soul"])
+    await pc.souls.forget_soul(AgentIdentity(agent_id=SOUL_NAME))
+    async with about_to_write(monkeypatch) as (compared, go_on):
+        look = asyncio.create_task(pc.look())
+        await compared.wait()
+        if deleted:
+            leave = agent_leftovers.release_sessions_on_soul_delete(
+                AgentIdentity(agent_id=SOUL_NAME)
+            )
+        else:
+            leave = primitives.purge_timeline(SOUL_NAME, guard=lambda _name: SOUL_NAME)
+        leaving = asyncio.create_task(leave)
+        await asyncio.sleep(0.2)
+        go_on.set()
+        await asyncio.gather(look, leaving)
+    assert await changes() == []
+
+
 async def test_resetting_a_soul(pc: Computer) -> None:
     """活動時間軸同一步；它還能用那個資料夾，之後不會說成剛給它."""
     await pc.souls.drop(PERSON, GAMES, [SOUL_NAME])
@@ -407,11 +444,7 @@ async def test_resetting_a_soul(pc: Computer) -> None:
 async def test_a_soul_that_is_gone_or_made_again(
     pc: Computer, monkeypatch: pytest.MonkeyPatch, leave: Callable[..., Any]
 ) -> None:
-    monkeypatch.setattr(agent_leftovers, "_clear_old_files", lambda _who: None)
-    monkeypatch.setattr(agent_leftovers, "_remove_schedules", AsyncMock(return_value=0))
-    monkeypatch.setattr(agent_leftovers, "_remove_stats", lambda _who: True)
-    monkeypatch.setattr(agent_leftovers, "bot_service", MagicMock(stop_adapters=AsyncMock()))
-    monkeypatch.setattr(agent_leftovers, "permission_service", MagicMock())
+    _only_the_sessions(monkeypatch)
     await _kept_for(pc)
     monkeypatch.setattr(local_folder_settings.soul_io, "list_soul_ids", lambda: ["Soul"])
     tidy = AgentIdentity(agent_id=SOUL_NAME)
