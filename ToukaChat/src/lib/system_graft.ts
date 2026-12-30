@@ -16,12 +16,20 @@ const isSystemPrompt = (node?: MessageNode) => node?.role === 'user' && node.ori
 const fromHeartbeat = (node: MessageNode, all: Record<string, MessageNode>) =>
   isSystemPrompt(node) || (node.role === 'assistant' && isSystemPrompt(all[node.parentId ?? '']));
 
-/** 存檔比 `base` 多了心跳以外的內容（有人說話、改了原本就有的、換了靈魂），或讀不懂：刪除前要先說（ADR-0390）。 */
+/** 心跳寫的那則裡有人的字：回覆被改寫、途中插了話，或提示被改過重送（開頭沒變，同一處就有兩則提示）。 */
+const hasHumanWords = (node: MessageNode, all: Record<string, MessageNode>) =>
+  node.replacedContent != null || !!node.interjections?.length || (isSystemPrompt(node) && Object.values(all).some(other =>
+    other.id !== node.id && other.parentId === node.parentId && isSystemPrompt(other)));
+
+/** 存檔比 `base` 多了心跳以外的內容（有人說話、改了原本就有的、換了靈魂），或看不出來：刪除前要先說（ADR-0390）。 */
 export function someoneSpoke(stored: Session, base: Session): boolean {
   try {
     const [now, old] = [stored, base].map(session => treeOf(session).messages);
-    return (stored.agent_id ?? null) !== (base.agent_id ?? null) || !Object.values(now).every(node =>
-      old[node.id] ? unlinked(old[node.id]) === unlinked(node) : fromHeartbeat(node, now));
+    const seen = Object.keys(old);
+    // 看過的一則都不剩：中間說過的話也可能一起被剪掉了，看不出來
+    return (stored.agent_id ?? null) !== (base.agent_id ?? null) || (seen.length > 0 && !seen.some(id => now[id])) ||
+      !Object.values(now).every(node => old[node.id] ? unlinked(old[node.id]) === unlinked(node)
+        : fromHeartbeat(node, now) && !hasHumanWords(node, now));
   } catch {
     return true;
   }
