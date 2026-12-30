@@ -561,6 +561,89 @@ def test_bind_is_refused_on_blocked_ports_and_allowed_elsewhere(landlock_abi, sh
     assert _report(result) == {blocked: "EACCES", "0": "ok", allowed: "ok"}
 
 
+_MOVE = """
+import ctypes, errno, json, os, sys
+free, home, tools, outside = sys.argv[1:]
+out = {}
+libc = ctypes.CDLL(None, use_errno=True)
+def exchange(source, target):
+    if libc.renameat2(-100, source.encode(), -100, target.encode(), 2):
+        raise OSError(ctypes.get_errno(), "exchange")
+def attempt(name, action, source, target):
+    try:
+        action(source, target)
+        out[name] = "ok"
+    except OSError as exc:
+        out[name] = errno.errorcode[exc.errno]
+os.makedirs(free + "/a/folder")
+os.makedirs(free + "/b")
+for name in ("file", "linked", "home_file", "home_linked", "swapped", "leaves"):
+    open(free + "/a/" + name, "w").close()
+attempt("folder", os.rename, free + "/a/folder", free + "/b/folder")
+attempt("file", os.rename, free + "/a/file", free + "/b/file")
+attempt("link", os.link, free + "/a/linked", free + "/b/linked")
+attempt("to_home", os.rename, free + "/a/home_file", home + "/home_file")
+attempt("link_home", os.link, free + "/a/home_linked", home + "/home_linked")
+attempt("exchange", exchange, free + "/a/swapped", free + "/b/file")
+attempt("move_out", os.rename, free + "/a/leaves", outside + "/leaves")
+attempt("move_to_tools", os.rename, free + "/a/leaves", tools + "/leaves")
+attempt("replace_tool", os.rename, free + "/a/leaves", tools + "/tool")
+attempt("exchange_tool", exchange, free + "/a/leaves", tools + "/tool")
+attempt("move_the_area", os.rename, free, free + "-moved")
+attempt("area_into_home", os.rename, free, home + "/free")
+attempt("move_in", os.rename, tools + "/tool", free + "/b/tool")
+attempt("link_in", os.link, tools + "/tool", free + "/b/tool")
+attempt("link_outside_in", os.link, outside + "/secret", free + "/b/secret")
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.parametrize("net", ["shared-ruleset-fd", "launcher-built", "no-net-layer"])
+def test_folders_move_inside_a_writable_area_and_nowhere_else(tmp_path, landlock_abi, net):
+    """可寫的範圍裡搬得動資料夾，擋埠的那一層不能連帶擋掉（ADR-0272 2026-12-29 修訂）.
+
+    唯讀與沒授權的位置照樣搬不進、搬不出、換不掉，也不能用硬連結帶進可寫的範圍（那樣就改得到
+    它）；可寫範圍的資料夾本身也搬不走。同一條指令的兩個可寫範圍之間搬得動，是刻意的。
+    """
+    if net != "no-net-layer" and landlock_abi < ll.MIN_NET_ABI:
+        pytest.skip("[skip:abi4] TCP 規則要 ABI 4")
+    free, home, tools, outside = (tmp_path / n for n in ("free", "home", "tools", "outside"))
+    for folder in (free, home, tools, outside):
+        folder.mkdir()
+    (tools / "tool").write_text("tool", encoding="utf-8")
+    (outside / "secret").write_text("secret", encoding="utf-8")
+    ports = [] if net == "no-net-layer" else [int(_free_ports(1)[0])]
+    shared = net == "shared-ruleset-fd"
+    net_fd = ll.build_net_ruleset(ll.LinuxLandlock(), tuple(ports)) if shared else None
+    try:
+        result = _launch(
+            _spec(
+                {"path": str(free), "access": "rwx"},
+                {"path": str(home), "access": "rwx"},
+                {"path": str(tools), "access": "rox"},
+                block_ports=ports,
+                net_strict=False,
+            ),
+            [*PY, _MOVE, str(free), str(home), str(tools), str(outside)],
+            net_fd=net_fd,
+        )
+    finally:
+        if net_fd is not None:
+            os.close(net_fd)
+    report = _report(result)
+    allowed = ("folder", "file", "link", "to_home", "link_home", "exchange")
+    assert {name: report.pop(name) for name in allowed} == dict.fromkeys(allowed, "ok")
+    assert set(report) == {
+        *("move_out", "move_to_tools", "replace_tool", "exchange_tool", "move_in"),
+        *("link_in", "link_outside_in", "move_the_area", "area_into_home"),
+    }
+    assert set(report.values()) <= {"EACCES", "EXDEV"}, report
+    assert (tools / "tool").stat().st_nlink == (outside / "secret").stat().st_nlink == 1
+    assert (tools / "tool").read_text(encoding="utf-8") == "tool"
+    assert [entry.name for entry in tools.iterdir()] == ["tool"]
+    assert [entry.name for entry in outside.iterdir()] == ["secret"]
+
+
 _PROC = """
 import errno, json, os
 out = {}
@@ -1425,7 +1508,7 @@ async def test_evolution_build_and_verify_run_inside_landlock(
 
 
 # 試跑留下、離開行程群組的子行程：開著技能資料夾，先寫一次；等 HOME 裡出現 ``again`` 再寫一次。
-# 兩種寫法：照絕對路徑，以及經一直開著的那個資料夾
+# 四種寫法：照絕對路徑、經一直開著的那個資料夾、從 HOME 搬進去、從 HOME 建硬連結進去
 _ESCAPED_TRIAL = """
 import errno, os, time
 home, here = os.environ["HOME"], os.getcwd()
@@ -1436,8 +1519,16 @@ def attempt(path, **where):
         return "ok"
     except OSError as exc:
         return errno.errorcode[exc.errno]
+def bring(action, name):
+    open(home + "/" + name, "w").close()
+    try:
+        action(home + "/" + name, here + "/" + name)
+        return "ok"
+    except OSError as exc:
+        return errno.errorcode[exc.errno]
 def report(name):
-    tried = attempt(here + "/by_name.py"), attempt("by_folder.py", dir_fd=held)
+    tried = [attempt(here + "/by_name.py"), attempt("by_folder.py", dir_fd=held)]
+    tried += [bring(os.rename, "by_move.py"), bring(os.link, "by_link.py")]
     with open(home + "/part", "w") as out:
         out.write(" ".join(tried))
     os.rename(home + "/part", home + "/" + name)
@@ -1485,7 +1576,7 @@ async def test_a_trial_that_is_still_running_cannot_write_into_the_deployed_fold
             code=EVO_SERVER.replace("def _call(", leaves_one), **call
         )
         assert "Verification passed" in result, result
-        assert await _content(home / "before") == "ok ok"  # 還活著，而且寫得到草稿
+        assert await _content(home / "before") == "ok ok ok ok"  # 還活著，而且寫得到草稿
         result = await evolution.evolution_implement_and_verify(
             code=EVO_SERVER, submit_for_deploy=True, _interactive=True, **call
         )
@@ -1493,7 +1584,7 @@ async def test_a_trial_that_is_still_running_cannot_write_into_the_deployed_fold
     finally:
         home.mkdir(parents=True, exist_ok=True)
         (home / "again").write_text("", encoding="utf-8")  # 失敗時也讓它自己結束
-    assert await _content(home / "after") == "EACCES ENOENT"
+    assert await _content(home / "after") == "EACCES ENOENT EACCES EACCES"
     assert sorted(p.name for p in root.iterdir()) == [
         ".venv", "requirements.txt", "server.py", "spec.json"
     ]
