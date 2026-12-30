@@ -1511,12 +1511,12 @@ class ResourceManager:
 
         根解析一次（人做的連結照舊跟隨），之後不跟隨也不列出 symlink 與 junction，代理人資料夾
         剪掉（R4）。種類只有 ``dir``／``file``；``hidden`` 為真的名稱任何深度都不列（資料夾
-        不進入）；段落數到 ``list_depth`` 的資料夾只列出、不進入。路徑不是資料夾時回空清單。
+        不進入）；段落數到 ``list_depth`` 的資料夾只列出、不進入。不是資料夾或就是專用空間時回空的。
         ``max_entries``：最多走訪幾項，每個資料夾也最多讀這麼多個名稱；沒走完時 ``report.truncated``
         為真，讀不到的記在 ``report.errors``。專用空間的種類是 ``projects``，不進入（ADR-0332）。
         """
         text = _plain(path, "tree_entries")
-        if not Path(text).is_dir():
+        if not Path(text).is_dir() or space_closed_to(text, text, current_roots()):
             return []
         report = report or WalkReport()
         walk = _walk_plain(

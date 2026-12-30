@@ -11,9 +11,10 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -311,7 +312,9 @@ async def test_a_space_somewhere_else_with_another_name(
     _text(elsewhere / "one" / "a.txt", THEIR_TEXT)
     monkeypatch.setattr(settings, "TOUKA_PROJECTS_DIR", str(elsewhere))
     _refused(await _verb("read", who=soul, path="deep/Games/one/a.txt"))
-    assert "Found" not in await _verb("grep", who=soul, query=THEIR_TEXT, path="deep")
+    nothing = await _verb("grep", who=soul, query=THEIR_TEXT, path="deep")
+    assert "Found" not in nothing
+    assert "(deep/Games/ [" in nothing, "從子資料夾開始找，略過的也寫完整的位置"
     assert THEIR_TEXT in await _verb("read", who=soul, path=f"{THEIRS}/a.txt")
 
 
@@ -400,6 +403,25 @@ async def test_the_file_list_on_the_page(world: World) -> None:
         await ui_sessions.get_project_files("space", USER)
     mine = _paths((await ui_sessions.get_project_files("mine", USER))["tree"])
     assert {"a.txt", "docs", "docs/AGENTS.md"} <= mine
+
+
+async def test_the_file_list_of_the_space_under_another_mount(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """登記的根是專用空間掛在別處的那一份：路徑認不出來，靠檔案身分，一個名稱都不列."""
+    volume = world.workspace / "volume"
+    (volume / "theirs").mkdir(parents=True)
+    _text(volume / "theirs" / "a.txt", THEIR_TEXT)
+    await world.register("twin", volume)
+    assert "theirs/a.txt" in _paths((await ui_sessions.get_project_files("twin", USER))["tree"])
+    real = zone_paths._stat_or_none
+    monkeypatch.setattr(
+        zone_paths,
+        "_stat_or_none",
+        lambda path: real(str(world.space) if Path(path) == volume else path),
+    )
+    assert (await ui_sessions.get_project_files("twin", USER))["tree"] == []
+    assert "a.txt" in _paths((await ui_sessions.get_project_files("above", USER))["tree"])
 
 
 async def test_files_added_to_a_message(world: World) -> None:
@@ -508,6 +530,122 @@ async def test_git_says_a_part_was_not_looked_at(world: World, repo: Any) -> Non
     seen = await git_read.status(str(world.workspace))
     assert (seen.state, seen.approximate) == ("ok", True)
     assert not (await git_read.status(str(world.space / "theirs"))).approximate
+
+
+INSIDE = f"{PROJECT_ROOT_NAME}/mine/a.txt"
+
+
+def _stage(git: Any, root: Path) -> None:
+    git(root, "add", INSIDE)
+
+
+def _take_out(git: Any, root: Path) -> None:
+    git(root, "rm", "-q", "--cached", INSIDE)
+
+
+def _take_out_and_ignore(git: Any, root: Path) -> None:
+    """被忽略的資料夾走訪時不進去：只剩 HEAD 記得裡面的檔."""
+    _take_out(git, root)
+    _text(root / ".gitignore", f"/{PROJECT_ROOT_NAME}/\n")
+
+
+def _conflict(git: Any, root: Path) -> None:
+    oid = git(root, "rev-parse", f"HEAD:{INSIDE}").stdout.decode().strip()
+    rows = [f"0 {'0' * 40}\t{INSIDE}", *(f"100644 {oid} {n}\t{INSIDE}" for n in (1, 2, 3))]
+    git(root, "update-index", "--index-info", input="\n".join(rows).encode() + b"\n")
+
+
+def _add_the_whole_project(git: Any, root: Path) -> None:
+    """裡面的專案自己是一個 repo：上層 repo 只記一個編號."""
+    git(root, "add", THEIRS)
+
+
+@pytest.mark.parametrize(
+    "change", [_stage, _take_out, _take_out_and_ignore, _conflict, _add_the_whole_project]
+)
+async def test_what_git_remembers_about_the_space_is_left_out(
+    world: World,
+    repo: Any,
+    soul: AgentIdentity,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Any, Path], None],
+) -> None:
+    """index 與 HEAD 記得的也不列、不給內容；專用空間以外的照舊."""
+    root = world.workspace
+    _text(world.space / "mine" / "a.txt", "staged-secret\n")
+    _text(root / "a.txt", "changed\n")
+    repo(root, "add", "a.txt")
+    change(repo, root)
+    seen = await git_read.status(str(root))
+    assert (seen.state, seen.approximate) == ("ok", True)
+    assert [(f.path, f.staged) for f in seen.files if f.staged != "?"] == [("a.txt", "M")]
+    assert not [f for f in seen.files if Path(f.path).is_relative_to(PROJECT_ROOT_NAME)]
+    assert (seen.counts["staged"], seen.counts["unstaged"], seen.counts["conflicts"]) == (1, 0, 0)
+    for base in (git_read.BASE_HEAD, git_read.BASE_INDEX):
+        for against in (git_read.AGAINST_INDEX, git_read.AGAINST_WORKTREE):
+            with pytest.raises(git_read.GitStateError) as caught:
+                await git_read.file_diff(str(root), INSIDE, base=base, against=against)
+            assert caught.value.reason == GIT_OTHER_PROJECTS
+
+    monkeypatch.setattr(git_tool, "session_project_id", AsyncMock(return_value="above"))
+    monkeypatch.setattr(git_tool, "project_error", AsyncMock(return_value=None))
+    call = {"identity": soul, "_ctx": {}, "session_id": "s1"}
+    for staged in (True, False):
+        result = await git_tool.git("diff", path=INSIDE, staged=staged, **call)
+        assert json.loads(result)["reason"] == GIT_OTHER_PROJECTS
+    listed = await git_tool.git("diff", staged=True, **call)
+    assert "a.txt" in listed and PROJECT_ROOT_NAME not in listed
+    shown = await git_tool.git("status", **call)
+    assert "M. a.txt" in shown and f"{PROJECT_ROOT_NAME}/" not in shown
+    assert "other projects' folders" in shown, "說得出有一塊沒看"
+    assert "+changed" in await git_tool.git("diff", path="a.txt", staged=True, **call)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="檔案系統不分大小寫才是同一個資料夾")
+async def test_git_remembers_the_space_in_another_case(world: World, repo: Any) -> None:
+    """index 記的大小寫和磁碟上不同：一樣是專用空間裡的檔."""
+    other = f"{PROJECT_ROOT_NAME.upper()}/mine/b.txt"
+    oid = repo(world.workspace, "rev-parse", f"HEAD:{INSIDE}").stdout.decode().strip()
+    repo(world.workspace, "update-index", "--add", "--cacheinfo", f"100644,{oid},{other}")
+    seen = await git_read.status(str(world.workspace))
+    assert seen.state == "ok"
+    assert other not in {file.path for file in seen.files}
+
+
+@pytest.mark.parametrize("folder", ["n" * 300, "aux"], ids=["too-long", "unsafe"])
+async def test_git_names_that_cannot_be_looked_up(
+    world: World, repo: Any, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    """index 記的資料夾查不了位置：外面的照舊列出，不會整個讀不了；專用空間裡的一樣不列."""
+    real = git_read.rm.project_lstat
+
+    def lstat(root: Any, parts: tuple[str, ...]) -> Any:
+        if parts[:1] == ("n" * 300,):  # Linux 會丟這個；Windows 說不存在
+            raise OSError(errno.ENAMETOOLONG, "File name too long")
+        return real(root, parts)
+
+    monkeypatch.setattr(git_read.rm, "project_lstat", lstat)
+    oid = repo(world.workspace, "rev-parse", "HEAD:a.txt").stdout.decode().strip()
+    odd = f"{folder}/more/a.txt"
+    rows = "".join(f"100644 {oid} 0\t{name}\n" for name in (odd, f"{THEIRS}/{odd}"))
+    command = ("-c", "core.protectNTFS=false", "update-index", "--index-info")
+    repo(world.workspace, *command, input=rows.encode())
+    seen = await git_read.status(str(world.workspace))
+    assert seen.state == "ok"
+    assert [file.path for file in seen.files if file.staged == "A"] == [odd]
+
+
+async def test_a_staged_file_that_is_a_folder_now(world: World, repo: Any) -> None:
+    """看 index 那一邊也先查位置，但工作區變成資料夾不影響已經暫存的內容."""
+    root = world.workspace
+    _text(root / "a.txt", "changed\n")
+    repo(root, "add", "a.txt")
+    (root / "a.txt").unlink()
+    (root / "a.txt").mkdir()
+    found = await git_read.file_diff(str(root), "a.txt", against=git_read.AGAINST_INDEX)
+    assert (found.status, found.additions, found.deletions) == ("modified", 1, 1)
+    with pytest.raises(git_read.GitStateError):
+        await git_read.file_diff(str(root), "a.txt")
 
 
 @pytest.mark.usefixtures("repo")
@@ -623,6 +761,34 @@ def test_names_windows_treats_as_the_same(
         assert space.is_at(str(base / name), None) is windows, name
     assert space.is_at(str(base / "space"), None)
     assert not space.is_at(str(base / "space-2"), None)
+
+
+@pytest.mark.parametrize(("drive", "other"), [("c", "d"), ("Q", "R")])
+def test_a_drive_written_the_long_way(
+    monkeypatch: pytest.MonkeyPatch, drive: str, other: str
+) -> None:
+    r"""磁碟前面多寫 ``\\?\`` 是同一個位置：還沒建立時沒有身分可以比（Linux 上也測得到比法）."""
+    monkeypatch.setattr(zone_paths, "_WINDOWS", True)
+    monkeypatch.setattr(zone_paths, "_parts_of", lambda path: PureWindowsPath(path).parts)
+    key = ProjectSpace._space_key
+    plain = key(f"{drive}:\\work\\space")
+    for path in (f"\\\\?\\{drive}:\\work\\space", f"//?/{drive}:/work/space."):
+        assert key(path) == plain, path
+    for path in (
+        f"\\\\?\\{other}:\\work\\space",
+        f"{drive}:\\work\\.space",
+        f"\\\\{drive}\\work\\space",
+    ):
+        assert key(path) != plain, path
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="只有 Windows 有這種寫法")
+def test_a_root_written_the_long_way_and_no_space_yet(tmp_path: Path) -> None:
+    base = tmp_path.resolve()
+    roots = ZoneRoots(base / "data", None, base / "space")
+    root = f"\\\\?\\{base}"
+    assert space_closed_to(f"{root}\\space\\new\\a.txt", root, roots)
+    assert not space_closed_to(f"{root}\\other\\a.txt", root, roots)
 
 
 def test_the_same_folder_under_another_mount(

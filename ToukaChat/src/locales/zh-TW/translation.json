@@ -3926,7 +3926,7 @@
       "unstaged": "已修改",
       "untracked": "新檔"
     },
-    "approximate": "這個 repo 有 Touka 不讀的設定（換行轉換、include 等），狀態可能和 git 算的不同",
+    "approximate": "這個 repo 有 Touka 不讀的設定或資料夾（換行轉換、include、其他專案的資料夾等），狀態可能和 git 算的不同",
     "untracked_not_listed": "忽略規則太多，新檔不列",
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",

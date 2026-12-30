@@ -657,10 +657,11 @@ class ProjectSpace:
 
     @staticmethod
     def _space_key(path: str) -> tuple[str, ...]:
-        parts = _parts_of(path)
-        if _WINDOWS:  # 系統會去掉每段結尾的點、空白與 ``:`` 之後：都是同一個資料夾
-            parts = tuple(part.split(":")[0].rstrip(". ") for part in parts)
-        return _key(parts)
+        drive, *names = _parts_of(path)
+        if _WINDOWS:  # 結尾的點、空白與 ``:`` 之後系統會去掉，磁碟前面可以多寫 ``\\?\``
+            drive = drive.lstrip("\\?.")
+            names = [name.split(":")[0].rstrip(". ") for name in names]
+        return _key((drive, *names))
 
     def is_at(self, path: str, info: object) -> bool:
         """``path``（``info`` 是它的 stat，不存在是 None）是不是專用空間本身。"""

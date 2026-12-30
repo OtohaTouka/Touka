@@ -3944,7 +3944,7 @@
       "unstaged": "Modified",
       "untracked": "New files"
     },
-    "approximate": "This repo has settings Touka does not read (line-ending conversion, include, and so on). The status may differ from git's.",
+    "approximate": "This repo has settings or folders Touka does not read (line-ending conversion, include, other projects' folders, and so on). The status may differ from git's.",
     "untracked_not_listed": "Too many ignore rules; new files are not listed",
     "truncated": "Only the first {{count}} files are listed",
     "push_to_main": "Note: a plain git push in the terminal may push to main or master (this repo's settings, or this branch's upstream is main)",

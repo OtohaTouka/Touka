@@ -105,7 +105,7 @@ async def _status(root: str, _args: dict[str, Any]) -> list[str]:
         at = f" at {_commit_line(found.head)}" if found.head else " (no commits yet)"
         lines = [f"On branch {_name(found.branch)}{at}"]
     if found.approximate:
-        lines.append("Note: this repo has settings Touka does not apply; git may show differently.")
+        lines.append("Note: some settings or other projects' folders are not read; git may differ.")
     counts = found.counts
     lines.append(
         f"Staged {counts.get('staged', 0)}, unstaged {counts.get('unstaged', 0)}, untracked "

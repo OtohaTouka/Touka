@@ -14,7 +14,7 @@
 - **不顯示內容**：``.env`` 類、Touka 的密碼檔名、私鑰與帳密檔名（``git_command``），以及
   ``st_nlink > 1`` 的檔（hardlink 能把上面這些換個名字）。
 - 和 git 不同的地方（``approximate``）：不讀全域 excludesFile、config 的 include、換行轉換與
-  ``.gitattributes``、子模組的工作區、連結的內容。不偵測改名。
+  ``.gitattributes``、子模組的工作區、連結的內容、別的專案的資料夾（ADR-0332）。不偵測改名。
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import bisect
 import contextlib
 import functools
 import heapq
+import itertools
 import stat
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -424,7 +425,6 @@ class _Scan:
     meta: dict[str, tuple[Any, ...]] = field(default_factory=dict)
     nested: dict[tuple[str, ...], os.stat_result | None] = field(default_factory=dict)  # 別的 repo
     odd: dict[str, os.stat_result | None] = field(default_factory=dict)  # 不讀的（None：沒 lstat）
-    projects: tuple[str, ...] | None = None  # 專用空間：不進去，裡面 tracked 的不算刪掉
     listed: bool = True
     approximate: bool = False
     unlisted: int = 0  # 名稱不安全、沒 lstat 的項目與沒進去看的資料夾
@@ -558,9 +558,7 @@ class _Walker:
             if name == ".gitignore" and kind == "file" and self.scan.listed:
                 self._rules(parts[:-1], parts)
             self.found.append((parts, info))
-        elif stat.S_ISDIR(info.st_mode):  # 走訪只列名稱的資料夾：專用空間（ADR-0332）
-            self.scan.projects = parts
-        self.scan.approximate |= kind == "other"  # FIFO、裝置、專用空間：不讀也不列
+        self.scan.approximate |= kind == "other"  # FIFO、裝置、專用空間（ADR-0332）：不讀也不列
 
     def _nested(self, parts: tuple[str, ...], info: os.stat_result | None) -> None:
         """``.git`` 一類的名稱：上一層沒有 tracked 檔就是另一個 repo（假的記號也算，裡面不看）."""
@@ -657,8 +655,7 @@ def _states(repo: _Repo, entries: tuple[IndexEntry, ...], scan: _Scan) -> list[F
         if entry.stage:
             continue
         x, parts = _staged(entry, head.get(entry.name)), split_repo_path(entry.name)
-        closed = scan.projects
-        if parts is None or (closed and parts[: len(closed)] == closed):
+        if parts is None:
             repo.approximate, y = True, "."
         else:
             y = _worktree(repo, entry, (parts, scan.stats.get(path)), racy)
@@ -669,7 +666,21 @@ def _states(repo: _Repo, entries: tuple[IndexEntry, ...], scan: _Scan) -> list[F
             xy = _CONFLICTS[frozenset(found)]
             out.append(FileState(name.decode("utf-8", "replace"), xy[0], xy[1]))
     out += [FileState(p.decode("utf-8", "replace"), "D", ".") for p in head if p not in stages]
-    return out + [FileState(path, "?", "?") for path in scan.untracked]
+    closed = functools.cache(functools.partial(_in_space, repo))
+    shown = [f for f in out if not closed(f.path.rpartition("/")[0])]
+    repo.approximate |= len(shown) < len(out)
+    return shown + [FileState(path, "?", "?") for path in scan.untracked]
+
+
+def _in_space(repo: _Repo, folder: str) -> bool:
+    """Git 記得的這個資料夾是別的專案的（ADR-0332）；查不了的（例如名稱太長）當成不是."""
+    repo.budget.check()
+    try:
+        parts = tuple(itertools.takewhile(is_safe_part, folder.split("/")))
+        rm.project_lstat(repo.root, parts)
+    except (GitReadError, OSError) as exc:
+        return getattr(exc, "reason", None) == GIT_OTHER_PROJECTS
+    return False
 
 
 def _counts(files: list[FileState]) -> dict[str, int]:
@@ -828,13 +839,14 @@ def _new_side(
 
 def _diff(repo: _Repo, request: tuple[str, ...], base: str, against: str, extra: tuple) -> FileDiff:
     expect, max_lines = extra
-    try:  # 路上是連結：只有工作區那邊讀不到（和 _new_side 一樣）
-        where = rm.project_lstat(repo.root, request) if against == AGAINST_WORKTREE else None
+    try:  # 看 index 也先問：別的專案的不給（ADR-0332）
+        where = rm.project_lstat(repo.root, request)
     except GitReadError as exc:
         if exc.reason != GIT_LINK:
             raise
-        where = None
-    if _git_part(repo, request) or (where is not None and stat.S_ISDIR(where.st_mode)):
+        where = None  # 路上是連結：只有工作區那邊讀不到（和 _new_side 一樣）
+    folder = where is not None and stat.S_ISDIR(where.st_mode)
+    if _git_part(repo, request) or (folder and against == AGAINST_WORKTREE):
         raise GitStateError(BAD_REQUEST, "path")  # gitdir 裡的檔、資料夾都不給 diff
     old_id = _old_side(repo, request, base)
     new, info, readable = _new_side(repo, request, against)
