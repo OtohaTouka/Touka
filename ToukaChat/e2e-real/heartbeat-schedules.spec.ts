@@ -5,7 +5,8 @@ import { SOUL_ID } from "./lib/constants";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
 // 心跳排程的表單，接真的排程服務（ADR-0295 決定 20）：每週幾、編輯不動開關、單次的時間和清單上是同一個、
-// 時間過了的照實顯示、下一次新增從預設值開始。網頁和後端不同埠，後端沒開放 ETag 的話，清單就打不開。
+// 時間過了的照實顯示、下一次新增從預設值開始、沒存成之後改好就能直接存、別處改過會先說。
+// 網頁和後端不同埠，後端沒開放 ETag 的話，清單就打不開。
 
 const HOUR_MS = 3_600_000;
 /** 台北時間幾小時之後的那一刻，照 ISO 的樣子。 */
@@ -54,11 +55,14 @@ async function openSchedules(page: Page): Promise<void> {
   await openPage(page);
 }
 
-const pencil = (page: Page, nth: number) => page.locator("button:has(svg.lucide-pen)").nth(nth);
+const pencil = (page: Page, nth: number) => page.getByRole("button", { name: "編輯排程", exact: true }).nth(nth);
 const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 const when = (page: Page) => page.getByLabel("執行時間（台北時間）");
 const security = (page: Page) => page.getByLabel("安全等級");
 const prompt = (page: Page) => page.getByLabel(/^初始提示詞/);
+/** 頁面最上面的紅字，和送出鍵上面的話。 */
+const refusal = (page: Page, text: string) => page.getByRole("alert").getByText(text);
+const say = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 const pressedDays = (page: Page) =>
   page.getByRole("group", { name: /^星期幾/ }).getByRole("button", { pressed: true }).allTextContents();
 
@@ -111,12 +115,41 @@ test("每週一三五：存好、重新整理都還是那三天；取消編輯�
   await expect(prompt(page)).toHaveValue(DEFAULTS.init_prompt);
 });
 
-test("時間過了的單次：照實顯示，打不開，說得出原因", async ({ page }) => {
+test("時間過了的單次：照實顯示，打不開，說得出原因；改好時間就能直接存，不用重新載入", async ({ page }) => {
   await openSchedules(page);
   await expect(page.getByText("時間已過", { exact: true })).toBeVisible();
-  await page.locator("button:has(svg.lucide-power)").first().click();
-  await expect(page.getByRole("alert").getByText("單次排程的時間已經過了，沒有存；請改成之後的時間")).toBeVisible();
+  await press(page, "打開排程");
+  const why = refusal(page, "單次排程的時間已經過了，沒有存；請改成之後的時間");
+  await expect(why).toBeVisible();
   expect((await stored(0)).active).toBe(false);
+
+  await pencil(page, 0).click();
+  await when(page).fill(`${IN_TWO_DAYS}T09:30`);
+  await save(page, "確認修改排程");
+  await expect(why).toHaveCount(0);
+  await press(page, "打開排程");
+  await expect.poll(async () => (await stored(0)).active).toBe(true);
+});
+
+test("編輯到一半，別處改過這一筆：第一次存不進去，說得出會蓋掉什麼；重新編輯就是新的", async ({ page }, info) => {
+  await openSchedules(page);
+  await pencil(page, 0).click();
+  await expect(security(page)).toHaveValue("full");
+  await setSchedules(token, [{ ...PAUSED_YOLO, security_level: "safe", init_prompt: "別人改的" }, NIGHTLY]);
+  await press(page, "確認修改排程");
+  await expect(refusal(page, "排程已在別處改過，這次的變更沒有生效")).toBeVisible();
+  await expect(say(page, "現在存會整個蓋掉，安全等級也一樣")).toBeVisible();
+  expect(await stored(0)).toMatchObject({ security_level: "safe", init_prompt: "別人改的" });
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0); // 右下角的提示會蓋住一部分
+  await lookAt(page, info, "newer", say(page, "現在存會整個蓋掉"));
+
+  await press(page, "取消編輯");
+  await pencil(page, 0).click();
+  await expect(security(page)).toHaveValue("safe");
+  await expect(prompt(page)).toHaveValue("別人改的");
+  await expect(say(page, "蓋掉")).toHaveCount(0);
+  await save(page, "確認修改排程");
+  expect(await stored(0)).toMatchObject({ security_level: "safe", init_prompt: "別人改的" });
 });
 
 for (const timezoneId of ["Asia/Taipei", "America/New_York"]) {
@@ -139,7 +172,7 @@ for (const timezoneId of ["Asia/Taipei", "America/New_York"]) {
       await expect(when(page)).toHaveValue("");
       await when(page).fill("2026-01-05T08:15");
       await expect(page.getByRole("button", { name: "確認建立排程" })).toBeDisabled();
-      await shot(page, info, "past", page.getByRole("status").filter({ hasText: "已經過了" }));
+      await shot(page, info, "past", say(page, "已經過了"));
       await when(page).fill(`${IN_TWO_DAYS}T09:30`);
       await save(page, "確認建立排程");
       const [year, month, day] = IN_TWO_DAYS.split("-").map(Number);
@@ -178,6 +211,7 @@ test.describe("手機", () => {
     await lookAt(page, info, "edit-security", security(page));
     await press(page, "每日固定");
     await lookAt(page, info, "weekly", page.getByRole("group", { name: /^星期幾/ }));
+    await lookAt(page, info, "no-time", say(page, "按右邊的＋加進去"));
     await press(page, "取消編輯");
     await lookAt(page, info, "list", page.getByText("時間已過", { exact: true }));
   });

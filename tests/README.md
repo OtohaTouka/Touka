@@ -128,7 +128,7 @@ tests/
 | `ToukaChat/e2e-real/login-page.spec.ts` | 實際驗證：登入頁與註冊頁重新整理後還在、表單在畫面中間；打錯網址會回到首頁或登入頁；管理員關掉自己註冊後，開著的舊表單送不出去、按「Login」回登入頁和重新整理後都改說找管理員，用鍵盤按開關焦點不會掉（ADR-0381） |
 | `ToukaChat/e2e-real/password-tries.spec.ts` | 實際驗證（ADR-0380）：改密碼連錯 10 次後，畫面說怎麼繼續、人還在設定頁沒有被登出；照它說的登出再登入，馬上能改 |
 | `ToukaChat/e2e-real/tools-page.spec.ts` | 實際驗證：拿掉外掛後，工具頁照常列出內建與記憶工具，也搜尋得到（ADR-0362） |
-| `ToukaChat/e2e-real/heartbeat-schedules.spec.ts` | 實際驗證（真的 ToukaHeartbeat，ADR-0295 決定 20）：每週一三五，存好、重新整理都還在，服務存下來的也是；取消編輯之後新增不會是 YOLO。時間過了的單次寫「時間已過」，打開它會說原因、不會變成開著。編輯停用的 YOLO 單次排程，不改就存，每一格都不變，時間和清單一樣（瀏覽器在台北與紐約各一次）；過去的時間不能存。每日固定的不會多一個 08:00，挑了時間沒按加會幫忙加。深淺色與 375 寬都截圖、每一格夠寬、不能橫向捲動 |
+| `ToukaChat/e2e-real/heartbeat-schedules.spec.ts` | 實際驗證（真的 ToukaHeartbeat，ADR-0295 決定 20）：每週一三五，存好、重新整理都還在，服務存下來的也是；取消編輯之後新增不會是 YOLO。時間過了的單次寫「時間已過」，打開它會說原因、不會變成開著；改好時間就能直接存，不用重新載入。編輯到一半別處改過同一筆，第一次存不進去，會說再存會蓋掉什麼，重新編輯就是新的。編輯停用的 YOLO 單次排程，不改就存，每一格都不變，時間和清單一樣（瀏覽器在台北與紐約各一次）；過去的時間不能存。每日固定的不會多一個 08:00，挑了時間沒按加會幫忙加。深淺色與 375 寬都截圖、每一格夠寬、不能橫向捲動 |
 | `ToukaChat/e2e-real/connection-key-destination.spec.ts` | 實際驗證（ADR-0361 決定 14、ADR-0112 D2、ADR-0108 的修訂）：連線換網址時金鑰欄自己打開，重填、留空各一次；開著的舊頁存檔被拒絕並說出是哪一條、檔案不變，清掉別處填的金鑰時也說出是哪一條；正在連的 Touka 改供應商時先說會換後端，沒確認就沒變；MCP 改名字要重填；匯出檔沒有金鑰、匯入時會換去處的那一筆不動並列出來；下載備份的登入密碼打錯與打對；手機看得完說明、不橫向捲動 |
 | `ToukaChat/src/hooks/__tests__/useProjectReviewGrants.test.ts`、`src/components/projects/__tests__/ProjectReviewGrants.test.tsx` | 授權清單的讀與刪、403 不當錯誤、讀不到要說、晚到的舊回應不蓋過；完整原話、看不見的字元標出來、刪之前確認 |
 | `ToukaChat/src/lib/__tests__/stream_tree.origin.test.ts` | 點擊送出在 user 節點寫 `touch`，打字送出的沒有這個欄位 |
