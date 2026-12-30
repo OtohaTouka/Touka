@@ -122,7 +122,7 @@ async def let_use(
         check_souls(person, souls)
         name_now()
         check()
-        get_environment_record().mark(person, folder, ChangedBy.USER)
+        get_environment_record().mark(person, ChangeKind.GIVEN, ChangedBy.USER)
 
     await get_local_folder_souls().add(person, folder, name_now(), souls, still_allowed)
     await get_environment_record().look()
@@ -132,7 +132,7 @@ async def take_away(person: str, folder: str, souls: Iterable[str]) -> LocalFold
     """拿掉這些靈魂；回還有幾個程式沒確認停下來，和看不看得到小幫手在跑什麼."""
     store = get_local_folder_souls()
     name = next((one.name for one in store.entries(person) if one.key == folder), "")
-    get_environment_record().mark(person, folder, ChangedBy.USER)
+    get_environment_record().mark(person, ChangeKind.GIVEN, ChangedBy.USER)
     gone = await store.drop(person, folder, souls)
     left = await look_again([Taken(person, folder, name, frozenset(gone))] if gone else [])
     await get_environment_record().look()

@@ -19,7 +19,7 @@ from src.models.system_restore import RestoreStatus
 from src.routers import admin as admin_module
 from src.routers import local_bridge as router_module
 from src.routers import system
-from src.services import agent_leftovers, local_folder_settings
+from src.services import agent_leftovers, local_folder_settings, local_folder_souls
 from src.services import environment_record as record_module
 from src.services.agent_reset import primitives
 from src.services.identity_router import get_verified_identity
@@ -177,6 +177,7 @@ async def test_the_report_that_comes_before_the_answer(
         ("not_found", "unknown"),
         ("result_unknown", "user"),
         ("stopped_not_saved", "user"),
+        ("io_error", "user"),
         ("something new", "user"),
     ],
 )
@@ -203,6 +204,26 @@ async def test_given_and_taken_back_in_the_settings_page(pc: Computer) -> None:
         ("Soul", "yes", "user"),
         ("Soul", "none", "user"),
     ]
+
+
+@pytest.mark.parametrize("saved", [True, False])
+@pytest.mark.parametrize(
+    ("url", "soul"), [("folders/souls", "Soul"), ("folders/souls/remove", SOUL_NAME)]
+)
+async def test_choosing_souls_says_nothing_about_the_folder_itself(
+    pc: Computer, monkeypatch: pytest.MonkeyPatch, url: str, soul: str, *, saved: bool
+) -> None:
+    """按的是給誰用，不管有沒有存成；接著看到資料夾變窄是別的事，不是他在 Touka 按的."""
+    with monkeypatch.context() as disk:
+        if not saved:
+            broken = Mock(side_effect=OSError)
+            disk.setattr(local_folder_souls.resource_manager, "write_json", broken)
+        answer = await ask("POST", f"{BRIDGE}/{url}", {"id": GAMES, "souls": [soul]})
+    assert answer.status_code == (200 if saved else 503)
+    pc.clock.go(30)
+    await pc.poll()
+    await pc.folders("Games", may="read")
+    assert await said("folder") == [("folder", "run", "read", "unknown")]
 
 
 async def test_a_soul_that_gets_another_owner(
