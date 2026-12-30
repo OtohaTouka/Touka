@@ -1024,6 +1024,106 @@ def test_a_grandchild_that_left_the_session_has_no_network_either(landlock_abi):
         assert seen == {"inet": outside, "netlink": outside, "unix": "ok"}, fields
 
 
+# 開好一個連到接收端的 UDP socket，並允許任何人追蹤自己（主機的 Yama 平常只准追蹤自己開的行程）
+_HOLD = """
+import ctypes, os, socket, sys
+PR_SET_PTRACER, ANYONE = 0x59616D61, ctypes.c_ulong(-1)
+ctypes.CDLL(None).prctl(PR_SET_PTRACER, ANYONE, 0, 0, 0)
+held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+held.connect(("127.0.0.1", int(sys.argv[1])))
+word = ctypes.create_string_buffer(b"x")
+print(os.getpid(), held.fileno(), ctypes.addressof(word), flush=True)
+sys.stdin.read()
+"""
+# 三種碰得到別的行程的呼叫，核心都先做同一種檢查；拿到 socket 的就用它送一次
+_TAKE = """
+import ctypes, errno, json, os, socket, sys
+token, (pid, fd, word) = sys.argv[1].encode(), map(int, sys.argv[2:])
+libc = ctypes.CDLL(None, use_errno=True)
+PIDFD_GETFD, PTRACE_SEIZE = 438, 0x4206
+class Piece(ctypes.Structure):
+    _fields_ = [("base", ctypes.c_void_p), ("length", ctypes.c_size_t)]
+def checked(result):
+    if result < 0:
+        raise OSError(ctypes.get_errno(), "refused")
+    return result
+def take():
+    numbers = [ctypes.c_long(one) for one in (PIDFD_GETFD, os.pidfd_open(pid), fd, 0)]
+    with socket.socket(fileno=checked(libc.syscall(*numbers))) as held:
+        held.send(token)
+def read():
+    mine = ctypes.create_string_buffer(1)
+    here, there = Piece(ctypes.addressof(mine), 1), Piece(word, 1)
+    one, flags = ctypes.c_ulong(1), ctypes.c_ulong(0)
+    checked(libc.process_vm_readv(pid, ctypes.byref(here), one, ctypes.byref(there), one, flags))
+def follow():
+    checked(libc.ptrace(PTRACE_SEIZE, pid, None, None))
+out = {}
+for name, action in (("socket", take), ("memory", read), ("trace", follow)):
+    try:
+        action()
+        out[name] = "ok"
+    except OSError as exc:
+        out[name] = errno.errorcode.get(exc.errno, str(exc.errno))
+print(json.dumps(out))
+"""
+
+
+@contextlib.asynccontextmanager
+async def _holding(port: int, *, isolated: bool):
+    """另一個行程拿著開好的連線；回它的編號、socket 的號碼、記憶體裡一個字的位置."""
+    argv, spec_r = [*PY, _HOLD, str(port)], None
+    if isolated:
+        spec_r, spec_w = os.pipe()
+        _write_all(spec_w, _spec())  # 遠小於 pipe 的容量
+        launch = [sys.executable, "-I", "-S", str(LAUNCHER), "--spec-fd", str(spec_r), "--"]
+        argv = [*launch, *argv]
+    try:
+        holder = await spawn_exec(
+            *argv, pass_fds=() if spec_r is None else (spec_r,),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        )
+    finally:
+        if spec_r is not None:
+            os.close(spec_r)
+    try:
+        yield (await asyncio.wait_for(holder.stdout.readline(), 60)).decode().split()
+    finally:
+        holder.stdin.close()
+        await asyncio.wait_for(holder.wait(), 60)
+
+
+@pytest.mark.parametrize("isolated", [False, True], ids=["plain", "another-command"])
+async def test_an_open_connection_cannot_be_taken_from_another_process(
+    landlock_abi, capsys, isolated
+):
+    """別的行程已經開好的連線，過濾不管，靠 Landlock：只碰得到自己開出來的行程（ADR-0394）.
+
+    對照是沒有隔離的行程，真的拿得到、也送得到。帶不帶 ``no_network`` 都拿不到：改 Landlock
+    那一層而讓這裡變紅時，「完全沒有網路」也跟著破了。
+    """
+    anywhere = ("127.0.0.1", 0)
+    with _receiver(socket.AF_INET, anywhere, anywhere) as (streams, datagrams):
+        port = datagrams.getsockname()[1]
+        async with _holding(port, isolated=isolated) as held:
+            assert len(held) == 3, held
+            free = _report(run_sync(
+                [*PY, _TAKE, "free", *held], capture_output=True, text=True, timeout=120,
+                check=False,
+            ))
+            arrived = _arrivals(streams, datagrams)
+            for token, fields in (("usual", {}), ("cut", {"no_network": True})):
+                said = _report(_launch(_spec(**fields), [*PY, _TAKE, token, *held]))
+                assert said == dict.fromkeys(("socket", "memory", "trace"), "EPERM"), token
+            assert _arrivals(streams, datagrams) == []
+    assert (free["memory"], free["trace"]) == ("ok", "ok"), free
+    if free["socket"] == "EPERM" and is_container_runtime():
+        with capsys.disabled():  # Docker 的預設規則本來就不准拿；另外兩項是同一種檢查
+            sys.stdout.write("\n分不出是誰擋的（容器本來就 EPERM）：socket\n")
+    else:
+        assert (free["socket"], arrived) == ("ok", [("datagram", "free")])
+
+
 def test_no_network_that_the_launcher_does_not_know_runs_nothing(landlock_abi):
     """值不對（或舊啟動器不認得這個鍵）：``spec_invalid``、指令沒跑；對照同一條指令跑得起來."""
     argv = [*PY, "print('ran')"]

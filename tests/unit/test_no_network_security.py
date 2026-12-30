@@ -2,11 +2,12 @@
 
 - spec 的選用鍵 ``no_network``：沒帶就是 ``False``、不出現在 spec 裡；不是布林值的一律拒絕。
 - 不認得這個鍵的舊啟動器以 ``spec_invalid`` 拒絕、指令不執行（不會變成有網路地跑）。
+- 要求的那一頭也只收布林：``None``、``0`` 不能當成「沒有要求」而有網路地跑。
 - ``DirectRunner`` 沒有啟動器，擋不了：人按過「未隔離」也一樣拒絕。
 - 只有 Touka 自己的程式能設：產品裡還沒有人用它，工具的參數表也沒有它。
 
 過濾本身與啟動器的試開在 ``test_landlock_kernel_pure.py``；真核心在 ``test_isolation_linux.py``；
-真的瀏覽器在 ``tests/docker/browser_check.py``。
+真的瀏覽器在 ``tests/docker/no_network_check.py``。
 """
 
 from __future__ import annotations
@@ -148,6 +149,21 @@ def test_both_runners_pass_no_network_on_and_nothing_else_changes(tmp_path, kind
     assert _spec_of(tmp_path, kind, no_network=True) == {**plain, "no_network": True}
 
 
+# 不是是或否的值：看起來像「沒有」的那幾個最要緊，放過去就是有網路地跑、也沒有任何錯誤
+NOT_A_CHOICE = [None, 0, "", [], 1, "no", "false", [True]]
+
+
+@pytest.mark.parametrize("value", NOT_A_CHOICE)
+def test_asking_with_anything_but_a_plain_yes_or_no_runs_nothing(tmp_path, value):
+    def _asked(option: object) -> ExecRequest:
+        return ExecRequest(argv=("true",), env={}, profile=_profile(tmp_path), no_network=option)
+
+    with pytest.raises(IsolationUnavailableError) as raised:
+        _asked(value)
+    assert raised.value.reason == "isolation_unavailable"
+    assert [_asked(option).no_network for option in (True, False)] == [True, False]
+
+
 def test_running_without_isolation_refuses_no_network(tmp_path):
     request = ExecRequest(argv=("true",), env={}, profile=_profile(tmp_path), no_network=True)
     with pytest.raises(IsolationUnavailableError) as raised:
@@ -195,6 +211,14 @@ async def test_prepare_command_carries_no_network_to_the_launcher(monkeypatch, t
         prepared.plan.release()
         assert prepared.report() is None
     assert seen[True] == {**seen[False], "no_network": True}
+
+
+@pytest.mark.parametrize("value", NOT_A_CHOICE)
+async def test_prepare_command_does_not_read_a_wrong_value_as_no(monkeypatch, tmp_path, value):
+    install_real_broker(monkeypatch, pinned_snapshot("landlock"), fake_kernel_layout(tmp_path))
+    scope = CommandScope(ALICE, ExecutionGrant("landlock"))
+    with pytest.raises(IsolationUnavailableError):
+        await agent_command.prepare_command(scope, ["true"], {}, tmp_path, no_network=value)
 
 
 def test_report_says_why_the_command_never_ran(monkeypatch, tmp_path):

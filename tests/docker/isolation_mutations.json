@@ -598,6 +598,20 @@
     "tests": ["tests/unit/test_no_network_security.py::test_running_without_isolation_refuses_no_network", "tests/unit/test_no_network_security.py::test_a_person_allowing_unisolated_does_not_allow_no_network"]
   },
   {
+    "id": "open_connection_can_be_taken",
+    "file": "ToukaProxy/src/sandbox_kernel/launcher.py",
+    "old": "    _restrict_and_close(api, fs_fd, \"fs\")",
+    "new": "    api.close(fs_fd)",
+    "tests": ["tests/integration/test_isolation_linux.py::test_an_open_connection_cannot_be_taken_from_another_process"]
+  },
+  {
+    "id": "no_network_any_value_accepted",
+    "file": "ToukaProxy/src/services/isolation/runners.py",
+    "old": "        if not isinstance(self.no_network, bool):",
+    "new": "        if False:",
+    "tests": ["tests/unit/test_no_network_security.py::test_asking_with_anything_but_a_plain_yes_or_no_runs_nothing", "tests/unit/test_no_network_security.py::test_prepare_command_does_not_read_a_wrong_value_as_no"]
+  },
+  {
     "id": "no_network_dropped_by_prepare_command",
     "file": "ToukaProxy/src/services/isolation/agent_command.py",
     "old": "        no_network=no_network,\n",

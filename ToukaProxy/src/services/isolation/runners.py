@@ -115,6 +115,11 @@ class ExecRequest:
     exec_env: Mapping[str, str] = field(default_factory=dict, repr=False)
     no_network: bool = False
 
+    def __post_init__(self) -> None:
+        """``no_network`` 只收布林：``None``、``0`` 會被當成沒有要求、照常有網路，所以不執行."""
+        if not isinstance(self.no_network, bool):
+            raise IsolationUnavailableError(ISOLATION_UNAVAILABLE)
+
 
 class StatusPipe:
     """狀態 pipe 的讀端（proxy 留著；寫端交給啟動器或 relay，只有它們寫得到）.
