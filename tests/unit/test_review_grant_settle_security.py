@@ -482,6 +482,11 @@ async def test_a_database_that_cannot_be_read_means_the_old_rules(latest: OwnMes
     assert await _desk(latest).read() is None
 
 
+def test_the_read_waits_as_long_as_the_database_does() -> None:
+    """時限到了也打斷不了正在等鎖的查詢：比資料庫短的話，等一樣久、讀到的卻丟掉."""
+    assert desk_module.READ_TIMEOUT_S > async_db.DATABASE_WAIT_SECONDS
+
+
 async def test_a_stuck_read_does_not_hold_the_review(
     latest: OwnMessage, monkeypatch: pytest.MonkeyPatch
 ) -> None:

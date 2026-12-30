@@ -291,7 +291,8 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - agents/<id>/mission_boards.json  該 agent 的任務清單（每段對話一張，有清單才有）\n"
         "  - agents/<id>/files/...    該 agent 的個人硬碟檔案\n"
         "  - avatar.*            你的頭像（若有）\n"
-        "  - manifest.json       本次匯出的清單與統計\n\n"
+        "  - manifest.json       本次匯出的清單與統計\n"
+        "少了哪一個檔，原因寫在 manifest.json 的 skipped；是一時讀不到的話，請再匯出一次。\n\n"
         "未包含 Not included: 帳號密碼/權杖（機密）、向量嵌入（衍生資料）、全域系統設定。\n"
         "Agent 的人格設定（soul/system-prompt）屬系統配置，不在個資匯出範圍。\n"
     )
