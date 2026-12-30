@@ -4,7 +4,7 @@
 - 日期：2026-11-06
 - 決策者：維護者
 - 修訂：2026-12-26：剪掉的往上滑還看得到，取代「取捨與影響」第一條，見文末。
-- 修訂：ADR-0264（2026-12-26 修訂）：剪裁留下掛在保留範圍底下的分支，決定 3 的形狀與接法跟著改；手動切分改由後端做，切完也用這套接法。ADR-0319（2026-11-17，PR 2）：後端文字版存檔帶工具步驟，沒有文字但有步驟的一輪也存（原本略過、回 `no_text`），畫面的收尾保存照舊整個覆蓋。ADR-0313（2026-11-15）：接不上剪裁、存檔又有別人的內容時，「僅重試保存」不再整棵寫回，改給「改用存檔內容」。[ADR-0387](0387-save-only-what-changed.md)（2026-12-28）：畫面的收尾保存只送有變的那幾則，不再把整棵存一次；等待、放棄條件與接法都不變。
+- 修訂：ADR-0264（2026-12-26 修訂）：剪裁留下掛在保留範圍底下的分支，決定 3 的形狀與接法跟著改；手動切分改由後端做，切完也用這套接法。ADR-0319（2026-11-17，PR 2）：後端文字版存檔帶工具步驟，沒有文字但有步驟的一輪也存（原本略過、回 `no_text`），畫面的收尾保存照舊整個覆蓋。ADR-0313（2026-11-15）：接不上剪裁、存檔又有別人的內容時，「僅重試保存」不再整棵寫回，改給「改用存檔內容」。[ADR-0387](0387-save-only-what-changed.md)（2026-12-28）：畫面的收尾保存只送有變的那幾則，不再把整棵存一次；等待、放棄條件與接法都不變。[ADR-0390](0390-delete-the-souls-copy-too.md)（2026-12-29）：剪掉的不再刪不掉，刪對話時主人可以選一起刪。
 - 相關：ADR-0231（對話保存的版本與恢復，本 ADR 修訂它的第 6、8、10 點）、ADR-0092（滑動視窗剪裁）、ADR-0301（家標記不算進版本）、ADR-0276（換綁靈魂）、ADR-0295（實際驗證）。修訂的部分：ADR-0264（存整則、沒走的分支另外放）、ADR-0305（前情）、ADR-0307（換家存整棵樹）、ADR-0372（晚到的回覆插在中間）。
 - 影響範圍：`ToukaProxy/src/services/chat_trim_wait.py`・`src/services/dispatcher.py`・`src/services/sliding_window_service.py`・`src/services/stream_buffer_service.py`・`src/routers/ui_sessions.py`＋`ToukaChat/src/lib/trim_graft.ts`・`src/lib/providers/SessionListProvider.tsx`＋`tests/fixtures/sliding_window_trim.json`。修訂的部分：`ToukaProxy/src/routers/earlier_messages.py`・`src/services/earlier_messages.py`・`src/models/earlier_messages.py`・`src/utils/interjection_notes.py`・`src/utils/soul_prelude_db.py`・`src/utils/async_db.py`＋`ToukaMemory/src/memory_server/services/legacy_store.py`＋`ToukaChat/src/hooks/useEarlierMessages.ts`・`src/hooks/useMessageNavigation.ts`・`src/lib/chat/earlierMessages.ts`・`src/components/chat/`（`ChatArea.tsx`・`MessageFrame.tsx`・`HistoryDivider.tsx`・`EarlierStatus.tsx`・`ConversationBanners.tsx`・`PastMessageContext.ts`）。
 
@@ -113,7 +113,7 @@
 - 刪掉整段對話、又用同一個編號重建的（心跳與社群頻道、排程指定的對話），從 2026-12-27 起端點只列重建之後搬走的（[ADR-0385](0385-recall-past-talks.md) 決定 10）。更新之前就重建過的，還會列出以前那段的。只有家和以前的家會問端點（決定 2），所以畫面上看得出差別的，只有排程指定、重建後又設成家的那一種。
 - 開著的頁面不會自己知道剛剛被剪了：下一次存檔，或離開再回到這個分頁時才換上（自己按切分的這一頁馬上換）。
 - 改過的那則沒存進去、又剛好被搬走，之後按「改用存檔內容」：細線上面那則還是改過的字，重新整理後才是存著的原文。
-- 刪不掉：剪掉的留在舊對話庫，刪對話、重置靈魂都照舊留著（刪掉靈魂才一起沒了）。共同擁有者看得到這個家剪掉的全部，權限規則沒有變，看得到的範圍變大。
+- 不會跟著刪：剪掉的留在舊對話庫，刪對話、重置靈魂都照舊留著（刪掉靈魂才一起沒了）〔2026-12-29 [ADR-0390](0390-delete-the-souls-copy-too.md) 修訂：刪對話時可以選連這份一起刪，只能整段刪〕。共同擁有者看得到這個家剪掉的全部，權限規則沒有變，看得到的範圍變大。
 - VS Code 外掛自己畫訊息，看不到較早的。
 - 圖片很多時一頁可能只有一兩則；看過的留在瀏覽器的記憶體，換對話才放掉。
 - 快速滑到整段最上面時，最後一兩則可能跳過，往下滑就看得到。

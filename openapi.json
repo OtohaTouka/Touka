@@ -12999,7 +12999,7 @@
           "UI Sessions"
         ],
         "summary": "Delete Session",
-        "description": "Delete a specific chat session.",
+        "description": "刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。",
         "operationId": "delete_session_v1_ui_sessions__session_id__delete",
         "security": [
           {
@@ -13014,6 +13014,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_soul_copy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Soul Copy"
             }
           },
           {
@@ -13469,6 +13479,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionActivityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/soul-copy": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Soul Copy",
+        "description": "刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。",
+        "operationId": "get_soul_copy_v1_ui_sessions__session_id__soul_copy_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulCopyView"
                 }
               }
             }
@@ -14136,7 +14194,7 @@
           "UI Sessions"
         ],
         "summary": "Delete Session",
-        "description": "Delete a specific chat session.",
+        "description": "刪除一段對話；``with_soul_copy``：靈魂那份也刪，沒帶就只刪這邊的。",
         "operationId": "delete_session_ui_sessions__session_id__delete",
         "security": [
           {
@@ -14151,6 +14209,16 @@
             "schema": {
               "type": "string",
               "title": "Session Id"
+            }
+          },
+          {
+            "name": "with_soul_copy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "With Soul Copy"
             }
           },
           {
@@ -14606,6 +14674,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SessionActivityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/soul-copy": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Soul Copy",
+        "description": "刪除之前先問：靈魂那裡有沒有另外留一份、他能不能一起刪。",
+        "operationId": "get_soul_copy_ui_sessions__session_id__soul_copy_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulCopyView"
                 }
               }
             }
@@ -37967,6 +38083,53 @@
         "type": "object",
         "title": "SoulConfig",
         "description": "靈魂核心的詳細運行配置"
+      },
+      "SoulCopyView": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "none",
+              "home",
+              "split",
+              "unknown",
+              "left_behind"
+            ],
+            "title": "Kind"
+          },
+          "messages": {
+            "type": "integer",
+            "title": "Messages",
+            "default": 0
+          },
+          "may_delete": {
+            "type": "boolean",
+            "title": "May Delete",
+            "default": false
+          },
+          "merged": {
+            "type": "boolean",
+            "title": "Merged",
+            "default": false
+          },
+          "others_wrote": {
+            "type": "boolean",
+            "title": "Others Wrote",
+            "default": false
+          },
+          "import_file": {
+            "type": "boolean",
+            "title": "Import File",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "SoulCopyView",
+        "description": "刪除對話之前問的：靈魂那裡有沒有另外留一份.\n\n``home``＝以前是家，每一輪都帶著它的摘要；``split``＝只有搬走的原文；``unknown``＝現在查不出來；\n``left_behind``＝對話已經在別處刪掉了，他的靈魂那份還在。"
       },
       "SoulCreateRequest": {
         "properties": {

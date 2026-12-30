@@ -1475,6 +1475,10 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
   - 前端 `useLegacySync` 只在 HTTP 成功且 `status == "success"` 時顯示「同步成功」，失敗顯示錯誤並重抓統計；統計失敗也顯示錯誤。
   - 已知限制：檔案都已寫入、但最後讀統計失敗時，整次仍回 `SYNC_FAILED`。
 - **同步不搬檔（ADR-0264）**：`legacy/` 受保護，以前搬到 `backup/` 一律被擋（每次都回 `SYNC_FAILED`）。現在檔案留在原地，以（檔名, 內容 SHA-256）記為已處理，重跑跳過；`GET` 的 `archived_files` 改成已處理紀錄數、`pending_files` 是還沒處理的 JSON 數。
+- **刪對話時靈魂那裡的第二份（ADR-0390）**：
+  - `GET /v1/ui/sessions/{session_id}/soul-copy`：刪之前先問，只讀。回 `SoulCopyView`：`kind`（`none` 沒有、`home` 當過家而且帶著摘要、`split` 舊對話庫有一部分、`unknown` 查不出來、`left_behind` 對話已經在別處刪掉但他的靈魂那份還在）、`messages`（舊對話庫裡大約幾則，另存的版本不重複算）、`may_delete`（他能不能一起刪：對話和靈魂都是他的）、`merged`（摘要有一部分和別段的併在一起、拿不掉）、`others_wrote`（有別人說的話）、`import_file`（當初匯入的檔還在）。讀不到一律是 200 的 `unknown`，不回 `none`。對話不在、他的靈魂也沒有留著，回 `none`。沒權限、現任的家，錯誤和刪除一樣。
+  - `DELETE /v1/ui/sessions/{session_id}?with_soul_copy=true`：先刪靈魂那份，再刪對話，從它來的前情（含來源全部是它的合併段）在同一個交易失效並清空。沒帶就和以前一樣只刪對話。`if-match` 照舊。正在剪裁、切分或換家回 409 `SESSION_TURN_RUNNING`；對話或靈魂不是他的回 403 `AUTH_PERMISSION_DENIED`；舊對話庫讀不到或刪不掉回保存失敗；這幾種對話都還在，可以再刪一次。對話已經不在而靈魂那份還在（或查不出來）回 404 `SESSION_NOT_FOUND`，都不剩才回成功。
+  - 綁一般模型時切分走的那份（只看它現在用的那個模型），刪對話成功後一起刪，不用帶參數；刪不掉只記 log。
 - **切分 `POST /v1/ui/sessions/{id}/split`（ADR-0264，2026-12-26 修訂）**：較早的搬進舊對話庫，留下最近幾輪；取代 `POST /v1/ui/sessions/legacy/export`（已移除，舊分頁按切分會說失敗，對話不動）。只限登入的人，代理身分與管理員代打 403。
   - 請求 `{"pending_bytes": n}`：網頁上還沒存進來的有多大，沒有就是 0；多帶欄位回 422。不收版本，也不收靈魂。
   - 回應 `{"status", "moved_rounds", "kept_rounds", "to_soul"}`。`split`：切好了；`not_needed`：不需要切；`too_large`：最近一輪自己就放不下。後兩種什麼都沒搬。`to_soul`＝搬進的是靈魂的舊對話庫（一般模型不會自己查，畫面說法不同）。`moved_rounds` 可以是 0：只搬走沒走的版本。切的是家時，搬走的用下面的 `earlier-messages` 還讀得到（ADR-0302）。

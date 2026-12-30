@@ -262,6 +262,19 @@ export function archivedUnder(soulId: string): Record<string, string> {
   return Object.fromEntries(rows.map((row) => [String(row.id), String(row.session_id)]));
 }
 
+/** 靈魂每次說話都會帶著的，以前的家的摘要還有哪幾段：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function carriedSummaries(soulId: string): string[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
+  try {
+    return db
+      .prepare("SELECT source_session FROM soul_prelude_segments WHERE agent_id = ? AND kind = 'home_retired' AND scope_version = 1 AND content <> '' ORDER BY id")
+      .all(soulId)
+      .map((row) => String(row.source_session));
+  } finally {
+    db.close();
+  }
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);

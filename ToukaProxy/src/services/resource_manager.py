@@ -1232,14 +1232,16 @@ class ResourceManager:
             rename_entry_no_follow(base, old_name, new_name)
 
     @permission_repair(retry=True)
-    def legacy_archive_files(self) -> list[Path]:
-        """每個靈魂的舊對話庫（ADR-0382）；列不完整、連結的另一頭不在都丟例外，不當成沒有."""
+    def legacy_archive_files(self) -> list[tuple[str, Path]]:
+        """每個（靈魂或模型, 它的舊對話庫）（ADR-0382）；列不完整、連結的另一頭不在都丟例外."""
         legacy = Path(get_app_data_dir()).resolve() / "legacy"
         if kind_no_follow(legacy) == "missing":  # 還沒有人有舊對話
             return []
         names = self.list_child_names(legacy.resolve(strict=True))
-        files = [(legacy / name).resolve(strict=True) / "legacy_history.db" for name in names]
-        return [file for file in files if kind_no_follow(file) != "missing"]
+        files = [
+            (name, (legacy / name).resolve(strict=True) / "legacy_history.db") for name in names
+        ]
+        return [found for found in files if kind_no_follow(found[1]) != "missing"]
 
     @permission_repair(retry=False)
     def retire_legacy_dir(self, identity: AgentIdentity) -> bool:

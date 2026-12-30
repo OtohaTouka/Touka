@@ -13,6 +13,7 @@ import json
 import logging
 import sqlite3
 from pathlib import Path
+from time import sleep
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from memory_server.config_utils import get_current_epoch
@@ -67,8 +68,25 @@ _SESSION_LINKS = (
     "SELECT id, parent_id, role FROM messages WHERE session_id = ? AND rowid > ? ORDER BY rowid"
 )
 _MESSAGE_WHOLE = "SELECT id, role, content, timestamp, metadata FROM messages WHERE id = ?"
-# 有沒有新存的：只新增不刪，最後一列沒變就是沒變
+# 有沒有新存的：最後一列沒變就是沒變。要刪就整段一起刪；刪到一半失敗才會只少前面幾批，再刪一次就好
 _LAST_ROW = "SELECT COALESCE(MAX(rowid), 0) FROM messages WHERE session_id = ?"
+# 整段刪掉：分批，每批自己一個交易，中間停一下，別人讀寫不用等整段刪完
+_DROP_MESSAGES = (
+    "DELETE FROM messages WHERE rowid IN "
+    "(SELECT rowid FROM messages WHERE session_id IN (?, ?) LIMIT ?)"
+)
+# 訊息都刪完的那一批連標題一起：分開刪，剛好停在中間就看不出還有
+_DROP_SESSIONS = (
+    "DELETE FROM sessions WHERE id IN (?, ?) AND NOT EXISTS ("
+    "SELECT 1 FROM messages WHERE session_id IN (?, ?))"
+)
+DROP_BATCH = 200
+DROP_PAUSE_SECONDS = 0.02
+# 這段對話從哪裡來：第一次存進來時的檔名、有沒有開頭是這個記號的使用者訊息
+_ORIGINS = (
+    "SELECT (SELECT filename FROM sessions WHERE id = ?), EXISTS (SELECT 1 FROM messages "
+    "WHERE session_id IN (?, ?) AND role = 'user' AND substr(content, 1, length(?)) = ?)"
+)
 # 自動想起要的幾欄：圖片、步驟、思考不讀進來。照原本的型別放在一個 JSON 陣列裡，壞的附註當成沒有
 _TEXT_FIELDS = (
     "interjections", "notices", "generationStopped", "generationFailed", "deliveryFailed",
@@ -536,6 +554,34 @@ class LegacyStore:
             return 0
         with contextlib.closing(self._read_only()) as conn:
             return conn.execute(_LAST_ROW, (session_id,)).fetchone()[0]
+
+    def origins(self, session_id: str, mark: str) -> tuple[str | None, bool]:
+        """（第一次存進來時的檔名, 有沒有開頭是 ``mark`` 的使用者訊息）；剪裁切分的檔名只是標籤."""
+        if not self._db_exists():
+            return None, False
+        asked = (session_id, session_id, session_id + BRANCHES_SUFFIX, mark, mark)
+        with contextlib.closing(self._read_only()) as conn:
+            filename, marked = conn.execute(_ORIGINS, asked).fetchone()
+        return filename, bool(marked)
+
+    def drop_session(self, session_id: str) -> Iterator[int]:
+        """刪掉一整段對話，含沒走的分支：一批刪完回報這批幾則，讀到底才算刪完；沒有資料庫就不建檔.
+
+        中途失敗往上拋：前面幾批已經刪了，再叫一次會接著刪。``processed_files`` 不動，匯入過的檔
+        不會因此又匯一次。
+        """
+        if not self._db_exists():
+            return
+        both = (session_id, session_id + BRANCHES_SUFFIX)
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            dropped = DROP_BATCH
+            while dropped == DROP_BATCH:
+                with conn:
+                    dropped = conn.execute(_DROP_MESSAGES, (*both, DROP_BATCH)).rowcount
+                    conn.execute(_DROP_SESSIONS, (*both, *both))
+                yield dropped
+                if dropped == DROP_BATCH:
+                    sleep(DROP_PAUSE_SECONDS)
 
     def read_texts(self, row_ids: Iterable[str]) -> list[dict[str, Any]]:
         """這幾列的文字與組出文字要的幾欄（``_TEXT_FIELDS``），不含圖片與步驟（自動想起用）.

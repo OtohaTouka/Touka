@@ -122,6 +122,7 @@ describe('SkillSelector', () => {
       syncSession: mockSyncSession,
       refreshSessions: vi.fn().mockResolvedValue([]),
       updateSessionTitle: vi.fn().mockResolvedValue(undefined),
+      findSoulCopy: vi.fn(),
       deleteSession: vi.fn().mockResolvedValue(undefined),
     });
   });
@@ -172,6 +173,7 @@ describe('SkillSelector', () => {
       syncSession: mockSyncSession,
       refreshSessions: vi.fn().mockResolvedValue([]),
       updateSessionTitle: vi.fn().mockResolvedValue(undefined),
+      findSoulCopy: vi.fn(),
       deleteSession: vi.fn().mockResolvedValue(undefined),
     });
 
