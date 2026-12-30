@@ -138,7 +138,8 @@ test("回覆裡的專案圖片：看得到、點了放大、改過與刪掉都�
   fs.rmSync(path.join(root, "logo.svg"));
   await sendMessage(page, "再來一輪");
   await expect(page.getByText(FAKE_TEXT_REPLY).last()).toBeVisible();
-  await round.scrollIntoViewIfNeeded();
+  await expect(page.getByTitle("停止")).toHaveCount(0); // 做完才往上捲：還在跑時清單會捲回最下面，上面的圖就先收起來
+  await expect(() => round.scrollIntoViewIfNeeded({ timeout: 1_000 })).toPass(); // 這時網頁也在重問圖片：剛好換成新的那張就再捲一次
   await expect.poll(() => drawn(round)).toEqual([600, 300]);
   await expect(page.getByText("之後改過").first()).toBeVisible();
   await shot(page, info, "changed", round);
