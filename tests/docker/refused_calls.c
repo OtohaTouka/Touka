@@ -150,6 +150,7 @@ static int refused(long number, int error)
     switch (error) {
     case EPERM: case EACCES: case EROFS: case ENOSYS: case ENOMEM: case ENOSPC: case EMFILE:
     case EAFNOSUPPORT: case EPROTONOSUPPORT:
+    case EXDEV: /* Landlock 不准搬到別的資料夾時回的是這個 */
         return 1;
     case EAGAIN: /* 只有開行程時代表超過上限，別的呼叫常常這樣回 */
         return number == SYS_clone || number == SYS_clone3;

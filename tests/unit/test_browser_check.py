@@ -336,6 +336,7 @@ def test_the_page_says_what_the_check_expects():
     assert f"rgb({', '.join(map(str, browser_check.PATCH))})" in PAGE
     colour = re.search(r"FragColor = vec4\((.+?)\)", PAGE)[1].split(",")
     assert [round(255 * float(one)) for one in colour] == browser_check.TRIANGLE
+    assert "problem: `no webgl context: ${why}`" in PAGE  # 瀏覽器自己說的理由
 
 
 # ── 開瀏覽器的那支程式 ──────────────────────────────────────────────────────────
@@ -578,6 +579,14 @@ class TestRefusedCalls:
         assert code == 7, lines
         [line] = [line for line in lines if "not-a-program" in line]  # 同樣的只寫一次
         assert line == "sh execve(./not-a-program) = Permission denied"
+
+    def test_a_refused_move_between_folders_is_written_down(self, tracer, tmp_path):
+        """Landlock 不准搬到別的資料夾時回 EXDEV；這裡用跨檔案系統的硬連結換到同一個錯誤."""
+        _, lines = self._trace(tracer, tmp_path, 20, "ln /proc/version copy; true")
+        assert any(
+            line.startswith("ln link") and line.endswith("Invalid cross-device link")
+            for line in lines
+        ), lines
 
     def test_a_crash_is_written_down(self, tracer, tmp_path):
         code, lines = self._trace(tracer, tmp_path, 20, "kill -ABRT $$")

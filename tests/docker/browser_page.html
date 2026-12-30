@@ -25,8 +25,11 @@ document.querySelector('button').addEventListener('click', () => {
 });
 function say(word) { document.getElementById('word').textContent = word; }
 function triangle() {
-  const gl = document.querySelector('canvas').getContext('webgl');
-  if (!gl) return { problem: 'no webgl context' };
+  const canvas = document.querySelector('canvas');
+  let why = '';
+  canvas.addEventListener('webglcontextcreationerror', event => { why = event.statusMessage; });
+  const gl = canvas.getContext('webgl');
+  if (!gl) return { problem: `no webgl context: ${why}` };
   const program = gl.createProgram();
   for (const [kind, text] of [
     [gl.VERTEX_SHADER, 'attribute vec2 at; void main() { gl_Position = vec4(at, 0.0, 1.0); }'],
