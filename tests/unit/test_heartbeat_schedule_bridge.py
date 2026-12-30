@@ -18,6 +18,7 @@ from src.models.user import User
 from src.routers import heartbeat as router
 from src.services import auth_service
 from src.services import heartbeat_schedule_bridge as bridge_module
+from src.utils import ui_origin
 from src.utils.time_utils import get_current_epoch
 
 from ToukaHeartbeat import awaken
@@ -139,6 +140,23 @@ def revision(client: TestClient, user: str = "alice") -> str:
     assert response.status_code == 200, response.text
     assert response.headers.get("ETag")
     return response.headers["ETag"]
+
+
+def test_the_web_page_can_read_the_revision_and_send_it_back(bridge_app, monkeypatch) -> None:
+    """The page is on another port, so the browser hides every header we do not expose."""
+    default_policy = ui_origin.build_ui_origin_policy("", None, "")
+    monkeypatch.setattr(ui_origin, "UI_ORIGIN_POLICY", default_policy)
+    client = bridge_app[0]
+    page = {"Origin": "http://localhost:3001"}
+    listed = client.get("/v1/heartbeat/schedules", headers={**auth(), **page})
+    assert listed.status_code == 200, listed.text
+    assert listed.headers["ETag"]
+    assert listed.headers["access-control-allow-origin"] == page["Origin"]
+    assert "ETag" in listed.headers["access-control-expose-headers"].split(", ")
+    ask = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "if-match"}
+    preflight = client.options("/v1/heartbeat/schedules", headers={**page, **ask})
+    assert preflight.status_code == 200, preflight.text
+    assert "if-match" in preflight.headers["access-control-allow-headers"].lower()
 
 
 @pytest.mark.parametrize(
