@@ -218,15 +218,13 @@ async def _already_bound(project_id: str, scope: ProjectScope) -> bool:
 async def _kept_from(who: AgentIdentity, scope: ProjectScope) -> bool:
     """留下這個資料夾的是別人：只有他自己和人類管理員能再登記；讀不到記錄就拋錯.
 
-    沒有記錄的（更新前就刪掉專案的）照舊可以；只差大小寫的，這個名稱自己沒有記錄時也算同一個。
+    沒有記錄的（例如更新前就刪掉專案的）照舊可以；只差大小寫的，這個名稱自己沒有記錄時也算。
     """
     if who.is_admin_human():
         return False
     async with get_async_db() as db:
-        rows = await folder_owners_db.all_rows(db)
-    known = await _in_folder(scope, rows)
-    owners = [who_had for who_had, name in known if name == scope.name] or [o for o, _ in known]
-    return bool(owners) and not (who.is_human and who.agent_id == owners[-1])
+        owners = await folder_owners_db.last_owners(db, scope.name or "")
+    return bool(owners) and not (who.is_human and owners == {who.agent_id})
 
 
 async def forget_bindings(root_paths: Iterable[str | None]) -> None:
@@ -280,13 +278,9 @@ async def clear_owned_projects(user_id: str, *, account_gone: bool = False) -> i
             raise
         logger.exception("Could not read where the projects of deleted user %s were", user_id)
         roots, taken = {}, []
-    cleared = await session_service.clear_projects_owned_by(user_id)
+    cleared = await session_service.clear_projects_owned_by(user_id, account_gone=account_gone)
     look_again_soon(taken)  # 在他電腦上跑的（ADR-0378）
     await project_deleted(roots)
-    if account_gone:
-        async with get_async_db() as db:
-            await folder_owners_db.forget_person(db, user_id)
-            await db.commit()
     return cleared
 
 

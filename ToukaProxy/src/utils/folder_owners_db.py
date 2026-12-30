@@ -2,29 +2,42 @@
 
 專案刪掉、改用別的資料夾之後，資料夾和檔案還在：靠這張表知道原本是誰的，不給別人登記。只有這張表的
 讀寫，誰能登記在 ``services/isolation/project_binding.py``。
-存登記時的寫法，不在這裡解析；是不是同一個資料夾，和登記一樣由那邊比。另開一張表，舊版不會動到；
-剛還原的舊備份還沒有它，讀的時候當成沒有記錄。
+存資料夾的名稱，不存登記時的寫法：管理員改了工作區根目錄，照樣認得。不在專用空間第一層的不記。
+另開一張表，舊版不會動到；剛還原的舊備份還沒有它，讀的時候當成沒有記錄。
 """
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from src.services.isolation.executor_session import PROJECT_ROOT_NAME
+from src.services.isolation import profiles
+from src.services.isolation.project_space import structural_scope
+from src.services.resource_manager import resource_manager
 
 from . import project_folders_db
 
 if TYPE_CHECKING:
     import aiosqlite
 
-# ``seq`` 越大越新：同一個資料夾有幾種寫法時看最後一列；``owner`` 空的是沒有主人
+logger = logging.getLogger(__name__)
+
+# ``owner`` 空的是沒有主人：只有管理員能登記
 _CREATE: Final = (
-    "CREATE TABLE IF NOT EXISTS project_folder_owners "
-    "(seq INTEGER PRIMARY KEY, root TEXT NOT NULL UNIQUE, owner TEXT NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS project_folder_owners (name TEXT PRIMARY KEY, owner TEXT NOT NULL)"
 )
 _HAS_TABLE: Final = (
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_folder_owners'"
 )
+
+
+async def _folder_name(root: str | None) -> str | None:
+    """登記的位置是專用空間的哪一個資料夾；不是就回 None（同 ``project_binding.project_scope``）."""
+    anchor = profiles.configured_projects_root()
+    if not root or anchor is None:
+        return None
+    return structural_scope(Path(await resource_manager.translate_path(root)), anchor).name
 
 
 async def note(db: aiosqlite.Connection, project_id: str) -> None:
@@ -34,12 +47,23 @@ async def note(db: aiosqlite.Connection, project_id: str) -> None:
         return
     await db.execute(_CREATE)
     for root in (place["root_path"], place["touka_root"]):  # 改到電腦上的，原本那個還算它的
-        if root and PROJECT_ROOT_NAME in root.casefold():
+        if name := await _folder_name(root):
             await db.execute(
-                "INSERT OR REPLACE INTO project_folder_owners (root, owner) "
+                "INSERT OR REPLACE INTO project_folder_owners (name, owner) "
                 "SELECT ?, COALESCE(owner_user_id, '') FROM projects WHERE id = ?",
-                (root, project_id),
+                (name, project_id),
             )
+
+
+async def note_registered(db: aiosqlite.Connection) -> None:
+    """啟動時把登記著的都記一次（更新前、舊版時登記的也算）；記不了的只記 log，不擋啟動."""
+    cursor = await db.execute("SELECT id FROM projects ORDER BY rowid")
+    for row in await cursor.fetchall():
+        try:
+            await note(db, row["id"])
+        except Exception:
+            logger.exception("The last owner of project %s's folder was not noted", row["id"])
+    await db.commit()
 
 
 async def forget_person(db: aiosqlite.Connection, user_id: str) -> None:
@@ -48,9 +72,12 @@ async def forget_person(db: aiosqlite.Connection, user_id: str) -> None:
     await db.execute("UPDATE project_folder_owners SET owner = '' WHERE owner = ?", (user_id,))
 
 
-async def all_rows(db: aiosqlite.Connection) -> list[tuple[str, str | None]]:
-    """全部的（主人, 登記的寫法），舊的在前."""
+async def last_owners(db: aiosqlite.Connection, name: str) -> set[str]:
+    """這個資料夾上一位主人；這個名稱沒有記錄時，是只差大小寫的那幾個的主人."""
     if await (await db.execute(_HAS_TABLE)).fetchone() is None:
-        return []
-    cursor = await db.execute("SELECT owner, root FROM project_folder_owners ORDER BY seq")
-    return [(row["owner"], row["root"]) for row in await cursor.fetchall()]
+        return set()
+    cursor = await db.execute("SELECT name, owner FROM project_folder_owners")
+    known = {row["name"]: row["owner"] for row in await cursor.fetchall()}
+    if name in known:
+        return {known[name]}
+    return {owner for one, owner in known.items() if one.casefold() == name.casefold()}

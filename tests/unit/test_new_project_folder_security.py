@@ -274,6 +274,25 @@ WAYS_TO_LEAVE = [
 SOMEONE = (TAKEN, "left_by_someone_else")
 
 
+@pytest.fixture
+def host(space, monkeypatch, tmp_path) -> Callable[[str], str]:
+    """Docker 的寫法：登記的是主機上的路徑，裡面的資料夾不跟著變；叫它就把工作區根換成另一個."""
+    now = [tmp_path / "host1"]
+
+    async def _host_root() -> Path:
+        return now[0]
+
+    monkeypatch.setattr(resource_manager, "_is_docker", True)
+    monkeypatch.setattr(resource_manager, "_container_mount", space.workspace)
+    monkeypatch.setattr(resource_manager, "_get_workspace_root", _host_root)
+
+    def _move(name: str) -> str:
+        now[0] = tmp_path / name
+        return f"{now[0].as_posix()}/{PROJECT_ROOT_NAME}/my-game"
+
+    return _move
+
+
 async def _sql(statement: str, *values: object) -> list[tuple[Any, ...]]:
     async with get_async_db() as db:
         rows = await (await db.execute(statement, values)).fetchall()
@@ -357,6 +376,9 @@ async def test_an_administrator_can_hand_it_to_somebody(space, monkeypatch):
     assert await _turned_away(theirs, root, OTHER) == SOMEONE
     await _register(theirs, f"{root}/", ADMIN)  # 寫法不一樣也是同一個：看最後一次
     assert [row["owner_user_id"] for row in await _rows()] == [OTHER.agent_id]
+    await _register(theirs, str(space.anchor / "other"), OTHER)
+    assert await _turned_away("mine", root, USER) == SOMEONE
+    await _register(theirs, root, OTHER)
     await point_at_computer(monkeypatch, theirs, OTHER)
     seen = (await ui_sessions.get_project_place(theirs, OTHER)).seen
     back = ProjectModel(id=theirs, name="t", root_path=root, place={"seen": seen, "to": "touka"})
@@ -364,6 +386,20 @@ async def test_an_administrator_can_hand_it_to_somebody(space, monkeypatch):
     await ui_sessions.delete_project(theirs, OTHER)
     assert await _turned_away("mine", root, USER) == SOMEONE
     await _register("again", root, OTHER)
+
+
+async def test_an_administrator_can_give_it_back(space):
+    """給了別人、又還給原本的人，每次寫法都不一樣：看最後一次，不看第一次."""
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    theirs, _root = await _press("other", OTHER)
+    mine, _root = await _press("mine", USER)
+    await _register(theirs, f"{root}/", ADMIN)
+    await _register(theirs, str(space.anchor / "other"), OTHER)
+    await _register(mine, root, ADMIN)
+    await ui_sessions.delete_project(mine, USER)
+    assert await _turned_away(theirs, root, OTHER) == SOMEONE
+    await _register("back", root, USER)
 
 
 async def test_a_folder_of_another_case_does_not_open_the_first_one(space):
@@ -377,6 +413,10 @@ async def test_a_folder_of_another_case_does_not_open_the_first_one(space):
     await ui_sessions.delete_project(theirs, OTHER)
     assert await _turned_away("mine", root, OTHER) == SOMEONE
     assert await _turned_away("back", str(twin), USER) == SOMEONE
+    third = space.anchor / "My-Game"  # 自己沒有記錄，只差大小寫的兩個是不同人的：誰都不給
+    third.mkdir(exist_ok=True)
+    for who in (USER, OTHER):
+        assert await _turned_away("new", str(third), who) == SOMEONE
     await _register("again", str(twin), OTHER)
     await ui_sessions.delete_project("again", OTHER)
     await _register("back", root, USER)
@@ -433,14 +473,77 @@ async def test_a_folder_that_only_looks_the_same_does_not_count(space):
     assert await _turned_away("theirs", root, OTHER) == SOMEONE
 
 
-async def test_folders_elsewhere_stay_as_they_were(space):
+@pytest.mark.parametrize("name", ["plain", f"old-{PROJECT_ROOT_NAME}-backup"])
+async def test_folders_elsewhere_stay_as_they_were(space, name):
     """專用空間以外本來就不查重複，兩個人可以同時登記同一個：只擋刪掉之後沒有用，也不記."""
-    plain = space.workspace / "plain"
+    plain = space.workspace / name
     plain.mkdir()
     await _register("a", str(plain), USER)
     await ui_sessions.delete_project("a", USER)
     await _register("b", str(plain), OTHER)
-    assert "plain" not in str(await _sql("SELECT * FROM project_folder_owners"))
+    assert await _sql("SELECT * FROM project_folder_owners") == []
+
+
+@pytest.mark.parametrize("registered", ["now", "before the update"])
+async def test_a_new_workspace_root_does_not_lose_the_record(space, host, registered):
+    """管理員把工作區搬到別的磁碟：登記的寫法變了，資料夾還是同一個."""
+    project_id, _root = await _press("my-game")
+    if registered != "now":
+        await _sql("DROP TABLE project_folder_owners")
+        await init_db_async()  # 更新後第一次啟動
+    moved = host("host2")
+    assert await _turned_away("theirs", moved, OTHER) == SOMEONE  # 舊的登記對不上了，靠記錄擋
+    await ui_sessions.delete_project(project_id, USER)
+    assert await _turned_away("theirs", moved, OTHER) == SOMEONE
+    await _register("back", moved, USER)
+
+
+async def test_the_same_spelling_somewhere_else_does_not_touch_the_record(space, host):
+    """工作區根改到上一層的時候，同樣的寫法指的是別處：登記、刪掉都不動到記錄."""
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    host("")
+    (space.workspace / "host1" / PROJECT_ROOT_NAME / "my-game").mkdir(parents=True)
+    await _register("fake", root, OTHER)
+    await ui_sessions.delete_project("fake", OTHER)
+    host("host1")
+    assert await _turned_away("theirs", root, OTHER) == SOMEONE
+    await _register("back", root, USER)
+
+
+async def test_every_start_notes_what_is_registered(space, monkeypatch):
+    """更新前登記的、裝回舊版那段時間登記的都算；有一個記不了，其他的照記，也不擋啟動."""
+    broken, _root = await _press("broken")
+    project_id, root = await _press("my-game")
+    await _sql("UPDATE projects SET owner_user_id = ?", OTHER.agent_id)  # 舊版那段時間換了人
+    real = folder_owners_db.note
+
+    async def _note(db: Any, one: str) -> None:
+        if one == broken:
+            raise OSError
+        await real(db, one)
+
+    monkeypatch.setattr(folder_owners_db, "note", _note)
+    await init_db_async()
+    kept = dict(await _sql("SELECT name, owner FROM project_folder_owners"))
+    assert kept == {"broken": USER.agent_id, "my-game": OTHER.agent_id}
+    await _sql("DELETE FROM projects WHERE id = ?", project_id)
+    assert await _turned_away("mine", root, USER) == SOMEONE
+
+
+async def test_the_account_number_is_gone_even_if_the_clean_up_fails(space, monkeypatch):
+    """停指令、清 HOME 可能很久、可能出錯：帳號刪掉時，記錄裡的編號在那之前就清掉."""
+    _project_id, root = await _press("my-game")
+    with monkeypatch.context() as patch:
+        stop = AsyncMock(side_effect=OSError)
+        patch.setattr(project_binding.running_commands, "stop", stop)
+        with pytest.raises(OSError):
+            await project_binding.clear_owned_projects(USER.agent_id, account_gone=True)
+    assert await _rows() == []
+    assert await _sql("SELECT owner FROM project_folder_owners") == [("",)]
+    for who in (USER, OTHER):
+        assert await _turned_away("theirs", root, who) == SOMEONE
+    await _register("admins", root, ADMIN)
 
 
 async def test_a_folder_left_before_the_update_is_not_known(space):
@@ -476,7 +579,7 @@ async def test_a_registration_that_fails_does_not_change_the_last_owner(space, m
 async def test_when_the_last_owner_cannot_be_read_nobody_gets_it(space, monkeypatch):
     project_id, root = await _press("my-game")
     await ui_sessions.delete_project(project_id, USER)
-    monkeypatch.setattr(folder_owners_db, "all_rows", AsyncMock(side_effect=OSError))
+    monkeypatch.setattr(folder_owners_db, "last_owners", AsyncMock(side_effect=OSError))
     with pytest.raises(OSError):
         await _register("theirs", root, OTHER)
     assert await _rows() == []

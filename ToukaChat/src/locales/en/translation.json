@@ -3381,7 +3381,7 @@
         "project_has_no_owner": "This project was made long ago without an owner, so it cannot go on a computer. Add a new project instead.",
         "folders_unknown": "Touka cannot see which folders the helper has open. Check that it is running, then save again.",
         "left_for_computer": "A project that is now on a computer was here before. Move that project elsewhere or delete it to use this folder.",
-        "left_by_someone_else": "This folder was someone else's project before and may still hold their files, so you can't register it yourself. To use it, ask an admin: they can register it, or edit your project and change its folder to this one.",
+        "left_by_someone_else": "This folder was someone else's project before and may still hold their files, so you can't register it yourself. To use it, ask an admin to edit your project and change its folder to this one. If you don't have a project yet, make a new one first.",
         "place_unknown": "Touka cannot read where this project's folder is now, so it cannot be changed yet. Try again later."
       },
       "codes": {
