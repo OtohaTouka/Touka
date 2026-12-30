@@ -6,7 +6,8 @@
 
 沒過時要一次就看得出原因（真的執行器只有 CI 有，試一次要等十幾分鐘），所以接著印：走到哪一步、
 瀏覽器的訊息、缺哪個程式庫、直接叫它做最簡單的事的結果，以及 ``refused_calls.c`` 追蹤到的「哪個行程
-的哪個呼叫、對誰，被拒絕了」，和同一個映像沒有隔離時的對照。線索每行一個 JSON（``clue`` 與內容）。
+的哪個呼叫、對誰，被拒絕了」，和同一個映像沒有隔離時的對照。線索每行一個 JSON（``clue`` 與內容），
+省略或折行都看得出來。
 """
 
 from __future__ import annotations
@@ -39,7 +40,9 @@ BROWSER_SECONDS = 120  # 到時由執行器收掉，已經寫下的都留著
 GIVE_UP_AFTER = 15  # 本機再多等這麼久：先放棄的話，指令印出來的就拿不到了
 TRACE_SECONDS = BROWSER_SECONDS - 10
 QUESTION_SECONDS = 60
-CLUE_LINES, CLUE_WIDTH = 80, 8000
+# 一段線索留開頭與結尾各幾行：合起來比 refused_calls.c 最多寫的還多，那一段不會被省略
+FIRST_LINES, LAST_LINES = 120, 300
+CLUE_WIDTH = 8000
 
 # 以下對到 browser_page.html
 TITLE = "Touka 開得起來"
@@ -109,7 +112,7 @@ class Run:
         return self.outcome.code == 0 and "closed" in self.steps
 
     def numbers(self) -> dict[str, object]:
-        """只印不判斷：整條指令幾秒、第一張圖在第幾秒、行程樹最多用掉多少."""
+        """只印不判斷：整條指令幾秒、第一張圖在行程開始後第幾秒、行程樹最多用掉多少."""
         return {
             "seconds": round(self.outcome.seconds, 1), "exit": self.outcome.code,
             "failure": self.outcome.failure, "last_step": next(reversed(self.steps), None),
@@ -119,9 +122,20 @@ class Run:
 
 
 def _clue(title: str, text: str) -> None:
-    """一段線索，每行一個 JSON；太長就留最後面."""
-    for line in text.strip().splitlines()[-CLUE_LINES:] or ["(nothing)"]:
-        entry = {"clue": title, "line": line[:CLUE_WIDTH]}
+    """一段線索，每行一個 JSON：太長的折成幾行（後面的標 ``continued``），太多行就省略中間."""
+    entries: list[dict[str, object]] = []
+    for line in text.strip().splitlines() or ["(nothing)"]:
+        entries.append({"clue": title, "line": line[:CLUE_WIDTH]})
+        entries += [
+            {"clue": title, "line": line[start:start + CLUE_WIDTH], "continued": True}
+            for start in range(CLUE_WIDTH, len(line), CLUE_WIDTH)
+        ]
+    left_out = len(entries) - FIRST_LINES - LAST_LINES
+    if left_out > 0:
+        entries[FIRST_LINES:-LAST_LINES] = [
+            {"clue": title, "line": f"({left_out} lines left out)"}
+        ]
+    for entry in entries:
         sys.stdout.write(json.dumps(entry, ensure_ascii=False) + "\n")
     sys.stdout.flush()
 
@@ -291,9 +305,10 @@ async def _webgl(session: Session) -> bool:
         await _trace(session, "webgl")
         for flags in OTHER_WAYS_TO_DRAW:
             again = await _drive(session, "webgl", *flags)
-            answer = again.steps.get("webgl") or again.steps.get("error")
-            title = f"webgl with {' '.join(flags)}"
-            _clue(title, json.dumps({"ok": _drew(again), "answer": answer}, ensure_ascii=False))
+            told = ("webgl", "error", "driver_error")
+            answer = {name: again.steps[name] for name in told if name in again.steps}
+            answer = {"ok": _drew(again), **again.numbers(), **answer}
+            _clue(f"webgl with {' '.join(flags)}", json.dumps(answer, ensure_ascii=False))
     return ok
 
 
@@ -304,7 +319,7 @@ def _show(run: Run) -> None:
     _clue(f"{run.action}: how far it got", _read(run.folder / "progress.jsonl"))
     _clue(f"{run.action}: what the browser said", _read(run.folder / "browser.log"))
     _clue(f"{run.action}: what the command said", run.outcome.output)
-    for picture in sorted(run.folder.glob("*.png")):  # 每張不到幾 KB：直接印，拿回來就看得到
+    for picture in sorted(run.folder.glob("*.png")):  # 都很小：整張印，折成幾行的接起來就能解
         code = base64.b64encode(picture.read_bytes()).decode()
         _clue(f"{run.action}: {picture.name} in base64", code)
 

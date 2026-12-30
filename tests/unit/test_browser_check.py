@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 from src.services.execution_broker import run_sync
 
-from tests.docker import browser_check
+from tests.docker import browser_check, executor_run
 from tests.docker.executor_run import Outcome
 
 DOCKER = Path(browser_check.__file__).parent
@@ -55,7 +55,8 @@ class Executor:
             "clicked": {"before": "before", "after": "after"}, "webgl": WEBGL, "closed": {},
         }
         self.files = {
-            "blank.png": _png((320, 240), "blank"), "page.png": _png((320, 240), "page"),
+            "blank.png": _png((320, 240), "blank"),
+            "page.png": _png((320, 240), "page" * browser_check.CLUE_WIDTH),
             **{f"word-{number}.png": _png((48, 48), str(number)) for number in range(3)},
         }
         self.colour = "  200  30  60\n"
@@ -224,6 +225,103 @@ def test_other_ways_to_draw_are_tried_when_3d_fails(executor, capsys):
         assert any(" ".join(("webgl", *flags)) in script for script in executor.scripts)
 
 
+def test_another_way_to_draw_that_breaks_says_why(executor, capsys):
+    """畫的那一步沒走到時，它自己的錯與收尾的錯都要看得到."""
+    del executor.steps["webgl"]
+    executor.steps |= {"error": {"error": "no gpu"}, "driver_error": {"error": "driver gone"}}
+    _, _, clues = _check(executor, capsys)
+    answers = [text for title, text in clues.items() if title.startswith("webgl with")]
+    assert len(answers) == len(browser_check.OTHER_WAYS_TO_DRAW)
+    assert all("no gpu" in answer and "driver gone" in answer for answer in answers)
+
+
+# ── 印出來的線索 ────────────────────────────────────────────────────────────────
+
+
+def _clue(capsys, text: str) -> list[dict]:
+    browser_check._clue("one", text)
+    return [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+def test_a_long_clue_keeps_both_ends_and_says_how_much_is_missing(capsys):
+    """瀏覽器重複當掉時，第一句常常才是原因：只留最後面會被後來的堆疊擠掉."""
+    first, last = browser_check.FIRST_LINES, browser_check.LAST_LINES
+    lines = [f"line {number}" for number in range(first + last + 25)]
+    printed = [entry["line"] for entry in _clue(capsys, "\n".join(lines))]
+    assert printed == [*lines[:first], "(25 lines left out)", *lines[-last:]]
+    printed = [entry["line"] for entry in _clue(capsys, "\n".join(lines[25:]))]
+    assert printed == lines[25:]  # 剛好裝得下就一行不少
+
+
+def test_the_refused_calls_are_never_cut():
+    source = (DOCKER / "refused_calls.c").read_text(encoding="utf-8")
+    most = int(re.search(r"#define LINES (\d+)", source)[1])
+    room = browser_check.FIRST_LINES + browser_check.LAST_LINES
+    assert most < room  # 寫滿時會多一行「還有」
+
+
+def test_a_long_line_is_folded_not_cut(capsys):
+    line = "".join(str(number % 10) for number in range(2 * browser_check.CLUE_WIDTH + 5))
+    entries = _clue(capsys, f"before\n{line}\n\nafter")
+    assert [entry.get("continued", False) for entry in entries] == [
+        False, False, True, True, False, False,
+    ]
+    assert "".join(entry["line"] for entry in entries[1:4]) == line
+    assert [entries[place]["line"] for place in (0, 4, 5)] == ["before", "", "after"]
+    assert [entry["line"] for entry in _clue(capsys, " \n")] == ["(nothing)"]
+
+
+# ── 在執行器裡跑一條指令（``executor_run.py``）─────────────────────────────────────
+
+
+@pytest.mark.parametrize("which", ["run_project", "run_agent"])
+def test_the_limits_reach_the_executor(monkeypatch, which):
+    """傳漏了不會有錯，只會悄悄變回 60 秒：由這邊先放棄，指令印出來的都拿不到."""
+    seen: dict[str, object] = {}
+
+    class Runner:
+        def plan(self, request):
+            seen["request"] = request
+            return SimpleNamespace(
+                argv=("relay",), cwd=None, env={}, pass_fds=(), status=None, release=lambda: None
+            )
+
+        def failure(self, status: bytes) -> None:
+            assert status == b""
+
+    class Broker:
+        async def acquire(self, grant, source):
+            seen["dedicated"] = source.dedicated
+            return SimpleNamespace(profile="profile", runner=Runner())
+
+    async def spawn(*argv, **_: object):
+        async def communicate() -> tuple[bytes, None]:
+            return b"said", None
+
+        return SimpleNamespace(communicate=communicate, returncode=0)
+
+    async def wait_for(waiting, timeout):
+        seen["timeout"] = timeout
+        return await waiting
+
+    monkeypatch.setattr(executor_run, "spawn_exec", spawn)
+    fake = SimpleNamespace(wait_for=wait_for, subprocess=asyncio.subprocess)
+    monkeypatch.setattr(executor_run, "asyncio", fake)
+    session = SimpleNamespace(broker=Broker(), grant="grant")
+    limits = {"timeout": 135.0, "max_seconds": 120}
+    if which == "run_project":
+        run = executor_run.run_project(session, "browser", ("true",), path="/elsewhere", **limits)
+    else:
+        run = executor_run.run_agent(session, ("true",), **limits)
+    outcome = asyncio.run(run)
+    assert (outcome.code, outcome.output) == (0, "said")
+    request = seen["request"]
+    assert (seen["timeout"], request.max_seconds, request.argv) == (135.0, 120, ("true",))
+    assert seen["dedicated"] is (which == "run_project")
+    path = "/elsewhere" if which == "run_project" else executor_run.AGENT_PATH
+    assert request.env == {"PATH": path}
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="the container is Linux")
 def test_the_run_without_isolation_answers_and_gives_up(tmp_path, monkeypatch):
     """對照的那一次也要拿得到輸出，家目錄是那個資料夾；停不下來的到時間就殺掉."""
@@ -286,16 +384,22 @@ class FakeChromium:
 
     version = "156.0"
 
-    def __init__(self, error: str = "") -> None:
-        self.error, self.launched = error, {}
+    def __init__(self) -> None:
+        self.error, self.launched = "", {}
+        self.starting, self.leaving = "", ""  # driver 開不起來、收尾時出的錯
+        self.known_when_leaving: list[str] = []
         self.chromium = self
         self.closed = False
 
     def __enter__(self) -> FakeChromium:
+        if self.starting:
+            raise RuntimeError(self.starting)
         return self
 
     def __exit__(self, *_: object) -> None:
-        return None
+        self.known_when_leaving = list(browser_check._steps(Path()))
+        if self.leaving:
+            raise RuntimeError(self.leaving)
 
     def launch(self, **options: object) -> FakeChromium:
         self.launched = options
@@ -352,13 +456,68 @@ def test_the_probe_writes_down_every_step(probe, tmp_path, action, extra):
 
 def test_the_probe_writes_down_both_ends_of_an_error(probe, tmp_path):
     """Playwright 的錯誤很長：開頭說哪裡錯，結尾是瀏覽器最後的訊息."""
-    probe.fake.error = "launch failed" + "." * 9000 + "last words"
+    probe.fake.error = "launch failed" + "." * (2 * probe.ERROR_ENDS) + "last words"
     assert probe.main("open", []) == 1
     steps = browser_check._steps(tmp_path)
     assert list(steps) == ["driver", "error"]
     assert steps["error"]["type"] == "RuntimeError"
     assert steps["error"]["error"].startswith("launch failed")
     assert steps["error"]["ending"].endswith("last words")
+    assert steps["error"]["left_out"] == len("launch failed" + "last words")
+
+
+def test_the_reason_is_written_before_playwright_shuts_down(probe, tmp_path):
+    """收尾要等 driver 結束：可能卡到被殺掉，也可能自己又出錯，原本的原因都要還在."""
+    probe.fake.error, probe.fake.leaving = "the real reason", "driver connection closed"
+    assert probe.main("open", []) == 1
+    assert probe.fake.known_when_leaving == ["driver", "error"]
+    steps = browser_check._steps(tmp_path)
+    assert list(steps) == ["driver", "error", "driver_error"]
+    assert steps["error"]["error"] == "the real reason"
+    assert steps["driver_error"]["error"] == "driver connection closed"
+
+
+@pytest.mark.parametrize(
+    ("damage", "last"),
+    [("starting", []), ("leaving", ["driver", "launched", "first_picture", "title", "closed"])],
+)
+def test_a_driver_that_does_not_start_or_stop_is_an_error(probe, tmp_path, damage, last):
+    setattr(probe.fake, damage, "no driver")
+    assert probe.main("open", []) == 1
+    steps = browser_check._steps(tmp_path)
+    assert list(steps) == [*last, "driver_error"]
+    assert steps["driver_error"]["error"] == "no driver"
+
+
+def test_the_clock_starts_with_the_process(probe, tmp_path, monkeypatch):
+    """匯入 Playwright 也要時間：從匯入完才算，「第一張圖在第幾秒」會太好看."""
+    monkeypatch.setattr(probe, "PROC", tmp_path)
+    assert probe.seconds_alive() is None  # 量不到就不印一個太好看的數字
+    (tmp_path / "self").mkdir()
+    fields = ["S", *("1" for _ in range(18)), "49250", "7", "7"]  # 第 22 欄：開機後幾個單位
+    text = f"10 (odd) name) {' '.join(fields)}"
+    (tmp_path / "self" / "stat").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(probe.os, "sysconf", {"SC_CLK_TCK": 100}.get, raising=False)
+    monkeypatch.setattr(probe.time, "CLOCK_BOOTTIME", 7, raising=False)
+    monkeypatch.setattr(probe.time, "clock_gettime", {7: 500.0}.get, raising=False)
+    assert probe.seconds_alive() == 7.5
+    probe.note("first_picture")
+    assert browser_check._steps(Path())["first_picture"]["at"] == 7.5
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the container is Linux")
+def test_the_clock_reads_the_real_process(tmp_path):
+    """真的開一個行程：睡過的時間算在內."""
+    (tmp_path / "playwright").mkdir()
+    (tmp_path / "playwright" / "__init__.py").write_text("", encoding="utf-8")
+    slow = "import time\ntime.sleep(0.5)\nsync_playwright = None\n"
+    (tmp_path / "playwright" / "sync_api.py").write_text(slow, encoding="utf-8")
+    shutil.copyfile(DOCKER / "browser_probe.py", tmp_path / "browser_probe.py")
+    code = "import browser_probe; print(browser_probe.seconds_alive())"
+    done = run_sync(
+        [sys.executable, "-B", "-c", code], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert 0.5 <= float(done.stdout) < 60
 
 
 def test_the_probe_counts_its_whole_tree(probe, tmp_path, monkeypatch):
