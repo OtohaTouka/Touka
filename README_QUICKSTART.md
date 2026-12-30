@@ -245,7 +245,7 @@ docker run --rm --entrypoint cp -v <專案名稱>_proxy-config:/to ghcr.io/otoha
 - 映像約多 0.8 GB（建映像時套件管理員報的安裝大小是 827 MB）：多了畫圖、拆影片、中文字型與編譯工具。從原始碼建的人，這一層有快取，要拿 `ffmpeg` 等的新修補就用 `docker compose build --no-cache`。
 - 用 `uvx`、`npx` 啟動的 MCP 伺服器，指定的版本上架不到 3 天時會起不來，滿 3 天就好；`uvx` 用的套件站不提供上架時間時會一直起不來。要讓某一台例外，在設定頁那台伺服器的環境變數加 `UV_EXCLUDE_NEWER=false`（uvx）或 `NPM_CONFIG_MIN_RELEASE_AGE=0`（npx）。
 
-更新到含 ADR-0394 的版本時（GHCR 與從原始碼跑的都一樣）：
+更新到含 ADR-0396 的版本時（GHCR 與從原始碼跑的都一樣）：
 
 - 從原始碼跑的人要重建映像（`docker compose up -d --build`）。只重啟的話，Proxy 與執行器的隔離程式對不上（審批卡原因 `kernel_outdated`），代理人的每一條指令都要人核准，直到重建。
 - 映像約多 0.33 GB：多了無畫面的瀏覽器（Chromium）與操作它的 Playwright。這次後面每一層都會重做，第一次重建比較久。那一層有快取，要拿瀏覽器的新修補就用 `docker compose build --no-cache`。

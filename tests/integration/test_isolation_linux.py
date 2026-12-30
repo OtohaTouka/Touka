@@ -800,7 +800,7 @@ def test_launcher_sets_no_new_privs_oom_score_and_umask_itself(landlock_abi):
 ALICE = AgentIdentity.for_role("Alice", "Owner", capabilities=[])
 
 
-# ── 完全沒有網路（``no_network``，ADR-0394）：每一項都有「沒帶時送得到」的對照 ──────────────────
+# ── 完全沒有網路（``no_network``，ADR-0396）：每一項都有「沒帶時送得到」的對照 ──────────────────
 
 _OPEN_FAMILIES = """
 import errno, json, socket, sys
@@ -1097,7 +1097,7 @@ async def _holding(port: int, *, isolated: bool):
 async def test_an_open_connection_cannot_be_taken_from_another_process(
     landlock_abi, capsys, isolated
 ):
-    """別的行程已經開好的連線，過濾不管，靠 Landlock：只碰得到自己開出來的行程（ADR-0394）.
+    """別的行程已經開好的連線，過濾不管，靠 Landlock：只碰得到自己開出來的行程（ADR-0396）.
 
     對照是沒有隔離的行程，真的拿得到、也送得到。帶不帶 ``no_network`` 都拿不到：改 Landlock
     那一層而讓這裡變紅時，「完全沒有網路」也跟著破了。

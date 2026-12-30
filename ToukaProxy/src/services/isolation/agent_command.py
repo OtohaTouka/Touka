@@ -218,7 +218,7 @@ async def prepare_command(
     """選 runner（spawn 前才呼叫）；拿不到就拋 ``IsolationUnavailableError``.
 
     ``max_seconds`` 是執行器那邊的上限（``executor_max_seconds``：本機逾時＋30 秒）。
-    ``no_network``：完全沒有網路，只由 Touka 的程式決定；沒有隔離時一律拒絕（ADR-0394）。
+    ``no_network``：完全沒有網路，只由 Touka 的程式決定；沒有隔離時一律拒絕（ADR-0396）。
     """
     if scope is None:
         unbound = SandboxProfile(name=UNBOUND_PROFILE, cwd=Path(cwd), rules=(), block_ports=())

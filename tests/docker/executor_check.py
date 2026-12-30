@@ -18,7 +18,7 @@ READY 要和 proxy 的預期完全相同）、真 ``RunnerBroker``／``ExecutorR
 直接交給執行器，不經核准，所以不證明「跑腳本不用人按」。
 
 無畫面的瀏覽器在隔離裡開不開得起來，在 ``browser_check.py``；「完全沒有網路」時一樣開得起來、什麼都
-送不出去、不留下行程，在 ``no_network_check.py``（ADR-0394）。
+送不出去、不留下行程，在 ``no_network_check.py``（ADR-0396）。
 
 沙盒會封鎖本行程連外網（audit hook），所以 proxy 這邊「連得到 Touka 內部服務」的對照在子行程做。
 需要從主機控制 Docker 的項目（執行器重啟後 boot_id 換掉、升級順序、OOM）不在這裡，交 U2j 手動做。

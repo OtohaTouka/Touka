@@ -19,4 +19,4 @@
 - 瀏覽器的安全修補跟著映像走。從原始碼建的人，那一層有快取，要拿新的就用 `docker compose build --no-cache`。
 - 「完全沒有網路」只管那一次執行。它留在專案、隔離家目錄或暫存資料夾的檔，之後有網路的指令會讀到或執行，所以不能保證東西永遠送不出去。
 
-參考：[ADR-0394](../../architecture/adr/0394-look-at-web-pages.md)
+參考：[ADR-0396](../../architecture/adr/0396-look-at-web-pages.md)

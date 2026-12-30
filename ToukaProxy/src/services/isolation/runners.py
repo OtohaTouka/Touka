@@ -101,7 +101,7 @@ class ExecRequest:
 
     ``io``：merged（stderr 併進 stdout）或 stdio（MCP 伺服器）；``max_seconds`` 給執行器（沒給時
     kind mcp 不限時，其他用上限）。``exec_env``：條目自己的環境變數，只放 spec（啟動器套完限制
-    才交給目標，啟動器自己的環境沒有）；值不能寫進 log。``no_network``：完全沒有網路（ADR-0394），
+    才交給目標，啟動器自己的環境沒有）；值不能寫進 log。``no_network``：完全沒有網路（ADR-0396），
     只由 Touka 的程式決定，不能接到模型給的參數；做不到就不執行。放在這裡不放 profile：人核准
     「未隔離」時 profile 會整份換掉。
     """

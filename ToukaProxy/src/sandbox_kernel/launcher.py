@@ -345,7 +345,7 @@ def apply_sandbox(
     except BaseException:
         api.close(fs_fd)
         raise
-    # 從這裡起碰不到別人的行程：拿不走已經開好的連線，``no_network`` 也靠這一層（ADR-0394）
+    # 從這裡起碰不到別人的行程：拿不走已經開好的連線，``no_network`` 也靠這一層（ADR-0396）
     _restrict_and_close(api, fs_fd, "fs")
     if net_fd is not None:
         _restrict_and_close(api, net_fd, "net")

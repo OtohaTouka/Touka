@@ -140,7 +140,7 @@ def limits_filter(machine: str) -> bytes:
 
 
 def no_network_filter(machine: str) -> bytes:
-    """完全沒有網路的執行另外多裝的過濾（ADR-0394）：只開得了 unix 的 stream 與 seqpacket.
+    """完全沒有網路的執行另外多裝的過濾（ADR-0396）：只開得了 unix 的 stream 與 seqpacket.
 
     寫成「只放行這兩種」，以後新增的家族也擋得到；datagram 送的時候可以直接指定對象，不經過
     ``connect``。``connect``、``io_uring``（繞得過這兩項）與核心金鑰（會請主機代查名稱）一律拒絕。

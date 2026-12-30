@@ -28,7 +28,7 @@ spec 第 1 版的欄位（JSON 物件）：
   （``exec_env_reserved``）拒收；直譯器控制與動態連結 loader 的變數
   （``exec_env_stripped``，禁令 19）移除、目標拿不到。spec 版本不變：不認得這個鍵的舊啟動器
   以 ``spec_invalid`` 拒絕。
-- ``no_network``（ADR-0394）：預設 ``False``；``True`` 時指令完全沒有網路，裝不上或試開沒被擋就
+- ``no_network``（ADR-0396）：預設 ``False``；``True`` 時指令完全沒有網路，裝不上或試開沒被擋就
   不執行。同樣不改版本：不認得它的舊啟動器拒絕，不會變成有網路地跑。
 
 單檔規則只授權 ``PUBLIC_CONFIG_NAMES`` 這九個檔名（唯讀、一般檔、非硬連結），由啟動器依

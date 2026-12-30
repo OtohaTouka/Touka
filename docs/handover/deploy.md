@@ -13,7 +13,7 @@
   - **更新的順序**：先更新 Touka，再更新小幫手；開放過的資料夾要各選一次靈魂（見 [本機小幫手](local.md)）。給使用者看的事收在「更新之前請看」：[從 0.1.6](../changelog/entries/2026-12-25-before-updating-from-016.md)、[從 0.1.7](../changelog/entries/2026-12-30-before-updating-from-017.md)；每次發布寫一份，並在安裝說明第 4 節加連結。
   - **沒驗過的**：小幫手沒有在 Windows 11 上跑過（維護者 2026-12-25 決定不測就發布，等維護者的電腦換成 Windows 11 再跑自動檢查）；其餘見 ADR-0353 的實測與限制。
 - **備份裡的對話庫改成一致複本（2026-12-26，ADR-0262 補記；PR 391）**：已合進 `dev`，還沒更新 Docker。對話庫、舊對話庫也先抄一份完整的再打包，並先抄對話庫。備份成功、後端紀錄卻有 `Backup script: WARNING: data/<檔名> was copied as it is and may be incomplete: …` 時，那個檔是照原樣複製的：`stayed busy` 是當時太忙，閒的時候再備份一次；`readonly database` 是上次寫到一半被強制結束，Touka 下次打開那個庫時會自己修好，之後再備份一次；`malformed`、`not a database`、`integrity_check failed` 是那個庫本身有問題，先不要刪舊備份。檔名裡的中文會顯示成 `\x..`（UTF-8 位元組）。備份時 `backups` 所在的磁碟要多留最大那個庫的空間。Docker 掛載的 Windows 資料夾上，100 MB 的對話庫多約 20 秒、300 MB 多約 1 分鐘；存檔最多等 0.85 秒，但 30 MB 的庫每 3 秒、100 MB 的庫每 10 秒存一次就抄不完，會變成 `stayed busy`。每一則回覆的完整紀錄（ADR-0382）更新之後，對話庫長得更快、一輪裡寫得更多次：更新前與更新時的備份要挑沒有對話在跑的時候做，做完看一眼後端紀錄有沒有這一行。之後最好改備份的做法，在對話庫長到幾百 MB 以前。
-- **發布前後要核對瀏覽器的版本（2026-12-30，ADR-0394）**：映像裡的 Chromium 跟著 Debian 的安全更新走，不釘版本；發布的映像由 `ghcr-publish.yml` 另外建一次，和檢查過的那一份可能不是同一版。
+- **發布前後要核對瀏覽器的版本（2026-12-30，ADR-0396）**：映像裡的 Chromium 跟著 Debian 的安全更新走，不釘版本；發布的映像由 `ghcr-publish.yml` 另外建一次，和檢查過的那一份可能不是同一版。
   - **發布前**：在要發布的分支手動跑一次 `isolation.yml`（`workflow_dispatch`），看 `container` 工作過了，記下它的 `browser_versions` 那一行印的 Chromium 版本。
   - **發布後**：看 `ghcr-publish.yml` 的建置紀錄，`dpkg-query -W chromium-headless-shell` 那一行印的版本要一樣。不一樣就再手動跑一次 `isolation.yml`，過了再公告。
   - **換 Playwright 的規則**：版本寫在 `ToukaProxy/pyproject.toml` 的 `browser` 群組，用 `==`。選「配的 Chromium 主版號不超過 Debian、又最接近」的，上架滿 3 天（禁令 69）。Debian 換了主版號、`container` 工作變紅時就要跟著換。
