@@ -53,6 +53,9 @@ function recordPictures(page: Page): { paths: string[]; outside: string[] } {
   return seen;
 }
 
+/** 多一則訊息之後 200 毫秒，清單會再捲到底一次；假模型回得比這還快，等它捲完再往上捲才不會被拉回去。 */
+const listSettled = (page: Page) => page.evaluate(() => new Promise<void>((done) => { setTimeout(done, 400); }));
+
 const drawn = (picture: Locator) => picture.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]);
 
 /** 捲到才抓：把還在佔位的一張張捲進畫面，直到都有結果。 */
@@ -139,7 +142,8 @@ test("回覆裡的專案圖片：看得到、點了放大、改過與刪掉都�
   await sendMessage(page, "再來一輪");
   await expect(page.getByText(FAKE_TEXT_REPLY).last()).toBeVisible();
   await expect(page.getByTitle("停止")).toHaveCount(0); // 做完才往上捲：還在跑時清單會捲回最下面，上面的圖就先收起來
-  await round.scrollIntoViewIfNeeded();
+  await listSettled(page);
+  await expect(() => round.scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass();
   await expect.poll(() => drawn(round)).toEqual([600, 300]);
   await expect(page.getByText("之後改過").first()).toBeVisible();
   await shot(page, info, "changed", round);
