@@ -35,6 +35,7 @@ def test_live_api_policy_is_the_machine_readable_ssot() -> None:
 
     operations = {item.operation_id: item for item in _policy().LIVE_API_OPERATIONS}
     assert set(operations) == {
+        "after_update_check",
         "creation_model_judge",
         "manual_live_chat_probe",
         "manual_local_reviewer_probe",
@@ -50,6 +51,10 @@ def test_live_api_policy_is_the_machine_readable_ssot() -> None:
     assert operations["tool_eval_baseline_list_models"].metered_api is False
     assert all(item.requires_human_approval for item in operations.values())
     assert all(item.automated is False for item in operations.values())
+    # 常設同意只有這一種；多一種要先有維護者的核准與 ADR
+    assert {name for name, item in operations.items() if item.standing_consent} == {
+        "after_update_check"
+    }
 
 
 def test_provider_request_budget_blocks_before_unapproved_extra_call() -> None:
@@ -411,8 +416,10 @@ def test_manual_project_rules_probe_is_gated_sandboxed_and_bounded() -> None:
     manual = {spec.path: spec for spec in manifest.MANUAL_LIVE_SPECS}
     assert "manual/project_rules_probe.py" in manual
     assert "manual/project_rules_probe.py" not in {s.path for s in manifest.AUTOMATED_SANDBOXED}
-    assert (manual["manual/project_rules_probe.py"].execution_class,
-            manual["manual/project_rules_probe.py"].metered_api) == ("MANUAL_LIVE", True)
+    assert (
+        manual["manual/project_rules_probe.py"].execution_class,
+        manual["manual/project_rules_probe.py"].metered_api,
+    ) == ("MANUAL_LIVE", True)
 
 
 def test_manual_local_reviewer_probe_is_gated_sandboxed_and_bounded() -> None:
