@@ -21,11 +21,16 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+from memory_server.utils.zone_paths import ProjectSpace
 
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
-from src.services.isolation.profiles import has_link, literal_path
+from src.services.isolation.profiles import has_link, layout_zone_roots, literal_path
 from src.utils.isolation_policy import is_safe_segment
+
+if TYPE_CHECKING:
+    from src.services.isolation.profiles import SandboxLayout
 
 ScopeKind = Literal["outside", "ok", "refused"]
 
@@ -35,6 +40,8 @@ PROJECT_NOT_TOP_LEVEL = "project_not_top_level"
 PROJECT_NAME_UNSAFE = "project_name_unsafe"
 PROJECT_LINKED = "project_linked"
 PROJECT_SPACE_UNAVAILABLE = "project_space_unavailable"
+# 專案包住整個專用空間（``contains_space``）：不拒絕，但指令只有人能核准
+CONTAINS_PROJECT_SPACE = "contains_project_space"
 
 
 @dataclass(frozen=True)
@@ -102,6 +109,14 @@ def structural_scope(project_root: Path | str | None, anchor: Path | None) -> Pr
     if not is_safe_segment(name):
         return _refused(PROJECT_NAME_UNSAFE)
     return ProjectScope("ok", name=name, path=anchor / name)
+
+
+def contains_space(project_root: Path | str, layout: SandboxLayout) -> bool:
+    """專案的資料夾包住整個專用空間（或就是它的另一個掛載點），和檔案工具用同一套判斷.
+
+    不影響登記；用本機 Landlock 跑指令時，這種專案的層級是 none（ADR-0332 補記）。
+    """
+    return ProjectSpace(layout_zone_roots(layout)).is_under(project_root)
 
 
 def is_project_folder(scope: ProjectScope) -> bool:

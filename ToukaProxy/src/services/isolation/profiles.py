@@ -227,7 +227,7 @@ def fixed_protected(layout: SandboxLayout) -> tuple[Path, ...]:
 
 def layout_zone_roots(layout: SandboxLayout) -> ZoneRoots:
     """版面的區根：隔離層把路徑分到代理人資料夾，一律經 ``zone_of``（ADR-0293 R3）。"""
-    return ZoneRoots(layout.data_root, layout.state_root)
+    return ZoneRoots(layout.data_root, layout.state_root, layout.projects_root)
 
 
 def _is_zone(found: tuple[Anchor, tuple[str, ...]] | None, own: ZonePath | None) -> bool:

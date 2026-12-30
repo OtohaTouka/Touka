@@ -187,6 +187,7 @@ tests/
 | `unit/test_project_space_runner_security.py` | **profile 與 runner 的最後一道**：專案 profile 只在執行器位置、不給個人空間、掃描不過標成沒授權；組不出來一律拒絕；broker 有降級同意也不退回本機 |
 | `unit/test_project_space_commands_security.py` | **指令從哪裡開始**：終端（前景、背景）與互審驗證指令的 START cwd 是專案根、relay 從 kernel 資料夾啟動；在場一路帶到層級；被拒時互審回 `NO_ISOLATED_ENVIRONMENT`；專案說明多兩句（含被擋時直接拒絕），只讀登記的根、不經工作區檢查 |
 | `unit/test_project_space_binding_security.py` | **登記規則**：一資料夾一專案（三種寫法 × 三種身分）、順序（被拒的不清 HOME）、同時兩個存檔、第一次綁定才清、清不掉不寫入、清除期間資料庫不被鎖、刪除後盡力清（等鎖時已被別人登記就不清）；只差大小寫是另一個資料夾、拿到鎖再查權限、別處的連結迴圈不讓登記出錯；後端每個被拒原因與清不掉 HOME 的永久原因在專案頁都有兩語文案 |
+| `unit/test_project_space_parent_commands_security.py` | **登記在上層的專案，指令只有人能核准**（ADR-0332 補記）：沒有執行器、用本機 Landlock 的部署，層級改成 `none`、原因 `contains_project_space`；Auto 不送審查員、YOLO 不直接跑；連結、別的掛載點、專用空間還沒建立都認得；執行前再看一次（終端與互審的驗證指令）；核准後照卡片在本機 Landlock 裡跑；工作區根本身照舊是受保護位置、核准後未隔離；有執行器、沒設專用空間、專用空間裡的與無關的專案都照舊；原因代碼在審批卡有兩語說明 |
 | `unit/test_project_space_parent_security.py` | **登記在上層的專案碰不到裡面的專案**（ADR-0332 補記）：管理員與一般帳號登記整個工作區、專用空間本身；讀、寫、改、插入、復原、刪、列、找、搜尋、子代理、舊工具名、畫面的檔案清單、`@檔案`、圖片、git 狀態與 diff（含暫存區與 HEAD 記得的檔）、回合變更、規則檔載入與匯入、下載、形象都碰不到，也不會多出東西；說得出原因、略過時寫明；大小寫、`..`、連結、別的掛載點、還沒建立、設在別處與沒設定都對；專用空間以外的檔、專用空間裡自己的檔照舊能用 |
 | `unit/test_core_list_no_follow_security.py` | **列檔案沒有 proxy 時也不跟隨連結**（禁令 20）：「是不是連結」問完才換成連結也不進入；和經 proxy 的列法同樣隱藏、深度與標示；三條路都有項目上限、截斷會說明而且可能沒列完的每一層都標出來、走訪有關掉、不擋別的工作 |
 | `unit/test_git_index_security.py` | **讀 git 的 index**（ADR-0332 PR B）：v2～v4（延伸旗標、v4 前綴壓縮）與真的 git 產生的 index；連結、子模組分開、衝突算一個；split／sparse index、SHA-256（含加了 skipHash 的）、不認得的必要擴充段讀不懂；長度、填充、名稱、檢查碼不對是壞掉；項目數與展開後的名稱總長有上限 |

@@ -2524,6 +2524,7 @@
           "executor_rejected": "執行器拒絕了這條指令（它和 Touka 對這次的設定看法不同）；Touka 會重新檢查。一直出現時請執行：\ndocker compose up -d --build",
           "agent_dir_not_in_executor": "這個代理人的資料夾不在執行器裡（例如 DebugAgent 等自訂模型），它的指令只能在 Touka 主容器內執行，每條都要你核准。",
           "project_not_in_executor": "這個對話綁的專案不在專用空間（touka-projects）裡，執行器看不到它，所以每條指令都要你核准；無人在場時一律拒絕。要在執行器裡跑，請把專案放進專用空間再登記。",
+          "contains_project_space": "這個專案的資料夾包住專用空間（裡面每個資料夾是一個專案、彼此不能互碰），隔離只能整個資料夾一起給，擋不住這條指令碰裡面別的專案，所以每條指令都要你核准；核准後，這條指令也碰得到那些專案。無人在場時一律拒絕。要少問你，請把專案登記在只有它自己的資料夾，而且放在專用空間外面。",
           "block_ports_incomplete": "Touka 讀不到自訂連線的設定（connections.json）或內容壞掉，不確定要封鎖哪些上游埠。修好檔案的內容或權限之後，約半分鐘內會自動恢復；權限要用 touka-init 修時，照升級說明的恢復步驟做完即可（那一步已含重新啟動）。",
           "block_ports_overflow": "要封鎖的埠超過 1024 個（自訂連線與 MCP 的上游位址太多），所以只擋 Touka 自己的埠。請減少自訂連線或 MCP 的上游位址，再重新啟動 Touka。",
           "interpreter_untrusted": "Touka 用來啟動隔離的 Python 不可信：在容器裡，是它（或路徑上某一層資料夾）不是 root 擁有、或別人可以改；直接在主機上跑時，是找不到 venv 背後的那個 Python。所以這次不能隔離執行。用 Docker 時請重建映像：\ndocker compose up -d --build\n直接在 Linux 主機上跑時，請檢查 Python 的安裝位置（venv 指向的 Python 還在、路徑解析得到）。"

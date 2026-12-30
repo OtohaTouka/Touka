@@ -199,7 +199,7 @@ compose 多一個 named volume `touka-projects`，proxy 與執行器都掛在 `/
   - GHCR：proxy 拿掉了所有特權（`cap_drop`），`exec -u 0` 也改不了，要用同一個映像另開一個暫時容器：先 `docker volume ls` 找名稱結尾是 `touka-projects` 的 volume（例如 `touka_touka-projects`），再 `docker run --rm -u 0 --entrypoint sh -v <那個 volume>:/p <proxy 的映像> -c 'chown -R 1001:1001 /p/myapp && chmod -R u+rwX /p/myapp'`（映像名稱與版本用 `docker compose -f docker-compose.ghcr.yml images touka-proxy` 查，就是正在跑的那個，不用另外下載）。
   - 整個專用空間都打不開時，把路徑換成專用空間本身（`/app/workspace/touka-projects`；GHCR 是 `/p`）。
 - **登記**自己建的資料夾：專案頁選「用現成的資料夾」，根目錄填 `/app/workspace/touka-projects/<資料夾>`。`.env` 有設 `WORKSPACE_ROOT` 時要用工作區根的寫法（例如工作區根是 `D:/Projects` 就填 `D:/Projects/touka-projects/myapp`），靈魂與子代理才過得了工作區檢查。只能是第一層的資料夾，資料夾要先存在，一個資料夾只能登記成一個專案（只差大小寫也算同一個）。登記時 Touka 會先清掉這個資料夾上次留下的 HOME；被拒絕時專案頁會說原因，只有執行器暫時不能用時才是「稍後再試」。
-- **登記更上層的資料夾**（例如整個工作區）照舊可以：那個專案的檔案清單和檔案工具只用得到專用空間以外的檔案；裡面的每個專案要各自登記，在各自的對話裡用。
+- **登記更上層的資料夾**（例如整個工作區）照舊可以：那個專案的檔案清單和檔案工具只用得到專用空間以外的檔案，指令每條都要你核准（沒人在場就拒絕），而且**你核准的那一條碰得到裡面的專案**；審批卡寫「未隔離」時（登記整個工作區就是這樣），那一條也讀得到 Touka 的金鑰與設定。核准前先看清楚指令；裡面的每個專案要各自登記，在各自的對話裡用。
 - **擋不住改權限位元**：一個專案裡的指令可以改掉別的專案（或專用空間本身）的權限位元，讓它打不開（讀不到、也改不了內容）。代理人說專案「檢查不完」、或指令一直被拒時，照上面的修法改回來；專用空間本身執行器每分鐘會修一次。
 - **專案之間共用執行器的網路**：一個專案開在 `127.0.0.1` 的服務（開發伺服器、Jupyter 這類），別的專案的指令連得到。不要在專案裡開不設密碼的服務。
 - **名稱**：專用空間第一層不要有叫 `soul`、`personal_drive`、`ui_sessions.db`、`toukaproxy`、`toukamemory`、`toukaheartbeat`、`toukadispatch`、`heartbeat-config`、`docker-compose.ghcr.yml` 的資料夾或檔案（不分大小寫；專案頁的按鈕不會讓你建這些），否則所有專案都被拒；專案裡有 Touka 的標記（例如把 Touka 自己的 repo 放進來）時，那個專案被拒。
