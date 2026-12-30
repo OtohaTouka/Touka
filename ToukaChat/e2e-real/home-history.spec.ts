@@ -8,7 +8,7 @@ import { modelCalls, resetRecorders } from "./lib/control";
 import {
   answered, asked, distanceToBottom, longHistory, overList, scrollTop, scrollUpSlowly, topSpot, trackSpot, visibleSpots, wheelUntil,
 } from "./lib/history";
-import { clickChatInList, composer, expectNoSaveNotice, loginInBrowser, sendMessage, shot } from "./lib/ui";
+import { backToDesktop, clickChatInList, composer, expectNoSaveNotice, loginInBrowser, sendMessage, shot } from "./lib/ui";
 
 // 家對話剪掉的部分往上滑還看得到（ADR-0302 修訂 2026-12-26）：只在畫面上，不存檔、不送給模型；
 // 剪的那一刻和往上載入時，正在看的那一則不會動。
@@ -88,8 +88,7 @@ async function toPhoneWidth(page: Page): Promise<void> {
 
 /** 換回電腦寬度也會整頁重新掛上，清單先停在最頂端、過一下才捲到最後一則：側欄回來了、`mark` 那則在畫面裡，才算換好。 */
 async function toDesktopWidth(page: Page, mark: string): Promise<void> {
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await expect(page.getByRole("button", { name: "無痕對話" })).toBeVisible();
+  await backToDesktop(page);
   await expect(messageWith(page, mark)).toBeInViewport();
 }
 
