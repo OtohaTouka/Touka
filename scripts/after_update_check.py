@@ -322,7 +322,8 @@ def in_the_browser(repo: Path, version: str, account: str) -> bool:
     if (out / SENT).exists():
         show(
             "瀏覽器",
-            "這一版已經送過，不再送（不花錢的可以用 --free-only）；要再送請先問維護者",
+            "這一版的那一次已經用掉（準備送第一則時就算），不再送；"
+            "不花錢的可以用 --free-only，要再送請先問維護者",
             ok=False,
         )
         return False

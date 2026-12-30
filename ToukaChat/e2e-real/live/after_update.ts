@@ -54,6 +54,16 @@ async function signIn(page: Page, email: string, password: string): Promise<void
   }
 }
 
+interface ScheduleRow {
+  agent_id: string;
+  active?: boolean;
+  mode?: string;
+  once_datetime?: number | null;
+}
+
+/** 單次的時間過了就不會再醒，但清單上還是開著的。 */
+const willWake = (row: ScheduleRow): boolean => Boolean(row.active) && !(row.mode === "once" && (row.once_datetime ?? 0) <= Date.now());
+
 async function seeSchedules(page: Page, soul: string): Promise<string> {
   const answer = page.waitForResponse(
     (response) => response.url().endsWith("/v1/heartbeat/schedules") && response.request().method() === "GET");
@@ -61,10 +71,10 @@ async function seeSchedules(page: Page, soul: string): Promise<string> {
   await page.getByRole("menuitem", { name: "系統脈搏", exact: true }).click();
   const response = await answer;
   if (!response.ok()) throw new Error(`排程讀不到（HTTP ${response.status()}）`);
-  const rows = (await response.json()) as { agent_id: string; active?: boolean }[];
+  const rows = (await response.json()) as ScheduleRow[];
   const shown = rows.length > 0 ? page.getByRole("heading", { name: `Agent: ${rows[0].agent_id}` }).first() : page.getByText(NO_SCHEDULES);
   await expect(shown).toBeVisible();
-  if (rows.some((row) => row.agent_id === soul && row.active)) throw new Error(`${soul} 有開著的排程，會自己醒來，先不送訊息`);
+  if (rows.some((row) => row.agent_id === soul && willWake(row))) throw new Error(`${soul} 有開著的排程，會自己醒來，先不送訊息`);
   return `讀得到（${rows.length} 筆）`;
 }
 

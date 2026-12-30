@@ -1,7 +1,7 @@
 # ADR-0214：Standalone smoke 資料隔離與計量 API 人工閘
 
 - 狀態：✅ 已實作；經維護者人工審查後提交為 `a8f63e33`
-- 被修訂：2026-11-30 `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（by [ADR-0335](0335-dev-channel.md) §8）；2026-12-04 再多一段代試例外（by [ADR-0344](0344-browser-probe-toukatester-exception.md)）；2026-12-08 遊戲彩排期間暫時多一段彩排代操作例外（by [ADR-0349](0349-rehearsal-owner-account-exception.md)，彩排結束移除）
+- 被修訂：2026-11-30 `AGENTS.md` DATA_PROTECTION 多一段開發者通道例外（by [ADR-0335](0335-dev-channel.md) §8）；2026-12-04 再多一段代試例外（by [ADR-0344](0344-browser-probe-toukatester-exception.md)）；2026-12-08 遊戲彩排期間暫時多一段彩排代操作例外（by [ADR-0349](0349-rehearsal-owner-account-exception.md)，彩排結束移除）；2026-12-30 代試例外多一種常設同意，是決策 6 的例外：更新維護者的 Docker 後跑一次 `scripts/after_update_check.py`（by [ADR-0344](0344-browser-probe-toukatester-exception.md) 的「2026-12-30 修訂」）
 - 日期：2026-08-14
 - 決策者：維護者（計畫與成果都由維護者親自審查）
 - 影響範圍：`tests/smoke/`、manual live probes、tool eval／scorecard CLI、

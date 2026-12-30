@@ -109,6 +109,28 @@ test("更新後代試：靈魂有開著的排程，一則都不送", async ({ pa
   expect(await modelCalls()).toHaveLength(0);
 });
 
+test("更新後代試：單次排程的時間過了，不會再醒，照常往下做", async ({ page }) => {
+  const soul = "AfterUpdatePassed";
+  const { account, plan } = await prepare(page, soul, [{
+    id: "once-passed", agent_id: soul, active: false, mode: "once", once_datetime: Date.UTC(2026, 0, 5, 0, 15), interval_minutes: 60,
+    daily_times: [], security_level: "safe", pulse_count: 1, pulse_slots: null, session_mode: "home", session_id: "home",
+    init_prompt: "早安", model_override: null, weekdays: [],
+  }]);
+  // 真的服務不收「開著、時間卻已經過了」的，要存好以後等它過；這裡只把開關換成開著
+  await page.route("**/v1/heartbeat/schedules", async (route) => {
+    const response = await route.fetch();
+    const rows = (await response.json()) as HeartbeatSchedule[];
+    await route.fulfill({ response, json: rows.map((row) => ({ ...row, active: true })) });
+  });
+  const steps: Step[] = [];
+  const claim = () => {
+    throw new Error("走到要送的地方了");
+  };
+  await expect(afterUpdateCheck(page, account, plan, steps, { ...IDLE, claim })).rejects.toThrow("走到要送的地方了");
+  expect(steps.map((step) => step.ok)).toEqual([true, true, false]);
+  expect(steps[1].note).toBe("讀得到（1 筆）");
+});
+
 test("更新後代試：這一版送過了，一則都不送", async ({ page }) => {
   const { account, plan } = await prepare(page, "AfterUpdateAgain");
   const steps: Step[] = [];

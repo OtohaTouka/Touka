@@ -283,7 +283,7 @@ ADR-0293 移除個人空間的備援 I/O：`MemoryManager.get_personal_drive_dir
 | `lint_ssot.py` | L11 | `TC003` | 🔴 不可修復 | `Iterator` 用於 `get_files()` 的執行時期型別標註，無 `from __future__ import annotations` 時移入 TYPE_CHECKING 會導致 `NameError` |
 | `backfill_session_owner.py` | L36, L50 | `LOCAL_IMPORT_BAN` | 🔴 不可修復 | 一次性運維腳本的 script-only 延遲載入（`src.config`／`src.utils.async_db`）：頂層匯入會使 `--help` 都觸發完整 config 載入（bootstrap/load_dotenv）；亦利於測試以 importlib 沙盒載入 |
 | `hermetic_gate/npm_offline_gate.py` | `_run` | `S603` | 🔴 不可修復 | P8-B RED 1 只接受 resolved absolute npm executable 與固定 lifecycle argv，`shell=False`；offline cache miss／非零 exit fail-loud。 |
-| `after_update_check.py` | `in_the_browser` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0344：容器外的命令列，載入不到 `src.config`；把目前的環境原樣交給 Playwright，另加結果資料夾、測試帳號與密碼檔的位置（不含密碼）。 |
+| `after_update_check.py` | `in_the_browser` | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0344：容器外的命令列，載入不到 `src.config`；把目前的環境交給 Playwright，但拿掉 `DEBUG`、`PWDEBUG`（除錯紀錄會寫出密碼），另加結果資料夾、測試帳號與密碼檔的位置（不含密碼）。 |
 | `hermetic_gate/npm_offline_gate.py` | CLI environment | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | 獨立 hermetic CLI 必須先看 inherited keys，大小寫不敏感拒絕 npm/proxy overrides，再重建 credential-free allowlist child env；production 業務碼不直接讀 env。 |
 | `record_tool_eval_baseline.py` | pre-import sandbox environment | `ENV_SSOT_VIOLATION` | 🔴 不可修復 | ADR-0214 manual CLI 在 provider-capable product import 前，必須把 config／bootstrap／dynamic model／dispatch／judge／search 寫入面錨定至受控設定。 |
 | `ToukaIDE/scripts/build_marketplace_candidate.py` | `_offline_child_environment`, `_run_subprocess` | `ENV_SSOT_VIOLATION`, `S603` | 🔴 不可修復 | ADR-0218：release CLI複製child env後移除publish bearer並強制npm offline；單一離線子進程咽喉只接受解析後的Node、驗證過的package-local npm／repo-local vsce JavaScript entry與固定Git argv；`shell=False`，且不含login／publish。 |
