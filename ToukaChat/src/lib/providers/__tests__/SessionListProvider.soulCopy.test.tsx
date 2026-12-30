@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { fetchTouka } from '@/lib/connections';
 import { ERRORS, type ErrorCode } from '@/lib/error_codes';
+import type { TreeHistory } from '@/lib/tree_history';
 import type { Session, SoulCopyView } from '@/lib/types';
 import { SessionListProvider, useSessionList } from '../SessionListProvider';
 
@@ -160,6 +161,11 @@ describe('deleteSession：靈魂那份也刪', () => {
   // 有人在別的視窗、手機或社群說了話
   const spoken = (): Session => session('a/1', { updatedAt: 2, messages: { currentId: 'hi',
     messages: { hi: { id: 'hi', role: 'user', content: 'hi', parentId: null, childrenIds: [] } } } });
+  const rewritten = (): Session => {
+    const now = beaten('noted');
+    Object.assign((now.messages as TreeHistory).messages.noted, { content: 'my own words', replacedContent: 'noted' });
+    return now;
+  };
   const stored = (now: Session, revision: string) =>
     reply(200, { exists: true, revision, session: { ...now, last_activity_at: 1 } });
   const versions = () => fetchMock.mock.calls.filter(([, , options]) => options?.method === 'DELETE')
@@ -197,6 +203,7 @@ describe('deleteSession：靈魂那份也刪', () => {
     ['只刪我這邊的', false, spoken()],
     ['點兩下', undefined, spoken()],
     ['換成別的靈魂', true, beaten('noted', { agent_id: 'Other' })],
+    ['改寫了心跳的回覆', true, rewritten()],
   ])('有人剛說了話、這一頁還沒讀到：先說、不送出，再按一次才刪（%s）', async (_name, soulToo, now) => {
     const result = await mount();
     fetchMock.mockImplementation(async (_origin, _path, options) => options?.method === 'DELETE' ? gone() : stored(now, 'r7'));
