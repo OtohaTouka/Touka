@@ -2231,7 +2231,7 @@
       "safety_filtered": "回應被廠商的安全過濾擋下。",
       "tool_hallucination": "工具幻覺警告：寫出了工具 {{tools}} 卻沒有正式呼叫。",
       "record_imitation": "工具幻覺警告：寫出了系統附加的工具紀錄格式，那不是這一輪用過的工具。",
-      "memory_hallucination": "記憶幻覺警告：說要記下來，但這一輪沒有成功存下記憶。",
+      "memory_hallucination": "回覆裡說會記住，但這一輪沒有存下新的記憶。",
       "honesty_warning": "誠實度警報：提到了過去或檔案內容，卻沒有實際查閱。",
       "review_grant_created": "審查員記下了以後不用再問的事：{{scope}}",
       "review_grant_revoked": "審查員取消了一筆授權：{{scope}}",

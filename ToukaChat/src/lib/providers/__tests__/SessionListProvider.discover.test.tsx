@@ -60,6 +60,13 @@ describe('listLoaded', () => {
     await act(async () => {});
     expect(result.current.listLoaded).toBe(false);
   });
+
+  it('之後重抓讀不到：側欄留著原本的，不變成空的', async () => {
+    const { result } = await mounted([stored('a'), stored('b')]);
+    fetchMock.mockResolvedValueOnce(json(500, { error: { code: 'SESSION_SAVE_FAILED' } }));
+    await act(async () => { await result.current.refreshSessions(); });
+    expect(result.current.sessions.map(session => session.id)).toEqual(['a', 'b']);
+  });
 });
 
 describe('discoverSession', () => {
