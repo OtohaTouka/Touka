@@ -97,7 +97,7 @@ export function EnvironmentNotice({ changes, more }: { changes: Change[]; more: 
         <Arrow className="w-3.5 h-3.5 shrink-0" />
       </button>
       {open && (
-        <ul className="mt-1 flex flex-col gap-0.5 border-l-2 border-border/50 pl-3">
+        <ul className="mt-1 flex flex-col gap-1.5 border-l-2 border-border/50 pl-3">
           {changes.map((change, index) => <li key={index} className="min-h-6 break-words">{sentence(change, t)}</li>)}
           {more > 0 && <li className="min-h-6 break-words">{t('chat.turn_notice.environment.more', { n: more })}</li>}
         </ul>

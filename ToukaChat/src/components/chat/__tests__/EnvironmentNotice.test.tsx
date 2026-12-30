@@ -20,6 +20,7 @@ const MINUTE = 60_000;
 const AT = 1_798_610_700_000; // 台北 2026/12/30 14:05
 const NIGHT = 1_798_557_000_000; // 台北 2026/12/29 23:10
 const WHEN = '2026/12/30 下午2:05';
+const LAST = 253_402_271_999_000; // 台北 9999 年最後一天
 
 type Params = Record<string, unknown>;
 const change = (n: number, changes: Params = {}): Params => {
@@ -98,6 +99,7 @@ describe('EnvironmentNotice', () => {
     ['lease', 'none', 'on', '可以跑程式的時間（租約）開始'],
     ['lease', 'paused', 'on', '租約恢復'],
     ['lease', 'on', 'none', '租約結束'],
+    ['lease', 'paused', 'none', '租約結束'],
     ['lease', 'on', 'paused', '租約暫停，原因看小幫手視窗'],
     ['helper', 'on', 'off', '小幫手沒連上'],
     ['helper', 'off', 'on', '小幫手又連上了'],
@@ -132,6 +134,8 @@ describe('EnvironmentNotice', () => {
   it('says how often it changed, even when it is back to what it was', () => {
     expect(lines(told({ value: 'on', by: 'helper', at: AT + 26 * MINUTE, times: 2, first: AT }))).toEqual([
       `2026/12/30 下午2:31 「ProjectTester」的上網打開了（在小幫手視窗按的；從 ${WHEN} 起改過 2 次）`]);
+    expect(lines(told({ kind: 'folder', before: 'none', value: 'none', times: 2, first: NIGHT }))).toEqual([
+      `${WHEN} 不再開放「ProjectTester」（在 Touka 按的；從 2026/12/29 下午11:10 起改過 2 次）`]);
   });
 
   it.each([
@@ -160,8 +164,8 @@ describe('EnvironmentNotice', () => {
     ['a value of another kind', { value: 'read' }], ['a value with a line break', { value: 'off\n' }],
     ['no change at all', { value: 'on' }], ['somebody it does not know', { by: 'someone' }],
     ['no time', { at: undefined }], ['a time that is text', { at: '明天' }], ['a time that is not whole', { at: AT + 0.5 }],
-    ['time zero', { at: 0 }], ['a time no calendar has', { at: 9e18 }],
-    ['an earlier time that is text', { after: '昨天' }], ['an earlier time before 1970', { after: -5 }],
+    ['time zero', { at: 0 }], ['a time after the year 9999', { at: LAST + 1 }],
+    ['an earlier time that is text', { after: '昨天' }], ['an earlier time before 1970', { after: -5 }], ['an earlier time after 9999', { after: LAST + 1 }],
     ['names that are not text', { names: 7 }], ['an empty name', { names: '' }], ['an empty name in between', { names: 'A\n\nB' }],
     ['six names', { names: 'A\nB\nC\nD\nE\nF' }], ['a name that is too long', { names: '長'.repeat(41) }],
     ['no more folders', { more_names: 0 }], ['too many more folders', { more_names: 1000 }],
