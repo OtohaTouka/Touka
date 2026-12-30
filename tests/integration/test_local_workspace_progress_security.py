@@ -57,6 +57,8 @@ PLACE: Final = str(PureWindowsPath("相片", "家 2026", "ComfyUI"))
 OTHER: Final = str(PureWindowsPath("相片", "別的"))
 KEY: Final = folder_key(PLACE)
 FIRST_START, SECOND_START = "I" * 22, "J" * 22
+# 等背景做完最多這麼久。過的時候不會多等；整套測試同時跑、電腦很忙時 5 秒不夠
+PATIENCE_SECONDS: Final = 30
 PLAIN: Final = {"writable": True, "executable": False, "network": False, "python": False}
 RUNS: Final = {"writable": True, "executable": True, "network": True, "python": True}
 
@@ -129,7 +131,7 @@ class Desk:
         """送出，小幫手拿到工作."""
         assert (await self.send(**changes)).state == "asking"
         before = len(self.jobs)
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(PATIENCE_SECONDS):
             while len(self.jobs) == before:
                 await asyncio.sleep(0)
                 await self.poll()
@@ -144,7 +146,7 @@ class Desk:
 
     async def quiet(self) -> None:
         """背景的都做完；還在等小幫手回答的那一件不等."""
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(PATIENCE_SECONDS):
             while any(t.get_name() == local_workspaces.SAVING for t in asyncio.all_tasks()):
                 await asyncio.sleep(0.001)
             for _ in range(5):
@@ -561,7 +563,7 @@ async def test_a_report_before_it_was_sent_does_not_say_who_took_it(
     desk.instance = SECOND_START
     go_on.set()
     assert (await sending).state == "asking"
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(PATIENCE_SECONDS):
         while not desk.jobs:
             await asyncio.sleep(0)
             await desk.poll()
