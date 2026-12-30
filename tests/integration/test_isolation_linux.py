@@ -16,6 +16,7 @@ import errno
 import itertools
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -797,6 +798,240 @@ def test_launcher_sets_no_new_privs_oom_score_and_umask_itself(landlock_abi):
 # ── runner 與 monitor（proxy 端組 spec、自測判讀、端到端）────────────────────────
 
 ALICE = AgentIdentity.for_role("Alice", "Owner", capabilities=[])
+
+
+# ── 完全沒有網路（``no_network``，ADR-0394）：每一項都有「沒帶時送得到」的對照 ──────────────────
+
+_OPEN_FAMILIES = """
+import errno, json, socket, sys
+first, last = int(sys.argv[1]), int(sys.argv[2])
+out = {}
+for family in range(first, last + 1):
+    for kind in (1, 2, 3, 5):
+        try:
+            socket.socket(family, kind).close()
+            result = "ok"
+        except OSError as exc:
+            result = errno.errorcode.get(exc.errno, str(exc.errno))
+        out["%d/%d" % (family, kind)] = result
+status = dict(line.split(":", 1) for line in open("/proc/self/status") if ":" in line)
+print(json.dumps({"opened": out, "filters": int(status["Seccomp_filters"])}))
+"""
+_LAST_FAMILY = 45  # Linux 6 現有的最後一個（AF_MCTP）
+
+
+def _opened(first: int, last: int, **fields: object) -> dict:
+    return _report(_launch(_spec(**fields), [*PY, _OPEN_FAMILIES, str(first), str(last)]))
+
+
+def test_without_network_only_two_kinds_of_unix_socket_open(landlock_abi):
+    """家族逐一試開：只有 unix 的 stream（1）與 seqpacket（5）開得了，其餘都是我們擋的 EPERM.
+
+    對照只試 INET（2）與 NETLINK（16）：把每個家族都開一次會讓主機載入一堆沒在用的模組。
+    """
+    inet, netlink = _opened(2, 2), _opened(16, 16)
+    assert (inet["opened"]["2/1"], inet["opened"]["2/2"]) == ("ok", "ok"), inet
+    assert netlink["opened"]["16/3"] == "ok", netlink
+    cut = _opened(0, _LAST_FAMILY, no_network=True)
+    assert {name for name, result in cut["opened"].items() if result == "ok"} == {"1/1", "1/5"}
+    refused = {name: result for name, result in cut["opened"].items() if result != "ok"}
+    assert set(refused.values()) == {"EPERM"} and len(refused) == (_LAST_FAMILY + 1) * 4 - 2
+    assert cut["filters"] == inet["filters"] + 1  # 剛好多裝一個；真容器用同一個欄位數瀏覽器的行程
+
+
+_SEND = """
+import errno, json, socket, sys
+token, tcp, udp = sys.argv[1].encode(), int(sys.argv[2]), int(sys.argv[3])
+out = {}
+def attempt(name, kind, send):
+    try:
+        with socket.socket(socket.AF_INET, kind) as sock:
+            sock.settimeout(5)
+            send(sock)
+        out[name] = "ok"
+    except OSError as exc:
+        out[name] = errno.errorcode.get(exc.errno, str(exc.errno))
+def stream(sock):
+    sock.connect(("127.0.0.1", tcp))
+    sock.sendall(token)
+attempt("tcp", socket.SOCK_STREAM, stream)
+attempt("udp", socket.SOCK_DGRAM, lambda sock: sock.sendto(token, ("127.0.0.1", udp)))
+print(json.dumps(out))
+"""
+_SENT = {"tcp": "ok", "udp": "ok"}
+_NOT_SENT = {"tcp": "EPERM", "udp": "EPERM"}
+
+
+def _arrivals(streams: socket.socket, datagrams: socket.socket) -> list[tuple[str, str]]:
+    """指令結束之後，接收端手上的每一筆（多等一秒，晚到的也算）."""
+    got: list[tuple[str, str]] = []
+    for sock in (streams, datagrams):
+        sock.settimeout(1)
+    with contextlib.suppress(TimeoutError):
+        while True:
+            peer, _address = streams.accept()
+            with peer:
+                peer.settimeout(5)
+                got.append(("stream", peer.recv(64).decode()))
+    with contextlib.suppress(TimeoutError):
+        while True:
+            got.append(("datagram", datagrams.recv(64).decode()))
+    return got
+
+
+@contextlib.contextmanager
+def _receiver(family: int, streams_at: object, datagrams_at: object):
+    """測試行程自己當接收端：一個 stream、一個 datagram；從頭到尾同一個."""
+    with (
+        socket.socket(family, socket.SOCK_STREAM) as streams,
+        socket.socket(family, socket.SOCK_DGRAM) as datagrams,
+    ):
+        streams.bind(streams_at)
+        streams.listen(8)
+        datagrams.bind(datagrams_at)
+        yield streams, datagrams
+
+
+# 有網路 → 沒有網路 → 有網路：第一次與第三次都收得到，中間那次的「沒收到」才算數
+_THREE_RUNS = (("first", False), ("cut", True), ("last", False))
+
+
+def test_nothing_reaches_a_receiver_without_network(landlock_abi):
+    anywhere = ("127.0.0.1", 0)
+    with _receiver(socket.AF_INET, anywhere, anywhere) as (streams, datagrams):
+        ports = [str(sock.getsockname()[1]) for sock in (streams, datagrams)]
+        for token, cut in _THREE_RUNS:
+            fields = {"no_network": True} if cut else {}
+            said = _report(_launch(_spec(**fields), [*PY, _SEND, token, *ports]))
+            assert said == (_NOT_SENT if cut else _SENT), token  # 指令都跑到最後
+            arrived = [] if cut else [("stream", token), ("datagram", token)]
+            assert _arrivals(streams, datagrams) == arrived, token
+
+
+_UNIX = """
+import errno, json, socket, sys
+token, streams, datagrams = sys.argv[1].encode(), sys.argv[2], sys.argv[3]
+out = {}
+def attempt(name, action):
+    try:
+        action()
+        out[name] = "ok"
+    except OSError as exc:
+        out[name] = errno.errorcode.get(exc.errno, str(exc.errno))
+def stream():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(streams)
+        sock.sendall(token)
+def datagram():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.sendto(token, datagrams)
+def pair(kind, use):
+    one, other = socket.socketpair(socket.AF_UNIX, kind)
+    with one, other:
+        use(one, other)
+def talk(one, other):
+    one.send(b"x")
+    if other.recv(1) != b"x":
+        raise OSError(errno.EIO, "pair")
+attempt("stream", stream)
+attempt("datagram", datagram)
+attempt("datagram_pair", lambda: pair(socket.SOCK_DGRAM, lambda a, b: a.sendto(token, datagrams)))
+attempt("stream_pair", lambda: pair(socket.SOCK_STREAM, talk))
+attempt("seqpacket_pair", lambda: pair(socket.SOCK_SEQPACKET, talk))
+print(json.dumps(out))
+"""
+
+
+def test_without_network_nobody_elses_unix_socket_can_be_reached(tmp_path, landlock_abi):
+    """路徑型 unix socket Landlock 到 ABI 9 才管得到：一般指令連得到，沒有網路的連不到、也送不到."""
+    paths = [str(tmp_path / name) for name in ("s", "d")]
+    with _receiver(socket.AF_UNIX, *paths) as (streams, datagrams):
+        for token, cut in _THREE_RUNS:
+            fields = {"no_network": True} if cut else {}
+            said = _report(_launch(_spec(**fields), [*PY, _UNIX, token, *paths]))
+            outside = "EPERM" if cut else "ok"
+            assert said == {
+                **dict.fromkeys(("stream", "datagram", "datagram_pair"), outside),
+                **dict.fromkeys(("stream_pair", "seqpacket_pair"), "ok"),  # 自己跟自己講話照常
+            }, token
+            arrived = [("stream", token), ("datagram", token), ("datagram", token)]
+            assert _arrivals(streams, datagrams) == ([] if cut else arrived), token
+
+
+# 全部給無效的參數：放行時核心也只回錯誤，不會真的做事
+_KERNEL_CALLS = """
+import ctypes, errno, json, sys
+libc = ctypes.CDLL(None, use_errno=True)
+none, nobody = ctypes.c_void_p(None), ctypes.c_long(-1)
+keys = int(sys.argv[1])
+calls = {
+    "add_key": (keys, none, none, none, 0, 0),
+    "request_key": (keys + 1, none, none, none, 0),
+    "keyctl": (keys + 2, nobody, 0, 0, 0, 0),
+    "io_uring_setup": (425, 0, none),
+    "io_uring_enter": (426, nobody, 0, 0, 0, none, 0),
+    "io_uring_register": (427, nobody, nobody, none, 0),
+}
+out = {}
+for name, (number, *args) in calls.items():
+    ctypes.set_errno(0)
+    result = libc.syscall(ctypes.c_long(number), *args)
+    code = ctypes.get_errno()
+    out[name] = "ok" if result >= 0 else errno.errorcode.get(code, str(code))
+print(json.dumps(out))
+"""
+_ADD_KEY = {"x86_64": "248", "aarch64": "217"}
+
+
+def test_without_network_kernel_keys_and_io_uring_are_refused(landlock_abi, capsys):
+    """對照不略過、也不判定：主機本來給什麼錯誤碼照實印出來；本來就 EPERM 時分不出是誰擋的."""
+    argv = [*PY, _KERNEL_CALLS, _ADD_KEY[platform.machine()]]
+    host = _report(_launch(_spec(), argv))
+    cut = _report(_launch(_spec(no_network=True), argv))
+    unclear = sorted(name for name, code in host.items() if code == "EPERM")
+    with capsys.disabled():
+        sys.stdout.write(f"\nwithout no_network the host says: {host}\n")
+        if unclear:
+            sys.stdout.write(f"分不出是誰擋的（主機本來就 EPERM）：{unclear}\n")
+    assert set(host) == set(cut) and cut == dict.fromkeys(host, "EPERM")
+
+
+_OPEN_THREE = """
+import errno, json, os, socket
+out = {"session": os.getsid(0)}
+for name, family, kind in (("inet", 2, 1), ("netlink", 16, 3), ("unix", 1, 1)):
+    try:
+        socket.socket(family, kind).close()
+        out[name] = "ok"
+    except OSError as exc:
+        out[name] = errno.errorcode.get(exc.errno, str(exc.errno))
+print(json.dumps(out))
+"""
+_GRANDCHILD = """
+import json, os, subprocess, sys
+child = subprocess.run(
+    ["/bin/sh", "-c", '"$0" -I -S -c "$1"; exit $?', sys.executable, sys.argv[1]],
+    start_new_session=True, capture_output=True, text=True,
+)
+print(json.dumps({**json.loads(child.stdout), "own": os.getsid(0)}))
+"""
+
+
+def test_a_grandchild_that_left_the_session_has_no_network_either(landlock_abi):
+    for fields, outside in (({}, "ok"), ({"no_network": True}, "EPERM")):
+        seen = _report(_launch(_spec(**fields), [*PY, _GRANDCHILD, _OPEN_THREE]))
+        assert seen.pop("session") != seen.pop("own")  # 真的在另一個 session
+        assert seen == {"inet": outside, "netlink": outside, "unix": "ok"}, fields
+
+
+def test_no_network_that_the_launcher_does_not_know_runs_nothing(landlock_abi):
+    """值不對（或舊啟動器不認得這個鍵）：``spec_invalid``、指令沒跑；對照同一條指令跑得起來."""
+    argv = [*PY, "print('ran')"]
+    refused, status = _launch_with_status(_spec(no_network="yes"), argv)
+    assert (refused.returncode, status) == (launcher.spec.FAILURE_EXIT, b"spec_invalid\n")
+    assert "ran" not in refused.stdout
+    allowed, status = _launch_with_status(_spec(no_network=True), argv)
+    assert (allowed.returncode, allowed.stdout.strip(), status) == (0, "ran", b"")
 
 
 def _require(available: bool, reason: str, required: bool, *, tag: str) -> None:
@@ -2702,6 +2937,24 @@ async def test_shared_ruleset_blocks_connect_and_bind(executor):
     assert tuple(sorted({*launcher.spec.DEFAULT_BLOCK_PORTS, blocked})) in server._rulesets._fds
     bind_ok = _exec_start(server, "Alice", [*PY, _BIND, str(allowed)], ports=(blocked,))
     assert _last_json((await _relay(executor, server, bind_ok))[1]) == {str(allowed): "ok"}
+
+
+async def test_the_executor_runs_one_command_without_network_and_the_others_as_before(executor):
+    """同一個執行器：帶 ``no_network`` 的照跑、什麼都送不出去；沒帶的前後都送得到."""
+    server, started = await executor.start()
+    assert started, server.problem
+    anywhere = ("127.0.0.1", 0)
+    with _receiver(socket.AF_INET, anywhere, anywhere) as (streams, datagrams):
+        ports = [str(sock.getsockname()[1]) for sock in (streams, datagrams)]
+        for token, cut in _THREE_RUNS:
+            start = _exec_start(server, "Alice", [*PY, _SEND, token, *ports])
+            if cut:
+                start["spec"]["no_network"] = True
+            code, out, status = await _relay(executor, server, start)
+            assert (code, status) == (0, b""), out
+            assert _last_json(out) == (_NOT_SENT if cut else _SENT), out
+            arrived = [] if cut else [("stream", token), ("datagram", token)]
+            assert _arrivals(streams, datagrams) == arrived, token
 
 
 async def test_ipc_permissions_are_restored_within_five_seconds(executor):

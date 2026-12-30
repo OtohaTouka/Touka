@@ -28,6 +28,8 @@ spec 第 1 版的欄位（JSON 物件）：
   （``exec_env_reserved``）拒收；直譯器控制與動態連結 loader 的變數
   （``exec_env_stripped``，禁令 19）移除、目標拿不到。spec 版本不變：不認得這個鍵的舊啟動器
   以 ``spec_invalid`` 拒絕。
+- ``no_network``（ADR-0394）：預設 ``False``；``True`` 時指令完全沒有網路，裝不上或試開沒被擋就
+  不執行。同樣不改版本：不認得它的舊啟動器拒絕，不會變成有網路地跑。
 
 單檔規則只授權 ``PUBLIC_CONFIG_NAMES`` 這九個檔名（唯讀、一般檔、非硬連結），由啟動器依
 實際的檔案型別判定，見 ``launcher.rule_rights``。
@@ -142,8 +144,9 @@ STATUS_MAX_BYTES = 128
 NET_TCP_FASTOPEN, NET_MPTCP = "net_tcp_fastopen", "net_mptcp"
 NET_SYSCTL_CODES = frozenset({NET_TCP_FASTOPEN, NET_MPTCP})
 # usage：命令列；spec_*：spec；landlock_unavailable／abi_too_old：核心；process_setup：
-# NO_NEW_PRIVS／PDEATHSIG；path_open／path_type：必要路徑開不了或型別不能授權；
-# landlock_rule：建規則集或 restrict_self 失敗；rlimit：setrlimit 失敗；net_*：見上
+# NO_NEW_PRIVS／PDEATHSIG／系統呼叫過濾（含 ``no_network`` 的試開）；path_open／path_type：必要路徑
+# 開不了或型別不能授權；landlock_rule：建規則集或 restrict_self 失敗；rlimit：setrlimit 失敗；
+# net_*：見上
 FAILURE_CODES = frozenset(
     {"usage", "spec_read", "spec_too_large", "spec_invalid", "spec_version", "spec_path"}
     | {"spec_ports", "landlock_unavailable", "abi_too_old", "process_setup", "path_open"}
@@ -161,7 +164,7 @@ _GROUP_OTHER_WRITE = 0o022
 
 _TOP_KEYS = frozenset(
     {"version", "profile", "rules", "block_ports", "rlimits", "pin", "parent_pid", "net_strict"}
-    | {"exec_env"}
+    | {"exec_env", "no_network"}
 )
 _RULE_KEYS = frozenset({"path", "access", "optional", "skip_symlink"})
 _PROFILE_PATTERN = re.compile(r"[a-z0-9_]{1,64}")
@@ -199,6 +202,7 @@ class LaunchSpec:
     parent_pid: int = 0
     net_strict: bool = True
     exec_env: tuple[tuple[str, str], ...] = ()
+    no_network: bool = False
 
 
 def _reject_duplicates(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -324,6 +328,7 @@ def parse_spec(raw: bytes) -> LaunchSpec:
         parent_pid=parent_pid,
         net_strict=_flag(document, "net_strict", True),
         exec_env=_exec_env(document.get("exec_env", {})),
+        no_network=_flag(document, "no_network", False),
     )
 
 

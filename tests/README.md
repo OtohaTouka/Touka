@@ -803,6 +803,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | 檔案 | 說明 |
 |------|------|
 | `test_launcher_exec_env_security.py` | exec_env 格式／名稱／大小、保留名稱與 loader 變數、限制後才合併目標環境、不污染啟動器；舊 spec 相容性。 |
+| `test_no_network_security.py` | 執行時指定「完全沒有網路」（ADR-0394）怎麼走到啟動器：沒帶時 spec 沒有這個鍵、其他一個字不變，兩種 runner、`prepare_command` 與執行器伺服器都原樣交下去；值不是布林就拒絕，不認得它的舊啟動器什麼都不跑；沒有隔離時拒絕，人核准過「未隔離」也一樣；`report()` 回失敗代碼；產品裡沒有人打開它，工具的參數表也沒有它。過濾逐條算過、啟動器裝完自己試開在 `test_landlock_kernel_pure.py`，真核心在 `test_isolation_linux.py`，真的瀏覽器在 `tests/docker/browser_check.py` |
 | `test_executor_mcp_start_security.py` | kind mcp 的程式唯讀與 state 範圍、stdio 分流、零時限限制、START 與 relay 合約、本機 relay cwd。 |
 | `test_mcp_test_state_security.py` | 每個測試前後清空來源讀取帳本、啟動帳本與技能鎖，避免測試次序污染。 |
 | `test_isolation_linux.py::test_executor_reaps_blocked_stdin_after_relay_disconnect`、`test_mcp_stdio_relative_script_requires_an_absolute_target` | **Linux**：真 relay 的 stdin 背壓後斷線收群組及登記；Landlock／executor 保留相對腳本參數，在 state home 找不到時失敗，改用絕對目標可啟動。 |

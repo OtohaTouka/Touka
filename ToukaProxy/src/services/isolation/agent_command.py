@@ -82,11 +82,16 @@ class PreparedCommand:
         ports = [p for p in self.profile.block_ports if re.search(rf"(?<!\d){p}(?!\d)", text)]
         return BLOCKED_PORT_HINT.format(ports=", ".join(map(str, ports))) if ports else None
 
-    def report(self) -> None:
-        """跑完（含逾時、取消、spawn 失敗）讀狀態 fd：只認啟動器寫的代碼、只請求重探；讀完就關."""
+    def report(self) -> str | None:
+        """跑完（含逾時、取消、spawn 失敗）讀狀態 fd：只認啟動器寫的代碼、只請求重探；讀完就關.
+
+        回失敗代碼。``None`` 只表示沒有代碼，不等於指令跑過（啟動器被殺掉時也沒有）。
+        """
         failure = self.runner.failure(self.plan.read_status())
-        if failure is not None:
-            isolation_monitor.report_failure(failure.code)
+        if failure is None:
+            return None
+        isolation_monitor.report_failure(failure.code)
+        return failure.code
 
 
 def take_grant(
@@ -208,10 +213,12 @@ async def prepare_command(
     cwd: Path | str,
     *,
     max_seconds: int | None = None,
+    no_network: bool = False,
 ) -> PreparedCommand:
     """選 runner（spawn 前才呼叫）；拿不到就拋 ``IsolationUnavailableError``.
 
     ``max_seconds`` 是執行器那邊的上限（``executor_max_seconds``：本機逾時＋30 秒）。
+    ``no_network``：完全沒有網路，只由 Touka 的程式決定；沒有隔離時一律拒絕（ADR-0394）。
     """
     if scope is None:
         unbound = SandboxProfile(name=UNBOUND_PROFILE, cwd=Path(cwd), rules=(), block_ports=())
@@ -224,6 +231,7 @@ async def prepare_command(
         source = ProfileSource(build, issue, dedicated=space.dedicated)
     acquired = await runner_broker.acquire(grant, source)
     request = ExecRequest(
-        argv=tuple(argv), env=env, profile=acquired.profile, max_seconds=max_seconds
+        argv=tuple(argv), env=env, profile=acquired.profile, max_seconds=max_seconds,
+        no_network=no_network,
     )
     return PreparedCommand(acquired.runner, acquired.runner.plan(request), acquired.profile)
