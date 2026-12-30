@@ -69,17 +69,22 @@ const wrapper = ({ children }: { children: React.ReactNode }) =>
   <SessionListProvider><StreamRegistryProvider>{children}</StreamRegistryProvider></SessionListProvider>;
 type Ui = { current: { list: ReturnType<typeof useSessionList>; streams: ReturnType<typeof useStreamRegistry> } };
 
-/** 剛重新整理：清單讀好了，確認要不要接回上一輪的那次讀取還扣著。回傳放行的函式。 */
-async function reloaded(): Promise<{ result: Ui; release: (instead?: Response) => Promise<void> }> {
+/** 剛重新整理：清單讀好了，確認要不要接回上一輪（或 `read`）的那次讀取還扣著。放行的函式會給那個動作的結果。 */
+async function reloaded(read: (ui: Ui) => Promise<unknown> = ui => ui.current.streams.checkSessionStream('s1')):
+Promise<{ result: Ui; release: (instead?: Response) => Promise<unknown> }> {
   const { result } = renderHook(() => ({ list: useSessionList(), streams: useStreamRegistry() }), { wrapper });
   await act(async () => {});
   server.hold = 1;
-  let checking!: Promise<boolean>;
-  act(() => { checking = result.current.streams.checkSessionStream('s1'); });
+  let checking!: Promise<unknown>;
+  act(() => { checking = read(result); });
   await act(async () => {});
   expect(server.held).toHaveLength(1);
   const [deliver] = server.held.splice(0);
-  return { result, release: async instead => { await act(async () => { deliver(instead); await checking; }); } };
+  return { result, release: async instead => {
+    let outcome: unknown;
+    await act(async () => { deliver(instead); outcome = await checking; });
+    return outcome;
+  } };
 }
 /** 送出一句；回傳有沒有開始新的一輪。 */
 async function say(result: Ui, text: string): Promise<boolean> {
@@ -146,6 +151,15 @@ describe('接回上一輪之前的讀取還沒回來就送出', () => {
     expect(resumeChatStream).not.toHaveBeenCalled();
     expect(await say(result, '再一句')).toBe(true);
     expect(texts(server.stored)).toEqual(['上一句', '上一則回覆', '接著說', '新的回覆', '再一句']);
+  });
+
+  it('按「繼續」也先做這次讀取：這時自己打字送出，只開這一輪；「繼續」拿不到存檔就不做', async () => {
+    const { result, release } = await reloaded(ui => ui.current.list.prepareResume('s1'));
+    expect(await say(result, '接著說')).toBe(true);
+    expect(await release()).toBeUndefined();
+    expect(fetchChatStream).toHaveBeenCalledOnce();
+    expect(result.current.streams.activeCount).toBe(1);
+    expect(shown(result)).toEqual(['上一句', '上一則回覆', '接著說']);
   });
 
   it('這一句還在存的時候讀取就回來：一樣不蓋、不接回舊的，存好就開始', async () => {

@@ -49,7 +49,7 @@ type FailedBase = { kind: 'content'; session: Session } | { kind: 'revision'; re
 interface SessionWriter {
   unconfirmed?: boolean;
   intent: number;
-  /** `true`：在重新核對、重試或換上存檔。物件：在讀存檔、確認要不要接回上一輪；別的動作照樣等它，只有開始新的一輪不等，而且讓它作廢。 */
+  /** `true`：在重新核對、重試或換上存檔。物件：在讀存檔（重新整理後確認要不要接回上一輪、按「繼續」）；別的動作照樣等它，只有開始新的一輪不等，而且讓它作廢。 */
   recoveryBusy?: boolean | object;
   splitting?: boolean;
   requireAbsence?: boolean;
