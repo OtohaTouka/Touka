@@ -647,12 +647,13 @@ class ProjectSpace:
     專用空間時什麼都不在裡面。
     """
 
-    __slots__ = ("_id", "_places")
+    __slots__ = ("_id", "_places", "_real_path")
 
     def __init__(self, roots: ZoneRoots) -> None:
         """位置與身分在這裡算一次；一次判斷或一次走訪用一個。"""
         where = roots.space_root
-        self._places = {self._space_key(where), self._space_key(_real(where))} if where else set()
+        self._real_path = _real(where) if where else None
+        self._places = {self._space_key(p) for p in (where, self._real_path) if p}
         self._id = _identity_of(_stat_or_none(where)) if where else None
 
     @staticmethod
@@ -677,6 +678,18 @@ class ProjectSpace:
             if self.is_at(str(place), _stat_or_none(str(place))):
                 return _key(real.relative_to(place).parts[:1])
         return None
+
+    def is_under(self, path: str | os.PathLike[str]) -> bool:
+        """專用空間在 ``path`` 底下，或就是它：拿到這個資料夾就碰得到每一個專案。"""
+        if self._real_path is None:
+            return False
+        real = _real(absolute_text(path))
+        key, ident = self._space_key(real), _identity_of(_stat_or_none(real))
+        return any(
+            self._space_key(place) == key
+            or (ident is not None and _identity_of(_stat_or_none(place)) == ident)
+            for place in _prefixes(_parts_of(self._real_path))
+        )
 
 
 def space_closed_to(

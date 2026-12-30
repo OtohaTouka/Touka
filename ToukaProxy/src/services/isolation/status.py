@@ -74,7 +74,11 @@ from src.services.isolation.profiles import (
     current_layout,
     proxy_state_zone,
 )
-from src.services.isolation.project_space import structural_scope
+from src.services.isolation.project_space import (
+    CONTAINS_PROJECT_SPACE,
+    contains_space,
+    structural_scope,
+)
 from src.services.isolation.repair import PermissionRepairService
 from src.services.isolation.repair import install as install_permission_repair
 from src.services.process_registry import reap_cancelled_process
@@ -642,6 +646,8 @@ class IsolationMonitor:
         if project_root is not None:
             layout = self._current_layout()
             verdict = await authorize_derived_path(project_root, layout, identity.agent_id)
+            if verdict is None and contains_space(project_root, layout):
+                verdict = CONTAINS_PROJECT_SPACE  # Landlock 給整個專案，擋不住裡面別人的專案
             if verdict:
                 return LevelDecision("none", verdict)
         return LevelDecision(snap.level)
