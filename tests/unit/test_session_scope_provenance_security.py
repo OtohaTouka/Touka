@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+from unittest.mock import Mock
 
 import pytest
+from src.core.exceptions import ErrorCode, ToukaException
 from src.routers import ui_sessions
 from src.utils import async_db
 
@@ -103,6 +105,18 @@ async def test_marker_is_not_exposed_by_list_get_or_snapshot():
     assert MARKER not in listed[0]
     assert MARKER not in plain
     assert MARKER not in snapshot.session.model_dump()
+
+
+async def test_a_list_that_cannot_be_read_is_an_error_and_not_an_empty_list(monkeypatch, caplog):
+    """空清單會讓畫面把側欄的對話整批拿掉；讀不到要說讀不到，畫面才會留著原本的."""
+    await seed()
+    with monkeypatch.context() as patch:
+        patch.setattr(async_db, "get_async_db", Mock(side_effect=OSError("database is locked")))
+        with pytest.raises(ToukaException) as refused:
+            await ui_sessions.list_sessions(HUMAN)
+    assert refused.value.code == ErrorCode.SESSION_SAVE_FAILED
+    assert "Error listing sessions" in caplog.text
+    assert [one["id"] for one in await ui_sessions.list_sessions(HUMAN)] == ["chat"]
 
 
 async def test_creation_revision_can_immediately_save_again():

@@ -64,7 +64,7 @@
 - 權限：人類、擁有這個靈魂（或人類管理員）；靈魂用正式寫法；一個靈魂、一位人類一列，別人設的看不到。設定時專案要是自己的、在專用空間、過共用專案根閘門（`structural=True`）、沒被別的專案綁著，不合格 403／422／409；寫入時在同一個交易裡再確認專案主人（不合格 403）。讀的時候同樣重查（專案根只讀一次，兩次讀到的不同當 `root_refused`），不合格 409 `AVATAR_SOURCE_UNAVAILABLE` 帶 `reason`。沒設或已失效 404 `AVATAR_SOURCE_NOT_SET`。
 - 內容：專案根 `touka-avatar/` 第一層，不跟隨連結；入口 `index.jsx`（≤ 256 KB、UTF-8）；圖片 png／jpg／webp（副檔名與檔頭同一種，單張 ≤ `project_images.MAX_PROJECT_IMAGE_BYTES` 4 MB），最多 60 張、合計 24 MB，其餘略過並列 `skipped`（硬連結與名稱不是 UTF-8 的不佔張數，怪名稱跳脫後列出）。圖片端點只給目前清單裡的名稱（404 `AVATAR_IMAGE_NOT_FOUND`），`hash` 不符 409 `AVATAR_IMAGE_CHANGED`：畫面要**不帶 `since`** 重抓清單（Windows 上原地改寫再改回時間，版本不變但新清單的編號會更新）。
 - 同時數：清單每人同時一個、圖片每人同時 4 個（重查專案也算在內），滿了 429 `AVATAR_SOURCE_BUSY`。
-- 個資匯出多一份 `avatar_sources.json`（這位人類設過的全部列），`counts.avatar_sources`、`included` 也有；`home_handover.json` 不放形象來源。`review_grants.json`（ADR-0357）是審查員從這位人類說過的話記下的授權，含已撤銷的（只剩出處）；讀不到時 `skipped` 寫 `review_grants_unavailable`。`projects.json` 的專案有 `on_computer`，選了電腦上資料夾的還有 `computer_folders`（ADR-0378，只有名稱）；讀不到在不在電腦上、或資料夾名稱時 `skipped` 寫 `project_folders_unavailable`，整份專案讀不到時寫 `projects_unavailable`。「清除我的資料」（`POST /v1/auth/clear-my-data`）也刪這位人類設的全部列。刪靈魂前的檢查不數形象來源。
+- 個資匯出多一份 `avatar_sources.json`（這位人類設過的全部列），`counts.avatar_sources`、`included` 也有；`home_handover.json` 不放形象來源。`review_grants.json`（ADR-0357）是審查員從這位人類說過的話記下的授權，含已撤銷的（只剩出處）；讀不到時 `skipped` 寫 `review_grants_unavailable`。`projects.json` 的專案有 `on_computer`，選了電腦上資料夾的還有 `computer_folders`（ADR-0378，只有名稱）；讀不到在不在電腦上、或資料夾名稱時 `skipped` 寫 `project_folders_unavailable`，整份專案讀不到時寫 `projects_unavailable`；整份對話讀不到時寫 `conversations_unavailable`，也不放 `conversations.json`。「清除我的資料」（`POST /v1/auth/clear-my-data`）也刪這位人類設的全部列。刪靈魂前的檢查不數形象來源。
 
 ## 專案的 git 畫面端點（2026-12-04，ADR-0341 git-integration PR 2）
 
@@ -150,6 +150,7 @@
 
 ## 刪掉的代理人的舊對話不給同名的新代理人（2026-11-21，ADR-0326 PR 3a）
 
+- `GET /v1/ui/sessions` 讀不到資料庫時回 500 `SESSION_SAVE_FAILED`，不回空清單（2026-12-30）：空清單會讓側欄的對話整批不見，回錯誤時畫面留著原本的。
 - 對話多一個欄位 `former_agent_id`（`GET /v1/ui/sessions`、`GET /v1/ui/sessions/{id}`、快照的 `SessionDocument`）：解除綁定時綁的是誰；只能看，存檔帶了也不收。
 - `DELETE /v1/souls/{soul_id}`：取消註冊之後、鎖內解除還綁著它的舊對話（自己的心跳、SNS 頻道刪掉）。名字還有人用（刪除沒做完）或任何錯誤，`skipped` 多一個 `"sessions"`，刪除照樣成功。正常流程下刪除前的重置已經刪光它的對話。
 - `POST /v1/souls`、`POST /v1/souls/{soul_id}`（用編輯建立新資料夾）：名字不屬於任何代理人時，統計之後解除綁定；失敗回 500 `SESSION_SAVE_FAILED`，什麼都不建。

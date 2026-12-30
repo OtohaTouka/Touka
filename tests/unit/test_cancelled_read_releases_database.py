@@ -110,6 +110,17 @@ async def test_a_cancelled_writer_leaves_nothing_behind(database: tuple[Opener, 
     assert kept.cancelled()
 
 
+async def test_conversations_wait_long_enough_for_someone_elses_big_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """20 MB 的對話在 Docker 掛進來的資料夾上存一次約 10 秒；預設的 5 秒會讓別段對話存不進去."""
+    monkeypatch.setattr(async_db, "get_db_path", lambda: tmp_path / "probe.db")
+    for opened in (async_db.get_async_db, async_db.guarded_db):
+        async with opened() as db:
+            cursor = await db.execute("PRAGMA busy_timeout")
+            assert tuple(await cursor.fetchone() or ()) == (30_000,)
+
+
 async def test_closing_twice_is_harmless(tmp_path: Path) -> None:
     db = async_db.ReleasingConnection(tmp_path / "probe.db")
     cursor = db.execute("SELECT 1 UNION SELECT 2")

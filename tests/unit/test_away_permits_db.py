@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -228,6 +229,32 @@ async def test_a_permit_is_gone_after_exactly_thirty_days(
     async with async_db.guarded_db() as db:
         await away_permits_db.drop_expired(db)
     assert len(await permit_rows()) == int(kept)
+
+
+async def test_looking_at_permits_does_not_wait_for_a_busy_database(away: Away, caplog) -> None:
+    """沒有太舊的就不去搶鎖：別人在存很大的對話時不等，自己也不擋別人."""
+    await put()
+    async with async_db.get_async_db() as held, async_db.guarded_db() as db:
+        await held.execute("BEGIN IMMEDIATE")
+        await away_permits_db.drop_expired(db)
+    assert "Old away permits" not in caplog.text
+    assert len(await permit_rows()) == 1
+
+
+async def test_old_permits_of_a_busy_database_wait_for_the_next_look(away: Away, caplog) -> None:
+    await put()
+    away.now = PERMIT.expires_at + 30 * _DAY
+    async with async_db.get_async_db() as held, async_db.guarded_db() as db:
+        await held.execute("BEGIN IMMEDIATE")
+        started = time.monotonic()
+        await away_permits_db.drop_expired(db)
+        assert time.monotonic() - started < 3.5  # SQLite 預設等 5 秒
+    (said,) = [one for one in caplog.records if "Old away permits" in one.getMessage()]
+    assert "locked" in said.getMessage() and said.exc_info is None
+    assert len(await permit_rows()) == 1
+    async with async_db.guarded_db() as db:
+        await away_permits_db.drop_expired(db)
+    assert await permit_rows() == []
 
 
 @pytest.mark.parametrize("when", ["write", "startup"])

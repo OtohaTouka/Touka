@@ -22,6 +22,7 @@ import aiosqlite
 from src.models.away_permit import EndReason
 from src.utils.auth_mode import AUTO_MODES, normalize_auth_mode
 from src.utils.time_utils import get_current_epoch_ms
+from src.utils.waiting_items_db import SHORT_WAIT
 
 if TYPE_CHECKING:
     from src.utils.auth_mode import AuthMode
@@ -70,6 +71,7 @@ _END = (
     "UPDATE away_permits SET spent_usd = MAX(spent_usd, ?), ended_at = ?, ended_reason = ? "
     "WHERE session_id = ? AND permit_id = ? AND ended_at IS NULL"
 )
+_ANY_EXPIRED = "SELECT 1 FROM away_permits WHERE COALESCE(ended_at, expires_at) <= ? LIMIT 1"
 _EXPIRE = "DELETE FROM away_permits WHERE COALESCE(ended_at, expires_at) <= ?"
 _FORGET_PROJECT = "DELETE FROM away_permits WHERE project_id = ?"
 _HAS_TABLE = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'away_permits'"
@@ -194,12 +196,20 @@ async def end_if_moved(db: aiosqlite.Connection, project_id: str, scope_token: s
 
 
 async def drop_expired(db: aiosqlite.Connection) -> None:
-    """啟動與看的時候順手刪掉太舊的；做不到只寫一行 log，不擋啟動、不擋讀取."""
+    """啟動與看的時候順手刪掉太舊的；做不到只寫一行 log，不擋啟動、不擋讀取.
+
+    先看有沒有，理由和 ``waiting_items_db.drop_expired`` 相同。
+    """
+    oldest = get_current_epoch_ms() - PERMIT_KEEP_MS
     try:
-        await db.execute(_EXPIRE, (get_current_epoch_ms() - PERMIT_KEEP_MS,))
+        await db.execute(SHORT_WAIT)
+        async with db.execute(_ANY_EXPIRED, (oldest,)) as cursor:
+            if await cursor.fetchone() is None:
+                return
+        await db.execute(_EXPIRE, (oldest,))
         await db.commit()
-    except aiosqlite.Error:
-        logger.warning("Old away permits were not removed", exc_info=True)
+    except aiosqlite.Error as exc:
+        logger.warning("Old away permits were not removed (%s)", exc)
 
 
 async def forget_project(db: aiosqlite.Connection, project_id: str) -> None:
