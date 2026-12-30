@@ -270,6 +270,15 @@ test("往上捲看舊訊息時，心跳和別的視窗寫進來：畫面不動�
     await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
     await expect(inChat(a, FAKE_TEXT_REPLY).last()).toBeInViewport();
 
+    // 在底部滾過頭，過了一會兒最後一則自己變高（像圖晚一點才載入）：不算他往上捲，照樣跟著
+    for (let i = 0; i < 3; i += 1) await a.mouse.wheel(0, 200);
+    await a.waitForTimeout(1_500);
+    await a.locator("[data-item-index]").last().evaluate((last) => { (last.firstElementChild as HTMLElement).style.paddingBottom = "300px"; });
+    await expect.poll(() => distanceToBottom(a)).toBeGreaterThan(100);
+    await a.waitForTimeout(500); // 讓清單把「不在底部」說完
+    await beat();
+    await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
+
     await a.mouse.wheel(0, -2_000);
     await expect.poll(() => distanceToBottom(a)).toBeGreaterThan(1_000);
     await sendMessage(a, "往上捲著的時候自己送出的");

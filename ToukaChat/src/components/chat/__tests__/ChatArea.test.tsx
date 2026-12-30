@@ -606,6 +606,23 @@ describe('多了訊息（心跳、社群、別的裝置寫的）', () => {
     expect(more()).toEqual([TO_LAST]);
   });
 
+  it('在底部捲過、點過，過了一會兒最後一則自己變高（圖晚一點才載入）：照舊跟著；剛捲就離開底部的才算往上捲', () => {
+    const { more } = open();
+    for (const [, touch] of GESTURES) {
+      touch();
+      act(() => { vi.advanceTimersByTime(1_500); });
+      atBottom(false);
+      expect(more()).toEqual([TO_LAST]);
+      atBottom(true);
+    }
+    fireEvent.pointerDown(area());
+    act(() => { vi.advanceTimersByTime(500); }); // 按住捲軸，半秒才開始拉
+    atBottom(false);
+    expect(more()).toEqual([]);
+    atBottom(false); // 清單又說一次不在底部：他還在上面
+    expect(more()).toEqual([]);
+  });
+
   it('打開時停在很長的最後一則開頭、人還沒動過：照舊跟著（切過來之後才讀到的新內容）', () => {
     const { more } = open();
     atBottom(false);
