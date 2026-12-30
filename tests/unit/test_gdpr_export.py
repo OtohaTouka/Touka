@@ -21,12 +21,15 @@ import pytest
 import pyzipper
 from fastapi.testclient import TestClient
 from src.main import app
+from src.models.environment import EnvironmentChange
 from src.models.identity import AgentIdentity
 from src.models.user import User
 from src.routers.auth import get_current_user
 from src.services import gdpr_export_service as gx
 from src.services.auth_service import AuthService
-from src.utils import project_folders_db
+from src.utils import environment_changes_db, project_folders_db
+from src.utils.async_db import get_async_db
+from src.utils.time_utils import get_current_epoch_ms as get_epoch_ms
 
 from tests.support.links import LINK_FOLLOWED, make_dir_link
 from tests.support.project_places import (
@@ -41,6 +44,7 @@ from tests.support.project_places import (
     break_one_read,
 )
 from tests.support.project_places import projects as projects
+from tests.support.session_db import empty_session_db as empty_session_db
 
 _PHRASE = "passphrase-123456"  # ≥12 字
 
@@ -627,6 +631,43 @@ async def test_export_includes_grants_made_from_my_words(zone_data_root, monkeyp
     finally:
         enc.unlink(missing_ok=True)
     assert asked == ["U9"]
+
+
+@pytest.mark.parametrize("readable", [True, False])
+async def test_export_includes_when_my_computer_settings_changed(
+    zone_data_root, monkeypatch, empty_session_db, readable
+):
+    """設定變動（ADR-0397）只有本人的，不含資料夾的指紋和要告訴哪些靈魂；上次的樣子列在不匯出的."""
+    user = User(id="U11", email="u11@touka.io", hashed_password="h", owned_agents=[])
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    changed = {
+        "kind": "folder", "subject": "a" * 64, "name": "Games", "before": "run", "value": "read",
+        "told": {"souls": ["Tidy"], "projects": []}, "by": "user", "since_ms": get_epoch_ms(),
+    }  # fmt: skip
+    rows = [EnvironmentChange(person=who, **changed) for who in ("U11", "somebody else")]
+    async with get_async_db() as db:
+        await environment_changes_db.save(db, {}, rows)
+        if not readable:
+            await db.execute("DROP TABLE environment_changes")
+        await db.commit()
+    enc = await gx.create_encrypted_export(user, _PHRASE)
+    try:
+        with pyzipper.AESZipFile(str(enc)) as zf:
+            zf.setpassword(_PHRASE.encode())
+            manifest = json.loads(zf.read("manifest.json"))
+            assert "setting_changes.json" in zf.read("README.txt").decode()
+            assert "setting_changes" in manifest["included"]
+            assert any(one.startswith("environment_seen") for one in manifest["excluded"])
+            assert manifest["counts"]["setting_changes"] == int(readable)
+            missing = {"reason": "setting_changes_unavailable"}
+            assert (missing in manifest["skipped"]) is not readable
+            assert ("setting_changes.json" in zf.namelist()) is readable
+            if readable:
+                (item,) = json.loads(zf.read("setting_changes.json"))
+                assert (item["name"], item["before"], item["value"]) == ("Games", "run", "read")
+                assert not {"subject", "told", "person", "seq"} & set(item)
+    finally:
+        enc.unlink(missing_ok=True)
 
 
 async def test_export_lists_an_unreadable_prelude_in_skipped(zone_data_root, monkeypatch):
