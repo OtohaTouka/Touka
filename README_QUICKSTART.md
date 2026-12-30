@@ -214,7 +214,7 @@ compose 多一個 named volume `touka-projects`，proxy 與執行器都掛在 `/
 
 ## 4. 升級與備份
 
-**更新前先看「更新之前請看」：從 0.1.7 來的看[這一份](docs/changelog/entries/2026-12-30-before-updating-from-017.md)，從 0.1.6 來的先看[這一份](docs/changelog/entries/2026-12-25-before-updating-from-016.md)、再看前一份；從 0.1.5 或更早來的也先看完這兩份，更新時 compose 檔一定要換（見下一段），新版起來後再補下面寫給 0.1.5 的幾項**：怎麼備份、改過 `.env` 的人要先看什麼、更新後要做哪些事。
+**更新前先看「更新之前請看」：從 0.1.7 來的看[這一份](docs/changelog/entries/2026-12-30-before-updating-from-017.md)，從 0.1.6 來的先看[這一份](docs/changelog/entries/2026-12-25-before-updating-from-016.md)、再看前一份；從 0.1.5 或更早來的也先看完這兩份，更新時 compose 檔一定要換（見下一段），也先看下面「用什麼網址開網頁」那一段，新版起來後再補其他寫給 0.1.5 的幾項**：怎麼備份、改過 `.env` 的人要先看什麼、更新後要做哪些事。
 
 升級前先備份 `data`、`.env`、`heartbeat-config` 與 `proxy-config` volume。從 ADR-0293 PR 2 之前的版本升級時，先建好 `data/mcp_servers/managed`（擁有者與 `data` 相同；沒用過演化的安裝沒有這個資料夾，`up` 會報 bind 來源不存在、執行器不會建立；從原始碼用 `ToukaProxy/docker-compose.yml` 在 Linux 上跑的，同樣先建好，擁有者 1001；這份 compose 的資料夾是 `${MEMORY_APP_DATA_DIR:-./data}`，相對於 `ToukaProxy/`）；技能名稱是 `soul`、`personal_drive`、`toukaproxy`、`toukamemory`、`toukaheartbeat`、`toukadispatch`、`heartbeat-config`（不分大小寫）的，執行器會以 `touka_root` 整個不服務（所有代理人指令與自建 MCP 都受影響），先在 MCP 設定頁移除引用它的伺服器，再改名或移走 `data/mcp_servers/managed/<那個名字>`；舊版留下的 `.touka-selftest-*`（sandbox state 的 `proxy/` 底下）與 `data/mcp_servers/.touka-executor-selftest-*` 可以手動刪除。之後在 `.env` 改 `TOUKA_VERSION`，**同時換成和映像同一個 commit 的 `docker-compose.ghcr.yml`**，依第 3 節分段重新 `up`（執行器最後）。只改版本號、沿用舊 compose 時，新映像找不到隔離暫存區與執行器、Fast Open 也沒關（原因 `sandbox_state_unconfigured` 或 `net_tcp_fastopen`）：卡片寫「未隔離」，Manual 與人核准後照常執行，Auto／YOLO 每條都要人核准，心跳裡的指令被拒（從原始碼跑、沒有 `--build` 時也一樣；那時聊天頁還是舊版，核准任何有隔離標示的卡〔「未隔離」或「隔離降級」〕都會回 422、不執行）。審批卡寫「暫存區權限不對」時照卡上的步驟處理；之後卡片如果寫 `net_mptcp`（Docker Desktop 更新核心後可能會變），照卡片在覆寫檔的兩個服務都加那一行（見第 1 節「網路設定」，GHCR 每段指令都要帶那個 `-f`）。升級後先重新整理聊天分頁，再請代理人跑 `id -u; echo $HOME`：看到 `1001` 和 `/app/executor_state/agents/…` 才算在執行器裡（卡上沒有標示不能當證據）。不要用 `down -v` 來「重裝」，那會刪掉設定與模型快取。回復時先 `docker rm -f touka-executor`（不要用 `--remove-orphans`），再把 `TOUKA_VERSION` 與 compose 檔一起換回舊版、還原備份；留下的 `touka-exec-ipc`、`touka-executor-state`、`touka-sandbox-state` volume 與 `touka-exec-net` 網路由你決定要不要刪（先用 `docker volume ls`、`docker network ls` 確認名稱）。從原始碼跑時升級是 `docker compose up -d --build`，回復同樣先 `docker rm -f touka-executor`。從 0.1.8 退回 0.1.7 的，兩版的 compose 設定一樣：不用先刪 `touka-executor`，也不用換 compose 檔，照[更新說明](docs/changelog/entries/2026-12-30-before-updating-from-017.md)最後那一段做。
 
@@ -229,12 +229,13 @@ GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像�
    想讓 Auto 直接封存與整理記憶（ADR-0350），把指令裡的 `mission_tools` 換成 `memory_tools`、`add_tasks='safe',edit_task='safe',remove_task='safe'` 換成 `forget='safe',manage_dups='safe'`，再執行一次。
 2. `permissions.json`：讓子代理在專用空間的專案跑指令、看 git。到設定頁的「角色權限矩陣」幫 `Subagent` 勾 `execute_command`、`get_command_result`、`stop_command`、`git` 再存檔，馬上生效。沒勾時子代理照舊沒有這些工具。
 
-從 0.1.5 或更早升上來，還要看你是用什麼網址開網頁的（從原始碼跑的也一樣）。0.1.6 起，後端只信任 Touka 自己的網頁，沒設好會連不上或登入不了：
+從 0.1.5 或更早升上來，還要看你**用什麼網址開網頁**（從原始碼跑的也一樣）。0.1.6 起，後端只信任 Touka 自己的網頁，沒設好會連不上或登入不了：
 
-- 網頁不是開在 3001 的：`.env` 要有 `CHAT_PORT`。
-- 用網域開網頁，或網頁和後端放在同一個網址的（例如反向代理）：把每個開網頁用的網址（含 `www`）寫進 `.env` 的 `ALLOWED_ORIGINS`，寫法見 `.env.example`。
+- 直接開 `http://localhost:3001`（或這台電腦的 IP 加 `:3001`）的：不用改。
+- 直接開、但不是開在 3001 的（前面沒有網頁代理或轉埠）：在 `.env` 的 `CHAT_PORT` 寫那個埠。以前是自己改 compose 檔的埠的，換了新的 compose 檔會變回 3001，也要靠這一行。
+- 用網域開，或前面有網頁代理、轉埠的（包括網頁和後端放在同一個網址的）：不要動 `CHAT_PORT`，把每個開網頁用的網址寫進 `ALLOWED_ORIGINS`，用逗號隔開。要從 `https://` 或 `http://` 寫起，少了就不算；含 `www` 的另外寫一個；埠不是 80、443 的也要寫。例如 `ALLOWED_ORIGINS=https://chat.example.com,https://www.example.com`。
 
-可以在更新前先寫好；更新後才改的，要重新 `up`，只重新啟動讀不到。
+請在更新前先寫好；更新後才改的，重新 `up` 才會生效。
 
 從 0.1.6 升級（更早的版本做完上面幾項後也一樣），要讓子代理讀網頁，到「角色權限矩陣」幫 `Subagent` 勾 `web_fetch` 再存檔。靈魂自己不用設定：勾了 `research` 的就能讀。`auth_policies.json` 這次不用改。「深入研究協調員」技能的說明也不會更新（新版多一句「關鍵來源讀原文」），舊的照樣能用。
 
