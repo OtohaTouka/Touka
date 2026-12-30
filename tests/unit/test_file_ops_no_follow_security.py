@@ -551,7 +551,7 @@ async def test_find_and_grep_stop_walking_at_the_limit(layout, monkeypatch, walk
     hit = root / "hit.txt"
     hit.write_text("needle\n", encoding="utf-8")
 
-    def endless(_root: Path, _skipped: frozenset[str]):
+    def endless(_root: Path, _skipped: frozenset[str], _report: object):
         for _ in range(51):
             yield "hit.txt", hit.stat().st_size
         pytest.fail("walked past the limit")

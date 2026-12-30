@@ -4055,6 +4055,20 @@ T3_ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "讓 gitdir 路上的資料夾以身分是區，證明找 gitdir 時讀 commondir 前就拒絕（ADR-0341 PR 1b）",
     ),
+    "tests.unit.test_project_space_parent_security:"
+    "test_a_drive_written_the_long_way": (
+        2,
+        "模擬另一個系統的路徑拆法與檔名規則：CI 只跑 Linux，也要看得到 Windows 那一段（ADR-0332）",
+    ),
+    "tests.unit.test_project_space_parent_security:"
+    "test_names_windows_treats_as_the_same": (
+        1,
+        "模擬另一個系統的檔名規則：CI 只跑 Linux，也要看得到 Windows 那一段（ADR-0332）",
+    ),
+    "tests.unit.test_project_space_parent_security:"
+    "test_the_file_list_of_the_space_under_another_mount": (1, _ALIAS),
+    "tests.unit.test_project_space_parent_security:"
+    "test_the_same_folder_under_another_mount": (1, _ALIAS),
     "tests.unit.test_resource_manager_zone:events": (2, _OBSERVE),
     "tests.unit.test_zone_paths:_same_identity": (1, _ALIAS),
     "tests.unit.test_zone_paths:events": (2, _OBSERVE),

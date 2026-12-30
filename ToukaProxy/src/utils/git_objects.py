@@ -39,6 +39,7 @@ GIT_TOO_DEEP = "git_too_deep"
 GIT_MISSING = "git_missing"
 GIT_LINK = "git_link"
 GIT_ZONE = "git_zone"  # 專案根包含代理人資料夾（RM 拒絕；ADR-0341 PR 1b）
+GIT_OTHER_PROJECTS = "git_other_projects"  # 在專用空間裡、不是這個專案的（ADR-0332）
 GIT_TIMEOUT = "git_timeout"  # 呼叫端給的時限到了（不繼承 OSError，不會被當成壞資料）
 
 MAX_OBJECT_BYTES = 32 * 1024 * 1024  # 一個物件（含 delta 的中間結果）

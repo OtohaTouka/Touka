@@ -14,7 +14,7 @@
 - **不顯示內容**：``.env`` 類、Touka 的密碼檔名、私鑰與帳密檔名（``git_command``），以及
   ``st_nlink > 1`` 的檔（hardlink 能把上面這些換個名字）。
 - 和 git 不同的地方（``approximate``）：不讀全域 excludesFile、config 的 include、換行轉換與
-  ``.gitattributes``、子模組的工作區、連結的內容。不偵測改名。
+  ``.gitattributes``、子模組的工作區、連結的內容、別的專案的資料夾（ADR-0332）。不偵測改名。
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import bisect
 import contextlib
 import functools
 import heapq
+import itertools
 import stat
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -45,6 +46,7 @@ from src.utils.git_objects import (
     GIT_INVALID,
     GIT_LINK,
     GIT_MISSING,
+    GIT_OTHER_PROJECTS,
     GIT_TIMEOUT,
     GIT_TOO_DEEP,
     GIT_TOO_LARGE,
@@ -112,6 +114,7 @@ AGAINST_WORKTREE, AGAINST_INDEX = "worktree", "index"
 _STATES = {
     git_index.NO_GIT: NO_GIT, git_refs.GITDIR_OUTSIDE: OUTSIDE, GIT_TOO_LARGE: TOO_LARGE,
     GIT_TOO_DEEP: TOO_LARGE, GIT_TIMEOUT: TIMEOUT, git_index.INDEX_TOO_LARGE: TOO_LARGE,
+    GIT_OTHER_PROJECTS: OUTSIDE,
 }  # fmt: skip
 _CONFLICTS = {
     frozenset({1, 2, 3}): "UU", frozenset({2, 3}): "AA", frozenset({1, 2}): "UD",
@@ -555,7 +558,7 @@ class _Walker:
             if name == ".gitignore" and kind == "file" and self.scan.listed:
                 self._rules(parts[:-1], parts)
             self.found.append((parts, info))
-        self.scan.approximate |= kind == "other"  # FIFO、裝置：不讀也不列
+        self.scan.approximate |= kind == "other"  # FIFO、裝置、專用空間（ADR-0332）：不讀也不列
 
     def _nested(self, parts: tuple[str, ...], info: os.stat_result | None) -> None:
         """``.git`` 一類的名稱：上一層沒有 tracked 檔就是另一個 repo（假的記號也算，裡面不看）."""
@@ -663,7 +666,21 @@ def _states(repo: _Repo, entries: tuple[IndexEntry, ...], scan: _Scan) -> list[F
             xy = _CONFLICTS[frozenset(found)]
             out.append(FileState(name.decode("utf-8", "replace"), xy[0], xy[1]))
     out += [FileState(p.decode("utf-8", "replace"), "D", ".") for p in head if p not in stages]
-    return out + [FileState(path, "?", "?") for path in scan.untracked]
+    closed = functools.cache(functools.partial(_in_space, repo))
+    shown = [f for f in out if not closed(f.path.rpartition("/")[0])]
+    repo.approximate |= len(shown) < len(out)
+    return shown + [FileState(path, "?", "?") for path in scan.untracked]
+
+
+def _in_space(repo: _Repo, folder: str) -> bool:
+    """Git 記得的這個資料夾是別的專案的（ADR-0332）；查不了的（例如名稱太長）當成不是."""
+    repo.budget.check()
+    try:
+        parts = tuple(itertools.takewhile(is_safe_part, folder.split("/")))
+        rm.project_lstat(repo.root, parts)
+    except (GitReadError, OSError) as exc:
+        return getattr(exc, "reason", None) == GIT_OTHER_PROJECTS
+    return False
 
 
 def _counts(files: list[FileState]) -> dict[str, int]:
@@ -822,13 +839,14 @@ def _new_side(
 
 def _diff(repo: _Repo, request: tuple[str, ...], base: str, against: str, extra: tuple) -> FileDiff:
     expect, max_lines = extra
-    try:  # 路上是連結：只有工作區那邊讀不到（和 _new_side 一樣）
-        where = rm.project_lstat(repo.root, request) if against == AGAINST_WORKTREE else None
+    try:  # 看 index 也先問：別的專案的不給（ADR-0332）
+        where = rm.project_lstat(repo.root, request)
     except GitReadError as exc:
         if exc.reason != GIT_LINK:
             raise
-        where = None
-    if _git_part(repo, request) or (where is not None and stat.S_ISDIR(where.st_mode)):
+        where = None  # 路上是連結：只有工作區那邊讀不到（和 _new_side 一樣）
+    folder = where is not None and stat.S_ISDIR(where.st_mode)
+    if _git_part(repo, request) or (folder and against == AGAINST_WORKTREE):
         raise GitStateError(BAD_REQUEST, "path")  # gitdir 裡的檔、資料夾都不給 diff
     old_id = _old_side(repo, request, base)
     new, info, readable = _new_side(repo, request, against)

@@ -29,6 +29,7 @@ from src.services.tool_errors import (
     build_tool_error,
 )
 from src.utils.git_diff import MAX_DIFF_LINES, NO_NEWLINE
+from src.utils.git_objects import GIT_OTHER_PROJECTS
 from src.utils.hidden_text import escape_hidden
 from src.utils.one_at_a_time import KeyBusyError, OneAtATime
 from src.utils.presence import PARENT_IDENTITY
@@ -104,7 +105,7 @@ async def _status(root: str, _args: dict[str, Any]) -> list[str]:
         at = f" at {_commit_line(found.head)}" if found.head else " (no commits yet)"
         lines = [f"On branch {_name(found.branch)}{at}"]
     if found.approximate:
-        lines.append("Note: this repo has settings Touka does not apply; git may show differently.")
+        lines.append("Note: some settings or other projects' folders are not read; git may differ.")
     counts = found.counts
     lines.append(
         f"Staged {counts.get('staged', 0)}, unstaged {counts.get('unstaged', 0)}, untracked "
@@ -228,6 +229,8 @@ def _state_error(exc: git_read.GitStateError) -> str:
         git_read.NO_GIT: (RESOURCE_NOT_FOUND, "This project has no git repository."),
         git_read.TIMEOUT: (TIMEOUT_EXCEEDED, "Reading git took too long."),
     }.get(exc.state, (PERMISSION_DENIED, "Touka cannot read this repository."))
+    if exc.reason == GIT_OTHER_PROJECTS:
+        message = "That is in the project space, where other projects keep their own folders."
     return build_tool_error(error_class, message, state=exc.state, reason=exc.reason)
 
 

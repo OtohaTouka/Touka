@@ -28,6 +28,7 @@ from weakref import WeakValueDictionary
 from memory_server.tools.file_journal import FileChange, as_journal, digest
 from memory_server.tools.file_op_args import (
     NOT_FOUND,
+    PERMISSION_DENIED,
     FileOpRefusedError,
     as_flag,
     refuse,
@@ -45,7 +46,9 @@ from memory_server.utils.drive_bound import same_drive
 from memory_server.utils.no_follow import (
     LINK_REFUSED_MESSAGE,
     LIST_HIDDEN,
+    PROJECTS_CLOSED,
     LinkRefusedError,
+    WalkReport,
     ensure_no_links,
     iter_regular_files,
     lstat_no_follow,
@@ -54,7 +57,12 @@ from memory_server.utils.no_follow import (
     tree_lines,
     write_text_no_follow,
 )
-from memory_server.utils.zone_paths import ZonePath, ZoneSegmentError
+from memory_server.utils.zone_paths import (
+    ZonePath,
+    ZoneSegmentError,
+    current_roots,
+    space_closed_to,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
@@ -199,10 +207,22 @@ def drive_target(path: str, root: ZonePath, resource_proxy: Any) -> ZonePath:
 def _place(
     path: str, root_bound: str | ZonePath, root_is_real: bool, resource_proxy: Any
 ) -> Path | ZonePath:
-    """檔案動詞的目標：個人空間見 ``drive_target``，其他照 ``_enforce_root_bound``."""
+    """檔案動詞的目標：個人空間見 ``drive_target``，其他照 ``_enforce_root_bound``.
+
+    根包住專用空間（例如整個工作區）時，裡面別的專案碰不到（ADR-0332）。
+    """
     if isinstance(root_bound, ZonePath):
         return drive_target(path, root_bound, resource_proxy)
-    return _enforce_root_bound(path, root_bound, root_is_real)
+    target = _enforce_root_bound(path, root_bound, root_is_real)
+    if space_closed_to(target, root_bound, current_roots()):
+        refuse(
+            "That is in the project space, where other projects keep their own folders. "
+            "This project cannot read or change anything there.",
+            PERMISSION_DENIED,
+            "Do not retry with other paths. Ask the user to register that folder as a project "
+            "of its own and work on it there.",
+        )
+    return target
 
 
 def _queue(target: Path | ZonePath) -> asyncio.Lock:
@@ -285,7 +305,7 @@ def _write(
 
 
 def _regular_files(
-    root: Path | ZonePath, skipped: frozenset[str], resource_proxy: Any
+    root: Path | ZonePath, skipped: frozenset[str], resource_proxy: Any, report: WalkReport
 ) -> Iterator[tuple[str, int]]:
     """``root`` 底下一般檔案的（相對 POSIX 路徑, 位元組數）；直接 I/O 時邊走邊給.
 
@@ -300,7 +320,7 @@ def _regular_files(
         files = ((rel, size) for rel, size, _mtime in rows)
     else:
         ensure_no_links(root)
-        files = iter_regular_files(root, skipped)
+        files = iter_regular_files(root, skipped, report)
     for rel, size in files:
         if not skipped.intersection(PurePosixPath(rel).parts):
             yield rel, size
@@ -728,6 +748,7 @@ class _SearchArea:
         self.root = self.start = _place("", root_bound, root_is_real, resource_proxy)
         self.skipped = skipped
         self.proxy = resource_proxy
+        self.report = WalkReport()
         self.prefix: tuple[str, ...] = ()
         start = str(path or "")
         if start:
@@ -775,8 +796,13 @@ class _SearchArea:
         if self.is_file:
             yield "/".join(self.prefix), self._file_size()
             return
-        for rel, size in _regular_files(self.start, self.skipped, self.proxy):
+        for rel, size in _regular_files(self.start, self.skipped, self.proxy, self.report):
             yield "/".join((*self.prefix, rel)), size
+
+    def noted(self, result: str) -> str:
+        """走訪時略過了專用空間就在結果後面說（ADR-0332）."""
+        left_out = ["/".join((*self.prefix, rel)) for rel in self.report.projects]
+        return "\n".join([result, *(f"({rel}/ [{PROJECTS_CLOSED}])" for rel in left_out)])
 
     def read(self, rel: str, size: int) -> bytes:
         """讀一個檔的開頭；走訪之後才換成連結的讀不到."""
@@ -813,7 +839,7 @@ async def core_find(
     """
     window = Window.of(limit, offset)
     area = _SearchArea(root_bound, path, _FIND_SKIPPED | exclude, resource_proxy, root_is_real)
-    return await _search(lambda stop: run_find(pattern, window, area.files(), stop))
+    return area.noted(await _search(lambda stop: run_find(pattern, window, area.files(), stop)))
 
 
 @_explained("executing grep")
@@ -832,4 +858,5 @@ async def core_grep(
     ``context``、``limit``、``offset``（``file_search.Grep``），其他鍵不看。
     """
     area = _SearchArea(root_bound, path, _GREP_SKIPPED | exclude, resource_proxy, root_is_real)
-    return await _search(lambda stop: Grep.of(query, options).run(area.files(), area.read, stop))
+    found = await _search(lambda stop: Grep.of(query, options).run(area.files(), area.read, stop))
+    return area.noted(found)

@@ -821,7 +821,8 @@ class WalkReport:
     ``errors``：（相對 POSIX 路徑, errno）——讀不到、太深（``WALK_TOO_DEEP``）、
     走訪途中被換掉（``WALK_CHANGED``）、換了檔案系統（``EXDEV``）；
     ``pruned``：``walk_pruned`` 剪掉的區根（錨點, 段落；整個錨點時段落是空的）；
-    ``truncated``：有資料夾讀到 ``max_names`` 個名稱（可能沒讀完）。
+    ``truncated``：有資料夾讀到 ``max_names`` 個名稱（可能沒讀完）；
+    ``projects``：專用空間的相對 POSIX 路徑（``walk_pruned`` 只列名稱、不進入；ADR-0332）。
     """
 
     links: int = 0
@@ -829,6 +830,7 @@ class WalkReport:
     errors: list[tuple[str, int]] = field(default_factory=list)
     pruned: list[tuple[Anchor, tuple[str, ...]]] = field(default_factory=list)
     truncated: bool = False
+    projects: list[str] = field(default_factory=list)
 
 
 class WalkEntry(NamedTuple):
@@ -931,8 +933,9 @@ def _walk_dir[H](
         child_parts = (*parts, name)
         if settings.skip_dir is not None and settings.skip_dir(child_parts):
             continue
-        if settings.list_depth is not None and len(child_parts) >= settings.list_depth:
-            yield WalkEntry(child_parts, "dir", info), None  # 列出、不進入
+        kind = _listed_only(shown / name, child_parts, info, settings)
+        if kind is not None:
+            yield WalkEntry(child_parts, kind, info), None  # 列出、不進入
             continue
         opened = _open_child(ops, holder, shown / name, child_parts, info, state, settings)
         if opened is None:
@@ -943,6 +946,17 @@ def _walk_dir[H](
             yield from _walk_dir(ops, child, shown / name, child_parts, child_state, settings)
         finally:
             ops.close(child)
+
+
+def _listed_only(
+    shown: Path, parts: tuple[str, ...], info: os.stat_result, settings: _WalkSettings
+) -> str | None:
+    """只列出、不進入：專用空間（ADR-0332）是 ``other``，最深一層是 ``dir``；要進去是 None。"""
+    if settings.markers is not None and settings.markers.space.is_at(str(shown), info):
+        settings.report.projects.append("/".join(parts))
+        return "other"
+    deepest = settings.list_depth is not None and len(parts) >= settings.list_depth
+    return "dir" if deepest else None
 
 
 def _open_child[H](
@@ -1107,6 +1121,9 @@ LIST_CUT_NOTE = (
 )
 
 
+PROJECTS_CLOSED = "other projects' own folders are kept here: not shown, not searched"
+
+
 def render_tree(
     entries: list[WalkEntry], report: WalkReport, hidden: frozenset[str], max_depth: int
 ) -> list[str]:
@@ -1140,6 +1157,8 @@ def render_tree(
                 lines.append(f"{prefix}{connector}{name}/")
                 inner = prefix + ("    " if last else "│   ")
                 lines.extend(build((*parts, name), depth + 1, inner))
+            elif "/".join((*parts, name)) in report.projects:
+                lines.append(f"{prefix}{connector}{name}/ [{PROJECTS_CLOSED}]")
             else:
                 lines.append(f"{prefix}{connector}{name}")
         if not items:
@@ -1282,7 +1301,7 @@ def rglob_match(rel: str, pattern: str) -> bool:
 
 
 def iter_regular_files(
-    root: Path, exclude_names: frozenset[str] = frozenset()
+    root: Path, exclude_names: frozenset[str] = frozenset(), report: WalkReport | None = None
 ) -> Iterator[tuple[str, int]]:
     """遞迴列出 ``root`` 底下的一般檔案（相對 POSIX 路徑, 位元組數），同層依名稱排序。
 
@@ -1290,7 +1309,8 @@ def iter_regular_files(
     代理人資料夾剪掉；``exclude_names`` 依資料夾名稱在任何深度剪除。根或上層是連結照樣拒絕。
     """
     walk = walk_pruned(
-        root, current_roots(), WalkReport(), skip_dir=lambda parts: parts[-1] in exclude_names
+        root, current_roots(), report or WalkReport(),
+        skip_dir=lambda parts: parts[-1] in exclude_names,
     )
     try:
         for entry in walk:

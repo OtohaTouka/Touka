@@ -840,6 +840,7 @@ Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見
 | 項目 | SSOT |
 |---|---|
 | 專用空間的位置（錨點） | `ToukaProxy/src/config.py` 的 `TOUKA_PROJECTS_DIR`（compose 設）→ `services/isolation/profiles.configured_projects_root()` → `SandboxLayout.projects_root`；資料夾名 `services/isolation/executor_session.PROJECT_ROOT_NAME`。不跟著工作區設定 |
+| 上層的專案碰不碰得到裡面（2026-12-30） | ToukaMemory `utils/zone_paths.space_closed_to`、`ProjectSpace`；位置經 `resource_manager._zone_roots` 帶進 `ZoneRoots.space_root`。問的地方：`core_file_ops._place`、`no_follow._walk_dir`、`ResourceManager._git_root`／`_zone_checked`／`read_project_rules_file`／`tree_entries`（起點） |
 | 結構層（在不在、被拒的原因） | `services/isolation/project_space.structural_scope`（純函式；原因常數在同檔）、`is_project_folder` |
 | 執行層（執行器、READY 的專案根、掃描、在場） | `services/isolation/status.IsolationMonitor.level_for(..., attended)` 的 `_dedicated_level`、`_dedicated_executor_issue` |
 | 被拒時的政策與給模型的訊息 | `models/safety.PROJECT_SPACE_DENY_PREFIX`、`_refused_project`；`services/isolation/policy.denial_text` |

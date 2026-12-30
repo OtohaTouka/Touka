@@ -3408,6 +3408,7 @@
       "refresh_project_data": "重新整理專案資料",
       "file_tree_heading": "專案檔案樹 (預覽 4 層)",
       "empty_or_loading_directory": "空目錄或讀取中",
+      "other_projects": "裡面是其他專案的資料夾，這裡不列",
       "participating_agents": "參與代理人",
       "no_info": "無資訊",
       "related_sessions": "相關對話",
@@ -3949,7 +3950,7 @@
       "unstaged": "已修改",
       "untracked": "新檔"
     },
-    "approximate": "這個 repo 有 Touka 不讀的設定（換行轉換、include 等），狀態可能和 git 算的不同",
+    "approximate": "這個 repo 有 Touka 不讀的設定或資料夾（換行轉換、include、其他專案的資料夾等），狀態可能和 git 算的不同",
     "untracked_not_listed": "忽略規則太多，新檔不列",
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",
