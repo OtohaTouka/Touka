@@ -103,7 +103,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
   - 只比原本的字：系統加的說明、欄位名不比；`memory_tools` 自己的結果、思考、`replacedContent`（改過的回覆留下的原文）不找。沒送達的插話標「他說了、但當時沒有送到你的話」，收回的不列。
   - 金鑰：比到之後先遮、遮過還有那串字才算，所以拿被遮掉的來查，和沒有這串字一樣；不要改成「有對到但不給看」。
   - 權限：對話經 `searchable`；完整紀錄先比到、再找它屬於的那一則，找不到就不算（ADR-0382 決定 16）。`source="ui"` 時，已經搬進舊對話庫、文字裡也有那串字的一則，步驟不列；不帶 `source` 就找得到。
-  - 不擋存檔：完整紀錄一批一個查詢（`turn_records_db.newest_records`），看完就放開。資料庫有人在讀就寫不進去，別人等超過 5 秒會存失敗，不要改成一個查詢從頭開到尾，一批（`_BATCH`）也不要超過 200。一批不看大小：很多筆都是好幾 MB 時要看兩三秒，存檔也等那麼久。
+  - 不擋存檔：完整紀錄一批一個查詢（`turn_records_db.newest_records`），看完就放開。資料庫有人在讀就寫不進去，別人只能等（最多 30 秒，`async_db.DATABASE_WAIT_SECONDS`；超過就存失敗），不要改成一個查詢從頭開到尾，一批（`_BATCH`）也不要超過 200。一批不看大小：很多筆都是好幾 MB 時要看兩三秒，存檔也等那麼久。
   - 時限：完整紀錄 `conversation_beside.SEARCH_MS`＝5,000 毫秒（含回頭打開對話），舊對話庫的附註 `ARCHIVE_MS`＝3,000 毫秒。沒有時間的列不看時限。到了就停，已經找到的照列，寫「只找到某天以後的」與怎麼加 `date_end`；`find` 回（找到的, 找到哪裡）：0 是找完了，時間是只找到那以後的，None 是有地方沒找成，寫「這次沒有全部找成，不代表沒有」。一段對話打不開只略過那一段；舊對話庫或完整紀錄整個讀不到時一則都不列；文字的結果都照給。
   - 文字與旁邊都是 0 則時拆開找（`legacy_vault._taken_apart`、`_closest`）：英文數字一串一個、其他兩字一組，最多 `MAX_WORDS`＝40 個、拆了還是原本那串字的不找，列對到最多的 `MOST_CLOSE`＝5 則，寫明不是整句。
 - **讀取與錯誤**：Memory 只經資源協定委派啟動時綁好的 SessionService；缺庫在連線前判定，成功回空頁。UI 用普通連線、SELECT 與普通讀取交易，搜尋不初始化／migration，legacy 沿 mode=ro；這是正常 runtime，沒有物理零寫入承諾。不合格 UI 身分、歸屬／家矛盾或無痕回 `permission_denied`；未綁 reader、缺表／marker 欄、壞 DB／JSON／目前鏈或讀取失敗回固定 `internal_error`，不帶原始例外或路徑；任一來源失敗不回部分結果。
@@ -166,7 +166,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
   - `already_archived`：資訊性的成功「Memory … was already archived; nothing changed.」，不改 `updated_at`、不記事件、不動索引（forget 冪等）。
   - `not_found`：「❌ Fact ID '…' not found.」（同身分沒有這筆；別人的也一樣）。
   - 資料庫寫入失敗丟 `FactWriteError`（SQLite 原文只進日誌），閘道回 `internal_error`，不再說成查無。
-- **已知限制**：安全標記只有英文樣式、不回填舊記憶；記憶承諾閘只認這一輪存成功的 `memory_tools.save`（見 ADR-0263、ADR-0281 T3）。
+- **已知限制**：安全標記只有英文樣式、不回填舊記憶；記憶承諾閘只認這一輪存成功的 `memory_tools.save`，或換掉舊記憶的 `manage_dups`；是照字面規則判斷的（見 ADR-0281 T3 第 6 點）。
 
 ## 查重門檻與查詢下限依模型家族（記憶系統第二批段 C，ADR-0265）
 

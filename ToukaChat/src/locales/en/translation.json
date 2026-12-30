@@ -2239,7 +2239,7 @@
       "safety_filtered": "The provider's safety filter blocked the response.",
       "tool_hallucination": "Tool hallucination warning: wrote out the tool {{tools}} without calling it.",
       "record_imitation": "Tool hallucination warning: wrote the system's tool record format; those are not tools used this turn.",
-      "memory_hallucination": "Memory hallucination warning: promised to remember, but no memory was saved this turn.",
+      "memory_hallucination": "The reply says it will remember, but no new memory was saved this turn.",
       "honesty_warning": "Honesty alert: mentioned past or file content without actually checking.",
       "review_grant_created": "The reviewer noted something you no longer need to be asked about: {{scope}}",
       "review_grant_revoked": "The reviewer withdrew a permission: {{scope}}",

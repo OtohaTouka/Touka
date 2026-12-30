@@ -37,6 +37,7 @@ from src.services.dispatchers import factory
 from src.services.identity_router import get_verified_identity
 from src.services.models.routes import CustomRouteDisposition
 from src.services.stream_buffer_service import PendingRequest, StreamBufferService
+from src.utils import async_db
 from src.utils.async_db import SessionSnapshot, get_async_db, init_db_async, session_service
 from src.utils.away_permit import AWAY_PERMIT, AwayTurn
 from src.utils.history_manager import TreeMessageManager
@@ -755,6 +756,23 @@ async def test_a_request_stopped_before_its_stream_never_reaches_the_model(
     assert raised.value.code == ErrorCode.PROMPT_STOPPED
     admit.assert_not_called()
     calls.assert_not_called()
+    assert fresh_buffer.get_state("ui") is None
+
+
+@pytest.mark.asyncio
+async def test_a_turn_the_database_cannot_start_says_why_in_the_log(
+    sandbox_db, fresh_buffer, monkeypatch, caplog
+):
+    """畫面只收到「不明」；為什麼開不了，要從紀錄查得到."""
+    await _ui_seed("ui")
+    request = await _ui_request("ui")
+    broken = AsyncMock(side_effect=OSError("database is locked"))
+    monkeypatch.setattr(async_db.sent_messages_db, "record_turn", broken)
+    response = await _ui_dispatch(request)
+    assert response.status_code == 503
+    assert json.loads(response.body)["persistence"]["status"] == "unknown"
+    assert "A turn could not be started" in caplog.text
+    assert "database is locked" in caplog.text
     assert fresh_buffer.get_state("ui") is None
 
 

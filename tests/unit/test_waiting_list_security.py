@@ -889,14 +889,34 @@ async def test_a_conversation_that_does_not_exist_is_not_found():
 
 
 async def test_a_busy_database_still_shows_the_list(caplog):
-    """讀得到就給：順手刪過期的那一步拿不到鎖只寫一行 log."""
+    """讀得到就給；沒有過期的就不去搶鎖，別人在存很大的對話時不必等，也沒有警告."""
     ctx = {"resumable_stream": True, **_away()}
     await waiting_list.note(ctx, tool="bash", args={"command": "mine"}, code="human_only")
     async with _database_held():
         response = await _get(HUMAN)
     assert response.status_code == 200, response.text
     assert [item["preview"] for item in response.json()["items"]] == ["mine"]
-    assert "Expired entries" in caplog.text
+    assert "Expired entries" not in caplog.text
+
+
+async def test_expired_entries_of_a_busy_database_wait_for_the_next_look(caplog):
+    """有過期的、拿不到鎖：清單照樣不顯示它，log 只有一行；下一次看的時候刪掉."""
+    ctx = {"resumable_stream": True, **_away()}
+    for command in ("old", "mine"):
+        await waiting_list.note(ctx, tool="bash", args={"command": command}, code="human_only")
+    async with async_db.get_async_db() as db:
+        await db.execute("UPDATE waiting_items SET created_at = 1 WHERE preview = 'old'")
+        await db.commit()
+    async with _database_held():
+        started = time.monotonic()
+        response = await _get(HUMAN)
+        assert time.monotonic() - started < 3.5  # SQLite 預設等 5 秒
+    assert [item["preview"] for item in response.json()["items"]] == ["mine"]
+    (said,) = [one for one in caplog.records if "Expired entries" in one.getMessage()]
+    assert "locked" in said.getMessage() and said.exc_info is None
+    assert len(await _rows()) == 2
+    await _get(HUMAN)
+    assert [row["preview"] for row in await _rows()] == ["mine"]
 
 
 _DROP = {

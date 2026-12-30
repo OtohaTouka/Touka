@@ -405,7 +405,10 @@ async def list_sessions(
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> list[dict[str, Any]]:
     """Retrieve chat sessions the caller may access, sorted by updatedAt desc."""
-    sessions = await session_service.get_all_sessions()
+    try:
+        sessions = await session_service.get_all_sessions()
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
     accessible = []
     for s in sessions:
         if _can_access_session(identity, s.get("agent_id"), s.get("owner_user_id")):

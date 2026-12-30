@@ -351,7 +351,6 @@
 - `DELETE /v1/models/{id}`（`ModelManager.delete_model`）刪自訂模型資料夾時不清擁有清單，會留下殘留。同一個 ID 再被建立（新建自訂模型、改名、建立靈魂）時會清掉，不會讓人拿到新的模型或靈魂，只是清單不乾淨（ADR-0254 2026-10-25 補記）。
 - `ToukaProxy/src/utils/custom_io.py` 的 `write_custom_file` 直接 `write_text`，不是原子置換（ADR-0078）：寫到一半失敗時 config.json 會被截斷，改名的回滾會把截斷的檔搬回舊 ID（ADR-0254 2026-10-25 補記）。
 - 新建自訂模型時存檔成功、認領擁有權卻丟例外：回 500，但模型資料夾留著、沒有主人（admin 看得到，非人類的 Owner 身分會當成公用模型）；`save_model` 先寫 system_prompt.md 再寫 config.json，既有模型 config 寫不進去時 prompt 已經改了。兩件都是原本就有（ADR-0254 2026-10-25 補記）。
-- 記憶承諾閘（`guard_service.MEMORY_SAVE_SIGNAL`）只認 `memory_tools.save`：模型說「記住了」卻只用了 supersede 時會誤報提醒（限定名由 tool_executor 產生，`manage_dups` 又包含 scan／resolve，不能直接算成 save）（ADR-0263）。
 - 動作型工具（memory／mission／edit_soul）的廣告 schema 依動作合併同名欄位，只留第一個動作的型別限制（`contracts.action_parameters` 的 setdefault）；hist-bak b 用不同欄位名 `page_size` 避開，共用機制另排（ADR-0274 已知限制）。
 - 刪除、重置、記憶清除期間仍擋不住人自己的前景聊天、SNS、群聊對這個靈魂的寫入（舊審查報告第 3 題乙案，要改工具層）；刪除靠清完家目錄後的再查擋下。叫停要等正在跑的那一輪模型呼叫回來，重置不等它：重置自檢之前寫進來的會顯示「重置後又有新寫入」，之後才寫的不在任何報告裡（ADR-0287）。
 - 還原中不能刪靈魂、刪除或改名自訂模型（2026-11-07，ADR-0304）；用編輯建立或轉換靈魂（`update_soul` 走步升）、建立或更新自訂模型（`POST /v1/ui/custom_models/{id}`，失敗回滾也會刪資料夾）、刪除一般模型（`DELETE /v1/models/{id}` 改 models.json）時還沒有還原檢查，是候選。
