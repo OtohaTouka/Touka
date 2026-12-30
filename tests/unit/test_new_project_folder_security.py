@@ -1,6 +1,7 @@
 """專案頁「建一個新資料夾」（ADR-0395）.
 
-- 只有人類、每次當下驗證；名稱、同名、登記、執行器都先看過才驗證，不行就什麼都沒發生。
+- 只有人類；靈魂寫檔也不會多出專案資料夾。
+- 每次當下驗證；名稱、同名、登記、執行器都先看過才驗證，不行就什麼都沒發生。
 - 已經有同名的東西（資料夾、檔案、好的或斷掉的連結，只差大小寫也算）一律請人換一個，原本的內容不動。
 - 建好之後任何一步失敗就收回空資料夾；裡面有東西、登記裡有它、或連登記都讀不到就留著，不遞迴刪。
 - 登記的寫法是工作區根的寫法，建與收回用這個行程裡真正的位置。
@@ -28,7 +29,7 @@ from src.models.identity import AgentIdentity
 from src.models.projects import NewFolderProject, NotCreated, ProjectModel
 from src.routers import project_creation as endpoint
 from src.routers import ui_sessions
-from src.services import project_creation, project_workspaces
+from src.services import project_creation, project_root_gate, project_workspaces
 from src.services import resource_manager as rm_module
 from src.services.autonomy import autonomy_service
 from src.services.isolation import profiles, project_binding
@@ -37,6 +38,7 @@ from src.services.isolation.home_wipe import HomeWipeError
 from src.services.isolation.status import EXECUTOR_UNREACHABLE
 from src.services.project_root_gate import check_project_root
 from src.services.resource_manager import resource_manager
+from src.tools import file_verbs
 from src.utils import async_db
 from src.utils.async_db import get_async_db, get_project_root_path, init_db_async
 from src.utils.touka_dirs import PROTECTED_LOCATION, SCAN_LIMIT
@@ -392,6 +394,30 @@ async def test_only_a_person_can_make_one(space, who):
         await project_creation.create(who, wanted)  # 之後別的入口也用它
     assert raised.value.detail["code"] == "AUTH_PERMISSION_DENIED"
     assert space.left() == [] and space.fresh.await_count == 0
+
+
+@pytest.mark.parametrize("who", [USER, ADMIN])
+async def test_a_soul_does_not_make_one_by_writing_a_file(space, monkeypatch, who):
+    """寫檔時缺的資料夾會一起建；專案登記在上層或就在專用空間裡，都不會多出專案資料夾（ADR-0332）."""
+    monkeypatch.setattr(profiles.settings, "TOUKA_PROJECTS_DIR", str(space.anchor))
+    monkeypatch.setattr(project_root_gate, "only_admins_own", lambda _identity: who is ADMIN)
+    await _register("above", str(space.workspace), who)
+    inside, _root = await _press("my-game", who)
+
+    async def write(project_id: str, path: str) -> None:
+        await file_verbs.verb_write(
+            scope="project", project_id=project_id, identity=SOUL, session_id="s1", _ctx={},
+            path=path, content="x",
+        )  # fmt: skip
+
+    await write("above", f"{PROJECT_ROOT_NAME}/by-soul/a.txt")
+    await write(inside, "../by-soul/a.txt")
+    await write(inside, str(space.anchor / "by-soul" / "a.txt"))
+    assert space.left() == ["my-game"]
+    await write("above", "notes/a.txt")
+    await write(inside, "notes/a.txt")
+    for root in (space.workspace, space.anchor / "my-game"):
+        assert (root / "notes" / "a.txt").read_bytes() == b"x"  # 自己的地方照舊會建
 
 
 async def test_an_executor_that_is_not_ready_is_said_first(space):
