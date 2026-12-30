@@ -32,6 +32,7 @@ from src.routers import ui_sessions
 from src.services import project_creation, project_root_gate, project_workspaces
 from src.services import resource_manager as rm_module
 from src.services.autonomy import autonomy_service
+from src.services.gdpr_export_service import EXPORT_EXCLUDED
 from src.services.isolation import profiles, project_binding
 from src.services.isolation.executor_session import PROJECT_ROOT_NAME
 from src.services.isolation.home_wipe import HomeWipeError
@@ -39,7 +40,7 @@ from src.services.isolation.status import EXECUTOR_UNREACHABLE
 from src.services.project_root_gate import check_project_root
 from src.services.resource_manager import resource_manager
 from src.tools import file_verbs
-from src.utils import async_db
+from src.utils import async_db, folder_owners_db
 from src.utils.async_db import get_async_db, get_project_root_path, init_db_async
 from src.utils.touka_dirs import PROTECTED_LOCATION, SCAN_LIMIT
 
@@ -264,48 +265,235 @@ async def test_a_name_still_registered_is_not_given_away(space, monkeypatch, old
     assert space.left() == [] and space.fresh.await_count == 0
 
 
-# --- 登記不見之後，資料夾還在 -------------------------------------------------------------
+# --- 登記不見之後，資料夾還在（ADR-0332 的「上一位主人」） ------------------------------------
+
+WAYS_TO_LEAVE = [
+    "deleted", "data cleared", "account deleted", "moved to another folder",
+    "on the computer, then deleted",
+]  # fmt: skip
+SOMEONE = (TAKEN, "left_by_someone_else")
 
 
-@pytest.mark.parametrize(
-    "gone",
-    [
-        "deleted", "data cleared", "account deleted", "moved to another folder",
-        "on the computer, then deleted",
-    ],
-)
-async def test_the_folder_left_behind_can_be_registered_by_somebody_else(space, monkeypatch, gone):
-    """四個確認、換資料夾的提醒與文件都這樣說（ADR-0395「限制」）：改了這條規則，那幾句話要一起改."""
-    project_id, root = await _press("my-game")
-    kept = space.anchor / "my-game" / "keep.txt"
-    kept.write_text("mine", encoding="utf-8")
-    if gone.startswith("on the computer"):
+async def _sql(statement: str, *values: object) -> list[tuple[Any, ...]]:
+    async with get_async_db() as db:
+        rows = await (await db.execute(statement, values)).fetchall()
+        await db.commit()
+    return [tuple(row) for row in rows]
+
+
+async def _turned_away(project_id: str, root: str, who: AgentIdentity) -> tuple[str, str | None]:
+    """登記被拒：什麼都沒寫、沒清，也沒說原本是誰的、專案叫什麼；回（錯誤碼, 原因）."""
+    before = await _rows()
+    with pytest.raises(ToukaException) as raised:
+        await _register(project_id, root, who)
+    assert await _rows() == before
+    detail = raised.value.detail
+    said = json.dumps(detail, ensure_ascii=False)
+    assert not any(word in said for word in (USER.agent_id, "My game", PROJECT_ROOT_NAME))
+    return detail["code"], detail.get("reason")
+
+
+async def _leave(space: _Space, monkeypatch: pytest.MonkeyPatch, project_id: str, how: str) -> None:
+    if how.startswith("on the computer"):
         await point_at_computer(monkeypatch, project_id, USER)
-        with pytest.raises(ToukaException) as raised:  # 還沒刪：原本的資料夾還算它的
-            await _register("theirs", root)
-        assert raised.value.detail["code"] == TAKEN
-    if gone in {"data cleared", "account deleted"}:
-        ended = gone == "account deleted"
+    if how in {"data cleared", "account deleted"}:
+        ended = how == "account deleted"
         assert await project_binding.clear_owned_projects(USER.agent_id, account_gone=ended) == 1
-    elif gone == "moved to another folder":
+    elif how == "moved to another folder":
         (space.anchor / "second").mkdir()
         await _register(project_id, str(space.anchor / "second"), USER)
     else:
         await ui_sessions.delete_project(project_id, USER)
-    await _register("theirs", root)
-    [row] = [one for one in await _rows() if one["root_path"] == root]
-    assert (row["id"], row["owner_user_id"]) == ("theirs", OTHER.agent_id)
-    assert kept.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize("registered", ["now", "before the update"])
+@pytest.mark.parametrize("how", WAYS_TO_LEAVE)
+async def test_the_folder_left_behind_is_not_given_to_somebody_else(
+    space, monkeypatch, how, registered
+):
+    """四個確認、換資料夾的提醒與文件都這樣說：改了這條規則，那幾句話要一起改."""
+    project_id, root = await _press("my-game")
+    kept = space.anchor / "my-game" / "keep.txt"
+    kept.write_text("mine", encoding="utf-8")
+    if registered != "now":
+        await _sql("DROP TABLE project_folder_owners")
+    await _leave(space, monkeypatch, project_id, how)
+    space.wiped.clear()
+    (space.anchor / "MY-GAME").mkdir(exist_ok=True)  # Linux 上是另一個資料夾，照樣算同一個
+    for spelled in (root, f"{root}/", str(space.anchor / "MY-GAME")):
+        assert await _turned_away("theirs", spelled, OTHER) == SOMEONE
+    same_name = AgentIdentity.for_role(USER.agent_id, "Owner", is_human=False, capabilities=[])
+    for not_a_person in (AS_SOUL, same_name):
+        assert await _turned_away("theirs", root, not_a_person) == SOMEONE
+    assert space.wiped == [] and kept.read_text(encoding="utf-8") == "mine"
+    if how == "account deleted":
+        assert await _turned_away("back", root, USER) == SOMEONE
+        assert USER.agent_id not in str(await _sql("SELECT * FROM project_folder_owners"))
+        await _register("back", root, ADMIN)
+    else:
+        await _register("back", root, USER)
+    assert space.wiped == ["my-game"]
+
+
+def test_the_data_export_says_the_record_is_not_in_it():
+    assert any(item.startswith("project_folder_owners ") for item in EXPORT_EXCLUDED)
+
+
+async def test_an_administrator_can_take_it_and_becomes_the_last_owner(space):
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    await _register("admins", root, ADMIN)
+    await ui_sessions.delete_project("admins", ADMIN)
+    for who in (USER, OTHER):
+        assert await _turned_away("again", root, who) == SOMEONE
+    await _register("admins", root, ADMIN)
+
+
+async def test_an_administrator_can_hand_it_to_somebody(space, monkeypatch):
+    """編輯那個人的專案，把資料夾改成這個：之後他就是上一位主人，改到電腦上再改回來也算他的."""
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    theirs, _root = await _press("other", OTHER)
+    assert await _turned_away(theirs, root, OTHER) == SOMEONE
+    await _register(theirs, f"{root}/", ADMIN)  # 寫法不一樣也是同一個：看最後一次
+    assert [row["owner_user_id"] for row in await _rows()] == [OTHER.agent_id]
+    await point_at_computer(monkeypatch, theirs, OTHER)
+    seen = (await ui_sessions.get_project_place(theirs, OTHER)).seen
+    back = ProjectModel(id=theirs, name="t", root_path=root, place={"seen": seen, "to": "touka"})
+    await ui_sessions.save_project(back, bare_request(), OTHER)
+    await ui_sessions.delete_project(theirs, OTHER)
+    assert await _turned_away("mine", root, USER) == SOMEONE
+    await _register("again", root, OTHER)
+
+
+async def test_a_folder_of_another_case_does_not_open_the_first_one(space):
+    """Linux 上只差大小寫的是兩個資料夾：管理員把其中一個給了別人，另一個還是原本那個人的."""
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    theirs, _root = await _press("other", OTHER)
+    twin = space.anchor / "MY-GAME"
+    twin.mkdir(exist_ok=True)
+    await _register(theirs, str(twin), ADMIN)
+    await ui_sessions.delete_project(theirs, OTHER)
+    assert await _turned_away("mine", root, OTHER) == SOMEONE
+    assert await _turned_away("back", str(twin), USER) == SOMEONE
+    await _register("again", str(twin), OTHER)
+    await ui_sessions.delete_project("again", OTHER)
+    await _register("back", root, USER)
+
+
+async def test_an_administrator_who_deletes_it_does_not_become_its_owner(space):
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, ADMIN)
+    assert await _turned_away("theirs", root, OTHER) == SOMEONE
+    await _register("back", root, USER)
+
+
+async def test_a_folder_made_anew_belongs_to_whoever_made_it(space):
+    """舊的資料夾已經從磁碟刪掉：裡面沒有東西要保護，同名的可以再建；之後算新的人的."""
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    (space.anchor / "my-game").rmdir()
+    made, _root = await _press("my-game", OTHER)
+    await ui_sessions.delete_project(made, OTHER)
+    assert await _turned_away("mine", root, USER) == SOMEONE
+    await _register("again", root, OTHER)
+
+
+async def test_a_project_nobody_owned_leaves_its_folder_to_administrators(space):
+    project_id, root = await _press("my-game")
+    await _sql("UPDATE projects SET owner_user_id = NULL")
+    await ui_sessions.delete_project(project_id, ADMIN)
+    assert await _turned_away("theirs", root, USER) == SOMEONE
+    await _register("admins", root, ADMIN)
+
+
+async def test_both_places_of_a_project_are_remembered(space, monkeypatch):
+    """更新前就改到電腦上、又在舊版填過路徑：兩個位置都還算它的，刪掉後兩個都不給別人."""
+    project_id, root = await _press("my-game")
+    await point_at_computer(monkeypatch, project_id, USER)
+    second = space.anchor / "second"
+    second.mkdir()
+    await _sql("UPDATE projects SET root_path = ?", str(second))
+    await _sql("DROP TABLE project_folder_owners")
+    await ui_sessions.delete_project(project_id, USER)
+    for left in (root, str(second)):
+        assert await _turned_away("theirs", left, OTHER) == SOMEONE
+
+
+async def test_a_folder_that_only_looks_the_same_does_not_count(space):
+    """工作區別處也叫 touka-projects 的：登記過、刪掉，都不會變成專用空間那個資料夾的主人."""
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    lookalike = space.workspace / "sub" / PROJECT_ROOT_NAME / "my-game"
+    lookalike.mkdir(parents=True)
+    await _register("fake", str(lookalike), OTHER)
+    assert await _turned_away("theirs", root, OTHER) == SOMEONE
+    await ui_sessions.delete_project("fake", OTHER)
+    assert await _turned_away("theirs", root, OTHER) == SOMEONE
+
+
+async def test_folders_elsewhere_stay_as_they_were(space):
+    """專用空間以外本來就不查重複，兩個人可以同時登記同一個：只擋刪掉之後沒有用，也不記."""
+    plain = space.workspace / "plain"
+    plain.mkdir()
+    await _register("a", str(plain), USER)
+    await ui_sessions.delete_project("a", USER)
+    await _register("b", str(plain), OTHER)
+    assert "plain" not in str(await _sql("SELECT * FROM project_folder_owners"))
+
+
+async def test_a_folder_left_before_the_update_is_not_known(space):
+    """更新前就刪掉專案的沒有記錄，擋不到；剛還原的舊備份沒有這張表也一樣."""
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    await _sql("DROP TABLE project_folder_owners")
+    await _register("theirs", root, OTHER)
+    assert [row["id"] for row in await _rows()] == ["theirs"]
+
+
+@pytest.mark.parametrize("how", ["deleted", "data cleared", "moved to another folder"])
+async def test_a_project_is_not_let_go_without_the_record(space, monkeypatch, how):
+    """記不下來就整個不做：不會變成刪掉了、又沒有人知道原本是誰的."""
+    project_id, _root = await _press("my-game")
+    before = await _rows()
+    monkeypatch.setattr(folder_owners_db, "note", AsyncMock(side_effect=OSError))
+    with pytest.raises((ToukaException, OSError)):
+        await _leave(space, monkeypatch, project_id, how)
+    assert await _rows() == before
+
+
+async def test_a_registration_that_fails_does_not_change_the_last_owner(space, monkeypatch):
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    with monkeypatch.context() as patch:
+        patch.setattr(project_workspaces, "revoke_project", AsyncMock(side_effect=OSError))
+        with pytest.raises(ToukaException):
+            await _register("admins", root, ADMIN)
+    await _register("back", root, USER)
+
+
+async def test_when_the_last_owner_cannot_be_read_nobody_gets_it(space, monkeypatch):
+    project_id, root = await _press("my-game")
+    await ui_sessions.delete_project(project_id, USER)
+    monkeypatch.setattr(folder_owners_db, "all_rows", AsyncMock(side_effect=OSError))
+    with pytest.raises(OSError):
+        await _register("theirs", root, OTHER)
+    assert await _rows() == []
 
 
 @pytest.mark.parametrize(
     ("language", "said", "all_of_it"),
     [
-        ("zh-TW", "其他使用者之後可以把它登記成", "全部刪掉"),
-        ("en", "can later register", "delete everything"),
+        ("zh-TW", ("專用空間", "管理員", "其他使用者"), "全部刪掉"),
+        (
+            "en",
+            ("dedicated project space", "admins", "anyone else who uses this Touka"),
+            "delete everything",
+        ),
     ],
 )
-def test_every_confirmation_says_somebody_else_can_register_it(language, said, all_of_it):
+def test_every_confirmation_says_who_can_register_it_later(language, said, all_of_it):
     text = json.loads((_LOCALES / language / "translation.json").read_text(encoding="utf-8"))
     projects, settings = text["projects"], text["settings"]
     for told in (
@@ -314,9 +502,9 @@ def test_every_confirmation_says_somebody_else_can_register_it(language, said, a
         projects["place"]["notice"]["moved"],
         settings["general_tab"]["clear_data_confirm_body"],
     ):
-        assert said in told
+        assert all(word in told for word in said)
         assert all_of_it in told and ".git" in told  # 檔案清單不列點開頭的：只刪看得到的不夠
-    assert said in settings["users_tab"]["delete_confirm_message"]
+    assert all(word in settings["users_tab"]["delete_confirm_message"] for word in said)
 
 
 async def test_what_the_file_list_leaves_out_is_still_there(space):

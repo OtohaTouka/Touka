@@ -45,6 +45,7 @@ from src.services.ui_conversation_reader import (
 
 from . import (
     away_permits_db,
+    folder_owners_db,
     home_transitions,
     project_folders_db,
     review_grants_db,
@@ -1712,7 +1713,8 @@ class SessionService:
                     await db.execute(
                         "UPDATE user_sessions SET project_id = NULL WHERE project_id = ?", (pid,)
                     )
-                # 刪除專案設定列（不觸碰 root_path 實體資料夾）
+                # 刪除專案設定列（不觸碰 root_path 實體資料夾，記下是誰留的，ADR-0332）
+                await folder_owners_db.note(db, pid)
                 await db.execute("DELETE FROM projects WHERE id = ?", (pid,))
                 await forget_project_avatar_sources(db, pid)
                 await project_folders_db.forget(db, pid)

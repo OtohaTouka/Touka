@@ -245,7 +245,7 @@ async def test_deleting_a_project_on_the_computer_wipes_the_home_it_left(space, 
     else:
         assert await project_binding.clear_owned_projects(USER.agent_id) == 1
     assert [name for name, _path in space.wipes.calls] == ["repo"]
-    await _save("bind-b", root, OTHER)  # 之後就能登記
+    await _save("bind-b", root)  # 之後他自己登記得到（別人見 test_new_project_folder_security.py）
 
 
 async def test_a_project_gone_while_the_home_is_wiped_is_not_brought_back(space):
