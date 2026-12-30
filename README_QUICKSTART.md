@@ -17,7 +17,7 @@
 ## 1. 取得映像與前置條件
 
 - 三個映像由 [GHCR 發布 workflow](.github/workflows/ghcr-publish.yml) 建置：`ghcr.io/otohatouka/touka-proxy`、`touka-heartbeat`、`touka-chat`。手動觸發（`workflow_dispatch`）：一律發布 `sha-<commit>`，填入 `version` 時另發布該版號與 `latest`。不用 tag 觸發，因為 ToukaIDE 的 Marketplace 發行使用 `v*` tag。建議在 `.env` 以 `TOUKA_VERSION` 釘固定 tag，避免 `latest` 更新後意外換版。
-- 撰寫時（2026-10-22）公開 repo 還沒有 tag 或 release，GHCR 上的 `0.1.0` 與 `latest` 由公開 main 的 commit `62197042` 建置，等同 `sha-62197042…`；之後發布新版時 `latest` 會跟著換。也可以直接用 `sha-<commit>` 釘版，但只用這個公開 repo 裡找得到的 commit。無論選哪個，都從同一個 commit 取 `docker-compose.ghcr.yml` 與 `.env.example`。GHCR 上 `modern-*`、`rollback-*` 開頭的 tag 是開源前的舊發行，不要使用。
+- 目前最新是哪一版、從哪個 commit 建置，寫在 [HANDOVER](HANDOVER.md) 的「產品版本」；`latest` 一律指最新發布的那一版。公開 repo 沒有用 git tag 或 release 標版本。也可以直接用 `sha-<commit>` 釘版，但只用這個公開 repo 裡找得到的 commit。無論選哪個，都從同一個 commit 取 `docker-compose.ghcr.yml` 與 `.env.example`。GHCR 上 `modern-*`、`rollback-*` 開頭的 tag 是開源前的舊發行，不要使用。
 - 已安裝 Git；原始碼可直接取得：`git clone https://github.com/OtohaTouka/Touka.git`，不需要登入。
 - Docker Engine 能執行 Linux amd64 容器，Docker Compose **2.26 以上**（使用 `env_file.required: false`；執行器掛 skills 用的 volume `subpath` 要 2.26，Docker Engine 也要 26.0 以上：Engine 26.0.0 的 release notes 寫「Add `Subpath` field to the `VolumeOptions`」，2026-10-16 查 <https://docs.docker.com/engine/release-notes/26.0/>）。由部署者確認自己的磁碟與掛載符合 local filesystem 政策；未知、遠端或不符合權限的儲存不可假填 local。
 - 使用全新的安裝目錄，確認本機 8000、8083、8082、3001 未被其他服務占用。
@@ -214,11 +214,11 @@ compose 多一個 named volume `touka-projects`，proxy 與執行器都掛在 `/
 
 ## 4. 升級與備份
 
-**更新前先看「更新之前請看」：從 0.1.7 來的看[這一份](docs/changelog/entries/2026-12-30-before-updating-from-017.md)，從 0.1.6 來的先看[這一份](docs/changelog/entries/2026-12-25-before-updating-from-016.md)、再看前一份**：怎麼備份、改過 `.env` 的人要先看什麼、更新後要做哪些事。
+**更新前先看「更新之前請看」：從 0.1.7 來的看[這一份](docs/changelog/entries/2026-12-30-before-updating-from-017.md)，從 0.1.6 來的先看[這一份](docs/changelog/entries/2026-12-25-before-updating-from-016.md)、再看前一份；從 0.1.5 或更早來的，compose 檔一定要換（見下一段），再補下面那兩個設定，兩份也都要看**：怎麼備份、改過 `.env` 的人要先看什麼、更新後要做哪些事。
 
 升級前先備份 `data`、`.env`、`heartbeat-config` 與 `proxy-config` volume。從 ADR-0293 PR 2 之前的版本升級時，先建好 `data/mcp_servers/managed`（擁有者與 `data` 相同；沒用過演化的安裝沒有這個資料夾，`up` 會報 bind 來源不存在、執行器不會建立；從原始碼用 `ToukaProxy/docker-compose.yml` 在 Linux 上跑的，同樣先建好，擁有者 1001；這份 compose 的資料夾是 `${MEMORY_APP_DATA_DIR:-./data}`，相對於 `ToukaProxy/`）；技能名稱是 `soul`、`personal_drive`、`toukaproxy`、`toukamemory`、`toukaheartbeat`、`toukadispatch`、`heartbeat-config`（不分大小寫）的，執行器會以 `touka_root` 整個不服務（所有代理人指令與自建 MCP 都受影響），先在 MCP 設定頁移除引用它的伺服器，再改名或移走 `data/mcp_servers/managed/<那個名字>`；舊版留下的 `.touka-selftest-*`（sandbox state 的 `proxy/` 底下）與 `data/mcp_servers/.touka-executor-selftest-*` 可以手動刪除。之後在 `.env` 改 `TOUKA_VERSION`，**同時換成和映像同一個 commit 的 `docker-compose.ghcr.yml`**，依第 3 節分段重新 `up`（執行器最後）。只改版本號、沿用舊 compose 時，新映像找不到隔離暫存區與執行器、Fast Open 也沒關（原因 `sandbox_state_unconfigured` 或 `net_tcp_fastopen`）：卡片寫「未隔離」，Manual 與人核准後照常執行，Auto／YOLO 每條都要人核准，心跳裡的指令被拒（從原始碼跑、沒有 `--build` 時也一樣；那時聊天頁還是舊版，核准任何有隔離標示的卡〔「未隔離」或「隔離降級」〕都會回 422、不執行）。審批卡寫「暫存區權限不對」時照卡上的步驟處理；之後卡片如果寫 `net_mptcp`（Docker Desktop 更新核心後可能會變），照卡片在覆寫檔的兩個服務都加那一行（見第 1 節「網路設定」，GHCR 每段指令都要帶那個 `-f`）。升級後先重新整理聊天分頁，再請代理人跑 `id -u; echo $HOME`：看到 `1001` 和 `/app/executor_state/agents/…` 才算在執行器裡（卡上沒有標示不能當證據）。不要用 `down -v` 來「重裝」，那會刪掉設定與模型快取。回復時先 `docker rm -f touka-executor`（不要用 `--remove-orphans`），再把 `TOUKA_VERSION` 與 compose 檔一起換回舊版、還原備份；留下的 `touka-exec-ipc`、`touka-executor-state`、`touka-sandbox-state` volume 與 `touka-exec-net` 網路由你決定要不要刪（先用 `docker volume ls`、`docker network ls` 確認名稱）。從原始碼跑時升級是 `docker compose up -d --build`，回復同樣先 `docker rm -f touka-executor`。從 0.1.8 退回 0.1.7 的，兩版的 compose 設定一樣：不用先刪 `touka-executor`，也不用換 compose 檔，照[更新說明](docs/changelog/entries/2026-12-30-before-updating-from-017.md)最後那一段做。
 
-GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像更新。從 0.1.5 或更早升到 0.1.6，新版起來之後要改兩個檔（從原始碼跑的不用改，repo 的設定檔已經更新）：
+GHCR 安裝升級時，`proxy-config` volume 裡的設定檔不會跟著映像更新。從 0.1.5 或更早升上來，新版起來之後要改兩個檔（從原始碼跑的不用改，repo 的設定檔已經更新）：
 
 1. `auth_policies.json`：讓靈魂加、改、拿掉任務清單的步驟時不用每次核准。在 compose 檔的資料夾執行下面這一行，幾秒後生效，不用重啟。沒改時這三個動作被當成 `dangerous`：Manual 每次要你核准，Auto 每次送審查員、多花額度。
 

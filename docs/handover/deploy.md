@@ -6,8 +6,8 @@
 
 ## 現況
 
-- **`0.1.7` 與小幫手 0.18.0 已發布（2026-12-27，main `0cdb54b5`，ADR-0353 PR 7c）**：內容是 `dev` 的 `c89cb9c28`（2026-12-25）加上小幫手的發布分支。下次發布照這裡的順序做。
-  - **來源用 `release/<版本>` 分支，合併只用 merge commit**，不要 squash、不要換基底：README 與 `release.json` 指的是歷史裡的 `64f625061`。之後改到小幫手的檔（README 與 `release.json` 以外），版號加一，指紋與安裝指令那兩個 commit 重做。
+- **`0.1.8` 與小幫手 0.19.0 的發布（PR 444）**：`release/0.1.8` 從 `dev` 的 `e79dd2df2`（2026-12-30）切出來，加上 PR 442、443，併進 main。上一版 `0.1.7` 與小幫手 0.18.0 是 2026-12-27 的 main `0cdb54b5`。下次發布照這裡的順序做。
+  - **來源用 `release/<版本>` 分支，合併只用 merge commit**，不要 squash、不要換基底：README 與 `release.json` 指的是歷史裡的 `156479e49`。之後改到小幫手的檔（README 與 `release.json` 以外），版號加一，指紋與安裝指令那兩個 commit 重做。
   - **併進 main 之後馬上手動跑 `ghcr-publish.yml`**（要填版號），核對版號、`latest`、`sha-` 是同一份，看得到了再公告。小幫手一看到 main 就會提示更新、叫人先更新 Touka，用現成映像的人要等映像出來。
   - **再把 main 併回 `dev`**：從 `dev` 開分支把 main 併進去再開 PR，一樣不要 squash。發布分支合併後會被 GitHub 自動刪掉，內容在 main。
   - **更新的順序**：先更新 Touka，再更新小幫手；開放過的資料夾要各選一次靈魂（見 [本機小幫手](local.md)）。給使用者看的事收在「更新之前請看」：[從 0.1.6](../changelog/entries/2026-12-25-before-updating-from-016.md)、[從 0.1.7](../changelog/entries/2026-12-30-before-updating-from-017.md)；每次發布寫一份，並在安裝說明第 4 節加連結。
