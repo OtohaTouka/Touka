@@ -1133,7 +1133,7 @@
       "card_waits_for_owner": "核准卡等你回來",
       "card_waits_for_owner_help": "關掉後，新的核准卡 3 分鐘沒人按就自動拒絕。",
       "readonly_commands": "只看不改的指令直接跑",
-      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員（YOLO 的串接看下面「YOLO 可以把指令串在一起跑」）。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。",
+      "readonly_commands_help": "關掉後，Auto 的 ls、cat 這類指令照舊先送審查員，讀開著的技能附的檔也一樣（YOLO 的串接看下面「YOLO 可以把指令串在一起跑」）。開著時，整個資料夾的搜尋（grep -r）會讀到專案裡的 .env，不經過審查員。",
       "dynamic_shell_review": "寫進專案的 > 與變數改交審查員",
       "dynamic_shell_review_help": "關掉後，Auto 的指令裡有寫檔的 >、heredoc 或變數時，照舊每次都要你按；你開了離開許可離開時就不做。主要對專用空間的專案有效。",
       "yolo_chains": "YOLO 可以把指令串在一起跑",
@@ -1841,6 +1841,7 @@
       "deleting": "正在刪…",
       "failed": "沒刪成，對話還在，請再按一次。",
       "half": "沒刪完，對話還在；靈魂那份可能已經少了一部分。請再按一次「連靈魂那份也刪」。",
+      "changed": "對話剛有新內容，請再按一次。",
       "already_gone": "這段對話已經在別處刪掉了；靈魂那份這次沒有刪，可能還在。",
       "unsaved": "這一頁的內容還沒存好，先把它存好（或換成存檔的版本）才能刪。",
       "busy": "正在整理這段對話，請等一下再刪。"
@@ -3385,6 +3386,7 @@
       "refresh_project_data": "重新整理專案資料",
       "file_tree_heading": "專案檔案樹 (預覽 4 層)",
       "empty_or_loading_directory": "空目錄或讀取中",
+      "other_projects": "裡面是其他專案的資料夾，這裡不列",
       "participating_agents": "參與代理人",
       "no_info": "無資訊",
       "related_sessions": "相關對話",
@@ -3924,7 +3926,7 @@
       "unstaged": "已修改",
       "untracked": "新檔"
     },
-    "approximate": "這個 repo 有 Touka 不讀的設定（換行轉換、include 等），狀態可能和 git 算的不同",
+    "approximate": "這個 repo 有 Touka 不讀的設定或資料夾（換行轉換、include、其他專案的資料夾等），狀態可能和 git 算的不同",
     "untracked_not_listed": "忽略規則太多，新檔不列",
     "truncated": "只列前 {{count}} 個檔",
     "push_to_main": "注意：在終端不帶參數 git push 可能會推到 main 或 master（這個 repo 的設定，或這個分支的上游是 main）",

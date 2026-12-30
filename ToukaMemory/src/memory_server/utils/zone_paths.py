@@ -414,12 +414,19 @@ def _identity(path: str | Path) -> tuple[int, int] | None:
 class ZoneRoots:
     """各錨點的字面絕對路徑；解析後的路徑與身分每次判斷時現算（錨點之後才建也認得）。"""
 
-    __slots__ = ("_literals",)
+    __slots__ = ("_literals", "space_root")
 
     def __init__(
-        self, data_root: str | os.PathLike[str], state_root: str | os.PathLike[str] | None
+        self,
+        data_root: str | os.PathLike[str],
+        state_root: str | os.PathLike[str] | None,
+        projects_root: str | os.PathLike[str] | None = None,
     ) -> None:
-        """``state_root`` 沒設定時，``SANDBOX_STATE`` 不參與判斷。"""
+        """``state_root`` 沒設定時，``SANDBOX_STATE`` 不參與判斷。
+
+        ``projects_root`` 是專案的專用空間（ADR-0332，``ProjectSpace``），不是代理人資料夾。
+        """
+        self.space_root = absolute_text(projects_root) if projects_root else None
         data = Path(absolute_text(data_root))
         literals = {anchor: str(data.joinpath(*parts)) for anchor, parts in _DATA_DIRS.items()}
         if state_root is not None and os.fspath(state_root):
@@ -633,6 +640,54 @@ def _contains_by_identity(text: str, resolved: dict[Anchor, str]) -> bool:
     return False
 
 
+class ProjectSpace:
+    """專用空間（ADR-0332）：第一層每個資料夾是一個專案，別的專案（含登記在上層的）碰不到。
+
+    看解析後的位置，加上檔案身分（同一個資料夾掛在兩個位置）；還沒建立時只看位置。沒有設定
+    專用空間時什麼都不在裡面。
+    """
+
+    __slots__ = ("_id", "_places")
+
+    def __init__(self, roots: ZoneRoots) -> None:
+        """位置與身分在這裡算一次；一次判斷或一次走訪用一個。"""
+        where = roots.space_root
+        self._places = {self._space_key(where), self._space_key(_real(where))} if where else set()
+        self._id = _identity_of(_stat_or_none(where)) if where else None
+
+    @staticmethod
+    def _space_key(path: str) -> tuple[str, ...]:
+        drive, *names = _parts_of(path)
+        if _WINDOWS:  # 結尾的點、空白與 ``:`` 之後系統會去掉，磁碟前面可以多寫 ``\\?\``
+            drive = drive.lstrip("\\?.")
+            names = [name.split(":")[0].rstrip(". ") for name in names]
+        return _key((drive, *names))
+
+    def is_at(self, path: str, info: object) -> bool:
+        """``path``（``info`` 是它的 stat，不存在是 None）是不是專用空間本身。"""
+        if not self._places:
+            return False
+        known = self._id is not None and _identity_of(info) == self._id
+        return known or self._space_key(path) in self._places
+
+    def project_of(self, path: str | os.PathLike[str]) -> tuple[str, ...] | None:
+        """在哪個專案資料夾裡（或就是它）：``(名稱,)``；專用空間本身是 ``()``，不在裡面是 None。"""
+        real = Path(_real(absolute_text(path)))
+        for place in (real, *real.parents) if self._places else ():
+            if self.is_at(str(place), _stat_or_none(str(place))):
+                return _key(real.relative_to(place).parts[:1])
+        return None
+
+
+def space_closed_to(
+    path: str | os.PathLike[str], root: str | os.PathLike[str], roots: ZoneRoots
+) -> bool:
+    """專案根是 ``root`` 的專案不能碰 ``path``：在專用空間裡，而且不是這個專案自己的資料夾。"""
+    space = ProjectSpace(roots)
+    project = space.project_of(path)
+    return project is not None and (not project or project != space.project_of(root))
+
+
 @dataclass(frozen=True)
 class MarkerState:
     """走訪時一個資料夾的位置（一般資料夾用 None 表示）。
@@ -654,11 +709,12 @@ class ZoneMarkers:
     的同一個 data）也認得；身分未知（``st_ino == 0``）時只比對字面與解析後的錨點路徑。
     """
 
-    __slots__ = ("_anchors", "_by_id", "_by_path", "_roots")
+    __slots__ = ("_anchors", "_by_id", "_by_path", "_roots", "space")
 
     def __init__(self, roots: ZoneRoots, anchors: Iterable[Anchor] = ENFORCED_ANCHORS) -> None:
         """錨點的身分在這裡算一次（走訪期間錨點本身由 Touka 管，不會被換）。"""
         self._roots = roots
+        self.space = ProjectSpace(roots)
         self._anchors = [a for a in Anchor if a in set(anchors)]
         self._by_id: dict[tuple[int, int], Anchor] = {}
         self._by_path: dict[tuple[str, ...], Anchor] = {}

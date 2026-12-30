@@ -6,6 +6,7 @@ from typing import NoReturn
 
 VALIDATION_ERROR = "validation_error"
 NOT_FOUND = "resource_not_found"
+PERMISSION_DENIED = "permission_denied"
 
 
 class FileOpError(str):

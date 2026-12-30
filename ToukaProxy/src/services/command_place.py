@@ -28,7 +28,7 @@ def files_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
 
     專用空間的專案只在執行器跑，心跳（沒人在場）不能跑（ADR-0332、0393）；位置不對、執行器用不了或
     沒掛那個空間也直接拒絕。有設執行器、只是剛重開還沒檢查過的不算用不了：跑指令前會先檢查。
-    ``<execution_environment>`` 講的是這台有哪些程式，什麼時候出現照舊只看 ``command_place``。
+    ``<execution_environment>`` 講的是這台有哪些程式：有人在場時只看 ``command_place``，心跳看這裡。
     """
     place = command_place(ctx, offered)
     space = ctx.get(PROJECT_SPACE)
