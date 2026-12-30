@@ -2780,7 +2780,7 @@
       "label_interval_minutes": "Interval (minutes)",
       "label_add_time": "Add Time",
       "label_configured_times": "Configured Times",
-      "label_execution_time": "Execution Time",
+      "label_execution_time": "Execution Time (Taipei time)",
       "label_session_mode": "Target (Session Mode)",
       "session_mode_home": "🏠 Home Conversation (recommended)",
       "session_mode_independent": "📡 Custom Session",

@@ -745,8 +745,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    # 網頁讀得到：領取的通行證、專案圖片的版本（ADR-0392）
-    expose_headers=["X-New-Auth-Token", PICTURE_VERSION_HEADER],
+    # 網頁讀得到：領取的通行證、專案圖片的版本（ADR-0392）、排程清單的版本
+    expose_headers=["X-New-Auth-Token", PICTURE_VERSION_HEADER, "ETag"],
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
