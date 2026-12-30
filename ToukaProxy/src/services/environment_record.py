@@ -156,7 +156,7 @@ def _compare(
         if now.value != NONE:
             items[item] = (now.value, now.name)
         new = before == NONE and (partial or kind in _WATCHED or (was and was.partial))
-        if was is None or new or not is_value(kind, now.value):  # 第一次看到，或只記著的
+        if new or not is_value(kind, now.value):  # 只記著
             continue
         if now.value != before:
             found.append((item, before, now.value, now))
@@ -260,7 +260,8 @@ class EnvironmentRecord:
             if was is None or was.items != items or now_ms - was.saved_ms >= SAVE_EVERY_MS:
                 one = due[place] = one._replace(saved_ms=now_ms)
             fresh[place] = one
-            rows += [await self._row(place, change, was.at_ms, now_ms) for change in found if was]
+            if was:  # 第一次看到不算變動
+                rows += [await self._row(place, change, was.at_ms, now_ms) for change in found]
         if due:
             async with guarded_db() as db:
                 await db.execute("BEGIN IMMEDIATE")
@@ -307,7 +308,7 @@ class EnvironmentRecord:
             value=value,
             by=by,
             since_ms=since_ms,
-            after_ms=None if exact else min(last_ms, since_ms),
+            after_ms=None if exact else last_ms,
         )
 
     async def _told(self, person: str, keys: Collection[str] | None) -> Told:

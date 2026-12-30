@@ -484,6 +484,8 @@ class LocalBridge:
             self._lease_seen = None
         if lease is None:
             self._lease = None
+            if not helper_reports_runs(self._helper_version):  # 太舊的不說是暫停還是結束
+                self._lease_seen = None
         else:
             self._lease = (lease.id, self._clock() + lease.remaining_seconds)
             told = lease.model_dump() | {"state": "active", "paused": [], "last_end": None}
@@ -504,10 +506,8 @@ class LocalBridge:
             return HelperNow(online=False, since_ms=self._last_poll_ms)
         if self._connected is None:
             return HelperNow()
-        # 太舊的小幫手不回報租約：poll 沒帶時，不知道是暫停還是結束
-        known = self._lease is not None or helper_reports_runs(self._helper_version)
-        lease = self._lease_seen if known else None
-        return HelperNow(True, self._helper_version, *self._connected, lease, self._lease_ends_ms)
+        told = (self._lease_seen, self._lease_ends_ms)
+        return HelperNow(True, self._helper_version, *self._connected, *told)
 
     def _end_lease_reply(self) -> LocalEndLease | None:
         end = self._end_lease
