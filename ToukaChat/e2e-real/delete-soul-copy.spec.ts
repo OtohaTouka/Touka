@@ -159,7 +159,7 @@ test("看別段時被心跳寫了東西的：連靈魂那份、只有一份的�
   await expectClickable(page);
 });
 
-test("別的視窗剛說了話、這一頁還沒讀到：先說剛有新內容、什麼都不刪，再按一次才刪", async ({ page, browser }) => {
+test("按下刪除之後別的視窗才說話：先說剛有新內容、什麼都不刪，再按一次才刪", async ({ page, browser }) => {
   test.setTimeout(300_000);
   const admin = await adminLogin();
   await disableHooks(admin);
@@ -186,6 +186,11 @@ test("別的視窗剛說了話、這一頁還沒讀到：先說剛有新內容�
   for (const [id, title] of [["drop-said", "切過又在手機說"], ["drop-said-plain", "一般又在手機說"]]) {
     await clickChatInList(other, title);
     await say(other, token, id, `在手機上說的 ${title}`);
+    if (id !== "drop-said") continue; // 第二段：這一頁還沒讀到
+    // 第一段：這一頁的清單自己重抓了（同一個瀏覽器的別的分頁收合側欄就會），那句話他也還沒看過
+    const listed = page.waitForResponse((one) => one.request().method() === "GET" && new URL(one.url()).pathname.endsWith("/ui/sessions"));
+    await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "touka_sidebar_collapsed" })));
+    await (await listed).finished();
   }
   await phone.close();
   const saved = async (id: string) => (await savedMessages(token, id)).map((one) => one.content);

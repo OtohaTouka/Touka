@@ -211,6 +211,65 @@ describe('deleteSession：靈魂那份也刪', () => {
     expect(versions()).toEqual(['r7']);
   });
 
+  /** 按下刪除、問過有沒有第二份之後（視窗開著，或等第二下），清單自己重抓帶回 `now`。 */
+  async function askThenRefetch(now: Session) {
+    const result = await mount();
+    let listed = session('a/1');
+    fetchMock.mockImplementation(async (_origin, path, options) => {
+      if (String(path).endsWith('/soul-copy')) return reply(200, COPY);
+      if (String(path).endsWith('/v1/ui/sessions')) return reply(200, [{ ...listed, revision: 'r7' }]);
+      return options?.method === 'DELETE' ? gone() : stored(listed, 'r7');
+    });
+    await act(async () => { await result.current.findSoulCopy('a/1'); });
+    listed = now;
+    await act(async () => { await result.current.refreshSessions(); });
+    expect(result.current.getSession('a/1')?.messages).toEqual(now.messages);
+    return { result, press: async (soulToo?: boolean) => {
+      let deleted: unknown;
+      await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+      return deleted;
+    } };
+  }
+
+  it.each([true, false, undefined])('問過之後這一頁自己讀到別人說的話：也先說，再按一次才刪（選了 %s）', async soulToo => {
+    const { press } = await askThenRefetch(spoken());
+    expect(await press(soulToo)).toBe('changed');
+    expect(versions()).toEqual([]);
+    expect(said()).toEqual(['對話剛有新內容，請再按一次。']);
+    expect(await press(soulToo)).toBe(true);
+    expect(versions()).toEqual(['r7']);
+  });
+
+  it('問過之後讀到的是心跳寫的：按一次就刪；取消之後重新問過的，從那時算起', async () => {
+    const beat = await askThenRefetch(beaten('noted'));
+    expect(await beat.press(true)).toBe(true);
+    fetchMock.mockReset();
+    vi.mocked(toast.error).mockClear();
+    const { result, press } = await askThenRefetch(spoken());
+    await act(async () => { await result.current.findSoulCopy('a/1'); });
+    expect(await press(true)).toBe(true);
+    expect(said()).toEqual([]);
+  });
+
+  it.each([true, undefined])('問過之後，按下去的同時又有新內容：說一次就好，再按就刪（選了 %s）', async soulToo => {
+    const result = await mount();
+    let now = session('a/1');
+    fetchMock.mockImplementation(async (_origin, path, options) => {
+      if (String(path).endsWith('/soul-copy')) return reply(200, COPY);
+      if (options?.method !== 'DELETE') return stored(now, now.updatedAt === 1 ? 'r1' : 'r8');
+      if (versions().length > 1) return gone();
+      now = spoken();
+      return refused('SESSION_SAVE_FAILED');
+    });
+    let deleted: unknown;
+    await act(async () => { await result.current.findSoulCopy('a/1'); });
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe('changed');
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe(true);
+    expect(versions()).toEqual(['r1', 'r8']);
+  });
+
   it.each([[true, 'half'], [undefined, false]])('版本往前、內容沒變（最後一步沒存成）：不說有新內容（選了 %s）', async (soulToo, outcome) => {
     const result = await mount();
     let revision = 'r7';

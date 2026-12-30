@@ -16,12 +16,12 @@ const isSystemPrompt = (node?: MessageNode) => node?.role === 'user' && node.ori
 const fromHeartbeat = (node: MessageNode, all: Record<string, MessageNode>) =>
   isSystemPrompt(node) || (node.role === 'assistant' && isSystemPrompt(all[node.parentId ?? '']));
 
-/** 存檔比 `base` 多了心跳以外的內容（有人說話、改了內容、換了靈魂），或讀不懂：刪除前要先說（ADR-0390）。 */
+/** 存檔比 `base` 多了心跳以外的內容（有人說話、改了原本就有的、換了靈魂），或讀不懂：刪除前要先說（ADR-0390）。 */
 export function someoneSpoke(stored: Session, base: Session): boolean {
   try {
     const [now, old] = [stored, base].map(session => treeOf(session).messages);
     return (stored.agent_id ?? null) !== (base.agent_id ?? null) || !Object.values(now).every(node =>
-      fromHeartbeat(node, now) || (old[node.id] && unlinked(old[node.id]) === unlinked(node)));
+      old[node.id] ? unlinked(old[node.id]) === unlinked(node) : fromHeartbeat(node, now));
   } catch {
     return true;
   }

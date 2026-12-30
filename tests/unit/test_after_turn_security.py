@@ -242,6 +242,23 @@ async def test_what_waits_is_looked_at_again_when_the_mark_is_gone(
     assert (book.ran, book.dropped) == (([], [("a", None)]) if done else (["a"], []))
 
 
+async def test_a_reset_drops_what_waits_even_while_somebody_is_talking(book: Book) -> None:
+    """重置放開標記時，那一輪還沒結束也丟：這時當掉，重開後不會列成「上次沒做完的事」."""
+    book.put("a")
+    destructive_ops.hold(SOUL)
+    destructive_ops.stop_heartbeats(SOUL)
+    await settle()
+    assert book.dropped == []  # 還在重置：留著
+    destructive_ops.release(SOUL)
+    await settle()
+    assert book.dropped == [("a", None)] and not book.queue.has_waiting(SID)
+    book.put("b")  # 還是忙：之後排的不受影響
+    destructive_ops.hold(SOUL)
+    destructive_ops.release(SOUL)
+    await settle()
+    assert book.dropped == [("a", None)] and book.queue.has_waiting(SID)
+
+
 async def test_what_was_reset_leaves_its_place_before_the_next_one_comes(book: Book) -> None:
     """重置前排的先拿掉再算位子：不占名額，也不會被記成「太忙、略過」."""
     names = [f"once-{i}" for i in range(MAX_WAITING - 1)]

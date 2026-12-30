@@ -181,4 +181,9 @@ describe('someoneSpoke（ADR-0390：刪除前，這一頁還沒讀到的有沒�
   ])('%s：有', (_name, stored) => {
     expect(someoneSpoke(stored, base())).toBe(true);
   });
+
+  it.each(['wake', 'r1'])('這一頁已經讀過的心跳提示或回覆（%s）被改了內容：也算有', id => {
+    expect(someoneSpoke(nudged(), nudged())).toBe(false);
+    expect(someoneSpoke(changed(nodes => { nodes[id].content += ' (fixed by hand)'; }), nudged())).toBe(true);
+  });
 });

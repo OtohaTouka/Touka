@@ -79,12 +79,16 @@ class AfterTurn:
         self._busy = busy
         destructive_ops.when_released(self._look_again)
 
+    def _drop_outdated(self, session_id: str) -> None:
+        """重置前排的不等那一輪結束就丟：不占位子、不算太忙，當掉後也不列成「上次沒做完的事」."""
+        for one in [one for one in self._waiting.get(session_id, ()) if _outdated(one)]:
+            self._take(one)
+            self._drop(one, None)
+
     def defer(self, item: Waiting) -> bool:
         """排進去；定時與手動的，同一個提示只留最新一筆，太多時這一筆不排、回 ``False``."""
         self._loop = asyncio.get_running_loop()
-        for one in [one for one in self._waiting.get(item.session_id, ()) if _outdated(one)]:
-            self._take(one)  # 重置前排的不占位子，也不算太忙
-            self._drop(one, None)
+        self._drop_outdated(item.session_id)
         line = self._waiting.get(item.session_id, [])
         same = [
             one for one in line
@@ -117,6 +121,7 @@ class AfterTurn:
 
     def _look(self, session_id: str) -> None:
         """不忙就讓最早的一筆開跑；看忙與佔住之間沒有 ``await``."""
+        self._drop_outdated(session_id)
         for item in sorted(self._waiting.get(session_id, ()), key=lambda one: one.asked_at):
             if self._busy is None or self._busy(item.soul, session_id):
                 return
