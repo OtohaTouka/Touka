@@ -61,7 +61,7 @@ class Waiting:
 
 
 def _outdated(item: Waiting) -> bool:
-    """排進來之後靈魂被重置或刪除過；標記還在的不算，可能沒做成."""
+    """排進來之後靈魂被重置或刪除叫停過；只有標記的不算，可能還沒動手就擋下."""
     return destructive_ops.generation(item.soul) not in (None, item.since)
 
 
@@ -121,7 +121,7 @@ class AfterTurn:
             if self._busy is None or self._busy(item.soul, session_id):
                 return
             now = destructive_ops.generation(item.soul)
-            if now is None:  # 正在重置、清除或刪除，還不知道做不做得成：留著，放開標記時再看
+            if now is None:  # 正在重置、清除或刪除，還不知道會不會叫停：留著，放開標記時再看
                 continue
             self._take(item)
             if now != item.since:

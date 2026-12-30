@@ -380,6 +380,6 @@ export type ClosedTalks = components['schemas']['ClosedTalksResponse'];
 export type OpenedTalks = components['schemas']['OpenTalksResponse'];
 export type SoulCopyView = components['schemas']['SoulCopyView'];
 /** 刪對話的結果；`half`：選了連靈魂那份也刪，不知道停在哪，它那份可能已經少了一部分；
- * `changed`：按下去的同時對話又有新內容，再按一次就好。 */
+ * `changed`：這一頁還沒讀到的內容裡有人說的話，或按下去的同時對話又有新內容；再按一次就好。 */
 export type DeleteOutcome = boolean | 'half' | 'changed';
 export type NotCountedSurface = ApprovalStatsResponse['not_counted'][number];

@@ -152,9 +152,14 @@ describe('deleteSession：靈魂那份也刪', () => {
     expect(said()).toHaveLength(1);
   });
 
-  // 沒開著的對話被心跳寫了：清單還是舊的，存檔已經往前
-  const beaten = (text: string): Session => session('a/1', { updatedAt: 2, messages: { currentId: text,
-    messages: { [text]: { id: text, role: 'assistant', content: text, parentId: null, childrenIds: [] } } } });
+  // 沒開著的對話被心跳寫了（系統提示和回覆）：清單還是舊的，存檔已經往前
+  const beaten = (text: string, extra: Partial<Session> = {}): Session => session('a/1', { updatedAt: 2, ...extra,
+    messages: { currentId: text, messages: {
+      wake: { id: 'wake', role: 'user', name: 'System', content: 'wake up', parentId: null, childrenIds: [text] },
+      [text]: { id: text, role: 'assistant', content: text, parentId: 'wake', childrenIds: [] } } } });
+  // 有人在別的視窗、手機或社群說了話
+  const spoken = (): Session => session('a/1', { updatedAt: 2, messages: { currentId: 'hi',
+    messages: { hi: { id: 'hi', role: 'user', content: 'hi', parentId: null, childrenIds: [] } } } });
   const stored = (now: Session, revision: string) =>
     reply(200, { exists: true, revision, session: { ...now, last_activity_at: 1 } });
   const versions = () => fetchMock.mock.calls.filter(([, , options]) => options?.method === 'DELETE')
@@ -185,6 +190,58 @@ describe('deleteSession：靈魂那份也刪', () => {
     await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
     expect(deleted).toBe(true);
     expect(versions()).toEqual(['r3']);
+  });
+
+  it.each<[string, boolean | undefined, Session]>([
+    ['連靈魂那份', true, spoken()],
+    ['只刪我這邊的', false, spoken()],
+    ['點兩下', undefined, spoken()],
+    ['換成別的靈魂', true, beaten('noted', { agent_id: 'Other' })],
+  ])('有人剛說了話、這一頁還沒讀到：先說、不送出，再按一次才刪（%s）', async (_name, soulToo, now) => {
+    const result = await mount();
+    fetchMock.mockImplementation(async (_origin, _path, options) => options?.method === 'DELETE' ? gone() : stored(now, 'r7'));
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe('changed');
+    expect(versions()).toEqual([]);
+    expect(said()).toEqual(['對話剛有新內容，請再按一次。']);
+    expect(result.current.getSession('a/1')?.messages).toEqual(now.messages); // 已經換上，看得到
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe(true);
+    expect(versions()).toEqual(['r7']);
+  });
+
+  it.each([[true, 'half'], [undefined, false]])('版本往前、內容沒變（最後一步沒存成）：不說有新內容（選了 %s）', async (soulToo, outcome) => {
+    const result = await mount();
+    let revision = 'r7';
+    fetchMock.mockImplementation(async (_origin, _path, options) => {
+      if (options?.method !== 'DELETE') return stored(session('a/1'), revision);
+      revision = 'r8';
+      return refused('SESSION_SAVE_FAILED');
+    });
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', soulToo); });
+    expect(deleted).toBe(outcome);
+    expect(said()).not.toContain('對話剛有新內容，請再按一次。');
+  });
+
+  it.each<[string, Session, number, unknown]>([
+    ['內容一樣、又讀不到存檔', session('a/1'), 500, 'half'],
+    ['清單帶回新內容', beaten('noted'), 200, 'changed'],
+  ])('刪的途中清單重抓了（%s）', async (_name, listed, status, outcome) => {
+    const result = await mount();
+    let refusedOnce = false;
+    fetchMock.mockImplementation(async (_origin, path, options) => {
+      if (String(path).endsWith('/v1/ui/sessions')) return reply(200, [listed]);
+      if (options?.method !== 'DELETE') return refusedOnce && status !== 200 ? reply(status, {}) : stored(refusedOnce ? listed : session('a/1'), 'r7');
+      refusedOnce = true;
+      await result.current.refreshSessions();
+      return refused('SESSION_SAVE_FAILED');
+    });
+    let deleted: unknown;
+    await act(async () => { deleted = await result.current.deleteSession('a/1', true); });
+    expect(versions()).toEqual(['r7']);
+    expect(deleted).toBe(outcome);
   });
 
   it.each([true, undefined])('按下去的同時又有新內容：說實話，再按一次就刪得掉（選了 %s）', async soulToo => {

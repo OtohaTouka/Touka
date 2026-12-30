@@ -222,7 +222,7 @@ async def test_a_reset_soul_has_nothing_waiting(book: Book) -> None:
 async def test_what_waits_is_looked_at_again_when_the_mark_is_gone(
     book: Book, done: bool, in_a_thread: bool
 ) -> None:
-    """標記還在時不知道會不會真的重置：先留著。沒做成的照樣輪得到，做了的才丟."""
+    """標記還在時不知道會不會叫停：先留著。還沒動手就擋下的照樣輪得到，叫停過的才丟."""
     book.put("a")
     destructive_ops.hold(SOUL)
     destructive_ops.hold(SOUL)  # 重置和它後面的清除各算一次

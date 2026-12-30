@@ -358,9 +358,12 @@ async def test_nothing_is_deleted_without_a_backup(
 
     monkeypatch.setattr(system_backup, "create_backup", refuse)
     keep(tmp_path, "m1")
+    since = destructive_ops.generation(A)
     status, code = await reset(sandbox, clear_old_conversations=True)
     assert (status, code) == (500, "SYSTEM_BACKUP_FAILED")
     assert rows(tmp_path) == [("chat", "m1")]
+    # 備份之前就叫停了：在等的心跳不跑（ADR-0393 限制）
+    assert destructive_ops.generation(A) != since
 
 
 @pytest.mark.parametrize("ticked", [True, False])

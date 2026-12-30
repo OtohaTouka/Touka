@@ -147,6 +147,29 @@ describe('刪除前先問靈魂那裡有沒有第二份', () => {
     expect(result.current.soulCopy).toMatchObject({ id: 'a', state: outcome });
   });
 
+  it('剛有新內容：視窗說的也重查一次；查好之前不能再按', async () => {
+    mocks.deleteSession.mockResolvedValueOnce('changed');
+    const result = await opened();
+    const answer = later<SoulCopyView | null>();
+    mocks.findSoulCopy.mockReturnValue(answer.promise);
+    await act(async () => { void result.current.answerSoulCopy(true); });
+    expect(result.current.soulCopy).toMatchObject({ state: 'busy' });
+    await act(async () => { await result.current.answerSoulCopy(true); });
+    expect(mocks.deleteSession).toHaveBeenCalledTimes(1);
+    await act(async () => { answer.settle(view({ others_wrote: true })); });
+    expect(result.current.soulCopy).toEqual({ id: 'a', title: '去年的旅行', state: 'changed', view: view({ others_wrote: true }) });
+    await act(async () => { await result.current.answerSoulCopy(true); });
+    expect(result.current.soulCopy).toBeNull();
+  });
+
+  it.each([null, view({ kind: 'none' })])('重查說不能刪、或靈魂那份剛好刪光了：視窗照舊寫原本的', async found => {
+    mocks.deleteSession.mockResolvedValue('changed');
+    const result = await opened();
+    mocks.findSoulCopy.mockResolvedValue(found);
+    await act(async () => { await result.current.answerSoulCopy(true); });
+    expect(result.current.soulCopy).toMatchObject({ state: 'changed', view: view() });
+  });
+
   it('已經開始刪了：取消、Esc、點外面都關不掉視窗，刪完照結果走', async () => {
     const done = later<boolean>();
     mocks.deleteSession.mockReturnValue(done.promise);

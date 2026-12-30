@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@/lib/types';
 import type { MessageNode, TreeHistory } from '@/lib/tree_history';
-import { graftOverSystem } from '../system_graft';
+import { graftOverSystem, someoneSpoke } from '../system_graft';
 
 type Line = [id: string, role: MessageNode['role'], extra?: Partial<MessageNode>];
 /** 一條線：每一則接在前一則下面；目前位置是最後一則。 */
@@ -150,5 +150,35 @@ describe('graftOverSystem（ADR-0393）', () => {
     const local = mine();
     messagesOf(local).a2.content = 'fixed by hand';
     expect(graftOverSystem(stored(() => {}), base(), local)).toBeNull();
+  });
+});
+
+describe('someoneSpoke（ADR-0390：刪除前，這一頁還沒讀到的有沒有人說的話）', () => {
+  const nudged = () => line(...TALK, WAKE, ['r1', 'assistant'], NUDGE, ['r2', 'assistant']);
+  const changed = (edit: (nodes: Record<string, MessageNode>, session: Session) => void): Session => {
+    const session = nudged();
+    edit(messagesOf(session), session);
+    return session;
+  };
+  it.each<[string, Session]>([
+    ['什麼都沒多', base()],
+    ['心跳的提示和回覆', nudged()],
+    ['心跳開了技能、換了標題', changed((_nodes, session) => Object.assign(session, { active_skills: ['draw'], title: 'renamed' }))],
+    ['較早的被剪掉', line(['u2', 'user'], ['a2', 'assistant'], WAKE, ['r1', 'assistant'])],
+    ['沒有寫靈魂和寫成 null 一樣', { ...nudged(), agent_id: null }],
+  ])('%s：沒有', (_name, stored) => {
+    expect(someoneSpoke(stored, base())).toBe(false);
+  });
+
+  it.each<[string, Session]>([
+    ['別人說了話', line(...TALK, ['theirs', 'user'], ['r1', 'assistant'])],
+    ['接在心跳後面說的', line(...TALK, WAKE, ['r1', 'assistant'], ['theirs', 'user'])],
+    ['按了「繼續」', line(...TALK, ['go', 'user', { name: 'System', origin: 'continue' }])],
+    ['問過的那則有了回覆', line(...TALK, ['late', 'assistant', { parentId: 'u2' }])],
+    ['改了一則的內容', changed(nodes => { nodes.a2.content = 'fixed by hand'; })],
+    ['換了靈魂', { ...nudged(), agent_id: 'Other' }],
+    ['讀不懂的樹', changed((_nodes, session) => { (session.messages as TreeHistory).messages = null as never; })],
+  ])('%s：有', (_name, stored) => {
+    expect(someoneSpoke(stored, base())).toBe(true);
   });
 });

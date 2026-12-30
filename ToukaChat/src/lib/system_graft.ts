@@ -12,6 +12,21 @@ const HEARTBEAT_PROMPT_PREFIX = '【目前系統時間：';
 const isSystemPrompt = (node?: MessageNode) => node?.role === 'user' && node.origin !== CONTINUE_ORIGIN &&
   (node.name === SYSTEM_SPEAKER || node.content.startsWith(HEARTBEAT_PROMPT_PREFIX));
 
+/** 心跳寫的：系統提示，或靈魂對它的回覆。 */
+const fromHeartbeat = (node: MessageNode, all: Record<string, MessageNode>) =>
+  isSystemPrompt(node) || (node.role === 'assistant' && isSystemPrompt(all[node.parentId ?? '']));
+
+/** 存檔比 `base` 多了心跳以外的內容（有人說話、改了內容、換了靈魂），或讀不懂：刪除前要先說（ADR-0390）。 */
+export function someoneSpoke(stored: Session, base: Session): boolean {
+  try {
+    const [now, old] = [stored, base].map(session => treeOf(session).messages);
+    return (stored.agent_id ?? null) !== (base.agent_id ?? null) || !Object.values(now).every(node =>
+      fromHeartbeat(node, now) || (old[node.id] && unlinked(old[node.id]) === unlinked(node)));
+  } catch {
+    return true;
+  }
+}
+
 /** 心跳開的技能、連上的 MCP 伺服器接在原本的後面：`stored` 比 `base` 多的那幾個也放進 `session`。 */
 const withOpened = (session: Session, base: Session, stored: Session): Session => ({ ...session,
   ...Object.fromEntries((['active_skills', 'active_mcp_servers'] as const).flatMap(key => {
@@ -40,8 +55,8 @@ function graft(stored: Session, base: Session, local: Session): Session | null {
   const rest = { ...base, messages: undefined, updatedAt: undefined } as unknown as Session;
   const opened = withOpened(rest, base, stored);
   const extra = Object.values(kept).filter(node => !old[node.id]);
-  if ((!extra.length && matchesSessionContent(opened, rest)) || !matchesSessionContent(opened, stored) || !extra.every(node =>
-    isSystemPrompt(node) || (node.role === 'assistant' && isSystemPrompt(kept[node.parentId ?? ''])))) return null;
+  if ((!extra.length && matchesSessionContent(opened, rest)) || !matchesSessionContent(opened, stored) ||
+    !extra.every(node => fromHeartbeat(node, kept))) return null;
   // 往上跳過多出來的那幾則：原本的每一則都還在、內容與上一則都沒變，兩邊都是
   const above = (id: string | null): string | null => {
     for (let left = extra.length; id && !old[id] && left > 0; left -= 1) id = kept[id].parentId;
