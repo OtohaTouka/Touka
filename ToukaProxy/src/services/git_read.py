@@ -45,6 +45,7 @@ from src.utils.git_objects import (
     GIT_INVALID,
     GIT_LINK,
     GIT_MISSING,
+    GIT_OTHER_PROJECTS,
     GIT_TIMEOUT,
     GIT_TOO_DEEP,
     GIT_TOO_LARGE,
@@ -112,6 +113,7 @@ AGAINST_WORKTREE, AGAINST_INDEX = "worktree", "index"
 _STATES = {
     git_index.NO_GIT: NO_GIT, git_refs.GITDIR_OUTSIDE: OUTSIDE, GIT_TOO_LARGE: TOO_LARGE,
     GIT_TOO_DEEP: TOO_LARGE, GIT_TIMEOUT: TIMEOUT, git_index.INDEX_TOO_LARGE: TOO_LARGE,
+    GIT_OTHER_PROJECTS: OUTSIDE,
 }  # fmt: skip
 _CONFLICTS = {
     frozenset({1, 2, 3}): "UU", frozenset({2, 3}): "AA", frozenset({1, 2}): "UD",
@@ -422,6 +424,7 @@ class _Scan:
     meta: dict[str, tuple[Any, ...]] = field(default_factory=dict)
     nested: dict[tuple[str, ...], os.stat_result | None] = field(default_factory=dict)  # 別的 repo
     odd: dict[str, os.stat_result | None] = field(default_factory=dict)  # 不讀的（None：沒 lstat）
+    projects: tuple[str, ...] | None = None  # 專用空間：不進去，裡面 tracked 的不算刪掉
     listed: bool = True
     approximate: bool = False
     unlisted: int = 0  # 名稱不安全、沒 lstat 的項目與沒進去看的資料夾
@@ -555,7 +558,9 @@ class _Walker:
             if name == ".gitignore" and kind == "file" and self.scan.listed:
                 self._rules(parts[:-1], parts)
             self.found.append((parts, info))
-        self.scan.approximate |= kind == "other"  # FIFO、裝置：不讀也不列
+        elif stat.S_ISDIR(info.st_mode):  # 走訪只列名稱的資料夾：專用空間（ADR-0332）
+            self.scan.projects = parts
+        self.scan.approximate |= kind == "other"  # FIFO、裝置、專用空間：不讀也不列
 
     def _nested(self, parts: tuple[str, ...], info: os.stat_result | None) -> None:
         """``.git`` 一類的名稱：上一層沒有 tracked 檔就是另一個 repo（假的記號也算，裡面不看）."""
@@ -652,7 +657,8 @@ def _states(repo: _Repo, entries: tuple[IndexEntry, ...], scan: _Scan) -> list[F
         if entry.stage:
             continue
         x, parts = _staged(entry, head.get(entry.name)), split_repo_path(entry.name)
-        if parts is None:
+        closed = scan.projects
+        if parts is None or (closed and parts[: len(closed)] == closed):
             repo.approximate, y = True, "."
         else:
             y = _worktree(repo, entry, (parts, scan.stats.get(path)), racy)
