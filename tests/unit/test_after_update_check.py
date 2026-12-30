@@ -29,6 +29,7 @@ cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
 
 FILES = ("ToukaProxy/src/main.py", "ToukaHeartbeat/models.py", "ToukaChat/src/page.tsx")
+OTHERS = ("uv.lock", "ToukaHeartbeat/awaken.py")
 SOURCE = b"print('touka')\r\n"
 CHECKED_OUT = datetime(2026, 12, 30, 8, 39, 57, tzinfo=UTC)
 STARTED = "2026-12-30T08:40:48.68767077Z"
@@ -44,7 +45,13 @@ def _container(
     state: dict = {"Status": "running", "StartedAt": STARTED}
     if health:
         state["Health"] = {"Status": health}
-    return {"Name": f"/{name}", "State": state, "RestartCount": 0, "Image": image}
+    return {
+        "Name": f"/{name}",
+        "State": state,
+        "RestartCount": 0,
+        "Image": image,
+        "Config": {"Image": f"{name}:local"},
+    }
 
 
 class World:
@@ -64,7 +71,8 @@ class World:
         self.dirty = ""
         self.mismatch: dict[str, str] = {}
         self.checked: dict[str, str] = {}
-        self.web_built = BUILT
+        self.built: dict[str, str] = {}
+        self.layers = {"touka-chat": ["web"], "touka-proxy": ["backend"]}
         self.pages = {
             (8000, "/health"): (200, HEALTHY),
             (3001, "/login"): (200, "<html>"),
@@ -81,8 +89,18 @@ class World:
         if command[:2] == ["docker", "inspect"]:
             out = json.dumps(self.containers)
         elif command[:3] == ["docker", "image", "inspect"]:
-            assert command[-1] == self.containers[3]["Image"]
-            out = json.dumps([{"Created": self.web_built}])
+            name, used = command[3].removesuffix(":local"), command[4]
+            assert used == next(c["Image"] for c in self.containers if c["Name"] == f"/{name}")
+            # 內容沒變也重建過：編號不同、``Created`` 是舊的，都不能拿來比
+            old = {"Id": used, "Created": "2026-12-01T00:00:00Z", "Metadata": {}}
+            new = {"Id": "sha256:rebuilt", "Metadata": {"LastTagTime": self.built.get(name, BUILT)}}
+            layers = {"touka-chat": ["web"], "touka-proxy": ["backend"]}.get(name, ["beat"])
+            out = json.dumps(
+                [
+                    {**old, **new, "RootFS": {"Layers": self.layers.get(name, ["beat"])}},
+                    {**old, "RootFS": {"Layers": layers}},
+                ]
+            )
         elif command[:2] == ["docker", "logs"]:
             out, code = self.logs.get(command[-1], ""), self.logs_exit
         elif command[:2] == ["docker", "exec"]:
@@ -118,9 +136,9 @@ class World:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    for name in FILES:
+    for name in (*FILES, *OTHERS):
         source = tmp_path / name
-        source.parent.mkdir(parents=True)
+        source.parent.mkdir(parents=True, exist_ok=True)
         source.write_bytes(SOURCE)
         os.utime(source, (CHECKED_OUT.timestamp(), CHECKED_OUT.timestamp()))
     password = tmp_path / ".toukadev/tester-account/tester.txt"
@@ -244,12 +262,19 @@ BREAKS: dict[str, Callable[[World], object]] = {
     "another image": lambda w: w.containers[1].update(Image="sha256:" + "e" * 64),
     "missing": lambda w: w.containers.pop(),
     # 後端直接用資料夾裡的檔：比內容永遠一樣，要看它是不是在那之後才啟動
-    "changed after the backend started": lambda w: os.utime(w.repo / "ToukaProxy/src/main.py"),
+    "backend not restarted": lambda w: w.containers[0]["State"].update(
+        StartedAt="2026-12-30T08:39:00Z"
+    ),
+    "changed after everything": lambda w: os.utime(w.repo / "ToukaProxy/src/main.py"),
     "old executor": lambda w: w.mismatch.update({"touka-executor": "main.py: FAILED\n"}),
     "old heartbeat": lambda w: w.mismatch.update({"touka-heartbeat": "models.py: FAILED\n"}),
-    "web built before the folder changed": lambda w: setattr(
-        w, "web_built", "2026-12-30T08:39:00Z"
-    ),
+    "web not rebuilt": lambda w: w.built.update({"touka-chat": "2026-12-30T08:39:00Z"}),
+    "backend not rebuilt": lambda w: w.built.update({"touka-proxy": "2026-12-30T08:39:00Z"}),
+    "heartbeat not rebuilt": lambda w: w.built.update({"touka-heartbeat": "2026-12-30T08:39:00Z"}),
+    # 只有依賴更新：程式碼一樣，但映像裡是舊套件
+    "packages changed": lambda w: os.utime(w.repo / "uv.lock"),
+    "heartbeat not restarted": lambda w: os.utime(w.repo / "ToukaHeartbeat/awaken.py"),
+    "built but not switched": lambda w: w.layers.update({"touka-chat": ["new web"]}),
     "dirty": lambda w: setattr(w, "dirty", " M ToukaProxy/src/main.py\n"),
     "health": lambda w: _set_page(
         w, 8000, "/health", {"status": "healthy", "permission_config_degraded": True}
@@ -276,6 +301,27 @@ def test_any_free_check_that_fails_stops_before_spending(
     assert _paid(world) == cli.EXIT_PROBLEM
     assert world.browser_runs() == 0
     assert "不對" in capsys.readouterr().out
+
+
+def test_a_container_that_is_still_starting_says_to_wait(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    BREAKS["starting"](world)
+    assert _main(world, "--free-only") == cli.EXIT_PROBLEM
+    assert "等一分鐘" in capsys.readouterr().out
+
+
+def test_debug_logs_of_the_browser_tool_are_never_on(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``DEBUG=pw:api`` 會把打進欄位的字（密碼）寫到輸出。"""
+    monkeypatch.setenv("DEBUG", "pw:api")
+    monkeypatch.setenv("PWDEBUG", "1")
+    monkeypatch.setenv("KEPT_FOR_THE_BROWSER", "yes")
+    assert _paid(world) == cli.EXIT_OK
+    assert "DEBUG" not in world.env
+    assert "PWDEBUG" not in world.env
+    assert world.env["KEPT_FOR_THE_BROWSER"] == "yes"
 
 
 def test_the_code_is_compared_where_the_folder_is_not_mounted(world: World) -> None:

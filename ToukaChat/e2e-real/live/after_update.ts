@@ -68,16 +68,21 @@ async function seeSchedules(page: Page, soul: string): Promise<string> {
   return `讀得到（${rows.length} 筆）`;
 }
 
-/** 按停止，並確認後端收到了：只關網頁的話，後端會繼續做、繼續花錢。 */
+const UNSURE = "；不確定有沒有停，請看一下那段對話";
+
+/** 按停止，並確認後端收到了：只關網頁的話，後端會繼續做、繼續花錢。頁面壞了也要說得出原因。 */
 async function pressStop(page: Page): Promise<string> {
-  const stop = page.getByTitle("停止", { exact: true });
-  if ((await stop.count()) === 0) return "";
-  const told = page
-    .waitForResponse((sent) => sent.request().method() === "POST" && new URL(sent.url()).pathname.endsWith("/stop"), { timeout: STOP_MS })
-    .then((sent) => sent.ok(), () => false);
-  const pressed = await stop.click({ timeout: STOP_MS }).then(() => true, () => false);
-  if (!pressed && (await stop.count()) === 0) return "；要按停止時已經做完了";
-  return (await told) ? "；已按停止" : "；按了停止，不確定有沒有停，請看一下那段對話";
+  try {
+    const stop = page.getByTitle("停止", { exact: true });
+    if ((await stop.count()) === 0) return UNSURE;
+    const told = page
+      .waitForResponse((sent) => sent.request().method() === "POST" && new URL(sent.url()).pathname.endsWith("/stop"), { timeout: STOP_MS })
+      .then((sent) => sent.ok(), () => false);
+    await stop.click({ timeout: STOP_MS }).catch(() => undefined);
+    return (await told) ? "；已按停止" : UNSURE;
+  } catch {
+    return UNSURE;
+  }
 }
 
 /** 送一則，等它做完。送出以後任何不對都先按停止。 */
@@ -89,14 +94,16 @@ async function ask(page: Page, words: string, limit: number): Promise<{ text: st
   await sendMessage(page, words);
   const started = Date.now();
   let lastSign = started;
+  let finished = false;
   try {
     for (;;) {
       const spent = (await strip.allTextContents()).join();
       const parts = [...spent.matchAll(PARTS)].reduce((sum, found) => sum + Number(found[1]), 0);
       const cost = Math.max(parts, Number(WHOLE.exec(spent)?.[1] ?? 0));
       const running = (await stop.count()) > 0;
+      finished = FINISHED.test(spent) && !running;
       if (cost > limit) throw new Error(`花了 US$${cost.toFixed(4)}，超過這一則的上限 US$${limit}`);
-      if (FINISHED.test(spent) && !running) {
+      if (finished) {
         const bubble = strip.locator("xpath=ancestor::div[contains(@style,'--chat-font-size')][1]");
         return { text: (await bubble.locator(".prose").allInnerTexts()).join("\n").trim(), cost };
       }
@@ -108,7 +115,7 @@ async function ask(page: Page, words: string, limit: number): Promise<{ text: st
     }
   } catch (error) {
     const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
-    throw new Error(why + (await pressStop(page)));
+    throw new Error(finished ? why : why + (await pressStop(page)));
   }
 }
 

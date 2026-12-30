@@ -3,7 +3,7 @@
 
 先做不花錢的：容器、程式是不是資料夾裡那一版、健康檢查、網頁、心跳、紀錄檔、小幫手。
 維護者的後端直接用資料夾裡的檔，和它比等於自己比自己；所以比的是另外兩個容器裡、
-建置時放進映像的那一份，再確認後端是在那些檔最後一次改過之後才啟動的。
+建置時放進映像的那一份，再看映像與後端是不是在那些檔最後一次改過之後才建置、啟動。
 都對了，才用測試帳號開自己的瀏覽器，在真的 Touka 上看排程、說一句話、重新整理、傳一張照片。
 那兩則會花錢：內容與上限固定在 ``ToukaChat/e2e-real/live/after_update.json``，
 同一版只跑一次、不重試；內容、則數或上限要改，先問維護者。
@@ -50,6 +50,8 @@ CHAT_CONTAINER: Final = "touka-chat"
 CONTAINERS: Final = (PROXY, EXECUTOR, HEARTBEAT, CHAT_CONTAINER)
 BACKEND_SOURCES: Final = ("ToukaProxy/src", "ToukaMemory/src", "ToukaDispatch")
 HEARTBEAT_SOURCES: Final = "ToukaHeartbeat/"
+HEARTBEAT_MOUNTED: Final = "ToukaHeartbeat/awaken.py"
+LOCKED: Final = "uv.lock"
 WEB_SOURCES: Final = (
     "ToukaChat",
     ":(exclude)ToukaChat/e2e",
@@ -170,6 +172,20 @@ class Check:
         if changed > datetime.fromisoformat(moment):
             raise Wrong(f"{told}：{newest} 在那之後改過")
 
+    def _image_is_newer(self, container: str, files: Sequence[str]) -> None:
+        """容器用的就是最後建好的映像，而且是在這些檔改過之後建的.
+
+        看貼名字的時間，不看 ``Created``：內容沒變、整份用快取時，``Created`` 還是舊的。
+        比每一層的內容，不比編號：內容一樣，重建後編號也會變，Docker 不會因此換掉容器。
+        """
+        item = self.containers[container]
+        both = ["docker", "image", "inspect", item["Config"]["Image"], item["Image"]]
+        built, used = json.loads(_output(both))
+        if built["RootFS"]["Layers"] != used["RootFS"]["Layers"]:
+            raise Wrong(f"{container} 的新映像建好了，但容器還是舊的")
+        told = f"{container} 要重新建置（剛退回舊版的話，把映像的名字再貼一次）"
+        self._nothing_changed_since(built["Metadata"]["LastTagTime"], files, told)
+
     def code(self) -> str:
         """跑的是資料夾裡那一版：後端、執行程式的容器、心跳與網頁。"""
         changed = self._git(
@@ -177,17 +193,21 @@ class Check:
         )
         if changed.strip():
             raise Wrong(f"資料夾裡有改過、沒存進 git 的檔：{shown(changed)}")
-        backend = [name for name in self._tracked(*BACKEND_SOURCES) if name.endswith(".py")]
-        beat = [name for name in self._tracked(HEARTBEAT_SOURCES) if name.endswith(".py")]
-        self._same_inside(EXECUTOR, backend)
-        self._same_inside(HEARTBEAT, beat, HEARTBEAT_SOURCES)
-        started = self.containers[PROXY]["State"]["StartedAt"]
-        self._nothing_changed_since(started, backend, "後端要重新啟動")
-        image = self.containers[CHAT_CONTAINER]["Image"]
-        built = json.loads(_output(["docker", "image", "inspect", image]))[0]["Created"]
-        self._nothing_changed_since(built, self._tracked(*WEB_SOURCES), "網頁要重新建置")
+        backend = self._tracked(*BACKEND_SOURCES, *WRITTEN_BY_TOUKA)
+        beat = self._tracked(HEARTBEAT_SOURCES, *WRITTEN_BY_TOUKA)
+        backend_code = [name for name in backend if name.endswith(".py")]
+        beat_code = [name for name in beat if name.endswith(".py")]
+        self._same_inside(EXECUTOR, backend_code)
+        self._same_inside(HEARTBEAT, beat_code, HEARTBEAT_SOURCES)
+        self._image_is_newer(PROXY, [*backend, LOCKED])
+        self._image_is_newer(HEARTBEAT, [*beat, LOCKED])
+        self._image_is_newer(CHAT_CONTAINER, self._tracked(*WEB_SOURCES))
+        # 這兩個容器直接用資料夾裡的檔：改過以後要重新啟動才會用到
+        for name, files in ((PROXY, backend), (HEARTBEAT, [HEARTBEAT_MOUNTED])):
+            started = self.containers[name]["State"]["StartedAt"]
+            self._nothing_changed_since(started, files, f"{name} 要重新啟動")
         head = self._git("rev-parse", "HEAD").strip()[:9]
-        return f"和資料夾的 {head} 一樣（{len(backend) + len(beat)} 個檔），網頁也是之後才建置的"
+        return f"和資料夾的 {head} 一樣（{len(backend_code) + len(beat_code)} 個檔）"
 
     def health(self) -> str:
         """後端自己說正常，權限設定也讀得到。"""
@@ -286,7 +306,11 @@ def in_the_browser(repo: Path, version: str, account: str) -> bool:
         show("瀏覽器", "找不到測試帳號的密碼檔，或沒有 Node；一則都沒送", ok=False)
         return False
     if (out / SENT).exists():
-        show("瀏覽器", "這一版已經送過，不再送；要再跑請先問維護者", ok=False)
+        show(
+            "瀏覽器",
+            "這一版已經送過，不再送（不花錢的可以用 --free-only）；要再送請先問維護者",
+            ok=False,
+        )
         return False
     most, first = plan["max_cost_usd"], plan["max_first_cost_usd"]
     print(
@@ -298,8 +322,10 @@ def in_the_browser(repo: Path, version: str, account: str) -> bool:
     out.mkdir(parents=True, exist_ok=True)
     steps = out / "steps.json"
     steps.unlink(missing_ok=True)
+    # Playwright 的除錯紀錄會寫出打進欄位的字，包括密碼
+    outside = dict(os.environ)  # noqa: ENV_SSOT_VIOLATION
     env = {
-        **os.environ,  # noqa: ENV_SSOT_VIOLATION
+        **{key: value for key, value in outside.items() if key not in {"DEBUG", "PWDEBUG"}},
         "AFTER_UPDATE_OUT": str(out),
         "AFTER_UPDATE_ACCOUNT": account,
         "AFTER_UPDATE_PASSWORD_FILE": str(password),
@@ -309,7 +335,7 @@ def in_the_browser(repo: Path, version: str, account: str) -> bool:
         done = run(command, cwd=CHAT, timeout=BROWSER_SECONDS, env=env)
         fine, said = done.returncode == 0, done.stdout + done.stderr
     except subprocess.TimeoutExpired:
-        fine, said = False, "太久沒有結束，已經關掉；請看一下那段對話有沒有停"
+        fine, said = False, "太久沒有結束；請看一下那段對話有沒有停"
     found = json.loads(steps.read_text("utf-8")) if steps.is_file() else []
     for step in found:
         show(step["name"], shown(step["note"]), step["ok"])

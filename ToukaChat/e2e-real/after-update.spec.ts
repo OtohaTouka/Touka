@@ -80,6 +80,23 @@ test("更新後代試：跳出要人批准的卡片就按停止，不替人按",
   expect(await modelHeldCount()).toBe(0);
 });
 
+for (const [what, soul, leave] of [
+  ["頁面沒了", "AfterUpdateClosed", (page: Page) => page.close()],
+  ["換到別的畫面", "AfterUpdateElsewhere", (page: Page) => page.goto("about:blank")],
+] as const) {
+  test(`更新後代試：做到一半${what}，後端還在做，要說不確定有沒有停`, async ({ page }) => {
+    const { account, plan } = await prepare(page, soul);
+    const steps: Step[] = [];
+    await holdModelCall(1);
+    const run = afterUpdateCheck(page, account, plan, steps, IDLE).then(() => "", (error: Error) => error.message);
+    await expect.poll(modelHeldCount, { timeout: 60_000 }).toBe(1);
+    await leave(page);
+    expect(await run).toMatch(/.+；不確定有沒有停/);
+    expect(steps.at(-1)).toMatchObject({ name: "說一句話", ok: false });
+    await releaseModel();
+  });
+}
+
 test("更新後代試：靈魂有開著的排程，一則都不送", async ({ page }) => {
   const soul = "AfterUpdateAwake";
   const row = { id: "nightly", agent_id: soul, active: true, mode: "daily", daily_times: ["22:00"], init_prompt: "晚安" };
