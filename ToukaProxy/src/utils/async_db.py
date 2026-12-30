@@ -1954,12 +1954,12 @@ class SessionService:
                 for sid in channels:
                     await db.execute(_DELETE_CHANNEL_SQL, (sid,))
                     await turn_records_db.forget_session(db, sid)
-                await environment_changes_db.forget_strays(db)
                 cursor = await db.execute(_RELEASE_SESSIONS_SQL, (target, alias) * 4)
                 released = cursor.rowcount or 0
                 if await _has_table(db, "soul_child_report_marks"):
                     await db.execute(_FORGET_AGENT_MARKS_SQL, (target, alias))
                 if await _has_table(db, "environment_changes"):  # 只說給它聽的設定變動
+                    await environment_changes_db.forget_strays(db)
                     await environment_changes_db.forget_soul(db, (target, alias), gone=True)
                 if await _has_table(db, "avatar_sources"):  # 靈魂刪掉了，形象來源不留
                     await db.execute(_FORGET_AGENT_AVATAR_SQL, (target, alias))

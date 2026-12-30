@@ -50,6 +50,7 @@ WAIT_SECONDS: Final = 1.0  # 在 Touka 按了之後最多等這麼久
 MARK_MS: Final = 60_000  # 按了之後這麼久以內的變動算是他改的
 EXACT_MS: Final = 90_000  # 兩次比對相隔這麼久以內，發現的時間就算是準的
 SAVE_EVERY_MS: Final = 600_000  # 沒有變也隔這麼久存一次比對的時間
+MAX_UNLISTED: Final = 1_000  # 沒列出來的照舊記著，最多到這麼多項；再多的當成沒看過
 
 _K = ChangeKind
 _FOLDER_KINDS: Final = frozenset({_K.NETWORK, _K.FOLDER, _K.FOLDER_USABLE})
@@ -145,17 +146,17 @@ def _helper(now: HelperNow, last_lease: str) -> Looks:
 def _compare(
     kind: ChangeKind, was: Seen | None, look: Look, *, partial: bool
 ) -> tuple[Items, list[Found]]:
-    """記著的樣子，和變了的。``partial``：有沒列出來的，少掉的不當成不見，多出來的不當成新的."""
+    """記著的樣子，和變了的（第一次看到的不算）。``partial``：有沒列出來的，少掉、多出來的都不算."""
     old, items, found = was.items if was else Items(), Items(), list[Found]()
     for item in old | look:
         before, name = old.get(item, (NONE, ""))
         now = look.get(item, Now(None if partial else NONE, name))
         if now.value is None:
-            items |= {item: old[item]} if item in old else {}
+            items |= {item: old[item]} if item in old and len(items) < MAX_UNLISTED else {}
             continue
         if now.value != NONE:
             items[item] = (now.value, now.name)
-        new = before == NONE and (partial or kind in _WATCHED or (was and was.partial))
+        new = was is None or (before == NONE and (partial or kind in _WATCHED or was.partial))
         if new or not is_value(kind, now.value):  # 只記著
             continue
         if now.value != before:
@@ -203,7 +204,7 @@ class EnvironmentRecord:
 
     async def mark_folder(self, person: str, key: str) -> None:
         """要請小幫手縮小之前：連給了誰一起記著。做完名單就清了，回報晚到時才查就查不到."""
-        audience = spawn_logged(self._told(person, {key}), name="environment-audience")
+        audience = spawn_logged(self._told(person, {key}, {}), name="environment-audience")
         done, _ = await asyncio.wait({audience}, timeout=WAIT_SECONDS)
         told = audience.result() if done and not audience.exception() else None
         self.mark(person, key, ChangedBy.USER, told)
@@ -218,9 +219,10 @@ class EnvironmentRecord:
 
     @asynccontextmanager
     async def set_aside(self) -> AsyncIterator[None]:
-        """刪掉一個靈魂、一個帳號的紀錄時用：比到一半的先寫完，刪完重讀."""
+        """刪掉一個靈魂、一個帳號的紀錄時用：比到一半的先寫完，刪完重讀；登記的帶著名字也不留."""
         async with self._lock:
             self._loaded = False
+            self._marks.clear()
             yield
 
     async def forget_person(self, person: str) -> None:
@@ -244,37 +246,35 @@ class EnvironmentRecord:
     async def _compare_with_now(self) -> None:
         if not self._loaded:
             self._loaded = True  # 先設：讀的時候又說要重讀，下一次就再讀
+            people = {one.id for one in await asyncio.to_thread(AuthService().get_all_users)}
             async with guarded_db() as db:
-                self._seen = await environment_changes_db.start(db)
+                self._seen = await environment_changes_db.start(db, people)
                 await db.commit()
         looks, partial = await self._computer()
         now_ms, now = get_current_epoch_ms(), get_monotonic_ms()
         self._marks = {key: mark for key, mark in self._marks.items() if mark.until_ms > now}
-        fresh, due, rows = dict[Place, Seen](), dict[Place, Seen](), list[EnvironmentChange]()
+        fresh, rows, read = dict[Place, Seen](), list[EnvironmentChange](), dict[str, Any]()
         for place, look in looks.items():
             was, unlisted = self._seen.get(place), partial and place[0] in _FOLDER_KINDS
             items, found = _compare(place[0], was, look, partial=unlisted)
-            one = Seen(items, now_ms, was.saved_ms if was else 0, unlisted)
-            if was and any(now.value is None for now in look.values()):
-                one = one._replace(at_ms=was.at_ms)
-            if was is None or was.items != items or now_ms - was.saved_ms >= SAVE_EVERY_MS:
-                one = due[place] = one._replace(saved_ms=now_ms)
-            fresh[place] = one
-            if was:  # 第一次看到不算變動
-                rows += [await self._row(place, change, was.at_ms, now_ms) for change in found]
-        if due:
+            old = was or Seen({}, now_ms)
+            at_ms = old.at_ms if None in {now.value for now in look.values()} else now_ms
+            saved = old.items == items and now_ms - old.saved_ms < SAVE_EVERY_MS
+            fresh[place] = Seen(items, at_ms, old.saved_ms if saved else 0, unlisted)  # 0：要存
+            rows += [await self._row(place, one, old.at_ms, now_ms, read) for one in found]
+        if due := {k: s._replace(saved_ms=now_ms) for k, s in fresh.items() if not s.saved_ms}:
             async with guarded_db() as db:
                 await db.execute("BEGIN IMMEDIATE")
                 await environment_changes_db.save(db, due, rows)
                 await db.commit()
-        self._seen |= fresh
+        self._seen |= fresh | due
 
     async def _computer(self) -> tuple[dict[Place, Look], bool]:
         """現在配對的人的全部，和有沒有沒列出來的資料夾；以前配對、現在不是的，只看配對."""
         pairing, mine = await asyncio.to_thread(_from_files, self._seen)
-        bridge, generation = get_local_bridge(), get_local_pairing_store().generation()
-        if not generation or (pairing and bridge.generation not in (None, generation)):
-            return {}, False  # 配對檔不在或讀不到，或正在換配對
+        bridge, latest = get_local_bridge(), get_local_pairing_store().generation()
+        if not latest or (pairing and {pairing.generation, bridge.generation} - {None, latest}):
+            return {}, False  # 配對檔不在或讀不到，或正在換配對：手上這份、通道有一個不是最新的
         looks = {(kind, who): Look() for kind, who in self._seen if kind is _K.PAIRING}
         if pairing is None or pairing.human_id is None:
             return looks, False
@@ -284,19 +284,21 @@ class EnvironmentRecord:
         mine[_K.PAIRING] = {"": Now("on")}
         return looks | {(kind, person): look for kind, look in mine.items()}, listed.omitted > 0
 
-    async def _row(self, place: Place, one: Found, last_ms: int, now_ms: int) -> EnvironmentChange:
+    async def _row(
+        self, place: Place, one: Found, last_ms: int, now_ms: int, read: dict[str, Any]
+    ) -> EnvironmentChange:
         (kind, person), (item, before, value, now) = place, one
         subject, soul = _split(item)
         mark = self._marks.get((person, subject)) or self._marks.get((person, kind))
         by = now.by or _who(kind, before, value, mark)
-        exact = now.at_ms or (mark and mark.by is by) or now_ms - last_ms <= EXACT_MS
+        exact = now.at_ms or (mark and mark.by is by) or 0 <= now_ms - last_ms <= EXACT_MS
         since_ms = min(now.at_ms or now_ms, now_ms)  # 時鐘往回調過時不寫未來的時間
         told = None
         if not soul:
             folders = _items(self._seen, _K.FOLDER, person).items()
             runs = {key for key, (may, _) in folders if may == "run"}  # 租約只和這些有關
             keys = {subject} if subject else runs if kind is _K.LEASE else None
-            told = (mark and mark.told) or await self._told(person, keys)
+            told = (mark and mark.told) or await self._told(person, keys, read)
         return EnvironmentChange(
             kind=kind,
             subject=subject,
@@ -308,13 +310,15 @@ class EnvironmentRecord:
             value=value,
             by=by,
             since_ms=since_ms,
-            after_ms=None if exact else last_ms,
+            after_ms=None if exact else min(last_ms, since_ms),
         )
 
-    async def _told(self, person: str, keys: Collection[str] | None) -> Told:
+    async def _told(self, person: str, keys: Collection[str] | None, read: dict[str, Any]) -> Told:
         """現在和上次看到給了誰；``None`` 是有任何資料夾的。讀不到就丟例外：這次不算，下次再比."""
-        picked = await asyncio.to_thread(get_local_folder_souls().picked, person)
-        projects = await projects_using(person)
+        if person not in read:  # 同一次比只查一次：很多項一起變時不能一直佔著鎖
+            picked = await asyncio.to_thread(get_local_folder_souls().picked, person)
+            read[person] = picked, await projects_using(person)
+        picked, projects = read[person]
         if picked is None or projects is None:
             raise LookupError
         pairs = [_split(item) for item in _items(self._seen, _K.GIVEN, person)]

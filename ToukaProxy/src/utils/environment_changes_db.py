@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 KEEP_MS: Final = 180 * 24 * 60 * 60 * 1000
-MAX_CHANGES: Final = 5_000  # 一直斷線又連上時不會愈來愈大
+MAX_CHANGES: Final = 5_000  # 每個人各自算：一直斷線又連上時不會愈來愈大，也擠不掉別人的
 
 _CREATE_SEEN = (
     "CREATE TABLE IF NOT EXISTS environment_seen (kind TEXT NOT NULL, "
@@ -57,8 +57,8 @@ _ADD = (
 )
 _DROP_OLD = "DELETE FROM environment_changes WHERE since_ms < ?"
 _DROP_EXTRA = (
-    "DELETE FROM environment_changes WHERE seq <= "
-    "(SELECT seq FROM environment_changes ORDER BY seq DESC LIMIT 1 OFFSET ?)"
+    "DELETE FROM environment_changes WHERE seq IN (SELECT seq FROM (SELECT seq, ROW_NUMBER() OVER "
+    "(PARTITION BY person ORDER BY seq DESC) AS place FROM environment_changes) WHERE place > ?)"
 )
 _FORGET_STRAYS = (
     "DELETE FROM environment_changes WHERE session <> '' "
@@ -115,13 +115,16 @@ def _lacks(columns: set[str], wanted: Iterable[str]) -> bool:
     return lacking
 
 
-async def start(db: aiosqlite.Connection) -> dict[tuple[ChangeKind, str], Seen]:
+async def start(db: aiosqlite.Connection, people: set[str]) -> dict[tuple[ChangeKind, str], Seen]:
     """清掉太久以前的，回上次看到的全部；看不懂的那一列當成沒看過，不會說成剛改的."""
     await db.execute(_DROP_OLD, (get_current_epoch_ms() - KEEP_MS,))
     seen = {}
     for kind, scope, items, at_ms in await db.execute_fetchall(
         "SELECT kind, scope, items, at_ms FROM environment_seen"
     ):
+        if scope not in people:  # 範圍現在都是人；帳號不在了，刪的時候沒刪成
+            await forget_person(db, scope)
+            continue
         try:
             found, known = ChangeKind(kind), _ITEMS.validate_json(items)
         except ValueError:
@@ -139,9 +142,8 @@ async def save(
     """樣子與變動在同一個交易裡寫."""
     looks = [(k, scope, json.dumps(one.items), one.at_ms) for (k, scope), one in seen.items()]
     await db.executemany(_SAVE_SEEN, looks)
-    for one in changes:
-        told = None if one.told is None else one.told.model_dump_json()
-        await db.execute(_ADD, one.model_dump() | {"told": told})
+    rows = [one.model_dump() | {"told": one.told and one.told.model_dump_json()} for one in changes]
+    await db.executemany(_ADD, rows)
     await db.execute(_DROP_EXTRA, (MAX_CHANGES,))
 
 

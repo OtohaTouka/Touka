@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
@@ -70,6 +71,15 @@ async def _seen_at(kind: str) -> int:
         )
     ((at_ms,),) = rows
     return at_ms
+
+
+async def _items_of(kind: str) -> dict[str, Any]:
+    async with get_async_db() as db:
+        rows = await db.execute_fetchall(
+            "SELECT items FROM environment_seen WHERE kind = ? AND scope = ?", (kind, PERSON)
+        )
+    ((items,),) = rows
+    return json.loads(items)
 
 
 async def test_the_first_look_says_nothing_and_a_restart_remembers_it(
@@ -142,6 +152,24 @@ async def test_who_is_told_is_everyone_who_had_it(pc: Computer) -> None:
     await pc.folders()
     (row,) = await changes("folder")
     assert row["told"] == {"souls": ["Soul", SOUL_NAME], "projects": ["p_one"]}
+
+
+async def test_who_is_told_is_looked_up_once_for_a_whole_look(
+    pc: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一次少了很多資料夾時，不能每一筆都查一次：比的時候佔著鎖，重置和刪除在等."""
+    await pc.folders("Games", "Notes", "More")
+    await pc.give("Notes", soul="Soul")
+    await _forget_rows()
+    lookups = AsyncMock(side_effect=record_module.projects_using)
+    monkeypatch.setattr(record_module, "projects_using", lookups)
+    await pc.folders()
+    told = {row["name"]: row["told"]["souls"] for row in await changes("folder")}
+    assert told == {"Games": [SOUL_NAME], "Notes": ["Soul"], "More": []}
+    assert lookups.await_count == 1
+    await pc.souls.add(PERSON, NOTES, "Notes", [SOUL_NAME])  # 下一次比要重查
+    await pc.folders("Notes")
+    assert (await changes("folder"))[-1]["told"]["souls"] == ["Soul", SOUL_NAME]
 
 
 async def test_nothing_is_recorded_while_the_projects_cannot_be_read(
@@ -263,6 +291,32 @@ async def test_folders_left_out_of_the_list_are_not_gone(pc: Computer) -> None:
     assert await said() == [("folder", "run", "none", "unknown")]  # 只有整份都在時才知道 Games 沒了
 
 
+async def test_lists_that_are_never_complete_do_not_grow_for_ever(pc: Computer) -> None:
+    """沒列出來的照舊記著，但有上限：每份都換一批名稱時不會愈來愈大，一開始的還記得."""
+    for number in range(20):
+        names = [f"Folder {number} {one}" for one in range(64)]
+        await pc.folders(*names, online=(), omitted=1)
+    for kind in ("folder", "folder_usable", "network"):
+        items = await _items_of(kind)
+        assert 1_000 <= len(items) <= 1_000 + 64
+        assert GAMES in items
+    assert await changes() == []
+
+
+async def test_an_incomplete_list_only_concerns_the_folders(pc: Computer) -> None:
+    """有資料夾沒列出來時，給了誰、租約、版本照樣記."""
+    await pc.poll()
+    await pc.lease("none")
+    await pc.folders("Notes", online=(), omitted=1)
+    await pc.souls.drop(PERSON, GAMES, None)
+    await pc.poll(lease=LEASE, version="0.20.0")
+    assert await said() == [
+        ("given", "yes", "none", "unknown"),
+        ("lease", "none", "on", "helper"),
+        ("helper_version", NEW, "0.20.0", "auto"),
+    ]
+
+
 async def test_an_empty_list_is_not_said_to_be_the_user(pc: Computer) -> None:
     await pc.folders()
     assert await said() == [("folder", "run", "none", "unknown")]
@@ -298,6 +352,20 @@ async def test_an_outage_nobody_saw_is_written_when_it_calls_again(pc: Computer)
     ]
     await pc.poll()
     assert len(await changes()) == 2
+
+
+async def test_the_numbers_used_to_compare_are_not_kept_as_names(pc: Computer) -> None:
+    """租約的編號、連上的時間只拿來比：不進變動，也就不會匯出."""
+    await pc.poll()
+    await pc.lease("none")
+    await pc.poll(lease=LEASE)
+    pc.clock.go(600)
+    await pc.poll()
+    await pc.lease("none")
+    rows = await changes()
+    assert [row["kind"] for row in rows] == ["lease", "helper", "helper", "lease"]
+    assert {(row["subject"], row["name"]) for row in rows} == {("", "")}
+    assert LEASE not in str(rows)
 
 
 async def test_a_restarted_touka_waits_before_it_says_the_helper_is_gone(pc: Computer) -> None:
@@ -453,6 +521,24 @@ async def test_nothing_is_compared_while_the_pairing_is_being_replaced(pc: Compu
     ]
 
 
+async def test_folders_of_the_next_person_are_not_put_on_the_one_before(
+    pc: Computer, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """讀完配對檔之後剛好換了人，他的小幫手也回報了：手上那份是上一代的，不能用."""
+    read = record_module._from_files(pc.record._seen)
+    await pc.store.create("other")
+    pc.bridge.invalidate(pc.store.generation())
+    with monkeypatch.context() as only_received:
+        only_received.setattr(pc, "look", AsyncMock())
+        await pc.poll()
+        await pc.folders("Secret")
+    monkeypatch.setattr(record_module, "_from_files", lambda _seen: read)
+    await pc.look()
+    assert await changes() == []
+    assert "Secret" not in str(await _items_of("folder"))
+    assert "not recorded" not in caplog.text
+
+
 async def test_an_unusable_pairing_file_is_not_an_unpairing(pc: Computer, tmp_path: Path) -> None:
     (tmp_path / "pairing.json").write_text("{", encoding="utf-8")
     await pc.look()
@@ -467,6 +553,23 @@ async def test_a_deleted_account_is_no_longer_followed(
     await pc.folders("Games", may=READ)
     assert await changes() == []
     assert "not recorded" not in caplog.text
+
+
+async def test_what_a_deleted_account_left_behind_is_cleared_later(
+    pc: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """刪帳號那時資料庫正忙、沒刪成：下次比就刪掉，也不會替他多寫一筆「解除配對」."""
+    await pc.folders("Games", may=READ)
+    assert await said("folder") == [("folder", "run", "read", "unknown")]
+    del pc.owned[PERSON]
+    with monkeypatch.context() as busy:
+        busy.setattr(environment_changes_db, "forget_person", AsyncMock(side_effect=OSError))
+        with pytest.raises(OSError):
+            await pc.record.forget_person(PERSON)
+    await pc.look()
+    assert await changes() == []
+    async with get_async_db() as db:
+        assert await db.execute_fetchall("SELECT * FROM environment_seen") == []
 
 
 # ── 誰改的、什麼時候 ──────────────────────────────────────────────
@@ -493,6 +596,28 @@ async def test_what_was_pressed_has_an_exact_time(pc: Computer) -> None:
     await pc.folders("Games", may=READ)
     (row,) = await changes("folder")
     assert (row["by"], row["since_ms"], row["after_ms"]) == ("user", START_MS + 600_000, None)
+
+
+async def test_a_click_does_not_give_its_time_to_what_somebody_else_did(pc: Computer) -> None:
+    """按的是縮小，看到的是放寬：不是那次按的，時間也不能用那次的."""
+    await pc.folders("Games", may=READ)
+    known = pc.clock.wall
+    pc.clock.go(600)
+    pc.record.mark(PERSON, GAMES, ChangedBy.USER)
+    await pc.poll()
+    await pc.folders("Games")
+    row = (await changes("folder"))[-1]
+    assert (row["value"], row["by"], row["after_ms"]) == ("run", "helper", known)
+
+
+async def test_a_soul_that_is_gone_is_not_told_because_of_an_earlier_click(pc: Computer) -> None:
+    """按了縮小、結果不明，接著刪掉靈魂：登記裡帶著的名單也不能再用."""
+    await pc.record.mark_folder(PERSON, GAMES)
+    await pc.souls.forget_soul(AgentIdentity(agent_id=SOUL_NAME))
+    await _forget(pc, SOUL_NAME, gone=True)
+    await pc.folders()
+    (row,) = await changes("folder")
+    assert row["told"] == {"souls": [], "projects": []}
 
 
 async def test_only_the_helper_can_open_more(pc: Computer) -> None:
@@ -567,6 +692,29 @@ async def test_a_clock_set_back_keeps_the_order(pc: Computer) -> None:
     assert rows[0]["seq"] < rows[1]["seq"] < rows[2]["seq"]
     assert rows[0]["since_ms"] > rows[1]["since_ms"]
     assert all(row["after_ms"] is None or row["after_ms"] <= row["since_ms"] for row in rows)
+
+
+async def test_a_clock_set_back_while_touka_was_stopped_leaves_the_time_open(pc: Computer) -> None:
+    """停了多久看不出來：不能當成剛剛才變的."""
+    pc.restart_touka()
+    pc.clock.go(36_000)
+    pc.clock.wall -= 39_600_000
+    await pc.poll()
+    await pc.folders("Games", may=READ)
+    (row,) = await changes("folder")
+    assert row["after_ms"] == row["since_ms"] == pc.clock.wall
+
+
+async def test_a_time_that_has_not_come_yet_is_not_written(pc: Computer) -> None:
+    """租約自己知道什麼時候到期，但電腦的時鐘後來往回調了."""
+    await pc.poll()
+    await pc.lease("none")
+    await pc.poll(lease=LEASE, left=60)
+    pc.clock.go(100)
+    pc.clock.wall -= 3_600_000
+    await pc.poll()
+    await pc.lease("none", **ended("expired"))
+    assert (await changes("lease"))[-1]["since_ms"] == pc.clock.wall
 
 
 async def test_the_last_look_is_saved_every_ten_minutes_not_every_time(pc: Computer) -> None:
@@ -704,6 +852,26 @@ async def test_a_restored_database_is_read_again(pc: Computer) -> None:
     pc.record.read_again()
     await pc.look()
     assert await said() == [("folder", "read", "run", "helper")]
+
+
+async def test_a_restore_while_reading_is_read_once_more(
+    pc: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """讀到一半資料庫被換掉：這次讀到的可能是舊的，下一次要再讀."""
+    start, reads = environment_changes_db.start, list[int]()
+
+    async def replaced_meanwhile(*args: Any) -> Any:
+        seen = await start(*args)
+        reads.append(1)
+        if len(reads) == 1:
+            pc.record.read_again()
+        return seen
+
+    monkeypatch.setattr(environment_changes_db, "start", replaced_meanwhile)
+    pc.record.read_again()
+    for _ in range(3):
+        await pc.look()
+    assert len(reads) == 2
 
 
 async def test_a_forgotten_soul_is_not_told_it_got_or_lost_anything(pc: Computer) -> None:

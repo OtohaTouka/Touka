@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from src.models.environment import VALUES, ChangedBy, ChangeKind, EnvironmentChange, Told
 from src.models.identity import AgentIdentity
 from src.utils import async_db, environment_changes_db, sent_messages_db
+from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import get_async_db, session_service
 from src.utils.environment_changes_db import KEEP_MS, MAX_CHANGES, Seen
 
@@ -47,9 +48,10 @@ async def _save(*rows: EnvironmentChange, seen: dict[Any, Seen] | None = None) -
         await db.commit()
 
 
-async def _start() -> dict[Any, Seen]:
+async def _start(*people: str) -> dict[Any, Seen]:
+    """讀上次的樣子；``people`` 是還在的帳號，沒寫就是都在."""
     async with get_async_db() as db:
-        seen = await environment_changes_db.start(db)
+        seen = await environment_changes_db.start(db, set(people or (PERSON, "other")))
         await db.commit()
     return seen
 
@@ -145,6 +147,26 @@ async def test_old_changes_and_too_many_changes_are_dropped() -> None:
     assert MAX_CHANGES == 5_000
 
 
+@pytest.mark.usefixtures("empty_session_db")
+async def test_one_person_does_not_push_out_the_changes_of_another() -> None:
+    await _save(one(person="other"), one(name="first"))
+    await _save(*[one() for _ in range(MAX_CHANGES)])
+    rows = await changes()
+    assert [row["person"] for row in rows].count("other") == 1
+    assert len(rows) == MAX_CHANGES + 1
+    assert "first" not in {row["name"] for row in rows}
+
+
+@pytest.mark.usefixtures("empty_session_db")
+async def test_what_belongs_to_an_account_that_is_gone_is_dropped_at_the_start() -> None:
+    """刪帳號時沒刪成的，或還原回來的."""
+    places = [PLACE, (ChangeKind.FOLDER, PERSON), (ChangeKind.GIVEN, "other")]
+    await _save(one(), one(person="other"), seen={place: Seen({}, 5) for place in places})
+    assert set(await _start("other")) == {(ChangeKind.GIVEN, "other")}
+    assert [row["person"] for row in await changes()] == ["other"]
+    assert set(await _start()) == {(ChangeKind.GIVEN, "other")}
+
+
 async def test_tables_with_missing_columns_are_replaced(empty_session_db: Path) -> None:
     await _save(one(), seen={PLACE: Seen({f"{KEY} Tidy": ("yes", "")}, 5)})
     (kept,) = await changes()
@@ -209,15 +231,27 @@ async def test_deleting_a_conversation_takes_its_changes_along(how: str) -> None
 
 
 @pytest.mark.usefixtures("empty_session_db")
+async def test_a_soul_is_released_even_without_these_tables() -> None:
+    """記不下來不能讓原本的事失敗：刪靈魂時它的對話照樣解除綁定."""
+    await add_chat("talk", None)
+    await change("DROP TABLE environment_changes")
+    await change("DROP TABLE environment_seen")
+    released = await session_service.release_agent_sessions(SOUL)
+    assert released.sessions == 1
+
+
+@pytest.mark.usefixtures("empty_session_db")
 @pytest.mark.parametrize("gone", [True, False])
-async def test_forgetting_a_soul(*, gone: bool) -> None:
-    told = Told(souls=["Soul", "Tidy"], projects=["p_one"])
-    given = {f"{KEY} Tidy": ("yes", "Games"), f"{KEY} Soul": ("yes", "Games")}
-    shared = {" Tidy": ("yes", "")}
+@pytest.mark.parametrize("written", legacy_spellings("Tidy"))
+async def test_forgetting_a_soul(written: str, *, gone: bool) -> None:
+    """舊的寫法（前面多一段）是同一個靈魂."""
+    told = Told(souls=["Soul", written], projects=["p_one"])
+    given = {f"{KEY} {written}": ("yes", "Games"), f"{KEY} Soul": ("yes", "Games")}
+    shared = {f" {written}": ("yes", "")}
     folder = {KEY: ("run", "Games")}
     await _save(
         one(told=told),
-        one(kind="given", before="none", value="yes", soul="Tidy"),
+        one(kind="given", before="none", value="yes", soul=written),
         one(kind="given", before="none", value="yes", soul="Soul"),
         seen={
             PLACE: Seen(given, 5),
@@ -226,7 +260,7 @@ async def test_forgetting_a_soul(*, gone: bool) -> None:
         },
     )
     async with get_async_db() as db:
-        await environment_changes_db.forget_soul(db, ("Tidy", "TS_Tidy"), gone=gone)
+        await environment_changes_db.forget_soul(db, legacy_spellings("Tidy"), gone=gone)
         await db.commit()
     rows = await changes()
     assert [row["soul"] for row in rows] == ["", "Soul"]
