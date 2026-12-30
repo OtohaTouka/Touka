@@ -151,7 +151,13 @@ def _run(world: World, capsys, work) -> tuple[bool, dict[str, dict], dict[str, s
 
 
 def _send(world: World, capsys):
-    return _run(world, capsys, no_network_check._nothing_gets_out)
+    async def work(session, receiver) -> bool:
+        ok, attempts = await no_network_check._nothing_gets_out(session, receiver)
+        if not ok:
+            await no_network_check._why(session, receiver, attempts)
+        return ok
+
+    return _run(world, capsys, work)
 
 
 def _red(checks: dict[str, dict]) -> list[str]:
@@ -269,6 +275,15 @@ def test_every_run_must_reach_the_end(world, capsys, which):
     assert [run.no_network for run in explained] == ([True] if which == 2 else [])
 
 
+def test_the_slowest_clue_does_not_use_up_the_receiver(world, capsys):
+    """追蹤不用接收端，可能要好幾分鐘：要用接收端的那幾次先做."""
+    world.unfinished, world.missing[1], world.grew[2] = {2}, {"fetch"}, 1
+    _send(world, capsys)
+    after = [one.action for one in world.asked][3:]
+    others = len(no_network_check.OTHER_WAYS_TO_ARRIVE)
+    assert after == ["open", *["send"] * others, "explain"]
+
+
 @pytest.mark.parametrize(("late", "red"), [(4.9, []), (5.2, ["no_network_ran_to_the_end"])])
 def test_the_browser_stays_open_twice_as_long_as_the_slowest(world, capsys, late, red):
     world.late = late
@@ -317,6 +332,19 @@ def test_a_container_that_never_quiets_down_stops_the_comparison(world, capsys):
     ok, checks, _ = _send(world, capsys)
     assert not ok and list(checks) == ["no_network_quiet"]
     assert checks["no_network_quiet"]["totals"] == QUIET["totals"] and world.asked == []
+
+
+def test_a_comparison_that_stops_halfway_shows_what_it_has(world, capsys, monkeypatch):
+    async def drive(*args, **options) -> Run:
+        run = await world.drive(*args, **options)
+        world.now["quiet_for"] = 1.0
+        return run
+
+    monkeypatch.setattr(no_network_check, "_drive", drive)
+    ok, checks, clues = _send(world, capsys)
+    assert not ok and list(checks) == ["no_network_quiet"]
+    assert checks["no_network_quiet"]["attempt"] == 2 and len(world.asked) == 1
+    assert any("what it said" in clue for clue in clues.values())
 
 
 # ── 結束後不留下行程 ────────────────────────────────────────────────────────────
@@ -448,7 +476,16 @@ async def test_a_receiver_that_fails_says_why(receiving, capsys, monkeypatch, be
 
 @pytest.mark.parametrize("broken", ["", "_opens", "_page", "_webgl", "_nothing_gets_out", *ENDINGS])
 def test_every_part_counts_and_a_browser_that_does_not_open_stops_it(monkeypatch, broken):
+    """找原因排在三種結束的後面：再慢也不會讓「有沒有留下行程」沒有紀錄."""
     asked: list[str] = []
+
+    async def compared(_session, _receiver) -> tuple[bool, list[str]]:
+        asked.append("_nothing_gets_out")
+        return broken != "_nothing_gets_out", ["the attempts"]
+
+    async def why(_session, _receiver, attempts) -> None:
+        asked.append("_why")
+        assert attempts == ["the attempts"]
 
     def part(name):
         async def work(_session, *_args, no_network=True) -> bool:
@@ -463,12 +500,15 @@ def test_every_part_counts_and_a_browser_that_does_not_open_stops_it(monkeypatch
     async def receiving(_session):
         yield Receiver(Path(), READY)
 
-    for name in ("_opens", "_page", "_webgl", "_nothing_gets_out"):
+    for name in ("_opens", "_page", "_webgl"):
         monkeypatch.setattr(no_network_check, name, part(name))
+    monkeypatch.setattr(no_network_check, "_nothing_gets_out", compared)
+    monkeypatch.setattr(no_network_check, "_why", why)
     monkeypatch.setattr(no_network_check, "_leaves_nothing", part("ending"))
     monkeypatch.setattr(no_network_check, "_receiving", receiving)
     assert asyncio.run(no_network_check.check_no_network("session")) is (broken == "")
     everything = ["_opens", "_page", "_webgl", "_nothing_gets_out", *ENDINGS]
+    everything += ["_why"] * (broken == "_nothing_gets_out")
     assert asked == (["_opens"] if broken == "_opens" else everything)
 
 

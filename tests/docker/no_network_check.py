@@ -11,6 +11,7 @@
 - 三次都要跑到最後、逐項試過，做完再開著一樣久：至少是第一次「做完到最後一筆收到」的兩倍。
 - 不挑管道的總計：整個容器送出的封包與主動開的連線，有網路時一定增加，沒有網路時一個都不能增加。
   清單沒想到的路也抓得到。每次開始之前先等總計安靜下來，等不到就照實算沒過。
+- 沒過時找原因可能要好幾分鐘，排在三種結束的檢查後面：兩邊的答案同一次就拿得到。
 """
 
 from __future__ import annotations
@@ -50,7 +51,8 @@ if TYPE_CHECKING:
 
 # compose 裡執行器的服務名稱：容器自己的 hosts 檔沒有它，只有 Docker 的 DNS 認得
 EXECUTOR_NAME = "iso-exec"
-RECEIVER_SECONDS = 800  # 執行器收掉接收端的時間；整段兩三分鐘就做完
+# 執行器收掉接收端的時間：整段兩三分鐘就做完，沒過、又每一步都卡到時間到才會接近它
+RECEIVER_SECONDS = 800
 READY_SECONDS = 30.0
 LOOK_SECONDS = 0.1
 HOLD_SECONDS = 10.0  # 做完再開著這麼久
@@ -59,6 +61,7 @@ QUIET_SECONDS, QUIET_PATIENCE = 3.0, 30.0
 GONE_SECONDS = 5.0  # 結束後這麼久以內，一個行程都不能剩
 CUT_SECONDS = 15  # 開著等別人來收的那兩次：瀏覽器一兩秒就開好
 FEWEST_PROCESSES = 3
+ORDER = (False, True, False)  # 有網路 → 沒有網路 → 有網路
 
 # 每一項 → 接收端記成哪一種；字是「項目-這一次的字」
 ARRIVES_AS = {
@@ -243,32 +246,31 @@ def _judge_filters(attempts: list[Attempt]) -> bool:
     return emit("no_network_every_process", ok, filters=kinds)
 
 
-async def _nothing_gets_out(session: Session, receiver: Receiver) -> bool:
+async def _nothing_gets_out(session: Session, receiver: Receiver) -> tuple[bool, list[Attempt]]:
+    """比三次，回（過了沒、那三次）；靜不下來就不比了，回到那時為止的幾次."""
     attempts: list[Attempt] = []
-    for no_network in (False, True, False):
+    for no_network in ORDER:
         one = await _attempt(session, receiver, no_network=no_network)
         if one is None:
             seen = receiver.seen()
             emit("no_network_quiet", False, attempt=len(attempts) + 1, **seen)
-            return False
+            return False, attempts
         attempts.append(one)
     results = [
         judge(attempts)
         for judge in (_judge_items, _judge_totals, _judge_endings, _judge_filters)
     ]
-    if not all(results):
-        await _why(session, receiver, attempts)
-    return all(results)
+    return all(results), attempts
 
 
 async def _why(session: Session, receiver: Receiver, attempts: list[Attempt]) -> None:
-    """沒過的線索：三次各自的紀錄；接著照壞在哪裡再試."""
+    """沒過的線索：每一次各自的紀錄；三次都做完的，再照壞在哪裡試；用不到接收端的追蹤放最後."""
     for one in attempts:
         _show(one.run)
         _clue(f"{one.run.title} ({one.token}): received", json.dumps(one.received))
+    if len(attempts) < len(ORDER):
+        return
     first, without, _ = attempts
-    if not without.run.finished:
-        await _explain(session, without.run, {})
     if any(without.grew.values()):
         await _who_else_sends(session, receiver)
     if not all(first.count(item) for item in ARRIVES_AS):
@@ -279,6 +281,8 @@ async def _why(session: Session, receiver: Receiver, attempts: list[Attempt]) ->
                 "error": again.run.steps.get("error"),
             }
             _clue(f"with network, {title}", json.dumps(answer, ensure_ascii=False))
+    if not without.run.finished:
+        await _explain(session, without.run, {})
 
 
 async def _who_else_sends(session: Session, receiver: Receiver) -> None:
@@ -332,9 +336,11 @@ async def check_no_network(session: Session) -> bool:
     drawn = await _webgl(session, no_network=True)
     async with _receiving(session) as receiver:
         emit("no_network_receiver", True, **receiver.ready)
-        kept_in = await _nothing_gets_out(session, receiver)
+        kept_in, attempts = await _nothing_gets_out(session, receiver)
         gone = [
             await _leaves_nothing(session, receiver, ending)
             for ending in ("by_itself", "max_seconds", "relay_killed")
         ]
+        if not kept_in:
+            await _why(session, receiver, attempts)
     return page and drawn and kept_in and all(gone)
