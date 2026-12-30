@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// 真的 Touka、真的模型。沒有 trace 和錄影：裡面會有登入時打的密碼。
+// 真的 Touka、真的模型。沒有 trace、錄影和失敗時的頁面內容（error-context.md）：裡面會有登入時打的密碼。
+process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1";
+
 export default defineConfig({
   testDir: ".",
   testMatch: "after_update.live.ts",

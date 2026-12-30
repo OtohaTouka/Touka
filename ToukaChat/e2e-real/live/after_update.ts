@@ -30,7 +30,13 @@ interface Hooks {
   claim: () => void;
 }
 
-const COST = /(?:本回合 \S+ tok · |審查員 )\$(\d+\.\d+)/g;
+// 「本回合」整則做完才出現；「本輪合計」每叫完一次工具就更新，也含子代理和整理。取大的那個
+const PARTS = /(?:本回合 \S+ tok · |審查員 )\$(\d+(?:\.\d+)?)/g;
+const WHOLE = /本輪合計 \$(\d+(?:\.\d+)?)/;
+const FINISHED = /本回合 \S+ tok/;
+/** 每個動作、每次換頁最多等這麼久；不設的話登入失敗會停在登入頁，等到整個測試逾時。 */
+const ACTION_MS = 20_000;
+const STOP_MS = 15_000;
 const NO_SCHEDULES = "尚未建立任何脈衝排程任務";
 const RED: [number, number, number] = [220, 30, 30];
 const REPLY_DEADLINE_MS = 150_000;
@@ -62,6 +68,18 @@ async function seeSchedules(page: Page, soul: string): Promise<string> {
   return `讀得到（${rows.length} 筆）`;
 }
 
+/** 按停止，並確認後端收到了：只關網頁的話，後端會繼續做、繼續花錢。 */
+async function pressStop(page: Page): Promise<string> {
+  const stop = page.getByTitle("停止", { exact: true });
+  if ((await stop.count()) === 0) return "";
+  const told = page
+    .waitForResponse((sent) => sent.request().method() === "POST" && new URL(sent.url()).pathname.endsWith("/stop"), { timeout: STOP_MS })
+    .then((sent) => sent.ok(), () => false);
+  const pressed = await stop.click({ timeout: STOP_MS }).then(() => true, () => false);
+  if (!pressed && (await stop.count()) === 0) return "；要按停止時已經做完了";
+  return (await told) ? "；已按停止" : "；按了停止，不確定有沒有停，請看一下那段對話";
+}
+
 /** 送一則，等它做完。送出以後任何不對都先按停止。 */
 async function ask(page: Page, words: string, limit: number): Promise<{ text: string; cost: number }> {
   // 畫面只留看得到的幾則，不能用「第幾個」數：找這句話後面的那一條花費
@@ -73,23 +91,24 @@ async function ask(page: Page, words: string, limit: number): Promise<{ text: st
   let lastSign = started;
   try {
     for (;;) {
-      const costs = [...(await strip.allTextContents()).join().matchAll(COST)];
-      const cost = costs.reduce((sum, found) => sum + Number(found[1]), 0);
+      const spent = (await strip.allTextContents()).join();
+      const parts = [...spent.matchAll(PARTS)].reduce((sum, found) => sum + Number(found[1]), 0);
+      const cost = Math.max(parts, Number(WHOLE.exec(spent)?.[1] ?? 0));
       const running = (await stop.count()) > 0;
       if (cost > limit) throw new Error(`花了 US$${cost.toFixed(4)}，超過這一則的上限 US$${limit}`);
-      if (costs.length > 0 && !running) {
+      if (FINISHED.test(spent) && !running) {
         const bubble = strip.locator("xpath=ancestor::div[contains(@style,'--chat-font-size')][1]");
         return { text: (await bubble.locator(".prose").allInnerTexts()).join("\n").trim(), cost };
       }
       if (await page.getByRole("button", { name: "批准", exact: true }).count()) throw new Error("跳出要人批准的卡片");
-      if (running || costs.length > 0) lastSign = Date.now();
+      if (running || spent) lastSign = Date.now();
       if (Date.now() - lastSign > SILENT_MS) throw new Error("送出後沒有回覆");
       if (Date.now() - started > REPLY_DEADLINE_MS) throw new Error("等太久還沒回完");
       await page.waitForTimeout(POLL_MS);
     }
   } catch (error) {
-    if (await stop.count()) await stop.click();
-    throw error;
+    const why = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    throw new Error(why + (await pressStop(page)));
   }
 }
 
@@ -108,6 +127,7 @@ export async function afterUpdateCheck(
     await picture(String(steps.length));
   };
   let first = { text: "", cost: 0 };
+  page.setDefaultTimeout(ACTION_MS);
 
   await step("登入測試帳號", async () => {
     await signIn(page, account.email, account.password);

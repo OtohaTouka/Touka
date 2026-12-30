@@ -8,11 +8,17 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "after_update_check.py"
@@ -22,8 +28,11 @@ assert _spec is not None and _spec.loader is not None
 cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
 
+FILES = ("ToukaProxy/src/main.py", "ToukaHeartbeat/models.py", "ToukaChat/src/page.tsx")
 SOURCE = b"print('touka')\r\n"
+CHECKED_OUT = datetime(2026, 12, 30, 8, 39, 57, tzinfo=UTC)
 STARTED = "2026-12-30T08:40:48.68767077Z"
+BUILT = "2026-12-30T08:40:28.220208853Z"
 HELPER = "2026-12-30 16:41:16,385 - src.services.local_bridge_log - INFO - Local helper "
 HEALTHY = json.dumps({"status": "healthy", "permission_config_degraded": False})
 ACCOUNT = "tester@example.com"
@@ -51,8 +60,11 @@ class World:
             _container("touka-chat", health=None, image="sha256:" + "c" * 64),
         ]
         self.logs = {"touka-proxy": HELPER + "connected (version 0.19.0)\n"}
+        self.logs_exit = 0
         self.dirty = ""
-        self.mismatch = ""
+        self.mismatch: dict[str, str] = {}
+        self.checked: dict[str, str] = {}
+        self.web_built = BUILT
         self.pages = {
             (8000, "/health"): (200, HEALTHY),
             (3001, "/login"): (200, "<html>"),
@@ -60,6 +72,7 @@ class World:
         }
         self.browser_exit = 0
         self.sends = True
+        self.browser_said = ""
         self.steps = [{"name": "說一句話", "ok": True, "note": "有回覆，US$0.0400"}]
 
     def run(self, command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
@@ -67,27 +80,34 @@ class World:
         out, code = "", 0
         if command[:2] == ["docker", "inspect"]:
             out = json.dumps(self.containers)
+        elif command[:3] == ["docker", "image", "inspect"]:
+            assert command[-1] == self.containers[3]["Image"]
+            out = json.dumps([{"Created": self.web_built}])
         elif command[:2] == ["docker", "logs"]:
-            out = self.logs.get(command[-1], "")
+            out, code = self.logs.get(command[-1], ""), self.logs_exit
         elif command[:2] == ["docker", "exec"]:
-            self.checked = str(options["input"])
-            out, code = self.mismatch, int(bool(self.mismatch))
+            name = command[command.index("/app") + 1]
+            self.checked[name] = str(options["input"])
+            out = self.mismatch.get(name, "")
+            code = int(bool(out))
         elif "status" in command:
             out = self.dirty
         elif "ls-files" in command:
-            out = "ToukaProxy/src/main.py\0"
+            first = command[command.index("--") + 1]
+            out = next(name for name in FILES if name.startswith(first)) + "\0"
         elif "rev-parse" in command:
             out = "abc123def456\n"
         elif "playwright" in command:
             env = options["env"]
             assert isinstance(env, dict)
             self.env = env
-            out = Path(env["AFTER_UPDATE_OUT"])
-            (out / "steps.json").write_text(json.dumps(self.steps), "utf-8")
+            folder = Path(env["AFTER_UPDATE_OUT"])
+            (folder / "steps.json").write_text(json.dumps(self.steps), "utf-8")
             if self.sends:
-                (out / "sent").touch(exist_ok=False)
+                (folder / "sent").touch(exist_ok=False)
             code = self.browser_exit
-        return subprocess.CompletedProcess(command, code, out, "")
+        error = self.browser_said if "playwright" in command else ""
+        return subprocess.CompletedProcess(command, code, out, error)
 
     def fetch(self, port: int, path: str) -> tuple[int, str]:
         return self.pages[port, path]
@@ -98,9 +118,11 @@ class World:
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    source = tmp_path / "ToukaProxy/src/main.py"
-    source.parent.mkdir(parents=True)
-    source.write_bytes(SOURCE)
+    for name in FILES:
+        source = tmp_path / name
+        source.parent.mkdir(parents=True)
+        source.write_bytes(SOURCE)
+        os.utime(source, (CHECKED_OUT.timestamp(), CHECKED_OUT.timestamp()))
     password = tmp_path / ".toukadev/tester-account/tester.txt"
     password.parent.mkdir(parents=True)
     password.write_text("not-a-real-password", "utf-8")
@@ -158,6 +180,29 @@ def test_free_only_never_starts_the_browser_and_does_not_use_up_the_one_run(worl
     assert _paid(world) == cli.EXIT_OK
 
 
+def test_a_browser_that_never_ends_is_reported(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    normal = world.run
+
+    def stuck(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        if "playwright" in command:
+            raise subprocess.TimeoutExpired(command, 900)
+        return normal(command, **options)
+
+    monkeypatch.setattr(cli, "run", stuck)
+    assert _paid(world) == cli.EXIT_PROBLEM
+    assert "太久" in capsys.readouterr().out
+
+
+def test_why_the_browser_could_not_start_is_shown(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world.browser_exit, world.steps, world.browser_said = 1, [], "npm error engine Unsupported"
+    assert _paid(world) == cli.EXIT_PROBLEM
+    assert "engine Unsupported" in capsys.readouterr().out
+
+
 def test_the_paid_part_needs_an_account(world: World) -> None:
     with pytest.raises(SystemExit) as stopped:
         _main(world)
@@ -187,70 +232,79 @@ def test_the_browser_part_marks_the_run_before_the_first_message() -> None:
     assert f'path.join(out, "{cli.SENT}"), "", {{ flag: "wx" }}' in live
 
 
-def _break(world: World, what: str) -> None:
-    proxy = world.containers[0]
-    if what == "stopped":
-        proxy["State"]["Status"] = "exited"
-    elif what == "unhealthy":
-        proxy["State"]["Health"]["Status"] = "unhealthy"
-    elif what == "restarted":
-        proxy["RestartCount"] = 2
-    elif what == "another image":
-        world.containers[1]["Image"] = "sha256:" + "e" * 64
-    elif what == "missing":
-        world.containers.pop()
-    elif what == "code":
-        world.mismatch = "ToukaProxy/src/main.py: FAILED\n"
-    elif what == "dirty":
-        world.dirty = " M ToukaProxy/src/main.py\n"
-    elif what == "health":
-        degraded = {"status": "healthy", "permission_config_degraded": True}
-        world.pages[8000, "/health"] = (200, json.dumps(degraded))
-    elif what == "health text":
-        world.pages[8000, "/health"] = (200, "<html>")
-    elif what == "web":
-        world.pages[3001, "/login"] = (500, "")
-    elif what == "heartbeat":
-        world.pages[8082, "/status"] = (200, json.dumps({"status": "stopped"}))
-    elif what == "traceback":
-        world.logs["touka-executor"] = "Traceback (most recent call last):\n"
-    elif what == "error line":
-        world.logs["touka-heartbeat"] = "2026-12-30 16:41:11,267 - x - ERROR - it broke\n"
-    elif what == "server error":
-        world.logs["touka-proxy"] += 'INFO: 172.19.0.1:43376 - "GET /v1/souls HTTP/1.1" 500 Oops\n'
+def _set_page(world: World, port: int, path: str, answer: object) -> None:
+    world.pages[port, path] = (200, answer if isinstance(answer, str) else json.dumps(answer))
 
 
-@pytest.mark.parametrize(
-    "what",
-    [
-        "stopped",
-        "unhealthy",
-        "restarted",
-        "another image",
-        "missing",
-        "code",
-        "dirty",
-        "health",
-        "health text",
-        "web",
-        "heartbeat",
-        "traceback",
-        "error line",
-        "server error",
-    ],
-)
+BREAKS: dict[str, Callable[[World], object]] = {
+    "stopped": lambda w: w.containers[0]["State"].update(Status="exited"),
+    "unhealthy": lambda w: w.containers[0]["State"]["Health"].update(Status="unhealthy"),
+    "starting": lambda w: w.containers[0]["State"]["Health"].update(Status="starting"),
+    "restarted": lambda w: w.containers[0].update(RestartCount=2),
+    "another image": lambda w: w.containers[1].update(Image="sha256:" + "e" * 64),
+    "missing": lambda w: w.containers.pop(),
+    # 後端直接用資料夾裡的檔：比內容永遠一樣，要看它是不是在那之後才啟動
+    "changed after the backend started": lambda w: os.utime(w.repo / "ToukaProxy/src/main.py"),
+    "old executor": lambda w: w.mismatch.update({"touka-executor": "main.py: FAILED\n"}),
+    "old heartbeat": lambda w: w.mismatch.update({"touka-heartbeat": "models.py: FAILED\n"}),
+    "web built before the folder changed": lambda w: setattr(
+        w, "web_built", "2026-12-30T08:39:00Z"
+    ),
+    "dirty": lambda w: setattr(w, "dirty", " M ToukaProxy/src/main.py\n"),
+    "health": lambda w: _set_page(
+        w, 8000, "/health", {"status": "healthy", "permission_config_degraded": True}
+    ),
+    "health text": lambda w: _set_page(w, 8000, "/health", "<html>"),
+    "web": lambda w: w.pages.update({(3001, "/login"): (500, "")}),
+    "heartbeat": lambda w: _set_page(w, 8082, "/status", {"status": "stopped"}),
+    "no logs": lambda w: setattr(w, "logs_exit", 1),
+    "traceback": lambda w: w.logs.update(
+        {"touka-executor": "Traceback (most recent call last):\n"}
+    ),
+    "error line": lambda w: w.logs.update({"touka-proxy": "2026-12-30 - x - ERROR - it broke\n"}),
+    "server error": lambda w: w.logs.update(
+        {"touka-heartbeat": 'INFO:     172.19.0.1:4 - "GET /status HTTP/1.1" 500 Oops\n'}
+    ),
+}
+
+
+@pytest.mark.parametrize("what", sorted(BREAKS))
 def test_any_free_check_that_fails_stops_before_spending(
     world: World, what: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _break(world, what)
+    BREAKS[what](world)
     assert _paid(world) == cli.EXIT_PROBLEM
     assert world.browser_runs() == 0
     assert "不對" in capsys.readouterr().out
 
 
-def test_the_running_code_is_compared_with_the_bytes_in_the_folder(world: World) -> None:
+def test_the_code_is_compared_where_the_folder_is_not_mounted(world: World) -> None:
+    """後端的容器掛著資料夾，拿它比等於自己比自己；要比的是另外兩個容器裡烤進映像的那一份。"""
     assert _main(world, "--free-only") == cli.EXIT_OK
-    assert world.checked == f"{hashlib.sha256(SOURCE).hexdigest()}  ToukaProxy/src/main.py\n"
+    mark = hashlib.sha256(SOURCE).hexdigest()
+    assert world.checked == {
+        "touka-executor": f"{mark}  ToukaProxy/src/main.py\n",
+        "touka-heartbeat": f"{mark}  models.py\n",
+    }
+
+
+def test_settings_that_touka_writes_itself_do_not_count_as_changed_code(world: World) -> None:
+    """``ToukaProxy/config`` 也在版控裡，使用者在畫面上改權限就會寫到。"""
+    assert _main(world, "--free-only") == cli.EXIT_OK
+    looked = next(command for command in world.ran if "status" in command)
+    places = looked[looked.index("--") + 1 :]
+    assert places[0] == "."
+    assert set(places[1:]) == {
+        f":(exclude){name}/config" for name in ("ToukaProxy", "ToukaDispatch", "ToukaHeartbeat")
+    }
+
+
+def test_a_change_only_in_the_web_tests_needs_no_new_web(world: World) -> None:
+    assert _main(world, "--free-only") == cli.EXIT_OK
+    looked = next(command for command in world.ran if "ToukaChat" in command)
+    assert {":(exclude)ToukaChat/e2e-real", ":(exclude,glob)ToukaChat/**/__tests__/**"} <= set(
+        looked
+    )
 
 
 @pytest.mark.parametrize(
@@ -293,9 +347,10 @@ def test_warnings_are_listed_but_do_not_fail(
 def test_only_reads_and_only_named_containers(world: World) -> None:
     assert _paid(world) == cli.EXIT_OK
     docker = [command for command in world.ran if command[0] == "docker"]
-    assert {command[1] for command in docker} == {"inspect", "logs", "exec"}
+    assert {command[1] for command in docker} == {"inspect", "image", "logs", "exec"}
     assert [" ".join(command[2:]) for command in docker if command[1] == "exec"] == [
-        "-i -w /app touka-proxy sha256sum --check --quiet -"
+        f"-i -w /app {name} sha256sum --check --quiet -"
+        for name in ("touka-executor", "touka-heartbeat")
     ]
     git = {command[3] for command in world.ran if command[0] == "git"}
     assert git == {"status", "ls-files", "rev-parse"}
@@ -317,5 +372,11 @@ def test_no_automatic_check_can_start_the_paid_part() -> None:
 
 def test_the_browser_part_keeps_no_recording_that_could_hold_the_password() -> None:
     config = (LIVE / "playwright.config.ts").read_text("utf-8")
-    for setting in ('trace: "off"', 'video: "off"', "retries: 0", "workers: 1"):
+    for setting in (
+        'trace: "off"',
+        'video: "off"',
+        "retries: 0",
+        "workers: 1",
+        'process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1"',
+    ):
         assert setting in config

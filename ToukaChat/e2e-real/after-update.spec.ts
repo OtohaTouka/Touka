@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, createSoul, createUser } from "./lib/api";
-import { API_ORIGIN, FAKE_TEXT_REPLY, FAKE_VISION_MODEL_ID, WEB_ORIGIN } from "./lib/constants";
-import { modelCalls, resetRecorders } from "./lib/control";
+import { API_ORIGIN, FAKE_TEXT_REPLY, FAKE_VISION_MODEL_ID, subagentRequest, WEB_ORIGIN } from "./lib/constants";
+import { holdModelCall, modelCalls, modelHeldCount, releaseModel, resetRecorders } from "./lib/control";
 import real from "./live/after_update.json";
 import { afterUpdateCheck, type Plan, type Step } from "./live/after_update";
 
@@ -18,9 +18,9 @@ async function answerSchedules(page: Page, rows: object[]): Promise<void> {
   await page.route("**/v1/heartbeat/schedules", (route) => route.fulfill({ headers: { ...opened, etag: '"1"' }, json: rows }));
 }
 
-async function prepare(page: Page, soul: string, rows: object[] = []): Promise<{ account: { email: string; password: string }; plan: Plan }> {
+async function prepare(page: Page, soul: string, rows: object[] = [], tools = ["read"]): Promise<{ account: { email: string; password: string }; plan: Plan }> {
   const admin = await adminLogin();
-  await createSoul(admin, soul, ["read"], FAKE_VISION_MODEL_ID);
+  await createSoul(admin, soul, tools, FAKE_VISION_MODEL_ID);
   const email = `${soul.toLowerCase()}@example.com`;
   await createUser(admin, email, PASSWORD, [soul]);
   await answerSchedules(page, rows);
@@ -56,6 +56,30 @@ test("更新後代試：第一則太貴，不送第二則", async ({ page }) => 
   expect(await modelCalls()).toHaveLength(1);
 });
 
+test("更新後代試：做到一半就超過上限，馬上按停止，後端也停了", async ({ page }) => {
+  const { account, plan } = await prepare(page, "AfterUpdateRunaway");
+  const steps: Step[] = [];
+  await holdModelCall(2); // 第一次叫工具、第二次扣住：這時畫面上只有「本輪合計」，還沒有「本回合」
+  const greeting = "E2E_SEQ_READ_TWICE:go 一直查";
+  await expect(afterUpdateCheck(page, account, { ...plan, greeting, max_cost_usd: 0.00001 }, steps, IDLE))
+    .rejects.toThrow(/超過.*已按停止/);
+  expect(steps.map((step) => step.ok)).toEqual([true, true, false]);
+  expect(await modelCalls()).toHaveLength(2);
+  await releaseModel();
+  await page.waitForTimeout(2_000);
+  expect(await modelCalls()).toHaveLength(2); // 停止真的到了後端：放行以後沒有第三次
+});
+
+test("更新後代試：跳出要人批准的卡片就按停止，不替人按", async ({ page }) => {
+  const { account, plan } = await prepare(page, "AfterUpdateAsks", [], ["dispatch_subagent"]);
+  const steps: Step[] = [];
+  await expect(afterUpdateCheck(page, account, { ...plan, greeting: subagentRequest() }, steps, IDLE))
+    .rejects.toThrow(/要人批准的卡片.*已按停止/);
+  expect(steps.map((step) => step.ok)).toEqual([true, true, false]);
+  expect(await modelCalls()).toHaveLength(1);
+  expect(await modelHeldCount()).toBe(0);
+});
+
 test("更新後代試：靈魂有開著的排程，一則都不送", async ({ page }) => {
   const soul = "AfterUpdateAwake";
   const row = { id: "nightly", agent_id: soul, active: true, mode: "daily", daily_times: ["22:00"], init_prompt: "晚安" };
@@ -80,7 +104,6 @@ test("更新後代試：這一版送過了，一則都不送", async ({ page }) 
 test("更新後代試：登入失敗的訊息不帶密碼，頁面也不留", async ({ page }) => {
   const steps: Step[] = [];
   const wrong = { email: "nobody@example.com", password: "do-not-show-this-one" };
-  page.setDefaultTimeout(8_000);
   await expect(afterUpdateCheck(page, wrong, real, steps, IDLE)).rejects.toThrow(/^測試帳號登入沒有成功$/);
   expect(steps).toEqual([{ name: "登入測試帳號", ok: false, note: "測試帳號登入沒有成功" }]);
   expect(page.url()).toBe("about:blank");

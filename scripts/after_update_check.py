@@ -2,13 +2,15 @@
 """更新維護者的 Docker 後檢查一次（ADR-0344）.
 
 先做不花錢的：容器、程式是不是資料夾裡那一版、健康檢查、網頁、心跳、紀錄檔、小幫手。
+維護者的後端直接用資料夾裡的檔，和它比等於自己比自己；所以比的是另外兩個容器裡、
+建置時放進映像的那一份，再確認後端是在那些檔最後一次改過之後才啟動的。
 都對了，才用測試帳號開自己的瀏覽器，在真的 Touka 上看排程、說一句話、重新整理、傳一張照片。
 那兩則會花錢：內容與上限固定在 ``ToukaChat/e2e-real/live/after_update.json``，
 同一版只跑一次、不重試；內容、則數或上限要改，先問維護者。
 只由継初、継燈在更新後執行，不進任何自動測試（禁令 61）。
 
-    python scripts/after_update_check.py --account <測試帳號>
-    python scripts/after_update_check.py --free-only
+    python scripts/after_update_check.py --repo <資料夾> --account <測試帳號>
+    python scripts/after_update_check.py --repo <資料夾> --free-only
 
 除了瀏覽器裡那段對話，只讀不寫；結果與截圖留在那個資料夾的 ``.toukadev`` 暫存裡。
 結束碼：0 都對；1 有不對的；2 參數不對。
@@ -26,6 +28,7 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -42,9 +45,21 @@ LIVE: Final = "e2e-real/live"
 HOST: Final = "127.0.0.1"
 PROXY: Final = "touka-proxy"
 EXECUTOR: Final = "touka-executor"
+HEARTBEAT: Final = "touka-heartbeat"
 CHAT_CONTAINER: Final = "touka-chat"
-CONTAINERS: Final = (PROXY, EXECUTOR, "touka-heartbeat", CHAT_CONTAINER)
-SOURCES: Final = ("ToukaProxy/src", "ToukaMemory/src", "ToukaDispatch")
+CONTAINERS: Final = (PROXY, EXECUTOR, HEARTBEAT, CHAT_CONTAINER)
+BACKEND_SOURCES: Final = ("ToukaProxy/src", "ToukaMemory/src", "ToukaDispatch")
+HEARTBEAT_SOURCES: Final = "ToukaHeartbeat/"
+WEB_SOURCES: Final = (
+    "ToukaChat",
+    ":(exclude)ToukaChat/e2e",
+    ":(exclude)ToukaChat/e2e-real",
+    ":(exclude,glob)ToukaChat/**/__tests__/**",
+)
+# 有進版控、但 Touka 自己會寫的設定：改過不代表程式改過
+WRITTEN_BY_TOUKA: Final = tuple(
+    f":(exclude){name}/config" for name in ("ToukaProxy", "ToukaDispatch", "ToukaHeartbeat")
+)
 REQUEST_SECONDS: Final = 15
 MAX_ANSWER_BYTES: Final = 1024 * 1024
 COMMAND_SECONDS: Final = 120
@@ -127,6 +142,8 @@ class Check:
                 raise Wrong(f"找不到 {name}")
             item, state = self.containers[name], self.containers[name]["State"]
             health = state.get("Health", {}).get("Status", "healthy")
+            if health == "starting":
+                raise Wrong(f"{name} 還在啟動；等一分鐘再跑一次")
             if state["Status"] != "running" or health != "healthy" or item["RestartCount"]:
                 raise Wrong(
                     f"{name}：{state['Status']}、{health}、重啟過 {item['RestartCount']} 次"
@@ -135,21 +152,42 @@ class Check:
             raise Wrong("後端和執行程式的容器不是同一個映像")
         return "四個容器都在跑，沒有重啟過"
 
+    def _tracked(self, *places: str) -> list[str]:
+        return [name for name in self._git("ls-files", "-z", "--", *places).split("\0") if name]
+
+    def _same_inside(self, container: str, files: Sequence[str], prefix: str = "") -> None:
+        """容器裡 ``/app`` 底下的這些檔，和資料夾裡的逐檔一樣。"""
+        lines = (f"{_sha256(self.repo / name)}  {name.removeprefix(prefix)}\n" for name in files)
+        check = ["sha256sum", "--check", "--quiet", "-"]
+        done = run(["docker", "exec", "-i", "-w", "/app", container, *check], input="".join(lines))
+        if done.returncode != 0:
+            raise Wrong(f"{container} 的程式和資料夾不一樣：{shown(done.stdout or done.stderr)}")
+
+    def _nothing_changed_since(self, moment: str, files: Sequence[str], told: str) -> None:
+        """這些檔最後一次改過的時間早於 ``moment``；換到別的版本時，git 會重寫有差的檔。"""
+        newest = max(files, key=lambda name: (self.repo / name).stat().st_mtime)
+        changed = datetime.fromtimestamp((self.repo / newest).stat().st_mtime, UTC)
+        if changed > datetime.fromisoformat(moment):
+            raise Wrong(f"{told}：{newest} 在那之後改過")
+
     def code(self) -> str:
-        """容器裡的程式和建置用的資料夾逐檔一樣。"""
-        changed = self._git("status", "--porcelain", "--untracked-files=no")
+        """跑的是資料夾裡那一版：後端、執行程式的容器、心跳與網頁。"""
+        changed = self._git(
+            "status", "--porcelain", "--untracked-files=no", "--", ".", *WRITTEN_BY_TOUKA
+        )
         if changed.strip():
             raise Wrong(f"資料夾裡有改過、沒存進 git 的檔：{shown(changed)}")
-        listed = self._git("ls-files", "-z", "--", *SOURCES).split("\0")
-        files = [name for name in listed if name.endswith(".py")]
-        lines = [f"{_sha256(self.repo / name)}  {name}\n" for name in files]
-        done = run(
-            ["docker", "exec", "-i", "-w", "/app", PROXY, "sha256sum", "--check", "--quiet", "-"],
-            input="".join(lines),
-        )
-        if done.returncode != 0:
-            raise Wrong(f"容器裡的程式和資料夾不一樣：{shown(done.stdout or done.stderr)}")
-        return f"和資料夾的 {self._git('rev-parse', 'HEAD').strip()[:9]} 一樣（{len(files)} 個檔）"
+        backend = [name for name in self._tracked(*BACKEND_SOURCES) if name.endswith(".py")]
+        beat = [name for name in self._tracked(HEARTBEAT_SOURCES) if name.endswith(".py")]
+        self._same_inside(EXECUTOR, backend)
+        self._same_inside(HEARTBEAT, beat, HEARTBEAT_SOURCES)
+        started = self.containers[PROXY]["State"]["StartedAt"]
+        self._nothing_changed_since(started, backend, "後端要重新啟動")
+        image = self.containers[CHAT_CONTAINER]["Image"]
+        built = json.loads(_output(["docker", "image", "inspect", image]))[0]["Created"]
+        self._nothing_changed_since(built, self._tracked(*WEB_SOURCES), "網頁要重新建置")
+        head = self._git("rev-parse", "HEAD").strip()[:9]
+        return f"和資料夾的 {head} 一樣（{len(backend) + len(beat)} 個檔），網頁也是之後才建置的"
 
     def health(self) -> str:
         """後端自己說正常，權限設定也讀得到。"""
@@ -175,10 +213,12 @@ class Check:
         return "在跑"
 
     def _log(self, name: str) -> list[str]:
-        """這次啟動後端以來的紀錄；心跳沒換版時會一直跑著，更早的不看。"""
-        since = self.containers[PROXY]["State"]["StartedAt"]
-        done = run(["docker", "logs", "--since", since, name])
-        return (done.stdout + (done.stderr or "")).splitlines()
+        """這次更新以來的紀錄；心跳與網頁沒換版時會一直跑著，後端啟動以前的不看。"""
+        start = self.containers[EXECUTOR if name == EXECUTOR else PROXY]["State"]["StartedAt"]
+        done = run(["docker", "logs", "--since", start, name])
+        if done.returncode != 0:
+            raise Wrong(f"讀不到 {name} 的紀錄：{shown(done.stderr or done.stdout)}")
+        return (done.stdout + done.stderr).splitlines()
 
     def logs(self) -> str:
         """紀錄檔裡沒有錯誤；警告列出來給人看。"""
@@ -258,24 +298,25 @@ def in_the_browser(repo: Path, version: str, account: str) -> bool:
     out.mkdir(parents=True, exist_ok=True)
     steps = out / "steps.json"
     steps.unlink(missing_ok=True)
-    done = run(
-        [program, "playwright", "test", "--config", f"{LIVE}/playwright.config.ts"],
-        cwd=CHAT,
-        timeout=BROWSER_SECONDS,
-        env={
-            **os.environ,  # noqa: ENV_SSOT_VIOLATION
-            "AFTER_UPDATE_OUT": str(out),
-            "AFTER_UPDATE_ACCOUNT": account,
-            "AFTER_UPDATE_PASSWORD_FILE": str(password),
-        },
-    )
+    env = {
+        **os.environ,  # noqa: ENV_SSOT_VIOLATION
+        "AFTER_UPDATE_OUT": str(out),
+        "AFTER_UPDATE_ACCOUNT": account,
+        "AFTER_UPDATE_PASSWORD_FILE": str(password),
+    }
+    command = [program, "playwright", "test", "--config", f"{LIVE}/playwright.config.ts"]
+    try:
+        done = run(command, cwd=CHAT, timeout=BROWSER_SECONDS, env=env)
+        fine, said = done.returncode == 0, done.stdout + done.stderr
+    except subprocess.TimeoutExpired:
+        fine, said = False, "太久沒有結束，已經關掉；請看一下那段對話有沒有停"
     found = json.loads(steps.read_text("utf-8")) if steps.is_file() else []
     for step in found:
         show(step["name"], shown(step["note"]), step["ok"])
-    if done.returncode != 0 and all(step["ok"] for step in found):
-        show("瀏覽器", f"沒有跑完：{shown(done.stdout[-SHOWN_CHARS:])}", ok=False)
+    if not fine and all(step["ok"] for step in found):
+        show("瀏覽器", f"沒有跑完：{shown(said[-SHOWN_CHARS:])}", ok=False)
     print(f"\n截圖在 {out}")
-    return done.returncode == 0
+    return fine
 
 
 def main(argv: Sequence[str] | None = None) -> int:
