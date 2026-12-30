@@ -76,7 +76,7 @@
 - HB `GET/POST /v1/schedules`、`DELETE /v1/schedules/{id}` 沿 Bearer secret。GET 保留原欄位 presence，ETag 是 schedules-only canonical revision，不包含 token；mutation 在同一交易 lock 內檢查可選 If-Match。
 - 真人管理走 Proxy `/v1/heartbeat/schedules`：fresh human JWT、一般 user 限 owned agents、admin 全域；更新驗舊／新 agent，隱藏 ID 不洩漏。bridge 必帶 If-Match，409 無副作用。
 - `models.py` 是純模型 SSOT，`sync_heartbeat_models.py` 生成 Proxy 投影；舊合法 `9:00`／`09:00` 與未指定欄位保持。重複 schedule ID、等價 daily 時間、無效工作及非有限 JSON 拒絕。
-- 每週幾（2026-12-30）：每日排程可以帶 `weekdays`（0＝週一到 6＝週日，看台北那一刻是星期幾；空的或沒有這一欄＝每天；重複、超出範圍、不是整數都拒絕）。只有 `daily` 看它，別的模式帶了沒有作用。
+- 每週幾（2026-12-30）：每日排程可以帶 `weekdays`（0＝週一到 6＝週日，看台北那一刻是星期幾；空的或沒有這一欄＝每天；超出範圍、不是整數都拒絕；重複的和每日的時間一樣，開著才擋）。只有 `daily` 看它，別的模式帶了沒有作用。
 - 時間過了的單次：`POST /v1/schedules` 存成開著、而那個時間已經到了，回 400 `HEARTBEAT_ONCE_IN_PAST`（5113），什麼都不改；停用的照收。只看正在存的那一筆：清單裡有別筆過期時，其他排程照常存、停、刪，開機也照常。
 - 兩個服務版本不一致：`GET /status` 的 `knows_weekdays` 說它懂不懂星期幾（看載入的模型有沒有這一欄，不是寫死的）。bridge 存「開著、每日、有星期幾」的排程（和原本那筆合併之後）之前先問；不是明確的 `true`、或問不到，就不送出，回 409 `HEARTBEAT_WEEKDAYS_UNSUPPORTED`（5114）或 502。停用與沒選星期幾的不多問。Docker 只掛 `awaken.py`，更新時要重建 ToukaHeartbeat 的映像，只重啟不夠。
 - 退回舊版：舊的 ToukaHeartbeat 不看 `weekdays`，選了星期幾的排程會變成每天跑。退之前先停用它們，兩個映像一起退；設定檔裡的星期幾會留著，再升回來就照舊。

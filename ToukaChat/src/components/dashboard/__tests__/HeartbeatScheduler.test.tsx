@@ -354,8 +354,11 @@ describe('HeartbeatScheduler', () => {
         edit();
         fireEvent.click(day('週日'));
         expect(await submit('確認修改排程')).toMatchObject({ mode: 'daily', weekdays: [] });
+        edit();
+        expect(pressed()).toHaveLength(6);
         click('時間間隔');
         expect(await submit('確認修改排程')).toMatchObject({ mode: 'interval', weekdays: [] });
+        edit();
         click('單次觸發');
         expect(screen.queryByRole('group', { name: /星期幾/ })).toBeNull();
     });

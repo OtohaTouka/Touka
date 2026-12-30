@@ -472,16 +472,32 @@ def test_weekday_schedules_follow_the_taipei_calendar(
     assert found == [datetime(*when, tzinfo=awaken.TAIPEI_TZ) for when in expected]
 
 
-@pytest.mark.parametrize("weekdays", [[7], [-1], [0, 0], ["0"], [True], [1.5], "0", None])
-def test_unusable_weekdays_are_rejected_without_side_effects(transaction_app, weekdays) -> None:
+# 停用的不會交給排程引擎，引擎擋不到：要靠排程自己的檢查。重複的和每日的時間一樣，打開時才擋
+@pytest.mark.parametrize(
+    ("weekdays", "active"),
+    [
+        *(
+            (bad, on)
+            for bad in ([7], [-1], ["0"], [True], [1.5], "0", None)
+            for on in (True, False)
+        ),
+        ([0, 0], True),
+    ],
+)
+def test_unusable_weekdays_are_rejected_without_side_effects(
+    transaction_app, weekdays, active
+) -> None:
     client, storage, engine, _outbound = transaction_app
     old = storage.config_file.read_bytes()
     response = client.post(
         "/v1/schedules",
         headers=headers(),
         json={
-            "agent_id": "DebugAgent", "mode": "daily", "daily_times": ["08:00"],
+            "agent_id": "DebugAgent",
+            "mode": "daily",
+            "daily_times": ["08:00"],
             "weekdays": weekdays,
+            "active": active,
         },
     )
     assert response.status_code == 422
@@ -531,7 +547,9 @@ def test_a_config_from_before_this_version_still_loads_unchanged(frozen_app) -> 
         listed = client.get("/v1/schedules", headers=headers())
         assert (listed.json(), listed.headers["ETag"]) == (rows, schedules_revision(rows))
         assert {job.id.rsplit(":", 1)[-1] for job in engine.get_jobs()} == {
-            "interval", "0900", "2200",
+            "interval",
+            "0900",
+            "2200",
         }
     assert storage.config_file.read_bytes() == before
 
