@@ -40,7 +40,7 @@ vi.mock('react-virtuoso', async () => {
     virtuoso.props = props;
     // Footer 照真的 Virtuoso 畫在 ChatArea 底下（拿得到它放的 context）
     const Footer = props.components?.Footer;
-    return Footer ? react.createElement(Footer) : null;
+    return react.createElement('div', { 'data-testid': 'list', 'data-virtuoso-scroller': true }, Footer && react.createElement(Footer));
   });
   Virtuoso.displayName = 'Virtuoso';
   return { Virtuoso };
@@ -623,6 +623,16 @@ describe('多了訊息（心跳、社群、別的裝置寫的）', () => {
     expect(more()).toEqual([]);
   });
 
+  it('往上捲過、剛回到底部，最後一則馬上就變高：已經重新算起，照舊跟著', () => {
+    const { more } = open();
+    fireEvent.wheel(area());
+    atBottom(false);
+    fireEvent.wheel(area());
+    atBottom(true);
+    atBottom(false); // 離剛才那一下還不到一秒
+    expect(more()).toEqual([TO_LAST]);
+  });
+
   it('打開時停在很長的最後一則開頭、人還沒動過：照舊跟著（切過來之後才讀到的新內容）', () => {
     const { more } = open();
     atBottom(false);
@@ -635,6 +645,21 @@ describe('多了訊息（心跳、社群、別的裝置寫的）', () => {
     atBottom(false);
     fireEvent.click(screen.getByTitle('chat.chat_area.scroll_to_bottom'));
     expect(settled()).toEqual([{ index: 3, behavior: 'smooth' }]);
+    expect(more()).toEqual([TO_LAST]);
+  });
+
+  it('在清單上按 End：捲到最後一則的結尾，之後照舊跟著；焦點在清單裡的輸入框、按鈕，或按住 Shift 選字時照瀏覽器自己的', () => {
+    const { more } = open();
+    const list = screen.getByTestId('list');
+    fireEvent.keyDown(list, { key: 'Home' });
+    atBottom(false);
+    for (const [target, init] of [[area(), {}], [list, { shiftKey: true }]] as const) {
+      expect(fireEvent.keyDown(target, { key: 'End', ...init })).toBe(true); // 沒有攔下
+      expect(settled()).toEqual([]);
+      expect(more()).toEqual([]);
+    }
+    expect(fireEvent.keyDown(list, { key: 'End' })).toBe(false); // 不讓瀏覽器再捲：它會停在離底一截
+    expect(settled()).toEqual([{ index: 7, align: 'end', behavior: 'auto' }]);
     expect(more()).toEqual([TO_LAST]);
   });
 

@@ -221,24 +221,53 @@ test("心跳寫進開著的對話：不用點，內容自己更新、提示不�
   await expect(savedHints(page)).toHaveCount(0);
 });
 
+/** 心跳寫一次，等這一頁讀到有新回覆的存檔。 */
+async function beatInto(page: Page, token: string, { soul, id, initPrompt }: { soul: string; id: string; initPrompt?: string }): Promise<void> {
+  const before = (await savedMessages(token, id)).length;
+  const read = page.waitForResponse(async (response) => SNAPSHOT_URL.test(response.url()) &&
+    Object.values(((await response.json()) as { session: { messages: { messages: Record<string, { role: string }> } } }).session.messages.messages)
+      .slice(before).some(({ role }) => role === "assistant"));
+  await awakenSoulOf(soul, { sessionId: id, initPrompt });
+  await read;
+}
+
+test("長對話按 Home 再按 End：真的到最底，之後寫進來的照樣跟著", async ({ page }) => {
+  const [soul, id] = ["LiveEnd", "live-end-a"];
+  const { email, token } = await newSoulAccount(adminToken, "live-end", [soul]);
+  await seedChats(token, [{ id, title: "長對話甲", agentId: soul, updatedAt: 1, messages: longHistory("尾", 25) }]); // 最後一則是一句話，比清單矮
+  await loginInBrowser(page, email, PASSWORD);
+  await clickChatInList(page, "長對話甲");
+  await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  await page.waitForTimeout(500); // 打開後晚 200 毫秒還會捲一次
+  await overList(page);
+  await page.mouse.down(); // 點一下訊息，焦點就在清單上
+  await page.mouse.up();
+  await expect(page.locator("[data-virtuoso-scroller]")).toBeFocused();
+  const homeThenEnd = async () => {
+    await page.keyboard.press("Home");
+    await page.waitForTimeout(800); // 邊捲邊量高度，不一定停在最頂端
+    expect(await distanceToBottom(page)).toBeGreaterThan(1_000);
+    await page.keyboard.press("End");
+    await page.waitForTimeout(1_200);
+    expect(await distanceToBottom(page)).toBeLessThanOrEqual(2);
+  };
+  await homeThenEnd();
+  await beatInto(page, token, { soul, id, initPrompt: LONG_REPLY_REQUEST });
+  await expect(page.getByText(LONG_REPLY_HEAD)).toBeInViewport();
+  await expect.poll(() => distanceToBottom(page)).toBeGreaterThan(1_000); // 停在很長那則的開頭
+  await homeThenEnd(); // 到的是它的結尾
+});
+
 test("往上捲看舊訊息時，心跳和別的視窗寫進來：畫面不動；在底部時照樣跟著，自己送出照舊到底部", async ({ browser }, info) => {
   const soul = "LiveScroll";
   const id = "live-scroll-a";
   const { email, token } = await newSoulAccount(adminToken, "live-scroll", [soul]);
   await seedChats(token, [{ id, title: "捲動甲", agentId: soul, updatedAt: 1, messages: longHistory("捲", 10) }]);
   const { a, b, contexts } = await openBoth(browser, email, "捲動甲");
-  /** 心跳寫一次，等 A 讀到有新回覆的存檔。 */
-  const beat = async (initPrompt?: string) => {
-    const before = (await savedMessages(token, id)).length;
-    const read = a.waitForResponse(async (response) => SNAPSHOT_URL.test(response.url()) &&
-      Object.values(((await response.json()) as { session: { messages: { messages: Record<string, { role: string }> } } }).session.messages.messages)
-        .slice(before).some(({ role }) => role === "assistant"));
-    await awakenSoulOf(soul, { sessionId: id, initPrompt });
-    await read;
-  };
+  const beat = (initPrompt?: string) => beatInto(a, token, { soul, id, initPrompt });
   try {
     await expect.poll(() => distanceToBottom(a)).toBeLessThanOrEqual(2);
-    await wheelUntil(a, async () => (await topSpot(a)).mark === asked("捲", 5));
+    await wheelUntil(a, async () => (await topSpot(a)).mark === asked("捲", 5), -60); // 那則不高，一格 250 會整則跳過
     const { mark } = await topSpot(a);
     const y = (await trackSpot(a, mark, 500)).at(-1);
     const stays = async () => expect(await trackSpot(a, mark, 1_500)).toEqual([y]);

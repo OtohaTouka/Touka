@@ -300,6 +300,9 @@ function FileTreeNode({ node, depth }: { node: FileNode, depth: number }) {
             ) : (
                 <div className={rowClass}>{rowInner}</div>
             )}
+            {node.other_projects && (
+                <p className="ml-9 text-xs text-muted-foreground">{t('projects.project_sidebar_view.other_projects')}</p>
+            )}
             {isDir && isOpen && hasChildren && (
                 <div className="flex flex-col">
                     {node.children!.map((child, i) => (

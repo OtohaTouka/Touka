@@ -47,6 +47,7 @@ export interface FileNode {
     path: string;
     size?: number;
     children?: FileNode[];
+    other_projects?: boolean; // 專用空間：裡面是別的專案，不列
 }
 
 export interface ProjectOverview {

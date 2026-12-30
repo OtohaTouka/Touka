@@ -7,6 +7,7 @@ import ProjectSidebarView from '../ProjectSidebarView';
 const file = (path: string) => ({ name: path.split('/').at(-1) as string, path, type: 'file', size: 1 });
 const tree = [
   { name: 'renders', path: 'renders', type: 'directory', children: [file('renders/第 3 輪.PNG'), file('renders/notes.md')] },
+  { name: 'touka-projects', path: 'touka-projects', type: 'directory', children: [], other_projects: true },
   file('logo.svg'), file('readme.md'), file('old.bmp'),
 ];
 const read = { // 同一組函式：換新的函式會被當成要重讀
@@ -43,4 +44,8 @@ it('圖片列是按鈕，點了開放大畫面；資料夾照樣展開，其他�
     expect(screen.getByText(name)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name })).toBeNull();
   }
+  // 放其他專案的那個資料夾：說為什麼是空的；別的資料夾不說（ADR-0332）
+  const note = screen.getAllByText('裡面是其他專案的資料夾，這裡不列');
+  expect(note).toHaveLength(1);
+  expect(note[0].previousElementSibling).toBe(screen.getByRole('button', { name: 'touka-projects' }));
 });

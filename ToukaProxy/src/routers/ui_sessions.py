@@ -1231,15 +1231,20 @@ def _hidden_in_file_tree(name: str) -> bool:
 
 
 def _file_tree(entries: list[tuple[tuple[str, ...], str, int]]) -> list[dict[str, Any]]:
-    """走訪結果排成檔案樹：資料夾在前、名稱不分大小寫排序；第四層的資料夾 children 是空的."""
+    """走訪結果排成檔案樹：資料夾在前、名稱不分大小寫排序；第四層的資料夾 children 是空的.
+
+    ``other_projects``：專用空間，裡面是別的專案，不列（ADR-0332）。
+    """
     folders: dict[tuple[str, ...], list[dict[str, Any]]] = {(): []}
     for parts, kind, size in sorted(entries):  # 上層一定排在它底下的項目前面
         node: dict[str, Any] = {"name": parts[-1], "path": "/".join(parts)}
-        if kind == "dir":
+        if kind == "file":
+            node |= {"type": "file", "size": size}
+        else:
             node |= {"type": "directory", "children": []}
             folders[parts] = node["children"]
-        else:
-            node |= {"type": "file", "size": size}
+            if kind == "projects":
+                node["other_projects"] = True
         folders.setdefault(parts[:-1], []).append(node)
     for children in folders.values():
         children.sort(key=lambda n: (n["type"] != "directory", n["name"].lower()))
