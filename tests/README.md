@@ -1576,6 +1576,7 @@ CI 的 `smoke` job 在每個 PR 與合進 dev 後都跑（2026-12-18 起，先�
 | `tests/smoke/manual/project_rules_probe.py` | （ADR-0340 E3）12 個合成案例各送 1 次「專案規則檢查」（不送原本的審查），requests 硬上限 12、不重試、不換型號；只收路由到 Anthropic、價目表查得到的型號（由維護者告知，不讀 data/）；實送 `max_tokens` 照產品規則表（Claude 5.5 是 8,192）；每 request 送前檢查已花＋最壞花費 ≤ `--budget`（≤3）；只寫暫存沙盒 | `NOT RUN — HUMAN APPROVAL REQUIRED` |
 | `tests/smoke/manual/local_reviewer_probe.py` | （ADR-0353 PR 7）29 個合成案例各送 1 次「在使用者電腦上跑程式」的審查（本機標準），`--offline` 是另一批 25 個（不能上網的資料夾）；沒有任何指令會執行；requests 硬上限 29（`--offline` 是 25）、不重試、不換型號；型號、實送 `max_tokens`、每 request 送前檢查與 `--budget`（≤3）同 `project_rules_probe.py`；只寫暫存沙盒 | `NOT RUN — HUMAN APPROVAL REQUIRED` |
 | `tests/smoke/manual/embedding_threshold_probe.py` | 不呼叫 LLM 廠商、不收費；只連 Hugging Face 下載 `intfloat/multilingual-e5-base`（釘 commit、safetensors 9 檔 1,134,355,035 bytes、上限 1.2 GB），快取全在 `--cache-root`（`HF_HOME`）底下、跑完刪除；沒帶 `--human-approved-model-download` 只讀快取；不載入專案程式、不讀金鑰；資料 `tests/fixtures/embedding_threshold_pairs.json`（ADR-0265）。manifest 保守標 `metered_api=True` | 同上 |
+| `scripts/after_update_check.py --account ...` | （ADR-0344）更新維護者的 Docker 後的檢查，不花錢的全對才送；固定兩則真的訊息、不重試、合計最多 US$0.3、同一版只送一次；寫入 ToukaTester 的這段對話與記憶、測試帳號的登入紀錄、花費統計與紀錄檔。`--free-only` 不送訊息、只讀 | 常設同意只限更新維護者的 Docker 後跑一次；其他情況 `NOT RUN — HUMAN APPROVAL REQUIRED` |
 | `scripts/run_scorecard.py` | 每個 scenario 呼叫真模型；request hard budget 1..64、零 retry／fallback（主迴圈只送 1 次，ADR-0261），拒絕 Gemini／web_search／docgen_xlsx；`--budget` 仍是 scenario 間 soft cap | 同上 |
 | Debug Center scorecard | 正常 UI 有費用警示＋`confirmToast`；後端 endpoint 尚無 ADR-0214 capability／request hard budget，故只可人工操作、不得由自動化真 runner 呼叫 | 同上 |
 | `scripts/record_tool_eval_baseline.py --model ...` | 12 cases；samples／turns 硬上限 4，最多 48 requests；每 request tokens 預設 128／硬上限 512；結果寫 `%TEMP%\touka_tool_eval_result_*`，不自動 promotion 或清除 | 同上 |
@@ -1591,8 +1592,8 @@ CI 的 `smoke` job 在每個 PR 與合進 dev 後都跑（2026-12-18 起，先�
 需要 live 診斷時，先停止並向人類揭露：exact command、script、provider、model、case／scenario／
 retry 與最大 request 數、budget／token 上限、送出內容類型及本機寫入範圍。取得**該次或明列
 bounded batch** 的同意後，才能在命令加 `--human-approved-live-api`。方案核准、已有 API key、
-先前同意、YOLO 或 mock failure 都不是本次授權（唯一的常設同意是更新 Docker 後的
-`scripts/after_update_check.py`，ADR-0344）；未知是否計量時按會計量處理，禁止未核准的
+先前同意、YOLO 或 mock failure 都不是本次授權（這些入口唯一的常設同意：更新維護者的
+Docker 後跑一次 `scripts/after_update_check.py`，ADR-0344）；未知是否計量時按會計量處理，禁止未核准的
 fallback／retry。若未核准，唯一正確狀態是 `NOT RUN`，不得冒充 PASS 或自動 suite FAIL。
 ---
 

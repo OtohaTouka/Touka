@@ -332,6 +332,7 @@ def in_the_browser(repo: Path, version: str, account: str) -> bool:
         f"  1. {plan['greeting']}\n  2. {plan['photo_question']}（附一張紅色的圖）\n"
         f"不重試；合計最多 US${most}，第一則超過 US${first} 就不送第二則。\n"
         f"寫入：{plan['soul']} 的這段對話與記憶、這個帳號的登入紀錄、花費統計與紀錄檔。\n"
+        "靈魂回完後 Touka 照平常在背景整理舊對話，那一筆另外算，這裡看不到。\n"
     )
     out.mkdir(parents=True, exist_ok=True)
     steps = out / "steps.json"
