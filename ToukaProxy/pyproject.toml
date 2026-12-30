@@ -57,6 +57,13 @@ dependencies = [
     "import-linter~=2.11",
 ]
 
+[dependency-groups]
+# 只有映像裝（Dockerfile 的 uv sync --group browser），開發者的 uv sync --all-packages 不會下載。
+# 版本要配 Debian 的 Chromium：選「配的主版號不超過 Debian、又最接近」的；換版本要重跑真容器檢查。
+browser = [
+    "playwright==1.64.1",
+]
+
 [tool.uv]
 # 非可安裝套件（源碼以 src.* 匯入、無打包結構）——僅作為依賴宣告的虛擬成員。
 package = false
