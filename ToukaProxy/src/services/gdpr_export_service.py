@@ -36,7 +36,7 @@ from src.services.project_workspaces import names_of
 from src.services.resource_manager import resource_manager
 from src.services.tool_errors import is_tool_error
 from src.tools.builtin.memory import memory_tools
-from src.utils.async_db import session_service
+from src.utils.async_db import SessionPersistenceError, session_service
 from src.utils.avatar_sources_db import list_person_sources
 from src.utils.continuity_events_db import list_agent_events
 from src.utils.soul_prelude_db import list_agent_segments
@@ -291,7 +291,8 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - agents/<id>/mission_boards.json  該 agent 的任務清單（每段對話一張，有清單才有）\n"
         "  - agents/<id>/files/...    該 agent 的個人硬碟檔案\n"
         "  - avatar.*            你的頭像（若有）\n"
-        "  - manifest.json       本次匯出的清單與統計\n\n"
+        "  - manifest.json       本次匯出的清單與統計\n"
+        "少了哪一個檔，原因寫在 manifest.json 的 skipped；是一時讀不到的話，請再匯出一次。\n\n"
         "未包含 Not included: 帳號密碼/權杖（機密）、向量嵌入（衍生資料）、全域系統設定。\n"
         "Agent 的人格設定（soul/system-prompt）屬系統配置，不在個資匯出範圍。\n"
     )
@@ -327,14 +328,19 @@ async def _collect(
     #    ADR-0132 加的 session 人類歸屬）。owner_user_id 為 server-assigned INSERT-only
     #    （ui_sessions 不可由 client 設定），且嚴格比對本人 id，故 additive 不擴大越權面、
     #    杜絕他人對話外洩。與下方 projects 匯出（owner_user_id==user.id）同構。
-    sessions = await session_service.get_all_sessions()
-    mine = [
-        s for s in sessions
-        if s.get("agent_id") in owned_set or s.get("owner_user_id") == user.id
-    ]
-    text_entries["conversations.json"] = json.dumps(
-        mine, ensure_ascii=False, indent=2, default=str
-    )
+    mine: list[dict[str, Any]] = []
+    try:
+        sessions = await session_service.get_all_sessions()
+    except SessionPersistenceError:  # 不放空的檔：看起來會像 Touka 沒有存他的對話
+        state["skipped"].append({"reason": "conversations_unavailable"})
+    else:
+        mine = [
+            s for s in sessions
+            if s.get("agent_id") in owned_set or s.get("owner_user_id") == user.id
+        ]
+        text_entries["conversations.json"] = json.dumps(
+            mine, ensure_ascii=False, indent=2, default=str
+        )
 
     # 4) 專案（僅本人擁有）
     projects = await session_service.get_all_projects()

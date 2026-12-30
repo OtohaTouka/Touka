@@ -26,8 +26,8 @@ logger = logging.getLogger(__name__)
 
 MAX_WAITING_ITEMS: Final = 200  # 每段對話
 WAITING_ITEM_KEEP_MS: Final = 30 * 24 * 3600 * 1000
-# 記錄與清理不值得等：拒絕要先回給模型，清單要先回給畫面（SQLite 預設等 5 秒）
-_SHORT_WAIT = "PRAGMA busy_timeout = 1000"
+# 記錄與清理不值得等：拒絕要先回給模型，清單要先回給畫面（平常等 ``DATABASE_WAIT_SECONDS``）
+SHORT_WAIT: Final = "PRAGMA busy_timeout = 1000"
 
 _CREATE_TABLE = (
     "CREATE TABLE IF NOT EXISTS waiting_items ("
@@ -51,6 +51,7 @@ _TRIM = (
     "DELETE FROM waiting_items WHERE session_id = ? AND id NOT IN ("
     "SELECT id FROM waiting_items WHERE session_id = ? ORDER BY id DESC LIMIT ?)"
 )
+_ANY_EXPIRED = "SELECT 1 FROM waiting_items WHERE created_at <= ? LIMIT 1"
 _EXPIRE = "DELETE FROM waiting_items WHERE created_at <= ?"
 _LIST = (
     "SELECT w.id, w.tool, w.preview, w.reason_code, w.created_at "
@@ -78,20 +79,27 @@ async def create_table(db: aiosqlite.Connection) -> None:
 
 
 async def drop_expired(db: aiosqlite.Connection) -> None:
-    """啟動與讀取時順手刪掉滿 30 天的（所有對話）；做不到只寫一行 log，不擋啟動、不擋讀取."""
+    """啟動與讀取時順手刪掉滿 30 天的（所有對話）；做不到只寫一行 log，不擋啟動、不擋讀取.
+
+    先看有沒有：刪除就算一列都沒有也要拿寫入鎖，會和正在存的對話互相等。
+    """
+    oldest = _oldest_kept()
     try:
-        await db.execute(_SHORT_WAIT)
-        await db.execute(_EXPIRE, (_oldest_kept(),))
+        await db.execute(SHORT_WAIT)
+        async with db.execute(_ANY_EXPIRED, (oldest,)) as cursor:
+            if await cursor.fetchone() is None:
+                return
+        await db.execute(_EXPIRE, (oldest,))
         await db.commit()
-    except aiosqlite.Error:
-        logger.warning("Expired entries of the waiting list were not removed", exc_info=True)
+    except aiosqlite.Error as exc:
+        logger.warning("Expired entries of the waiting list were not removed (%s)", exc)
 
 
 async def add_item(
     db: aiosqlite.Connection, session_id: str, tool: str, preview: str, reason_code: WaitingReason
 ) -> None:
     """記一列，再刪掉這段對話超過上限的與所有過期的；資料庫忙就放棄，不久等."""
-    await db.execute(_SHORT_WAIT)
+    await db.execute(SHORT_WAIT)
     await db.execute(_ADD, (tool, preview, reason_code, get_current_epoch_ms(), session_id))
     await db.execute(_TRIM, (session_id, session_id, MAX_WAITING_ITEMS))
     await db.execute(_EXPIRE, (_oldest_kept(),))
@@ -118,7 +126,7 @@ async def clear_items(
     db: aiosqlite.Connection, session_id: str, owner_user_id: str, through_id: int
 ) -> int:
     """刪掉主人看過的，回刪了幾列；資料庫忙就放棄，不久等."""
-    await db.execute(_SHORT_WAIT)
+    await db.execute(SHORT_WAIT)
     cursor = await db.execute(_CLEAR, (session_id, through_id, session_id, owner_user_id))
     return cursor.rowcount
 
