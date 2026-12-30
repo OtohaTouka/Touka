@@ -1,9 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { HeartbeatScheduler } from '../HeartbeatScheduler';
 import React from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useHeartbeatSchedules, type Schedule } from '@/hooks/useHeartbeatSchedules';
+import { useSessionList } from '@/lib/providers/SessionListProvider';
+
+// 現在是台北 2026-12-30 12:00；真的時鐘會讓寫死的單次時間有一天變成過去
+const NOW = Date.UTC(2026, 11, 30, 4, 0);
+vi.mock('@/lib/time_utils', async importOriginal => ({
+    ...await importOriginal<typeof import('@/lib/time_utils')>(), getSystemEpoch: () => NOW,
+}));
 
 function authState(role = 'normal'): ReturnType<typeof useAuth> {
     return {
@@ -44,6 +51,10 @@ global.fetch = vi.fn().mockResolvedValue({
     json: () => Promise.resolve([])
 });
 
+/** 左側欄的對話。 */
+const withTalks = (...sessions: Partial<ReturnType<typeof useSessionList>['sessions'][number]>[]) =>
+    vi.mocked(useSessionList).mockReturnValue({ sessions } as ReturnType<typeof useSessionList>);
+
 describe('HeartbeatScheduler', () => {
     const save = vi.fn();
     beforeEach(() => {
@@ -54,6 +65,7 @@ describe('HeartbeatScheduler', () => {
             mutationState: 'idle', loadSchedules: vi.fn(), saveSchedule: save, deleteSchedule: vi.fn(),
         } as ReturnType<typeof useHeartbeatSchedules>);
         vi.mocked(useAuth).mockReturnValue(authState());
+        withTalks();
     });
     it('應該能在每日模式下新增、顯示與刪除時間點標籤', async () => {
         render(<HeartbeatScheduler />);
@@ -146,7 +158,7 @@ describe('HeartbeatScheduler', () => {
     const DEFAULTS = {
         agent_id: 'AgentAlpha', mode: 'interval', interval_minutes: 60, pulse_count: 1, pulse_slots: null,
         security_level: 'safe', init_prompt: '妳最近過得好嗎？請檢查一下記憶與進度。', active: true,
-        session_mode: 'home', session_id: 'home', model_override: null,
+        session_mode: 'home', session_id: 'home', model_override: null, weekdays: [],
     };
     /** 每一格都和預設值不同；`mode` 與時間另外給。 */
     const CHANGED: Partial<Schedule> = {
@@ -158,18 +170,23 @@ describe('HeartbeatScheduler', () => {
     // Heartbeat 換模式時留著舊的時間，所以一筆可以三種都有
     const EVERY_TIME: Partial<Schedule> = { interval_minutes: 5, daily_times: ['22:00'], once_datetime: ONCE_MS };
 
-    /** 清單上放這些排程，畫出來；`edit(n)` 按第 n 筆的鉛筆。 */
-    function withSchedules(...rows: Partial<Schedule>[]) {
+    /** 清單上放這些排程；沒寫的欄位是一筆普通的每小時一次。 */
+    function listed(...rows: Partial<Schedule>[]) {
         const current = vi.mocked(useHeartbeatSchedules).getMockImplementation()!();
         vi.mocked(useHeartbeatSchedules).mockReturnValue({
             ...current,
             schedules: rows.map((row, n) => ({ id: `job-${n}`, agent_id: 'AgentAlpha', active: true, mode: 'interval',
                 interval_minutes: 60, pulse_count: 1, security_level: 'safe', session_mode: 'home', session_id: 'home', ...row })),
         });
-        const { container } = render(<HeartbeatScheduler />);
+    }
+    /** 清單上放這些排程，畫出來；`edit(n)` 按第 n 筆的鉛筆；`relist` 換掉清單（別處改了、刪了）。 */
+    function withSchedules(...rows: Partial<Schedule>[]) {
+        listed(...rows);
+        const { container, rerender } = render(<HeartbeatScheduler />);
         return {
             edit: (n = 0) => fireEvent.click(container.querySelectorAll('svg.lucide-pen')[n].closest('button')!),
             when: () => container.querySelector<HTMLInputElement>('input[type="datetime-local"]')!,
+            relist: (...next: Partial<Schedule>[]) => { listed(...next); rerender(<HeartbeatScheduler />); },
         };
     }
     const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
@@ -182,6 +199,18 @@ describe('HeartbeatScheduler', () => {
         await waitFor(() => expect(save).toHaveBeenCalledTimes(before + 1));
         return save.mock.calls[before][1];
     };
+    const choose = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const choices = (label: RegExp) =>
+        Array.from(screen.getByLabelText<HTMLSelectElement>(label).options, option => option.value);
+    /** 送出鍵變灰，而且說得出是哪一欄、為什麼。 */
+    const blocked = (why: RegExp) => {
+        expect(screen.getByRole('button', { name: /^確認(修改|建立)排程$/ })).toBeDisabled();
+        expect(screen.getByRole('status')).toHaveTextContent(why);
+    };
+    const ready = () => {
+        expect(screen.getByRole('button', { name: /^確認(修改|建立)排程$/ })).toBeEnabled();
+        expect(screen.queryByRole('status')).toBeNull();
+    };
 
     it.each([[false, false], [true, true], [undefined, true]])('編輯不動開關：原本是 %s，存成 %s', async (active, saved) => {
         const { edit } = withSchedules({ active });
@@ -191,11 +220,12 @@ describe('HeartbeatScheduler', () => {
 
     it.each<Partial<Schedule>>([
         { mode: 'interval', interval_minutes: 5 }, { mode: 'daily', daily_times: ['22:00'] }, { mode: 'once', once_datetime: ONCE_MS },
+        { mode: 'daily', daily_times: ['22:00'], weekdays: [0, 2, 4] },
     ])('編輯不改就存，每一格都原樣送回：$mode', async (kind) => {
         vi.mocked(useAuth).mockReturnValue(authState('admin'));
         const { edit } = withSchedules({ ...CHANGED, ...EVERY_TIME, ...kind });
         edit();
-        expect(await submit('確認修改排程')).toEqual({ id: 'job-0', active: true, ...CHANGED, ...kind });
+        expect(await submit('確認修改排程')).toEqual({ id: 'job-0', active: true, ...CHANGED, weekdays: [], ...kind });
     });
 
     it.each(['取消編輯', '存好', '新增後取消'])('%s之後再按新增，每一格都是預設值', async (how) => {
@@ -227,8 +257,8 @@ describe('HeartbeatScheduler', () => {
         expect(screen.getByRole('button', { name: '確認建立排程' })).toBeDisabled();
         click('單次觸發');
         expect(when()).toHaveValue('');
-        fireEvent.change(screen.getByDisplayValue(/家對話/), { target: { value: 'independent' } });
-        expect(screen.getByRole('option', { name: '請選擇一個對話...' }).closest('select')).toHaveValue('');
+        choose(/發送目標/, 'independent');
+        expect(screen.getByLabelText(/選擇目標對話/)).toHaveValue('pulse_channel_default');
     });
 
     it('編輯另一筆時，不會帶著上一筆的時間', () => {
@@ -258,13 +288,13 @@ describe('HeartbeatScheduler', () => {
             expect((await submit('確認修改排程')).once_datetime).toBe(ms);
         });
 
-        it('改過的時間照台北時間存；清空就是沒有時間', async () => {
+        it('改過的時間照台北時間存；清空就不能存', async () => {
             const { edit, when } = withSchedules({ mode: 'once', once_datetime: ONCE_MS });
             edit();
             fireEvent.change(when(), { target: { value: '2027-01-02T09:30' } });
             expect((await submit('確認修改排程')).once_datetime).toBe(Date.UTC(2027, 0, 2, 1, 30));
             fireEvent.change(when(), { target: { value: '' } });
-            expect((await submit('確認修改排程')).once_datetime).toBeNull();
+            blocked(/執行時間/);
         });
     });
 
@@ -297,5 +327,148 @@ describe('HeartbeatScheduler', () => {
         expect((await submit('確認建立排程')).daily_times).toEqual(['12:30']);
         pickTime('');
         expect(create).toBeDisabled();
+        blocked(/至少要有一個時間/);
+    });
+
+    // 每週幾：0＝週一，和後端一樣；都沒選就是每天
+    const day = (name: string) => screen.getByRole('button', { name });
+    const pressed = () => within(screen.getByRole('group', { name: /星期幾/ })).getAllByRole('button', { pressed: true })
+        .map(button => button.textContent);
+
+    it('每週一三五：選了照順序存，卡片寫得出是哪幾天；再按一次取消', async () => {
+        const { edit } = withSchedules({ mode: 'daily', daily_times: ['09:00'], weekdays: [0, 2, 4] },
+            { mode: 'daily', daily_times: ['22:00'], weekdays: [] });
+        expect(screen.getByText('週一 週三 週五: 09:00')).toBeInTheDocument();
+        expect(screen.getByText('每日固定時段: 22:00')).toBeInTheDocument();
+        edit(1);
+        fireEvent.click(day('週五'));
+        fireEvent.click(day('週日'));
+        fireEvent.click(day('週一'));
+        expect(pressed()).toEqual(['週一', '週五', '週日']);
+        fireEvent.click(day('週日'));
+        expect((await submit('確認修改排程')).weekdays).toEqual([0, 4]);
+    });
+
+    it('七天全選等於每天，存成空的；換成別的模式也清掉', async () => {
+        const { edit } = withSchedules({ mode: 'daily', daily_times: ['09:00'], weekdays: [0, 1, 2, 3, 4, 5] });
+        edit();
+        fireEvent.click(day('週日'));
+        expect(await submit('確認修改排程')).toMatchObject({ mode: 'daily', weekdays: [] });
+        click('時間間隔');
+        expect(await submit('確認修改排程')).toMatchObject({ mode: 'interval', weekdays: [] });
+        click('單次觸發');
+        expect(screen.queryByRole('group', { name: /星期幾/ })).toBeNull();
+    });
+
+    it.each(['', '0', '-5', '1.5'])('間隔填「%s」不能存，說得出是哪一欄；填對就可以', async (value) => {
+        withSchedules();
+        click('新增任務');
+        choose(/^間隔/, value);
+        blocked(/間隔.*1 以上的整數/);
+        choose(/^間隔/, '15');
+        ready();
+        expect((await submit('確認建立排程')).interval_minutes).toBe(15);
+    });
+
+    it('單次的時間已經過了不能存，改成之後的就可以；停用的照樣存得了', async () => {
+        const passed = { mode: 'once' as const, once_datetime: NOW - 1000 };
+        const { edit, when } = withSchedules(passed, { ...passed, active: false });
+        edit(0);
+        blocked(/執行時間.*已經過了/);
+        fireEvent.change(when(), { target: { value: '2026-12-30T12:00' } }); // 剛好現在
+        blocked(/執行時間.*已經過了/);
+        fireEvent.change(when(), { target: { value: '2026-12-30T12:01' } });
+        ready();
+        edit(1);
+        ready();
+        expect(await submit('確認修改排程')).toMatchObject({ active: false, once_datetime: NOW - 1000 });
+    });
+
+    it('過了的單次寫「時間已過」，不說它還在等；卡片不再寫從來沒跑過', () => {
+        withSchedules({ mode: 'once', once_datetime: NOW - 1 }, { mode: 'once', once_datetime: NOW - 1, active: false });
+        expect(screen.getAllByText('時間已過')).toHaveLength(2);
+        expect(screen.queryByText('Monitoring...')).toBeNull();
+        expect(screen.queryByText(/Never|上次執行/)).toBeNull();
+        expect(screen.getByText(/有沒有跑過，這裡還看不到/)).toBeInTheDocument();
+    });
+
+    it('還沒到的單次和重複的照舊寫在等；清單是空的就不提有沒有跑過', () => {
+        const { relist } = withSchedules({ mode: 'once', once_datetime: NOW + 1 }, {}, { active: false });
+        expect(screen.getAllByText('Monitoring...')).toHaveLength(2);
+        expect(screen.queryByText('時間已過')).toBeNull();
+        relist();
+        expect(screen.queryByText(/有沒有跑過/)).toBeNull();
+    });
+
+    it('指定對話只列這個靈魂的、叫得醒的；換靈魂就改回預設獨立通道', async () => {
+        vi.mocked(useAuth).mockReturnValue(authState('admin'));
+        withTalks({ id: 'mine-1', title: '我的', agent_id: 'AgentAlpha' }, { id: 'mine-2', title: '舊寫法', agent_id: 'ToukaSoulAgentAlpha' },
+            { id: 'other', title: '別的靈魂', agent_id: 'Other' }, { id: 'plain', title: '沒有靈魂' },
+            { id: 'ghost', title: '無痕', agent_id: 'AgentAlpha', incognito: true },
+            { id: 'past', title: '舊家', agent_id: 'AgentAlpha', is_old_home: true },
+            { id: 'touka.sns.v1.x', title: '社群', agent_id: 'AgentAlpha' });
+        withSchedules();
+        click('新增任務');
+        choose(/發送目標/, 'independent');
+        expect(choices(/選擇目標對話/)).toEqual(['pulse_channel_default', 'mine-1', 'mine-2']);
+        choose(/選擇目標對話/, 'mine-1');
+        expect(await submit('確認建立排程')).toMatchObject({ session_mode: 'independent', session_id: 'mine-1' });
+        choose(/目標 Agent/, 'Other');
+        expect(choices(/選擇目標對話/)).toEqual(['pulse_channel_default', 'other']);
+        expect(await submit('確認建立排程')).toMatchObject({ agent_id: 'Other', session_mode: 'independent', session_id: 'pulse_channel_default' });
+    });
+
+    it('靈魂、對話、模型、安全等級不在選單裡時照原樣列出來，存了也不換成別的', async () => {
+        const gone: Partial<Schedule> = { agent_id: 'Deleted', session_mode: 'independent', session_id: 'gone-talk',
+            model_override: 'gone-model', security_level: 'readonly' };
+        const { edit } = withSchedules(gone);
+        edit();
+        expect(screen.getByLabelText(/目標 Agent/)).toHaveValue('Deleted');
+        expect(screen.getByLabelText(/選擇目標對話/)).toHaveValue('gone-talk');
+        expect(screen.getByLabelText(/大腦選擇/)).toHaveValue('gone-model');
+        expect(screen.getByLabelText(/安全等級/)).toHaveValue('readonly');
+        expect(await submit('確認修改排程')).toMatchObject(gone);
+    });
+
+    it.each([
+        ['pulse', 'talk-1', 'independent'], ['independent', '', 'independent'],
+        ['independent', 'home', 'home'], ['home', 'talk-1', 'home'], // 對話填成 home 的，後端也是回家跑
+    ])('發送目標照後端的意思顯示，沒動就原樣送回：%s／%s', async (session_mode, session_id, shown) => {
+        const { edit } = withSchedules({ session_mode, session_id });
+        expect(screen.getByText(shown === 'home' ? 'Home' : 'Pulse')).toBeInTheDocument();
+        edit();
+        expect(screen.getByLabelText(/發送目標/)).toHaveValue(shown);
+        expect(await submit('確認修改排程')).toMatchObject({ session_mode, session_id });
+    });
+
+    it('編輯中那筆被刪掉：不能存，不會重新建立一個開著的', () => {
+        const { edit, relist } = withSchedules({ active: false }, {});
+        edit(0);
+        ready();
+        relist();
+        blocked(/已經.*刪掉/);
+    });
+
+    it('編輯途中在清單上停用，存了也不會打開', async () => {
+        const { edit, relist } = withSchedules({});
+        edit();
+        relist({ active: false });
+        expect((await submit('確認修改排程')).active).toBe(false);
+    });
+
+    it('存檔還沒回來就取消、再打開新增：存好之後新的表單還在，填的也還在', async () => {
+        let done = (_ok: boolean) => {};
+        save.mockImplementation(() => new Promise<boolean>(resolve => { done = resolve; }));
+        const { edit } = withSchedules({});
+        edit();
+        await submit('確認修改排程');
+        click('取消編輯');
+        click('新增任務');
+        fireEvent.change(screen.getByLabelText(/初始提示詞/), { target: { value: '新的一筆' } });
+        await act(async () => done(true));
+        expect(screen.getByLabelText(/初始提示詞/)).toHaveValue('新的一筆');
+        await submit('確認建立排程');
+        await act(async () => done(true));
+        expect(screen.queryByLabelText(/初始提示詞/)).toBeNull();
     });
 });
