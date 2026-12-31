@@ -11,9 +11,11 @@ import httpx
 if __package__:
     from .config import settings
     from .errors import HeartbeatError
+    from .models import DEFAULT_WAKE_PROMPT
 else:
     from config import settings
     from errors import HeartbeatError
+    from models import DEFAULT_WAKE_PROMPT
 
 if TYPE_CHECKING:
     from .token_provider import TokenProvider
@@ -49,7 +51,7 @@ class ProxyClient:
         except HeartbeatError as error:
             logger.warning("Heartbeat outbound unavailable: %s", error.public_detail()["code"])
             return error.status_code
-        final_prompt = init_prompt or "這是妳的「自主心跳時間」，請檢查是否有需要處理的事項？"
+        final_prompt = init_prompt or DEFAULT_WAKE_PROMPT
 
         payload = {
             "token": credential.value,

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from ToukaHeartbeat import awaken
 from ToukaHeartbeat.errors import HeartbeatError
-from ToukaHeartbeat.models import schedules_revision
+from ToukaHeartbeat.models import DEFAULT_WAKE_PROMPT, HeartbeatSchedule, schedules_revision
 from ToukaHeartbeat.proxy_client import ProxyClient
 from ToukaHeartbeat.storage_service import StorageService
 from ToukaHeartbeat.token_provider import StorageTokenProvider
@@ -516,6 +516,34 @@ def test_leaving_daily_clears_the_weekdays_and_an_older_page_keeps_them(transact
     assert storage.load_config()["schedules"][0]["weekdays"] == []
     days = [when.weekday() for when in fire_times(engine, MONDAY, 7)]
     assert days == list(range(7))
+
+
+@pytest.mark.parametrize(
+    ("fields", "text"),
+    [
+        ({}, '{"interval_minutes":60,"mode":"interval"}'),
+        (
+            {"mode": "daily", "daily_times": ["08:00"], "weekdays": [0]},
+            '{"daily_times":["08:00"],"mode":"daily","weekdays":[0]}',
+        ),
+        (
+            {"mode": "once", "once_datetime": 1_767_139_200_000},
+            '{"mode":"once","once_datetime":1767139200000}',
+        ),
+    ],
+)
+def test_the_time_setting_is_one_text_with_only_the_fields_its_mode_uses(fields, text) -> None:
+    """Both services compare this text, so left-over fields of another mode never count."""
+    leftovers = {"daily_times": ["23:59"], "weekdays": [6], "once_datetime": 5}
+    assert HeartbeatSchedule(agent_id="DebugAgent", **{**leftovers, **fields}).when() == text
+
+
+def test_an_empty_prompt_and_the_default_one_wake_a_soul_with_the_same_words() -> None:
+    assert DEFAULT_WAKE_PROMPT == "這是妳的「自主心跳時間」，請檢查是否有需要處理的事項？"
+    for empty in (None, ""):
+        schedule = HeartbeatSchedule(agent_id="DebugAgent", init_prompt=empty)
+        assert schedule.wake_prompt() == DEFAULT_WAKE_PROMPT
+    assert HeartbeatSchedule(agent_id="DebugAgent", init_prompt="看信").wake_prompt() == "看信"
 
 
 def test_status_says_whether_this_build_knows_weekdays(
