@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any, Final
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -232,6 +233,7 @@ async def test_the_ide_gets_it_first_and_an_empty_reply_is_not_saved(
 
     monkeypatch.setattr(dispatcher.stream_buffer_service, "append", append)
     monkeypatch.setattr(dispatcher.stream_buffer_service, "finish", finish)
+    monkeypatch.setattr(dispatcher, "_maybe_trim_after_chat", AsyncMock())  # 測試結束了它還在查
     context = {layer_module.NOTICE_KEY: NOTICE, "model_failed": failed}
     await dispatcher._pump_stream_to_buffer(answer(), "ide", "m", who, context=context)
     assert '"environment_changed"' in sent[0]
