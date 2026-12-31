@@ -21,7 +21,7 @@ from memory_server.models.source_ref import SourceKind
 from memory_server.models.teller import Teller
 from memory_server.services.event_recorder import record_memory_event
 from memory_server.services.index_state import archive_in_index, index_new_fact
-from memory_server.services.notes import HIDDEN_SAYS, is_hidden, locate, read_notes, show
+from memory_server.services.notes import NOT_AN_ID, is_hidden, locate, read_notes, show
 from memory_server.utils.content_guard import cut_note, memory_safety_flags, sanitize_memory_content
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import format_taipei
@@ -105,7 +105,7 @@ class CheckedContent:
 
 def _similar_line(fact: dict[str, Any]) -> str:
     """很像的其中一筆；有安全標記的不列本文."""
-    text = " ".join(fact["content"].split())
+    text = " ".join(fact["content"].split()).replace(*NOT_AN_ID)
     text = f"「{text[:SIMILAR_CHARS]}{'…' if len(text) > SIMILAR_CHARS else ''}」"
     shown = "（含疑似指令的文字，用 query 看）" if fact.get("safety_flags") else text
     return f"- ({format_taipei(fact['created_at'], with_time=False)}) [ID: {fact['id']}]{shown}"
@@ -232,6 +232,7 @@ def update_note(
     factual = manager.get_factual_store()
     notes = read_notes(factual, identity, who)
     note, part = locate(notes, fact_id)
+    fact_id = part["id"]
     if kind == "bring_back":
         if not _bring_back(manager, identity, note, part):
             return f"這一條沒有收起來，沒有改動 (ID: {fact_id})。"
@@ -334,8 +335,7 @@ def forget_note(
     whole = not note.current or not part["archived"]
     parts = (note.current or note.put_away) if whole else [part]
     status = FactStatus.HIDDEN_BY_HIM if he_asked else FactStatus.HIDDEN_BY_SOUL
-    enough = {status.value} if he_asked else HIDDEN_SAYS
-    if all(one.get("status") in enough for one in parts):
+    if all(one.get("status") == status if he_asked else is_hidden(one) for one in parts):
         return f"這一條早就收起來了，沒有改動 (ID: {fact_id})。"
     ids = [one["id"] for one in parts]
     returns = factual.mark_parts(identity, ids, archived=True, status=status)

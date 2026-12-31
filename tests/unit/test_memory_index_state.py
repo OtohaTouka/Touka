@@ -685,6 +685,28 @@ async def test_reindex_only_touches_the_callers_facts(
 
 
 @pytest.mark.asyncio
+async def test_a_note_brought_back_while_the_index_was_down_is_filled_in_later(
+    store: fm.FactualStore, vector: VectorStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its old vector is still there, marked archived: that does not count as indexed."""
+    identity = _identity()
+    note = _fact_id(await _memory("save", identity, content="parking spot B2"))
+    await _memory("forget", identity, fact_id_to_archive=note)
+    with monkeypatch.context() as down:
+        down.setattr(vector, "save_vector", MagicMock(return_value=False))
+        await _memory("update", identity, fact_id=note, kind="bring_back")
+    assert _state(store, note) == "failed"
+    assert vector.query_vectors(identity, "parking spot B2", score_threshold=0.0) == []
+
+    reply = await _memory("reindex", identity)
+
+    assert "0 already indexed" in reply and "1 re-embedded" in reply
+    assert _state(store, note) == "ready"
+    hits = vector.query_vectors(identity, "parking spot B2", score_threshold=0.0)
+    assert [hit["fact_id"] for hit in hits] == [note]
+
+
+@pytest.mark.asyncio
 async def test_reindex_isolates_one_bad_fact(
     store: fm.FactualStore, vector: VectorStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

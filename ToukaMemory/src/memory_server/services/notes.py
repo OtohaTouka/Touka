@@ -39,6 +39,7 @@ _APART = re.compile(r"[\s,.;:!?()\[\]，。、；：！？（）「」『』…]
 # 「七月」和「7月」是同一個，切字時兩個都會有：找的時候只算一次
 _SAID_MONTH = re.compile("[一二三四五六七八九十]+月")
 _FULLWIDTH = str.maketrans("[]", "［］")  # 靈魂填的標籤不能長得像系統寫的 [ID: …]
+NOT_AN_ID: Final = ("[ID", "［ID")  # 本文裡寫的也不能；給 str.replace
 
 
 @dataclass(frozen=True)
@@ -116,11 +117,13 @@ def read_notes(factual: FactualStore, identity: AgentIdentity, teller: Teller) -
 
 
 def locate(notes: list[Note], fact_id: str) -> tuple[Note, dict[str, Any]]:
-    """這一段在哪一條；看不到的、以前忘掉的和沒有的一樣."""
+    """這一段在哪一條；先另外存、再接上的算接上的那段；看不到的、以前忘掉的和沒有的一樣."""
     for note in notes:
-        for part in note.parts:
-            if part["id"] == fact_id:
-                return note, part
+        parts = {part["id"]: part for part in note.parts}
+        if part := parts.get(fact_id):
+            while part not in note.told:
+                part = parts[part["superseded_by"]]
+            return note, part
     raise SupersedeTargetError
 
 
@@ -170,7 +173,7 @@ def _day(at: Any) -> str:
 
 
 def show(note: Note, sources: Mapping[str, str] | None = None) -> str:
-    """印一條：真的一段從第 3 格開始，本文第二行起縮 6 格，裝不成另一段或另一件.
+    """印一條：真的一段從第 3 格開始，本文第二行起縮 6 格、不寫半形的 [ID，裝不成別的.
 
     ``sources``：段的 ID → 來源那一行。
     """
@@ -184,7 +187,7 @@ def show(note: Note, sources: Mapping[str, str] | None = None) -> str:
         if again := (part.get("sources") or [])[1:]:  # 一字不差又說過
             last = _day(again[-1]["captured_at"])
             day += f"（最近 {last}）" * (last > day)
-        text = "\n      ".join((part["content"] or "").splitlines())
+        text = "\n      ".join((part["content"] or "").replace(*NOT_AN_ID).splitlines())
         who = ORIGIN_LABELS.get(part.get("origin"), ORIGIN_LABELS[None])
         line = f"[ID: {part['id']}] {day} {who}：「{text}」"
         if part.get("superseded_by"):

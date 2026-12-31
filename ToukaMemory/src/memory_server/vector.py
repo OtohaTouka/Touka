@@ -325,15 +325,15 @@ class VectorStore:
 
     @_locked
     def indexed_fact_ids(self, identity: AgentIdentity, fact_ids: list[str]) -> set[str]:
-        """這些事實裡已經有向量的那些（只看 point 在不在，不載入模型、不算向量）."""
+        """這些事實裡已經有向量、沒標封存的那些（不載入模型、不算向量）."""
         name = self.get_collection_name(identity)
         if not fact_ids or not self.client.collection_exists(name):
             return set()
         by_point = {fact_point_id(fact_id): fact_id for fact_id in fact_ids}
         records = self.client.retrieve(
-            collection_name=name, ids=list(by_point), with_payload=False, with_vectors=False
+            collection_name=name, ids=list(by_point), with_payload=["archived"], with_vectors=False
         )
-        return {by_point[str(record.id)] for record in records if str(record.id) in by_point}
+        return {by_point[str(one.id)] for one in records if not (one.payload or {}).get("archived")}
 
     @_locked
     def query_vectors(

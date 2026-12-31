@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _NOTHING_FOUND = "沒有對到。換個說法，或用 conversations 找他的原話；找不到不代表沒說過。"
+_ONLY_PUT_AWAY = "沒有對到別的；要找的是另一件事，就換個說法再找。"  # 不叫它去翻原話
 _NOT_ONLY_HIS = "別位主人說的、分不出是誰說的，不列在這裡；被問到就說不方便代講。"
 _NOT_UPGRADED = "記憶庫還沒升級，看不到改過的經過。"
 # 向量庫單例的建立與重置（換嵌入模型）互斥：不會建出兩個、也不會在重置後留下舊模型的那個
@@ -276,7 +277,7 @@ class MemoryManager:
                 for part in (note.told if include_sources else ())
             }
             blocks.append(f"{number}. {show(note, ways)}")
-        said = _NOTHING_FOUND
+        said = _ONLY_PUT_AWAY if found else _NOTHING_FOUND
         if here:
             blocks.insert(0, f"一共 {len(here)} 件（日期是台北時間）：")
             if len(here) > limit:
