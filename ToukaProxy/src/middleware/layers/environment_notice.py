@@ -71,7 +71,7 @@ def line_of(session: Mapping[str, Any], soul: str) -> Line:
     """從存著的對話算。沒寫出字、也沒做事的回覆不算說過：下一輪的歷史裡沒有那一行."""
     upto = failed_from = first = None
     asked_at = 0
-    path = TreeMessageManager.get_linear_path(session["messages"])
+    path = TreeMessageManager.get_linear_path(session.get("messages") or {})
     for node in path:
         steps = node["steps"] if isinstance(node.get("steps"), list) else ()
         if node.get("role") == "user":
@@ -100,7 +100,7 @@ def hears_changes(ctx: Any, request_model: str | None) -> bool:
 
 async def changes_known(request: Any, ctx: Any) -> Known | None:
     """一輪只查一次，最多等 1 秒；不該聽的、查不到的是 ``None``."""
-    if last_user_prompt(request) is None or not hears_changes(ctx, request.model):
+    if last_user_prompt(request) is None or not hears_changes(ctx, getattr(request, "model", None)):
         return None
     if _KNOWN_KEY not in ctx:
         task = spawn_logged(_read(ctx), name="environment-notice")

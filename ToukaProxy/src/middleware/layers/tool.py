@@ -606,7 +606,7 @@ class ToolLayer(ProxyLayer):
         # 子代理（_assemble_subagent_request 設 is_toukasoul=False）與 L2 直通不注入；
         # 群聊回合在上面就結束了（ADR-0322、0323）。
         if ctx.get("is_toukasoul"):
-            hears = hears_changes(ctx, request.model)
+            hears = hears_changes(ctx, getattr(request, "model", None))
             self._inject_harness_context(request, identity, advertised, hears_changes=hears)
 
         # 11e. 模式、在場與核准（ADR-0316）：這一輪有列工具就說（靈魂、子代理、心跳、

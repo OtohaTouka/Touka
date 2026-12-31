@@ -107,7 +107,8 @@ def test_a_failed_step_without_a_time_is_from_the_start() -> None:
 def test_the_first_message_starts_the_conversation_now() -> None:
     """正在說的就是第一則：瀏覽器的時鐘慢了，也不會倒出開始以前的變動."""
     assert line_of(_tree(_user("u1")), SOUL).first == ("u1", None)
-    assert line_of({"messages": {}}, SOUL) == Line(None, None, ("", None), "")
+    for empty in ({"messages": {}}, {"messages": None}, {}):  # 存檔少了欄位也照常說話
+        assert line_of(empty, SOUL) == Line(None, None, ("", None), "")
 
 
 @pytest.mark.parametrize(
