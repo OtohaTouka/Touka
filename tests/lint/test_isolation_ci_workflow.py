@@ -58,6 +58,7 @@ SUBAGENT_TOOLS_IN_016 = frozenset(
     ]
 )
 SUBAGENT_TOOLS_IN_017 = SUBAGENT_TOOLS_IN_016 | {"web_fetch"}
+SUBAGENT_TOOLS_IN_018 = SUBAGENT_TOOLS_IN_017
 WORKFLOW = ROOT / ".github/workflows/isolation.yml"
 CI = ROOT / ".github/workflows/native-tool-contracts.yml"
 LINUX_MODULE = "tests/integration/test_isolation_linux.py"
@@ -664,12 +665,19 @@ def test_container_job_starts_the_proxy_on_settings_left_by_an_older_release() -
             "AWAY_PERMIT_NOT_ALLOWED",
             "AUTH_REGISTRATION_CLOSED",
         ),
+        (
+            "0.1.8",
+            "0.1.7",
+            "9a7dc2ff6876828f1e138e48cdf97b7284c6901b",
+            "AUTH_REGISTRATION_CLOSED",
+            "PROJECT_FOLDER_EXISTS",
+        ),
     ],
 )
 def test_container_job_also_starts_the_proxy_on_the_settings_of_later_releases(
     release: str, before: str, commit: str, has: str, lacks: str
 ) -> None:
-    """升級的人手上是公開版留下的那一份，只試 0.1.5 看不到它有沒有問題；現在公開的是 0.1.7."""
+    """升級的人手上是公開版留下的那一份，只試 0.1.5 看不到它有沒有問題；現在公開的是 0.1.8."""
     job = _job("container")
     index, step = _named_step(job, f"Settings left by {release}")
     assert index > _named_step(job, f"Settings left by {before}")[0]
@@ -705,8 +713,8 @@ def test_each_upgrade_check_removes_its_container() -> None:
         for step in _job("container")["steps"]
         if step.get("name", "").startswith("Settings left by")
     ]
-    assert len(steps) == 3
-    assert [_commands(step)[-1][-1] for step in steps] == ["down"] * 3  # 不帶 -v
+    assert len(steps) == 4
+    assert [_commands(step)[-1][-1] for step in steps] == ["down"] * 4  # 不帶 -v
 
 
 def test_the_image_can_build_the_index_that_recall_uses() -> None:
@@ -724,7 +732,11 @@ def test_the_image_can_build_the_index_that_recall_uses() -> None:
 
 @pytest.mark.parametrize(
     ("release", "tools"),
-    [("0.1.6", SUBAGENT_TOOLS_IN_016), ("0.1.7", SUBAGENT_TOOLS_IN_017)],
+    [
+        ("0.1.6", SUBAGENT_TOOLS_IN_016),
+        ("0.1.7", SUBAGENT_TOOLS_IN_017),
+        ("0.1.8", SUBAGENT_TOOLS_IN_018),
+    ],
 )
 def test_the_upgrade_guide_names_each_tool_the_subagent_role_got_since(
     release: str, tools: frozenset[str]
