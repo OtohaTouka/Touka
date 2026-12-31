@@ -2,7 +2,7 @@
 
 ## 狀態
 
-✅ 已接受（使用者重啟遇到 OCI runtime mount 崩潰；源碼追蹤定位為單檔 bind-mount 的固有脆弱性）
+✅ 已接受（使用者重啟遇到 OCI runtime mount 崩潰；源碼追蹤定位為單檔 bind-mount 的固有脆弱性）；2027-01-01 補記系統備份怎麼帶到排程（見文末）
 
 ## 日期
 
@@ -109,3 +109,27 @@ a file (or vice-versa)?
   本案調整其 heartbeat 播種驗證與 init）
 - 診斷：OCI runtime mount 崩潰的完整根因鏈蒐證（單檔 bind-mount 缺席 → Docker 自動建目錄 →
   目錄疊檔案 ENOTDIR；up-only init 擋不住 restart 路徑）
+
+## 補記 2027-01-01：系統備份帶到心跳的排程
+
+設定改掛資料夾之後，系統備份還是只收舊位置的 `ToukaHeartbeat/config.json`：換電腦還原，網頁上排的心跳全部不見，備份時也沒有說。
+
+**備份**：`manage_backup.py` 直接讀心跳的設定檔（兩份 compose 都把安裝資料夾掛進主程式），只收 `schedules`，寫成 `config/heartbeat/schedules.json`；token、位址、埠號是這一台的，不收。不向心跳服務要：主程式一啟動就會補做到期的自動備份，心跳容器這時還沒啟動。
+
+- 找哪一個檔：`.env` 有寫 `HEARTBEAT_CONFIG_DIR` 就只看那裡；沒寫就在 `ToukaHeartbeat/config/`、`heartbeat-config/`、`ToukaHeartbeat/` 裡取最近改過的。`touka-init` 是複製不是搬，改成不用 Docker 的人也會留下一份，過時的不能贏。
+- 舊位置那個檔只有現在用的就是它時才整份收、才寫回去。過時的收了，換電腦還原時會被當成現用的。
+- 讀不到不讓備份失敗：紀錄一行 `WARNING`，`create_backup` 回 `schedules_included: false`，手動備份時畫面提醒。
+
+**還原**：清單先放在資料根的 `config/restored_schedules.json`，最後一次還原說了算（備份裡沒有就刪掉上次留下的）。打開排程頁時由 `HeartbeatScheduleBridge.list` 放回心跳，放好一個就從清單拿掉一個；心跳已經有的不動。不直接換心跳的設定檔：它只在啟動和存檔時建立工作。
+
+**沒有人確認過的一律不跑**（[ADR-0400](0400-schedules-know-who.md)）靠這三件事：放之前先把「更新前就有的」記好、拿掉同編號的舊紀錄、心跳太舊（`/status` 的 `knows_weekdays` 不是真）就整份不放。舊的心跳叫醒時不說是哪一個排程，主程式擋不住。
+
+略過並寫紀錄的：格式不對、時間已過的單次、靈魂已經不在的。刪靈魂與建同名靈魂時，清單裡它的也拿掉；這一步和放回去用同一把鎖。
+
+已知限制：
+
+- 同一台還原時，心跳現有的不動：備份裡較舊的內容不會蓋回來，備份之後新增的也還在。
+- `HEARTBEAT_CONFIG_DIR` 寫成絕對路徑、或指到安裝資料夾外面時，網頁與自動備份看不到，會照上面提醒。
+- 備份與清單檔裡有排程的提示詞；清除記憶與刪帳號不會動到它們。
+- 放回去之後才把心跳退回 0.1.8 以前，還沒確認的也會跑（現有的排程本來就這樣）。2026-12-30 到 31 之間從 `dev` 建的心跳認得星期、叫醒卻不說是哪一個，擋不住；沒有發布過。
+- 還原到另一台電腦後要再執行一次 `docker compose up -d`，心跳才會改用還原回來的 token；不然排程頁打不開。

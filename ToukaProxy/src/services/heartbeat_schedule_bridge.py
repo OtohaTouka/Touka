@@ -6,6 +6,7 @@ so whatever happens in between, a schedule stops and asks instead of running for
 """
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Callable, Collection, Sequence
 from typing import Any, Final
@@ -17,7 +18,9 @@ from pydantic import TypeAdapter, ValidationError
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.heartbeat_schedule import HeartbeatSchedule, schedules_revision
 from src.models.schedule_view import ScheduleView
-from src.services import schedule_book
+from src.services import restored_schedules, schedule_book
+
+logger = logging.getLogger(__name__)
 
 _SCHEDULES = TypeAdapter(list[HeartbeatSchedule])
 _OUTBOUND_TIMEOUT_SECONDS = 10.0
@@ -33,6 +36,8 @@ DELETE_RETRY_ALLOWANCE = 5
 _DELETE_RETRY_CODES = frozenset(
     {ErrorCode.HEARTBEAT_REVISION_CONFLICT, ErrorCode.HEARTBEAT_SCHEDULE_NOT_FOUND}
 )
+# Heartbeat will never take these; anything else is worth trying again later.
+_NEVER_TAKEN = frozenset({ErrorCode.HEARTBEAT_SCHEDULE_INVALID, ErrorCode.HEARTBEAT_ONCE_IN_PAST})
 _SAFE_PHASES = frozenset(
     {
         "read",
@@ -174,10 +179,62 @@ class HeartbeatScheduleBridge:
         return schedules, revision
 
     async def list(self) -> tuple[list[ScheduleView], str]:
-        """Filter the validated service list by current human ownership."""
+        """Filter the validated service list by current human ownership.
+
+        What a restore left waiting goes back to Heartbeat first (ADR-0150). Never call this
+        while holding ``ONE_CHANGE_AT_A_TIME``.
+        """
         schedules, revision = await self.known()
+        if restored_schedules.waiting():
+            async with ONE_CHANGE_AT_A_TIME:
+                try:
+                    await self._bring_back()
+                except (ToukaException, OSError) as exc:
+                    why = exc.code.name if isinstance(exc, ToukaException) else type(exc).__name__
+                    logger.warning("Restored schedules are still waiting (%s).", why)
+            schedules, revision = await self.known()
         mine = [schedule for schedule in schedules if self.can_manage(schedule.agent_id)]
         return await schedule_book.views(mine, self.person_id), revision
+
+    async def _bring_back(self) -> None:
+        """Give Heartbeat every restored schedule it does not have, whoever opened the page.
+
+        ``known`` comes before each one: what was there before the update is noted first, so
+        these are not taken for that, and none runs until someone confirms it. An older
+        Heartbeat does not say which schedule it wakes for, so we could not stop them there.
+        """
+        rows = restored_schedules.waiting()
+        if rows and not await self._knows_weekdays():
+            logger.warning("Heartbeat is too old for the restored schedules; they are waiting.")
+            return
+        while rows:
+            schedules, revision = await self.known()
+            if rows[0].get("id") not in {one.id for one in schedules}:
+                await self._add_unconfirmed(rows[0], revision)
+            del rows[0]
+            restored_schedules.keep(rows)  # after each: one deleted since must not return
+
+    async def _add_unconfirmed(self, row: dict[str, Any], revision: str) -> None:
+        """Save one under nobody's name; what cannot come back is left out and noted."""
+        why = None
+        try:
+            one = HeartbeatSchedule.model_validate(row)
+            if not (one.id and one.agent_id):
+                why = "it has no id or no soul"
+            elif restored_schedules.soul_is_gone(one.agent_id):
+                why = "its soul is gone"
+            else:
+                await schedule_book.put_back(one.id, None)
+                body = one.model_dump(exclude_unset=True, exclude=_NOT_THE_BROWSERS)
+                await self._request("POST", revision=revision, body=body)
+        except ValidationError:
+            why = "it is not valid"
+        except ToukaException as exc:
+            if exc.code not in _NEVER_TAKEN:
+                raise
+            why = exc.code.name
+        if why:
+            logger.warning("A restored schedule was not brought back: %s.", why)
 
     @staticmethod
     def _require_revision(revision: str | None) -> str:
@@ -190,15 +247,16 @@ class HeartbeatScheduleBridge:
 
         An older Heartbeat ignores the days and would run every day. Stopping is never refused.
         """
-        if not (saved.active and saved.mode == "daily" and saved.weekdays):
-            return
+        if saved.active and saved.mode == "daily" and saved.weekdays:
+            if not await self._knows_weekdays():
+                raise ToukaException(ErrorCode.HEARTBEAT_WEEKDAYS_UNSUPPORTED)
+
+    async def _knows_weekdays(self) -> bool:
         response = await self._request("GET", "/status")
         try:
-            knows = response.json().get("knows_weekdays")
+            return response.json().get("knows_weekdays") is True
         except (ValueError, AttributeError):
-            knows = None
-        if knows is not True:
-            raise ToukaException(ErrorCode.HEARTBEAT_WEEKDAYS_UNSUPPORTED)
+            return False
 
     @staticmethod
     def _merge(

@@ -17,6 +17,7 @@
 - 能不能跑只看主程式的 `schedule_orders`：靈魂、提示的指紋、模式、指定的對話要和存下的一樣；只有時間不同的照跑。判斷只有一處：`services/schedule_book.why_not`，到點、輪到時、排程頁共用。已經開跑、讓人先說話的那一次不再看排程，只重查排的人，剩下的脈衝照原來的設定做完。
 - 有記是誰排的，擁有者那一關改查那個人：不在了、管不到、停權、登入過期都是 403 `HEARTBEAT_ORPHAN_AGENT`，`detail.reason` 寫哪一種（`not_yours`、`account_disabled`、`owner_login_expired`）。靈魂沒有任何主人時照舊拒絕。更新前就有的（`legacy`）照舊查第一位主人。
 - 原定時間由 `schedule_service._due_at` 從 APScheduler 的觸發器往回找最多 3,660 秒、不晚於現在的最後一次；同一次再送，時間一樣。
+- 還原備份帶回來的排程（ADR-0150 補記）：主程式打開排程頁時照平常的 `GET`／`POST /v1/schedules` 放回來，只加沒有的編號；`/status` 的 `knows_weekdays` 不是真就先不放。沒有人確認過的，到點來叫醒會回 `skipped`。
 - 兩邊版本不同：舊的 Heartbeat 不帶編號，照以前的方式跑，停用、確認與「同一次只跑一次」都管不到它；舊的主程式忽略多的欄位。三個映像要一起重建。
 
 ## Hook（ADR-0292 決定 17）

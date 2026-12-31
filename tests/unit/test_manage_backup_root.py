@@ -6,6 +6,7 @@ scripts 目錄往上找，必須回傳含該 key 的 ROOT，而非第一個遇�
 from __future__ import annotations
 
 import importlib.util
+import os
 import zipfile
 from pathlib import Path
 
@@ -103,7 +104,7 @@ def test_the_sliding_window_settings_are_backed_up_and_restored(tmp_path, zone_d
 
 
 def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_data_root):
-    """心跳現在的設定在 ``ToukaHeartbeat/config/``（ADR-0150），備份只收舊位置的檔：不能刪掉它."""
+    """用舊位置那個檔的人，``ToukaHeartbeat/config/``（ADR-0150）可能也有東西：不能刪掉它."""
     (tmp_path / ".env").write_text(
         f"SANCTUARY_DATA_PATH={zone_data_root.as_posix()}\n", encoding="utf-8"
     )
@@ -112,6 +113,7 @@ def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_dat
     now.parent.mkdir(parents=True)
     old.write_text("backed up", encoding="utf-8")
     now.write_text("schedules", encoding="utf-8")
+    os.utime(now, (0, 0))  # 最近改過的才是心跳現在用的
 
     mod = _load_manage_backup()
     site = mod.PathResolver(tmp_path)
@@ -121,6 +123,7 @@ def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_dat
     assert [one.read_text(encoding="utf-8") for one in (old, now)] == ["backed up", "schedules"]
     assert {one for one in old.parent.rglob("*") if one.is_file()} == {old, now}
     old.unlink()
+    now.unlink()
     old.mkdir()  # 以前的單檔掛載會建出來：還原不能停在一半
     mod.RestoreEngine(site).run_restore(str(archive))
 

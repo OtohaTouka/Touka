@@ -354,6 +354,7 @@
 | 系統快照目錄（`.env` 所在資料夾的 `backups`） | `system_backup.backup_dir()` | 快照輸出、`routers/system._get_backup_dir`（清單、統計、下載、刪除、還原）、`backup_scheduler_service.backups_dir`（排程清理）；三個名字指同一個函式 |
 | 交給快照／還原腳本的路徑（資料根、`.env`、設定目錄、輸出目錄） | `system_backup.script_path_args()` | `create_backup`、`routers/system._execute_restore` |
 | Python 子程序環境（PYTHONPATH＝PROXY_ROOT、`ToukaMemory/src`、原本的值，去重保序） | `ToukaProxy/src/utils/child_env.py` `child_python_env()` | `DispatchSupervisor.build_child_env`、`create_backup`、`_execute_restore` |
+| 系統備份裡的心跳排程、還原後等著放回去的清單（ADR-0150 補記） | 找檔與寫檔 `manage_backup.py` `PathResolver.get_heartbeat_config_in_use`、`WAITING_SCHEDULES`；Proxy 讀寫 `services/restored_schedules.py`（`place()` 與腳本由測試核對一致），放回去只有 `HeartbeatScheduleBridge.list` | 四種備份、還原、排程頁、刪靈魂與建同名靈魂 |
 | 執行中 SQLite 的一致複本 | `ToukaMemory/src/memory_server/factual.py` `FactualStore.copy_sqlite_snapshot`（隨時有人存檔的庫加 `live=True`：`LIVE_COPY_STEP_PAGES`、`LIVE_COPY_MAX_SETBACKS`） | `manage_backup.py`（`core_memory.db`、Qdrant 各 `storage.sqlite`；資料根的 `*.db` 與 `legacy`、`retired` 裡的 `*.db` 用 `live=True`） |
 | 刪除靈魂前「還有記憶」的判斷 | `ToukaProxy/src/services/agent_reset/delete_guard.py` `assert_memory_cleared`（`count_agent_memory`＋`VectorStore.has_agent_collection`） | `routers/souls.delete_soul` |
 | 新錯誤碼 | `errors.json.example` `SOUL_MEMORY_NOT_RESET`（1408／409）、`SOUL_MEMORY_CHECK_FAILED`（1409／503）→ `sync_errors.py` | 刪除靈魂端點、ToukaChat SoulStudio toast |

@@ -36,6 +36,8 @@
 2. 將備份檔案解壓縮至 `MEMORY_APP_DATA_DIR` 目錄下。
 3. 重啟 `ToukaProxy`。系統會自動重新枚舉並載入所有已恢復的靈魂。
 
+用網頁的「系統備份」或 `manage_backup.py restore` 還原到**另一台電腦**時，還原完再執行一次 `docker compose up -d`：心跳服務才會改用還原回來的 token，不然「系統脈搏」打不開。備份帶回來的心跳排程要在那一頁確認過才會跑。
+
 ---
 
 ## 4. 疑難排解：幽靈 Agent 現象
