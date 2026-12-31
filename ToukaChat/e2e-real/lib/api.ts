@@ -1,6 +1,7 @@
 import path from "node:path";
 import type {
-  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, HeartbeatSchedule, LocalFolderPage, McpServerStatus, SessionActivity, WaitingListResponse,
+  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, HeartbeatSchedule, LocalFolderPage, McpServerStatus, ScheduleView, SessionActivity,
+  WaitingListResponse,
 } from "@/lib/types";
 import type { components } from "@/types/api";
 import {
@@ -255,9 +256,9 @@ export async function setSlidingWindow(token: string, config: object): Promise<v
 const SCHEDULES = "/v1/heartbeat/schedules";
 
 /** 排程服務裡現在的清單，和存、刪都要帶的版本號。 */
-export async function readSchedules(token: string): Promise<{ rows: HeartbeatSchedule[]; revision: string }> {
+export async function readSchedules(token: string): Promise<{ rows: ScheduleView[]; revision: string }> {
   const { text, headers } = await send("GET", SCHEDULES, token);
-  return { rows: JSON.parse(text) as HeartbeatSchedule[], revision: headers.get("etag") ?? "" };
+  return { rows: JSON.parse(text) as ScheduleView[], revision: headers.get("etag") ?? "" };
 }
 
 /** 把清單換成這幾筆。排程服務是真的，到點會叫醒靈魂：測試完用空的清掉。 */

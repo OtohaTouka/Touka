@@ -1,11 +1,14 @@
+import fs from "node:fs";
+import path from "node:path";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import type { HeartbeatSchedule } from "@/lib/types";
 import { adminLogin, readSchedules, setSchedules } from "./lib/api";
-import { SOUL_ID } from "./lib/constants";
+import { ENV_SANDBOX_ROOT, SOUL_ID } from "./lib/constants";
 import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
 // 心跳排程的表單，接真的排程服務（ADR-0295 決定 20）：每週幾、編輯不動開關、單次的時間和清單上是同一個、
-// 時間過了的照實顯示、下一次新增從預設值開始、沒存成之後改好就能直接存、別處改過會先說。
+// 時間過了的照實顯示、下一次新增從預設值開始、沒存成之後改好就能直接存、別處改過會先說；不認得的不跑，
+// 等人確認（ADR-0398）。
 // 網頁和後端不同埠，後端沒開放 ETag 的話，清單就打不開。
 
 const HOUR_MS = 3_600_000;
@@ -34,6 +37,9 @@ const DEFAULTS = {
   agent_id: SOUL_ID, active: true, security_level: "safe", pulse_count: 1, pulse_slots: null, session_mode: "home",
   session_id: "home", init_prompt: "妳最近過得好嗎？請檢查一下記憶與進度。", model_override: null,
 };
+
+/** 主程式自己記的：都是這個管理員存的（ADR-0398）。 */
+const MINE = { made_by: "you", needs_confirm: false, stopped_reason: null };
 
 let token: string;
 test.beforeEach(async () => {
@@ -162,7 +168,7 @@ for (const timezoneId of ["Asia/Taipei", "America/New_York"]) {
       await expect(when(page)).toHaveValue("2026-01-05T08:15");
       await lookAt(page, info, "edit-once");
       await save(page, "確認修改排程");
-      expect(await stored(0)).toEqual(PAUSED_YOLO);
+      expect(await stored(0)).toEqual({ ...PAUSED_YOLO, ...MINE });
       await expect(page.getByText(ON_THE_LIST)).toBeVisible();
 
       await press(page, "新增任務");
@@ -189,7 +195,7 @@ test("每天的排程：打開不改再存，不會多一個 08:00；挑了時�
   await pencil(page, 1).click();
   await expect(page.getByLabel("新增時間點")).toHaveValue("08:00");
   await save(page, "確認修改排程");
-  expect(await stored(1)).toEqual(NIGHTLY);
+  expect(await stored(1)).toEqual({ ...NIGHTLY, ...MINE });
 
   await pencil(page, 1).click();
   await page.getByLabel("新增時間點").fill(NOON);
@@ -214,5 +220,29 @@ test.describe("手機", () => {
     await lookAt(page, info, "no-time", say(page, "按右邊的＋加進去"));
     await press(page, "取消編輯");
     await lookAt(page, info, "list", page.getByText("時間已過", { exact: true }));
+  });
+
+  test("在別的地方加的、改過的不跑，列在「要你確認」；看過按一次，都變成你排的", async ({ page }, info) => {
+    const file = path.join(process.env[ENV_SANDBOX_ROOT] ?? "", "heartbeat.json");
+    const config = JSON.parse(fs.readFileSync(file, "utf-8")) as { schedules: HeartbeatSchedule[] };
+    const long = `每天看一下 ${"https://example.invalid/".repeat(8)}`;
+    config.schedules[1].init_prompt = "改成早安";
+    config.schedules.push({ ...NIGHTLY, id: "by-hand", daily_times: [NOON], init_prompt: long });
+    fs.writeFileSync(file, JSON.stringify(config));
+
+    await openSchedules(page);
+    const asks = page.getByRole("region", { name: "有 2 個排程要你確認" });
+    await expect(asks.getByRole("listitem")).toHaveText([/改成早安/, new RegExp(`${NOON}.*每天看一下`)]);
+    await expect(page.getByText("要你確認，現在不會跑")).toHaveCount(2);
+    await expect(page.getByText("你排的", { exact: true })).toHaveCount(1); // 停用的那個沒有動過
+    await lookAt(page, info, "confirm", asks);
+
+    const button = asks.getByRole("button", { name: "這 2 個都記到我名下", exact: true });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await expect(asks).toHaveCount(0);
+    await expect(page.getByText("你排的", { exact: true })).toHaveCount(3);
+    expect(await stored(1)).toEqual({ ...NIGHTLY, ...MINE, init_prompt: "改成早安" });
+    await lookAt(page, info, "confirmed", page.getByText("你排的", { exact: true }).last());
   });
 });

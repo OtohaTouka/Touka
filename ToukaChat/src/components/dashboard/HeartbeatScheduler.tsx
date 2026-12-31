@@ -9,19 +9,20 @@ import { useConfirmToast } from "@/hooks/useConfirmToast";
 import { useHeartbeatSchedules, type Schedule } from "@/hooks/useHeartbeatSchedules";
 import { useAgents } from "@/lib/providers/AgentProvider";
 import { cn } from "@/lib/utils";
+import { ScheduleConfirm } from "./ScheduleConfirm";
 import { ScheduleForm } from "./ScheduleForm";
 import { ScheduleList } from "./ScheduleList";
 
 /** 打開著的那張表單；`schedule` 是在編輯哪一筆，沒有就是新增。每打開一次換一個號碼。 */
 type OpenForm = { number: number; schedule?: Schedule };
 
-/** 排程頁的外框：表單在 `ScheduleForm`，卡片在 `ScheduleList`。 */
+/** 排程頁的外框：表單在 `ScheduleForm`，要確認的在 `ScheduleConfirm`，卡片在 `ScheduleList`。 */
 export function HeartbeatScheduler() {
     const { t } = useTranslation();
     const { agents: allAgents } = useAgents();
     const { user } = useAuth();
     const agents = allAgents.filter(agent => user?.role === "admin" || user?.owned_agents?.includes(agent.id));
-    const { schedules, isLoading, isSaving, loadError, mutationError, loadSchedules, saveSchedule, deleteSchedule } = useHeartbeatSchedules();
+    const { schedules, isLoading, isSaving, loadError, mutationError, loadSchedules, saveSchedule, deleteSchedule, confirmSchedules } = useHeartbeatSchedules();
     const { confirmToast } = useConfirmToast();
     const [form, setForm] = useState<OpenForm | null>(null);
     const editing = form?.schedule;
@@ -81,6 +82,11 @@ export function HeartbeatScheduler() {
                 />
             )}
 
+            <ScheduleConfirm
+                schedules={schedules}
+                disabled={isSaving || isLoading || !!loadError}
+                onConfirm={ids => void confirmSchedules(ids)}
+            />
             <ScheduleList
                 schedules={schedules}
                 isLoading={isLoading}

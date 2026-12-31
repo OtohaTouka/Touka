@@ -47,6 +47,18 @@ describe('useHeartbeatSchedules Proxy contract', () => {
         expect(call[1]).toBe('/v1/heartbeat/schedules/owned%2F%2E%2E%2Fcustom');
         expect(new Headers(call[2]?.headers).get('If-Match')).toBe('"revision"');
     });
+    it('確認：一次送出這幾個的編號，帶版本號；成功就重讀清單、說得出來（ADR-0398）', async () => {
+        const { result } = await loadedHook();
+        mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'confirmed' })));
+        await act(async () => { expect(await result.current.confirmSchedules(['a', 'b'])).toBe(true); });
+        const call = mockFetch.mock.calls.find((c) => c[2]?.method)!;
+        expect(call.slice(0, 2)).toEqual(['http://localhost:8000', '/v1/heartbeat/schedules/confirm']);
+        expect(call[2]?.method).toBe('POST');
+        expect(new Headers(call[2]?.headers).get('If-Match')).toBe('"revision"');
+        expect(JSON.parse(call[2]?.body as string)).toEqual({ ids: ['a', 'b'] });
+        expect(vi.mocked(toast.success).mock.calls).toEqual([['已經記到你名下']]);
+        expect(mockFetch.mock.calls.filter((c) => !c[2]?.method)).toHaveLength(2);
+    });
     it.each(['http', 'network', 'malformed', 'missing-revision'])('exposes load failure and blocks writes (%s)', async (failure) => {
         if (failure === 'network') mockFetch.mockRejectedValue(new TypeError('owned network failure'));
         else mockFetch.mockResolvedValue(failure === 'http' ? new Response('{}', { status: 503 }) :

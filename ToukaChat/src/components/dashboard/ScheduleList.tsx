@@ -6,7 +6,8 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Schedule } from "@/hooks/useHeartbeatSchedules";
 import { heartbeatMode, wakesAtHome } from "@/lib/heartbeat_mode";
-import { formatToTaipeiTime, getSystemEpoch } from "@/lib/time_utils";
+import { scheduleWhen } from "@/lib/schedule_when";
+import { getSystemEpoch } from "@/lib/time_utils";
 import { cn } from "@/lib/utils";
 
 /** 排程卡片；`stale` 是清單沒讀到，只能看、不能改。 */
@@ -15,14 +16,6 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
     onEdit: (schedule: Schedule) => void; onToggle: (schedule: Schedule) => void; onDelete: (id: string) => void;
 }) {
     const { t } = useTranslation();
-    const when = (s: Schedule) => {
-        if (s.mode === "interval") return t("dashboard.heartbeat_scheduler.interval_every", { minutes: s.interval_minutes });
-        if (s.mode === "daily") {
-            const days = s.weekdays?.map(day => t(`dashboard.env_settings.schedule_wd_${day}`)).join(" ");
-            return `${days ? `${days}:` : t("dashboard.heartbeat_scheduler.daily_times_label")} ${s.daily_times?.join(", ")}`;
-        }
-        return `${t("dashboard.heartbeat_scheduler.once_trigger_label")} ${s.once_datetime ? formatToTaipeiTime(s.once_datetime) : "Unknown"}`;
-    };
 
     return (
         <>
@@ -30,7 +23,8 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
                 {schedules.map(s => {
                     // 時間過了就不會再到點：可能跑過、錯過，或正在等對話空下來，這裡分不出來
                     const passed = s.mode === "once" && !!s.once_datetime && s.once_datetime <= getSystemEpoch();
-                    const live = s.active && !passed;
+                    const live = s.active && !passed && !s.needs_confirm && !s.stopped_reason;
+                    const notes = [s.made_by && `made_by_${s.made_by}`, s.needs_confirm && "needs_confirm", s.stopped_reason && `stopped_${s.stopped_reason}`];
                     return (
                         <div key={s.id} className={cn(
                             "p-5 rounded-3xl border transition-all relative overflow-hidden flex flex-col justify-between h-full",
@@ -46,7 +40,7 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
                                         </div>
                                         <div>
                                             <h4 className="font-black text-sm text-foreground uppercase tracking-tight italic">Agent: {s.agent_id}</h4>
-                                            <div className="text-xs font-bold text-muted-foreground uppercase">{when(s)}</div>
+                                            <div className="text-xs font-bold text-muted-foreground uppercase">{scheduleWhen(t, s)}</div>
                                         </div>
                                     </div>
                                     <div className="flex gap-2">
@@ -83,6 +77,7 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
                                         <MessageSquare className="w-3 h-3 inline mr-1 opacity-50" />
                                         {s.init_prompt}
                                     </div>
+                                    {notes.map(note => note && <p key={note} className="text-xs text-muted-foreground">{t(`dashboard.heartbeat_scheduler.${note}`)}</p>)}
                                 </div>
                             </div>
 
