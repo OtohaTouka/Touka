@@ -161,5 +161,5 @@ class LocalFolderPage(LocalFolderList):
     # 這個人送出去的工作區設定；小幫手收不收得下（``None``：沒連上，不知道）
     workspace: LocalWorkspaceProgress | None = None
     sets_workspaces: bool | None = None
-    # 會不會照設定建資料夾（ADR-0398）；``None`` 也是沒連上
+    # 會不會照設定建資料夾、順便開租約（ADR-0398）；``None`` 也是沒連上
     creates_folders: bool | None = None

@@ -1485,6 +1485,28 @@ def test_replacing_a_lease_is_never_told_as_none(tmp_path, clock, context, monke
     assert after.id != before.id
 
 
+def test_a_new_lease_written_while_we_answer_is_not_told_as_none(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """問的時候還沒寫好，答之前寫好了：說的是新的這一個，不能說成沒有。"""
+    book = _started(tmp_path, clock, context)
+    real = lease_module.durable_write_text
+    heard = []
+
+    def settle(**_how: object) -> None:
+        book._memory = lease_module._written(book._memory)
+
+    def written(file: Path, text: str) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(book, "_flush", settle)
+            heard.append(book.tell("pair-1"))
+        real(file, text)
+
+    monkeypatch.setattr(lease_module, "durable_write_text", written)
+    _start(book)
+    assert [told.state for told in heard] == ["active"]
+
+
 def test_a_first_lease_is_not_told_before_it_is_written(
     tmp_path, clock, context, monkeypatch
 ) -> None:

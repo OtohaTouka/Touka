@@ -188,6 +188,13 @@ def test_trouble_while_making_the_offer_costs_only_the_lease(room: Room, what: s
     assert note == "這次不能一起開租約：小幫手出了問題，細節在紀錄檔。按同意只會開放資料夾。"
 
 
+def test_trouble_while_looking_is_not_blamed_on_the_folder(room) -> None:
+    """開始前那一次看出了沒想到的錯：說的是小幫手，不是剛開好的那個資料夾。"""
+    code, said = room.offers.start_offered(room.agreed(), stopped=False, problem="internal")
+    assert code == OFFER_NOT_STARTED
+    assert said.startswith("租約沒有開始：小幫手出了問題，細節在紀錄檔。")
+
+
 # --- 資料夾開放好之後 ---
 
 

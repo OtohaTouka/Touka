@@ -335,8 +335,11 @@ describe('新增', () => {
             expect(tick(LEASE)).not.toBeChecked();
             expect(tick(LEASE)).toHaveAccessibleDescription(/正在看有沒有租約/);
             expect(submit().disabled).toBe(true);
+            // 灰掉的格子鍵盤按不到：為什麼還不能送，另外念出來
+            expect(screen.getByRole('status')).toHaveTextContent('正在看有沒有租約');
             leaseIs('none');
             again({ work: NEW });
+            expect(screen.getByRole('status')).toBeEmptyDOMElement();
             expect(tick(LEASE)).toBeChecked();
             expect(submit().disabled).toBe(false);
         });

@@ -25,7 +25,7 @@ export interface ShownWorkspace extends LocalWorkspaceProgress {
 export interface LocalWorkspaces {
     /** 小幫手收不收（0.19.0 起）；離線時是上次看到的，沒看過是 `null`。 */
     available: boolean | null;
-    /** 會不會照設定建資料夾（0.20.0 起，ADR-0398）；離線時是上次看到的。 */
+    /** 會不會照設定建資料夾、順便開租約（0.20.0 起，ADR-0398）；離線時是上次看到的。 */
     creates: boolean;
     /** 新資料夾可以放的位置：已開放資料夾的旁邊。只是建議，能不能放由小幫手說。 */
     places: string[];

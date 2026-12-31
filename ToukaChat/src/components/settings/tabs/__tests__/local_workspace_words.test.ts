@@ -45,7 +45,8 @@ describe('做到哪裡', () => {
             expect(rest).toEqual([]);
             expect(text).toContain('ComfyUI');
             expect(text).not.toMatch(/local_helper_tab|\{\{/);
-            expect(lines({ state: 'not_done', code, adding: false }, t)[0]).not.toBe(text);
+            const same = lines({ state: 'not_done', code, adding: false }, t)[0] === text;
+            expect(same).toBe(code === 'lease_not_with_this'); // 本來就開著的，兩種說法一樣
             return text;
         });
         expect(new Set(seen).size).toBeGreaterThan(20);
@@ -119,14 +120,18 @@ describe('順便開的租約（ADR-0398）', () => {
         for (const lease of ['started', 'already', null] as const) expect(lines({ mine: false, lease, program: true })).toEqual([]);
     });
 
-    it('沒有做的：說租約也沒有開始；原因已經說過的不再說一次', () => {
+    it('沒有做的：說租約也沒有開始', () => {
         expect(lines({ state: 'not_done', code: 'not_opened', lease: 'not_started' })).toEqual([
             expect.stringMatching(/沒有開放/), '這次也沒有開始租約。',
         ]);
         expect(lines({ state: 'not_done', code: null, lease: 'not_started' })).toHaveLength(2);
-        const only = lines({ state: 'not_done', code: 'lease_not_with_this', adding: false, lease: 'not_started' });
-        expect(only).toEqual([expect.stringMatching(/沒有改。.*沒有另外開租約/)]);
         expect(lines({ state: 'not_done', code: null, lease: 'unsure' })[1]).toMatch(/^不確定租約/);
+    });
+
+    it.each([true, false])('本來就開著的：不說成沒有開放，也不再說一次租約（新增：%s）', (adding) => {
+        const only = lines({ state: 'not_done', code: 'lease_not_with_this', adding, lease: 'not_started' });
+        expect(only).toEqual([expect.stringMatching(/^「[^」{]+」本來就開著.*沒有另外開租約/)]);
+        expect(only[0]).not.toMatch(/沒有開放/);
     });
 
     it('不確定的：照小幫手說過的說', () => {
