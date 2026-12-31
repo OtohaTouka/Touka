@@ -3,9 +3,9 @@
 - 狀態：✅ 已實作（排程這件事分成十一個 PR，這是第二個；第一個是每週幾，ADR-0230 修訂）
 - 日期：2026-12-31
 - 決策者：維護者（2026-12-30 核准整份設計與規則字句）
-- 修訂：[ADR-0276](0276-heartbeat-session-scope.md)（排程指定的對話不在了就停）、[ADR-0377](0377-soul-is-not-an-administrator.md)（心跳排程核對專案主人）、[ADR-0393](0393-heartbeat-waits-its-turn.md) 決定 5（用編號認同一個排程）、[ADR-0107](0107-user-self-service-data-clearing.md)（清空多一項）、[ADR-0110](0110-gdpr-self-service-data-export.md)（匯出多一份）
+- 修訂：[ADR-0276](0276-heartbeat-session-scope.md)（排程指定的對話不在了就停）、[ADR-0377](0377-soul-is-not-an-administrator.md)（心跳排程核對專案主人）、[ADR-0393](0393-heartbeat-waits-its-turn.md) 決定 5、13（用編號認同一個排程；專案的工具也照排的人核對）、[ADR-0107](0107-user-self-service-data-clearing.md)（清空多一項）、[ADR-0110](0110-gdpr-self-service-data-export.md)（匯出多一份）
 - 相關：[ADR-0230](0230-heartbeat-transaction-and-credential-contracts.md)（排程的交易與橋接，不變）、[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md)（刪靈魂時刪排程）、[ADR-0352](0352-step-up-verification.md)（當下驗證）
-- 影響範圍：ToukaHeartbeat `models.py`・`schedule_service.py`・`proxy_client.py`；Proxy 新 `utils/schedules_db.py`・新 `services/schedule_book.py`・新 `models/schedule_view.py`；`models/heartbeat_schedule.py`（產生）・`routers/heartbeat.py`・`services/heartbeat_schedule_bridge.py`・`services/after_turn.py`・`services/agent_leftovers.py`・`services/gdpr_export_service.py`・`routers/admin.py`・`routers/auth.py`・`utils/async_db.py`・`utils/auth_mode.py`・`utils/step_up_routes.py`；ToukaChat `components/dashboard/`（新 `ScheduleConfirm.tsx`・`ScheduleList.tsx`・`ScheduleForm.tsx`・`HeartbeatScheduler.tsx`）・新 `lib/schedule_when.ts`・`hooks/useHeartbeatSchedules.ts`・兩個語言檔；`docs/rules/heartbeat.md`
+- 影響範圍：ToukaHeartbeat `models.py`・`schedule_service.py`・`proxy_client.py`；Proxy 新 `utils/schedules_db.py`・新 `services/schedule_book.py`・新 `models/schedule_view.py`；`models/heartbeat_schedule.py`（產生）・`routers/heartbeat.py`・`services/heartbeat_schedule_bridge.py`・`services/after_turn.py`・`services/agent_leftovers.py`・`services/gdpr_export_service.py`・`services/isolation/policy.py`（只有說明）・`routers/admin.py`・`routers/auth.py`・`utils/async_db.py`・`utils/auth_mode.py`・`utils/step_up_routes.py`；ToukaChat `components/dashboard/`（新 `ScheduleConfirm.tsx`・`ScheduleList.tsx`・`ScheduleForm.tsx`・`HeartbeatScheduler.tsx`）・新 `lib/schedule_when.ts`・`hooks/useHeartbeatSchedules.ts`・兩個語言檔；`docs/rules/heartbeat.md`
 
 ## 背景
 
@@ -18,15 +18,15 @@
 
 1. **兩邊各記各的**：什麼時候叫醒、內容是什麼，照舊以 ToukaHeartbeat 的設定檔為準。誰排的、開著還是停了、跑過哪幾次，記在主程式的資料庫。**能不能跑、用誰的身分跑，只看主程式的表。** 叫醒請求、瀏覽器、Heartbeat 設定檔自稱的「誰排的」「來源」一律不收；它們帶來的內容只拿來和表裡的比。
 2. **三張表一次建好**（`ui_sessions.db`）：`schedule_orders`（一個排程一列）、`schedule_runs`（一次一列，主鍵是編號加原定時間）、`schedule_people`。這次用不到的欄位先建著，之後的 PR 不必再改表。不掛觸發器：舊版才還原得了新版的備份。
-3. **叫醒多帶三個欄位**：編號、原定時間（毫秒）、時間設定。只有排程到點才帶，要嘛三個都有，要嘛都沒有；缺一個回 422。原定時間由 Heartbeat 從時間設定算出，不是當下的時間，所以晚幾秒送、再送一次都一樣。
-4. **先記下這一次，插得進去才跑**：同一個交易裡讀排程、比內容、寫執行紀錄。同一次已經記過就不跑，原本那一列不動。同時來兩個也只有一個插得進去。
+3. **叫醒多帶三個欄位**：編號、原定時間（毫秒）、時間設定。只有排程到點才帶，要嘛三個都有，要嘛都沒有；缺一個、或原定時間不是合理的數字，回 422。原定時間由 Heartbeat 從時間設定算出，不是當下的時間，所以晚幾秒送、再送一次都一樣。
+4. **先記下這一次，插得進去才跑**：同一個交易裡讀排程、比內容、寫執行紀錄。同一次已經記過就不跑，原本那一列不動；回應是 `skipped`，不是上一次的結果。同時來兩個也只有一個插得進去。
 5. **不能跑的不跑，留下原因**：不認得的、停用的、靈魂／提示／模式／指定的對話和表裡不同的。只有時間不同的照跑。叫醒請求改不了表裡那一列。
-6. **輪到時再看一次**：忙時延後的，開跑之前重讀排程。等的時候停用、刪掉、改了內容或模式、換了排的人，都不跑。
-7. **存檔的人就是排的人**：新增、改內容、改時間、改模式、把別人停用的打開，都記到存檔的人名下，因為之後是用他的身分跑。**只有停用不換人。**
-8. **先改自己的表，再改 Heartbeat**：存檔先記成「存到一半」，Heartbeat 說存好了才算開著。中間當掉或沒有回話時不猜：之後看到內容（連時間）全部對得上，才算存好；對不上就不跑、請人確認。只有 Heartbeat 明確說沒存，才回到原本那一列。停用與刪除先停自己這邊。這幾件事一次做一個。
-9. **要你確認**：開著、但主程式不認得或內容在別處改過的，列在排程頁最上面，寫出靈魂、時間、模式、在哪裡跑與整段提示。一顆按鈕把這幾個都記到他名下，當下驗證一次。要帶看到的那一版：清單變過、有一個不是他管得到的、或有一個已經不用確認，就整批不做。
+6. **輪到時再看一次**：忙時延後的，開跑之前重讀排程。等的時候停用、刪掉、改了內容或模式、換了排的人，都不跑。已經開跑、中途讓人先說話的算同一次：接著跑時只重查排的那個人，剩下的脈衝照原來的設定做完。要停就在那段對話按停止。
+7. **存檔的人就是排的人**：新增、改內容、改時間、改模式、把別人停用的打開，都記到存檔的人名下，因為之後是用他的身分跑。**只有停用不換人。** 別人排的，卡片先寫「你改了或打開它，之後就用你的身分跑」；停用中的也看得到整段提示。
+8. **先改自己的表，再改 Heartbeat**：存檔先記成「存到一半」，Heartbeat 說存好了才算開著。中間當掉或沒有回話時不猜：之後看到內容（連時間）全部對得上，才算存好；對不上就不跑、請人確認。只有 Heartbeat 明確說沒存，才回到原本那一列。停用與刪除先停自己這邊，和別的修改一起送的停用也是。這幾件事一次做一個，刪帳號時刪他排的也排在裡面。
+9. **要你確認**：開著、但主程式不認得或內容在別處改過的，列在排程頁最上面，寫出靈魂、時間、模式、在哪裡跑、幾個脈衝、指定的模型與整段提示。時間已過的單次不會再到點，不列。一顆按鈕把這幾個都記到他名下，當下驗證一次。管理員在這裡只看得到自己擁有的靈魂，別人的留給主人確認，才不會一按就全部改用管理員的身分跑；要接手就編輯再存。要帶看到的那一版：清單變過、有一個不是他管得到的、或有一個已經不用確認，就整批不做。
 10. **第一次更新不會停掉任何排程**：第一次讀到 Heartbeat 的清單時，現有的全部抄成「更新前就有」，照舊跑、照舊查第一位主人，畫面寫「更新前就有，沒有記下是誰排的」。之後不再抄，再多出來的都要確認。
-11. **查排的那個人**：他還在不在、停權沒有、登入有沒有過期、還管不管得到這個靈魂、看不看得到對話綁的專案。靈魂沒有任何主人時照舊不跑，管理員排的也一樣。
+11. **查排的那個人**：他還在不在、停權沒有、登入有沒有過期、還管不管得到這個靈魂、看不看得到對話綁的專案。看不到的話，專案的說明、規則、檔案、git 與指令這一輪都不能用，工具會說原因。靈魂沒有任何主人時照舊不跑，管理員排的也一樣。
 12. **別人排的只說是別人**：畫面與回應不給名字、不給帳號編號。誰看得到、改得到哪些排程，和以前一樣。
 
 ### 東西不在了的時候
@@ -63,10 +63,14 @@
 
 ## 已知限制
 
-- 沒跑成的排程，原因只在資料庫與日誌裡，畫面還看不到（第三個 PR）。
-- 忙時延後的只放在記憶體：Touka 重開時在等的仍然不見，那一列留在「等待中」（第三個 PR）。
+- 沒跑成的排程，原因只在資料庫與日誌裡，畫面還看不到（第三個 PR）。有幾種記得不夠細：等的時候對話刪掉、靈魂重置或換了主人，只記 `stopped`；讓人先說話之後登入過期，也記成 `stopped`。
+- 忙時延後的只放在記憶體：Touka 重開時在等的仍然不見。當掉或資料庫寫不進去時，那一列會停在 `arrived`、`waiting` 或 `running`，沒有原因（第三個 PR 三種都要收）；「清空我的資料」也清不到這幾列。同一次不會再跑，下一次照常。
+- 在設定檔裡刪掉的排程，表裡那一列仍寫著開著（第三個 PR）。它不會到點，所以不會跑。
 - Heartbeat 關著時錯過的不補跑（第四個 PR）。
-- 停掉的排程不會自己清掉；執行紀錄留 30 天。
+- 停掉的排程不會自己清掉。30 天前的執行紀錄，在有排程到點時順手清掉；都沒有排程到點就一直留著。
+- 讀到 Heartbeat 的清單、抄好之前，每次叫醒都會再試著讀一次，讀不到時可能多等約 10 秒。
+- 更新後還沒抄清單就刪掉靈魂，而 Heartbeat 那時剛好刪不到：之後抄的時候會當成「更新前就有」，同名重建的靈魂會接手。
+- 刪帳號時，那個人的存檔剛通過登入檢查、還沒寫進表：會留下一列記在已刪帳號名下的排程。它不會跑，但別的主人看到的只是「另一位主人或管理員排的」。
 
 ## 測試
 
