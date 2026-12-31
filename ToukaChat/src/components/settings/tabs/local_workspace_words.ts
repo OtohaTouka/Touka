@@ -37,6 +37,7 @@ export const REASONS: Record<string, string> = {
     io_error: "revoke_result.io_error",
 };
 const AGREED = "workspace.reason.agreed";
+const ALREADY_OPEN = "lease_not_with_this";
 
 const REFUSED: Partial<Record<ErrorCode, string>> = {
     LOCAL_HELPER_NOT_PAIRED_HUMAN: `${TAB}open_result.not_paired_human`,
@@ -81,9 +82,10 @@ export function workspaceLines(t: TFunction, shown: ShownWorkspace): string[] {
         const programs = mine && program ? [...(lease ? [] : [say("done_program")]), say("done_python")] : [];
         return [say(`done_${way}`), ...(unsaved ? [say("souls_not_saved")] : []), ...leased, ...programs];
     }
+    // 本來就開著：不是「沒有開放」，也自己說了沒有開租約
+    if (state === "not_done" && code === ALREADY_OPEN) return [say(`reason.${ALREADY_OPEN}`)];
     const why = state === "not_done" ? reason(t, code) : null;
     const neither = lease === "not_started" && state === "not_done";
-    // 原因自己就說了沒有開租約的，不再說一次
-    const leased = !lease || (neither && code === "lease_not_with_this") ? [] : [say(neither ? "lease_neither" : `lease_${lease}`)];
+    const leased = lease ? [say(neither ? "lease_neither" : `lease_${lease}`)] : [];
     return [why ? say(`not_${way}`, why) : say(`unsure_${way}`), ...leased];
 }

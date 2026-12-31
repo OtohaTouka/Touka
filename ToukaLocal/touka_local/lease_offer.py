@@ -41,6 +41,8 @@ _DID_NOT: Final = "租約沒有開始：{reason}。{how}"
 _REASONS: Final = {
     "lease_changed": "等的時候情況變了（例如按過停止、收回過租約，或配對、帳號變了）",
     "lease_late": "隔太久了，這次不算",
+    # 一般的字是「檢查這個位置時」，會被看成剛開好的那個資料夾
+    "internal": _BROKEN,
 }
 
 

@@ -211,16 +211,20 @@ def _starts(source: str) -> bool:
 
 
 def _releases(source: str) -> bool:
-    """租約有結果了才放掉位置；按過取消、看過的結果照實交出去。"""
+    """租約有結果、也記下來了才放掉位置；按過取消、看過的結果照實交出去。"""
     done = _method(source, "WorkspaceScanWindow", "_opened")
     (tried,) = [node for node in _body(done) if isinstance(node, ast.Try)]
     over = [ast.unparse(call) for call in _calls(done, "_finish")]
     started = _calls(done, "start_offered")
+    told = _calls(done, "_told_lease")
+    tries = [node for part in tried.body for node in ast.walk(part)]
     return (
         over == ["self._finish(opened=True)"]
         and [ast.unparse(node) for node in tried.finalbody] == over
-        and len(started) == 1
-        and any(node is started[0] for part in tried.body for node in ast.walk(part))
+        and len(started) == len(told) == 1
+        and all(any(node is call for node in tries) for call in (*started, *told))
+        and started[0].lineno < told[0].lineno
+        and _given(told[0]) == {"0": "code"}
         and _given(started[0])
         == {
             "0": "self._offer",
@@ -238,11 +242,9 @@ def _keeps(source: str) -> bool:
         if isinstance(node, ast.ClassDef) and node.name == "WorkspaceScanWindow"
     ]
     apply = _method(source, "WorkspaceScanWindow", "_apply_now")
-    lines = [ast.unparse(node) for node in ast.walk(apply) if isinstance(node, ast.stmt)]
-    made = [n for n, line in enumerate(lines) if line.startswith("grant = ")]
-    looked = [
-        n for n, line in enumerate(lines) if line == "self._lease_problem = self._look_for_lease()"
-    ]
+    # 照寫的先後比：``ast.walk`` 一層一層走，包在 if 裡的永遠比較晚
+    made = [call.lineno for call in _calls(apply, "make")]
+    looked = [call.lineno for call in _calls(apply, "_look_for_lease")]
     return (
         _values(window, "_offer") == ["offer"]
         and len(_stores(window, "_offer")) == 1
@@ -252,7 +254,6 @@ def _keeps(source: str) -> bool:
         and _values(window, "_lease_offers") == ["lease_offers"]
         and len(made) == len(looked) == 1
         and made < looked
-        and "_folder_opener.make(" in lines[made[0]]
     )
 
 
@@ -323,6 +324,19 @@ _ACCEPT = (
 )
 _ALL = "self._finish(opened=True)"
 _LOOKS = "                self._lease_problem = self._look_for_lease()\n"
+_IF_OFFERED = "            if self._offer is not None:\n"
+_MAKES = (
+    "            grant = self._folder_opener.make("
+    "scan, online=request.network, asked=seen, **progress)\n"
+)
+_TOLD = "                self._told_lease(code)\n"
+_FINALLY = (
+    "        except Exception:\n"
+    "            # 資料夾已經開好了：不能因為租約出錯就說成沒有開放\n"
+    '            logger.exception("could not start the lease with the folder")\n'
+    '            code, said = "", LEASE_UNSURE\n'
+    "        finally:\n"
+)
 _NO_TICKET = "        if offer is None:\n            return OFFER_NOT_STARTED, _NOT_OFFERED\n"
 _STOPPED = (
     "        if stopped or self.quitting():\n"
@@ -390,6 +404,13 @@ _QUIT = "        self._quit_box = True\n"
         ("releases", "workspace_window.py", "stopped=self._stopping or self._closed",
          "stopped=False"),
         ("releases", "workspace_window.py", "problem=self._lease_problem", "problem=None"),
+        ("releases", "workspace_window.py", _TOLD, ""),
+        ("releases", "workspace_window.py", _TOLD + _FINALLY,
+         _FINALLY + "            " + _TOLD.lstrip()),
+        ("releases", "workspace_window.py", _TOLD, _TOLD.replace("(code)", '("")')),
+        # 看的那一次搬到開放之前
+        ("keeps", "workspace_window.py", _MAKES + _IF_OFFERED + _LOOKS,
+         _IF_OFFERED + _LOOKS + _MAKES),
         # 沒看也當成可以
         ("keeps", "workspace_window.py", "str | None = FOLDER_UNCHECKED", "str | None = None"),
         ("keeps", "workspace_window.py", '        self._made = ""\n        code',

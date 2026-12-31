@@ -886,7 +886,7 @@ def test_cancelling_after_the_last_point_opens_no_lease(
     assert screen.when_over == [(False, [OFFER_NOT_STARTED])]
     assert screen.opened == ["ComfyUI"]
     assert "因為按了取消、全部停止或結束，租約沒有開始" in screen.said[-1]
-    assert (screen.noticed == [screen.said[-1]]) == closed
+    assert screen.noticed == [screen.said[-1]]
 
 
 def test_quitting_while_the_folder_finishes_opens_no_lease(
@@ -1004,7 +1004,7 @@ def test_trouble_with_the_lease_does_not_undo_the_folder(
 def test_a_result_closes_itself_only_when_everything_went_well(
     screen: Screen, asked: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    """都照同意的做完了：通知一次、視窗自己關。有要人知道的，留著。"""
+    """都照同意的做完了：通知一次、視窗自己關。有要人接著做的：留著，叫到前面，一樣通知一次。"""
     request = replace(asked, with_lease=how != "no lease")
     offer = screen.room.agreed() if request.with_lease else None
     if how == "paused":
@@ -1027,7 +1027,9 @@ def test_a_result_closes_itself_only_when_everything_went_well(
     well = how in ("started", "no lease")
     screen.wait(0.05)
     assert (screen.closed, window._closed) == ([True] * well, well)
-    assert screen.noticed == [screen.said[-1]] * well
+    assert screen.noticed == [screen.said[-1]]
+    if not well:
+        assert window._window.attributes("-topmost")
     assert screen.over == [True]
     if how == "paused":
         assert screen.told_lease == [OFFER_PAUSED]

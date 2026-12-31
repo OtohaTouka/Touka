@@ -516,14 +516,15 @@ class LeaseBook:
 
     def tell(self, pairing: str) -> LeaseTold:
         """給 Touka 看的；別的配對的租約不說。不影響能不能跑，那個照舊看 ``report``。"""
-        look = self._look()
+        self._look()
         self._flush(wait=False)
         with self._state_lock:
             memory, end = self._memory, self._last_end
             if memory.state == _PENDING and memory.previous is not None:
                 # 新的還沒寫好：照原來那一個說。說成沒有的話，Touka 會多記一次結束（ADR-0397）
                 memory = memory.previous
-                look = self._look_at(memory)
+            # 說的是這一刻的：上面看過之後，可能剛寫好、剛結束
+            look = self._look_at(memory)
         last = end[:2] if end is not None and end[2] == pairing else None
         if memory.state == _UNKNOWN:
             return LeaseTold("unreadable", last_end=last)
@@ -531,7 +532,7 @@ class LeaseBook:
             return LeaseTold("none", last_end=last)
         if memory.state == _ENDED and memory.unwritten:
             return LeaseTold("unsaved", last_end=last)
-        if look is None or memory.state != _OPEN or memory.lease.id != look.lease.id:
+        if look is None:
             return LeaseTold("none", last_end=last)
         state = "paused" if look.paused else "active"
         return LeaseTold(state, look.lease.id, look.remaining, look.paused, last)

@@ -248,12 +248,13 @@ class WorkspaceScanWindow(ExecScanWindow):
             not (self._note or self._stopping or self._closed)
             and self._request.with_lease == (code == OFFER_STARTED)
         )
-        if well or self._closed:
-            # 視窗關了的：按過取消、來不及停，人以為沒有開放
-            self._notify(text)
         if well:
+            self._notify(text)
             # 不用檢查的那兩種，可能還在建構子裡：等視窗畫完再關
             self._parent.after_idle(self.close)
+        else:
+            # 還有事要人接著做。視窗關了的是按過取消、來不及停：人以為沒有開放，只通知
+            self._come_forward(text)
 
     def _why(self, code: str, detail: str, changed: int) -> str:
         return workspace_refused_text(self._request, code, detail, changed)

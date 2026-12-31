@@ -256,7 +256,7 @@
    - 跳框前先記下配對指紋、帳號標記、目前的租約編號、按過幾次停止（`StartTicket`）。按確定時有任何一樣不同、或框開超過 2 分鐘，就不開、請人重按。寫進租約的也是那時記下的標記。框開著時改過密碼、或按過「全部停止」，正是該停下來看一眼的時候。
    - 選單裡「開始租約」和「全部停止並收回租約」之間隔一條線。主視窗不放「開始」按鈕。
    - 0.20.0 起順便開的（ADR-0398）：比的一樣，票多記結束過幾次；時間是畫出來到同意 300 秒、同意到開放好 600 秒；已經有租約時不換掉。
-   - 只有一條路：`start_lease` 只准 `LeasePanel.ask_to_start` 呼叫，`ask_to_start` 只准 `app.py` 的 `_run_tray_steps`，`_run_tray_steps` 只准系統匣選單（`tests/lint/test_touka_local_boundary.py` 釘到函式；先問、預設取消、沒按確定就回去也在這裡看，CI 沒有 Windows）。
+   - 只有兩條路。順便開的由 `LeaseOffers.start_offered` 呼叫（ADR-0398，`tests/lint/test_touka_local_agreed_lease.py` 釘住）。系統匣這一條：`LeasePanel.ask_to_start` 呼叫 `start_lease`，`ask_to_start` 只准 `app.py` 的 `_run_tray_steps`，`_run_tray_steps` 只准系統匣選單（`tests/lint/test_touka_local_boundary.py` 釘到函式；先問、預設取消、沒按確定就回去也在這裡看，CI 沒有 Windows）。
 2. **租約檔**格式第 2 版。啟動時讀得到但看不懂的檔（別的版本、壞檔）刪掉，結束紀錄留著；刪不掉時當成「不知道」、每一輪重試。不刪的話，換版本期間收回過的租約，換回來時會復活。
    - 沒存成的那一筆也要清掉：防毒或索引程式開著剛寫好的檔時，改名與刪除都會失敗，留下的暫存檔會被下一次寫檔改名成正式檔，重開就自己開起來。所以沒開成、沒有租約時按收回或全部停止，都刪正式檔與殘留；刪不掉就當成「不知道」並記住要結束。
 3. **帳號標記**：Touka 在每次 poll 回覆（有章）帶 `account`，小幫手開租約時記住，之後每次比。

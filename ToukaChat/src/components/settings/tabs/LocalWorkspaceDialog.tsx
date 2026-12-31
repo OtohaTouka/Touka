@@ -218,7 +218,10 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 )}
             </fieldset>
             {refusal && <p role="alert" className="text-sm text-destructive">{refusalText(t, refusal)}</p>}
-            <p role="status" className="text-sm text-foreground">{work.blocked && t(`${PREFIX}${work.blocked}`)}</p>
+            {/* 還不能送的原因：灰掉的格子鍵盤按不到，只寫在那裡會聽不到 */}
+            <p role="status" className="text-sm text-foreground">
+                {work.blocked ? t(`${PREFIX}${work.blocked}`) : looking && t(`${PREFIX}lease_looking`)}
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="outline" size="sm" disabled={work.sending} onClick={onClose}>{t(`${TAB}cancel`)}</Button>
                 <Button
