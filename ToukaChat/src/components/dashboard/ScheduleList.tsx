@@ -34,16 +34,16 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
 
                             <div>
                                 <div className="flex justify-between items-start mb-4">
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex min-w-0 items-center gap-3">
                                         <div className={cn("p-2 rounded-xl", live ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}>
                                             {s.mode === "daily" ? <Repeat className="w-5 h-5" /> : s.mode === "once" ? <Calendar className="w-5 h-5" /> : <Timer className="w-5 h-5" />}
                                         </div>
-                                        <div>
-                                            <h4 className="font-black text-sm text-foreground uppercase tracking-tight italic">Agent: {s.agent_id}</h4>
+                                        <div className="min-w-0">
+                                            <h4 className="font-black text-sm text-foreground uppercase tracking-tight italic break-words">Agent: {s.agent_id}</h4>
                                             <div className="text-xs font-bold text-muted-foreground uppercase">{scheduleWhen(t, s)}</div>
                                         </div>
                                     </div>
-                                    <div className="flex gap-2">
+                                    <div className="flex shrink-0 gap-2">
                                         <button aria-label={t("dashboard.heartbeat_scheduler.edit_schedule")} disabled={isSaving} onClick={() => onEdit(s)} className="p-2 hover:bg-sidebar rounded-lg transition-colors text-muted-foreground hover:text-status-warning">
                                             <Edit2 className="w-4 h-4" />
                                         </button>
