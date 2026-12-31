@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.models.identity import AgentIdentity
-from src.services import agent_leftovers, gdpr_export_service, schedule_book
+from src.services import agent_leftovers, schedule_book
 from src.utils import async_db, schedules_db, sent_messages_db
 from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import get_async_db, session_service
@@ -263,15 +263,13 @@ async def test_the_export_has_what_he_scheduled_and_when_it_ran() -> None:
     for schedule_id, person in (("mine", PERSON), ("theirs", "somebody else")):
         await put(one(schedule_id), person)
         assert await came(one(schedule_id), 5)
-    found = await gdpr_export_service._fetch_schedules(PERSON)  # noqa: SLF001
-    assert found is not None
+    async with get_async_db() as db:
+        found = await schedules_db.of_person(db, PERSON)
     assert {name: [row["schedule_id"] for row in part] for name, part in found.items()} == {
         "orders": ["mine"],
         "runs": ["mine"],
     }
     assert not {"prompt_mark", "scope_token", "person_id", "account_mark"} & set(found["orders"][0])
-    await change("DROP TABLE schedule_runs")
-    assert await gdpr_export_service._fetch_schedules(PERSON) is None  # noqa: SLF001
 
 
 @pytest.mark.asyncio

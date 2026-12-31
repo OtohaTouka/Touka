@@ -608,7 +608,8 @@ async def test_a_due_job_says_which_schedule_and_which_moment_it_was_meant_for(
     client, _storage, engine, outbound = transaction_app
     saved = create(client, **{"interval_minutes": 60, **fields})
     job = engine.get_jobs()[0]
-    due = job.trigger.get_next_fire_time(None, datetime.now(awaken.TAIPEI_TZ) + timedelta(days=9))
+    today = datetime.fromtimestamp(awaken.get_schedule_service().current_epoch(), awaken.TAIPEI_TZ)
+    due = job.trigger.get_next_fire_time(None, today + timedelta(days=9))
     clock: list[float] = []
     monkeypatch.setattr(awaken.get_schedule_service(), "current_epoch", lambda: clock[-1])
     for late in (0, 0.2, 90, 3600):
