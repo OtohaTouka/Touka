@@ -18,7 +18,7 @@
 - 記憶的讀寫（事實庫、向量庫、嵌入模型、舊對話庫）排在整個行程一條單執行緒的工作者上（`memory_server/utils/memory_worker.py`，執行緒名稱 `touka-memory`），一次只跑一個；不在 Proxy 的事件迴圈上跑。例外：舊對話歸檔 `archive_payload`（滑動視窗與 UI 對話）仍用預設執行緒池；只讀事實庫、本來就用 `asyncio.to_thread` 的（`_scrub_dependencies`、`assert_id_free`）沒改；讀一則旁邊的內容與前後文、找附件與工具結果裡的字（`ToukaProxy/src/services/conversation_beside.py`）也用 `asyncio.to_thread`：對舊對話庫是唯讀連線，不碰事實庫與向量庫。
 - 主迴圈用 `await run_memory_job(fn, ...)`；不在事件迴圈上的執行緒（記憶清除的工作執行緒）用 `run_memory_job_blocking(fn, ...)` 同步等；在工作者裡呼叫都直接執行。每個工作在呼叫端 contextvars 的複本裡跑（無痕不記事件照樣有效）。
 - 規矩：工作者裡的工作不得同步等主迴圈；主迴圈不得同步等工作者（`run_memory_job_blocking` 在事件迴圈上丟 `MemoryWorkerMisuseError`）；持有工作者裡的工作可能要的鎖（例如 `_UPGRADE_BACKUP_LOCK`）時不得同步等工作者。
-- 包進工作者的：存（查重到寫入一個工作）、查（來源行要 await，留在主迴圈）、forget、`manage_dups`、reindex、診斷、隨機回想、對話搜尋的舊對話庫、匯出；Proxy 的 `GET /v1/memory/list`、切換嵌入模型（偵測與套用是同一個工作 `embedding_service.switch_model`，中間不插進別的記憶操作；寫 `.env` 持 `config.ENV_FILE_LOCK`）、設定頁與首裝精靈寫設定時的換模型評估（`embedding_service.model_change_requires_confirmation`，在拿設定檔鎖之前）、`GET /v1/memory` 的語意索引重算（`embedding_index.refresh_index_status`，最多等 `INDEX_CHECK_WAIT_S` 約 2 秒，逾時用上一次的結果；ADR-0315）、刪除靈魂前記憶檢查（`assert_memory_cleared` 是 async）、重置的清記憶與重算、舊對話統計與同步端點。診斷的資料夾大小、舊版 `facts.jsonl` 與搜尋紀錄用 `asyncio.to_thread`（不碰記憶庫，不佔工作者）。
+- 包進工作者的：存（找一字不差的、很像的，到寫入，一個工作）、查（來源行要 await，留在主迴圈）、forget、`manage_dups`、reindex、診斷、隨機回想、對話搜尋的舊對話庫、匯出；Proxy 的 `GET /v1/memory/list`、切換嵌入模型（偵測與套用是同一個工作 `embedding_service.switch_model`，中間不插進別的記憶操作；寫 `.env` 持 `config.ENV_FILE_LOCK`）、設定頁與首裝精靈寫設定時的換模型評估（`embedding_service.model_change_requires_confirmation`，在拿設定檔鎖之前）、`GET /v1/memory` 的語意索引重算（`embedding_index.refresh_index_status`，最多等 `INDEX_CHECK_WAIT_S` 約 2 秒，逾時用上一次的結果；ADR-0315）、刪除靈魂前記憶檢查（`assert_memory_cleared` 是 async）、重置的清記憶與重算、舊對話統計與同步端點。診斷的資料夾大小、舊版 `facts.jsonl` 與搜尋紀錄用 `asyncio.to_thread`（不碰記憶庫，不佔工作者）。
 - `MemoryManager` 碰儲存的方法（`save_memory`、`query_memory` 以外）仍是同步的；在主迴圈上要經 `run_memory_job` 呼叫，不能直接呼叫或 await。只建物件的（`get_legacy_sync_service`）照舊直接呼叫。記憶診斷只用呼叫者自己的 ID，不找相近的名字（ADR-0361）。
 - 等待被取消時，還在排隊的工作不跑，已經開始的會跑完，之後才失敗的記到 log。持鎖做破壞性操作的（重置的清記憶）用 `run_memory_job_to_end`：已經開始的做完才把取消往外丟，鎖不會在做到一半時就放掉。
 
@@ -38,9 +38,9 @@ Memory bootstrap 與 Proxy 既有優先序一致：非空 `TOUKA_ENV_FILE` 只�
 ## 原生公開合約（ADR-0228，來源候選）
 
 模型端 `memory_tools` schema 與驗證 SSOT 是 `ToukaMemory/src/memory_server/tools/contracts.py`；原 `**kwargs` integration/context橋接維持。
-save 必填 content，save/query 的 emotions 是自由 `list[str]`。query 的 date_start/date_end 僅 YYYY-MM-DD，當成台北的一整天（start＝當天00:00，end含當日末，ADR-0258）；is_recent最近7天，與start同給取較晚起點。query文字「最近」只切策略，不等於七天。
+save 必填 content、選填 origin（見「靈魂自己的筆記」），save/query 的 emotions 是自由 `list[str]`。query 的 date_start/date_end 僅 YYYY-MM-DD，當成台北的一整天（start＝當天00:00，end含當日末，ADR-0258）；is_recent最近7天，與start同給取較晚起點。query文字「最近」只切策略，不等於七天。
 query 同時顯示 exact id／semantic fact_id 的 factual canonical ID；forget 必填 fact_id_to_archive，不能以列號或vector point ID代替，沿同identity predicate封存。
-manage_dups 使用 operation=scan|resolve|supersede（預設scan）：resolve必填target_id；supersede必填target_id與content，可帶tags/importance/emotions（沒給沿用舊的那筆，tags=[]才清空），其他operation帶這些欄位一律validation_error；外層action統一一個風險類（2026-12-08 起和 forget 一樣是 safe，Auto 直接執行、Manual 仍要人按，ADR-0350；原本是 dangerous，ADR-0263）。query 多 include_history（見「記憶會演變與安全標記」）。
+manage_dups 使用 operation=scan|resolve|supersede（預設scan）：resolve必填target_id；supersede必填target_id與content，可帶tags/importance/emotions（沒給沿用舊的那筆，tags=[]才清空）與origin，其他operation帶這些欄位一律validation_error；外層action統一一個風險類（2026-12-08 起和 forget 一樣是 safe，Auto 直接執行、Manual 仍要人按，ADR-0350；原本是 dangerous，ADR-0263）。query 多 include_history（見「記憶會演變與安全標記」）。
 Memory只廣告memory_tools；退役vault/mission重複schema不回流，既有internal registry仍供整合。
 Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Task/FSM保存；legacy artifact_ref與plural獨立保真且都驗路徑，不互合。
 公開錯型別、未知欄、非法日期與不安全artifact路徑回安全validation_error；內部export_facts/legacy橋接不套此驗證器。
@@ -120,8 +120,8 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 ## 事實庫是正本、語意索引可以手動補（記憶系統第一批段 3，ADR-0256）
 
 - **存記憶**：事實先寫進事實庫再寫向量。向量寫不進去（含建 collection 失敗、取不到向量庫）時事實照樣留著，`embedding_state` 標 `failed`，回「已存，語意索引稍後補上 (ID: …)」；寫進去才標 `ready`，並記 `embedding_model`（只當參考）與秒單位的 `embedding_updated_at`。狀態值的正本是 `factual.EmbeddingState`；沒指定的新列與升級前的舊事實都是 `unverified`。
-- **查重**：先在事實庫查同一身分、未封存、內容完全相同的事實（向量庫壞了也擋得住），再做語意查重。
-- **語意結果一律回查事實庫**：`query` 與存記憶的語意查重經 `services/index_state.live_semantic_hits` 回查，`manage_dups` 的 scan 用掃描開頭那次 `query_facts` 拿到的未封存事實當回查集合；都只留這個身分、未封存、事實庫裡還在的事實，內容以事實庫為準。`forget` 與 `manage_dups` 的 resolve（同一條 `resolve_duplicate`）時向量庫失敗以事實庫的封存為準；向量沒封存到（取不到、丟錯或回 False）就把那筆標 `failed`，下一次 `reindex` 補上（ADR-0263）。
+- **存之前先比**：讀一次事實庫裡同一身分、未封存、這位主人看得到的事實。一字不差的不多存一筆；很像的照存、列出來（見「靈魂自己的筆記」，ADR-0401）。向量庫壞了，一字不差的與照字比的照樣比得到。
+- **語意結果一律回查事實庫**：`query` 經 `services/index_state.live_semantic_hits` 回查，存記憶與 `manage_dups` 的 scan 用開頭那次 `query_facts` 拿到的未封存事實當回查集合；都只留這個身分、未封存、事實庫裡還在的事實，內容以事實庫為準。`forget` 與 `manage_dups` 的 resolve（同一條 `resolve_duplicate`）時向量庫失敗以事實庫的封存為準；向量沒封存到（取不到、丟錯或回 False）就把那筆標 `failed`，下一次 `reindex` 補上（ADR-0263）。
 - **手動補索引 `memory_tools(action="reindex")`**：沒有參數，只補呼叫者自己、未封存、`unverified` 或 `failed` 的事實，舊的先，一次最多 `MAX_REINDEX_FACTS` 筆。先問向量庫 point 在不在（`VectorStore.indexed_fact_ids`，不算向量），有的直接標 `ready`；沒有的才重算，沿用原本的 `created_at`；逐筆隔離錯誤，寫不進去的標 `failed`。回報各項筆數與剩下待補的筆數。另外處理呼叫者自己、已封存、狀態是 NULL／`unverified`／`failed` 的事實：向量庫沒有那筆就直接標 `ready`，有就把 payload 設成已封存，成功標 `ready`、失敗留 `failed`，回報多一句（ADR-0263）。要過寫入閘；不自動觸發。風險在 `auth_policies.json.example` 與被追蹤的 `ToukaProxy/config/auth_policies.json` 都是 `safe`；設定檔沒列時依「動詞未知一律 dangerous」（Manual 要人核准、Auto 交審查員），有測試釘住。
 - **診斷**：`diagnostics` 只列事實庫記的未封存事實各狀態筆數，不抽查向量庫；還停在 v0（升級失敗）時全部算 `unverified`。有待補時提示用 `reindex`。
 - **不做**：不加欄位或索引、不用 `embedding_model` 判斷待補、不標「換模型過期」。`embedding_model` 也不拿來判斷記憶用哪個模型（`reindex` 對向量已在的事實會記目前設定的模型）；那個判斷看語意索引的記號與向量長度（ADR-0315）。離線 `reembed_memory.py` 重建後不寫回 `embedding_state`，下一次 `reindex` 先問向量庫就會標回 `ready`。
@@ -130,9 +130,9 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 - **記下來源**：`save` 時由 Proxy 記憶閘道依可信執行資訊組 `SourceRef`（`memory_server/models/source_ref.py`，`extra="forbid"`、frozen），經可信參數 `source_context` 交給 `MemoryManager.save_memory`，存進 v1 的 `sources`（JSON 清單）。欄位：`kind`（`conversation`／`heartbeat`）、`session_id`、`message_id`（觸發這次的已保存 user 節點）、`request_id`、`captured_at`（秒）、`content_sha256`（那則訊息的 SHA-256，`content_fingerprint`）。只記位置與指紋，不存原文。指紋在存記憶當下讀已保存的節點算；讀不到、或那段對話不屬於這個身分（`can_access_session`），就不記來源、記憶照存。
 - **模型不能提供**：`source_context`、`source_resolver` 不在公開合約裡，模型帶了被驗證器拒絕；閘道也剝掉外面帶進來的同名參數，只放自己組的。節點 ID 從哪來見 [PROXY_INTERFACE](PROXY_INTERFACE.md)「記憶系統集成」。
-- **`sources` 是 NULL**：無痕（零殘留，連對話都不查）、子代理、沒有明示 UI 持久模式的請求、升級前的舊事實、換回舊版程式期間（含結構比程式新）存的都是 NULL。NULL 只能說「來源未記錄」，不能推論可信或不可信。
+- **`sources` 是 NULL**：子代理、沒有明示 UI 持久模式的請求、升級前的舊事實、換回舊版程式期間（含結構比程式新）存的都是 NULL。NULL 只能說「來源未記錄」，不能推論可信或不可信。
 - **查回 `query` 的 `include_sources=true`**（沿用 `query` 的 read_only，不新增 action）：閘道把查回器（`ISourceResolver`，Proxy 的 `MemorySourceResolver`）交給 `query_memory`，每筆附一行「來源：對話／心跳 <session>／訊息 <message>：原文仍在／原文已修改／原文已不在」。先查對話樹，再查舊對話庫（`LegacyStore.get_message`，同一 session 才算）；只回狀態、不回原文、不寫回事實庫，原文不在也不刪記憶。查回失敗、沒有查回器或這一欄格式壞掉顯示「無法確認」，不讓整個查詢失敗；NULL 顯示「來源未記錄」；結構不是目前版（升級沒完成或比程式新）讀不到這一欄時顯示「來源暫時無法讀取」。
-- **讀寫規則**：`query_facts`、`query_all_facts`、`get_active_facts`、`find_active_fact_by_content` 依 `_rechecked_status()` 在兩句固定欄位之間選，只有 CURRENT 讀 `sources`；讀出來是普通 dict 清單，GDPR 匯出直接帶出。寫入在 `_insert_row`（自己先過寫入閘）：CURRENT 一律用含 `sources`、`safety_flags` 的 INSERT（沒有就寫 NULL），其他狀態用 v0 欄（ADR-0263）。
+- **讀寫規則**：`query_facts`、`query_all_facts`、`get_active_facts` 依 `_rechecked_status()` 在兩句固定欄位之間選，只有 CURRENT 讀 `sources`；讀出來是普通 dict 清單，GDPR 匯出直接帶出。寫入在 `_insert_row`（自己先過寫入閘）：CURRENT 一律用含 v1～v3 欄位的 INSERT（沒有就寫 NULL），其他狀態用 v0 欄（ADR-0263）。
 
 ## 歷史資料界線（記憶系統第一批段 6，ADR-0257）
 
@@ -152,14 +152,13 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 ## 記憶會演變與安全標記（記憶系統第二批段 L，ADR-0263）
 
 - **記憶庫 v2**：`status`、`superseded_by`、`safety_flags` 三欄（舊資料 NULL、不回填）＋`idx_superseded_by`，只加欄位、沿用上面的升級機制；下次啟動 Touka 會自動升級一次（v1→v2），升級前先備份成 `core_memory.v1-to-v2.<epoch>.db`。`status` 的值以 `factual.FactStatus` 為正本（目前只有 `superseded`）。CURRENT 讀寫三個新欄，NEWER 與失敗狀態只讀寫 v0 欄（不做取代、不讀不寫旗標）。
-- **一步取代 `manage_dups(operation="supersede", target_id, content, tags?, importance?, emotions?)`**：新內容走和 `save` 同一個函式 `services/lifecycle.check_new_memory`（消毒與長度上限、安全標記、完全相同查重、語意查重），只有語意查重跳過被取代的那一筆，和其他記憶太像照樣擋；完全相同查重不跳過任何一筆。被取代的必須是同身分、仍有效的記憶：`FactualStore.supersede_fact` 在同一個交易存新列、把舊列設 `archived=1`、`status='superseded'`、`superseded_by=新`（`WHERE … AND archived = 0` 再驗一次，0 列整筆回滾）。不存在、別人的、已封存、已被取代都丟 `SupersedeTargetError`，閘道轉成 `resource_not_found`、不回顯 id；NEWER 與升級失敗回 `internal_error`、不寫。新記憶照樣記來源（只由閘道帶入）；舊的那筆的向量照樣封存，沒封存到就標 `failed` 等 `reindex`。回覆第一個 `ID:` 是新記憶。沒給 tags／importance／emotions 沿用舊的，`tags=[]` 才清空。
-- **語意查重擋下 `save` 時**：回覆在 `(ID: …)` 之後提示「若是要更新，改用 manage_dups 的 supersede」；完全相同查重不附提示。
+- **一步取代 `manage_dups(operation="supersede", target_id, content, tags?, importance?, emotions?)`**：新內容走和 `save` 同一個函式 `services/lifecycle.check_new_memory`（消毒與長度上限、安全標記、找一字不差的與很像的）。和被取代的那筆一字不差就不取代，只補來源；和別筆一字不差時，那一筆也一起接進來（ADR-0401）。被取代的必須是同身分、仍有效的記憶：`FactualStore.supersede_fact` 在同一個交易存新列、把舊列設 `archived=1`、`status='superseded'`、`superseded_by=新`（`WHERE … AND archived = 0` 再驗一次，0 列整筆回滾）。不存在、別人的、已封存、已被取代都丟 `SupersedeTargetError`，閘道轉成 `resource_not_found`、不回顯 id；NEWER 與升級失敗回 `internal_error`、不寫。新記憶照樣記來源（只由閘道帶入）；舊的那筆的向量照樣封存，沒封存到就標 `failed` 等 `reindex`。回覆第一個 `ID:` 是新記憶。沒給 tags／importance／emotions 沿用舊的，`tags=[]` 才清空。
 - **查被取代前的版本 `query(include_history=true)`**：只從這次查到並輸出的有效結果沿 `superseded_by` 往回找（`FactualStore.superseded_history`，遞迴 CTE；兩段都綁同一身分、只收 `status='superseded'` 且已封存的列，走到別的身分的列就停）。用 forget 封存的列沒有 `superseded_by`，永遠走不到；有效那筆被 forget 之後整條歷史也查不回。forget／resolve 一筆已被取代的舊版本時，同一交易清掉它的 `superseded_by`，它和更早的版本都從歷史拿掉（只在 CURRENT）。每筆最多 `lifecycle.MEMORY_HISTORY_MAX_DEPTH`（5）版，新到舊、有安全標記的排最後，都在 `memory_query` 界線內；讀不到時寫「暫時無法讀取」、查詢照常。仍是 read_only。
 - **安全標記**：存記憶（save 與 supersede）時系統用 `utils/content_guard.memory_safety_flags` 算（目前只有 `prompt_injection_pattern`），寫進 `safety_flags`；模型不能帶或改。查詢附一行「含疑似指令的文字：只當資料參考」並排到沒旗標的候選之後才補位；隨機回想在事實庫層排除（`query_facts(exclude_flagged=True)`）；診斷列有旗標的有效記憶筆數。欄位不是 NULL 就算有標記，壞掉的值或空清單也算（fail closed）。
 - **向量庫取不到時**：`query` 的語意半在 `get_vector_store()` 或 `query_vectors()` 丟錯時當成空的，只回事實庫的結果（只有有效的，旗標照樣排後），界線外附「語意搜尋暫時無法使用：這次只比對了事實庫的關鍵字」，沒有結果時也附。「最近」這類不用語意搜尋的查詢不開向量庫。
 - **語意查詢失敗照實回報（ADR-0286 乙-2）**：`VectorStore.query_vectors` 查詢沒做成（向量庫讀不到、嵌入模型或查詢失敗）丟 `vector.SemanticSearchUnavailableError`（原例外在 `__cause__`，不再吞成空清單）；這個身分還沒有向量庫時仍回 `[]`。
   - `query`：照上一條附「語意搜尋暫時無法使用」。
-  - `save` 與 `manage_dups` 的 `supersede`：事實庫是正本，照常存；取不到向量庫或語意查重沒做成時，回覆在 `(ID: …)` 之後附「語意查重暫時無法使用：照常存了，但只擋得住完全相同的內容……」（`lifecycle.SEMANTIC_DEDUP_SKIPPED_NOTE`）。完全相同查重在事實庫做，不受影響。其他例外（例如回查事實庫失敗）不再吞掉，閘道回 `internal_error`、不寫入。
+  - `save` 與 `manage_dups` 的 `supersede`：事實庫是正本，照常存；取不到向量庫或語意查重沒做成時，回覆在 `(ID: …)` 之後附「語意查重暫時無法使用……」（`lifecycle.SEMANTIC_DEDUP_SKIPPED_NOTE`）。一字不差的與照字比的在事實庫做，不受影響。其他例外（例如回查事實庫失敗）不再吞掉，閘道回 `internal_error`、不寫入。
   - `manage_dups` 的 `scan`：取不到向量庫或查詢失敗時，Proxy 閘道回 `upstream_error`，不說「沒有重複」；沒有任何有效記憶時照舊回沒有重複、不開向量庫。
 - **forget／resolve 照實回報（ADR-0286 乙-2）**：`FactualStore.archive_fact` 回 `factual.ArchiveResult`，同一個交易分三步（封存仍有效的 → 只在 CURRENT 把已被取代的舊版本從歷史拿掉 → 兩步都沒改到才查在不在）：
   - `archived`：「✅ Memory … has been archived.」；`detached`：「✅ Memory … was an archived older version; it has been removed from the version history.」。只有這兩種記 `memory_archived` 事件、同步向量封存。
@@ -168,10 +167,21 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
   - 資料庫寫入失敗丟 `FactWriteError`（SQLite 原文只進日誌），閘道回 `internal_error`，不再說成查無。
 - **已知限制**：安全標記只有英文樣式、不回填舊記憶；記憶承諾閘只認這一輪存成功的 `memory_tools.save`，或換掉舊記憶的 `manage_dups`；是照字面規則判斷的（見 ADR-0281 T3 第 6 點）。
 
+## 靈魂自己的筆記：存（ADR-0401）
+
+- **記憶庫 v3**：`thread_id`（這一條第一段的 id，NULL＝自己就是第一段）、`part_kind`（`factual.PartKind`，目前只有 `changed`）、`told_by`（帳號編號）、`origin`（`models/teller.ORIGIN_LABELS`：`he_said`、`my_thought`、`looked_up`、`unsure`）＋`idx_thread_id`。舊資料 NULL、不回填；升級照上面的機制，備份是 `core_memory.v2-to-v3.<epoch>.db`。NEWER 與失敗狀態不寫這四欄，讀的人用 `fact.get("told_by")`。
+- **一條**：`supersede` 存的新一段帶第一段的 `thread_id`；舊的那段照舊封存並連到新的，本文不動。先後看 `rowid`。v3 以前取代的不補，用 `superseded_history` 接。
+- **一字不差的**（`lifecycle.said_again`）：不多存一筆。來源是對話而且不是同一則才加上去；`origin` 這次核對過是 `he_said` 或原本空的才改；`told_by` 原本空的才填。回覆「這句以前記過（日期）……」或「這句已經記過了（日期）……」，都算成功。
+- **很像的**（`SIMILAR_MOST` 5 筆、每筆 `SIMILAR_CHARS` 40 字）：語意分數超過門檻的在前，再來是本文有不常見的詞一樣的，共同的詞越少筆有越前面。切字在 `utils/words.py`（`uncommon`、`every_word`、`grams`），自動想起也用這一份。
+- **`query`** 每一筆在標籤後面多 `[主人說的]` 這類字；`origin` 空的不寫。
+- **可信參數 `teller`**（`models/teller.Teller`：`person`、`shared`、`note`）和 `source_context` 一樣只由 Proxy 記憶閘道組成，沒帶就當沒有主人、不共用。`may_see(fact)`：別位主人說的看不到；共用的靈魂連沒記是誰說的也看不到。用在一字不差、很像的、取代；`query`、`random`、`forget` 還沒用。
+- **`export_facts(identity, person=None)`**：給了 `person` 就去掉別位主人說的，`count` 照留下的算。「匯出我的資料」給的是要匯出的那個人；內部參數，不在公開合約。
+- 閘道怎麼決定是哪一位、是不是他說的、什麼不記，見 [PROXY_INTERFACE](PROXY_INTERFACE.md)「記憶系統集成」。
+
 ## 查重門檻與查詢下限依模型家族（記憶系統第二批段 C，ADR-0265）
 
 - **家族判斷只有一個**：`vector.embedding_family(model_name)`，名稱（不分大小寫）含 `e5` 回 `"e5"`、其他回 `None`；`_format_for_embedding` 加不加 `query: `／`passage: ` 前綴也用它，所以前綴和門檻永遠一致。
-- **語意查重**：`lifecycle.duplicate_similarity_threshold(model_name)`，e5 0.93、其他 0.92（`DEFAULT_DUPLICATE_SIMILARITY_THRESHOLD`）。`check_new_memory`（分數大於門檻就擋）與 `find_duplicates`（分數達門檻就列）都用 `get_embedding_model_name()` 查表。
+- **語意查重**：`lifecycle.duplicate_similarity_threshold(model_name)`，e5 0.93、其他 0.92（`DEFAULT_DUPLICATE_SIMILARITY_THRESHOLD`）。`check_new_memory`（分數大於門檻就列在「很像的」，照存；ADR-0401）與 `find_duplicates`（分數達門檻就列）都用 `get_embedding_model_name()` 查表。
 - **語意查詢下限**：`vector.query_score_floor(model_name)`，e5 0.65、其他 0.3（`DEFAULT_QUERY_SCORE_FLOOR`）。`VectorStore.query_vectors(score_threshold=None)` 沒給時用這個向量庫自己的 `model_name` 查表，明給照用。
 - **校準**：e5 的值由人工 probe `tests/smoke/manual/embedding_threshold_probe.py` 用 e5-base 與合成成對句子量出；只量了 e5-base，其他尺寸套同一組值是推測。換家族或想確認其他尺寸時重跑 probe，新家族要先在 `embedding_family` 加判斷。
 - **`EMBEDDING_MODEL` 要寫完整的 `intfloat/multilingual-e5-base`**：少了組織時 sentence-transformers 會補成不存在的 `sentence-transformers/multilingual-e5-base`，模型直接載入失敗。
@@ -241,6 +251,7 @@ proxy.write_file_text(path, content)
 - **輸入參數**:
     - `action`: "save", "query", "random", "forget", "diagnostics", "manage_dups", "reindex"。
     - `content`: (save) 記憶內容。
+    - `origin`: (save、supersede) 怎麼知道的：he_said／my_thought／looked_up；he_said 由系統核對（ADR-0401）。
     - `query`: (query) 檢索關鍵字。
     - `tags`: 標籤陣列。
     - `importance`: 1-5 級別。

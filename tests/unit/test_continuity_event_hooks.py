@@ -801,7 +801,8 @@ async def test_resolve_in_a_worker_thread_is_recorded(
 async def test_gateway_records_nothing_in_incognito(store: fm.FactualStore, vector: Any) -> None:
     soul = _soul()
     reply = await _memory("save", soul, content="incognito note", _ctx={"incognito": True})
-    assert "successfully saved" in reply  # 記憶照存（工具行為不變），只是不記事件
+    assert '"reason": "incognito"' in reply  # 無痕時閘道就擋下（ADR-0401），也不記事件
+    assert store.query_facts(soul) == []
     assert await _kinds(soul) == []
 
 

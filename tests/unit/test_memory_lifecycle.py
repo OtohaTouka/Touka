@@ -710,7 +710,9 @@ async def test_gateway_records_the_trusted_source_for_supersede_only(
 
     monkeypatch.setattr(proxy_memory_gateway, "external_memory_tools", backend)
     monkeypatch.setattr(
-        proxy_memory_gateway._SOURCE_RESOLVER, "capture", AsyncMock(return_value=trusted)
+        proxy_memory_gateway._SOURCE_RESOLVER,
+        "capture",
+        AsyncMock(return_value=resolver_mod.Captured(trusted)),
     )
     identity = _identity()
 

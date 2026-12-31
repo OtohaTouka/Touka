@@ -16,6 +16,7 @@ from src.services.continuity_events import events_scope
 from src.services.conversation_beside import beside_for
 from src.services.conversation_photos import PhotoNotShownError
 from src.services.memory_source_resolver import MemorySourceResolver
+from src.services.memory_teller import before_save
 from src.services.tool_errors import (
     INTERNAL_ERROR,
     PERMISSION_DENIED,
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 # 記憶來源的記下與查回（單例；閘道持有，不在 main.py 注入）
 _SOURCE_RESOLVER = MemorySourceResolver()
 # 可信參數：只由閘道依執行器注入的 kwargs 組成；外面帶進來的同名參數一律剝掉
-_TRUSTED_SOURCE_KWARGS = frozenset({"source_context", "source_resolver", "beside"})
+_TRUSTED_SOURCE_KWARGS = frozenset({"source_context", "source_resolver", "beside", "teller"})
 
 # --- [依賴管理：SSOT Import] ---
 try:
@@ -60,10 +61,10 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
     Returns:
         str: 記憶系統的回傳結果或錯誤訊息.
     """
-    if action == "conversations" and (kwargs.get("_ctx") or {}).get("incognito"):
+    if (kwargs.get("_ctx") or {}).get("incognito"):  # 工具本來就不列；這是第二層
         return build_tool_error(
             PERMISSION_DENIED,
-            "Conversation search is unavailable in incognito.",
+            "Memory is unavailable in incognito.",
             reason="incognito",
             action=action,
         )
@@ -79,18 +80,21 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
     try:
         # 過濾掉執行器中繼 kwargs（與 resource_proxy），只轉發 identity ＋ 領域參數。
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _NON_MEMORY_KWARGS}
-        # 記憶來源只由可信執行資訊組成（session_id／request_id／_ctx 由執行器注入）；
-        # 一步取代（manage_dups 的 supersede）存的新記憶同樣記來源
+        # 來源、哪一位主人、是不是他說的，只由可信執行資訊組成（session_id／request_id／_ctx 由
+        # 執行器注入）；一步取代（manage_dups 的 supersede）存的新記憶也一樣
         supersede = action == "manage_dups" and clean_kwargs.get("operation") == "supersede"
         if action == "save" or supersede:
-            source = await _SOURCE_RESOLVER.capture(
+            trusted = await before_save(
+                _SOURCE_RESOLVER,
+                clean_kwargs,
                 kwargs.get("identity"),
                 kwargs.get("_ctx"),
                 session_id=kwargs.get("session_id"),
                 request_id=kwargs.get("request_id"),
             )
-            if source is not None:
-                clean_kwargs["source_context"] = source
+            if isinstance(trusted, str):
+                return trusted
+            clean_kwargs.update(trusted)
         elif action == "query" and clean_kwargs.get("include_sources"):
             clean_kwargs["source_resolver"] = _SOURCE_RESOLVER
         elif action == "conversations":
@@ -106,7 +110,7 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
             "The memory to supersede is not one of your active memories.",
             suggestion=(
                 "Query again and use the ID of the current version; forgotten or already "
-                "superseded memories cannot be superseded."
+                "superseded memories cannot be superseded. Otherwise save this as a new memory."
             ),
             action=action,
         )

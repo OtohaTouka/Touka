@@ -388,6 +388,23 @@ def find_secrets(text: str) -> list[SecretHit]:
     return _with_lines(text, found)
 
 
+# 筆記不收的（ADR-0401）：樣式比遮罩寬、不分大小寫。「密碼」後面近處接英數才算，放在哪裡可以記
+_NOT_FOR_NOTES = re.compile(
+    r"密[碼码][^，。；\n]{0,8}?(?<![在a-z0-9])(?<!在 )[a-z0-9]{4,}"
+    r"|(?<!\d)(?:\d{4}[ -]?){3}\d{4}(?!\d)|(?<![a-z0-9])[a-z][1289]\d{8}(?!\d)"
+    r"|(?<![a-z0-9])(?:sk-[a-z0-9_-]{8}|AIza[a-z0-9_-]{10})",
+    re.IGNORECASE,
+)
+
+
+def looks_private(text: str) -> bool:
+    """像密碼、卡號、身分證字號或金鑰；掃不完也當成是."""
+    try:
+        return _NOT_FOR_NOTES.search(text) is not None or bool(find_secrets(text))
+    except SecretScanIncompleteError:
+        return True
+
+
 def has_private_key(text: str) -> bool:
     """這段字裡有沒有私鑰的開頭標記：有的話，後面的都當成私鑰."""
     found: dict[int, tuple[str, int]] = {}

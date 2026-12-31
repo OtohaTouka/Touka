@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫；本 ADR 是第 3 段的 PR，照一般驗收）〔ADR-0286 修訂決策 7 與已知限制第 2 條：語意查詢失敗改丟錯、照實回報；forget 回四種結果〕〔ADR-0350 修訂 manage_dups 的風險類：改成 safe，Auto 不送審〕
 - 日期：2026-10-15
+- 被修訂：2027-01-01 [ADR-0401](0401-souls-own-notes-store.md)（取代的兩筆算同一條；新內容和別筆太像不再擋、改成列出來，一字不差的那一筆接進來；別位主人說的不能取代）
 - 決策者：維護者
 - 影響範圍：ToukaMemory（`factual.py`、新 `services/lifecycle.py`、`services/index_state.py`、`services/manager.py`、`tools/diag.py`、`tools/recall.py`、`tools/contracts.py`、`utils/content_guard.py`）；ToukaProxy 記憶閘道（`tools/builtin/memory.py`）；Guard #45 基準（`scripts/native_tool_contract_baseline.json`，1 行）；SECURITY.md
 - 相關：ADR-0228（公開合約、可信參數、Guard #45）、ADR-0246（Manual／Auto／YOLO）、ADR-0256（升級機制、只增不減與凍結、事實庫是正本、記憶來源）、ADR-0257（歷史資料界線）、ADR-0258（給模型看的時間），決策都不變；解決 ADR-0256 段 3 的兩條已知限制（取不到向量庫時 `query` 不退路；`reindex` 不修封存時沒同步的向量 payload），ADR-0256 已加反向註記
