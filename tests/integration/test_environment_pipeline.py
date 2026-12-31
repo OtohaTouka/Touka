@@ -342,4 +342,3 @@ async def test_a_table_that_cannot_be_read_costs_one_wait(
     monkeypatch.setattr(environment_changes_db, "recent", asked)
     await web.ask("talk", "早")
     assert asked.await_count == 1
-
