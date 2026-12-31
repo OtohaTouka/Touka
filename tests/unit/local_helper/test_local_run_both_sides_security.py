@@ -317,7 +317,7 @@ async def test_settings_from_the_page_reach_the_window(
         fresh = ARGS["path"].replace("ComfyUI", "Fresh")
         assert (await send(fresh, executable=True, create=True))["state"] == "asking"
         async with asyncio.timeout(5):
-            while (now := service._gate.current) is None or not now.plan.state:
+            while (now := service._gate.current) is None or not now.plan.openable:
                 await asyncio.sleep(TICK)
         assert (now.plan.path, now.plan.builds) == (fresh, True)
         assert not fs.exists(fresh)

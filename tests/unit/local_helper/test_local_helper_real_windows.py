@@ -1135,7 +1135,8 @@ def test_quitting_stops_the_opening_even_when_it_has_to_wait(shown_window, monke
     assert stopped == []
     monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_WAIT)
     window._quit_button.invoke()
-    assert stopped == [True]
+    # 正在設權限的，第一下只叫停，第二下才收掉
+    assert stopped == [True, True]
     window._scan_window = None
 
 
@@ -2530,6 +2531,48 @@ def test_a_program_that_did_not_stop_is_in_the_way(leasing, monkeypatch) -> None
     finish()
     assert window._lease.status() is None
     assert refusal_text("run_not_stopped") in str(window._scan_window._status["text"])
+
+
+@pytest.mark.parametrize("how", ["next round", "quitting"])
+def test_the_main_window_says_where_a_new_folder_is_left(
+    main_window, monkeypatch, tmp_path, how: str
+) -> None:
+    """建好之後關掉視窗：主視窗自己會說留在哪裡（ADR-0398）。"""
+    window, _switches, _helper = main_window
+    made = tmp_path / "Fresh"
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    result = ScanResult(str(made), 0.0, 1, (), (), (), ())
+    window._cages.scan = lambda _path, **_options: result
+
+    def make(_parent: str, _name: str) -> str:
+        made.mkdir()
+        return str(made)
+
+    monkeypatch.setattr(window._grants, "create_exec_folder", make)
+    _workspace(
+        window, made, writable=True, executable=True, kind=EXECUTABLE, create=True, once=True
+    )
+    monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+    window._approve_workspace(window._gate.current, None)
+    shown = window._scan_window
+    works.pop(0)()
+    shown._poll()
+    assert "再按一次" in str(shown._status["text"])
+    shown.close()
+    assert window._scan_window is None
+    boxes: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "showwarning", lambda _title, text, **_options: boxes.append(text)
+    )
+    if how == "quitting":
+        monkeypatch.setattr(window._root, "destroy", lambda: None)
+        window._leave()
+        assert [f"留在 {made}" in text for text in boxes] == [True]
+    else:
+        window._refresh_cages()
+        assert f"留在 {made}" in str(window._notice["text"])
+        assert f"留在 {made}" in window._tray.notices[-1][1]
 
 
 @pytest.mark.parametrize(

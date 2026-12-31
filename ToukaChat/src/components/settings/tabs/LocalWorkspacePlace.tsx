@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +43,7 @@ interface LocalWorkspacePlaceProps {
 export function LocalWorkspacePlace({ draft, creates, places, onChange }: LocalWorkspacePlaceProps) {
     const { t } = useTranslation();
     const id = useId();
+    const parentField = useRef<HTMLInputElement>(null);
     const fresh = placeOf(draft, creates).create;
     const near = places.filter((place) => parentOf(place).toLowerCase() !== parentOf(draft.parent).toLowerCase());
     const wrong = BAD_NAME.test(draft.name.trim());
@@ -88,6 +89,7 @@ export function LocalWorkspacePlace({ draft, creates, places, onChange }: LocalW
                     <div className="space-y-2">
                         <Label htmlFor={`${id}-parent`}>{t(`${PREFIX}parent_label`)}</Label>
                         <Input
+                            ref={parentField}
                             id={`${id}-parent`}
                             aria-describedby={`${id}-parent-help`}
                             value={draft.parent}
@@ -98,7 +100,18 @@ export function LocalWorkspacePlace({ draft, creates, places, onChange }: LocalW
                             <div className="flex flex-wrap items-center gap-2">
                                 <span className={HELP}>{t(`${PREFIX}parent_near`)}</span>
                                 {near.map((place) => (
-                                    <Button key={place} type="button" variant="outline" size="sm" onClick={() => onChange({ parent: place })}>
+                                    <Button
+                                        key={place}
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        className="h-auto max-w-full whitespace-normal break-all text-left"
+                                        onClick={() => {
+                                            onChange({ parent: place });
+                                            // 按了這顆就不見了：游標放到填好的那一格，不要跑掉
+                                            parentField.current?.focus();
+                                        }}
+                                    >
                                         {place}
                                     </Button>
                                 ))}

@@ -177,6 +177,60 @@ describe('useLocalHelperFolders（ADR-0330）', () => {
             await pass(LOCAL_BRIDGE_HURRY_MS);
             expect(calls()).toBe(3);
         });
+
+        it('看得勤的時候離開，也停下來', async () => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at('checking'));
+            const hook = renderHook(() => useLocalHelperFolders(true));
+            await pass(LOCAL_BRIDGE_HURRY_MS);
+            const before = calls();
+            hook.unmount();
+            await pass(LOCAL_HELPER_REFRESH_MS * 2);
+            expect(calls()).toBe(before);
+        });
+
+        /** 送出去的先不回，照編號一個一個答。 */
+        const byHand = () => {
+            const answer: ((body: unknown, ok?: boolean, status?: number) => void)[] = [];
+            mockFetch.mockImplementation(() => new Promise((resolve) => {
+                answer.push((...given) => resolve(reply(...given)));
+            }));
+            return async (turn: number, ...given: Parameters<typeof reply>) => {
+                await act(async () => { answer[turn](...given); });
+            };
+        };
+        const checking = { ...LISTED, workspace: { state: 'checking' } };
+
+        it('看得勤的時候變成不能看：停下來，路上還沒回來的也不要', async () => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at('checking'));
+            const { result } = renderHook(() => useLocalHelperFolders(true));
+            await pass(0);
+            const answer = byHand();
+            await pass(LOCAL_BRIDGE_HURRY_MS + LOCAL_HELPER_REFRESH_MS);
+            expect(calls()).toBe(3);
+            await answer(0, {}, false, 403);
+            await answer(1, checking);
+            expect(result.current.kind).toBe('denied');
+            await pass(LOCAL_HELPER_REFRESH_MS * 2);
+            expect(calls()).toBe(3);
+        });
+
+        it('慢的舊回應晚到：不蓋掉新的，也不改變多久看一次', async () => {
+            vi.useFakeTimers();
+            const answer = byHand();
+            const { result } = renderHook(() => useLocalHelperFolders(true));
+            await pass(LOCAL_HELPER_REFRESH_MS);
+            expect(calls()).toBe(2);
+            const done = { ...LISTED, workspace: { state: 'done' } };
+            await answer(1, done);
+            await answer(0, checking);
+            expect(result.current).toEqual({ kind: 'loaded', data: done });
+            await pass(LOCAL_HELPER_REFRESH_MS - 1);
+            expect(calls()).toBe(2);
+            await pass(1);
+            expect(calls()).toBe(3);
+        });
     });
 
     it('定時更新，離開後停止', async () => {

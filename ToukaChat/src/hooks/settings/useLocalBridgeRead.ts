@@ -59,9 +59,14 @@ export function useLocalBridgeRead<T>(
                 if (!active || turn < shown) return; // 慢的舊回應不蓋掉新的
                 shown = turn;
                 setRead(next);
-                if (next.kind === 'denied') clearInterval(timer);
+                if (next.kind === 'denied') {
+                    // 路上還沒回來的也不用了
+                    active = false;
+                    clearInterval(timer);
+                    return;
+                }
                 const wanted = next.kind === 'loaded' && hurry?.(next.data) ? LOCAL_BRIDGE_HURRY_MS : LOCAL_HELPER_REFRESH_MS;
-                if (next.kind === 'denied' || wanted === pace) return;
+                if (wanted === pace) return;
                 clearInterval(timer);
                 pace = wanted;
                 timer = setInterval(tick, pace);

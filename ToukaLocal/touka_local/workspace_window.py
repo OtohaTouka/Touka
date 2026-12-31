@@ -259,6 +259,7 @@ class WorkspaceScanWindow(ExecScanWindow):
         return workspace_refused_text(self._request, code, detail, changed)
 
     def unsaid(self) -> str:
+        """剛建好、沒有開成的資料夾留在哪裡（ADR-0398）。說一次就清掉。"""
         left, self._made = self._made, ""
         # 已經在名單上：開好了，只是視窗還沒來看結果
         if not left or self._grants.seen(left).grant is not None:

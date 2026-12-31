@@ -350,6 +350,13 @@ def test_why_a_new_folder_cannot_go_there(code: str, said: str) -> None:
     assert refusal_text("exec_location") in _text(workspace_reason(other))
 
 
+def test_one_file_that_cannot_be_read_does_not_mean_the_folder_is_gone() -> None:
+    """已經有的資料夾，裡面有一個讀不到：要說是哪一個，不能說資料夾不見了。"""
+    text = workspace_refused_text(THERE, "unreadable", "secret.key")
+    assert "secret.key" in text
+    assert "可能剛被刪掉" not in text
+
+
 def test_a_folder_that_went_away_is_said() -> None:
     """視窗說過「已經有了、不會新建」：按同意時不見了，不能只說讀不到這個位置。"""
     gone = workspace_refused_text(THERE, "unreadable")

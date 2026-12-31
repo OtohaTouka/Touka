@@ -616,6 +616,21 @@ def test_a_taken_name_in_a_bad_place_is_still_refused(
     assert (desk.request.openable, desk.request.reason) == (False, "exec_location")
 
 
+def test_only_an_existing_folder_counts_as_there(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """別的原因不能建的，不能當成「已經有了」就照現有的資料夾開放。"""
+    desk.world.fs.add_dir(NEW)
+
+    def refused(_path: str) -> str:
+        raise Refused("not_found")
+
+    monkeypatch.setattr(desk.world.book, "check_new_exec_folder", refused)
+    desk.ask(MAKE)
+    request = desk.request
+    assert (request.openable, request.reason, request.there) == (False, "not_found", False)
+
+
 def test_a_place_that_ran_programs_and_is_gone_asks_twice(desk: Desk) -> None:
     """資料夾不在了，紀錄還在：新建的也要多按一次。"""
     desk.world.records.remember(NEW)

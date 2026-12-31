@@ -456,6 +456,7 @@ class ScanJob:
         self._spawn = spawn
         self._lock = threading.Lock()
         self._cancel = threading.Event()
+        self._ended = threading.Event()
         self._seen = 0
         self._result: Any = None
         self._refused: Refused | None = None
@@ -467,6 +468,10 @@ class ScanJob:
     def cancel(self) -> None:
         """要走訪停下；停下後 ``state()`` 是被拒絕、代碼 ``cancelled``。"""
         self._cancel.set()
+
+    def wait(self, seconds: float) -> None:
+        """等它停下來，最多這麼久。"""
+        self._ended.wait(seconds)
 
     def state(self) -> tuple[str, int, Any, Refused | None]:
         """（狀態、看過幾項、結果、拒絕原因）。"""
@@ -489,3 +494,4 @@ class ScanJob:
             if isinstance(result, ScanResult):
                 self._seen = result.entries_seen
             self._result, self._refused = result, refused
+        self._ended.set()
