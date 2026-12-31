@@ -2902,7 +2902,7 @@
     },
     "env_settings": {
       "backup_success": "備份成功完成！",
-      "backup_no_schedules": "備份好了，但沒有帶到心跳排程：讀不到心跳服務的設定檔。用這一份還原，排程不會回來。",
+      "backup_no_schedules": "備份好了，但沒有帶到心跳服務現有的排程：讀不到它的設定檔。用這一份還原，那些排程不會回來。",
       "restoring_title": "系統還原中 (System Restoring)",
       "restoring_applying_backup": "正在套用備份：",
       "restoring_wait_notice": "請稍候，服務將在完成後自動重啟。頁面將自動重新整理。",

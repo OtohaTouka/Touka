@@ -2920,7 +2920,7 @@
     },
     "env_settings": {
       "backup_success": "Backup completed successfully!",
-      "backup_no_schedules": "The backup is done, but without the heartbeat schedules: the Heartbeat settings file could not be read. Restoring this backup will not bring them back.",
+      "backup_no_schedules": "The backup is done, but without the schedules Heartbeat has now: its settings file could not be read. Restoring this backup will not bring those back.",
       "restoring_title": "System Restoring",
       "restoring_applying_backup": "Applying backup:",
       "restoring_wait_notice": "Please wait. The service will restart automatically when finished, and the page will refresh.",

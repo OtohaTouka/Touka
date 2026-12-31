@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +29,9 @@ def waiting() -> list[dict[str, Any]]:
 
 
 def keep(rows: list[dict[str, Any]]) -> None:
-    """只留這些；一個都不剩就刪掉檔案."""
+    """只留這些；一個都不剩就刪掉檔案。全部寫成 ASCII：後面有寫不出來的字也不擋前面的."""
     if rows:
-        resource_manager.write_json(place(), {"schedules": rows})
+        resource_manager.write_file_text(place(), json.dumps({"schedules": rows}))
     else:
         resource_manager.remove_file(place())
 

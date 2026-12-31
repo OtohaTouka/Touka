@@ -8,6 +8,7 @@ import os
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pytest
 from src.services import restored_schedules, system_backup
@@ -129,7 +130,16 @@ def test_the_file_heartbeat_changed_last_is_the_one_it_uses(
 
 
 @pytest.mark.parametrize(
-    "written", ["HEARTBEAT_CONFIG_DIR=./elsewhere", 'HEARTBEAT_CONFIG_DIR="{}"']
+    "written",
+    [
+        "HEARTBEAT_CONFIG_DIR=./elsewhere",
+        'HEARTBEAT_CONFIG_DIR="{}"',
+        "HEARTBEAT_CONFIG_DIR='./elsewhere'  # GHCR",
+        "HEARTBEAT_CONFIG_DIR=./elsewhere  # GHCR；勿混用",
+        "export HEARTBEAT_CONFIG_DIR = ./elsewhere",
+        "HEARTBEAT_CONFIG_DIR=./before\nHEARTBEAT_CONFIG_DIR=./elsewhere",
+    ],
+    ids=["plain", "quoted", "single quotes", "a note after it", "export", "written twice"],
 )
 def test_a_folder_named_in_the_settings_is_the_only_one_looked_at(
     site: Site, tmp_path: Path, written: str, capsys: pytest.CaptureFixture[str]
@@ -146,7 +156,45 @@ def test_a_folder_named_in_the_settings_is_the_only_one_looked_at(
     assert site.mod.NO_SCHEDULES in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("broken", ["missing", "not json", "not a list", "a folder"])
+@pytest.mark.parametrize(
+    "written",
+    ["", "HEARTBEAT_CONFIG_DIR=", "HEARTBEAT_CONFIG_DIR=  # 留空", "#HEARTBEAT_CONFIG_DIR=./x"],
+)
+def test_a_folder_that_is_not_named_leaves_the_usual_places(site: Site, written: str) -> None:
+    site.env(written)
+    site.heartbeat(DOCKER, "usual")
+
+    assert backed_up(site.back_up()) == ["usual"]
+
+
+def test_the_settings_next_to_the_env_file_count_when_the_program_is_elsewhere(
+    mod: ModuleType, tmp_path: Path, zone_data_root: Path
+) -> None:
+    """Docker 裡主程式在 ``/app``，``.env`` 和心跳的設定在掛進來的安裝資料夾."""
+    installed, program = tmp_path / "installed", tmp_path / "program"
+    installed.mkdir()
+    site = Site(mod, installed, zone_data_root)
+    old = site.heartbeat(DIRECT, "mail")
+    resolver = mod.PathResolver(program, env_path=installed / ".env", data_root=zone_data_root)
+    assert resolver.get_heartbeat_config_in_use() == old
+
+    site.home = program  # 反過來：檔在程式那一邊
+    newer = site.heartbeat(DIRECT, "mail", age=-60)
+    assert resolver.get_heartbeat_config_in_use() == newer
+
+
+@pytest.mark.parametrize("odd", [["a", "list"], {"an": "object"}, 3, None])
+def test_an_odd_number_in_the_list_does_not_stop_the_backup(site: Site, odd: Any) -> None:
+    """手動改壞的一筆，不能讓整份備份（自動的也是）都做不成."""
+    path = site.heartbeat(DOCKER, "mail")
+    kept = json.loads(path.read_bytes())
+    path.write_text(json.dumps({**kept, "schedules": [{"id": odd}, *kept["schedules"]]}))
+    site.left_waiting({"id": odd}, {"id": "news"})
+
+    assert backed_up(site.back_up())[-2:] == ["mail", "news"]
+
+
+@pytest.mark.parametrize("broken", ["missing", "not json", "not a list", "a folder", "too deep"])
 def test_a_backup_without_schedules_is_made_and_says_so(
     site: Site, broken: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -156,7 +204,9 @@ def test_a_backup_without_schedules_is_made_and_says_so(
         (site.home / DOCKER).mkdir(parents=True)
     elif broken != "missing":
         path = site.heartbeat(DOCKER, "mail")
-        path.write_text("{" if broken == "not json" else '{"schedules": 3}', encoding="utf-8")
+        deep = "[" * 200_000 + "]" * 200_000
+        content = {"not json": "{", "not a list": '{"schedules": 3}', "too deep": deep}
+        path.write_text(content[broken], encoding="utf-8")
 
     archive = site.back_up()
 
@@ -201,7 +251,66 @@ def test_schedules_still_waiting_from_the_last_restore_are_not_lost(site: Site) 
         assert "old" not in zipf.read(MEMBER).decode("utf-8")
 
 
+def test_what_is_waiting_is_kept_when_heartbeat_cannot_be_read(
+    site: Site, capsys: pytest.CaptureFixture[str]
+) -> None:
+    site.left_waiting({"id": "news"})
+
+    assert backed_up(site.back_up()) == ["news"]
+    assert site.mod.NO_SCHEDULES in capsys.readouterr().err
+
+
 # ── 還原 ────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("trouble", ["a folder in the way", "no folder", "damaged", "still there"])
+def test_a_restore_finishes_without_the_list_and_says_so(
+    site: Site, trouble: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """這是最後一步，別的都換好了：丟出去的話網頁會說還原失敗，也不重啟."""
+    (site.data / "stats").mkdir()
+    (site.data / "stats" / "a.txt").write_text("kept", encoding="utf-8")
+    if trouble != "still there":
+        site.heartbeat(DOCKER, "mail")
+    archive = site.back_up()
+    (site.data / "stats" / "a.txt").unlink()
+    if trouble == "a folder in the way":
+        site.waiting.mkdir(parents=True)
+    elif trouble == "no folder":
+        site.waiting.parent.write_text("not a folder")
+    elif trouble == "damaged":
+        stored = json.dumps({"schedules": []}).encode()[:12]
+        content = archive.read_bytes()
+        assert stored not in content  # 壓縮過；改它自己的那一段
+        with zipfile.ZipFile(archive) as zipf:
+            at = zipf.getinfo(MEMBER).header_offset + 30 + len(MEMBER)
+        archive.write_bytes(content[:at] + b"\xff" * 8 + content[at + 8 :])
+    else:
+        site.left_waiting({"id": "from-another-backup"})
+        in_use = Mock(side_effect=PermissionError("in use"))
+        real = Path.unlink
+        monkeypatch.setattr(
+            Path,
+            "unlink",
+            lambda self, **how: (in_use if self == site.waiting else real)(self, **how),
+        )
+
+    site.restore(archive)
+
+    assert (site.data / "stats" / "a.txt").read_text(encoding="utf-8") == "kept"
+    assert "WARNING: heartbeat schedules" in capsys.readouterr().err
+
+
+def test_what_heartbeat_has_without_docker_is_left_alone(site: Site) -> None:
+    """不用 Docker 的心跳讀舊位置：排程另外放回去，備份之後新增的不能不見."""
+    site.heartbeat(DIRECT, "mail")
+    archive = site.back_up()
+    now = site.heartbeat(DIRECT, "mail", "made-since").read_bytes()
+
+    site.restore(archive)
+
+    assert (site.home / DIRECT).read_bytes() == now
+    assert [row["id"] for row in json.loads(site.waiting.read_bytes())["schedules"]] == ["mail"]
 
 
 def test_a_restore_leaves_them_waiting_and_does_not_touch_heartbeat(site: Site) -> None:

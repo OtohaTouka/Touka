@@ -74,8 +74,14 @@ WINDOW_SETTINGS = "config/sliding_window.json"
 # 打開排程頁時 Proxy 才放回心跳服務（restored_schedules.place）。
 HEARTBEAT_SCHEDULES = "config/heartbeat/schedules.json"
 WAITING_SCHEDULES = "config/restored_schedules.json"
-HEARTBEAT_DIR_KEY = "HEARTBEAT_CONFIG_DIR"
+# 引號裡的整段；沒有引號的去掉後面的註解（compose 也是這樣讀）
+HEARTBEAT_DIR = re.compile(
+    r"""^[ \t]*(?:export[ \t]+)?HEARTBEAT_CONFIG_DIR[ \t]*="""
+    r"""(?:[ \t]*"([^"\n]*)"|[ \t]*'([^'\n]*)'|(.*?))(?:[ \t]+\#.*)?[ \t\r]*$""",
+    re.MULTILINE,
+)
 NO_SCHEDULES = "WARNING: heartbeat schedules are not in this backup"
+NOT_RESTORED = "WARNING: heartbeat schedules not restored; an earlier restore's may still wait"
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
 _RESTORABLE_FOLDERS = frozenset(os.path.normcase(folder) for folder in SANCTUARY_FOLDERS)
 # data 根底下備份會寫的檔案（第 4 步的 glob）
@@ -823,11 +829,10 @@ class PathResolver:
         return Path(self.project_root) / "ToukaHeartbeat" / "config.json"
 
     def _heartbeat_dir_in_env(self) -> str:
-        """``.env`` 指定的心跳設定資料夾；沒寫、讀不到回空字串."""
+        """``.env`` 指定的心跳設定資料夾（寫兩次算後面的）；沒寫、讀不到回空字串."""
         content = _steady(Path.read_bytes, Path(self.get_env_path())) or b""
-        lines = content.decode("utf-8", errors="replace").splitlines()
-        written = [one.split("=", 1)[1] for one in lines if _env_key(one) == HEARTBEAT_DIR_KEY]
-        return written[-1].strip().strip("\"'") if written else ""
+        written = HEARTBEAT_DIR.findall(content.decode("utf-8", errors="replace"))
+        return "".join(written[-1]).strip() if written else ""
 
     def get_heartbeat_config_in_use(self) -> Path | None:
         """心跳現在用的設定檔；找不到回 None.
@@ -1010,7 +1015,7 @@ def _schedules_in(path: Path | None) -> list[dict] | None:
     try:
         rows = json.loads(content or b"").get("schedules", [])
         return [row for row in rows if isinstance(row, dict)]
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, RecursionError, TypeError, ValueError):
         return None
 
 
@@ -1018,20 +1023,26 @@ def _write_schedules(zipf: zipfile.ZipFile, now: list[dict] | None, waiting: lis
     """只收清單；上次還原後還沒放回去的一起收，編號相同以心跳現有的為準。沒收到就說."""
     if now is None:
         print(NO_SCHEDULES, file=sys.stderr)
-    known = {row.get("id") for row in now or []}
+    known = [row.get("id") for row in now or []]  # 改壞的檔裡可能不是字串，不能用集合
     rows = [*(now or []), *(row for row in waiting if row.get("id") not in known)]
     if now is not None or rows:
         zipf.writestr(HEARTBEAT_SCHEDULES, json.dumps({"schedules": rows}))
 
 
 def _leave_schedules_waiting(zipf: zipfile.ZipFile, place: Path) -> None:
-    """還原的排程先放在資料根；這份備份沒有的話，上一次還原留下的也不算了."""
-    if HEARTBEAT_SCHEDULES in zipf.namelist():
-        place.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomically(place, zipf.read(HEARTBEAT_SCHEDULES))
-        return
-    with contextlib.suppress(FileNotFoundError):
-        _retry_while_locked(place.unlink)
+    """還原的排程先放在資料根；這份備份沒有的話，上一次還原留下的也不算了.
+
+    這時別的都換好了：做不到就說出來，不讓整個還原算失敗。
+    """
+    try:
+        if HEARTBEAT_SCHEDULES in zipf.namelist():
+            place.parent.mkdir(parents=True, exist_ok=True)
+            _write_atomically(place, zipf.read(HEARTBEAT_SCHEDULES))
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                _retry_while_locked(place.unlink)
+    except Exception as exc:
+        print(f"{NOT_RESTORED} ({type(exc).__name__})", file=sys.stderr)
 
 
 def _write_agent_folders(zipf: zipfile.ZipFile, data_path: str) -> WalkReport:
@@ -1606,9 +1617,11 @@ class RestoreEngine:
                     restore_proxy_config_member(zipf, member, arcname, config_dir, prepared)
                     step_up_report.users_written |= member in prepared
                 elif member == "config/heartbeat/config.json":
-                    # 心跳用的是別處的檔就不寫：沒有人讀，下一次備份卻會以為它才是現用的
+                    # 心跳用的是別處的檔就不寫：沒有人讀，下一次備份卻會以為它才是現用的。
+                    # 用的就是它也不蓋掉，排程另外放回去；更早的備份只有這一份，才照舊寫回去
                     place = self.resolver.get_heartbeat_config_path()
-                    if self.resolver.get_heartbeat_config_in_use() in (None, place):
+                    alone = place if HEARTBEAT_SCHEDULES not in zipf.namelist() else None
+                    if self.resolver.get_heartbeat_config_in_use() in (None, alone):
                         _unpack_to(zipf, member, place)
                 elif member.startswith("data/"):
                     target = Path(target_data_path).absolute()

@@ -40,7 +40,7 @@ LIST = "/v1/heartbeat/schedules"
 SOULS = {"Alice", "Bob", "Shared"}
 
 
-def row(schedule_id: str, soul: str = "Alice", **more: Any) -> dict[str, Any]:
+def row(schedule_id: Any, soul: str = "Alice", **more: Any) -> dict[str, Any]:
     return {"id": schedule_id, "agent_id": soul, "init_prompt": "看信", "active": True, **more}
 
 
@@ -226,15 +226,19 @@ def test_the_page_opens_when_only_bringing_back_fails(
     assert "HEARTBEAT_OUTCOME_UNKNOWN" in caplog.text
 
 
+@pytest.mark.parametrize("failure", [PermissionError("in use"), KeyError("never thought of")])
 def test_the_page_opens_when_the_list_cannot_be_written(
-    page: Page, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    page: Page,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
 ) -> None:
     """放回去了，清單卻改不了：頁面照開，下次打開也不會再放一次."""
     restored(row("back"))
     with monkeypatch.context() as patched, caplog.at_level(logging.WARNING):
-        patched.setattr(restored_schedules, "keep", Mock(side_effect=PermissionError("in use")))
+        patched.setattr(restored_schedules, "keep", Mock(side_effect=failure))
         assert page.open() == {"alice-job": True, "back": True}
-    assert "PermissionError" in caplog.text
+    assert type(failure).__name__ in caplog.text
     assert left() == ["back"]
 
     assert page.open() == {"alice-job": True, "back": True}
@@ -246,20 +250,36 @@ def test_the_page_opens_when_the_list_cannot_be_written(
     [
         row("past", mode="once", once_datetime=1000),
         row("odd", interval_minutes="often"),
+        row("only heartbeat minds", interval_minutes=5_000_000_000),
+        row(["a", "list"]),
+        row("nan", note=float("nan")),
+        row("half a character", note="\ud800"),
         row("unknown-mode", mode="sometimes"),
         row(""),
         {"agent_id": "Alice"},
         row("nobody", ""),
         row("nobody", "Deleted"),
     ],
-    ids=["in the past", "number", "mode", "no id", "no id at all", "no soul", "soul is gone"],
+    ids=[
+        "in the past",
+        "number",
+        "too far",
+        "id is a list",
+        "not a number",
+        "half a character",
+        "mode",
+        "no id",
+        "no id at all",
+        "no soul",
+        "soul is gone",
+    ],
 )
 def test_one_that_cannot_come_back_does_not_block_the_rest(
     page: Page, bad: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
-    restored(bad, row("back"))
+    restored(row("before"), bad, row("back"))
     with caplog.at_level(logging.WARNING):
-        assert page.open() == {"alice-job": True, "back": True}
+        assert page.open() == {"alice-job": True, "before": True, "back": True}
     assert left() == []
     assert "not brought back" in caplog.text
     assert "看信" not in caplog.text

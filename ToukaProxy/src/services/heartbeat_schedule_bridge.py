@@ -189,7 +189,7 @@ class HeartbeatScheduleBridge:
             async with ONE_CHANGE_AT_A_TIME:
                 try:
                     await self._bring_back()
-                except (ToukaException, OSError) as exc:
+                except Exception as exc:  # whatever it is, the page still opens
                     why = exc.code.name if isinstance(exc, ToukaException) else type(exc).__name__
                     logger.warning("Restored schedules are still waiting (%s).", why)
             schedules, revision = await self.known()
@@ -209,7 +209,7 @@ class HeartbeatScheduleBridge:
             return
         while rows:
             schedules, revision = await self.known()
-            if rows[0].get("id") not in {one.id for one in schedules}:
+            if rows[0].get("id") not in [one.id for one in schedules]:
                 await self._add_unconfirmed(rows[0], revision)
             del rows[0]
             restored_schedules.keep(rows)  # after each: one deleted since must not return
@@ -227,7 +227,7 @@ class HeartbeatScheduleBridge:
                 await schedule_book.put_back(one.id, None)
                 body = one.model_dump(exclude_unset=True, exclude=_NOT_THE_BROWSERS)
                 await self._request("POST", revision=revision, body=body)
-        except ValidationError:
+        except (TypeError, ValueError):  # refused by the model, or it cannot even be sent
             why = "it is not valid"
         except ToukaException as exc:
             if exc.code not in _NEVER_TAKEN:

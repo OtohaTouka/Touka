@@ -29,7 +29,7 @@ async function openSettings(page: Page, ...labels: string[]): Promise<void> {
 }
 
 test("備份沒帶到心跳排程會提醒，關掉才會不見；帶到了就不提醒", async ({ page }, info) => {
-  const missing = page.getByText("備份好了，但沒有帶到心跳排程");
+  const missing = page.getByText("備份好了，但沒有帶到心跳服務現有的排程");
   const done = page.getByText("備份成功完成！");
   await loginInBrowser(page);
   await openSettings(page, "系統管理", "系統備份");
