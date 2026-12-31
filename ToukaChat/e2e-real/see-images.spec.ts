@@ -65,7 +65,8 @@ test("讀電腦上的圖：看得到圖的模型收到圖，看不到的小幫�
     ? { status: "ok", data: { picture: RED_1X1, size: 69 } }
     : { status: "refused", code: "not_text", message: "That file is not plain text." };
   try {
-    await helper.open([{ path: "Z:\\E2E\\Photos" }]);
+    const photos = { name: "Photos", path: "Z:\\E2E\\Photos", writable: false, usable: true, executable: false };
+    await helper.open([photos]);
     await expect(page.getByText(/^看得懂圖的靈魂，也看得到這些資料夾裡的圖片/)).toBeVisible();
     await shot(page, info, "settings");
     await page.getByRole("button", { name: "選哪些靈魂可以用「Photos」" }).click();
