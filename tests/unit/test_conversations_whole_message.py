@@ -1158,6 +1158,34 @@ class TestFindingIt:
         assert "message_ref" not in await search(query="他自己收回的")
         assert "（插話）" in await search(query="茶會那段")  # 送到的那句照舊
 
+    @pytest.mark.parametrize("archived", [False, True])
+    async def test_what_touka_told_it_is_read_and_found_without_names(
+        self, conversation_db: ConversationDB, archived: bool
+    ) -> None:
+        """「系統當時告知」（ADR-0397）：存檔裡只有參數，中文種類與英文句子都要搜得到，名稱不行."""
+        params = {
+            "v": 1, "soul": A.agent_id, "upto_own": 7, "count": 1, "kind_1": "network",
+            "before_1": "on", "value_1": "off", "by_1": "user", "at_1": DAY, "names_1": "Games",
+        }  # fmt: skip
+        notice = {"kind": "environment_changed", "params": params, "text": "x"}
+        reply = _node("a1", "u1", "看完了", notices=[notice])
+        await _keep(conversation_db, ASK, reply, archived=archived)
+        line = (
+            "上網：2026/05/13 00:00 internet turned off in one of the user's folders "
+            "(by the user, in Touka)"
+        )
+        for query in ("上網", "INTERNET turned off", "2026/05/13"):
+            for role in ({}, {"role": "assistant"}):
+                shown = _further(await search(query=query, **role))
+                assert "系統當時告知" in shown, (query, role)
+                assert f"message_ref={_ref(reply)}" in shown
+        assert "message_ref" not in await search(query="上網", role="user")
+        assert "message_ref" not in await search(query="Games")
+        assert "message_ref" not in await search(query="environment_changed")
+        shown = await search(message_ref=_ref(reply))
+        assert line in shown
+        assert "Games" not in shown
+
     async def test_words_joined_into_the_text_are_still_his_to_find(
         self, conversation_db: ConversationDB
     ) -> None:
@@ -1182,7 +1210,7 @@ class TestFindingIt:
         assert "message_ref" not in await search(query="AAAABBBB")
         if archived:  # 圖片可能有好幾 MB：不從舊對話庫拿出來
             store = conversation_db.manager.get_legacy_sync_service().get_store(A)
-            ((_, note),) = store.search_metadata(lambda at: True, "%sakura%", "%sakura%")
+            ((_, note),) = store.search_metadata(lambda at: True, *["%sakura%"] * 3)
             assert note["attachment"] == {"type": "image", "name": "sakura.png"}
 
     @pytest.mark.parametrize("archived", [False, True])
