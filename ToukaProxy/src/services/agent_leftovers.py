@@ -17,6 +17,7 @@
 - 建立靈魂：所有拒絕檢查之後、名字不屬於任何代理人時呼叫 ``clear_for_new_soul``。排程第一個：
   它是唯一會因為連不上而拒絕的一步，拒絕時機器人、看板、身分設定、統計、對話、檔案都還沒動。
   檔案（封存、個人空間）最後一個：檔案失敗時前面清掉的都是舊東西，不用復原。
+- 刪除帳號：``remove_schedules_of_person`` 只處理他排的排程（ADR-0398）。
 - 自訂模型：建立、改名前 ``clear_for_new_custom_model``、刪除後
   ``release_after_custom_model_delete``，
   只處理對話（排程、機器人、身分設定、統計自訂模型用不到，決定 7）；人類帳號不算「有人用」。
@@ -38,9 +39,9 @@ from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
 from src.services.local_folder_souls import get_local_folder_souls
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
-from src.utils import soul_io
+from src.utils import schedules_db, soul_io
 from src.utils.agent_spellings import legacy_spellings
-from src.utils.async_db import session_service
+from src.utils.async_db import guarded_db, session_service
 
 if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
@@ -67,6 +68,22 @@ async def _remove_schedules(identity: AgentIdentity) -> int:
         )
         return 0
     return await bridge.delete_for_agent(legacy_spellings(identity.agent_id))
+
+
+async def remove_schedules_of_person(user_id: str) -> None:
+    """刪帳號之後刪他排的（ADR-0398）；先停再刪，Heartbeat 刪不到的留著停用那一列，也不會跑."""
+    async with guarded_db() as db:
+        await db.execute("BEGIN IMMEDIATE")
+        identifiers = await schedules_db.stop_person(db, user_id)
+        await db.commit()
+    bridge = _system_bridge()
+    if bridge is None or not identifiers:
+        return
+    async with asyncio.timeout(SCHEDULE_CLEANUP_SECONDS):
+        await bridge.delete_ids(set(identifiers))
+    async with guarded_db() as db:
+        await schedules_db.drop(db, identifiers)
+        await db.commit()
 
 
 def _remove_stats(identity: AgentIdentity) -> bool:
