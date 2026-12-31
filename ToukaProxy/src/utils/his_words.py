@@ -21,7 +21,8 @@ _SENTENCE_END: Final = re.compile(r"[。！？!?\n]|\.\s")
 _NAMED_BY_OTHERS: Final = re.compile(rf"(?:https?://|www\.)[!-~]+|{FILE_MENTION}", re.IGNORECASE)
 # 英文到處都會說的（中文的在 ``uncommon``）
 _USUAL = "the an and or of to in on at by for from with as is are was be it this that not so if "
-_USUAL += "but you your my me we he she his her they user do don have has can will would about com"
+_USUAL += "but you your my me we he she his her they user do don have has can will would about com "
+_USUAL += "all what there want get no"
 
 
 def his_words(nodes: Mapping[str, Any], message_id: str | None) -> list[str]:

@@ -344,7 +344,8 @@ class MemoryManager:
         for i, res in enumerate(merged, 1):
             d_str = format_taipei(res["created_at"], with_time=False)  # 與 continuity 同時區
             if again := (res.get("sources") or [])[1:]:  # 一字不差又說過
-                d_str += f"，最近 {format_taipei(again[-1]['captured_at'], with_time=False)}"
+                last = format_taipei(again[-1]["captured_at"], with_time=False)
+                d_str += f"，最近 {last}" * (last > d_str)
             imp = res.get("importance") or "3"
             tags = ", ".join(res.get("tags") or []).translate(_AS_LABEL)
             moods = ",".join(res.get("emotions") or []).translate(_AS_LABEL)
