@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import importlib
 import inspect
 import json
@@ -13,6 +14,7 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 from src.core.exceptions import ErrorCode
+from src.models import local_bridge as bridge_models
 from src.models.local_bridge import (
     ACCOUNT_BLOCKED,
     ACCOUNT_UNKNOWN,
@@ -22,12 +24,15 @@ from src.models.local_bridge import (
     MAX_LEASE_SECONDS,
     MAX_OPEN_NAME_CHARS,
     MAX_OPEN_PATH_CHARS,
+    MAX_PICTURE_RESULT_BYTES,
     MAX_REPORTED_COMMAND_CHARS,
     MAX_REPORTED_ENDED,
     MAX_REPORTED_FOLDERS,
     MAX_REPORTED_PATH_CHARS,
     MAX_REPORTED_RUNS,
     MAX_REQUESTER_CHARS,
+    PICTURE_FIELD,
+    PICTURES_FIELD,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
     UNSAFE_TEXT_PATTERN,
@@ -68,6 +73,7 @@ from src.models.local_folder_souls import (
     MAX_SOULS_PER_FOLDER,
     LocalWorkspaceProgress,
 )
+from src.services.avatar_service import detect_image
 from src.services.local_bridge import (
     CODE_ALREADY_OPEN,
     DECISION_WAIT_SECONDS,
@@ -83,7 +89,9 @@ from src.services.local_bridge import (
 )
 from src.services.local_runs import MAX_OUTPUT_BYTES, OUTPUT_PART_BYTES, STOPPED_IN_HELPER
 from src.services.local_workspaces import NOTHING_DONE, _why_not
-from src.tools.builtin.local_helper import PROPOSE_STATUS_NOTE
+from src.services.project_images import MAX_PROJECT_IMAGE_BYTES
+from src.tools.builtin.local_helper import _HELPER_IS_OLD, PROPOSE_STATUS_NOTE
+from src.tools.builtin.schemas import LOCAL_FILES_SCHEMA
 from src.tools.contracts import MAX_LOCAL_INPUT_CHARS
 from src.utils import local_bridge_signing as touka_signing
 from src.utils import local_command
@@ -97,6 +105,7 @@ from src.utils.local_bridge_signing import (
 )
 from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS
 from touka_local import __version__ as helper_version
+from touka_local import operations, protocol, service
 from touka_local.lease import LeaseTold
 from touka_local.protocol import (
     DECIDED_BY_RUN,
@@ -112,6 +121,7 @@ from tests.unit.test_local_run_channel_security import ARGS as RUN_ARGS
 run_tool_module = importlib.import_module("src.tools.builtin.local_terminal")
 _EMPTY_REPLY = {"job": None, "cancelled": [], "host_mount_roots": [], "end_lease": None}
 HELPER = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local"
+LOCALES = HELPER.parents[1] / "ToukaChat" / "src" / "locales"
 
 
 def _constants(file_name: str) -> dict[str, object]:
@@ -320,6 +330,67 @@ def test_workspace_settings_match() -> None:
     said = re.findall(r'Refused\("(\w+)"\)', (HELPER / "workspace.py").read_text(encoding="utf-8"))
     assert {"exec_remove_only", "python_only_new", "bad_request"} <= set(said) <= NOTHING_DONE
     assert _constants("signing.py")["ACT_REQUEST_WORKSPACE"] == ACT_REQUEST_WORKSPACE
+
+
+def test_picture_names_and_limits_match() -> None:
+    assert protocol.PICTURES_FIELD == PICTURES_FIELD
+    assert protocol.PICTURE_FIELD == PICTURE_FIELD
+    assert protocol.MAX_PICTURE_RESULT_BYTES == MAX_PICTURE_RESULT_BYTES
+    assert protocol.MAX_PICTURE_BYTES == MAX_PROJECT_IMAGE_BYTES
+
+
+def test_the_largest_picture_fits_the_picture_limit() -> None:
+    raw = bytes(protocol.MAX_PICTURE_BYTES)
+    data = {PICTURE_FIELD: base64.b64encode(raw).decode("ascii"), "size": len(raw)}
+    sent = protocol.result_payload("ok", data=data)
+    assert len(json.dumps(sent)) <= MAX_PICTURE_RESULT_BYTES
+    assert LocalJobResult.model_validate(sent).is_one_picture()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"\x89PNG\r\n\x1a\nx",
+        b"\xff\xd8\xff\xe0",
+        b"RIFF0000WEBPVP8 ",
+        b"RIFF0000WEB",
+        b"RIFF",
+        b"RIFF0000WAVEfmt ",
+        b"GIF89a",
+        b"BM",
+        b"",
+        b"text",
+    ],
+)
+def test_both_sides_agree_on_what_a_picture_is(data: bytes) -> None:
+    assert operations._is_picture(data) == (detect_image(data) is not None)
+
+
+def test_the_words_name_the_real_limits() -> None:
+    """改了上限或版本，說給靈魂和人聽的也要一起改。"""
+    text = f"{operations.MAX_READ_BYTES // 1024} KB"
+    picture = f"{protocol.MAX_PICTURE_BYTES // 1024**2} MB"
+    version = ".".join(map(str, bridge_models._PICTURE_HELPER_VERSION))
+    too_large = service._MODEL_MESSAGES["read_too_large"]
+    assert text in too_large
+    assert picture in too_large
+    described = LOCAL_FILES_SCHEMA["function"]["description"]
+    assert picture in described
+    assert version in described
+    assert version in _HELPER_IS_OLD
+    guide = (HELPER.parent / "README.md").read_text(encoding="utf-8")
+    (view_only,) = [line for line in guide.splitlines() if line.startswith("- **只能看**：")]
+    assert picture in view_only
+    assert version in view_only
+    for language in ("zh-TW", "en"):
+        words = json.loads(
+            (LOCALES / language / "translation.json").read_text(encoding="utf-8")
+        )
+        shown = words["settings"]["local_helper_tab"]["folders_pictures"]
+        assert picture in shown
+        assert version in shown
+        assert version in words["projects"]["place"]["folders_help"]
+        assert version in words["projects"]["place"]["way"]["read_only"]
 
 
 def test_only_helpers_that_know_workspaces_get_them() -> None:

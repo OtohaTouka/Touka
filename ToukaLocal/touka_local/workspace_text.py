@@ -18,6 +18,7 @@ from touka_local.view import (
     OPEN_NOT_OPENABLE_TITLE,
     OPEN_SENT_PATH_LABEL,
     OPEN_WRITABLE_WARNING,
+    PICTURES_SEEN,
     display_safe,
     exec_confirm_rules,
     key_like_names,
@@ -114,7 +115,10 @@ _ONLINE: Final = (
     f"・{EXEC_ALSO_REACHED}\n"
     "・不需要了，可以在 Touka 的設定頁關掉。"
 )
-_SEES: Final = "靈魂看得到裡面檔案的名稱與內容，讀到的可能經它自己的工具送出去，小幫手擋不到。\n"
+_SEES: Final = (
+    "靈魂看得到裡面檔案的名稱與內容，讀到的可能經它自己的工具送出去，小幫手擋不到。"
+    f"{PICTURES_SEEN}\n"
+)
 _READ_ONLY: Final = "只能看：靈魂改不了裡面的東西。"
 _TURNS: Final = (
     "改成可以跑程式之後，靈魂還是直接看得到裡面的檔案（不用租約），"

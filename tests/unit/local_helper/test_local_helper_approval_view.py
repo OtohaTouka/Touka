@@ -13,9 +13,11 @@ from touka_local.approval import (
     ApprovalGate,
 )
 from touka_local.errors import Refused
+from touka_local.grants import Grant
 from touka_local.view import (
     APPROVAL_COLUMNS,
     APPROVAL_WINDOW_WIDTH,
+    PICTURES_SEEN,
     all_paths_text,
     approval_counts,
     approval_rows,
@@ -26,6 +28,7 @@ from touka_local.view import (
     full_paths_text,
     human_size,
     mode_status_text,
+    opened_text,
     pairing_saved_text,
     refusal_text,
     report_text,
@@ -578,3 +581,12 @@ def test_unreadable_records_name_the_files() -> None:
     assert first in text and second in text
     assert "移" in text
     assert unreadable_records_text(())
+
+
+def test_opening_from_the_main_window_mentions_pictures() -> None:
+    """選好就開的沒有同意視窗：開了之後說（ADR-0399）。可以跑程式的，檢查視窗已經說過。"""
+    for writable in (True, False):
+        said = opened_text(Grant("Notes", "D:\\Notes", writable=writable))
+        assert said == f"已開放「Notes」。{PICTURES_SEEN}"
+    program = Grant("Comfy", "D:\\AI\\Comfy", writable=True, executable=True)
+    assert opened_text(program) == "已開放「Comfy」。"

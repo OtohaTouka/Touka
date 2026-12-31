@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -40,6 +41,7 @@ from touka_local.paths import (
     same_path,
     split_request_path,
 )
+from touka_local.protocol import MAX_PICTURE_BYTES, PICTURE_FIELD, PICTURES_FIELD
 from touka_local.rules import (
     GIT_FOLDER,
     check_created_file_name,
@@ -200,6 +202,22 @@ def _decode(data: bytes) -> str:
         except UnicodeDecodeError:
             continue
     raise Refused("not_text")
+
+
+def _is_picture(data: bytes) -> bool:
+    """開頭是 PNG、JPEG、WebP。只看開頭，不解開；和 Touka 的 ``detect_image`` 相同。"""
+    return data.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")) or (
+        len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    )
+
+
+def _check_read_size(size: int, limit: int, *, pictures: bool) -> None:
+    """太大的不給。Touka 沒說看得到圖時，說法和以前一樣。"""
+    if size <= limit:
+        return
+    if pictures:
+        raise Refused("read_too_large")
+    raise Refused("too_large")
 
 
 class Operations:
@@ -390,8 +408,10 @@ class Operations:
         return not is_protected_name(name)
 
     def read(self, args: dict[str, Any]) -> dict[str, Any]:
-        """讀一個文字檔。"""
+        """讀一個文字檔；Touka 說看得到圖時，圖片整張回去（ADR-0399）。"""
         path = args.get("path")
+        pictures = args.get(PICTURES_FIELD) is True
+        limit = MAX_PICTURE_BYTES if pictures else MAX_READ_BYTES
         with self._looking(path) as target:
             if not target.parts:
                 raise Refused("bad_target")
@@ -400,11 +420,13 @@ class Operations:
             info = self._walk(target)
             if info is None or info.is_dir:
                 raise Refused("not_a_file")
-            if info.size > MAX_READ_BYTES:
-                raise Refused("too_large")
-            data = target.fs.read(target.full, MAX_READ_BYTES + 1)
-            if len(data) > MAX_READ_BYTES:
-                raise Refused("too_large")
+            _check_read_size(info.size, limit, pictures=pictures)
+            data = target.fs.read(target.full, limit + 1)
+            _check_read_size(len(data), limit, pictures=pictures)
+            if pictures and _is_picture(data):
+                encoded = base64.b64encode(data).decode("ascii")
+                return {PICTURE_FIELD: encoded, "size": len(data)}
+            _check_read_size(len(data), MAX_READ_BYTES, pictures=pictures)
             return {"text": _decode(data), "size": len(data)}
 
     # --- 新建 ---

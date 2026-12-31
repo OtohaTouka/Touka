@@ -22,9 +22,12 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple
 from src.models.local_bridge import (
     INSTANCE_PATTERN,
     MAX_CONTAINED_NAMES,
+    MAX_JOB_RESULT_BYTES,
     MAX_OPEN_NAME_CHARS,
+    MAX_PICTURE_RESULT_BYTES,
     MAX_REQUESTER_CHARS,
     MAX_RESULT_CODE_CHARS,
+    PICTURES_FIELD,
     PROTOCOL_VERSION,
     UNSAFE_TEXT_PATTERN,
     LocalDecision,
@@ -966,6 +969,20 @@ class LocalBridge:
         job.confirmed = True
         job.deadline = self._clock() + EXECUTION_WAIT_SECONDS
         self._notify()
+
+    def result_limit(self, job_id: str, generation: int, result: LocalJobResult) -> int:
+        """這份結果最多多大。還在等、要了圖的 ``read``，剛好回一張圖，才放寬（ADR-0399）。"""
+        job = self._jobs.get(job_id)
+        asked = (
+            job is not None
+            and generation == self._generation
+            and job.sent
+            and job.action == "read"
+            and job.args.get(PICTURES_FIELD) is True
+        )
+        if asked and result.is_one_picture():
+            return MAX_PICTURE_RESULT_BYTES
+        return MAX_JOB_RESULT_BYTES
 
     def deliver(self, job_id: str, generation: int, result: LocalJobResult) -> bool:
         """小幫手回報結果。清單與程式沒有經過 confirm 就不能回報成功。"""

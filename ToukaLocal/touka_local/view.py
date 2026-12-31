@@ -417,8 +417,13 @@ EXEC_ALSO_SENT: Final = (
 )
 # 真機量過：Windows 把這個網路設成「公用」時連得到（ADR-0383）
 EXEC_ALSO_REACHED: Final = "裡面的程式也可能連得到同一個網路的其他裝置，例如路由器、放檔案的 NAS。"
+# 三個地方都用這一句（ADR-0399）：兩種同意視窗、主視窗直接開放之後
+PICTURES_SEEN: Final = (
+    "看得懂圖的靈魂也看得到圖片，會整張送給模型的廠商，照片裡記的拍攝地點也一起送。"
+)
 _EXEC_SEEN: Final = (
     "靈魂看得到裡面檔案的名稱與內容、程式印出來的內容，還是可能經它自己的工具送出去。"
+    f"{PICTURES_SEEN}"
 )
 _EXEC_ONLINE: Final = (
     "重要的檔案不要放進去：開放後裡面的程式可以上網，也就傳得出去。"
@@ -871,6 +876,12 @@ def open_reason_text(reason: str | None, contains: tuple[str, ...] = ()) -> str:
         names = "".join(f"『{display_safe(name)}』" for name in contains)
         return _CONTAINS_OPEN.format(names=names)
     return refusal_text(reason or "")
+
+
+def opened_text(grant: Grant) -> str:
+    """主視窗直接開放之後說的話。可以跑程式的，按之前的檢查視窗已經說過圖片（ADR-0399）。"""
+    said = _OPENED.format(name=display_safe(grant.name))
+    return said if grant.executable else f"{said}{PICTURES_SEEN}"
 
 
 def open_outcome_text(code: str, name: str | None) -> str:
