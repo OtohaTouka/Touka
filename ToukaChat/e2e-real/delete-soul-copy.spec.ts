@@ -339,9 +339,28 @@ test("切分搬走的：說大約幾則，伺服器查不出來就不給一起�
   await asked.getByRole("button", { name: "取消" }).click({ force: true }); // 標成不能按，Playwright 會一直等
   await expect(asked).toContainText("正在刪…");
   expect(Object.keys(archivedMessages(soul))).toHaveLength(moved);
+  // 刪除前送出的清單（裡面還有這一段）刪完才回來：不放回清單
+  let release!: () => void;
+  const late = new Promise<void>((done) => { release = done; });
+  let read = 0;
+  let answered = 0;
+  await page.route(/\/v1\/ui\/sessions$/, async (route) => {
+    const response = await route.fetch();
+    read += 1;
+    await late;
+    await route.fulfill({ response });
+    answered += 1;
+  });
+  await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage")));
+  await expect.poll(() => read).toBeGreaterThan(0);
   go();
   await expectGone(page, "搬家的照片");
   expect(archivedMessages(soul)).toEqual({});
+  release();
+  await expect.poll(() => answered).toBe(read);
+  await page.waitForLoadState("networkidle");
+  await page.unroute(/\/v1\/ui\/sessions$/);
+  await expectGone(page, "搬家的照片");
   await page.keyboard.press("Escape"); // 收起抽屜
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expectClickable(page);
