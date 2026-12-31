@@ -205,6 +205,16 @@ def test_a_paused_lease_nobody_named_a_reason_for_is_automatic(value: str) -> No
     assert said(change(K.LEASE, before, value, by="unknown"))[0].endswith(" (automatic)")
 
 
+@pytest.mark.parametrize("values", [["none", "paused", "on"], ["on", "none", "paused", "on"]])
+def test_a_lease_paused_right_after_it_started_was_still_started_by_the_user(
+    values: list[str],
+) -> None:
+    """Touka 先聽到的是暫停（ADR-0398 決定 20）：開始仍然是人在小幫手的視窗按的，不是自動."""
+    rows = _steps(K.LEASE, "", values, by="unknown")
+    (line,) = said(*rows)
+    assert "(by the user, in the local helper; " in line and "automatic" not in line
+
+
 def test_a_lease_that_ended_for_no_known_reason_says_so() -> None:
     row = change(K.LEASE, "on", "none", by="unknown")
     assert said(row)[0].endswith(" (Touka does not know who or why)")
