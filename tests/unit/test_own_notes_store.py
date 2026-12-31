@@ -675,12 +675,14 @@ async def test_query_has_the_last_day_it_was_said_again(store: fm.FactualStore) 
     """「今天又頭痛」說過好幾次：看得到第一次，也看得到最近一次."""
     await _save("今天又頭痛", source=_said("m1"))
     _write(store, "UPDATE facts SET created_at = 1757347200")  # 2025-09-09 台北
+    same_day = _said("m0").model_copy(update={"captured_at": 1757350000})
+    await _save("今天又頭痛", source=same_day)
     once = await memory_gateway.memory_tools(action="query", identity=SOUL)
     for message, at in (("m2", 1767200000), ("m3", 1798732800)):  # 最後一次是 2027-01-01
         await _save("今天又頭痛", source=_said(message).model_copy(update={"captured_at": at}))
     again = await memory_gateway.memory_tools(action="query", identity=SOUL)
 
-    assert "(2025-09-09 Asia/Taipei)" in once
+    assert "(2025-09-09 Asia/Taipei)" in once  # 同一天又說，不寫兩次日期
     assert "(2025-09-09 Asia/Taipei，最近 2027-01-01 Asia/Taipei)" in again
 
 

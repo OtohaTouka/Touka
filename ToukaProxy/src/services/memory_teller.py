@@ -65,8 +65,10 @@ async def before_save(
     trusted: dict[str, Any] = {"teller": teller}
     if captured.source is not None:
         trusted["source_context"] = captured.source
-    if fields.get("origin") == "he_said" and not said_by_him(
-        content, _his(ctx, captured, session_id)
+    # 好幾位主人、沒有人在場、對話又沒有主人：看不出前面的字是誰打的
+    whose = ctx.get("human_principal_id") or captured.owner or not teller.shared
+    if fields.get("origin") == "he_said" and not (
+        whose and said_by_him(content, _his(ctx, captured, session_id))
     ):
         trusted |= {"origin": "unsure", "teller": replace(teller, note=_NOT_HIS)}
     return trusted

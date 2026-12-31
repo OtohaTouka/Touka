@@ -308,6 +308,11 @@ SECRETS = [
     "密碼換成 a1!b2@c3",
     "他的網銀密碼是「opensesame」",
     "密碼 = opensesame",
+    "密碼＝opensesame",
+    "密碼是“opensesame”",
+    "密碼是（opensesame）",
+    "密碼：My-Pass",
+    "密碼是 p@ssword",
     "网银密码 8842110",
     "wifi 密碼：opensesame",
     "密碼是 opensesame",
@@ -327,6 +332,13 @@ FINE = [
     "電話 0912345678，2027/1/22 之後打",
     "他忘記密碼 LINE 登不進去",
     "忘記密碼，iCloud 鎖住了",
+    "密碼 12/31 到期",
+    "密碼 12:30 才改好",
+    "密碼要 8-16 個字",
+    "買了密碼鎖 1,200 元",
+    "忘記密碼 iOS 18.2 更新後才好",
+    "重設密碼 https://a.tw/r?id=12",
+    "密碼放在 D:\\notes\\a1.txt",
     "他改了密碼之後 iPhone 連不上",
     "他 2023 2024 2025 2026 都去了日本",
     "出差 20270105-20270110",
@@ -454,6 +466,24 @@ async def test_the_one_who_ran_it_again_is_who_it_is_for(scope_db: Any, notes: A
     reply = await _save("番茄該澆水了", said, ctx={**alone, RUNS_FOR_KEY: HER})
     assert _refused(reply) == ("permission_denied", "someone_elses_conversation")
     notes.assert_not_awaited()
+
+
+async def test_a_schedule_never_takes_the_words_of_the_other_owner_for_its_own(
+    scope_db: Any, notes: AsyncMock
+) -> None:
+    """沒有主人的對話（心跳自己建的家）看不出前面是誰打的：乙排的醒來，記成乙的，但不說是他說的."""
+    _own(scope_db, her=True)
+    said = await _talk(("他", "我對蝦子過敏"), owner=None)
+    alone = {"human_principal_id": None, "heartbeat_run": True, RUNS_FOR_KEY: HER}
+
+    await _save("他對蝦子過敏", said, origin="he_said", ctx=alone)
+    assert _sent(notes)["origin"] == "unsure"
+    assert _sent(notes)["teller"].person == HER
+
+    notes.reset_mock()
+    _own(scope_db)  # 只有一位主人：就是他打的
+    await _save("他對蝦子過敏", said, origin="he_said", ctx={**alone, RUNS_FOR_KEY: HIM})
+    assert _sent(notes)["origin"] == "he_said"
 
 
 async def test_nothing_is_noted_in_someone_elses_conversation(
