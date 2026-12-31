@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from touka_local.errors import Refused
-from touka_local.signing import run_digest
+from touka_local.signing import args_digest
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -65,7 +65,7 @@ class RunRequest:
     @property
     def digest(self) -> str:
         """整張卡的指紋：指令、輸入內容、資料夾、租約、帳號、靈魂、對話、理由都在裡面。"""
-        return run_digest(self.args)
+        return args_digest(self.args)
 
 
 def why_text(reasons: str) -> str:

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 INTENT_MAX_MESSAGES = 3
 INTENT_MAX_CHARS = 1000
+BEFORE_MAX_CHARS = 2000  # 自動想起看前一則的開頭這麼多字：找的時間照字數平方長
 INTENT_TRUNCATION_MARK = "…[truncated]"
 # 新標準（有人在場、在專用空間的專案裡做事）看得到的範圍；每則上限仍是 INTENT_MAX_CHARS
 ATTENDED_MAX_MESSAGES = 20
@@ -175,6 +176,18 @@ def human_words(messages: Any, most: int) -> Iterator[str]:
             most -= len(text)
 
 
+def said_just_now(messages: Any) -> tuple[str, str] | None:
+    """（這一則, 他緊接在前面那一則的開頭）裡人打的字；這一則不是人打的回 None（自動想起用）."""
+    said = _speaker_messages(messages)[-2:]
+    if not said or said[-1] is not messages[-1]:
+        return None
+    before, now = [
+        _human_text(normalize_message_content(_field(message, "content")), _CHAT_EXCLUDED)
+        for message in (said[0] if len(said) > 1 else None, said[-1])
+    ]
+    return (now, before[:BEFORE_MAX_CHARS]) if now else None
+
+
 def chat_intent(messages: Any) -> UserIntent:
     """對話：最後 3 則人類 user 訊息；nudge 與心跳寫進對話的 init_prompt 都不算。"""
     texts = _human_texts(messages, _CHAT_EXCLUDED)[-INTENT_MAX_MESSAGES:]
@@ -184,8 +197,9 @@ def chat_intent(messages: Any) -> UserIntent:
 def chat_intent_attended(line: Sequence[Mapping[str, Any]]) -> AttendedIntent:
     """新標準的對話原意：第一則與這一輪這則必含，中間從新到舊收到則數或總字數的上限.
 
-    ``line`` 是開始這一輪時存下的對話裡，從頭到這一輪那則（最後一則）的節點；不看請求帶來的訊息，
-    那份是瀏覽器組的，和伺服器核對的可能對不上（ADR-0357）。放不下就停，不跳過去撿更舊的。
+    ``line`` 是開始這一輪時存下的對話裡，從頭到這一輪那則（最後一則）的節點；不看請求裡的，
+    那裡的字是瀏覽器送的（舊分頁連歷史都是），和伺服器核對的可能對不上（ADR-0357）。放不下就停，
+    不跳過去撿更舊的。
     """
     latest_text = _truncate(said_in(line[-1])) or None
     history = [_truncate(text) for node in line[:-1] if (text := said_in(node))]

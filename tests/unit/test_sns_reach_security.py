@@ -189,8 +189,8 @@ async def test_telegram_messages_always_go_to_the_bound_soul(
 
     monkeypatch.setattr("src.adapters.telegram_bot.sns_gateway.on_event", _on_event)
     update = SimpleNamespace(
-        message=SimpleNamespace(text="hi", reply_text=AsyncMock()),
-        effective_user=SimpleNamespace(id=1, full_name="外人"),
+        message=SimpleNamespace(text="hi", is_automatic_forward=None, reply_text=AsyncMock()),
+        effective_user=SimpleNamespace(id=1, full_name="外人", is_bot=False),
         effective_chat=SimpleNamespace(id=2, type="private"),
     )
     await on_message(update, SimpleNamespace(args=[]))
@@ -360,7 +360,8 @@ async def _single_reply(detected: str | None, users) -> tuple[int, str]:
 async def test_gateway_reads_users_only_to_retarget(users) -> None:
     assert await _single_reply(None, users) == (0, "Alice")
     assert await _single_reply("Alice", users) == (0, "Alice")
-    assert await _single_reply("Bob", users) == (1, "Bob")
+    # 排隊前後各查一次：等的時候可能換了主人
+    assert await _single_reply("Bob", users) == (2, "Bob")
     # 使用者清單壞掉時，原本就能回的單一靈魂訊息照舊能回
     users.error = OSError("users.json unreadable")
     assert await _single_reply(None, users) == (0, "Alice")
@@ -379,6 +380,7 @@ async def test_gateway_marks_the_canonical_bot_soul(users) -> None:
     )
     proxy = AsyncMock(return_value=_sse_response())
     with (
+        patch("src.services.sns_gateway.load_whitelist", return_value=WHITELIST["ToukaSoul"]),
         patch("src.services.sns_gateway.agent_service.identify_agent", side_effect=_passport),
         patch(
             "src.services.sns_gateway.identity_service.get_identity",

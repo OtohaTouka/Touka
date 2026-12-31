@@ -23,6 +23,7 @@ import pytest
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
+from src.protocols.sns_base import SentParts
 from src.services import tool_errors
 from src.services.resource_manager import resource_manager
 from src.services.tool_executor import CRITICAL_TOOLS
@@ -323,17 +324,19 @@ async def test_edit_soul_rejects_read_actions():
 
 @pytest.mark.asyncio
 async def test_send_message_and_sns_shim():
+    identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
     with patch.object(
-        sns_mod.bot_service, "send_external_message", new=AsyncMock(return_value=True)
+        sns_mod.bot_service, "send_external_message", new=AsyncMock(return_value=SentParts(1, 1))
     ) as sender:
         ok = await sns_mod.send_message(
-            platform="discord", channel_id="c1", content="hi"
+            platform="discord", channel_id="1", content="hi", identity=identity
         )
         assert "Success" in ok or "success" in ok.lower()
 
         # 舊名 shim：sns_control(action=send_message) 仍可用
         legacy = await sns_mod.sns_control(
-            action="send_message", platform="discord", channel_id="c1", content="hi"
+            action="send_message", platform="discord", channel_id="1", content="hi",
+            identity=identity,
         )
         assert "Success" in legacy or "success" in legacy.lower()
     assert sender.await_count == 2

@@ -6,6 +6,12 @@
 
 ## 現況
 
+- **「想起了」的灰字與設定頁的開關（2026-12-27，ADR-0385，第二個 PR；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。前後端要一起更新；沒重新整理的舊分頁或退回舊版，會把存下的這種小提示畫成黃色警告框、裡面是一行代號 `chat.turn_notice.recalled`，不影響對話，重新整理或更新回來就正常。功能本身與更新前的事見 [Proxy 交班](proxy.md)。
+  - 歷史裡「系統當時想起」那一行由後端組好，前端只核對樣子（`lib/chat/recalledNote.ts`）：要改樣子，後端 `utils/recalled_note.py`、前端、黃金案例 `toolRecords.golden.json` 一起改。第三個 PR 加了「你記下的」那一段與專案名稱：只更新後端、分頁沒重新整理時，帶「你記下的」的那一行舊畫面整行不接，只有記下的事的灰字不顯示。
+  - 滑動視窗設定頁：`recall_enabled` 只在人動過開關時才進要存的那份，不要把它放回 `config` 或 `DEFAULT_CONFIG`。
+  - 實際驗證 `e2e-real/recall.spec.ts`（約 1 分鐘）；沙盒預設先關，新的案例要用到就自己打開、跑完關掉。
+  - 還沒試過：真手機、螢幕報讀軟體（只核對過 `aria-expanded` 與按鈕名稱）。
+- **家對話剪掉的往上滑還看得到（2026-12-26，ADR-0302 修訂；PR 398 已合進 `dev`，等下一版）**：看的這一半；存整則是 PR 393、沒走的版本另外放是 PR 394（[Memory 交班](memory.md)），往上滑只看得到走過的那條；家對話按「切分」搬走的也看得到，提示會說。前後端要一起更新，不用搬資料。拿到的只在 `hooks/useEarlierMessages.ts` 的狀態，不可以放進 `history`（會被存檔、送給模型）；要改捲動或清單頂端，先看 [CHAT_INTERFACE](../architecture/CHAT_INTERFACE.md) 那一段，改完跑 `e2e-real/home-history.spec.ts`（約 4 分鐘）與 `split-conversation.spec.ts`。細線元件 `HistoryDivider` 給長對話整理共用。還沒試過：真手機、Safari、維護者實際的家對話有多大。已知限制見 ADR-0302 文末。
 - **等廠商的倒數（2026-12-23，ADR-0373，第二批 B2；分支 `claude/b2-b2-busy-continue`）**：`ProviderWaitNotice` 只在這則正在串流時顯示，截止時間在事件進樹前算好。實際驗證 `e2e-real/busy-and-continue.spec.ts`；e2e 的連線不串流，只有 429 會久等。按停止後的保存提示已在 2026-12-24 修掉（ADR-0231 決定 6）。
 - **長回合與一輪花費（2026-12-23，ADR-0372，第二批 B1b；分支 `claude/b2-b1b-long-turns`）**：系統結束的一輪和 Touka 重開共用 `InterruptedTurnNotice`，標題看節點 `endedBy`；新增結束原因要同時改 `interruptedTurn.ts` 的 `SYSTEM_ENDS`、`InterruptedTurnNotice` 的標題、兩語翻譯與後端 `progress_events.SYSTEM_ENDS`（跨端測試會擋）。分頁關著時存下的那則有原因、沒有金額。網路斷一下會停在「不確定」、要重新整理才接得回來，排進 B3。實際驗證 `e2e-real/turn-limits.spec.ts` 會改全域的一輪花費上限，跑完還原。
 - **被打斷的那一輪與「繼續」（2026-12-22，ADR-0367，第二批 A2；分支 `claude/b2-a2-resume-interrupted`）**：`InterruptedTurnNotice` 放在被打斷那則上方；按「繼續」經 `ChatProvider.handleContinue`（讀存檔 → `useContinueTurn` → 再讀 → 照重新產生沿用提示那則送）；判斷只在 `lib/chat/interruptedTurn.ts`：`canContinue` 和後端 `continuable` 同條件；`isContinuePrompt` 比後端 `is_continue_prompt` 寬（不比對字），只管畫面；`CONTINUE_ORIGIN` 有雙端契約測試。用對話綁的靈魂送，不看模型選單。側欄 `InterruptedRunsNotice` 對 `kind: "turn"` 給「開啟對話」。實際驗證 `e2e-real/restart-continue.spec.ts` 會重開後端（`RunningBackend.restart`，沙盒改由 harness 建與清），串行。更新 Docker 後才看得到。
@@ -30,7 +36,7 @@
 - **沒讀到清單就存檔會永久刪掉後端的連線與金鑰（既有資料遺失風險，還沒修；2026-11-05 ADR-0297 查證時確認）**：`GET /v1/ui/connections` 失敗或還沒回來時存檔，後端只收到瀏覽器本機那份，其他連線與金鑰被覆蓋。換過後端、全新瀏覽器都會走到。修法要加「讀過才准存」。
 - **換後端要確認並真的登出（2026-11-05，ADR-0297）**：憑證只送回發它的後端；這個帳號在舊後端所有裝置都要重新登入。舊後端連不上時登出不生效，長效 cookie 留著；其餘限制見 ADR。
 - **模型輸出的外部圖片不自動載入（2026-10-30，ADR-0294，PR A）**：聊天訊息與 artifact 的 Markdown 只經 `SafeMarkdown` 顯示；前端與 Touka 後端自己的圖片照常顯示（不帶 Referer），外部圖片改成「外部圖片（未載入）＋網站名稱」、點了才在新分頁開。流程圖改在隱藏的沙箱框裡畫（沿用 artifact 預覽的 CSP，畫圖當下的外部載入被擋），設定指令改不了樣式欄位，輸出再消毒掉外部網址，文字標籤現在看得到；同一張圖一次只送一個請求進框，串流時最後的完整圖不會排隊逾時（PR A2）。ToukaChat 的 `npm run dev` 只開網頁，開發終端伺服器已刪除；它用到的套件（`node-pty` 等）留到下一批依賴升級。
-- **網頁版家對話不再重複送給模型（2026-10-29）**：網頁版一般（非無痕）聊天、目前對話就是家對話時，SoulLayer 不再插家對話（前端送的就是這個對話完整的線性路徑）；條件是請求帶 persistent `ui_persistence` 且路由核准 `ui_authorized`，兩者都要。子對話、SNS 家對話模式、IDE 與沒帶 `ui_persistence` 的請求照舊插入。約定寫在 PROXY／CHAT／MEMORY_INTERFACE：前端改成只送最近幾輪之前要先改後端。
+- **網頁版家對話不再重複送給模型（2026-10-29）**：網頁版一般（非無痕）聊天、目前對話就是家對話時，SoulLayer 不再插家對話（請求裡就是這個對話完整的線性路徑；2026-12-28 起由伺服器從存檔組，ADR-0386）；條件是請求帶 persistent `ui_persistence` 且路由核准 `ui_authorized`，兩者都要。子對話、SNS 家對話模式、IDE 與沒帶 `ui_persistence` 的請求照舊插入。約定寫在 PROXY_INTERFACE：沒帶 `stored_history` 的 persistent 請求必須送這個對話完整的線性路徑。
 - **首次設定精靈改密碼後請重新登入、登入後接續（2026-10-23，ADR-0053 補記）**：第 2 步改完密碼不再直接前進（舊卡已被撤銷，ADR-0144），改請使用者重新登入；接續點存在瀏覽器（`useSetupResume`，1 小時、用過即刪），同一位管理員登入且還有沒設定完的項目時精靈開在下一步，登入頁看到有效接續點會說明。非臨時密碼時第 2 步可「保留目前密碼」；第 7 步會重讀狀態。只改 ToukaChat；登入頁其餘文字仍是寫死的英文（原本就這樣）。尚未部署。
 
 - **模型失敗之後不用按按鈕（2026-11-06，ADR-0231 決定 6，路線圖 3c）**：後端回「生成失敗、沒寫」，畫面用 user 保存的版本把失敗那則（含「這一輪回覆失敗」標示）存一次，不跳保存提示；另一個裝置先改過時照舊提示。換靈魂那一輪、或這一輪的工具先改過對話（例如啟用技能）時模型失敗，照舊提示（ADR-0276）；這兩種情況按「停止」也照舊提示；停止沒送到、別的分頁按的停止、回覆剛好寫完或對話剛被別處改過時也是，其餘按停止不再跳（2026-12-24）。
@@ -68,7 +74,7 @@
 - `pickDefaultModel`（`ToukaChat/src/lib/default_model.ts`）沒排除 `owned_by` 是 human／touka 的項目；兩個下拉已改用 `isSelectableBaseModel`，預設模型的挑法還沒統一（ADR-0254）。
 - 模型工坊的改名在後端成功、回應卻在網路上遺失時，畫面還記著舊 ID，重新整理前存不進去（ADR-0254 2026-10-25 補記）。
 - 重置卡的「將清除」清單沒有寫活動時間軸（段 4 起重置會清），要不要補由段 4 另排（ADR-0267）。
-- 這輪助理節點的後端完成時間會被前端完成時間取代（前端整棵寫回，兩者差網路延遲）；要保留得讓串流終態事件帶後端時間（改合約）（ADR-0264）。
+- 這輪助理節點的後端完成時間會被前端完成時間取代（前端收尾時把那一則整則送回，兩者差網路延遲）；要保留得讓串流終態事件帶後端時間（改合約）（ADR-0264）。
 - 登入與註冊頁的卡片貼在畫面左邊，沒有置中：`body` 是左右排列，`main` 沒有撐滿寬度。頁面上的標題與按鈕仍是寫死的英文（禁令 58），和新的「連線到」混在一起（ADR-0297 實際驗證的截圖看到，既有問題，沒有改）。
 - 連線設定按取消或新網址連不上之後，剛填的內容（含金鑰）要重打：表單在送出當下就清空，不等確認結果（ADR-0297 審查時看到）。
 - 登入頁沒有改後端網址的地方：新後端之後掛掉、或連得上但沒帳號時，未登入的人只能清瀏覽器資料（ADR-0297）。

@@ -80,7 +80,8 @@ export function classifyUpload(file: UploadFileMeta): UploadClassification {
  * 去除檔名中可能擾亂提示結構的字元（換行/方括號），防惡意檔名注入提示指令（縱深防禦，複審 Low）。
  */
 function sanitizeDisplayName(name: string): string {
-  return name.replace(/[\r\n[\]]/g, "_").slice(0, 128);
+  // 照 code point 截（後端 utils/web_history.py 同一條；照 UTF-16 會把一個 emoji 切成一半）
+  return Array.from(name.replace(/[\r\n[\]]/g, "_")).slice(0, 128).join("");
 }
 
 export function buildTextInlinePart(name: string, text: string): string {
@@ -94,7 +95,7 @@ export function buildTextInlinePart(name: string, text: string): string {
  * Word、Excel 這類還讀不了（docgen 目前不能用，ADR-0293；read 讀得了 PDF 與圖，ADR-0363），所以不提。
  */
 export function buildFileRefHint(name: string, relpath: string): string {
-  const safe = sanitizeDisplayName(name); // 伺服器已淨化，仍縱深防禦
+  const safe = sanitizeDisplayName(name); // 使用者原本的檔名；實際存下的名稱在 relpath
   return (
     `\n\n[Uploaded file: ${safe} (saved at: ${relpath} in your own vault). ` +
     `Plain-text files, PDFs and images can be read with the read tool (scope "personal").]\n`

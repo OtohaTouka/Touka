@@ -24,6 +24,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
 // Virtuoso 替身：不畫訊息，只記下 props 並提供 scrollToIndex
 const virtuoso = vi.hoisted(() => ({
   props: {} as {
+    firstItemIndex?: number;
     rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
     atBottomStateChange?: (atBottom: boolean) => void;
     totalListHeightChanged?: (height: number) => void;
@@ -43,7 +44,10 @@ vi.mock('react-virtuoso', async () => {
   Virtuoso.displayName = 'Virtuoso';
   return { Virtuoso };
 });
-const chat = vi.hoisted(() => ({ history: [] as unknown, isSending: false, activeSessionId: 's1' }));
+const chat = vi.hoisted(() => ({
+  history: [] as unknown, isSending: false, isUploading: false, activeSessionId: 's1', setAttachment: vi.fn(),
+  attachment: null as unknown,
+}));
 const media = vi.hoisted(() => ({ mobile: false }));
 const models = vi.hoisted(() => ({ selected: 'm1' }));
 vi.mock('@/hooks/useMediaQuery', () => ({ useMediaQuery: () => media.mobile }));
@@ -56,7 +60,7 @@ vi.mock('@/lib/ThemeContext', () => ({ useTheme: () => ({ density: 'comfortable'
 vi.mock('@/lib/providers/ChatProvider', () => ({
   useChat: () => ({
     history: chat.history, inputValue: '', setInputValue: vi.fn(),
-    attachment: null, setAttachment: vi.fn(), isSending: chat.isSending,
+    attachment: chat.attachment, setAttachment: chat.setAttachment, isSending: chat.isSending, isUploading: chat.isUploading,
     handleSend: vi.fn(), handleStopGeneration: vi.fn(),
     handleDeleteMessage: vi.fn(), handleSwitchMessage: vi.fn(),
     handleRegenerate: vi.fn(), handleEditMessage: vi.fn(),
@@ -87,9 +91,9 @@ vi.mock('@/hooks/useFeedback', () => ({
 vi.mock('../AuthSwitcher', () => ({ AuthSwitcher: () => <div data-testid="auth-switcher" /> }));
 vi.mock('../SkillSelector', () => ({ SkillSelector: () => <div data-testid="skill-selector" /> }));
 vi.mock('../ContextMeter', () => ({ ContextMeter: () => null }));
-vi.mock('../SessionPersistenceNotice', () => ({ SessionPersistenceNotice: () => null }));
-vi.mock('../SessionUpdatedNotice', () => ({ SessionUpdatedNotice: () => null }));
-vi.mock('../IncognitoHookNotice', () => ({ IncognitoHookNotice: () => null }));
+vi.mock('../SessionPersistenceNotice', () => ({ SessionPersistenceNotice: ({ sessionId }: { sessionId: string }) => <i>saving {sessionId}</i> }));
+vi.mock('../SessionUpdatedNotice', () => ({ SessionUpdatedNotice: ({ sessionId }: { sessionId: string }) => <i>updated {sessionId}</i> }));
+vi.mock('../IncognitoHookNotice', () => ({ IncognitoHookNotice: ({ sessionId }: { sessionId: string }) => <i>hooks {sessionId}</i> }));
 vi.mock('../ModelLifecycleNotice', () => ({
   ModelLifecycleNotice: () => <div data-testid="model-lifecycle-slot" />,
 }));
@@ -124,7 +128,9 @@ vi.mock('@/components/ui/select', () => ({
   SelectTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectValue: () => null,
 }));
-vi.mock('@/lib/connections', () => ({ getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn() }));
+vi.mock('@/lib/connections', () => ({
+  getActiveProxyUrl: () => 'http://x', fetchTouka: vi.fn(), subscribeCredentialScope: () => () => {},
+}));
 // ADR-0249：輸入框的插話行為會讀目前串流（未在生成時為 undefined）
 vi.mock('@/lib/providers/StreamRegistryProvider', () => ({ useStreamRegistry: () => ({ getStream: () => undefined }) }));
 vi.mock('@/lib/bridge', () => ({ bridgeApplyArtifact: vi.fn() }));
@@ -134,6 +140,7 @@ vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.f
 import { ChatArea } from '../ChatArea';
 import { ChatFooterContext } from '../ChatFooter';
 import { useSessionList } from '@/lib/providers/SessionListProvider';
+import { fetchTouka } from '@/lib/connections';
 import { toast } from 'sonner';
 
 function renderChatArea(overrides: Partial<Record<string, unknown>> = {}, { isIDE = false } = {}) {
@@ -169,7 +176,7 @@ function linearHistory(userCount: number) {
 }
 
 // 測試順序會打亂（vitest.config 的 shuffle）：每一條都從同一段對話開始
-beforeEach(() => { chat.activeSessionId = 's1'; });
+beforeEach(() => { chat.activeSessionId = 's1'; chat.isSending = false; });
 
 describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
   beforeEach(() => {
@@ -222,6 +229,41 @@ describe('ChatArea 輸入列六控制項（P4/ADR-0161）', () => {
     expect(screen.getByTestId('skill-selector')).toBeDefined();
     expect(screen.getByTitle('chat.chat_area.deep_research_tooltip')).toBeDefined();
     expect(screen.getByTitle('chat.chat_area.mcp_dispatcher_tooltip')).toBeDefined();
+  });
+
+  it('選 PDF 只先拿著、不上傳：送出時才知道要存給誰', () => {
+    renderChatArea();
+    const file = new File(['%PDF-1.4'], '合約.pdf', { type: 'application/pdf' });
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    expect(chat.setAttachment.mock.calls).toEqual([[
+      { type: 'file_ref', url: '', name: '合約.pdf', size: file.size, mime: 'application/pdf', file },
+    ]]);
+    expect(vi.mocked(fetchTouka).mock.calls.map(call => call[1])).not.toContain('/v1/chat/upload');
+  });
+
+  it.each([true, false])('檔案上傳中（%s）：傳送鈕與移除附件停用，不能拿掉已經在送的檔', uploading => {
+    chat.attachment = { type: 'file_ref', url: '', name: '合約.pdf', size: 8 };
+    chat.isUploading = uploading;
+    try {
+      renderChatArea();
+      for (const name of ['chat.chat_area.send', 'chat.chat_area.remove_attachment']) {
+        expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled, name).toBe(uploading);
+      }
+    } finally {
+      chat.attachment = null;
+      chat.isUploading = false;
+    }
+  });
+
+  it('無痕對話選 PDF：當場說不收，不夾上；圖片與小文字檔照收', async () => {
+    renderChatArea({ incognito: true });
+    const pick = (file: File) =>
+      fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [file] } });
+    pick(new File(['%PDF-1.4'], '合約.pdf', { type: 'application/pdf' }));
+    expect(chat.setAttachment).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenLastCalledWith('chat.chat_area.upload_incognito');
+    pick(new File(['hi'], 'a.md', { type: 'text/markdown' }));
+    await vi.waitFor(() => expect(chat.setAttachment).toHaveBeenCalledWith(expect.objectContaining({ type: 'text', text: 'hi' })));
   });
 
   it('回歸鎖：研究鈕 toggle 純記憶體翻轉 deepResearch（不依賴 syncSession）', () => {
@@ -297,7 +339,8 @@ describe('ChatArea 對話左側的訊息導覽列', () => {
   it('捲動範圍改變時標亮目前那則', () => {
     chat.history = linearHistory(3);
     renderChatArea();
-    act(() => virtuoso.props.rangeChanged?.({ startIndex: 3, endIndex: 4 }));
+    const from = virtuoso.props.firstItemIndex!; // Virtuoso 給的索引含這個起點
+    act(() => virtuoso.props.rangeChanged?.({ startIndex: from + 3, endIndex: from + 4 }));
     expect(navButtons().map(b => b.getAttribute('aria-current'))).toEqual([null, null, 'true']);
   });
 
@@ -345,6 +388,15 @@ describe('舊家是唯讀畫面（ADR-0306）', () => {
     chat.isSending = true;
     renderChatArea({ is_old_home: true });
     expect(screen.getByTestId('mention-input')).toBeInTheDocument();
+  });
+});
+
+describe('ChatArea 對話上方的提示', () => {
+  it('換對話就換成新對話的，上一段對話的不留著', () => {
+    chat.history = linearHistory(1);
+    const { rerender } = renderChatArea();
+    for (const id of ['s2', 's3']) { chat.activeSessionId = id; rerender(); }
+    expect(screen.getAllByText(/^(saving|updated|hooks) /).map(notice => notice.textContent)).toEqual(['saving s3', 'updated s3', 'hooks s3']);
   });
 });
 

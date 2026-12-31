@@ -14,7 +14,15 @@
 1. **API URL / Base URL**: 
    - **OpenAI 格式相容性**: 設定為 `http://localhost:8000/v1`。
    - **Anthropic 原生/直連 (推薦)**：由於 GUI 已實施解耦，請確保 `.env.local` 中的 `NEXT_PUBLIC_PROXY_URL` 指向正確的 Proxy 位址。預設為 `http://localhost:8000`。
-2. **API Key**: 隨意填寫即可（例如 `sk-touka`）。
+2. **API Key**: 填 Touka 的登入卡。在 PowerShell 貼上下面三行，它會問你登入 Touka 用的信箱與密碼；跑完登入卡就在剪貼簿裡，直接貼到 API Key 欄位。
+   ```powershell
+   $me = Get-Credential -Message "登入 Touka 用的信箱與密碼"
+   $body = @{ email = $me.UserName; password = $me.GetNetworkCredential().Password } | ConvertTo-Json
+   (Invoke-RestMethod -Method Post -Uri "http://localhost:8000/v1/auth/login" -ContentType "application/json; charset=utf-8" -Body $body).access_token | Set-Clipboard
+   ```
+   - 不用 PowerShell 的話，把 `{"email": "你的信箱", "password": "你的密碼"}` 用 POST 送到 `http://localhost:8000/v1/auth/login`，複製回傳內容裡 `access_token` 後面那對引號中間的一長串（不含引號）。
+   - 登入卡一小時後過期，過期或填錯時清單和聊天都回 401，要重新拿一張。Touka 目前沒有給外部工具用的長期金鑰。
+   - 工具沒有送出金鑰時，模型清單只有一般模型，看不到靈魂與自訂模型，也不能聊天。有些工具把金鑰留空時仍會送出空的金鑰，那樣和填錯一樣是 401。
 
 > **小提示：** 若要使用 Gemini 或 Grok，請記得在 `.env` 檔案中加入對應的 `GEMINI_API_KEY` 與 `GROK_API_KEY`。
 
@@ -75,6 +83,13 @@ Touka 的核心工具集由 **ToukaMemory** 模組提供，包括：
    - **手動配置**：在 `config/mcp_config.json` 中註冊新的伺服器。
 3. **SNS 機器人接入 (SNS Bots)**：
    - **介面設定**：在 ToukaChat 的 **Settings > SNS 機器人** 頁面配置 Discord/Telegram Token。
+   - **一個靈魂一台**：靈魂主動發訊息時只用自己的機器人，沒有就發不出去，會請你去加一台。同一把 Token 只能給一台用，第二台不會啟動。
+   - **誰會回**：訊息裡寫到你的另一個靈魂的名字，或用「@名字」叫群聊白名單裡你的靈魂時，由那個靈魂回答；其他時候都由這台機器人自己的靈魂回答。別人的靈魂叫不到。機器人不回別的機器人，也不回 Discord 的 webhook（自動貼文）與 Telegram 自動轉進討論群的頻道貼文。同一個頻道有好幾台你的機器人、一則訊息同時提到它們時，每台各回各的。
+   - **一次回一則**：同一段對話的訊息照順序一則一則回。Discord 上等超過 5 分鐘就不等了，那時順序可能會亂；Telegram 會一直照順序。同一個人連續丟很多則時，等超過 5 分鐘的那幾則不回，他會看到「內部錯誤，請稍後再試」。
+   - **同時最多回 4 則**：不同的聊天室可以同時回，每台機器人最多 4 則，再多的排隊，前面的回完就輪到。你自己從 Discord、Telegram 傳的也一起排。同一個靈魂在同一個平台有兩台機器人時，合起來 4 則。這只限同時幾則，不限一天的總量，所以機器人的帳號請只給信任的人。
+   - **太長的回覆**：自動分成最多 10 則照順序送。再長就停在那裡，網頁上那一則會寫「沒有完整送到」。
+   - **連不上時**：會自己一直再試，最多隔 5 分鐘一次。Token 錯或沒開權限時不會再試，改好後要存一次設定。
+   - **存設定前**：機器人正忙時先不要存，還在排隊的訊息會不見。Discord 上正在寫的那則多半也送不出去，網頁上那一則會寫「沒有完整送到」；Telegram 上正在寫的會照樣送完。
    - **刪除或重建同名靈魂**：綁著那個靈魂的機器人會被關掉（Token 保留），要用時回到這一頁重新選靈魂、打開（ADR-0326）。
 
 ---

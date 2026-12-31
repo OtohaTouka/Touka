@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.models.identity import AgentIdentity
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import LocalJobResult, LocalNetworkReport
 from src.services import destructive_ops, human_voice
 from src.services import local_execution as execution_module
 from src.services import tool_executor as executor_module
@@ -45,6 +45,7 @@ from src.utils.local_bridge_gate import LOCAL_TURN_KEY, LocalTurn
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG
 from src.utils.owner_message import OwnMessage
 from src.utils.presence import TURN_STREAM_ID
+from src.utils.tool_records import MAX_RESULT_CHARS
 
 from tests.support.hook_wiring import (
     SOUL,
@@ -178,6 +179,211 @@ async def test_auto_asks_the_reviewer_about_the_checked_copy(rig: LocalRig, revi
         "command": PLAIN, "input": "print(1)\n", "folder": FOLDER, "subfolder": "",
     }  # fmt: skip
     assert "相片" not in str(request.arguments)
+
+
+def _internet(rig: LocalRig, *, on: bool, revision: int = 1) -> None:
+    """小幫手回報 ``FOLDER`` 能不能上網（ADR-0383）."""
+    entry = {"path": place_of(FOLDER), "network": on}
+    rig.bridge.accept_network(
+        1,
+        LocalNetworkReport(
+            protocol=5, instance="I" * 22, revision=revision, folders=[entry], workspace=None
+        ),
+    )
+
+
+@pytest.mark.parametrize(("on", "offline"), [(None, False), (True, False), (False, True)])
+async def test_the_reviewer_hears_whether_it_can_go_online(
+    rig: LocalRig, reviewed: Any, on: bool | None, offline: bool
+) -> None:
+    """小幫手沒說的當成可以上網：不能讓審查員以為比較安全."""
+    if on is not None:
+        _internet(rig, on=on)
+    await rig.run(mode="Auto")
+    (request,) = reviewed["requests"]
+    assert request.local.offline is offline
+    assert rig.helper.answers == [True]
+
+
+@pytest.mark.parametrize(("mode", "starts"), [("Auto", False), ("YOLO", True)])
+async def test_a_folder_that_went_back_online_is_reviewed_again(
+    rig: LocalRig, reviewed: Any, mode: str, starts: bool
+) -> None:
+    """審查員看的時候不能上網、要開始時又可以了：那個放行不算."""
+    _internet(rig, on=False)
+    rig.helper.before_confirm = lambda: _internet(rig, on=True, revision=2)
+    text = await rig.run(mode=mode)
+    assert rig.helper.answers == [starts]
+    assert ('"reason": "network_unclear"' in text) is not starts
+    assert ("reviewed again" in text) is not starts
+
+
+@pytest.mark.parametrize(
+    ("mode", "on", "verdict", "told"),
+    [
+        ("Auto", False, "allow", True),
+        ("Auto", True, "allow", False),
+        ("Auto", None, "allow", False),  # 不確定的當成可以上網審的，沒有前提
+        ("Auto", False, "escalate", False),  # 人看著視窗按的
+        ("Manual", False, "allow", False),
+        ("YOLO", False, "allow", False),
+    ],
+)
+async def test_the_helper_is_told_what_the_review_took_for_granted(
+    rig: LocalRig, reviewed: Any, mode: str, on: bool | None, verdict: str, told: bool
+) -> None:
+    """審查員以為不能上網才放行的：蓋進章裡，小幫手自己也要核對（ADR-0384）."""
+    reviewed["verdict"] = verdict
+    if on is not None:
+        _internet(rig, on=on)
+    await rig.run(mode=mode)
+    (job,) = rig.helper.named("run")  # 章蓋的是整份內容，``FakeHelper.run`` 驗過了
+    assert job.args.get("offline") == ("yes" if told else None)
+    assert rig.helper.answers == [True]
+
+
+@pytest.mark.parametrize("asked", [True, False])
+async def test_the_helper_says_the_folder_is_online_again(
+    rig: LocalRig, reviewed: Any, asked: bool
+) -> None:
+    """Touka 還沒聽說、小幫手自己已經打開了上網：靈魂知道要再送一次重審，不算人說了「不」."""
+    _internet(rig, on=False)
+
+    async def refuse(job: LocalJob) -> LocalJobResult:
+        if asked:
+            assert await rig.helper.ask(job)
+        return LocalJobResult(status="refused", code="run_network_open")
+
+    rig.helper.on["run"] = refuse
+    text = await rig.run(mode="Auto")
+    assert '"reason": "network_unclear"' in text
+    assert "reviewed again" in text
+    known = execution_module.get_local_runs()._runs.values()
+    assert [run.finished for run in known] == [True] * asked, "沒有開始的不能留在還在跑的裡面"
+    del rig.helper.on["run"]
+    await rig.run(mode="Auto")
+    assert rig.sent[-1] == ("auto_review", "")
+
+
+_COULD = "Run run-1 (internet on) "
+_COULD_NOT = "Run run-1 (internet off) "
+
+
+async def _with_the_setting(rig: LocalRig) -> None:
+    """換成 0.19.0：有「能不能上網」的設定，沒回報就是不知道."""
+    rig.helper.version = "0.19.0"
+    while rig.bridge.helper_version != "0.19.0":
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize(("on", "said"), [(True, _COULD), (False, _COULD_NOT), (None, None)])
+async def test_the_result_says_whether_it_could_go_online(
+    rig: LocalRig, on: bool | None, said: str | None
+) -> None:
+    """名單不進歷史：寫在結果裡，之後改了設定才對得出前後（第 369 項）；不確定的不說."""
+    await _with_the_setting(rig)
+    if on is not None:
+        _internet(rig, on=on)
+    text = await rig.run(mode="Manual")
+    kept = text[: MAX_RESULT_CHARS - 1]  # 之後幾輪的歷史只留結果的開頭
+    assert [one for one in (_COULD, _COULD_NOT) if one in kept] == ([said] if said else [])
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize(
+    ("ended", "told"),
+    [({"code": 0xC000013A}, f"code {0xC000013A}."), ({"why": "stopped"}, "the user stopped it")],
+)
+async def test_later_turns_still_see_it_and_how_it_ended(
+    rig: LocalRig, on: bool, ended: dict[str, Any], told: str
+) -> None:
+    """之後幾輪的歷史只留結果的前 80 字；真的執行編號有 22 個字."""
+    _internet(rig, on=on)
+    number = "A" * 22
+
+    async def run(job: LocalJob) -> LocalJobResult:
+        done = await rig.helper.run(job)
+        return LocalJobResult(status="ok", data={**(done.data or {}), "run": number})
+
+    rig.helper.on["run"] = run
+    for name, value in ended.items():
+        setattr(rig.helper.program, name, value)
+    kept = (await rig.run(mode="Manual"))[: MAX_RESULT_CHARS - 1]
+    assert f"Run {number} (internet {'on' if on else 'off'}) " in kept
+    assert told in kept
+
+
+async def test_a_helper_without_the_setting_can_always_go_online(rig: LocalRig) -> None:
+    """0.19.0 以前的小幫手沒有這個設定，也不回報：裡面的程式一律可以上網."""
+    assert rig.bridge.helper_version == "0.18.0"
+    assert _COULD in await rig.run(mode="Manual")
+
+
+async def test_it_is_what_it_was_when_it_started_not_when_it_was_sent(rig: LocalRig) -> None:
+    """等人按的時候打開了上網：說的是開始那一刻."""
+    _internet(rig, on=False)
+    rig.helper.before_confirm = lambda: _internet(rig, on=True, revision=2)
+    text = await rig.run(mode="Manual")
+    assert _COULD in text
+    assert _COULD_NOT not in text
+
+
+async def test_a_later_look_says_what_it_was_when_it_started(rig: LocalRig) -> None:
+    """跑完之後人才打開上網：那一次的結果照舊說不能."""
+    _internet(rig, on=False)
+    assert _COULD_NOT in await rig.run(mode="Manual")
+    _internet(rig, on=True, revision=2)
+    text = await rig.call({"action": "result", "run": "run-1"})
+    assert _COULD_NOT in text
+    assert _COULD not in text
+
+
+@pytest.mark.parametrize("known", [True, False])
+async def test_a_setting_that_changes_while_it_starts_is_not_claimed(
+    rig: LocalRig, known: bool
+) -> None:
+    """小幫手已經改了、回報晚一點才到：兩次看到的不一樣，就不說是哪一種；開始時不知道的也不補."""
+    await _with_the_setting(rig)
+    if known:
+        _internet(rig, on=False)
+
+    def late(job: LocalJob) -> LocalJobResult:
+        _internet(rig, on=True, revision=2)
+        return rig.helper.output_of(rig.helper.program, job.args["start"])
+
+    rig.helper.on["run_output"] = late
+    text = await rig.run(mode="Manual")
+    later = await rig.call({"action": "result", "run": "run-1"})
+    assert "ended with exit code 0" in text
+    assert not any(one in text + later for one in (_COULD, _COULD_NOT))
+
+
+@pytest.mark.parametrize("failed", ["output", "folder"])
+async def test_nothing_is_claimed_when_the_first_look_did_not_work(
+    rig: LocalRig, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    """第一次看沒看成、或剛好查不到資料夾還能不能用：之後再看，也不把沒核對過的當真."""
+    _internet(rig, on=False)
+    real, usual = TOOL_MODULE._kept_back, rig.helper.output_of
+
+    async def busy(_run: Any) -> str:
+        return "could not check just now"
+
+    def first(job: LocalJob) -> LocalJobResult:
+        if failed == "output":
+            return LocalJobResult(status="error", code="run_output_unreadable")
+        _internet(rig, on=True, revision=2)
+        return usual(rig.helper.program, job.args["start"])
+
+    rig.helper.on["run_output"] = first
+    if failed == "folder":
+        monkeypatch.setattr(TOOL_MODULE, "_kept_back", busy)
+    text = await rig.run(mode="Manual")
+    monkeypatch.setattr(TOOL_MODULE, "_kept_back", real)
+    del rig.helper.on["run_output"]
+    later = await rig.call({"action": "result", "run": "run-1"})
+    assert "ended with exit code 0" in later
+    assert not any(one in text + later for one in (_COULD, _COULD_NOT))
 
 
 async def test_when_the_reviewer_is_not_sure_the_window_asks(rig: LocalRig, reviewed: Any) -> None:

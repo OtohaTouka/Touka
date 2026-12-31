@@ -270,7 +270,9 @@ async def _sns(
         return _reply("回覆")
 
     event = SNSIncomingEvent(platform="telegram", sender_id="u1", channel_id="ch1", content=content)
+    names = {"Alice": "Alice", "Bob": "Bob"}  # 不靠別的測試也會改的沙盒檔
     with (
+        patch("src.services.sns_gateway.load_whitelist", return_value=names),
         patch("src.services.sns_gateway.detect_target_agent", return_value=None),
         patch("src.services.sns_gateway.identity_service", identities),
         patch("src.services.sns_gateway.session_service", sessions),

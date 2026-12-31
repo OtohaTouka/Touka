@@ -432,7 +432,9 @@ async def test_sns_group_sends_the_fixed_text_out_and_only_a_mark_to_the_next_me
     identity_service, sessions = _make_mocks()
     next_member = _install_group(monkeypatch)
     _pipeline_fills_the_context(monkeypatch)
+    names = {"Alice": "Alice", "Bob": "Bob"}
     with (
+        patch("src.services.sns_gateway.load_whitelist", return_value=names),
         patch("src.services.sns_gateway.detect_target_agent", return_value=None),
         patch("src.services.sns_gateway.identity_service", identity_service),
         patch("src.services.sns_gateway.session_service", sessions),

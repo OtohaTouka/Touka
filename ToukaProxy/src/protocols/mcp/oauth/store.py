@@ -78,6 +78,15 @@ class OAuthSqliteStore:
         self._initial_rotation_phase = phase
         self._initial_key_epoch = initial_key_epoch
 
+    @property
+    def key_ids(self) -> list[str]:
+        """Return the names of the keys in hand, the writing one first。"""
+        return [key.kid for key in (self._keyring.current, *self._keyring.retiring)]
+
+    def contradicts(self, keyring: OAuthKeyRing) -> bool:
+        """Return whether a key in hand has other content in this ring。"""
+        return self._keyring.contradicts(keyring)
+
     def replace_keyring(self, keyring: OAuthKeyRing) -> None:
         """Atomically replace the process-local read/write key ring."""
         self._keyring = keyring
@@ -1111,9 +1120,9 @@ class OAuthSqliteStore:
         async with self._connection() as db:
             await db.execute("BEGIN IMMEDIATE")
             cursor = await db.execute(
-                "UPDATE oauth_grants SET status = CASE WHEN access_expires_at > ? "
-                "THEN ? ELSE ? END, lease_owner = NULL, lease_fence = NULL, "
-                "lease_expires_at = NULL, updated_at = ? WHERE grant_id = ? "
+                "UPDATE oauth_grants SET status = CASE WHEN has_refresh = 1 "
+                "OR access_expires_at > ? THEN ? ELSE ? END, lease_owner = NULL, "
+                "lease_fence = NULL, lease_expires_at = NULL, updated_at = ? WHERE grant_id = ? "
                 "AND grant_version = ? AND status = ? AND lease_owner = ? "
                 "AND lease_fence = ? AND lease_expires_at > ?",
                 (
@@ -1830,6 +1839,7 @@ class OAuthSqliteStore:
         now: float,
         state_ttl_seconds: float,
         worker_liveness_seconds: float,
+        current_kid: str | None = None,
     ) -> OAuthKeyRotationRecord:
         """CAS stable to prepare and snapshot workers with a current lease."""
         if worker_liveness_seconds <= 0:
@@ -1845,7 +1855,7 @@ class OAuthSqliteStore:
                 row is None
                 or row["phase"] != OAuthKeyRotationPhase.STABLE.value
                 or row["retiring_kid"] is not None
-                or row["current_kid"] != self._keyring.current.kid
+                or row["current_kid"] != (current_kid or self._keyring.current.kid)
                 or new_kid == row["current_kid"]
             ):
                 await db.rollback()
@@ -1974,15 +1984,16 @@ class OAuthSqliteStore:
                 )
             await db.commit()
 
-    async def key_rotation_workers_converged(self, *, epoch: int) -> bool:
-        """Require every worker captured or joining during rotation to load the epoch."""
+    async def key_rotation_workers_converged(self, *, epoch: int, alive_since: float) -> bool:
+        """Require every worker that still reports to have loaded the epoch."""
         async with (
             self._connection() as db,
             db.execute(
                 "SELECT COUNT(*) AS total, "
                 "SUM(CASE WHEN loaded = 1 THEN 1 ELSE 0 END) AS loaded "
-                "FROM oauth_rotation_workers WHERE epoch = ?",
-                (epoch,),
+                "FROM oauth_rotation_workers JOIN oauth_worker_epochs USING (worker_id) "
+                "WHERE epoch = ? AND heartbeat_at >= ?",
+                (epoch, alive_since),
             ) as cursor,
         ):
             row = await cursor.fetchone()

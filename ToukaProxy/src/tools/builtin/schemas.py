@@ -317,7 +317,7 @@ SEND_MESSAGE_SCHEMA = {
     "function": {
         "name": "send_message",
         "description": (
-            "SNS 主動通知：發送訊息至 Discord 或 Telegram 頻道，適用於心跳報告或"
+            "SNS 主動通知：用妳自己的機器人發送訊息至 Discord 或 Telegram 頻道，適用於心跳報告或"
             "主動通知使用者。何時不要用：在對話中回覆使用者不需此工具（直接回覆即可）。"
         ),
         "parameters": {
@@ -483,8 +483,12 @@ LOCAL_TERMINAL_SCHEMA = {
         "name": "local_terminal",
         "description": (
             "在使用者自己的 Windows 電腦上跑程式：run 跑一行指令、result 看輸出、stop 停掉。"
-            "只在使用者開放成可以跑程式、而且給你用的資料夾裡，碰不到資料夾外的檔案，可以上網；"
-            "local_files 看不到這種資料夾，裡面的檔案要用程式看、寫。"
+            "只在使用者開放成可以跑程式、而且給你用的資料夾裡，碰不到資料夾外的檔案；"
+            "能不能上網每個資料夾不同，看訊息附的名單（這一輪開始時的；"
+            "這一輪跑出來的結果寫得不一樣，以結果為準）。不能的裝不了套件，要裝就請"
+            "使用者在 Touka 設定的「本機小幫手」、那一列的「放寬設定」打開；"
+            "local_files 的 list（不帶 path）列得出來的，可以用它看裡面的檔案（只能 list、read）；"
+            "列不出來的用程式看。要改都用程式。"
             "核准只在使用者電腦上的小幫手視窗，最多等 9 分鐘；沒人按、拒絕都不會跑。"
             "少讓人按：用資料夾裡的一個 .exe 加普通參數，程式碼放 input，例如 command 是 "
             ".\\.venv\\Scripts\\python.exe - 、input 是 Python 程式碼；&&、for、重新導向、批次檔、"

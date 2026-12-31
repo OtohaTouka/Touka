@@ -2,13 +2,16 @@
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, Final
 
 from memory_server.models.conversation_search import ConversationSearchError
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.models.identity import AgentIdentity
 
+# 列的 ``session_scope_version``；0 是舊列、還原的、換過靈魂的，只有主人自己能把它打開
+MADE_HERE: Final = 1  # 受管建立的，來源可信；0 永遠升不到這裡（ADR-0276）
+OPENED: Final = 2  # 主人打開的：只多了查得到、想得起來，來源照舊不可信（ADR-0277）
 HEARTBEAT_CHANNEL_PREFIX = "touka.hb.v1."
 _SNS_CHANNEL_PREFIX = "touka.sns.v1."
 
@@ -22,12 +25,16 @@ def require_conversation_actor(identity: AgentIdentity, passport: dict[str, Any]
 
 
 def is_searchable_session(row: dict[str, Any]) -> bool:
-    """舊列不補認證；退休頻道即使有標記也不可見。"""
-    return (
-        type(row["session_scope_version"]) is int
-        and row["session_scope_version"] == 1
-        and not is_retired_session(row["id"])
+    """受管建立的，或主人打開的；退休頻道即使有標記也不可見。"""
+    version = row["session_scope_version"]
+    return type(version) is int and version in (MADE_HERE, OPENED) and (
+        not is_retired_session(row["id"])
     )
+
+
+def made_here(row: dict[str, Any]) -> bool:
+    """來源可不可信。存檔版本、「中途換過靈魂嗎」都看這個：主人打開舊對話不算改過."""
+    return row["session_scope_version"] == MADE_HERE
 
 
 def is_retired_session(session_id: str) -> bool:

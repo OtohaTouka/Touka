@@ -118,7 +118,7 @@ export interface paths {
         };
         /**
          * List All Models
-         * @description 列出所有可用的 AI 模型。
+         * @description 列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。
          */
         get: operations["list_all_models_v1_models_get"];
         put?: never;
@@ -178,7 +178,7 @@ export interface paths {
         };
         /**
          * List All Models
-         * @description 列出所有可用的 AI 模型。
+         * @description 列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。
          */
         get: operations["list_all_models_models_get"];
         put?: never;
@@ -200,11 +200,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -226,11 +226,11 @@ export interface paths {
         put?: never;
         /**
          * Upload Chat File
-         * @description 上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
+         * @description 上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。
          *
-         *     身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者
-         *     agent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與
-         *     Owner／Debugger，其餘一律拒絕（避免無主寫檔）。
+         *     身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定
+         *     （``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、
+         *     admin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。
          *     ``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。
          *     Bearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。
          */
@@ -3996,7 +3996,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。
          */
         post: operations["register_v1_auth_register_post"];
         delete?: never;
@@ -4247,7 +4247,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description 註冊新使用者。
+         * @description 註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。
          */
         post: operations["register_auth_register_post"];
         delete?: never;
@@ -4541,6 +4541,26 @@ export interface paths {
         patch: operations["update_user_v1_admin_users__user_id__patch"];
         trace?: never;
     };
+    "/v1/admin/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Registration
+         * @description 開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。
+         */
+        put: operations["set_registration_v1_admin_registration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/agents/{target}/reset": {
         parameters: {
             query?: never;
@@ -4640,6 +4660,26 @@ export interface paths {
          * @description Update a user (Admin only); ADR-0352 帳號之間的規則同 ``create_user``。
          */
         patch: operations["update_user_admin_users__user_id__patch"];
+        trace?: never;
+    };
+    "/admin/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Registration
+         * @description 開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。
+         */
+        put: operations["set_registration_admin_registration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/admin/agents/{target}/reset": {
@@ -5666,28 +5706,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/ui/sessions/legacy/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Export Legacy
-         * @description 把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-         *
-         *     ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-         */
-        post: operations["export_legacy_v1_ui_sessions_legacy_export_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/ui/projects/list": {
         parameters: {
             query?: never;
@@ -6126,28 +6144,6 @@ export interface paths {
         get: operations["get_session_activity_ui_activity_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/ui/sessions/legacy/export": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Export Legacy
-         * @description 把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-         *
-         *     ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-         */
-        post: operations["export_legacy_ui_sessions_legacy_export_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7191,6 +7187,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/sessions/{session_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Split Session
+         * @description 切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.
+         */
+        post: operations["split_session_v1_ui_sessions__session_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Split Session
+         * @description 切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.
+         */
+        post: operations["split_session_ui_sessions__session_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/waiting": {
         parameters: {
             query?: never;
@@ -7234,6 +7270,170 @@ export interface paths {
          * @description 清掉看過的（編號到 ``through_id`` 為止）；之後才進來的留著，沒有可清的也回成功.
          */
         delete: operations["clear_waiting_items_ui_sessions__session_id__waiting_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/closed-talks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Closed Talks
+         * @description 他和他的靈魂聊過、靈魂想不起來的對話.
+         */
+        get: operations["list_closed_talks_v1_ui_closed_talks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/closed-talks/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Closed Talks
+         * @description 讓靈魂查得到、想得起來這幾段；不能打開的跳過.
+         */
+        post: operations["open_closed_talks_v1_ui_closed_talks_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/closed-talks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Closed Talks
+         * @description 他和他的靈魂聊過、靈魂想不起來的對話.
+         */
+        get: operations["list_closed_talks_ui_closed_talks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/closed-talks/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Closed Talks
+         * @description 讓靈魂查得到、想得起來這幾段；不能打開的跳過.
+         */
+        post: operations["open_closed_talks_ui_closed_talks_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Looked At Photo
+         * @description 這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.
+         */
+        get: operations["get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/sessions/{session_id}/earlier-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Earlier Messages
+         * @description 剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.
+         *
+         *     讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。
+         */
+        get: operations["list_earlier_messages_ui_sessions__session_id__earlier_messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7725,6 +7925,8 @@ export interface paths {
         /**
          * List Folders
          * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+         *
+         *     送出去的工作區設定做到哪裡也在這裡（ADR-0384）。
          */
         get: operations["list_folders_v1_local_bridge_folders_get"];
         put?: never;
@@ -7786,7 +7988,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -7811,6 +8013,28 @@ export interface paths {
          * @description 配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。
          */
         post: operations["request_open_v1_local_bridge_open_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Workspace
+         * @description 配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。
+         *
+         *     送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
+         */
+        post: operations["request_workspace_v1_local_bridge_workspaces_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7915,6 +8139,26 @@ export interface paths {
          * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_folders_v1_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/local-bridge/network-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Network
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_network_v1_local_bridge_network_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8078,6 +8322,8 @@ export interface paths {
         /**
          * List Folders
          * @description 配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。
+         *
+         *     送出去的工作區設定做到哪裡也在這裡（ADR-0384）。
          */
         get: operations["list_folders_local_bridge_folders_get"];
         put?: never;
@@ -8139,7 +8385,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke Folder
-         * @description 配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。
          */
@@ -8164,6 +8410,28 @@ export interface paths {
          * @description 配對的人本人請小幫手開放資料夾（ADR-0320）。小幫手一律跳視窗，人決定或時間到才有結果。
          */
         post: operations["request_open_local_bridge_open_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Workspace
+         * @description 配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。
+         *
+         *     送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。
+         */
+        post: operations["request_workspace_local_bridge_workspaces_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8268,6 +8536,26 @@ export interface paths {
          * @description 小幫手回報開放名單（ADR-0330）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
          */
         post: operations["report_folders_local_bridge_folder_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/local-bridge/network-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Network
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。
+         */
+        post: operations["report_network_local_bridge_network_report_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10769,6 +11057,19 @@ export interface components {
             current_password: string;
         };
         /**
+         * ClosedTalksResponse
+         * @description 名稱、日期、幾則由畫面從自己的對話清單拿.
+         */
+        ClosedTalksResponse: {
+            /** Session Ids */
+            session_ids: string[];
+            /**
+             * Left Out
+             * @description 不能打開的有幾段：不知道是誰聊的，或存檔讀不了
+             */
+            left_out: number;
+        };
+        /**
          * CommandHook
          * @description 執行一個程式：``command`` 是絕對路徑，``args`` 原樣交給作業系統，事件內容從標準輸入給。
          */
@@ -11113,6 +11414,37 @@ export interface components {
              * @default
              */
             result_summary: string;
+        };
+        /**
+         * EarlierMessage
+         * @description 一則剪掉的訊息；只給人看，不會再送給模型.
+         */
+        EarlierMessage: {
+            /**
+             * Node
+             * @description 和對話裡的節點同樣的欄位，沒有 parentId 與 childrenIds：照清單的先後接
+             */
+            node: {
+                [key: string]: unknown;
+            };
+            /**
+             * Whole
+             * @description 整則都在；false 是以前存的，可能只留下文字（圖片、步驟當時沒存）
+             */
+            whole: boolean;
+        };
+        /**
+         * EarlierMessagesResponse
+         * @description 一頁剪掉的訊息，由舊到新.
+         */
+        EarlierMessagesResponse: {
+            /** Messages */
+            messages: components["schemas"]["EarlierMessage"][];
+            /**
+             * More
+             * @description 這一頁之前還有沒有；拿第一則的編號當 before 再問
+             */
+            more: boolean;
         };
         /**
          * EffortLevels
@@ -11481,6 +11813,8 @@ export interface components {
         /**
          * HealthResponse
          * @description 基礎存活狀態、權限設定熱重載健康度與通用提示。
+         *
+         *     ``registration_open``：登入頁要不要給「註冊」（ADR-0381）；直接打註冊端點也看得出來。
          */
         HealthResponse: {
             /**
@@ -11496,6 +11830,8 @@ export interface components {
             permission_config_degraded_reason: string;
             /** System Notices */
             system_notices: components["schemas"]["SystemNotice"][];
+            /** Registration Open */
+            registration_open: boolean;
         };
         /**
          * HeartbeatAwakenRequest
@@ -12193,19 +12529,6 @@ export interface components {
             avatar_of: string[];
         };
         /**
-         * LegacyExportRequest
-         * @description 舊式對話匯出請求模型。
-         */
-        LegacyExportRequest: {
-            agent_id: components["schemas"]["AgentIdentity"];
-            /** Filename */
-            filename: string;
-            /** Json Content */
-            json_content: {
-                [key: string]: unknown;
-            }[];
-        };
-        /**
          * LocalDecision
          * @description 照模式做的決定和 Touka 蓋的章（ADR-0317），或開放請求的章（ADR-0320）。
          *
@@ -12286,6 +12609,9 @@ export interface components {
              * @default false
              */
             projects_unread: boolean;
+            workspace?: components["schemas"]["LocalWorkspaceProgress"] | null;
+            /** Sets Workspaces */
+            sets_workspaces?: boolean | null;
         };
         /**
          * LocalFolderProject
@@ -12375,6 +12701,8 @@ export interface components {
              * @default false
              */
             executable: boolean;
+            /** Network */
+            network?: boolean | null;
             /** Id */
             id: string;
             /** Souls */
@@ -12443,7 +12771,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "run" | "run_output" | "run_stop" | "run_presence";
+            action: "list" | "read" | "create_folder" | "create_file" | "propose" | "preview" | "request_open" | "revoke" | "request_workspace" | "run" | "run_output" | "run_stop" | "run_presence";
             /** Args */
             args: {
                 [key: string]: unknown;
@@ -12566,6 +12894,31 @@ export interface components {
             blocked?: string[];
         };
         /**
+         * LocalNetworkEntry
+         * @description 一個可以跑程式的資料夾能不能上網；``path`` 和開放名單的那一筆相同。
+         */
+        LocalNetworkEntry: {
+            /** Path */
+            path: string;
+            /** Network */
+            network: boolean;
+        };
+        /**
+         * LocalNetworkReport
+         * @description 小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。
+         */
+        LocalNetworkReport: {
+            /** Protocol */
+            protocol: number;
+            /** Instance */
+            instance: string;
+            /** Revision */
+            revision: number;
+            /** Folders */
+            folders: components["schemas"]["LocalNetworkEntry"][];
+            workspace: components["schemas"]["LocalWorkspaceSeen"] | null;
+        };
+        /**
          * LocalOpenRequest
          * @description 設定頁請小幫手開放的資料夾路徑（ADR-0320）。路徑規則都由小幫手判斷，這裡只擋控制字元與長度。
          */
@@ -12641,7 +12994,7 @@ export interface components {
         };
         /**
          * LocalRevokeRequest
-         * @description 設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+         * @description 設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。
          *
          *     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
          */
@@ -12654,14 +13007,15 @@ export interface components {
              * Change
              * @enum {string}
              */
-            change: "remove" | "read_only";
+            change: "remove" | "read_only" | "no_network";
         };
         /**
          * LocalRevokeResult
          * @description 縮小名單的結果。
          *
-         *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-         *     前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+         *     ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``、關掉上網的帶 ``network``；
+         *     ``error`` 只有代碼，前端照代碼說有沒有改。
+         *     ``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
          *     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
          */
         LocalRevokeResult: {
@@ -12678,6 +13032,8 @@ export interface components {
             removed?: boolean | null;
             /** Writable */
             writable?: boolean | null;
+            /** Network */
+            network?: boolean | null;
             /**
              * Souls Kept
              * @default false
@@ -12925,6 +13281,65 @@ export interface components {
             shared: boolean;
             /** Missing Tools */
             missing_tools?: string[];
+        };
+        /**
+         * LocalWorkspaceProgress
+         * @description 送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.
+         *
+         *     ``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑.
+         */
+        LocalWorkspaceProgress: {
+            /** Ticket */
+            ticket: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "asking" | "checking" | "done" | "not_done" | "unsure";
+            /** Code */
+            code?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Adding */
+            adding: boolean;
+            /** Souls Saved */
+            souls_saved?: boolean | null;
+        };
+        /**
+         * LocalWorkspaceSeen
+         * @description 小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。
+         */
+        LocalWorkspaceSeen: {
+            /** Job */
+            job: string;
+            /** Working */
+            working: boolean;
+        };
+        /**
+         * LocalWorkspaceWish
+         * @description 設定頁新增（``adding``）或放寬一個工作區；五格設定的規則和 ``LocalWorkspaceRequest`` 一樣.
+         *
+         *     ``souls``：做好之後給哪些靈魂用；``project``：從哪個專案的表單送的，只給人看。放寬不改靈魂.
+         */
+        LocalWorkspaceWish: {
+            /** Path */
+            path: string;
+            /** Writable */
+            writable: boolean;
+            /** Executable */
+            executable: boolean;
+            /** Network */
+            network: boolean;
+            /** Python */
+            python: boolean;
+            /** Adding */
+            adding: boolean;
+            /** Souls */
+            souls: string[];
+            /** Project */
+            project?: string | null;
         };
         /**
          * LoginRequest
@@ -13937,6 +14352,26 @@ export interface components {
             leftovers_removed: number;
         };
         /**
+         * MessagePatch
+         * @description 一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動.
+         */
+        MessagePatch: {
+            /** Put */
+            put?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /** Links */
+            links?: {
+                [key: string]: components["schemas"]["NodeLinks"];
+            };
+            /** Removed */
+            removed?: string[];
+            /** Currentid */
+            currentId: string | null;
+        };
+        /**
          * ModelHealthRequest
          * @description 用於驗證模型可用性的請求
          */
@@ -14118,6 +14553,16 @@ export interface components {
             code: string;
             /** Reason */
             reason?: string | null;
+        };
+        /**
+         * NodeLinks
+         * @description 一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）.
+         */
+        NodeLinks: {
+            /** Parentid */
+            parentId: string | null;
+            /** Childrenids */
+            childrenIds: string[];
         };
         /**
          * OAuthKeyRotationPhase
@@ -14314,6 +14759,22 @@ export interface components {
             tool_call_id?: string | null;
         };
         /**
+         * OpenTalksRequest
+         * @description 他挑的.
+         */
+        OpenTalksRequest: {
+            /** Session Ids */
+            session_ids: string[];
+        };
+        /**
+         * OpenTalksResponse
+         * @description 真的打開了幾段；中間換了靈魂、被刪掉的不算.
+         */
+        OpenTalksResponse: {
+            /** Opened */
+            opened: number;
+        };
+        /**
          * PendingTokenRequest
          * @description 只帶一次性登記憑證（通行密鑰恢復登記失敗後重拿選項）。
          */
@@ -14379,6 +14840,8 @@ export interface components {
          *
          *     ``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫
          *     送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。
+         *     ``stored_history``：本文只有這一則，歷史由伺服器從 ``revision`` 那份存檔組（ADR-0386）；舊版
+         *     伺服器不認得這一欄，會拒絕整個請求，不會把一則當成整段歷史。
          */
         PersistedStreamAdmission: {
             /**
@@ -14399,6 +14862,8 @@ export interface components {
             typed: boolean;
             /** Edited From */
             edited_from?: string | null;
+            /** Stored History */
+            stored_history?: boolean | null;
         };
         /**
          * PresenceTouchResponse
@@ -14595,6 +15060,14 @@ export interface components {
         RecoveryCodesResult: {
             /** Recovery Codes */
             recovery_codes: string[];
+        };
+        /**
+         * RegistrationSetting
+         * @description 能不能自己註冊（ADR-0381）：管理員的端點和 ``config/registration.json`` 共用.
+         */
+        RegistrationSetting: {
+            /** Open */
+            open: boolean;
         };
         /**
          * RelaxationsConfig
@@ -15103,9 +15576,10 @@ export interface components {
             /** Title */
             title: string;
             /** Messages */
-            messages: {
+            messages?: {
                 [key: string]: unknown;
-            };
+            } | null;
+            message_patch?: components["schemas"]["MessagePatch"] | null;
             /** Updatedat */
             updatedAt: number;
             /** Is Home */
@@ -15462,6 +15936,11 @@ export interface components {
              * @default 4000
              */
             prelude_max_tokens: number;
+            /**
+             * Recall Enabled
+             * @description 自動想起以前的對話；沒選過是 null，照這一版的預設
+             */
+            recall_enabled?: boolean | null;
         };
         /**
          * SoulConfig
@@ -15534,6 +16013,37 @@ export interface components {
             persona?: string | null;
             /** Admin Password */
             admin_password?: string | null;
+        };
+        /**
+         * SplitSessionRequest
+         * @description 按「切分」：只說還沒送出去的有多大；不收版本也不收靈魂，兩樣都由伺服器自己讀.
+         */
+        SplitSessionRequest: {
+            /**
+             * Pending Bytes
+             * @default 0
+             */
+            pending_bytes: number;
+        };
+        /**
+         * SplitSessionResponse
+         * @description 切分的結果；不需要切、放不下時對話完全沒動.
+         */
+        SplitSessionResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "split" | "not_needed" | "too_large";
+            /** Moved Rounds */
+            moved_rounds: number;
+            /** Kept Rounds */
+            kept_rounds: number;
+            /**
+             * To Soul
+             * @default false
+             */
+            to_soul: boolean;
         };
         /**
          * StepUpMethod
@@ -15794,6 +16304,8 @@ export interface components {
             permission_config_degraded_reason: string;
             /** System Notices */
             system_notices: components["schemas"]["SystemNotice"][];
+            /** Registration Open */
+            registration_open: boolean;
             /** Cpu Usage */
             cpu_usage: number;
             /** Memory Usage */
@@ -23827,6 +24339,39 @@ export interface operations {
             };
         };
     };
+    set_registration_v1_admin_registration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationSetting"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     reset_agent_v1_admin_agents__target__reset_post: {
         parameters: {
             query?: never;
@@ -24021,6 +24566,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_registration_admin_registration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistrationSetting"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistrationSetting"];
                 };
             };
             /** @description Validation Error */
@@ -25631,41 +26209,6 @@ export interface operations {
             };
         };
     };
-    export_legacy_v1_ui_sessions_legacy_export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LegacyExportRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_projects_v1_ui_projects_list_get: {
         parameters: {
             query?: never;
@@ -26366,41 +26909,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionActivityResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_legacy_ui_sessions_legacy_export_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LegacyExportRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
             /** @description Validation Error */
@@ -28271,6 +28779,76 @@ export interface operations {
             };
         };
     };
+    split_session_v1_ui_sessions__session_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_session_ui_sessions__session_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitSessionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_waiting_items_v1_ui_sessions__session_id__waiting_get: {
         parameters: {
             query?: never;
@@ -28390,6 +28968,240 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_closed_talks_v1_ui_closed_talks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosedTalksResponse"];
+                };
+            };
+        };
+    };
+    open_closed_talks_v1_ui_closed_talks_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenTalksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenTalksResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_closed_talks_ui_closed_talks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClosedTalksResponse"];
+                };
+            };
+        };
+    };
+    open_closed_talks_ui_closed_talks_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenTalksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenTalksResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_earlier_messages_ui_sessions__session_id__earlier_messages_get: {
+        parameters: {
+            query?: {
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarlierMessagesResponse"];
                 };
             };
             /** @description Validation Error */
@@ -29393,6 +30205,39 @@ export interface operations {
             };
         };
     };
+    request_workspace_v1_local_bridge_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalWorkspaceWish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalWorkspaceProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     hello_v1_local_bridge_hello_post: {
         parameters: {
             query?: never;
@@ -29526,6 +30371,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LocalFolderReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_network_v1_local_bridge_network_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalNetworkReport"];
             };
         };
         responses: {
@@ -29925,6 +30805,39 @@ export interface operations {
             };
         };
     };
+    request_workspace_local_bridge_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalWorkspaceWish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalWorkspaceProgress"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     hello_local_bridge_hello_post: {
         parameters: {
             query?: never;
@@ -30058,6 +30971,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LocalFolderReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalJobAck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_network_local_bridge_network_report_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-touka-local-token"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocalNetworkReport"];
             };
         };
         responses: {

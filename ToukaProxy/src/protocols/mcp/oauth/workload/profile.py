@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from filelock import AsyncFileLock  # noqa: FILELOCK_ASYNC_SSOT
+from src.protocols.mcp.oauth.profile import next_generation
 from src.protocols.mcp.oauth.workload.models import WorkloadProfilePolicy
 from src.services.resource_manager import resource_manager
 
@@ -62,12 +63,7 @@ class WorkloadProfileRepository:
         async with self._lock:
             document = await self.load()
             existing = document.profiles.get(profile.profile_id)
-            if (
-                existing is None
-                and profile.generation != 1
-                or existing is not None
-                and profile.generation != existing.generation + 1
-            ):
+            if profile.generation != next_generation(existing and existing.generation):
                 raise WorkloadProfileConflictError()
             profiles = dict(document.profiles)
             profiles[profile.profile_id] = profile

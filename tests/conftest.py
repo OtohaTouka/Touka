@@ -173,6 +173,12 @@ isolation_support = importlib.import_module("tests.support.isolation")
 permission_repair = importlib.import_module("src.utils.permission_repair")
 # 「讀到過帳號的使用者檔」（ADR-0380 決定 12）：autouse fixture 每個測試前清掉。
 auth_service_module = importlib.import_module("src.services.auth_service")
+# 每段對話一把鎖：autouse fixture 每個測試前清掉。
+async_db_module = importlib.import_module("src.utils.async_db")
+# 舊對話庫照靈魂名記住位置：autouse fixture 每個測試前清掉。
+memory_tools_module = importlib.import_module("memory_server.tools")
+# 自動想起的預設（ADR-0385）：autouse fixture 每個測試都當成關著。
+sliding_window_config = importlib.import_module("src.services.sliding_window_config")
 # 區內路徑與換 data 根（ADR-0293）：``zone_data_root``、``zone_drive`` 用。
 zone_paths = importlib.import_module("memory_server.utils.zone_paths")
 zone_roots = importlib.import_module("tests.support.zone_roots")
@@ -509,6 +515,17 @@ def _no_background_home_maintenance(request):
 
 
 @pytest.fixture(autouse=True)
+def _recall_is_off():
+    """自動想起在測試裡當成關著：開著時每一輪都會在背景建索引，那條連線沒關，pytest 就結束不了.
+
+    要用的放 ``recall_on``（``tests/support/recall.py``），用完會關。
+    """
+    with pytest.MonkeyPatch.context() as recall_patch:
+        recall_patch.setattr(sliding_window_config, "RECALL_BY_DEFAULT", False)
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_permission_repair():
     """權限自癒的掛鉤每個測試前後都拿掉（設成 None）；需要的測試自己安裝，不會外洩。"""
     permission_repair.set_permission_repair(None)
@@ -520,6 +537,21 @@ def _reset_permission_repair():
 def _forget_files_with_users():
     """測試共用同一個設定資料夾，有些檔案收尾時會刪掉 users.json；下一個測試要從沒讀到過開始."""
     auth_service_module._files_with_users.clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_conversation_locks():
+    """兩個人搶過的鎖會認得那個測試的 event loop；下一個用同名對話的測試再搶就會丟例外."""
+    async_db_module._session_locks.clear()
+    async_db_module._trim_locks.clear()
+
+
+@pytest.fixture(autouse=True)
+def _forget_archive_locations():
+    """舊對話庫照靈魂名記住位置；上一個測試的暫存資料夾不留給下一個同名的靈魂."""
+    manager = memory_tools_module._global_manager
+    if manager is not None:
+        manager.get_legacy_sync_service().stores.clear()
 
 
 class _FormatOnly(logging.Handler):

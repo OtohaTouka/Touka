@@ -1,4 +1,4 @@
-"""TDD — DA3 follow-up: /ui/projects* and legacy export must scope to the caller.
+"""TDD — DA3 follow-up: /ui/projects* must scope to the caller.
 
 Projects have no owner column; ownership is derived from their sessions
 (`user_sessions.project_id` → `agent_id`). These endpoints previously leaked or
@@ -36,6 +36,10 @@ async def _fake_project_agents(project_id):
     return list(PROJECT_AGENTS.get(project_id, []))
 
 
+async def _fake_project_exists(project_id):
+    return any(project["id"] == project_id for project in PROJECTS)
+
+
 def _patch(monkeypatch):
     monkeypatch.setattr(
         "src.routers.ui_sessions.session_service.get_all_projects", _fake_all_projects
@@ -43,6 +47,10 @@ def _patch(monkeypatch):
     monkeypatch.setattr(
         "src.routers.ui_sessions.session_service.get_project_agent_ids",
         _fake_project_agents,
+    )
+    # 不換掉就要靠別的測試先建好資料庫：單獨跑、或剛好排在最前面時會紅
+    monkeypatch.setattr(
+        "src.routers.ui_sessions.session_service.project_exists", _fake_project_exists
     )
 
 
@@ -117,15 +125,6 @@ def test_project_files_own_passes_access(agentA_client: TestClient):
 
 def test_delete_other_owner_project_denied(agentA_client: TestClient):
     assert agentA_client.delete("/ui/projects/p_b").status_code == 403
-
-
-# ---- legacy export scoped to the target agent ----
-
-
-def test_legacy_export_cross_owner_denied(agentA_client: TestClient):
-    body = {"agent_id": "agentB", "filename": "x.json", "json_content": []}
-    resp = agentA_client.post("/ui/sessions/legacy/export", json=body)
-    assert resp.status_code == 403
 
 
 # ---- E-fix: existing ownerless + sessionless project is NOT a free-for-all ----

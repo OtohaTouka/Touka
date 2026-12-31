@@ -22,15 +22,19 @@ import ast
 import json
 import re
 import shlex
+import subprocess
+import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import pytest
 import yaml
+from src.services import recall_index
 from src.services.isolation.executor_server import EXECUTOR_CODE_FILES
 
 ROOT = Path(__file__).resolve().parents[2]
-# 公開的 0.1.6 裡 Subagent 角色的工具；發布新版後換成那一版的
+# 公開的版本裡 Subagent 角色的工具；發布新版後加上那一版的
 SUBAGENT_TOOLS_IN_016 = frozenset(
     [
         "research",
@@ -53,6 +57,7 @@ SUBAGENT_TOOLS_IN_016 = frozenset(
         "git",
     ]
 )
+SUBAGENT_TOOLS_IN_017 = SUBAGENT_TOOLS_IN_016 | {"web_fetch"}
 WORKFLOW = ROOT / ".github/workflows/isolation.yml"
 CI = ROOT / ".github/workflows/native-tool-contracts.yml"
 LINUX_MODULE = "tests/integration/test_isolation_linux.py"
@@ -608,25 +613,52 @@ def test_container_job_starts_the_proxy_on_settings_left_by_an_older_release() -
     assert command[1] in (ROOT / "README_QUICKSTART.md").read_text(encoding="utf-8")
 
 
-def test_container_job_also_starts_the_proxy_on_the_settings_of_the_release_in_use() -> None:
-    """現在公開的是 0.1.6：這次升級的人手上就是這一份，只試 0.1.5 看不到它有沒有問題."""
+@pytest.mark.parametrize(
+    ("release", "before", "commit", "has", "lacks"),
+    [
+        (
+            "0.1.6",
+            "0.1.5",
+            "3503d8112b697bae57fc02e8b15dded69d0a2945",
+            "DEV_CHANNEL_OFF",
+            "AWAY_PERMIT_NOT_ALLOWED",
+        ),
+        (
+            "0.1.7",
+            "0.1.6",
+            "0cdb54b5b6ec2dfd45220b9d952ebadcf4ba026b",
+            "AWAY_PERMIT_NOT_ALLOWED",
+            "AUTH_REGISTRATION_CLOSED",
+        ),
+    ],
+)
+def test_container_job_also_starts_the_proxy_on_the_settings_of_later_releases(
+    release: str, before: str, commit: str, has: str, lacks: str
+) -> None:
+    """升級的人手上是公開版留下的那一份，只試 0.1.5 看不到它有沒有問題；現在公開的是 0.1.7."""
     job = _job("container")
-    index, step = _named_step(job, "Settings left by 0.1.6")
-    assert index > _named_step(job, "Settings left by 0.1.5")[0]
-    text = step["run"]
-    # 0.1.6 是從 main 的這個 commit 發布的，不是 dev
-    assert "fetch --depth=1 origin 3503d8112b697bae57fc02e8b15dded69d0a2945" in text
+    index, step = _named_step(job, f"Settings left by {release}")
+    assert index > _named_step(job, f"Settings left by {before}")[0]
+    text, short = step["run"], release.replace(".", "")
+    # 每一版都是從 main 的這個 commit 發布的，不是 dev
+    assert f"fetch --depth=1 origin {commit}\n" in text
     assert "archive" in text and "ToukaProxy/config" in text
     seed = next(argv for argv in _commands(step) if argv[:2] == ["docker", "run"])
-    assert "touka-iso-old-016_proxy-config:/seed" in seed
-    assert "$RUNNER_TEMP/old-016/ToukaProxy/config:/old:ro" in seed
+    assert f"touka-iso-old-{short}_proxy-config:/seed" in seed
+    assert f"$RUNNER_TEMP/old-{short}/ToukaProxy/config:/old:ro" in seed
+    assert step["env"]["SANCTUARY_DATA_PATH"].endswith(f"/upgrade-data-{short}")
     ups = [line.strip() for line in text.splitlines() if " up " in line]
-    assert len(ups) == 1 and "-p touka-iso-old-016 " in ups[0] and "--wait " in ups[0]
-    # 容器裡讀到的真的是 0.1.6 的範本：0.1.5 沒有前一個碼，這一版才有後一個碼
+    assert len(ups) == 1 and f"-p touka-iso-old-{short} " in ups[0] and "--wait " in ups[0]
+    # 每一條 compose 都用自己的專案名稱：抄上一步時漏改一處，看的就是別的容器
+    projects = re.findall(r"docker compose -p (\S+)", text)
+    assert set(projects) == {f"touka-iso-old-{short}"}
+    # 資料夾也一樣：上一步的還在，刪 *.json 那一行漏改時不會失敗，容器裡就多了映像不帶的設定檔
+    assert set(re.findall(r"\b(?:old|upgrade-data)-(\d+)", text)) == {short}
+    # 容器裡讀到的真的是那一版的範本：上一版沒有前一個碼，下一版才有後一個碼
     marks = re.search(r"assert '(\w+)' in codes and '(\w+)' not in codes", text)
     assert marks is not None
     now = json.loads((ROOT / "ToukaProxy/config/errors.json.example").read_text(encoding="utf-8"))
-    assert marks[1] == "DEV_CHANNEL_OFF" and marks[2] in now
+    assert (marks[1], marks[2]) == (has, lacks) and lacks in now
     assert "r['status'] == 'healthy'" in text
 
 
@@ -639,17 +671,37 @@ def test_each_upgrade_check_removes_its_container() -> None:
         for step in _job("container")["steps"]
         if step.get("name", "").startswith("Settings left by")
     ]
-    assert len(steps) == 2
-    assert [_commands(step)[-1][-1] for step in steps] == ["down", "down"]  # 不帶 -v
+    assert len(steps) == 3
+    assert [_commands(step)[-1][-1] for step in steps] == ["down"] * 3  # 不帶 -v
 
 
-def test_the_upgrade_guide_names_each_tool_the_subagent_role_got_since_the_last_release() -> None:
+def test_the_image_can_build_the_index_that_recall_uses() -> None:
+    """自動想起要 SQLite 有 FTS5、3.43 以上：少了只會默默想不起，要在真的映像裡試（ADR-0385）."""
+    step = _named_step(_job("container"), "Settings left by 0.1.6")[1]
+    *_, health, check, down = _commands(step)
+    assert "/health" in health[-1] and down[-1] == "down"
+    assert check[-5:-1] == ["-T", "touka-proxy", "python", "-c"]
+    code = check[-1]
+    tables = [one for one in recall_index._SCHEMA if one.startswith("CREATE VIRTUAL TABLE")]
+    assert len(tables) == 2 and all(one in code for one in tables)  # 建的就是產品那兩張
+    assert "cache_size=-64" in code  # 寫超過 64 KB 就要落到暫存檔：順便試暫存資料夾寫不寫得進去
+    subprocess.run([sys.executable, "-I", "-c", code], check=True, timeout=60)  # noqa: S603
+
+
+@pytest.mark.parametrize(
+    ("release", "tools"),
+    [("0.1.6", SUBAGENT_TOOLS_IN_016), ("0.1.7", SUBAGENT_TOOLS_IN_017)],
+)
+def test_the_upgrade_guide_names_each_tool_the_subagent_role_got_since(
+    release: str, tools: frozenset[str]
+) -> None:
     """GHCR 的設定資料夾不跟著映像更新：角色表新加的工具，要寫進升級說明才有人知道要勾."""
     shipped = ROOT / "ToukaProxy/config/permissions.json.example"
     role = json.loads(shipped.read_text(encoding="utf-8"))["roles"]["Subagent"]
-    added = set(role["allowed_tools"]) - SUBAGENT_TOOLS_IN_016
+    added = set(role["allowed_tools"]) - tools
     guide = (ROOT / "README_QUICKSTART.md").read_text(encoding="utf-8")
-    after = guide.partition("從 0.1.6 升級")[2].partition("從原始碼跑、用 git 更新")[0]
+    after = guide.partition(f"從 {release} 升級")[2].partition("從原始碼跑、用 git 更新")[0]
+    assert after.strip()  # 每一版都有自己的一段，沒有要做的也寫一句
     assert {tool for tool in added if f"`{tool}`" not in after} == set()
 
 

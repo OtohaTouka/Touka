@@ -8,7 +8,7 @@
 - 修訂：2026-11-24 外部審查小修第 7 項：SNS 回合（ctx 沒有身分）ToolLayer 列工具改用沒有角色的身分 `AgentIdentity(agent_id=...)`，和執行時（System 角色 → `resolve_grants(None)` 寫死的空授權）同一套。原本列工具用靈魂加 Base 角色，Base 是管理員可以改的設定：出貨值下兩邊都是零工具，管理員放寬 Base 後 AI 會看得到工具、每次呼叫卻都被拒。`<harness_context>` 的角色寫 Base。身分照舊不寫回 ctx：寫回會讓外人觸發的回合拿到靈魂擁有者的權限。測試：`tests/unit/test_ext_review_fixes.py`。
 - 修訂：2026-11-24 外部審查小修第 11 項（維護者選甲）：SNS 觸發的單一靈魂回合不自動附任務看板，照無痕的做法：ToolLayer 不讀看板、不放 `<mission_awareness>`；`<continuity>` 不放看板摘要與最近完成的任務（`continuity_service` 原本身分為空時依註冊角色建的退路只有 SNS 走到，一起刪掉）。原本外人問得出大目標、每個任務的描述、依賴與產出。代價：擁有者自己從 SNS 問靈魂手上的任務，它也看不到（SNS 認不出是擁有者），要問請用網頁；家模式下靈魂在 SNS 回的話照常存進家。家對話裡聊過的任務照 ADR-0307（SNS 看得到家）仍在主線，那是另一題。SECURITY.md 一筆；測試：`tests/unit/test_sns_mission_privacy_security.py`。
 - 相關：ADR-0035／0092（回合後剪裁）、ADR-0230（排程交易與憑證）、ADR-0260（家對話外送欄位）。
-- 後續修訂：[ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md)（2026-11-21）修訂 §4：「`@別名` 群聊仍交給 `ToukaGroup`」之後，群聊成員也照 §4 的同一條規則（`utils/sns_reach.sns_may_reach`）；Telegram `/switch` 已拿掉。
+- 後續修訂：[ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md)（2026-11-21）修訂 §4：「`@別名` 群聊仍交給 `ToukaGroup`」之後，群聊成員也照 §4 的同一條規則（`utils/sns_reach.sns_may_reach`）；Telegram `/switch` 已拿掉。2026-12-25 再修訂 §4：訊息裡叫到別人的靈魂時不再整則拒絕，由機器人自己的靈魂回答；會寫進同一段對話的一次只回一則；`assistant` 保存失敗不外送的規則早已由 [ADR-0322](0322-who-said-it-and-which-conversation.md) 改成先送再存，這次一併改正。
 
 ## 背景
 
@@ -66,17 +66,19 @@ UI `SessionModel.to_changes` 忽略 `is_home`／`home_for_agent`，包括明確�
 
 舊 `pulse_channel_default` 與所有 `sns_*` 列保留，不搬移、不匯入新頻道歷史、不續寫或換綁；新頻道從空白開始。純專案 unlink 中繼資料操作維持原合約，這不是「舊列每個欄位永久不變」的保證。
 
-SNS 單靈魂目標只可為 adapter 本身的正式靈魂，或 adapter 唯一人類擁有者同時擁有的靈魂。查不到唯一擁有者、目標不是靈魂或解析失敗時，跨目標拒絕；不借 Debugger／admin 全域權力放寬。拒絕早於建列、user append、typing、pipeline 與 send。home 模式只有確定沒有家才走該靈魂的 SNS 頻道。
+SNS 單靈魂目標只可為 adapter 本身的正式靈魂，或 adapter 唯一人類擁有者同時擁有的靈魂；不借 Debugger／admin 全域權力放寬。查不到唯一擁有者、叫到的不是靈魂、是別人的靈魂或解析失敗時，由 adapter 自己的靈魂回答；adapter 已停用、綁的查不到或不是靈魂時才拒絕，拒絕早於建列、user append、typing、pipeline 與 send（2026-12-25 修訂，[ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md)；原本是跨目標整則拒絕）。home 模式只有確定沒有家才走該靈魂的 SNS 頻道。
 
-SNS 閘道以可信 `AgentIdentity` 寫入使用者與助理訊息；送入 pipeline 的只有固定的目標靈魂 ID 與 `request.session_id`，不帶身分，所以外人訊息可用的技能與特權維持修補前的零；啟動時注入服務 context，不在事件函式延遲匯入 main。assistant 保存失敗不外送。`@別名` 群聊仍交給 `ToukaGroup`，不選取或寫入任何單靈魂 session，也未新增群聊儲存；每個事件先清除診斷欄位。2026-11-21 修訂（[ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md)）：群聊成員也只限機器人自己的靈魂，或它唯一擁有者也擁有的靈魂（`utils/sns_reach.sns_may_reach`，和單靈魂目標同一條規則）；Telegram `/switch` 已拿掉（它讓任何外人換掉機器人綁的靈魂，等於繞過這裡的來源規則）。
+會寫進同一段對話的外人訊息一次只回一則，照抵達順序：家模式照靈魂排，獨立模式照平台、頻道、靈魂排；同一個人的先自己排，排超過 5 分鐘的不接。輪到時重新判斷由誰回答，和剛才不同就拒絕（2026-12-25，同上修訂 6）。
+
+SNS 閘道以可信 `AgentIdentity` 寫入使用者與助理訊息；送入 pipeline 的只有固定的目標靈魂 ID 與 `request.session_id`，不帶身分，所以外人訊息可用的技能與特權維持修補前的零；啟動時注入服務 context，不在事件函式延遲匯入 main。回覆先送再存（[ADR-0322](0322-who-said-it-and-which-conversation.md) 第 8 節）。`@別名`（群聊白名單裡的名字）的群聊仍交給 `ToukaGroup`，不選取或寫入任何單靈魂 session，也未新增群聊儲存；輪到每一則時先清除診斷欄位。2026-11-21 修訂（[ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md)）：群聊成員也只限機器人自己的靈魂，或它唯一擁有者也擁有的靈魂（`utils/sns_reach.sns_may_reach`，和單靈魂目標同一條規則）；Telegram `/switch` 已拿掉（它讓任何外人換掉機器人綁的靈魂，等於繞過這裡的來源規則）。
 
 ### 5. 建立標記與未來搜尋
 
-`session_scope_version INTEGER NOT NULL DEFAULT 0` 由既有 startup migration 補欄；舊列不回填。只有受管 INSERT 建立的新列寫 1，普通 UPDATE 保留原值，合法人類 UI 非空換綁降為 0；建立新靈魂前也須撤銷同名／別名綁定或家引用列的標記（已接線入口與尚未涵蓋的入口見 ADR-0277）。標記不可提升：清空樹、刪摘要、換回原靈魂、設家、匯入或改成未來時間都不能把 0 升成 1；空草稿換綁也只保留原值。
+`session_scope_version INTEGER NOT NULL DEFAULT 0` 由既有 startup migration 補欄；舊列不回填。只有受管 INSERT 建立的新列寫 1，普通 UPDATE 保留原值，合法人類 UI 非空換綁降為 0；建立新靈魂前也須撤銷同名／別名綁定或家引用列的標記（已接線入口與尚未涵蓋的入口見 ADR-0277）。標記不可提升：清空樹、刪摘要、換回原靈魂、設家、匯入或改成未來時間都不能把 0 升成 1（2026-12 修訂：主人本人可以把 0 改成 2，只影響查對話與自動想起，見 ADR-0277；0 仍永遠不會變成 1）；空草稿換綁也只保留原值。
 
 標記留在內部 strict row 與 revision，list／GET／snapshot 的公開投影移除；公開 `SessionModel` 忽略額外 marker，內部 `SessionChanges` 保持 extra-forbid。加欄會讓部署前的整列 revision 失效一次，重啟 epoch 也會作廢舊 revision；UI 應重讀 snapshot 後處理保存，不自動重送模型。
 
-未來對話搜尋可將 `session_scope_version=1` 作為受管生命週期條件，仍須核對精確靈魂歸屬、對話存取權與退休 ID。舊列及曾非空換綁的列均不可納入；不能用時間 cutoff 或非空 `agent_id` 代替。這次沒有實作搜尋，也不保證人類沒有貼入舊內容、或模型沒有引用舊家歷史。
+未來對話搜尋可將 `session_scope_version=1` 作為受管生命週期條件，仍須核對精確靈魂歸屬、對話存取權與退休 ID。舊列及曾非空換綁的列均不可納入，除非主人打開；不能用時間 cutoff 或非空 `agent_id` 代替。這次沒有實作搜尋，也不保證人類沒有貼入舊內容、或模型沒有引用舊家歷史。
 
 ### 6. 串流與失敗回報
 

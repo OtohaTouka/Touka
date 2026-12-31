@@ -477,38 +477,6 @@ class ConnectorAuthService:
         ):
             raise OAuthMetadataError()
 
-    @staticmethod
-    def _pending_matches_current_binding(
-        pending,
-        *,
-        profile: OAuthProfile,
-        metadata: OAuthAuthorizationMetadata,
-        resource: str,
-        operation_scopes: frozenset[str],
-        redirect_route: str,
-        redirect_uri: str,
-        client_binding: OAuthClientBinding,
-    ) -> bool:
-        payload = getattr(pending, "payload", None)
-        if payload is None:
-            return True
-        return (
-            payload.requested_scopes == operation_scopes
-            and payload.issuer == metadata.issuer
-            and payload.resource == resource
-            and payload.redirect_uri == redirect_uri
-            and payload.redirect_route == redirect_route
-            and payload.response_mode == profile.callback_binding
-            and payload.profile_generation == profile.generation
-            and payload.profile_fingerprint == oauth_profile_fingerprint(profile)
-            and payload.metadata_security_fingerprint == metadata.security_fingerprint
-            and payload.client_id == client_binding.client_id
-            and payload.client_secret == client_binding.client_secret
-            and payload.client_secret_expires_at == client_binding.client_secret_expires_at
-            and payload.token_endpoint_auth_method == client_binding.token_endpoint_auth_method
-            and payload.registration_version == client_binding.registration_version
-        )
-
     async def start(
         self,
         *,
@@ -535,25 +503,12 @@ class ConnectorAuthService:
                 registration_version=1,
             )
         pending = await self._repository.find_pending_for_slot(slot, now=now)
-        if pending is not None:
-            if self._pending_matches_current_binding(
-                pending,
-                profile=profile,
-                metadata=metadata,
-                resource=resource,
-                operation_scopes=operation_scopes,
-                redirect_route=redirect_route,
-                redirect_uri=redirect_uri,
-                client_binding=client_binding,
-            ):
-                return OAuthStartResult(
-                    operation_id=pending.operation_id,
-                    authorization_url=None,
-                    expires_at=pending.expires_at,
-                    reused=True,
-                )
-            if not await self._repository.cancel_transaction(pending.transaction_id):
-                raise OAuthStaleAuthorizationError()
+        # The address of an earlier sign-in is never stored, so it cannot be shown again:
+        # pressing the button again replaces it.
+        if pending is not None and not await self._repository.cancel_transaction(
+            pending.transaction_id
+        ):
+            raise OAuthStaleAuthorizationError()
         state = self._random_urlsafe(32)
         verifier = self._random_urlsafe(48)
         operation_id = self._random_urlsafe(16)
@@ -801,6 +756,14 @@ class ConnectorAuthService:
                                 revocation_endpoint=(grant.binding.revocation_endpoint),
                                 token=token.get_secret_value(),
                                 client_id=grant.binding.client_id,
+                                client_secret=(
+                                    grant.binding.client_secret.get_secret_value()
+                                    if grant.binding.client_secret is not None
+                                    else None
+                                ),
+                                token_endpoint_auth_method=(
+                                    grant.binding.token_endpoint_auth_method
+                                ),
                                 private_network_policy=private_network_policy,
                             )
                             break

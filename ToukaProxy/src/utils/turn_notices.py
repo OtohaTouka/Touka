@@ -2,7 +2,7 @@
 
 工具計時、攔截、工具輪額度、中斷、拒答與各種警告這類系統說明，以前是一行文字混在 AI 的回覆裡：
 存成 AI 說的話，下一輪 AI 以為是自己寫的，SNS 還把它們送到外面。現在改送一個 ``turn_notice``
-事件，不進回覆文字、不送給模型：
+事件，不進回覆文字、不送給模型（只有 ``recalled`` 帶的那一行會，``utils/recalled_note``）：
 
 - 網頁照種類（固定列舉）用 i18n 顯示，存在助理節點的 ``notices``（每則只存種類與參數）；
   心跳、網頁文字版存檔與 SNS 由 ``utils/tool_step_collector`` 存同一個欄位。
@@ -67,6 +67,9 @@ NOTICE_OUTPUT_TRUNCATED = "output_truncated"
 OUTPUT_TRUNCATED_TEXT = "✂️ 回覆到了輸出上限，後面沒有寫完。"
 NOTICE_AUTO_CONTINUED = "auto_continued"  # 寫到輸出上限，自動接著寫（ADR-0373）；帶第幾次與上限
 NOTICE_REVIEWER_STOPPED = "reviewer_stopped"  # 照離開許可做事時審查員擋太多次，先收尾（ADR-0374）
+NOTICE_RECORD_NOT_KEPT = "record_not_kept"  # 完整紀錄可能沒有存齊（ADR-0382）；整回合的提示
+RECORD_NOT_KEPT_TEXT = "⚠️ 這一輪的完整工具紀錄可能沒有存齊，之後可能查不到全部內容。"
+NOTICE_RECALLED = "recalled"  # 這一輪想起了以前的對話（ADR-0385）
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -95,6 +98,8 @@ NOTICE_KINDS = (
     NOTICE_OUTPUT_TRUNCATED,
     NOTICE_AUTO_CONTINUED,
     NOTICE_REVIEWER_STOPPED,
+    NOTICE_RECORD_NOT_KEPT,
+    NOTICE_RECALLED,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。

@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, cleanup } from '@testing-library/react';
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...await importOriginal<typeof import('react-i18next')>(),
@@ -113,6 +113,40 @@ describe('ChatArea × 插話輸入框', () => {
     renderChatArea();
     fireEvent.keyDown(screen.getByTestId('mention-input'), { key: 'Escape' });
     expect(chat.handleStopGeneration).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['沒在回覆', false], ['這段正在回覆', true]])('檔案正在存（%s）：Enter 和傳送鈕一樣沒有反應，字還在；Esc 照樣停得下來', async (_name, isSending) => {
+    chat.state = { ...chat.state, isSending, isUploading: true };
+    renderChatArea();
+    const input = screen.getByTestId('mention-input');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: isSending ? 'chat.interjection.queue_button' : 'chat.chat_area.send' }).disabled).toBe(true);
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true }); });
+    expect(chat.handleSend).not.toHaveBeenCalled();
+    expect(fetchTouka).not.toHaveBeenCalled();
+    expect(chat.setInputValue).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(chat.handleStopGeneration).toHaveBeenCalledTimes(isSending ? 1 : 0);
+  });
+
+  it('檔案正在存時這段的回合結束：排隊的照樣自動送出，不會不見', () => {
+    useInterjectionStore.getState().add('s1', { id: 'i0', text: '補充', urgent: false, status: 'undelivered',
+      step: null, created_at: 1 });
+    const history = { currentId: 'a1', messages: {
+      u1: { id: 'u1', parentId: null, childrenIds: ['a1'], role: 'user', content: 'q' },
+      a1: { id: 'a1', parentId: 'u1', childrenIds: [], role: 'assistant', content: 'r' },
+    } };
+    chat.state = { ...chat.state, history, isUploading: true };
+    const rerender = renderChatArea();
+    chat.state = { ...chat.state, isSending: false };
+    rerender();
+    expect(chat.handleSend).toHaveBeenCalledWith('補充', 'a1');
+  });
+
+  it('輸入框開著的是哪一段，佇列知道；關掉（切去別的畫面）就沒有', () => {
+    renderChatArea();
+    expect(useInterjectionStore.getState().composing).toBe('s1');
+    cleanup();
+    expect(useInterjectionStore.getState().composing).toBeNull();
   });
 
   it('停止鈕經 composer：回合結束時未送達的放回輸入框、不自動送出', () => {

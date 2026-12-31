@@ -415,6 +415,7 @@
       "bio_label": "Bio",
       "bio_placeholder": "A little about you...",
       "save_profile_button": "Save Profile",
+      "profile_too_long": "Not saved: too long. Display name up to 100 characters, avatar address 2,048, bio 2,000.",
       "mcp_delegation_title": "Background MCP OAuth delegation",
       "mcp_delegation_description": "Delegate an existing login grant only to your currently owned agent {{agentId}}. The backend derives the source grant; the browser cannot choose it.",
       "mcp_delegation_denied": "The delegation could not be read or changed. Confirm that you still actively own this agent.",
@@ -448,6 +449,12 @@
       "no_sessions": "No conversations yet",
       "import_button": "Import Conversations (.json)",
       "export_selected_button": "Export Selected ({{count}})",
+      "closed_talks_heading": "Old conversations your souls cannot remember",
+      "closed_talks_desc": "Your souls cannot remember old conversations, ones restored from a backup, or ones that changed souls midway. Tick and open them, and the current soul can recall what was and will be said there. A soul's other owners can find it too when chatting with that soul. After restoring a backup or changing souls again, open them again.",
+      "closed_talks_left_out": "{{count}} cannot be opened: it is unknown who was chatting, or the saved conversation cannot be read.",
+      "closed_talks_open": "Let my souls remember ({{count}})",
+      "closed_talks_confirm": "Let your souls remember the selected conversations ({{count}})? There is no button to undo this.",
+      "closed_talks_opened": "Conversations opened: {{count}}",
       "about_heading": "About",
       "about_description": "Touka AI system frontend console. See the project CHANGELOG for release notes.",
       "toast_select_at_least_one": "Please select at least one conversation.",
@@ -540,6 +547,9 @@
       "description": "When the home conversation's context window usage reaches the trigger percentage, the oldest messages are automatically archived losslessly into the Legacy history store and trimmed down to the floor percentage,\n                        with an option to compress the trimmed content into a retained summary. Triggers only after a Heartbeat completes, or at the end of each conversation round (serialized via a lock, never interrupting an in-task context). Incognito and sub-conversations are unaffected.",
       "enable_label": "Enable Sliding Window",
       "enable_hint": "Once on, the home conversation is automatically kept within the configured length range.",
+      "recall_label": "Bring back earlier conversations automatically",
+      "recall_hint": "When you talk to a soul, Touka first looks through your earlier conversations with it, and what the soul noted itself, and shows it a few related ones. The search runs on this computer and is free; what it finds is sent to the soul's current model provider, which adds a small cost. This switch applies to everyone on this Touka.",
+      "recall_unavailable": "Not working right now; the log says why. Touka tries again the next time someone sends a message.",
       "trigger_pct_label": "Trigger Percentage",
       "trigger_pct_hint": "Trimming triggers when context window usage reaches this percentage.",
       "floor_pct_label": "Floor Percentage",
@@ -822,6 +832,9 @@
       }
     },
     "users_tab": {
+      "registration_label": "Let people register themselves",
+      "registration_desc": "When on, anyone who can reach this Touka can create a normal account and start chatting right away, using your API credit. When off, only administrators can add accounts; existing accounts keep working.",
+      "registration_tunnel_note": "Touka cannot tell whether you have exposed it through a tunnel (such as Cloudflare Tunnel or ngrok). If you have, turn this off yourself.",
       "form_email_label": "Email Address",
       "form_password_label": "Password",
       "form_display_name_label": "Display Name",
@@ -1008,7 +1021,7 @@
       "description": "In Auto mode, before the agent runs a command (except simple read-only ones) or a high-risk tool, this model checks whether it matches what you asked for.",
       "model_label": "Reviewer model",
       "unset_option": "Not set",
-      "suggestion": "Suggested: Claude Haiku 5.5. Nothing is selected for you.",
+      "suggestion": "Suggested: Claude Sonnet 5.5. Nothing is selected for you.",
       "data_notice": "Auto sends your last 3 messages and the pending action to the provider of the selected model for review. When you work in a project in the dedicated project space, it sends your own messages from this conversation instead (up to 20 messages, 8,000 characters in total), the location of the project folder, your permission list for this project (full quotes, up to 6,000 characters in total), and earlier messages of yours that the soul asks the reviewer to look at (up to 3 per turn, 1,000 characters each).",
       "cost_notice": "Review costs are charged to the soul being reviewed and shown separately as the reviewer in usage stats.",
       "unset_notice": "With no model set, every action that needs review goes to you; if you are not present, it is refused.",
@@ -1394,7 +1407,7 @@
     },
     "local_helper_tab": {
       "heading": "Local helper",
-      "intro": "The helper is a program on your computer (Windows only). It lets souls view files, create files and folders, and tidy files in the folders you open to them. While a lease is on, they can also run programs in folders opened for running programs. You can ask the helper to open a folder below or add one in the helper's window; either way you approve it at the computer, and then pick the souls that may use it or add it to a project on the projects page. A soul with its own tool list needs these tools ticked, and incognito conversations can't use them.",
+      "intro": "The helper is a program on your computer (Windows only). It lets souls view files, create files and folders, and tidy files in the folders you open to them. While a lease is on, they can also run programs in folders opened for running programs. You can ask the helper to open a folder below or add one in the helper's window; either way you agree at the computer. Also pick the souls that may use it (when adding a workspace you can tick them right there), or add it to a project on the projects page. A soul with its own tool list needs these tools ticked, and incognito conversations can't use them.",
       "install_help": "Copy the install line from the ToukaLocal page on GitHub, install it on your Windows computer, then come back here to create a pairing code.",
       "cannot_run": "This version of the helper cannot run programs yet. When a new version is out, the helper's main window shows the update. File features work as before.",
       "status_unpaired": "Not paired yet",
@@ -1425,7 +1438,7 @@
         "not_opened": "The helper did not open this folder: you may have rejected it, the place cannot be opened, or it overlaps a folder that is already open. The reason is in the helper's window.",
         "no_decision": "Nothing was decided in the helper's window within 2 minutes, so nothing was opened.",
         "not_openable": "It was approved but still could not be opened. The reason is in the helper's window.",
-        "open_paused": "The helper has paused folder requests. Try again in about 10 minutes, or press \"Resume now\" in the helper's main window.",
+        "open_paused": "The helper has paused folder requests. Try again in about 10 minutes, or press “現在恢復” (Resume now) in the helper's main window.",
         "bad_signature": "The helper could not verify Touka's stamp. Create a new pairing code.",
         "needs_new_pairing": "This pairing has no key. Create a new pairing code.",
         "too_old": "The helper is too old. Update the helper.",
@@ -1475,48 +1488,59 @@
         "unseen": "Removed. Touka cannot see what the helper is running right now: if that folder can run programs, the soul's programs there may not have stopped yet; check the helper.",
         "unknown": "No reply, so it may or may not have changed. Check the list above.",
         "unreadable": "The souls you picked cannot be read, so no soul can use these folders, except where a project uses them. Picking again starts a new list.",
-        "remembered": "Not listed above, but who may use them is remembered (not open, or the helper is not reporting them now). It applies again once the same place is open and connected; you can clear the ones you do not want now.",
+        "remembered": "Not listed above, but who may use them is remembered (not open, or the helper is not reporting them now). It applies again once the same place is open and connected (if you open it with \"Add workspace\", what you tick then counts); you can clear the ones you do not want now.",
         "remembered_row": "\"{{name}}\": {{names}}",
         "forget": "Clear",
-        "forget_label": "Clear the souls remembered for \"{{name}}\""
+        "forget_label": "Clear the souls remembered for \"{{name}}\"",
+        "only_looks": "({{tool}} is not ticked in its abilities, so it can look at the files but not run programs: Soul core → Edit soul → Abilities)"
       },
       "folders_heading": "Open folders",
-      "folders_help": "Once a folder is open, pick the souls that may use it or add it to a project on the projects page. Picking souls here takes effect right away. For the folders themselves, the helper's main window is what counts. You can remove a folder or make it view only here (one that can run programs can only be removed); to add one back, allow changes again or open one for running programs, use the helper's main window: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
+      "folders_help": "A soul can use a folder once it is picked on that row, or in conversations of a project that has the folder; picking souls here takes effect right away. You can also remove a folder or make it view only here (one that can run programs can only be removed or, from helper 0.19.0, cut off from the internet). To allow more or open one again, press the button on its row, then agree on the computer. A row without that button is already fully open, or the helper is older than 0.19.0 (use its main window then). For the folders themselves, the helper's main window is what counts: open ToukaLocal.cmd from the desktop (or %LOCALAPPDATA%\\ToukaLocal) to bring it up.",
       "folders_denied": "Only the person who created the pairing code can see the open folders.",
       "folders_failed": "Could not read the open folders. Try again later.",
       "folders_offline": "The helper is not connected, so the open folders can't be shown.",
-      "folders_waiting": "Waiting for the helper to report its open folders.",
-      "folders_stale": "The helper has not reported for a while, so the open folders can't be shown.",
+      "folders_waiting": "Waiting for the helper to report its open folders. If this takes long, see the helper's main window.",
+      "folders_stale": "The helper has not reported for a while, so the open folders can't be shown. See its main window for the reason.",
       "folders_exposed": "For safety, the helper has stopped working. See its main window for the reason.",
       "folders_empty": "No folders are open yet.",
       "folders_read_only": "View only",
       "folders_writable": "Can change",
       "folders_executable": "Can run programs",
-      "folders_confirm_remove_program": "Remove \"{{name}}\" from the open folders? The files stay, but programs running in it stop and souls can no longer use it; the folder's permissions are not changed back. The souls you picked are cleared too. To open it again, use the helper's main window.",
-      "program_folder_rules": "Follow these rules for folders that can run programs. The programs inside are kept in; nothing stops you from running files they wrote:\n- Do not run anything inside (.bat, scripts, Python, git commands) as yourself.\n- Do not open it in VS Code as a trusted folder; extensions like TortoiseGit run git just by browsing, so do not use them on it.\n- Do not put important files in it.\n- First remove any startup item, scheduled task, shortcut, program setting or environment variable on this computer that points to it.",
+      "folders_online": "internet access",
+      "folders_no_network": "no internet access",
+      "folders_network_unknown": "internet access can't be shown right now (needs helper 0.19.0 or later)",
+      "folders_confirm_reopens_online": "If you open it again from the helper's main window, it will have internet access again; if you add it from here, you choose that again.",
+      "folders_close_network": "Turn off internet",
+      "folders_close_network_label": "Turn off internet access for \"{{name}}\"",
+      "folders_confirm_no_network": "Turn off internet access for \"{{name}}\"? Programs running in it stop, and programs started there later can't connect to anything or install packages; the souls' own web tools are not affected. To turn it back on, press \"Allow more\" on its row.",
+      "folders_confirm_remove_program": "Remove \"{{name}}\" from the open folders? The files stay, but programs running in it stop and souls can no longer use it; the folder's permissions are not changed back. The souls you picked are cleared too. To open it again, press \"Add workspace\"; if you don't see that button, use the helper's main window.",
+      "program_folder_rules": "Follow these rules for folders that can run programs. The programs inside are kept in; nothing stops you from running files they wrote:\n- Do not run anything inside (.bat, scripts, Python, git commands) as yourself.\n- Do not open it in VS Code as a trusted folder; extensions like TortoiseGit run git just by browsing, so do not use them on it.\n- Do not put important files in it.\n- From helper 0.19.0, souls that may use it can look at the files inside even without a lease; ending the lease only stops programs. To prevent looking too, remove this folder or quit the helper.\n- First remove any startup item, scheduled task, shortcut, program setting or environment variable on this computer that points to it.",
       "folders_paused": "Paused",
       "folders_omitted": "{{count}} more not listed, so no soul can use them right now. Usually the name or path is too long or has invisible characters, or too many are open: shorten it on the computer and open it again, or remove some.",
       "folders_make_read_only": "Make view only",
       "folders_make_read_only_label": "Make \"{{name}}\" view only",
       "folders_remove": "Remove",
       "folders_remove_label": "Remove \"{{name}}\"",
-      "folders_confirm_read_only": "Make \"{{name}}\" view only? Agents can then look but not change anything; to undo, use the helper's main window.",
-      "folders_confirm_remove": "Remove \"{{name}}\" from the open folders? Agents can no longer use it, and the souls you picked are cleared; to add it back, use the helper's main window, then pick souls again.",
+      "folders_confirm_read_only": "Make \"{{name}}\" view only? Agents can then look but not change anything; to undo, press \"Allow more\" on its row, or use the helper's main window if you don't see that button.",
+      "folders_confirm_remove": "Remove \"{{name}}\" from the open folders? Agents can no longer use it, and the souls you picked are cleared; to add it back, press \"Add workspace\", or if you don't see that button, use the helper's main window and pick souls again.",
       "folders_confirm_projects": "These projects will stop using it too: {{projects}}. If you open it again later, choose it in the project again.",
       "folders_confirm_projects_unread": "Whether a project uses it can't be read right now. Any project that does will stop using it; if you open it again later, choose it in the project again.",
-      "folders_revoke_waiting": "Asking the helper to make the change; this takes up to 30 seconds.",
+      "folders_revoke_waiting": "Asking the helper to make the change; this usually takes under 30 seconds.",
       "revoke_result": {
         "removed": "Removed \"{{name}}\" from the open folders.",
         "removed_souls_kept": "Removed \"{{name}}\" from the open folders, but the souls you picked were not cleared: open the same place again and they can use it right away. Press \"Clear\" below.",
         "projects_left": "These projects no longer use it either: {{projects}}.",
         "projects_kept": "The projects were not updated: open the same place again and the projects that use it can use it right away.",
         "read_only": "\"{{name}}\" is now view only.",
+        "no_network": "Internet access is off for \"{{name}}\": programs started before that are being stopped, and programs started there later can't connect.",
+        "removed_not_saved": "\"{{name}}\" can no longer be used and programs in it are being stopped, but the helper could not save its list (the disk may be full) and will try again. After the helper restarts, check here once more and remove the folder again if it is still listed. The souls you picked and the projects that use it are still remembered: open the same place again and they can use it right away.",
+        "stopped_not_saved": "Programs in it are being stopped, but the helper could not save its list (the disk may be full) and will try again. After the helper restarts, check here once more and turn internet access off again if it is back on. You may have to open this folder again before it can be used.",
         "not_found": "The list has changed; nothing was changed. Refresh and try again.",
         "helper_exposed": "The helper has stopped for safety; nothing was changed.",
         "bad_signature": "The helper could not verify Touka's stamp; nothing was changed. Create a new pairing code.",
         "needs_new_pairing": "This pairing has no key; nothing was changed. Create a new pairing code.",
         "io_error": "The helper could not save its list; nothing was changed (see the helper's main window).",
-        "helper_offline": "The helper is not connected; nothing was changed.",
+        "helper_offline": "The helper is not connected; nothing was changed. Start the helper and try again.",
         "helper_busy": "The helper is busy; nothing was changed. Try again later.",
         "not_sent": "It never reached the helper; nothing was changed.",
         "unknown": "Not sure whether it changed. Check the list or the helper's main window.",
@@ -1596,7 +1620,7 @@
           "stopped": "stopped in the helper (you pressed stop, or it stopped for safety)",
           "withdrawn": "Touka stopped it",
           "paused": "stopped because the lease ended or paused, or the helper lost touch with Touka",
-          "folder": "stopped because its folder is no longer open for programs",
+          "folder": "stopped because its folder is no longer open for programs, or its internet access was changed",
           "screen": "stopped for safety: it might have been able to reach your screen",
           "crowded": "stopped because window resources were running out, or the helper could not check them",
           "unwatched": "stopped because the helper could no longer watch it",
@@ -1607,15 +1631,68 @@
         "title": "What to do after installing",
         "done": "(Done) ",
         "lease": "Start a lease: right-click the helper icon at the bottom right and choose “開始租約” (Start lease). It lasts 7 days.",
-        "folder": "Open a folder for running programs: in the helper's main window press “新建空資料夾並開放成可以跑程式” (Create an empty one) or “開放成可以跑程式” (Open an existing one). If it asks to add Python, say yes if you want to run Python. Then press \"Pick souls\" on its row under the open folders below and tick the souls that may use it, or add it to a project on the projects page.",
+        "folder": "Open a folder for running programs: press \"Add workspace\" below, choose \"Can run programs\", tick the souls that may use it, then agree on the computer. If you don't see that button (helper before 0.19.0), press “新建空資料夾並開放成可以跑程式” (Create an empty one) or “開放成可以跑程式” (Open an existing one) in the helper's main window; if it asks to add Python, say yes if you want to run Python. Then press \"Pick souls\" on its row under the open folders below and tick the souls that may use it, or add it to a project on the projects page.",
         "approval": "Decide whether to approve each one: tick “照 Touka 的模式核准清單與靈魂的指令” in the helper's main window to follow the conversation's mode; otherwise you approve every one in the helper.",
-        "soul": "Let the soul use it: Soul Core → Edit Soul → Abilities, tick local_terminal. A soul with no tools ticked needs no change. A soul that also has another owner cannot use your computer."
+        "soul": "Let the soul use it: Soul Core → Edit Soul → Abilities, tick local_terminal (run programs) and local_files (look at files). A soul with no tools ticked needs no change. A soul that also has another owner cannot use your computer."
       },
       "units": {
         "days": "{{n}} d",
         "hours": "{{n}} h",
         "minutes": "{{n}} min",
         "seconds": "{{n}} s"
+      },
+      "workspace": {
+        "add": "Add workspace",
+        "widen": "Allow more",
+        "widen_label": "Allow more in \"{{name}}\"",
+        "reopen": "Open again",
+        "reopen_label": "Open \"{{name}}\" again",
+        "help": "Choose, then press \"Send to the helper\". It shows a window on your computer with these settings; nothing counts until you agree there.",
+        "path_help": "Create the folder on your computer first, then copy its path from the File Explorer address bar.",
+        "level_label": "What souls may do",
+        "now": "{{level}} (now)",
+        "exec_note": "Souls can look at the files inside; to change them they have to run programs there, which needs a lease.",
+        "turn_note": "Once it can run programs, it can't be switched back directly: remove it first, then open it again.",
+        "network": "Allow internet access",
+        "network_help": "Needed to install Python packages. Programs inside can then connect out, and may also reach other devices on the same network (such as a router or network drive), so what is inside can be sent out too.",
+        "network_stops": "Programs running in this folder stop when this is turned on.",
+        "python": "Put a copy of Python in it",
+        "python_help": "Keep this to run Python. A copy that is already there is left alone.",
+        "souls_label": "Which souls may use it",
+        "souls_help": "You can also pick them later on its row. Souls picked for this place before but not ticked now are taken off when you send.",
+        "souls_project": "In this project's conversations all your souls can use it without a tick; tick the ones that should use it elsewhere too. Souls picked for this place before but not ticked now are taken off when you send.",
+        "souls_keep": "Which souls may use it stays the same; to change that, press \"Pick souls\" on its row.",
+        "submit": "Send to the helper",
+        "sending": "Sending…",
+        "offline": "The helper is not connected, so this can't be sent now. You can send it once it is back.",
+        "busy": "The last request has not finished. You can send again once it has.",
+        "not_sent": "Nothing was sent. {{why}}",
+        "asking": "\"{{name}}\" was sent to the helper: go to your computer and decide in its window (within 5 minutes).",
+        "leave": "You can leave this page and come back.",
+        "checking": "\"{{name}}\": the helper is checking the folder and setting it up; many files take minutes. It may ask you to press once more when the check is done; without that within 5 minutes nothing is done.",
+        "done_added": "\"{{name}}\" is open.",
+        "done_widened": "\"{{name}}\" was changed.",
+        "done_program": "Running programs also needs a lease: if there is none, right-click the helper icon at the bottom right and choose “開始租約” (Start lease). If you asked for Python and it could not be put in, the helper's window says why.",
+        "souls_not_saved": "The souls you ticked were not saved: under Local helper in the settings, press \"Pick souls\" on its row and tick them again.",
+        "not_added": "\"{{name}}\" from the last request was not opened. {{why}}",
+        "not_widened": "\"{{name}}\" from the last request was not changed. {{why}}",
+        "unsure_added": "Not sure whether \"{{name}}\" from the last request was opened; check the helper's window. If it is open but has no souls, press \"Pick souls\" on its row in the settings.",
+        "unsure_widened": "Not sure whether \"{{name}}\" from the last request was changed; check the helper's window.",
+        "reason": {
+          "not_opened": "You declined in the helper, or that place can't be opened this way. The reason was in the window the helper showed; send again to see it once more.",
+          "no_decision": "Nothing was decided in the helper's window within 5 minutes.",
+          "no_change": "The helper already has it on its list with other settings than you sent; see the helper's main window.",
+          "exec_remove_only": "A folder that can run programs can't be changed this way; remove it first, then open it again.",
+          "python_only_new": "Python is only put into a folder when it is first opened for running programs.",
+          "list_not_ready": "The helper's folder list has not arrived yet; wait some seconds and send again.",
+          "workspace_listed": "This folder is already on the list of open folders, so the settings and souls you chose now were not used. To change it, use its row under Local helper in the settings; to use it in a project, just tick it.",
+          "workspace_not_listed": "It is no longer on the list of open folders; use \"Add workspace\".",
+          "workspace_changed": "Its settings were just changed; close this window, look at the latest and send again.",
+          "workspace_busy": "The last request has not finished, and the helper's window may still be open. If you can see it, decide there first; if not, send again in 6 minutes.",
+          "approval_busy": "The helper is opening or tidying another folder, or a window is waiting for you. Let it finish, or deal with that window, then send again.",
+          "helper_fault": "The helper could not handle these settings. Update both the helper and Touka, then send again.",
+          "agreed": "You agreed, but it was not done; the reason is in the helper's window."
+        }
       }
     },
     "dev_channel_tab": {
@@ -1717,7 +1794,7 @@
       "round_count": "{{count}} rounds",
       "session_options": "Session options: {{title}}",
       "export_conversation": "Export Conversation",
-      "split_and_export": "Split and Export (keep last 30)",
+      "split": "Split (move the earlier part to old conversations)",
       "rename": "Rename",
       "manage_project_association": "Manage Project Association",
       "no_project": "No project",
@@ -1797,6 +1874,7 @@
     "system_notice": {
       "autonomy_config_unreadable": "The autonomy settings (autonomy.json) can't be read, so autonomous runs are paused: tools and heartbeats have stopped (this is also why chat says the total budget is reached). Don't save anything on the Security settings page meanwhile: it would overwrite your original settings with temporary strictest values. Fix the file's permissions, then restart Touka; with Docker run:\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
       "auth_policies_unreadable": "The security rules (auth_policies.json) couldn't be read at startup: every tool and command is refused, and agents can only chat. Fix or restore the file, then restart Touka; to fix the permissions with Docker run:\ndocker compose run --rm touka-init\ndocker compose restart touka-proxy",
+      "registration_unreadable": "The setting for self-registration (registration.json) cannot be understood, so registration is treated as off: nobody can register themselves, and existing accounts are not affected. An administrator can repair it in Settings > User Management by turning the switch on once; to keep it off, turn it off again.",
       "warning_marker": "A feature is stopped by a settings problem — details in the right sidebar"
     },
     "setup_notice": {
@@ -2133,6 +2211,21 @@
       "context_compaction_stuck": "Earlier content was condensed and still doesn't fit, so this turn stops here.",
       "auto_continued": "Hit the output limit, writing on automatically ({{n}}/{{max}})",
       "output_truncated": "The reply hit the model's length limit and was cut off. You can ask it to carry on.",
+      "record_not_kept": "The full tool record of this turn may be incomplete, so part of it may not be available later.",
+      "recalled_one": "Brought back {{count}} earlier message",
+      "recalled_other": "Brought back {{count}} earlier messages",
+      "recalled_often_only": "Remembered that you often mention “{{word}}”",
+      "recalled_often": "Mentioned “{{word}}” {{times}} times before",
+      "recalled_often_days": "First {{first}}, latest {{last}}",
+      "recalled_days": "Looked through the conversations of {{days}}",
+      "recalled_noted_only_one": "Remembered {{count}} thing it had noted",
+      "recalled_noted_only_other": "Remembered {{count}} things it had noted",
+      "recalled_noted": "{{day}} noted by the soul itself",
+      "recalled_project": "(project “{{name}}”)",
+      "recalled_open": "Open the conversation “{{title}}”",
+      "recalled_gone": " (deleted)",
+      "recalled_here": "Earlier in this conversation",
+      "recalled_hint": "Found automatically and shown to the soul; it may not have used all of them.",
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",
       "review_grant_open": "See the full quote or delete it",
@@ -2163,8 +2256,9 @@
       "save_and_resend": "Save & Resend",
       "generation_failed": "This reply failed and did not finish.",
       "generation_stopped": "This reply stops here.",
-      "delivery_failed": "This reply was not delivered to {{platform}}.",
-      "delivery_failed_other": "This reply was not delivered to the external platform.",
+      "original_reply": "Edited. Open to see the original",
+      "delivery_failed": "This reply was not fully delivered to {{platform}}. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
+      "delivery_failed_other": "This reply was not fully delivered to the external platform. People there may have seen only part of it, or nothing. If they need it, send them the text yourself.",
       "generation_failed_vendor_said": "The provider said: ",
       "generation_failed_reason": {
         "authentication_failed": "This reply failed: there is a problem with the key or its permissions.",
@@ -2213,13 +2307,13 @@
       "dialog_title_usage": "Context Usage for This Conversation",
       "usage_summary": "Currently using about <pctval>{{pct}}%</pctval> of the context window",
       "usage_tokens": "({{total}} / {{window}} tokens)",
-      "usage_summary_tail": ". As it nears the limit, the oldest messages are automatically moved to long-term memory and trimmed.",
+      "usage_summary_tail": ". As it nears the limit, the oldest part of a home conversation moves to long-term memory: you can still scroll up to see it, and the soul looks up details when needed.",
       "no_breakdown": "This model does not provide a per-category breakdown; only total usage is shown.",
       "got_it": "Got It",
       "aria_label_loaded": "Context usage is about {{pct}}%; click to see which messages were loaded this time",
       "dialog_title_loaded": "What This Conversation Loaded",
       "loaded_summary": "Currently loading about the most recent <roundsval>{{rounds}}</roundsval> conversation rounds (limit {{limit}}, about {{pct}}%). This is the recent context the AI can \"see\" for this reply.",
-      "loaded_detail": "As it nears the limit, the oldest messages are automatically moved to long-term memory and trimmed from the live context to maintain response quality. To adjust how many rounds are kept, go to Settings → Sliding Window."
+      "loaded_detail": "As it nears the limit, the oldest part of a home conversation moves to long-term memory to maintain response quality: you can still scroll up to see it, and the soul looks up details when needed. To adjust how many rounds are kept, go to Settings → Sliding Window."
     },
     "interjection": {
       "list_label": "Queued messages",
@@ -2232,6 +2326,7 @@
       "generating_hint": "AI is working: Enter queues a message, Ctrl+Enter immediately interrupts the reply being written, Esc stops",
       "marker_label": "Messages added during this reply",
       "delivered_at_step": "Your message reached the AI at step {{step}}",
+      "too_late": "This came too late to reach the AI",
       "round_interrupted_at_step": "Step {{step}}: you interrupted this round"
     },
     "chat_area": {
@@ -2249,7 +2344,7 @@
       "upload_file": "Upload file (image or text)",
       "upload_too_large": "File is too large to upload.",
       "upload_unsupported": "This file type isn't supported.",
-      "upload_failed": "File upload failed, please try again.",
+      "upload_incognito": "Incognito chats don't store files, so files that must be stored to be read (PDFs, Office files, text files over 64 KB) can't be used here. Send the file in a regular chat; if it is already attached, remove it first.",
       "pasted_text_filename": "pasted.txt",
       "pasted_as_file": "Long text was attached as a file.",
       "screenshot": "Screenshot",
@@ -2266,6 +2361,13 @@
       "model_offline_button": "Model Offline",
       "send": "Send",
       "ai_disclaimer": "AI can make mistakes; please verify important information yourself."
+    },
+    "old_photo": {
+      "alt": "The photo the soul looked at",
+      "loading": "Getting this photo…",
+      "missing": "This photo cannot be read right now.",
+      "step": "looking at an earlier photo",
+      "step_from": "looked at an earlier photo: {{when}}, conversation \"{{title}}\""
     },
     "tool_step_tracker": {
       "status": {
@@ -2296,6 +2398,7 @@
         "shared_soul": "This soul also has another owner, so it cannot use your computer. Switch to a soul only you own.",
         "folder_not_chosen": "You have not let this soul use a folder for running programs, so it did not run. In Settings, Local helper, press “Pick souls” on that folder.",
         "folder_taken": "That folder is no longer for this soul (you took it off the folder, or this conversation's project changed), so it did not run, or its output is no longer shown to it.",
+        "network_unclear": "This folder had no internet access when the command was reviewed, and it may be able to go online now, so it did not run. Ask the soul to send it again; it will be reviewed again.",
         "folder_unclear": "Touka could not check just now whether this soul may use that folder, so it did not run, or its output is held back for now. A program already running was not stopped. Ask the soul to try again in a moment.",
         "folder_paused": "The folder cannot be used right now (paused, or not listed by the helper), so it did not run. The helper's main window says why.",
         "folders_unknown": "The helper has not said which folders are open yet, so it did not run. Ask the soul to try again in a moment.",
@@ -2519,6 +2622,33 @@
       "adopt": "Use the saved version",
       "adopt_confirm": "The saved conversation differs from this page and may have content from elsewhere. Switch to the saved version? Changes on this page that were not saved will be discarded. Text in the message box stays."
     },
+    "too_large": {
+      "send": "This conversation is too large, so the message was not sent. The text and attachment are kept. Press \"Split\" to move the earlier part to old conversations, then send again.",
+      "edit": "This conversation is too large, so this change is not saved yet. Press \"Split\" to move the earlier part to old conversations and save again. A change to the part being moved cannot be joined back, so copy that text first.",
+      "reply": "The reply is here, but its details (such as tool steps) are too large and are not saved yet. Press \"Split\" to move the earlier part to old conversations and save again.",
+      "import": "This is too large to save on the server (at most 10 MB at a time). Please use a smaller photo.",
+      "notice": "This conversation is too large to save anything new. Press \"Split\" to move the earlier part to old conversations."
+    },
+    "split": {
+      "action": "Split",
+      "working": "Splitting…",
+      "done": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full; the soul only sees it when it looks it up.",
+      "done_home": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full: you can still scroll up to see it, and the soul only sees it when it looks it up.",
+      "done_home_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full: you can still scroll up to see it, and the soul only sees it when it looks it up.",
+      "done_model": "Split done: the {{count}} earlier rounds are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "done_model_one": "Split done: the earlier round is now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "done_model_zero": "Split done: the versions not in use are now in old conversations. Rounds kept here: {{kept}}. Everything moved is kept in full.",
+      "not_needed": "This conversation fits now; there is no need to split it.",
+      "too_large": "The latest message is too large on its own, so splitting cannot make room. Use smaller photos, send them separately, or start a new conversation.",
+      "busy": "This conversation is replying, or has just finished and is still saving. Wait a few seconds and try again.",
+      "unconfirmed": "The split could not be confirmed (the conversation may have just changed). Please try again.",
+      "failed": "The split did not go through; the conversation is unchanged.",
+      "unsaved": "This conversation fits now, but the change on this page is still not saved and may not join back. Copy the text you changed first.",
+      "still_too_large": "The conversation was split, but the content on this page is still not saved. Press \"Split\" again.",
+      "incognito": "Incognito conversations are never saved, so they cannot be split."
+    },
     "model_lifecycle": {
       "retiring": "Model {{model}} is scheduled to retire on {{date}}.",
       "overdue": "Model {{model}} has passed its scheduled retirement date ({{date}}) and may stop working at any time.",
@@ -2535,6 +2665,18 @@
       "refresh": "Update"
     },
     "incognito_hook_notice": "An administrator has set up hooks: this incognito chat is also sent to them, and whether it is kept depends on the administrator's setup.",
+    "history_divider": {
+      "tidied_by": "Tidied up above this line; {{name}} looks up details when needed",
+      "tidied": "Tidied up above this line"
+    },
+    "earlier": {
+      "read_only": "View-only above this line",
+      "text_only": "From here up only the text was kept; images and tool steps were not saved back then",
+      "nothing_left": "This message only had images, attachments or tool steps, which were not saved back then",
+      "failed": "Couldn't get the earlier messages.",
+      "retry": "Try again",
+      "loaded": "Earlier messages loaded above: {{count}}"
+    },
     "message_nav": {
       "label": "Message navigation",
       "jump_to": "Jump to message {{n}}: {{preview}}",
@@ -2606,7 +2748,7 @@
       "label_interval_minutes": "Interval (minutes)",
       "label_add_time": "Add Time",
       "label_configured_times": "Configured Times",
-      "label_execution_time": "Execution Time",
+      "label_execution_time": "Execution Time (Taipei time)",
       "label_session_mode": "Target (Session Mode)",
       "session_mode_home": "🏠 Home Conversation (recommended)",
       "session_mode_independent": "📡 Custom Session",
@@ -2650,7 +2792,7 @@
       "no_backups": "No backups yet",
       "restore_this_version": "Restore This Version",
       "warning_title": "Warning: Restoration Safety Notice",
-      "warning_body": "Restoring will **overwrite all current system data** (including .env, model connections, and all agent Souls and conversation memory). During the restore, the ToukaProxy service restarts automatically. If your environment is not set up for automatic Docker restart, be sure to start the service manually.",
+      "warning_body": "Restoring will **overwrite all current system data** (including .env, model connections, and all agent Souls and conversation memory). During the restore, the ToukaProxy service restarts automatically. If your environment is not set up for automatic Docker restart, be sure to start the service manually. After restoring, your souls cannot remember the restored conversations until you open them again in Settings → General.",
       "confirm_restore_title": "Confirm restore?",
       "confirm_restore_msg": "You are about to restore the system to <b>{{filename}}</b>. This will discard all current changes and briefly interrupt the service.",
       "confirm_restore_password_label": "Enter your password to confirm this destructive action",
@@ -2816,7 +2958,7 @@
       "edit_mode_badge": "Edit Mode",
       "stepup_password_placeholder": "Admin password",
       "delete_confirm_title": "Delete soul \"{{id}}\"",
-      "delete_confirm_body": "This clears the soul's persona, config, brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). The same ID can be recreated afterwards. Enter the admin password to confirm.",
+      "delete_confirm_body": "This clears the soul's persona, config, the files in its own space (including the ones you sent it), brain binding and registration (conversations and memory are handled by reset; if it still has memory, reset it under \"Agent Data Reset\" first). The same ID can be recreated afterwards. Enter the admin password to confirm.",
       "confirm_delete": "Confirm delete",
       "save_confirm_title": "Save soul changes",
       "save_confirm_body": "Editing soul data requires admin password re-confirmation.",
@@ -3080,8 +3222,8 @@
         "folders": "Tick at least one folder."
       },
       "folders_label": "Folders to use",
-      "nothing_open": "The helper has no open folders yet. Open one in the helper's main window first.",
-      "folders_help": "In this project's conversations, all your souls can use the folders you tick, without choosing souls in the settings (not souls you share with someone else). If a folder is not listed, open it in the helper's main window first.\nTo write Python programs or set up an environment, choose a folder that can run programs. Projects that need npm or git should stay in Touka for now.\nThe files stay on the computer: this page cannot list or download them, and @ cannot bring them into a message.",
+      "nothing_open": "The helper has no open folders yet: press \"Add workspace\"; if you don't see that button, open one in the helper's main window.",
+      "folders_help": "In this project's conversations, all your souls can use the folders you tick, without choosing souls in the settings (not souls you share with someone else). If a folder is not listed, press \"Add workspace\"; if you don't see that button, open it in the helper's main window first.\nTo write Python programs or set up an environment, choose a folder that can run programs. Projects that need npm or git should stay in Touka for now.\nThe files stay on the computer: this page cannot list or download them, and @ cannot bring them into a message.",
       "limit": "A project can use at most {{max}} folders.",
       "main_label": "Main folder",
       "main_help": "Souls use the main folder unless you say otherwise.",
@@ -3122,10 +3264,10 @@
       },
       "lacks": {
         "apart": "Group and incognito conversations cannot use folders on the computer",
-        "files_tool": "\"{{soul}}\" does not have local_files ticked, so it cannot use files on the computer: Soul Core → Edit Soul → Abilities.",
+        "files_tool": "\"{{soul}}\" does not have local_files ticked, so it cannot look at or change files on the computer directly: Soul Core → Edit Soul → Abilities.",
         "program_tool": "\"{{soul}}\" does not have local_terminal ticked, so it cannot run programs on the computer: Soul Core → Edit Soul → Abilities.",
         "shared": "\"{{soul}}\" has another owner, so it cannot use your computer.",
-        "lease_stuck": "The lease cannot be used right now (paused, or its state is not known). Local helper in the settings says why.",
+        "lease_stuck": "Programs cannot run right now: the lease can't be used now. Local helper in the settings says why.",
         "lease": "To run programs, start a lease first: right-click the helper icon at the bottom right and choose “開始租約” (Start lease)."
       },
       "open_settings": "Open the Local helper settings (new tab)",
@@ -3164,6 +3306,12 @@
         "LOCAL_HELPER_NOT_PAIRED_HUMAN": "The helper is paired with someone else now, so your folders cannot be used here or added to a project.",
         "PROJECT_PLACE_CHANGED": "This project's folder was just changed. You now see the latest; check it and save again.",
         "AUTH_STEP_UP_REQUIRED": "This account asks for identity checks, but the web page has no window for that yet, so this cannot be done now."
+      },
+      "new_name": "The project being added",
+      "added": {
+        "waiting": "Don't save or close this form yet: the folder is ticked by itself once it is ready (at most {{max}}; if it is full, swap one yourself).",
+        "ticked": "It is ticked for this project; press \"Save project\" to keep it.",
+        "not_ticked": "It is not ticked for this project: if it is on the list above, tick it yourself to use it (at most {{max}})."
       }
     },
     "review_grants": {
@@ -3235,11 +3383,7 @@
       "group_chat": "Group chat"
     },
     "use_session_actions": {
-      "home_session_cannot_delete": "The home conversation cannot be deleted.",
-      "session_too_small_to_split": "This conversation has fewer than 30 messages — no need to split.",
-      "split_success": "Split successful! Exported {{legacyUserCount}} conversation rounds.",
-      "incognito_split_export_only": "Incognito conversations keep their full history. Use Export to download a copy.",
-      "split_exported_save_unconfirmed": "Export completed, but shortening the conversation is unconfirmed. Your draft is retained; check its save status."
+      "home_session_cannot_delete": "The home conversation cannot be deleted."
     },
     "use_chat_stream": {
       "select_agent_first": "Please select an agent (model) before starting a conversation.",
@@ -3317,6 +3461,9 @@
     }
   },
   "app": {
+    "register_page": {
+      "check_email": "Not registered: this email may already have an account, or it is not a valid address."
+    },
     "login_page": {
       "connected_to": "Connected to: {{url}}",
       "logged_out_everywhere": "Logged out everywhere.",
@@ -3478,7 +3625,6 @@
       "backup_not_found": "Backup file not found",
       "sync_failed": "Data synchronization failed",
       "import_failed": "Failed to import settings or data",
-      "export_failed": "Failed to export settings or data",
       "unknown": "An unknown error occurred",
       "restore_in_progress": "A system restore is running; try again when it finishes",
       "approval_stats_unavailable": "Approval card statistics cannot be read right now; try again later"
@@ -3504,6 +3650,7 @@
       "step_up_failed": "Verification failed",
       "step_up_locked": "Too many verification attempts. Please try again later.",
       "step_up_unavailable": "Verification is not available right now",
+      "registration_closed": "This Touka does not let people register themselves. Ask an administrator for an account.",
       "step_up_enroll_first": "Turn on your own step-up verification first"
     },
     "mcp_oauth": {
@@ -3575,6 +3722,7 @@
       "prompt_stopped": "This reply was stopped before it started",
       "turn_running": "This conversation already has a reply running; wait for it to finish or stop it, then try again",
       "old_home_read_only": "This was a home conversation before; set it as home again to continue it",
+      "split_unavailable": "This conversation cannot be split. Start a new conversation instead.",
       "old_home_not_deletable": "A former home conversation can be deleted once its handover finishes",
       "interjection_queue_full": "Too many messages added to this reply",
       "interjection_too_long": "The message is too long",
@@ -3626,6 +3774,11 @@
     },
     "request": {
       "too_large": "Request body exceeds the maximum allowed size"
+    },
+    "upload": {
+      "too_large": "The file is too large, or the space for uploads is full, so it was not stored. Remove the attachment before sending. If the space is full, you can ask the soul you are chatting with to delete uploads you no longer need, then attach the file again.",
+      "unsupported_type": "This kind of file isn't accepted, or the text file isn't UTF-8, so it was not stored. Remove the attachment before sending; a text file can be saved as a UTF-8 .txt and attached again.",
+      "failed": "The file was not stored. Please try again; if it keeps failing, remove the attachment and choose the file again."
     },
     "avatar": {
       "invalid_format": "Unsupported image format (use JPEG, PNG, or WebP)",

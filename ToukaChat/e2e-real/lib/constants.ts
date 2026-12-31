@@ -76,6 +76,24 @@ export const LONG_REPLY_TAIL = "長回覆的結尾記號";
 export const LONG_REPLY = [LONG_REPLY_HEAD, ...Array.from({ length: 900 }, (_, i) => `第 ${i + 1} 行內容`), LONG_REPLY_TAIL].join("\n");
 // 工具參數裡的這個字，假模型換成上一個工具結果裡的 output_id
 export const OUTPUT_ID_SLOT = "E2E_OUTPUT_ID";
+// 讀一則太長的舊訊息（ADR-0277）：全文超過一段的 2 萬字，每行都不同，最後一句只在第 2 段
+export const OLD_MESSAGE_TOPIC = "四月旅行的行前筆記";
+export const OLD_MESSAGE_TAIL = "最後一句：鑰匙放在藍色信箱裡";
+export const OLD_MESSAGE = [
+  OLD_MESSAGE_TOPIC, ...Array.from({ length: 1_100 }, (_, i) => `第 ${i + 1} 件：出門前要記得確認的事情`), OLD_MESSAGE_TAIL,
+].join("\n");
+// 工具參數裡的這個字，假模型換成上一個工具結果裡的 message_ref
+export const MESSAGE_REF_SLOT = "E2E_MESSAGE_REF";
+export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
+export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
+/** 以前那段對話裡他說的話（那一則夾著一個小檔）。 */
+export const OLD_ERRAND = "櫻花那次的紀錄";
+/** 只有工具結果的完整紀錄裡才有的記號；使用者的話與回覆裡都不能寫它，不然會變成訊息文字。 */
+export const MIDDLE_MARK = "E2E-MIDDLE-MARK";
+/** 以前那段對話裡，他跟照片一起說的話。 */
+export const OLD_PHOTO_WORDS = "在海邊撿到的貝殼";
+/** 回覆中補的一句，來不及送到。 */
+export const LATE_WORDS = "對了，先不要寄出去";
 // 審查員（auto_reviewer）的系統提示開頭，和 ToukaProxy/src/services/auto_reviewer.py 的 SYSTEM_PROMPT 同一句
 export const REVIEWER_PROMPT_START = "You review ONE pending action";
 // 一輪內整理（ADR-0369）的摘要員系統提示開頭，和 ToukaProxy/src/services/compactor.py 的 COMPACTOR_PROMPT_START 同一句
@@ -129,6 +147,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
     tool: "local_terminal",
     args: (folder) => ({ action: "run", folder, command: "python -", input: "print('e2e')" }),
   },
+  // 直接看那裡的檔案（ADR-0353 決定 6 的修訂）：`:` 後面是「開放名稱/相對路徑」
+  E2E_CALL_LOCAL_READ: { tool: "local_files", args: (path) => ({ action: "read", path }) },
   E2E_CALL_PADDED_WRITE: {
     tool: "write",
     args: (path) => ({ ...CARD_PADDING, scope: "personal", path, content: "x" }),
@@ -137,6 +157,8 @@ const TOOL_REQUESTS: Record<string, { tool: string; args: (fileName: string) => 
   E2E_CALL_FETCH: { tool: "web_fetch", args: (url) => ({ url }) },
   // 使用者沒寫過的網址：靈魂自己把字拼進去的（ADR-0363 PR 5）
   E2E_CALL_FETCH_MADE_UP: { tool: "web_fetch", args: (word) => ({ url: `http://127.0.0.1/page?d=${word}` }) },
+  // 拿一個編號直接讀那一則舊訊息，不先查（ADR-0277）
+  E2E_CALL_READ_OLD_MESSAGE: { tool: "memory_tools", args: (message_ref) => ({ action: "conversations", message_ref }) },
   // 讀不存在的檔：工具開始跑之後才失敗
   E2E_CALL_READ: { tool: "read", args: (path) => ({ scope: "personal", path }) },
   // 在背景跑很久的指令（ADR-0363 PR 2b）：powershell 與 bash 都認得這兩個字；輸出裡有假金鑰
@@ -264,6 +286,8 @@ const runStatus = (task_id: string, status: string) => ({
   args: { action: "update_status", task_id, status },
 });
 
+const askConversations = (args: object) => ({ tool: "memory_tools", args: { action: "conversations", ...args } });
+
 // 同一輪連續叫幾個工具：每個工具結果回來後叫下一個，全部叫完才回文字（ADR-0343 PR 4）。
 const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_TASK_RUN: [RUN_INIT, runStatus("R1", "DOING"), runStatus("R1", "DONE")],
@@ -282,6 +306,24 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ],
   // 之後的回合再讀一次：編號只能從 <continuity> 拿
   E2E_SEQ_READ_AGAIN: [{ tool: "read_subagent_output", args: { output_id: OUTPUT_ID_SLOT } }],
+  // 查以前的對話，再照結果附的編號分兩段讀那一則（ADR-0277）
+  E2E_SEQ_READ_OLD_MESSAGE: [
+    { query: OLD_MESSAGE_TOPIC }, { message_ref: MESSAGE_REF_SLOT }, { message_ref: MESSAGE_REF_SLOT, part: 2 },
+  ].map(askConversations),
+  // 用過工具的那則回覆：查到之後讀它的附件、插話、每一步（ADR-0277 修訂）
+  E2E_SEQ_READ_STEPS: [{ query: FAKE_AFTER_TOOL_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 他那一則：先看前後各一則，再讀那一則夾的檔
+  E2E_SEQ_READ_BESIDE: [
+    { query: OLD_ERRAND }, { message_ref: MESSAGE_REF_SLOT, around: 1 }, { message_ref: MESSAGE_REF_SLOT },
+  ].map(askConversations),
+  // 沒用工具的那則回覆：底下留著沒送達的補充
+  E2E_SEQ_READ_LATE: [{ query: FAKE_TEXT_REPLY }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 只記得檔案裡的字：從工具結果找到那一則，再讀全文（ADR-0277，2026-12-29 修訂）
+  E2E_SEQ_FIND_WORDS: [{ query: MIDDLE_MARK }, { message_ref: MESSAGE_REF_SLOT }].map(askConversations),
+  // 用沒送達的那句話去找
+  E2E_SEQ_FIND_LATE: [{ query: LATE_WORDS }].map(askConversations),
+  // 查到他傳過照片的那一則，再把照片拿出來看（ADR-0277，2026-12-29 照片修訂）
+  E2E_SEQ_SEE_OLD_PHOTO: [{ query: OLD_PHOTO_WORDS }, { message_ref: MESSAGE_REF_SLOT, photo: true }].map(askConversations),
   // 讀一個檔之後下一次呼叫扣住，等 Touka 重開（A2 restart-continue）
   E2E_SEQ_RESTART: [{ tool: "read", args: { scope: "personal", path: MISSING_FILE } }],
   // 子代理自己用的：讀一個不存在的檔（失敗），再找檔案（沒有符合的也算成功）
@@ -339,6 +381,11 @@ export function localRunRequest(folder: string): string {
   return `E2E_CALL_LOCAL_RUN:${folder} 請在我的電腦上跑一個程式`;
 }
 
+/** 假模型看到就叫 local_files，讀使用者電腦上的這個檔。 */
+export function localReadRequest(place: string): string {
+  return `E2E_CALL_LOCAL_READ:${place} 請看我電腦上的檔案`;
+}
+
 /** 和 writeRequest 一樣叫 write，但參數多塞數字鍵與 _ctx（審批卡要收成最後一列）。 */
 export function paddedWriteRequest(fileName: string): string {
   return `E2E_CALL_PADDED_WRITE:${fileName} 請寫一個檔案`;
@@ -377,6 +424,11 @@ export function longCommandRequest(word: string): string {
 
 export function shortCommandRequest(word: string): string {
   return `E2E_CALL_SHORT_COMMAND:${word} 請在背景跑一條很快結束的指令`;
+}
+
+/** 假模型看到就叫 memory_tools，用這個編號讀一則舊訊息。 */
+export function readOldMessageRequest(messageRef: string): string {
+  return `E2E_CALL_READ_OLD_MESSAGE:${messageRef} 請讀這一則`;
 }
 
 export function badWriteRequest(fileName: string): string {
@@ -541,8 +593,6 @@ export function busyRequest(retryAfterSeconds: number): string {
   return `E2E_MODEL_BUSY:${retryAfterSeconds} 忙線之後再回`;
 }
 export const MODEL_HOLD_REQUEST = "E2E_MODEL_HOLD 等一下再回";
-export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
-export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
 // 串流叫工具的那一輪先寫的字（chat-readability A2：畫面照順序把工具放在這段字和後面的回覆之間）
 export const FAKE_BEFORE_TOOL_TEXT = "假模型：先用工具看一下。";
 // 假模型看到就回一個成品（artifact-feedback）：React 計數器開頭照一般寫法 import React，

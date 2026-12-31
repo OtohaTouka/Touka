@@ -17,7 +17,6 @@ from fastapi import APIRouter, Depends, Header, Query, Request  # noqa: TC002
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
-from memory_server.services.manager import VaultPathRefusedError
 from memory_server.services.mission_manager import (
     DISPATCH_AGENT_ID,
     ConversationKeyError,
@@ -25,7 +24,6 @@ from memory_server.services.mission_manager import (
     MissionManager,
     is_valid_conversation_key,
 )
-from memory_server.tools import get_manager
 from memory_server.utils.no_follow import LinkRefusedError
 from memory_server.utils.zone_paths import ZoneSegmentError
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
@@ -53,9 +51,11 @@ from src.models.session_persistence import (
     AbsentSessionSnapshot,
     BufferedStreamState,
     FailedResult,
+    MessagePatch,  # noqa: TC001 — SessionModel 的欄位型別，執行時要在
     PresentSessionSnapshot,
     SavedResult,
     SessionChanges,
+    SessionContentError,
     SessionDocument,
     SessionSaveResponse,
     SessionSnapshotResponse,  # noqa: TC001 — FastAPI resolves the return annotation at runtime.
@@ -69,6 +69,7 @@ from src.services import (
     mission_boards,
     project_download,
     project_workspaces,
+    recall_service,
     soul_prelude_service,
 )
 from src.services.activity_registry import activity_registry
@@ -113,6 +114,7 @@ from src.utils.auth_mode import (  # noqa: TC001
 )
 from src.utils.history_manager import count_rounds_from_linear, get_linear_messages_from_tree
 from src.utils.mcp_request_identity import is_group_model
+from src.utils.message_patch import apply_patch
 from src.utils.review_grants_db import FOLDER_CHANGED, PROJECT_DELETED, revoke_project
 from src.utils.sent_messages_db import PROJECT_INTERNAL_COLUMNS, scope_for_write
 from src.utils.task_list_events import task_list_view
@@ -291,21 +293,14 @@ async def _check_project_root(caller: AgentIdentity, root_path: str | None) -> N
         )
 
 
-class LegacyExportRequest(BaseModel):
-    """舊式對話匯出請求模型。"""
-
-    agent_id: AgentIdentity  # Identity SSOT
-    filename: str
-    json_content: list[dict]
-
-
 # Pydantic schema for parsing requests
 class SessionModel(BaseModel):
     """會話資料模型，包含對話樹、元數據與關聯 Agent。"""
 
     id: str
     title: str
-    messages: dict[str, Any]
+    messages: dict[str, Any] | None = None
+    message_patch: MessagePatch | None = None  # 和 messages 剛好帶一個（ADR-0387）
     updatedAt: int
     is_home: bool | None = None
     home_for_agent: AgentIdentity | None = None  # Identity SSOT
@@ -323,12 +318,16 @@ class SessionModel(BaseModel):
     @model_validator(mode="after")
     def validate_changes(self) -> SessionModel:
         """將保存專屬型別檢查留在 request validation 邊界，避免原輸入進 error log。"""
+        if (self.messages is None) == (self.message_patch is None):
+            raise SessionContentError
         self.to_changes()
         return self
 
     def to_changes(self) -> SessionChanges:
         """家欄位只由 set_home 改動；auth_level 的 None 表示保留。"""
-        fields = self.model_fields_set - {"id", "revision", "is_home", "home_for_agent"}
+        fields = self.model_fields_set - {
+            "id", "revision", "is_home", "home_for_agent", "message_patch",
+        }
         if self.auth_level is None:
             fields.discard("auth_level")
         return SessionChanges(**{name: getattr(self, name) for name in fields})
@@ -402,7 +401,10 @@ async def list_sessions(
     identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
 ) -> list[dict[str, Any]]:
     """Retrieve chat sessions the caller may access, sorted by updatedAt desc."""
-    sessions = await session_service.get_all_sessions()
+    try:
+        sessions = await session_service.get_all_sessions()
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
     accessible = []
     for s in sessions:
         if _can_access_session(identity, s.get("agent_id"), s.get("owner_user_id")):
@@ -514,6 +516,24 @@ async def set_home_session(
     }
 
 
+async def _patched(session: SessionModel, existing: dict[str, Any] | None) -> SessionModel:
+    """只送有變的：接到剛核對過版本的存檔上，之後和整棵送來的走同一條路（ADR-0387）.
+
+    對不上（還沒有這段對話、接法指到沒有的那則、有一則的格式不對）→ 422，網頁改送整棵。
+    """
+    if session.message_patch is None:
+        return session
+    try:
+        if existing is None:
+            raise SessionContentError
+        tree = await asyncio.to_thread(
+            apply_patch, existing["messages"], session.message_patch
+        )
+    except ValueError:
+        raise ToukaException(ErrorCode.VALIDATION_ERROR) from None
+    return session.model_copy(update={"messages": tree})
+
+
 @persistence_router.post("/{session_id}")
 async def save_session(
     session_id: str,
@@ -555,6 +575,7 @@ async def save_session(
                 error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id,
             ),
         )
+    session = await _patched(session, existing)
     # 指派防護只對「真 agent」執行（_is_registered_agent）：裸模型 id 是顯示標籤，
     # 一律放行——否則 normal 使用者的模型對話永遠 403（owner attribution 白做）。
     new_agent_id = session.agent_id.agent_id if session.agent_id else None
@@ -604,6 +625,7 @@ async def save_session(
         look_again_soon()  # 搬離專案就不能再用它的電腦資料夾；存檔結果不明時也看（ADR-0378）
     if result.status != "saved":
         return SessionSaveResponse(session_id=session_id, persistence=result)
+    recall_service.after_change(session_id)
     closing_saves.saved(session_id)  # 叫醒等畫面收尾保存的剪裁（ADR-0302）
     return SessionSaveResponse(session_id=session.id, persistence=result)
 
@@ -968,39 +990,8 @@ async def delete_session(
     await running_commands.stop({session_scope(session_id)})  # 它的背景指令（ADR-0363）
     # 這段對話的任務清單一起刪；失敗只記 log，重開時清孤兒會再清（ADR-0343）
     await mission_boards.forget_conversation_board(session.get("agent_id"), session_id)
+    recall_service.after_change(session_id)
     return {"status": "success", "session_id": session_id}
-
-
-@router.post("/sessions/legacy/export")
-async def export_legacy(
-    req: LegacyExportRequest,
-    identity: AgentIdentity = Depends(_require_authenticated),  # noqa: B008
-) -> dict[str, Any]:
-    """把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。
-
-    ``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。
-    """
-    if not _can_access_session(identity, req.agent_id.agent_id):
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
-    try:
-        archived = await asyncio.to_thread(
-            get_manager().get_legacy_sync_service().archive_payload,
-            req.agent_id,
-            req.json_content,
-            req.filename,
-        )
-    except VaultPathRefusedError as e:
-        # 只有代理人的對話能存進舊對話庫；一般模型的 ID（如 ollama/llama3:8b）不能當資料夾名
-        logger.warning("Legacy export refused: %r has no legacy folder", req.agent_id.agent_id)
-        raise ToukaException(ErrorCode.VALIDATION_ERROR) from e
-    except Exception as e:
-        logger.exception("Failed to export legacy chat")
-        raise ToukaException(ErrorCode.SYSTEM_ERROR) from e
-    if not archived:
-        # 沒有可歸檔的訊息：不能回成功，否則前端會把這段當作已存好而剪掉
-        raise ToukaException(ErrorCode.VALIDATION_ERROR)
-    logger.info("Archived %d legacy messages for %s", archived, req.agent_id.agent_id)
-    return {"status": "success", "archived": archived}
 
 
 # --- Projects Endpoints ---

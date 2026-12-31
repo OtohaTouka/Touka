@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { inflateSync } from "node:zlib";
 import { ENV_SANDBOX_ROOT, FAKE_MODEL_ORIGIN, HOOK_SINK_ORIGIN, REPO_ROOT } from "./constants";
 import type { BackendRestartState, ModelCall } from "./fake_model";
 import type { ReceivedHook } from "./hook_sink";
@@ -85,13 +86,15 @@ export function removeSandboxConfig(fileName: string): void {
   fs.rmSync(path.join(root, "config", fileName), { force: true });
 }
 
-function sessionDatabase(): string {
+function sandboxDatabase(name: string): string {
   const root = process.env[ENV_SANDBOX_ROOT];
   if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
-  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === "ui_sessions.db");
-  if (found.length !== 1) throw new Error(`expected one ui_sessions.db, found ${found.length}`);
+  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" }).filter((entry) => path.basename(entry) === name);
+  if (found.length !== 1) throw new Error(`expected one ${name}, found ${found.length}`);
   return path.join(root, found[0]);
 }
+
+const sessionDatabase = () => sandboxDatabase("ui_sessions.db");
 
 export interface SentRecord {
   node_id: string;
@@ -101,12 +104,44 @@ export interface SentRecord {
 
 /** 這段對話的送出紀錄（ADR-0357）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
 export function sentRecords(sessionId: string): SentRecord[] {
-  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {
     return db
       .prepare("SELECT node_id, kind, edit_root_node_id FROM human_sent_messages WHERE session_id = ? ORDER BY seq")
       .all(sessionId)
       .map((row) => ({ node_id: String(row.node_id), kind: String(row.kind), edit_root_node_id: String(row.edit_root_node_id) }));
+  } finally {
+    db.close();
+  }
+}
+
+export interface KeptRecord {
+  nodeId: string;
+  kind: string;
+  text: string;
+}
+
+/** 這段對話的完整紀錄（ADR-0382），內容解開成 JSON 文字：還沒有端點會回，直接唯讀打開沙盒的資料庫看。刪掉的標記沒有內容，不列。 */
+export function turnRecords(sessionId: string): KeptRecord[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
+  try {
+    return db
+      .prepare("SELECT node_id, kind, body FROM turn_records WHERE session_id = ? AND kind <> 'removed' ORDER BY id")
+      .all(sessionId)
+      .map((row) => ({ nodeId: String(row.node_id), kind: String(row.kind), text: inflateSync(row.body as Uint8Array).toString("utf8") }));
+  } finally {
+    db.close();
+  }
+}
+
+/** 讓完整紀錄寫不進去（其他的表照常），用完一定要放回來：後端是整批案例共用的。 */
+export function refuseTurnRecords(refuse: boolean): void {
+  const db = new DatabaseSync(sessionDatabase(), { timeout: 5_000 });
+  try {
+    db.exec("DROP TRIGGER IF EXISTS e2e_refuse_turn_records");
+    if (refuse) {
+      db.exec("CREATE TRIGGER e2e_refuse_turn_records BEFORE INSERT ON turn_records BEGIN SELECT RAISE(ABORT, 'e2e'); END");
+    }
   } finally {
     db.close();
   }
@@ -171,6 +206,44 @@ export function addReviewGrant(grant: { id: string; projectId: string; sessionId
   }
 }
 
+/** 靈魂在那段對話、那一則之後記下的一件事：真的存要載入嵌入模型（會下載），所以直接寫沙盒的記憶庫。 */
+export function addMemory(soulId: string, text: string, sessionId: string, messageId: string, at: number): void {
+  const source = { kind: "conversation", session_id: sessionId, message_id: messageId, request_id: null, captured_at: 1, content_sha256: "0".repeat(64) };
+  const db = new DatabaseSync(sandboxDatabase("core_memory.db"), { timeout: 5_000 });
+  try {
+    const added = db
+      .prepare("INSERT INTO facts (id, agent_id, content, tags, created_at, updated_at, sources) VALUES (?, ?, ?, '[]', ?, ?, ?)")
+      .run(`fact_e2e_${messageId}`, soulId, text, at / 1000, at / 1000, JSON.stringify([source]));
+    expect(added.changes).toBe(1);
+  } finally {
+    db.close();
+  }
+}
+
+/** 這個靈魂的舊對話庫：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+function legacyRows(soulId: string, sql: string) {
+  const root = process.env[ENV_SANDBOX_ROOT];
+  if (!root) throw new Error(`${ENV_SANDBOX_ROOT} is not set`);
+  const db = new DatabaseSync(path.join(root, "legacy", soulId, "legacy_history.db"), { readOnly: true, timeout: 5_000 });
+  try {
+    return db.prepare(sql).all();
+  } finally {
+    db.close();
+  }
+}
+
+/** 舊對話庫的每一列還原成一則（訊息編號 → 那一則）。 */
+export function archivedMessages(soulId: string): Record<string, Record<string, unknown>> {
+  const rows = legacyRows(soulId, "SELECT id, parent_id AS parentId, role, content, timestamp, metadata FROM messages");
+  return Object.fromEntries(rows.map(({ metadata, ...row }) => [String(row.id), { ...row, ...JSON.parse(String(metadata)) }]));
+}
+
+/** 舊對話庫裡每一則放在哪段對話底下：沒走的版本在 `<對話編號>~branches`（ADR-0264）。 */
+export function archivedUnder(soulId: string): Record<string, string> {
+  const rows = legacyRows(soulId, "SELECT id, session_id FROM messages");
+  return Object.fromEntries(rows.map((row) => [String(row.id), String(row.session_id)]));
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);
@@ -214,9 +287,10 @@ export async function receivedFor(event: string): Promise<ReceivedHook[]> {
  * 同一個沙盒重開後端（A2，Touka 中途重開）：先讓頁面離開對話（開著的串流會讓後端關不掉）。
  * 沙盒裡的登入密鑰每個行程不同，重開後要重新登入。
  * 請假模型開始重開、再輪詢做完沒有：重開最久要好幾分鐘，一個請求等下去會先碰到 fetch 等回應標頭的上限。
+ * 心跳還在跑時用 `kill`：正常結束會等它做完（真的 Docker 等 10 秒就砍掉）。
  */
-export async function restartBackend(): Promise<void> {
-  const started = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/restart`);
+export async function restartBackend(how: "restart" | "kill" = "restart"): Promise<void> {
+  const started = await getJson<{ ok: boolean; error?: string }>(`${FAKE_MODEL_ORIGIN}/_backend/${how}`);
   if (!started.ok) throw new Error(`Backend restart did not start: ${started.error}`);
   const state = () => getJson<BackendRestartState>(`${FAKE_MODEL_ORIGIN}/_backend/restart/state`);
   await expect.poll(async () => (await state()).state, { timeout: BACKEND_RESTART_TIMEOUT_MS, intervals: [1_000] })
@@ -225,15 +299,25 @@ export async function restartBackend(): Promise<void> {
   if (finished.state !== "done") throw new Error(`Backend restart failed: ${finished.error}`);
 }
 
-/** 這段對話存檔點裡的步驟（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
-export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
-  const db = new DatabaseSync(sessionDatabase(), { readOnly: true });
+/** 這段對話每一列存檔點的節點欄位（ADR-0364）：沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+function turnCheckpointFields(sessionId: string): { settled?: boolean; steps?: { tool: string; status: string }[] }[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {
     return db
       .prepare("SELECT node_fields FROM turn_checkpoints WHERE session_id = ?")
       .all(sessionId)
-      .flatMap((row) => (JSON.parse(String(row.node_fields)) as { steps?: { tool: string; status: string }[] }).steps ?? []);
+      .map((row) => JSON.parse(String(row.node_fields)) as { settled?: boolean });
   } finally {
     db.close();
   }
+}
+
+/** 這段對話存檔點裡的步驟。 */
+export function turnCheckpointSteps(sessionId: string): { tool: string; status: string }[] {
+  return turnCheckpointFields(sessionId).flatMap((fields) => fields.steps ?? []);
+}
+
+/** 那一輪結束了、內容定稿，在等有沒有人存。 */
+export function turnCheckpointSettled(sessionId: string): boolean {
+  return turnCheckpointFields(sessionId).some((fields) => fields.settled === true);
 }

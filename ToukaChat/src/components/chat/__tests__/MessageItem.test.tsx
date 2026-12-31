@@ -96,6 +96,39 @@ describe('MessageItem', () => {
     });
   });
 
+  describe('改過重送之後用箭頭切回原本那則', () => {
+    const versions = { messages: {
+      old: { id: 'old', role: 'user', content: '原本', childrenIds: [] },
+      sent: { id: 'sent', role: 'user', content: '改過', childrenIds: [] },
+    }, currentId: 'sent' };
+    const switchBack = (props: object) => {
+      const calls = { setEditingMessageId: vi.fn(), handleSwitchMessage: vi.fn() };
+      render(<MessageItem {...defaultProps} {...calls} history={versions as any} msg={versions.messages.sent as any} {...props} />);
+      fireEvent.click(screen.getByTitle('上一個分支'));
+      expect(calls.handleSwitchMessage).toHaveBeenCalledWith('old');
+      return calls.setEditingMessageId;
+    };
+
+    it('改的字就是眼前這則：編輯框收起來', () => {
+      expect(switchBack({ editingMessageId: 'old', editValue: '改過' })).toHaveBeenCalledWith(null);
+    });
+
+    it('改過不只一次、中間隔著別的版本：一路切回原本那則也收起來', () => {
+      const three = { messages: { ...versions.messages,
+        middle: { id: 'middle', role: 'user', content: '上一次改的', childrenIds: [] } }, currentId: 'middle' };
+      const [old, sent, middle] = [three.messages.old, three.messages.sent, three.messages.middle];
+      expect(switchBack({ history: { messages: { old, middle, sent }, currentId: 'middle' }, msg: middle,
+        editingMessageId: 'old', editValue: '改過' })).toHaveBeenCalledWith(null);
+    });
+
+    it.each([
+      ['改到一半、還沒送出的字', { editingMessageId: 'old', editValue: '又改了一些' }],
+      ['正在改別的一則', { editingMessageId: 'other', editValue: '改過' }],
+    ])('%s：編輯框留著', (_case, props) => {
+      expect(switchBack(props)).not.toHaveBeenCalled();
+    });
+  });
+
   it('P11 切換語言後，程式碼複製按鈕更新翻譯且保留複製行為', () => {
     const msg = { ...mockHistory.messages['2'], role: 'assistant' as const, content: '```python\nprint("hi")\n```' };
     translation.current = (key: string) => `before:${key}`;
@@ -114,6 +147,21 @@ describe('MessageItem', () => {
     render(<MessageItem {...defaultProps} msg={msg} />);
     expect(screen.getByText('hello')).toBeInTheDocument();
     expect(screen.getByText('You')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['沒有工具步驟', undefined],
+    ['有工具步驟', [{ id: 's', tool: 'read', args: {}, status: 'success' }]],
+  ])('改過的回覆可以點開看原本寫的；沒改過的沒有這一列（%s）', (_, steps) => {
+    const msg = { ...mockHistory.messages['2'], replacedContent: '原本寫的', steps } as any;
+    const { rerender } = render(<MessageItem {...defaultProps} msg={msg} readOnly />); // 舊家也看得到
+    expect(screen.queryByText('原本寫的')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '這則改過，點開看原本寫的' }));
+    expect(screen.getByText('原本寫的')).toBeInTheDocument();
+    for (const plain of [mockHistory.messages['2'], { ...msg, role: 'user' }]) { // 只有回覆才有
+      rerender(<MessageItem {...defaultProps} msg={plain as any} />);
+      expect(screen.queryByRole('button', { name: '這則改過，點開看原本寫的' })).not.toBeInTheDocument();
+    }
   });
 
   it('ADR-0294 外部圖片不自動載入，改顯示佔位連結', () => {
@@ -201,19 +249,19 @@ describe('MessageItem', () => {
     expect(screen.queryByTestId('agent-activity-strip')).toBeNull();
   });
 
-  it('ADR-0322 SNS 送不出去的回覆標示沒有送到', () => {
+  it('ADR-0322 SNS 沒有全部送出去的回覆標示沒有完整送到', () => {
     const msg = {
       id: '2', role: 'assistant', content: 'hi', parentId: '1', childrenIds: [],
       deliveryFailed: true, deliveryPlatform: 'discord',
     } as any;
     const { unmount } = render(<MessageItem {...defaultProps} msg={msg} />);
-    expect(screen.getByRole('status')).toHaveTextContent('這則回覆沒有送到 Discord');
+    expect(screen.getByRole('status')).toHaveTextContent('這則回覆沒有完整送到 Discord');
     unmount();
     for (const platform of ['line', 'constructor']) {
       const { unmount: unmountOther } = render(
         <MessageItem {...defaultProps} msg={{ ...msg, deliveryPlatform: platform }} />,
       );
-      expect(screen.getByTestId('delivery-failed-notice')).toHaveTextContent('這則回覆沒有送到外部平台');
+      expect(screen.getByTestId('delivery-failed-notice')).toHaveTextContent('這則回覆沒有完整送到外部平台。對方可能只看到一部分');
       unmountOther();
     }
   });

@@ -104,7 +104,7 @@ async def test_provider_managed_mode_generates_once_under_cross_process_lock(
         "lock_path": tmp_path / "oauth-key.lock",
         "bootstrap_enabled": True,
         "persist": persist,
-        "reload_current": lambda: persisted[-1] if persisted else "",
+        "reload_values": lambda: {"TOUKA_MCP_OAUTH_KEY": persisted[-1]} if persisted else {},
     }
     first, second = await asyncio.gather(
         module.OAuthKeyRingProvider(**kwargs).load(),

@@ -6,7 +6,7 @@ Handles tree-based and linear dialogue histories, including sanitization of hall
 import logging
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 from .time_utils import get_current_epoch
 from .tool_record_marks import split_record_segments
@@ -20,6 +20,20 @@ class FixedNodeConflict(ValueError):
 
     def __init__(self) -> None:
         super().__init__("Fixed conversation node conflicts with its base")
+
+
+def archived_node(
+    node: dict[str, Any], how: Literal["trim", "split"] | None = None
+) -> dict[str, Any]:
+    """一則訊息存進舊對話庫的樣子：整則去掉 childrenIds，加上整則的記號（ADR-0264 修訂）。
+
+    ``how``：這一則是剪裁或切分搬走的，記在 ``archived_cut``；換家存的是複本，不給。
+    節點收得下任意欄位，它自己帶來的記號不算數。
+    """
+    kept = {k: v for k, v in node.items() if k not in {"childrenIds", "archived_cut"}}
+    text = node.get("content")
+    whole = {**kept, "content": "" if text is None else text, "archived_whole": True}
+    return {**whole, "archived_cut": how} if how else whole
 
 
 class TreeMessageManager:
@@ -79,16 +93,18 @@ class TreeMessageManager:
         parent_id: str | None = None,
         *,
         node_id: str | None = None,
+        reply_id: str | None = None,
     ) -> dict[str, Any]:
         """在對話樹中新增一個節點。
 
         - parent_id: 如果未指定，則預設接在目前的 currentId 後面。
         - name: 用於標記具體的 Agent ID (特別是在 ToukaGroup 群聊中)。
+        - reply_id: 先定好的新編號（完整紀錄已經記在它底下）；和 node_id 不同，不檢查上一則。
         """
         if not tree_history or "messages" not in tree_history:
             tree_history = TreeMessageManager.create_empty_tree()
 
-        new_id = node_id if node_id is not None else str(uuid.uuid4())
+        new_id = node_id if node_id is not None else (reply_id or str(uuid.uuid4()))
         # 如果沒指定 parent_id，則接在當前葉子節點後
         current_id = tree_history.get("currentId")
         final_parent_id = parent_id if parent_id is not None else current_id
@@ -151,7 +167,9 @@ def sanitize_history(messages: list[dict | Any]) -> None:
     patterns = [
         r"\n?(?:> 正在執行工具：|\(開始調用工具\)).*?(?:✅|❌|✓|✕)[^\n]*",
         r"\n?(?:時間記錄：|Time:)\s*?\d{4}-\d{2}-\d{2}[^\n]*",
-        r"\n?20\d{2}-\d{2}-\d{2}.*?(?:週.|[A-Za-z]+)[^\n]*",
+        # 整行就是那種時間（日期、時分，後面一定有星期或 Asia/Taipei）才拿掉；別的是內容
+        r"(?:\A|\n)[ \t\[(（]*20\d{2}-\d{2}-\d{2}[ T]\d{2}:\d{2}[\d:]*+[^\w\n]*"
+        r"(?:(?:週\w|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Asia/Taipei)[^\w\n]*)+(?=\n|\Z)",
         r"\n?⚠️\s*?\[(?:工具|記憶)幻覺警告\][^\n]*",
     ]
     regex = re.compile("|".join(patterns), re.IGNORECASE | re.DOTALL)

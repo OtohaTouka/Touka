@@ -13,7 +13,11 @@ from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Final
 
 from src.core.exceptions import ErrorCode, ToukaException
-from src.models.local_bridge import LocalJobResult
+from src.models.local_bridge import (
+    LocalJobResult,
+    helper_is_always_online,
+    helper_shows_program_folders,
+)
 from src.services import tool_errors
 from src.services.authorization_gateway import souls_of_others
 from src.services.local_bridge import CODE_FOLDER_UNCLEAR, get_local_bridge
@@ -37,12 +41,14 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
     from src.models.identity import AgentIdentity
-    from src.models.local_bridge import LocalFolderEntry, LocalPairingRecord
+    from src.models.local_bridge import LocalFolderSeen, LocalPairingRecord
     from src.models.project_local_folders import ProjectFolders
     from src.utils.local_bridge_gate import Asker
 
 logger = logging.getLogger(__name__)
 
+# 這一輪列工具時問到的 ``Basis``，沒有問是 ``None``：附名單用同一份。執行時不看它，一律重新問
+LOCAL_BASIS_KEY: Final = "local_folder_basis"
 # 資料庫剛好忙：沒有做，稍後再試。不說成沒有這個資料夾
 UNCLEAR: Final = failure_text(LocalJobResult(status="error", code=CODE_FOLDER_UNCLEAR))
 NO_REPORT: Final = tool_errors.build_tool_error(
@@ -58,6 +64,15 @@ SEE_HELPER: Final = tool_errors.build_tool_error(
     suggestion="Ask the user to look at the local helper's main window; it says why. Do not try "
     "another way.",
     reason="folder_paused",
+)
+VIEW_ONLY: Final = tool_errors.build_tool_error(
+    tool_errors.PERMISSION_DENIED,
+    "local_files can only list and read that folder, because programs run there. Nothing was "
+    "changed.",
+    suggestion="Change files there by running a program with local_terminal. If you do not have "
+    "that tool this turn, do not try another way: tell the user, who can start a lease from the "
+    "local helper's tray icon, or tick local_terminal for this soul.",
+    reason="folder_view_only",
 )
 _LEFT_OUT: Final = (
     " The local helper left some open folders out of its list, and this may be one of them: its "
@@ -151,6 +166,11 @@ def basis_of(asker: Asker, seen: Seen | None = None, *, enough: Collection[str] 
     )
 
 
+async def basis_ready(asker: Asker) -> Basis:
+    """同上，讀不到時稍等再問；等完還是讀不到，照樣帶著 ``unsure``."""
+    return await ask_again(lambda: basis_of(asker), lambda basis: not basis.unsure)
+
+
 @dataclass(frozen=True)
 class FolderPass:
     """一次呼叫用到的資料夾。每次呼叫都重看：配對的人沒換，而且每一個都還有依據."""
@@ -169,12 +189,12 @@ class FolderPass:
         return MayUse.UNKNOWN if basis.unsure else MayUse.NO
 
 
-def pass_for(asker: Asker, folders: Iterable[LocalFolderEntry]) -> FolderPass:
+def pass_for(asker: Asker, folders: Iterable[LocalFolderSeen]) -> FolderPass:
     """這幾個資料夾的通行證."""
     return FolderPass(asker, tuple(folder_key(one.path) for one in folders))
 
 
-def open_folders() -> list[LocalFolderEntry] | None:
+def open_folders() -> list[LocalFolderSeen] | None:
     """小幫手現在開放的；離線、還沒回報、太久沒回報是 ``None``，不能當成一個都沒有."""
     return get_local_bridge().folder_list().folders
 
@@ -191,16 +211,16 @@ class Source(IntEnum):
 class Mine:
     """現在開放、而且這個靈魂能用的。``unsure``：有一種依據現在讀不到，可能沒列全."""
 
-    folders: list[tuple[LocalFolderEntry, Source]]
+    folders: list[tuple[LocalFolderSeen, Source]]
     unsure: bool
 
     @property
-    def entries(self) -> list[LocalFolderEntry]:
+    def entries(self) -> list[LocalFolderSeen]:
         """只要資料夾，專案的在前面."""
         return [one for one, _source in self.folders]
 
 
-def _mine(folders: Iterable[LocalFolderEntry], basis: Basis) -> Mine:
+def _mine(folders: Iterable[LocalFolderSeen], basis: Basis) -> Mine:
     given = []
     for one in folders:
         key = folder_key(one.path)
@@ -209,6 +229,12 @@ def _mine(folders: Iterable[LocalFolderEntry], basis: Basis) -> Mine:
         elif key in basis.own:
             given.append((one, Source.OWN))
     return Mine(sorted(given, key=lambda one: one[1]), basis.unsure)
+
+
+def folders_by(basis: Basis) -> Mine | None:
+    """照已經問到的依據，現在能用的；沒有新鮮的回報是 ``None``."""
+    folders = open_folders()
+    return None if folders is None else _mine(folders, basis)
 
 
 def folders_for(asker: Asker) -> Mine | None:
@@ -228,12 +254,34 @@ async def folders_ready(asker: Asker, names: Collection[str] = ()) -> Mine | Non
     return await ask_again(lambda: folders_for(asker), enough)
 
 
-def by_name(folders: Iterable[LocalFolderEntry], name: str) -> LocalFolderEntry | None:
+def may_go_online(folder: LocalFolderSeen) -> bool | None:
+    """裡面的程式能不能上網（ADR-0383）；小幫手沒說是 ``None``，還沒有這個設定的一律可以."""
+    if folder.network is None and helper_is_always_online(get_local_bridge().helper_version):
+        return True
+    return folder.network
+
+
+def network_now(path: str) -> bool | None:
+    """這個位置現在能不能上網；沒說、讀不到是 ``None``."""
+    return next((may_go_online(one) for one in open_folders() or [] if one.path == path), None)
+
+
+def offline_now(path: str) -> bool:
+    """小幫手確定說不能上網；沒說、讀不到都不算."""
+    return network_now(path) is False
+
+
+def by_name(folders: Iterable[LocalFolderSeen], name: str) -> LocalFolderSeen | None:
     """用開放名稱找，不分大小寫，和小幫手同一套."""
     return next((one for one in folders if one.name.casefold() == name.casefold()), None)
 
 
-def not_open(message: str, folders: Iterable[LocalFolderEntry]) -> str:
+def can_look(folder: LocalFolderSeen) -> bool:
+    """``local_files`` 看不看得到；可以跑程式的只能看，而且小幫手要夠新."""
+    return not folder.executable or helper_shows_program_folders(get_local_bridge().helper_version)
+
+
+def not_open(message: str, folders: Iterable[LocalFolderSeen]) -> str:
     """沒有開放、和沒有給這個靈魂，說法一樣；只列它能用的."""
     return tool_errors.build_tool_error(
         tool_errors.RESOURCE_NOT_FOUND,
@@ -244,10 +292,13 @@ def not_open(message: str, folders: Iterable[LocalFolderEntry]) -> str:
     )
 
 
-async def pass_for_files(asker: Asker, args: Mapping[str, Any]) -> FolderPass | str | None:
+async def pass_for_files(
+    asker: Asker, args: Mapping[str, Any], *, look: bool = False
+) -> FolderPass | str | None:
     """``local_files`` 這次碰到的每一個資料夾；不能用就回給模型看的錯誤.
 
     搬移清單的來源與目的地都算。沒有指名資料夾（列出全部）是 ``None``，回來的再用 ``only_mine`` 濾。
+    ``look`` 是只看不改；沒說的話，可以跑程式的資料夾一律不行。
     """
     named = [args, *(args.get("items") or [])]
     paths = [str(one[at]) for one in named for at in ("path", "to") if one.get(at) is not None]
@@ -262,11 +313,16 @@ async def pass_for_files(asker: Asker, args: Mapping[str, Any]) -> FolderPass | 
         folder = by_name(folders, name)
         if folder is None and mine.unsure:
             return UNCLEAR
-        if folder is None or folder.executable:
+        shown = folder is not None and can_look(folder)
+        if folder is not None and folder.executable and shown and not look:
+            return VIEW_ONLY
+        if folder is None or not shown:
             message = "No folder with that name is open to this soul for files."
             if folder is not None:
                 message = "That folder runs programs, so only local_terminal can read it."
-            return not_open(message, [one for one in folders if not one.executable])
+            return not_open(
+                message, [o for o in folders if (look and can_look(o)) or not o.executable]
+            )
         if not folder.usable:
             return SEE_HELPER
         used.append(folder)
@@ -282,7 +338,7 @@ async def only_mine(asker: Asker, data: Mapping[str, Any]) -> dict[str, Any]:
     return {**data, "roots": roots, **told}
 
 
-def _nothing_for(basis: Basis, others: list[LocalFolderEntry]) -> str:
+def _nothing_for(basis: Basis, others: list[LocalFolderSeen]) -> str:
     """它一個都沒有。給它的可能就是小幫手沒列出來的那個：那時不叫人去勾、去開放."""
     listed = get_local_bridge().folder_list()
     unlisted = basis.keys - {folder_key(one.path) for one in listed.folders or []}
@@ -291,15 +347,18 @@ def _nothing_for(basis: Basis, others: list[LocalFolderEntry]) -> str:
     return AVAILABILITY_NOT_CHOSEN if others else AVAILABILITY_NO_FOLDER
 
 
-def _state(asker: Asker, *, programs: bool) -> str:
-    """有沒有這一種資料夾可用。查不到時照樣列工具，執行時再查."""
-    basis, opened = basis_of(asker), open_folders()
+def _state(asker: Asker, basis: Basis | None, *, programs: bool) -> str:
+    """有沒有這一種資料夾可用。查不到時照樣列工具，執行時再查.
+
+    ``basis`` 是剛替他等到的（``basis_ready``），只有列工具時給；沒給就現在問。
+    """
+    basis, opened = basis or basis_of(asker), open_folders()
     if opened is None:
         # 回報還沒到：給過它就先列，執行時再請它稍等，不說成沒有資料夾
         return AVAILABILITY_OFFERED if basis.keys or basis.unsure else AVAILABILITY_NOT_CHOSEN
     folders = _mine(opened, basis).entries
-    right = [one for one in folders if one.executable == programs]
-    if any(one.usable or not programs for one in right) or basis.unsure:
+    right = [one for one in folders if (one.executable if programs else can_look(one))]
+    if any(one.usable or not one.executable for one in right) or basis.unsure:
         return AVAILABILITY_OFFERED
     if right:
         return AVAILABILITY_SEE_HELPER
@@ -308,11 +367,11 @@ def _state(asker: Asker, *, programs: bool) -> str:
     return _nothing_for(basis, [one for one in opened if one.executable or not programs])
 
 
-def files_state(asker: Asker) -> str:
+def files_state(asker: Asker, basis: Basis | None = None) -> str:
     """``local_files`` 有沒有資料夾可用."""
-    return _state(asker, programs=False)
+    return _state(asker, basis, programs=False)
 
 
-def programs_state(asker: Asker) -> str:
+def programs_state(asker: Asker, basis: Basis | None = None) -> str:
     """``local_terminal`` 有沒有資料夾可用."""
-    return _state(asker, programs=True)
+    return _state(asker, basis, programs=True)

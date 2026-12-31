@@ -9,6 +9,7 @@
 - MCP 表單互動不是工具呼叫，不存。
 - 有存檔上限（結果、工具名與參數鍵名、每個參數值、整組參數、每則步驟數），超過的註明截斷；
   步驟滿了丟最舊的已完成步驟、留新的（停下時正在跑的不會不見）；丟掉的步驟數記在節點上。
+  看了以前照片的那一步不丟：沒有先問他，回覆裡要留得住（ADR-0277 修訂；一次回覆最多幾張有上限）。
 - 帶 NaN／Infinity 的事件整個略過（存檔不接受這種值；前端 ``JSON.parse`` 失敗也是整個略過）。
 
 對話紀錄照順序（chat-readability A2）：
@@ -36,7 +37,7 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, NoReturn
+from typing import Any, NoReturn, Protocol
 
 from src.utils.interrupted_turn import ENDED_BY_FIELD, STEPS_DROPPED_FIELD
 from src.utils.progress_events import GENERATION_FAILURE_KIND, PROGRESS_EVENT_TYPE, SYSTEM_ENDS
@@ -53,6 +54,7 @@ from src.utils.tool_events import (
 from src.utils.turn_files import CHANGED_FILES_FIELD, TURN_FILES_EVENT, stored_turn_files
 from src.utils.turn_notices import (
     NOTICE_INTERRUPTED,
+    NOTICE_RECALLED,
     NOTICES_FIELD,
     TURN_NOTICE_EVENT,
     add_notice,
@@ -125,15 +127,28 @@ def _duration_ms(value: Any) -> int | float | None:
     return value if value >= 0 else None
 
 
+def _saw_old_photo(step: dict[str, Any]) -> bool:
+    asked = step["args"] if step["tool"] == "memory_tools" else None
+    return isinstance(asked, dict) and asked.get("photo") is True and step["status"] == "success"
+
+
 def _reject_constant(name: str) -> NoReturn:
     """``json.loads`` 遇到 NaN、Infinity 時呼叫：讓這個事件解析失敗、整個略過."""
     raise ValueError(name)
 
 
+class RecordSink(Protocol):
+    """收截短之前的事件（完整紀錄，``services/turn_records``）."""
+
+    def feed(self, event: dict[str, Any]) -> None:
+        """讀一個串流事件；不能往外丟例外."""
+
+
 class ToolStepCollector:
     """一個回覆（網頁一輪、心跳一個脈衝、SNS 一則）的工具步驟."""
 
-    def __init__(self) -> None:
+    def __init__(self, records: RecordSink | None = None) -> None:
+        self.records = records
         self._steps: list[dict[str, Any]] = []
         self._by_call_id: dict[str, dict[str, Any]] = {}
         self._dropped: set[str] = set()
@@ -161,6 +176,8 @@ class ToolStepCollector:
 
     def feed(self, event: dict[str, Any]) -> None:
         """讀一個已解析的事件；回覆文字只記長度，不是工具事件的略過（MCP 表單互動也略過）."""
+        if self.records is not None:
+            self.records.feed(event)
         text = sse_text_delta(event)
         if text:
             self._text_len += utf16_len(text)
@@ -237,6 +254,12 @@ class ToolStepCollector:
             fields[ENDED_BY_FIELD] = self._ended_by
         return fields
 
+    def did_something(self) -> bool:
+        """除了「系統當時想起」（ADR-0385）以外有沒有要存的；只有它的回覆算什麼都沒說."""
+        fields = self.node_fields()
+        said = [one for one in fields.pop(NOTICES_FIELD, ()) if one["kind"] != NOTICE_RECALLED]
+        return bool(said or fields)
+
     def _progress(self, event: dict[str, Any]) -> None:
         reason = event.get("error_type")
         if (
@@ -258,9 +281,8 @@ class ToolStepCollector:
         """執行過的滿了就丟掉最舊的已完成步驟；全部都在跑或等核准時沒得丟，回 False."""
         if self._executed < MAX_STORED_STEPS:
             return True
-        oldest = next(
-            (s for s in self._steps if not s.get("blocked") and s["status"] in _FINISHED), None
-        )
+        done = (s for s in self._steps if not s.get("blocked") and s["status"] in _FINISHED)
+        oldest = next((s for s in done if not _saw_old_photo(s)), None)
         if oldest is None:
             return False
         self._steps.remove(oldest)

@@ -15,18 +15,20 @@ import sqlite3
 import uuid
 import weakref
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 import aiosqlite
 from memory_server.models.conversation_search import ConversationPage, ConversationSearchError
+from memory_server.tools import get_manager
 
 from src.core.exceptions import ErrorCode, ToukaException, raise_error
 from src.models.history import TreeHistory
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import (
     FailedResult,
+    PersistedStreamAdmission,
     SavedResult,
     SessionChanges,
     UnknownResult,
@@ -35,7 +37,11 @@ from src.services.agent_service import agent_service
 from src.services.authorization_gateway import can_access_session, can_drive_soul
 from src.services.resource_manager import resource_manager
 from src.services.soul_service import soul_service
-from src.services.ui_conversation_reader import conversation_page, project_conversation
+from src.services.ui_conversation_reader import (
+    conversation_page,
+    like_patterns,
+    look_in,
+)
 
 from . import (
     away_permits_db,
@@ -44,6 +50,7 @@ from . import (
     review_grants_db,
     sent_messages_db,
     turn_checkpoints_db,
+    turn_records_db,
     waiting_items_db,
 )
 from .agent_spellings import LEGACY_SOUL_PREFIX, legacy_spellings
@@ -62,6 +69,7 @@ from .interrupted_turn import (
 )
 from .mcp_request_identity import is_group_model
 from .session_scope import (
+    MADE_HERE,
     can_be_home,
     can_rebind_session,
     channel_session_id,
@@ -70,6 +78,7 @@ from .session_scope import (
     is_searchable_session,
     is_sns_channel,
     is_ui_turn_base,
+    made_here,
     require_conversation_actor,
     require_session_scope,
 )
@@ -81,7 +90,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
     from src.models.review_grants import ReviewGrantView
-    from src.models.session_persistence import PersistedStreamAdmission, SaveResult
+    from src.models.session_persistence import SaveResult
     from src.models.waiting_list import WaitingItem, WaitingReason
 
     from .grant_evidence import GrantState
@@ -96,6 +105,17 @@ logger = logging.getLogger(__name__)
 # 可信活動紀錄的起點（system_settings 的鍵）：第一次建活動事件表時寫入，之後不改。
 TRUSTED_TIMELINE_EPOCH_KEY = "trusted_timeline_epoch"
 
+# 編號會重用的對話：舊對話庫裡哪一列之後的才是它的（ADR-0385；system_settings 的鍵，後面接編號）。
+# 沒記的全部都算；建立時讀不到舊對話庫，記成比任何列號都大的（SQLite 整數上限），一列都不算。
+ARCHIVE_START_KEY = "archive_start:"
+_UNKNOWN_START = 2**63 - 1
+_GET_SETTING = "SELECT value FROM system_settings WHERE key = ?"
+_FORGET_SETTING = "DELETE FROM system_settings WHERE key = ?"
+_SET_SETTING = (
+    "INSERT INTO system_settings (key, value) VALUES (?, ?) "
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+)
+
 # 心跳建家時對話綁的佔位專案編號：沒有真的專案。聊天請求與檔案工具一律當成沒有專案，
 # 專案頁也不能建立或刪除它（搶建的列不會被使用；ADR-0304 2026-11-16 補記）。
 PLACEHOLDER_PROJECT_ID = "default"
@@ -106,6 +126,11 @@ def get_db_dir() -> Path:
     path = Path(resource_manager.get_base_path())
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+# 別人正在存時最多等多久。整段對話每次都重寫，在 Docker 掛進來的 Windows 資料夾上約每 MB 半秒
+# （12/30 實測：10 MB 5.2 秒、20 MB 10.5 秒）；SQLite 預設的 5 秒會讓別段對話存不進去（ADR-0387）
+DATABASE_WAIT_SECONDS: Final = 30
 
 
 def get_db_path() -> Path:
@@ -123,7 +148,8 @@ def _require_no_pending_restore() -> None:
         raise ConversationSearchError("internal_error")
 
 
-def _refuse_during_restore() -> None:
+def refuse_during_restore() -> None:
+    """還原還沒收尾時丟 409：資料庫可能正被換掉，讀到的不能當真（ADR-0304）."""
     if resource_manager.exists(get_restore_pending_path()):
         raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
 
@@ -164,7 +190,9 @@ class ReleasingConnection(sqlite3.Connection):
 async def get_async_db() -> AsyncIterator[aiosqlite.Connection]:
     """提供 aiosqlite 的非同步連線內容管理器。"""
     get_db_dir()
-    db = await aiosqlite.connect(str(get_db_path()), factory=ReleasingConnection)
+    db = await aiosqlite.connect(
+        str(get_db_path()), timeout=DATABASE_WAIT_SECONDS, factory=ReleasingConnection
+    )
     db.row_factory = aiosqlite.Row
     try:
         yield db
@@ -178,17 +206,28 @@ async def guarded_db() -> AsyncIterator[aiosqlite.Connection]:
 
     前後各看一次標記：前面擋還原到一半，後面擋做到一半資料庫被換掉（寫進去的可能被備份蓋掉）。
     """
-    _refuse_during_restore()
+    refuse_during_restore()
     async with get_async_db() as db:
         yield db
-    _refuse_during_restore()
+    refuse_during_restore()
 
 
 _session_locks: dict[str, asyncio.Lock] = {}
+_trim_locks: dict[str, asyncio.Lock] = {}
 # 每段對話最後一次網頁存檔（單一行程，ADR-0207）；開始一輪時核對「這則是他剛存的」
 _fresh_saves: dict[str, sent_messages_db.FreshSave] = {}
 _persistence_epoch = uuid.uuid4().hex
 _persistence_generations: dict[str, int] = {}
+
+
+def trim_lock(session_id: str) -> asyncio.Lock:
+    """往舊對話庫搬這一段的（剪裁、切分、換家），和重建它的，輪流做；順序見 ``soul_locks``."""
+    return _trim_locks.setdefault(session_id, asyncio.Lock())
+
+
+def session_generation(session_id: str) -> int:
+    """這個編號的對話建立、刪除過幾次（這次啟動以來）；變了就不是原來那一段."""
+    return _persistence_generations.get(session_id, 0)
 
 
 class SessionPersistenceError(RuntimeError):
@@ -268,9 +307,11 @@ def _parse_session_row(raw: aiosqlite.Row) -> dict[str, Any]:
 def _session_revision(
     session_id: str, row: dict[str, Any] | None, identity: AgentIdentity | None
 ) -> str:
-    # 家的兩欄不算（ADR-0301）：只有設家改它、存檔不寫它，設家不能讓別處手上的版本失效
+    # 家的兩欄不算（ADR-0301）：只有設家改它、存檔不寫它，設家不能讓別處手上的版本失效；
+    # 主人打開舊對話（ADR-0277）也一樣，開著的分頁照樣存得進去
     content = (
         {k: v for k, v in row.items() if k not in {"is_home", "home_for_agent"}}
+        | {"session_scope_version": made_here(row)}
         if row is not None
         else None
     )
@@ -395,11 +436,35 @@ async def _move_report_mark(
         node,
         get_current_epoch_ms(),
     )
+    # 記的是原本那個靈魂的列號，在新的這個裡沒有意義
+    await db.execute(_FORGET_SETTING, (ARCHIVE_START_KEY + session["id"],))
 
 
 def canonical_agent_id(identity: AgentIdentity) -> str:
     """靈魂的正式 ID（別名換成註冊名）；和對話歸屬、家歸屬同一條規則."""
     return _canonical_session_agent(identity.agent_id) or identity.agent_id
+
+
+def _last_archived_row(session_id: str, identity: AgentIdentity) -> int:
+    """舊對話庫裡這個編號現在的最後一列；讀不到是「不知道」，不當成沒有."""
+    try:
+        soul = AgentIdentity(agent_id=canonical_agent_id(identity))
+        store = get_manager().get_legacy_sync_service().get_store(soul)
+        path = Path(store.db_path)
+        # 連到別處、另一頭不在（磁碟沒接上）的，也是讀不到：往上第一個還在的要走得通
+        there = next(p for p in (path, *path.parents) if p.exists(follow_symlinks=False))
+        there.resolve(strict=True)
+        return store.last_row(session_id)
+    except Exception:
+        logger.warning("Archived rows of %s are unknown for now", session_id, exc_info=True)
+        return _UNKNOWN_START
+
+
+async def archive_start(db: aiosqlite.Connection, session_id: str) -> int:
+    """舊對話庫裡這個列號之後的才是這段對話的；讀取失敗往上拋，不當成沒記."""
+    cursor = await db.execute(_GET_SETTING, (ARCHIVE_START_KEY + session_id,))
+    row = await cursor.fetchone()
+    return int(row["value"]) if row else 0
 
 
 def _session_agent_candidates(identity: AgentIdentity) -> tuple[str, str]:
@@ -680,33 +745,53 @@ def _same_scope(session: dict[str, Any], row: CheckpointRow) -> bool:
     return (
         session["owner_user_id"] == row.owner_user_id
         and session["agent_id"] == row.agent_id
-        and session["session_scope_version"] == row.scope_version
+        and made_here(session) == (row.scope_version == MADE_HERE)
     )
 
 
 async def _merged_session(db: aiosqlite.Connection, row: CheckpointRow) -> dict[str, Any] | None:
-    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None."""
+    """存檔點接回原本那段對話之後的整列；不該合併（或合併後讀不了）回 None.
+
+    那則問題還是目前這一則時接在最後；後面已經有人說話就插在中間；已經有別的回覆（重新產生）就
+    當成另一個版本。後兩種目前位置都不動。
+    """
     if not row.began or row.node_fields is None:
         return None
     session = await _strict_session_row(db, row.session_id)
     if (
         session is None
         or not _same_scope(session, row)
-        or not is_ui_turn_base(session, row.user_parent_id, row.assistant_node_id)
         or await home_transitions.is_old_home(db, row.session_id)
         or await home_transitions.handover_started(db, row.session_id)
     ):
         return None
+    tree = session["messages"]
+    here, asked = tree.get("currentId"), row.user_parent_id
+    if (
+        tree["messages"].get(asked, {}).get("role") != "user"
+        or row.assistant_node_id in tree["messages"]
+    ):
+        return None
+    line = TreeMessageManager.get_linear_path(tree)
+    later = next((node for node in line if node.get("parentId") == asked), None)
     tree = TreeMessageManager.append_node(
-        session["messages"],
+        tree,
         "assistant",
         row.content,
         name=row.model_name,
-        parent_id=row.user_parent_id,
+        parent_id=asked,
         node_id=row.assistant_node_id,
     )
+    # 寫那一輪開始的時間，不是接回的時間：隔天才重開，問「那天做了什麼」才找得到
+    tree["messages"][row.assistant_node_id]["timestamp"] = row.started_at
+    if here != asked:
+        tree["currentId"] = here
+        if later is not None and later["role"] == "user":
+            TreeMessageManager.move_before(tree, row.assistant_node_id, later["id"])
+    fields = dict(row.node_fields)
+    settled = fields.pop(turn_checkpoints_db.SETTLED, False)
     TreeMessageManager.add_new_fields(
-        tree, row.assistant_node_id, interrupted_node_fields(row.node_fields)
+        tree, row.assistant_node_id, fields if settled else interrupted_node_fields(fields)
     )
     try:
         TreeHistory.model_validate(tree)
@@ -720,6 +805,46 @@ class SessionService:
     """統一管理對話 Session 的服務類別 (SSOT)。"""
 
     @staticmethod
+    async def searchable(
+        db: aiosqlite.Connection,
+        identity: AgentIdentity,
+        patterns: tuple[str, str] = ("%", "%"),
+        only: str | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """這個靈魂現在查得到的對話；誰看得到只在這裡判斷（ADR-0277）.
+
+        存檔裡沒有 ``patterns`` 的照樣核對歸屬，``messages`` 給 None。``only``：只看這一段。
+        """
+        _require_no_pending_restore()
+        require_conversation_actor(identity, agent_service.identify_agent(identity.agent_id))
+        target, alias = _session_agent_candidates(identity)
+        homes = [
+            dict(home)
+            for home in await db.execute_fetchall(
+                "SELECT id, agent_id, is_home, home_for_agent, session_scope_version "
+                "FROM user_sessions WHERE is_home = 1 AND home_for_agent IN (?, ?)",
+                (target, f"ToukaSoul{target}"),
+            )
+        ]
+        if len(homes) > 1:
+            raise_error(ErrorCode.SESSION_SCOPE_MISMATCH)
+        for home in homes:
+            SessionService.require_scope(home, identity)
+        cursor = await db.execute(
+            "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, title, "
+            "owner_user_id, CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "THEN ifnull(messages, '') END AS messages FROM user_sessions "
+            "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
+            "AND (? IS NULL OR id = ?)",
+            (*patterns, target, alias, only, only),
+        )
+        async for raw in cursor:
+            if is_searchable_session(row := dict(raw)):
+                SessionService.require_scope(row, identity)
+                yield row
+
+    @staticmethod
     async def query_ui_conversations(
         identity: AgentIdentity,
         query: str,
@@ -729,45 +854,32 @@ class SessionService:
         oldest_first: bool,
         limit: int,
         offset: int,
+        ref: str | None = None,
     ) -> ConversationPage:
-        """家候選先於內容讀取，全部查詢及切頁共用一個普通讀取交易。"""
+        """家候選先於內容讀取，全部查詢及切頁共用一個普通讀取交易。
+
+        ``ref``：只要這一則，沒走的分支也算；解開與比對都在工作執行緒做。
+        """
         try:
             _require_no_pending_restore()
-            passport = agent_service.identify_agent(identity.agent_id)
-            require_conversation_actor(identity, passport)
-            target, alias = _session_agent_candidates(identity)
+            require_conversation_actor(identity, agent_service.identify_agent(identity.agent_id))
             if not resource_manager.exists(get_db_path()):
                 return ConversationPage(0, [])
             async with get_async_db() as db:
                 await db.execute("BEGIN")
-                cursor = await db.execute(
-                    "SELECT id, agent_id, is_home, home_for_agent, session_scope_version "
-                    "FROM user_sessions WHERE is_home = 1 AND home_for_agent IN (?, ?)",
-                    (target, f"ToukaSoul{target}"),
-                )
-                homes = await cursor.fetchall()
-                if len(homes) > 1:
-                    raise_error(ErrorCode.SESSION_SCOPE_MISMATCH)
-                for home in homes:
-                    SessionService.require_scope(dict(home), identity)
-                cursor = await db.execute(
-                    "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, "
-                    "title, messages FROM user_sessions "
-                    "WHERE agent_id IN (?, ?) AND session_scope_version = 1",
-                    (target, alias),
-                )
-                messages = []
-                async for raw in cursor:
-                    row = dict(raw)
-                    if not is_searchable_session(row):
+                rows, beside, asked = [], [], (query, role, date_start, date_end)
+                talks = SessionService.searchable(db, identity, like_patterns(query))
+                async for talk in talks:
+                    if talk["messages"] is None:  # 存檔裡沒有這串字
                         continue
-                    SessionService.require_scope(row, identity)
-                    messages.extend(project_conversation(row))
-                page = conversation_page(
-                    messages, query, role, date_start, date_end, oldest_first, limit, offset
+                    found, near = await asyncio.to_thread(look_in, talk, *asked, ref)
+                    rows += found
+                    beside += near
+                page = await asyncio.to_thread(
+                    conversation_page, rows, *asked, oldest_first, limit, offset
                 )
                 await db.commit()
-                return page
+                return replace(page, beside=tuple(beside))
         except ConversationSearchError:
             raise
         except ToukaException as exc:
@@ -806,20 +918,38 @@ class SessionService:
     ) -> str:
         """內部頻道只能建立由可信身分與完整座標計算出的 ID。"""
         sid = channel_session_id(kind, _canonical_session_agent(identity.agent_id), *coordinates)
-        snapshot = await SessionService.read_execution_snapshot(sid, identity)
-        if snapshot.session is None:
+        changes = SessionChanges(
+            title=title, messages=TreeMessageManager.create_empty_tree(), agent_id=identity
+        )
+        await SessionService.open_reused_session(sid, changes, identity, channel_id=sid)
+        return sid
+
+    @staticmethod
+    async def open_reused_session(
+        sid: str, changes: SessionChanges, identity: AgentIdentity, *, channel_id: str | None = None
+    ) -> None:
+        """編號會重用的對話：不在就建，同一個交易記下舊對話庫裡以前的到哪一列（ADR-0385）."""
+        key = ARCHIVE_START_KEY + sid
+        found = await SessionService.read_execution_snapshot(sid, identity)
+        if found.session is not None and await get_system_setting(key) != str(_UNKNOWN_START):
+            return
+        # 切分先存進舊對話庫才存回：等它做完再看最後一列，不然以前的會排在後面、算成新的
+        async with trim_lock(sid):
+            found = await SessionService.read_execution_snapshot(sid, identity)
+            last = str(await asyncio.to_thread(_last_archived_row, sid, identity))
+            if found.session is not None:  # 建的時候讀不到：到現在為止的都不算，之後的照常
+                await set_system_setting(key, last)
+                return
             result = await SessionService._save_session(
                 sid,
-                SessionChanges(
-                    title=title, messages=TreeMessageManager.create_empty_tree(), agent_id=identity
-                ),
+                changes,
                 identity,
-                expected_revision=snapshot.revision,
-                channel_id=sid,
+                expected_revision=found.revision,
+                channel_id=channel_id,
+                after_write=lambda db: db.execute(_SET_SETTING, (key, last)),
             )
-            if not isinstance(result, SavedResult):
-                raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
-        return sid
+        if not isinstance(result, SavedResult):
+            raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
 
     @staticmethod
     async def admit_ui_stream(
@@ -864,7 +994,7 @@ class SessionService:
                     updated = row
                 continued = is_continue_prompt(updated["messages"], admission.user_parent_id)
                 # 「繼續」的提示不是人打的：一律不寫送出紀錄；沒有紀錄的一輪照舊記開過口
-                # （模型看到的是瀏覽器組的請求本文，伺服器不核對，ADR-0367）
+                # （模型看到的這一則的字是瀏覽器送的，伺服器不核對，ADR-0367）
                 plain = (
                     admission.model_copy(update={"typed": False, "edited_from": None})
                     if continued
@@ -888,6 +1018,7 @@ class SessionService:
         except ToukaException:
             raise
         except Exception:
+            logger.exception("A turn could not be started")
             return _persistence_unknown()
 
     @staticmethod
@@ -940,6 +1071,29 @@ class SessionService:
             return _persistence_unknown()
 
     @staticmethod
+    async def open_pulse_checkpoint(
+        session_id: str, user_id: str, reply_id: str, identity: AgentIdentity
+    ) -> str | None:
+        """心跳的一個脈衝開始跑：建一列、直接標成開始了（ADR-0364）；建不成回 None、照跑."""
+        base = PersistedStreamAdmission(
+            mode="persistent", revision="pulse", user_parent_id=user_id, assistant_node_id=reply_id
+        )
+        token: str | None = None
+
+        async def write(db: aiosqlite.Connection) -> None:
+            nonlocal token
+            await db.execute("BEGIN IMMEDIATE")
+            session = await _strict_session_row(db, session_id)
+            if session is not None:
+                me = identity.agent_id
+                token = await _open_turn_checkpoint(db, session, base, me, me)
+            if token is not None:
+                await turn_checkpoints_db.mark_began(db, session_id, reply_id, token)
+
+        await _checkpoint_write(write)
+        return token
+
+    @staticmethod
     async def mark_turn_began(session_id: str, node_id: str, token: str) -> None:
         """這一輪開始生成了（ADR-0364）；失敗只記 log."""
         await _checkpoint_write(
@@ -963,11 +1117,6 @@ class SessionService:
         await _checkpoint_write(
             lambda db: turn_checkpoints_db.discard(db, session_id, node_id, token)
         )
-
-    @staticmethod
-    def turn_checkpoint_after_write(session_id: str, node_id: str, token: str) -> AfterWrite:
-        """存這一輪的同一個交易裡刪存檔點（``conditional_save_session(after_write=...)``）."""
-        return turn_checkpoints_db.discard_with(session_id, node_id, token)
 
     @staticmethod
     async def turn_checkpoints() -> list[CheckpointRow]:
@@ -1086,6 +1235,7 @@ class SessionService:
         ui: bool = False,
         message: tuple[str, str, str | None] | None = None,
         message_fields: dict[str, Any] | None = None,
+        reply_id: str | None = None,
         owner_user_id: str | None = None,
         channel_id: str | None = None,
         require_home: bool = False,
@@ -1126,7 +1276,7 @@ class SessionService:
                 if message:
                     role, content, name = message
                     updated["messages"] = TreeMessageManager.append_node(
-                        updated["messages"], role, content, name=name
+                        updated["messages"], role, content, name=name, reply_id=reply_id
                     )
                     if message_fields:  # 例如後端收集的工具步驟（ADR-0319 PR 2）
                         tree = updated["messages"]
@@ -1137,6 +1287,8 @@ class SessionService:
                 if row is None and owner_user_id is not None:
                     updated["owner_user_id"] = owner_user_id
                 await _write_session_row(db, updated)
+                await turn_records_db.follow_save(db, row, updated, by_hand=ui)
+                await turn_checkpoints_db.follow_save(db, updated)
                 if row is not None and updated["agent_id"] != row["agent_id"]:
                     # 同一個靈魂時字串不會變
                     await _move_report_mark(db, updated, updated["messages"].get("currentId"))
@@ -1185,6 +1337,7 @@ class SessionService:
                 if await home_transitions.blocks_delete(db, session_id):  # ADR-0306
                     return _persistence_rejected(ErrorCode.SESSION_OLD_HOME_NOT_DELETABLE)
                 await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
+                await turn_records_db.forget_session(db, session_id)
                 await home_transitions.forget_session(db, session_id)  # ADR-0306
                 # 保守先撤銷舊 generation；即使 commit outcome unknown 也不可重播旧 token。
                 _persistence_generations[session_id] = (
@@ -1201,7 +1354,7 @@ class SessionService:
 
     @staticmethod
     async def get_all_sessions() -> list[dict[str, Any]]:
-        """獲取所有對話，按更新時間排序。"""
+        """獲取所有對話，按更新時間排序；讀不到丟 ``SessionPersistenceError``，不回空清單."""
         try:
             async with get_async_db() as db:
                 cursor = await db.execute("SELECT * FROM user_sessions ORDER BY updatedAt DESC")
@@ -1241,7 +1394,7 @@ class SessionService:
                 sessions.append(s)
         except Exception:
             logger.exception("Error listing sessions")
-            return []
+            raise SessionPersistenceError from None
         else:
             return sessions
 
@@ -1684,6 +1837,7 @@ class SessionService:
         name: str | None = None,
         identity: AgentIdentity | None = None,
         extra_fields: dict[str, Any] | None = None,
+        reply_id: str | None = None,
     ) -> bool:
         """向現有對話追加訊息 (Identity SSOT)；``extra_fields`` 一併存進新節點（如工具步驟）。"""
         result = await SessionService._save_session(
@@ -1692,6 +1846,7 @@ class SessionService:
             identity,
             message=(role, content, name),
             message_fields=extra_fields,
+            reply_id=reply_id,
         )
         return result.status == "saved"
 
@@ -1708,6 +1863,7 @@ class SessionService:
         try:
             async with get_async_db() as db:
                 await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
+                await turn_records_db.forget_session(db, session_id)
                 await db.commit()
         except Exception:
             logger.exception("Error deleting session %s", session_id)
@@ -1763,6 +1919,7 @@ class SessionService:
                 ]
                 for sid in channels:
                     await db.execute(_DELETE_CHANNEL_SQL, (sid,))
+                    await turn_records_db.forget_session(db, sid)
                 cursor = await db.execute(_RELEASE_SESSIONS_SQL, (target, alias) * 4)
                 released = cursor.rowcount or 0
                 if await _has_table(db, "soul_child_report_marks"):
@@ -1804,6 +1961,7 @@ class SessionService:
                     await turn_checkpoints_db.forget_all(db)  # 備份帶回來的半截內容不信
                     await waiting_items_db.forget_all(db)  # 「等你回來」清單也不信
                     await away_permits_db.forget_all(db)  # 備份帶回來的離開許可一律不算
+                    await turn_records_db.create_table(db)  # 內容跟著回來；形狀不對的不用
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -1826,6 +1984,7 @@ class SessionService:
     async def purge_agent_sessions(identity: AgentIdentity) -> int:
         """刪除某 agent 的**全部**會話（含 home；破壞性重置 Batch 6 用）。回刪除筆數。"""
         async with get_async_db() as db:
+            await turn_records_db.forget_agent(db, *_session_agent_candidates(identity))
             cur = await db.execute(
                 "DELETE FROM user_sessions WHERE agent_id IN (?, ?)",
                 _session_agent_candidates(identity),
@@ -2099,7 +2258,7 @@ def conversation_project(session_id: str) -> sqlite3.Row | None:
         row = db.execute(project_folders_db.OF_CONVERSATION, (session_id,)).fetchone()
     finally:
         db.close()
-    _refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
+    refuse_during_restore()  # 讀完才看：讀的時候資料庫可能正被換掉
     return row
 
 
@@ -2159,7 +2318,7 @@ async def get_system_setting(key: str, default: Any = None) -> Any:
     try:
         async with (
             get_async_db() as db,
-            db.execute("SELECT value FROM system_settings WHERE key = ?", (key,)) as cursor,
+            db.execute(_GET_SETTING, (key,)) as cursor,
         ):
             row = await cursor.fetchone()
             return row["value"] if row else default
@@ -2171,12 +2330,7 @@ async def set_system_setting(key: str, value: str) -> bool:
     """設置系統設定；寫不進去時記 log、回 False。"""
     try:
         async with get_async_db() as db:
-            await db.execute(
-                "INSERT INTO system_settings (key, value) "
-                "VALUES (?, ?) ON CONFLICT(key) DO UPDATE "
-                "SET value=excluded.value",
-                (key, value),
-            )
+            await db.execute(_SET_SETTING, (key, value))
             await db.commit()
     except Exception:
         logger.exception("Error setting system setting %s", key)
@@ -2342,6 +2496,7 @@ async def init_db_async() -> None:
         await turn_checkpoints_db.create_table(db)  # 回合存檔點（ADR-0364）
         await waiting_items_db.create_table(db)  # 「等你回來」清單（ADR-0374）
         await away_permits_db.create_table(db)  # 離開許可（ADR-0374）
+        await turn_records_db.create_table(db)  # 完整紀錄（ADR-0382）
 
         await db.commit()
         await waiting_items_db.drop_expired(db)

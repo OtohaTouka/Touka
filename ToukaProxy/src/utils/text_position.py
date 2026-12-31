@@ -17,21 +17,27 @@ from __future__ import annotations
 from typing import Any
 
 
+def _choice_delta(payload: dict[str, Any]) -> dict[str, Any]:
+    """``choices[0].delta``；沒有或格式不對回空的."""
+    choices = payload.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else None
+    delta = first.get("delta") if isinstance(first, dict) else None
+    return delta if isinstance(delta, dict) else {}
+
+
+def sse_reasoning_delta(payload: dict[str, Any]) -> str:
+    """一筆串流資料帶的思考（``delta.reasoning_content``）；沒有回空字串."""
+    thought = _choice_delta(payload).get("reasoning_content")
+    return thought if isinstance(thought, str) else ""
+
+
 def sse_text_delta(payload: Any) -> str:
     """一筆串流資料帶的回覆文字；不是文字（事件、思考、格式不對）回空字串."""
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or sse_reasoning_delta(payload):
         return ""
-    choices = payload.get("choices")
-    if isinstance(choices, list) and choices:
-        first = choices[0]
-        delta = first.get("delta") if isinstance(first, dict) else None
-        if isinstance(delta, dict):
-            reasoning = delta.get("reasoning_content")
-            if isinstance(reasoning, str) and reasoning:
-                return ""
-            content = delta.get("content")
-            if isinstance(content, str) and content:
-                return content
+    content = _choice_delta(payload).get("content")
+    if isinstance(content, str) and content:
+        return content
     if payload.get("type") == "content_block_delta":
         delta = payload.get("delta")
         text = delta.get("text") if isinstance(delta, dict) else None

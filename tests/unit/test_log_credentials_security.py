@@ -15,6 +15,7 @@ import httpx2
 import pytest
 from src.adapters.telegram_bot import TelegramAdapter
 from src.models.identity import AgentIdentity
+from src.protocols import sns_base
 from src.protocols.mcp import http_client as mcp_http
 from src.protocols.mcp.http_client import build_mcp_http_client
 from src.tools.builtin import system
@@ -51,9 +52,14 @@ async def test_a_rejected_telegram_token_is_not_logged(monkeypatch, caplog):
 
 
 async def test_other_telegram_failures_still_say_why(monkeypatch, caplog):
-    monkeypatch.setattr(ExtBot, "get_me", AsyncMock(side_effect=NetworkError("no route to host")))
+    """連不上會自己再試（第 6 批）：第二次說金鑰錯才結束；原文裡的金鑰照樣不留."""
+    monkeypatch.setattr(sns_base, "RETRY_FIRST_SECONDS", 0)
+    ask = AsyncMock(side_effect=[NetworkError(f"no route to host {TOKEN}"), InvalidToken()])
+    monkeypatch.setattr(ExtBot, "get_me", ask)
     await TelegramAdapter(TOKEN, "Alice").start()
+    assert ask.await_count == 2
     assert "no route to host" in caplog.text
+    assert TOKEN not in caplog.text
 
 
 # ── 遠端 MCP 的網址 ─────────────────────────────────────────────────────

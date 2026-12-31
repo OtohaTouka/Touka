@@ -14,10 +14,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from touka_local.approval import ApprovalGate
 from touka_local.errors import Refused
-from touka_local.grants import Environment, GrantBook
+from touka_local.grants import Environment, Grant, GrantBook
 from touka_local.operations import Operations
 from touka_local.protocol import DECIDED_BY_OPEN_REQUEST, Decision, Job, PollResponse
-from touka_local.revoke import CHANGE_READ_ONLY, CHANGE_REMOVE, verify_revoke
+from touka_local.revoke import (
+    CHANGE_NO_NETWORK,
+    CHANGE_READ_ONLY,
+    CHANGE_REMOVE,
+    verify_revoke,
+)
 from touka_local.service import HelperService
 from touka_local.signing import sign_revoke, text_fingerprint
 from touka_local.view import open_outcome_text, undo_result_text
@@ -58,6 +63,9 @@ class _Client:
     def result(self, job_id: str, payload: dict[str, Any]) -> bool:
         self.results.append((job_id, payload))
         return True
+
+    def report_network(self, _payload: dict[str, Any]) -> int:
+        return 200
 
     def report_runs(self, _payload: dict[str, Any]) -> int:
         return 200
@@ -270,6 +278,79 @@ def test_read_only_on_an_executable_folder_reports_removed(
     assert grants.grants() == []
 
 
+def test_going_offline_answers_with_what_was_done(service, client, book, gate, tmp_path):
+    """不跳視窗；回報照名單實際做的說（ADR-0383）。"""
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=True)
+    book._put([*book.grants(), ran], [])
+    before = book.revision
+    payload = _poll(service, client, _job("run", "d:\\run", CHANGE_NO_NETWORK))
+    assert payload["status"] == "ok"
+    assert payload["data"] == {
+        "name": "Run",
+        "network": False,
+        "instance": service._instance,
+        "revision": before + 1,
+    }
+    assert gate.current is None
+    assert next(g for g in _saved(tmp_path) if g["name"] == "Run")["network"] is False
+    assert open_outcome_text(*service.open_outcome) == (
+        "Touka 設定頁關掉了「Run」裡的程式上網，正在跑的會停下。"
+    )
+
+
+def test_closing_it_again_does_not_say_that_programs_stop(service, client, book):
+    """別的分頁還沒更新、又按了一次：什麼都沒停。"""
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=False)
+    book._commit([*book.grants(), ran], [])
+    said = service.open_outcome
+    payload = _poll(service, client, _job("Run", "D:\\Run", CHANGE_NO_NETWORK))
+    assert (payload["status"], payload["data"]["network"]) == ("ok", False)
+    assert service.open_outcome == said
+
+
+def test_closing_one_that_was_never_saved_says_that_programs_stop(service, client, book):
+    """只在記憶體裡關著、還沒存好的：會照第一次那樣停掉程式，主視窗也要說。"""
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=False)
+    book._put([*book.grants(), ran], [])
+    payload = _poll(service, client, _job("Run", "D:\\Run", CHANGE_NO_NETWORK))
+    assert (payload["status"], payload["data"]["network"]) == ("ok", False)
+    assert service.open_outcome == ("touka_no_network", "Run")
+
+
+@pytest.mark.parametrize(
+    ("change", "did"),
+    [
+        (CHANGE_REMOVE, "拿掉了「Run」，但名單存不進去"),
+        (CHANGE_READ_ONLY, "拿掉了「Run」，但名單存不進去"),
+        (CHANGE_NO_NETWORK, "關掉了「Run」上網，但存不進去，這個資料夾先停用了"),
+    ],
+)
+def test_stopped_but_not_saved_is_said_in_the_main_window(
+    service, client, book, monkeypatch, change: str, did: str
+) -> None:
+    """按的人在 Touka 那邊；坐在電腦前的人只看得到那一列不見或不能用，要說是誰、接著怎麼辦。"""
+
+    def full(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(28, "disk full")
+
+    ran = Grant("Run", "D:\\Run", writable=True, executable=True, network=True)
+    book._put([*book.grants(), ran], [])
+    monkeypatch.setattr("touka_local.grants.durable_replace_text", full)
+    payload = _poll(service, client, _job("Run", "D:\\Run", change))
+    assert payload["code"] == "stopped_not_saved"
+    text = open_outcome_text(*service.open_outcome)
+    assert text.startswith(f"Touka 設定頁{did}")
+    assert "重開小幫手之後" in text
+    assert "沒有開放" not in text
+
+
+def test_only_folders_that_run_programs_go_offline(service, client, tmp_path):
+    before = _saved(tmp_path)
+    payload = _poll(service, client, _job("Open", "D:\\Open", CHANGE_NO_NETWORK))
+    assert (payload["status"], payload["code"]) == ("refused", "run_not_executable")
+    assert _saved(tmp_path) == before
+
+
 def test_read_only_on_a_read_only_folder_succeeds_without_saving(service, client, book):
     before = book.revision
     payload = _poll(service, client, _job("View", "D:\\View"))
@@ -281,6 +362,7 @@ def test_read_only_on_a_read_only_folder_succeeds_without_saving(service, client
 def test_name_and_path_must_match_the_same_entry(service, client, tmp_path):
     payload = _poll(service, client, _job("Open", "D:\\View"))
     assert (payload["status"], payload["code"]) == ("refused", "not_found")
+    assert service.open_outcome is None  # 什麼都沒做，主視窗不能說拿掉了
     assert {g["name"]: g["writable"] for g in _saved(tmp_path)} == {"Open": True, "View": False}
 
 
@@ -332,6 +414,7 @@ def test_a_save_failure_is_reported_and_changes_nothing(service, client, book, m
     monkeypatch.setattr("touka_local.grants.durable_replace_text", _fail)
     payload = _poll(service, client, _job())
     assert (payload["status"], payload["code"]) == ("error", "io_error")
+    assert service.open_outcome is None
     assert {g.name: g.writable for g in book.grants()}["Open"] is True
 
 

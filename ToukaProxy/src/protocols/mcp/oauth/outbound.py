@@ -616,12 +616,21 @@ class OAuthHttpClient:
         revocation_endpoint: str,
         token: str,
         client_id: str,
+        client_secret: str | None = None,
+        token_endpoint_auth_method: str = "none",
         private_network_policy: OAuthPrivateNetworkPolicy | None = None,
     ) -> None:
+        form = {"token": token, "client_id": client_id}
+        auth = self._bind_client_auth(
+            form,
+            client_secret=client_secret,
+            token_endpoint_auth_method=token_endpoint_auth_method,
+        )
         await self._request_bytes(
             "POST",
             revocation_endpoint,
-            data={"token": token, "client_id": client_id},
+            data=form,
+            auth=auth,
             private_network_policy=private_network_policy,
         )
 

@@ -273,12 +273,7 @@ class OAuthProfileRepository:
         async with self._lock:
             document = await self._load()
             existing = document.profiles.get(profile.profile_id)
-            if (
-                existing is None
-                and profile.generation != 1
-                or existing is not None
-                and profile.generation != existing.generation + 1
-            ):
+            if profile.generation != next_generation(existing and existing.generation):
                 raise OAuthProfileConflictError()
             profiles = dict(document.profiles)
             profiles[profile.profile_id] = profile
@@ -293,6 +288,11 @@ class OAuthProfileRepository:
             profiles = dict(document.profiles)
             profiles.pop(profile_id)
             await self._write(document.model_copy(update={"profiles": profiles}))
+
+
+def next_generation(existing: int | None) -> int:
+    """Return the only number a save may carry: 1 for a new document, else one more。"""
+    return 1 if existing is None else existing + 1
 
 
 def _parse_scope_set(value: str) -> frozenset[str]:

@@ -52,7 +52,7 @@ _MODELED = {
     # ADR-0147：靈魂→角色 SSOT，加入 ESSENTIAL_CONFIGS 自癒（缺檔全塌 Base）。
     # 由 .example 逐位元複製到 live，故 .example 須通過 IdentityMapConfig 驗證。
     "identity_map.json": IdentityMapConfig,
-    # group_whitelist 由 ensure_configs 以 shutil.copy2 從 .example 逐位元複製到 live，
+    # group_whitelist 由 ensure_configs 從 .example 逐位元複製到 live，
     # 且 GroupWhitelist 為 extra="forbid"。故 .example 不得含任何模型外的鍵（連 _comment
     # 說明鍵也不行，否則自癒生成的 live 檔會被執行期驗證擋下 → GET 回 CONFIG_LOAD_FAILED）。
     # test_modeled_example_validates 以原始資料 model_validate（不剝 meta 鍵），可精準擋下。

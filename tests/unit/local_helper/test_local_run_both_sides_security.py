@@ -8,34 +8,46 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import io
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from src.main import app
+from src.models.identity import AgentIdentity
+from src.models.local_folder_souls import LocalWorkspaceWish
 from src.routers import local_bridge as router_module
 from src.services import local_execution as execution_module
+from src.services import local_folder_settings, local_workspaces
 from src.services.hooks.stopping import stop_baseline
+from src.services.identity_router import get_verified_identity
+from src.services.local_bridge import workspace_signer
 from src.services.local_execution import begin_local_turn
 from src.services.local_folder_access import by_name
 from src.services.local_folder_recheck import Taken, look_again
 from src.services.local_folder_souls import folder_key
 from src.services.rhythm_service import rhythm_service
+from src.tools.builtin import local_helper as files_module
 from src.utils import async_db
 from touka_local import __version__
 from touka_local.connection import ToukaClient
+from touka_local.protocol import Decision, Job
 from touka_local.runs import Output
+from touka_local.workspace import verify_workspace
 
 from tests.support.hook_wiring import SOUL
 from tests.support.local_turn import MARK, PERSON, PLAIN, SESSION, TICK, local_rig, run_row
 from tests.support.project_in_use import PROJECT, add_chat, add_project, change, look_it_up
 from tests.unit.local_helper.test_local_helper_run_jobs import ARGS, _Helper
+from tests.unit.test_local_execution_security import reviewed as reviewed
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Iterator
     from pathlib import Path
 
     from tests.support.local_turn import LocalRig
@@ -172,6 +184,194 @@ async def test_the_person_decides_in_the_window(both: _Both, *, yes: bool) -> No
     assert len(both.helper.runs.started) == yes
     assert ("pressed approve" in text) is yes
     assert ("rejected" in text or "refused" in text) is not yes
+
+
+async def _until_told(both: _Both, *, network: bool) -> None:
+    """等到 Touka 聽小幫手說了那個資料夾能不能上網."""
+    async with asyncio.timeout(5):
+        while True:
+            folder = by_name(both.rig.bridge.folder_list().folders or [], NAME)
+            if folder is not None and folder.network is network:
+                return
+            await asyncio.sleep(TICK)
+
+
+async def test_closing_the_internet_reaches_touka(both: _Both) -> None:
+    """小幫手說的到得了 Touka；關掉之後送來的程式不能上網（ADR-0383）."""
+    await _until_told(both, network=True)
+    await both.run(input=CODE)
+    await asyncio.to_thread(both.helper.grants.shrink, NAME, ARGS["path"], "no_network")
+    await _until_told(both, network=False)
+    await both.run(input=CODE)
+    assert [one.network for one in both.helper.runs.started] == [True, False]
+
+
+async def test_the_internet_opened_after_the_review(
+    both: _Both, reviewed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """審查員以為不能上網才放行，之後人在小幫手打開了：小幫手自己就不跑，不靠 Touka 聽說了沒有."""
+    grants, bridge = both.helper.grants, both.rig.bridge
+    await asyncio.to_thread(grants.shrink, NAME, ARGS["path"], "no_network")
+    await _until_told(both, network=False)
+    codes: list[str | None] = []
+    deliver = bridge.deliver
+
+    def noted(job_id: str, generation: int, result: Any) -> bool:
+        codes.append(result.code)
+        return deliver(job_id, generation, result)
+
+    async def opened() -> None:
+        await asyncio.to_thread(lambda: grants.widen(grants.seen(ARGS["path"])))
+
+    monkeypatch.setattr(bridge, "deliver", noted)
+    reviewed["during"] = opened
+    text = await both.run(input=CODE, mode="Auto")
+    assert reviewed["requests"][0].local.offline is True
+    assert both.helper.runs.started == []
+    assert codes == ["run_network_open"]
+    assert '"reason": "network_unclear"' in text
+    reviewed["during"] = None
+    # 聽說之前再送，會照樣當成不能上網、再被擋一次
+    await _until_told(both, network=True)
+    await both.run(input=CODE, mode="Auto")
+    assert [one.network for one in both.helper.runs.started] == [True]
+
+
+async def test_settings_from_the_page_reach_the_window(
+    both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """設定頁送一整份設定：小幫手跳視窗，人按了同意，真的開好了，勾的靈魂才用得到（ADR-0384）."""
+    service, place = both.helper.service, ARGS["path"].replace("ComfyUI", "Notes")
+    fs.add_dir(place)
+    person = AgentIdentity.for_role(PERSON, "admin", is_human=True)
+    monkeypatch.setitem(app.dependency_overrides, get_verified_identity, lambda: person)
+    for module in (router_module, local_workspaces, local_folder_settings):
+        for name, value in both.rig.wiring.items():
+            if hasattr(module, name) and name != "get_local_pairing_store":
+                monkeypatch.setattr(module, name, value)
+    paired = execution_module.get_local_pairing_store()
+    monkeypatch.setattr(local_workspaces, "get_local_pairing_store", lambda: paired)
+    monkeypatch.setattr(local_folder_settings, "get_local_pairing_store", lambda: paired)
+    soul = SOUL.agent_id
+    monkeypatch.setattr(local_folder_settings.soul_io, "list_soul_ids", lambda: [soul])
+    monkeypatch.setattr(local_folder_settings, "souls_of_others", lambda _who: frozenset())
+    monkeypatch.setattr(local_workspaces, "projects_using", AsyncMock(return_value={}))
+    key = folder_key(place)
+    seen: list[tuple[str, bool] | None] = []
+    take = both.rig.bridge.accept_network
+
+    def noted(generation: int, report: Any) -> None:
+        about = report.workspace
+        seen.append(None if about is None else (about.job, about.working))
+        take(generation, report)
+
+    monkeypatch.setattr(both.rig.bridge, "accept_network", noted)
+
+    async def until_told(what: tuple[str, bool]) -> None:
+        async with asyncio.timeout(5):
+            while what not in seen:
+                await asyncio.sleep(TICK)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost", follow_redirects=False
+    ) as page:
+
+        async def send(path: str, **more: Any) -> dict[str, Any]:
+            body = {"path": path, "writable": True, "adding": True, "souls": [soul]} | more
+            body |= dict.fromkeys(("executable", "network", "python"), False)
+            answer = await page.post(
+                "/v1/local-bridge/workspaces",
+                json=body,
+                headers={"Origin": "http://localhost:3001"},
+            )
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        def told() -> tuple[str | None, bool | None]:
+            shown = local_workspaces.progress_for(PERSON)
+            return (None, None) if shown is None else (shown.state, shown.souls_saved)
+
+        # 送來的寫法多了斜線、大小寫不同：對得上小幫手名單上的那一筆
+        assert (await send(place.upper() + "\\"))["state"] == "asking"
+        async with asyncio.timeout(5):
+            while (now := service._gate.current) is None or not now.plan.openable:
+                await asyncio.sleep(TICK)
+        assert (now.plan.path.casefold(), now.plan.souls) == (place.casefold(), (soul,))
+        both.helper.clock.now += 2
+        await asyncio.to_thread(service.approve_workspace, now.job_id, now.plan.digest)
+        await until_told((now.job_id, True))
+        async with asyncio.timeout(5):
+            while told()[0] != "checking":
+                await asyncio.sleep(TICK)
+        assert key not in both.rig.souls.folders_of(PERSON, soul)
+        await asyncio.to_thread(lambda: both.helper.grants.add(place, writable=True))
+        service.opening_over(opened=True)
+        await until_told((now.job_id, False))
+        async with asyncio.timeout(5):
+            while told() != ("done", True):
+                await asyncio.sleep(TICK)
+        assert key in both.rig.souls.folders_of(PERSON, soul)
+        assert (await send(place))["code"] == "workspace_listed"
+
+
+def test_a_path_touka_takes_is_never_called_a_bad_stamp() -> None:
+    """小幫手不收的字元，Touka 送出前就要擋：不然畫面會叫人重新產生配對碼（ADR-0384）."""
+    key, taken = b"k" * 32, 0
+    for code in range(1, 0x300):
+        path = ARGS["path"].replace("ComfyUI", f"a{chr(code)}b")
+        settings = dict.fromkeys(("writable", "executable", "network", "python"), False)
+        try:
+            wish = LocalWorkspaceWish(path=path, adding=True, souls=[], **settings)
+        except ValidationError:
+            continue
+        taken += 1
+        args = {"path": wish.path, "souls": [], **settings}
+        stamp = workspace_signer(key, args)("w1").model_dump()
+        job = Job("w1", "request_workspace", args, "Owner", 5.0, Decision(**stamp))
+        assert verify_workspace(job, key).path, hex(code)
+    assert taken > 0x200
+
+
+async def test_a_soul_looks_into_the_program_folder(
+    both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """檔案工具看得到可以跑程式的資料夾，改不了；看到一半被拿掉的不給（ADR-0353 的修訂）."""
+    paired = execution_module.get_local_pairing_store()
+    monkeypatch.setattr(files_module, "get_local_bridge", lambda: both.rig.bridge)
+    monkeypatch.setattr(files_module, "get_local_pairing_store", lambda: paired)
+    monkeypatch.setattr(files_module, "has_another_owner", lambda *_who: False)
+    fs.add_file(ARGS["path"] + r"\notes.txt", "這是裡面的".encode())
+    taken_away = False
+
+    @contextlib.contextmanager
+    def look(_cage: Any, _path: str) -> Iterator[Any]:
+        """從把手看的那一層另外測（``test_local_helper_cage_files.py``）."""
+        yield fs
+        if taken_away:
+            both.helper.grants.remove(NAME)
+
+    both.helper.service._operations._look = look
+
+    async def ask(action: str, **args: Any) -> str:
+        return await files_module.local_files(action, _ctx=both.rig.ctx, **args)
+
+    assert f'"{NAME}"' in await ask("list")
+    assert f"{NAME}/notes.txt" in await ask("list", path=NAME)
+    text = await ask("read", path=f"{NAME}/notes.txt")
+    assert "這是裡面的" in text
+    assert files_module.LOCAL_DATA_NOTICE in text
+    before = dict(fs.names)
+    for action, args in (
+        ("create_folder", {"path": f"{NAME}/new"}),
+        ("create_file", {"path": f"{NAME}/new.txt", "content": "x"}),
+        ("propose", {"items": [{"op": "delete", "path": f"{NAME}/notes.txt"}], "reason": "x"}),
+    ):
+        assert '"reason": "folder_view_only"' in await ask(action, **args)
+    assert fs.names == before
+    taken_away = True
+    text = await ask("read", path=f"{NAME}/notes.txt")
+    assert "這是裡面的" not in text
+    assert both.helper.grants.find(NAME, look=True) is None  # 真的是中途拿掉的
 
 
 async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:

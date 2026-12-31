@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import uuid
 
 import memory_server.tools as mtmod
 import pytest
@@ -176,6 +177,28 @@ async def test_create_encrypted_export_roundtrip(zone_data_root, monkeypatch):
         enc.unlink(missing_ok=True)
 
 
+async def test_the_export_says_it_leaves_out_the_old_conversations(zone_data_root, monkeypatch):
+    """舊對話庫（剪下、切出來的）不在匯出裡：檔案裡真的沒有，清單也照實寫."""
+    monkeypatch.setattr(gx.session_service, "get_all_sessions", _empty)
+    monkeypatch.setattr(gx.session_service, "get_all_projects", _empty)
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    soul = AgentIdentity(agent_id=f"Alice{uuid.uuid4().hex[:6]}")
+    payload = [{"id": "s1", "title": "old", "messages": [
+        {"id": "m1", "role": "user", "content": "said long ago"}]}]
+    sync = mtmod.get_manager().get_legacy_sync_service()
+    assert sync.archive_payload(soul, payload, "x.json") == 1
+
+    async def no_facts(_identity):
+        return None
+
+    user = User(id="U1", email="u1@touka.io", hashed_password="h", owned_agents=[soul.agent_id])
+    export = await gx._collect(user, facts_fn=no_facts)
+
+    assert "said long ago" not in str(export)
+    assert "legacy_history" not in str(export)
+    assert [item for item in export.manifest["excluded"] if item.startswith("legacy_conversations")]
+
+
 async def _projects_exported(monkeypatch) -> tuple[list[dict], list[dict]]:
     monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
     user = User(id=PERSON.agent_id, email="p@touka.io", hashed_password="h", owned_agents=[])
@@ -217,6 +240,27 @@ async def test_export_says_when_folders_are_unreadable(
     assert len(mine) == 4 and len(times) == 2
     assert ("computer_folders" in json.dumps(mine)) == (2 not in failing)
     assert [one["reason"] for one in skipped].count("project_folders_unavailable") == 1
+
+
+async def test_export_says_when_the_conversations_are_unreadable(
+    zone_data_root, projects, monkeypatch
+):
+    """整份對話讀不到：不放一個空的檔，要說沒讀到，其他的照給."""
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    user = User(id=PERSON.agent_id, email="p@touka.io", hashed_password="h", owned_agents=[])
+
+    async def no_facts(_identity):
+        return None
+
+    with monkeypatch.context() as patch:
+        break_one_read(patch, 1)
+        export = await gx._collect(user, facts_fn=no_facts)
+    assert "conversations.json" not in export.text_entries
+    assert [one["reason"] for one in export.manifest["skipped"]] == ["conversations_unavailable"]
+    assert len(json.loads(export.text_entries["projects.json"])) == 4
+    whole = await gx._collect(user, facts_fn=no_facts)
+    assert json.loads(whole.text_entries["conversations.json"]) == []
+    assert whole.manifest["skipped"] == []
 
 
 async def test_export_says_when_the_projects_are_unreadable(projects, zone_data_root, monkeypatch):

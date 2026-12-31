@@ -13,6 +13,7 @@ import {
   FAKE_VISION_MODEL_ID,
   LONG_REPLY,
   LONG_REPLY_REQUEST,
+  MESSAGE_REF_SLOT,
   MODEL_400_REQUEST,
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
@@ -103,7 +104,9 @@ function assistantReply(call: ModelCall): AssistantMessage {
     const done = Math.max(call.toolResults, call.lastCallNumber);
     const step = sequence.steps[done];
     if (step && call.tools.includes(step.tool)) {
-      const args = step.args.replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "");
+      const args = step.args
+        .replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "")
+        .replace(MESSAGE_REF_SLOT, call.lastText.match(/message_ref="?([0-9a-f]{16})/)?.[1] ?? "");
       return toolCallReply(step.tool, args, `call_${done + 1}`);
     }
   }
@@ -195,7 +198,7 @@ export interface BackendRestartState {
  * `/_backend/restart`：測試行程拿不到 global-setup 起的後端，經這裡請它重開（A2，同一個沙盒）；
  * 馬上回答；做完了沒，問 `/_backend/restart/state`。
  */
-export function createFakeModel(options: { onRestartBackend?: () => Promise<void> } = {}): http.Server {
+export function createFakeModel(options: { onRestartBackend?: (kill: boolean) => Promise<void> } = {}): http.Server {
   let calls: ModelCall[] = [];
   // 「第幾次呼叫才等」：心跳的 init_prompt 只進第一輪，第二輪之後認不出來，只能數次數
   let holdAtCall = 0;
@@ -208,12 +211,12 @@ export function createFakeModel(options: { onRestartBackend?: () => Promise<void
       const url = req.url ?? "";
       if (url === "/_calls") return writeJson(res, calls);
       // 重開最久要好幾分鐘，比 fetch 等回應標頭的上限還久：先回「開始了」，測試再問 /_backend/restart/state
-      if (url === "/_backend/restart") {
+      if (url === "/_backend/restart" || url === "/_backend/kill") {
         const restart = options.onRestartBackend;
         if (!restart) return writeJson(res, { ok: false, error: "no backend to restart" });
         if (restarting.state === "running") return writeJson(res, { ok: false, error: "a restart is already running" });
         restarting = { state: "running" };
-        void restart().then(
+        void restart(url === "/_backend/kill").then(
           () => { restarting = { state: "done" }; },
           (error: unknown) => { restarting = { state: "failed", error: String(error) }; },
         );
@@ -294,14 +297,14 @@ export function createFakeModel(options: { onRestartBackend?: () => Promise<void
 /**
  * 最後一則 user 裡最新的那一段。沒有標記的空白回覆（例如網路錯誤那則）送出前會被拿掉，前後兩則
  * user 用空行併成一則（ADR-0231 決定 6；被停止或出錯的那則帶記號、會保留，ADR-0318），尾端還附著
- * Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容、開發者公告提醒、成品預覽結果、電腦上的資料夾）；
+ * Touka 加的區塊（`<continuity>`、hook 輸出、IDE 內容、開發者公告提醒、成品預覽結果、電腦上的資料夾、想起的話）；
  * 先去掉這些區塊，再照最新那一段的要求回，不照上一則失敗的。測試訊息本身不含空行。
  * 工具與扣住的觸發字仍看整段（目前沒有測試在失敗後接著送這兩種）：失敗後同一段再送一則時兩則 user
  * 會併成一則，上一則含扣住的觸發字的話，這一則也會被扣。
  */
 function newestUserText(call: ModelCall): string {
   if (call.lastRole !== "user") return "";
-  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context|dev_channel_notice|artifact_checks|local_folders)>/)[0];
+  const body = call.lastText.split(/\n\n<(?:continuity|hook_output|ide_context|dev_channel_notice|artifact_checks|local_folders|recalled)>/)[0];
   return body.trimEnd().split("\n\n").at(-1) ?? "";
 }
 

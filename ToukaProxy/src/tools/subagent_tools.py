@@ -92,6 +92,7 @@ from src.services.subagent_registry import (
 )
 from src.services.subagent_report import REPORT_INSTRUCTION, parse_subagent_report
 from src.services.subagent_runs import abandon_run, finish_run, open_run
+from src.services.turn_records import records_for_run
 from src.services.turn_spend import TURN_SPEND, turn_spend
 from src.tools.contracts import (
     MAX_SUBAGENT_GROUP,
@@ -1000,6 +1001,7 @@ async def _settle(
         label=label,
         incognito=bool(base_ctx.get("incognito")),
         requester=_requester(base_ctx),
+        records=records_for_run(base_ctx, call_id),
     )
     try:
         text = await work(

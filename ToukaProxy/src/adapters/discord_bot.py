@@ -2,7 +2,6 @@
 import asyncio
 import contextlib
 import logging
-from typing import Any
 
 import discord
 
@@ -12,6 +11,9 @@ from src.services.sns_gateway import sns_gateway
 from src.utils.sns_sender import discord_sender_fields
 
 logger = logging.getLogger(__name__)
+
+# 再試也不會好的：金鑰錯、沒開「訊息內容」權限、Discord 明確關掉連線（設定要人改）
+_NOT_RETRIED = (discord.LoginFailure, discord.PrivilegedIntentsRequired, discord.ConnectionClosed)
 
 
 class DiscordAdapter(BaseSNSAdapter):
@@ -43,11 +45,11 @@ class DiscordAdapter(BaseSNSAdapter):
         if self.retired:
             return
 
-        async def run_bot() -> None:
-            """執行 Discord 機器人的核心迴圈."""
+        async def run_bot() -> bool:
+            """連線一次（關閉過的 client 不能再用，每次重建）；要不要再試."""
             # 開出 task 之後、還沒跑之前被停用：還沒有 client，停用那次的 stop() 關不到
             if self.retired:
-                return
+                return False
             try:
                 intents = discord.Intents.default()
                 intents.message_content = True
@@ -59,7 +61,7 @@ class DiscordAdapter(BaseSNSAdapter):
 
                 @self.client.event
                 async def on_message(message: discord.Message) -> None:
-                    if message.author == self.client.user:
+                    if message.author.bot:  # 自己、別的機器人、webhook：不回，免得互相叫不停
                         return
 
                     is_mentioned = self.client.user in message.mentions
@@ -105,13 +107,20 @@ class DiscordAdapter(BaseSNSAdapter):
                 await self.client.start(self.token)
             except asyncio.CancelledError:
                 logger.info("Discord Bot task cancelled.")
-            except Exception:
-                logger.exception("Discord Bot crashed unexpectedly")
+            except _NOT_RETRIED as exc:
+                why = type(exc).__name__
+                logger.warning("Discord refused the bot for %s (%s); check it", self.agent_id, why)
+            except Exception as exc:
+                # 連不上的樣子很多（套件有時丟 AttributeError），其他的一律再試
+                why = type(exc).__name__
+                logger.warning("Discord bot for %s is not connected (%s)", self.agent_id, why)
+                return True
             finally:
                 if self.client and not self.client.is_closed():
                     await self.client.close()
+            return False
 
-        self._task = asyncio.create_task(run_bot())
+        self._task = asyncio.create_task(self._keep_trying(run_bot))
 
     async def stop(self) -> None:
         """停止 Discord 機器人並清理任務."""
@@ -122,30 +131,14 @@ class DiscordAdapter(BaseSNSAdapter):
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
 
-    async def send_message(self, channel_id: str, response: Any) -> bool:
-        """實體發送訊息至 Discord.
-
-        Args:
-            channel_id: Discord 頻道 ID。
-            response: 標準化的輸出訊息物件。
-
-        Returns:
-            bool: 是否發送成功。
-        """
+    async def _send_text(self, channel_id: str, text: str) -> None:
+        """送一則到 Discord."""
         if not self.client:
-            return False
-        try:
-            channel = self.client.get_channel(int(channel_id))
-            if not channel:
-                channel = await self.client.fetch_channel(int(channel_id))
-
-            if channel:
-                # 這裡處理文字與可能的媒體
-                await channel.send(response.text)
-                return True
-        except Exception:
-            logger.exception(f"Discord send failed to channel {channel_id}")
-        return False
+            raise ConnectionError
+        channel = self.client.get_channel(int(channel_id))
+        if not channel:
+            channel = await self.client.fetch_channel(int(channel_id))
+        await channel.send(text)
 
     async def show_typing(self, channel_id: str) -> None:
         """在 Discord 頻道顯示輸入狀態."""

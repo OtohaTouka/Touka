@@ -22,7 +22,6 @@ const TOOL_RECORD_HEADER = '〔工具紀錄｜系統依存檔附加；結果是�
 const TOOL_RECORD_FOOTER = '〔工具紀錄結束〕';
 const TOOL_RECORD_BRIEF_OPEN = '〔工具紀錄（系統附加，回覆時不要寫這段）：';
 const TOOL_RECORD_BRIEF_CLOSE = '〕';
-const NEUTRAL_MARK = '［工具紀錄';
 const TIME_FOOTER_PREFIX = '[系統自動附加] 執行完畢之台北時間：';
 
 // 換成空白的字元：控制（Cc）、格式（Cf）、空白（Zs）、行與段分隔；照 Unicode 16 寫死
@@ -31,12 +30,13 @@ const SPACE_RUN_RE = new RegExp(`[${SPACE_CLASS}]+`, 'gu');
 const SPACE_CHAR_RE = new RegExp(`^[${SPACE_CLASS}]$`, 'u');
 // 假標記與時間尾註用逐字掃描，不用「…[字元集]*…」的正規式：V8 遇到幾百萬字的空白或長行會爆堆疊（RangeError）
 const MARK_OPEN = '〔';
-const MARK_WORD = Array.from('工具紀錄');
+const MARK_WORDS = ['工具紀錄', '系統當時想起']; // 後者是 recalledNote.ts 那一行的開頭（ADR-0385）
 const FULLWIDTH: Record<string, string> = { '<': '＜', '>': '＞', '〔': '［', '〕': '］' };
 
 // 後端 utils/secrets.py 的同一組樣式（pytest 核對樣式本體與旗標；編譯目標不支援 s 旗標，
 // 後端 DOTALL 的「.」這裡寫成 [\s\S]）
 const SECRET_MASK = '••••••••';
+const REDACTED = '<redacted>';
 // 不帶 u 旗標：`\b` 與大小寫只認英數，後端用 re.ASCII 對齊；空白寫成和後端一字不差的字元集（ADR-0324）
 const SECRET_KEY_RE = /(API[-_]?KEY|_KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|BEARER)/i;
 const CONTENT_SECRET_PATTERNS: readonly RegExp[] = [
@@ -52,6 +52,9 @@ const CONTENT_SECRET_PATTERNS: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
+// JWT 那條樣式只當定義；實際用每一串只看一次的找法，位置一樣（後端 secrets._jwts）
+const JWT_FIRST_RE = /[A-Za-z0-9_-]{11,}(?=(\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)?)/g;
+const JWT_HEAD_RE = /\beyJ(?=[A-Za-z0-9_-]{8})/;
 // 只在紀錄裡另外遮的鍵名與字串裡的「"鍵名": "值"」（後端 _RECORD_EXTRA_KEY_RE、_RECORD_KEY_VALUE_RE）
 const RECORD_EXTRA_KEY_RE = /AUTHORIZATION/i;
 const RECORD_KEY_VALUE_RE = /("([A-Za-z0-9_.-]{1,64})" *: *)"(?:[^"\\]|\\[^\n])*"/g;
@@ -100,16 +103,16 @@ type Obj = Record<string, unknown>;
 const isObj = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value);
 const cpLength = (text: string) => Array.from(text).length;
 
-/** from 起（〔 之後）是不是「工具紀錄」四個字，中間只夾空白類字元；是就回結尾位置，不是回 -1。 */
-function markerEnd(text: string, from: number): number {
+/** from 起（〔 之後）是不是 word 這幾個字，中間只夾空白類字元；是就回結尾位置，不是回 -1。 */
+function markerEnd(text: string, from: number, word: string): number {
   let i = from;
   let matched = 0;
   while (i < text.length) {
     const ch = String.fromCodePoint(text.codePointAt(i) as number);
-    if (ch === MARK_WORD[matched]) {
+    if (ch === word[matched]) {
       matched += 1;
       i += ch.length;
-      if (matched === MARK_WORD.length) return i;
+      if (matched === word.length) return i;
     } else if (SPACE_CHAR_RE.test(ch)) {
       i += ch.length;
     } else {
@@ -126,11 +129,13 @@ export function neutralizeRecordMarkers(text: string): string {
   let out = '';
   let copied = 0;
   while (open >= 0) {
-    const end = markerEnd(text, open + MARK_OPEN.length);
-    if (end < 0) {
-      open = text.indexOf(MARK_OPEN, open + MARK_OPEN.length);
+    const from = open + MARK_OPEN.length;
+    const word = MARK_WORDS.find(one => markerEnd(text, from, one) >= 0);
+    if (!word) {
+      open = text.indexOf(MARK_OPEN, from);
     } else {
-      out += text.slice(copied, open) + NEUTRAL_MARK;
+      const end = markerEnd(text, from, word);
+      out += `${text.slice(copied, open)}［${word}`;
       copied = end;
       open = text.indexOf(MARK_OPEN, end);
     }
@@ -181,9 +186,25 @@ function cpPrefix(text: string, n: number): string {
   return text;
 }
 
+function withoutJwts(text: string): string {
+  let out = '';
+  let copied = 0;
+  for (const { 0: first, 1: rest, index } of text.matchAll(JWT_FIRST_RE)) {
+    const from = Math.max(index, copied);
+    const head = rest ? text.slice(from, index + first.length).search(JWT_HEAD_RE) : -1;
+    if (head >= 0) {
+      out += text.slice(copied, from + head) + REDACTED;
+      copied = index + first.length + rest.length;
+    }
+  }
+  return out + text.slice(copied);
+}
+
 function field(text: string, limit: number): string {
   let out = cpPrefix(text.replace(SPACE_RUN_RE, ' ').replace(/^ +| +$/g, ''), MAX_SCAN_CHARS);
-  for (const pattern of CONTENT_SECRET_PATTERNS) out = out.replace(pattern, '<redacted>');
+  for (const pattern of CONTENT_SECRET_PATTERNS) {
+    out = pattern.source.startsWith('\\beyJ') ? withoutJwts(out) : out.replace(pattern, REDACTED);
+  }
   out = out.replace(RECORD_KEY_VALUE_RE, (whole: string, prefix: string, key: string) =>
     (isRecordSecretKey(key) ? `${prefix}"${SECRET_MASK}"` : whole));
   return truncate(out.replace(/[<>〔〕]/g, ch => FULLWIDTH[ch]), limit);

@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from touka_local.cage_folder import CageApi, Item, Table
     from touka_local.exec_records import ExecRecords
     from touka_local.executable_scan import ScanResult
-    from touka_local.grants import Grant, GrantBook
+    from touka_local.grants import Grant, GrantBook, Seen
 
 logger = logging.getLogger(__name__)
 
@@ -187,18 +187,22 @@ class CageKeeper:
         self,
         scan: ScanResult,
         *,
+        online: bool,
         cancelled: Callable[[], bool],
         progress: Callable[[int], None],
         verify: Callable[[Callable[[], bool]], None] = lambda _cancelled: None,
+        asked: Seen | None = None,
         **options: Any,
     ) -> Grant:
         """人看過 ``scan``、按了確認：建籠子、設權限、再走訪一次，最後才進名單。
 
+        ``online`` 是視窗寫的「之後能不能上網」（ADR-0383）；``asked`` 是確認視窗畫的那一刻
+        （ADR-0384），主視窗不給。
         ``verify`` 在權限設好之後再看一次自己放的東西，不對就丟 ``Refused``；拿到的是
         「按了取消沒有」，要看很久的中途就看。
         """
         path = self._grants.check_can_add_executable(scan.path)
-        before, spent = self._grants.start_reopening(path)
+        before, spent = self._grants.start_reopening(path, asked)
         for old in spent:
             self._finish(old, cancelled)
         cage = Cage(new_cage_name(), path, *scan.identity)
@@ -213,7 +217,11 @@ class CageKeeper:
         done = Progress(step)
         try:
             options |= {"cancelled": cancelled, "progress": progress}
-            return self._make(cage, before, scan, done, verify, **options)
+
+            def finish() -> Grant:
+                return self._grants.finish_executable(cage.name, before, online=online, asked=asked)
+
+            return self._make(cage, scan, done, verify, finish, **options)
         except Refused as exc:
             raise OpenStopped(exc.code, exc.detail, done.changed) from exc
         except InUse as exc:
@@ -245,10 +253,10 @@ class CageKeeper:
     def _make(
         self,
         cage: Cage,
-        before: Grant | None,
         scan: ScanResult,
         done: Progress,
         verify: Callable[[Callable[[], bool]], None],
+        finish: Callable[[], Grant],
         **options: Any,
     ) -> Grant:
         if self._api.create_identity(cage.name) != cage_sid(cage.name):
@@ -257,7 +265,7 @@ class CageKeeper:
         with self._api.open_item(cage.path, HOLD) as root:
             # 磁碟上的寫法（大小寫）可能和人選的不同，往下都用它
             folder = root.final
-            if not _same_folder(root, cage) or not same_path(folder, cage.path):
+            if not same_folder(root, cage) or not same_path(folder, cage.path):
                 raise Refused("scan_changed")
             lock_folder(self._api, folder, table, done)
             check = item_check(self._api, table.owner, table)
@@ -268,14 +276,19 @@ class CageKeeper:
                 check(path, rel)
 
             again = self._grants.scan(folder, check_each=look, identity=scan.identity, **options)
-            if again.auto_run != scan.auto_run:
+            # 特殊權限剛剛才設過，一定不同；其他的要和人看過的一樣
+            if (again.auto_run, again.secrets, again.odd_names) != (
+                scan.auto_run,
+                scan.secrets,
+                scan.odd_names,
+            ):
                 raise Refused("folder_busy")
             verify(options["cancelled"])
             if options["cancelled"]():
                 raise Refused("cancelled")
             # 只記清單上顯示得出來的：其餘開放之後再請人看（ADR-0353 PR 4e）
             self._records.save_baseline(folder, accepted(shown_items(again.auto_run)))
-            return self._grants.finish_executable(cage.name, before)
+            return finish()
 
     def _opened(self, cage: Cage) -> Table:
         return permission_table(self._user, cage.name, self._api.canonical)
@@ -346,7 +359,7 @@ class CageKeeper:
         if self._release(cage):
             with self._api.open_item(cage.path, HOLD) as root:
                 # 上一個把手已經關了：中間被換成別的資料夾就不整理
-                if _same_folder(root, cage):
+                if same_folder(root, cage):
                     opened = self._opened(cage)
                     left, count = tidy_folder(self._api, root.final, opened, self._closed)
         if cage.left_count > 0 and count != WHOLE_FOLDER:
@@ -365,7 +378,7 @@ class CageKeeper:
         try:
             with self._api.open_item(cage.path, CHANGE) as root:
                 mine = {self._opened(cage).root, self._closed.root}
-                if not _same_folder(root, cage) or root.permissions() not in mine:
+                if not same_folder(root, cage) or root.permissions() not in mine:
                     return False
                 root.set_permissions(self._closed.root)
                 return not root.tag & NAME_SURROGATE
@@ -373,7 +386,8 @@ class CageKeeper:
             return False
 
 
-def _same_folder(root: Item, cage: Cage) -> bool:
+def same_folder(root: Item, cage: Cage) -> bool:
+    """打開的就是這個籠子的那個資料夾，不是換過的。"""
     return (root.volume, root.file) == (cage.volume, cage.file)
 
 
@@ -384,7 +398,7 @@ def cage_is_ready(api: CageApi, user: str) -> Callable[[Cage], bool]:
         table = permission_table(user, cage.name, api.canonical)
         try:
             with api.open_item(cage.path, LOOK) as root:
-                same = _same_folder(root, cage) and not root.tag
+                same = same_folder(root, cage) and not root.tag
                 return same and root.permissions() == table.root
         except OSError:
             return False

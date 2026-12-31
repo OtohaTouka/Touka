@@ -221,7 +221,7 @@ jobs:
           docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy
           docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
           docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP down
-      # 同一件事，用現在公開的 0.1.6（main 的 commit）再做一次。容器名稱寫死在 compose 檔裡，所以每次
+      # 同一件事，用 0.1.6 與現在公開的 0.1.7（main 的 commit）各再做一次。容器名稱寫死在 compose 檔裡，所以每次
       # 做完都用 down 移除（不帶 -v），下一個才起得來。
       - name: Settings left by 0.1.6 still start this version
         working-directory: ${{ runner.temp }}/compose
@@ -241,4 +241,24 @@ jobs:
           fi
           docker compose -p touka-iso-old-016 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; codes=json.load(open('config/errors.json.example', encoding='utf-8')); assert 'DEV_CHANNEL_OFF' in codes and 'AWAY_PERMIT_NOT_ALLOWED' not in codes"
           docker compose -p touka-iso-old-016 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
+          docker compose -p touka-iso-old-016 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import sqlite3; db=sqlite3.connect(''); db.execute('PRAGMA cache_size=-64'); db.execute('''CREATE VIRTUAL TABLE words USING fts5(body, content='', contentless_delete=1, tokenize=\"unicode61 remove_diacritics 0 tokenchars '/_'\")'''); db.execute('''CREATE VIRTUAL TABLE vocab USING fts5vocab(words, 'row')'''); db.executemany('INSERT INTO words (rowid, body) VALUES (?, ?)', ((i, 'w%d ' % i * 1000) for i in range(1, 1001))); db.execute('DELETE FROM words WHERE rowid = 7'); found=[db.execute('SELECT count(*) FROM words WHERE words MATCH ?', ('w%d' % i,)).fetchone()[0] for i in (7, 8)]; assert (found, db.execute('SELECT doc FROM vocab WHERE term = ?', ('w8',)).fetchall()) == ([0, 1], [(1,)]), found"
           docker compose -p touka-iso-old-016 -f docker-compose.ghcr.yml $GHCR_MPTCP down
+      - name: Settings left by 0.1.7 still start this version
+        working-directory: ${{ runner.temp }}/compose
+        env:
+          SANCTUARY_DATA_PATH: ${{ runner.temp }}/upgrade-data-017
+        run: |
+          mkdir "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old-017"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin 0cdb54b5b6ec2dfd45220b9d952ebadcf4ba026b
+          git -C "$GITHUB_WORKSPACE" archive --output="$RUNNER_TEMP/old-017.tar" FETCH_HEAD ToukaProxy/config
+          tar -xf "$RUNNER_TEMP/old-017.tar" -C "$RUNNER_TEMP/old-017"
+          find "$RUNNER_TEMP/old-017/ToukaProxy/config" -maxdepth 1 -name '*.json' -delete
+          sudo chown -R 1001:1001 "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old-017"
+          docker run --rm -u 0 -v touka-iso-old-017_proxy-config:/seed -v "$RUNNER_TEMP/old-017/ToukaProxy/config:/old:ro" ghcr.io/ci/touka-proxy:ci cp -a /old/. /seed/
+          if ! docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy; then
+            docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP logs --tail 80 touka-proxy
+            exit 1
+          fi
+          docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; codes=json.load(open('config/errors.json.example', encoding='utf-8')); assert 'AWAY_PERMIT_NOT_ALLOWED' in codes and 'AUTH_REGISTRATION_CLOSED' not in codes"
+          docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
+          docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP down

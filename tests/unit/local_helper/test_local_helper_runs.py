@@ -217,6 +217,7 @@ class World:
             place=FOLDER,
             command="python -V",
             given="1\n",
+            network=True,
             deadline=self.clock() + 60,
             details={
                 "job": f"job-{self.made}",
@@ -1273,6 +1274,36 @@ def test_another_one_still_running_there_is_not_waited_for(world: World) -> None
     assert world.windows.swept == []
 
 
+@pytest.mark.parametrize("told", [True, False])
+def test_one_that_has_to_stop_is_waited_for(world: World, monkeypatch, told: bool) -> None:
+    """關掉上網之後，舊的停不下來、還能上網：停乾淨之前不跑新的（ADR-0383）。
+
+    ``told`` 是已經標記要停；還沒輪到標記的也一樣要等。
+    """
+    world.windows.tough = 10**6
+    world.start(network=True)
+    world.until.cages.withdraw([ONE])
+    world.until.cages.refresh(lambda: [ONE], [ONE])
+    if told:
+        world.runs.watch_once()
+    naps: list[float] = []
+    monkeypatch.setattr(runs_module.time, "sleep", naps.append)
+    began, launched = world.clock.now, len(world.windows.orders)
+    assert _refused(lambda: world.start(network=False)) == "run_settling"
+    # 每看一輪都要停一下：不停的話，等的這 10 秒會一直占著處理器
+    assert len(naps) >= 40
+    assert 10 <= world.clock.now - began < 11
+    assert len(world.windows.orders) == launched
+
+
+def test_pressing_stop_and_starting_at_once_looks_for_what_got_away(world: World) -> None:
+    """Job 空了、還沒收尾的那一瞬間：先找乾淨才開下一個。"""
+    world.runs.stop_one(run=world.start())
+    world.windows.escaped[ONE] = ("left.exe（7）",)
+    assert _refused(world.start) in {"run_settling", "run_not_stopped"}
+    assert world.windows.swept
+
+
 def test_only_the_mark_left_is_not_called_unclean_for_a_while(world: World) -> None:
     """Windows 會晚幾秒才收：看不到程式的話，30 秒內不說；一直不消失才說。"""
     _lingering(world)
@@ -1543,13 +1574,34 @@ def test_with_nothing_to_do_it_touches_nothing(world: World) -> None:
     assert not (world.folder / CAGE_RUNS_FILE).exists()
 
 
+# --- 能不能上網（ADR-0383）---
+
+
+def test_what_was_checked_is_what_it_gets(world: World) -> None:
+    world.start(network=False)
+    assert world.windows.orders[-1].network is False
+
+
+def test_a_changed_setting_stops_the_one_being_started(world: World) -> None:
+    """程式建好、還沒恢復執行的時候關掉上網：號碼換了，不跑。"""
+
+    def closed() -> None:
+        world.until.cages.withdraw([ONE])
+        world.until.cages.refresh(lambda: [ONE, TWO], done=[ONE])
+
+    world.windows.during = closed
+    assert _refused(world.start) == "run_folder_paused"
+    assert not any(job.running for job in world.windows.jobs.values())
+
+
 # --- 要跑的位置 ---
 
 
 def test_the_place_is_looked_at_again_right_before_it_starts(world: World) -> None:
     """收工作時看過一次；等 Touka 回答、等上一個收乾淨之後再看，用磁碟上真的那個寫法開。"""
     world.start()
-    assert world.windows.orders == [Order(ONE, FOLDER, FOLDER.upper(), "python -V", "1\n")]
+    placed = Order(ONE, FOLDER, FOLDER.upper(), "python -V", "1\n", network=True)
+    assert world.windows.orders == [placed]
     world.gone.add(FOLDER)
     assert _refused(lambda: world.runs.check_room(FOLDER)) == "run_no_subfolder"
     assert _refused(world.start) == "run_no_subfolder"

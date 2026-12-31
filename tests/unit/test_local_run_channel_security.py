@@ -20,7 +20,7 @@ from src.models.local_bridge import (
 )
 from src.services import local_bridge as module
 from src.services.local_bridge import LocalBridge, RunTicket, run_signer
-from src.utils.local_bridge_signing import run_digest, sign_run, sign_run_confirm
+from src.utils.local_bridge_signing import args_digest, sign_run, sign_run_confirm
 from touka_local.protocol import Decision, says_start
 from touka_local.signing import run_confirm_signature_ok, run_signature_ok
 
@@ -73,7 +73,7 @@ def bridge(clock: Clock) -> LocalBridge:
 
 
 def test_the_stamps_match_the_vectors_the_helper_uses() -> None:
-    assert run_digest(ARGS) == DIGEST
+    assert args_digest(ARGS) == DIGEST
     stamp = sign_run(KEY, job_id="job-1", nonce=NONCE, digest=DIGEST, decided_by="auto_review")
     assert stamp == SIGNATURE
     assert sign_run_confirm(KEY, nonce=HELPER_NONCE, body=CONFIRM_BODY) == CONFIRM_SIGNATURE
@@ -291,18 +291,28 @@ async def test_a_confirmed_command_with_no_word_back_is_unknown(
 
 
 @pytest.mark.asyncio
-async def test_a_stop_is_not_held_back_by_waiting_jobs(bridge: LocalBridge) -> None:
+@pytest.mark.parametrize(
+    ("action", "args"),
+    [
+        ("run_stop", {"run": "", "job": "j"}),
+        # 拿掉資料夾、關掉上網也一樣：一直讀大資料夾，不能讓人收不回來
+        ("revoke", {"name": "a", "path": "b", "change": "remove"}),
+    ],
+)
+async def test_a_stop_is_not_held_back_by_waiting_jobs(
+    bridge: LocalBridge, action: str, args: dict[str, str]
+) -> None:
     await _poll(bridge)
     waiting = [
         asyncio.create_task(bridge.submit("read", {"path": "a"}, "Soul"))
         for _ in range(module.MAX_PENDING_JOBS)
     ]
     await asyncio.sleep(0)
-    stop = asyncio.create_task(bridge.submit("run_stop", {"run": "", "job": "j"}, "Soul"))
+    stop = asyncio.create_task(bridge.submit(action, args, "Soul"))
     await asyncio.sleep(0)
     response = await _poll(bridge)
     assert response is not None and response.job is not None
-    assert response.job.action == "run_stop"  # 還排在最前面
+    assert response.job.action == action  # 還排在最前面
     for task in (*waiting, stop):
         task.cancel()
     await asyncio.gather(*waiting, stop, return_exceptions=True)

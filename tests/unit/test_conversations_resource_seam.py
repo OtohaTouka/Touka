@@ -58,6 +58,7 @@ async def test_bound_resource_forwards_real_reader_parameters_and_identity(
         "oldest_first": True,
         "limit": 1,
         "offset": 1,
+        "ref": None,
     }
     assert calls[0]["identity"] is A
 

@@ -4,6 +4,7 @@
 """
 
 import logging
+import re
 from typing import Any
 
 from src.utils import config_utils
@@ -11,21 +12,27 @@ from src.utils import config_utils
 logger = logging.getLogger(__name__)
 
 
+def _names(soul: str, aliases: Any) -> list[str]:
+    """編號與別名（小寫）；寫壞的別名（不是清單、不是文字、空白）不算."""
+    listed = aliases if isinstance(aliases, list) else []
+    return [soul.lower(), *(a.lower() for a in listed if isinstance(a, str) and a.strip())]
+
+
+def _times_named(name: str, text: str) -> int:
+    """名字在文字裡出現幾次；頭尾是英數字時，前後不能緊接英數字或底線（announcement 不是 Ann）."""
+    before = r"(?<![a-z0-9_])" if re.match(r"[a-z0-9_]", name) else ""
+    after = r"(?![a-z0-9_])" if re.search(r"[a-z0-9_]\Z", name) else ""
+    return len(re.findall(before + re.escape(name) + after, text))
+
+
 def detect_target_agent(messages: list[Any], model_name: str = "") -> str | None:
     """從對話內容或模型名稱中動態偵測目標 Agent (SSOT 歸一化版)"""
     # 1. 載入註冊表並建立歸一化映射表
-    registry = config_utils.read_config_json("agents_registry.json")
-    if not registry:
-        # 備用保底（僅用於測試環境或初始化，不含真實 Agent 名稱）
-        registry = {"Alice": ["Ember", "Star"], "Bob": ["Wave"], "Charlie": ["Charlie"]}
+    registry = config_utils.read_config_json("agents_registry.json") or {}
+    names = {agent_id: _names(agent_id, aliases) for agent_id, aliases in registry.items()}
 
     # 建立歸一化字典 (例如: {"alice": "Alice", "bob": "Bob"})
-    norm_map: dict[str, str] = {}
-    for agent_id, keywords in registry.items():
-        # ID 本身也是關鍵字
-        norm_map[agent_id.lower()] = agent_id
-        for k in keywords:
-            norm_map[k.lower()] = agent_id
+    norm_map = {name: agent_id for agent_id, own in names.items() for name in own}
 
     # 2. 優先從模型名稱識別
     if model_name:
@@ -77,21 +84,12 @@ def detect_target_agent(messages: list[Any], model_name: str = "") -> str | None
             if current_length > 2000:
                 break
 
-    full_text = "".join(context_parts)
+    full_text = "\n".join(context_parts)
 
-    # 計分制
-    scores = dict.fromkeys(registry.keys(), 0)
-    for agent_id, keywords in registry.items():
-        # 檢查 ID 本身是否出現在對話中 (不分大小寫)
-        scores[agent_id] += full_text.count(agent_id.lower())
-        for k in keywords:
-            scores[agent_id] += full_text.count(k.lower())
-
-    best_agent_id = None
-    highest_score = 0
-    for agent_id, score in scores.items():
-        if score > highest_score:
-            highest_score = score
-            best_agent_id = agent_id
-
-    return best_agent_id
+    # 計分制：編號與別名各算一次；一次都沒出現就回 None，同分取註冊表前面的
+    scores = {
+        agent_id: sum(_times_named(name, full_text) for name in own)
+        for agent_id, own in names.items()
+    }
+    best_agent_id = max(scores, key=lambda agent_id: scores[agent_id], default=None)
+    return best_agent_id if best_agent_id and scores[best_agent_id] else None

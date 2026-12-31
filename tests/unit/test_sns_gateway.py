@@ -293,6 +293,9 @@ async def test_sse_chunks_aggregated_correctly() -> None:
 
 # ── ToukaGroup 路由測試 ────────────────────────────────────────────────────────
 
+# 只有白名單裡的名字算點名；自己給一份，不靠別的測試也會改的沙盒檔
+GROUP_NAMES = {"Alice": "Alice", "Bob": "Bob"}
+
 
 @pytest.mark.asyncio
 async def test_single_at_alias_routes_to_toukagroup() -> None:
@@ -304,6 +307,7 @@ async def test_single_at_alias_routes_to_toukagroup() -> None:
     mock_identity_svc, mock_session_svc = _make_mocks()
 
     with (
+        patch("src.services.sns_gateway.load_whitelist", return_value=GROUP_NAMES),
         patch("src.services.sns_gateway.detect_target_agent", return_value=None),
         patch("src.services.sns_gateway.identity_service", mock_identity_svc),
         patch("src.services.sns_gateway.session_service", mock_session_svc),
@@ -332,6 +336,7 @@ async def test_multiple_at_aliases_routes_to_toukagroup() -> None:
     mock_identity_svc, mock_session_svc = _make_mocks()
 
     with (
+        patch("src.services.sns_gateway.load_whitelist", return_value=GROUP_NAMES),
         patch("src.services.sns_gateway.detect_target_agent", return_value=None),
         patch("src.services.sns_gateway.identity_service", mock_identity_svc),
         patch("src.services.sns_gateway.session_service", mock_session_svc),

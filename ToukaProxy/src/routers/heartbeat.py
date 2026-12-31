@@ -14,11 +14,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterable, Awaitable, Callable
 
     from pydantic import ValidationInfo
 
     from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip
+    from src.services.turn_checkpoints import TurnCheckpoint
 
 import httpx
 import jwt
@@ -41,7 +42,7 @@ from src.models.session_persistence import SavedResult, SessionChanges
 from src.models.user import User  # noqa: TC001
 from src.routers.auth import get_auth_service, get_current_user
 from src.routers.ui_sessions import _can_access_session
-from src.services import destructive_ops, home_handover
+from src.services import destructive_ops, home_handover, recall_service
 from src.services.activity_registry import activity_registry
 from src.services.auth_service import AuthService  # noqa: TC001
 from src.services.authorization_gateway import project_requester, require_admin_authority
@@ -78,6 +79,8 @@ from src.services.running_commands import RUNS_FOR_KEY, TURN_MARK_KEY, running_c
 from src.services.sliding_window_service import sliding_window_service
 from src.services.soul_service import soul_service
 from src.services.stream_buffer_service import stream_buffer_service
+from src.services.turn_checkpoints import pulse_checkpoint
+from src.services.turn_records import close_records, start_records
 from src.services.turn_spend import TURN_SPEND
 from src.services.web_access import WEB_ACCESS_KEY, web_access_for
 from src.utils import user_intent
@@ -400,6 +403,47 @@ def _refuse_unrunnable(
     raise error
 
 
+async def _read_pulse(
+    stream: AsyncIterable[str | bytes],
+    ctx: PipelineContext,
+    steps: ToolStepCollector,
+    checkpoint: TurnCheckpoint,
+) -> str:
+    """讀完一個脈衝的串流，回傳寫出的文字；dispatcher 沒接住的例外照模型失敗收：留著、標出錯."""
+    said = ""
+    try:
+        async for chunk in stream:
+            if isinstance(chunk, bytes):
+                chunk = chunk.decode("utf-8")
+            steps.feed_sse(chunk)
+            said += _pulse_text(chunk)
+            await checkpoint.progress(said, steps)
+    except Exception:
+        logger.exception("💓 [Pulse] The stream broke; what was done so far is kept.")
+        ctx["model_failed"] = True
+    finally:  # 關機、或讀完還沒存進對話就被重開：全部的字都在，重開時接回
+        await checkpoint.end_abruptly("running", said, steps)
+    return said
+
+
+def _pulse_text(chunk: str) -> str:
+    """一段 SSE 裡的回覆文字；小提示（ADR-0322 PR 2b）由收集器存進節點，不接進回覆."""
+    text = ""
+    for line in chunk.split("\n\n"):
+        line = line.strip()
+        if not line.startswith("data: ") or line == "data: [DONE]":
+            continue
+        try:
+            data = json.loads(line[6:])
+            if data.get("choices"):
+                text += data["choices"][0].get("delta", {}).get("content") or ""
+            elif data.get("type") == "content_block_delta":
+                text += data.get("delta", {}).get("text", "")
+        except Exception:  # noqa: S112
+            continue
+    return text
+
+
 async def _execute_single_pulse(
     final_session_id: str,
     identity: AgentIdentity,
@@ -542,6 +586,8 @@ async def _execute_single_pulse(
     await _HEARTBEAT_DEV_CHANNEL_LAYER.process(chat_req, ctx)
     # 回合卡片（ADR-0341 PR 3）：這個脈衝改了哪些檔，存在它寫的那一則；按停止的脈衝不比對
     turn_files = await turn_files_tracker(ctx, final_session_id, identity)
+    reply_id = str(uuid.uuid4())  # 完整紀錄邊跑邊寫，先定好這則的編號（ADR-0382）
+    records = start_records(ctx, final_session_id, reply_id)
     await turn_files.start()
 
     response = await dispatch_request(
@@ -554,46 +600,14 @@ async def _execute_single_pulse(
     )
 
     # 3. 解析串流，整個脈衝存一則（ADR-0323：拿掉舊的「--- … 自主行動」切段與「請繼續」）
-    current_turn_text = ""
     turn_count = 0
     # ADR-0319 PR 2：這個脈衝的工具步驟，存在這個脈衝寫入的助理節點
-    tool_steps = ToolStepCollector()
-
-    async for chunk in response.body_iterator:
-        if isinstance(chunk, bytes):
-            chunk = chunk.decode("utf-8")
-        tool_steps.feed_sse(chunk)
-
-        lines = chunk.split("\n\n")
-        for line in lines:
-            line = line.strip()
-            if not line or not line.startswith("data: "):
-                continue
-
-            data_str = line[6:]
-            if data_str == "[DONE]":
-                continue
-            try:
-                data = json.loads(data_str)
-                delta_content = ""
-
-                # 小提示（ADR-0322 PR 2b）由收集器存進節點，不接進回覆文字
-                if "choices" in data and len(data["choices"]) > 0:
-                    choice = data["choices"][0]
-                    delta = choice.get("delta", {})
-                    if "content" in delta:
-                        delta_content = delta["content"]
-                elif data.get("type") == "content_block_delta":
-                    delta_content = data.get("delta", {}).get("text", "")
-
-                if delta_content:
-                    current_turn_text += delta_content
-            except (ToukaException, SessionPersistenceError):
-                raise
-            except Exception:  # noqa: S112
-                continue
+    tool_steps = ToolStepCollector(records)
+    checkpoint = await pulse_checkpoint(final_session_id, trigger.get("id"), reply_id, identity)
+    current_turn_text = await _read_pulse(response.body_iterator, ctx, tool_steps, checkpoint)
 
     await turn_files.finish_into(tool_steps, stopped=stopped_since_start(ctx))
+    await close_records(tool_steps)
     # 存的是去掉前後空白的文字：工具的文字位置跟著往前移、收到結尾（chat-readability A2）
     kept_text = current_turn_text.strip()
     reply_fields = _failed_pulse_fields(ctx, tool_steps.node_fields(
@@ -604,13 +618,19 @@ async def _execute_single_pulse(
         # 只用了工具、一個字都沒寫的脈衝也寫一則，步驟才留得下來
         turn_count += 1
         tree_history = TreeMessageManager.append_node(
-            tree_history, "assistant", kept_text, name=agent_id
+            tree_history, "assistant", kept_text, name=agent_id, reply_id=reply_id
         )
         if reply_fields:
             TreeMessageManager.add_new_fields(
                 tree_history, tree_history["currentId"], reply_fields
             )
-        await save_pulse()
+        try:
+            await save_pulse()
+        except (ToukaException, SessionPersistenceError):
+            await checkpoint.keep(kept_text, reply_fields)  # 有人在脈衝跑的時候說了話：晚點接回
+            raise
+    else:
+        await checkpoint.discard()
 
     return turn_count
 
@@ -853,6 +873,7 @@ async def _process_heartbeat_loop(
             # 只排背景工作、不 await（被取消時也安全）。跑在獨立頻道時順便替它寫回報（ADR-0319）
             if pulses_done and not blocked and soul_service.is_toukasoul(identity):
                 home_handover.schedule(identity, channel=final_session_id)
+                recall_service.after_change(final_session_id)
 
 
 def _record_refusal(requested: AgentIdentity, reason: HeartbeatSkip) -> None:
@@ -988,21 +1009,13 @@ async def awaken_agent(
         else:
             if final_session_id.startswith("touka."):
                 raise ToukaException(ErrorCode.SESSION_SCOPE_MISMATCH)
-            snapshot = await session_service.read_execution_snapshot(final_session_id, identity)
-            if snapshot.session is None:
-                result = await session_service.conditional_save_session(
-                    final_session_id,
-                    snapshot.revision,
-                    SessionChanges(
-                        title=f"Pulse: {agent_id}",
-                        messages=TreeMessageManager.create_empty_tree(),
-                        agent_id=identity,
-                        project_id=PLACEHOLDER_PROJECT_ID,
-                    ),
-                    identity,
-                )
-                if not isinstance(result, SavedResult):
-                    raise ToukaException(ErrorCode.SESSION_SAVE_FAILED)
+            changes = SessionChanges(
+                title=f"Pulse: {agent_id}",
+                messages=TreeMessageManager.create_empty_tree(),
+                agent_id=identity,
+                project_id=PLACEHOLDER_PROJECT_ID,
+            )
+            await session_service.open_reused_session(final_session_id, changes, identity)
 
     # 4.5 舊家不能開新的一輪（家模式讀到家之後才被換走、頻道、指定對話都一樣）；新家這一輪
     #     就是開始用（ADR-0306）

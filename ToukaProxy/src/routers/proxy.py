@@ -1,19 +1,25 @@
 """Proxy router for handling model requests."""
 
+import asyncio
 import logging
 from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request  # noqa: TC002
 
-from src.adapters.schemas import AnthropicRequest, OpenAIChatRequest  # noqa: TC001
+from src.adapters.schemas import (
+    AnthropicMessage,
+    AnthropicRequest,
+    OpenAIChatRequest,
+    OpenAIMessage,
+)
 from src.core.exceptions import ErrorCode, ToukaException
 from src.handlers.adapters.base import THINKING_PROFILE_KEY, ThinkingProfile
 from src.middleware.layers.monitor import turn_session_id
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity  # noqa: TC001
-from src.models.session_persistence import FailedResult
-from src.routers.models import list_all_models
+from src.models.session_persistence import FailedResult, PersistedStreamAdmission
+from src.routers.models import Viewer, list_all_models
 from src.routers.ui_sessions import _can_access_project, _can_access_session
 from src.services.authorization_gateway import project_requester, require_authenticated
 from src.services.auto_reviewer import BreakerScope
@@ -24,19 +30,24 @@ from src.services.model_manager import model_manager
 from src.services.project_place import REQUESTED_PROJECT
 from src.services.proxy_service import process_proxy_request
 from src.services.running_commands import TURN_MARK_KEY
+from src.services.turn_records import start_web_records
 from src.utils.async_db import (
     PLACEHOLDER_PROJECT_ID,
+    SessionBinding,
     SessionPersistenceError,
     canonical_agent_id,
     session_service,
 )
 from src.utils.auth_mode import request_is_incognito
 from src.utils.away_permit import AWAY_PERMIT
+from src.utils.history_manager import TreeMessageManager
 from src.utils.local_bridge_gate import LOCAL_TALK_KEY, LocalTalk, Whose
 from src.utils.mcp_request_identity import is_group_model
 from src.utils.presence import TURN_BREAKER_SCOPE, TURN_PRESENCE, TurnPresence
 from src.utils.project_rules_db import read_project_owner
+from src.utils.session_scope import is_ui_turn_base
 from src.utils.time_utils import get_current_epoch
+from src.utils.web_history import web_history
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="", tags=["proxy"])
@@ -105,6 +116,24 @@ def _apply_chat_request_context(
     ctx["mcp_dispatcher"] = request.mcp_dispatcher
 
 
+async def usable_binding(identity: AgentIdentity, session_id: str) -> SessionBinding | None:
+    """這個人能用的對話綁誰、是誰的；不能用 → 403，不存在 → None，讀不到 → 不放行（ADR-0377）.
+
+    聊天與上傳共用。舊前綴的寫法是同一個靈魂：正規化再比。
+    """
+    try:
+        bound = await session_service.session_binding(session_id)
+    except SessionPersistenceError:
+        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    if bound is None:
+        return None
+    soul = canonical_agent_id(AgentIdentity(agent_id=bound.agent_id)) if bound.agent_id else None
+    if not _can_access_session(identity, soul, bound.owner_user_id):
+        logger.warning("Refused a conversation %s cannot use", identity.agent_id)
+        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
+    return bound
+
+
 async def _authorize_request_session(
     request: OpenAIChatRequest | AnthropicRequest, ctx: PipelineContext, identity: AgentIdentity
 ) -> None:
@@ -120,17 +149,9 @@ async def _authorize_request_session(
     ctx[LOCAL_TALK_KEY] = LocalTalk(session_id or "", Whose.UNSAVED)
     if session_id is None:
         return
-    try:
-        bound = await session_service.session_binding(session_id)
-    except SessionPersistenceError:
-        raise ToukaException(ErrorCode.SESSION_SAVE_FAILED) from None
+    bound = await usable_binding(identity, session_id)
     if bound is None:
         return
-    # 舊前綴的寫法是同一個靈魂：正規化再比
-    soul = canonical_agent_id(AgentIdentity(agent_id=bound.agent_id)) if bound.agent_id else None
-    if not _can_access_session(identity, soul, bound.owner_user_id):
-        logger.warning("Refused a turn in a conversation %s cannot use", identity.agent_id)
-        raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
     whose = Whose.OWN if bound.owner_user_id == ctx.get("human_principal_id") else Whose.OTHER
     ctx[LOCAL_TALK_KEY] = LocalTalk(session_id, whose if bound.owner_user_id else Whose.NOBODY)
 
@@ -185,6 +206,44 @@ async def _authorize_request_project(
     request.project_id = None
 
 
+def _persistence_conflict() -> HTTPException:
+    """版本或這一則對不上：固定的結果，不反射輸入."""
+    result = FailedResult(
+        status="failed", error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
+    )
+    return HTTPException(  # noqa: ERROR_SSOT_VIOLATION — 固定 typed precommit 衝突結果，不反射輸入
+        status_code=409, detail={"persistence": result.model_dump()}
+    )
+
+
+async def _fill_stored_history(
+    request: OpenAIChatRequest | AnthropicRequest,
+    session: dict[str, Any],
+    admission: PersistedStreamAdmission,
+) -> None:
+    """本文只有這一則：換成從 ``session``（剛核對過版本的存檔）組的整段歷史（ADR-0386）.
+
+    換完和網頁自己送整段歷史一字不差，後面每一層都不用知道是誰組的。
+    """
+    if not is_ui_turn_base(session, admission.user_parent_id, admission.assistant_node_id):
+        raise _persistence_conflict()
+    path = TreeMessageManager.get_linear_path(session["messages"])
+    history = await asyncio.to_thread(
+        web_history,
+        path,
+        request.messages[0].content,
+        tool_records=not is_group_model(request.model),
+        session_id=request.session_id,
+    )
+    if not isinstance(request, AnthropicRequest):
+        request.messages = [OpenAIMessage(**one) for one in history]
+        return
+    # 系統那幾則放另一欄，寫法同 fetchChatStream
+    system = [one["content"] for one in history if one["role"] == "system"]
+    request.system = system[0] if system else request.system
+    request.messages = [AnthropicMessage(**one) for one in history if one["role"] != "system"]
+
+
 async def _authorize_ui_persistence(
     request: OpenAIChatRequest | AnthropicRequest,
     ctx: PipelineContext,
@@ -209,14 +268,12 @@ async def _authorize_ui_persistence(
         ):
             raise ToukaException(ErrorCode.AUTH_PERMISSION_DENIED)
         if session is None or snapshot.revision != admission.revision:
-            result = FailedResult(
-                status="failed", error_code=ToukaException(ErrorCode.SESSION_SAVE_FAILED).error_id
-            )
-            raise HTTPException(  # noqa: ERROR_SSOT_VIOLATION — 固定 typed precommit 衝突結果，不反射輸入
-                status_code=409, detail={"persistence": result.model_dump()}
-            )
+            raise _persistence_conflict()
+        if admission.stored_history:  # 要在完整紀錄（附過的檔案看最後一則）之前
+            await _fill_stored_history(request, session, admission)
         # 記憶來源：這輪已保存的 user 節點（dispatcher 開始生成前會再驗它已保存）；無痕不記
         ctx["source_message_id"] = admission.user_parent_id
+        start_web_records(ctx, request, admission, session)  # 完整紀錄（ADR-0382）
         # 持久模式的檢查都過了：換靈魂後的第一輪，任務清單照這一輪的靈魂用這段對話（ADR-0343）
         ctx["ui_persistent_turn"] = True
         talk = ctx.get(LOCAL_TALK_KEY)
@@ -276,9 +333,9 @@ async def proxy_chat_completions(
 
 
 @router.get("/models")
-async def proxy_models_list(_fast_request: Request) -> Any:
+async def proxy_models_list(viewer: Viewer) -> Any:
     """OpenAI compatibility endpoint for listing models.
 
     Mounted at /v1/models.
     """
-    return await list_all_models()
+    return await list_all_models(viewer)

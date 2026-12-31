@@ -16,3 +16,8 @@ def legacy_spellings(agent_id: str) -> tuple[str, str]:
     if agent_id in _NO_PREFIX_IDS:
         return agent_id, agent_id
     return agent_id, f"{LEGACY_SOUL_PREFIX}{agent_id}"
+
+
+def is_same_agent(one: str, other: str) -> bool:
+    """兩個編號是不是同一個代理人；任一邊可以是帶前綴的舊寫法."""
+    return not set(legacy_spellings(one)).isdisjoint(legacy_spellings(other))

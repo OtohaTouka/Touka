@@ -57,6 +57,23 @@ export function formatToTaipeiDate(date: Date | number | string): string {
   });
 }
 
+/** 台北固定 UTC+8，沒有日光節約。 */
+const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * Epoch (ms) 轉成 datetime-local 欄位的台北時間；沒有值或無效回空字串。
+ * 秒與毫秒不是 0 就寫出來，再用 taipeiInputToEpoch 換回去才會一毫秒都不差。
+ */
+export function epochToTaipeiInput(epochMs: number | null | undefined): string {
+  const shifted = new Date((epochMs ?? NaN) + TAIPEI_OFFSET_MS);
+  return isNaN(shifted.getTime()) ? '' : shifted.toISOString().slice(0, 23).replace(/(:00)?\.000$/, '');
+}
+
+/** datetime-local 欄位的值當成台北時間，轉成 Epoch (ms)；沒填回 null。 */
+export function taipeiInputToEpoch(value: string): number | null {
+  return value ? new Date(`${value}+08:00`).getTime() : null;
+}
+
 /**
  * 獲取系統當前時間
  * 這是全前端唯一允許呼叫 new Date() 獲取「現在」的地方

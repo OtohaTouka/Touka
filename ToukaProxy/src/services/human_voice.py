@@ -35,7 +35,8 @@ async def human_refused(session_id: str | None, stream_id: str | None) -> None:
 
 def said_this_turn(session_id: str | None, stream_id: str | None) -> tuple[list[str], bool]:
     """這一輪插的話（最後幾則），和有沒有說過列不全的（拒絕、回答提問、過期、太長）；不在了當成有."""
-    said = interjection_queue.list_items(session_id or "", stream_id or "")[-INTENT_MAX_MESSAGES:]
+    items = interjection_queue.list_items(session_id or "", stream_id or "")
+    said = [one for one in items if one.status != "undelivered"][-INTENT_MAX_MESSAGES:]
     spoken = stream_buffer_service.human_inputs(session_id, stream_id)
     whole = [one for one in said if said_whole({"role": "user", "content": one.text})]
     return [one.text for one in said], spoken is None or spoken > len(whole)

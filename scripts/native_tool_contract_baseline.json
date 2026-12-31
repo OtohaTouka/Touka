@@ -837,7 +837,8 @@
         "self",
         "identity",
         "manager",
-        "resource_proxy"
+        "resource_proxy",
+        "beside"
       ],
       "receivers": [
         "kwargs"
@@ -3284,18 +3285,115 @@
           "role",
           "page_size",
           "offset",
-          "source"
+          "source",
+          "message_ref",
+          "part",
+          "around",
+          "beside"
         ],
         "kwargs": "kwargs",
         "reads": [],
-        "dynamic": [
-          "Name(id='parameters', ctx=Load())"
-        ]
+        "dynamic": []
+      },
+      "_format_part": {
+        "parameters": [
+          "row",
+          "found",
+          "source",
+          "part"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_scope": {
+        "parameters": [
+          "source"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
       },
       "_format_row": {
         "parameters": [
           "number",
           "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_row_heading": {
+        "parameters": [
+          "row"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_pages": {
+        "parameters": [
+          "identity",
+          "manager",
+          "source",
+          "ref",
+          "parameters",
+          "attached"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": [
+          "Name(id='parameters', ctx=Load())"
+        ]
+      },
+      "_format_around": {
+        "parameters": [
+          "row",
+          "near"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_laid_out": {
+        "parameters": [
+          "row",
+          "found"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_closest": {
+        "parameters": [
+          "pages",
+          "words"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_format_beside": {
+        "parameters": [
+          "hits",
+          "until",
+          "query"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_named": {
+        "parameters": [
+          "one"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_taken_apart": {
+        "parameters": [
+          "query"
         ],
         "kwargs": null,
         "reads": [],
@@ -4040,6 +4138,10 @@
             "include_sources"
           ],
           [
+            "clean_kwargs",
+            "operation"
+          ],
+          [
             "kwargs",
             "_ctx"
           ],
@@ -4334,7 +4436,8 @@
         "parameters": [
           "platform",
           "channel_id",
-          "content"
+          "content",
+          "identity"
         ],
         "kwargs": "_kwargs",
         "reads": [],

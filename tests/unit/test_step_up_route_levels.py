@@ -16,7 +16,11 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 from src.main import app
 from src.routers.auth import get_current_user, get_current_user_session
 from src.services.authorization_gateway import require_fresh_verification, step_up_gate
-from src.services.identity_router import get_optional_identity, get_verified_identity
+from src.services.identity_router import (
+    get_optional_identity,
+    get_presented_identity,
+    get_verified_identity,
+)
 from src.utils.step_up_routes import (
     MUTATING_METHODS,
     ROUTE_LEVELS,
@@ -142,6 +146,18 @@ def test_public_routes_do_not_take_a_human_login():
     assert offenders == []
 
 
+def test_only_the_model_list_reads_a_card_that_may_be_missing():
+    """這個依賴沒帶卡也放行：用在別的端點就等於公開，要先在公開清單登記（ADR-0034 修訂）."""
+    users = {
+        (route.path.removeprefix("/v1"), ROUTE_LEVELS.get(route_key(route.endpoint)))
+        for route in _api_routes()
+        if get_presented_identity in _calls(route.dependant)
+    }
+    # ``models.py`` 自己的清單端點和 ``proxy.py`` 的同路徑，不在等級表裡
+    assert {path for path, _ in users} == {"/models", "/models/search", "/models/{model_id}"}
+    assert {level for _, level in users} == {StepUpLevel.PUBLIC, None}
+
+
 def test_every_api_route_runs_the_gate_first():
     for route in _api_routes():
         assert route.dependant.dependencies, route.path
@@ -173,6 +189,8 @@ def _key_for(method: str, path: str) -> str:
         ("GET", "/ui/sessions/{session_id}/waiting", StepUpLevel.VIEW),  # ADR-0374
         # 刪對話也會刪掉這份清單：兩條路要一樣新
         ("DELETE", "/ui/sessions/{session_id}/waiting", StepUpLevel.ACTION),
+        ("GET", "/ui/sessions/{session_id}/earlier-messages", StepUpLevel.VIEW),  # ADR-0302 修訂
+        ("GET", "/ui/sessions/{session_id}/photos/{message_ref}", StepUpLevel.VIEW),  # ADR-0277
         ("GET", "/ui/sessions/{session_id}/away-permit", StepUpLevel.VIEW),
         ("POST", "/ui/sessions/{session_id}/away-permit", StepUpLevel.FRESH),
         ("DELETE", "/ui/sessions/{session_id}/away-permit", StepUpLevel.NONE),

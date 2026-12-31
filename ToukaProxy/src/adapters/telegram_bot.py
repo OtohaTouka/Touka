@@ -1,10 +1,10 @@
 """Telegram 適配器模組."""
+import asyncio
 import contextlib
 import logging
-from typing import Any
 
 from telegram import Update
-from telegram.error import InvalidToken
+from telegram.error import InvalidToken, RetryAfter, TelegramError
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
@@ -20,9 +20,14 @@ from src.utils.sns_sender import telegram_sender_fields
 
 logger = logging.getLogger(__name__)
 
+# 送得太快時 Telegram 會說要等幾秒；不超過這麼久就等一次再送
+FLOOD_WAIT_MAX_SECONDS = 30
+
 
 class TelegramAdapter(BaseSNSAdapter):
     """Telegram 平台的 SNS 適配器 (SOLID - SRP)."""
+
+    max_chars = 4_096
 
     def __init__(
         self,
@@ -42,8 +47,10 @@ class TelegramAdapter(BaseSNSAdapter):
         super().__init__(token, agent_id)
         self.is_multi_agent = is_multi_agent
         self.session_mode = session_mode
+        self._starting: asyncio.Task[None] | None = None
 
-        self.application = ApplicationBuilder().token(self.token).build()
+        # 套件預設回完一則才交下一則，一個人連發時別人要等他全部回完；先後交給閘道排
+        self.application = ApplicationBuilder().token(self.token).concurrent_updates(True).build()
 
         async def start_command(update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
             """處理 /start 指令."""
@@ -55,6 +62,12 @@ class TelegramAdapter(BaseSNSAdapter):
         async def respond_to_message(update: Update, _context: ContextTypes.DEFAULT_TYPE) -> None:
             """處理一般文字訊息."""
             if not update.message or not update.message.text:
+                return
+            # 頻道貼文自動轉進討論群的不回（可能是靈魂自己發的）；別的機器人不回；
+            # 匿名管理員與用頻道發言的也標成機器人，但會帶 sender_chat，照樣回
+            author, message = update.effective_user, update.message
+            other_bot = author and author.is_bot and not message.sender_chat
+            if other_bot or message.is_automatic_forward:
                 return
 
             content = update.message.text
@@ -91,50 +104,65 @@ class TelegramAdapter(BaseSNSAdapter):
             MessageHandler(filters.TEXT & (~filters.COMMAND), respond_to_message)
         )
 
+    async def _connect(self) -> bool:
+        """連上 Telegram；網路不通回 ``True``（再試），金鑰無效照樣往外丟."""
+        try:
+            if not self.retired:
+                await self.application.initialize()
+        except InvalidToken:
+            raise
+        except TelegramError as exc:
+            why = str(exc).replace(self.token, "***")  # 套件的錯誤原文可能帶整把金鑰
+            logger.warning("Telegram bot for %s is not connected (%s)", self.agent_id, why)
+            return True
+        return False
+
     async def start(self) -> None:
         """啟動 Telegram 機器人輪詢；已停用的不啟動，啟動途中被停用的自己停下（ADR-0326）."""
         if self.retired:
             return
+        self._starting = asyncio.current_task()
         try:
-            await self.application.initialize()
-            await self.application.start()
-            await self.application.updater.start_polling(drop_pending_updates=True)
-            logger.info("Telegram Bot is ready. (Gateway Mode)")
+            await self._keep_trying(self._connect)
+            if not self.retired:
+                await self.application.start()
+                await self.application.updater.start_polling(drop_pending_updates=True)
+                logger.info("Telegram Bot is ready. (Gateway Mode)")
         except InvalidToken:  # 例外文字裡有整把金鑰，不能記下來
             logger.warning("Telegram rejected the token of the bot for %s; check it", self.agent_id)
         except Exception:
             logger.exception("Failed to start Telegram bot polling")
+        finally:
+            self._starting = None
         # 啟動途中被停用時，停用那次的 stop() 還停不到（還沒在跑），這裡補停
         if self.retired:
             await self.stop()
 
     async def stop(self) -> None:
-        """停止 Telegram 機器人服務."""
+        """停止 Telegram 機器人服務；還在連線或等著再試的，先取消那一段."""
+        starting = self._starting
+        if starting and starting is not asyncio.current_task():
+            starting.cancel()
+            await asyncio.wait({starting})
         try:
             if self.application.updater and self.application.updater.running:
                 await self.application.updater.stop()
-            await self.application.stop()
+            if self.application.running:
+                await self.application.stop()
             await self.application.shutdown()
         except Exception:
             logger.exception("Error while stopping Telegram bot")
 
-    async def send_message(self, channel_id: str, response: Any) -> bool:
-        """實體發送訊息至 Telegram.
-
-        Args:
-            channel_id: Telegram 對話 ID。
-            response: 標準化的輸出訊息物件。
-
-        Returns:
-            bool: 是否發送成功。
-        """
+    async def _send_text(self, channel_id: str, text: str) -> None:
+        """送一則到 Telegram；平台要求等一下時照等一次（分段後比較容易遇到）."""
+        bot = self.application.bot
         try:
-            await self.application.bot.send_message(chat_id=channel_id, text=response.text)
-        except Exception:
-            logger.exception(f"Telegram send failed to chat {channel_id}")
-            return False
-        else:
-            return True
+            await bot.send_message(chat_id=channel_id, text=text)
+        except RetryAfter as exc:
+            if exc.retry_after > FLOOD_WAIT_MAX_SECONDS:
+                raise
+            await asyncio.sleep(exc.retry_after)
+            await bot.send_message(chat_id=channel_id, text=text)
 
     async def show_typing(self, channel_id: str) -> None:
         """在 Telegram 對話中顯示正在輸入狀態."""

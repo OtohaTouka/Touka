@@ -36,7 +36,7 @@ from src.services.project_workspaces import names_of
 from src.services.resource_manager import resource_manager
 from src.services.tool_errors import is_tool_error
 from src.tools.builtin.memory import memory_tools
-from src.utils.async_db import session_service
+from src.utils.async_db import SessionPersistenceError, session_service
 from src.utils.avatar_sources_db import list_person_sources
 from src.utils.continuity_events_db import list_agent_events
 from src.utils.soul_prelude_db import list_agent_segments
@@ -66,6 +66,8 @@ EXPORT_EXCLUDED: tuple[str, ...] = (
     "dispatch_results (sub-agent result cache in system temp, kept up to 7 days; ADR-0324)",
     "subagent_outputs (full sub-agent output in system temp, kept up to 7 days; ADR-0359)",
     "subagent_runs (sub-agent step records in system temp, unreadable after 7 days; ADR-0359)",
+    "turn_records (full tool results, thinking, sub-agent reports and @files per reply; ADR-0382)",
+    "legacy_conversations (old messages trimmed, split off or imported into the archive; ADR-0264)",
 )
 
 # 個人硬碟檔案大小上限（複審：加密時逐條目讀入記憶體 → 上限 bound 峰值，防 OOM DoS）。
@@ -147,6 +149,19 @@ async def _fetch_agent_home_records(identity: AgentIdentity) -> dict[str, Any] |
         return None
     records.pop("avatar_sources", None)
     return records
+
+
+async def _fetch_conversations(user: User) -> list[dict[str, Any]] | None:
+    """這位人類的對話（自有靈魂的，加上他擁有的裸模型對話）；資料庫讀不到回 None。"""
+    try:
+        sessions = await session_service.get_all_sessions()
+    except SessionPersistenceError:
+        return None
+    owned = set(user.owned_agents)
+    return [
+        s for s in sessions
+        if s.get("agent_id") in owned or s.get("owner_user_id") == user.id
+    ]
 
 
 async def _fetch_avatar_sources(user_id: str) -> list[dict[str, Any]] | None:
@@ -289,10 +304,21 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - agents/<id>/mission_boards.json  該 agent 的任務清單（每段對話一張，有清單才有）\n"
         "  - agents/<id>/files/...    該 agent 的個人硬碟檔案\n"
         "  - avatar.*            你的頭像（若有）\n"
-        "  - manifest.json       本次匯出的清單與統計\n\n"
+        "  - manifest.json       本次匯出的清單與統計\n"
+        "少了哪一個檔，原因寫在 manifest.json 的 skipped；是一時讀不到的話，請再匯出一次。\n\n"
         "未包含 Not included: 帳號密碼/權杖（機密）、向量嵌入（衍生資料）、全域系統設定。\n"
         "Agent 的人格設定（soul/system-prompt）屬系統配置，不在個資匯出範圍。\n"
     )
+
+
+def _add_json(
+    text_entries: dict[str, str], state: dict[str, Any], name: str, rows: list[Any] | None
+) -> None:
+    """放進 ``<name>.json``；讀不到（None）就不放，記下原因：空的檔看起來會像 Touka 沒有存。"""
+    if rows is None:
+        state["skipped"].append({"reason": f"{name}_unavailable"})
+    else:
+        text_entries[f"{name}.json"] = json.dumps(rows, ensure_ascii=False, indent=2, default=str)
 
 
 async def _collect(
@@ -302,7 +328,6 @@ async def _collect(
 ) -> _Export:
     """收集匯出內容（個人硬碟只記下要走訪哪些）。純讀取，不修改任何資料。"""
     owned = list(user.owned_agents)
-    owned_set = set(owned)
     text_entries: dict[str, str] = {}
     file_entries: list[tuple[str, Path]] = []
     drives: list[tuple[str, ZonePath]] = []
@@ -325,14 +350,8 @@ async def _collect(
     #    ADR-0132 加的 session 人類歸屬）。owner_user_id 為 server-assigned INSERT-only
     #    （ui_sessions 不可由 client 設定），且嚴格比對本人 id，故 additive 不擴大越權面、
     #    杜絕他人對話外洩。與下方 projects 匯出（owner_user_id==user.id）同構。
-    sessions = await session_service.get_all_sessions()
-    mine = [
-        s for s in sessions
-        if s.get("agent_id") in owned_set or s.get("owner_user_id") == user.id
-    ]
-    text_entries["conversations.json"] = json.dumps(
-        mine, ensure_ascii=False, indent=2, default=str
-    )
+    mine = await _fetch_conversations(user)
+    _add_json(text_entries, state, "conversations", mine)
 
     # 4) 專案（僅本人擁有）
     projects = await session_service.get_all_projects()
@@ -351,21 +370,11 @@ async def _collect(
 
     # 4b) 形象來源（ADR-0351）：這位人類設過的全部列
     avatar_sources = await _fetch_avatar_sources(user.id)
-    if avatar_sources is None:
-        state["skipped"].append({"reason": "avatar_sources_unavailable"})
-    else:
-        text_entries["avatar_sources.json"] = json.dumps(
-            avatar_sources, ensure_ascii=False, indent=2, default=str
-        )
+    _add_json(text_entries, state, "avatar_sources", avatar_sources)
 
     # 4c) 授權清單（ADR-0357）：原話是這位人類說的
     review_grants = await _fetch_review_grants(user.id)
-    if review_grants is None:
-        state["skipped"].append({"reason": "review_grants_unavailable"})
-    else:
-        text_entries["review_grants.json"] = json.dumps(
-            review_grants, ensure_ascii=False, indent=2, default=str
-        )
+    _add_json(text_entries, state, "review_grants", review_grants)
 
     # 5) 每個自有 agent：事實記憶 + 個人硬碟檔案
     facts_count = events_count = prelude_count = home_count = 0
@@ -429,7 +438,7 @@ async def _collect(
         "email": user.email,
         "owned_agents": owned,
         "counts": {
-            "conversations": len(mine),
+            "conversations": len(mine or []),
             "projects": len(my_projects),
             "agents": len(owned),
             "facts": facts_count,

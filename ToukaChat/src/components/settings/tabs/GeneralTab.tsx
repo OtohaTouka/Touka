@@ -17,6 +17,7 @@ import { avatarSrc } from "@/lib/connections";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserSettings } from "@/hooks/settings/useUserSettings";
 import { ChangePassword } from "@/components/settings/tabs/ChangePassword";
+import { ClosedTalksCard } from "@/components/settings/tabs/ClosedTalksCard";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useDirtyGuard } from "@/components/settings/SettingsDirtyContext";
 import { McpOwnerDelegationPanel } from "@/components/settings/tabs/mcp/McpOwnerDelegationPanel";
@@ -106,17 +107,16 @@ export function GeneralTab() {
     }
 
     // C5：個資表單未存草稿守衛（草稿與目前 user 不同即視為 dirty）。
-    const profileDirty = !!user && (
-        (profileData.display_name ?? "") !== (user.display_name ?? "") ||
-        (profileData.avatar_url ?? "") !== (user.avatar_url ?? "") ||
-        (profileData.bio ?? "") !== (user.bio ?? "")
-    );
+    // 存檔只送這些改過的欄位：以前存進去的超長頭像網址，不會讓改名字也存不了。
+    const changedProfile: Partial<User> = Object.fromEntries(Object.entries(profileData).filter(
+        ([key, value]) => (value ?? "") !== (user?.[key as keyof User] ?? "")));
+    const profileDirty = !!user && Object.keys(changedProfile).length > 0;
     useDirtyGuard("general-profile", profileDirty);
 
     const handleUpdateProfile = async () => {
         if (!user) return;
         // 自助更新自己的個資（身分由後端 JWT 決定，不傳 user.id）——一般使用者亦可，不再 403。
-        const success = await updateOwnProfile(profileData);
+        const success = await updateOwnProfile(changedProfile);
         if (success) await refreshUser();
     };
 
@@ -474,6 +474,8 @@ export function GeneralTab() {
                     </div>
                 </div>
             </section>
+
+            <ClosedTalksCard />
 
             {/* --- About Section（HAX G18：版本顯示，SSOT＝package.json）--- */}
             <section className="space-y-3 pt-4">

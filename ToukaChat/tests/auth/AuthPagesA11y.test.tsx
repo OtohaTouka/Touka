@@ -10,6 +10,7 @@ import LoginPage from '../../src/app/login/page';
 import RegisterPage from '../../src/app/register/page';
 import * as AuthContextModule from '../../src/contexts/AuthContext';
 
+vi.mock('@/lib/SystemStatusContext', () => ({ useSystemStatus: () => ({ status: {}, checkStatus: vi.fn() }) }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));

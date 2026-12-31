@@ -22,10 +22,12 @@ from src.protocols.mcp.oauth.models import (
     OAuthCredentialWireBinding,
     OAuthTransactionRecord,
 )
-from src.protocols.mcp.oauth.outbound import validate_oauth_endpoint
+from src.protocols.mcp.oauth.outbound import OAuthUpstreamError, validate_oauth_endpoint
 from src.protocols.mcp.oauth.profile import (
     OAuthProfile,
+    OAuthProfileConflictError,
     OAuthProfileRepository,
+    next_generation,
     oauth_profile_fingerprint,
 )
 from src.protocols.mcp.oauth.protocol import OAuthCallbackPayload, OAuthCallbackPolicy
@@ -336,13 +338,16 @@ class McpOAuthRuntimeService:
                 auth_profile_id=profile.profile_id,
             )
             async def disconnect_grant() -> Any:
-                return await self._connector.disconnect(
-                    slot=slot,
-                    private_network_policy=lambda url: profile.allowed_private_cidrs(
-                        server_name,
-                        url,
-                    ),
-                )
+                try:
+                    return await self._connector.disconnect(
+                        slot=slot,
+                        private_network_policy=lambda url: profile.allowed_private_cidrs(
+                            server_name,
+                            url,
+                        ),
+                    )
+                except TimeoutError as exc:  # the other side never answered: say so, like an error
+                    raise OAuthUpstreamError() from exc
 
             if self._delegation_disconnect_fence is None:
                 result = await disconnect_grant()
@@ -779,6 +784,10 @@ class McpOAuthRuntimeService:
 
     async def put_profile(self, profile: OAuthProfile) -> OAuthProfile:
         async with self._profiles.profile_guard(profile.profile_id):
+            # Checked before anything is frozen: a wrong number must change nothing.
+            existing = await self._profiles.get(profile.profile_id)
+            if profile.generation != next_generation(existing and existing.generation):
+                raise OAuthProfileConflictError()
             epoch = await self._store.begin_profile_mutation(
                 profile.profile_id,
                 now=self._epoch_clock(),
@@ -795,6 +804,8 @@ class McpOAuthRuntimeService:
 
     async def delete_profile(self, profile_id: str) -> None:
         async with self._profiles.profile_guard(profile_id):
+            if await self._profiles.get(profile_id) is None:
+                raise OAuthProfileConflictError()
             epoch = await self._store.begin_profile_mutation(
                 profile_id,
                 now=self._epoch_clock(),

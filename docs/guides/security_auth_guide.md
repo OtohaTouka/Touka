@@ -186,6 +186,7 @@ ABAC／HITL 即時決策。`auth_level` 不儲存在 `permissions.json`：
 ### 6.3 公開端點白名單
 以下端點合法豁免（`endpoint_auth_allowlist.py`）：
 - `GET /`、`GET /health`（health check）
+- `GET /models`、`/models/search`、`/models/{model_id}`（OpenAI 相容性）：沒帶登入卡只看得到官方供應商的一般模型；靈魂、群聊與自訂模型的名字要登入，壞卡回 401（ADR-0034 2026-12-26 修訂）
 - 等約 20 個公開服務探測端點
 
 ---

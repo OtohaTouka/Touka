@@ -73,6 +73,7 @@ _SHELL_CASES: dict[str, list[str]] = {
         f"cp evil.json {_APP}/config/permissions.json",
         "sed -i s/Manual/FullYOLO/ identity_map.json",
         "Set-Content autonomy.json '{}'",
+        "cd /app && echo 1 > config/registration.json",  # ADR-0381
         "cp evil.py ToukaProxy/config/hooks/guard.py",  # ADR-0292
         "cp evil.json hooks.json.example",
     ],

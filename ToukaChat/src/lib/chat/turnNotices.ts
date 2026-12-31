@@ -1,7 +1,7 @@
 /**
  * ADR-0322 PR 2b：畫面上的小提示。工具計時、攔截、工具輪額度、中斷、拒答與各種警告這類系統說明，
  * 由後端以 turn_notice 事件送來（以前混在回覆文字裡）；存在助理節點的 notices（只存種類與參數），
- * 照種類用 i18n 顯示，不送給模型。
+ * 照種類用 i18n 顯示，不送給模型（只有 recalled 帶的那一行會，見 recalledNote.ts）。
  *
  * 常數與後端 ToukaProxy/src/utils/turn_notices.py 同名常數一字不差（pytest 讀這個檔比對，
  * 只在這裡用的常數不匯出）；
@@ -40,7 +40,9 @@ const TURN_NOTICE_KINDS = [
   'context_compaction_stuck',
   'output_truncated',
   'auto_continued',
-  'reviewer_stopped'
+  'reviewer_stopped',
+  'record_not_kept',
+  'recalled'
 ] as const;
 
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */
@@ -139,23 +141,25 @@ function isKind(value: unknown): value is TurnNoticeKind {
 }
 
 /**
- * 分成五份，各自照原本的順序：
+ * 分成六份，各自照原本的順序：
  * - byStep：單一工具的灰字，同一個工具編號已經有工具列的，交給那一列顯示（不在下面重複列）；
  * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
  * - grants：審查員記下或取消的授權；
  * - dividers：較早的內容已整理（分隔線）；
+ * - recalled：這一輪想起了以前的話（ADR-0385），灰字；
  * - warnings：整回合的警告。
  */
 export function splitNotices(
   notices: readonly TurnNotice[],
   stepIds: ReadonlySet<string>,
 ): {
-  toolNotes: TurnNotice[]; grants: TurnNotice[]; dividers: TurnNotice[]; warnings: TurnNotice[];
+  toolNotes: TurnNotice[]; grants: TurnNotice[]; dividers: TurnNotice[]; recalled: TurnNotice[]; warnings: TurnNotice[];
   byStep: Map<string, TurnNotice[]>;
 } {
   const toolNotes: TurnNotice[] = [];
   const grants: TurnNotice[] = [];
   const dividers: TurnNotice[] = [];
+  const recalled: TurnNotice[] = [];
   const warnings: TurnNotice[] = [];
   const byStep = new Map<string, TurnNotice[]>();
   for (const notice of notices) {
@@ -165,6 +169,10 @@ export function splitNotices(
     }
     if (DIVIDER_NOTICE_KINDS.includes(notice.kind)) {
       dividers.push(notice);
+      continue;
+    }
+    if (notice.kind === 'recalled') {
+      recalled.push(notice);
       continue;
     }
     if (!(PER_TOOL_NOTICE_KINDS as readonly string[]).includes(notice.kind)) {
@@ -178,7 +186,7 @@ export function splitNotices(
     }
     toolNotes.push(notice);
   }
-  return { toolNotes, grants, dividers, warnings, byStep };
+  return { toolNotes, grants, dividers, recalled, warnings, byStep };
 }
 
 /** 串流事件 → 存進節點的小提示；種類不認得或參數不是物件就不存。 */

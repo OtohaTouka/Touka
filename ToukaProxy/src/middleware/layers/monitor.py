@@ -13,7 +13,7 @@ from src.services.hooks.stopping import stop_baseline
 from src.services.rhythm_service import rhythm_service
 from src.services.web_access import WEB_ACCESS_KEY, typed_urls, web_access_for
 from src.utils.time_utils import get_current_epoch
-from src.utils.user_intent import chat_intent
+from src.utils.user_intent import chat_intent, said_just_now
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +108,7 @@ class MonitorLayer(ProxyLayer):
             messages = messages or getattr(request, "messages", None)
             # 審查員的新標準不看這一份，看開始這一輪時存下的對話（ADR-0357，``SentState.intent``）
             ctx["user_intent"] = chat_intent(messages)
+            ctx["said_just_now"] = said_just_now(messages)
 
         if session_id and not target_agent_id:
             try:

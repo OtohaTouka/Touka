@@ -375,12 +375,13 @@ class ResourceManager:
         oldest_first: bool,
         limit: int,
         offset: int,
+        ref: str | None = None,
     ) -> ConversationPage:
         """只委派可信 reader；未裝配時不得當空資料。"""
         if self._ui_conversation_reader is None:
             raise ConversationSearchError("internal_error")
         return await self._ui_conversation_reader.query_ui_conversations(
-            identity, query, role, date_start, date_end, oldest_first, limit, offset
+            identity, query, role, date_start, date_end, oldest_first, limit, offset, ref
         )
 
     async def _get_workspace_root(self) -> Path:
@@ -981,11 +982,14 @@ class ResourceManager:
 
     # retry=True 的前提同 write_file_binary：權限錯誤只在建資料夾或開檔時、截斷之前
     @permission_repair(retry=True)
-    def zone_write_binary(self, zp: ZonePath, content: bytes) -> None:
-        """就地寫入二進位（需要時建上層資料夾）；連結就拒絕，不截斷任何別的檔案."""
+    def zone_write_binary(self, zp: ZonePath, content: bytes, *, new_only: bool = False) -> None:
+        """就地寫入二進位（需要時建上層資料夾）；連結就拒絕，不截斷任何別的檔案.
+
+        ``new_only``：已經有同名的檔就丟 ``FileExistsError``，不蓋掉。
+        """
         target = self._zone_target(zp, "zone_write_binary", create=True)
         with zone_errors(zp.display()):
-            write_bytes_no_follow(target, content)
+            write_bytes_no_follow(target, content, new_only=new_only)
 
     @permission_repair(retry=False)
     def zone_append_text(
@@ -1225,6 +1229,16 @@ class ResourceManager:
             raise ZoneRootsUnavailableError
         with zone_errors(f"zone://{anchor.value}/{old_name}"):
             rename_entry_no_follow(base, old_name, new_name)
+
+    @permission_repair(retry=True)
+    def legacy_archive_files(self) -> list[Path]:
+        """每個靈魂的舊對話庫（ADR-0382）；列不完整、連結的另一頭不在都丟例外，不當成沒有."""
+        legacy = Path(get_app_data_dir()).resolve() / "legacy"
+        if kind_no_follow(legacy) == "missing":  # 還沒有人有舊對話
+            return []
+        names = self.list_child_names(legacy.resolve(strict=True))
+        files = [(legacy / name).resolve(strict=True) / "legacy_history.db" for name in names]
+        return [file for file in files if kind_no_follow(file) != "missing"]
 
     @permission_repair(retry=False)
     def retire_legacy_dir(self, identity: AgentIdentity) -> bool:

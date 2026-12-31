@@ -56,12 +56,20 @@ _ACCOUNT_HELPER_VERSION: Final = (0, 8, 3)
 _RUNNING_HELPER_VERSION: Final = (0, 17, 0)
 # 會回報租約與程式的第一版（ADR-0353 PR 7a）
 _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
+# 看得懂一整份工作區設定的第一版（ADR-0384）
+_WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
+# 檔案工具看得到可以跑程式的資料夾，只能看（ADR-0353 決定 6 的修訂）
+_LOOKING_HELPER_VERSION: Final = (0, 19, 0)
+# 每個資料夾能不能上網各自分開的第一版（ADR-0383）
+_NETWORK_HELPER_VERSION: Final = (0, 19, 0)
 _HELPER_VERSION: Final = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})")
 # poll 回覆原文的章放在這個標頭（小幫手 protocol.py 也是這一份，parity 測試核對）
 SIGNATURE_HEADER: Final = "X-Touka-Local-Signature"
-_NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f]+$"
+# 和小幫手的 _path_ok 一樣：它不收的，這裡先擋，不然畫面會說成章不對
+_NO_CONTROL_CHARS: Final = r"^[^\x00-\x1f\x7f-\x9f]+$"
 
-# request_open、revoke 只從設定頁送（ADR-0320、ADR-0330），模型的工具合約沒有這兩個動作。
+# request_open、request_workspace、revoke 只從設定頁送（ADR-0320、ADR-0384、ADR-0330），
+# 模型的工具合約沒有這三個動作。
 # run 開頭的是跑程式（ADR-0353 PR 6a），只送給 ``helper_runs_commands`` 的小幫手
 LocalAction = Literal[
     "list",
@@ -72,13 +80,14 @@ LocalAction = Literal[
     "preview",
     "request_open",
     "revoke",
+    "request_workspace",
     "run",
     "run_output",
     "run_stop",
     "run_presence",
 ]
-# 設定頁縮小名單只有這兩種改法（ADR-0330 2b）：拿掉、改成只能讀；沒有讓名單變大的
-RevokeChange = Literal["remove", "read_only"]
+# 設定頁縮小名單只有這三種改法（ADR-0330 2b、ADR-0383）：拿掉、改成只能讀、關掉上網；沒有放寬的
+RevokeChange = Literal["remove", "read_only", "no_network"]
 # 照模式的決定只有這三種；在小幫手視窗按的由小幫手自己記（ADR-0317）
 DecidedByMode = Literal["user_card", "auto_review", "yolo"]
 # 跑程式（ADR-0353）：沒有網頁的卡片；``helper_prompt`` 是要人在小幫手的視窗按
@@ -100,6 +109,22 @@ def helper_runs_commands(version: str | None) -> bool:
 def helper_reports_runs(version: str | None) -> bool:
     """這一版小幫手會不會回報租約與程式；離線、看不懂的版本都當成不會。"""
     return version is not None and _at_least(version, _REPORTING_HELPER_VERSION)
+
+
+def helper_sets_workspaces(version: str | None) -> bool:
+    """這一版小幫手看不看得懂一整份工作區設定；離線、看不懂的版本都當成不行。"""
+    return version is not None and _at_least(version, _WORKSPACE_HELPER_VERSION)
+
+
+def helper_shows_program_folders(version: str | None) -> bool:
+    """這一版小幫手的檔案工具看不看得到可以跑程式的資料夾；離線、看不懂的版本都當成看不到。"""
+    return version is not None and _at_least(version, _LOOKING_HELPER_VERSION)
+
+
+def helper_is_always_online(version: str | None) -> bool:
+    """這一版還沒有「能不能上網」的設定，裡面的程式一律可以；離線、看不懂的版本不算."""
+    known = version is not None and _HELPER_VERSION.fullmatch(version) is not None
+    return known and not _at_least(version, _NETWORK_HELPER_VERSION)
 
 
 def _at_least(version: str, wanted: tuple[int, ...]) -> bool:
@@ -305,6 +330,12 @@ def _displayable(value: str) -> str:
     return value
 
 
+def shown_safely(value: str, limit: int) -> str:
+    """去掉 ``_displayable`` 不收的字元、截到上限；小幫手的視窗也收得下。"""
+    kept = _UNSAFE_TEXT.sub("", value)
+    return "".join(c for c in kept if not 0xD800 <= ord(c) <= 0xDFFF)[:limit]
+
+
 class LocalFolderEntry(_Strict):
     """一個開放的資料夾（ADR-0330）。完整路徑只給配對的人看，不給模型、不寫日誌。"""
 
@@ -312,7 +343,7 @@ class LocalFolderEntry(_Strict):
     path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
     writable: bool
     usable: bool
-    # 可以跑程式的資料夾（本機執行）一定可寫；Touka 只能把它改成不可執行，不能打開
+    # 可以跑程式的資料夾（本機執行）一定可寫；要打開只能送一整份設定，由人在小幫手按同意（ADR-0384）
     executable: bool = False
 
     @field_validator("name", "path")
@@ -342,12 +373,48 @@ class LocalFolderReport(_Strict):
     omitted: int = Field(ge=0)
 
 
+class LocalNetworkEntry(_Strict):
+    """一個可以跑程式的資料夾能不能上網；``path`` 和開放名單的那一筆相同。"""
+
+    path: str = Field(min_length=1, max_length=MAX_REPORTED_PATH_CHARS)
+    network: bool = Field(strict=True)
+
+    @field_validator("path")
+    @classmethod
+    def _shown_safely(cls, value: str) -> str:
+        return _displayable(value)
+
+
+class LocalWorkspaceSeen(_Strict):
+    """小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。"""
+
+    job: _JobId
+    working: bool = Field(strict=True)
+
+
+class LocalNetworkReport(_Strict):
+    """小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。"""
+
+    protocol: int
+    instance: str = Field(pattern=INSTANCE_PATTERN)
+    revision: int = Field(ge=0)
+    folders: list[LocalNetworkEntry] = Field(max_length=MAX_REPORTED_FOLDERS)
+    # 只告訴送來的那個配對；這次啟動以來還沒有人按過同意就是 None
+    workspace: LocalWorkspaceSeen | None
+
+
+class LocalFolderSeen(LocalFolderEntry):
+    """開放名單的一筆，加上能不能上網。``None``：小幫手沒說；審查員當成可以上網，別處都說不確定。"""
+
+    network: bool | None = None
+
+
 class LocalFolderList(_Strict):
     """設定頁看的開放名單。只有 ``ok`` 時才有 ``folders``。"""
 
     state: Literal["offline", "waiting", "stale", "ok"]
     exposed: bool = False
-    folders: list[LocalFolderEntry] | None = None
+    folders: list[LocalFolderSeen] | None = None
     omitted: int = 0
 
 
@@ -473,8 +540,43 @@ class LocalOpenResult(_Strict):
     contains: list[str] | None = Field(default=None, max_length=MAX_CONTAINED_NAMES)
 
 
+class LocalWorkspaceRequest(_Strict):
+    """設定頁送的一整份工作區設定（ADR-0384）。每一格都要說，少一格不能當成「否」。
+
+    路徑規則和現在比起來是不是變寬，都由小幫手判斷。
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    path: str = Field(min_length=1, max_length=MAX_OPEN_PATH_CHARS, pattern=_NO_CONTROL_CHARS)
+    writable: bool
+    executable: bool
+    network: bool
+    python: bool
+
+    @model_validator(mode="after")
+    def _makes_sense(self) -> LocalWorkspaceRequest:
+        """可以跑程式的一定可以改；上網和放 Python 只對可以跑程式的有意義。小幫手也這樣擋。"""
+        if (self.executable and not self.writable) or (
+            (self.network or self.python) and not self.executable
+        ):
+            msg = "these settings do not go together"
+            raise ValueError(msg)
+        return self
+
+
+class LocalWorkspaceResult(_Strict):
+    """``accepted``：人在小幫手按了同意，小幫手接著做，**還沒做完**。
+
+    ``no_change``：沒有比現在寬的，什麼都沒做；現在可能比要求的還寬。其他只有代碼，前端照代碼顯示。
+    """
+
+    status: Literal["accepted", "no_change", "refused", "error"]
+    code: str | None = Field(default=None, max_length=MAX_RESULT_CODE_CHARS)
+
+
 class LocalRevokeRequest(_Strict):
-    """設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。
+    """設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。
 
     名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。
     """
@@ -492,8 +594,9 @@ class LocalRevokeRequest(_Strict):
 class LocalRevokeResult(_Strict):
     """縮小名單的結果。
 
-    ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，
-    前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
+    ``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``、關掉上網的帶 ``network``；
+    ``error`` 只有代碼，前端照代碼說有沒有改。
+    ``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；
     ``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。
     """
 
@@ -502,6 +605,7 @@ class LocalRevokeResult(_Strict):
     name: str | None = Field(default=None, max_length=MAX_OPEN_NAME_CHARS)
     removed: bool | None = None
     writable: bool | None = None
+    network: bool | None = None
     souls_kept: bool = False
     projects: list[str] = Field(default_factory=list)
     projects_kept: bool = False

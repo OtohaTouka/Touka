@@ -23,11 +23,12 @@ const [ALPHA, BETA] = [{ id: 'p1', name: 'Alpha' }, { id: 'p2', name: 'Beta' }];
 
 type Known = { projectsUnread?: boolean; soulsUnreadable?: boolean };
 
-function show(changes: Partial<LocalFolderView> = {}, pending = false, known: Known = {}) {
+function show(changes: Partial<LocalFolderView> = {}, pending = false, known: Known = {}, looks = false, choices = CHOICES) {
     render(
         <LocalFolderSouls
             folder={{ ...FOLDER, ...changes }}
-            choices={CHOICES}
+            choices={choices}
+            looks={looks}
             projectsUnread={known.projectsUnread ?? false}
             soulsUnreadable={known.soulsUnreadable ?? false}
             pending={pending}
@@ -40,6 +41,21 @@ function show(changes: Partial<LocalFolderView> = {}, pending = false, known: Kn
 const box = (name: RegExp) => screen.getByRole<HTMLButtonElement>('checkbox', { name });
 
 describe('LocalFolderSouls（ADR-0376）', () => {
+    // 小幫手 0.19.0 起，可以跑程式的資料夾用 local_files 就看得到（ADR-0353）
+    it.each([
+        [true, true, ['local_terminal'], /只能看檔案，不能跑程式/],
+        [true, false, ['local_terminal'], /沒有勾 local_terminal，選了也用不到/],
+        [true, true, ['local_terminal', 'local_files'], /沒有勾 local_terminal，選了也用不到/],
+        [true, true, ['local_files'], null],
+        [false, true, ['local_files'], /沒有勾 local_files，選了也用不到/],
+        [false, true, ['local_terminal'], null],
+    ])('能跑程式 %s、小幫手看得到 %s、少勾 %j：照實說會怎樣', (executable, looks, missing_tools, expected) => {
+        show({ executable, souls: [] }, false, {}, looks, [{ id: 'Rin', shared: false, missing_tools }]);
+        const label = box(/^Rin/).closest('label')!;
+        if (expected) expect(label).toHaveTextContent(expected);
+        else expect(label.textContent).toBe('Rin');
+    });
+
     beforeEach(() => vi.clearAllMocks());
 
     it('還沒選：說現在誰都不能用，勾了就送出', () => {
@@ -137,9 +153,12 @@ describe('LocalFolderSouls（ADR-0376）', () => {
         expect(onChange).toHaveBeenCalledWith(['Yuki'], true);
     });
 
-    it('送出中全部停用', () => {
+    it('送出中按了沒有用，勾選框留著鍵盤焦點', () => {
         show({}, true);
-        expect(box(/Hana/).disabled).toBe(true);
+        // 只擋按下去，不停用：停用的框會丟掉鍵盤焦點，用鍵盤的人要從頭再找一次
+        expect([box(/Hana/).disabled, box(/Hana/).getAttribute('aria-disabled')]).toEqual([false, 'true']);
+        fireEvent.click(box(/Hana/));
+        expect(onChange).not.toHaveBeenCalled();
         expect(screen.getByRole<HTMLButtonElement>('button', { name: '全部勾選' }).disabled).toBe(true);
     });
 

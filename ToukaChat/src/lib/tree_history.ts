@@ -138,7 +138,9 @@ export interface MessageNode {
   /** 使用者訊息不是打字送出的：點成品框送出（'touch'），或按「繼續」時伺服器寫的提示（'continue'，ADR-0367）。後端原樣收存，那一輪的審查不放寬；
    *  重新產生、編輯重送時照抄。打字送出的沒有這個欄位。 */
   origin?: 'touch' | 'continue';
-  /** ADR-0249：這一回合中已送達的插話（第 N 步）；不算回合，組歷史時加成標註。 */
+  /** 靈魂原本寫的（使用者就地改過這則回覆）：只給畫面點開看，不送給模型；中間改過幾次不留。 */
+  replacedContent?: string;
+  /** ADR-0249：這一回合中的插話；不算回合，已送達的（第 N 步）組歷史時加成標註，`undelivered` 的不送（靈魂自己去讀那一則時才看得到）。 */
   interjections?: Interjection[];
   /** ADR-0249 第 4b 段：這一回合被 Ctrl+Enter 打斷的那幾輪（第 N 步）。 */
   interruptions?: RoundInterruption[];
@@ -152,7 +154,7 @@ export interface MessageNode {
   stepsDropped?: number;
   /** ADR-0318：這一輪被停止；畫面寫「這一則停在這裡」，組歷史時加記號（後端原樣收存）。 */
   generationStopped?: boolean;
-  /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有送到」，組歷史時加記號。 */
+  /** ADR-0322：SNS 回覆送不出去（後端寫入）；畫面標「沒有完整送到」，組歷史時加記號。 */
   deliveryFailed?: boolean;
   /** ADR-0322：送不出去的平台代號（discord、telegram…）；只用來對到固定名稱。 */
   deliveryPlatform?: string;
@@ -228,7 +230,7 @@ export const migrateFlatToTree = (flatOrTree: any): TreeHistory => {
           ...msg,
           id, // 一律用編號本身：節點自己寫的 id 可能指到別則（ADR-0357）
           parentId: msg.parentId || null,
-          childrenIds: msg.childrenIds || []
+          childrenIds: [...(msg.childrenIds || [])] // 下面會補，不能動到傳進來的：存檔差異拿它當底（ADR-0387）
         };
       });
 

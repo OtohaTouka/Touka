@@ -12,11 +12,21 @@ import os
 import shutil
 from pathlib import Path
 
+from src.utils.atomic_file import create_only, really_missing
+
 logger = logging.getLogger(__name__)
 
 # 程序啟動當下環境裡有哪些鍵；空的不算，之後會用 .env 的值補。記憶套件匯入時會把 .env 缺的鍵補進
 # 環境，之後就分不出是容器給的還是檔案補的；main.py 最先匯入本模組，記下的是補之前的樣子。
 STARTUP_ENV_KEYS: frozenset[str] = frozenset(k for k, v in os.environ.items() if v.strip())
+
+
+def restore_from_template(template: Path, target: Path) -> bool:
+    """照範本補一份設定檔（含權限位元）；只建新檔，已經有了回 ``False``."""
+    if not create_only(target, template.read_bytes()):
+        return False
+    shutil.copymode(template, target)
+    return True
 
 
 def hydrate_config_examples(source_dir: Path, target_dir: Path) -> None:
@@ -28,12 +38,12 @@ def hydrate_config_examples(source_dir: Path, target_dir: Path) -> None:
     for example_file in sorted(source_dir.glob("*.json.example")):
         target_name = example_file.name.removesuffix(".example")
         target_path = target_dir / target_name
-        if target_path.exists():
+        if not really_missing(target_path):
             continue
 
         logger.warning("⚠️ %s missing. Restoring from template...", target_name)
-        shutil.copy(example_file, target_path)
-        logger.info("✅ %s restored.", target_name)
+        if restore_from_template(example_file, target_path):
+            logger.info("✅ %s restored.", target_name)
 
 
 def ensure_system_bootstrap(root_path: Path, *, restore_env: bool = True) -> None:
@@ -52,10 +62,10 @@ def ensure_system_bootstrap(root_path: Path, *, restore_env: bool = True) -> Non
     env_file = root_path / ".env"
     env_example = root_path / ".env.example"
     
-    if restore_env and not env_file.exists() and env_example.exists():
+    if restore_env and env_example.exists() and really_missing(env_file, remember=False):
         logger.warning("⚠️ .env missing. Restoring from .env.example...")
-        shutil.copy(env_example, env_file)
-        logger.info("✅ .env restored.")
+        if restore_from_template(env_example, env_file):
+            logger.info("✅ .env restored.")
 
     # 2. 處理 config/*.json (SSOT: Proxy 專屬配置)
     # 假設 root_path 為 Touka 根目錄，Proxy 配置在 ToukaProxy/config

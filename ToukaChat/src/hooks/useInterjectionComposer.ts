@@ -4,7 +4,7 @@
  * - Enter＝排隊、Ctrl／Cmd+Enter＝優先排隊（第 4b 段：立即中斷正在寫的回答）、Esc＝停止；沒在生成時 Enter 照舊送出。
  *   （@ 選單開著時 Esc 由 MentionInput 先關選單、訊息導覽列的預覽開著時由 MessageNavigator 先收預覽，那一下都不會傳到這裡。）
  * - 回合結束：正常完成 → 未送達的合成下一則自動送出；按停止、出錯，或回覆後面已經有別人的訊息 → 放回輸入框，不自動送出。
- * - 切到別的對話不算回合結束（停止旗標歸零）；背景對話的未送達項目留在佇列，回來時可收回或修改。
+ * - 切到別的對話不算回合結束（停止旗標歸零）；背景對話的未送達項目留在佇列，回來時可收回或修改，也記在那則回覆。
  * - 自動送出掛在剛答完的 assistant 節點下（handleSend 的 parentIdOverride），不用尚未更新的舊樹。
  */
 import { useCallback, useEffect, useRef } from 'react';
@@ -46,6 +46,11 @@ export function useInterjectionComposer(params: ComposerParams) {
     if (stream?.assistantMsgId) lastAssistant.current = { sessionId, id: stream.assistantMsgId };
   });
 
+  useEffect(() => {
+    useInterjectionStore.setState({ composing: sessionId });
+    return () => useInterjectionStore.setState({ composing: null });
+  }, [sessionId]);
+
   const queueInput = useCallback((urgent = false) => {
     const text = inputValue.trim();
     if (!text || disabled) return;
@@ -73,7 +78,7 @@ export function useInterjectionComposer(params: ComposerParams) {
     const action = composerKeyAction(e, isSending);
     if (!action) return;
     e.preventDefault();
-    if (disabled) return;
+    if (disabled && action !== 'stop') return; // 別段對話的檔正在存：這段還是停得下來
     if (action === 'send') void send();
     else if (action === 'stop') stopGeneration();
     else queueInput(action === 'queue_urgent');

@@ -110,6 +110,8 @@ class Approved:
     place: str
     command: str
     given: str
+    # 名單上那一筆能不能上網；關或開都會換籠子的號碼，恢復執行前比號碼就夠了
+    network: bool
     # 超過就不跑（小幫手的時鐘）
     deadline: float
     # 寫進紀錄的其他欄位
@@ -447,12 +449,22 @@ class Runs:
                 raise Refused(_REFUSALS.get(why, "run_late"))
             if self._clock() >= deadline:
                 raise Refused("run_settling")
-            if self._settle():
+            # 在等的那一個還沒停下來時，找一輪不會說要再找，也要隔一下
+            if self._settle() or self._settling(run.approved.cage):
                 time.sleep(_SETTLE_STEP_SECONDS)
 
     def _settling(self, cage: str) -> bool:
-        """上一個停了還沒收乾淨，而且沒有別的在裡面跑（有的話分不出記號是誰的）。"""
-        return cage in self._records.unsettled and cage not in self._busy()
+        """上一個還沒收乾淨，而且沒有別的照常在裡面跑（有的話分不出記號是誰的）。
+
+        該停的還沒停下來也算：它可能還握著換號碼之前的能力，例如上網（ADR-0383）。
+        """
+        with self._lock:
+            going = {
+                run.approved.cage
+                for run in self._active()
+                if not (run.waiting or run.why or self._why_stop(run))
+            }
+        return cage in self._records.unsettled and cage not in going
 
     def _busy(self) -> set[str]:
         with self._lock:
@@ -471,7 +483,14 @@ class Runs:
 
         # 收工作之後可能過了很久：等 Touka 回答、等上一個收乾淨
         place = self._tools.place(approved.place)
-        order = Order(approved.cage, approved.folder, place, approved.command, approved.given)
+        order = Order(
+            approved.cage,
+            approved.folder,
+            place,
+            approved.command,
+            approved.given,
+            approved.network,
+        )
         launched = self._tools.launcher.create(order, take)
         started = launched.started
         with self._lock:

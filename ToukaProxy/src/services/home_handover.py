@@ -43,8 +43,8 @@ from src.services.soul_prelude_service import (
     retired_note,
 )
 from src.services.stream_buffer_service import stream_buffer_service
-from src.utils.async_db import session_service, soul_session_agents
-from src.utils.history_manager import TreeMessageManager
+from src.utils.async_db import session_service, soul_session_agents, trim_lock
+from src.utils.history_manager import TreeMessageManager, archived_node
 from src.utils.home_handover_db import (
     HANDOVER_MAX_FAILURES,
     STEP_ARCHIVED,
@@ -236,11 +236,11 @@ def _is_due(work: Work, now: int) -> bool:
     )
 
 
-def _busy(run: _Pass, session_id: str) -> bool:
+def conversation_busy(soul: AgentIdentity, session_id: str) -> bool:
     """這段對話還有回覆、心跳在跑，或收尾保存還在等."""
     return (
         stream_buffer_service.is_busy(session_id)
-        or session_id in running_heartbeats(run.identity)
+        or session_id in running_heartbeats(soul)
         or closing_saves.is_waiting(session_id)
         or is_replying(session_id)
     )
@@ -264,7 +264,11 @@ async def _handle(run: _Pass, work: Work) -> bool:
             if claimed is not None:
                 await _record_failure(run, claimed)
             return True
-        if source is not None and not source["is_home"] and _busy(run, work.old_session):
+        if (
+            source is not None
+            and not source["is_home"]
+            and conversation_busy(run.identity, work.old_session)
+        ):
             return False
     claimed = await _claim(run, work)
     if claimed is None:
@@ -424,16 +428,11 @@ def _archive(identity: AgentIdentity, payload: list[dict[str, Any]], label: str)
 
 def _export_node(node: dict[str, Any]) -> dict[str, Any]:
     """一個節點進舊對話庫的樣子：插話併進內容，工具步驟等其他欄位留在附註."""
-    exported = {key: value for key, value in annotate_node(node).items() if key != "childrenIds"}
-    if exported.get("content") is None:
-        exported["content"] = ""
-    return exported
+    return archived_node(annotate_node(node))
 
 
 async def _archive_old_home(run: _Pass, work_id: int, source: dict[str, Any]) -> None:
     """舊家整棵樹進舊對話庫（含分支）；只新增，同一則只存一次."""
-    if run.disturbed():
-        raise _Stopped
     nodes = source["messages"].get("messages", {})
     if not nodes:
         return
@@ -447,7 +446,10 @@ async def _archive_old_home(run: _Pass, work_id: int, source: dict[str, Any]) ->
         }
     ]
     label = f"{run.identity.agent_id}_handover_{work_id}.json"
-    archived = await asyncio.to_thread(_archive, run.identity, payload, label)
+    async with trim_lock(source["id"]):  # 重置後照這個編號重建的，等這裡寫完才看最後一列
+        if run.disturbed():
+            raise _Stopped
+        archived = await asyncio.to_thread(_archive, run.identity, payload, label)
     if not archived:
         raise _NothingArchived
 
@@ -489,7 +491,7 @@ async def _write_deferred_retired(run: _Pass) -> None:
                     run.agent, old_session, None, get_current_epoch_ms(), skip_if=run.disturbed
                 )
                 continue
-            if source["is_home"] or _busy(run, old_session):
+            if source["is_home"] or conversation_busy(run.identity, old_session):
                 continue
             await _archive_old_home(run, record_id, source)  # 補上歸檔之後被改過的內容
             segment = await _retired_segment(run, source, f"deferred-{record_id}")
@@ -537,7 +539,7 @@ def _has_unreported(child: Child, agent: str) -> bool:
 
 
 def _needs_report(run: _Pass, child: Child, now: int, *, idle_only: bool) -> bool:
-    if not _has_unreported(child, run.agent) or _busy(run, child.id):
+    if not _has_unreported(child, run.agent) or conversation_busy(run.identity, child.id):
         return False
     return not idle_only or (child.updated_at or 0) <= now - CHILD_IDLE_MS
 

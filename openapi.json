@@ -212,7 +212,7 @@
           "models"
         ],
         "summary": "List All Models",
-        "description": "列出所有可用的 AI 模型。",
+        "description": "列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。",
         "operationId": "list_all_models_v1_models_get",
         "responses": {
           "200": {
@@ -225,7 +225,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/messages": {
@@ -328,7 +333,7 @@
           "models"
         ],
         "summary": "List All Models",
-        "description": "列出所有可用的 AI 模型。",
+        "description": "列出所有可用的 AI 模型；沒帶登入卡時只有官方供應商的一般模型。",
         "operationId": "list_all_models_models_get",
         "responses": {
           "200": {
@@ -341,7 +346,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/v1/chat/upload": {
@@ -350,7 +360,7 @@
           "chat-upload"
         ],
         "summary": "Upload Chat File",
-        "description": "上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者\nagent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與\nOwner／Debugger，其餘一律拒絕（避免無主寫檔）。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
+        "description": "上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定\n（``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、\nadmin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
         "operationId": "upload_chat_file_v1_chat_upload_post",
         "requestBody": {
           "content": {
@@ -399,7 +409,7 @@
           "chat-upload"
         ],
         "summary": "Upload Chat File",
-        "description": "上傳非圖片文件到當下 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）→ 路徑由 identity 衍生、只寫呼叫者\nagent 自己的 vault（**無 IDOR、永不碰他人資料**）。只放行人類、admin 代打與\nOwner／Debugger，其餘一律拒絕（避免無主寫檔）。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
+        "description": "上傳非圖片文件到這一輪要回答的 agent 自己的 vault，回 ``{filename, relpath, mime, size}``。\n\n身分由驗證後的 token 取得（``get_verified_identity``）；存給誰由後端照對話綁的靈魂決定\n（``_whose_space``），不能用的對話或靈魂回 403（**無 IDOR、永不碰他人資料**）。只放行人類、\nadmin 代打與 Owner／Debugger，其餘一律拒絕（避免無主寫檔）。同名的檔接序號，不蓋掉前一個。\n``save_upload`` 驗證 magic-byte 型別 + 大小、穿越防護，並經 ResourceManager 落庫。\nBearer-in-header 驗證本身即具 CSRF 防護（跨來源無法擅設 Authorization header）。",
         "operationId": "upload_chat_file_chat_upload_post",
         "requestBody": {
           "content": {
@@ -1218,6 +1228,11 @@
         "summary": "Search Models",
         "description": "搜索模型（支援部分匹配）。\n\nQuery param: q - 搜索關鍵字\n\nexample: GET /models/search?q=claude",
         "operationId": "search_models_v1_models_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "q",
@@ -1400,6 +1415,11 @@
         "summary": "Get Model",
         "description": "獲取特定模型的詳細信息。\n\npath: model_id - 模型 ID\n\nexample: GET /models/claude-3.5-sonnet",
         "operationId": "get_model_v1_models__model_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "model_id",
@@ -1535,6 +1555,11 @@
         "summary": "Search Models",
         "description": "搜索模型（支援部分匹配）。\n\nQuery param: q - 搜索關鍵字\n\nexample: GET /models/search?q=claude",
         "operationId": "search_models_models_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "q",
@@ -1717,6 +1742,11 @@
         "summary": "Get Model",
         "description": "獲取特定模型的詳細信息。\n\npath: model_id - 模型 ID\n\nexample: GET /models/claude-3.5-sonnet",
         "operationId": "get_model_models__model_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "model_id",
@@ -9466,7 +9496,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_v1_auth_register_post",
         "requestBody": {
           "content": {
@@ -9935,7 +9965,7 @@
           "auth"
         ],
         "summary": "Register",
-        "description": "註冊新使用者。",
+        "description": "註冊新使用者（管理員能關掉；ADR-0381）。關著時格式正確的都得到同一個回答，不記次數。",
         "operationId": "register_auth_register_post",
         "requestBody": {
           "content": {
@@ -10626,6 +10656,53 @@
         }
       }
     },
+    "/v1/admin/registration": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Registration",
+        "description": "開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。",
+        "operationId": "set_registration_v1_admin_registration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSetting"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/admin/agents/{target}/reset": {
       "post": {
         "tags": [
@@ -10940,6 +11017,53 @@
             }
           }
         }
+      }
+    },
+    "/admin/registration": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set Registration",
+        "description": "開放或關閉自己註冊；只有人類管理員能改，馬上生效。現在的值在 ``GET /health``。",
+        "operationId": "set_registration_admin_registration_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegistrationSetting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationSetting"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/admin/agents/{target}/reset": {
@@ -13362,55 +13486,6 @@
         }
       }
     },
-    "/v1/ui/sessions/legacy/export": {
-      "post": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Export Legacy",
-        "description": "把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。\n\n``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。",
-        "operationId": "export_legacy_v1_ui_sessions_legacy_export_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegacyExportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Export Legacy V1 Ui Sessions Legacy Export Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/v1/ui/projects/list": {
       "get": {
         "tags": [
@@ -14546,55 +14621,6 @@
             }
           }
         }
-      }
-    },
-    "/ui/sessions/legacy/export": {
-      "post": {
-        "tags": [
-          "UI Sessions"
-        ],
-        "summary": "Export Legacy",
-        "description": "把切下的舊對話直接歸檔進該 agent 的舊對話庫（``legacy/`` 受保護，不寫檔）。\n\n``filename`` 只是資料庫裡的標籤；回應不含任何實體路徑。",
-        "operationId": "export_legacy_ui_sessions_legacy_export_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LegacyExportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Export Legacy Ui Sessions Legacy Export Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
       }
     },
     "/ui/projects/list": {
@@ -17702,6 +17728,122 @@
         }
       }
     },
+    "/v1/ui/sessions/{session_id}/split": {
+      "post": {
+        "tags": [
+          "UI Split"
+        ],
+        "summary": "Split Session",
+        "description": "切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.",
+        "operationId": "split_session_v1_ui_sessions__session_id__split_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/split": {
+      "post": {
+        "tags": [
+          "UI Split"
+        ],
+        "summary": "Split Session",
+        "description": "切一次這段對話；回搬走幾輪、留下幾輪，或說不需要切、切了也放不下.",
+        "operationId": "split_session_ui_sessions__session_id__split_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/waiting": {
       "get": {
         "tags": [
@@ -17903,6 +18045,406 @@
                     "type": "string"
                   },
                   "title": "Response Clear Waiting Items Ui Sessions  Session Id  Waiting Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/closed-talks": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Closed Talks",
+        "description": "他和他的靈魂聊過、靈魂想不起來的對話.",
+        "operationId": "list_closed_talks_v1_ui_closed_talks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedTalksResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/ui/closed-talks/open": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Closed Talks",
+        "description": "讓靈魂查得到、想得起來這幾段；不能打開的跳過.",
+        "operationId": "open_closed_talks_v1_ui_closed_talks_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenTalksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenTalksResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/ui/closed-talks": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Closed Talks",
+        "description": "他和他的靈魂聊過、靈魂想不起來的對話.",
+        "operationId": "list_closed_talks_ui_closed_talks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedTalksResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/ui/closed-talks/open": {
+      "post": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Open Closed Talks",
+        "description": "讓靈魂查得到、想得起來這幾段；不能打開的跳過.",
+        "operationId": "open_closed_talks_ui_closed_talks_open_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenTalksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenTalksResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_v1_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/sessions/{session_id}/earlier-messages": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Earlier Messages",
+        "description": "剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.\n\n讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。",
+        "operationId": "list_earlier_messages_v1_ui_sessions__session_id__earlier_messages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarlierMessagesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/photos/{message_ref}": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "Get Looked At Photo",
+        "description": "這段對話的靈魂用 ``message_ref`` 拿出來看的那張；它看不到的、這個人打不開的都沒有.",
+        "operationId": "get_looked_at_photo_ui_sessions__session_id__photos__message_ref__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "message_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Message Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/sessions/{session_id}/earlier-messages": {
+      "get": {
+        "tags": [
+          "UI Sessions"
+        ],
+        "summary": "List Earlier Messages",
+        "description": "剪掉的部分裡，``before`` 那則之前的一頁（由舊到新）；``before`` 省略是最新的一頁.\n\n讀不到（資料庫忙、壞了、正在還原）一律是錯誤，畫面可以再試；空的一頁只代表真的沒有了。",
+        "operationId": "list_earlier_messages_ui_sessions__session_id__earlier_messages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 30,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EarlierMessagesResponse"
                 }
               }
             }
@@ -19195,7 +19737,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。\n\n送出去的工作區設定做到哪裡也在這裡（ADR-0384）。",
         "operationId": "list_folders_v1_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -19316,7 +19858,7 @@
           "local-bridge"
         ],
         "summary": "Revoke Folder",
-        "description": "配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
+        "description": "配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
         "operationId": "revoke_folder_v1_local_bridge_folders_revoke_post",
         "requestBody": {
           "content": {
@@ -19382,6 +19924,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocalOpenResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/local-bridge/workspaces": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Request Workspace",
+        "description": "配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。\n\n送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。",
+        "operationId": "request_workspace_v1_local_bridge_workspaces_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalWorkspaceWish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalWorkspaceProgress"
                 }
               }
             }
@@ -19600,6 +20189,60 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LocalFolderReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalJobAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/local-bridge/network-report": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Report Network",
+        "description": "小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。",
+        "operationId": "report_network_v1_local_bridge_network_report_post",
+        "parameters": [
+          {
+            "name": "x-touka-local-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Local-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalNetworkReport"
               }
             }
           }
@@ -19983,7 +20626,7 @@
           "local-bridge"
         ],
         "summary": "List Folders",
-        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。",
+        "description": "配對的人本人看小幫手開放了哪些資料夾、各給哪些靈魂和專案用（ADR-0330、0376、0378）。\n\n送出去的工作區設定做到哪裡也在這裡（ADR-0384）。",
         "operationId": "list_folders_local_bridge_folders_get",
         "responses": {
           "200": {
@@ -20104,7 +20747,7 @@
           "local-bridge"
         ],
         "summary": "Revoke Folder",
-        "description": "配對的人本人請小幫手把開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
+        "description": "配對的人本人請小幫手把開放的資料夾拿掉、改成只能讀或關掉上網（ADR-0330 2b、ADR-0383）。\n\n只能縮小；小幫手驗章後直接做、不跳視窗。成功時設定頁的清單跟著改。內容不寫日誌。",
         "operationId": "revoke_folder_local_bridge_folders_revoke_post",
         "requestBody": {
           "content": {
@@ -20170,6 +20813,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocalOpenResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/local-bridge/workspaces": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Request Workspace",
+        "description": "配對的人本人新增或放寬一個工作區（ADR-0384）：小幫手跳一個視窗問一次。\n\n送出就回、不等人按；做到哪裡看 ``GET /folders`` 的 ``workspace``。不能送的回 ``not_done``。",
+        "operationId": "request_workspace_local_bridge_workspaces_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalWorkspaceWish"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalWorkspaceProgress"
                 }
               }
             }
@@ -20388,6 +21078,60 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LocalFolderReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalJobAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/local-bridge/network-report": {
+      "post": {
+        "tags": [
+          "local-bridge"
+        ],
+        "summary": "Report Network",
+        "description": "小幫手回報哪些資料夾能上網（ADR-0383）。只放記憶體，內容不寫日誌；較舊的照樣回成功、不存。",
+        "operationId": "report_network_local_bridge_network_report_post",
+        "parameters": [
+          {
+            "name": "x-touka-local-token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "X-Touka-Local-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalNetworkReport"
               }
             }
           }
@@ -26090,6 +26834,29 @@
         "title": "ClearMyDataRequest",
         "description": "ADR-0107: self-service personal-data clear payload (password re-entry)."
       },
+      "ClosedTalksResponse": {
+        "properties": {
+          "session_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Session Ids"
+          },
+          "left_out": {
+            "type": "integer",
+            "title": "Left Out",
+            "description": "不能打開的有幾段：不知道是誰聊的，或存檔讀不了"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_ids",
+          "left_out"
+        ],
+        "title": "ClosedTalksResponse",
+        "description": "名稱、日期、幾則由畫面從自己的對話清單拿."
+      },
       "CommandHook": {
         "properties": {
           "name": {
@@ -26742,6 +27509,51 @@
         ],
         "title": "DispatchCallbackPayload",
         "description": "ToukaDispatch 任務完成通知的 payload 結構。"
+      },
+      "EarlierMessage": {
+        "properties": {
+          "node": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Node",
+            "description": "和對話裡的節點同樣的欄位，沒有 parentId 與 childrenIds：照清單的先後接"
+          },
+          "whole": {
+            "type": "boolean",
+            "title": "Whole",
+            "description": "整則都在；false 是以前存的，可能只留下文字（圖片、步驟當時沒存）"
+          }
+        },
+        "type": "object",
+        "required": [
+          "node",
+          "whole"
+        ],
+        "title": "EarlierMessage",
+        "description": "一則剪掉的訊息；只給人看，不會再送給模型."
+      },
+      "EarlierMessagesResponse": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/EarlierMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "more": {
+            "type": "boolean",
+            "title": "More",
+            "description": "這一頁之前還有沒有；拿第一則的編號當 before 再問"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages",
+          "more"
+        ],
+        "title": "EarlierMessagesResponse",
+        "description": "一頁剪掉的訊息，由舊到新."
       },
       "EffortLevels": {
         "properties": {
@@ -27500,6 +28312,10 @@
             },
             "type": "array",
             "title": "System Notices"
+          },
+          "registration_open": {
+            "type": "boolean",
+            "title": "Registration Open"
           }
         },
         "type": "object",
@@ -27508,10 +28324,11 @@
           "timestamp",
           "permission_config_degraded",
           "permission_config_degraded_reason",
-          "system_notices"
+          "system_notices",
+          "registration_open"
         ],
         "title": "HealthResponse",
-        "description": "基礎存活狀態、權限設定熱重載健康度與通用提示。"
+        "description": "基礎存活狀態、權限設定熱重載健康度與通用提示。\n\n``registration_open``：登入頁要不要給「註冊」（ADR-0381）；直接打註冊端點也看得出來。"
       },
       "HeartbeatAwakenRequest": {
         "properties": {
@@ -29168,33 +29985,6 @@
         "title": "LeavingTouka",
         "description": "改到電腦上之後，這裡下載不了、形象讀不到：先說現在能不能下載、哪些靈魂的形象在裡面."
       },
-      "LegacyExportRequest": {
-        "properties": {
-          "agent_id": {
-            "$ref": "#/components/schemas/AgentIdentity"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          },
-          "json_content": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Json Content"
-          }
-        },
-        "type": "object",
-        "required": [
-          "agent_id",
-          "filename",
-          "json_content"
-        ],
-        "title": "LegacyExportRequest",
-        "description": "舊式對話匯出請求模型。"
-      },
       "LocalDecision": {
         "properties": {
           "nonce": {
@@ -29361,6 +30151,27 @@
             "type": "boolean",
             "title": "Projects Unread",
             "default": false
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalWorkspaceProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sets_workspaces": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sets Workspaces"
           }
         },
         "additionalProperties": false,
@@ -29544,6 +30355,17 @@
             "title": "Executable",
             "default": false
           },
+          "network": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "id": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
@@ -29698,6 +30520,7 @@
               "preview",
               "request_open",
               "revoke",
+              "request_workspace",
               "run",
               "run_output",
               "run_stop",
@@ -30036,13 +30859,82 @@
         "title": "LocalLeaseStatus",
         "description": "設定頁看的租約狀態，只給配對的人。只供參考：真正決定能不能跑的是小幫手。\n\n``ending``：要求結束了，小幫手還沒說結束；``ended``：它說結束了。``unsaved``：結束了，但紀錄還沒寫進\n去，小幫手重開可能又出現。``unknown``：小幫手離線、版本太舊不會回報，或太久沒回報。"
       },
+      "LocalNetworkEntry": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "network": {
+            "type": "boolean",
+            "title": "Network"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "network"
+        ],
+        "title": "LocalNetworkEntry",
+        "description": "一個可以跑程式的資料夾能不能上網；``path`` 和開放名單的那一筆相同。"
+      },
+      "LocalNetworkReport": {
+        "properties": {
+          "protocol": {
+            "type": "integer",
+            "title": "Protocol"
+          },
+          "instance": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$",
+            "title": "Instance"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Revision"
+          },
+          "folders": {
+            "items": {
+              "$ref": "#/components/schemas/LocalNetworkEntry"
+            },
+            "type": "array",
+            "maxItems": 64,
+            "title": "Folders"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalWorkspaceSeen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "protocol",
+          "instance",
+          "revision",
+          "folders",
+          "workspace"
+        ],
+        "title": "LocalNetworkReport",
+        "description": "小幫手回報哪些資料夾能上網（ADR-0383）。``revision`` 和 ``LocalFolderReport`` 是同一個。"
+      },
       "LocalOpenRequest": {
         "properties": {
           "path": {
             "type": "string",
             "maxLength": 1024,
             "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
             "title": "Path"
           }
         },
@@ -30267,7 +31159,8 @@
             "type": "string",
             "enum": [
               "remove",
-              "read_only"
+              "read_only",
+              "no_network"
             ],
             "title": "Change"
           }
@@ -30280,7 +31173,7 @@
           "change"
         ],
         "title": "LocalRevokeRequest",
-        "description": "設定頁請小幫手把一個開放的資料夾拿掉或改成只能讀（ADR-0330 2b）。\n\n名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。"
+        "description": "設定頁請小幫手把一個開放的資料夾拿掉、改成只能讀，或關掉上網（ADR-0330 2b、ADR-0383）。\n\n名稱與路徑照小幫手回報的那一筆送回去；小幫手兩個都對上同一筆才改。"
       },
       "LocalRevokeResult": {
         "properties": {
@@ -30338,6 +31231,17 @@
             ],
             "title": "Writable"
           },
+          "network": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
           "souls_kept": {
             "type": "boolean",
             "title": "Souls Kept",
@@ -30362,7 +31266,7 @@
           "status"
         ],
         "title": "LocalRevokeResult",
-        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``；``error`` 只有代碼，\n前端照代碼說有沒有改。``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；\n``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。"
+        "description": "縮小名單的結果。\n\n``done`` 才有名稱，拿掉的帶 ``removed``、改成只能讀的帶 ``writable``、關掉上網的帶 ``network``；\n``error`` 只有代碼，前端照代碼說有沒有改。\n``souls_kept``：拿掉了，但「給哪些靈魂用」沒清掉（ADR-0376）；\n``projects``：哪些專案也不再用它，``projects_kept``：專案那邊沒清掉（ADR-0378）。"
       },
       "LocalRunAnswer": {
         "properties": {
@@ -31007,6 +31911,157 @@
         ],
         "title": "LocalSoulChoice",
         "description": "可以挑的靈魂。``shared``：還有別的擁有者，不能挑；``missing_tools``：還沒勾的本機工具."
+      },
+      "LocalWorkspaceProgress": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "asking",
+              "checking",
+              "done",
+              "not_done",
+              "unsure"
+            ],
+            "title": "State"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "adding": {
+            "type": "boolean",
+            "title": "Adding"
+          },
+          "souls_saved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Souls Saved"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket",
+          "state",
+          "id",
+          "name",
+          "adding"
+        ],
+        "title": "LocalWorkspaceProgress",
+        "description": "送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.\n\n``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑."
+      },
+      "LocalWorkspaceSeen": {
+        "properties": {
+          "job": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Job"
+          },
+          "working": {
+            "type": "boolean",
+            "title": "Working"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job",
+          "working"
+        ],
+        "title": "LocalWorkspaceSeen",
+        "description": "小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。"
+      },
+      "LocalWorkspaceWish": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+            "title": "Path"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable"
+          },
+          "executable": {
+            "type": "boolean",
+            "title": "Executable"
+          },
+          "network": {
+            "type": "boolean",
+            "title": "Network"
+          },
+          "python": {
+            "type": "boolean",
+            "title": "Python"
+          },
+          "adding": {
+            "type": "boolean",
+            "title": "Adding"
+          },
+          "souls": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Souls"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "writable",
+          "executable",
+          "network",
+          "python",
+          "adding",
+          "souls"
+        ],
+        "title": "LocalWorkspaceWish",
+        "description": "設定頁新增（``adding``）或放寬一個工作區；五格設定的規則和 ``LocalWorkspaceRequest`` 一樣.\n\n``souls``：做好之後給哪些靈魂用；``project``：從哪個專案的表單送的，只給人看。放寬不改靈魂."
       },
       "LoginRequest": {
         "properties": {
@@ -33357,6 +34412,50 @@
         "title": "MemoryScrubReport",
         "description": "清除的整體報告.\n\ncomplete 只有在四類都跑完、每項都成功、重查為 0、自己剛做的快照在清單上才為真。"
       },
+      "MessagePatch": {
+        "properties": {
+          "put": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Put"
+          },
+          "links": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/NodeLinks"
+            },
+            "type": "object",
+            "title": "Links"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "currentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currentid"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "currentId"
+        ],
+        "title": "MessagePatch",
+        "description": "一次存檔裡對話樹變了哪些（ADR-0387）；底是 ``revision`` 那份存檔，沒提到的都不動."
+      },
       "ModelHealthRequest": {
         "properties": {
           "test_prompt": {
@@ -33777,6 +34876,36 @@
         ],
         "title": "NoDownload",
         "description": "不能從網頁下載的原因；和按下載時回的錯誤一樣。``SYSTEM_ERROR`` 是查不出來."
+      },
+      "NodeLinks": {
+        "properties": {
+          "parentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parentid"
+          },
+          "childrenIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Childrenids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "parentId",
+          "childrenIds"
+        ],
+        "title": "NodeLinks",
+        "description": "一則訊息接在誰後面、誰接在它後面；內容沒變時只送這個（不必再送它的照片）."
       },
       "OAuthKeyRotationPhase": {
         "type": "string",
@@ -34321,6 +35450,41 @@
         "title": "OpenAIMessage",
         "description": "OpenAI 相容的訊息資料結構。"
       },
+      "OpenTalksRequest": {
+        "properties": {
+          "session_ids": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Session Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_ids"
+        ],
+        "title": "OpenTalksRequest",
+        "description": "他挑的."
+      },
+      "OpenTalksResponse": {
+        "properties": {
+          "opened": {
+            "type": "integer",
+            "title": "Opened"
+          }
+        },
+        "type": "object",
+        "required": [
+          "opened"
+        ],
+        "title": "OpenTalksResponse",
+        "description": "真的打開了幾段；中間換了靈魂、被刪掉的不算."
+      },
       "PendingTokenRequest": {
         "properties": {
           "pending_token": {
@@ -34483,6 +35647,17 @@
               }
             ],
             "title": "Edited From"
+          },
+          "stored_history": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored History"
           }
         },
         "additionalProperties": false,
@@ -34494,7 +35669,7 @@
           "assistant_node_id"
         ],
         "title": "PersistedStreamAdmission",
-        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。"
+        "description": "UI 已確認的 user 全樹版本；不是模型供應商參數或授權憑證。\n\n``typed``：這則是剛從輸入框送出的；``edited_from``：這則是編輯哪一則之後重送的。伺服器據此寫\n送出紀錄（``utils/sent_messages_db.py``），兩個都沒帶（預設）就不寫；同時帶也不寫。\n``stored_history``：本文只有這一則，歷史由伺服器從 ``revision`` 那份存檔組（ADR-0386）；舊版\n伺服器不認得這一欄，會拒絕整個請求，不會把一則當成整段歷史。"
       },
       "PresenceTouchResponse": {
         "properties": {
@@ -34920,6 +36095,21 @@
         ],
         "title": "RecoveryCodesResult",
         "description": "新的 10 組恢復碼（只給這一次）。"
+      },
+      "RegistrationSetting": {
+        "properties": {
+          "open": {
+            "type": "boolean",
+            "title": "Open"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "open"
+        ],
+        "title": "RegistrationSetting",
+        "description": "能不能自己註冊（ADR-0381）：管理員的端點和 ``config/registration.json`` 共用."
       },
       "RelaxationsConfig": {
         "properties": {
@@ -36002,9 +37192,26 @@
             "title": "Title"
           },
           "messages": {
-            "additionalProperties": true,
-            "type": "object",
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Messages"
+          },
+          "message_patch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessagePatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "updatedAt": {
             "type": "integer",
@@ -36109,7 +37316,6 @@
         "required": [
           "id",
           "title",
-          "messages",
           "updatedAt"
         ],
         "title": "SessionModel",
@@ -36688,6 +37894,18 @@
             "title": "Prelude Max Tokens",
             "description": "每次送給模型的前情大約上限（token）",
             "default": 4000
+          },
+          "recall_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Enabled",
+            "description": "自動想起以前的對話；沒選過是 null，照這一版的預設"
           }
         },
         "type": "object",
@@ -36843,6 +38061,55 @@
         "type": "object",
         "title": "SoulUpdateRequest",
         "description": "更新靈魂核心的請求模型"
+      },
+      "SplitSessionRequest": {
+        "properties": {
+          "pending_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Pending Bytes",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SplitSessionRequest",
+        "description": "按「切分」：只說還沒送出去的有多大；不收版本也不收靈魂，兩樣都由伺服器自己讀."
+      },
+      "SplitSessionResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "split",
+              "not_needed",
+              "too_large"
+            ],
+            "title": "Status"
+          },
+          "moved_rounds": {
+            "type": "integer",
+            "title": "Moved Rounds"
+          },
+          "kept_rounds": {
+            "type": "integer",
+            "title": "Kept Rounds"
+          },
+          "to_soul": {
+            "type": "boolean",
+            "title": "To Soul",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "moved_rounds",
+          "kept_rounds"
+        ],
+        "title": "SplitSessionResponse",
+        "description": "切分的結果；不需要切、放不下時對話完全沒動."
       },
       "StepUpMethod": {
         "properties": {
@@ -37367,6 +38634,10 @@
             "type": "array",
             "title": "System Notices"
           },
+          "registration_open": {
+            "type": "boolean",
+            "title": "Registration Open"
+          },
           "cpu_usage": {
             "type": "number",
             "title": "Cpu Usage"
@@ -37387,6 +38658,7 @@
           "permission_config_degraded",
           "permission_config_degraded_reason",
           "system_notices",
+          "registration_open",
           "cpu_usage",
           "memory_usage",
           "disk_usage"
@@ -37974,7 +39246,8 @@
           "display_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 100
               },
               {
                 "type": "null"
@@ -37985,7 +39258,8 @@
           "avatar_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2048
               },
               {
                 "type": "null"
@@ -37996,7 +39270,8 @@
           "bio": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 2000
               },
               {
                 "type": "null"

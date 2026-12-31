@@ -57,6 +57,7 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "post", "path": "/admin/users"},
     {"method": "patch", "path": "/admin/users/{user_id}"},
     {"method": "delete", "path": "/admin/users/{user_id}"},
+    {"method": "put", "path": "/admin/registration"},  # 人類 admin（ADR-0381）
     {"method": "post", "path": "/admin/agents/{target}/reset"},
     {"method": "get", "path": "/admin/agents/reset/last"},  # 人類 admin（ADR-0289）
 
@@ -96,6 +97,8 @@ ADMIN_REQUIRED: list[dict[str, str]] = [
     {"method": "get", "path": "/local-bridge/status"},
     # 從設定頁請小幫手開放資料夾（ADR-0320）
     {"method": "post", "path": "/local-bridge/open-requests"},
+    # 送一整份工作區設定，小幫手跳一個視窗（ADR-0384）
+    {"method": "post", "path": "/local-bridge/workspaces"},
     # 配對的人看開放名單（含完整路徑，ADR-0330）
     {"method": "get", "path": "/local-bridge/folders"},
     # 配對的人在設定頁拿掉或改成只能讀（ADR-0330 2b）

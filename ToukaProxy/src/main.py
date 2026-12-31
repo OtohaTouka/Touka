@@ -78,6 +78,7 @@ from .routers.avatar import router as avatar_router
 from .routers.away_permit import router as away_permit_router
 from .routers.bots import router as bots_router
 from .routers.chat_upload import router as chat_upload_router
+from .routers.closed_talks import router as closed_talks_router
 from .routers.config import router as config_router
 from .routers.connections import router as connections_router
 from .routers.creation import router as creation_router
@@ -85,6 +86,7 @@ from .routers.custom_models import router as custom_models_router
 from .routers.debug import router as debug_router
 from .routers.dev_channel import router as dev_channel_router
 from .routers.dispatch_callback import router as dispatch_callback_router
+from .routers.earlier_messages import router as earlier_messages_router
 from .routers.effort import router as effort_router
 from .routers.feedback import router as feedback_router
 from .routers.group_settings import router as group_settings_router
@@ -117,8 +119,9 @@ from .routers.tools_approval import router as tools_approval_router
 from .routers.ui_continue import router as ui_continue_router
 from .routers.ui_interjections import router as ui_interjections_router
 from .routers.ui_sessions import router as ui_sessions_router
+from .routers.ui_split import router as ui_split_router
 from .routers.waiting_list import router as waiting_list_router
-from .services import audit_service, avatar_service, compactor
+from .services import audit_service, avatar_service, compactor, recall_service
 from .services.auth_service import AuthService
 from .services.authorization_gateway import step_up_gate
 from .services.auto_reviewer import auto_reviewer
@@ -150,6 +153,7 @@ from .services.subagent_outputs import prune_expired_outputs
 from .services.subagent_results import prune_expired_results
 from .services.subagent_runs import prune_expired_runs
 from .services.turn_checkpoints import merge_interrupted_turns
+from .services.turn_record_cleanup import clean_turn_records
 from .services.zone_file_response import zone_file_response
 from .tools.builtin import builtin_tools_schema, tool_registry
 from .utils.async_db import init_db_async, session_service
@@ -588,6 +592,7 @@ async def _lifespan_runtime(
     await session_service.recover_pending_restore()
     # ADR-0364：上次重開時沒做完的一輪接回對話；開始服務之前做，不會和請求競爭、不丟例外
     await merge_interrupted_turns()
+    spawn_logged(clean_turn_records(), name="turn-record-cleanup")  # ADR-0382；不擋啟動
     # ADR-0343：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
     await prepare_conversation_boards()
     resource_manager.bind_ui_conversation_reader(session_service)
@@ -622,6 +627,7 @@ async def _lifespan_runtime(
     # 由 config/backup_schedule.json 控制）。
     # 以 spawn_logged 啟動，cancel_all_background_tasks() 於關機時取消。
     spawn_logged(backup_scheduler.run_loop(), name="backup_scheduler")
+    spawn_logged(recall_service.build_at_start(), name="recall-build-at-start")  # ADR-0385
     # ADR-0310：啟動時看一次模型下架日；之後由有人開畫面觸發，Proxy 不自己排程。
     model_lifecycle_service.trigger_check()
     yield
@@ -655,6 +661,8 @@ async def _cleanup_proxy_runtime(app: FastAPI, resources: _LifespanResources) ->
     if resources.bot_cleanup_required:
         cleanup_stack.push_async_callback(bot_service.stop_bots)
 
+    # 索引的連線執行緒不是背景的：沒關程式就結束不了。背景工作先停（後進先出）才關
+    cleanup_stack.push_async_callback(recall_service.close_all)
     # fire-and-forget tasks 仍可能依賴上述服務，故必須最先停止；AsyncExitStack
     # 即使中途 cleanup 失敗也會繼續。
     cleanup_stack.push_async_callback(cancel_all_background_tasks)
@@ -727,6 +735,8 @@ async def get_user_avatar(user_id: str):
 # utils/ui_origin.py，和 csrf_guard 共用）。E#17（ADR-0118）的「本機與私網任意埠」讓同一台電腦
 # 其他埠的網頁能帶 cookie 續期、讀到登入卡，已收窄。
 log_ignored_settings(UI_ORIGIN_POLICY)
+# 先加的在裡層：太大的 413 也要帶 CORS 標頭，不然網頁只看得到「連線異常」（ADR-0264）
+app.add_middleware(RequestSizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 app.add_middleware(
     UiOriginCORSMiddleware,
     allow_origins=(),
@@ -734,11 +744,10 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-New-Auth-Token"],  # 確保瀏覽器能正確讀取領取的通行證
+    expose_headers=["X-New-Auth-Token", "ETag"],  # 網頁讀得到：領取的通行證、排程清單的版本
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
-app.add_middleware(RequestSizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
 
 
 @app.middleware("http")
@@ -802,7 +811,10 @@ CORE_ROUTERS = [
     subagent_runs_router,  # ADR-0359：子代理做了什麼（只讀）
     ui_interjections_router,
     ui_continue_router,
+    ui_split_router,  # ADR-0264：手動切分
     waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
+    closed_talks_router,  # ADR-0277：讓舊對話想得起來（看與打開）
+    earlier_messages_router,  # ADR-0302 修訂：往上滑看剪掉的訊息（只讀）
     away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,
     feedback_router,
