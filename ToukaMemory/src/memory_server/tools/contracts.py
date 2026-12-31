@@ -51,14 +51,15 @@ class MemorySaveInput(PublicToolInput):
     action: Literal["save"]
     content: str = Field(
         description=(
-            f"save 必填：記憶內容；最多 {MAX_CONTENT_LENGTH:,} 字，超過的會切掉，長的分幾筆存"
+            "一件事，寫清楚是誰的事；留著他的說法（「可能要延期」不要寫成「會延期」）。"
+            f"最多 {MAX_CONTENT_LENGTH:,} 字，超過的會切掉"
         )
     )
-    tags: list[str] | None = Field(None, description="一般標籤，與 emotions 感情標籤不同")
-    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description="重要度 (1-5)")
-    emotions: list[str] | None = Field(
-        None, description="自由感情標籤，例如感謝、期待；不限制固定詞彙"
+    tags: list[str] | None = Field(
+        None, description="分類，加上這件事的其他說法和別名：找的時候照字比對，沒寫到就對不到"
     )
+    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description="5 最重要")
+    emotions: list[str] | None = Field(None, description="感情標籤")
     origin: _Origin | None = Field(None, description=_ORIGIN_SAYS)
 
 

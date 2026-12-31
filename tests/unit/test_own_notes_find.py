@@ -289,6 +289,13 @@ def test_an_old_way_of_asking_is_refused_by_name(gone: str) -> None:
     assert [error["loc"] for error in refused.value.errors()] == [(gone,)]
 
 
+def test_the_soul_is_told_six_actions_and_the_others_still_work() -> None:
+    [schema] = memory_gateway.memory_tools_schema
+    told = schema["function"]["parameters"]["properties"]["action"]["enum"]
+    assert told == ["save", "query", "update", "forget", "random", "conversations"]
+    assert set(MEMORY_ACTION_CONTRACTS) - set(told) == {"manage_dups", "diagnostics", "reindex"}
+
+
 # --- 找：新的舊的一起回來 ---------------------------------------------------------------
 
 SHARED_HIM = Teller("him", shared=True)
