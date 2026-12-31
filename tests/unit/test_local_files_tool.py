@@ -47,7 +47,7 @@ from src.utils.local_bridge_gate import (
 )
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG, GROUP_MODEL
 from src.utils.permission_grants import NameGrant
-from src.utils.presence import TURN_PRESENCE
+from src.utils.presence import PRESENCE_LAPSE_SECONDS, PRESENCE_LAPSED, TURN_PRESENCE
 from src.utils.time_utils import get_current_epoch
 
 from tests.support.local_turn import OWN_TALK, SESSION, given
@@ -292,6 +292,15 @@ async def test_refused_when_someone_else_owns_the_soul(
     said = await _call(path="a")
     assert extract_error_class(said) == "permission_denied"
     assert "shared_soul" in said
+    wired.submit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_after_the_person_left_it_says_so(wired: MagicMock) -> None:
+    """人離開了不能說成小幫手沒開：靈魂會一直試，或叫使用者檢查小幫手（第 371 項）."""
+    said = await _call(ctx=_ctx(**{TURN_PRESENCE: fresh(idle=PRESENCE_LAPSE_SECONDS)}), path="a")
+    assert json.loads(said)["reason"] == PRESENCE_LAPSED
+    assert "the user stepped away" in said and "helper is running" not in said
     wired.submit.assert_not_called()
 
 

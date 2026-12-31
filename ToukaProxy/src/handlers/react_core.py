@@ -58,7 +58,7 @@ from src.services.models.model_rules import rules_for
 from src.services.parent_turn import CUT_FOR_PERSON, YIELDS_TO_PERSON, should_stop
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import forget_shown_rules
-from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, rhythm_service
+from src.services.rhythm_service import rhythm_service
 from src.services.skill_files import forget_given_skills
 from src.services.stream_buffer_service import stream_buffer_service
 from src.services.telemetry import (
@@ -69,11 +69,11 @@ from src.services.telemetry import (
 )
 from src.services.tool_executor import ToolExecutor, fallback_call_id
 from src.services.tool_images import SentImages, ToolImages
-from src.services.turn_spend import follow_permit, turn_spend
+from src.services.turn_spend import follow_permit, rounds_while_away, turn_spend
 from src.utils.ask_user_stop import ask_user_stop_text
 from src.utils.away_permit import flush_permit
 from src.utils.isolation_policy import TERMINAL_TOOLS
-from src.utils.presence import TURN_STREAM_ID, is_human_present, take_breaker_reset, turn_lapsed
+from src.utils.presence import TURN_STREAM_ID, is_human_present, take_breaker_reset
 from src.utils.progress_events import (
     TURN_PROVIDER_BUSY,
     TURN_PROVIDER_QUOTA,
@@ -718,14 +718,6 @@ class _LapseWatch:
     lapsed: bool = False
 
 
-def _lapse_cap(context: dict[str, Any]) -> int | None:
-    """已降級的一輪從那一刻起最多再跑幾輪；沒降級回 None（ADR-0366）；離開許可照它的輪數."""
-    if not turn_lapsed(context, get_current_epoch()):
-        return None
-    permit = turn_spend(context).permit()
-    return HEADLESS_FALLBACK_ROUNDS if permit is None else permit.max_rounds
-
-
 def _reviewer_stopped(context: dict[str, Any]) -> bool:
     """照離開許可做事時審查員擋下太多次（ADR-0374）：沒有人能按卡，這一輪收尾；剛開許可的先歸零."""
     cell = attended_cell(context, unattended_breakers)
@@ -745,7 +737,7 @@ def _round_budget(
     降級（ADR-0366）時從那一刻起最多再跑沒人在場的 ``HEADLESS_FALLBACK_ROUNDS`` 輪。
     """
     lines = _spend_lines(context)
-    lapse_cap = _lapse_cap(context)
+    lapse_cap = rounds_while_away(context)
     lapsed = lapse_cap is not None
     if lapsed != watch.lapsed:
         watch.lapsed = lapsed
@@ -936,7 +928,7 @@ def _continue_after_cut(
     lines = [] if trimmed is None else [trimmed]
     if space.room.over():
         return lines, False
-    lapse_cap = _lapse_cap(context)
+    lapse_cap = rounds_while_away(context)
     if (lapse_cap is not None or not is_human_present(context)) and not (
             rhythm_service.consume_round(context.get("request_id") or "", lapse_cap=lapse_cap)):
         return lines, False

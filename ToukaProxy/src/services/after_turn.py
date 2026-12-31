@@ -169,6 +169,10 @@ class AfterTurn:
         """這段對話有沒有在等的."""
         return session_id in self._waiting
 
+    def work_waiting(self, session_id: str) -> bool:
+        """有沒有還要開跑的（接回做到的內容不算）."""
+        return any(item.kind != "graft" for item in self._waiting.get(session_id, ()))
+
     def counts(self) -> int:
         """幾筆在等或正要開跑；只看不動，靈魂已經被重置或刪除的不算."""
         waiting = sum(not _outdated(one) for line in self._waiting.values() for one in line)

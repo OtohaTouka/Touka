@@ -9,13 +9,16 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
 
 import pytest
+import yaml
 from src.middleware.layers.tool import ToolLayer
+from src.sandbox_kernel.spec import DEFAULT_BLOCK_PORTS
 from src.services.isolation.status import isolation_monitor
 from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.prompt_blocks import (
@@ -39,7 +42,9 @@ DOCKERFILE = (ROOT / "ToukaProxy" / "Dockerfile").read_text(encoding="utf-8")
 BLOCK = build_execution_environment()
 SAID = " ".join(BLOCK.split())  # 換行換成空白，比對句子用
 COMMANDS = ["execute_command", "read"]
-MAX_TOKENS = 350  # 每一輪都帶：加字之前先想值不值得
+# 每一輪都帶（有快取）：加字之前先想值不值得。350 → 470：不能等人打字、網頁開不到、關著的埠，
+# 原本都是撞到才知道，一次失敗的指令就超過這些字（第 371 項）
+MAX_TOKENS = 470
 # 說明裡列的每一樣是映像的哪個套件帶來的；從別的映像複製的寫成 COPY 那一行的來源
 CAME_FROM = {
     "git": "git",
@@ -187,6 +192,27 @@ def test_every_program_it_names_is_in_the_image() -> None:
     }
     for source in CAME_FROM.values():
         assert source in installed or f"\n{source} " in DOCKERFILE, source
+
+
+def test_the_closed_ports_are_the_real_ones() -> None:
+    named = re.search(r"Ports ([\d, ]+), and a few more", SAID)
+    assert named is not None
+    ports = {int(port) for port in named.group(1).split(", ")}
+    assert ports == set(DEFAULT_BLOCK_PORTS)
+    suggested = re.search(r"for example (\d+)", SAID)
+    assert suggested is not None and int(suggested.group(1)) not in ports
+
+
+def test_what_it_says_is_missing_is_missing() -> None:
+    """沒有 pytest（測試工具不進映像）；執行器沒有對外開埠，使用者的瀏覽器連不到."""
+    assert "pytest is not installed" in SAID and "pytest" not in CAME_FROM
+    assert "uv sync --locked --no-dev" in DOCKERFILE
+    dev = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert any(one.startswith("pytest~") for one in dev["dependency-groups"]["dev"])
+    assert not any(one.startswith("pytest") for one in dev["project"].get("dependencies", ()))
+    assert "The user's browser cannot open a web server you start here" in SAID
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert "ports" not in compose["services"]["touka-executor"]
 
 
 def test_the_waiting_days_match_the_image() -> None:

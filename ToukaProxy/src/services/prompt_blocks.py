@@ -8,9 +8,13 @@
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from src.sandbox_kernel.spec import DEFAULT_BLOCK_PORTS
 from src.utils.auth_mode import normalize_auth_mode
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # 降級（記憶模組沒載入）時給模型的一句（ADR-0323 前景-9）；四家轉接器共用
 DEGRADED_NOTE_TEMPLATE = (
@@ -47,6 +51,7 @@ TOOL_AVAILABILITY = "tool_availability"  # Tier 1：Gate 1 過濾的可讀說明
 VALIDATION_PROTOCOL = "validation_protocol"  # P2a：改動後自我驗證慣例（僅開發流程注入）
 HARNESS_CONTEXT = "harness_context"  # ADR-0139：OS 環境事實宣告（穩定層、與人格零重疊）
 CONTINUITY = "continuity"  # 現在時間／距上一輪多久／任務看板時間（附在最後一則 user 訊息尾端）
+MCP_REGISTRY = "mcp_registry"  # 開了動態掛載時，可以連哪些 MCP（連上就會變）
 MCP_UNAVAILABLE = "mcp_unavailable"  # ADR-0281 T1：設定好但現在沒連上的共用 MCP（每輪會變）
 HOOK_OUTPUT = "hook_output"  # ADR-0292：管理員設定的 hook 給模型的補充說明（資料，不是指令）
 APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場與核准（有列工具就有）
@@ -73,6 +78,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     VALIDATION_PROTOCOL,
     HARNESS_CONTEXT,
     CONTINUITY,
+    MCP_REGISTRY,
     MCP_UNAVAILABLE,
     HOOK_OUTPUT,
     APPROVAL_CONTEXT,
@@ -92,6 +98,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
 VOLATILE_SYSTEM_TAGS: tuple[str, ...] = (
     MISSION_AWARENESS,
     CONVERSATION_SUMMARY,
+    MCP_REGISTRY,
     MCP_UNAVAILABLE,
 )
 
@@ -159,7 +166,13 @@ def build_validation_protocol() -> str:
 
 
 def build_approval_context(
-    auth_level: str, *, human_present: bool, followup: str, attended_relaxation: bool = False
+    auth_level: str,
+    *,
+    human_present: bool,
+    followup: str,
+    attended_relaxation: bool = False,
+    commands: str = "runs",
+    limits: Sequence[str] = (),
 ) -> str:
     """建構 <approval_context> 區塊：這一輪的模式、有沒有人在場、需要核准的會怎樣（ADR-0316）。
 
@@ -175,6 +188,8 @@ def build_approval_context(
         followup: 沒人在場時，需要核准的動作該交給誰（``utils.presence.no_human_followup``）。
         attended_relaxation: 這個模式的放寬（Auto：ADR-0371；YOLO 的串接：ADR-0379）開關開著，
             而且是網頁的那一輪；只在有人在場時改說法（實際判斷另外看執行器與降級）。
+        commands: 這一輪的指令怎麼跑（``command_place.command_rule``）；都要人按或都拒絕時不勸拆開。
+        limits: 這一輪會停在哪裡、哪些做不了（``services.turn_limits.turn_limits``）。
 
     Returns:
         以 <approval_context> 包覆、前後各帶換行的區塊文字。
@@ -225,14 +240,20 @@ def build_approval_context(
             "approve (hard limits, dangerous MCP tools, and some actions when no isolated "
             "environment is available); with no human here those are denied."
         )
-    if mode == "YOLO" and human_present and attended_relaxation:
-        lines.append(YOLO_CHAIN_RULE)
-    elif mode == "YOLO":
+    if mode != "Manual" and human_present and commands == "asks":
         lines.append(
-            "Shell commands that chain or embed other commands (;, |, &&, ||, backticks, "
+            "As this turn starts, every execute_command call shows an approval card: put steps "
+            "that belong together in one command."
+        )
+    elif mode == "YOLO" and commands == "runs":
+        lines.append(
+            YOLO_CHAIN_RULE
+            if human_present and attended_relaxation
+            else "Shell commands that chain or embed other commands (;, |, &&, ||, backticks, "
             "$(...), line breaks) are not run automatically; split them into single "
             "commands where you can."
         )
+    lines.extend(limits)
     if not human_present:
         lines.append(f"If a call is denied, do not retry it; {followup}.")
     return "\n" + wrap_block(APPROVAL_CONTEXT, "\n".join(lines)) + "\n"
@@ -252,6 +273,13 @@ def build_execution_environment() -> str:
         "The shared Python is read-only. For packages, make an environment in your folder first: "
         "uv venv, then uv pip install <packages>, then .venv/bin/python. Install npm packages in "
         "the folder, not with -g.",
+        "Programs get no keyboard input: use options that do not ask (-y, --no-edit). "
+        "pytest is not installed: add it to your environment. Touka's own keys are not passed on.",
+        "The user's browser cannot open a web server you start here: put the HTML in your reply, "
+        "or give a file or a picture. Ports "
+        f"{', '.join(map(str, sorted(DEFAULT_BLOCK_PORTS)))}, and a few more on some setups, are "
+        "closed for listening and connecting (looks like permission denied): use another, for "
+        "example 5173.",
         "By default uv and npm here skip versions published in the last 3 days; a project's own "
         "setting wins. The pip that python -m venv makes does not, so prefer uv.",
         "If a repo already has uv.lock, add --frozen to uv sync and uv run: that installs exactly "

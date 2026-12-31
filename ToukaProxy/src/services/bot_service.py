@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 from src.adapters.discord_bot import DiscordAdapter
 from src.adapters.telegram_bot import TelegramAdapter
 from src.config import get_config_dir
+from src.services.own_bots import own_bots
 from src.services.resource_manager import resource_manager
 from src.utils.agent_spellings import is_same_agent, legacy_spellings
 from src.utils.config_document import BadShapeError, place, read_for_update, require_any_key
@@ -232,6 +233,14 @@ class BotService:
         await self.stop_bots()
         await self.start_bots()
 
+    def has_bot(self, identity: "AgentIdentity") -> bool:
+        """這個靈魂有沒有自己的機器人在跑（哪個平台都算）."""
+        return any(
+            is_same_agent(flatten_agent_id(bot.agent_id), identity.agent_id)
+            for bots in self._running_bots.values()
+            for bot in list(bots.values())
+        )
+
     async def send_external_message(
         self, identity: "AgentIdentity", platform: str, channel_id: str, content: str
     ) -> "SentParts | None":
@@ -249,3 +258,4 @@ class BotService:
 
 
 bot_service = BotService()
+own_bots.has_bot = bot_service.has_bot

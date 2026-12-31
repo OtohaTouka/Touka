@@ -133,7 +133,7 @@ async def run_mcp_lifecycle_smoke_test():
             ):
                 skill_service.sync_system_dispatcher()
 
-            # 驗證 system-mcp-dispatcher/SKILL.md 生成且含 MCP registry
+            # 驗證 system-mcp-dispatcher/SKILL.md 生成，而且叫靈魂去看 mcp_registry 區塊
             dispatcher_md = test_skills_dir / "system-mcp-dispatcher" / "SKILL.md"
             if not dispatcher_md.exists():
                 raise AssertionError("system-mcp-dispatcher SKILL.md was not written.")
@@ -142,8 +142,8 @@ async def run_mcp_lifecycle_smoke_test():
             print("[*] Dispatcher SKILL.md Content:")
             print(dispatcher_content)
 
-            if "<mcp_registry>" not in dispatcher_content:
-                raise AssertionError("Dispatcher SKILL.md missing <mcp_registry> block.")
+            if "mcp_registry" not in dispatcher_content:
+                raise AssertionError("Dispatcher SKILL.md does not point to mcp_registry.")
 
             if "illegal-tool" in dispatcher_content and (
                 "C:\\" in dispatcher_content or "D:\\" in dispatcher_content

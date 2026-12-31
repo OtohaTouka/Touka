@@ -41,6 +41,8 @@ from src.adapters.content_normalize import append_to_last_user
 from src.handlers.adapters.retry import KNOWN_ERROR_TYPES
 from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.models.subagent_run import SubagentOutcome
+from src.services import destructive_ops
+from src.services.after_turn import after_turn
 from src.services.command_notices import command_notices, describe, dropped_note, key_for
 from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip, safe_ref
 from src.services.continuity_lines import (
@@ -137,9 +139,23 @@ HEARTBEAT_TRIGGERS = ("schedule", "manual")
 # 投影是 SSOT；每日排程有選星期幾時送的是 weekly
 SCHEDULE_MODES = (*get_args(HeartbeatSchedule.model_fields["mode"].annotation), "weekly")
 RETRIGGER = "retrigger"  # 內部值：只有 /v1/heartbeat/retrigger 會設，/awaken 收不到
-PULSE_LINE = "- Pulse {pulse} of {total}: replying with text ends this pulse only; {after}"
-PULSE_MORE = "{left} more pulse(s) will wake you again."
+PULSE_LINE = "- Pulse {pulse} of {total}{rounds}: replying with text ends this pulse only; {after}"
+PULSE_ROUNDS = (
+    ", at most {rounds} tool rounds in this pulse (after that no tool runs and you only get to "
+    "wrap up)"
+)
+PULSE_MORE = (
+    "at most {left} more pulse(s) may wake you again, so do not leave needed work or your report "
+    "for later."
+)
 PULSE_LAST = "this is the last pulse of this run."
+WAITING_WORK = (
+    "- Heartbeat work may be waiting in this conversation: unless it was stopped or was just "
+    "finishing, it goes on by itself right after this reply. If the user does not want it, start "
+    "by asking them to press stop while you are still replying (ask_user, if you have it, keeps "
+    "the reply open for them). Once it has started, stop does not reach it: they then have to "
+    "write to you here first, which pauses it, and press stop during that reply."
+)
 WOKEN_LABEL = "Woken by"
 WAKE_TEXTS = {
     "schedule": "a schedule",
@@ -377,6 +393,13 @@ async def _interrupted_lines(session_id: str | None, *, sns: bool) -> list[str]:
     return [INTERRUPTED_TURN_LINE.format(done=turn.steps_done, unknown=turn.steps_unknown)]
 
 
+def _waiting_work(session_id: str | None, *, sns: bool) -> list[str]:
+    """這段對話有心跳在等，或還沒收尾（可能正要讓人先說，ADR-0393）；口頭答應不做擋不住它."""
+    running = destructive_ops.conversations_with_heartbeats()  # 開跑就算，不等第一個脈衝登記
+    waits = session_id in running or after_turn.work_waiting(session_id or "")
+    return [WAITING_WORK] if waits and not sns else []
+
+
 def _earlier_turns_line(timeline: TimelineSnapshot | None) -> str | None:
     """這段對話較早幾輪的時間，舊到新；隔一小時以上標出間隔.
 
@@ -585,6 +608,7 @@ class HeartbeatWake:
     trigger: str | None = None
     schedule_mode: str | None = None
     rerun_started_at: float | None = None  # 被重跑的那次開始時間（秒，伺服器時鐘）
+    rounds: int = 0  # 這個脈衝的工具輪上限；0 是沒說
 
 
 def _wake_lines(wake: HeartbeatWake, now_s: float) -> list[str]:
@@ -596,7 +620,12 @@ def _wake_lines(wake: HeartbeatWake, now_s: float) -> list[str]:
         woken = f"{woken} ({SCHEDULE_MODE_TEXTS[wake.schedule_mode]})"
     after = PULSE_MORE.format(left=left) if left > 0 else PULSE_LAST
     lines = [
-        PULSE_LINE.format(pulse=wake.pulse, total=wake.total, after=after),
+        PULSE_LINE.format(
+            pulse=wake.pulse,
+            total=wake.total,
+            rounds=PULSE_ROUNDS.format(rounds=wake.rounds) if wake.rounds else "",
+            after=after,
+        ),
         f"- {WOKEN_LABEL}: {woken}",
     ]
     if wake.trigger == RETRIGGER:
@@ -770,6 +799,7 @@ async def build_continuity_block(
         else:
             lines.append(await _previous_turn_line(soul, session_id, now_s, timeline))
             lines.extend(await _interrupted_lines(session_id, sns=sns))
+            lines.extend(_waiting_work(session_id, sns=sns))
             earlier = _earlier_turns_line(timeline)
             if earlier is not None:
                 lines.append(earlier)

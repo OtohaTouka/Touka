@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from src.models.context import PipelineContext
+    from src.services.project_root_gate import ProjectRootVerdict
 
 logger = logging.getLogger(__name__)
 
@@ -154,16 +155,29 @@ def _folders_of(root: Path, path: object) -> list[tuple[str, ...]]:
     return [folders[:depth] for depth in range(1, len(folders) + 1)]
 
 
-async def open_project_rules(project_id: str, ctx: PipelineContext) -> str:
+async def folder_verdict(project_id: str, ctx: PipelineContext) -> ProjectRootVerdict | None:
+    """一輪開始時查一次：檔案工具這一輪能不能用這個資料夾；查的時候出錯回 ``None``，對話照常."""
+    try:
+        return await check_project_root(project_id, ctx.get("identity"))
+    except Exception:
+        logger.exception("The folder of project %s could not be checked.", project_id)
+        return None
+
+
+async def open_project_rules(
+    project_id: str, ctx: PipelineContext, verdict: ProjectRootVerdict | None
+) -> str:
     """一輪開始時：能帶就放進 ctx，回根目錄那一份；查不成就說一聲，對話照常.
 
-    專案根過檔案工具同一套檢查（工作區外、連結、受保護的位置都不行）。
+    ``verdict`` 是 ``folder_verdict`` 查的：和檔案工具同一套檢查（工作區外、連結、受保護的位置
+    都不行）。
     """
     ctx[PROJECT_RULES_KEY] = None
     if not ctx.get("project_rules_allowed"):
         return ""
+    if verdict is None:
+        return _NOT_OPENED
     try:
-        verdict = await check_project_root(project_id, ctx.get("identity"))
         if verdict.root and not verdict.reason:
             rules = ProjectRules(project_id, Path(verdict.root))
             block = await rules.root_block()

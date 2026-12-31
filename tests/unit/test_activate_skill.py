@@ -182,6 +182,17 @@ async def _connect(server_id: str, **extra) -> str:
     return await system.connect_mcp_server(server_id, **context)
 
 
+@pytest.mark.parametrize(
+    ("bound", "agent", "may"),
+    [("A", "A", True), ("ToukaSoulA", "A", True), ("B", "A", False), (None, "A", False),
+     ("A", None, False), (None, None, False)],
+)
+def test_only_the_soul_the_chat_belongs_to_may_write_it(bound, agent, may):
+    """兩邊都不知道是誰時也不行（ADR-0245）."""
+    identity = AgentIdentity.for_role(agent, "Owner") if agent else None
+    assert system.may_write_session({"agent_id": bound}, identity) is may
+
+
 async def test_connecting_a_server_adds_it_to_this_chat(chat):
     _row, save = chat
     assert (await _connect("on")).startswith("Success")
@@ -197,7 +208,7 @@ async def test_connecting_a_server_adds_it_to_this_chat(chat):
         ("nope", {}, "not found"),
         ("first", {}, "not found"),
         ("on", {"session_id": None}, "No session_id"),
-        ("on", {"agent_id": "Someone"}, "not bound to you"),
+        ("on", {"identity": AgentIdentity.for_role("Someone", "Owner")}, "not bound to you"),
     ],
 )
 async def test_what_cannot_be_connected_changes_nothing(chat, server_id, extra, said):

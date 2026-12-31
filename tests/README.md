@@ -109,7 +109,7 @@ tests/
 | `ToukaChat/e2e-real/cite-owner-message.spec.ts` | 實際驗證：在輸入框說過「以後都不用問」，之後靈魂引用那句、審查員看到完整原文並記下，聊天有提示、側欄看得到；Manual 與子代理看不到這個工具 |
 | `ToukaChat/e2e-real/review-grants.spec.ts` | 實際驗證：專案側欄看授權的原話、打開出處、刪掉一筆後重讀也不回來 |
 | `ToukaChat/e2e-real/card-wait.spec.ts` | 實際驗證（ADR-0370）：你在場時審批卡不倒數、寫「會等你回來」，重新整理後一樣；按「我先離開」卡片收回、顯示收回的徽章，提醒列改說已降級、只留「我還在」；按「我還在」收起、只剩「我先離開」；最後沒有留下在跑的串流。安全設定「少按卡」的每一個開關：關掉存檔，重新開頁還是關、其他設定不變，再打開也一樣；「只看不改」那一項的說明寫到開著的技能附的檔，淺色、深色、手機寬都看得完整（ADR-0394）；一般使用者看不到安全設定 |
-| `ToukaChat/e2e-real/yolo-chains.spec.ts` | 實際驗證（ADR-0379）：安全設定「YOLO 可以把指令串在一起跑」預設開，關掉存檔後其他設定不變，靈魂下一輪讀到的規則跟著變；沙盒沒有執行器，所以開關開著時串接照舊跳「未隔離」的卡、拒絕後什麼都沒做。真的跑完一條由 `tests/integration/test_isolation_linux.py` 驗；同一次也看沒有執行器時靈魂讀不到 `<execution_environment>`（ADR-0388） |
+| `ToukaChat/e2e-real/yolo-chains.spec.ts` | 實際驗證（ADR-0379）：安全設定「YOLO 可以把指令串在一起跑」預設開，關掉存檔後其他設定不變；沙盒沒有執行器，所以開或關，串接都跳「未隔離」的卡、拒絕後什麼都沒做，靈魂讀到的也是「每一條都會跳卡」。真的跑完一條由 `tests/integration/test_isolation_linux.py` 驗；同一次也看沒有執行器時靈魂讀不到 `<execution_environment>`（ADR-0388） |
 | `ToukaChat/e2e-real/new-project-folder.spec.ts` | 實際驗證（ADR-0395，深淺色與 390 寬都截圖）：填名稱就建好、開得了專案的對話、同名的不蓋掉、執行器沒好時說得出來、管理員關掉之後只剩路徑；沙盒沒有執行器，「準備好了」與「清 HOME」是替身 |
 | `ToukaChat/e2e-real/skill-files.spec.ts` | 實際驗證（ADR-0389，桌面與 375 寬、深淺色都截圖）：靈魂開一個帶附檔的技能，同一輪就拿到說明、位置與清單，照那個位置讀得到參考檔，畫面上兩步都打得開、重新整理後還在；下一輪系統提示裡說明與清單各只有一份；沒有執行器時不教複製進專案（ADR-0394）。沙盒沒有執行器，執行器裡的由 `tests/docker/executor_check.py` 驗 |
 | `ToukaChat/e2e-real/away-permit.spec.ts` | 實際驗證（ADR-0374 的畫面，桌面與 375×812、深淺色都截圖、不能橫向捲動）：設定頁打開並勾選帳號，重新開頁還在、其他設定不變、金額清空或超過上限不能存，開著的舊分頁不會把別處關掉的帶回來；開離開許可（目標與金額一開始是空的）、橫幅、「我還在」、再離開、第二個分頁、重新整理、結束；「等你回來」清單在那一輪結束前就出現、檔名照字面、清掉後重新整理也沒有；填到一半那一輪結束，開始鍵旁邊看得到原因、關掉後焦點還在；按結束後馬上打字，游標不被搶走；兩個分頁各填一張，第二頁說沒開成、字還在；停止後說明原因與花費，按「知道了」不再出現；沒勾選的帳號看不到、沒有專案的說原因；往上捲也看得到「快到點」的預告、不會被拉回最下面；一輪有好幾張工具卡、任務清單中途才出現時，畫面一直跟著最新內容 |
@@ -470,6 +470,9 @@ tests/
 | `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟；PR 7-0：醒著的時鐘、來來去去的只算一次 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
 | `unit/test_limits_told_up_front.py` | 工具說明先講清楚限制（電腦上的兩個工具、子代理、讀網頁、任務清單、記憶），寫的數字和名稱要和程式、小幫手、子代理的角色設定一樣 |
+| `unit/test_turn_limits.py` | `<approval_context>` 裡這一輪的限制：沒人在場的 Auto 哪些工具會被拒（和真的政策對照）、人離開後會怎樣、審查員不再審、花費上限、沒有隔離環境；只在對得上時出現，不超過字數 |
+| `unit/test_project_folder_limits.py` | 專案說明：資料夾不能用時說原因、不說可以讀寫；一般專案的指令不從那裡開始、每一條都要人按；和 `<approval_context>` 不互相矛盾 |
+| `unit/test_limits_told_each_turn.py` | 遇到狀況時才說的限制：沒勾的工具、要管理員的、沒有自己的機器人、小幫手版本不合、可以連的 MCP（無痕和別的靈魂的對話不請人連）、沒勾的 MCP、人不在時用不到的 MCP、有心跳在等、還剩幾個工具輪 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同；怎樣算圖兩邊一致、說給人聽的上限是真的（ADR-0399） |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
 | `unit/test_local_folder_souls_security.py` | ADR-0376：名單檔：沒挑就不能用、讀不懂與讀不到、換人配對、同名靈魂、上限 |
@@ -1322,7 +1325,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | 檔案 | 說明 |
 |------|------|
 | `test_skill_parser.py` ⭐ | `skill_parser` 純函式：`split_frontmatter`/`parse_frontmatter`(yaml)/`serialize_skill_md`/`map_to_contract`/`read_touka_field`（metadata 優先、top-level fallback）/`build_frontmatter` |
-| `test_skill_service_dir.py` ⭐ | `SkillService` 目錄式載入：掃描 `config/skills/<id>/SKILL.md`、9-key 契約、`_derive_mcp_servers` 由 `.mcp.json` keys 推導（含 exists 檢查）；`sync_system_dispatcher()` 的 registry 沒變不重寫、讀 MCP 設定拋錯只記錄（ADR-0290） |
+| `test_skill_service_dir.py` ⭐ | `SkillService` 目錄式載入：掃描 `config/skills/<id>/SKILL.md`、9-key 契約、`_derive_mcp_servers` 由 `.mcp.json` keys 推導（含 exists 檢查）；`sync_system_dispatcher()` 不放伺服器名單（ADR-0316）、內容沒變不重寫、讀 MCP 設定拋錯只記錄（ADR-0290） |
 | `test_skill_progressive.py` ⭐ | Progressive Disclosure 三層：metadata 常駐 / body 觸發 / `get_skill_resource`/`list_skill_files` 按需（目錄逃逸防護） |
 | `test_skill_dispatcher.py` ⭐ | `sync_skill_dispatcher()` 動態生成 `system-skill-dispatcher`（列非系統 skill 的 name+description），update/delete 後 re-sync；內容沒變不重寫（只差 CRLF 也算沒變）、舊檔讀不到（不是 UTF-8、權限錯誤）照寫；`ToukaProxy/src` 沒有模組在載入時直接呼叫兩個 sync，建立服務與重新載入技能也不寫調度員檔（ADR-0290） |
 | `test_activate_skill.py` ⭐ | `activate_skill` 工具（仿 `connect_mcp_server`）：RBAC `can_use_skill` 檢查、寫 `session.active_skills`、當輪回說明（ADR-0389） |
@@ -1894,7 +1897,7 @@ python scripts/guard_all.py
 | `e2e-real/session-attention.spec.ts` ⭐ | ADR-0300 實際驗證：核准與提問與外掛工具亮等您處理、同時提問排隊、重新整理、有新內容的小點、減少動態、無痕、可見範圍、手機、有新內容提示與存檔失敗。 |
 | `e2e-real/approval-card-fields.spec.ts` ⭐ | ADR-0345 實際驗證：假模型叫 write 時多塞數字鍵「0」～「5」與塞滿換行的 `_ctx`，審批卡照 write 的定義列 `scope`、`path`、`content`，其他收成最後一列「(other fields)」（沒有「0」那一列、沒有換行）；重新整理後照樣；按拒絕卡片收掉 |
 | `e2e-real/approval-stats.spec.ts` ⭐ | ADR-0355 實際驗證：Auto 同一輪連派 4 次子代理、假審查員每次轉人；前 3 張卡第一句是「審查員看過但沒有放行」、按拒絕，第 4 張是熔斷卡、第一句是「這次審查員沒有看過這個動作」並說核准會恢復；統計端點的熔斷次數加 1、卡數與問了模型的審查至少各加 4 與 3（統計檔各規格共用，只比差值）；統計頁看得到「連續被擋暫停」與不算在內的審批面 |
-| `e2e-real/approval-windows-hidden-chars.spec.ts` ⭐ | ADR-0347 實際驗證：Auto 審查員轉人（假審查員回 escalate）的理由夾著零寬空格與右到左覆寫，卡上是記號、整頁沒有原本的字，重新整理後照樣；技能安裝視窗（沙盒放 `skill_market.json`、靈魂多給 `request_skill_install`）的名稱與參數畫成記號、參數裡的空白也畫出來，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗，模型收到 `approval_card_unshowable`；靈魂的主人裡有一般帳號時不跳視窗、不安裝，模型收到 `admins_only`（ADR-0377 決定 14） |
+| `e2e-real/approval-windows-hidden-chars.spec.ts` ⭐ | ADR-0347 實際驗證：Auto 審查員轉人（假審查員回 escalate）的理由夾著零寬空格與右到左覆寫，卡上是記號、整頁沒有原本的字，重新整理後照樣；技能安裝視窗（沙盒放 `skill_market.json`、靈魂多給 `request_skill_install`）的名稱與參數畫成記號、參數裡的空白也畫出來，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗，模型收到 `approval_card_unshowable`；靈魂的主人裡有一般帳號時不列這個工具，系統提示寫明要找管理員，不跳視窗、不安裝（ADR-0377 決定 14、ADR-0316） |
 | `e2e-real/evolution-deploy-window.spec.ts` ⭐ | ADR-0275 修訂實際驗證：靈魂自己寫的工具真的建環境、試跑後跳出部署視窗；沒有套件時寫「沒有要安裝的套件。」，拒絕後不登記；列出 `pip` 時看得到那一項與整份源碼，按核准後有提示、重建（提案檔只剩識別碼與名稱）、登記進 MCP 清單，最後刪掉。後端設了 `PIP_NO_INDEX`，整段不連網 |
 | `e2e-real/approval-card-hidden-chars.spec.ts` ⭐ | ADR-0346 實際驗證：假模型叫 write、路徑夾著不換行空格、零寬空格、右到左覆寫，按任何按鈕之前卡上是三個 `⟨U+XXXX⟩` 記號、整頁文字裡沒有原本的字，重新整理後照樣，按拒絕收掉；路徑夾著換頁字元時不跳卡、沒寫檔，模型收到 `approval_card_unshowable`，展開步驟看得到說明 |
 | `src/lib/__tests__/trim_graft.test.ts`、`src/lib/providers/__tests__/SessionListProvider.trimGraft.test.tsx` ⭐ | ADR-0302：讀後端驗過的共用範例判斷「是不是剪裁造成的」（多寫一則、內容或標題改過、沒剪任何一則都不算；多出來的分支要是這一頁本來就有的，內容與上一則沒變、走得到留下的主幹，互相指的也停得下來）；接上去時留下的分支還在、可以停在上面或接著說，被剪的節點與分支、舊摘要不寫回，逾時那條換成本機富版，接在被剪掉的主幹或分支上、改過被剪的那則都照舊提示；Provider 的一般保存、回覆收尾、「僅重試保存」都接一次、不跳提示，不是剪裁照舊提示、只送一次 |
