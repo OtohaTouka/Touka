@@ -28,7 +28,6 @@ from src.models.identity import AgentIdentity
 from src.models.local_bridge import (
     ACCOUNT_BLOCKED,
     ACCOUNT_UNKNOWN,
-    MAX_JOB_RESULT_BYTES,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
     LocalFolderReport,
@@ -548,9 +547,11 @@ async def submit_result(
     pairing: Annotated[LocalPairingRecord, Depends(_require_local_helper_token)],
 ) -> LocalJobAck:
     """小幫手回報結果。"""
-    if len(result.model_dump_json().encode("utf-8")) > MAX_JOB_RESULT_BYTES:
+    bridge = get_local_bridge()
+    limit = bridge.result_limit(job_id, pairing.generation, result)
+    if len(result.model_dump_json().encode("utf-8")) > limit:
         raise ToukaException(ErrorCode.LOCAL_HELPER_RESULT_TOO_LARGE)
-    if not get_local_bridge().deliver(job_id, pairing.generation, result):
+    if not bridge.deliver(job_id, pairing.generation, result):
         local_workspaces.late_answer(job_id, result)
         raise ToukaException(ErrorCode.LOCAL_HELPER_JOB_GONE)
     return LocalJobAck()

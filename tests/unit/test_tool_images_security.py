@@ -100,6 +100,24 @@ def test_a_huge_encoded_image_is_refused_before_all_of_it_is_decoded(
     assert [len(call.args[0]) for call in decoder.call_args_list] == [64]
 
 
+def test_an_encoded_image_of_exactly_the_limit_is_kept(monkeypatch: pytest.MonkeyPatch):
+    """base64 結尾的補位不算進大小：小幫手給得出來的最大一張，這裡要收得下."""
+    for extra in range(3):
+        raw = PNG + bytes(extra)
+        monkeypatch.setattr(tool_images, "MAX_PROJECT_IMAGE_BYTES", len(raw))
+        box = ToolImages(visible=True)
+        box.take_encoded(base64.b64encode(raw).decode())
+        assert len(box.items) == 1
+        monkeypatch.setattr(tool_images, "MAX_PROJECT_IMAGE_BYTES", len(raw) - 1)
+        assert "smaller copy" in box.take_encoded(base64.b64encode(raw).decode())
+
+
+def test_an_encoded_image_can_have_a_name():
+    box = ToolImages(visible=True)
+    assert box.take_encoded(SHOT.data).startswith("'tool image' is an image")
+    assert box.take_encoded(SHOT.data, "x.png").startswith("'x.png' is an image")
+
+
 def test_an_image_is_not_printed_by_accident():
     assert SHOT.data not in repr(SHOT)
 

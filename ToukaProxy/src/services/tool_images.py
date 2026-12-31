@@ -110,15 +110,15 @@ class ToolImages:
             "this reply only; read it again later if you need it."
         )
 
-    def take_encoded(self, data: str) -> str:
-        """MCP 工具回的 base64；收不了的寫在括號裡說一聲，整份解開之前先看種類、張數和大小.
+    def take_encoded(self, data: str, name: str = "tool image") -> str:
+        """MCP 工具、小幫手回的 base64；收不了的在括號裡說一聲，整份解開前先看種類、張數和大小.
 
         不用 ``Error`` 開頭：開頭是它會被當成工具失敗，但工具本身做成功了。
         """
-        name = "tool image"
         if detect_image(_decoded(data[:_HEAD_CHARS])) is None:
             return NOT_AN_IMAGE
-        if refusal := self._refusal(name, len(data) * 3 // 4):
+        # 結尾的補位不是內容：剛好到上限的也收得下
+        if refusal := self._refusal(name, len(data) * 3 // 4 - data[-2:].count("=")):
             return f"[{refusal}]"
         return self.take(name, _decoded(data)) or NOT_AN_IMAGE
 

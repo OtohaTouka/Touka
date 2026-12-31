@@ -16,6 +16,7 @@ from src.models.identity import AgentIdentity
 from src.models.local_bridge import (
     MAX_JOB_RESULT_BYTES,
     MAX_OPEN_NAME_CHARS,
+    MAX_PICTURE_RESULT_BYTES,
     PROTOCOL_VERSION,
     LocalPairingRecord,
 )
@@ -257,12 +258,12 @@ def test_host_mount_roots_are_sent(client: TestClient, monkeypatch: pytest.Monke
 
 
 def _deliver_flow(
-    client: TestClient, wired: LocalBridge, token: str, action: str
+    client: TestClient, wired: LocalBridge, token: str, action: str, **args: Any
 ) -> tuple[str, Any]:
     """在 TestClient 的事件迴圈上放一件工作，回傳工作編號與 future。"""
     portal = client.portal
     assert portal is not None
-    future = portal.start_task_soon(wired.submit, action, {"path": "a"}, "Soul")
+    future = portal.start_task_soon(wired.submit, action, {"path": "a", **args}, "Soul")
     for _ in range(50):
         body = _poll(client, token).json()
         if body["job"] is not None:
@@ -332,6 +333,97 @@ def test_oversized_result_is_refused(client: TestClient, wired: LocalBridge) -> 
         headers={HEADER: token},
     )
     assert response.status_code == 413
+    future.cancel()
+
+
+# --- 看圖（ADR-0399）：只有要了圖、而且剛好回一張圖的那一件可以比較大 ---
+
+BIG = "A" * (2 * 1024 * 1024)
+
+
+def _give(client: TestClient, token: str, job_id: str, data: Any, status: str = "ok") -> int:
+    return client.post(
+        f"/v1/local-bridge/jobs/{job_id}/result",
+        json={"status": status, "data": data},
+        headers={HEADER: token},
+    ).status_code
+
+
+def test_a_picture_is_accepted_for_the_read_that_asked(
+    client: TestClient, wired: LocalBridge
+) -> None:
+    token = _pair(client)
+    _poll(client, token)
+    job_id, future = _deliver_flow(client, wired, token, "read", pictures=True)
+    assert _give(client, token, job_id, {"picture": BIG, "size": 9}) == 200
+    assert future.result(2).data == {"picture": BIG, "size": 9}
+
+
+@pytest.mark.parametrize(
+    "which", ["did not ask", "asked with a word", "list", "unknown", "not sent", "done", "taken"]
+)
+def test_every_other_job_still_stops_at_one_mebibyte(
+    client: TestClient, wired: LocalBridge, which: str
+) -> None:
+    """看是哪一件，不看內容像不像圖。"""
+    token = _pair(client)
+    _poll(client, token)
+    portal, future = client.portal, None
+    assert portal is not None
+    if which == "unknown":
+        job_id = "unknown"
+    elif which == "not sent":
+        asked = {"path": "a", "pictures": True}
+        future = portal.start_task_soon(wired.submit, "read", asked, "Soul")
+        while not wired._jobs:
+            portal.call(asyncio.sleep, 0.01)
+        (job_id,) = wired._jobs
+    else:
+        args = {"did not ask": {}, "asked with a word": {"pictures": "true"}}.get(
+            which, {"pictures": True}
+        )
+        action = "list" if which == "list" else "read"
+        job_id, future = _deliver_flow(client, wired, token, action, **args)
+    if which == "done":
+        assert _give(client, token, job_id, {"text": "x"}) == 200
+    elif which == "taken":
+        # 等的時候資料夾被拿掉了：這一件已經收掉
+        portal.call(wired._fail, wired._jobs[job_id], "folder_not_chosen")
+    assert _give(client, token, job_id, {"picture": BIG, "size": 9}) == 413
+    if future is not None:
+        future.cancel()
+
+
+@pytest.mark.parametrize(
+    ("data", "status"),
+    [
+        ({"text": BIG}, "ok"),
+        ({"picture": "", "text": BIG}, "ok"),
+        ({"picture": [BIG], "size": 9}, "ok"),
+        ({"picture": "A", "size": BIG}, "ok"),
+        ({"picture": BIG, "size": True}, "ok"),
+        ({"picture": BIG}, "ok"),
+        ({"picture": BIG, "size": 9, "more": 1}, "ok"),
+        ({"picture": BIG, "size": 9}, "refused"),
+    ],
+    ids=["text", "both", "a list", "long size", "odd size", "no size", "more", "refused"],
+)
+def test_only_one_whole_picture_gets_more_room(
+    client: TestClient, wired: LocalBridge, data: dict[str, Any], status: str
+) -> None:
+    token = _pair(client)
+    _poll(client, token)
+    job_id, future = _deliver_flow(client, wired, token, "read", pictures=True)
+    assert _give(client, token, job_id, data, status) == 413
+    future.cancel()
+
+
+def test_a_picture_over_its_own_limit_is_refused(client: TestClient, wired: LocalBridge) -> None:
+    token = _pair(client)
+    _poll(client, token)
+    job_id, future = _deliver_flow(client, wired, token, "read", pictures=True)
+    beyond = {"picture": "A" * MAX_PICTURE_RESULT_BYTES, "size": 9}
+    assert _give(client, token, job_id, beyond) == 413
     future.cancel()
 
 

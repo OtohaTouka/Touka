@@ -13,6 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 PROTOCOL_VERSION: Final = 5
 MAX_JOB_RESULT_BYTES: Final = 1024 * 1024
+# 看圖（ADR-0399）：``read`` 帶前一個才會回圖；回圖時用後一個，值是 base64。那一件可以比較大
+PICTURES_FIELD: Final = "pictures"
+PICTURE_FIELD: Final = "picture"
+MAX_PICTURE_RESULT_BYTES: Final = 6 * 1024 * 1024
 MAX_ERROR_MESSAGE_CHARS: Final = 2000
 MAX_REQUESTER_CHARS: Final = 128
 # 開放請求（ADR-0320）：路徑長度和小幫手的請求上限相同（parity 測試核對）
@@ -60,6 +64,8 @@ _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
 _WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
 # 會照工作區設定建資料夾的第一版（ADR-0398）
 _CREATING_HELPER_VERSION: Final = (0, 20, 0)
+# 讀得到圖片的第一版（ADR-0399）：只用來說為什麼看不到，更舊的會忽略那一格
+_PICTURE_HELPER_VERSION: Final = (0, 20, 0)
 # 檔案工具看得到可以跑程式的資料夾，只能看（ADR-0353 決定 6 的修訂）
 _LOOKING_HELPER_VERSION: Final = (0, 19, 0)
 # 每個資料夾能不能上網各自分開的第一版（ADR-0383）
@@ -121,6 +127,11 @@ def helper_sets_workspaces(version: str | None) -> bool:
 def helper_creates_folders(version: str | None) -> bool:
     """這一版小幫手會不會照工作區設定建資料夾；離線、看不懂的版本都當成不會。"""
     return version is not None and _at_least(version, _CREATING_HELPER_VERSION)
+
+
+def helper_shows_pictures(version: str) -> bool:
+    """這一版小幫手讀不讀得到圖片。"""
+    return _at_least(version, _PICTURE_HELPER_VERSION)
 
 
 def helper_takes_workspace(version: str | None, *, new_fields: bool) -> bool:
@@ -305,6 +316,16 @@ class LocalJobResult(_Strict):
     code: str | None = Field(default=None, max_length=MAX_RESULT_CODE_CHARS)
     message: str | None = Field(default=None, max_length=MAX_ERROR_MESSAGE_CHARS)
     data: dict[str, Any] | None = None
+
+    def is_one_picture(self) -> bool:
+        """剛好是一張圖：做好了，而且只有圖和大小兩格。"""
+        data = self.data or {}
+        return (
+            self.status == "ok"
+            and data.keys() == {PICTURE_FIELD, "size"}
+            and isinstance(data[PICTURE_FIELD], str)
+            and type(data["size"]) is int
+        )
 
 
 class LocalJobAck(_Strict):
