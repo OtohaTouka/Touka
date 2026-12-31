@@ -64,7 +64,7 @@
 - 權限：人類、擁有這個靈魂（或人類管理員）；靈魂用正式寫法；一個靈魂、一位人類一列，別人設的看不到。設定時專案要是自己的、在專用空間、過共用專案根閘門（`structural=True`）、沒被別的專案綁著，不合格 403／422／409；寫入時在同一個交易裡再確認專案主人（不合格 403）。讀的時候同樣重查（專案根只讀一次，兩次讀到的不同當 `root_refused`），不合格 409 `AVATAR_SOURCE_UNAVAILABLE` 帶 `reason`。沒設或已失效 404 `AVATAR_SOURCE_NOT_SET`。
 - 內容：專案根 `touka-avatar/` 第一層，不跟隨連結；入口 `index.jsx`（≤ 256 KB、UTF-8）；圖片 png／jpg／webp（副檔名與檔頭同一種，單張 ≤ `project_images.MAX_PROJECT_IMAGE_BYTES` 4 MB），最多 60 張、合計 24 MB，其餘略過並列 `skipped`（硬連結與名稱不是 UTF-8 的不佔張數，怪名稱跳脫後列出）。圖片端點只給目前清單裡的名稱（404 `AVATAR_IMAGE_NOT_FOUND`），`hash` 不符 409 `AVATAR_IMAGE_CHANGED`：畫面要**不帶 `since`** 重抓清單（Windows 上原地改寫再改回時間，版本不變但新清單的編號會更新）。
 - 同時數：清單每人同時一個、圖片每人同時 4 個（重查專案也算在內），滿了 429 `AVATAR_SOURCE_BUSY`。
-- 個資匯出多一份 `avatar_sources.json`（這位人類設過的全部列），`counts.avatar_sources`、`included` 也有；`home_handover.json` 不放形象來源。`review_grants.json`（ADR-0357）是審查員從這位人類說過的話記下的授權，含已撤銷的（只剩出處）；讀不到時 `skipped` 寫 `review_grants_unavailable`。`setting_changes.json`（ADR-0397）是這位人類電腦的設定什麼時候變了（種類、名稱、時間、靈魂），不含資料夾的指紋與要告訴哪些靈魂；讀不到時寫 `setting_changes_unavailable`，`counts.setting_changes`、`included` 也有。`projects.json` 的專案有 `on_computer`，選了電腦上資料夾的還有 `computer_folders`（ADR-0378，只有名稱）；讀不到在不在電腦上、或資料夾名稱時 `skipped` 寫 `project_folders_unavailable`，整份專案讀不到時寫 `projects_unavailable`；整份對話讀不到時寫 `conversations_unavailable`，也不放 `conversations.json`。「清除我的資料」（`POST /v1/auth/clear-my-data`）也刪這位人類設的全部列；2026-12-31 起一起刪他電腦的設定變動與上次的樣子（ADR-0397），`cleared` 多 `setting_changes`。刪靈魂前的檢查不數形象來源。
+- 個資匯出多一份 `avatar_sources.json`（這位人類設過的全部列），`counts.avatar_sources`、`included` 也有；`home_handover.json` 不放形象來源。`review_grants.json`（ADR-0357）是審查員從這位人類說過的話記下的授權，含已撤銷的（只剩出處）；讀不到時 `skipped` 寫 `review_grants_unavailable`。`setting_changes.json`（ADR-0397）是這位人類電腦的設定什麼時候變了（種類、名稱、時間、靈魂），不含資料夾的指紋與要告訴哪些靈魂；讀不到時寫 `setting_changes_unavailable`，`counts.setting_changes`、`included` 也有。`schedules.json`（ADR-0398）是 `{"orders": [...], "runs": [...]}`：他排的排程（靈魂、時間、模式、指定的對話、開著還是停了）與什麼時候跑過，不含指紋；提示的內容在 Heartbeat，不在裡面；讀不到時寫 `schedules_unavailable`，`counts.schedules`、`included` 也有。`projects.json` 的專案有 `on_computer`，選了電腦上資料夾的還有 `computer_folders`（ADR-0378，只有名稱）；讀不到在不在電腦上、或資料夾名稱時 `skipped` 寫 `project_folders_unavailable`，整份專案讀不到時寫 `projects_unavailable`；整份對話讀不到時寫 `conversations_unavailable`，也不放 `conversations.json`。「清除我的資料」（`POST /v1/auth/clear-my-data`）也刪這位人類設的全部列；2026-12-31 起一起刪他電腦的設定變動與上次的樣子（ADR-0397），`cleared` 多 `setting_changes`。刪靈魂前的檢查不數形象來源。
 
 ## 專案的 git 畫面端點（2026-12-04，ADR-0341 git-integration PR 2）
 
@@ -733,7 +733,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - **說到哪裡**：不另外記，看現在這條線上的回覆存著的小提示（`line_of`，由 `SoulLayer` 讀對話時順便算）。
 - **時限**：一輪查一次，最多等 1 秒（`WAIT_SECONDS`）。逾時或出錯就不附，log 一行（出錯是 `Setting changes could not be read (<例外種類>)`，等太久是 `… could not be read in time`），不含內容；照常回覆，下一輪再說。沒有錯誤碼。
 - **存好設定就看一眼**：`services/hooks/lifecycle.py` 的 `notify_config_change` 通知 hook 之後，叫 `on_config_change` 接上的那一個（`main.py` 接 `environment_record.look_soon`）；`restore` 不叫。
-- **清空我的資料**：`POST /v1/auth/clear-my-data` 最後一步刪掉這個人的變動與上次的樣子，回應多 `cleared.setting_changes`；刪不掉時回 500，專案設定、個人資料、頭像已經清好，再按一次就會清。說給靈魂聽過的留在對話裡。
+- **清空我的資料**：`POST /v1/auth/clear-my-data` 最後兩步：先刪他的排程執行紀錄（最近一小時的除外；排程本身留著，回應多 `cleared.schedule_runs`、`retained.schedules`，ADR-0398），再刪掉這個人的變動與上次的樣子，回應多 `cleared.setting_changes`；刪不掉時回 500，專案設定、個人資料、頭像已經清好，再按一次就會清。說給靈魂聽過的留在對話裡。
 
 ## Claude 工具定義：根層組合子（ADR-0266）
 
@@ -932,6 +932,16 @@ trim以strict原基底CAS，不能覆蓋UI新樹。詳 [ADR-0231](adr/0231-sessi
 GET 回裸 list，輸出型別預設以正確呈現 sparse 舊排程；ETag 保持 HB schedules-only revision。
 POST 為 upsert，mutation 必須 If-Match；bridge 先取得當前 revision／所有權，HB 在同一 transaction lock 內再驗，
 競態回409且無副作用。沒有重新啟用 Proxy scheduler。
+
+誰排的（ADR-0398）：GET 回 `ScheduleView`，比 Heartbeat 那一筆多 `made_by`（`you`／`other`／`unknown`，不給名字與編號；要確認的是 null）、
+`needs_confirm`（開著、但主程式不認得或內容在別處改過，不會跑）、`stopped_reason`（`conversation_gone`、`changed_outside`）；ETag 仍是 Heartbeat 的版本。
+POST 存檔的人就是排的人，只有停用不換人；瀏覽器送來的 `made_by`、`needs_confirm`、`stopped_reason`、`person_id`、`origin`、`content_by`、`commands`、`commands_by` 一律丟掉；
+沒帶 `id` 時由主程式產生；提示以 `touka-schedule:` 開頭回 422 `HEARTBEAT_SCHEDULE_INVALID`。先改自己的表再送 Heartbeat，只有它明確說沒存（`committed: false` 或 `persisted: "OLD"`）才改回來；
+存、刪、確認一次做一個。
+
+`POST /v1/heartbeat/schedules/confirm`，body `{"ids": [...]}`（至少一個，多的欄位 422）加 If-Match，回 `{"status": "confirmed"}`：把這幾個記到呼叫的人名下。
+每次當下驗證（`step_up_routes` 的 FRESH）。整批一起成功或都不做：沒帶 If-Match 428；編號不存在或管不到 404 `HEARTBEAT_SCHEDULE_NOT_FOUND`（不說是哪一個）；
+清單變過、或有一個已經不用確認 409 `HEARTBEAT_REVISION_CONFLICT`。正在還原時，這幾個端點都回 409 `SYSTEM_RESTORE_IN_PROGRESS`。
 
 固定 `HEARTBEAT_EXTERNAL_URL` origin（路徑只收空的、`/`、`/trigger`，取主機與埠；compose 預設帶 `/trigger`，2026-11-20）、拒絕 userinfo/query/fragment、無 redirect、單送且整體10秒。
 空 shared secret 不送 HTTP；服務401/403轉上游失敗，mutation timeout回結果未知。

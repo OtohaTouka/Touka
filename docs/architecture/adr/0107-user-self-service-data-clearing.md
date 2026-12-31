@@ -7,6 +7,7 @@
 
 > 🔧 **[ADR-0326](0326-deleted-soul-leftovers-not-inherited.md) 修訂（2026-11-21，PR 3a）**：解除綁定的對話（`agent_id` 清空、`former_agent_id` 記原名字）只剩 `owner_user_id` 那位人類與管理員看得到；沒有擁有者的舊專案，底下對話全解除綁定後只剩管理員。
 > 🔧 **[ADR-0397](0397-tell-souls-what-changed.md) 修訂（2026-12-31）**：清空時多刪「電腦的設定什麼時候改過」的紀錄，回應多 `cleared.setting_changes`；放在最後一步，刪不掉時回 500，前面幾項已經清好。
+> 🔧 **[ADR-0398](0398-schedules-know-who.md) 修訂（2026-12-31）**：清空時多刪他的排程執行紀錄（最近一小時的除外），排程本身留著；回應多 `cleared.schedule_runs` 與 `retained.schedules`。
 
 ## 背景（Context）
 

@@ -6,6 +6,14 @@
 
 ## 現況
 
+- **排程記得是誰排的，也認得出是哪一次（2026-12-31，ADR-0398；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。十一個 PR 的第二個；第三個是沒跑成的清單與提醒。
+  - 聊天頁、Touka、ToukaHeartbeat 三個映像要一起重建。只更新 Touka 時，叫醒沒有編號，照以前的方式跑，新的檢查都管不到它。
+  - 更新後第一次打開排程頁或第一次叫醒時，把 Heartbeat 現有的抄一次，照舊跑；`system_settings` 的 `schedules_copied` 是抄過的記號。之後在設定檔手動加的，要到排程頁確認。
+  - 還原備份之後，開著的排程全部要到排程頁確認一次。退回舊版時三張表留著無害，再升回來接著用。
+  - 還沒接的欄位：`schedule_people` 整張沒有人寫；`schedule_orders` 的原話、跑指令、提醒那幾欄也是。表的說明寫在 `utils/schedules_db.py`。
+  - 不能跑的原因在 `schedule_runs.reason`；入口擋下的現在大多只寫 `error`，第三個 PR 細分。Touka 重開時在等的那一列會一直是 `waiting`，第三個 PR 收尾。
+  - 改 `ToukaHeartbeat/models.py` 的 `DEFAULT_WAKE_PROMPT` 或 `when()` 的寫法，會讓存過的排程對不上、要重新確認。
+  - 新增一條刪 `user_sessions` 的路時，要叫 `schedules_db.stop_strays`；`tests/unit/test_schedule_cleanup.py` 會比對。
 - **每日排程可以選星期幾，排程頁說得出為什麼不能存（2026-12-30，ADR-0230 修訂；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker。聊天頁、Touka、ToukaHeartbeat 三個映像要一起重建，只重啟不夠（compose 只掛 `awaken.py`）；只更新聊天頁時，選了星期幾的排程會變成每天跑，沒有提示。不用搬資料。
   - 退回舊版前，先到排程頁把有選星期幾的停用，三個映像一起退：舊版看不懂星期幾，會每天跑。
   - 排程再加新的欄位、舊版 ToukaHeartbeat 不懂就會跑錯時，照 `knows_weekdays` 的做法：`/status` 看載入的模型有沒有那一欄，bridge 存之前先問，停用不擋。
@@ -23,5 +31,4 @@
 
 ## 待排小項
 
-- 排程沒有記下是誰建的，喚醒時不核對對話綁的專案是不是他的（ADR-0377 的限制）；做法與順序見 [proxy.md](proxy.md)。
 - Heartbeat 自己的 8082 排程 API 在容器重建前仍接受原本的金鑰值（只綁本機；執行一次 `docker compose up -d` 後關上，ADR-0251）。

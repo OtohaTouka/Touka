@@ -9,6 +9,16 @@
 - 心跳服務端的 API 不變；Proxy 用的是既有的 `GET /v1/schedules` 與帶 `If-Match` 的 `DELETE /v1/schedules/{id}`。
 - 心跳頻道（PR 3a，決定 10）：刪除靈魂、建立靈魂時，舊靈魂留下的心跳頻道（`touka.hb.v1.*`，編號由名字算出）刪掉，同名新靈魂第一次心跳時建新的空頻道，回報位置也是新的。正常流程下刪除前的重置已經刪了它。
 
+## 是哪個排程的哪一次、是誰排的（ADR-0398）
+
+- `/awaken`（含 `/v1`）選填 `schedule_id`、`due_at`（原定時間，毫秒）、`when`（時間設定，`HeartbeatSchedule.when()` 的文字）。只有排程到點才帶；三個要一起有，缺一個、或沒有編號而提示以 `touka-schedule:` 開頭，回 422 `HEARTBEAT_SCHEDULE_INVALID`。手動 `/trigger` 不帶，照以前的方式跑。請求裡自稱的「誰排的」「來源」一律不收。
+- 有編號的先在 `schedule_runs` 記下這一次（主鍵是編號加原定時間），插得進去才繼續。已經來過、或不能跑的，回 202 `{"status": "skipped", "session_id": null}`；原因只寫進表與日誌：`needs_confirm`、`changed_outside`、`conversation_gone`、`stopped`。
+- 記下這一次之後的每一個回應（含錯誤）都帶標頭 `X-Touka-Schedule-Run`，值是回應的 `status`，丟出錯誤時是 `refused`。金鑰不對、欄位不對、正在還原、資料庫寫不進去時沒有記，也不帶。Heartbeat 現在還不看這個標頭。
+- 能不能跑只看主程式的 `schedule_orders`：靈魂、提示的指紋、模式、指定的對話要和存下的一樣；只有時間不同的照跑。判斷只有一處：`services/schedule_book.why_not`，到點、輪到時、排程頁共用。
+- 有記是誰排的，擁有者那一關改查那個人：不在了、管不到、停權、登入過期都是 403 `HEARTBEAT_ORPHAN_AGENT`，`detail.reason` 寫哪一種（`not_yours`、`account_disabled`、`owner_login_expired`）。靈魂沒有任何主人時照舊拒絕。更新前就有的（`legacy`）照舊查第一位主人。
+- 原定時間由 `schedule_service._due_at` 從 APScheduler 的觸發器往回找最多 3,660 秒、不晚於現在的最後一次；同一次再送，時間一樣。
+- 兩邊版本不同：舊的 Heartbeat 不帶編號，照以前的方式跑，停用、確認與「同一次只跑一次」都管不到它；舊的主程式忽略多的欄位。三個映像要一起重建。
+
 ## Hook（ADR-0292 決定 17）
 
 - 心跳確定要跑之後發 HeartbeatStart，結束時發 HeartbeatStop（`end` 是結束原因；心跳迴圈本身出例外是 `error`；模型失敗（StopFailure 已發，含 dispatcher 補發的 `unknown`：這一輪裡 Touka 自己出的例外）時 `end` 是 `model_error`，失敗那一脈衝照算跑完、剩下的不跑）；都在背景，不影響心跳。沒有走到開始（權限、歸屬被拒）就都不發。重新觸發也算。
@@ -17,7 +27,7 @@
 
 - `/heartbeat/awaken`（含 `/v1`）與 `/v1/heartbeat/retrigger` 在讀歷史及寫入前核對執行靈魂與對話綁定；外靈魂、矛盾家、多家、退休 ID 或非法保留 ID 回 403 `SESSION_SCOPE_MISMATCH`（1221）。Debugger／admin 代打不豁免；retrigger 仍需人類存取權與既有能力閘。
 - `session_mode="independent"` 且省略 `session_id`、給空字串或 `pulse_channel_default` 時，解析為每靈魂的 `touka.hb.v1.<完整 SHA-256>`，雜湊輸入為無多餘空白的 UTF-8 JSON `["heartbeat", 正式靈魂ID]`。自己的計算 ID 也可直接指定；明確 `session_id="home"` 或 home mode 仍選家，不把模型預設值誤當成明確指定。
-- 獨立頻道或指定的對話不在就建（`session_service.open_reused_session`，社群頻道也走它）：同一個交易記下舊對話庫裡這個編號的最後一列，以前那段切走的不算新的這一段剪掉的（ADR-0385 決定 10）。舊對話庫讀不到時照常建、照常喚醒。那段對話正在剪裁時，重建要等它寫完才回；超過 Heartbeat 的 10 秒上限時，那一邊只留一行失敗的警告、不重試。
+- 獨立頻道不在就建；排程指定的對話不在就停下並說明（ADR-0398：回 404 `SESSION_NOT_FOUND` 或 202 `skipped`，排程記成 `conversation_gone`）。沒有編號的叫醒指定的對話不在時照舊會建。建的時候走 `session_service.open_reused_session`（社群頻道也是）：同一個交易記下舊對話庫裡這個編號的最後一列，以前那段切走的不算新的這一段剪掉的（ADR-0385 決定 10）。舊對話庫讀不到時照常建、照常喚醒。那段對話正在剪裁時，重建要等它寫完才回；超過 Heartbeat 的 10 秒上限時，那一邊只留一行失敗的警告、不重試。
 - `touka.` 保留給受管頻道；明確填其他保留 ID，不論是否存在都拒絕。既有頻道綁到外靈魂時拒絕，不覆寫或另挑 ID。舊共享 `pulse_channel_default`／`sns_*` 內容保留、不搬、不續寫，也不作新頻道前情。
 - 家候選及樹由同一嚴格快照讀取，只有零候選才可新建；壞家不可當 absence。DB／JSON 失敗為 `SessionPersistenceError`，保存未確認沿 `SESSION_SAVE_FAILED`，不回成功。初始提示保存成功才排背景工作；脈衝中間及最後保存以 CAS 重驗。
 - 背景歸屬／保存失敗記固定代碼、結束為 error，不追加錯誤內容、不觸發剪裁；其他錯誤的追加也經儲存閘。回合後剪裁另在歸檔／摘要前核對 scope。
@@ -36,7 +46,7 @@
 
 - Proxy `POST /v1/heartbeat/awaken`：排程沒帶 `model_override`、靈魂也沒有主要模型時回 409 `AGENT_BRAIN_NOT_SET`（1215），不啟動背景迴圈。以前這一步的檢查不會擋，背景迴圈到送出時才失敗。探針請求照舊在這之前就回；認證、能力與擁有者效期檢查不變。
 - 對話忙時等這一輪收尾再跑（ADR-0393；取代 ADR-0372 的略過）：這段對話有一輪正在跑、有請求在等、畫面還沒把那一輪補存完、有另一次心跳在跑或社群那邊正在回時（`home_handover.conversation_busy`；無痕的不算：它不存檔，也不該讓別人擋住你的心跳），`/awaken` 不寫初始提示、不啟動背景迴圈，回 202 `{"status": "deferred", "message", "session_id"}`，在記憶體記一筆待辦（`services/after_turn.py`）。那一輪收尾之後自己開跑，入口的檢查從頭做一次（登入、停權、能力、重置中、家是哪一段、舊家、模型、配額、花費、忙不忙；等的時候重置過或換了主人的不跑，少一位共同主人也算；輪到時正在重置、清除或刪除的先留著，放開標記再看，被重置的那時就丟；指定的對話刪掉了不重建），過不了照原本的方式記原因、不重試。初始提示寫真正開跑的時間，並多一句原本是幾點。由事件觸發，沒有計時器。
-- 一段對話留幾筆（ADR-0393）：定時的（`trigger=schedule`、`schedule_mode` 不是 `once`）與手動的，`init_prompt` 一樣的只留最新一筆（請求裡沒有排程編號），不一樣的各留一筆，`once` 的各留一筆，全部最多 `MAX_WAITING`（8）筆；定時的等超過 `SCHEDULE_WAIT_SECONDS`（1 小時）不跑。被換掉、放不下、等太久的記 `heartbeat_skipped`（`busy`；放不下時回 202 `status: "skipped"`）。那段對話按停止時，在等的全部取消，記 `stopped`；刪掉時也全部取消，不記。跑到一半剩下的放不下或被停止時，記的是那次心跳的結束（`busy`／`interrupted`），不是略過。Touka 重開後，還沒開跑的不見。
+- 一段對話留幾筆（ADR-0393）：定時的（`trigger=schedule`、`schedule_mode` 不是 `once`）與手動的，同一個排程只留最新一筆（ADR-0398 起用編號認；沒有編號的看 `init_prompt` 一不一樣），不同的各留一筆，`once` 的各留一筆，全部最多 `MAX_WAITING`（8）筆；定時的等超過 `SCHEDULE_WAIT_SECONDS`（1 小時）不跑。被換掉、放不下、等太久的記 `heartbeat_skipped`（`busy`；放不下時回 202 `status: "skipped"`）。那段對話按停止時，在等的全部取消，記 `stopped`；刪掉時也全部取消，不記。跑到一半剩下的放不下或被停止時，記的是那次心跳的結束（`busy`／`interrupted`），不是略過。Touka 重開後，還沒開跑的不見。
 - 背景迴圈（含 `/retrigger`）每個脈衝之前再看一次：忙就停在那裡，剩下的脈衝等那一輪收尾之後接著數、不扣配額；這時不記結束、不剪裁，in-flight 標記留著。接著跑之前再查一次主人與能不能被叫醒，之後的脈衝用靈魂那時的角色；`/retrigger` 另外重讀對話、重算原意（人最後說的話）。延後開跑或接著跑的在關機時被取消，標記也留著，重開後列在 `interrupted_runs`。
 - 跑到一半你在這段對話說了話，先接你的（ADR-0393 決定 17～22）：`_run_pulse` 在脈衝開始時把時間寫進 ctx 的 `yields_to_person`（只由伺服器寫，請求本文帶同名的沒有用），`run_react_loop` 原本看有沒有按停止的五處改問 `parent_turn.should_stop`：按了停止，或還有下一步而有人說了話（`person_waiting`：有請求在等或在跑、這個脈衝開始後有人開過一輪、社群正在回；無痕不算，子代理不看；被切斷過、重跑的那一次 `cut_before` 為真，不再看社群）。工具真的開始之前 `tool_executor` 再看一次，不做時回 `reason: "person_first"`，不算被拒。已經寫完、沒有工具要跑的算做完。停下的那個脈衝：內容定稿後排成 `graft` 接回（在你那句前面、比剩下的先做），節點的 `notices` 多一則 `person_first`、不標 `generationStopped`，不加 `done`；剩下的照上一條等。脈衝寫完了但當下存不進去（你剛說話、資料庫忙）也接回、算做完；對話不在了、換成別段、這個脈衝接在後面的那一則在它跑的時候被刪了（第一個脈衝是排程的提示，之後的是「請繼續」；都是 `SESSION_NOT_FOUND`）或歸屬變了，照舊以 `error` 結束。存不進去、這個脈衝開始後還沒有人說過話，而存檔最後一則是 `user`、又不是這個脈衝接在後面的那一則（人剛存好、請求還沒到；只有附件的、按重新產生的都算）：先 `closing_saves.expect_next`，等請求到（最多 10 秒）才接回；這次心跳不剪裁，留給那一輪收尾時剪。每個脈衝開始時看排程的提示在不在現在這一版（人改了更早的訊息或重新產生時不在），不在就再寫一次。收尾途中按停止：剩下的不跑，記 `interrupted`。
 - 先檢查再寫（ADR-0323 PR 2）：`/awaken` 在寫初始提示**之前**檢查模型（和脈衝同一套解析，`model_override` 優先）、每日自主配額與花費上限；跑不了就不寫提示、不啟動背景迴圈，記一筆 `heartbeat_skipped`，回真正的錯誤碼：沒設主要模型 409 `AGENT_BRAIN_NOT_SET`（原因 `no_brain`），名字只差大小寫等解析不出來時回 `request_model_name` 丟出的碼（例如 409 `MODEL_NAME_AMBIGUOUS`，原因 `no_model`），配額用完或到花費上限 429 `AUTONOMY_LIMIT_REACHED`（1121，原因 `quota` 或 `budget`，兩種共用一個碼）。探針照舊先寫再回、不檢查。背景迴圈每個脈衝前照舊再檢查一次（同一組檢查，多脈衝之間仍可能用完）。心跳端收到錯誤只記 log、不重試，下一次排程照常。
@@ -49,7 +59,7 @@
 - 每個脈衝送出前，靈魂的請求最後一則 user 尾端附 `<continuity>`（心跳模式：人類多久沒來、上一次自主執行、最近完成、任務看板），只在送出的請求、不寫回對話樹；審查員的原意不含它。心跳另寫一行「沒帶聊天的技能與這段對話的專案說明」（ADR-0323）；這個脈衝有帶專案時改寫成「沒帶聊天的技能，有帶這段對話的專案」（ADR-0393）。不是靈魂的代理人（例如 DebugAgent）拿精簡版：現在時間、沒人在場、第幾個脈衝與被誰叫醒、同一句沒帶技能與專案（只有列出的工具），不讀活動紀錄、看板與家。
 - 原本的時間前綴保留：nudge 前綴格式逐字不變，時間和區塊的 Current time 是同一個值；第一個脈衝的初始提示前綴是 `/awaken` 寫入當下。
 - 靈魂的心跳請求帶主線的前情（`<soul_prelude>`，在家或子對話都帶），不帶家原文（`inject_mainline(mode="heartbeat")`，ADR-0305）。在家時另帶還沒交接完的舊家原文（ADR-0306）。
-- 心跳帶這段對話綁的專案（ADR-0393）：每個脈衝組一次 `<project_context>`（和聊天同一個 `project_block`），接在 system 後面。對話主人看得到那個專案、也還能用這個靈魂才帶；`/retrigger` 時專案看按的那個人；對話沒有主人（心跳自己建的家與頻道）、主人不在或停權、靈魂換給別人了、專案是別人的、佔位的專案都不帶。專案自己的 `AGENTS.md` 只在對話主人就是專案主人、而且還擁有這個靈魂時帶；`/retrigger` 還要是他本人按的，管理員按別人的對話時只帶說明。讀不到時不帶、心跳照跑，記 log。專用空間的專案改說「沒有人在場，不能跑指令，檔案工具照常」；權限、送審與工具清單都不變。
+- 心跳帶這段對話綁的專案（ADR-0393）：每個脈衝組一次 `<project_context>`（和聊天同一個 `project_block`），接在 system 後面。對話主人看得到那個專案、也還能用這個靈魂才帶；`/retrigger` 時專案看按的那個人；有記是誰排的排程，排的人也要看得到（ADR-0398）；對話沒有主人（心跳自己建的家與頻道）、主人不在或停權、靈魂換給別人了、專案是別人的、佔位的專案都不帶。專案自己的 `AGENTS.md` 只在對話主人就是專案主人、而且還擁有這個靈魂時帶；`/retrigger` 還要是他本人按的，管理員按別人的對話時只帶說明。讀不到時不帶、心跳照跑，記 log。專用空間的專案改說「沒有人在場，不能跑指令，檔案工具照常」；權限、送審與工具清單都不變。
 - 心跳組這段對話自己的歷史時，助理那則存下的工具步驟寫成工具紀錄（`utils/tool_records.annotate_history`，詳細；最近 10～19 輪詳細、再往前 50 輪簡短），所以在家跑時看得到網頁回合用過的工具與結果開頭；假的紀錄標記換掉（ADR-0319）。
 - 心跳脈衝用過的工具也存下來（ADR-0319 PR 2，`utils/tool_step_collector.py`）：掛在這個脈衝最後寫入的助理節點的 `steps`，只用了工具、沒寫文字的脈衝也寫一則內容空白的回覆；核准只存結果，結果 2,000 字、參數值 500 字、每則 30 步為上限。畫面因此看得到心跳的工具卡，下一個脈衝的工具紀錄也看得到。
 - 失敗怎麼存（ADR-0322 PR 2a）：脈衝的模型失敗時，已經寫出的文字與工具步驟照存，這個脈衝最後寫入的節點加 `generationFailed: true`（一個字都沒寫也留一個空節點），不再把失敗句存成靈魂的回覆；dispatcher 沒接到的例外也這樣收（ADR-0364）；其他地方出例外、整個心跳停下時寫一則空的 `System` 節點加同一個旗標，錯誤原文只進 log。組歷史時加「〔本回合出錯，沒有完成〕」（ADR-0318）。
@@ -74,6 +84,7 @@
 此節為已實作來源候選，B2／B3 階段接受；最終 B6 見 ADR-0230；發布／live 狀態當時記在 HANDOVER，現在只留在開源前的私人歷史。
 
 - HB `GET/POST /v1/schedules`、`DELETE /v1/schedules/{id}` 沿 Bearer secret。GET 保留原欄位 presence，ETag 是 schedules-only canonical revision，不包含 token；mutation 在同一交易 lock 內檢查可選 If-Match。
+- 不認得的、在別處改過的排程要人確認才跑：Proxy `POST /v1/heartbeat/schedules/confirm`（ADR-0398，見 [PROXY_INTERFACE](PROXY_INTERFACE.md)）；它只寫主程式的表，不動 Heartbeat。
 - 真人管理走 Proxy `/v1/heartbeat/schedules`：fresh human JWT、一般 user 限 owned agents、admin 全域；更新驗舊／新 agent，隱藏 ID 不洩漏。bridge 必帶 If-Match，409 無副作用。
 - `models.py` 是純模型 SSOT，`sync_heartbeat_models.py` 生成 Proxy 投影；舊合法 `9:00`／`09:00` 與未指定欄位保持。重複 schedule ID、等價 daily 時間、無效工作及非有限 JSON 拒絕。
 - 每週幾（2026-12-30）：每日排程可以帶 `weekdays`（0＝週一到 6＝週日，看台北那一刻是星期幾；空的或沒有這一欄＝每天；超出範圍、不是整數都拒絕；重複的和每日的時間一樣，開著才擋）。只有 `daily` 看它，別的模式帶了沒有作用。
