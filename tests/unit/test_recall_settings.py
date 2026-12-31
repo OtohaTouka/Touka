@@ -154,6 +154,11 @@ def test_the_export_carries_what_is_really_used(config, client):
     snapshot["manifest"].pop("sha256")
     settings_snapshot_service.apply_snapshot(snapshot, sections=["sliding_window"])
     assert json.loads(config.read_text(encoding="utf-8")) == stored | {"enabled": False}
+    # 單看檔裡的值可以，和現在的合起來不行：也不寫
+    config.write_text(json.dumps(stored | {"target_floor_pct": 80}), encoding="utf-8")
+    snapshot["sections"]["sliding_window"]["data"] = {"trigger_pct": 70}
+    result = settings_snapshot_service.apply_snapshot(snapshot, sections=["sliding_window"])
+    assert result["applied"] == [] and result["warnings"]
 
 
 def test_the_place_is_the_same_when_the_data_folder_is_relative(tmp_path, monkeypatch):
