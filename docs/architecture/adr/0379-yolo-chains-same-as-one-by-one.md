@@ -49,4 +49,4 @@ ADR-0371 試過「列出看不出要跑什麼的寫法、其他都放行」，�
 - `tests/unit/test_yolo_chains_security.py`：要跑的、照舊要擋的、逐一拿掉條件、使用者自己加的黑名單；兩個固定種子的產生器核對「直接跑的，每一句單獨下今天都會跑」與「換資料夾再用短路徑不能繞過底線」；長指令的時間。例子在 `tests/support/yolo_chains.py`，只拿來判斷，不會執行。
 - `test_readonly_command_execution_security.py`：從執行器走到終端，開關開、關、被擋時的建議。`test_approval_context.py`：說法和實際判斷一致。`test_auth_mode_not_wider_security.py`：變寬的格子逐格列出。
 - `tests/integration/test_isolation_linux.py`（只在 Linux CI 跑）：真的執行器把一條串接跑完、另一條照舊不跑。
-- `ToukaChat/e2e-real/yolo-chains.spec.ts`：開關存得住、靈魂讀到的規則跟著變。沙盒沒有執行器，所以那裡的串接照舊要人按，真的跑完一條只有上面那條 Linux 測試驗得到。
+- `ToukaChat/e2e-real/yolo-chains.spec.ts`：開關存得住。沙盒沒有執行器，所以那裡的串接照舊要人按，靈魂讀到的也是每一條都要按（2026-12-31 起，ADR-0316），真的跑完一條只有上面那條 Linux 測試驗得到。

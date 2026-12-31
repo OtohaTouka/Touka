@@ -141,11 +141,18 @@ WEB_FETCH_SCHEMA = {
     },
 }
 
+_NOBODY_HERE_TO_APPROVE_SENDING = (
+    "沒有人在場時（心跳等）只有 YOLO 能發；Auto（排程預設）和 Manual 都會被拒絕，報告直接寫在回覆裡。"
+)
+
 SNS_CONTROL_SCHEMA = {
     "type": "function",
     "function": {
         "name": "sns_control",
-        "description": "SNS 外部通知工具：讓 Agent 能夠主動發送訊息至 Discord 或 Telegram 頻道。適用於心跳報告或主動通知使用者。",
+        "description": (
+            "SNS 外部通知工具：讓 Agent 能夠主動發送訊息至 Discord 或 Telegram 頻道。適用於"
+            "主動通知使用者。" + _NOBODY_HERE_TO_APPROVE_SENDING
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -338,8 +345,9 @@ SEND_MESSAGE_SCHEMA = {
     "function": {
         "name": "send_message",
         "description": (
-            "SNS 主動通知：用妳自己的機器人發送訊息至 Discord 或 Telegram 頻道，適用於心跳報告或"
+            "SNS 主動通知：用妳自己的機器人發送訊息至 Discord 或 Telegram 頻道，適用於"
             "主動通知使用者。何時不要用：在對話中回覆使用者不需此工具（直接回覆即可）。"
+            + _NOBODY_HERE_TO_APPROVE_SENDING
         ),
         "parameters": {
             "type": "object",

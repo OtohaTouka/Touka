@@ -1,6 +1,7 @@
 """專案與任務上下文注入中介軟體層。"""
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ from src.adapters.schemas import OpenAIMessage
 from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
 from src.services.authorization_gateway import has_another_owner
-from src.services.command_place import PROJECT_SPACE
+from src.services.command_place import PROJECT_SPACE, command_rule, every_command_asks
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import OUTSIDE, ProjectScope, structural_scope
 from src.services.mission_status import (
@@ -21,7 +22,8 @@ from src.services.mission_status import (
 )
 from src.services.project_images import MAX_SHOWN_PICTURE_BYTES
 from src.services.project_place import PROJECT_ELSEWHERE, Place, place_of, told_to_soul
-from src.services.project_rules_context import open_project_rules
+from src.services.project_root_gate import ProjectRootVerdict, root_refusal
+from src.services.project_rules_context import folder_verdict, open_project_rules
 from src.services.prompt_blocks import (
     ALL_BLOCK_TAGS,
     ARTIFACT_CHECKS,
@@ -34,6 +36,7 @@ from src.services.resource_manager import resource_manager
 from src.utils.artifact_checks import artifact_checks_note
 from src.utils.async_db import get_project_context, get_project_root_path
 from src.utils.local_bridge_gate import asker_of
+from src.utils.touka_dirs import SCAN_LIMIT
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +45,14 @@ logger = logging.getLogger(__name__)
 COMMANDS_START_HERE = (
     "\nCommands you run start in this folder; use paths relative to it. If a command here is "
     "refused because of its isolation checks, it is refused outright (no approval card, never "
-    "run another way); tell the user the reason."
+    "run another way); tell the user the reason. Commands here cannot see your personal drive: "
+    "put files they need in this folder."
+)
+# 一般專案、有設執行器：執行器只掛專用空間，所以每一條都要人按（``every_command_asks``）
+COMMANDS_START_ELSEWHERE = (
+    '\nThe file tools reach this folder with scope "project". Commands do not start here (they '
+    "start in your own drive), and in this conversation every command waits for a person to "
+    "approve it, in Auto and YOLO too: use the file tools where you can, and keep commands few."
 )
 # 沒人在場的一輪（心跳）不能在專案裡跑指令，換成這句（ADR-0393）
 NOBODY_PRESENT_HERE = (
@@ -54,7 +64,8 @@ PICTURES_SHOW_HERE = (
     "\nTo show the user a picture from this project, write Markdown with its path relative to this "
     "folder: ![what it shows](renders/round-3.png). The web chat displays png, jpg, webp, gif and "
     f"svg up to {MAX_SHOWN_PICTURE_BYTES // (1024 * 1024)} MB. Wrap a path that has spaces in <>. "
-    "Use a new file name each round: older replies show the file as it is now."
+    "Use a new file name each round: older replies show the file as it is now. An svg cannot "
+    "load other files: embed the pictures it uses."
 )
 # 試用時靈魂對使用者說 t1、DONE、看板（2026-12-03）：清單是給模型看的，跟人說進度用一般說法
 MISSION_PLAIN_WORDS_HINT = f"（這份清單是給你看的內部狀態；{PLAIN_PROGRESS_WORDS}）"
@@ -81,8 +92,58 @@ def _may_hear_names(ctx: PipelineContext) -> str | None:
     return None if has_another_owner(soul, person) else person
 
 
-async def _project_context(project_id: str, ctx: PipelineContext) -> str:
-    """專案說明、怎麼給人看圖；專用空間的專案多一句指令從這裡開始、用相對路徑、被擋時直接拒絕.
+def _about_commands(ctx: PipelineContext, space: ProjectScope) -> str:
+    """這個專案的指令從哪裡開始、做不做得到；沒有要特別說的回空字串."""
+    asks = every_command_asks(ctx)
+    dedicated = space.kind == "ok"
+    if ctx.get("heartbeat_run"):
+        return NOBODY_PRESENT_HERE if dedicated or asks else ""
+    if dedicated:
+        return COMMANDS_START_HERE
+    return COMMANDS_START_ELSEWHERE if asks else ""
+
+
+async def _cannot_use(
+    project_id: str,
+    text: str,
+    space: ProjectScope,
+    verdict: ProjectRootVerdict | None,
+    ctx: PipelineContext,
+) -> str | None:
+    """資料夾不能用、或專用空間裡位置不對時換掉的說法；都沒有回 ``None``.
+
+    還沒查完（``SCAN_LIMIT``）不算不能用。原因和檔案工具、``git`` 拒絕時同一組話，不帶路徑。
+    """
+    if verdict is None:
+        return None
+    if verdict.reason and verdict.reason != SCAN_LIMIT:
+        refusal = await root_refusal(project_id, verdict)
+        if refusal is not None:
+            title = text.lstrip("\n").partition("\n")[0]
+            commands = {
+                "refused": " Commands are refused too.",
+                "asks": " Every command waits for a person to approve it.",
+            }.get(command_rule(ctx), "")
+            return (
+                f"\n\n{title}\nYou cannot use this project's folder in this turn: "
+                f"{refusal.message} {refusal.suggestion} "
+                f"The file tools and git will refuse it.{commands}"
+            )
+    if space.kind != "refused":
+        return None
+    refusal = await root_refusal(project_id, replace(verdict, reason=space.reason))
+    if refusal is None:
+        return None
+    return (
+        f"{text}\nCommands and git are refused in this project: {refusal.message} "
+        f"{refusal.suggestion} The file tools still work.{PICTURES_SHOW_HERE}"
+    )
+
+
+async def _project_context(
+    project_id: str, ctx: PipelineContext, verdict: ProjectRootVerdict | None
+) -> str:
+    """專案說明、指令從哪裡開始、怎麼給人看圖；資料夾不能用時只說原因.
 
     資料夾在使用者電腦上（或讀不到在哪裡）時換一種說法；這件事與在不在專用空間都記進 ctx，給後面的
     ToolLayer。
@@ -93,11 +154,15 @@ async def _project_context(project_id: str, ctx: PipelineContext) -> str:
     if (elsewhere := told_to_soul(place, person)) is not None:
         return elsewhere
     text = await get_project_context(project_id)
-    space = ctx[PROJECT_SPACE] = await _project_space(project_id)
+    space = await _project_space(project_id)
+    if space.dedicated and verdict and verdict.reason not in (None, SCAN_LIMIT):
+        space = ProjectScope("refused", reason=verdict.reason)
+    # 靈魂拿不到根：指令照個人空間的規則
+    ctx[PROJECT_SPACE] = space if verdict is None or verdict.root else None
     if not text:
         return text
-    commands = NOBODY_PRESENT_HERE if ctx.get("heartbeat_run") else COMMANDS_START_HERE
-    return text + (commands if space.kind == "ok" else "") + PICTURES_SHOW_HERE
+    refused = await _cannot_use(project_id, text, space, verdict, ctx)
+    return refused or text + _about_commands(ctx, space) + PICTURES_SHOW_HERE
 
 
 async def project_block(project_id: str, ctx: PipelineContext) -> str:
@@ -106,9 +171,10 @@ async def project_block(project_id: str, ctx: PipelineContext) -> str:
     能不能看由呼叫端先核對：聊天端點看請求的人（ADR-0304），心跳看對話主人（ADR-0393）。
     """
     # 專案名稱與路徑來自使用者設定，先跳脫系統標籤字元（ADR-0316）
-    described = await _project_context(project_id, ctx)
+    verdict = await folder_verdict(project_id, ctx)
+    described = await _project_context(project_id, ctx, verdict)
     project_ctx = neutralize_tags(described or "", ALL_BLOCK_TAGS)
-    rules = await open_project_rules(project_id, ctx)
+    rules = await open_project_rules(project_id, ctx, verdict)
     safe_ctx = "\n".join(filter(None, [project_ctx, rules]))
     if not safe_ctx:
         return ""
