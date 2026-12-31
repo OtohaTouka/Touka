@@ -376,6 +376,8 @@ _EXPECTED_POLICY_CONTEXTS = sorted(
             "'terminal_execute' if is_terminal else 'tool_call'",
             "args.get('command', name) if is_terminal else name",
         ),
+        # 先告訴靈魂哪些工具會被拒（第 371 項）：resource 是列出的工具名，只算不寫帳本
+        ("services/turn_limits.py", "'tool_call'", "name"),
         # git 寫入工具重新分類（ADR-0341 PR 4a）：resource 是固定的工具名，不放使用者給的內容
         ("tools/builtin/git_write_tool.py", "'tool_call'", "GIT_WRITE_TOOL"),
     ]
