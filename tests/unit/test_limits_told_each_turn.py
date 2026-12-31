@@ -36,6 +36,7 @@ from src.tools.builtin.system import agent_control
 from src.utils.presence import TURN_PRESENCE, TurnPresence
 from src.utils.time_utils import get_current_epoch
 
+WIRED = own_bots.has_bot  # 載入時接上的，測試還沒換掉
 SOUL = AgentIdentity.for_role("TurnLimitSoul", "Owner")
 HUMAN = AgentIdentity(agent_id="human-a", principal_id="human-a", agent_role="Owner", is_human=True)
 ADMIN_ONLY = {"create_skill", "create_mcp", "scaffold_mcp", "request_skill_install"}
@@ -153,11 +154,8 @@ def test_only_a_running_bot_of_her_own_counts() -> None:
     assert not service.has_bot(SOUL)
     service._running_bots["discord"]["two"] = SimpleNamespace(agent_id=SOUL.agent_id)
     assert service.has_bot(SOUL)
-    asked = OwnBots()
-    assert asked.has_bot(SOUL)  # 還沒接上：照舊列出
-    asked.bind(BotService().has_bot)
-    assert not asked.has_bot(SOUL)
-    assert own_bots._ask == bot_service.has_bot  # 真的接上了
+    assert OwnBots().has_bot(SOUL)  # 還沒接上：照舊列出
+    assert WIRED == bot_service.has_bot  # 真的接上了
 
 
 # --- 小幫手 --------------------------------------------------------------------

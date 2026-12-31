@@ -258,4 +258,4 @@ class BotService:
 
 
 bot_service = BotService()
-own_bots.bind(bot_service.has_bot)
+own_bots.has_bot = bot_service.has_bot

@@ -759,12 +759,7 @@ class ToolLayer(ProxyLayer):
     def _inject_mission_awareness(self, request: Any, mission: Any) -> None:
         """把 <mission_awareness> 區塊直接注入 system（本層晚於 ContextLayer，須自注入）。"""
         block = render_mission_block(mission)
-        if "anthropic" in str(type(request)).lower():
-            inject_anthropic_system(request, block)
-            return
-        messages = getattr(request, "messages", None)
-        if messages is not None:
-            inject_openai_system(messages, block)
+        self._inject_system_block(request, block)
 
     def _inject_availability_note(
         self, request: Any, denied: list[dict[str, str]], unticked: list[str]
@@ -787,12 +782,7 @@ class ToolLayer(ProxyLayer):
         lines.append("提示：工具清單以實際提供者為準；請只使用清單內的工具。")
         note = "\n" + wrap_block(TOOL_AVAILABILITY, "\n".join(lines)) + "\n"
 
-        if "anthropic" in str(type(request)).lower():
-            inject_anthropic_system(request, note)
-            return
-        messages = getattr(request, "messages", None)
-        if messages is not None:
-            inject_openai_system(messages, note)
+        self._inject_system_block(request, note)
 
     def _inject_server_notes(
         self,
@@ -884,12 +874,7 @@ class ToolLayer(ProxyLayer):
             advertised=frozenset(advertised),
             hears_changes=hears_changes,
         )
-        if "anthropic" in str(type(request)).lower():
-            inject_anthropic_system(request, block)
-            return
-        messages = getattr(request, "messages", None)
-        if messages is not None:
-            inject_openai_system(messages, block)
+        self._inject_system_block(request, block)
 
     def _inject_tools(self, request: Any, schemas: list) -> list:
         """注入工具（canonical OpenAI schema，軌C）；以 function name 去重，回傳實際注入的。

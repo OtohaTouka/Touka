@@ -104,11 +104,7 @@ def _about_commands(ctx: PipelineContext) -> str:
 
 
 async def _cannot_use(
-    project_id: str,
-    text: str,
-    space: ProjectScope,
-    verdict: ProjectRootVerdict | None,
-    ctx: PipelineContext,
+    project_id: str, text: str, ctx: PipelineContext, verdict: ProjectRootVerdict | None
 ) -> str | None:
     """資料夾不能用、或專用空間裡位置不對時換掉的說法；都沒有回 ``None``.
 
@@ -116,25 +112,23 @@ async def _cannot_use(
     """
     if verdict is None:
         return None
-    if verdict.reason and verdict.reason != SCAN_LIMIT:
-        refusal = await root_refusal(project_id, verdict)
-        if refusal is not None:
-            title = text.lstrip("\n").partition("\n")[0]
-            asks = every_command_asks(ctx) and not ctx.get("heartbeat_run")
-            commands = " Every command waits for a person to approve it." if asks else ""
-            return (
-                f"\n\n{title}\nYou cannot use this project's folder in this turn: "
-                f"{refusal.message} {refusal.suggestion} "
-                f"The file tools and git will refuse it.{commands}"
-            )
-    if space.kind != "refused":
-        return None
-    refusal = await root_refusal(project_id, replace(verdict, reason=space.reason))
+    own = verdict.reason if verdict.reason != SCAN_LIMIT else None
+    reason = own or ctx[PROJECT_SPACE].reason
+    refusal = await root_refusal(project_id, replace(verdict, reason=reason)) if reason else None
     if refusal is None:
         return None
+    why = f"{refusal.message} {refusal.suggestion}"
+    if not own:
+        return (
+            f"{text}\nCommands and git are refused in this project: {why} The file tools still "
+            f"work.{PICTURES_SHOW_HERE}"
+        )
+    title = text.lstrip("\n").partition("\n")[0]
+    asks = every_command_asks(ctx) and not ctx.get("heartbeat_run")
+    commands = " Every command waits for a person to approve it." if asks else ""
     return (
-        f"{text}\nCommands and git are refused in this project: {refusal.message} "
-        f"{refusal.suggestion} The file tools still work.{PICTURES_SHOW_HERE}"
+        f"\n\n{title}\nYou cannot use this project's folder in this turn: {why} "
+        f"The file tools and git will refuse it.{commands}"
     )
 
 
@@ -152,10 +146,10 @@ async def _project_context(
     if (elsewhere := told_to_soul(place, person)) is not None:
         return elsewhere
     text = await get_project_context(project_id)
-    space = ctx[PROJECT_SPACE] = await _project_space(project_id)
+    ctx[PROJECT_SPACE] = await _project_space(project_id)
     if not text:
         return text
-    refused = await _cannot_use(project_id, text, space, verdict, ctx)
+    refused = await _cannot_use(project_id, text, ctx, verdict)
     return refused or text + _about_commands(ctx) + PICTURES_SHOW_HERE
 
 

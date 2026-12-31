@@ -326,7 +326,7 @@ async def test_what_is_spent_while_unsure_still_goes_on_the_permit(run: AwayRun)
 
 
 async def test_not_knowing_once_does_not_wrap_the_turn_up(run: AwayRun) -> None:
-    run.monkeypatch.setattr(react_core, "HEADLESS_FALLBACK_ROUNDS", 1)
+    run.monkeypatch.setattr(turn_spend, "HEADLESS_FALLBACK_ROUNDS", 1)
     run.at = {1: lambda turn: turn.leave(max_rounds=100), 3: _users_unreadable(run, 2)}
     await run.go(6)
     assert len(run.ran) == 6
@@ -346,7 +346,7 @@ async def test_the_cap_on_the_screen_is_never_below_what_was_spent(run: AwayRun)
 
 async def test_the_rounds_are_the_permits(run: AwayRun) -> None:
     run.at[1] = lambda turn: turn.leave(max_rounds=3)
-    run.monkeypatch.setattr(react_core, "HEADLESS_FALLBACK_ROUNDS", 1)
+    run.monkeypatch.setattr(turn_spend, "HEADLESS_FALLBACK_ROUNDS", 1)
     await run.go(9)
     assert len(run.ran) == 4 and run.stopped is None  # 第 5 個工具輪改成無工具的收尾
     kinds = [event.get("kind") for event in run.events if event.get("type") == "turn_notice"]
@@ -386,7 +386,7 @@ async def test_the_rounds_do_not_start_again_by_themselves(run: AwayRun) -> None
 
 async def test_without_a_permit_a_visit_keeps_counting(run: AwayRun) -> None:
     """沒開許可的人和以前一樣：50 輪接著算."""
-    run.monkeypatch.setattr(react_core, "HEADLESS_FALLBACK_ROUNDS", 3)
+    run.monkeypatch.setattr(turn_spend, "HEADLESS_FALLBACK_ROUNDS", 3)
     run.at = {1: _step_out, 3: AwayRun.visit}
     await run.go(12)
     assert len(run.ran) == 4
@@ -419,7 +419,7 @@ async def test_a_cut_reply_is_continued_only_while_rounds_are_left(
 
 async def test_a_permit_that_ends_during_the_model_call_gives_no_more_rounds(run: AwayRun) -> None:
     """一次模型呼叫可能很久：工具輪的上限照這時候的許可，不照送出前的."""
-    run.monkeypatch.setattr(react_core, "HEADLESS_FALLBACK_ROUNDS", 1)
+    run.monkeypatch.setattr(turn_spend, "HEADLESS_FALLBACK_ROUNDS", 1)
     run.at[1] = lambda turn: turn.leave(max_rounds=100)
     real = Upstream.send_round
 
