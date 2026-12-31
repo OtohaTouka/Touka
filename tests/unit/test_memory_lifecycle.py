@@ -1107,7 +1107,9 @@ async def test_manage_dups_forwards_supersede_arguments_by_name(
         tags=["t"],
         importance="2",
         emotions=["e"],
+        origin="my_thought",
         source_context=None,
+        teller=marker,
     )
 
     assert reply == "replaced"
@@ -1119,7 +1121,9 @@ async def test_manage_dups_forwards_supersede_arguments_by_name(
         "tags": ["t"],
         "importance": "2",
         "emotions": ["e"],
+        "origin": "my_thought",
         "source_context": None,
+        "teller": marker,
     }
 
 

@@ -295,7 +295,8 @@
         "identity",
         "manager",
         "resource_proxy",
-        "source_context"
+        "source_context",
+        "teller"
       ],
       "receivers": [
         "kwargs"
@@ -353,7 +354,8 @@
         "identity",
         "manager",
         "resource_proxy",
-        "source_context"
+        "source_context",
+        "teller"
       ],
       "receivers": [
         "kwargs"
@@ -1116,7 +1118,9 @@
           "tags",
           "importance",
           "emotions",
-          "source_context"
+          "origin",
+          "source_context",
+          "teller"
         ],
         "kwargs": null,
         "reads": [
@@ -2209,10 +2213,15 @@
       },
       "export_facts": {
         "parameters": [
-          "identity"
+          "identity",
+          "person"
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "fact",
+            "told_by"
+          ],
           [
             "kwargs",
             "manager"

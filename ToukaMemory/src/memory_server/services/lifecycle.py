@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
     from memory_server.factual import FactualStore
     from memory_server.models.source_ref import SourceRef
+    from memory_server.models.teller import Teller
     from memory_server.services.manager import MemoryManager
     from memory_server.vector import VectorStore
 
@@ -171,14 +172,18 @@ def supersede_memory(
     tags: list[str] | None = None,
     importance: str | None = None,
     emotions: list[str] | None = None,
+    origin: str | None = None,
     source_context: SourceRef | None = None,
+    teller: Teller | None = None,
 ) -> str:
     """一步取代：新內容走和 save 相同的檢查，存新的並把舊的封存、連到新的.
 
     沒給 tags／importance／emotions 就沿用舊的那筆（``tags=[]`` 才清空）。舊的不是這個身分
     仍有效的記憶時丟 ``SupersedeTargetError``；結構不是目前版本時丟
-    ``FactsSchemaNotReadyError``，兩者都不寫入。``source_context`` 是可信參數，只由閘道帶入。
+    ``FactsSchemaNotReadyError``，兩者都不寫入。``source_context``、``teller`` 是可信參數，
+    只由閘道帶入。
     """
+    _ = origin, teller  # 先收下；還沒有欄位可以存
     factual = manager.get_factual_store()
     old = factual.get_active_facts(identity, [old_fact_id]).get(old_fact_id)
     if old is None:

@@ -362,7 +362,10 @@ def test_guard_rejects_unsafe_internal_action_declarations(
 DIAG = "ToukaMemory/src/memory_server/tools/diag.py"
 
 
-def test_supersede_source_must_be_declared_trusted(source_fixture: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["source_context", "teller"])
+def test_supersede_source_and_teller_must_be_declared_trusted(
+    source_fixture: Path, tmp_path: Path, name: str
+) -> None:
     guard = _guard()
     baseline = json.loads(guard.BASELINE_PATH.read_text(encoding="utf-8"))
     [binding] = [
@@ -370,14 +373,14 @@ def test_supersede_source_must_be_declared_trusted(source_fixture: Path, tmp_pat
         for item in baseline["typed_consumers"]
         if item["source"] == DIAG and item["function"] == "manage_duplicate_memories"
     ]
-    assert "source_context" in binding["trusted"]
-    binding["trusted"].remove("source_context")
+    assert name in binding["trusted"]
+    binding["trusted"].remove(name)
     stripped = tmp_path / "baseline_without_trusted_source.json"
     stripped.write_text(json.dumps(baseline), encoding="utf-8")
 
     errors = guard.run_all(source_fixture, stripped)
 
-    assert f"Undeclared public consumer: {DIAG}:manage_duplicate_memories:source_context" in errors
+    assert f"Undeclared public consumer: {DIAG}:manage_duplicate_memories:{name}" in errors
 
 
 def test_supersede_handler_cannot_forward_keyword_arguments(source_fixture: Path) -> None:

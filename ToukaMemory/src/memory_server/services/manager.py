@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
     from memory_server.models.source_ref import SourceRef
+    from memory_server.models.teller import Teller
     from memory_server.protocols import IResourceProxy, ISourceResolver
     from memory_server.utils.zone_paths import ZonePath
 
@@ -177,7 +178,9 @@ class MemoryManager:
         tags: list[str] | None = None,
         importance: str | None = None,
         emotions: list[str] | None = None,
+        origin: str | None = None,
         source_context: SourceRef | None = None,
+        teller: Teller | None = None,
     ) -> str:
         """永久存儲一條記憶內容, 具備防重複檢查.
 
@@ -185,9 +188,10 @@ class MemoryManager:
         attacks that could poison the knowledge base for future retrievals.
         寫入檢查（消毒、安全標記、完全相同與語意查重）和 supersede 共用
         ``lifecycle.check_new_memory``。
-        ``source_context`` 是可信參數：只由 Proxy 記憶閘道依執行資訊組成，模型帶了會被拒絕。
+        ``source_context``、``teller`` 是可信參數：只由 Proxy 記憶閘道組成，模型帶了會被拒絕。
         查重到寫入整段是記憶工作者上的一個工作，中間不會插進別的記憶操作（ADR-0288）。
         """
+        _ = origin, teller  # 先收下；還沒有欄位可以存
 
         def save() -> str:
             checked = check_new_memory(self, identity, content)

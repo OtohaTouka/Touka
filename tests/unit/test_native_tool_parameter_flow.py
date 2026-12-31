@@ -54,6 +54,7 @@ CASES = [
             "tags": ["tag"],
             "importance": "4",
             "emotions": ["期待"],
+            "origin": "he_said",
         },
     ),
     (
@@ -83,6 +84,7 @@ CASES = [
             "tags": ["tag"],
             "importance": "4",
             "emotions": ["期待"],
+            "origin": "looked_up",
         },
     ),
     ("memory_tools", {"action": "random"}),
@@ -332,7 +334,7 @@ async def _memory_observation(
             "content": content,
             **{
                 key: supersede.call_args.kwargs[key]
-                for key in ("tags", "importance", "emotions")
+                for key in ("tags", "importance", "emotions", "origin")
             },
         }
     leaf.assert_awaited_once()
