@@ -148,6 +148,11 @@ def test_the_export_carries_what_is_really_used(config, client):
     assert (result["applied"], result["warnings"]) == (["sliding_window"], [])
     stored = json.loads(config.read_text(encoding="utf-8"))
     assert (stored["enabled"], recall_enabled()) == (True, False)
+    # 檔裡沒寫的欄位，留著現在那一份的
+    snapshot["sections"]["sliding_window"]["data"] = {"enabled": False}
+    snapshot["manifest"].pop("sha256")
+    settings_snapshot_service.apply_snapshot(snapshot, sections=["sliding_window"])
+    assert json.loads(config.read_text(encoding="utf-8")) == stored | {"enabled": False}
 
 
 @pytest.mark.parametrize("dry_run", [True, False])
