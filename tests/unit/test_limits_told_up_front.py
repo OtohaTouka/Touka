@@ -12,6 +12,9 @@ import pytest
 from memory_server.services.lifecycle import MAX_DUPLICATE_SCAN_FACTS
 from memory_server.tools import memory_tools_schema
 from memory_server.utils.content_guard import MAX_CONTENT_LENGTH
+from src.models.identity import AgentIdentity
+from src.models.policy import PolicyContext
+from src.models.safety import AuthPoliciesConfig, SafetyRules, ToolRiskConfig
 from src.services.web_access import MAX_FETCHES, MAX_FETCHES_PER_SITE, MAX_LINKS_FOLLOWED
 from src.services.web_page import MAX_BYTES
 from src.tools.builtin.schemas import (
@@ -19,6 +22,8 @@ from src.tools.builtin.schemas import (
     DISPATCH_SUBAGENT_SCHEMA,
     LOCAL_FILES_SCHEMA,
     LOCAL_TERMINAL_SCHEMA,
+    SEND_MESSAGE_SCHEMA,
+    SNS_CONTROL_SCHEMA,
     WEB_FETCH_SCHEMA,
 )
 from src.tools.file_verbs import FILE_VERB_SCHEMAS
@@ -156,6 +161,24 @@ def test_linux_commands_say_where_they_start(monkeypatch: pytest.MonkeyPatch) ->
     note = shell_note(effective_shell())
     assert "touka-projects 的專案從專案資料夾開始，看不到個人硬碟" in note
     assert "沙盒" not in note  # 沒有隔離環境時也會出現，不能說成有
+
+
+@pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
+def test_sending_with_nobody_here_is_told_as_it_is(mode: str) -> None:
+    """只有 YOLO 發得出去：在真的政策上跑一次，說明寫的和它一樣."""
+    for schema in (SEND_MESSAGE_SCHEMA, SNS_CONTROL_SCHEMA):
+        said = _text(schema)
+        assert "只有 YOLO 能發；Auto（排程預設）和 Manual 都會被拒絕，報告直接寫在回覆裡。" in said
+        assert "心跳報告" not in said
+        decision = AuthPoliciesConfig(policies=SafetyRules(), tool_risk=ToolRiskConfig()).evaluate(
+            PolicyContext(
+                actor=AgentIdentity.for_role(agent_id="Soul", role="Owner"),
+                resource=schema["function"]["name"],
+                action="tool_call",
+                environment={"auth_level": mode, "human_present": False, "isolation": "executor"},
+            )
+        )
+        assert (decision.effect == "ALLOW") is (mode == "YOLO")
 
 
 def test_web_fetch_names_the_real_limits() -> None:

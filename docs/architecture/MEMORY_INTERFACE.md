@@ -302,7 +302,8 @@ proxy.write_file_text(path, content)
     - `target_model`: (switch_brain) 目標模型 ID。
     - `request_id`: (get_status) 查詢本次工具輪預算時使用。
 - **實作**: 模型清單走 `model_manager`；切換走 active-brain SSOT；`get_status` 依 ADR-0146
-  從 `rhythm_service.get_total_rounds()`／`get_used_rounds()` 計算剩餘工具輪。
+  從 `rhythm_service.get_total_rounds()`／`get_used_rounds()` 計算剩餘工具輪；沒有上限寫 `no limit`，沒有請求
+  編號寫 `unknown`，主人離開後和離開的上限（`turn_spend.rounds_while_away`）取小的。
 
 ### C-B. 自主任務看板工具 (`mission_tools`)（畫面上叫「任務清單」）
 - **說明**: 提供任務看板生命週期管理，支援任務樹拆解、進度更新、產出物關聯與多輪 ReAct 進度感知。工具是 Proxy 的 `ToukaProxy/src/tools/mission_tools.py`：每個動作一個函式、都回 `ActionOutcome(text, board)`，`mission_tools` 只做字面比對分派（守衛 #45）、錯誤包裝與無條件的收尾 `_finish_action`。Memory 那份同名工具被它蓋掉、從來叫不到，ADR-0343 PR 2 已拆掉（連同沒人用的 Memory 版 `MISSION_TOOLS_SCHEMA`）。

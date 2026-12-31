@@ -35,6 +35,9 @@ SYSTEM_TOOLS: Final = frozenset(
 )
 
 
+OWNERS_UNREAD: Final = "owners_unread"
+
+
 def writes_system_settings(name: str, args: dict[str, Any]) -> bool:
     """這次呼叫會不會寫進全系統的設定；演化工具只有要求一併部署時才算."""
     return name in SYSTEM_TOOLS or (
@@ -58,7 +61,7 @@ def system_tool_refusal(identity: AgentIdentity | None) -> str | None:
             tool_errors.INTERNAL_ERROR,
             "Touka could not check who owns this soul, so nothing was changed.",
             suggestion="This is usually temporary; try once more, then tell the user.",
-            reason="owners_unread",
+            reason=OWNERS_UNREAD,
         )
     if ownerless:
         return tool_errors.build_tool_error(

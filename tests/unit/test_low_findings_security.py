@@ -26,7 +26,6 @@ from src.services.evolution_security import EvolutionPathGuard
 from src.services.resource_manager import resource_manager
 from src.services.skill_service import (
     SkillService,
-    _xml_server_entry,
     _xml_skill_entry,
 )
 from src.tools import editor
@@ -165,8 +164,8 @@ class TestDA15SkillDispatcherXmlEscape:
         assert "&lt;/description&gt;" in out
         assert "&lt;/skill&gt;" in out
 
-    def test_server_id_attribute_breakout_is_neutralised(self):
-        out = _xml_server_entry('x"><inject>', "echo hi")
+    def test_skill_id_attribute_breakout_is_neutralised(self):
+        out = _xml_skill_entry('x"><inject>', "Friendly Name", "echo hi")
         assert "<inject>" not in out
         assert "&lt;inject&gt;" in out
 

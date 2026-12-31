@@ -114,6 +114,33 @@ describe('刪除只有後端確認才能移除', () => {
     expect(deleted).toBe(true);
   });
 
+  it('刪除前送出的清單，刪完才回來：剛刪掉的不放回來；之後的清單又有它（心跳重建）就照放', async () => {
+    const { result } = await mounted();
+    const waiting: ((value: Response) => void)[] = [];
+    const later = () => new Promise<Response>(resolve => { waiting.push(resolve); });
+    fetchMock.mockReturnValueOnce(later()); // 清單：先送出，最後才回來
+    let list!: Promise<unknown>;
+    act(() => { list = result.current.refreshSessions(); });
+    fetchMock.mockResolvedValueOnce(snapshot()).mockReturnValueOnce(later());
+    let pending!: Promise<unknown>;
+    act(() => { pending = result.current.deleteSession('a'); });
+    await waitFor(() => expectDeleteSent());
+    fetchMock.mockReturnValueOnce(later()); // 刪到一半又送出一次
+    let during!: Promise<unknown>;
+    act(() => { during = result.current.refreshSessions(); });
+    await act(async () => { waiting[1](response(200, { status: 'success', session_id: 'a' })); await pending; });
+    expect(result.current.sessions.map(s => s.id)).toEqual(['b']);
+
+    await act(async () => { waiting[0](response(200, [session('a'), session('b', { title: 'newer' })])); await list; });
+    expect(result.current.sessions.map(s => [s.id, s.title])).toEqual([['b', 'newer']]);
+    await act(async () => { waiting[2](response(200, [session('a'), session('b')])); await during; });
+    expect(result.current.sessions.map(s => s.id)).toEqual(['b']);
+
+    fetchMock.mockResolvedValueOnce(response(200, [session('a'), session('b')]));
+    await act(async () => { await result.current.refreshSessions(); });
+    expect(result.current.sessions.map(s => s.id)).toEqual(['a', 'b']);
+  });
+
   it('失敗回來時也不回滾其他對話的新變更', async () => {
     const { result } = await mounted();
     let resolveDelete!: (value: Response) => void;

@@ -147,6 +147,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
   const asked = useRef(new Map<string, Session>()); // 按下刪除時（或上次說「剛有新內容」時）這一頁的那一份：之後多的要先說
   // 清單請求的先後（ADR-0301）：最後送出的號碼、已換上的號碼、設家當下已送出的號碼
   const listOrder = useRef({ sent: 0, applied: 0, beforeHome: 0 });
+  const deleted = useRef(new Map<string, number>()); // 這一頁刪掉的 → 那時已送出到幾號：那些清單裡還有它
   const splitRef = useRef<SessionContextType['splitSession'] | null>(null); // 提示上的「切分」按下去時才讀
   const scopeRef = useRef<RequestScope | null>(captureRequestScope());
   const [scopeKey, setScopeKey] = useState(() => scopeId(scopeRef.current));
@@ -796,9 +797,10 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
         if (sent.get(session.id) !== session && !fromRefresh.current.has(session)) protectedIds.add(session.id);
       }
       const knowsHome = order > listOrder.current.beforeHome; // 設家前送出的清單，家標記也是設家前的
-      const merged = mergeSessionRefresh(sessionsRef.current, parsed, protectedIds, knowsHome);
+      const listed = (parsed as Session[]).filter(({ id }) => order > (deleted.current.get(id) ?? 0)); // 剛刪掉的不放回來
+      const merged = mergeSessionRefresh(sessionsRef.current, listed, protectedIds, knowsHome);
       for (const session of merged) if (!protectedIds.has(session.id)) fromRefresh.current.add(session);
-      for (const session of parsed as Session[]) {
+      for (const session of listed) {
         const writer = writers.current.get(session.id);
         if (writer) writer.confirmed = !protectedIds.has(session.id) ? structuredClone(session)
           : knowsHome ? { ...writer.confirmed, ...homeFieldsOf(session) } : writer.confirmed;
@@ -898,6 +900,7 @@ export function SessionListProvider({ children }: { children: React.ReactNode })
       // 心跳對話的編號固定，刪掉後下次心跳會重建同一個編號：退役的 writer 不能留著等它回來
       writers.current.delete(id);
       asked.current.delete(id);
+      deleted.current.set(id, listOrder.current.sent);
       setSessions(previous => previous.filter(item => item.id !== id));
       return true;
     });

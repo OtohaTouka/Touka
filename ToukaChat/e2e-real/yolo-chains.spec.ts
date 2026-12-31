@@ -6,16 +6,17 @@ import { approveButton } from "./lib/hook_checks";
 import { clickChatInList, loginInBrowser, openChat, openSideMenu, sendMessage, shot } from "./lib/ui";
 
 // ADR-0379：YOLO 的串接。沙盒沒有執行器，「真的直接跑」由 Linux 整合測試驗
-// （tests/integration/test_isolation_linux.py）。這裡驗兩件看得到的事：設定頁的開關存得住，而且靈魂
-// 下一輪讀到的規則跟著變；沒有執行器時，開關開著也照舊要人按，拒絕後什麼都沒做。
+// （tests/integration/test_isolation_linux.py）。這裡驗看得到的事：設定頁的開關存得住；沒有執行器時，開關
+// 開或關都照舊要人按、拒絕後什麼都沒做，靈魂讀到的也是「每一條都會跳卡」，不說哪種串接會跑（ADR-0316）。
 
 const SOUL = "YoloChainSoul";
 const SWITCH = "YOLO 可以把指令串在一起跑";
 /** 沒有執行器時卡片上的說法：Windows 是「未隔離」，Linux（CI）還有檔案隔離，是「隔離降級」。 */
 const NO_EXECUTOR = /^(未隔離|隔離降級)$/;
-/** 給靈魂看的英文（prompt_blocks.py）：開著說哪些串接會跑，關掉照舊勸它一條一條下。 */
+/** 給靈魂看的英文（prompt_blocks.py）：前兩句是有執行器時開著、關掉的說法，這裡都不該出現。 */
 const CHAINS_RUN = "plain commands joined by ;, && or || run in the executor as they are";
 const CHAINS_DO_NOT_RUN = "Shell commands that chain or embed other commands";
+const EVERY_ONE_ASKS = "every execute_command call shows an approval card";
 /** 執行器裡有哪些程式可用（ADR-0388）；沒有執行器時說了就是錯的。 */
 const EXECUTOR_NOTE = "<execution_environment>";
 
@@ -51,7 +52,7 @@ async function askForChain(page: Page, info: TestInfo, token: string, name: stri
   }
 }
 
-test("YOLO 的串接：開關存得住，靈魂讀到的規則跟著變；沒有執行器時照舊要人按", async ({ page }, info) => {
+test("YOLO 的串接：開關存得住；沒有執行器時開或關都要人按，靈魂讀到的也是這樣", async ({ page }, info) => {
   const token = await adminLogin();
   await disableHooks(token);
   await createSoul(token, SOUL, ["execute_command"]);
@@ -59,9 +60,9 @@ test("YOLO 的串接：開關存得住，靈魂讀到的規則跟著變；沒有
   await loginInBrowser(page);
   try {
     const whenOn = await askForChain(page, info, token, "yolo-chain-on");
-    expect(whenOn).toContain(CHAINS_RUN);
+    expect(whenOn).toContain(EVERY_ONE_ASKS);
+    expect(whenOn).not.toContain(CHAINS_RUN);
     expect(whenOn).not.toContain(CHAINS_DO_NOT_RUN);
-    expect(whenOn).toContain("<approval_context>"); // 正向對照：真的讀到 Touka 加的說明
     expect(whenOn).not.toContain(EXECUTOR_NOTE);
 
     await openSideMenu(page);
@@ -79,8 +80,9 @@ test("YOLO 的串接：開關存得住，靈魂讀到的規則跟著變；沒有
     expect(await autonomyConfig(token)).toEqual({ ...before, relaxations: { ...before.relaxations, yolo_chains: false } });
 
     const whenOff = await askForChain(page, info, token, "yolo-chain-off");
-    expect(whenOff).toContain(CHAINS_DO_NOT_RUN);
+    expect(whenOff).toContain(EVERY_ONE_ASKS);
     expect(whenOff).not.toContain(CHAINS_RUN);
+    expect(whenOff).not.toContain(CHAINS_DO_NOT_RUN);
   } finally {
     await setRelaxation(token, "yolo_chains", true); // 後端是整批共用的，一定要還原
   }

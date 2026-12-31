@@ -27,6 +27,7 @@ from src.middleware.layers.tool import ToolLayer
 from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
+from src.protocols.registry import ProtocolServerConfig
 from src.services import continuity_lines, tool_errors
 from src.services.dispatchers import factory, group
 from src.services.dispatchers.route_family import OPENAI_ROUTE, ModelRoute
@@ -138,6 +139,10 @@ async def test_the_soul_layer_skips_a_group_round_in_any_case(model: str) -> Non
 class _Registry:
     def get_server(self, server: str) -> Any:
         return SimpleNamespace(auth_mode="shared", is_principal_scoped=False) if server else None
+
+    def get_all_servers(self) -> dict[str, Any]:
+        """沒連上的那一台也在設定裡."""
+        return {"srv2": ProtocolServerConfig(command="echo")}
 
 
 class _Protocols:
