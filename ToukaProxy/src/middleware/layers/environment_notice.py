@@ -105,6 +105,8 @@ async def changes_known(request: Any, ctx: Any) -> Known | None:
     if _KNOWN_KEY not in ctx:
         task = spawn_logged(_read(ctx), name="environment-notice")
         done, _ = await asyncio.wait({task}, timeout=WAIT_SECONDS)
+        if not done:
+            logger.warning("Setting changes could not be read in time; the next turn tells them")
         ctx[_KNOWN_KEY] = task.result() if done and not task.cancelled() else None
     return ctx[_KNOWN_KEY]
 

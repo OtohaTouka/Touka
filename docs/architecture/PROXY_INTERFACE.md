@@ -731,7 +731,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - **小提示 `environment_changed`**：真的附上了，才在 `ctx["environment_notice"]` 放一個 `turn_notice` 事件，和 `recalled` 一起在第一個字之前送、存進那則回覆（VS Code 也是）。參數見 [CHAT_INTERFACE](CHAT_INTERFACE.md)；裡面沒有句子，只有參數與句子的版本。只有它的回覆不存，也不算說過。
 - **歷史裡的那一行**：下一輪起，`annotate_node` 照參數在那則回覆前面加「〔系統當時告知（系統附加，回覆時不要寫這段）：…〕」，在「系統當時想起」後面、工具紀錄前面。`named_for` 是說給它聽的那個靈魂時才帶資料夾名稱，只有網頁的歷史與心跳會給；其他地方一律「one of the user's folders」。
 - **說到哪裡**：不另外記，看現在這條線上的回覆存著的小提示（`line_of`，由 `SoulLayer` 讀對話時順便算）。
-- **時限**：一輪查一次，最多等 1 秒（`WAIT_SECONDS`）。逾時或出錯就不附，log 一行 `Setting changes could not be read (<例外種類>)`，不含內容；照常回覆，下一輪再說。沒有錯誤碼。
+- **時限**：一輪查一次，最多等 1 秒（`WAIT_SECONDS`）。逾時或出錯就不附，log 一行（出錯是 `Setting changes could not be read (<例外種類>)`，等太久是 `… could not be read in time`），不含內容；照常回覆，下一輪再說。沒有錯誤碼。
 - **存好設定就看一眼**：`services/hooks/lifecycle.py` 的 `notify_config_change` 通知 hook 之後，叫 `on_config_change` 接上的那一個（`main.py` 接 `environment_record.look_soon`）；`restore` 不叫。
 - **清空我的資料**：`POST /v1/auth/clear-my-data` 最後一步刪掉這個人的變動與上次的樣子，回應多 `cleared.setting_changes`；刪不掉時回 500，專案設定、個人資料、頭像已經清好，再按一次就會清。說給靈魂聽過的留在對話裡。
 

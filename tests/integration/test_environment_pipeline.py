@@ -302,9 +302,22 @@ async def _slow(*asked: Any) -> Any:
     return await _recent(*asked)
 
 
-@pytest.mark.parametrize("broken", ["no table", "raises", "slow", "cannot be told"])
+@pytest.mark.parametrize(
+    ("broken", "why"),
+    [
+        ("no table", "(OperationalError)"),
+        ("raises", "(OSError)"),
+        ("slow", "in time"),
+        ("cannot be told", "(ZeroDivisionError)"),
+    ],
+)
 async def test_a_reply_comes_as_usual_when_it_cannot_be_read(
-    web: Web, pc: Computer, monkeypatch: pytest.MonkeyPatch, broken: str
+    web: Web,
+    pc: Computer,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    broken: str,
+    why: str,
 ) -> None:
     await web.ask("talk", "早")
     await internet(pc, on=False)
@@ -322,6 +335,9 @@ async def test_a_reply_comes_as_usual_when_it_cannot_be_read(
         assert told(last) == []
         assert "<local_folders>" in last
         assert web.shown("environment_changed") == []
+    logged = [one for one in caplog.messages if one.startswith("Setting changes could not")]
+    assert len(logged) == 1  # 看得出為什麼沒說
+    assert why in logged[0]
     if broken == "no table":
         await _rename("moved_away", "environment_changes")
     assert history_of(web.sent[-1])[-1] == REPLY
