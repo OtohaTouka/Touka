@@ -385,7 +385,7 @@ def test_deleting_a_soul_waits_for_the_page_to_finish(
         opening = asyncio.create_task(
             HeartbeatScheduleBridge(ORIGIN, SERVICE_SECRET, lambda _soul: True, "alice").list()
         )
-        await started.wait()
+        await asyncio.wait_for(started.wait(), 10)
         await agent_leftovers._remove_schedules(AgentIdentity(agent_id="Alice"))
         await opening
 

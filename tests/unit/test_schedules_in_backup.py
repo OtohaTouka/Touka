@@ -295,10 +295,11 @@ def test_a_restore_finishes_without_the_list_and_says_so(
             lambda self, **how: (in_use if self == site.waiting else real)(self, **how),
         )
 
+    capsys.readouterr()
     site.restore(archive)
 
     assert (site.data / "stats" / "a.txt").read_text(encoding="utf-8") == "kept"
-    assert "WARNING: heartbeat schedules" in capsys.readouterr().err
+    assert site.mod.NOT_RESTORED in capsys.readouterr().err
 
 
 def test_what_heartbeat_has_without_docker_is_left_alone(site: Site) -> None:
@@ -325,7 +326,9 @@ def test_a_restore_leaves_them_waiting_and_does_not_touch_heartbeat(site: Site) 
     assert (site.home / DOCKER).read_bytes() == now
 
 
-def test_the_last_restore_decides_what_is_waiting(site: Site) -> None:
+def test_the_last_restore_decides_what_is_waiting(
+    site: Site, capsys: pytest.CaptureFixture[str]
+) -> None:
     """更早的備份沒有排程：上一次還原留下的不能跟著這一次放回去."""
     archive = site.back_up()  # 沒有心跳的設定檔
     site.left_waiting({"id": "from-another-backup"})
@@ -333,7 +336,9 @@ def test_the_last_restore_decides_what_is_waiting(site: Site) -> None:
     site.restore(archive)
 
     assert not site.waiting.exists()
-    site.restore(archive)  # 本來就沒有也一樣
+    capsys.readouterr()
+    site.restore(archive)  # 本來就沒有也一樣，不必說什麼
+    assert "WARNING" not in capsys.readouterr().err
 
 
 def test_settings_kept_in_the_data_folder_do_not_bring_old_ones_back(
