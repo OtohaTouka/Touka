@@ -161,11 +161,11 @@ async def sessions_in(project_id: str) -> set[str]:
 async def may_bring_up(
     viewer: Viewer, notes: Mapping[str, Sequence[Sequence[Mapping[str, Any]] | None]]
 ) -> set[str]:
-    """靈魂記下的事（編號 → 每一版的來源）裡，能放給這個人看的：每一版的每一個來源都要能放.
+    """靈魂記下的事（編號 → 每一版的來源）裡，能放給這個人看的：每一版都要有一個來源能放.
 
-    來源要是能放給他看的對話，而且叫它記的那一則不是別人親手送的。分不出是誰的（沒有來源、那段對話
-    已經刪掉、那一則沒有送出紀錄、記的時候字已經不是他送出的），和主人不明的對話一樣，這個靈魂沒有別的
-    擁有者才放。
+    同一版的來源都是一字不差的同一句（ADR-0401），有一個就夠。來源要是能放給他看的對話，而且叫它記的
+    那一則不是別人親手送的。分不出是誰的（沒有來源、那段對話已經刪掉、那一則沒有送出紀錄、記的時候字
+    已經不是他送出的），和主人不明的對話一樣，這個靈魂沒有別的擁有者才放。
     """
     refuse_during_restore()
     told = [sources for versions in notes.values() for sources in versions]
@@ -188,7 +188,7 @@ async def may_bring_up(
 
     return {
         key for key, versions in notes.items()
-        if all(all(map(his, one)) if one else viewer.owns(None) for one in versions)
+        if all(any(map(his, one)) if one else viewer.owns(None) for one in versions)
     }
 
 
