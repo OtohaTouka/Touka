@@ -202,15 +202,31 @@ def test_an_export_from_before_does_not_bring_unused_defaults(config, client, mo
     assert "滑動視窗" in "".join(result["warnings"])
 
 
-def test_an_old_export_keeps_his_choice():
-    spec = next(
-        one for one in settings_snapshot_service.SECTIONS if one.key == "sliding_window"
-    )
-    assert spec.import_clean_fn is not None
-    current = {"enabled": False, "recall_enabled": False}
-    assert spec.import_clean_fn({"enabled": True}, current) == {
-        "enabled": True, "recall_enabled": False
-    }
-    assert spec.import_clean_fn({"recall_enabled": None}, current) == {"recall_enabled": False}
-    assert spec.import_clean_fn({"recall_enabled": True}, current) == {"recall_enabled": True}
-    assert spec.import_clean_fn({"enabled": True}, {}) == {"enabled": True}
+@pytest.mark.parametrize(
+    "now", ['{"recall_enabled": false}', "not json", "[]", '{"recall_enabled": "maybe"}']
+)
+def test_an_old_export_keeps_his_choice(config, now):
+    """檔裡沒有這一欄時留著他選的；現在的檔讀不懂時當成關，不把他關掉的又打開."""
+    snapshot = settings_snapshot_service.build_snapshot()
+
+    def replaced_with(data):
+        config.write_text(now, encoding="utf-8")
+        snapshot["sections"] = {"sliding_window": {"data": data, "in_use": True}}
+        snapshot["manifest"].pop("sha256", None)
+        result = settings_snapshot_service.apply_snapshot(snapshot, mode="replace")
+        assert result["applied"] == ["sliding_window"]
+        return json.loads(config.read_text(encoding="utf-8"))
+
+    assert replaced_with({"enabled": True}) == {"enabled": True, "recall_enabled": False}
+    assert replaced_with({"recall_enabled": None}) == {"recall_enabled": False}
+    assert replaced_with({"recall_enabled": True}) == {"recall_enabled": True}
+
+
+def test_an_old_export_does_not_choose_for_him(config):
+    """從沒選過的，匯入之後也還是沒選過."""
+    config.unlink(missing_ok=True)
+    data = {"sliding_window": {"data": {"enabled": True}, "in_use": True}}
+    snapshot = settings_snapshot_service.build_snapshot() | {"sections": data}
+    snapshot["manifest"].pop("sha256", None)
+    settings_snapshot_service.apply_snapshot(snapshot)
+    assert json.loads(config.read_text(encoding="utf-8")) == {"enabled": True}

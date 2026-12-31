@@ -101,6 +101,26 @@ def test_the_sliding_window_settings_are_backed_up_and_restored(tmp_path, zone_d
     assert (data / place).read_text(encoding="utf-8") == '{"recall_enabled": false}'
 
 
+def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_data_root):
+    """心跳現在的設定在 ``ToukaHeartbeat/config/``（ADR-0150），備份只收舊位置的檔：不能刪掉它."""
+    (tmp_path / ".env").write_text(
+        f"SANCTUARY_DATA_PATH={zone_data_root.as_posix()}\n", encoding="utf-8"
+    )
+    old = tmp_path / "ToukaHeartbeat" / "config.json"
+    now = tmp_path / "ToukaHeartbeat" / "config" / "config.json"
+    now.parent.mkdir(parents=True)
+    old.write_text("backed up", encoding="utf-8")
+    now.write_text("schedules", encoding="utf-8")
+
+    mod = _load_manage_backup()
+    site = mod.PathResolver(tmp_path)
+    archive = mod.BackupEngine(site).run_backup(tmp_path / "backups", "t")
+    old.write_text("changed since", encoding="utf-8")
+    mod.RestoreEngine(site).run_restore(str(archive))
+    assert [one.read_text(encoding="utf-8") for one in (old, now)] == ["backed up", "schedules"]
+    assert {one for one in old.parent.rglob("*") if one.is_file()} == {old, now}
+
+
 def test_collect_items_includes_root_level_dbs(tmp_path, zone_data_root):
     """ADR-0104：data 根層的 ui_sessions.db / feedback.db 必須納入備份。
 

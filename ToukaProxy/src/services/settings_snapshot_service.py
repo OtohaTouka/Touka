@@ -51,6 +51,7 @@ from src.services.models import model_manager
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
 from src.services.sliding_window_config import config_path as sliding_window_path
+from src.services.sliding_window_config import recall_choice
 from src.services.sliding_window_service import sliding_window_service
 from src.utils import config_utils
 from src.utils.config_document import BadShapeError, mcp_servers, read_for_update
@@ -291,9 +292,13 @@ _HIDDEN = "的網址或參數在匯出檔裡被遮掉了，這一筆沒有匯入
 _NOT_RESTORED = "的這些環境變數在檔案裡被遮掉，沒有還原，維持本機現在的值："
 
 
-def _keep_recall_choice(incoming: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
-    """舊的匯出檔沒有「自動想起」這一欄：留著現在選的，整區覆蓋時也不把他關掉的又打開."""
-    chosen = {k: v for k, v in current.items() if k == "recall_enabled"}
+def _keep_recall_choice(incoming: dict[str, Any], _current: dict[str, Any]) -> dict[str, Any]:
+    """舊的匯出檔沒有「自動想起」這一欄：留著現在選的，整區覆蓋時也不把他關掉的又打開.
+
+    和設定頁存檔一樣問 ``recall_choice``：現在的檔讀不懂時當成關。
+    """
+    choice = recall_choice()
+    chosen = {} if choice is None else {"recall_enabled": choice}
     return chosen | {k: v for k, v in incoming.items() if v is not None}
 
 
@@ -699,7 +704,7 @@ def _current_section(
         broken = exc.code is ErrorCode.CONFIG_UNREADABLE
     if broken and mode == "replace":
         warnings.append(
-            f"{spec.filename} 原本的內容讀不懂，已經整份換掉：遮罩的金鑰、停用的工具與隔離設定"
+            f"{spec.filename} 原本的內容讀不懂，會整份換掉：遮罩的金鑰、停用的工具與隔離設定"
             "帶不回來，請重新確認"
         )
         return {}

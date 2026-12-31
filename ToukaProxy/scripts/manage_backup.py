@@ -1502,12 +1502,9 @@ class RestoreEngine:
                     restore_proxy_config_member(zipf, member, arcname, config_dir, prepared)
                     step_up_report.users_written |= member in prepared
                 elif member == "config/heartbeat/config.json":
-                    hb_parent = Path(self.resolver.get_heartbeat_config_path()).parent
-                    zipf.extract(member, hb_parent)
-                    src = hb_parent / member
-                    dst = self.resolver.get_heartbeat_config_path()
-                    if Path(src).exists():
-                        shutil.move(src, dst)
+                    dst = Path(self.resolver.get_heartbeat_config_path())
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    _write_atomically(dst, zipf.read(member))
                 elif member.startswith("data/"):
                     target = Path(target_data_path).absolute()
                     if _restore_agent_member(zipf, member, target, report):
@@ -1553,9 +1550,6 @@ class RestoreEngine:
             data_tmp = Path(target_data_path) / "data"
             if Path(data_tmp).exists():
                 shutil.rmtree(data_tmp)
-            hb_tmp = Path(self.resolver.get_heartbeat_config_path()).parent / "config"
-            if Path(hb_tmp).exists():
-                shutil.rmtree(hb_tmp)
 
         _print_skipped(report)
         print(f"# Restore completed from: {safe_text(Path(zip_path).as_posix(), path=True)}")
