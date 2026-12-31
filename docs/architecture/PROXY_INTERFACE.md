@@ -1283,8 +1283,14 @@ edit_soul沿既有0-based/min50/protected delete，五個動作共用檔名與�
   - **整合模式**：Proxy 直接掛載 ToukaMemory 模組，透過 `memory_tool_registry` 分發工具。所有 I/O 操作透過 `ResourceManager` 執行。
   - **邏輯下沉**：工具實作邏輯已完全下沉至 ToukaMemory。Proxy 扮演「薄橋接器」，負責身份錨定與權限透傳，不重複實作業務邏輯。
   - **依賴反轉接縫（ADR-0116：整合模式單一部署）**：`get_resource_proxy()` 只回傳 Proxy 注入的真實 `ResourceManager`；取不到即 fail-loud。ToukaMemory 獨立 MCP 模式與 `_FallbackResourceProxy` 已退役，不得靜默降級至無身分隔離或路徑保護的 I/O。
-  - **記憶來源（記憶系統第一批段 4，ADR-0256）**：記憶閘道（`tools/builtin/memory.py`）持有 `services/memory_source_resolver.MemorySourceResolver` 單例，不在 `main.py` 注入。存記憶時只用執行器注入的 `session_id`／`request_id` 與 `PipelineContext.source_message_id` 組來源；`source_message_id` 只有兩處寫：`routers/proxy._authorize_ui_persistence`（明示 UI 持久模式、revision 驗過後的 `user_parent_id`，無痕不寫）與 `routers/heartbeat._execute_single_pulse`（每次脈衝的觸發 user 節點）。`query` 帶 `include_sources` 時才把查回器交給記憶系統。外面帶進來的 `source_context`／`source_resolver` 一律剝掉。細節見 [MEMORY_INTERFACE](MEMORY_INTERFACE.md)「記憶來源」。
+  - **記憶來源（記憶系統第一批段 4，ADR-0256）**：記憶閘道（`tools/builtin/memory.py`）持有 `services/memory_source_resolver.MemorySourceResolver` 單例，不在 `main.py` 注入。存記憶時只用執行器注入的 `session_id`／`request_id` 與 `PipelineContext.source_message_id` 組來源；`source_message_id` 只有兩處寫：`routers/proxy._authorize_ui_persistence`（明示 UI 持久模式、revision 驗過後的 `user_parent_id`，無痕不寫）與 `routers/heartbeat._execute_single_pulse`（每次脈衝的觸發 user 節點）。`query` 帶 `include_sources` 時才把查回器交給記憶系統。外面帶進來的 `source_context`／`source_resolver`／`teller` 一律剝掉。細節見 [MEMORY_INTERFACE](MEMORY_INTERFACE.md)「記憶來源」。
   - **一步取代與查舊版本（記憶系統第二批段 L，ADR-0263）**：`manage_dups` 的 `operation="supersede"` 存的新記憶，閘道同樣組 `source_context`（和 `save` 同一條）。`memory_server.factual.SupersedeTargetError`（被取代的不是自己仍有效的記憶）轉成 `resource_not_found`，訊息固定、不回顯 id；其他例外照舊是 `internal_error`。〔ADR-0286 乙-2：`memory_server.vector.SemanticSearchUnavailableError`（語意查詢沒做成；目前只有重複掃描會帶到閘道）轉成 `upstream_error`；forget 遇到資料庫錯誤（`FactWriteError`）走 `internal_error`，不再回「not found」〕`query` 公開欄位多 `include_history`。細節見 [MEMORY_INTERFACE](MEMORY_INTERFACE.md)「記憶會演變與安全標記」。
+  - **靈魂自己的筆記（ADR-0401）**：`save` 與 `supersede` 先過 `services/memory_teller.before_save`，照順序：
+    1. 本文、每個標籤、每個情緒各看一次 `utils/secrets.looks_private`；中了回 `validation_error`（`reason=looks_like_secret`）。
+    2. `MemorySourceResolver.capture` 讀一次對話，回 `Captured`（來源、對話的主人、對話樹）；`source_context` 照舊只有讀得到才有。
+    3. 是哪一位主人：在場的人（`human_principal_id`，或叫醒這一輪的人 `RUNS_FOR_KEY`）；沒有就看對話的主人；都沒有而靈魂只有一位主人就是那一位。在場的人和對話的主人不同回 `permission_denied`（`reason=someone_elses_conversation`）；沒有人在場又對不到啟用中的主人回 `permission_denied`（`reason=unknown_person`）。靈魂沒有任何主人（診斷、測試）照存。讀不到帳號資料走 `internal_error`。
+    4. `origin="he_said"` 用 `utils/his_words` 核對他最近 6 則親手打的字與這一輪補充的話；對不上改成 `unsure`，回覆多一句。沒有存下的對話時看 `said_just_now`。
+  - 無痕時記憶工具的每個動作都回 `permission_denied`（`reason=incognito`）。這幾種沒存成都是結構化錯誤，不算存過。
 
 ---
 
