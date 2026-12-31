@@ -79,6 +79,7 @@ async function talkWithHelper(page: Page, request: APIRequestContext, info: Test
   helper.lease = "settings-changed-lease"; // 開著租約才列得出跑程式的工具，資料夾那一行才會寫能不能上網
   await helper.open([FOLDER], { online: [PATH] });
   await helper.report();
+  await expect(page.getByText(/^租約開著，還剩/)).toBeVisible(); // 第一次輪詢可能還沒帶租約，會佔住幾秒
   await page.getByRole("button", { name: `選哪些靈魂可以用「${NAME}」` }).click();
   await page.getByRole("checkbox", { name: SOUL }).click();
   await expect(page.getByText(new RegExp(`^可以用的靈魂：.*${SOUL}`))).toBeVisible();
