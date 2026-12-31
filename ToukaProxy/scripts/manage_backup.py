@@ -674,7 +674,7 @@ def _unpacked(zipf: zipfile.ZipFile, member: str, parent: Path) -> Iterator[Path
     parent.mkdir(parents=True, exist_ok=True)
     work = parent / RESTORE_WORKDIR
     with contextlib.suppress(FileNotFoundError):
-        shutil.rmtree(work)
+        _retry_while_locked(shutil.rmtree, work)
     work.mkdir()
     try:
         zipf.extract(member, work)
