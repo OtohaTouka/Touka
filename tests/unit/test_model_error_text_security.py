@@ -64,7 +64,7 @@ def soul_directory(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(
         "src.services.sns_gateway.AuthService.get_all_users",
-        lambda _: [SimpleNamespace(owned_agents=["Alice", "Bob"])],
+        lambda _: [SimpleNamespace(role="admin", owned_agents=["Alice", "Bob"])],
     )
 
 
