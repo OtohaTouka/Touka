@@ -371,4 +371,3 @@ async def test_a_table_that_says_it_is_open_opens_nothing(web: Web, pc: Computer
     assert "they may reach the internet" not in after
     assert web.sent[-1]["tools"] == tools
 
-
