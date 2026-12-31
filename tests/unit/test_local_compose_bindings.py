@@ -42,7 +42,11 @@ def _parse_compose(owned: Path, source: bytes, overrides: dict[str, int]) -> dic
     owned.mkdir()
     docker_config = owned / "docker-config"
     docker_config.mkdir()
-    (docker_config / "config.json").write_text("{}", encoding="utf-8")
+    # Docker Desktop installed for one user keeps Compose next to the CLI and links it only from
+    # the user's own config, which this one replaces.
+    plugins = Path(docker).resolve().parent.parent / "cli-plugins"
+    settings = {"cliPluginsExtraDirs": [str(plugins)]} if plugins.is_dir() else {}
+    (docker_config / "config.json").write_text(json.dumps(settings), encoding="utf-8")
     compose = owned / "compose.yml"
     compose.write_bytes(source)
     env_file = owned / ".env"
