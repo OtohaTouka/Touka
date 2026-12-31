@@ -983,6 +983,9 @@ class TestFindingIt:
         await _record("a1", "step", "read", call="c1", args={}, result="zebra")
         assert "不代表沒說過" in await search(query="giraffe")
         assert "不代表那段時間沒聊過" in await search(date_end="2001-01-01")
+        assert "只代表查得到" not in await search(B)  # 什麼條件都沒給：就是沒有
+        near = await search(query="看這個長頸鹿")
+        assert near.index("拆開來找") < near.index("換個詞再查")  # 相近的先給她看
         assert "不代表沒說過" not in await search(query="zebra")  # 工具結果裡有，就在下面
 
     async def test_a_message_is_listed_once_and_only_when_its_words_do_not_match(

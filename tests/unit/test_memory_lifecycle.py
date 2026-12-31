@@ -331,6 +331,7 @@ async def test_new_vector_failure_still_supersedes(store: fm.FactualStore, vecto
 CHECK_CASES = {
     "plain": "a brand new plain memory",
     "truncated": "x" * 9000,
+    "just_fits": "y" * 8000,
     "injection": INJECTION,
     "exact_duplicate": "  lunch is at one  ",
     "semantic_duplicate": "lunch happens around one",
@@ -381,6 +382,7 @@ async def test_supersede_runs_the_same_checks_as_save(
     expected_kind = {
         "plain": "saved",
         "truncated": "saved",
+        "just_fits": "saved",
         "injection": "saved",
         "exact_duplicate": "blocked",
         "semantic_duplicate": "blocked",
@@ -393,6 +395,24 @@ async def test_supersede_runs_the_same_checks_as_save(
         assert json.loads(outcomes[0][2]) == ["prompt_injection_pattern"]
     if case == "plain":
         assert outcomes[0][2] is None
+
+
+async def test_a_long_duplicate_says_the_rest_was_not_kept(
+    store: fm.FactualStore, vector: Any
+) -> None:
+    """只比了前 8,000 字：後面改過的字不能就這樣不見."""
+    identity = _identity()
+    old = store.save_fact(identity, "a" * 8000)["id"]
+    longer = "a" * 8000 + " a new and important ending"
+    for reply in (
+        await _memory("save", identity, content=longer),
+        await _supersede(identity, old, longer),
+    ):
+        assert "重複內容" in reply and "後面的沒有存到" in reply
+    vector.query_vectors.return_value = [{"fact_id": old, "_score": 0.97}]
+    reply = await _memory("save", identity, content="b" * 8001)
+    assert "重複內容" in reply and "後面的沒有存到" in reply
+    assert "後面的沒有存到" not in await _memory("save", identity, content="short")
 
 
 async def test_semantic_check_skips_only_the_memory_being_replaced(

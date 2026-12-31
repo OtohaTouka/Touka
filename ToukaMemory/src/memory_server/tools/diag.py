@@ -15,7 +15,7 @@ from memory_server import get_app_data_dir
 from memory_server.config_utils import get_resource_proxy
 from memory_server.factual import EmbeddingState, find_unmigrated_jsonl_agents
 from memory_server.services.index_state import reindex_facts
-from memory_server.services.lifecycle import SCAN_RANGE_NOTE, supersede_memory
+from memory_server.services.lifecycle import supersede_memory
 from memory_server.utils.memory_worker import run_memory_job
 from memory_server.utils.no_follow import LinkRefusedError, WalkReport
 
@@ -188,8 +188,9 @@ async def manage_duplicate_memories(
 
     if action == "scan":
         dups = await run_memory_job(manager.find_duplicates, identity)
+        note = await run_memory_job(manager.scan_range_note, identity)
         if not dups:
-            return f"Scan complete: No significant duplicates found. {SCAN_RANGE_NOTE}"
+            return f"Scan complete: No significant duplicates found.{note}"
 
         output = [f"=== Detected {len(dups)} Potential Duplicate Pair(s) ==="]
         for i, pair in enumerate(dups, 1):
@@ -211,7 +212,7 @@ async def manage_duplicate_memories(
             
             meta_b = fmt_meta(pair.get("importance2"), pair.get("emotions2"))
             output.append(f"  - [B] ID: {pair['id2']}{meta_b}\n    Content: {pair['content2']}")
-        return "\n".join([*output, SCAN_RANGE_NOTE])
+        return "\n".join(output) + note
 
     if action == "resolve":
         if not target_id:

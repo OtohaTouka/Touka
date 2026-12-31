@@ -32,6 +32,7 @@ from src.tools.terminal import (
 )
 from src.tools.vault_tools import VAULT_TOOLS_SCHEMA
 from src.utils.presence import PRESENCE_LAPSE_SECONDS
+from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS
 
 # --- Tool Schemas ---
 
@@ -494,7 +495,8 @@ LOCAL_FILES_SCHEMA = {
             + LOCAL_TOOLS_WHERE
             + "路徑一律寫成「開放名稱/相對路徑」；"
             "list 不帶 path 會列出你能用的；沒看到的是沒有開放，或使用者還沒選你。"
-            "read 讀 512 KB 以內的文字檔，名稱像金鑰的（.env、.pem 這類）讀不了；"
+            f"read 讀 512 KB 以內的文字檔（超過約 {MAX_TOOL_RESULT_CHARS:,} 字只看得到頭尾），"
+            "名稱像金鑰的（.env、.pem 這類）讀不了；"
             "看得到圖的模型用 read 讀 PNG、JPEG、WebP（一張最多 4 MB）會直接看到圖，要小幫手 0.20.0 以上；"
             "程式存成圖檔的也看得到，但不能擷取使用者的螢幕。"
             "連結、.ssh 和 .github 這類資料夾、普通資料夾裡的 Git 專案都不能碰。"
@@ -672,7 +674,7 @@ NO_PROJECT_DISPATCH_RULE = (
 NO_PROJECT_GROUP_RULE = "對話沒綁專案時，子代理同 dispatch_subagent 只能查看、不能寫檔。"
 # 子代理寫個人空間誰都看不到（第 147 項甲，ADR-0309 修訂）：兩個派工工具的說明都放
 SUBAGENT_WRITE_RULE = "子代理寫檔只能寫專案。"
-# 跑完一趟才發現沒有工具太晚（第 371 項）；對的是 permissions.json 的 Subagent 角色
+# 跑完一趟才發現沒有工具太晚；對的是 permissions.json 的 Subagent 角色。群組指回它
 SUBAGENT_LACKS_RULE = (
     "子代理沒有記憶、任務清單、技能、MCP、發訊息、問使用者、commit 和使用者電腦上的工具，"
     "也看不到你的個人空間：這些自己做；要給它的檔案先放進專案，或把內容貼在 goal 裡。"
@@ -776,7 +778,7 @@ DISPATCH_SUBAGENT_GROUP_SCHEMA = {
             "子任務的結構化回報匯總回來。適合把一個大任務拆成數個**彼此獨立**的子任務"
             "並行完成再收斂。並發與子任務數皆有上限。對話綁專案時，子代理看得到同一個專案；"
             "每個子任務可各自加 read_only=true；可寫的子代理照 dispatch_subagent 的條件能跑指令。"
-            + SUBAGENT_LACKS_RULE
+            + "子代理沒有哪些工具、看不到什麼、使用者離開後不能做什麼，同 dispatch_subagent。"
             + SUBAGENT_WRITE_RULE
             + NO_PROJECT_GROUP_RULE
             + MANUAL_GROUP_RULE

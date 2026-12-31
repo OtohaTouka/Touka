@@ -220,7 +220,10 @@ async def test_diag_without_unmigrated_jsonl_has_no_legacy_facts_line(
 
 @pytest.mark.asyncio
 async def test_manage_dups_scan_real_manager(
-    manager: MemoryManager, factual_store: FactualStore, vector_stub: Any
+    manager: MemoryManager,
+    factual_store: FactualStore,
+    vector_stub: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     identity = _identity()
     first = factual_store.save_fact(identity, "I like green tea")["id"]
@@ -243,8 +246,13 @@ async def test_manage_dups_scan_real_manager(
     assert "Detected 1 Potential Duplicate Pair" in result
     assert first in result and second in result
     assert "unrelated" not in result
+    assert "are not listed" not in result  # 全部都找過
     for call in vector_stub.query_vectors.call_args_list:
         assert call.kwargs["identity"] is identity
+
+    monkeypatch.setattr(manager_module, "MAX_DUPLICATE_SCAN_FACTS", 2)
+    capped = await memory_gateway.memory_tools(action="manage_dups", identity=identity)
+    assert "Detected 1" in capped and "are not listed" in capped
 
 
 @pytest.mark.asyncio

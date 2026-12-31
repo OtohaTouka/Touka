@@ -381,8 +381,7 @@ FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
         "read",
         "讀取檔案內容；PNG、JPEG、WebP 圖片會直接給你看，PDF 給文字，"
         "Jupyter notebook 一格一格列（要改它時給 view_range 讀原文）。"
-        f"文字檔一次最多給你 {MAX_TOOL_RESULT_CHARS:,} 字，再長會略去中間，用 view_range 分段讀；"
-        "PDF、notebook 用 pages 接著看。"
+        f"文字檔一次最多給你 {MAX_TOOL_RESULT_CHARS:,} 字，再長會略去中間，用 view_range 分段讀。"
         "網路資訊請用 research；語意記憶請用 memory_tools。",
         {
             "path": {"type": "string", "description": "相對於該範圍根目錄的路徑"},

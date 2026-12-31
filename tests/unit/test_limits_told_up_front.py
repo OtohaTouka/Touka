@@ -34,7 +34,6 @@ ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "ToukaLocal" / "touka_local"
 LOCAL = (LOCAL_FILES_SCHEMA, LOCAL_TERMINAL_SCHEMA)
 (MEMORY,) = memory_tools_schema
-DISPATCH = (DISPATCH_SUBAGENT_SCHEMA, DISPATCH_SUBAGENT_GROUP_SCHEMA)
 
 
 def _text(schema: dict[str, Any]) -> str:
@@ -96,6 +95,7 @@ def test_local_terminal_says_who_approves_in_each_mode() -> None:
 def test_local_files_says_what_it_cannot_do() -> None:
     text = _text(LOCAL_FILES_SCHEMA)
     assert f"{_helper('operations.py', 'MAX_READ_BYTES') // 1024} KB 以內的文字檔" in text
+    assert f"超過約 {MAX_TOOL_RESULT_CHARS:,} 字只看得到頭尾" in text
     assert f"一次超過 {_helper('floors.py', 'MAX_MODE_ITEMS')} 項" in text
     for said in ("像金鑰", "Git 專案", "不能改副檔名", "跨磁碟"):
         assert said in text
@@ -110,12 +110,13 @@ def test_local_propose_is_approved_the_way_the_mode_says() -> None:
 # --- 子代理 -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("schema", DISPATCH)
-def test_dispatch_says_what_a_sub_agent_lacks(schema: dict[str, Any]) -> None:
-    text = _text(schema)
+def test_dispatch_says_what_a_sub_agent_lacks() -> None:
+    text = _text(DISPATCH_SUBAGENT_SCHEMA)
     for lacks in ("記憶", "任務清單", "技能", "MCP", "發訊息", "問使用者", "commit"):
         assert lacks in text
     assert "看不到你的個人空間" in text
+    # 群組指回它，同一段不付兩次
+    assert "子代理沒有哪些工具" in _text(DISPATCH_SUBAGENT_GROUP_SCHEMA)
 
 
 def test_what_a_sub_agent_lacks_is_true() -> None:

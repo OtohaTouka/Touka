@@ -24,10 +24,12 @@ logger = logging.getLogger(__name__)
 MAX_CONTENT_LENGTH: int = 8000
 
 
-def cut_note(content: str) -> str:
-    """存成功的回覆尾端：內容太長、只存了前面時說一聲；沒有切就是空字串。"""
+def cut_note(content: str, *, saved: bool = True) -> str:
+    """回覆尾端：內容太長、只用了前面時說一聲；沒有切就是空字串。被查重擋下時 ``saved=False``。"""
     if len(content) <= MAX_CONTENT_LENGTH:
         return ""
+    if not saved:
+        return f"\n（只比了前 {MAX_CONTENT_LENGTH:,} 字，後面的沒有存到：要留請另存一筆。）"
     return (
         f"\n（內容超過 {MAX_CONTENT_LENGTH:,} 字，只存了前 {MAX_CONTENT_LENGTH:,} 字；"
         "後面的要留，請另存一筆。）"

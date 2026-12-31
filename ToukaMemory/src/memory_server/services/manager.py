@@ -32,6 +32,7 @@ from memory_server.services.lifecycle import (
     MAX_DUPLICATE_SCAN_FACTS,
     SAFETY_FLAG_NOTE,
     SAVED_FLAGGED_NOTE,
+    SCAN_RANGE_NOTE,
     SEMANTIC_DOWN_NOTE,
     check_new_memory,
     describe_history,
@@ -404,6 +405,11 @@ class MemoryManager:
                     }
                 )
         return duplicates
+
+    def scan_range_note(self, identity: AgentIdentity) -> str:
+        """記憶太多、沒有全部找起時說一聲；全部都找過就是空字串."""
+        states = self.get_factual_store().count_embedding_states(identity)  # 只算還有效的
+        return SCAN_RANGE_NOTE if sum(states.values()) > MAX_DUPLICATE_SCAN_FACTS else ""
 
     def resolve_duplicate(self, identity: AgentIdentity, fact_id_to_archive: str) -> str:
         """解決重複記憶：封存其中一項（已被取代的舊版本會一併從歷史拿掉）.

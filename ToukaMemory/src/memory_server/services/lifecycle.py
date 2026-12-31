@@ -51,7 +51,7 @@ DUPLICATE_CANDIDATES_PER_FACT = 5
 # 重複記憶掃描：每次最多從最近的這麼多筆找起（每筆一次向量查詢，和全部有效記憶比）。
 MAX_DUPLICATE_SCAN_FACTS = 200
 SCAN_RANGE_NOTE = (
-    f"(Checked from the newest {MAX_DUPLICATE_SCAN_FACTS} memories only: pairs where both are"
+    f"\n(Checked from the newest {MAX_DUPLICATE_SCAN_FACTS} memories only: pairs where both are"
     " older are not listed.)"
 )
 # 查被取代前的版本：每筆有效記憶最多往回列幾版。
@@ -134,7 +134,11 @@ def check_new_memory(
     if exact is not None:
         logger.warning("⚠️ [Manager] Blocking exact duplicate of %s", exact["id"])
         return CheckedContent(
-            sanitized, flags, None, f"⚠️ [重複內容] 記憶庫中已存在相同事實 (ID: {exact['id']})。"
+            sanitized,
+            flags,
+            None,
+            f"⚠️ [重複內容] 記憶庫中已存在相同事實 (ID: {exact['id']})。"
+            f"{cut_note(content, saved=False)}",
         )
 
     try:
@@ -159,6 +163,7 @@ def check_new_memory(
     if similar and similar[0]["_score"] > threshold:
         logger.warning("⚠️ [Manager] Blocking duplicate (Score: %.2f)", similar[0]["_score"])
         blocked = _similar_reply(similar[0]["fact_id"], replacing)
+        blocked += cut_note(content, saved=False)
     return CheckedContent(sanitized, flags, vector, blocked)
 
 
