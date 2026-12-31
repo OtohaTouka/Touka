@@ -13,7 +13,7 @@
 
 - `/awaken`（含 `/v1`）選填 `schedule_id`、`due_at`（原定時間，毫秒）、`when`（時間設定，`HeartbeatSchedule.when()` 的文字）。只有排程到點才帶；三個要一起有，缺一個、或沒有編號而提示以 `touka-schedule:` 開頭，回 422 `HEARTBEAT_SCHEDULE_INVALID`。手動 `/trigger` 不帶，照以前的方式跑。請求裡自稱的「誰排的」「來源」一律不收。
 - 有編號的先在 `schedule_runs` 記下這一次（主鍵是編號加原定時間），插得進去才繼續。已經來過、或不能跑的，回 202 `{"status": "skipped", "session_id": null}`；原因只寫進表與日誌：`needs_confirm`、`changed_outside`、`conversation_gone`、`stopped`。
-- 記下這一次之後的每一個回應（含錯誤）都帶標頭 `X-Touka-Schedule-Run`，值是回應的 `status`，丟出錯誤時是 `refused`。金鑰不對、欄位不對、正在還原、資料庫寫不進去時沒有記，也不帶。Heartbeat 現在還不看這個標頭。
+- 記下這一次之後的每一個回應（含錯誤）都帶標頭 `X-Touka-Schedule-Run`，值是回應的 `status`，丟出錯誤時是 `refused`。金鑰不對、欄位不對、正在還原、資料庫寫不進去時沒有記，也不帶；沒有預料到的 500 也不帶，那一次在表裡記成 `refused`。Heartbeat 現在還不看這個標頭。
 - 能不能跑只看主程式的 `schedule_orders`：靈魂、提示的指紋、模式、指定的對話要和存下的一樣；只有時間不同的照跑。判斷只有一處：`services/schedule_book.why_not`，到點、輪到時、排程頁共用。
 - 有記是誰排的，擁有者那一關改查那個人：不在了、管不到、停權、登入過期都是 403 `HEARTBEAT_ORPHAN_AGENT`，`detail.reason` 寫哪一種（`not_yours`、`account_disabled`、`owner_login_expired`）。靈魂沒有任何主人時照舊拒絕。更新前就有的（`legacy`）照舊查第一位主人。
 - 原定時間由 `schedule_service._due_at` 從 APScheduler 的觸發器往回找最多 3,660 秒、不晚於現在的最後一次；同一次再送，時間一樣。
