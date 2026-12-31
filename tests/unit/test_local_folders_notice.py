@@ -108,7 +108,7 @@ async def test_it_says_since_when_right_after_what_it_is_about(
     ]
     usual = _text(await _sent())
     known = Known([_changed(one.path, kind, value) for one in folders for kind, value in (
-        ("network", "off" if one.network is False else "on"), ("folder_usable", "no"),
+        ("network", "on" if one.network else "off"), ("folder_usable", "no"),
     )], 1, None)  # fmt: skip
 
     async def changes_known(*_: Any) -> Known:

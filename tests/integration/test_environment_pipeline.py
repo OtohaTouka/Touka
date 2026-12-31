@@ -293,8 +293,13 @@ async def test_a_heartbeat_between_two_turns(web: Web, pc: Computer) -> None:
 # --- 查不到、等太久、寫不進去：照常回覆 ---
 
 
-async def _slow(*_: Any) -> Any:
+_recent = environment_changes_db.recent
+
+
+async def _slow(*asked: Any) -> Any:
+    """慢，但最後查得到：等它的話就會說出來."""
     await asyncio.sleep(2)
+    return await _recent(*asked)
 
 
 @pytest.mark.parametrize("broken", ["no table", "raises", "slow", "cannot be told"])
