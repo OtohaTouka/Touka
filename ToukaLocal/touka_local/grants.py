@@ -893,7 +893,7 @@ class GrantBook:
         self._check_records(made)
         # 磁碟根目錄在這裡就擋掉，下一行一定有上一層
         self._check_place(made)
-        self._check_worth_opening(made, room=ROOM_FOR_FILES)
+        self._check_worth_opening(made)
         self._check_chain(join(*parts_of(made)[:-1]))
         if self._mounts is None:
             raise Refused("mounts_unknown")
@@ -901,6 +901,8 @@ class GrantBook:
         # 排在位置規則之前：同名的連結要說成已經有了，不是說位置不對
         if self._fs.lstat(made) is not None:
             raise Refused("exists")
+        # 真的要新建才多留：已經有的照一般的新增看
+        self._check_worth_opening(made, room=ROOM_FOR_FILES)
         self._check_exec_location(made)
         return made
 
@@ -1092,7 +1094,7 @@ class GrantBook:
         ``room`` 是要留給裡面的檔案幾個字。
         """
         if any(is_auto_run_folder(part) for part in parts_of(path)[1:]):
-            raise Refused("protected")
+            raise Refused("tool_folder")
         if is_too_long(path + "x" * room):
             raise Refused("path_long")
 
