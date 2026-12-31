@@ -207,6 +207,8 @@ _FRAME_PADDING: Final = 12
 _NAMED_FONTS: Final = ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont")
 # 結束小幫手時，最多等背景停下來這麼久
 _LEAVE_SECONDS: Final = 10.0
+# 上面等過之後，再等已經叫停的開放把最後一步做完：不能說沒有開放，下次卻是開著的
+_LAST_STEP_SECONDS: Final = 3.0
 _CLOSE_CONFIRM_TITLE: Final = "結束小幫手"
 _CLOSE_CONFIRM_TEXT: Final = (
     "結束之後，靈魂就不能用你電腦上的檔案，它正在跑的程式也會全部停掉。確定要結束嗎？"
@@ -566,6 +568,8 @@ class MainWindow:
         self._starter: Starter | None = None
         self._left_behind: list[str] = []
         self._scan_window: ExecScanWindow | None = None
+        # 最後一次開放的視窗：關掉了也留著，問得到它還有什麼沒說（ADR-0398）
+        self._last_opening: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
         self._exec_records_ok = True
         self._display = display
@@ -1113,7 +1117,7 @@ class MainWindow:
             self._opening_over(starter, release, opened)
 
         try:
-            self._scan_window = window(
+            self._scan_window = self._last_opening = window(
                 self._root,
                 on_opened=self._opened,
                 on_over=over,
@@ -1159,6 +1163,14 @@ class MainWindow:
             if cage.left_count and cage.name not in self._cages_said:
                 self._cages_said.add(cage.name)
                 self._say(EXEC_LEFT_NOTICE)
+        self._tell_left_folder()
+
+    def _tell_left_folder(self) -> None:
+        """剛建的資料夾沒開成、視窗又關了：下一輪才說，不會被「全部停止」那句蓋掉（ADR-0398）。"""
+        last = self._last_opening
+        # 正在結束的留給 _leave：主視窗馬上就不見了
+        if last is not None and last.over and not self._closing and (text := last.unsaid()):
+            self._tell_anywhere(text)
 
     def _scan_closed(self) -> None:
         self._scan_window = None
@@ -1405,8 +1417,10 @@ class MainWindow:
             self._leave()
         elif decision == CLOSE_WAIT:
             self._closing = True
-            # 確認框說現在結束就不會開放：等的這段時間不能照樣開好
-            self._stop_opening()
+            # 確認框說現在結束就不會開放：等的這段時間不能照樣開好。正在設權限的第一下只叫停，
+            # 視窗也收掉，留下什麼才會等到 _leave 說（ADR-0398）
+            if self._stop_opening() and self._scan_window is not None:
+                self._scan_window.close()
             self._say("正在停下靈魂的程式，做完手上這項就會關閉。")
         else:
             self._say(_CLOSE_BLOCKED_TEXT)
@@ -1420,11 +1434,27 @@ class MainWindow:
             self._say(STARTER_LEAVING)
             self._root.update_idletasks()
             self._left_behind.append(starter.take_away(_LEAVE_SECONDS))
-        # 剛收完、還沒輪到說的也在這裡
+        # 先拿出來再跳框：框開著的時候主視窗照樣每一輪跑，會先把它說掉
+        left, last = "", self._last_opening
+        if last is not None:
+            last.wait_stopped(_LAST_STEP_SECONDS)
+            left = last.unsaid()
+        if self._scan_window is not None:
+            # 收掉，不蓋住下面的框；正在設權限的第一下只叫停
+            self._scan_window.close()
+        if self._scan_window is not None:
+            self._scan_window.close()
+        # 剛收完、還沒輪到說的也在這裡；同一個可能收了兩次
+        said: set[str] = set()
         while self._left_behind:
-            if place := self._left_behind.pop():
+            place = self._left_behind.pop()
+            if place and place not in said:
+                said.add(place)
                 with self._dialogs.showing():
                     messagebox.showwarning(TRAY_TITLE, self._left_text(place), parent=self._root)
+        if left:
+            with self._dialogs.showing():
+                messagebox.showwarning(TRAY_TITLE, left, parent=self._root)
         self._root.destroy()
 
     def _tick(self) -> None:

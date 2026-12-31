@@ -47,7 +47,7 @@ vi.mock('../LocalHelperFolders', () => ({
         return <button onClick={onChanged}>名單變了</button>;
     },
 }));
-const work = { available: false as boolean | null, blocked: null, progress: null as unknown, own: null, choices: [], sending: false, send: vi.fn(async () => null) };
+const work = { available: false as boolean | null, blocked: null, progress: null as unknown, own: null, choices: [], sending: false, send: vi.fn(async () => null), creates: false, places: [] as string[] };
 const asked = { with: [] as unknown[], reread: () => {} };
 vi.mock('@/hooks/settings/useLocalWorkspace', () => ({
     useLocalWorkspace: (read: unknown, onSent: () => void) => {
@@ -212,6 +212,18 @@ describe('LocalHelperTab（ADR-0312）', () => {
             work.available = false;
             rerender(<LocalHelperTab />);
             expect(screen.getByRole('dialog').querySelector('input')?.value).toBe('x/A');
+        });
+
+        it('原本可以請小幫手建，換回不會建的那一版：變回路徑格（ADR-0398）', () => {
+            helper.status = { paired: true, online: true, helper_version: '0.20.0' };
+            Object.assign(work, { available: true, creates: true });
+            const { rerender } = render(<LocalHelperTab />);
+            fireEvent.click(screen.getByRole('button', { name: '新增工作區' }));
+            expect(screen.getByLabelText('新資料夾的名稱')).toBeDefined();
+            work.creates = false;
+            rerender(<LocalHelperTab />);
+            expect(screen.queryByLabelText('新資料夾的名稱')).toBeNull();
+            expect(screen.getByLabelText('資料夾路徑')).toBeDefined();
         });
 
         it('沒配對：兩個入口都沒有', () => {

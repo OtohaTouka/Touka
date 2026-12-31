@@ -3,12 +3,11 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cleanFolderPath } from "@/hooks/settings/useLocalOpenRequest";
 import type { LocalWorkspaces, WorkspaceRefusal } from "@/hooks/settings/useLocalWorkspace";
 import type { LocalFolderView } from "@/lib/types";
 import { LocalSoulPicker } from "./LocalSoulPicker";
+import { LocalWorkspacePlace, placeOf, type WorkspacePlaceDraft } from "./LocalWorkspacePlace";
 import { isStopped } from "./local_folder_words";
 import { refusalText } from "./local_workspace_words";
 
@@ -80,8 +79,7 @@ export function LocalWorkspaceDialog(props: LocalWorkspaceDialogProps) {
 }
 
 /** 沒碰過的跟著現在的走。 */
-interface Draft {
-    path: string;
+interface Draft extends WorkspacePlaceDraft {
     level?: Level;
     network?: boolean;
     python: boolean;
@@ -91,14 +89,19 @@ interface Draft {
 function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogProps) {
     const { t } = useTranslation();
     const id = useId();
-    const [draft, setDraft] = useState<Draft>({ path: "", python: true, souls: [] });
+    const [draft, setDraft] = useState<Draft>({
+        // 只在打開時取一次：之後名單沒讀到，也不會把字清掉
+        parent: work.places[0] ?? "", name: "", path: "", python: true, souls: [],
+    });
     const [refusal, setRefusal] = useState<WorkspaceRefusal | null>(null);
     const change = (next: Partial<Draft>) => {
         setRefusal(null);
         setDraft((now) => ({ ...now, ...next }));
     };
 
-    const now = folder ? levelOf(folder) : "read_only";
+    const chosen = folder ? { create: false, path: folder.path } : placeOf(draft, work.creates);
+    // 請小幫手建的一定是可以跑程式：只剩一種，下面就不列選項
+    const now = folder ? levelOf(folder) : chosen.create ? "executable" : "read_only";
     const wider = LEVELS.slice(LEVELS.indexOf(now));
     const level = draft.level && wider.includes(draft.level) ? draft.level : now;
     const runs = level === "executable";
@@ -106,18 +109,18 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
     const online = !!folder?.executable && !!folder.network;
     const stops = !!folder?.executable && !online; // 打開上網會停掉在跑的
     const network = runs && (online || !!draft.network);
-    const path = folder ? folder.path : cleanFolderPath(draft.path);
     const same = !!folder && level === now && network === online;
 
     const submit = async () => {
         const next = await work.send({
-            path,
+            path: chosen.path,
             writable: level !== "read_only",
             executable: runs,
             network,
             python: starts && draft.python,
             adding: !folder,
             souls: draft.souls,
+            ...(chosen.create && { create: true as const }),
             ...(!folder && project !== undefined && { project: [...project].slice(0, PROJECT_CHARS).join("") }),
         });
         if (next) setRefusal(next);
@@ -149,17 +152,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 {folder ? (
                     <p className="text-xs text-muted-foreground break-all">{folder.path}</p>
                 ) : (
-                    <div className="space-y-2">
-                        <Label htmlFor={`${id}-path`}>{t(`${TAB}open_label`)}</Label>
-                        <Input
-                            id={`${id}-path`}
-                            aria-describedby={`${id}-path-help`}
-                            value={draft.path}
-                            placeholder={t(`${TAB}open_placeholder`)}
-                            onChange={(event) => change({ path: event.target.value })}
-                        />
-                        <p id={`${id}-path-help`} className={HELP}>{t(`${PREFIX}path_help`)}</p>
-                    </div>
+                    <LocalWorkspacePlace draft={draft} creates={work.creates} places={work.places} onChange={change} />
                 )}
                 {wider.length > 1 && (
                     <fieldset className="space-y-2">
@@ -217,7 +210,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 <Button variant="outline" size="sm" disabled={work.sending} onClick={onClose}>{t(`${TAB}cancel`)}</Button>
                 <Button
                     size="sm"
-                    disabled={work.sending || work.blocked !== null || !path || (same && !isStopped(folder))}
+                    disabled={work.sending || work.blocked !== null || !chosen.path || (same && !isStopped(folder))}
                     onClick={() => void submit()}
                 >
                     {t(`${PREFIX}${work.sending ? "sending" : "submit"}`)}

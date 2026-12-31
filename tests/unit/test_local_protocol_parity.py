@@ -56,6 +56,7 @@ from src.models.local_bridge import (
     LocalWorkspaceRequest,
     LocalWorkspaceSeen,
     RevokeChange,
+    helper_creates_folders,
     helper_reads_account,
     helper_reports_runs,
     helper_runs_commands,
@@ -282,7 +283,11 @@ def test_open_request_constants_match() -> None:
 def test_workspace_settings_match() -> None:
     """一整份工作區設定（ADR-0384）：欄位、上限、視窗時間、章的寫法與兩種成功的說法."""
     helper = _constants("protocol.py")
-    assert helper["WORKSPACE_FIELDS"] == frozenset(LocalWorkspaceRequest.model_fields) | {"souls"}
+    # 選填的放錯組，小幫手會把沒帶的整件拒絕，或收下不該有的
+    fields = LocalWorkspaceRequest.model_fields.items()
+    always = {name for name, field in fields if field.is_required()}
+    assert helper["WORKSPACE_FIELDS"] == always | {"souls"}
+    assert helper["OPTIONAL_WORKSPACE_FIELDS"] == {name for name, _ in fields} - always
     assert helper["MAX_WORKSPACE_SOULS"] == MAX_SOULS_PER_FOLDER
     assert helper["MAX_WORKSPACE_SOUL_CHARS"] == MAX_SOUL_CHARS
     assert helper["WORKSPACE_REPORT_FIELDS"] == frozenset(LocalWorkspaceSeen.model_fields)
@@ -300,6 +305,12 @@ def test_only_helpers_that_know_workspaces_get_them() -> None:
     assert helper_sets_workspaces(helper_version), "現在這一版小幫手看得懂"
     assert helper_sets_workspaces("0.19.0")
     assert not any(map(helper_sets_workspaces, (None, "0.18.9", "1.0", "e2e", "")))
+
+
+def test_only_helpers_that_make_folders_are_asked_to() -> None:
+    assert helper_creates_folders(helper_version), "現在這一版小幫手會建"
+    assert helper_creates_folders("0.20.0")
+    assert not any(map(helper_creates_folders, (None, "0.19.9", "1.0", "e2e", "")))
 
 
 def test_what_a_review_took_for_granted_matches() -> None:

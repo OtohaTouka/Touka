@@ -336,6 +336,8 @@ def test_human_size(size: int, text: str) -> None:
         "not_supported",
         "recently_vacated",
         "journal_unreadable",
+        "tool_folder",
+        "path_long",
     ],
 )
 def test_refusal_text_is_human(code: str) -> None:

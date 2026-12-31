@@ -44,7 +44,7 @@ from src.models.local_bridge import (
     LocalRunView,
     LocalWorkspaceResult,
     helper_reports_runs,
-    helper_sets_workspaces,
+    helper_takes_workspace,
 )
 from src.services.local_bridge_log import HelperConnectionLog
 from src.utils.command_preview import shown_command
@@ -728,8 +728,8 @@ class LocalBridge:
             job = self._queue.popleft()
             if job.id not in self._jobs:
                 continue
-            if job.action == ACTION_REQUEST_WORKSPACE and not helper_sets_workspaces(
-                self._helper_version
+            if job.action == ACTION_REQUEST_WORKSPACE and not helper_takes_workspace(
+                self._helper_version, create=bool(job.args.get("create"))
             ):  # 看正在輪詢的這一個：排進來之後可能換回舊的，它收到看不懂的工作會斷線
                 self._fail(job, CODE_HELPER_TOO_OLD)
                 continue

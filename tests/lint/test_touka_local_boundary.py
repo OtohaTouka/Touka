@@ -1530,7 +1530,16 @@ def test_the_dialog_check_catches_an_unmarked_dialog() -> None:
 # 名稱 → 唯一准出現的地方（檔案、類別.函式），呼叫、傳出去、匯入都算。兩個入口：主視窗的清單，
 # 與 Touka 送來、人在 WorkspaceWindow 按了「同意」。Touka 的工作（service.py）一個都叫不到。
 _OPENING_STEPS = {
-    "create_exec_folder": {("app.py", "MainWindow._made_exec_folder")},
+    # 主視窗的「新建空資料夾」，與人同意之後照 Touka 送來的設定建（ADR-0398）
+    "create_exec_folder": {
+        ("app.py", "MainWindow._made_exec_folder"),
+        ("workspace_window.py", "WorkspaceScanWindow._look"),
+    },
+    # 只看不寫；畫視窗之前用的是這一個
+    "check_new_exec_folder": {
+        ("grants.py", "GrantBook.create_exec_folder"),
+        ("workspace.py", "_place_for_programs"),
+    },
     "reset_exec_records": {("app.py", "MainWindow._reset_exec_records")},
     "forget_exec_record": {("app.py", "MainWindow._forget_exec_record")},
     "set_writable": {("app.py", "MainWindow._toggle")},
@@ -1582,6 +1591,146 @@ def test_each_step_that_opens_a_folder_has_one_place(name: str) -> None:
         for where in _uses_of(ast.parse(path.read_text(encoding="utf-8")), name)
     }
     assert places == _OPENING_STEPS[name]
+
+
+def _function(source: str, name: str) -> ast.FunctionDef:
+    (found,) = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == name
+    ]
+    return found
+
+
+def _agree_problems(source: str) -> list[str]:
+    """``_approve_workspace`` 只掛在問人視窗的「同意」上，而且核准的是視窗畫的那一份。
+
+    上面的名單只看得到在哪個函式，證明不了有人按過。
+    """
+    body = _function(source, "_sync_approval")
+    calls = [
+        node
+        for node in ast.walk(body)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "self._approve_workspace"
+    ]
+    uses = [
+        node
+        for node in ast.walk(body)
+        if isinstance(node, ast.Attribute) and node.attr == "_approve_workspace"
+    ]
+    windows = [
+        node
+        for node in ast.walk(body)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "WorkspaceWindow"
+    ]
+    if not len(calls) == len(uses) == len(windows) == 1:
+        return ["count"]
+    given = {word.arg: word.value for word in windows[0].keywords}
+    agree = given.get("on_approve")
+    if not (isinstance(agree, ast.Lambda) and agree.body is calls[0]):
+        return ["not the button"]
+    shown = [ast.unparse(value) for value in windows[0].args[1:]]
+    handed = [ast.unparse(value) for value in calls[0].args]
+    stored = [
+        node.id
+        for node in ast.walk(body)
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+    ]
+    same = shown == handed and len(handed) == 1 and stored.count(handed[0]) == 1
+    return [] if same and not calls[0].keywords else ["another one"]
+
+
+def _source_of(name: str) -> str:
+    return next(path for path in _sources() if path.name == name).read_text(encoding="utf-8")
+
+
+def test_only_the_agree_button_starts_on_a_workspace() -> None:
+    assert _agree_problems(_source_of("app.py")) == []
+
+
+_AGREE = """
+def _sync_approval(self):
+    pending = self._gate.current
+    if kind == WINDOW_WORKSPACE:
+        self._approval = WorkspaceWindow(
+            self._root,
+            pending,
+            on_approve=lambda: self._approve_workspace(pending),
+            on_reject=lambda: self._service.reject(pending.job_id),
+        )
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problems"),
+    [
+        ("", "", []),
+        ("    if kind", "    self._approve_workspace(pending)\n    if kind", ["count"]),
+        ("lambda: self._approve_workspace(pending)", "self._approve_workspace", ["count"]),
+        ("lambda: self._approve_workspace", "self._approve_workspace", ["not the button"]),
+        ("lambda: self._service.reject(pending.job_id)", "self._approve_workspace", ["count"]),
+        ("on_approve", "on_shown", ["not the button"]),
+        ("_approve_workspace(pending)", "_approve_workspace(self._gate.current)", ["another one"]),
+        ("    if kind", "    pending = self._gate.current\n    if kind", ["another one"]),
+    ],
+)
+def test_the_agree_check_catches_a_way_around(old: str, new: str, problems: list[str]) -> None:
+    assert _agree_problems(_AGREE.replace(old, new, 1) if old else _AGREE) == problems
+
+
+def _making_problems(source: str) -> list[str]:
+    """``_look`` 的第一件事：要新建的，先看有沒有取消，再建；在任何檢查之前，只建一次。"""
+    look = _function(source, "_look")
+    first = look.body[0]
+    makes = [
+        node
+        for node in ast.walk(look)
+        if isinstance(node, ast.Attribute) and node.attr == "create_exec_folder"
+    ]
+    if len(makes) != 1:
+        return ["count"]
+    if not (
+        isinstance(first, ast.If)
+        and ast.unparse(first.test) == "self._request.builds"
+        and not first.orelse
+        and any(node is makes[0] for node in ast.walk(first))
+    ):
+        return ["first"]
+    stop = "if progress['cancelled']():\n    raise Refused('cancelled')"
+    return [] if ast.unparse(first.body[0]) == stop else ["cancelled"]
+
+
+def test_a_folder_is_made_first_and_only_if_it_was_not_cancelled() -> None:
+    assert _making_problems(_source_of("workspace_window.py")) == []
+
+
+_MAKING = """
+def _look(self, **progress):
+    if self._request.builds:
+        if progress["cancelled"]():
+            raise Refused("cancelled")
+        *above, name = parts_of(self._request.folder)
+        self._made = self._grants.create_exec_folder(join(*above), name)
+    self._once |= self._grants.needs_scan(self._request.folder)
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problems"),
+    [
+        ("", "", []),
+        ("if self._request.builds:", "if True:", ["first"]),
+        ("self._request.builds", "self._request.create", ["first"]),
+        ("    if self._request.builds", "    look()\n    if self._request.builds", ["first"]),
+        ('        if progress["cancelled"]():\n            raise Refused("cancelled")\n', "",
+         ["cancelled"]),
+        ('if progress["cancelled"]()', 'if not progress["cancelled"]()', ["cancelled"]),
+        ("    self._once", "    self._grants.create_exec_folder(a, b)\n    self._once", ["count"]),
+        ("    self._once", "    else:\n        pass\n    self._once", ["first"]),
+    ],
+)  # fmt: skip
+def test_the_making_check_catches_a_way_around(old: str, new: str, problems: list[str]) -> None:
+    assert _making_problems(_MAKING.replace(old, new, 1) if old else _MAKING) == problems
 
 
 def _adds_with_a_scan(path: Path) -> list[str]:

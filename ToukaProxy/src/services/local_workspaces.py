@@ -15,7 +15,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.local_bridge import (
     LocalWorkspaceRequest,
     LocalWorkspaceResult,
-    helper_sets_workspaces,
+    helper_takes_workspace,
     shown_safely,
 )
 from src.models.local_folder_souls import (
@@ -88,7 +88,7 @@ def _why_not(
     """不能送的原因。比現在窄的不送：小幫手不會照著縮小，人看到的也已經是舊的."""
     if listed.state == "offline":
         return CODE_OFFLINE
-    if not helper_sets_workspaces(get_local_bridge().helper_version):
+    if not helper_takes_workspace(get_local_bridge().helper_version, create=bool(body.create)):
         return CODE_HELPER_TOO_OLD
     if listed.state != "ok":
         return "list_not_ready"
@@ -167,7 +167,8 @@ async def ask_helper(admin: AgentIdentity, body: LocalWorkspaceWish) -> LocalWor
     if wishes.current is not wish:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
     said = _for_the_window(using, wish.key, body.project, souls if body.adding else before)
-    args = {**asked.model_dump(), "souls": said}
+    # 沒有要建的不帶那一格：0.19.0 多看到一格就整件拒絕
+    args = {**asked.model_dump(exclude_none=True), "souls": said}
     spawn_logged(_wait_for_the_answer(wish, key, args), name="local-workspace-request")
     return _shown(wish)
 

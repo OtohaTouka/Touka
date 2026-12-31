@@ -8,6 +8,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
@@ -25,9 +26,10 @@ from touka_local.workspace import ADD, EXECUTABLE, WIDEN, WorkspaceRequest
 if sys.platform == "win32":
     import tkinter
 
-    from touka_local import run_window, scan_window, workspace_window
+    from touka_local import app, run_window, scan_window, workspace_window
     from touka_local.app import MainWindow
     from touka_local.scan_window import FolderOpener
+    from touka_local.service import CLOSE_WAIT
     from touka_local.view import LEASE_STOPPED_TEXT, OPENING_STOPPED_TOO
     from touka_local.workspace_text import TOO_LATE
     from touka_local.workspace_window import WorkspaceScanWindow, WorkspaceWindow
@@ -413,6 +415,375 @@ def test_stopping_while_the_python_is_copied_opens_nothing(screen: Screen) -> No
     screen.open(_request(screen.world, EXECUTABLE), starter=Placed("cancelled"))
     screen.work()
     assert (screen.over, screen.opened, screen.works) == ([False], [], [])
+
+
+# --- 請小幫手建資料夾（ADR-0398）---
+
+
+@pytest.fixture
+def new(screen: Screen) -> WorkspaceRequest:
+    """還沒有的資料夾，上一層在。"""
+    screen.world.fs.remove_tree_for_test(COMFY)
+    return _request(screen.world, EXECUTABLE, create=True)
+
+
+class Main:
+    """主視窗：和「留在哪裡」有關的幾步是真的程式。說的話和檢查視窗寫在同一份，看得出先後。"""
+
+    def __init__(self, screen: Screen, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.boxes: list[str] = []
+        lease = MagicMock()
+        lease.write_problem.return_value = None
+        self.me = SimpleNamespace(
+            _service=MagicMock(),
+            _lease=lease,
+            _grants=screen.world.book,
+            _dialogs=MagicMock(active=False),
+            _root=MagicMock(),
+            _scan_window=screen.window,
+            _last_opening=screen.window,
+            _starter=None,
+            _left_behind=[],
+            _closing=False,
+            _say=screen.said.append,
+            _notify=screen.noticed.append,
+        )
+        self.me._service.close_blocked.return_value = False
+        self.me._service.request_close.return_value = CLOSE_WAIT
+        for name in ("_tell_anywhere", "_stop_opening", "_leave"):
+            setattr(self.me, name, getattr(MainWindow, name).__get__(self.me))
+        box = MagicMock()
+        box.askokcancel.return_value = True
+        box.showwarning.side_effect = lambda _title, text, **_kwargs: self.boxes.append(text)
+        monkeypatch.setattr(app, "messagebox", box)
+
+    def stop_all(self) -> None:
+        MainWindow._stop_all(self.me)
+
+    def quit(self) -> None:
+        MainWindow._close(self.me)
+
+    def leave(self) -> None:
+        MainWindow._leave(self.me)
+
+    def next_round(self) -> None:
+        MainWindow._tell_left_folder(self.me)
+
+
+def _finish_all(screen: Screen) -> None:
+    assert screen.window is not None
+    while screen.works:
+        screen.works.pop(0)()
+    screen.window._poll()
+
+
+def _where_it_is_left(texts: list[str]) -> list[str]:
+    return [text for text in texts if f"留在 {COMFY}" in text]
+
+
+def test_a_new_folder_is_made_after_agreeing_and_opens_with_one_press(
+    screen: Screen, new: WorkspaceRequest
+) -> None:
+    window = screen.open(new)
+    assert not screen.world.fs.exists(COMFY)
+    screen.work()
+    assert screen.world.fs.exists(COMFY)
+    assert screen.over == []
+    screen.work()
+    (grant,) = screen.world.book.grants()
+    assert (grant.path, grant.executable, screen.over) == (COMFY, True, [True])
+    assert screen.text.startswith("已開放「ComfyUI」")
+    assert window.unsaid() == ""
+
+
+def test_cancelling_first_makes_nothing(screen: Screen, new: WorkspaceRequest) -> None:
+    window = screen.open(new)
+    window.close()
+    screen.work()
+    assert not screen.world.fs.exists(COMFY)
+    assert (screen.over, window.unsaid()) == ([False], "")
+    assert "已取消" in screen.said[-1]
+
+
+def test_one_that_appeared_meanwhile_is_left_alone(screen: Screen, new: WorkspaceRequest) -> None:
+    window = screen.open(new)
+    screen.world.fs.add_file(f"{COMFY}\\mine.txt", b"mine")
+    screen.work()
+    assert refusal_text("exists") in screen.text
+    assert (screen.over, screen.world.book.grants()) == ([False], [])
+    assert screen.world.fs.data(f"{COMFY}\\mine.txt") == b"mine"
+    # 不是小幫手建的，不說「剛建的資料夾留在…」
+    assert (_where_it_is_left(screen.said), window.unsaid()) == ([], "")
+
+
+def test_one_that_was_there_is_not_made(screen: Screen, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(screen.world.book, "create_exec_folder", MagicMock(side_effect=OSError))
+    screen.open(_request(screen.world, EXECUTABLE, create=True, there=True))
+    screen.work()
+    screen.work()
+    assert (screen.over, screen.opened) == ([True], ["ComfyUI"])
+
+
+def test_one_that_was_there_and_went_away_is_not_made(
+    screen: Screen, new: WorkspaceRequest
+) -> None:
+    """視窗說過「不會新建」。"""
+    screen.open(replace(new, there=True))
+    screen.work()
+    assert not screen.world.fs.exists(COMFY)
+    assert (screen.over, screen.world.book.grants()) == ([False], [])
+    assert "可能剛被刪掉" in screen.text
+
+
+@pytest.mark.parametrize("how", ["done", "not looked at yet"])
+def test_an_opened_one_is_not_called_left(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    window = screen.open(new)
+    screen.work()
+    if how == "done":
+        screen.work()
+        window.close()
+    else:
+        # 背景剛開好，視窗還沒來看結果就要結束
+        screen.works.pop(0)()
+    main = Main(screen, monkeypatch)
+    main.next_round()
+    main.leave()
+    assert len(screen.world.book.grants()) == 1
+    assert (_where_it_is_left(screen.said + screen.noticed), main.boxes) == ([], [])
+
+
+def test_an_opened_one_that_was_taken_off_the_list_is_not_called_left(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """結果視窗還開著時，人在主視窗拿掉了它：那是開放過的，不是沒開成。"""
+    screen.open(new)
+    screen.work()
+    screen.work()
+    screen.world.book.remove("ComfyUI")
+    main = Main(screen, monkeypatch)
+    main.next_round()
+    main.leave()
+    assert (_where_it_is_left(screen.said + screen.noticed), main.boxes) == ([], [])
+
+
+def test_nothing_is_said_while_it_is_still_being_opened(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    screen.open(new)
+    screen.work()
+    main = Main(screen, monkeypatch)
+    main.next_round()
+    assert _where_it_is_left(screen.said + screen.noticed) == []
+    screen.work()
+    assert screen.over == [True]
+
+
+def test_the_same_name_again_goes_on(screen: Screen, new: WorkspaceRequest) -> None:
+    """上次走到開放那一步才取消的：再送是「已經有了」，照舊要多按一次。"""
+    window = screen.open(new)
+    screen.work()
+    window.close()
+    screen.work()
+    assert COMFY in screen.text
+    window.close()
+    screen.over.clear()
+    window = screen.open(_request(screen.world, EXECUTABLE, create=True, there=True))
+    screen.work()
+    assert "再按一次" in screen.text
+    screen.wait()
+    window._confirm.invoke()
+    screen.work()
+    assert (screen.over, window.unsaid()) == ([True], "")
+
+
+@pytest.mark.parametrize("how", ["late", "failed", "cancelled"])
+def test_what_is_left_is_written_on_the_window(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    if how == "late":
+        monkeypatch.setattr(workspace_window, "WORKSPACE_DECISION_SECONDS", 0.6)
+    if how == "failed":
+        refuse = MagicMock(side_effect=Refused("io_error"))
+        monkeypatch.setattr(screen.world.book, "begin_executable", refuse)
+    window = screen.open(replace(new, once=how == "late"))
+    screen.work()
+    if how == "late":
+        screen.wait(1.4)
+        assert TOO_LATE in screen.text
+    else:
+        if how == "cancelled":
+            window.close()
+        screen.work()
+        reason = "已取消" if how == "cancelled" else refusal_text("io_error")
+        assert reason in screen.text
+    main = Main(screen, monkeypatch)
+    main.next_round()
+    written = screen.text
+    assert f"留在 {COMFY}" in written
+    # 視窗上說過了：結束時不再跳框
+    main.leave()
+    assert (len(_where_it_is_left(screen.noticed)), screen.over) == (1, [False])
+    assert screen.said[-1] == written
+    assert main.boxes == []
+
+
+@pytest.mark.parametrize("when", ["just made", "looked", "asking"])
+def test_what_is_left_is_said_after_the_window_closed(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    # 剛建好、正在放 Python 時關掉的，停下來的原因知道
+    starter = Placed("cancelled") if when == "just made" else None
+    window = screen.open(replace(new, once=True), starter=starter)
+    make = screen.world.book.create_exec_folder
+
+    def closed_meanwhile(parent: str, name: str) -> str:
+        made = make(parent, name)
+        window.close()
+        return made
+
+    if when == "just made":
+        monkeypatch.setattr(screen.world.book, "create_exec_folder", closed_meanwhile)
+        screen.work()
+    elif when == "looked":
+        screen.works.pop(0)()
+        window.close()
+        window._poll()
+    else:
+        screen.work()
+        window.close()
+    assert (screen.over, screen.world.fs.exists(COMFY)) == ([False], True)
+    assert _where_it_is_left(screen.said + screen.noticed) == []
+    main = Main(screen, monkeypatch)
+    main.next_round()
+    main.next_round()
+    main.leave()
+    (said,), (noticed,) = _where_it_is_left(screen.said), _where_it_is_left(screen.noticed)
+    assert said == noticed == screen.said[-1]
+    # 知道原因的寫在同一則
+    assert ("已取消" in said) == (when == "just made")
+    assert main.boxes == []
+
+
+@pytest.mark.parametrize("when", ["looking", "looked", "asking", "setting"])
+def test_stopping_everything_still_says_what_is_left(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    window = screen.open(replace(new, once=when == "asking"))
+    if when == "looked":
+        screen.works.pop(0)()
+    elif when != "looking":
+        screen.work()
+    main = Main(screen, monkeypatch)
+    main.stop_all()
+    window._poll()
+    _finish_all(screen)
+    main.next_round()
+    main.next_round()
+    assert (screen.over, screen.opened, screen.world.book.grants()) == ([False], [], [])
+    # 檢查還沒開始就停的，什麼都沒建
+    made = when != "looking"
+    assert screen.world.fs.exists(COMFY) == made
+    assert (f"留在 {COMFY}" in screen.said[-1]) == made
+    assert len(_where_it_is_left(screen.noticed)) == made
+
+
+@pytest.mark.parametrize("when", ["looked", "asking", "closed", "setting"])
+def test_quitting_says_what_is_left(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """「結束小幫手」：主視窗馬上就不見了，寫在警告框，按了才關。"""
+    window = screen.open(replace(new, once=when == "asking"))
+    if when in ("looked", "closed"):
+        screen.works.pop(0)()
+    else:
+        screen.work()
+    if when == "closed":
+        window.close()
+    main = Main(screen, monkeypatch)
+    main.leave()
+    assert len(_where_it_is_left(main.boxes)) == len(main.boxes) == 1
+    main.me._root.destroy.assert_called_once_with()
+
+
+def test_quitting_waits_for_the_last_step(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """背景剛過最後一次看取消、正在寫名單：等它寫完再問，不能說沒有開放、下次卻是開著的。"""
+    screen.open(new)
+    screen.work()
+    work = screen.works.pop(0)
+    finish = screen.world.book.finish_executable
+    going, asked = threading.Event(), threading.Event()
+
+    def slowly(*args: Any, **settings: Any) -> Any:
+        going.set()
+        asked.wait(1)
+        return finish(*args, **settings)
+
+    monkeypatch.setattr(screen.world.book, "finish_executable", slowly)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    assert going.wait(5)
+    main = Main(screen, monkeypatch)
+    main.leave()
+    thread.join(5)
+    assert len(screen.world.book.grants()) == 1
+    assert main.boxes == []
+
+
+def test_the_box_is_not_used_up_or_covered(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python 也拿不乾淨時先跳它的框；框開著時主視窗照樣每一輪跑，不能先把「留在哪裡」說掉。"""
+    window = screen.open(new)
+    screen.work()
+    main = Main(screen, monkeypatch)
+    main.me._left_behind.append(f"{COMFY}\\touka-python")
+    main.me._left_behind.append(f"{COMFY}\\touka-python")
+    main.me._left_text = lambda place: f"Python 在 {place}"
+    show = app.messagebox.showwarning.side_effect
+
+    def while_open(*args: Any, **settings: Any) -> None:
+        # 蓋得住框的檢查視窗已經收掉
+        assert window._closed
+        _finish_all(screen)
+        main.next_round()
+        show(*args, **settings)
+
+    app.messagebox.showwarning.side_effect = while_open
+    main.leave()
+    assert main.boxes[0] == f"Python 在 {COMFY}\\touka-python"
+    assert len(main.boxes) == 2
+    assert f"留在 {COMFY}" in main.boxes[1]
+
+
+@pytest.mark.parametrize("when", ["asking", "setting"])
+@pytest.mark.parametrize("given_up", [False, True])
+def test_waiting_to_quit_says_it_only_at_the_end(
+    screen: Screen,
+    new: WorkspaceRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    given_up: bool,
+    when: str,
+) -> None:
+    """要等靈魂的程式停：等的時候寫在主視窗會跟著不見，留到最後的警告框；不結束了就照平常說。"""
+    screen.open(replace(new, once=when == "asking"))
+    screen.work()
+    main = Main(screen, monkeypatch)
+    main.quit()
+    assert main.me._closing
+    main.next_round()
+    _finish_all(screen)
+    main.next_round()
+    assert _where_it_is_left(screen.said + screen.noticed) == []
+    if given_up:
+        main.me._closing = False
+        main.next_round()
+        assert f"留在 {COMFY}" in screen.said[-1]
+    main.leave()
+    assert len(main.boxes) == (not given_up)
 
 
 # --- 問人 ---

@@ -4,6 +4,7 @@
 - 日期：2026-12-26
 - 決策者：維護者（工作區計畫第 3 版，第 312 項「照建議」；2026-12-26「先寫 W3」）
 - 修訂：[ADR-0353](0353-local-helper-runs-programs.md)（PR 3a 決定 9，PR 3b 決定 1、2、5、8，PR 6b 決定 6）、[ADR-0320](0320-ask-the-local-helper-to-open-a-folder.md)（Touka 的請求可以開成可以跑程式的那一種，但走新的入口）、[ADR-0330](0330-local-helper-folders-in-settings.md)（設定頁只能縮小：新的入口可以請求放寬）、[ADR-0376](0376-choose-souls-for-each-local-folder.md)（新增時一起挑靈魂）、[ADR-0383](0383-internet-access-per-folder.md)（決定 2、4、6）
+- 被修訂：[ADR-0398](0398-one-consent-for-a-workspace.md)（小幫手 0.20.0：決定 1 的內容可以多一格 `create`，請小幫手建資料夾；決定 3 加「要建的那一種，名單上已經有就不收」；決定 11 的版本要求看那一件的內容；決定 14 等的時候 2 秒看一次）
 - 影響範圍：`ToukaLocal/touka_local/`（新檔 `workspace.py`、`workspace_window.py`、`workspace_text.py`、`scan_window.py`；`grants.py`、`cages.py`、`service.py`、`run_window.py`、`run_jobs.py`、`starter_python.py`、`signing.py`、`protocol.py`、`folder_report.py`、`app.py`、`view.py`）；ToukaProxy `models/local_bridge.py`、`services/local_bridge.py`、`utils/local_bridge_signing.py`、`routers/local_bridge.py`、`services/local_execution.py`、`tools/builtin/local_terminal.py`；W4a：`services/local_workspaces.py`、`services/local_workspace_wishes.py`（新檔）、`services/local_folder_souls.py`、`services/local_folder_settings.py`、`models/local_folder_souls.py`
 
 ## 背景

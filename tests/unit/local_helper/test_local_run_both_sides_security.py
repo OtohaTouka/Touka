@@ -277,8 +277,8 @@ async def test_settings_from_the_page_reach_the_window(
     ) as page:
 
         async def send(path: str, **more: Any) -> dict[str, Any]:
-            body = {"path": path, "writable": True, "adding": True, "souls": [soul]} | more
-            body |= dict.fromkeys(("executable", "network", "python"), False)
+            body = {"path": path, "writable": True, "adding": True, "souls": [soul]}
+            body |= dict.fromkeys(("executable", "network", "python"), False) | more
             answer = await page.post(
                 "/v1/local-bridge/workspaces",
                 json=body,
@@ -312,6 +312,15 @@ async def test_settings_from_the_page_reach_the_window(
                 await asyncio.sleep(TICK)
         assert key in both.rig.souls.folders_of(PERSON, soul)
         assert (await send(place))["code"] == "workspace_listed"
+        # 請小幫手建的（ADR-0398）：多一格也對得上章，視窗畫好了還沒建
+        both.helper.clock.now += 60
+        fresh = ARGS["path"].replace("ComfyUI", "Fresh")
+        assert (await send(fresh, executable=True, create=True))["state"] == "asking"
+        async with asyncio.timeout(5):
+            while (now := service._gate.current) is None or not now.plan.openable:
+                await asyncio.sleep(TICK)
+        assert (now.plan.path, now.plan.builds) == (fresh, True)
+        assert not fs.exists(fresh)
 
 
 def test_a_path_touka_takes_is_never_called_a_bad_stamp() -> None:

@@ -17,6 +17,7 @@ from touka_local.paths import MAX_REQUEST_PATH_CHARS
 from touka_local.protocol import (
     MAX_WORKSPACE_SOUL_CHARS,
     MAX_WORKSPACE_SOULS,
+    OPTIONAL_WORKSPACE_FIELDS,
     WORKSPACE_FIELDS,
     is_reportable_text,
 )
@@ -67,6 +68,15 @@ class WorkspaceRequest:
     was_closed: bool = False
     # 一般開放的，現在卻用不到（例如裡面後來有了 .git）
     paused: bool = False
+    # Touka 請小幫手先建這個資料夾（ADR-0398）
+    create: bool = False
+    # 畫視窗的時候已經有了：不建，照現有的資料夾檢查。小幫手自己看的，不聽 Touka 說
+    there: bool = False
+
+    @property
+    def builds(self) -> bool:
+        """同意之後要先建資料夾。"""
+        return self.create and not self.there
 
     @property
     def openable(self) -> bool:
@@ -121,8 +131,10 @@ def verify_workspace(job: Job, key: bytes | None) -> WorkspaceRequest:
     回傳的路徑已經照名單的寫法整理過（多的斜線之類），才比得到名單上的那一筆。
     """
     args = job.args
+    optional = OPTIONAL_WORKSPACE_FIELDS & set(args)
     if (
-        set(args) != WORKSPACE_FIELDS
+        set(args) - optional != WORKSPACE_FIELDS
+        or any(args[name] is not True for name in optional)
         or not _path_ok(args["path"])
         or not _souls_ok(args["souls"])
         or not all(isinstance(args[name], bool) for name in WORKSPACE_FIELDS - {"path", "souls"})
@@ -135,7 +147,7 @@ def verify_workspace(job: Job, key: bytes | None) -> WorkspaceRequest:
     tidy = {"path": normalized(args["path"]) or args["path"], "souls": tuple(args["souls"])}
     asked = WorkspaceRequest(**{**args, **tidy}, digest=args_digest(args))
     if (asked.executable and not asked.writable) or (
-        (asked.network or asked.python) and not asked.executable
+        (asked.network or asked.python or asked.create) and not asked.executable
     ):
         raise Refused("bad_request")
     return asked
@@ -145,6 +157,9 @@ def what_to_do(asked: WorkspaceRequest, grant: Grant | None, *, usable: bool) ->
     """和名單上的那一筆比。``usable`` 是它現在能不能用；停用的可以跑程式資料夾要重新開放。"""
     if grant is None:
         return EXECUTABLE if asked.executable else ADD
+    if asked.create:
+        # 名單上已經有，停用的也算：不是新的
+        raise Refused("bad_request")
     if grant.executable and not asked.executable:
         raise Refused("exec_remove_only")
     if asked.executable and not (grant.executable and usable):
@@ -176,6 +191,19 @@ def has_something(scan: ScanResult) -> bool:
     return any((scan.auto_run, scan.secrets, scan.special_acl, scan.odd_names))
 
 
+def _place_for_programs(
+    asked: WorkspaceRequest, grants: GrantBook, path: str
+) -> tuple[str, bool]:
+    """可以跑程式的位置，與「請小幫手建的已經在了」。已經在的，每一條規則照現有的資料夾重看。"""
+    if asked.create:
+        try:
+            return grants.check_new_exec_folder(path), False
+        except Refused as exc:
+            if exc.code != "exists":
+                raise
+    return grants.check_can_add_executable(path), asked.create
+
+
 def look_at_place(asked: WorkspaceRequest, grants: GrantBook) -> WorkspaceRequest:
     """位置現在能不能開放、要不要先走訪。要讀磁碟；不行的丟 ``Refused``。"""
     found: dict[str, Any] = {"state": STATE_OPENABLE}
@@ -185,7 +213,7 @@ def look_at_place(asked: WorkspaceRequest, grants: GrantBook) -> WorkspaceReques
         # 能不能用剛看過；它本身可以是 git clone，不能拿一般的規則看
         return replace(asked, folder=path, **found)
     if asked.kind == EXECUTABLE:
-        found["folder"] = grants.check_can_add_executable(path)
+        found["folder"], found["there"] = _place_for_programs(asked, grants, path)
         found["was_closed"] = asked.network and not grants.opens_online(path)
     else:
         found["folder"] = grants.check_can_add(path, itself_ok=True)

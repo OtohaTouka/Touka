@@ -9,6 +9,7 @@ vi.mock('@/lib/error_handler', async (actual) => ({ ...await actual<typeof impor
 
 import { fetchTouka } from '@/lib/connections';
 import { LOCAL_HELPER_REFRESH_MS } from '../useLocalHelper';
+import { LOCAL_BRIDGE_HURRY_MS } from '../useLocalBridgeRead';
 import { useLocalHelperFolders } from '../useLocalHelperFolders';
 
 const mockFetch = fetchTouka as ReturnType<typeof vi.fn>;
@@ -111,6 +112,125 @@ describe('useLocalHelperFolders（ADR-0330）', () => {
         mockFetch.mockImplementation(() => Promise.reject(new Error('down')));
         const { result } = renderHook(() => useLocalHelperFolders(true));
         await waitFor(() => expect(result.current.kind).toBe('failed'));
+    });
+
+    describe('送出去的設定還在做：2 秒看一次（ADR-0398）', () => {
+        const at = (state: string) => () => reply({ ...LISTED, workspace: { state } });
+        const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+        const calls = () => mockFetch.mock.calls.length;
+
+        it.each(['asking', 'checking'])('%s 就快，有結論回到 10 秒；換節奏時不多讀', async (state) => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at(state));
+            renderHook(() => useLocalHelperFolders(true));
+            await pass(0);
+            expect(calls()).toBe(1);
+            await pass(LOCAL_BRIDGE_HURRY_MS - 1);
+            expect(calls()).toBe(1);
+            await pass(1);
+            expect(calls()).toBe(2);
+            mockFetch.mockImplementation(at('done'));
+            await pass(LOCAL_BRIDGE_HURRY_MS);
+            expect(calls()).toBe(3);
+            await pass(LOCAL_HELPER_REFRESH_MS - 1);
+            expect(calls()).toBe(3);
+            await pass(1);
+            expect(calls()).toBe(4);
+        });
+
+        it.each(['done', 'not_done', 'unsure'])('%s、沒有送過的：一直是 10 秒', async (state) => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at(state));
+            renderHook(() => useLocalHelperFolders(true));
+            await pass(0);
+            await pass(LOCAL_HELPER_REFRESH_MS * 2);
+            expect(calls()).toBe(3);
+        });
+
+        it('讀失敗回到 10 秒，不會每 2 秒記一次錯；又讀到還在做就再快', async () => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at('checking'));
+            renderHook(() => useLocalHelperFolders(true));
+            await pass(0);
+            mockFetch.mockImplementation(() => Promise.reject(new Error('down')));
+            await pass(LOCAL_BRIDGE_HURRY_MS);
+            expect(calls()).toBe(2);
+            await pass(LOCAL_HELPER_REFRESH_MS - 1);
+            expect(calls()).toBe(2);
+            mockFetch.mockImplementation(at('checking'));
+            await pass(1);
+            expect(calls()).toBe(3);
+            await pass(LOCAL_BRIDGE_HURRY_MS);
+            expect(calls()).toBe(4);
+        });
+
+        it('上一次還沒回來就先不送；卡滿 10 秒照送', async () => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at('checking'));
+            renderHook(() => useLocalHelperFolders(true));
+            await pass(0);
+            mockFetch.mockImplementation(() => new Promise(() => {}));
+            await pass(LOCAL_BRIDGE_HURRY_MS);
+            expect(calls()).toBe(2);
+            await pass(LOCAL_HELPER_REFRESH_MS - LOCAL_BRIDGE_HURRY_MS);
+            expect(calls()).toBe(2);
+            await pass(LOCAL_BRIDGE_HURRY_MS);
+            expect(calls()).toBe(3);
+        });
+
+        it('看得勤的時候離開，也停下來', async () => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at('checking'));
+            const hook = renderHook(() => useLocalHelperFolders(true));
+            await pass(LOCAL_BRIDGE_HURRY_MS);
+            const before = calls();
+            hook.unmount();
+            await pass(LOCAL_HELPER_REFRESH_MS * 2);
+            expect(calls()).toBe(before);
+        });
+
+        /** 送出去的先不回，照編號一個一個答。 */
+        const byHand = () => {
+            const answer: ((body: unknown, ok?: boolean, status?: number) => void)[] = [];
+            mockFetch.mockImplementation(() => new Promise((resolve) => {
+                answer.push((...given) => resolve(reply(...given)));
+            }));
+            return async (turn: number, ...given: Parameters<typeof reply>) => {
+                await act(async () => { answer[turn](...given); });
+            };
+        };
+        const checking = { ...LISTED, workspace: { state: 'checking' } };
+
+        it('看得勤的時候變成不能看：停下來，路上還沒回來的也不要', async () => {
+            vi.useFakeTimers();
+            mockFetch.mockImplementation(at('checking'));
+            const { result } = renderHook(() => useLocalHelperFolders(true));
+            await pass(0);
+            const answer = byHand();
+            await pass(LOCAL_BRIDGE_HURRY_MS + LOCAL_HELPER_REFRESH_MS);
+            expect(calls()).toBe(3);
+            await answer(0, {}, false, 403);
+            await answer(1, checking);
+            expect(result.current.kind).toBe('denied');
+            await pass(LOCAL_HELPER_REFRESH_MS * 2);
+            expect(calls()).toBe(3);
+        });
+
+        it('慢的舊回應晚到：不蓋掉新的，也不改變多久看一次', async () => {
+            vi.useFakeTimers();
+            const answer = byHand();
+            const { result } = renderHook(() => useLocalHelperFolders(true));
+            await pass(LOCAL_HELPER_REFRESH_MS);
+            expect(calls()).toBe(2);
+            const done = { ...LISTED, workspace: { state: 'done' } };
+            await answer(1, done);
+            await answer(0, checking);
+            expect(result.current).toEqual({ kind: 'loaded', data: done });
+            await pass(LOCAL_HELPER_REFRESH_MS - 1);
+            expect(calls()).toBe(2);
+            await pass(1);
+            expect(calls()).toBe(3);
+        });
     });
 
     it('定時更新，離開後停止', async () => {

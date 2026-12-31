@@ -55,6 +55,7 @@ from src.models.local_bridge import (
     LocalRunReport,
     LocalRunStopRequest,
     LocalRunStopResult,
+    helper_creates_folders,
     helper_reads_account,
     helper_reports_runs,
     helper_runs_commands,
@@ -205,6 +206,7 @@ async def list_folders(
     page = await asyncio.to_thread(local_folder_settings.folder_page, person, listed, using)
     page.workspace = workspace
     page.sets_workspaces = None if version is None else helper_sets_workspaces(version)
+    page.creates_folders = None if version is None else helper_creates_folders(version)
     return page
 
 

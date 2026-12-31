@@ -36,6 +36,23 @@ _TITLE_NEW: Final = "Touka 想請你開放一個資料夾"
 _TITLE_WIDER: Final = "Touka 想請你放寬一個已經開放的資料夾"
 _TITLE_AGAIN: Final = "Touka 想請你重新開放一個停用的資料夾"
 _TITLE_STAYS: Final = "Touka 送來的設定，這個資料夾不能照做"
+_TITLE_CREATE: Final = "Touka 想請你建一個新資料夾並開放"
+_NEW_FOLDER: Final = (
+    "還沒有這個資料夾：按同意之後，小幫手才會建一個空的（只建這一層），再開放。"
+)
+_THERE: Final = "已經有這個資料夾，不會新建。裡面原本的東西會一起開放。"
+_THERE_GONE: Final = "讀不到這個資料夾：可能剛被刪掉或改名，或沒有權限"
+# 要新建的：同樣的代碼，說的是上一層或同名的東西（ADR-0398）
+_NEW_REASONS: Final = {
+    "not_found": (
+        "要放新資料夾的位置不存在（小幫手只建最後一層）。請先建好那個位置，或換一個已經有的"
+    ),
+    "not_a_folder": "要放新資料夾的位置不是資料夾，或那裡已經有同名的檔案",
+    "link": (
+        "要放新資料夾的位置有連結或雲端佔位檔，或那裡已經有同名的連結，為了安全不能使用。"
+        "請換一個名稱或位置"
+    ),
+}
 _PAUSED: Final = "這個資料夾現在停用了，靈魂用不到。同意之後會重新開放。"
 _ON_HOLD: Final = "這個資料夾現在暫停，靈魂用不到"
 _SOULS_SHOWN: Final = 10
@@ -48,6 +65,10 @@ _SOULS_NOT_SAID: Final = (
 )
 _LOOKS: Final = (
     "同意之後會先檢查整個資料夾：沒有要你看的東西就直接照做，有的話會列出來，請你再按一次。\n\n"
+)
+_LOOKS_NEW: Final = (
+    "同意之後會先建資料夾，再檢查一遍：正常不會再問你；"
+    "找到要你看的東西會列出來，請你再按一次。\n\n"
 )
 _ONLINE: Final = (
     "・同意之後，正在這個資料夾裡跑的程式會停，等你按的指令也會收掉。\n"
@@ -78,6 +99,8 @@ def workspace_title(request: WorkspaceRequest) -> str:
         return _TITLE_STAYS if request.stays else OPEN_NOT_OPENABLE_TITLE
     if request.reopens:
         return _TITLE_AGAIN
+    if request.builds:
+        return _TITLE_CREATE
     return _TITLE_NEW if request.seen.grant is None else _TITLE_WIDER
 
 
@@ -113,6 +136,8 @@ def about_workspace(
     found = [
         Piece(LABEL, "", "哪個資料夾：\n"),
         *pieces(request.folder or request.path),
+        *(Piece(LABEL, "", f"\n\n{_NEW_FOLDER}") for _ in range(request.builds)),
+        *(Piece(LABEL, "", f"\n\n{_THERE}") for _ in range(request.there)),
         *(Piece(LABEL, "", f"\n\n{_PAUSED}") for _ in range(request.reopens)),
         *(Piece(LABEL, "", f"\n\n{_ON_HOLD}。") for _ in range(request.paused)),
         Piece(LABEL, "", f"\n\n靈魂的權限（{'停用前' if request.reopens else '現在'} → 之後）："),
@@ -151,7 +176,8 @@ def workspace_rules(request: WorkspaceRequest) -> list[Piece]:
         text = _ONLINE
     else:
         text = _SEES + (OPEN_WRITABLE_WARNING if request.writable else _READ_ONLY)
-    first = _ONCE if request.once else _LOOKS * request.walks
+    looks = _LOOKS_NEW if request.builds else _LOOKS * request.walks
+    first = _ONCE if request.once else looks
     return [Piece(PLAIN, "", f"{first}{text}")]
 
 
@@ -162,8 +188,10 @@ def workspace_reason(request: WorkspaceRequest) -> list[Piece]:
     stays = "。原本的開放不變" if request.stays else ""
     if request.paused:
         stays = f"。名單沒有動，{_ON_HOLD}"
+    code = request.reason or ""
+    why = (_NEW_REASONS.get(code) if request.create else None) or refusal_text(code)
     return [
-        Piece(LABEL, "", f"{refusal_text(request.reason or '')}{beside}{stays}"),
+        Piece(LABEL, "", f"{why}{beside}{stays}"),
         Piece(PLAIN, "", f"\n\n{OPEN_SENT_PATH_LABEL}\n"),
         *pieces(request.path),
     ]
@@ -176,7 +204,18 @@ def workspace_refused_text(
     undone = "沒有開放"
     if request.stays:
         undone = "沒有改成可以跑程式" if request.turns else "沒有改"
+    if request.there and code == "unreadable" and not changed and not detail:
+        # 視窗說過已經有了、不會新建：現在不見了。說得出是哪一個檔的，是它裡面有讀不到的
+        return f"{undone}：{_THERE_GONE}。\n{SEND_AGAIN}"
     return f"{open_stopped_text(code, detail, changed, undone)}\n{SEND_AGAIN}"
+
+
+def left_folder_text(path: str) -> str:
+    """剛建好、沒有開成的資料夾（ADR-0398）。不保證再送一定接得下去。"""
+    return (
+        f"剛建的資料夾留在 {display_safe(path)}，還沒有開放，小幫手不會刪它。"
+        "之後用同一個名稱再送，可能要多按一次確認；不要了就自己刪掉。"
+    )
 
 
 def workspace_done_text(grant: Grant, note: str) -> str:

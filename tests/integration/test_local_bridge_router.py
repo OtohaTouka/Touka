@@ -879,6 +879,7 @@ NOBODY_PICKED = {
     "projects_unread": False,
     "workspace": None,
     "sets_workspaces": False,
+    "creates_folders": False,
 }
 
 
