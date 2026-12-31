@@ -427,6 +427,39 @@ def test_too_large_images_drop_until_both_limits_hold():
     assert gone == [0, 1, 2]
 
 
+def test_images_of_the_same_step_are_only_dropped_when_they_do_not_fit():
+    """同一步讀了好幾張大的：模型一次都還沒看過，放得下就都留，不先降到 6 MB."""
+    megabyte = 1024 * 1024
+    window = SentImages(visible=True)
+    images, gone = _sent(4, int(3.4 * megabyte))
+    window.add(images)
+    assert gone == [0]  # 四張 13.6 MB，留得下三張
+    # 之後再放一張：前面那三張都是看過的，照舊一次降到 6 MB 以下
+    later, dropped = _sent(1, 3 * megabyte)
+    window.add(later)
+    assert (gone, dropped) == ([0, 1, 2, 3], [])
+
+
+def test_earlier_images_go_before_the_ones_of_this_step():
+    megabyte = 1024 * 1024
+    window = SentImages(visible=True)
+    seen, gone = _sent(3, 2 * megabyte)
+    window.add(seen)
+    fresh, dropped = _sent(3, int(3.5 * megabyte))
+    window.add(fresh)
+    assert (gone, dropped) == ([0, 1, 2], [])
+    many, lost = _sent(tool_images.MAX_SENT_IMAGES)
+    window.add(many)
+    assert (dropped, lost) == ([0, 1, 2], [])
+
+
+def test_a_removed_image_says_what_to_do_instead():
+    """叫它一起重讀只會把別張擠掉."""
+    note = tool_images.OLD_IMAGE_NOTE
+    assert "one at a time" in note and "note what you see" in note
+    assert "earlier" not in note  # 這一步剛讀的也可能放不下
+
+
 def test_the_newest_image_always_stays():
     window = SentImages(visible=True)
     images, gone = _sent(2, tool_images.MAX_SENT_BYTES + 1)
