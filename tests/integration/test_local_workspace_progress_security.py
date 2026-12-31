@@ -238,6 +238,19 @@ async def test_the_picked_souls_count_only_after_it_is_open(desk: Desk) -> None:
     assert PLACE not in shown.model_dump_json()
 
 
+async def test_a_folder_the_helper_made_counts_the_same_way(desk: Desk) -> None:
+    """請小幫手建的（ADR-0398）：做好之後，這次勾的靈魂照樣存."""
+    desk.version = "0.20.0"
+    await desk.report()
+    job = await desk.sent(**RUNS, create=True)
+    assert job.args["create"] is True
+    await desk.answer()
+    assert (desk.state(), desk.picked()) == ("checking", [])
+    await desk.report(entry(executable=True, network=True), working=False)
+    await desk.quiet()
+    assert (desk.state(), desk.picked()) == ("done", [MIMI])
+
+
 async def test_the_report_may_come_before_the_answer(desk: Desk) -> None:
     """回報裡有這一件，本身就是有人按過同意；回答晚到、沒送到都一樣."""
     await desk.sent()

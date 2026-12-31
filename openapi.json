@@ -30559,6 +30559,17 @@
               }
             ],
             "title": "Sets Workspaces"
+          },
+          "creates_folders": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creates Folders"
           }
         },
         "additionalProperties": false,
@@ -32408,6 +32419,18 @@
           "python": {
             "type": "boolean",
             "title": "Python"
+          },
+          "create": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "const": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Create"
           },
           "adding": {
             "type": "boolean",

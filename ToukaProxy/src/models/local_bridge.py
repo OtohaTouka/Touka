@@ -58,6 +58,8 @@ _RUNNING_HELPER_VERSION: Final = (0, 17, 0)
 _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
 # 看得懂一整份工作區設定的第一版（ADR-0384）
 _WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
+# 會照工作區設定建資料夾的第一版（ADR-0398）
+_CREATING_HELPER_VERSION: Final = (0, 20, 0)
 # 檔案工具看得到可以跑程式的資料夾，只能看（ADR-0353 決定 6 的修訂）
 _LOOKING_HELPER_VERSION: Final = (0, 19, 0)
 # 每個資料夾能不能上網各自分開的第一版（ADR-0383）
@@ -114,6 +116,16 @@ def helper_reports_runs(version: str | None) -> bool:
 def helper_sets_workspaces(version: str | None) -> bool:
     """這一版小幫手看不看得懂一整份工作區設定；離線、看不懂的版本都當成不行。"""
     return version is not None and _at_least(version, _WORKSPACE_HELPER_VERSION)
+
+
+def helper_creates_folders(version: str | None) -> bool:
+    """這一版小幫手會不會照工作區設定建資料夾；離線、看不懂的版本都當成不會。"""
+    return version is not None and _at_least(version, _CREATING_HELPER_VERSION)
+
+
+def helper_takes_workspace(version: str | None, *, create: bool) -> bool:
+    """這一份設定這一版收不收得下。要建資料夾的多一格，更舊的看到就整件拒絕。"""
+    return helper_creates_folders(version) if create else helper_sets_workspaces(version)
 
 
 def helper_shows_program_folders(version: str | None) -> bool:
@@ -556,12 +568,14 @@ class LocalWorkspaceRequest(_Strict):
     executable: bool
     network: bool
     python: bool
+    # 還沒有這個資料夾，請小幫手建（ADR-0398）。沒有要建的不帶這一格，0.19.0 才收得下
+    create: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _makes_sense(self) -> LocalWorkspaceRequest:
-        """可以跑程式的一定可以改；上網和放 Python 只對可以跑程式的有意義。小幫手也這樣擋。"""
+        """可以跑程式的一定可以改；上網、放 Python、新建都只有可以跑程式的才行。小幫手也這樣擋。"""
         if (self.executable and not self.writable) or (
-            (self.network or self.python) and not self.executable
+            (self.network or self.python or self.create) and not self.executable
         ):
             msg = "these settings do not go together"
             raise ValueError(msg)

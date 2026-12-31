@@ -12747,6 +12747,8 @@ export interface components {
             workspace?: components["schemas"]["LocalWorkspaceProgress"] | null;
             /** Sets Workspaces */
             sets_workspaces?: boolean | null;
+            /** Creates Folders */
+            creates_folders?: boolean | null;
         };
         /**
          * LocalFolderProject
@@ -13471,6 +13473,8 @@ export interface components {
             network: boolean;
             /** Python */
             python: boolean;
+            /** Create */
+            create?: true | null;
             /** Adding */
             adding: boolean;
             /** Souls */
