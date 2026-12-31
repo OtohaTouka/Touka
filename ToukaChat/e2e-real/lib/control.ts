@@ -332,6 +332,33 @@ export function writeScheduleByHand(one: object): void {
   sandboxText(["heartbeat.json"], JSON.stringify({ ...config, schedules: [...config.schedules, one] }));
 }
 
+const WAITING_SCHEDULES = ["config", "restored_schedules.json"];
+
+/** 還原剛做完的樣子：備份帶回來的排程在資料根等著，打開排程頁才放回排程服務（ADR-0150 補記）。 */
+export function leaveSchedulesWaiting(schedules: object[]): void {
+  sandboxText(WAITING_SCHEDULES, JSON.stringify({ schedules }));
+}
+
+export function schedulesWaiting(): boolean {
+  return fs.existsSync(path.join(process.env[ENV_SANDBOX_ROOT] ?? "", ...WAITING_SCHEDULES));
+}
+
+/** 把排程服務現在的設定放到備份會找的位置（沙盒裡它在別處，備份找不到）。回傳的函式收回。 */
+export function placeHeartbeatSettings(): () => void {
+  const folder = path.join(process.env[ENV_SANDBOX_ROOT] ?? "", "heartbeat-config");
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, "config.json"), sandboxText(["heartbeat.json"]));
+  return () => fs.rmSync(folder, { recursive: true });
+}
+
+/** 最新那一份系統快照裡有沒有這個檔：壓縮檔的目錄沒有壓縮，直接找檔名。 */
+export function newestBackupHas(member: string): boolean {
+  const folder = path.join(process.env[ENV_SANDBOX_ROOT] ?? "", "backups");
+  const made = (name: string) => fs.statSync(path.join(folder, name)).mtimeMs;
+  const [newest] = fs.readdirSync(folder).filter((name) => name.endsWith(".zip")).sort((a, b) => made(b) - made(a));
+  return fs.readFileSync(path.join(folder, newest)).includes(member);
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);

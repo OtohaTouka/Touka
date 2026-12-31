@@ -51,7 +51,7 @@ vi.mock('@/lib/connections', () => ({
 }));
 
 vi.mock('sonner', () => ({
-  toast: { error: vi.fn(), success: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }));
 
 // confirmToast 直接執行回呼，便於測「確認後刪除」流程（無需掛 Toaster）。
@@ -77,6 +77,31 @@ describe('EnvSettings P1-D 回饋', () => {
     fireEvent.click(btn);
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
   });
+
+  it.each([[false, 1], [true, 0], [undefined, 0]])(
+    '備份有沒有帶到心跳排程（%s）：沒帶到才提醒，而且要他自己關掉', async (schedules_included, times) => {
+      const mocked = vi.mocked(fetchTouka);
+      const base = mocked.getMockImplementation()!;
+      mocked.mockImplementation((url, path, opts) => path === '/v1/system/backup/run'
+        ? Promise.resolve(Response.json({ status: 'success', schedules_included }))
+        : base(url, path, opts));
+      try {
+        render(<EnvSettings />);
+        fireEvent.click(await screen.findByText(t('dashboard.env_settings.create_backup_now')));
+        await screen.findByText(t('dashboard.env_settings.backup_success'));
+        await waitFor(() => expect(mocked.mock.calls.filter(([, p]) => p === '/v1/system/backups')).toHaveLength(2));
+        expect(toast.warning).toHaveBeenCalledTimes(times);
+        if (times) {
+          expect(toast.warning).toHaveBeenCalledWith(
+            t('dashboard.env_settings.backup_no_schedules'), expect.objectContaining({ duration: Infinity, closeButton: true }),
+          );
+        }
+        expect(toast.error).not.toHaveBeenCalled();
+      } finally {
+        mocked.mockImplementation(base);
+      }
+    },
+  );
 
   it('F3：還原失敗（404）時跳錯誤 toast（依錯誤碼分流，非一律權限）', async () => {
     render(<EnvSettings />);
