@@ -63,11 +63,12 @@ _AGENT_FOLDERS = {
 # missions（ADR-0325）：任務看板與「舊看板搬過了」的記號（mission_manager.MISSIONS_DIR_NAME）。
 # retired（ADR-0328）：建立同名靈魂時搬走的殘留封存（resource_manager.RETIRED_DIR_NAME）；
 # 人類對話的舊段，不備份就只剩一份。
-# config（ADR-0112 補記）：滑動視窗與自動想起的設定（sliding_window_config.config_path）。
 SANCTUARY_FOLDERS = [
     "soul", CUSTOM_DIR, "vault", PERSONAL_DIR, "stats", "legacy", "avatars", "missions", "retired",
-    "config",
 ]
+# 滑動視窗與自動想起的設定（ADR-0112 補記；sliding_window_config.config_path）。只收這一個檔：設定資料夾
+# 可以指到同一處，那裡的帳號檔要走 config/proxy 那條路（還原時會清過），不能在這裡原樣再寫一次。
+WINDOW_SETTINGS = "config/sliding_window.json"
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
 _RESTORABLE_FOLDERS = frozenset(os.path.normcase(folder) for folder in SANCTUARY_FOLDERS)
 # data 根底下備份會寫的檔案（第 4 步的 glob）
@@ -851,6 +852,10 @@ class BackupEngine:
                 if _is_listed_file(db_file):
                     items.append((db_file, Path("data") / db_file.name))
 
+            window_settings = Path(data_path) / WINDOW_SETTINGS
+            if _is_listed_file(window_settings):
+                items.append((window_settings, Path("data") / WINDOW_SETTINGS))
+
             # 5. Sanctuary Data
             for folder in SANCTUARY_FOLDERS:
                 if os.path.normcase(folder) in _AGENT_FOLDERS:
@@ -1563,10 +1568,12 @@ def _plain_relative(name: str) -> bool:
 
 
 def _restorable(arcname: str) -> bool:
-    """備份會寫的 data 成員：第一段在 ``SANCTUARY_FOLDERS``，或 data 根的 ``*.db``.
+    """備份會寫的 data 成員：第一段在 ``SANCTUARY_FOLDERS``、data 根的 ``*.db`` 或滑動視窗設定.
 
     比對鍵和代理人資料夾的分流相同（``os.path.normcase`` 後完全相等，不去尾、不 ``casefold``）。
     """
+    if arcname == WINDOW_SETTINGS:
+        return True
     head, sep, _rest = arcname.partition("/")
     if sep:
         return os.path.normcase(head) in _RESTORABLE_FOLDERS

@@ -20,8 +20,11 @@ RECALL_BY_DEFAULT = True  # 沒選過時自動想起開不開（ADR-0385）
 
 
 def config_path() -> Path:
-    """設定檔在哪裡：data 底下的 ``config/``，不在設定資料夾（讀、存、匯出匯入都問這裡）."""
-    return Path(resource_manager.get_base_path()) / "config" / _CONFIG_FILE_NAME
+    """設定檔在哪裡：data 底下的 ``config/``，不在設定資料夾（讀、存、匯出匯入都問這裡）.
+
+    一定是完整路徑：data 根可以是相對的，接在設定資料夾後面就會變成另一個檔。
+    """
+    return Path(resource_manager.get_base_path()).absolute() / "config" / _CONFIG_FILE_NAME
 
 
 def load_sliding_window_config() -> SlidingWindowConfig:

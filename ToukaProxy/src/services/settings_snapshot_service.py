@@ -26,12 +26,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from pydantic import BaseModel
 
     from src.services.mcp_isolation_store import IsolationRecord
 
 from src.core.exceptions import ErrorCode, ToukaException
+from src.models.sliding_window import SlidingWindowConfig
 from src.protocols.registry import ProtocolServerConfig
 from src.services.agent_service import agent_service
 from src.services.autonomy import autonomy_service
@@ -88,6 +93,8 @@ class SectionSpec:
 
     place: Callable[[], Path] | None = None
     """不在 ``config/`` 下的檔案在哪裡。以前的匯出檔帶的是 ``config/`` 下沒人用的那一份，不收。"""
+    model: type[BaseModel] | None = None
+    """有一個值不對就整份讀不懂的設定：合起來過不了這個模型就不寫。"""
 
     # --- list 策略 ---
     wrapper: str | None = None
@@ -367,7 +374,8 @@ SECTIONS: tuple[SectionSpec, ...] = (
                 export_fn=_export_permissions, reload_key="permissions"),
     SectionSpec("auth_policies", "auth_policies.json", "dict"),
     SectionSpec("sliding_window", "sliding_window.json", "dict", place=sliding_window_path,
-                import_clean_fn=_keep_recall_choice, reload_key="sliding_window"),
+                model=SlidingWindowConfig, import_clean_fn=_keep_recall_choice,
+                reload_key="sliding_window"),
     SectionSpec("group_whitelist", "group_whitelist.json", "dict"),
     SectionSpec("instruction_templates", "instruction_templates.json", "dict"),
     # 定價／上下文視窗：pricing.py／context_window_registry.py 每次呼叫惰性讀檔 → 改檔即生效、
@@ -603,13 +611,9 @@ def apply_snapshot(
         cleaned = spec.import_clean_fn(incoming, current) if spec.import_clean_fn else incoming
         _track_masked_secrets(spec, incoming, current, skipped_secrets)
 
-        if mode == "replace" or spec.strategy == "replace":
-            merged = copy.deepcopy(cleaned)
-        elif spec.strategy == "list":
-            merged, warns = _upsert_list(spec, current, cleaned)
-            warnings.extend(warns)
-        else:  # dict
-            merged = _deep_merge(current, cleaned)
+        merged = _merged(spec, mode, current, cleaned, warnings)
+        if merged is None:
+            continue
 
         if not dry_run:
             if spec.before_write:
@@ -652,6 +656,27 @@ def _chosen(
             del chosen[key]
             warnings.append(_UNUSED_SECTION)
     return chosen
+
+
+def _merged(
+    spec: SectionSpec, mode: str, current: dict[str, Any], cleaned: dict[str, Any],
+    warnings: list[str],
+) -> dict[str, Any] | None:
+    """要寫回去的內容；``None``＝合起來有這一版讀不懂的值，這一區略過."""
+    if mode == "replace" or spec.strategy == "replace":
+        merged = copy.deepcopy(cleaned)
+    elif spec.strategy == "list":
+        merged, warns = _upsert_list(spec, current, cleaned)
+        warnings.extend(warns)
+    else:  # dict
+        merged = _deep_merge(current, cleaned)
+    if spec.model:
+        try:
+            spec.model.model_validate(merged)
+        except ValidationError:
+            warnings.append(f"{spec.filename} 有這一版讀不懂的值；這一區沒有匯入")
+            return None
+    return merged
 
 
 def _path(spec: SectionSpec) -> Path:

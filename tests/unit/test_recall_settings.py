@@ -16,6 +16,7 @@ from src.services.sliding_window_config import recall_enabled
 from src.utils import config_utils
 
 from tests.support.session_scope import scope_db as scope_db
+from tests.support.zone_roots import point_zone_roots
 
 URL = "/v1/system/sliding_window"
 # 測試時一律當成關（``conftest.py``）：先記下產品的值
@@ -153,6 +154,31 @@ def test_the_export_carries_what_is_really_used(config, client):
     snapshot["manifest"].pop("sha256")
     settings_snapshot_service.apply_snapshot(snapshot, sections=["sliding_window"])
     assert json.loads(config.read_text(encoding="utf-8")) == stored | {"enabled": False}
+
+
+def test_the_place_is_the_same_when_the_data_folder_is_relative(tmp_path, monkeypatch):
+    """data 根沒設定時是相對路徑：匯出匯入會接在設定資料夾後面，要先變成完整的."""
+    monkeypatch.chdir(tmp_path)
+    point_zone_roots(monkeypatch, Path("data"), tmp_path / "state")
+    expected = tmp_path / "data" / "config" / "sliding_window.json"
+    assert sliding_window_config.config_path() == expected
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+@pytest.mark.parametrize("change", [{"trigger_pct": 500}, {"trigger_pct": 40}])
+def test_values_it_cannot_read_are_not_imported(config, client, change, mode, dry_run):
+    """寫進去就整份讀不懂的（超出範圍、合起來不成立）：不匯入，並說出來."""
+    assert client.post(URL, json={"enabled": True, "recall_enabled": True}).status_code == 200
+    snapshot = settings_snapshot_service.build_snapshot()
+    snapshot["sections"]["sliding_window"]["data"] |= change
+    snapshot["manifest"].pop("sha256")
+    before = config.read_bytes()
+    result = settings_snapshot_service.apply_snapshot(
+        snapshot, mode=mode, sections=["sliding_window"], dry_run=dry_run
+    )
+    assert result["applied"] == [] and config.read_bytes() == before
+    assert "sliding_window.json" in "".join(result["warnings"])
 
 
 @pytest.mark.parametrize("dry_run", [True, False])

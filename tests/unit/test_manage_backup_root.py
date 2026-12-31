@@ -85,11 +85,16 @@ def test_the_sliding_window_settings_are_backed_up_and_restored(tmp_path, zone_d
     place = config_path().relative_to(resource_manager.get_base_path())
     (data / place).parent.mkdir(parents=True)
     (data / place).write_text('{"recall_enabled": false}', encoding="utf-8")
+    # 設定資料夾可以指到同一處：那裡的帳號檔有自己的路（還原時會清過），不能原樣再收一份
+    (data / place).with_name("users.json").write_text("{}", encoding="utf-8")
     env = tmp_path / ".env"
     env.write_text(f"SANCTUARY_DATA_PATH={data.as_posix()}\n", encoding="utf-8")
 
     mod = _load_manage_backup()
     engine = mod.BackupEngine(mod.PathResolver(tmp_path))
+    arcs = {Path(arc).as_posix() for _src, arc in engine.collect_items()}
+    assert {arc for arc in arcs if arc.startswith("data/")} == {f"data/{place.as_posix()}"}
+    assert [mod._restorable(f"config/{n}") for n in (place.name, "users.json")] == [True, False]
     archive = engine.run_backup(tmp_path / "backups", "t")
     (data / place).write_text('{"recall_enabled": true}', encoding="utf-8")
     mod.RestoreEngine(mod.PathResolver(tmp_path)).run_restore(str(archive))
