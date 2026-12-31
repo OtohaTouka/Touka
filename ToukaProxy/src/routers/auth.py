@@ -41,6 +41,7 @@ from src.services.auth_service import (
     refresh_token_place,
 )
 from src.services.avatar_service import delete_avatar, save_avatar
+from src.services.environment_record import get_environment_record
 from src.services.gdpr_export_service import create_encrypted_export
 from src.services.isolation.project_binding import clear_owned_projects
 from src.services.password_work import (  # noqa: TC001
@@ -432,8 +433,10 @@ async def clear_my_data(
     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-    conversation content is preserved), and every soul avatar source the caller
-    set (ADR-0351). Account (email/password/role/owned_agents),
+    conversation content is preserved), every soul avatar source the caller
+    set (ADR-0351), and the record of when the caller's computer settings
+    changed (ADR-0397; what a soul was already told stays in the conversation).
+    Account (email/password/role/owned_agents),
     agent conversations/memory, and audit trails are NOT touched.
 
     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -445,6 +448,7 @@ async def clear_my_data(
 
     # 1) Owned-project settings: delete rows + un-link sessions; keep physical folders.
     cleared_projects = await clear_owned_projects(current_user.id)
+    await get_environment_record().forget_person(current_user.id)
     # 2) Profile fields (incl. avatar_url=None) — the reliable DB clear runs first so a
     #    locked/unremovable avatar FILE cannot leave the profile half-cleared.
     UserService().update_user_profile(
@@ -462,7 +466,8 @@ async def clear_my_data(
     )
     return {
         "status": "cleared",
-        "cleared": {"profile": True, "avatar": True, "project_settings": cleared_projects},
+        "cleared": {"profile": True, "avatar": True, "project_settings": cleared_projects,
+                    "setting_changes": True},
         "retained": {
             "account": True,
             "agent_data": True,

@@ -114,18 +114,48 @@ def test_clear_my_data_wrong_password():
     assert resp.json()["detail"]["code"] == "AUTH_REAUTH_FAILED"
 
 
+async def _remember_a_change(*people: str) -> None:
+    async with get_async_db() as db:
+        for person in people:
+            await db.execute(
+                "INSERT INTO environment_changes (kind, person, before, value, by, since_ms) "
+                "VALUES ('lease', ?, 'none', 'on', 'user', 1)", (person,))
+            await db.execute(
+                "INSERT INTO environment_seen (kind, scope, items, at_ms) "
+                "VALUES ('lease', ?, '{}', 1)", (person,))
+        await db.commit()
+
+
+async def _whose_changes(*people: str) -> dict[str, list[str]]:
+    async with get_async_db() as db:
+        changed = await db.execute_fetchall("SELECT person FROM environment_changes")
+        seen = await db.execute_fetchall("SELECT scope FROM environment_seen")
+        for person in people:  # 測試共用同一個資料庫檔
+            await db.execute("DELETE FROM environment_changes WHERE person = ?", (person,))
+            await db.execute("DELETE FROM environment_seen WHERE scope = ?", (person,))
+        await db.commit()
+    return {
+        "environment_changes": [row[0] for row in changed if row[0] in people],
+        "environment_seen": [row[0] for row in seen if row[0] in people],
+    }
+
+
 def test_clear_my_data_happy_path(monkeypatch, tmp_path):
     monkeypatch.setattr(avatar_service, "avatars_dir", lambda: tmp_path / "avatars")
     user = AuthService().create_user("clr_happy@touka.io", "correct_pw_123", role="normal")
     UserService().update_user_profile(user.id, {"display_name": "Name", "bio": "Bio"})
     app.dependency_overrides[get_current_user] = lambda: user
     with TestClient(app) as c:  # lifespan initializes the async DB
+        c.portal.call(_remember_a_change, user.id, "somebody else")
         resp = c.post("/auth/clear-my-data", json={"current_password": "correct_pw_123"})
+        left = c.portal.call(_whose_changes, user.id, "somebody else")
     _clear()
     assert resp.status_code == 200, f"got {resp.status_code}: {resp.text[:200]}"
     body = resp.json()
     assert body["status"] == "cleared"
     assert body["cleared"]["profile"] is True
+    assert body["cleared"]["setting_changes"] is True
+    assert left == {"environment_changes": ["somebody else"], "environment_seen": ["somebody else"]}
     # profile fields cleared in the user store
     updated = AuthService().get_user_by_id(user.id)
     assert updated.display_name == ""

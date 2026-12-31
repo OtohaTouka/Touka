@@ -112,15 +112,31 @@ def test_send_message_is_described_as_a_channel_notification():
 def test_builder_english_only():
     """拍板：英文內文（語言一致性可被 eval 對照；guard 亦釘）。"""
     block = build_harness_context(
-        model="claude-test-brain", role="Owner", advertised=_FULL_FACE
+        model="claude-test-brain", role="Owner", advertised=_FULL_FACE, hears_changes=True
     )
     assert not _CJK_RE.search(block)
 
 
+def test_the_sentence_about_setting_changes_is_only_for_those_who_hear_them():
+    """ADR-0397：逐字；不會告訴它的場合不能教它「沒看到紀錄可能是壞了」，所以預設沒有。"""
+    sentence = (
+        "- When a setting that affects you changes, Touka adds an environment_changes block at "
+        "the very end of the next user message. A failure with no such block may be a real "
+        "fault; say you are not sure. Only this turn's tools and lists say what you may do now."
+    )
+    told = build_harness_context(
+        model="m", role="Owner", advertised=_FULL_FACE, hears_changes=True
+    )
+    usual = build_harness_context(model="m", role="Owner", advertised=_FULL_FACE)
+    assert told.count(sentence) == 1
+    assert told.replace(sentence + "\n", "") == usual
+
+
 def test_builder_token_ceiling():
     """膨脹紀律：完整面 ≤ HARNESS_CONTEXT_MAX_TOKENS（常數同模組、import 防漂移）。"""
+    assert HARNESS_CONTEXT_MAX_TOKENS == 880  # ADR-0397
     block = build_harness_context(
-        model="claude-test-brain", role="Owner", advertised=_FULL_FACE
+        model="claude-test-brain", role="Owner", advertised=_FULL_FACE, hears_changes=True
     )
     assert estimate_tokens(block, "claude-opus-4-8") <= HARNESS_CONTEXT_MAX_TOKENS
 

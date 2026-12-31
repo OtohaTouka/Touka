@@ -12,6 +12,7 @@ from src.middleware.layers.context import (
     inject_openai_system,
     render_mission_block,
 )
+from src.middleware.layers.environment_notice import hears_changes
 from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
@@ -68,9 +69,11 @@ from src.utils.local_bridge_gate import (
     AVAILABILITY_PROGRAMS_ONLY,
     AVAILABILITY_SEE_HELPER,
     AVAILABILITY_SHARED_SOUL,
+    LOCAL_TOOLS,
     asker_of,
     local_files_allowed,
     local_files_availability,
+    wants_local_tools,
 )
 from src.utils.mcp_request_identity import (
     is_group_model,
@@ -147,7 +150,6 @@ _LOCAL_FILES_REASONS: Final = {
     ),
     AVAILABILITY_SHARED_SOUL: SHARED_SOUL_REASON,
 }
-_LOCAL_TOOLS: Final = frozenset({"local_files", LOCAL_TERMINAL_TOOL})
 # 等一下也不會好的，要人去改
 _NEEDS_A_CHANGE: Final = frozenset(
     {SHARED_SOUL_REASON, FOLDER_NOT_CHOSEN_REASON, PROGRAM_FOLDER_NOT_CHOSEN_REASON}
@@ -353,7 +355,7 @@ class ToolLayer(ProxyLayer):
             ctx,
             getattr(request, "model", None),
             incognito=incognito,
-            wanted=not desired_tools or any(map(selection.selects, _LOCAL_TOOLS)),
+            wanted=wants_local_tools(desired_tools),
         )
         for schema in () if is_group_round else offered_builtin_schemas(ctx, request):
              tool_name = schema["function"]["name"]
@@ -363,7 +365,7 @@ class ToolLayer(ProxyLayer):
                  continue
              # ADR-0312：只列給配對本人和靈魂的前景對話；暫時用不到時告訴本人原因
              not_now = ""
-             if tool_name in _LOCAL_TOOLS:
+             if tool_name in LOCAL_TOOLS:
                  offered, not_now = _local_tool_state(
                      tool_name,
                      ctx,
@@ -604,7 +606,8 @@ class ToolLayer(ProxyLayer):
         # 子代理（_assemble_subagent_request 設 is_toukasoul=False）與 L2 直通不注入；
         # 群聊回合在上面就結束了（ADR-0322、0323）。
         if ctx.get("is_toukasoul"):
-            self._inject_harness_context(request, identity, advertised)
+            hears = hears_changes(ctx, request.model)
+            self._inject_harness_context(request, identity, advertised, hears_changes=hears)
 
         # 11e. 模式、在場與核准（ADR-0316）：這一輪有列工具就說（靈魂、子代理、心跳、
         # IDE、自訂模型都會走到；群聊回合不會），說法和實際判斷對齊；被擋建議與這裡共用同一句。
@@ -751,7 +754,7 @@ class ToolLayer(ProxyLayer):
             self._inject_system_block(request, block)
 
     def _inject_harness_context(
-        self, request: Any, identity: AgentIdentity, advertised: set
+        self, request: Any, identity: AgentIdentity, advertised: set, *, hears_changes: bool
     ) -> None:
         """把 <harness_context>（OS 環境事實）注入 system（ADR-0139）。
 
@@ -763,6 +766,7 @@ class ToolLayer(ProxyLayer):
             model=str(getattr(request, "model", "") or ""),
             role=identity.display_role,
             advertised=frozenset(advertised),
+            hears_changes=hears_changes,
         )
         if "anthropic" in str(type(request)).lower():
             inject_anthropic_system(request, block)

@@ -10,7 +10,7 @@ import copy
 import json
 import logging
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.adapters.schemas import OpenAIChatRequest
 from src.core.exceptions import ErrorCode, ToukaException
+from src.middleware.layers.environment_notice import NOTICE_KEY
 from src.models.identity import AgentIdentity
 from src.models.session_persistence import (
     FailedResult,
@@ -283,7 +284,7 @@ async def _pump_ui_stream(
     turn_files: TurnFilesTracker = NO_TURN_FILES,
     checkpoint: TurnCheckpoint = NO_CHECKPOINT,
     records: TurnRecorder | None = None,
-    recalled: dict[str, Any] | None = None,
+    first_notices: Sequence[dict[str, Any]] = (),
 ) -> None:
     """明示 UI 契約：固定基底、獨立生成/保存終態.
 
@@ -291,7 +292,7 @@ async def _pump_ui_stream(
     存檔點，工具邊界與每 30 秒寫一次，關機被取消時留著、重開時合併。系統結束（滿 12 小時、緩衝滿、
     本人失去存取，ADR-0372）先關掉生成，再和失敗走同一個收尾：存好才送終態。
     ``turn_files``：回合卡片（ADR-0341 PR 3），生成前拍快照；正常結束與出錯時送卡片，按停止不送。
-    ``recalled``：這一輪想起了以前的話（ADR-0385），在第一個字之前送。
+    ``first_notices``：這一輪想起了什麼、告訴了它哪些設定改過（``_first_notices``），第一個字之前送。
     """
     turn = _UiTurn(session_id, stream_id, model_name, requester, admission, execution, checkpoint)
     snapshot: SessionSnapshot | None = None
@@ -315,7 +316,7 @@ async def _pump_ui_stream(
             generating = True
             await checkpoint.begin()
             await turn_files.start()
-            await _send_first_notice(session_id, stream_id, tool_steps, recalled)
+            await _send_first_notices(session_id, stream_id, tool_steps, first_notices)
             async for chunk in gen:
                 going = await stream_buffer_service.append(session_id, chunk, stream_id=stream_id)
                 if not going and stream_buffer_service.system_end(session_id, stream_id) is None:
@@ -364,17 +365,24 @@ async def _pump_ui_stream(
         await _close_generator(gen)
 
 
-async def _send_first_notice(
-    session_id: str, stream_id: str, tool_steps: ToolStepCollector, event: dict[str, Any] | None
+def _first_notices(context: dict[str, Any]) -> list[dict[str, Any]]:
+    """第一個字之前送的小提示：系統當時想起（ADR-0385）、系統當時告知（ADR-0397）."""
+    return [one for key in ("recalled_notice", NOTICE_KEY) if (one := context.get(key))]
+
+
+async def _send_first_notices(
+    session_id: str,
+    stream_id: str | None,
+    tool_steps: ToolStepCollector,
+    events: Sequence[dict[str, Any]],
 ) -> None:
-    """「系統當時想起」的小提示：送給畫面，也記進這一輪要存的欄位；送不出去只記 log."""
-    if event is None:
-        return
-    try:
-        tool_steps.feed(event)
-        await stream_buffer_service.append(session_id, sse_line(event), stream_id=stream_id)
-    except Exception:
-        logger.exception("The recall notice could not be sent; the turn goes on without it.")
+    """送給畫面，也記進這一輪要存的欄位；送不出去只記 log."""
+    for event in events:
+        try:
+            tool_steps.feed(event)
+            await stream_buffer_service.append(session_id, sse_line(event), stream_id=stream_id)
+        except Exception:
+            logger.exception("A first notice could not be sent; the turn goes on without it.")
 
 
 async def _close_generator(gen: AsyncGenerator[str]) -> None:
@@ -733,6 +741,7 @@ async def _pump_stream_to_buffer(
         start_records({} if context is None else context, kept_in, reply_id)
     )
     try:
+        await _send_first_notices(session_id, None, tool_steps, _first_notices(context or {}))
         async with contextlib.aclosing(gen):
             async for chunk in gen:
                 full_content += _extract_delta_text(chunk)
@@ -764,7 +773,8 @@ async def _pump_stream_to_buffer(
     if failed:
         node_fields["generationFailed"] = True
     # 沒寫字就被停、只用了工具的回覆也存（ADR-0322 PR 2b）
-    if identity and (full_content.strip() or node_fields) and not incognito and persist:
+    said = full_content.strip() or tool_steps.did_something() or failed
+    if identity and said and not incognito and persist:
         persisted = False
         try:
             persisted = await _persist_assistant_turn(
@@ -996,7 +1006,7 @@ async def dispatch_request(
                 turn_checkpoint(
                     session_id, admission.assistant_node_id, entry, token=checkpoint_token
                 ),
-                context.get(TURN_RECORDS_KEY), context.get("recalled_notice"),
+                context.get(TURN_RECORDS_KEY), _first_notices(context),
             ),
             name=f"ui-stream-pump:{session_id}",
         )
