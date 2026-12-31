@@ -26,7 +26,7 @@ from touka_local.executable_scan import ScanResult, accepted
 from touka_local.grants import SCAN_VALID_SECONDS, Environment, Grant, GrantBook
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 USER = "C:\\Users\\Me"
 TOUKA = "D:\\Touka"
@@ -542,6 +542,121 @@ def test_a_new_folder_waits_for_the_mounts(fs, env, tmp_path, clock, locations, 
     with pytest.raises(Refused) as caught:
         fresh.create_exec_folder("D:\\AI", "New")
     assert caught.value.code == "mounts_unknown"
+
+
+# --- 只看能不能建，什麼都不寫（ADR-0398）---
+
+
+def _all_files(folder: Path) -> dict[str, bytes]:
+    return {str(p): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def _refusal(act: Callable[[], object]) -> str:
+    with pytest.raises(Refused) as caught:
+        act()
+    return caught.value.code
+
+
+def test_checking_a_new_place_writes_nothing(fs, book, tmp_path) -> None:
+    fs.add_dir("D:\\AI")
+    before = (dict(fs.nodes), _all_files(tmp_path), book.revision)
+    assert book.check_new_exec_folder("D:/AI/New/") == "D:\\AI\\New"
+    assert (dict(fs.nodes), _all_files(tmp_path), book.revision) == before
+
+
+def _no_parent(fs, _book, _locations, _records) -> None:
+    fs.remove_tree_for_test("D:\\AI")
+
+
+def _linked_parent(fs, _book, _locations, _records) -> None:
+    fs.add_dir("D:\\AI", reparse=True)
+
+
+def _file_parent(fs, _book, _locations, _records) -> None:
+    fs.remove_tree_for_test("D:\\AI")
+    fs.add_file("D:\\AI")
+
+
+def _project_parent(fs, _book, _locations, _records) -> None:
+    fs.add_dir("D:\\AI\\.git")
+
+
+def _parent_open(_fs, book, _locations, _records) -> None:
+    book.add("D:\\AI", writable=False)
+
+
+def _bad_place(_fs, _book, locations, _records) -> None:
+    locations.refused.add("D:\\AI\\New")
+
+
+def _no_mounts(_fs, book, _locations, _records) -> None:
+    book._mounts = None
+
+
+def _full(_fs, _book, _locations, records) -> None:
+    records.reset([f"E:\\old{n}" for n in range(MAX_REVOKED_RECORDS)])
+
+
+@pytest.mark.parametrize(
+    ("spoil", "code"),
+    [
+        (_no_parent, "not_found"),
+        (_linked_parent, "link"),
+        (_file_parent, "not_a_folder"),
+        (_project_parent, "git_project"),
+        (_parent_open, "overlap"),
+        (_bad_place, "exec_location"),
+        (_no_mounts, "mounts_unknown"),
+        (_full, "records_full"),
+    ],
+)
+def test_checking_and_making_give_the_same_reason(
+    fs, book, locations, records, spoil: Callable[..., None], code: str
+) -> None:
+    fs.add_dir("D:\\AI")
+    spoil(fs, book, locations, records)
+    before = dict(fs.nodes)
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\AI\\New")) == code
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", "New")) == code
+    assert dict(fs.nodes) == before
+
+
+@pytest.mark.parametrize("name", ["..", "con", "x:y", "AppData", ".git", "a."])
+def test_a_bad_name_is_known_before_anyone_agrees(fs, book, name: str) -> None:
+    fs.add_dir("D:\\AI")
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{name}")) != "exists"
+    assert fs.children("D:\\AI") == []
+
+
+@pytest.mark.parametrize("taken", ["folder", "file", "link", "broken link"])
+def test_a_taken_name_is_said_before_the_real_place(fs, book, locations, taken: str) -> None:
+    """同名的連結不能說成「位置不對」：真正的位置規則會先跟著它走。"""
+    fs.add_dir("D:\\AI")
+    if taken in ("folder", "link"):
+        fs.add_dir("D:\\AI\\New", reparse=taken == "link")
+    else:
+        fs.add_file("D:\\AI\\New", reparse=taken == "broken link")
+    locations.refused.add("D:\\AI\\New")
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\AI\\New")) == "exists"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", "New")) == "exists"
+
+
+def test_making_looks_again_by_itself(fs, book, locations) -> None:
+    """看過之後、人按同意之前可能變了：建的時候自己再看一次。"""
+    fs.add_dir("D:\\AI")
+    path = book.check_new_exec_folder("D:\\AI\\New")
+    locations.refused.add(path)
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", "New")) == "exec_location"
+    assert fs.children("D:\\AI") == []
+
+
+def test_only_the_last_level_is_made(fs, book) -> None:
+    fs.add_dir("D:\\AI")
+    before = dict(fs.nodes)
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\AI\\a\\b")) == "not_found"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI\\a", "b")) == "not_found"
+    assert dict(fs.nodes) == before
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\")) == "blocked"
 
 
 def test_the_main_window_can_read_the_records(fs, book, records, monkeypatch) -> None:

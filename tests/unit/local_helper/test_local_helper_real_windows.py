@@ -1928,6 +1928,34 @@ def test_a_group_allowed_by_the_parent_is_not_special(tmp_path: Path) -> None:
     assert acl_is_special(str(inside)) is False
 
 
+def test_a_new_folder_is_really_made_and_looks_ordinary(tmp_path: Path, monkeypatch) -> None:
+    """請小幫手建的（ADR-0398）：只建一層；沿用上層的權限不算特殊，不然會變成要按兩次。"""
+    monkeypatch.setattr(grants_module, "SYSTEM_FOLDER_NAMES", frozenset())
+    parent = tmp_path / "AI"
+    parent.mkdir()
+    _icacls(parent, "/grant", "*S-1-1-0:(OI)(CI)(R)")
+    book = GrantBook(
+        tmp_path / "g.json",
+        fs=RealFs(),
+        env=_environment(tmp_path),
+        drive_type=lambda _a: "fixed",
+        exec_locations=lambda _path, _also=(): None,
+        exec_records=ExecRecords(tmp_path / "exec"),
+    )
+    book.set_mount_roots([])
+    with pytest.raises(Refused) as caught:
+        book.create_exec_folder(str(parent / "no"), "New")
+    assert (caught.value.code, list(parent.iterdir())) == ("not_found", [])
+    made = Path(book.check_new_exec_folder(str(parent / "New")))
+    assert not made.exists()
+    assert book.create_exec_folder(str(parent), "New") == str(made)
+    assert [item.name for item in parent.iterdir()] == ["New"]
+    assert acl_is_special(str(made)) is False
+    with pytest.raises(Refused) as caught:
+        book.check_new_exec_folder(str(made))
+    assert caught.value.code == "exists"
+
+
 def test_the_scan_sees_hard_links_on_windows(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()

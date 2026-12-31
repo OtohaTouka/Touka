@@ -22,6 +22,7 @@ from touka_local.workspace import (
 )
 from touka_local.workspace_text import (
     about_workspace,
+    left_folder_text,
     workspace_done_text,
     workspace_intro,
     workspace_reason,
@@ -266,6 +267,90 @@ def test_the_result_says_what_it_can_do_now() -> None:
     assert workspace_done_text(OFFLINE, "") == "已開放「ComfyUI」：可以改、可以跑程式、不能上網。"
     plain = Grant("Notes", "D:\\Notes", writable=False)
     assert workspace_done_text(plain, "") == "已開放「Notes」：只能看。"
+
+
+# --- 請小幫手建資料夾（ADR-0398）---
+
+MAKING = replace(ASKED, create=True)
+THERE = replace(ASKED, create=True, there=True)
+
+
+def _bold(request: WorkspaceRequest) -> str:
+    found = about_workspace(request, None, following=True)
+    return "".join(piece.shown for piece in found if piece.tag == LABEL)
+
+
+def test_the_window_says_a_folder_will_be_made() -> None:
+    assert "建一個新資料夾" in workspace_title(MAKING)
+    assert "還沒有這個資料夾" in _bold(MAKING)
+    assert "建一個空的（只建這一層）" in _bold(MAKING)
+    assert "已經有這個資料夾" not in _about(MAKING)
+    rules = _text(workspace_rules(MAKING))
+    assert "先建資料夾，再檢查一遍" in rules
+    assert "檢查整個資料夾" not in rules
+    # 開放之後能做什麼、會怎樣，一樣要寫
+    assert rules.endswith(exec_confirm_rules(online=True))
+
+
+def test_the_window_says_when_it_is_already_there() -> None:
+    assert "建" not in workspace_title(THERE)
+    assert "已經有這個資料夾，不會新建" in _bold(THERE)
+    assert "裡面原本的東西會一起開放" in _bold(THERE)
+    assert "還沒有這個資料夾" not in _about(THERE)
+    assert workspace_rules(THERE) == workspace_rules(ASKED)
+
+
+def test_a_folder_nobody_asked_to_make_says_neither() -> None:
+    for text in (_about(ASKED), _text(workspace_rules(ASKED)), workspace_title(ASKED)):
+        assert "這個資料夾，不會新建" not in text
+        assert "還沒有這個資料夾" not in text
+        assert "先建資料夾" not in text
+
+
+def test_a_place_seen_before_still_asks_twice() -> None:
+    rules = _text(workspace_rules(replace(MAKING, once=True)))
+    assert "再按一次才照做" in rules
+    assert "正常不會再問你" not in rules
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("not_found", "要放新資料夾的位置不存在（小幫手只建最後一層）"),
+        ("not_a_folder", "那裡已經有同名的檔案"),
+        ("link", "那裡已經有同名的連結"),
+    ],
+)
+def test_why_a_new_folder_cannot_go_there(code: str, said: str) -> None:
+    refused = replace(MAKING, state=STATE_NOT_OPENABLE, reason=code)
+    assert said in _text(workspace_reason(refused))
+    assert said not in _text(workspace_reason(replace(refused, create=False)))
+    assert "不能開放" in workspace_title(refused)
+    # 其他原因照舊
+    other = replace(refused, reason="exec_location")
+    assert refusal_text("exec_location") in _text(workspace_reason(other))
+
+
+def test_a_folder_that_went_away_is_said() -> None:
+    """視窗說過「已經有了、不會新建」：按同意時不見了，不能只說讀不到這個位置。"""
+    gone = workspace_refused_text(THERE, "unreadable")
+    assert gone.startswith("沒有開放：讀不到這個資料夾：可能剛被刪掉")
+    assert "請從 Touka 重新送" in gone
+    usual = refusal_text("unreadable")
+    assert usual not in gone
+    for request, changed in ((ASKED, 0), (MAKING, 0), (THERE, 2)):
+        assert usual in workspace_refused_text(request, "unreadable", "", changed)
+    assert refusal_text("exists") in workspace_refused_text(THERE, "exists")
+
+
+def test_what_is_left_is_written_safely() -> None:
+    text = left_folder_text(PATH + "\u202egpj")
+    assert PATH in text
+    assert "\u202e" not in text
+    assert "還沒有開放" in text
+    assert "不會刪它" in text
+    # 上次已經走到開放那一步的會多按一次：不說「再送就會接著做」
+    assert "可能要多按一次" in text
 
 
 # --- 自己剛放的 Python 不用人看 ---

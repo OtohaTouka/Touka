@@ -10,6 +10,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from touka_local.errors import Refused
+from touka_local.paths import join, parts_of
 from touka_local.run_window import ReadFirstWindow
 from touka_local.scan_window import ExecScanWindow, add_plain
 from touka_local.view import OPEN_ACKNOWLEDGE, STARTER_FAILED
@@ -27,6 +28,7 @@ from touka_local.workspace_text import (
     RESULT_TITLE,
     TOO_LATE,
     about_workspace,
+    left_folder_text,
     workspace_done_text,
     workspace_intro,
     workspace_reason,
@@ -79,7 +81,12 @@ class WorkspaceWindow(ReadFirstWindow):
 
 
 class WorkspaceScanWindow(ExecScanWindow):
-    """人同意之後：要檢查的先檢查，有東西要看的再按一次，結果留在視窗上。"""
+    """人同意之後：要建的先建，要檢查的先檢查，有東西要看的再按一次，結果留在視窗上。"""
+
+    # 剛建、還沒開放的資料夾，與視窗關掉之後才知道的原因（ADR-0398）。
+    # 放在類別上：開不了執行緒的時候，父類別的建構子裡就會走到 _failed
+    _made = ""
+    _cause = ""
 
     def __init__(
         self,
@@ -111,6 +118,11 @@ class WorkspaceScanWindow(ExecScanWindow):
         self._window.title(RESULT_TITLE)
 
     def _look(self, **progress: Any) -> ScanResult:
+        if self._request.builds:
+            if progress["cancelled"]():
+                raise Refused("cancelled")
+            *above, name = parts_of(self._request.folder)
+            self._made = self._grants.create_exec_folder(join(*above), name)
         # 開放的過程會先記下這個位置：在那之前看，按過同意之後才記下的也算
         self._once |= self._grants.needs_scan(self._request.folder)
         if self._request.kind == EXECUTABLE:
@@ -167,6 +179,7 @@ class WorkspaceScanWindow(ExecScanWindow):
         self._notify(notice)
 
     def _opened(self, grant: Grant) -> None:
+        self._made = ""
         self._finish(opened=True)
         self._on_opened(grant)
         text = workspace_done_text(grant, self._note)
@@ -178,7 +191,20 @@ class WorkspaceScanWindow(ExecScanWindow):
     def _why(self, code: str, detail: str, changed: int) -> str:
         return workspace_refused_text(self._request, code, detail, changed)
 
+    def unsaid(self) -> str:
+        left, self._made = self._made, ""
+        # 已經在名單上：開好了，只是視窗還沒來看結果
+        if not left or self._grants.seen(left).grant is not None:
+            return ""
+        return f"{self._cause}{left_folder_text(left)}"
+
     def _failed(self, text: str) -> None:
+        if self._made and self._closed:
+            # 和留在哪裡一起，由主視窗下一輪說：現在寫的會被「全部停止」那句蓋掉
+            self._cause = f"{text}\n"
+            super()._failed(text)
+            return
+        text = "\n".join(filter(None, (text, self.unsaid())))
         super()._failed(text)
         self._result_is(text)
         self._come_forward(text)

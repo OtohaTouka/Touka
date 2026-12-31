@@ -160,6 +160,22 @@ def test_the_stamp_matches_the_vector_touka_uses() -> None:
     assert digest == "d9337be0f373580e0b46fb850bedef578d80f0cec6c803a1ac64ed6cd50b814a"
     stamp = sign_workspace(bytes(range(32)), job_id="job-1", nonce="A" * 22, digest=digest)
     assert stamp == "9a77aa3ae36b5ce87c48f498a92d995f1d9e6bb003702f9edfa979f1ef57df3c"
+    # 請小幫手建資料夾的那一種多一格（ADR-0398）
+    digest = args_digest({**args, "create": True})
+    assert digest == "669870623a535175e8e7aff2fa566016f90f07c7f594b54ed29b646dc38d468a"
+    stamp = sign_workspace(bytes(range(32)), job_id="job-1", nonce="A" * 22, digest=digest)
+    assert stamp == "40926ff6a59a0fa83f126c28cd29dfccb3e5536d2390198e2f39d77a3d0f13a0"
+
+
+@pytest.mark.parametrize(
+    ("signed", "sent"),
+    [(PROGRAMS, {**PROGRAMS, "create": True}), ({**PROGRAMS, "create": True}, PROGRAMS)],
+)
+def test_asking_to_make_it_is_part_of_the_stamp(
+    desk: Desk, signed: dict[str, Any], sent: dict[str, Any]
+) -> None:
+    assert desk.send(_job(sent, decision=_decision(signed, job_id="w1"))) == "bad_signature"
+    assert desk.gate.current is None
 
 
 @pytest.mark.parametrize("field", sorted(PROGRAMS))
@@ -229,6 +245,13 @@ def test_a_number_works_once_whatever_it_was_for(desk: Desk) -> None:
         {"souls": ["a\nb"]},
         {"souls": ["a" * 201]},
         {"souls": [str(n) for n in range(501)]},
+        # 有才送，而且只能是 true；「已經有了」由小幫手自己看，Touka 說了不算（ADR-0398）
+        {"create": False},
+        {"create": 1},
+        {"create": "yes"},
+        {"create": None},
+        {"there": True},
+        {"create": True, "there": True},
     ],
 )
 def test_anything_out_of_shape_is_refused(desk: Desk, changes: dict[str, Any]) -> None:
@@ -248,6 +271,8 @@ def test_a_missing_setting_is_refused(desk: Desk) -> None:
         {"python": True},
         {"writable": True, "network": True},
         {"writable": True, "python": True},
+        {"create": True},
+        {"create": True, "writable": True},
     ],
 )
 def test_settings_that_do_not_go_together_are_refused(desk: Desk, changes: dict[str, Any]) -> None:
@@ -459,6 +484,107 @@ def test_when_the_look_cannot_start_the_window_still_opens(desk: Desk) -> None:
     desk.spawn = spawn
     desk.ask(PLAIN)
     assert (desk.request.state, desk.request.reason) == (STATE_NOT_OPENABLE, "internal")
+
+
+# --- 請小幫手建資料夾（ADR-0398）---
+
+NEW = "D:\\AI\\New"
+MAKE = {**PROGRAMS, "path": NEW, "create": True}
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_place_on_the_list_is_not_made_again(desk: Desk, stopped: bool) -> None:
+    desk.world.open()
+    if stopped:
+        assert desk.world.book.stop_using(desk.world.book.watched()[0])
+        desk.world.settle()
+    before = dict(desk.world.fs.nodes)
+    assert desk.ask({**MAKE, "path": COMFY}) == "bad_request"
+    assert (desk.gate.current, dict(desk.world.fs.nodes)) == (None, before)
+
+
+@pytest.mark.parametrize("how", ["shown", "reject", "late", "agreed"])
+def test_nothing_is_made_until_the_window_starts_on_it(desk: Desk, how: str) -> None:
+    before = dict(desk.world.fs.nodes)
+    assert desk.ask(MAKE) is None
+    request = desk.request
+    assert (request.openable, request.folder, request.kind) == (True, NEW, EXECUTABLE)
+    assert (request.builds, request.there, request.once) == (True, False, False)
+    if how == "reject":
+        desk.service.reject("w1")
+    elif how == "late":
+        desk.clock.now += WORKSPACE_DECISION_SECONDS
+        desk.service.tick()
+    elif how == "agreed":
+        assert desk.approve().builds
+    assert dict(desk.world.fs.nodes) == before
+
+
+def test_a_folder_that_is_there_is_not_new(desk: Desk) -> None:
+    desk.world.fs.add_file(f"{NEW}\\mine.txt", b"x")
+    desk.ask(MAKE)
+    request = desk.request
+    assert (request.openable, request.folder) == (True, NEW)
+    assert (request.create, request.there, request.builds) == (True, True, False)
+
+
+@pytest.mark.parametrize(("what", "code"), [("file", "not_a_folder"), ("link", "link")])
+def test_a_file_or_link_with_that_name_cannot_be_opened(desk: Desk, what: str, code: str) -> None:
+    if what == "file":
+        desk.world.fs.add_file(NEW)
+    else:
+        desk.world.fs.add_dir(NEW, reparse=True)
+    desk.ask(MAKE)
+    assert (desk.request.openable, desk.request.reason) == (False, code)
+
+
+def test_a_taken_name_in_a_bad_place_is_still_refused(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """先知道「已經有了」，不能就跳過位置規則。"""
+    desk.world.fs.add_dir(NEW)
+
+    def nowhere(_path: str, _also: object = ()) -> None:
+        raise Refused("exec_location")
+
+    monkeypatch.setattr(desk.world.book, "_exec_locations", nowhere)
+    desk.ask(MAKE)
+    assert (desk.request.openable, desk.request.reason) == (False, "exec_location")
+
+
+def test_a_place_that_ran_programs_and_is_gone_asks_twice(desk: Desk) -> None:
+    """資料夾不在了，紀錄還在：新建的也要多按一次。"""
+    desk.world.records.remember(NEW)
+    desk.ask(MAKE)
+    assert (desk.request.builds, desk.request.once) == (True, True)
+
+
+@pytest.mark.parametrize("how", ["reject", "late", "agree"])
+def test_touka_cannot_tell_whether_it_was_there(desk: Desk, how: str) -> None:
+    sent = []
+    # 剛連上時本來就會回報一次，和這份設定無關
+    assert _told(desk) is None
+    for number, there in enumerate((False, True)):
+        if there:
+            desk.world.fs.add_dir(NEW)
+        before = len(desk.client.results)
+        desk.ask(MAKE, f"w{number}")
+        assert desk.request.there == there
+        if how == "reject":
+            desk.service.reject(f"w{number}")
+        elif how == "late":
+            desk.clock.now += WORKSPACE_DECISION_SECONDS
+            desk.service.tick()
+        else:
+            desk.approve()
+            assert _told(desk)["working"]
+            desk.service.opening_over(opened=False)
+        seen = _told(desk)
+        desk.rest()
+        told = [payload for _job_id, payload in desk.client.results[before:]]
+        sent.append((told, seen["working"] if isinstance(seen, dict) else seen))
+    assert sent[0] == sent[1]
+    assert sent[0][0]
 
 
 # --- 人的決定 ---

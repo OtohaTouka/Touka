@@ -252,6 +252,10 @@ class ExecScanWindow:
         self._window.deiconify()
         self._window.lift()
 
+    def unsaid(self) -> str:
+        """這個視窗還有什麼沒說（剛建的資料夾留在哪裡，ADR-0398）。說一次就清掉。"""
+        return ""
+
     def stop(self) -> None:
         """要檢查或開放停下來，不等它。"""
         if self._job is not None:

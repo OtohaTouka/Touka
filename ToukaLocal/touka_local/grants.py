@@ -879,22 +879,30 @@ class GrantBook:
                 ]
             )
 
-    def create_exec_folder(self, parent: str, name: str) -> str:
-        """主視窗「新建空資料夾並開放成可以跑程式」：在 ``parent`` 建空資料夾，回傳路徑。
+    def check_new_exec_folder(self, path: str) -> str:
+        """能不能在 ``path`` 建一個空資料夾並開放成可以跑程式。只看不寫，回傳正規化後的路徑。
 
-        新資料夾照一般開放與可以跑程式的位置規則（上層路徑也不能有連結或 ``.git``）；
-        建好之後照樣走訪、看清單、確認才開放。
+        照一般開放與可以跑程式的位置規則（上層路徑也不能有連結或 ``.git``）；只建最後一層。
+        已經有同名的（檔案、連結都算）說 ``exists``。
         """
-        check_segment_syntax(name)
-        base = normalize_folder(parent)
-        made = normalize_folder(join(base, name))
+        made = normalize_folder(path)
         self._check_records(made)
+        # 磁碟根目錄在這裡就擋掉，下一行一定有上一層
         self._check_place(made)
-        self._check_chain(base)
+        self._check_chain(join(*parts_of(made)[:-1]))
         if self._mounts is None:
             raise Refused("mounts_unknown")
         self._check_free(made, self._grants)
+        # 排在位置規則之前：同名的連結要說成已經有了，不是說位置不對
+        if self._fs.lstat(made) is not None:
+            raise Refused("exists")
         self._check_exec_location(made)
+        return made
+
+    def create_exec_folder(self, parent: str, name: str) -> str:
+        """在 ``parent`` 建空資料夾，回傳路徑。建之前自己再看一次；還沒有開放。"""
+        check_segment_syntax(name)
+        made = self.check_new_exec_folder(join(normalize_folder(parent), name))
         try:
             self._fs.mkdir(made)
         except FileExistsError as exc:

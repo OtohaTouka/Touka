@@ -566,6 +566,8 @@ class MainWindow:
         self._starter: Starter | None = None
         self._left_behind: list[str] = []
         self._scan_window: ExecScanWindow | None = None
+        # 最後一次開放的視窗：關掉了也留著，問得到它還有什麼沒說（ADR-0398）
+        self._last_opening: ExecScanWindow | None = None
         # 曾經可以跑程式的紀錄讀不讀得懂；讀不懂只在變成讀不懂時說一次，不蓋掉別的訊息
         self._exec_records_ok = True
         self._display = display
@@ -1113,7 +1115,7 @@ class MainWindow:
             self._opening_over(starter, release, opened)
 
         try:
-            self._scan_window = window(
+            self._scan_window = self._last_opening = window(
                 self._root,
                 on_opened=self._opened,
                 on_over=over,
@@ -1159,6 +1161,14 @@ class MainWindow:
             if cage.left_count and cage.name not in self._cages_said:
                 self._cages_said.add(cage.name)
                 self._say(EXEC_LEFT_NOTICE)
+        self._tell_left_folder()
+
+    def _tell_left_folder(self) -> None:
+        """剛建的資料夾沒開成、視窗又關了：下一輪才說，不會被「全部停止」那句蓋掉（ADR-0398）。"""
+        last = self._last_opening
+        # 正在結束的留給 _leave：主視窗馬上就不見了
+        if last is not None and last.over and not self._closing and (text := last.unsaid()):
+            self._tell_anywhere(text)
 
     def _scan_closed(self) -> None:
         self._scan_window = None
@@ -1425,6 +1435,9 @@ class MainWindow:
             if place := self._left_behind.pop():
                 with self._dialogs.showing():
                     messagebox.showwarning(TRAY_TITLE, self._left_text(place), parent=self._root)
+        if self._last_opening is not None and (text := self._last_opening.unsaid()):
+            with self._dialogs.showing():
+                messagebox.showwarning(TRAY_TITLE, text, parent=self._root)
         self._root.destroy()
 
     def _tick(self) -> None:

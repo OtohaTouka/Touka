@@ -115,6 +115,8 @@ REVOKE_FIELDS: Final = frozenset({"name", "path", "change"})
 WORKSPACE_FIELDS: Final = frozenset(
     {"path", "writable", "executable", "network", "python", "souls"}
 )
+# 有才送，而且只能是 true：請小幫手先建這個資料夾（ADR-0398）。其他多出來的照樣拒絕
+OPTIONAL_WORKSPACE_FIELDS: Final = frozenset({"create"})
 MAX_WORKSPACE_SOULS: Final = 500
 MAX_WORKSPACE_SOUL_CHARS: Final = 200
 MAX_REPORTED_FOLDERS: Final = 64

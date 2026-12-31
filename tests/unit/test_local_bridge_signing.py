@@ -238,12 +238,19 @@ WORKSPACE = {
 }  # fmt: skip
 WORKSPACE_DIGEST = "d9337be0f373580e0b46fb850bedef578d80f0cec6c803a1ac64ed6cd50b814a"
 WORKSPACE_SIGNATURE = "9a77aa3ae36b5ce87c48f498a92d995f1d9e6bb003702f9edfa979f1ef57df3c"
+# 請小幫手建資料夾的那一種（ADR-0398）
+NEW_WORKSPACE_DIGEST = "669870623a535175e8e7aff2fa566016f90f07c7f594b54ed29b646dc38d468a"
+NEW_WORKSPACE_SIGNATURE = "40926ff6a59a0fa83f126c28cd29dfccb3e5536d2390198e2f39d77a3d0f13a0"
 
 
 def test_workspace_signature_matches_the_helper_vector() -> None:
     assert args_digest(WORKSPACE) == WORKSPACE_DIGEST
     stamp = sign_workspace(KEY, job_id="job-1", nonce=OPEN_NONCE, digest=WORKSPACE_DIGEST)
     assert stamp == WORKSPACE_SIGNATURE
+    # 請小幫手建資料夾的那一種（ADR-0398）
+    assert args_digest({**WORKSPACE, "create": True}) == NEW_WORKSPACE_DIGEST
+    stamp = sign_workspace(KEY, job_id="job-1", nonce=OPEN_NONCE, digest=NEW_WORKSPACE_DIGEST)
+    assert stamp == NEW_WORKSPACE_SIGNATURE
 
 
 @pytest.mark.parametrize(
