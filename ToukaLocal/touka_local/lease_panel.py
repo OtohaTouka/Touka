@@ -1,12 +1,13 @@
 """主視窗的租約區（ADR-0353 PR 3c-1、3c-2）：租約列、收回，以及開租約的確認框.
 
-- 開租約只有系統匣的「開始租約」叫得到（``ask_to_start``）：跳一個確認框，按確定才開。主視窗不放
-  「開始」按鈕；狀態造成的浮出、Touka 的工作與開放請求都叫不到。
+- 這裡是系統匣「開始租約」那條路（``ask_to_start``）：跳一個確認框，按確定才開。主視窗不放
+  「開始」按鈕；狀態造成的浮出、Touka 的工作與開放請求都叫不到。另一條路是 Touka 送來的
+  「開放資料夾」視窗順便問（``lease_offer.py``，ADR-0398）。
 - 確認框預設停在「取消」：想按「全部停止」點錯一格的人，按 Enter 不會變成開 7 天。
 - 框開著時系統匣的「全部停止並收回租約」照樣能按；按過之後再按確定也不開（``StartTicket``）。
 
-``start_lease`` 只准在 ``ask_to_start`` 裡呼叫，``ask_to_start`` 只准 ``app.py`` 的系統匣處理呼叫
-（``tests/lint`` 釘住）。
+這個檔的 ``start_lease`` 只准在 ``ask_to_start`` 裡呼叫，``ask_to_start`` 只准 ``app.py`` 的系統匣
+處理呼叫（``tests/lint`` 釘住）。
 """
 
 from __future__ import annotations

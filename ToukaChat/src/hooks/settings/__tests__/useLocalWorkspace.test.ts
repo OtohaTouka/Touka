@@ -275,6 +275,16 @@ describe('現在顯示哪一件', () => {
         expect(now().own).toMatchObject({ ticket: 't1', state: 'unsure', mine: true });
     });
 
+    it.each([['waiting', 'unsure'], [null, null]] as const)('忘了還在等的那一件：租約 %s 變成 %s（ADR-0398）', async (before, after) => {
+        const mine = { ...MINE, lease: before };
+        answers(mine);
+        const { sent, now, read } = open();
+        await sent();
+        read(page(mine));
+        read(page(OTHER));
+        expect(now().own).toMatchObject({ ticket: 't1', state: 'unsure', lease: after });
+    });
+
     it('再送一件：換成新的', async () => {
         answers(MINE);
         const { sent, now, read } = open();

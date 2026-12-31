@@ -464,6 +464,31 @@ def test_names_that_cannot_be_read_are_not_passed_over() -> None:
     assert "讀不到環境變數的名稱" in lease_confirm_text([], None, replacing=False)
 
 
+def test_the_tray_confirm_reads_word_for_word_as_before() -> None:
+    """有一段和「開放資料夾」視窗順便開租約共用（ADR-0398）：抽出去之後，這裡一字不差。"""
+    text = lease_confirm_text([("Work/a", True, False)], ["OPENAI_API_KEY"], replacing=True)
+    assert text == (
+        "要開始 7 天的租約嗎？\n\n"
+        "開了之後，靈魂可以透過 Touka，在你開放成「可以跑程式」的資料夾裡跑程式，"
+        "這 7 天裡新開放的也算。現在有：\n"
+        "・Work/a（不能上網）\n\n"
+        "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
+        "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
+        "・上網，包括把那個資料夾裡的東西傳出去，也可能連得到同一個網路的其他裝置"
+        "（標「不能上網」的除外）\n"
+        "・佔用處理器、顯示卡和磁碟空間\n"
+        "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
+        "（例如最近開過的檔案、「執行」打過的指令）\n"
+        "・解除配對之後，正在跑的最多還會跑 10 分鐘\n\n"
+        "環境變數裡，這幾個名稱像金鑰或密碼（只看名稱，沒有讀內容）：\n"
+        "・OPENAI_API_KEY\n"
+        "是的話，先移到別的地方再開。\n\n"
+        "7 天後自動結束，隨時可以從系統匣收回。\n\n"
+        "現在開著的租約會換成新的，重新算 7 天。"
+        "靈魂正在跑的程式會全部停掉，不會自己接著跑。"
+    )
+
+
 def test_every_notice_fits_the_windows_limits() -> None:
     assert (TRAY_TITLE_LIMIT, TRAY_NOTICE_LIMIT) == (63, 255)
     assert len(TRAY_TITLE) <= TRAY_TITLE_LIMIT

@@ -19,6 +19,7 @@ from touka_local.protocol import (
     MAX_WORKSPACE_SOULS,
     OPTIONAL_WORKSPACE_FIELDS,
     WORKSPACE_FIELDS,
+    WORKSPACE_START_LEASE,
     is_reportable_text,
 )
 from touka_local.signing import args_digest, workspace_signature_ok
@@ -72,6 +73,8 @@ class WorkspaceRequest:
     create: bool = False
     # 畫視窗的時候已經有了：不建，照現有的資料夾檢查。小幫手自己看的，不聽 Touka 說
     there: bool = False
+    # Touka 請小幫手順便開始租約（ADR-0398）；開不開由人在視窗按，規則在 ``lease_offer.py``
+    with_lease: bool = False
 
     @property
     def builds(self) -> bool:
@@ -145,9 +148,12 @@ def verify_workspace(job: Job, key: bytes | None) -> WorkspaceRequest:
     if job.decision is None or not workspace_signature_ok(key, job.id, args, job.decision):
         raise Refused("bad_signature")
     tidy = {"path": normalized(args["path"]) or args["path"], "souls": tuple(args["souls"])}
-    asked = WorkspaceRequest(**{**args, **tidy}, digest=args_digest(args))
+    fields = {**args, **tidy}
+    with_lease = fields.pop(WORKSPACE_START_LEASE, False)
+    asked = WorkspaceRequest(**fields, with_lease=with_lease, digest=args_digest(args))
     if (asked.executable and not asked.writable) or (
-        (asked.network or asked.python or asked.create) and not asked.executable
+        (asked.network or asked.python or asked.create or asked.with_lease)
+        and not asked.executable
     ):
         raise Refused("bad_request")
     return asked
@@ -164,6 +170,9 @@ def what_to_do(asked: WorkspaceRequest, grant: Grant | None, *, usable: bool) ->
         raise Refused("exec_remove_only")
     if asked.executable and not (grant.executable and usable):
         return EXECUTABLE
+    if asked.with_lease:
+        # 本來就開著的不問人，或只問上網：沒有寫租約的視窗，不能順便開
+        raise Refused("lease_not_with_this")
     if asked.python:
         # 裡面可能正在跑程式，和主視窗一樣不放
         raise Refused("python_only_new")

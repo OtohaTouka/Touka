@@ -40,6 +40,7 @@ from touka_local.folder_panel import FolderPanel
 from touka_local.fsops import RealFs, is_link
 from touka_local.grants import GrantBook
 from touka_local.lease import LEASE_FILE, REASON_STOPPED
+from touka_local.lease_offer import LeaseOffers
 from touka_local.lease_panel import LeasePanel
 from touka_local.operations import Operations
 from touka_local.paths import is_same_or_inside, join, parts_of, same_path
@@ -180,6 +181,7 @@ if TYPE_CHECKING:
     from touka_local.executable_scan import ScanResult
     from touka_local.grants import Environment, Grant
     from touka_local.lease import LeaseBook
+    from touka_local.lease_offer import LeaseOffer
     from touka_local.open_request import OpenRequest
     from touka_local.run_until import RunCell
     from touka_local.run_window import ReadFirstWindow
@@ -593,6 +595,8 @@ class MainWindow:
         self._last_batches = 0.0
         self._last_hint = 0.0
         self._closing = False
+        # 按了「結束小幫手」，還在問或正在處理：這時候不開租約（ADR-0398）
+        self._quit_box = False
         # 「紀錄讀不懂」要掃全部紀錄，跟著常駐提示一起算，不每一輪算
         self._records_readable = True
         self._attention: frozenset[str] = frozenset()
@@ -633,6 +637,14 @@ class MainWindow:
             programs=lambda: programs_text(service.not_stopped()),
             look_now=self._look_before_a_lease,
             wrap=_MAIN_WRAP,
+        )
+        # Touka 送來的「開放資料夾」視窗順便開的（ADR-0398）
+        self._lease_offers = LeaseOffers(
+            lease=lease,
+            folders=self._folders_that_run_programs,
+            variables=_variable_names,
+            look_now=self._look_before_a_lease,
+            quitting=lambda: self._quit_box or self._closing,
         )
         self._watch_panel = WatchPanel(
             root, watch=watch, drives=drives, display=display, dialogs=self._dialogs
@@ -1371,6 +1383,15 @@ class MainWindow:
         left = self._service.not_stopped()
         return self._folder_watch.look_now() or ("run_not_stopped" if left else None)
 
+    def _look_with_the_folder(self) -> str | None:
+        """資料夾開放好了、租約還沒開：在背景再看一次。出錯也不往外丟，資料夾已經開好了。"""
+        try:
+            left = self._service.not_stopped()
+            return self._folder_watch.look_for_a_job() or ("run_not_stopped" if left else None)
+        except Exception:
+            logger.exception("could not look at the Touka folder before starting a lease")
+            return "internal"
+
     def _folders_that_run_programs(self) -> list[tuple[str, bool, bool]]:
         """開租約的確認框要列的：每個可以跑程式的資料夾，現在能不能用，能不能上網。
 
@@ -1407,23 +1428,27 @@ class MainWindow:
             text = f"{text}\n\n{lease_close_warning(problem)}"
         if any(cage.state == MAKING for cage in self._grants.cages()):
             text = f"{text}\n\n{EXEC_CLOSE_WARNING}"
-        # 先問再 request_close：它會順手停掉執行中的批，按取消就不該停
-        with self._dialogs.showing():
-            confirmed = messagebox.askokcancel(_CLOSE_CONFIRM_TITLE, text, parent=self._root)
-        if not confirmed:
-            return
-        decision = self._service.request_close()
-        if decision == CLOSE_NOW:
-            self._leave()
-        elif decision == CLOSE_WAIT:
-            self._closing = True
-            # 確認框說現在結束就不會開放：等的這段時間不能照樣開好。正在設權限的第一下只叫停，
-            # 視窗也收掉，留下什麼才會等到 _leave 說（ADR-0398）
-            if self._stop_opening() and self._scan_window is not None:
-                self._scan_window.close()
-            self._say("正在停下靈魂的程式，做完手上這項就會關閉。")
-        else:
-            self._say(_CLOSE_BLOCKED_TEXT)
+        self._quit_box = True
+        try:
+            # 先問再 request_close：它會順手停掉執行中的批，按取消就不該停
+            with self._dialogs.showing():
+                confirmed = messagebox.askokcancel(_CLOSE_CONFIRM_TITLE, text, parent=self._root)
+            if not confirmed:
+                return
+            decision = self._service.request_close()
+            if decision == CLOSE_NOW:
+                self._leave()
+            elif decision == CLOSE_WAIT:
+                self._closing = True
+                # 確認框說現在結束就不會開放：等的這段時間不能照樣開好。正在設權限的第一下只叫停，
+                # 視窗也收掉，留下什麼才會等到 _leave 說（ADR-0398）
+                if self._stop_opening() and self._scan_window is not None:
+                    self._scan_window.close()
+                self._say("正在停下靈魂的程式，做完手上這項就會關閉。")
+            else:
+                self._say(_CLOSE_BLOCKED_TEXT)
+        finally:
+            self._quit_box = False
 
     def _leave(self) -> None:
         """真的結束。沒開成的 Python 先拿掉；背景停不下來的不一直等。"""
@@ -1629,13 +1654,19 @@ class MainWindow:
                     display=self._display,
                 )
             elif kind == WINDOW_WORKSPACE:
+                status, following = self._lease.status(), self._switches.following()
+                offer, lease_note = self._lease_offers.offer_with_folder(
+                    pending.plan, status, following=following
+                )
                 self._approval = WorkspaceWindow(
                     self._root,
                     pending,
-                    lease=self._lease.status(),
+                    lease=status,
                     lease_unknown=self._lease.unreadable(),
-                    following=self._switches.following(),
-                    on_approve=lambda: self._approve_workspace(pending),
+                    following=following,
+                    offer=offer,
+                    lease_note=lease_note,
+                    on_approve=lambda: self._approve_workspace(pending, offer),
                     on_reject=lambda: self._service.reject(pending.job_id),
                     display=self._display,
                 )
@@ -1672,8 +1703,11 @@ class MainWindow:
             if isinstance(self._approval, RunRequestWindow):
                 self._approval.tell(text)
 
-    def _approve_workspace(self, pending: PendingApproval) -> None:
-        """人按了同意：接著檢查、套用。結果只寫在小幫手這邊（ADR-0384）。"""
+    def _approve_workspace(self, pending: PendingApproval, offer: LeaseOffer | None) -> None:
+        """人按了同意：接著檢查、套用。結果只寫在小幫手這邊（ADR-0384）。
+
+        ``offer`` 是那個視窗上寫著的租約（ADR-0398），資料夾開放好才開始。
+        """
         try:
             request = self._service.approve_workspace(pending.job_id, pending.plan.digest)
         except Refused as exc:
@@ -1682,6 +1716,7 @@ class MainWindow:
             if isinstance(self._approval, WorkspaceWindow):
                 self._approval.tell(text)
             return
+        offer = self._lease_offers.offer_agreed(offer)
         note, starter = "", None
         broken = workspace_refused_text(request, "open_failed")
         try:
@@ -1706,6 +1741,10 @@ class MainWindow:
             grants=self._grants,
             opener=FolderOpener(self._cages, request.folder, self._scan_options(), starter),
             note=note,
+            offer=offer,
+            lease_offers=self._lease_offers,
+            told_lease=self._service.lease_came_to,
+            look_for_lease=self._look_with_the_folder,
             notify=self._notify,
         )
 

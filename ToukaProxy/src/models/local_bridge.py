@@ -123,9 +123,9 @@ def helper_creates_folders(version: str | None) -> bool:
     return version is not None and _at_least(version, _CREATING_HELPER_VERSION)
 
 
-def helper_takes_workspace(version: str | None, *, create: bool) -> bool:
-    """這一份設定這一版收不收得下。要建資料夾的多一格，更舊的看到就整件拒絕。"""
-    return helper_creates_folders(version) if create else helper_sets_workspaces(version)
+def helper_takes_workspace(version: str | None, *, new_fields: bool) -> bool:
+    """這一份設定這一版收不收得下。要建資料夾、順便開租約的多一格，更舊的看到就整件拒絕。"""
+    return helper_creates_folders(version) if new_fields else helper_sets_workspaces(version)
 
 
 def helper_shows_program_folders(version: str | None) -> bool:
@@ -397,11 +397,17 @@ class LocalNetworkEntry(_Strict):
         return _displayable(value)
 
 
+# 順便開的 7 天租約怎樣了（ADR-0398），小幫手說的
+WorkspaceLease = Literal["started", "paused", "already", "not_started"]
+
+
 class LocalWorkspaceSeen(_Strict):
     """小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。"""
 
     job: _JobId
     working: bool = Field(strict=True)
+    # 要求過租約的，做完時說它怎樣了（ADR-0398）；沒有這一格是沒要求、還在做，或小幫手也不確定
+    lease: WorkspaceLease | None = None
 
 
 class LocalNetworkReport(_Strict):
@@ -570,13 +576,14 @@ class LocalWorkspaceRequest(_Strict):
     python: bool
     # 還沒有這個資料夾，請小幫手建（ADR-0398）。沒有要建的不帶這一格，0.19.0 才收得下
     create: Literal[True] | None = None
+    # 資料夾開放好就開始 7 天租約（ADR-0398）。小幫手把它寫在同一個視窗，人按了同意才算
+    start_lease: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _makes_sense(self) -> LocalWorkspaceRequest:
-        """可以跑程式的一定可以改；上網、放 Python、新建都只有可以跑程式的才行。小幫手也這樣擋。"""
-        if (self.executable and not self.writable) or (
-            (self.network or self.python or self.create) and not self.executable
-        ):
+        """可以跑程式的一定可以改；其他幾格都只有可以跑程式的才行。小幫手也這樣擋。"""
+        extras = self.network or self.python or self.create or self.start_lease
+        if (self.executable and not self.writable) or (extras and not self.executable):
             msg = "these settings do not go together"
             raise ValueError(msg)
         return self

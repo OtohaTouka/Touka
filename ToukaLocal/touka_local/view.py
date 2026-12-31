@@ -1011,18 +1011,22 @@ def approval_window_kind(plan: Any) -> str | None:
 # --- 租約（ADR-0353 PR 3c-1、3c-2） ---
 
 LEASE_CONFIRM_TITLE: Final = "開始租約（7 天）"
-_LEASE_CONFIRM: Final = (
-    "要開始 7 天的租約嗎？\n\n"
-    "開了之後，靈魂可以透過 Touka，在你開放成「可以跑程式」的資料夾裡跑程式，"
-    "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
-    "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
+# 系統匣的確認框和「開放資料夾」視窗（ADR-0398）寫同一段
+LEASE_LIMITS: Final = (
     "那些程式在隔離環境裡跑，改不到你其他的資料夾，但擋不住：\n"
     "・上網，包括把那個資料夾裡的東西傳出去，也可能連得到同一個網路的其他裝置"
     "（標「不能上網」的除外）\n"
     "・佔用處理器、顯示卡和磁碟空間\n"
     "・讀環境變數，以及 Windows 和你裝的程式存在登錄檔裡的設定與使用紀錄"
     "（例如最近開過的檔案、「執行」打過的指令）\n"
-    "・解除配對之後，正在跑的最多還會跑 10 分鐘{variables}\n\n"
+    "・解除配對之後，正在跑的最多還會跑 10 分鐘"
+)
+_LEASE_CONFIRM: Final = (
+    "要開始 7 天的租約嗎？\n\n"
+    "開了之後，靈魂可以透過 Touka，在你開放成「可以跑程式」的資料夾裡跑程式，"
+    "這 7 天裡新開放的也算。現在有：\n{folders}\n\n"
+    "主視窗勾了「照 Touka 的模式核准」時，Touka 放行的指令不會再問你；沒勾就每個都跳視窗。\n\n"
+    f"{LEASE_LIMITS}{{variables}}\n\n"
     "7 天後自動結束，隨時可以從系統匣收回。"
 )
 # 像金鑰的環境變數名稱：寧可多列。網址常把密碼寫在裡面；短的要自己一段，不然 PATH 也算
@@ -1035,14 +1039,14 @@ _LEASE_CONFIRM_VARIABLES: Final = (
     "\n\n環境變數裡，這幾個名稱像金鑰或密碼（只看名稱，沒有讀內容）：\n{names}\n"
     "是的話，先移到別的地方再開。"
 )
-_LEASE_CONFIRM_NO_NAMES: Final = "\n\n讀不到環境變數的名稱，請自己看一下裡面有沒有金鑰。"
+LEASE_NO_NAMES: Final = "\n\n讀不到環境變數的名稱，請自己看一下裡面有沒有金鑰。"
 _LEASE_CONFIRM_NAME_CHARS: Final = 40
 _LEASE_CONFIRM_REPLACES: Final = (
     "\n\n現在開著的租約會換成新的，重新算 7 天。靈魂正在跑的程式會全部停掉，不會自己接著跑。"
 )
 _LEASE_CONFIRM_LINES: Final = 5
-_LEASE_CONFIRM_PAUSED: Final = "（現在暫停）"
-_LEASE_CONFIRM_OFFLINE: Final = "（不能上網）"
+LEASE_FOLDER_PAUSED: Final = "（現在暫停）"
+LEASE_FOLDER_OFFLINE: Final = "（不能上網）"
 _LEASE_CONFIRM_PATH_CHARS: Final = 80
 _PROGRAM_NAME_CHARS: Final = 40
 _NOT_STOPPED: Final = (
@@ -1068,7 +1072,7 @@ _LEASE_EVENTS: Final = {
     ),
 }
 _LEASE_NONE: Final = "租約：沒有。"
-_LEASE_HOW: Final = f"要開的話，在右下角小幫手圖示按右鍵選「{TRAY_LEASE_LABEL}」。"
+LEASE_HOW: Final = f"要開的話，在右下角小幫手圖示按右鍵選「{TRAY_LEASE_LABEL}」。"
 _LEASE_OPEN: Final = "租約：還剩 {left}"
 _LEASE_PAUSED: Final = "。暫停中：{reason}"
 _MINUTE: Final = 60
@@ -1112,10 +1116,15 @@ def lease_event_text(kind: str) -> str | None:
     return _LEASE_EVENTS.get(kind)
 
 
+def key_like_names(variables: list[str]) -> list[str]:
+    """看起來像金鑰或密碼的環境變數名稱。"""
+    return [name for name in variables if _KEY_LIKE.search(name) is not None]
+
+
 def _key_like_text(variables: list[str] | None) -> str:
     if variables is None:
-        return _LEASE_CONFIRM_NO_NAMES
-    found = [name for name in variables if _KEY_LIKE.search(name) is not None]
+        return LEASE_NO_NAMES
+    found = key_like_names(variables)
     if not found:
         return ""
     return _LEASE_CONFIRM_VARIABLES.format(
@@ -1139,8 +1148,8 @@ def lease_confirm_text(
     """
     lines = [
         shortened(path)
-        + ("" if network else _LEASE_CONFIRM_OFFLINE)
-        + ("" if usable else _LEASE_CONFIRM_PAUSED)
+        + ("" if network else LEASE_FOLDER_OFFLINE)
+        + ("" if usable else LEASE_FOLDER_PAUSED)
         for path, usable, network in folders
     ]
     text = _LEASE_CONFIRM.format(
@@ -1185,7 +1194,7 @@ def lease_status_text(status: LeaseStatus | None, *, broken: bool = False) -> st
     ``broken`` 是租約檔有問題，這時開不了，不說在哪裡開。
     """
     if status is None:
-        return _LEASE_NONE if broken else _LEASE_NONE + _LEASE_HOW
+        return _LEASE_NONE if broken else _LEASE_NONE + LEASE_HOW
     text = _LEASE_OPEN.format(left=_time_left(status.remaining))
     if not status.paused:
         return text

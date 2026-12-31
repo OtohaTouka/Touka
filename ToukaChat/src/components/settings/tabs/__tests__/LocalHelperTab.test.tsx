@@ -31,8 +31,11 @@ vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
 }));
 // 租約與在跑的程式（ADR-0353 PR 7b）也是；這裡只看什麼時候顯示
 vi.mock('../LocalLeasePanel', () => ({
-    LocalLeasePanel: ({ programFolder }: { programFolder: boolean }) => <p>{`租約 ${programFolder}`}</p>,
+    LocalLeasePanel: ({ programFolder, told }: { programFolder: boolean; told?: string }) => (
+        <><p>{`租約 ${programFolder}`}</p>{told && <p>{`一起問的 ${told}`}</p>}</>
+    ),
 }));
+vi.mock('@/hooks/settings/useLocalLease', () => ({ useLocalLease: () => ({ lease: { kind: 'loading' } }) }));
 const mounted = vi.fn();
 vi.mock('../LocalRunsPanel', () => ({
     LocalRunsPanel: () => {
@@ -201,6 +204,13 @@ describe('LocalHelperTab（ADR-0312）', () => {
             // 讀螢幕的軟體也要念得到；對話框還開著時，只有明寫 aria-live 的不會被藏起來
             expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite');
             expect(screen.getByRole('status').textContent).toMatch(/^「ComfyUI」已經送給小幫手.*離開這一頁沒關係/);
+        });
+
+        it('一起問的租約有結果：上面的租約那一塊也知道，才不會說相反的話', () => {
+            work.progress = { ticket: 't', state: 'done', code: null, id: 'k', name: 'ComfyUI', adding: true, souls_saved: true, mine: true, program: true, lease: 'started' };
+            helper.status = { paired: true, online: true, helper_version: '0.20.0', runs_programs: true };
+            render(<LocalHelperTab />);
+            expect(screen.getByText('一起問的 started')).toBeDefined();
         });
 
         it('表單開著時小幫手換成舊版：表單和填好的還在', () => {

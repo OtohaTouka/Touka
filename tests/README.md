@@ -451,6 +451,7 @@ tests/
 | `unit/local_helper/test_local_helper_workspace.py` | ADR-0384：收到整份設定：章、和名單比要做什麼、什麼時候跳視窗、排隊與停收、同意之後回什麼；ADR-0398：請小幫手建資料夾，按同意之前什麼都不寫 |
 | `unit/local_helper/test_local_helper_widen.py` | ADR-0384：放寬與打開上網：名單變了就不做、每一步失敗或當機之後還是關的 |
 | `unit/local_helper/test_local_helper_workspace_text.py` | ADR-0384：同意視窗寫什麼：現在與之後、Touka 說給誰用、租約、不能開放的原因 |
+| `unit/local_helper/test_local_helper_lease_offer.py` | ADR-0398：開放資料夾時順便開租約：什麼時候問、開始前依序看什麼、每一種沒開成怎麼說（不碰 Tk） |
 | `unit/local_helper/test_local_helper_workspace_window.py` | ADR-0384：同意視窗與檢查視窗（真 Tk、只在 Windows）：看到最後才按得了、有東西要看就再問一次、做完才放掉位置 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能在小幫手開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具只能看不能改（2026-12-26 修訂） |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
@@ -517,6 +518,7 @@ tests/
 | `unit/test_local_bridge_host.py` | 協議第 5 版：打招呼只回應本機的 Host（擋網頁的 DNS 重新綁定） |
 | `unit/test_tool_previews.py` | ADR-0317：核准前的預覽：誰會被預覽、預覽失敗不跳卡、卡片放得下才有確認值、核准之後誰算決定的人 |
 | `unit/test_local_files_mode_approval.py` | ADR-0317：走真的工具執行器：卡片帶清單、三種模式各是誰決定、預覽失敗擋在卡片前、模型寫不進誰決定的、章驗得過 |
+| `lint/test_touka_local_agreed_lease.py` | ADR-0398：順便開的租約一定是人看完、按了同意才開；視窗畫的和要開的是同一份；每一步各有改壞的案例 |
 | `lint/test_touka_local_boundary.py` | ADR-0312：小幫手能用的模組是允許清單，沒有執行程式與開網路入口的管道；ADR-0338：只有 `tray.py` 能叫 `tk systray`／`tk sysnotify` 的窄口、核對函式只准定義一次、禁止改函式名稱與 Tcl 變數、Tk 會轉給 Tcl 的方法、主視窗的原生對話框都有標記且只准直接寫法 |
 | `lint/test_touka_local_win32_allowlist.py` | ADR-0353 PR 3b：小幫手 `winapi.py` 只能叫白名單上的 Win32 函式與 DLL，也不能用名稱取函式 |
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |

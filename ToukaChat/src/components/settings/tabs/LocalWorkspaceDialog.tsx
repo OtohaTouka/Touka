@@ -4,11 +4,13 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { useLocalLease } from "@/hooks/settings/useLocalLease";
 import type { LocalWorkspaces, WorkspaceRefusal } from "@/hooks/settings/useLocalWorkspace";
 import type { LocalFolderView } from "@/lib/types";
 import { LocalSoulPicker } from "./LocalSoulPicker";
 import { LocalWorkspacePlace, placeOf, type WorkspacePlaceDraft } from "./LocalWorkspacePlace";
 import { isStopped } from "./local_folder_words";
+import { leaseHold } from "./local_lease_words";
 import { refusalText } from "./local_workspace_words";
 
 const TAB = "settings.local_helper_tab.";
@@ -83,6 +85,7 @@ interface Draft extends WorkspacePlaceDraft {
     level?: Level;
     network?: boolean;
     python: boolean;
+    lease: boolean;
     souls: string[];
 }
 
@@ -91,9 +94,11 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
     const id = useId();
     const [draft, setDraft] = useState<Draft>({
         // 只在打開時取一次：之後名單沒讀到，也不會把字清掉
-        parent: work.places[0] ?? "", name: "", path: "", python: true, souls: [],
+        parent: work.places[0] ?? "", name: "", path: "", python: true, lease: true, souls: [],
     });
     const [refusal, setRefusal] = useState<WorkspaceRefusal | null>(null);
+    // 表單一打開就讀：選到「可以跑程式」時多半已經有了
+    const { lease } = useLocalLease(work.creates && !folder?.executable);
     const change = (next: Partial<Draft>) => {
         setRefusal(null);
         setDraft((now) => ({ ...now, ...next }));
@@ -110,6 +115,9 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
     const stops = !!folder?.executable && !online; // 打開上網會停掉在跑的
     const network = runs && (online || !!draft.network);
     const same = !!folder && level === now && network === online;
+    const asks = starts && work.creates; // 會建資料夾的那一版，才會順便開租約
+    const hold = asks ? leaseHold(t, lease) : null;
+    const looking = asks && lease.kind === "loading";
 
     const submit = async () => {
         const next = await work.send({
@@ -121,6 +129,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
             adding: !folder,
             souls: draft.souls,
             ...(chosen.create && { create: true as const }),
+            ...(hold === "" && draft.lease && { start_lease: true as const }),
             ...(!folder && project !== undefined && { project: [...project].slice(0, PROJECT_CHARS).join("") }),
         });
         if (next) setRefusal(next);
@@ -129,7 +138,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
     const pick = (souls: string[], give: boolean) =>
         change({ souls: give ? [...draft.souls, ...souls] : draft.souls.filter((one) => !souls.includes(one)) });
 
-    const option = (key: "network" | "python", checked: boolean, locked = false) => (
+    const option = (key: "network" | "python" | "lease", checked: boolean, locked = false, why = "") => (
         <div className="space-y-1">
             <div className={ROW}>
                 <Checkbox
@@ -141,7 +150,10 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 />
                 <Label htmlFor={`${id}-${key}`}>{t(`${PREFIX}${key}`)}</Label>
             </div>
-            <p id={`${id}-${key}-help`} className={HELP}>{t(`${PREFIX}${key}_help`)}</p>
+            <div id={`${id}-${key}-help`} className={`space-y-1 ${HELP}`}>
+                <p>{t(`${PREFIX}${key}_help`)}</p>
+                {why && <p className="text-foreground">{why}</p>}
+            </div>
         </div>
     );
 
@@ -186,6 +198,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                     <p id={`${id}-network-stops`} className="text-sm text-foreground">{t(`${PREFIX}network_stops`)}</p>
                 )}
                 {starts && option("python", draft.python)}
+                {hold !== null && option("lease", !hold && draft.lease, !!hold, hold)}
                 {folder ? (
                     <p className={HELP}>{t(`${PREFIX}souls_keep`)}</p>
                 ) : (
@@ -205,12 +218,15 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 )}
             </fieldset>
             {refusal && <p role="alert" className="text-sm text-destructive">{refusalText(t, refusal)}</p>}
-            <p role="status" className="text-sm text-foreground">{work.blocked && t(`${PREFIX}${work.blocked}`)}</p>
+            {/* 還不能送的原因：灰掉的格子鍵盤按不到，只寫在那裡會聽不到 */}
+            <p role="status" className="text-sm text-foreground">
+                {work.blocked ? t(`${PREFIX}${work.blocked}`) : looking && t(`${PREFIX}lease_looking`)}
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="outline" size="sm" disabled={work.sending} onClick={onClose}>{t(`${TAB}cancel`)}</Button>
                 <Button
                     size="sm"
-                    disabled={work.sending || work.blocked !== null || !chosen.path || (same && !isStopped(folder))}
+                    disabled={work.sending || work.blocked !== null || looking || !chosen.path || (same && !isStopped(folder))}
                     onClick={() => void submit()}
                 >
                     {t(`${PREFIX}${work.sending ? "sending" : "submit"}`)}

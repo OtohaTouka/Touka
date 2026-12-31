@@ -25,7 +25,7 @@ export interface ShownWorkspace extends LocalWorkspaceProgress {
 export interface LocalWorkspaces {
     /** 小幫手收不收（0.19.0 起）；離線時是上次看到的，沒看過是 `null`。 */
     available: boolean | null;
-    /** 會不會照設定建資料夾（0.20.0 起，ADR-0398）；離線時是上次看到的。 */
+    /** 會不會照設定建資料夾、順便開租約（0.20.0 起，ADR-0398）；離線時是上次看到的。 */
     creates: boolean;
     /** 新資料夾可以放的位置：已開放資料夾的旁邊。只是建議，能不能放由小幫手說。 */
     places: string[];
@@ -92,7 +92,7 @@ interface Sent {
 /** 這一頁送的現在怎樣；還看得到它的時候，`last` 就是那一頁說的。 */
 function whereItIs({ last }: Sent, gone: boolean): LocalWorkspaceProgress {
     // Touka 重開、換了配對或又收了別件，就忘了它；小幫手的視窗可能還開著：不能說沒有做
-    return gone && isUnderWay(last) ? { ...last, state: 'unsure', code: null } : last;
+    return gone && isUnderWay(last) ? { ...last, state: 'unsure', code: null, lease: last.lease && 'unsure' } : last;
 }
 
 /**

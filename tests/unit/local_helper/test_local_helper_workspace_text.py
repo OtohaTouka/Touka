@@ -11,7 +11,15 @@ from touka_local.lease import LeaseStatus
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE
 from touka_local.run_text import LABEL, ODD, Piece
 from touka_local.starter_python import PYTHON_FOLDER, Starter
-from touka_local.view import exec_confirm_rules, refusal_text
+from touka_local.view import (
+    LEASE_FOLDER_OFFLINE,
+    LEASE_FOLDER_PAUSED,
+    LEASE_LIMITS,
+    TRAY_NOTICE_LIMIT,
+    exec_confirm_rules,
+    lease_confirm_text,
+    refusal_text,
+)
 from touka_local.workspace import (
     ADD,
     EXECUTABLE,
@@ -21,10 +29,19 @@ from touka_local.workspace import (
     without_ours,
 )
 from touka_local.workspace_text import (
+    LEASE_LAPSED,
+    LOOK_AGAIN_NOTICE,
+    LOOK_AGAIN_NOTICE_WITH_LEASE,
     about_workspace,
+    confirm_label,
+    lease_offer_pieces,
     left_folder_text,
+    look_again_text,
+    scan_title,
+    too_late_text,
     workspace_done_text,
     workspace_intro,
+    workspace_parts,
     workspace_reason,
     workspace_refused_text,
     workspace_rules,
@@ -128,12 +145,12 @@ def test_reopening_a_paused_one_says_so() -> None:
     found = about_workspace(paused, None, following=True)
     assert [p.tag for p in found if "現在停用了" in p.shown] == [LABEL]
     assert "停用前 → 之後" in _text(found)
-    assert "重新開放" in workspace_title(paused)
+    assert "重新開放" in workspace_title(paused, offered=False)
     # 一般的改成可以跑程式、已經開著的放寬，都不是停用
     plain = replace(paused, seen=Seen(replace(OFFLINE, executable=False), None, 0))
     for other in (ASKED, plain, replace(paused, kind=WIDEN)):
         assert "停用" not in _about(other)
-        assert "停用" not in workspace_title(other)
+        assert "停用" not in workspace_title(other, offered=False)
 
 
 def test_the_whole_path_is_there_and_odd_characters_stand_out() -> None:
@@ -211,12 +228,13 @@ def test_each_kind_says_what_it_does() -> None:
 
 
 def test_titles_and_who_sent_it() -> None:
-    assert "放寬" in workspace_title(replace(ASKED, kind=WIDEN, seen=Seen(OFFLINE, "c", 0)))
-    assert "放寬" not in workspace_title(ASKED)
-    assert "不能開放" in workspace_title(replace(ASKED, state=STATE_NOT_OPENABLE))
+    wider = replace(ASKED, kind=WIDEN, seen=Seen(OFFLINE, "c", 0))
+    assert "放寬" in workspace_title(wider, offered=False)
+    assert "放寬" not in workspace_title(ASKED, offered=False)
+    assert "不能開放" in workspace_title(replace(ASKED, state=STATE_NOT_OPENABLE), offered=False)
     # 原本就開著的：不能照做，不是不能開放
     stays = replace(ASKED, state=STATE_NOT_OPENABLE, seen=Seen(PLAIN_ONE, None, 0))
-    assert "不能照做" in workspace_title(stays)
+    assert "不能照做" in workspace_title(stays, offered=False)
     assert "原本的開放不變" in _text(workspace_reason(stays))
     assert "原本的開放" not in _text(workspace_reason(replace(stays, seen=ASKED.seen)))
     assert "請按拒絕" in workspace_intro(ASKED, "")
@@ -281,7 +299,7 @@ def _bold(request: WorkspaceRequest) -> str:
 
 
 def test_the_window_says_a_folder_will_be_made() -> None:
-    assert "建一個新資料夾" in workspace_title(MAKING)
+    assert "建一個新資料夾" in workspace_title(MAKING, offered=False)
     assert "還沒有這個資料夾" in _bold(MAKING)
     assert "建一個空的（只建這一層）" in _bold(MAKING)
     assert "已經有這個資料夾" not in _about(MAKING)
@@ -293,7 +311,7 @@ def test_the_window_says_a_folder_will_be_made() -> None:
 
 
 def test_the_window_says_when_it_is_already_there() -> None:
-    assert "建" not in workspace_title(THERE)
+    assert "建" not in workspace_title(THERE, offered=False)
     assert "已經有這個資料夾，不會新建" in _bold(THERE)
     assert "裡面原本的東西會一起開放" in _bold(THERE)
     assert "還沒有這個資料夾" not in _about(THERE)
@@ -301,7 +319,8 @@ def test_the_window_says_when_it_is_already_there() -> None:
 
 
 def test_a_folder_nobody_asked_to_make_says_neither() -> None:
-    for text in (_about(ASKED), _text(workspace_rules(ASKED)), workspace_title(ASKED)):
+    title = workspace_title(ASKED, offered=False)
+    for text in (_about(ASKED), _text(workspace_rules(ASKED)), title):
         assert "這個資料夾，不會新建" not in text
         assert "還沒有這個資料夾" not in text
         assert "先建資料夾" not in text
@@ -325,7 +344,7 @@ def test_why_a_new_folder_cannot_go_there(code: str, said: str) -> None:
     refused = replace(MAKING, state=STATE_NOT_OPENABLE, reason=code)
     assert said in _text(workspace_reason(refused))
     assert said not in _text(workspace_reason(replace(refused, create=False)))
-    assert "不能開放" in workspace_title(refused)
+    assert "不能開放" in workspace_title(refused, offered=False)
     # 其他原因照舊
     other = replace(refused, reason="exec_location")
     assert refusal_text("exec_location") in _text(workspace_reason(other))
@@ -404,3 +423,164 @@ def test_anything_found_asks_again(kind: str) -> None:
     assert not has_something(_CLEAN)
     found = (AutoRunItem("a.lnk", "x"),) if kind == "auto_run" else ("a",)
     assert has_something(replace(_CLEAN, **{kind: found}))
+
+
+# --- 順便開始租約（ADR-0398）---
+
+WITH_LEASE = replace(ASKED, with_lease=True)
+NOTE = "這次不能一起開租約：某個原因。按同意只會開放資料夾。"
+
+
+def _offer(
+    request: WorkspaceRequest = WITH_LEASE,
+    folders: list[tuple[str, bool, bool]] | None = None,
+    variables: list[str] | None = None,
+    *,
+    following: bool = True,
+) -> list[Piece]:
+    names = [] if variables is None else variables
+    return lease_offer_pieces(request, folders or [], names, following=following)
+
+
+def _parts(request: WorkspaceRequest, offered: tuple[Piece, ...] | None, note: str = "") -> list:
+    return workspace_parts(
+        request, None, unknown=False, following=True, offered=offered, lease_note=note
+    )
+
+
+def test_the_offer_is_a_box_of_its_own() -> None:
+    """有租約那一格就一定畫得出來、一字不改；沒有的時候和沒有要求一模一樣。"""
+    words = tuple(_offer())
+    parts = _parts(WITH_LEASE, words)
+    assert [heading for heading, _found, _lines in parts] == [
+        "",
+        "開放之前要知道的事：",
+        "7 天的租約：",
+    ]
+    assert parts[2][1] == list(words)
+    assert _parts(WITH_LEASE, None) == _parts(ASKED, None)
+    assert len(_parts(ASKED, None)) == 2
+    refused = replace(WITH_LEASE, state=STATE_NOT_OPENABLE, reason="not_found")
+    assert len(_parts(refused, None)) == 1
+
+
+def test_the_offer_keeps_every_fact_of_the_tray_confirm() -> None:
+    """人在這裡按同意，看到的不能比系統匣那個確認框少。"""
+    text = _text(_offer(variables=["OPENAI_API_KEY"]))
+    assert LEASE_LIMITS in text
+    for fact in ("7 天", "這 7 天裡新開放的也算", "像金鑰或密碼（只看名稱，沒有讀內容）"):
+        assert fact in text
+        assert fact in lease_confirm_text([], ["OPENAI_API_KEY"], replacing=False)
+    assert "隨時可以" in text and "收回" in text
+    assert "・OPENAI_API_KEY\n" in text
+    assert "先按「拒絕」" in text
+
+
+def test_the_offer_lists_everything_in_full() -> None:
+    """這裡捲得動：不像確認框只列 5 個、路徑截短。"""
+    long = "D:\\" + "\\".join(["很長的資料夾名稱"] * 30)
+    folders = [(f"D:\\Run{n}", True, True) for n in range(6)] + [(long, False, False)]
+    names = [f"KEY_{n}" for n in range(12)]
+    text = _text(_offer(folders=folders, variables=names))
+    for path, _usable, _network in folders:
+        assert f"・{path}" in text
+    assert f"・{long}{LEASE_FOLDER_OFFLINE}{LEASE_FOLDER_PAUSED}" in text
+    for name in names:
+        assert f"・{name}\n" in text
+    assert "另外還有" not in text
+
+
+@pytest.mark.parametrize("listed", [PATH, PATH.lower()])
+def test_the_folder_being_opened_is_listed_once(listed: str) -> None:
+    """重新開放停用的：名單上也有它，寫的是這次之後的樣子。"""
+    folders = [(listed, False, False), ("D:\\Other", True, True)]
+    text = _text(_offer(folders=folders))
+    assert text.lower().count(PATH.lower()) == 1
+    assert f"・{PATH}（這次要開放的）\n・D:\\Other\n" in text
+    offline = _text(_offer(replace(WITH_LEASE, network=False)))
+    assert f"・{PATH}（這次要開放的）{LEASE_FOLDER_OFFLINE}\n" in offline
+
+
+def test_odd_characters_in_the_offer_stand_out() -> None:
+    odd = replace(WITH_LEASE, folder="D:\\A\u0406")
+    for found in (_offer(odd), _offer(folders=[("D:\\B\u0406", True, True)])):
+        assert any(piece.tag == ODD and "\u0406" in piece.shown for piece in found)
+    named = _text(_offer(variables=["KEY\u202e"]))
+    assert "\u202e" not in named
+
+
+def test_names_that_cannot_be_read_are_said() -> None:
+    found = lease_offer_pieces(WITH_LEASE, [], None, following=True)
+    assert "讀不到環境變數的名稱" in _text(found)
+    assert "像金鑰或密碼（" not in _text(_offer(variables=["Path"]))
+
+
+def test_the_offer_says_whether_commands_are_asked() -> None:
+    for following, said, other in (
+        (True, "Touka 放行的指令不會再問你。", "每個指令都會跳視窗問你。"),
+        (False, "每個指令都會跳視窗問你。", "Touka 放行的指令不會再問你。"),
+    ):
+        found = _offer(following=following)
+        assert next(piece for piece in found if said in piece.shown).tag == LABEL
+        assert other not in _text(found)
+
+
+def test_an_offer_and_no_lease_are_never_said_together() -> None:
+    """寫了「會開始租約」就不能又寫「沒有租約、還不能跑程式」。"""
+    offered = _text(about_workspace(WITH_LEASE, None, following=True, offered=True))
+    assert "見下面「7 天的租約」" in offered
+    assert "租約：沒有" not in offered
+    assert "還不能跑程式" not in offered
+    assert "見下面「7 天的租約」" not in _about(WITH_LEASE)
+
+
+def test_a_lease_that_cannot_be_offered_says_why() -> None:
+    found = about_workspace(WITH_LEASE, None, following=True, lease_note=NOTE)
+    assert next(piece for piece in found if NOTE in piece.shown).tag == LABEL
+    assert "還不能跑程式" in _text(found)
+    assert _parts(WITH_LEASE, None, NOTE)[0][1] == found
+
+
+def test_only_an_offer_puts_the_lease_in_the_title_and_the_second_press() -> None:
+    turning = replace(WITH_LEASE, seen=Seen(PLAIN_ONE, None, 0))
+    assert workspace_title(WITH_LEASE, offered=True) == "開放資料夾並開始 7 天租約"
+    assert workspace_title(turning, offered=True) == "把資料夾改成可以跑程式，並開始 7 天租約"
+    refused = replace(WITH_LEASE, state=STATE_NOT_OPENABLE)
+    for title in (
+        workspace_title(WITH_LEASE, offered=False),
+        workspace_title(refused, offered=True),
+        scan_title(offered=False),
+        confirm_label(offered=False),
+        look_again_text(299, offered=False),
+        LOOK_AGAIN_NOTICE,
+    ):
+        assert "租約" not in title
+    for title in (
+        scan_title(offered=True),
+        confirm_label(offered=True),
+        look_again_text(299, offered=True),
+        LOOK_AGAIN_NOTICE_WITH_LEASE,
+    ):
+        assert "開始 7 天" in title
+    assert "4:59" in look_again_text(299, offered=True)
+    assert "不會一起開始租約" in LEASE_LAPSED
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_what_did_not_open_did_not_start_a_lease_either(asked: bool) -> None:
+    request = replace(ASKED, with_lease=asked)
+    gone = replace(request, create=True, there=True)
+    for text in (
+        workspace_refused_text(request, "cancelled"),
+        workspace_refused_text(gone, "unreadable"),
+        too_late_text(request),
+    ):
+        assert ("這次也沒有開始租約。" in text) == asked
+
+
+def test_the_lease_comes_before_why_python_is_missing() -> None:
+    """通知太長時截的是後面。"""
+    text = workspace_done_text(OFFLINE, "Python 沒有放成。", "7 天的租約也開始了。")
+    assert text.endswith("不能上網。7 天的租約也開始了。Python 沒有放成。")
+    assert workspace_done_text(OFFLINE, "") == "已開放「ComfyUI」：可以改、可以跑程式、不能上網。"
+    assert len(LOOK_AGAIN_NOTICE_WITH_LEASE) <= TRAY_NOTICE_LIMIT

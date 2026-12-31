@@ -56,13 +56,18 @@ from src.models.local_bridge import (
     LocalWorkspaceRequest,
     LocalWorkspaceSeen,
     RevokeChange,
+    WorkspaceLease,
     helper_creates_folders,
     helper_reads_account,
     helper_reports_runs,
     helper_runs_commands,
     helper_sets_workspaces,
 )
-from src.models.local_folder_souls import MAX_SOUL_CHARS, MAX_SOULS_PER_FOLDER
+from src.models.local_folder_souls import (
+    MAX_SOUL_CHARS,
+    MAX_SOULS_PER_FOLDER,
+    LocalWorkspaceProgress,
+)
 from src.services.local_bridge import (
     CODE_ALREADY_OPEN,
     DECISION_WAIT_SECONDS,
@@ -93,7 +98,13 @@ from src.utils.local_bridge_signing import (
 from src.utils.local_command import MAX_LOCAL_COMMAND_CHARS
 from touka_local import __version__ as helper_version
 from touka_local.lease import LeaseTold
-from touka_local.protocol import DECIDED_BY_RUN, parse_poll_response
+from touka_local.protocol import (
+    DECIDED_BY_RUN,
+    OFFER_OUTCOMES,
+    OPTIONAL_WORKSPACE_FIELDS,
+    OPTIONAL_WORKSPACE_REPORT_FIELDS,
+    parse_poll_response,
+)
 from touka_local.run_report import run_news
 
 from tests.unit.test_local_run_channel_security import ARGS as RUN_ARGS
@@ -287,13 +298,23 @@ def test_workspace_settings_match() -> None:
     fields = LocalWorkspaceRequest.model_fields.items()
     always = {name for name, field in fields if field.is_required()}
     assert helper["WORKSPACE_FIELDS"] == always | {"souls"}
-    assert helper["OPTIONAL_WORKSPACE_FIELDS"] == {name for name, _ in fields} - always
+    assert OPTIONAL_WORKSPACE_FIELDS == {name for name, _ in fields} - always
     assert helper["MAX_WORKSPACE_SOULS"] == MAX_SOULS_PER_FOLDER
     assert helper["MAX_WORKSPACE_SOUL_CHARS"] == MAX_SOUL_CHARS
-    assert helper["WORKSPACE_REPORT_FIELDS"] == frozenset(LocalWorkspaceSeen.model_fields)
+    seen = LocalWorkspaceSeen.model_fields.items()
+    said_always = {name for name, field in seen if field.is_required()}
+    assert helper["WORKSPACE_REPORT_FIELDS"] == said_always
+    # 說的是租約怎樣了：四種說法兩邊一樣，畫面另外只多「等著」「不確定」（ADR-0398）
+    assert OPTIONAL_WORKSPACE_REPORT_FIELDS == {name for name, _ in seen} - said_always
+    assert set(OFFER_OUTCOMES) == set(get_args(WorkspaceLease))
+    shown = get_args(LocalWorkspaceProgress.model_fields["lease"].annotation)
+    told = {value for one in shown for value in get_args(one)}
+    assert told == {*OFFER_OUTCOMES, "waiting", "unsure"}
     rules = _constants("workspace.py")
     assert rules["WORKSPACE_DECISION_SECONDS"] == WORKSPACE_DECISION_SECONDS
     assert WORKSPACE_WAIT_SECONDS > WORKSPACE_DECISION_SECONDS
+    # 視窗開著多久，寫著的租約就等多久
+    assert _constants("lease.py")["OFFER_READ_SECONDS"] == WORKSPACE_DECISION_SECONDS
     assert {rules["ACCEPTED"], rules["NO_CHANGE"]} == WORKSPACE_OK_CODES
     # 小幫手比名單時說的每一種「不行」，Touka 都知道是沒有做
     said = re.findall(r'Refused\("(\w+)"\)', (HELPER / "workspace.py").read_text(encoding="utf-8"))

@@ -108,6 +108,13 @@ NETWORK_REPORT_FIELDS: Final = frozenset(
     {"protocol", "instance", "revision", "folders", "workspace"}
 )
 WORKSPACE_REPORT_FIELDS: Final = frozenset({"job", "working"})
+# 要求順便開租約、而且資料夾有結果了才有（ADR-0398）；上一版的 Touka 不收
+OPTIONAL_WORKSPACE_REPORT_FIELDS: Final = frozenset({"lease"})
+OFFER_STARTED: Final = "started"
+OFFER_PAUSED: Final = "paused"
+OFFER_ALREADY: Final = "already"
+OFFER_NOT_STARTED: Final = "not_started"
+OFFER_OUTCOMES: Final = (OFFER_STARTED, OFFER_PAUSED, OFFER_ALREADY, OFFER_NOT_STARTED)
 NETWORK_ENTRY_FIELDS: Final = frozenset({"path", "network"})
 # 設定頁縮小名單（ADR-0330 2b）：拿掉、改成只能讀或關掉上網，規則在 revoke.py
 REVOKE_FIELDS: Final = frozenset({"name", "path", "change"})
@@ -115,8 +122,11 @@ REVOKE_FIELDS: Final = frozenset({"name", "path", "change"})
 WORKSPACE_FIELDS: Final = frozenset(
     {"path", "writable", "executable", "network", "python", "souls"}
 )
-# 有才送，而且只能是 true：請小幫手先建這個資料夾（ADR-0398）。其他多出來的照樣拒絕
-OPTIONAL_WORKSPACE_FIELDS: Final = frozenset({"create"})
+# 名稱只寫這一次：誰碰得到開租約的東西，測試有一份名單
+WORKSPACE_START_LEASE: Final = "start_lease"
+# 有才送，而且只能是 true：請小幫手先建這個資料夾、順便開始租約（ADR-0398）。
+# 其他多出來的照樣拒絕
+OPTIONAL_WORKSPACE_FIELDS: Final = frozenset({"create", WORKSPACE_START_LEASE})
 MAX_WORKSPACE_SOULS: Final = 500
 MAX_WORKSPACE_SOUL_CHARS: Final = 200
 MAX_REPORTED_FOLDERS: Final = 64

@@ -139,7 +139,7 @@ export function LocalHelperTab() {
                         {/* 沒連上時也留著：程式可能還在跑，它們會說看不到。換了配對碼就重新讀 */}
                         {status.paired && (!status.online || status.runs_programs) && (
                             <Fragment key={code}>
-                                <LocalLeasePanel programFolder={programFolder} />
+                                <LocalLeasePanel programFolder={programFolder} told={work.progress?.lease} />
                                 <LocalRunsPanel />
                             </Fragment>
                         )}
