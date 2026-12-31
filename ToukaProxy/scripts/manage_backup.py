@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from dotenv import dotenv_values
 from memory_server.factual import FactualStore
 from memory_server.utils.no_follow import (
     LinkRefusedError,
@@ -74,12 +75,7 @@ WINDOW_SETTINGS = "config/sliding_window.json"
 # 打開排程頁時 Proxy 才放回心跳服務（restored_schedules.place）。
 HEARTBEAT_SCHEDULES = "config/heartbeat/schedules.json"
 WAITING_SCHEDULES = "config/restored_schedules.json"
-# 引號裡的整段；沒有引號的去掉後面的註解（compose 也是這樣讀）
-HEARTBEAT_DIR = re.compile(
-    r"""^[ \t]*(?:export[ \t]+)?HEARTBEAT_CONFIG_DIR[ \t]*="""
-    r"""(?:[ \t]*"([^"\n]*)"|[ \t]*'([^'\n]*)'|(.*?))(?:[ \t]+\#.*)?[ \t\r]*$""",
-    re.MULTILINE,
-)
+HEARTBEAT_DIR_KEY = "HEARTBEAT_CONFIG_DIR"
 NO_SCHEDULES = "WARNING: heartbeat schedules are not in this backup"
 NOT_RESTORED = "WARNING: heartbeat schedules not restored; an earlier restore's may still wait"
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
@@ -829,10 +825,10 @@ class PathResolver:
         return Path(self.project_root) / "ToukaHeartbeat" / "config.json"
 
     def _heartbeat_dir_in_env(self) -> str:
-        """``.env`` 指定的心跳設定資料夾（寫兩次算後面的）；沒寫、讀不到回空字串."""
+        """``.env`` 指定的心跳設定資料夾；沒寫、讀不到回空字串."""
         content = _steady(Path.read_bytes, Path(self.get_env_path())) or b""
-        written = HEARTBEAT_DIR.findall(content.decode("utf-8", errors="replace"))
-        return "".join(written[-1]).strip() if written else ""
+        text = io.StringIO(content.decode("utf-8-sig", errors="replace"))
+        return dotenv_values(stream=text, interpolate=False).get(HEARTBEAT_DIR_KEY) or ""
 
     def get_heartbeat_config_in_use(self) -> Path | None:
         """心跳現在用的設定檔；找不到回 None.
@@ -910,10 +906,11 @@ class BackupEngine:
                 if file.name.endswith(".json") and not file.name.endswith(".example"):
                     items.append((file, f"config/proxy/{file.name}"))
 
-        # 3. Heartbeat Config：現在用的就是它才收（排程另外收，見 _write_schedules）。過時的收了，
-        # 換一台還原時 touka-init 會把它當成現用的
+        # 3. Heartbeat Config：現在用的就是它、也讀得懂才收（排程另外收，見 _write_schedules）。
+        # 過時的收了，換一台還原時 touka-init 會把它當成現用的
         hb_config = self.resolver.get_heartbeat_config_path()
-        if self.resolver.get_heartbeat_config_in_use() == hb_config:
+        in_use = self.resolver.get_heartbeat_config_in_use() == hb_config
+        if in_use and _schedules_in(hb_config) is not None:
             items.append((hb_config, "config/heartbeat/config.json"))
 
         # 4. Root-level DBs（ADR-0104）：ui_sessions.db / feedback.db 等坐落於 data 根目錄，
@@ -1620,8 +1617,9 @@ class RestoreEngine:
                     # 心跳用的是別處的檔就不寫：沒有人讀，下一次備份卻會以為它才是現用的。
                     # 用的就是它也不蓋掉，排程另外放回去；更早的備份只有這一份，才照舊寫回去
                     place = self.resolver.get_heartbeat_config_path()
-                    alone = place if HEARTBEAT_SCHEDULES not in zipf.namelist() else None
-                    if self.resolver.get_heartbeat_config_in_use() in (None, alone):
+                    in_use = self.resolver.get_heartbeat_config_in_use()
+                    older = HEARTBEAT_SCHEDULES not in zipf.namelist()
+                    if in_use is None or (older and in_use == place):
                         _unpack_to(zipf, member, place)
                 elif member.startswith("data/"):
                     target = Path(target_data_path).absolute()

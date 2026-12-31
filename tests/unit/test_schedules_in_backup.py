@@ -135,11 +135,12 @@ def test_the_file_heartbeat_changed_last_is_the_one_it_uses(
         "HEARTBEAT_CONFIG_DIR=./elsewhere",
         'HEARTBEAT_CONFIG_DIR="{}"',
         "HEARTBEAT_CONFIG_DIR='./elsewhere'  # GHCR",
+        'HEARTBEAT_CONFIG_DIR="./elsewhere"# GHCR',
         "HEARTBEAT_CONFIG_DIR=./elsewhere  # GHCR；勿混用",
         "export HEARTBEAT_CONFIG_DIR = ./elsewhere",
         "HEARTBEAT_CONFIG_DIR=./before\nHEARTBEAT_CONFIG_DIR=./elsewhere",
     ],
-    ids=["plain", "quoted", "single quotes", "a note after it", "export", "written twice"],
+    ids=["plain", "quoted", "single", "no space", "a note after it", "export", "written twice"],
 )
 def test_a_folder_named_in_the_settings_is_the_only_one_looked_at(
     site: Site, tmp_path: Path, written: str, capsys: pytest.CaptureFixture[str]
@@ -156,10 +157,14 @@ def test_a_folder_named_in_the_settings_is_the_only_one_looked_at(
     assert site.mod.NO_SCHEDULES in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    "written",
-    ["", "HEARTBEAT_CONFIG_DIR=", "HEARTBEAT_CONFIG_DIR=  # 留空", "#HEARTBEAT_CONFIG_DIR=./x"],
-)
+def test_a_mark_inside_the_name_is_part_of_it(site: Site) -> None:
+    site.env("HEARTBEAT_CONFIG_DIR=./home#1")
+    site.heartbeat("home#1/config.json", "this-one")
+
+    assert backed_up(site.back_up()) == ["this-one"]
+
+
+@pytest.mark.parametrize("written", ["", "HEARTBEAT_CONFIG_DIR=", "#HEARTBEAT_CONFIG_DIR=./x"])
 def test_a_folder_that_is_not_named_leaves_the_usual_places(site: Site, written: str) -> None:
     site.env(written)
     site.heartbeat(DOCKER, "usual")
@@ -226,6 +231,19 @@ def test_a_folder_where_the_old_file_used_to_be_is_not_the_one_in_use(site: Site
 
     assert backed_up(archive) == ["now"]
     assert OLD_MEMBER not in members(archive)
+
+
+def test_a_damaged_old_file_is_not_kept(site: Site, capsys: pytest.CaptureFixture[str]) -> None:
+    """不用 Docker 的：壞掉的收進去，還原時會把那時候好的換掉."""
+    site.heartbeat(DIRECT, "mail").write_text("{", encoding="utf-8")
+
+    archive = site.back_up()
+
+    assert OLD_MEMBER not in members(archive)
+    assert site.mod.NO_SCHEDULES in capsys.readouterr().err
+    now = site.heartbeat(DIRECT, "mail").read_bytes()
+    site.restore(archive)
+    assert (site.home / DIRECT).read_bytes() == now
 
 
 def test_the_service_understands_what_the_script_says(mod: ModuleType) -> None:
@@ -356,6 +374,20 @@ def test_settings_kept_in_the_data_folder_do_not_bring_old_ones_back(
 
     waiting = [row["id"] for row in json.loads(site.waiting.read_bytes())["schedules"]]
     assert waiting == ["mail", "waiting"]
+
+
+def test_a_backup_from_before_puts_the_old_file_back_whole(site: Site, tmp_path: Path) -> None:
+    """更早的備份只有這一份：現在用的就是它，照以前的蓋回去."""
+    then = site.heartbeat(DIRECT, "mail").read_bytes()
+    archive, before = site.back_up(), tmp_path / "before.zip"
+    with zipfile.ZipFile(archive) as new, zipfile.ZipFile(before, "w") as old:
+        for name in set(new.namelist()) - {MEMBER}:
+            old.writestr(name, new.read(name))
+    site.heartbeat(DIRECT, "made-since")
+
+    site.restore(before)
+
+    assert (site.home / DIRECT).read_bytes() == then
 
 
 def test_an_old_settings_file_nobody_reads_is_not_put_back(site: Site) -> None:

@@ -10,7 +10,7 @@ import asyncio
 import inspect
 import logging
 from typing import TYPE_CHECKING, Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from src.core.exceptions import ToukaException
@@ -224,6 +224,20 @@ def test_the_page_opens_when_only_bringing_back_fails(
         assert page.open() == {"alice-job": True}
     assert left() == ["back"]
     assert "HEARTBEAT_OUTCOME_UNKNOWN" in caplog.text
+
+
+@pytest.mark.parametrize("trouble", [ValueError("Connection closed"), TypeError("a mistake")])
+def test_trouble_that_is_not_about_the_schedule_does_not_lose_it(
+    page: Page, monkeypatch: pytest.MonkeyPatch, trouble: Exception
+) -> None:
+    """資料庫一時不行也會丟 ``ValueError``：不能當成格式不對，把好的整份丟掉."""
+    restored(row("one"), row("two"))
+    with monkeypatch.context() as patched:
+        patched.setattr(schedule_book, "put_back", AsyncMock(side_effect=trouble))
+        assert page.open() == {"alice-job": True}
+    assert left() == ["one", "two"]
+
+    assert page.open() == {"alice-job": True, "one": True, "two": True}
 
 
 @pytest.mark.parametrize("failure", [PermissionError("in use"), KeyError("never thought of")])

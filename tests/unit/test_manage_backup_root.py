@@ -6,7 +6,6 @@ scripts 目錄往上找，必須回傳含該 key 的 ROOT，而非第一個遇�
 from __future__ import annotations
 
 import importlib.util
-import os
 import zipfile
 from pathlib import Path
 
@@ -109,21 +108,20 @@ def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_dat
         f"SANCTUARY_DATA_PATH={zone_data_root.as_posix()}\n", encoding="utf-8"
     )
     old = tmp_path / "ToukaHeartbeat" / "config.json"
-    now = tmp_path / "ToukaHeartbeat" / "config" / "config.json"
-    now.parent.mkdir(parents=True)
-    old.write_text("backed up", encoding="utf-8")
-    now.write_text("schedules", encoding="utf-8")
-    os.utime(now, (0, 0))  # 最近改過的才是心跳現在用的
+    other = tmp_path / "ToukaHeartbeat" / "config" / "kept.json"
+    other.parent.mkdir(parents=True)
+    old.write_text('{"schedules": []}', encoding="utf-8")
+    other.write_text("not ours", encoding="utf-8")
 
     mod = _load_manage_backup()
     site = mod.PathResolver(tmp_path)
     archive = mod.BackupEngine(site).run_backup(tmp_path / "backups", "t")
-    old.write_text("changed since", encoding="utf-8")
+    old.unlink()  # 新裝好、心跳還沒有設定檔：這時才寫回去
     mod.RestoreEngine(site).run_restore(str(archive))
-    assert [one.read_text(encoding="utf-8") for one in (old, now)] == ["backed up", "schedules"]
-    assert {one for one in old.parent.rglob("*") if one.is_file()} == {old, now}
+    kept = [one.read_text(encoding="utf-8") for one in (old, other)]
+    assert kept == ['{"schedules": []}', "not ours"]
+    assert {one for one in old.parent.rglob("*") if one.is_file()} == {old, other}
     old.unlink()
-    now.unlink()
     old.mkdir()  # 以前的單檔掛載會建出來：還原不能停在一半
     mod.RestoreEngine(site).run_restore(str(archive))
 

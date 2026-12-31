@@ -6,6 +6,7 @@ so whatever happens in between, a schedule stops and asks instead of running for
 """
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Callable, Collection, Sequence
@@ -215,24 +216,31 @@ class HeartbeatScheduleBridge:
             restored_schedules.keep(rows)  # after each: one deleted since must not return
 
     async def _add_unconfirmed(self, row: dict[str, Any], revision: str) -> None:
-        """Save one under nobody's name; what cannot come back is left out and noted."""
+        """Save one under nobody's name; what cannot come back is left out and noted.
+
+        Only what is wrong with the schedule itself counts. Other trouble (a busy database, a
+        lost connection) is raised, so that it keeps waiting.
+        """
         why = None
         try:
             one = HeartbeatSchedule.model_validate(row)
-            if not (one.id and one.agent_id):
-                why = "it has no id or no soul"
-            elif restored_schedules.soul_is_gone(one.agent_id):
-                why = "its soul is gone"
-            else:
-                await schedule_book.put_back(one.id, None)
-                body = one.model_dump(exclude_unset=True, exclude=_NOT_THE_BROWSERS)
+            body = one.model_dump(exclude_unset=True, exclude=_NOT_THE_BROWSERS)
+            json.dumps(body, ensure_ascii=False, allow_nan=False).encode()  # can it be sent
+        except (RecursionError, ValueError):
+            logger.warning("A restored schedule was not brought back: it is not valid.")
+            return
+        if not (one.id and one.agent_id):
+            why = "it has no id or no soul"
+        elif restored_schedules.soul_is_gone(one.agent_id):
+            why = "its soul is gone"
+        else:
+            await schedule_book.put_back(one.id, None)
+            try:
                 await self._request("POST", revision=revision, body=body)
-        except (TypeError, ValueError):  # refused by the model, or it cannot even be sent
-            why = "it is not valid"
-        except ToukaException as exc:
-            if exc.code not in _NEVER_TAKEN:
-                raise
-            why = exc.code.name
+            except ToukaException as exc:
+                if exc.code not in _NEVER_TAKEN:
+                    raise
+                why = exc.code.name
         if why:
             logger.warning("A restored schedule was not brought back: %s.", why)
 
