@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受
 - 日期：2026-12-08
+- 被修訂：2027-01-01 [ADR-0401](0401-souls-own-notes-store.md)（改自己筆記的 `update` 也是 safe、同一條下限；忘掉是收起來，靈魂自己就放得回來，不必還原備份）
 - 決策者：維護者（總覽板第 188 項回「188 全部照建議」、第 189 項回「189 全部照建議…」，皆 2026-12-08；12/08 14:27 說自動備份已開）
 - 修訂：[ADR-0228](0228-native-tool-public-input-contracts.md)（`manage_dups` 全 action 保守列 dangerous；已回指）、[ADR-0263](0263-memory-lifecycle-and-safety-flags.md)（`manage_dups` 風險類維持 dangerous、Guard #32 釘死；已回指）、[ADR-0284](0284-memory-eval-measures-memory.md)（決策 2：評估在 Auto 下換不掉舊記憶；已回指）
 - 其他相關：[ADR-0246](0246-model-layer-stage-2b-2c.md)（Manual／Auto／YOLO 三模式的決策表）、[ADR-0109](0109-automatic-backup-schedule.md)（自動備份）

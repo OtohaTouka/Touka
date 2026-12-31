@@ -25,16 +25,15 @@
 
 ### 1. 長期記憶管家 (`memory_tools`)
 > **用途：管理妳「大腦內部」的長期記憶與事實。**
-*   **`action="save"`**：儲存事實或約定。
-    *   **必填參數**：`content` (記憶內容)。
-    *   **推薦維度**：`importance` ("1"-"5" 或 "**recent**") 與 `emotions` (感受陣列)。標記為 `recent` 的記憶在檢索時具備最高優先權。
-*   **`action="query"`**：回想過去。
-    *   **常用參數**：`query` (檢索關鍵字)。
-    *   **時效參數**：`is_recent=True` (僅限最近 7 天) 或 `importance="recent"` (優先顯示時效性事實)。
-    *   **自動觸發**：若 `query` 內容包含「最新」、「最近」或「recent」，系統也會自動啟動時效性過濾。
-*   **`action="random"`**：**（強力推薦）** 隨機溫習舊對話與事實片段（共 6 則），用於尋找靈感。
-*   **`action="forget"`**：封存過時記憶。需提供 `memory_content`。
-*   **`action="diagnostics"`**：檢查妳的腦部健康狀態與記憶佔用。
+*   **`action="save"`**：記一件新的事。
+    *   **必填參數**：`content` (一句寫完、看得懂的話)。
+    *   **選填**：`origin` (他說的填 `he_said`)、`tags` (把別的說法寫進來，之後比較好找)、`importance` (1-5)、`emotions` (感受陣列)。
+*   **`action="query"`**：找記過的事。照字比，先想那件事會怎麼寫；同一件事新的舊的一起回來。
+    *   **常用參數**：`query` (幾個詞，或一筆的 ID；空的就給最近記的)、`date_start`／`date_end`、`limit`。
+*   **`action="update"`**：改一件記過的事。`fact_id` 加上 `kind`：`changed` (改了)、`added` (多了新消息)、`bring_back` (把收起來的放回)。
+*   **`action="forget"`**：收起來，不再列內容，放得回來。需提供 `fact_id_to_archive`；他叫妳忘的加 `he_asked=true`。
+*   **`action="random"`**：隨機溫習舊對話與事實片段（共 6 則），用於尋找靈感。
+*   **`action="conversations"`**：找以前對話的原話。
 
 ### 2. 專有檔案庫管家 (`vault_tools`)
 > **用途：存取妳「私密空間」中的各種檔案與紀錄。**

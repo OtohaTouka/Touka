@@ -288,7 +288,7 @@
 | 可信活動事件表（只有中繼資料、trust 寫死 `'system'`、epoch 毫秒）的結構與讀寫 | 建表 `ToukaProxy/src/utils/async_db.py` `init_db_async`；讀寫 `ToukaProxy/src/utils/continuity_events_db.py`（`EventRow`、`insert_event`、`read_snapshot`、`count_agent_events`、`purge_agent_events`、`list_agent_events`） | 記錄器、continuity、重置、刪除前檢查、GDPR 匯出 |
 | 可信紀錄起點 | `system_settings` 的 `trusted_timeline_epoch`（`async_db.TRUSTED_TIMELINE_EPOCH_KEY`，第一次建表時寫）與 `trusted_timeline_epoch:<靈魂>`（`continuity_events_db.agent_epoch_key`，重置時寫） | continuity 的起點行 |
 | 事件種類、event_id 規則、模型寫的 id 怎麼顯示、誰的事件不記 | `ToukaProxy/src/services/continuity_events.py`（`EVENT_KINDS`、`REPEATABLE_KINDS`、`event_id`、`safe_ref`、`hashed_ref`、`events_scope`、`record_user_turn`、`record_*`；群聊與 SNS 說過話 `note_group_member_spoke`、`GROUP_SPOKEN_SOULS`、`GROUP_NO_SESSION_SUBJECT`，ADR-0323） | SoulLayer、心跳迴圈、`mission_tools`、記憶閘道、群聊分發器、SNS 入口、continuity |
-| 唯一的寫入入口（同步、不阻塞、照呼叫順序逐筆寫） | `continuity_events.ContinuityEventRecorder`（`main.py` 啟動時 `start_recording`、關機時 `stop_recording`）；Memory 端只認 `memory_server.protocols.IContinuityEventRecorder`，經 `memory_server/services/event_recorder.py` 登記 | 上面所有掛點；`MemoryManager.save_memory`／`resolve_duplicate`、`lifecycle.supersede_memory` |
+| 唯一的寫入入口（同步、不阻塞、照呼叫順序逐筆寫） | `continuity_events.ContinuityEventRecorder`（`main.py` 啟動時 `start_recording`、關機時 `stop_recording`）；Memory 端只認 `memory_server.protocols.IContinuityEventRecorder`，經 `memory_server/services/event_recorder.py` 登記 | 上面所有掛點；`MemoryManager.save_memory`、`lifecycle.update_note`／`forget_note` |
 
 ## 記憶系統第二批：段 T4 對話時間戳、摘要時間範圍、舊對話直接歸檔（2026-10-15，ADR-0264）
 
@@ -341,12 +341,13 @@
 
 | 責任 | 唯一來源 | 使用者 |
 |---|---|---|
-| 事實的生命週期狀態值 | `ToukaMemory/src/memory_server/factual.py` `FactStatus`（目前只有 `superseded`；存在 v2 的 `status` 欄，連結在 `superseded_by`） | `FactualStore.supersede_fact`／`superseded_history` |
-| 新記憶的寫入檢查（save 與 supersede 共用：消毒、安全標記、一字不差的、很像的）、一步取代、一字不差時補什麼（`confirmed`、`said_again`，ADR-0401）、查被取代前的版本 | `ToukaMemory/src/memory_server/services/lifecycle.py`（`check_new_memory`、`supersede_memory`、`describe_history`、`flagged_last`；常數 `DEFAULT_DUPLICATE_SIMILARITY_THRESHOLD`、`DUPLICATE_SIMILARITY_THRESHOLDS`（以嵌入模型家族為鍵，`duplicate_similarity_threshold()` 查表，ADR-0265）、`DUPLICATE_CANDIDATES_PER_FACT`、`MEMORY_HISTORY_MAX_DEPTH`） | `MemoryManager.save_memory`／`query_memory`／`find_duplicates`；`tools/diag.manage_duplicate_memories` ← `memory_tools(action="manage_dups", operation="supersede")` |
+| 事實的生命週期狀態值 | `ToukaMemory/src/memory_server/factual.py` `FactStatus`（`superseded`、`hidden_by_him`、`hidden_by_soul`；存在 v2 的 `status` 欄，連結在 `superseded_by`） | `FactualStore.add_part`／`mark_parts`／`superseded_history`、`services/notes.threads` |
+| 哪幾列算同一條、先後、哪些不出現（ADR-0401） | `ToukaMemory/src/memory_server/services/notes.py`（`threads`、`Note`） | `query`、`update`、`forget`；Proxy 的 `memory_teller._his_unlabelled` |
+| 新記憶的寫入檢查（save 與 update 共用：消毒、安全標記、一字不差的、很像的）、改與補充、收起來與放回、一字不差時補什麼（`confirmed`、`said_again`，ADR-0401） | `ToukaMemory/src/memory_server/services/lifecycle.py`（`check_new_memory`、`said_again`、`update_note`、`forget_note`；常數 `DEFAULT_DUPLICATE_SIMILARITY_THRESHOLD`、`DUPLICATE_SIMILARITY_THRESHOLDS`（以嵌入模型家族為鍵，`duplicate_similarity_threshold()` 查表，ADR-0265）、`DUPLICATE_CANDIDATES_PER_FACT`） | `MemoryManager.save_memory`／`find_duplicates`；`memory_tools` 的 `update`、`forget`、`manage_dups` |
 | 記憶的安全標記（偵測與名稱；只標記、不改內容） | `ToukaMemory/src/memory_server/utils/content_guard.py`（`memory_safety_flags`、`SAFETY_FLAG_PROMPT_INJECTION`、`SAFETY_FLAG_UNREADABLE`；存在 v2 的 `safety_flags` 欄，不是 NULL 就算有標記） | `lifecycle.check_new_memory`、`FactualStore._row_to_fact`／`query_facts(exclude_flagged)`／`count_flagged_facts`、`tools/recall.random_recall`、`tools/diag.memory_diagnostics` |
 | 切字：不常見的詞、每個詞、兩字一組與日期（ADR-0401；字表與規則從自動想起搬來） | `ToukaMemory/src/memory_server/utils/words.py`（`uncommon`、`every_word`、`grams`、`lone`、`join`、`NUMBERS`、`WORD`）；改了要重考 `tests/unit/test_recall_on_product.py` | `lifecycle.check_new_memory`、`ToukaProxy/src/utils/his_words.py`、`recall_select.py`、`recall_when.py` |
-| 一筆筆記是誰說的（`told_by`）、怎麼知道的（`origin`）、這位主人看不看得到（ADR-0401） | 值與顯示的字 `ToukaMemory/src/memory_server/models/teller.py`（`Teller.may_see`、`ORIGIN_LABELS`）；是哪一位、核對是不是他說的只在 `ToukaProxy/src/services/memory_teller.py` `before_save` 與 `utils/his_words.py`（`HIS_MESSAGES`、`YES`） | 記憶閘道 `tools/builtin/memory.py`、`lifecycle`、`FactualStore.supersede_fact`、`tools.export_facts` |
-| 封存時向量沒同步的標記與補上 | `ToukaMemory/src/memory_server/services/index_state.py`（`archive_in_index`、`reindex_facts`） | `MemoryManager.resolve_duplicate`、`lifecycle.supersede_memory`、`memory_tools(action="reindex")` |
+| 一筆筆記是誰說的（`told_by`）、怎麼知道的（`origin`）、這位主人看不看得到（ADR-0401） | 值與顯示的字 `ToukaMemory/src/memory_server/models/teller.py`（`Teller.may_see` 是唯一的一道門、`ORIGIN_LABELS`）；是哪一位、沒記的裡面哪幾段是他的（`_his_unlabelled`，照 `recall_talks.may_bring_up`）、核對是不是他說的只在 `ToukaProxy/src/services/memory_teller.py` 的 `before_save`、`who_asks` 與 `utils/his_words.py`（`HIS_MESSAGES`、`YES`） | 記憶閘道 `tools/builtin/memory.py`、`lifecycle`、`manager.query_memory`、`tools/recall.py`、`tools.export_facts` |
+| 封存時向量沒同步的標記與補上 | `ToukaMemory/src/memory_server/services/index_state.py`（`archive_in_index`、`reindex_facts`） | `lifecycle.update_note`、`lifecycle.forget_note`、`memory_tools(action="reindex")` |
 
 ## 記憶系統第二批：段 6 系統快照、刪除靈魂前檢查（2026-10-15，ADR-0262）
 
@@ -383,7 +384,7 @@
 |---|---|---|
 | 記憶庫結構版本、升級備份的位置與份數、結構狀態 | `ToukaMemory/src/memory_server/factual.py`（`FACTS_SCHEMA_STEPS` ↔ `PRAGMA user_version`；`FACTS_BACKUP_DIR_NAME`、`FACTS_BACKUP_KEEP`、`FACTS_BACKUP_SPACE_FACTOR`、`FACTS_SCHEMA_LOCK_TIMEOUT_S`、`FACTS_STATUS_RECHECK_TIMEOUT_S`；`FactsSchemaStatus`） | `FactualStore.shared()` ← `main._prepare_memory_store`（啟動時升級）；`services/reembed.open_factual_store_for_reembed`（不升級）；`routers/observability.memory_schema_notices`；重置保留清單 `agent_reset/primitives.RETAINED_STORES` |
 | 事實在語意索引裡的狀態值 | `ToukaMemory/src/memory_server/factual.py` `EmbeddingState`（`unverified`／`ready`／`failed`，存在 v1 的 `embedding_state` 欄） | `services/index_state`、`FactualStore.count_embedding_states`／`list_pending_index`／`set_embedding_state` |
-| 存記憶寫索引、語意結果回查事實庫、手動補索引 | `ToukaMemory/src/memory_server/services/index_state.py`（`index_new_fact`、`live_semantic_hits`、`reindex_facts`；一次上限 `MAX_REINDEX_FACTS`） | `MemoryManager.save_memory`／`query_memory`；`tools/diag.reindex_memories` ← `memory_tools(action="reindex")` |
+| 存記憶寫索引、封存時同步索引、手動補索引 | `ToukaMemory/src/memory_server/services/index_state.py`（`index_new_fact`、`archive_in_index`、`reindex_facts`；一次上限 `MAX_REINDEX_FACTS`） | `MemoryManager.save_memory`、`lifecycle.update_note`／`forget_note`；`tools/diag.reindex_memories` ← `memory_tools(action="reindex")` |
 | 記憶來源的形狀、指紋算法與顯示文字 | `ToukaMemory/src/memory_server/models/source_ref.py`（`SourceRef`、`SourceKind`、`SourceStatus`、`content_fingerprint`、`load_sources`、`describe_sources`、`SOURCE_*` 文字；存在 v1 的 `sources` 欄） | `FactualStore.save_fact`／`_row_to_fact`、`MemoryManager.query_memory`、`MemorySourceResolver` |
 | 記憶來源的記下與查回（只用可信執行資訊；先查對話樹、再查舊對話庫） | `ToukaProxy/src/services/memory_source_resolver.py` `MemorySourceResolver`（實作 `memory_server.protocols.ISourceResolver`；單例由 `src/tools/builtin/memory.py` 持有） | 記憶閘道 `memory_tools`：`save` 附 `source_context`；`query` 帶 `include_sources` 時附 `source_resolver` |
 | 觸發這輪的已保存 user 節點 | `PipelineContext.source_message_id`（只由 `routers/proxy._authorize_ui_persistence` 的 UI 持久模式與 `routers/heartbeat._execute_single_pulse` 寫入） | `MemorySourceResolver.capture` |
@@ -622,7 +623,7 @@ ToolExecutor 只對同一已解析 handler 使用例外，模型參數不參與�
 | 有合約的舊名工具（照後繼工具共同欄位） | `ToukaProxy/src/tools/contracts.py` 的 `LEGACY_TOOL_CONTRACTS` | executor入口（不產生schema、不算typed；ADR-0228 修訂） |
 | trusted runtime kwargs | `ToukaProxy/src/tools/execution_context.py` | 移除模型reserved值、Context注入 |
 | native角色grant | PermissionService.resolve_grants／RoleGrants.tools | ToolExecutor執行面，先於PaC/HITL |
-| action風險 | `auth_policies.json.example` 的tool_risk | Guard32＋Guard45；記憶的forget、manage_dups是safe、不得read_only（ADR-0350） |
+| action風險 | `auth_policies.json.example` 的tool_risk | Guard32＋Guard45；記憶的forget、manage_dups、update是safe、不得read_only（ADR-0350、ADR-0401）；使用者的設定檔沒列update時照他的save（`models/safety.with_builtin_tool_risk`） |
 | 有限consumer分類 | `scripts/native_tool_contract_baseline.json` | Guard45 AST-only，非schema第二份拷貝 |
 
 Guard45＋sandbox runtime/provider/backend測試分工及metadata更新界線見[ADR-0228](adr/0228-native-tool-public-input-contracts.md)。
