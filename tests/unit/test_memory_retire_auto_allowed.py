@@ -88,13 +88,17 @@ def _loaded(memory: Any, **others: Any) -> AuthPoliciesConfig:
         ({"query": "read_only", "save": "safe"}, "safe"),
         ({"save": "dangerous", "forget": "safe"}, "dangerous"),  # 他要存東西都問他：改也要問
         ({"save": "read_only"}, "safe"),  # 會讓記憶不算數的不能連 Manual 都免按
+        # 取代一筆記憶（supersede）本來就要先審的，改用 update 做同一件事也要
+        ({"save": "safe", "manage_dups": "dangerous"}, "dangerous"),
+        ({"save": "dangerous", "manage_dups": "safe"}, "dangerous"),
+        ({"save": "safe", "manage_dups": "read_only"}, "safe"),
         ({"save": "safe", "update": "dangerous"}, "dangerous"),  # 他自己寫了就照他的
         ({"save": "dangerous", "update": "safe"}, "safe"),
         ({"query": "read_only"}, "dangerous"),  # 沒有 save：看不出他要什麼，照沒列到的算
     ],
 )
 @pytest.mark.parametrize("complete", [False, True], ids=["older", "nothing else missing"])
-def test_an_older_settings_file_treats_update_like_save(
+def test_an_older_settings_file_treats_update_like_what_it_replaces(
     actions: dict[str, str], update: str, complete: bool
 ) -> None:
     others = {

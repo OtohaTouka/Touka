@@ -298,6 +298,7 @@ async def _execute(
         {
             "identity": AgentIdentity.for_role(agent_id="DebugAgent", role="Owner"),
             "session_id": "trusted-session",
+            "human_principal_id": "trusted-human",  # 他在場：forget 的 he_asked 才算數
             "auth_level": "SafeAuto",
             "model": "mock-producer",
         },

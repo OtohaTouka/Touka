@@ -575,6 +575,19 @@ async def test_looking_is_for_whoever_is_here(
     assert _sent(notes)["teller"] == Teller(HER, shared=True)
 
 
+@pytest.mark.parametrize("here", [HIM, None], ids=["he is here", "woke up alone"])
+async def test_he_asked_only_counts_when_he_is_here(
+    scope_db: Any, notes: AsyncMock, here: str | None
+) -> None:
+    """靈魂自己醒來時讀了網頁就收掉一筆，不能記成是他叫的（之後照這個決定還提不提）."""
+    alone = {"human_principal_id": here, "heartbeat_run": here is None}
+    await _ask({**ASKS[2], "he_asked": True}, **alone)
+    assert _sent(notes)["he_asked"] is (here is not None)
+    notes.reset_mock()
+    await _ask(ASKS[2], **alone)
+    assert "he_asked" not in _sent(notes)
+
+
 @pytest.mark.parametrize("call", [*ASKS, *CHANGES], ids=_name)
 async def test_waking_up_without_knowing_for_whom_closes_the_notes(
     scope_db: Any, notes: AsyncMock, call: dict[str, Any]

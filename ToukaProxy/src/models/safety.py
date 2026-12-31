@@ -666,17 +666,16 @@ class AuthPoliciesConfig(BasePolicyModel):
 def with_builtin_tool_risk(config: AuthPoliciesConfig) -> AuthPoliciesConfig:
     """把設定檔沒列到的內建分類補進去；設定檔有列時以設定檔為準。
 
-    改自己的筆記（update，ADR-0401）跟著 save，但最鬆到 safe（ADR-0350）；沒有 save 的不猜。
+    改自己的筆記（update，ADR-0401）照 save、manage_dups 較嚴的，最鬆到 safe；沒有 save 的不猜。
     """
     tools = config.tool_risk.tools
     missing = {name: entry for name, entry in BUILTIN_TOOL_RISK.items() if name not in tools}
     memory = tools.get("memory_tools")
     actions = memory.actions if isinstance(memory, ToolRiskEntry) else {}
     if "save" in actions and "update" not in actions:
-        update = max("safe", actions["save"], key=_RISK_ORDER.index)
-        missing["memory_tools"] = memory.model_copy(
-            update={"actions": {**actions, "update": update}}
-        )
+        like = ("safe", actions["save"], actions.get("manage_dups", "safe"))
+        filled = {**actions, "update": max(like, key=_RISK_ORDER.index)}
+        missing["memory_tools"] = memory.model_copy(update={"actions": filled})
     if not missing:
         return config
     risk = config.tool_risk.model_copy(update={"tools": {**tools, **missing}})

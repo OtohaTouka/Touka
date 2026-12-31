@@ -79,19 +79,11 @@ async def before_save(
 
 
 async def who_asks(
-    resolver: MemorySourceResolver,
-    identity: AgentIdentity,
-    ctx: Any,
-    *,
-    session_id: str | None,
-    request_id: str | None,
+    resolver: MemorySourceResolver, identity: AgentIdentity, ctx: Any, **run: str | None
 ) -> Teller | str:
     """不存新的字的時候（找、忘、放回）：替誰、看得到哪幾段；字串＝現在不能用，直接回給靈魂."""
-    ctx = ctx or {}
-    captured = await resolver.capture(
-        identity, ctx, session_id=session_id, request_id=request_id
-    )
-    return await _who_told(identity, ctx, captured)
+    captured = await resolver.capture(identity, ctx, **run)
+    return await _who_told(identity, ctx or {}, captured)
 
 
 async def _who_told(identity: AgentIdentity, ctx: Any, captured: Captured) -> Teller | str:

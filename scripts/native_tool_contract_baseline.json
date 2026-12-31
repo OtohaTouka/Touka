@@ -4179,6 +4179,10 @@
           ],
           [
             "fields",
+            "he_asked"
+          ],
+          [
+            "fields",
             "include_sources"
           ],
           [

@@ -85,6 +85,8 @@ async def _trusted(
     trusted: dict[str, Any] = {"teller": teller}
     if fields.get("include_sources"):
         trusted["source_resolver"] = _SOURCE_RESOLVER
+    if fields.get("he_asked"):  # 他不在場，就不是他這時候叫的
+        trusted["he_asked"] = bool((kwargs.get("_ctx") or {}).get("human_principal_id"))
     return trusted
 
 
