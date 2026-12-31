@@ -294,7 +294,7 @@ DUE_AT_MAX = 9_999_999_999_999  # /awaken 的 due_at 最晚到幾毫秒（2286 �
 PULSE_NUDGE_COUNT = "（第 {pulse}／{total} 個脈衝）"
 RERUN_SESSION = "rerun_session"  # ctx 的鍵：重新觸發的是哪段對話；只有 /retrigger 會寫
 PUT_BACK_NEXT = "put_back_next"  # ctx 的鍵：這個脈衝寫的還沒進對話，剩下的要等它接回（ADR-0393）
-SCHEDULE_RUN = "schedule_run"  # ctx 的鍵：這是哪個排程的哪一次；只有排程到點會寫（ADR-0398）
+SCHEDULE_RUN = "schedule_run"  # ctx 的鍵：這是哪個排程的哪一次；只有排程到點會寫（ADR-0400）
 _NOT_RUN = {"status": "skipped", "message": "This schedule does not run now.", "session_id": None}
 
 
@@ -325,7 +325,7 @@ class HeartbeatAwakenRequest(BaseModel):
     # 不回 422（兩邊版本不一致時排程不會失敗）。內部的重跑值從這裡進不來。
     trigger: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
     schedule_mode: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
-    schedule_id: str | None = None  # 排程到點才帶，三個一起（ADR-0398）；誰排的不收
+    schedule_id: str | None = None  # 排程到點才帶，三個一起（ADR-0400）；誰排的不收
     due_at: int | None = Field(default=None, ge=1, le=DUE_AT_MAX)  # 原定時間，毫秒
     when: str | None = None  # 時間設定（``HeartbeatSchedule.when()``）
 
@@ -390,7 +390,7 @@ class _Run:
     done: int = 0
     turns: int = 0
     error: object = None
-    booked: Booked | None = None  # 排程的哪一次，結束時記下來（ADR-0398）
+    booked: Booked | None = None  # 排程的哪一次，結束時記下來（ADR-0400）
 
 
 def _why_stop(
@@ -654,7 +654,7 @@ async def _project_for_pulse(
     """這段對話綁的專案：對話主人還能用這個靈魂，他（重新觸發時是按的那個人）又看得到才帶.
 
     專案的 AGENTS.md 只在對話主人就是專案主人、擁有這個靈魂，重新觸發也是他按的時候帶。有記是誰
-    排的，他也要看得到，檔案、git、指令也照他核對（ADR-0398）；更新前就有的，那些工具不核對。
+    排的，他也要看得到，檔案、git、指令也照他核對（ADR-0400）；更新前就有的，那些工具不核對。
     """
     users = get_auth_service().get_all_users()
     owner = next(
@@ -1107,7 +1107,7 @@ async def awaken_agent(
 
     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
-    排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0398）。
+    排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0400）。
     """
     client_host = request.client.host if request.client else "unknown"
     logger.info(
@@ -1242,7 +1242,7 @@ async def _home_for_waking(identity: AgentIdentity) -> str:
 async def _session_for_waking(
     req: HeartbeatAwakenRequest, identity: AgentIdentity, *, may_create: bool
 ) -> str:
-    """這次在哪段對話跑：家、心跳頻道或指定的；排程與延後的不把刪掉的對話建回來（ADR-0398）."""
+    """這次在哪段對話跑：家、心跳頻道或指定的；排程與延後的不把刪掉的對話建回來（ADR-0400）."""
     if _wants_home(req):
         return await _home_for_waking(identity)
     title = f"Pulse: {identity.agent_id}"

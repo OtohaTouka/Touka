@@ -8,7 +8,7 @@ import { loginInBrowser, openSideMenu, shot } from "./lib/ui";
 
 // 心跳排程的表單，接真的排程服務（ADR-0295 決定 20）：每週幾、編輯不動開關、單次的時間和清單上是同一個、
 // 時間過了的照實顯示、下一次新增從預設值開始、沒存成之後改好就能直接存、別處改過會先說；不認得的不跑，
-// 等人確認（ADR-0398）。
+// 等人確認（ADR-0400）。
 // 網頁和後端不同埠，後端沒開放 ETag 的話，清單就打不開。
 
 const HOUR_MS = 3_600_000;
@@ -38,7 +38,7 @@ const DEFAULTS = {
   session_id: "home", init_prompt: "妳最近過得好嗎？請檢查一下記憶與進度。", model_override: null,
 };
 
-/** 主程式自己記的：都是這個管理員存的（ADR-0398）。 */
+/** 主程式自己記的：都是這個管理員存的（ADR-0400）。 */
 const MINE = { made_by: "you", needs_confirm: false, stopped_reason: null };
 
 let token: string;

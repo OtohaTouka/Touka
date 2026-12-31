@@ -1,6 +1,6 @@
 """Human-owned schedule management through the fixed Heartbeat service origin.
 
-Who scheduled what is in our own book (``schedule_book``, ADR-0398), never in what the
+Who scheduled what is in our own book (``schedule_book``, ADR-0400), never in what the
 browser or Heartbeat says. Every change goes into the book first and to Heartbeat second,
 so whatever happens in between, a schedule stops and asks instead of running for someone else.
 """

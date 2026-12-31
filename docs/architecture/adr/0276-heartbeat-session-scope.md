@@ -7,7 +7,7 @@
 - 修訂：修訂 [ADR-0132](0132-session-owner-attribution.md) 的對話寫入授權與人類身分透傳、修訂 [ADR-0231](0231-session-persistence-outcomes-and-revisions.md) 的條件提交與 UI 串流准入、修訂 [ADR-0245](0245-model-layer-stage-2a.md) 的對話綁定與 SNS 目標邊界。人類歸屬欄、持久化結果型別及靈魂驅動權繼續沿用。
 - 修訂：2026-11-24 外部審查小修第 7 項：SNS 回合（ctx 沒有身分）ToolLayer 列工具改用沒有角色的身分 `AgentIdentity(agent_id=...)`，和執行時（System 角色 → `resolve_grants(None)` 寫死的空授權）同一套。原本列工具用靈魂加 Base 角色，Base 是管理員可以改的設定：出貨值下兩邊都是零工具，管理員放寬 Base 後 AI 會看得到工具、每次呼叫卻都被拒。`<harness_context>` 的角色寫 Base。身分照舊不寫回 ctx：寫回會讓外人觸發的回合拿到靈魂擁有者的權限。測試：`tests/unit/test_ext_review_fixes.py`。
 - 修訂：2026-11-24 外部審查小修第 11 項（維護者選甲）：SNS 觸發的單一靈魂回合不自動附任務看板，照無痕的做法：ToolLayer 不讀看板、不放 `<mission_awareness>`；`<continuity>` 不放看板摘要與最近完成的任務（`continuity_service` 原本身分為空時依註冊角色建的退路只有 SNS 走到，一起刪掉）。原本外人問得出大目標、每個任務的描述、依賴與產出。代價：擁有者自己從 SNS 問靈魂手上的任務，它也看不到（SNS 認不出是擁有者），要問請用網頁；家模式下靈魂在 SNS 回的話照常存進家。家對話裡聊過的任務照 ADR-0307（SNS 看得到家）仍在主線，那是另一題。SECURITY.md 一筆；測試：`tests/unit/test_sns_mission_privacy_security.py`。
-- [ADR-0398](0398-schedules-know-who.md) 修訂（2026-12-31）：排程指定的對話不在了就停下並說明，不用原編號重建。
+- [ADR-0400](0400-schedules-know-who.md) 修訂（2026-12-31）：排程指定的對話不在了就停下並說明，不用原編號重建。
 - 相關：ADR-0035／0092（回合後剪裁）、ADR-0230（排程交易與憑證）、ADR-0260（家對話外送欄位）。
 - 後續修訂：[ADR-0327](0327-sns-reach-only-the-bot-owners-souls.md)（2026-11-21）修訂 §4：「`@別名` 群聊仍交給 `ToukaGroup`」之後，群聊成員也照 §4 的同一條規則（`utils/sns_reach.sns_may_reach`）；Telegram `/switch` 已拿掉。2026-12-25 再修訂 §4：訊息裡叫到別人的靈魂時不再整則拒絕，由機器人自己的靈魂回答；會寫進同一段對話的一次只回一則；`assistant` 保存失敗不外送的規則早已由 [ADR-0322](0322-who-said-it-and-which-conversation.md) 改成先送再存，這次一併改正。
 

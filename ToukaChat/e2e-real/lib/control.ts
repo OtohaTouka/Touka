@@ -313,7 +313,7 @@ export interface ScheduleRun {
   person_id: string | null;
 }
 
-/** 這個排程每一次走到哪、為什麼、用誰的身分（ADR-0398）：還沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+/** 這個排程每一次走到哪、為什麼、用誰的身分（ADR-0400）：還沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
 export function scheduleRuns(scheduleId: string): ScheduleRun[] {
   const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
   try {

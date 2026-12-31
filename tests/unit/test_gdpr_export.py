@@ -676,7 +676,7 @@ async def test_export_includes_when_my_computer_settings_changed(
 async def test_export_includes_what_i_scheduled(
     zone_data_root, monkeypatch, empty_session_db, readable
 ):
-    """他排的排程和跑過哪幾次（ADR-0398）；要靈魂做的事在 Heartbeat，README 寫明不在這裡."""
+    """他排的排程和跑過哪幾次（ADR-0400）；要靈魂做的事在 Heartbeat，README 寫明不在這裡."""
     user = User(id="U12", email="u12@touka.io", hashed_password="h", owned_agents=[])
     monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
     mine = HeartbeatSchedule(id="mine", agent_id="Tidy", init_prompt="只在 Heartbeat")

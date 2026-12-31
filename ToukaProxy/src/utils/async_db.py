@@ -1964,7 +1964,7 @@ class SessionService:
                 if await _has_table(db, "environment_changes"):  # 只說給它聽的設定變動
                     await environment_changes_db.forget_strays(db)
                     await environment_changes_db.forget_soul(db, (target, alias), gone=True)
-                if await _has_table(db, "schedule_orders"):  # 同名的新靈魂不接手舊排程（ADR-0398）
+                if await _has_table(db, "schedule_orders"):  # 同名的新靈魂不接手舊排程（ADR-0400）
                     await schedules_db.stop_strays(db)
                     await schedules_db.forget_soul(db, (target, alias))
                 if await _has_table(db, "avatar_sources"):  # 靈魂刪掉了，形象來源不留
@@ -2545,7 +2545,7 @@ async def init_db_async() -> None:
         await away_permits_db.create_table(db)  # 離開許可（ADR-0374）
         await turn_records_db.create_table(db)  # 完整紀錄（ADR-0382）
         await environment_changes_db.create_table(db)  # 設定什麼時候變了（ADR-0397）
-        await schedules_db.create_table(db)  # 排程是誰排的、跑過哪幾次（ADR-0398）
+        await schedules_db.create_table(db)  # 排程是誰排的、跑過哪幾次（ADR-0400）
 
         await db.commit()
         await waiting_items_db.drop_expired(db)

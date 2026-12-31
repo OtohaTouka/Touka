@@ -4197,7 +4197,7 @@ export interface paths {
          *     conversation content is preserved), every soul avatar source the caller
          *     set (ADR-0351), and the record of when the caller's computer settings
          *     changed (ADR-0397; what a soul was already told stays in the conversation),
-         *     and when the caller's schedules ran (ADR-0398; the last hour and the schedules
+         *     and when the caller's schedules ran (ADR-0400; the last hour and the schedules
          *     themselves stay). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
@@ -4451,7 +4451,7 @@ export interface paths {
          *     conversation content is preserved), every soul avatar source the caller
          *     set (ADR-0351), and the record of when the caller's computer settings
          *     changed (ADR-0397; what a soul was already told stays in the conversation),
-         *     and when the caller's schedules ran (ADR-0398; the last hour and the schedules
+         *     and when the caller's schedules ran (ADR-0400; the last hour and the schedules
          *     themselves stay). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
@@ -4816,7 +4816,7 @@ export interface paths {
          *
          *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
          *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
-         *     排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0398）。
+         *     排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0400）。
          */
         post: operations["awaken_agent_v1_heartbeat_awaken_post"];
         delete?: never;
@@ -4949,7 +4949,7 @@ export interface paths {
          *
          *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
          *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
-         *     排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0398）。
+         *     排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0400）。
          */
         post: operations["awaken_agent_heartbeat_awaken_post"];
         delete?: never;

@@ -206,7 +206,7 @@ async def _fetch_setting_changes(user_id: str) -> list[dict[str, Any]] | None:
 
 
 async def _fetch_schedules(user_id: str) -> dict[str, list[dict[str, Any]]] | None:
-    """他排的排程和它們跑過哪幾次（ADR-0398）；讀不到（含還原還沒收尾）回 None."""
+    """他排的排程和它們跑過哪幾次（ADR-0400）；讀不到（含還原還沒收尾）回 None."""
     try:
         async with guarded_db() as db:
             return await schedules_db.of_person(db, user_id)
@@ -409,7 +409,7 @@ async def _collect(
     setting_changes = await _fetch_setting_changes(user.id)
     _add_json(text_entries, state, "setting_changes", setting_changes)
 
-    # 4e) 他排的排程（ADR-0398）
+    # 4e) 他排的排程（ADR-0400）
     schedules = await _fetch_schedules(user.id)
     _add_json(text_entries, state, "schedules", schedules)
 

@@ -3,7 +3,7 @@
 - 說明：對話主人看得到那個專案、也還能用這個靈魂才帶；重新觸發時專案看按的那個人；對話沒有主人、
   主人不在或停權、讀不到都不帶，心跳照跑。佔位的編號不是專案。
 - 規則：對話主人就是專案主人、而且擁有這個靈魂才帶；重新觸發要他本人按的；每個脈衝重讀。
-- 要核對的人不寫進 ctx（檔案工具照舊）；有記是誰排的排程才寫，那些工具也照他核對（ADR-0398）。
+- 要核對的人不寫進 ctx（檔案工具照舊）；有記是誰排的排程才寫，那些工具也照他核對（ADR-0400）。
 - 沒人在場那句換掉，指令照舊不算有人在場。
 全部離線：SQLite 與專案資料夾只在測試沙盒，模型是假的。
 """
@@ -261,7 +261,7 @@ async def test_a_schedule_looks_at_the_one_who_made_it_and_at_the_conversation_s
     monkeypatch: pytest.MonkeyPatch, folder: Path, made_by: str, asks_as: str | None,
     project_id: str, shown: bool, rules: bool,
 ) -> None:
-    """有記是誰排的（ADR-0398）：兩個人都看得到才帶，只會比原本嚴."""
+    """有記是誰排的（ADR-0400）：兩個人都看得到才帶，只會比原本嚴."""
     await _project("theirs", "other-human", str(folder))
     await seed(project_id=project_id)
     ctx = _ctx(session_project_requester=asks_as, **{RUNS_FOR_KEY: made_by})

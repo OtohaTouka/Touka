@@ -57,7 +57,7 @@ class Waiting:
     since: int  # 入口當時的代數：之後被重置或刪除就不跑（ADR-0287）
     start: Callable[[Claim], Awaitable[None]]
     dropped: Callable[[HeartbeatSkip | None], None]
-    key: str = ""  # 哪一個排程：編號；沒帶編號的（手動、舊 Heartbeat）用提示（ADR-0398）
+    key: str = ""  # 哪一個排程：編號；沒帶編號的（手動、舊 Heartbeat）用提示（ADR-0400）
 
 
 def _outdated(item: Waiting) -> bool:

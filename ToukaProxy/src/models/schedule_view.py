@@ -1,4 +1,4 @@
-"""排程頁看到的排程（ADR-0398）：Heartbeat 那一筆，加上主程式自己記的誰排的、為什麼不會跑."""
+"""排程頁看到的排程（ADR-0400）：Heartbeat 那一筆，加上主程式自己記的誰排的、為什麼不會跑."""
 
 from __future__ import annotations
 

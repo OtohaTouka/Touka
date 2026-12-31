@@ -6,7 +6,7 @@ import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { holdModelCall, modelHolding, releaseModel, resetRecorders, scheduleRuns, writeScheduleByHand } from "./lib/control";
 import { backToDesktop, clickChatInList, loginInBrowser, openChat, openSideMenu, sendMessage, shot } from "./lib/ui";
 
-// 排程記得是誰排的，也認得出是哪一次（ADR-0398）：排程頁存的到點真的會跑（排程服務真的送），同一次再送不會多
+// 排程記得是誰排的，也認得出是哪一次（ADR-0400）：排程頁存的到點真的會跑（排程服務真的送），同一次再送不會多
 // 一則；不認得的不跑，確認之後才跑；另一位主人改了就換成他；等的時候停用，輪到它就不跑；指定的對話刪掉就停。
 // 除了第一個，都是測試照排程服務的樣子送，不等到點。
 

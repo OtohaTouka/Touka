@@ -9871,7 +9871,7 @@
           "auth"
         ],
         "summary": "Clear My Data",
-        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), every soul avatar source the caller\nset (ADR-0351), and the record of when the caller's computer settings\nchanged (ADR-0397; what a soul was already told stays in the conversation),\nand when the caller's schedules ran (ADR-0398; the last hour and the schedules\nthemselves stay). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
+        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), every soul avatar source the caller\nset (ADR-0351), and the record of when the caller's computer settings\nchanged (ADR-0397; what a soul was already told stays in the conversation),\nand when the caller's schedules ran (ADR-0400; the last hour and the schedules\nthemselves stay). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
         "operationId": "clear_my_data_v1_auth_clear_my_data_post",
         "requestBody": {
           "content": {
@@ -10340,7 +10340,7 @@
           "auth"
         ],
         "summary": "Clear My Data",
-        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), every soul avatar source the caller\nset (ADR-0351), and the record of when the caller's computer settings\nchanged (ADR-0397; what a soul was already told stays in the conversation),\nand when the caller's schedules ran (ADR-0398; the last hour and the schedules\nthemselves stay). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
+        "description": "ADR-0107: clear the caller's OWN personal data.\n\nScope: profile (display_name/bio), avatar (file + url), the SETTINGS of\nprojects the caller owns (DB rows; physical ``root_path`` folders are KEPT,\nand owned projects' sessions are un-linked via ``project_id=NULL`` — their\nconversation content is preserved), every soul avatar source the caller\nset (ADR-0351), and the record of when the caller's computer settings\nchanged (ADR-0397; what a soul was already told stays in the conversation),\nand when the caller's schedules ran (ADR-0400; the last hour and the schedules\nthemselves stay). Account (email/password/role/owned_agents),\nagent conversations/memory, and audit trails are NOT touched.\n\nSafeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and\npassword re-entry (a stolen access token alone cannot trigger it — DA25 pattern).\nNo full-system backup (deliberately light per the data scope).",
         "operationId": "clear_my_data_auth_clear_my_data_post",
         "requestBody": {
           "content": {
@@ -11395,7 +11395,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。\n排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0398）。",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。\n排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0400）。",
         "operationId": "awaken_agent_v1_heartbeat_awaken_post",
         "requestBody": {
           "content": {
@@ -11752,7 +11752,7 @@
           "heartbeat"
         ],
         "summary": "Awaken Agent",
-        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。\n排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0398）。",
+        "description": "接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.\n\n對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由\n``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。\n排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0400）。",
         "operationId": "awaken_agent_heartbeat_awaken_post",
         "requestBody": {
           "content": {

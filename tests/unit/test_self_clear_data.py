@@ -157,7 +157,7 @@ def test_clear_my_data_happy_path(monkeypatch, tmp_path):
     assert body["status"] == "cleared"
     assert body["cleared"]["profile"] is True
     assert body["cleared"]["setting_changes"] is True
-    assert body["cleared"]["schedule_runs"] is True  # 排程本身留著（ADR-0398）
+    assert body["cleared"]["schedule_runs"] is True  # 排程本身留著（ADR-0400）
     assert body["retained"]["schedules"] is True
     assert clear_runs.await_args.args[1] == user.id
     assert left == {"environment_changes": ["somebody else"], "environment_seen": ["somebody else"]}

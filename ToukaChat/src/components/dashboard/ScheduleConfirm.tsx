@@ -6,7 +6,7 @@ import { heartbeatMode, wakesAtHome } from "@/lib/heartbeat_mode";
 import { useSessionList } from "@/lib/providers/SessionListProvider";
 import { scheduleWhen } from "@/lib/schedule_when";
 
-/** 不認得、或在別處改過的排程不會跑（ADR-0398）：先看每一個的內容，再一次都記到自己名下。 */
+/** 不認得、或在別處改過的排程不會跑（ADR-0400）：先看每一個的內容，再一次都記到自己名下。 */
 export function ScheduleConfirm({ schedules, disabled, onConfirm }: {
     schedules: Schedule[]; disabled: boolean; onConfirm: (ids: string[]) => void;
 }) {

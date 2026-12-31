@@ -380,7 +380,7 @@ def _name(call: ast.Call) -> str:
 
 
 def test_the_new_file_has_no_timer_and_no_polling() -> None:
-    for module in (after_turn_mod, schedule_book, schedules_db):  # 排程的執行紀錄也是（ADR-0398）
+    for module in (after_turn_mod, schedule_book, schedules_db):  # 排程的執行紀錄也是（ADR-0400）
         source = Path(str(module.__file__)).read_text(encoding="utf-8")
         assert not {_name(call) for call in _calls(module.__file__)} & _TIMERS
         assert not [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.While)]

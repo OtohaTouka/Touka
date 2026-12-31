@@ -297,7 +297,7 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
 }
 
 /**
- * 排程到點時排程服務送的那一份（ADR-0398）；`dueAt` 是原定時間（毫秒），同一次再送就給一樣的。
+ * 排程到點時排程服務送的那一份（ADR-0400）；`dueAt` 是原定時間（毫秒），同一次再送就給一樣的。
  * `noted` 是「記下了這一次」的標頭。
  */
 export async function fireSchedule(one: HeartbeatSchedule, dueAt: number): Promise<{ status: string; noted: string | null }> {

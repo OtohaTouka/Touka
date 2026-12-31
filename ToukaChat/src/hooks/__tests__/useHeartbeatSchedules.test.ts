@@ -47,7 +47,7 @@ describe('useHeartbeatSchedules Proxy contract', () => {
         expect(call[1]).toBe('/v1/heartbeat/schedules/owned%2F%2E%2E%2Fcustom');
         expect(new Headers(call[2]?.headers).get('If-Match')).toBe('"revision"');
     });
-    it('確認：一次送出這幾個的編號，帶版本號；成功就重讀清單、說得出來（ADR-0398）', async () => {
+    it('確認：一次送出這幾個的編號，帶版本號；成功就重讀清單、說得出來（ADR-0400）', async () => {
         const { result } = await loadedHook();
         mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ status: 'confirmed' })));
         await act(async () => { expect(await result.current.confirmSchedules(['a', 'b'])).toBe(true); });

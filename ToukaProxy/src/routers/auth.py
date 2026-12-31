@@ -438,7 +438,7 @@ async def clear_my_data(
     conversation content is preserved), every soul avatar source the caller
     set (ADR-0351), and the record of when the caller's computer settings
     changed (ADR-0397; what a soul was already told stays in the conversation),
-    and when the caller's schedules ran (ADR-0398; the last hour and the schedules
+    and when the caller's schedules ran (ADR-0400; the last hour and the schedules
     themselves stay). Account (email/password/role/owned_agents),
     agent conversations/memory, and audit trails are NOT touched.
 

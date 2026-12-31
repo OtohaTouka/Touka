@@ -488,7 +488,7 @@ describe('HeartbeatScheduler', () => {
         expect(screen.getAllByText('Monitoring...')).toHaveLength(2);
     });
 
-    it('卡片寫得出誰排的；要確認的、停了的說得出原因，不說它在等（ADR-0398）', () => {
+    it('卡片寫得出誰排的；要確認的、停了的說得出原因，不說它在等（ADR-0400）', () => {
         withSchedules({ made_by: 'you' }, { made_by: 'other' }, { made_by: 'unknown' }, { needs_confirm: true },
             { made_by: 'you', stopped_reason: 'conversation_gone' }, { made_by: 'unknown', stopped_reason: 'changed_outside' });
         const cards = screen.getAllByText('Agent: AgentAlpha').map(title => title.closest<HTMLElement>('.rounded-3xl')!);
