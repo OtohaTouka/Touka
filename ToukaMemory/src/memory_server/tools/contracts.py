@@ -18,6 +18,12 @@ from memory_server.utils.content_guard import MAX_CONTENT_LENGTH
 # 查對話一頁最多幾則（每則只取開頭一段，見 legacy_vault）
 CONVERSATION_PAGE_MAX = 20
 CONVERSATION_AROUND_MAX = 10
+# 怎麼知道的；系統另外會填 unsure（``models/teller.py``），靈魂不能填
+_Origin = Literal["he_said", "my_thought", "looked_up"]
+_ORIGIN_SAYS = (
+    "怎麼知道的：he_said 他自己說的（留著他的說法，系統會核對）；my_thought 你想的；"
+    "looked_up 網頁或檔案看到的"
+)
 
 
 def _calendar_date(value: str | None) -> str | None:
@@ -52,6 +58,7 @@ class MemorySaveInput(PublicToolInput):
     emotions: list[str] | None = Field(
         None, description="自由感情標籤，例如感謝、期待；不限制固定詞彙"
     )
+    origin: _Origin | None = Field(None, description=_ORIGIN_SAYS)
 
 
 class MemoryQueryInput(PublicToolInput):
@@ -119,8 +126,8 @@ class MemoryDuplicatesInput(PublicToolInput):
         None,
         min_length=1,
         description=(
-            "operation=supersede 必填：新的記憶內容；和 save 同樣清理、查重，"
-            f"一樣最多 {MAX_CONTENT_LENGTH:,} 字"
+            "operation=supersede 必填：新的記憶內容；和 save 一樣，很像的會列給你看，"
+            f"最多 {MAX_CONTENT_LENGTH:,} 字"
         ),
     )
     tags: list[str] | None = Field(
@@ -132,6 +139,7 @@ class MemoryDuplicatesInput(PublicToolInput):
     emotions: list[str] | None = Field(
         None, description="operation=supersede：新版本的感情標籤；沒給沿用舊的"
     )
+    origin: _Origin | None = Field(None, description=_ORIGIN_SAYS)
 
     @model_validator(mode="after")
     def require_operation_fields(self) -> MemoryDuplicatesInput:
@@ -140,10 +148,11 @@ class MemoryDuplicatesInput(PublicToolInput):
             raise PydanticCustomError("duplicate_target", "resolve and supersede require target_id")
         if self.operation == "supersede" and self.content is None:
             raise PydanticCustomError("supersede_content", "supersede requires content")
-        new_memory = (self.content, self.tags, self.importance, self.emotions)
+        new_memory = (self.content, self.tags, self.importance, self.emotions, self.origin)
         if self.operation != "supersede" and any(value is not None for value in new_memory):
             raise PydanticCustomError(
-                "supersede_fields", "content, tags, importance and emotions only apply to supersede"
+                "supersede_fields",
+                "content, tags, importance, emotions and origin only apply to supersede",
             )
         return self
 

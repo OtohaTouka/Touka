@@ -351,13 +351,12 @@ async def test_save_dedupe_ignores_archived_or_missing_semantic_hits(
 
     reply = await _memory("save", identity, content="a new preference")
 
-    assert "重複" not in reply
-    assert _fact_id(reply) not in {archived, "fact_missing"}
+    assert archived not in reply and "fact_missing" not in reply
     assert len(store.query_facts(identity)) == 1
 
 
 @pytest.mark.asyncio
-async def test_save_dedupe_still_blocks_a_live_semantic_hit(
+async def test_save_lists_a_live_semantic_hit_and_keeps_both(
     store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     identity = _identity()
@@ -367,11 +366,11 @@ async def test_save_dedupe_still_blocks_a_live_semantic_hit(
         {"fact_id": live, "content": "I prefer window seats", "_score": 0.97}
     ]
 
-    reply = await _memory("save", identity, content="I like window seats")
+    reply = await _memory("save", identity, content="I like the aisle")
 
-    assert "重複" in reply
-    assert f"(ID: {live})" in reply
-    assert len(store.query_facts(identity)) == 1
+    assert _fact_id(reply) != live
+    assert f"[ID: {live}]" in reply
+    assert len(store.query_facts(identity)) == 2
 
 
 @pytest.mark.asyncio
@@ -384,7 +383,7 @@ async def test_exact_duplicate_is_caught_by_sqlite_without_the_vector_store(
 
     again = await _memory("save", identity, content="  lunch is at one  ")
 
-    assert "重複" in again
+    assert "已經記過了" in again
     assert f"(ID: {first})" in again
     assert len(store.query_facts(identity, include_archived=True)) == 1
 
@@ -393,7 +392,7 @@ async def test_exact_duplicate_is_caught_by_sqlite_without_the_vector_store(
     someone_else = await _memory("save", other, content="lunch is at one")
 
     assert after_archive != first
-    assert "重複" not in someone_else
+    assert "記過" not in someone_else
 
 
 @pytest.mark.asyncio
@@ -619,11 +618,11 @@ async def test_save_is_not_written_when_the_fact_store_fails_during_the_check(
     def broken(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise _SyntheticStoreFailure
 
-    monkeypatch.setattr(store, "get_active_facts", broken)
-
-    reply = await proxy_memory_gateway.memory_tools(
-        action="save", identity=identity, content="a memory checked against a broken store"
-    )
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "query_facts", broken)
+        reply = await proxy_memory_gateway.memory_tools(
+            action="save", identity=identity, content="a memory checked against a broken store"
+        )
 
     assert json.loads(reply)["error_class"] == "internal_error"
     assert store.query_facts(identity) == []

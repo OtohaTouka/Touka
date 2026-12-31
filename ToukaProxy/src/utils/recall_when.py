@@ -13,8 +13,9 @@ from datetime import date, timedelta
 from typing import Final, NamedTuple
 
 from memory_server.utils.legacy_time import format_taipei, taipei_day_start
+from memory_server.utils.words import NUMBERS, lone
 
-from src.utils.recall_select import NUMBERS, OWN_LINE, lone, plan
+from src.utils.recall_select import OWN_LINE, plan
 
 _NIGHT: Final = 5  # 幾點以前還算前一天
 _DAY: Final = timedelta(days=1)

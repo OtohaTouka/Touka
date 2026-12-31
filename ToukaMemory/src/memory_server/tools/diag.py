@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
     from memory_server.models.source_ref import SourceRef
+    from memory_server.models.teller import Teller
     from memory_server.services.manager import MemoryManager
 
 logger = logging.getLogger(__name__)
@@ -162,12 +163,14 @@ async def manage_duplicate_memories(
     tags: list[str] | None = None,
     importance: str | None = None,
     emotions: list[str] | None = None,
+    origin: str | None = None,
     source_context: SourceRef | None = None,
+    teller: Teller | None = None,
     **kwargs: Any,
 ) -> str:
     """管理高度相似的冗餘記憶；supersede 用新內容一步取代 target_id 那筆（舊的保留並連到新的）。
 
-    ``source_context`` 是可信參數：只由 Proxy 記憶閘道依執行資訊組成，模型帶了會被拒絕。
+    ``source_context``、``teller`` 是可信參數：只由 Proxy 記憶閘道依執行資訊組成，模型帶了會被拒絕。
     """
     _ = kwargs
 
@@ -183,7 +186,9 @@ async def manage_duplicate_memories(
             tags=tags,
             importance=importance,
             emotions=emotions,
+            origin=origin,
             source_context=source_context,
+            teller=teller,
         )
 
     if action == "scan":

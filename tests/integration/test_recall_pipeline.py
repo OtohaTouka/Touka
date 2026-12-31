@@ -255,9 +255,10 @@ async def test_what_it_noted_goes_back_only_to_the_one_who_said_it(talks, web, s
     mine, theirs = "他打算十月去看鯨魚標本", "阿芸想把鯨魚標本偷偷賣掉"
     for sid, who, noted in (("new", HUMAN, mine), ("theirs", CO_OWNER, theirs)):
         await web.ask(sid, "幫我記一下", who=who)
-        came_from = await MemorySourceResolver().capture(
+        read = await MemorySourceResolver().capture(
             A, web.contexts[-1], session_id=sid, request_id=None
         )
+        came_from = read.source
         assert came_from is not None
         no_notes.save_fact(A, noted, source=came_from)
     his = await web.ask(await web.open("new-2"), "鯨魚標本")
@@ -281,9 +282,10 @@ async def test_words_another_owner_changed_are_not_his(talks, web, scope_db, no_
     stream_buffer_service._streams.clear()  # 他那一輪的串流緩衝過期以後，別人才能接著用
     web.said += 1
     await web.answer("new", key, who=CO_OWNER)
-    came_from = await MemorySourceResolver().capture(
+    read = await MemorySourceResolver().capture(
         A, web.contexts[-1], session_id="new", request_id=None
     )
+    came_from = read.source
     assert came_from is not None
     assert came_from.message_id == key
     no_notes.save_fact(A, "鯨魚標本後面藏著保險箱", source=came_from)

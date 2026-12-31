@@ -14,6 +14,7 @@ import {
   LONG_REPLY,
   LONG_REPLY_REQUEST,
   MESSAGE_REF_SLOT,
+  NOTE_ID_SLOT,
   MODEL_400_REQUEST,
   MODEL_BAD_JSON_REQUEST,
   MODEL_EMPTY_REPLY_REQUEST,
@@ -119,6 +120,7 @@ function assistantReply(call: ModelCall): AssistantMessage {
       const args = step.args
         .replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "")
         .replace(MESSAGE_REF_SLOT, call.lastText.match(/message_ref="?([0-9a-f]{16})/)?.[1] ?? "")
+        .replace(NOTE_ID_SLOT, call.lastText.match(/ID: (fact_\w+)/)?.[1] ?? "")
         .replace(SKILL_FOLDER_SLOT, () => skillFolderIn(call.lastText));
       return toolCallReply(step.tool, args, `call_${done + 1}`);
     }

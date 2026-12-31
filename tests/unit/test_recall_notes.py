@@ -10,6 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 from memory_server import factual
+from memory_server.models.teller import Teller
 from memory_server.services import manager
 from memory_server.utils import memory_worker
 from src.services import recall_index, recall_notes, recall_service
@@ -192,13 +193,38 @@ async def test_shared_soul_only_what_came_from_him(conversation_db, scope_db, ca
         assert NOTED in await say(DINNER, person=OTHER, owner=OTHER)
 
 
-async def test_every_source_has_to_be_his(conversation_db, scope_db):
+async def test_the_same_words_need_only_one_source_of_his(conversation_db, scope_db):
+    """同一版的每個來源都是一字不差的同一句：有一個是他的就夠；一個都不是他的照舊不放."""
     scope_db.users[1].owned_agents = [A.agent_id]
     await _his_talk(conversation_db)
     await _his_talk(conversation_db, "theirs", owner=OTHER)
-    remember(conversation_db, NOTED, source("his"), source("theirs"))
+    await _his_talk(conversation_db, "home", owner=None)
+    remember(conversation_db, NOTED, source("theirs"), source("home"), source("gone"))
     assert await say(DINNER) == ""
-    assert await say(DINNER, person=OTHER, owner=OTHER) == ""
+    remember(conversation_db, NOTED + "。", source("theirs"), source("his"))
+    block = await say(DINNER)
+    assert block.count("| 你記下的]") == 1
+    assert f"{NOTED}。" in block
+
+
+@pytest.mark.parametrize("later", ["not confirmed", "deleted"])
+async def test_saying_it_again_never_makes_the_soul_forget(
+    conversation_db, scope_db, monkeypatch, later
+):
+    """想得起來的一句，他在別段對話又說一次：那段放不得（範圍沒確認、後來刪掉），還是想得起來."""
+    monkeypatch.setattr(manager.MemoryManager, "get_vector_store", Mock(side_effect=OSError))
+    shared = later == "deleted"
+    scope_db.users[1].owned_agents = [A.agent_id] if shared else []
+    await _his_talk(conversation_db)
+    if not shared:
+        await _his_talk(conversation_db, "later", marker=0)
+    for talk in ("his", "later"):
+        await conversation_db.manager.save_memory(
+            A, NOTED, source_context=source(talk), teller=Teller(ME, shared=shared)
+        )
+        assert NOTED in await say(DINNER)
+    [kept] = conversation_db.manager.get_factual_store().query_facts(A)
+    assert [one["session_id"] for one in kept["sources"]] == ["his", "later"]
 
 
 @pytest.mark.parametrize("whose", ["theirs", None])

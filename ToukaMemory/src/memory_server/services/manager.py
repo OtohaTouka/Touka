@@ -19,6 +19,7 @@ from memory_server.config_utils import (
 )
 from memory_server.factual import ArchiveResult, FactualStore
 from memory_server.models.source_ref import describe_sources
+from memory_server.models.teller import ORIGIN_LABELS, Teller
 from memory_server.services.event_recorder import record_memory_event
 from memory_server.services.index_check import check_after_model_load
 from memory_server.services.index_state import (
@@ -31,15 +32,15 @@ from memory_server.services.lifecycle import (
     DUPLICATE_CANDIDATES_PER_FACT,
     MAX_DUPLICATE_SCAN_FACTS,
     SAFETY_FLAG_NOTE,
-    SAVED_FLAGGED_NOTE,
     SCAN_RANGE_NOTE,
     SEMANTIC_DOWN_NOTE,
     check_new_memory,
+    confirmed,
     describe_history,
     duplicate_similarity_threshold,
     flagged_last,
+    said_again,
 )
-from memory_server.utils.content_guard import cut_note
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import format_taipei, taipei_day_start
 from memory_server.utils.memory_worker import run_memory_job
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_AS_LABEL = str.maketrans("[]\r\n", "［］  ")  # 靈魂填的標籤不能長得像系統寫的 [主人說的]
 # 向量庫單例的建立與重置（換嵌入模型）互斥：不會建出兩個、也不會在重置後留下舊模型的那個
 _VECTOR_STORE_LOCK = threading.Lock()
 
@@ -177,24 +179,28 @@ class MemoryManager:
         tags: list[str] | None = None,
         importance: str | None = None,
         emotions: list[str] | None = None,
+        origin: str | None = None,
         source_context: SourceRef | None = None,
+        teller: Teller | None = None,
     ) -> str:
-        """永久存儲一條記憶內容, 具備防重複檢查.
+        """永久存儲一條記憶內容；一字不差的不多存一筆，很像的照存並列出來.
 
         H3 fix: content is sanitized before persistence to prevent prompt-injection
         attacks that could poison the knowledge base for future retrievals.
-        寫入檢查（消毒、安全標記、完全相同與語意查重）和 supersede 共用
+        寫入檢查（消毒、安全標記、找一字不差的與很像的）和 supersede 共用
         ``lifecycle.check_new_memory``。
-        ``source_context`` 是可信參數：只由 Proxy 記憶閘道依執行資訊組成，模型帶了會被拒絕。
+        ``source_context``、``teller`` 是可信參數：只由 Proxy 記憶閘道組成，模型帶了會被拒絕。
         查重到寫入整段是記憶工作者上的一個工作，中間不會插進別的記憶操作（ADR-0288）。
         """
+        who = teller or Teller()
 
         def save() -> str:
-            checked = check_new_memory(self, identity, content)
-            if checked.blocked:
-                return checked.blocked
-
+            checked = check_new_memory(self, identity, content, teller=who)
             factual = self.get_factual_store()
+            if checked.same is not None:
+                new = confirmed(checked.same, source_context, origin, who)
+                return said_again(factual, identity, checked.same, new, content)
+
             fact_res = factual.save_fact(
                 identity,
                 checked.content,
@@ -203,14 +209,15 @@ class MemoryManager:
                 emotions,
                 source=source_context,
                 safety_flags=checked.safety_flags,
+                origin=origin,
+                told_by=who.person,
             )
             if fact_res.get("status") == "error":
                 return f"❌ 存儲失敗：{fact_res.get('message')}"
 
             fact_id = fact_res["id"]
             record_memory_event(identity, "memory_saved", fact_id)  # 事實已提交（可信活動事件）
-            note = (SAVED_FLAGGED_NOTE if checked.safety_flags else "") + checked.dedup_note
-            note += cut_note(content)
+            note = checked.saved_note(who, content)
             if index_new_fact(factual, checked.vector, identity, fact_res["record"]):
                 return f"Memory successfully saved (ID: {fact_id}).{note}"
 
@@ -315,19 +322,16 @@ class MemoryManager:
             for f in sorted_facts:
                 if f["id"] not in seen_ids:
                     seen_ids.add(f["id"])
-                    candidates.append(f | {"type": "Exact Memory"})
+                    candidates.append(f)
 
             for v in vectors:
                 f_id = v.get("fact_id")
                 if f_id and f_id not in seen_ids:
                     seen_ids.add(f_id)
-                    candidates.append(v | {"type": "Semantic Memory"})
+                    candidates.append(v)
             found = flagged_last(candidates)[:limit]
-            history: dict[str, str] = {}
-            for res in found if include_history else []:
-                fact_id = res.get("fact_id") if res["type"] == "Semantic Memory" else res.get("id")
-                if fact_id:
-                    history[fact_id] = describe_history(factual, identity, fact_id)
+            asked = found if include_history else []
+            history = {res["id"]: describe_history(factual, identity, res) for res in asked}
             return found, history, semantic_down
 
         merged, histories, semantic_down = await run_memory_job(find)
@@ -339,20 +343,23 @@ class MemoryManager:
         output = ["=== 🧠 檢索到的記憶 ==="]
         for i, res in enumerate(merged, 1):
             d_str = format_taipei(res["created_at"], with_time=False)  # 與 continuity 同時區
+            if again := (res.get("sources") or [])[1:]:  # 一字不差又說過
+                last = format_taipei(again[-1]["captured_at"], with_time=False)
+                d_str += f"，最近 {last}" * (last > d_str)
             imp = res.get("importance") or "3"
-            t_str = f" [標籤: {', '.join(res.get('tags', []))}]" if res.get("tags") else ""
-            e_str = f" [情感:{','.join(res.get('emotions', []))}]" if res.get("emotions") else ""
+            tags = ", ".join(res.get("tags") or []).translate(_AS_LABEL)
+            moods = ",".join(res.get("emotions") or []).translate(_AS_LABEL)
+            told = ORIGIN_LABELS.get(res.get("origin") or "", "")
             sc = f" (信心度: {res['_score']:.2f})" if "_score" in res else ""
-            meta = f"({d_str}) [重要度:{imp}]{t_str}{e_str}"
-            fact_id = res.get("fact_id") if res["type"] == "Semantic Memory" else res.get("id")
-            id_label = f" [ID: {fact_id}]" if fact_id else ""
-            line = f"{i}. {meta}{id_label}\n   「{res['content']}」{sc}"
+            meta = f"({d_str}) [重要度:{imp}]" + f" [標籤: {tags}]" * bool(tags)
+            meta += f" [情感:{moods}]" * bool(moods) + f" [{told}]" * bool(told)
+            line = f"{i}. {meta} [ID: {res['id']}]\n   「{res['content']}」{sc}"
             if res.get("safety_flags"):
                 line += f"\n   {SAFETY_FLAG_NOTE}"
             if include_sources:
                 line += "\n   " + await describe_sources(res, identity, source_resolver)
-            if include_history and fact_id:
-                line += histories[fact_id]
+            if include_history:
+                line += histories[res["id"]]
             output.append(line)
 
         # 來源行與舊版本都在界線裡（整段是歷史資料）；語意半失效的註明在界線外

@@ -24,6 +24,7 @@ from src.models.identity import AgentIdentity
         "target_id",
         "include_history",
         "content",
+        "origin",
     ],
 )
 def test_memory_public_schema_exposes_supported_field(field: str) -> None:

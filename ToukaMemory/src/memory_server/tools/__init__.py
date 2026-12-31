@@ -77,16 +77,19 @@ async def forget_memory(identity: AgentIdentity, **kwargs: Any) -> str:
     return await run_memory_job(manager.resolve_duplicate, identity=identity, **kwargs)
 
 
-async def export_facts(identity: AgentIdentity, **kwargs: Any) -> str:
+async def export_facts(identity: AgentIdentity, person: str | None = None, **kwargs: Any) -> str:
     """匯出某 agent 的全部事實記憶為 JSON 字串（ADR-0110 GDPR 自助匯出，**唯讀**）。
 
     含已封存（``include_archived=True``）；依 ``identity.agent_id`` 嚴格範圍化——呼叫端
     僅能取得該 agent 自身的事實，不會跨 agent 洩漏。不寫入、不修改任何既有資料。
+    ``person``（帳號編號）有給時，記著是別位主人說的不帶出去，也不說少了幾筆。
     """
     manager = kwargs.pop("manager", get_manager())
     facts = await run_memory_job(
         lambda: manager.get_factual_store().query_facts(identity=identity, include_archived=True)
     )
+    if person is not None:
+        facts = [fact for fact in facts if fact.get("told_by") in (None, person)]
     return json.dumps(
         {"agent_id": identity.agent_id, "count": len(facts), "facts": facts},
         ensure_ascii=False,

@@ -293,9 +293,9 @@ async def test_legacy_failure_text_is_not_succeeded(all_roles_allowed):
     assert guard_service.check_memory_hallucination(_PROMISE, used) is True
 
 
-async def test_duplicate_notice_still_counts_as_succeeded(all_roles_allowed):
-    """現況（ADR-0281 已知限制）：記憶系統因內容相似而不寫入時，執行器照樣判成功."""
-    backend = AsyncMock(return_value="⚠️ [重複內容] 記憶庫中已存在相似事實 (ID: f1)。")
+async def test_already_noted_counts_as_succeeded(all_roles_allowed):
+    """一字不差的又來一次：記憶裡本來就有，靈魂說「記住了」是真的，不能算誤報（ADR-0401）."""
+    backend = AsyncMock(return_value="這句已經記過了（2026-12-31），沒有另外記一筆 (ID: f1).")
     used, _result = await _run_registries(
         {}, {"memory_tools": backend}, "memory_tools", _ctx({"memory_tools"}), _SAVE
     )
