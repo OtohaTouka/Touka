@@ -1,7 +1,7 @@
 # ADR-0112：設定快照（Config Snapshot）— 可攜、金鑰遮掉的設定匯入／匯出
 
 - **狀態**：✅ 已接受（2026-06-24；**Phase 1 後端＋Phase 2 前端均經 TDD 完成並全綠驗證**，兩階段各經對抗式複審）
-- **日期**：2026-06-24；2026-12-24 修訂 D2（見文末，[ADR-0361](0361-settings-files-are-not-lost.md) 決定 14 的修訂）
+- **日期**：2026-06-24；2026-12-24 修訂 D2、2026-12-31 補記滑動視窗那一區（見文末，[ADR-0361](0361-settings-files-are-not-lost.md) 決定 14 的修訂）
 - **影響範圍**：ToukaProxy（新 `services/settings_snapshot_service.py`＋`routers/system.py` 兩端點）＋ ToukaChat（Phase 2：EnvSettings 設定快照卡／i18n）
 - **關鍵字**：settings import export, config snapshot, portable config, secrets-free, mask, merge vs replace, dry-run preview, pre-import backup, hot-reload, admin-only, CSRF, password re-entry, 設定頁路線圖
 
@@ -114,3 +114,17 @@ MCP 與連線都只帶 Touka 認得的欄位；MCP 的環境變數、標頭、�
 **驗證**：`tests/unit/test_settings_snapshot_secrets_security.py`、`test_settings_snapshot.py`、
 `test_mcp_origin_sandbox_paths_security.py`；`ToukaChat` 的 `SettingsSnapshotCard.test.tsx`；
 `ToukaChat/e2e-real/connection-key-destination.spec.ts`。
+
+## 補記 2026-12-31：滑動視窗那一區帶的是真正在用的設定
+
+滑動視窗與「自動想起以前的對話」的設定存在 data 底下的 `config/sliding_window.json`，這份快照和系統備份讀的卻是設定資料夾裡
+同名的那一份（啟動時照範本補出來的，沒有人讀）。結果匯出檔裡是預設值、匯入沒有作用，系統備份也沒有收到真正的設定。
+
+- **檔案留在原地**，讓匯出、匯入（`SectionSpec.place`）和系統備份（`manage_backup.SANCTUARY_FOLDERS` 加 `config`）改用它。不搬檔：
+  搬了以後退回舊版，舊版找不到檔，關掉的自動想起會照預設又打開。位置只問 `sliding_window_config.config_path()`。
+- 這一區在匯出檔裡多一個 `in_use`。**沒有它的是 0.1.8 以前匯出的，這一區不匯入並列在警告裡**：裡面是沒有人用的預設值，照匯會蓋掉
+  真正的設定。格式版本不變，舊版 Touka 照樣收新檔。
+- 還原以前的系統備份：裡面沒有這個檔，這一台現在的設定不變。舊版 Touka 還原新的備份時會略過它，並列在略過的名稱裡。
+- 設定資料夾裡沒有人讀的那一份照舊會補出來，之後再收。
+
+**驗證**：`tests/unit/test_recall_settings.py`、`test_manage_backup_root.py`、`test_settings_snapshot.py`。

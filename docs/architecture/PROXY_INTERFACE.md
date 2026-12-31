@@ -1529,7 +1529,7 @@ Touka 原生創建引擎將 **MCP 與 Skill 收斂為同一條創建流水線**�
 - **設定端點**：
   - `GET /v1/system/sliding_window`：讀取設定（已認證）
   - `POST /v1/system/sliding_window`：更新設定（admin only）
-- **SSOT**：`ToukaProxy/config/sliding_window.json`（預設 `enabled: false`）
+- **SSOT**：data 底下的 `config/sliding_window.json`（預設 `enabled: false`）；讀、存、備份、設定匯出都用這一份（ADR-0112 補記 2026-12-31），`ToukaProxy/config/` 裡同名的沒有人讀
 - **ACID 保證**：先把剪下的整則歸檔進舊對話庫（`archive_payload`，一個交易；圖片、步驟、思考都留，log 只記則數與位元組數）→ 確認成功 → 再更新 Session；任一失敗、或一則都沒歸檔到，安全跳過，下次重試（ADR-0264；以前先寫 legacy JSON，被保護擋下，正式環境從沒剪成）
 - **聊天側先等畫面的收尾保存（ADR-0302）**：網頁版文字版存好後、送出終態前登記一個等待者；`POST /v1/ui/sessions/{id}` 存好時叫醒它（上限 10 秒，逾時照剪）。ADR-0393 起綁著靈魂的對話都等（剪裁照舊只剪家）；由畫面自己存的那一輪（失敗、沒有文字、被 UserPromptSubmit hook 擋下），有心跳在等時也登記一次。心跳在跑、有回覆在跑或在等、存檔最後一則已不是這一輪時不剪（讀到後、寫摘要前、存回前各查一次）。同一段對話只留一個在等，新的取代舊的。另外多一格「等下一句」（`closing_saves.expect_next`，ADR-0393 決定 23）：網頁的一輪正常結束而有沒送達的插話時，`StreamBufferService._complete` 登記；心跳的脈衝存不進去、而存檔最後一則是人剛存好還沒有回覆的那一則（只有附件的、按重新產生的都算）時，`routers/heartbeat.py` 的 `save_pulse` 也登記；同一段對話有新的聊天請求進來就放行（`next_came`；無痕的不算、畫面存檔不算），最多 10 秒。和剪裁那一格分開，不影響剪裁；`is_waiting` 兩格都看，所以切分、換家、心跳在這期間都當這段對話在忙。
 - **剪掉的往上滑還看得到（ADR-0302，2026-12-26 修訂）** `GET /v1/ui/sessions/{session_id}/earlier-messages?before=<訊息編號>&limit=30`：從舊對話庫挑出剪裁與切分搬走的那條主線（沒走的分支在 `~branches`，不列），回 `{"messages": [{"node": {…}, "whole": true}], "more": false}`，由舊到新，帶 `Cache-Control: no-store`。只給畫面看，不寫回對話、不送給模型。

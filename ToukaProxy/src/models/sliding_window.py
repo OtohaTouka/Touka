@@ -1,7 +1,7 @@
 """滑動視窗設定模型 (Sliding Window Config — SSOT).
 
 實作 PolicyAsCode 原則：設定以強型別 Pydantic 模型定義，
-唯一物理來源為 ToukaProxy/config/sliding_window.json。
+檔案在哪裡：services/sliding_window_config.py 的 config_path()。
 """
 from __future__ import annotations
 

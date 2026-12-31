@@ -99,7 +99,7 @@ Chat 排程改走 Proxy 真人權限橋接，一般 user 限 owned agents，admi
 - 子對話（`is_home_mode=False`）完全跳過
 - Hook 失敗不影響心跳整體結果（異常被吞噬並記錄）
 
-此行為由 `ToukaProxy/config/sliding_window.json` 控制（預設 `enabled: false`）。詳見 ADR-0035。
+此行為在設定頁「滑動視窗」控制，存在 data 底下的 `config/sliding_window.json`（預設 `enabled: false`）。詳見 ADR-0035。
 
 > **ADR-0078（當機復原可見化）**：`_process_heartbeat_loop` 起點於 `autonomy_log.json` 落盤 `heartbeat_in_flight` 標記（每次心跳一個鍵，只清自己那一鍵，ADR-0364）、`finally` 清除；`ToukaProxy` 啟動掃描殘留標記 → `GET /v1/stats` 的 `interrupted_runs` → 前端「上次有 N 件沒做完的事」通知，心跳那幾筆可一鍵 `POST /v1/heartbeat/retrigger`（人類擁有者驗證、強制 Auto，**非**本服務的 service-token 排程路徑）重跑中斷的背景脈衝。
 

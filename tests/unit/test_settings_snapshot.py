@@ -45,11 +45,14 @@ def cfg(tmp_path, monkeypatch):
 
 @pytest.fixture
 def sliding_window():
-    """這一區不在設定資料夾，在（沙盒的）data 底下；用完拿掉."""
+    """這一區不在設定資料夾，在（沙盒的）data 底下；用完放回原樣."""
     path = config_path()
-    assert not path.exists()
+    before = path.read_bytes() if path.exists() else None
     yield path
-    path.unlink(missing_ok=True)
+    if before is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(before)
 
 
 def _seed(**files: dict) -> None:

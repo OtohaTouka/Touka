@@ -591,13 +591,8 @@ def apply_snapshot(
     requires_restart: list[str] = []
     reload_keys: set[str] = set()
 
-    for key, incoming in validated.items():
-        if subset is not None and key not in subset:
-            continue
+    for key, incoming in _chosen(snapshot, validated, subset, warnings).items():
         spec = _BY_KEY[key]
-        if spec.place and not snapshot["sections"][key].get("in_use"):
-            warnings.append(_UNUSED_SECTION)
-            continue
         current = _current_section(spec, mode, warnings)
         if current is None:
             continue
@@ -644,6 +639,19 @@ def apply_snapshot(
 
 
 # ── 內部輔助 ───────────────────────────────────────────────────────────────────
+
+
+def _chosen(
+    snapshot: dict[str, Any], validated: dict[str, Any], subset: set[str] | None,
+    warnings: list[str],
+) -> dict[str, Any]:
+    """要匯入的區：選了的，扣掉以前的檔裡沒有人用的那一份."""
+    chosen = {k: v for k, v in validated.items() if subset is None or k in subset}
+    for key in [k for k in chosen if _BY_KEY[k].place]:
+        if not snapshot["sections"][key].get("in_use"):
+            del chosen[key]
+            warnings.append(_UNUSED_SECTION)
+    return chosen
 
 
 def _path(spec: SectionSpec) -> Path:
