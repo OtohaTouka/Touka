@@ -17,7 +17,15 @@ from touka_local.errors import Refused
 from touka_local.grants import Grant
 from touka_local.open_request import STATE_CHECKING, STATE_NOT_OPENABLE, OpenRequest
 from touka_local.operations import Operations
-from touka_local.protocol import Decision, Job, PollResponse
+from touka_local.protocol import (
+    OFFER_ALREADY,
+    OFFER_NOT_STARTED,
+    OFFER_OUTCOMES,
+    OFFER_STARTED,
+    Decision,
+    Job,
+    PollResponse,
+)
 from touka_local.revoke import CHANGE_NO_NETWORK
 from touka_local.service import HelperService
 from touka_local.signing import args_digest, sign_open_request, sign_run, sign_workspace
@@ -30,6 +38,7 @@ from touka_local.workspace import (
     WIDEN,
     WORKSPACE_DECISION_SECONDS,
     WorkspaceRequest,
+    verify_workspace,
     what_to_do,
 )
 
@@ -56,13 +65,15 @@ class Client(_Client):
         super().__init__()
         self.pairing = pairing
         self.told: list[Any] = []
+        # 上一版的 Touka 不收租約那一格（ADR-0398）
+        self.old = False
 
     def pairing_fingerprint(self) -> str:
         return self.pairing
 
     def report_network(self, payload: dict[str, Any]) -> int:
         self.told.append(payload["workspace"])
-        return 200
+        return 422 if self.old and "lease" in (payload["workspace"] or {}) else 200
 
 
 class Desk:
@@ -160,6 +171,28 @@ def test_the_stamp_matches_the_vector_touka_uses() -> None:
     assert digest == "d9337be0f373580e0b46fb850bedef578d80f0cec6c803a1ac64ed6cd50b814a"
     stamp = sign_workspace(bytes(range(32)), job_id="job-1", nonce="A" * 22, digest=digest)
     assert stamp == "9a77aa3ae36b5ce87c48f498a92d995f1d9e6bb003702f9edfa979f1ef57df3c"
+    # 請小幫手建資料夾的那一種多一格（ADR-0398）
+    digest = args_digest({**args, "create": True})
+    assert digest == "669870623a535175e8e7aff2fa566016f90f07c7f594b54ed29b646dc38d468a"
+    stamp = sign_workspace(bytes(range(32)), job_id="job-1", nonce="A" * 22, digest=digest)
+    assert stamp == "40926ff6a59a0fa83f126c28cd29dfccb3e5536d2390198e2f39d77a3d0f13a0"
+
+
+@pytest.mark.parametrize(
+    ("signed", "sent"),
+    [
+        (PROGRAMS, {**PROGRAMS, "create": True}),
+        ({**PROGRAMS, "create": True}, PROGRAMS),
+        (PROGRAMS, {**PROGRAMS, "start_lease": True}),
+        ({**PROGRAMS, "start_lease": True}, PROGRAMS),
+        ({**PROGRAMS, "start_lease": True}, {**PROGRAMS, "create": True}),
+    ],
+)
+def test_what_is_asked_besides_is_part_of_the_stamp(
+    desk: Desk, signed: dict[str, Any], sent: dict[str, Any]
+) -> None:
+    assert desk.send(_job(sent, decision=_decision(signed, job_id="w1"))) == "bad_signature"
+    assert desk.gate.current is None
 
 
 @pytest.mark.parametrize("field", sorted(PROGRAMS))
@@ -229,6 +262,18 @@ def test_a_number_works_once_whatever_it_was_for(desk: Desk) -> None:
         {"souls": ["a\nb"]},
         {"souls": ["a" * 201]},
         {"souls": [str(n) for n in range(501)]},
+        # 有才送，而且只能是 true；「已經有了」由小幫手自己看，Touka 說了不算（ADR-0398）
+        {"create": False},
+        {"create": 1},
+        {"create": "yes"},
+        {"create": None},
+        {"there": True},
+        {"create": True, "there": True},
+        {"start_lease": False},
+        {"start_lease": 1},
+        {"start_lease": None},
+        # 視窗與紀錄用的名字，不是送來的欄位
+        {"with_lease": True},
     ],
 )
 def test_anything_out_of_shape_is_refused(desk: Desk, changes: dict[str, Any]) -> None:
@@ -248,11 +293,23 @@ def test_a_missing_setting_is_refused(desk: Desk) -> None:
         {"python": True},
         {"writable": True, "network": True},
         {"writable": True, "python": True},
+        {"create": True},
+        {"create": True, "writable": True},
+        {"start_lease": True},
+        {"start_lease": True, "writable": True},
     ],
 )
 def test_settings_that_do_not_go_together_are_refused(desk: Desk, changes: dict[str, Any]) -> None:
     assert desk.ask({**PLAIN, **changes}) == "bad_request"
     assert desk.gate.current is None
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_a_lease_with_the_folder_is_read(asked: bool) -> None:
+    args = {**PROGRAMS, "start_lease": True} if asked else PROGRAMS
+    request = verify_workspace(_job(args), KEY)
+    assert (request.with_lease, request.executable) == (asked, True)
+    assert request.digest == args_digest(args)
 
 
 # --- 和名單比 ---
@@ -335,6 +392,38 @@ def test_turning_programs_off_has_to_be_a_removal(desk: Desk) -> None:
     assert desk.ask({**PLAIN, "path": COMFY, "writable": True}) == "exec_remove_only"
     assert desk.ask({**PROGRAMS, "python": True}, "w2") == "python_only_new"
     assert desk.gate.current is None
+
+
+@pytest.mark.parametrize(
+    "changes", [{}, {"network": True}, {"python": True}, {"network": True, "python": True}]
+)
+def test_a_lease_for_a_folder_already_open_asks_nobody(
+    desk: Desk, changes: dict[str, Any]
+) -> None:
+    """本來就開著的不跳整份的視窗，也就不能順便開租約：說清楚，不能當作沒看到（ADR-0398）。"""
+    desk.world.open()
+    desk.world.book.shrink("ComfyUI", COMFY, CHANGE_NO_NETWORK)
+    assert desk.ask({**PROGRAMS, **changes, "start_lease": True}) == "lease_not_with_this"
+    assert desk.gate.current is None
+
+
+def test_a_lease_goes_with_every_folder_that_starts_running_programs(desk: Desk) -> None:
+    """新的、一般開放改成可以跑程式的、停用後重新開放的。"""
+    with_lease = {**PROGRAMS, "start_lease": True}
+    desk.ask(with_lease)
+    assert (desk.request.with_lease, desk.request.kind) == (True, EXECUTABLE)
+    desk.service.reject("w1")
+    desk.rest()
+    desk.world.book.add(NOTES, writable=False)
+    desk.ask({**with_lease, "path": NOTES}, "w2")
+    assert (desk.request.with_lease, desk.request.turns) == (True, True)
+    desk.service.reject("w2")
+    desk.rest()
+    desk.world.open()
+    assert desk.world.book.stop_using(desk.world.book.watched()[0])
+    desk.world.settle()
+    desk.ask(with_lease, "w3")
+    assert (desk.request.with_lease, desk.request.reopens) == (True, True)
 
 
 # --- 視窗 ---
@@ -459,6 +548,122 @@ def test_when_the_look_cannot_start_the_window_still_opens(desk: Desk) -> None:
     desk.spawn = spawn
     desk.ask(PLAIN)
     assert (desk.request.state, desk.request.reason) == (STATE_NOT_OPENABLE, "internal")
+
+
+# --- 請小幫手建資料夾（ADR-0398）---
+
+NEW = "D:\\AI\\New"
+MAKE = {**PROGRAMS, "path": NEW, "create": True}
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_place_on_the_list_is_not_made_again(desk: Desk, stopped: bool) -> None:
+    desk.world.open()
+    if stopped:
+        assert desk.world.book.stop_using(desk.world.book.watched()[0])
+        desk.world.settle()
+    before = dict(desk.world.fs.nodes)
+    assert desk.ask({**MAKE, "path": COMFY}) == "bad_request"
+    assert (desk.gate.current, dict(desk.world.fs.nodes)) == (None, before)
+
+
+@pytest.mark.parametrize("how", ["shown", "reject", "late", "agreed"])
+def test_nothing_is_made_until_the_window_starts_on_it(desk: Desk, how: str) -> None:
+    before = dict(desk.world.fs.nodes)
+    assert desk.ask(MAKE) is None
+    request = desk.request
+    assert (request.openable, request.folder, request.kind) == (True, NEW, EXECUTABLE)
+    assert (request.builds, request.there, request.once) == (True, False, False)
+    if how == "reject":
+        desk.service.reject("w1")
+    elif how == "late":
+        desk.clock.now += WORKSPACE_DECISION_SECONDS
+        desk.service.tick()
+    elif how == "agreed":
+        assert desk.approve().builds
+    assert dict(desk.world.fs.nodes) == before
+
+
+def test_a_folder_that_is_there_is_not_new(desk: Desk) -> None:
+    desk.world.fs.add_file(f"{NEW}\\mine.txt", b"x")
+    desk.ask(MAKE)
+    request = desk.request
+    assert (request.openable, request.folder) == (True, NEW)
+    assert (request.create, request.there, request.builds) == (True, True, False)
+
+
+@pytest.mark.parametrize(("what", "code"), [("file", "not_a_folder"), ("link", "link")])
+def test_a_file_or_link_with_that_name_cannot_be_opened(desk: Desk, what: str, code: str) -> None:
+    if what == "file":
+        desk.world.fs.add_file(NEW)
+    else:
+        desk.world.fs.add_dir(NEW, reparse=True)
+    desk.ask(MAKE)
+    assert (desk.request.openable, desk.request.reason) == (False, code)
+
+
+def test_a_taken_name_in_a_bad_place_is_still_refused(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """先知道「已經有了」，不能就跳過位置規則。"""
+    desk.world.fs.add_dir(NEW)
+
+    def nowhere(_path: str, _also: object = ()) -> None:
+        raise Refused("exec_location")
+
+    monkeypatch.setattr(desk.world.book, "_exec_locations", nowhere)
+    desk.ask(MAKE)
+    assert (desk.request.openable, desk.request.reason) == (False, "exec_location")
+
+
+def test_only_an_existing_folder_counts_as_there(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """別的原因不能建的，不能當成「已經有了」就照現有的資料夾開放。"""
+    desk.world.fs.add_dir(NEW)
+
+    def refused(_path: str) -> str:
+        raise Refused("not_found")
+
+    monkeypatch.setattr(desk.world.book, "check_new_exec_folder", refused)
+    desk.ask(MAKE)
+    request = desk.request
+    assert (request.openable, request.reason, request.there) == (False, "not_found", False)
+
+
+def test_a_place_that_ran_programs_and_is_gone_asks_twice(desk: Desk) -> None:
+    """資料夾不在了，紀錄還在：新建的也要多按一次。"""
+    desk.world.records.remember(NEW)
+    desk.ask(MAKE)
+    assert (desk.request.builds, desk.request.once) == (True, True)
+
+
+@pytest.mark.parametrize("how", ["reject", "late", "agree"])
+def test_touka_cannot_tell_whether_it_was_there(desk: Desk, how: str) -> None:
+    sent = []
+    # 剛連上時本來就會回報一次，和這份設定無關
+    assert _told(desk) is None
+    for number, there in enumerate((False, True)):
+        if there:
+            desk.world.fs.add_dir(NEW)
+        before = len(desk.client.results)
+        desk.ask(MAKE, f"w{number}")
+        assert desk.request.there == there
+        if how == "reject":
+            desk.service.reject(f"w{number}")
+        elif how == "late":
+            desk.clock.now += WORKSPACE_DECISION_SECONDS
+            desk.service.tick()
+        else:
+            desk.approve()
+            assert _told(desk)["working"]
+            desk.service.opening_over(opened=False)
+        seen = _told(desk)
+        desk.rest()
+        told = [payload for _job_id, payload in desk.client.results[before:]]
+        sent.append((told, seen["working"] if isinstance(seen, dict) else seen))
+    assert sent[0] == sent[1]
+    assert sent[0][0]
 
 
 # --- 人的決定 ---
@@ -619,6 +824,109 @@ def test_touka_is_told_right_away_what_became_of_it(desk: Desk) -> None:
     # 主視窗自己開放的，不是在做 Touka 送來的那一份
     assert desk.service.claim_opening()
     assert _told(desk) == "nothing"
+
+
+# --- 順便開的租約怎麼樣了（ADR-0398）---
+
+LEASED = {**PROGRAMS, "start_lease": True}
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_touka_hears_about_the_lease_only_when_it_asked(desk: Desk, asked: bool) -> None:
+    """沒有要求的不多這一格：主視窗自己有租約也不說，上一版的 Touka 才收得下。"""
+    desk.ask(LEASED if asked else PROGRAMS)
+    desk.approve()
+    assert _told(desk) == {"job": "w1", "working": True}
+    desk.service.lease_came_to(OFFER_STARTED)
+    desk.service.opening_over(opened=True)
+    told = {"job": "w1", "working": False}
+    assert _told(desk) == (told | {"lease": OFFER_STARTED} if asked else told)
+    assert _told(desk) == "nothing"
+
+
+def test_touka_does_not_hear_done_before_the_lease_is_known(desk: Desk) -> None:
+    desk.ask(LEASED)
+    desk.approve()
+    _told(desk)
+    desk.service.lease_came_to(OFFER_STARTED)
+    # 還沒放掉位置：說的還是「在做」，也不先說租約
+    assert _told(desk) == "nothing"
+    assert desk.client.told[-1] == {"job": "w1", "working": True}
+
+
+def test_an_opening_that_failed_did_not_start_a_lease(desk: Desk) -> None:
+    desk.ask(LEASED)
+    desk.approve()
+    desk.service.opening_over(opened=False)
+    assert _told(desk) == {"job": "w1", "working": False, "lease": OFFER_NOT_STARTED}
+
+
+def test_a_lease_nobody_could_tell_about_is_left_out(desk: Desk) -> None:
+    """開租約時出了沒想到的錯：不知道就不說，Touka 會說不確定。"""
+    desk.ask(LEASED)
+    desk.approve()
+    desk.service.opening_over(opened=True)
+    assert _told(desk) == {"job": "w1", "working": False}
+
+
+@pytest.mark.parametrize("again", [LEASED, PROGRAMS])
+def test_the_next_request_does_not_inherit_the_lease(desk: Desk, again: dict[str, Any]) -> None:
+    desk.ask(LEASED)
+    desk.approve()
+    desk.service.lease_came_to(OFFER_STARTED)
+    desk.service.opening_over(opened=True)
+    desk.rest()
+    desk.ask(again, "w2")
+    desk.approve()
+    desk.service.opening_over(opened=True)
+    assert _told(desk) == {"job": "w2", "working": False}
+
+
+@pytest.mark.parametrize("code", OFFER_OUTCOMES)
+def test_an_older_touka_still_hears_about_the_internet(desk: Desk, code: str) -> None:
+    """等的時候 Touka 換回上一版：不收租約那一格，拿掉它馬上再送，不能連能不能上網都收不到。"""
+    desk.ask(LEASED)
+    desk.approve()
+    desk.client.old = True
+    desk.service.lease_came_to(code)
+    desk.service.opening_over(opened=True)
+    before = len(desk.client.told)
+    assert _told(desk) == {"job": "w1", "working": False}
+    assert desk.client.told[before:] == [
+        {"job": "w1", "working": False, "lease": code},
+        {"job": "w1", "working": False},
+    ]
+    # 收下了就不再送
+    assert _told(desk) == "nothing"
+
+
+def test_a_refused_report_without_a_lease_is_sent_once(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[Any] = []
+
+    def refused(payload: dict[str, Any]) -> int:
+        sent.append(payload["workspace"])
+        return 422
+
+    monkeypatch.setattr(desk.client, "report_network", refused)
+    desk.ask(PROGRAMS)
+    desk.approve()
+    sent.clear()
+    desk.service.opening_over(opened=True)
+    _told(desk)
+    assert len(sent) <= 1
+
+
+def test_only_the_outcome_reaches_the_connection(desk: Desk) -> None:
+    """主視窗自己開放的，不會讓上一份設定的租約變成別的說法。"""
+    desk.ask(LEASED)
+    desk.approve()
+    desk.service.lease_came_to(OFFER_ALREADY)
+    desk.service.opening_over(opened=True)
+    assert desk.service.claim_opening()
+    desk.service.release_opening()
+    assert _told(desk)["lease"] == OFFER_ALREADY
 
 
 def test_the_progress_is_read_before_the_list(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

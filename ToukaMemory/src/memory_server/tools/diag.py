@@ -188,8 +188,9 @@ async def manage_duplicate_memories(
 
     if action == "scan":
         dups = await run_memory_job(manager.find_duplicates, identity)
+        note = await run_memory_job(manager.scan_range_note, identity)
         if not dups:
-            return "Scan complete: No significant duplicates found."
+            return f"Scan complete: No significant duplicates found.{note}"
 
         output = [f"=== Detected {len(dups)} Potential Duplicate Pair(s) ==="]
         for i, pair in enumerate(dups, 1):
@@ -211,7 +212,7 @@ async def manage_duplicate_memories(
             
             meta_b = fmt_meta(pair.get("importance2"), pair.get("emotions2"))
             output.append(f"  - [B] ID: {pair['id2']}{meta_b}\n    Content: {pair['content2']}")
-        return "\n".join(output)
+        return "\n".join(output) + note
 
     if action == "resolve":
         if not target_id:

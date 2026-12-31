@@ -3,13 +3,14 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { cleanFolderPath } from "@/hooks/settings/useLocalOpenRequest";
+import { useLocalLease } from "@/hooks/settings/useLocalLease";
 import type { LocalWorkspaces, WorkspaceRefusal } from "@/hooks/settings/useLocalWorkspace";
 import type { LocalFolderView } from "@/lib/types";
 import { LocalSoulPicker } from "./LocalSoulPicker";
+import { LocalWorkspacePlace, placeOf, type WorkspacePlaceDraft } from "./LocalWorkspacePlace";
 import { isStopped } from "./local_folder_words";
+import { leaseHold } from "./local_lease_words";
 import { refusalText } from "./local_workspace_words";
 
 const TAB = "settings.local_helper_tab.";
@@ -80,25 +81,32 @@ export function LocalWorkspaceDialog(props: LocalWorkspaceDialogProps) {
 }
 
 /** 沒碰過的跟著現在的走。 */
-interface Draft {
-    path: string;
+interface Draft extends WorkspacePlaceDraft {
     level?: Level;
     network?: boolean;
     python: boolean;
+    lease: boolean;
     souls: string[];
 }
 
 function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogProps) {
     const { t } = useTranslation();
     const id = useId();
-    const [draft, setDraft] = useState<Draft>({ path: "", python: true, souls: [] });
+    const [draft, setDraft] = useState<Draft>({
+        // 只在打開時取一次：之後名單沒讀到，也不會把字清掉
+        parent: work.places[0] ?? "", name: "", path: "", python: true, lease: true, souls: [],
+    });
     const [refusal, setRefusal] = useState<WorkspaceRefusal | null>(null);
+    // 表單一打開就讀：選到「可以跑程式」時多半已經有了
+    const { lease } = useLocalLease(work.creates && !folder?.executable);
     const change = (next: Partial<Draft>) => {
         setRefusal(null);
         setDraft((now) => ({ ...now, ...next }));
     };
 
-    const now = folder ? levelOf(folder) : "read_only";
+    const chosen = folder ? { create: false, path: folder.path } : placeOf(draft, work.creates);
+    // 請小幫手建的一定是可以跑程式：只剩一種，下面就不列選項
+    const now = folder ? levelOf(folder) : chosen.create ? "executable" : "read_only";
     const wider = LEVELS.slice(LEVELS.indexOf(now));
     const level = draft.level && wider.includes(draft.level) ? draft.level : now;
     const runs = level === "executable";
@@ -106,18 +114,22 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
     const online = !!folder?.executable && !!folder.network;
     const stops = !!folder?.executable && !online; // 打開上網會停掉在跑的
     const network = runs && (online || !!draft.network);
-    const path = folder ? folder.path : cleanFolderPath(draft.path);
     const same = !!folder && level === now && network === online;
+    const asks = starts && work.creates; // 會建資料夾的那一版，才會順便開租約
+    const hold = asks ? leaseHold(t, lease) : null;
+    const looking = asks && lease.kind === "loading";
 
     const submit = async () => {
         const next = await work.send({
-            path,
+            path: chosen.path,
             writable: level !== "read_only",
             executable: runs,
             network,
             python: starts && draft.python,
             adding: !folder,
             souls: draft.souls,
+            ...(chosen.create && { create: true as const }),
+            ...(hold === "" && draft.lease && { start_lease: true as const }),
             ...(!folder && project !== undefined && { project: [...project].slice(0, PROJECT_CHARS).join("") }),
         });
         if (next) setRefusal(next);
@@ -126,7 +138,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
     const pick = (souls: string[], give: boolean) =>
         change({ souls: give ? [...draft.souls, ...souls] : draft.souls.filter((one) => !souls.includes(one)) });
 
-    const option = (key: "network" | "python", checked: boolean, locked = false) => (
+    const option = (key: "network" | "python" | "lease", checked: boolean, locked = false, why = "") => (
         <div className="space-y-1">
             <div className={ROW}>
                 <Checkbox
@@ -138,7 +150,10 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 />
                 <Label htmlFor={`${id}-${key}`}>{t(`${PREFIX}${key}`)}</Label>
             </div>
-            <p id={`${id}-${key}-help`} className={HELP}>{t(`${PREFIX}${key}_help`)}</p>
+            <div id={`${id}-${key}-help`} className={`space-y-1 ${HELP}`}>
+                <p>{t(`${PREFIX}${key}_help`)}</p>
+                {why && <p className="text-foreground">{why}</p>}
+            </div>
         </div>
     );
 
@@ -149,17 +164,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 {folder ? (
                     <p className="text-xs text-muted-foreground break-all">{folder.path}</p>
                 ) : (
-                    <div className="space-y-2">
-                        <Label htmlFor={`${id}-path`}>{t(`${TAB}open_label`)}</Label>
-                        <Input
-                            id={`${id}-path`}
-                            aria-describedby={`${id}-path-help`}
-                            value={draft.path}
-                            placeholder={t(`${TAB}open_placeholder`)}
-                            onChange={(event) => change({ path: event.target.value })}
-                        />
-                        <p id={`${id}-path-help`} className={HELP}>{t(`${PREFIX}path_help`)}</p>
-                    </div>
+                    <LocalWorkspacePlace draft={draft} creates={work.creates} places={work.places} onChange={change} />
                 )}
                 {wider.length > 1 && (
                     <fieldset className="space-y-2">
@@ -193,6 +198,7 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                     <p id={`${id}-network-stops`} className="text-sm text-foreground">{t(`${PREFIX}network_stops`)}</p>
                 )}
                 {starts && option("python", draft.python)}
+                {hold !== null && option("lease", !hold && draft.lease, !!hold, hold)}
                 {folder ? (
                     <p className={HELP}>{t(`${PREFIX}souls_keep`)}</p>
                 ) : (
@@ -212,12 +218,15 @@ function WorkspaceForm({ work, folder, project, onClose }: LocalWorkspaceDialogP
                 )}
             </fieldset>
             {refusal && <p role="alert" className="text-sm text-destructive">{refusalText(t, refusal)}</p>}
-            <p role="status" className="text-sm text-foreground">{work.blocked && t(`${PREFIX}${work.blocked}`)}</p>
+            {/* 還不能送的原因：灰掉的格子鍵盤按不到，只寫在那裡會聽不到 */}
+            <p role="status" className="text-sm text-foreground">
+                {work.blocked ? t(`${PREFIX}${work.blocked}`) : looking && t(`${PREFIX}lease_looking`)}
+            </p>
             <div className="flex flex-wrap justify-end gap-2">
                 <Button variant="outline" size="sm" disabled={work.sending} onClick={onClose}>{t(`${TAB}cancel`)}</Button>
                 <Button
                     size="sm"
-                    disabled={work.sending || work.blocked !== null || !path || (same && !isStopped(folder))}
+                    disabled={work.sending || work.blocked !== null || looking || !chosen.path || (same && !isStopped(folder))}
                     onClick={() => void submit()}
                 >
                     {t(`${PREFIX}${work.sending ? "sending" : "submit"}`)}

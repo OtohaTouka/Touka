@@ -252,10 +252,19 @@ class ExecScanWindow:
         self._window.deiconify()
         self._window.lift()
 
+    def unsaid(self) -> str:
+        """這個視窗還有什麼沒說（剛建的資料夾留在哪裡，ADR-0398）。說一次就清掉。"""
+        return ""
+
     def stop(self) -> None:
         """要檢查或開放停下來，不等它。"""
         if self._job is not None:
             self._job.cancel()
+
+    def wait_stopped(self, seconds: float) -> None:
+        """等背景停下來，最多這麼久：結束小幫手之前，要知道開好了沒有。"""
+        if self._job is not None and not self.over:
+            self._job.wait(seconds)
 
     def close(self) -> None:
         """取消、關掉視窗。正在設權限時第一下只停下來。"""

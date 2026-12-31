@@ -12809,6 +12809,8 @@ export interface components {
             workspace?: components["schemas"]["LocalWorkspaceProgress"] | null;
             /** Sets Workspaces */
             sets_workspaces?: boolean | null;
+            /** Creates Folders */
+            creates_folders?: boolean | null;
         };
         /**
          * LocalFolderProject
@@ -13486,6 +13488,7 @@ export interface components {
          * @description 送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.
          *
          *     ``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑.
+         *     ``lease``：順便開的 7 天租約怎樣了，只照小幫手說的（ADR-0398）；沒有要求的是 ``None``.
          */
         LocalWorkspaceProgress: {
             /** Ticket */
@@ -13505,6 +13508,8 @@ export interface components {
             adding: boolean;
             /** Souls Saved */
             souls_saved?: boolean | null;
+            /** Lease */
+            lease?: ("waiting" | "started" | "paused" | "already" | "not_started" | "unsure") | null;
         };
         /**
          * LocalWorkspaceSeen
@@ -13515,6 +13520,8 @@ export interface components {
             job: string;
             /** Working */
             working: boolean;
+            /** Lease */
+            lease?: ("started" | "paused" | "already" | "not_started") | null;
         };
         /**
          * LocalWorkspaceWish
@@ -13533,6 +13540,10 @@ export interface components {
             network: boolean;
             /** Python */
             python: boolean;
+            /** Create */
+            create?: true | null;
+            /** Start Lease */
+            start_lease?: true | null;
             /** Adding */
             adding: boolean;
             /** Souls */

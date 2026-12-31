@@ -10,7 +10,12 @@ import re
 from pathlib import Path
 
 import pytest
-from src.models.local_bridge import LocalDecision, LocalJobResult
+from src.models.local_bridge import (
+    MAX_JOB_RESULT_BYTES,
+    MAX_PICTURE_RESULT_BYTES,
+    LocalDecision,
+    LocalJobResult,
+)
 from src.services import local_bridge as module
 from src.services.local_bridge import LocalBridge, host_mount_roots
 
@@ -41,8 +46,8 @@ async def _poll(bridge: LocalBridge, generation: int = GENERATION):
     return await bridge.poll(generation, "1.0", hold=0)
 
 
-async def _start(bridge: LocalBridge, action: str = "read") -> asyncio.Task:
-    task = asyncio.create_task(bridge.submit(action, {"path": "a"}, "Soul"))
+async def _start(bridge: LocalBridge, action: str = "read", **more: object) -> asyncio.Task:
+    task = asyncio.create_task(bridge.submit(action, {"path": "a", **more}, "Soul"))
     await asyncio.sleep(0)
     return task
 
@@ -248,6 +253,18 @@ async def test_confirm_refused_for_a_job_not_handed_out(
 
 
 @pytest.mark.asyncio
+async def test_only_the_read_that_asked_may_send_a_picture_back(bridge: LocalBridge) -> None:
+    """換過配對的也不放寬（ADR-0399）；其他幾種從端點測。"""
+    await _poll(bridge)
+    task = await _start(bridge, "read", pictures=True)
+    job = (await _poll(bridge)).job
+    picture = LocalJobResult(status="ok", data={"picture": "AAAA", "size": 3})
+    assert bridge.result_limit(job.id, GENERATION, picture) == MAX_PICTURE_RESULT_BYTES
+    assert bridge.result_limit(job.id, GENERATION + 1, picture) == MAX_JOB_RESULT_BYTES
+    assert bridge.result_limit(job.id, GENERATION, OK) == MAX_JOB_RESULT_BYTES
+    task.cancel()
+
+
 async def test_deliver_refused_cases(bridge: LocalBridge) -> None:
     await _poll(bridge)
     assert bridge.deliver("unknown", GENERATION, OK) is False
@@ -633,6 +650,27 @@ async def test_settings_are_not_handed_to_an_older_helper(
     assert (await _poll_as(bridge, version)).cancelled == []
     assert bridge.deliver(response.job.id, GENERATION, OK)
     await _finish(reading)
+
+
+@pytest.mark.asyncio
+async def test_a_folder_to_make_is_not_handed_to_0_19(bridge: LocalBridge) -> None:
+    """送的時候是 0.20.0，來拿的卻換回 0.19.0：它看不懂多的那一格，會說成章不對（ADR-0398）."""
+    await _poll_as(bridge, "0.20.0")
+    asked = await _start(bridge, "request_workspace", create=True)
+    plain = await _start(bridge, "request_workspace")
+    response = await _poll_as(bridge, "0.19.0")
+    assert response.job is not None
+    assert response.job.args == {"path": "a"}
+    result = await _finish(asked)
+    assert (result.status, result.code) == ("error", module.CODE_HELPER_TOO_OLD)
+    assert bridge.deliver(response.job.id, GENERATION, OK)
+    await _finish(plain)
+    # 新的收得到
+    again = await _start(bridge, "request_workspace", create=True)
+    response = await _poll_as(bridge, "0.20.0")
+    assert response.job is not None
+    assert bridge.deliver(response.job.id, GENERATION, OK)
+    assert await _finish(again) == OK
 
 
 @pytest.mark.asyncio

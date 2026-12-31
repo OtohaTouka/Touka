@@ -5,13 +5,17 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from touka_local.errors import Refused
+from touka_local.paths import join, parts_of
+from touka_local.protocol import OFFER_STARTED
 from touka_local.run_window import ReadFirstWindow
 from touka_local.scan_window import ExecScanWindow, add_plain
+from touka_local.touka_folder import FOLDER_UNCHECKED
 from touka_local.view import OPEN_ACKNOWLEDGE, STARTER_FAILED
 from touka_local.workspace import (
     ADD,
@@ -22,16 +26,20 @@ from touka_local.workspace import (
 )
 from touka_local.workspace_text import (
     AGREE,
-    LOOK_AGAIN,
+    LEASE_LAPSED,
+    LEASE_UNSURE,
     LOOK_AGAIN_NOTICE,
-    RESULT_TITLE,
-    TOO_LATE,
-    about_workspace,
+    LOOK_AGAIN_NOTICE_WITH_LEASE,
+    confirm_label,
+    gone_again_text,
+    left_folder_text,
+    look_again_text,
+    scan_title,
+    too_late_text,
     workspace_done_text,
     workspace_intro,
-    workspace_reason,
+    workspace_parts,
     workspace_refused_text,
-    workspace_rules,
     workspace_title,
 )
 
@@ -43,12 +51,19 @@ if TYPE_CHECKING:
     from touka_local.executable_scan import ScanResult
     from touka_local.grants import Grant, GrantBook
     from touka_local.lease import LeaseStatus
+    from touka_local.lease_offer import LeaseOffer, LeaseOffers
     from touka_local.scan_window import FolderOpener
     from touka_local.workspace import WorkspaceRequest
 
 
+logger = logging.getLogger(__name__)
+
+
 class WorkspaceWindow(ReadFirstWindow):
-    """問人。不能開放的只寫原因和「知道了」。"""
+    """問人。不能開放的只寫原因和「知道了」。
+
+    ``offer`` 是順便開始的租約（ADR-0398）：畫的就是它那一份字，按同意也是同意它。
+    """
 
     def __init__(
         self,
@@ -58,20 +73,24 @@ class WorkspaceWindow(ReadFirstWindow):
         lease: LeaseStatus | None,
         lease_unknown: bool,
         following: bool,
+        offer: LeaseOffer | None,
+        lease_note: str,
         on_approve: Callable[[], object],
         **settings: Any,
     ) -> None:
         request: WorkspaceRequest = pending.plan
-        if request.openable:
-            about = about_workspace(request, lease, unknown=lease_unknown, following=following)
-            parts = [("", about, 14), ("開放之前要知道的事：", workspace_rules(request), 10)]
-        else:
-            parts = [("", workspace_reason(request), 8)]
         super().__init__(
             parent,
-            title=workspace_title(request),
+            title=workspace_title(request, offered=offer is not None),
             intro=workspace_intro(request, pending.requester),
-            parts=parts,
+            parts=workspace_parts(
+                request,
+                lease,
+                unknown=lease_unknown,
+                following=following,
+                offered=None if offer is None else offer.words,
+                lease_note=lease_note,
+            ),
             labels=(AGREE, "拒絕" if request.openable else OPEN_ACKNOWLEDGE),
             on_approve=on_approve if request.openable else None,
             **settings,
@@ -79,7 +98,15 @@ class WorkspaceWindow(ReadFirstWindow):
 
 
 class WorkspaceScanWindow(ExecScanWindow):
-    """人同意之後：要檢查的先檢查，有東西要看的再按一次，結果留在視窗上。"""
+    """人同意之後：要建的先建，要檢查的先檢查，有東西要看的再按一次，最後開始租約。
+
+    全部順利就通知一次、自己關掉；有要人知道的，結果留在視窗上。
+    """
+
+    # 剛建、還沒開放的資料夾，與視窗關掉之後才知道的原因（ADR-0398）。
+    # 放在類別上：開不了執行緒的時候，父類別的建構子裡就會走到 _failed
+    _made = ""
+    _cause = ""
 
     def __init__(
         self,
@@ -89,9 +116,20 @@ class WorkspaceScanWindow(ExecScanWindow):
         grants: GrantBook,
         opener: FolderOpener,
         note: str,
+        offer: LeaseOffer | None,
+        lease_offers: LeaseOffers,
+        told_lease: Callable[[str], None],
+        look_for_lease: Callable[[], str | None],
         notify: Callable[[str], None],
         **settings: Any,
     ) -> None:
+        """``offer`` 是人同意過的租約；``look_for_lease`` 在背景再看一次能不能開。"""
+        self._offer = offer
+        self._lease_offers = lease_offers
+        self._told_lease = told_lease
+        self._look_for_lease = look_for_lease
+        # 還沒再看一次之前不能開
+        self._lease_problem: str | None = FOLDER_UNCHECKED
         self._request = request
         self._grants = grants
         self._folder_opener = opener
@@ -108,9 +146,23 @@ class WorkspaceScanWindow(ExecScanWindow):
             apply=self._apply_now,
             **settings,
         )
-        self._window.title(RESULT_TITLE)
+        self._show_lease_words()
+
+    def _show_lease_words(self) -> bool:
+        """標題和按鈕寫不寫租約：還開得成才寫。回傳還開不開得成。"""
+        good = not self.over and self._lease_offers.offer_still_good(self._offer)
+        if not self._closed:
+            self._window.title(scan_title(offered=good))
+            if self._request.with_lease:
+                self._confirm.configure(text=confirm_label(offered=good))
+        return good
 
     def _look(self, **progress: Any) -> ScanResult:
+        if self._request.builds:
+            if progress["cancelled"]():
+                raise Refused("cancelled")
+            *above, name = parts_of(self._request.folder)
+            self._made = self._grants.create_exec_folder(join(*above), name)
         # 開放的過程會先記下這個位置：在那之前看，按過同意之後才記下的也算
         self._once |= self._grants.needs_scan(self._request.folder)
         if self._request.kind == EXECUTABLE:
@@ -130,7 +182,10 @@ class WorkspaceScanWindow(ExecScanWindow):
         request, seen = self._request, self._request.seen
         if request.kind == EXECUTABLE:
             assert scan is not None  # 一定先檢查過
-            return self._folder_opener.make(scan, online=request.network, asked=seen, **progress)
+            grant = self._folder_opener.make(scan, online=request.network, asked=seen, **progress)
+            if self._offer is not None:
+                self._lease_problem = self._look_for_lease()
+            return grant
         if request.kind == ADD:
             return add_plain(
                 self._grants, request.folder, scan, writable=request.writable, asked=seen
@@ -145,7 +200,8 @@ class WorkspaceScanWindow(ExecScanWindow):
             return
         super()._looked(shown)
         self._until = time.monotonic() + WORKSPACE_DECISION_SECONDS
-        self._come_forward(LOOK_AGAIN_NOTICE)
+        good = self._show_lease_words()
+        self._come_forward(LOOK_AGAIN_NOTICE_WITH_LEASE if good else LOOK_AGAIN_NOTICE)
         self._count_down()
 
     def _count_down(self) -> None:
@@ -153,10 +209,12 @@ class WorkspaceScanWindow(ExecScanWindow):
             return
         left = int(self._until - time.monotonic())
         if left <= 0:
-            self._failed(TOO_LATE)
+            self._failed(too_late_text(self._request))
             return
-        text = LOOK_AGAIN.format(left=f"{left // 60}:{left % 60:02d}")
-        self._tell(f"{self._note}\n{text}" if self._note else text)
+        good = self._show_lease_words()
+        lapsed = LEASE_LAPSED if self._offer is not None and not good else ""
+        text = look_again_text(left, offered=good)
+        self._tell("\n".join(filter(None, (self._note, text, lapsed))))
         self._window.after(500, self._count_down)
 
     def _come_forward(self, notice: str) -> None:
@@ -167,23 +225,74 @@ class WorkspaceScanWindow(ExecScanWindow):
         self._notify(notice)
 
     def _opened(self, grant: Grant) -> None:
-        self._finish(opened=True)
+        self._made = ""
+        code = said = ""
+        try:
+            if self._request.with_lease:
+                gone = self._on_list(grant) is None
+                code, said = self._lease_offers.start_offered(
+                    self._offer,
+                    stopped=self._stopping or self._closed,
+                    problem="list_changed" if gone else self._lease_problem,
+                )
+                self._told_lease(code)
+        except Exception:
+            # 資料夾已經開好了：不能因為租約出錯就說成沒有開放
+            logger.exception("could not start the lease with the folder")
+            code, said = "", LEASE_UNSURE
+        finally:
+            # 租約有結果了才放掉位置：不然 Touka 會先聽到「做完了」
+            self._finish(opened=True)
         self._on_opened(grant)
-        text = workspace_done_text(grant, self._note)
+        # 開放之後人可能又改了：照名單上現在的說
+        now = self._on_list(grant)
+        text = (
+            gone_again_text(grant, said)
+            if now is None
+            else workspace_done_text(now, self._note, said)
+        )
         self._result_is(text)
-        if self._closed:
-            # 按過取消、來不及停的：人以為沒有開放
+        well = (
+            not (self._note or self._stopping or self._closed)
+            and self._request.with_lease == (code == OFFER_STARTED)
+        )
+        if well:
             self._notify(text)
+            # 不用檢查的那兩種，可能還在建構子裡：等視窗畫完再關
+            self._parent.after_idle(self.close)
+        else:
+            # 還有事要人接著做。視窗關了的是按過取消、來不及停：人以為沒有開放，只通知
+            self._come_forward(text)
+
+    def _on_list(self, grant: Grant) -> Grant | None:
+        """剛開放的這一筆現在的樣子；人又拿掉了就是 None，那時不能還多一個租約。只看記憶體。"""
+        now = self._grants.seen(grant.path).grant
+        return now if now is not None and now.executable == grant.executable else None
 
     def _why(self, code: str, detail: str, changed: int) -> str:
         return workspace_refused_text(self._request, code, detail, changed)
 
+    def unsaid(self) -> str:
+        """剛建好、沒有開成的資料夾留在哪裡（ADR-0398）。說一次就清掉。"""
+        left, self._made = self._made, ""
+        # 已經在名單上：開好了，只是視窗還沒來看結果
+        if not left or self._grants.seen(left).grant is not None:
+            return ""
+        return f"{self._cause}{left_folder_text(left)}"
+
     def _failed(self, text: str) -> None:
+        if self._made and self._closed:
+            # 和留在哪裡一起，由主視窗下一輪說：現在寫的會被「全部停止」那句蓋掉
+            self._cause = f"{text}\n"
+            super()._failed(text)
+            return
+        text = "\n".join(filter(None, (text, self.unsaid())))
         super()._failed(text)
         self._result_is(text)
         self._come_forward(text)
 
     def _result_is(self, text: str) -> None:
+        self._show_lease_words()
         self._tell(text)
         self._say(text)
         if not self._closed:

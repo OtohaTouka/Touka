@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from src.services.local_bridge import LocalBridge
 
 URL = "/v1/local-bridge/workspaces"
-NEW, OLD = "0.19.0", "0.18.0"
+NEW, OLD, MAKES = "0.19.0", "0.18.0", "0.20.0"
 # 路徑不以磁碟代號開頭：Touka 不判斷路徑，規則都在小幫手（PATH_LITERAL_SSOT）
 PLACE = str(PureWindowsPath("相片", "家 2026"))
 SETTINGS = {
@@ -186,6 +186,16 @@ def test_only_the_person_who_paired_can_send(client: TestClient) -> None:
         {"writable": False},  # 可以跑程式一定要能寫
         {"executable": False},  # 要放 Python，卻不能跑程式
         {"executable": False, "python": False, "network": True},
+        # 請小幫手建資料夾（ADR-0398）：只有新增、可以跑程式的，而且要說就是 true
+        {"create": False},
+        {"create": "yes"},
+        {"create": True, "executable": False, "python": False},
+        {"create": True, "adding": False},
+        # 順便開租約（ADR-0398）：只跟可以跑程式的一起，而且要說就是 true
+        {"start_lease": False},
+        {"start_lease": 1.5},
+        {"start_lease": "yes"},
+        {"start_lease": True, "executable": False, "python": False},
     ],
     ids=lambda wrong: repr(wrong)[:60],
 )
@@ -228,6 +238,44 @@ def test_the_whole_setting_is_stamped(client: TestClient, caplog: pytest.LogCapt
     told = _told(client)
     assert told == {**sent, "state": "checking"}
     assert "相片" not in caplog.text + str(told)
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {},
+        {"create": None, "start_lease": None},
+        {"create": True},
+        {"start_lease": True},
+        {"create": True, "start_lease": True},
+    ],
+    ids=repr,
+)
+def test_the_new_fields_are_sent_only_when_asked(
+    client: TestClient, asked: dict[str, Any]
+) -> None:
+    """沒有要建、沒有要開租約時，和 0.19.0 收到的一模一樣：它多看到一格就整件拒絕."""
+    code = _pair_code(client)
+    _response, job = _send(
+        client, code.split(".", 1)[0], body={**SETTINGS, **asked}, version=MAKES
+    )
+    assert job is not None
+    wanted = {name: value for name, value in asked.items() if value}
+    said = ["還沒選：同意之後，誰都還不能用"]
+    assert job["args"] == {**{name: SETTINGS[name] for name in SENT}, "souls": said, **wanted}
+    assert job["decision"]["signature"] == sign_workspace(
+        _key_of(code), job_id=job["id"], nonce=job["decision"]["nonce"],
+        digest=args_digest(job["args"]),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("field", ["create", "start_lease"])
+def test_a_helper_that_does_not_know_the_new_fields_says_so(
+    client: TestClient, field: str
+) -> None:
+    response, job = _send(client, _pair(client), body={**SETTINGS, field: True}, version=NEW)
+    assert job is None
+    assert (response.json()["state"], response.json()["code"]) == ("not_done", "helper_too_old")
 
 
 def test_each_time_gets_a_new_number(client: TestClient) -> None:
@@ -300,15 +348,20 @@ def test_nobody_connected(client: TestClient) -> None:
     assert (response.json()["state"], response.json()["code"]) == ("not_done", "helper_offline")
     page = client.get("/v1/local-bridge/folders").json()
     assert (page["workspace"], page["sets_workspaces"]) == (None, None)
+    assert page["creates_folders"] is None
 
 
-@pytest.mark.parametrize(("version", "takes"), [(OLD, False), (NEW, True)])
+@pytest.mark.parametrize(
+    ("version", "takes", "makes"),
+    [(OLD, False, False), (NEW, True, False), (MAKES, True, True)],
+)
 def test_the_page_knows_which_form_to_show(
-    client: TestClient, version: str, *, takes: bool
+    client: TestClient, version: str, *, takes: bool, makes: bool
 ) -> None:
     """離線是不知道，不能和太舊混在一起：不然斷線一下，打到一半的表單就換掉了."""
     _poll(client, _pair(client), version)
-    assert client.get("/v1/local-bridge/folders").json()["sets_workspaces"] is takes
+    page = client.get("/v1/local-bridge/folders").json()
+    assert (page["sets_workspaces"], page["creates_folders"]) == (takes, makes)
 
 
 def test_sending_settings_needs_the_person_right_now() -> None:

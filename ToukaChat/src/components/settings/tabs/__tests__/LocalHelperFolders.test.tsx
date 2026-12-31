@@ -18,7 +18,7 @@ type RevokeOutcome =
 
 const state: { folders: Folders; work: LocalWorkspaces; onChanged: ReturnType<typeof vi.fn<() => void>> } = {
     folders: { kind: 'loading' },
-    work: { available: true, blocked: null, progress: null, own: null, choices: [], sending: false, send: vi.fn(async () => null) },
+    work: { available: true, blocked: null, progress: null, own: null, choices: [], sending: false, send: vi.fn(async () => null), creates: false, places: [] },
     onChanged: vi.fn<() => void>(),
 };
 
@@ -337,6 +337,17 @@ describe('LocalHelperFolders（ADR-0330）', () => {
         state.folders = listed({ folders: [] });
         render(<Shown status={ONLINE} />);
         expect(screen.getByText('還沒有開放任何資料夾。')).toBeDefined();
+    });
+
+    it.each<[string, Folders]>([
+        ['讀取中', { kind: 'loading' }],
+        ['讀不到', { kind: 'failed' }],
+        ['一個都沒開放', listed({ folders: [] })],
+        ['有開放的', listed()],
+    ])('看得到圖片、會送給廠商那一段一直都在：%s（ADR-0399）', (_when, folders) => {
+        state.folders = folders;
+        render(<Shown status={ONLINE} />);
+        expect(screen.getByText(/用的模型看得懂圖時，也看得到裡面的圖片.*照片裡記的拍攝地點也一起送。$/)).toBeDefined();
     });
 
     it('不是配對的人', () => {

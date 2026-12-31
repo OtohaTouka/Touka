@@ -165,6 +165,8 @@ export class FakeHelper {
   private readonly instance = newNonce();
   private revision = 0;
   private gone = false;
+  /** 掛著的那一次輪詢帶著哪個租約。 */
+  private carried: string | null = null;
   private readonly failures: unknown[] = [];
   private readonly loop: Promise<void>;
 
@@ -189,16 +191,24 @@ export class FakeHelper {
   }
 
   /**
-   * 開放名單。`seen` 是 0.19.0 起另外回報的：哪些能上網、最後一份有人按了同意的設定還在不在做；
-   * 和小幫手一樣先送它，兩份同一個次數。
+   * 開放名單。`seen` 是 0.19.0 起另外回報的：哪些能上網、最後一份有人按了同意的設定還在不在做
+   * （0.20.0 起，做完時還有順便開的租約怎樣了）；和小幫手一樣先送它，兩份同一個次數。
    */
-  async open(folders: { path: string; executable?: boolean }[], seen?: { online?: string[]; workspace?: { job: string; working: boolean } }): Promise<void> {
+  async open(folders: { path: string; executable?: boolean }[], seen?: { online?: string[]; workspace?: { job: string; working: boolean; lease?: string } }): Promise<void> {
     if (seen) {
       const networks = folders.filter((one) => one.executable).map(({ path }) => ({ path, network: !!seen.online?.includes(path) }));
       await this.told("network-report", { folders: networks, workspace: seen.workspace ?? null });
       this.revision -= 1;
     }
     await this.told("folder-report", { exposed: false, folders, omitted: 0 });
+  }
+
+  /**
+   * 等 Touka 從輪詢聽到現在的租約，結果才不會看時間碰運氣。真的小幫手多半反過來：先回報「租約開始了」，
+   * 下一次輪詢才帶著它；畫面在那之間會再讀一次，由 `useLocalRuns.test.ts` 測。
+   */
+  async leaseTold(): Promise<void> {
+    await expect.poll(() => this.carried === this.lease, { timeout: 15_000 }).toBe(true);
   }
 
   /** 設定頁請它縮小一個資料夾，做好了怎麼回。 */
@@ -224,6 +234,7 @@ export class FakeHelper {
   private async serve(): Promise<void> {
     while (!this.gone) {
       const lease = this.lease && { id: this.lease, remaining_seconds: LEASE_SECONDS };
+      this.carried = this.lease;
       const response = await pollAsHelper(this.request, this.token, this.key, { version: this.version, lease: lease || null });
       expect(response.status()).toBe(200);
       const { job, end_lease: end } = await response.json();

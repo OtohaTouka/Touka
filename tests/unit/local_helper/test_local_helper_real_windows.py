@@ -32,6 +32,7 @@ from dataclasses import replace
 from pathlib import PureWindowsPath
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from unittest.mock import MagicMock
 
 from test_local_helper_update_desk import Desk
 from touka_local import grants as grants_module
@@ -53,7 +54,8 @@ from touka_local.cages import CLOSING, MAKING, READY, SPENT, Cage, OpenStopped
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations
-from touka_local.executable_scan import AutoRunItem, scan_folder
+from touka_local.exec_records import ExecRecords
+from touka_local.executable_scan import AutoRunItem, ScanResult, scan_folder
 from touka_local.fsops import RealFs
 from touka_local.grants import (
     LIST_BROKEN,
@@ -112,6 +114,7 @@ from touka_local.view import (
     LEASE_STOPPED_TEXT,
     NEW_FOLDER_WAITS,
     OPENING_BUSY,
+    PICTURES_SEEN,
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_LEAVING,
@@ -1133,7 +1136,8 @@ def test_quitting_stops_the_opening_even_when_it_has_to_wait(shown_window, monke
     assert stopped == []
     monkeypatch.setattr(window._service, "request_close", lambda: CLOSE_WAIT)
     window._quit_button.invoke()
-    assert stopped == [True]
+    # 正在設權限的，第一下只叫停，第二下才收掉
+    assert stopped == [True, True]
     window._scan_window = None
 
 
@@ -1928,6 +1932,35 @@ def test_a_group_allowed_by_the_parent_is_not_special(tmp_path: Path) -> None:
     assert acl_is_special(str(inside)) is False
 
 
+def test_a_new_folder_is_really_made_and_looks_ordinary(tmp_path: Path, monkeypatch) -> None:
+    """請小幫手建的（ADR-0398）：只建一層；沿用上層的權限不算特殊，不然會變成要按兩次。"""
+    monkeypatch.setattr(grants_module, "SYSTEM_FOLDER_NAMES", frozenset())
+    parent = tmp_path / "AI"
+    parent.mkdir()
+    _icacls(parent, "/grant", "*S-1-1-0:(OI)(CI)(R)")
+    book = GrantBook(
+        tmp_path / "g.json",
+        fs=RealFs(),
+        env=_environment(tmp_path),
+        drive_type=lambda _a: "fixed",
+        exec_locations=lambda _path, _also=(): None,
+        exec_records=ExecRecords(tmp_path / "exec"),
+    )
+    book.set_mount_roots([])
+    with pytest.raises(Refused) as caught:
+        book.create_exec_folder(str(parent / "no"), "New")
+    assert (caught.value.code, list(parent.iterdir())) == ("not_found", [])
+    made = parent / "New"
+    assert book.check_new_exec_folder(str(made)) == str(made)
+    assert not made.exists()
+    assert book.create_exec_folder(str(parent), "New") == str(made)
+    assert [item.name for item in parent.iterdir()] == ["New"]
+    assert acl_is_special(str(made)) is False
+    with pytest.raises(Refused) as caught:
+        book.check_new_exec_folder(str(made))
+    assert caught.value.code == "exists"
+
+
 def test_the_scan_sees_hard_links_on_windows(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()
@@ -2013,6 +2046,23 @@ def test_confirming_shows_where_it_is_until_it_is_open(opening) -> None:
     shown._poll()
     assert window._scan_window is None
     assert str(window._notice["text"]) == "已開放「Comfy」。"
+
+
+@pytest.mark.parametrize("way", ["picked", "onedrive", "looked first"])
+def test_a_folder_opened_in_the_main_window_says_so(main_window, monkeypatch, way: str) -> None:
+    """從主視窗開的一般資料夾：開了之後說圖片也看得到（ADR-0399）。"""
+    window, _switches, _helper = main_window
+    grant = Grant("Notes", "D:\\Notes", writable=False)
+    monkeypatch.setattr(app_module.filedialog, "askdirectory", lambda **_k: grant.path)
+    monkeypatch.setattr(window._grants, "add", lambda _path, *, writable: grant)
+    monkeypatch.setattr(window._grants, "needs_onedrive_hint", lambda _grant: way == "onedrive")
+    if way == "looked first":
+        window._opened(grant)
+    else:
+        window._add(writable=False)
+    said = str(window._notice["text"])
+    assert said.endswith(PICTURES_SEEN)
+    assert said.startswith("這是 OneDrive" if way == "onedrive" else "已開放「Notes」。")
 
 
 def _shown_texts(widget) -> list[str]:
@@ -2328,10 +2378,10 @@ def test_agreeing_in_the_window_opens_the_folder(main_window, monkeypatch, tmp_p
     asking = window._approval
     assert isinstance(asking, WorkspaceWindow)
     # 太早按：視窗留著，寫為什麼
-    window._approve_workspace(window._gate.current)
+    window._approve_workspace(window._gate.current, None)
     assert str(asking.hint["text"]) == refusal_text("too_soon")
     monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
-    window._approve_workspace(window._gate.current)
+    window._approve_workspace(window._gate.current, None)
     window._sync_approval()
     assert window._approval is None
     assert window._service.opening_busy
@@ -2347,8 +2397,200 @@ def test_agreeing_in_the_window_opens_the_folder(main_window, monkeypatch, tmp_p
     _workspace(window, other)
     monkeypatch.setattr(window._gate, "_clock", lambda: 4.0)
     assert window._scan_window is shown
-    window._approve_workspace(window._gate.current)
+    window._approve_workspace(window._gate.current, None)
     assert window._scan_window is not shown
+
+
+# --- 順便開始租約（ADR-0398）---
+
+
+@pytest.fixture
+def leasing(main_window, monkeypatch, tmp_path):
+    """Touka 送來的「可以跑程式」設定，連同 7 天租約，等人按。背景的工作叫了才跑。"""
+    window, _switches, _helper = main_window
+    folder = tmp_path / "Comfy"
+    folder.mkdir()
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    grant = Grant("Comfy", str(folder), writable=True, executable=True)
+    result = ScanResult(str(folder), 0.0, 1, (), (), (), ())
+
+    def make(*_args, **_options) -> Grant:
+        window._grants._put([grant], [Cage(new_cage_name(), str(folder), 1, 1, READY)])
+        return grant
+
+    window._cages.scan = lambda _path, **_options: result
+    window._cages.open_executable = make
+
+    def ask() -> None:
+        _workspace(
+            window, folder, writable=True, executable=True, kind=EXECUTABLE, with_lease=True
+        )
+
+    def agree() -> None:
+        monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+        window._approval.approve.configure(state="normal")
+        window._approval.approve.invoke()
+
+    def finish() -> None:
+        # 收掉的視窗，背景的工作也要做完
+        shown = window._last_opening
+        while works:
+            works.pop(0)()
+            shown._poll()
+
+    return window, ask, agree, finish
+
+
+def _shown(window) -> str:
+    return "".join(box.text.get("1.0", "end") for box in window._approval.boxes)
+
+
+def test_agreeing_opens_the_folder_and_the_lease(leasing) -> None:
+    """一次同意，兩件都做完，結果自己收掉、通知一次。"""
+    window, ask, agree, finish = leasing
+    ask()
+    assert len(window._approval.boxes) == 3
+    assert "（這次要開放的）" in _shown(window)
+    assert window._lease.status() is None
+    agree()
+    assert window._lease.status() is None
+    finish()
+    assert window._lease.status() is not None
+    assert window._service._workspace_lease == "started"
+    assert not window._service.opening_busy
+    window._root.update()
+    assert window._scan_window is None
+    told = [text for _title, text in window._tray.notices if "已開放「Comfy」" in text]
+    assert len(told) == 1
+    assert "7 天的租約也開始了" in told[0]
+
+
+@pytest.mark.parametrize("ends", ["cancelled", "waits", "waits, cancelled again", "blocked"])
+def test_quitting_is_remembered(leasing, monkeypatch, ends: str) -> None:
+    """結束的確認框開著、等著關的時候都不開租約；真的不結束了才恢復。"""
+    window, _ask, _agree, _finish = leasing
+    seen: list[bool] = []
+    answers = [ends != "cancelled", False]
+
+    def asked(*_args, **_options) -> bool:
+        seen.append(window._lease_offers.quitting())
+        return answers.pop(0)
+
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", asked)
+    monkeypatch.setattr(
+        window._service, "request_close", lambda: "blocked" if ends == "blocked" else CLOSE_WAIT
+    )
+    assert not window._lease_offers.quitting()
+    window._close()
+    waits = ends.startswith("waits")
+    assert (seen, window._lease_offers.quitting()) == ([True], waits)
+    if ends == "waits, cancelled again":
+        window._close()
+        assert (seen, window._lease_offers.quitting()) == ([True, True], True)
+    window._closing = False
+
+
+def test_quitting_that_went_wrong_does_not_stay(leasing, monkeypatch) -> None:
+    window, _ask, _agree, _finish = leasing
+    monkeypatch.setattr(app_module.messagebox, "askokcancel", MagicMock(side_effect=OSError))
+    with pytest.raises(OSError):
+        window._close()
+    assert not window._lease_offers.quitting()
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_stopping_everything_leaves_no_lease(leasing, when: str) -> None:
+    window, ask, agree, finish = leasing
+    ask()
+    if when == "before":
+        window._stop_all()
+        agree()
+        finish()
+        # 按同意在後面：資料夾照開，租約要重新決定
+        assert "Comfy" in {grant.name for grant in window._grants.grants()}
+        assert "等的時候情況變了" in str(window._notice["text"])
+    else:
+        agree()
+        window._stop_all()
+        finish()
+        assert "Comfy" not in {grant.name for grant in window._grants.grants()}
+    assert window._lease.status() is None
+
+
+def test_a_broken_offer_still_shows_the_folder_window(leasing, monkeypatch) -> None:
+    window, ask, agree, finish = leasing
+    monkeypatch.setattr(window._folder_watch, "look_now", MagicMock(side_effect=OSError))
+    ask()
+    assert len(window._approval.boxes) == 2
+    assert "這次不能一起開租約" in _shown(window)
+    agree()
+    finish()
+    assert "Comfy" in {grant.name for grant in window._grants.grants()}
+    assert (window._lease.status(), window._service._workspace_lease) == (None, "not_started")
+
+
+def test_one_look_that_goes_wrong_after_opening_is_a_reason(leasing, monkeypatch) -> None:
+    window, ask, agree, finish = leasing
+    monkeypatch.setattr(window._folder_watch, "look_for_a_job", MagicMock(side_effect=OSError))
+    ask()
+    agree()
+    finish()
+    assert "Comfy" in {grant.name for grant in window._grants.grants()}
+    assert window._lease.status() is None
+    assert "租約沒有開始" in str(window._scan_window._status["text"])
+
+
+def test_a_program_that_did_not_stop_is_in_the_way(leasing, monkeypatch) -> None:
+    window, ask, agree, finish = leasing
+    ask()
+    monkeypatch.setattr(window._service, "not_stopped", lambda: [("D:\\Old", ())])
+    agree()
+    finish()
+    assert window._lease.status() is None
+    assert refusal_text("run_not_stopped") in str(window._scan_window._status["text"])
+
+
+@pytest.mark.parametrize("how", ["next round", "quitting"])
+def test_the_main_window_says_where_a_new_folder_is_left(
+    main_window, monkeypatch, tmp_path, how: str
+) -> None:
+    """建好之後關掉視窗：主視窗自己會說留在哪裡（ADR-0398）。"""
+    window, _switches, _helper = main_window
+    made = tmp_path / "Fresh"
+    works: list = []
+    monkeypatch.setattr(app_module, "_spawn", works.append)
+    result = ScanResult(str(made), 0.0, 1, (), (), (), ())
+    window._cages.scan = lambda _path, **_options: result
+
+    def make(_parent: str, _name: str) -> str:
+        made.mkdir()
+        return str(made)
+
+    monkeypatch.setattr(window._grants, "create_exec_folder", make)
+    _workspace(
+        window, made, writable=True, executable=True, kind=EXECUTABLE, create=True, once=True
+    )
+    monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
+    window._approve_workspace(window._gate.current, None)
+    shown = window._scan_window
+    works.pop(0)()
+    shown._poll()
+    assert "再按一次" in str(shown._status["text"])
+    shown.close()
+    assert window._scan_window is None
+    boxes: list[str] = []
+    monkeypatch.setattr(
+        app_module.messagebox, "showwarning", lambda _title, text, **_options: boxes.append(text)
+    )
+    if how == "quitting":
+        monkeypatch.setattr(window._root, "destroy", lambda: None)
+        window._leave()
+        assert [f"留在 {made}" in text for text in boxes] == [True]
+    else:
+        window._refresh_cages()
+        assert f"留在 {made}" in str(window._notice["text"])
+        assert f"留在 {made}" in window._tray.notices[-1][1]
 
 
 @pytest.mark.parametrize(
@@ -2383,7 +2625,7 @@ def test_no_python_does_not_stop_the_folder(
         seen=Seen(grant, None, 0),
     )
     monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
-    window._approve_workspace(window._gate.current)
+    window._approve_workspace(window._gate.current, None)
     assert (window._starter is not None, window._scan_window._note) == (not note, note)
 
 
@@ -2399,7 +2641,7 @@ def test_trouble_right_after_agreeing_lets_go_of_the_place(
     window._cages.held = _held
     _workspace(window, tmp_path, writable=True, executable=True, python=True, kind=EXECUTABLE)
     monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
-    window._approve_workspace(window._gate.current)
+    window._approve_workspace(window._gate.current, None)
     assert (window._scan_window, window._service.opening_busy) == (None, False)
     assert "沒有開放" in window._tray.notices[-1][1]
     assert "請從 Touka 重新送" in window._tray.notices[-1][1]
@@ -2417,7 +2659,7 @@ def test_a_wider_setting_whose_window_cannot_be_drawn_did_not_close_the_folder(
     monkeypatch.setattr(app_module, "WorkspaceScanWindow", broken)
     _workspace(window, tmp_path, writable=True, kind=WIDEN)
     monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
-    window._approve_workspace(window._gate.current)
+    window._approve_workspace(window._gate.current, None)
     assert not window._service.opening_busy
     said = window._tray.notices[-1][1]
     assert said.startswith("沒有改：")
@@ -2463,7 +2705,7 @@ def test_a_python_left_in_an_open_folder_does_not_say_it_is_closed(
     window._cages.open_executable = make
     _workspace(window, folder, writable=True, executable=True, python=True, kind=EXECUTABLE)
     monkeypatch.setattr(window._gate, "_clock", lambda: 2.0)
-    window._approve_workspace(window._gate.current)
+    window._approve_workspace(window._gate.current, None)
     shown = window._scan_window
     works.pop(0)()
     shown._poll()

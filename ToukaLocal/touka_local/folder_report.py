@@ -5,15 +5,29 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from touka_local.run_report import NOT_FOUND, OLD_TOUKA_SECONDS
+from touka_local.run_report import NOT_FOUND, OLD_TOUKA_SECONDS, UNPROCESSABLE
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from touka_local.fsops import Clock
 
 # 暫停中可能因為隨身碟拔掉而變，所以名單沒變也每隔這麼久送一次；送失敗也等這麼久再試
 FOLDER_REPORT_SECONDS: Final = 30.0
+
+
+def tell_network(send: Callable[[dict[str, Any]], int], told: dict[str, Any]) -> int:
+    """送「能不能上網」與工作區做到哪，回狀態碼。
+
+    上一版的 Touka 不收租約那一格（ADR-0398）：拿掉它馬上再送，不能連能不能上網都收不到。
+    """
+    status, workspace = send(told), told["workspace"]
+    if status == UNPROCESSABLE and workspace is not None and "lease" in workspace:
+        kept = {name: value for name, value in workspace.items() if name != "lease"}
+        status = send({**told, "workspace": kept})
+    return status
 
 
 class FolderReporter:

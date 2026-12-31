@@ -160,6 +160,11 @@ def is_protected_name(name: str) -> bool:
     return name.casefold() in _PROTECTED_NAMES
 
 
+def is_auto_run_folder(name: str) -> bool:
+    """編輯器與 AI 工具打開上一層時，會自己讀、自己跑裡面的設定。"""
+    return name.casefold() in _AUTO_RUN_FOLDERS
+
+
 def check_segment_allowed(name: str) -> None:
     """路徑裡的每一段都不能是受保護的名稱。"""
     if is_protected_name(name):

@@ -16,7 +16,11 @@ from src.utils.time_utils import get_monotonic_ms
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from src.models.local_bridge import LocalWorkspaceRequest, LocalWorkspaceResult
+    from src.models.local_bridge import (
+        LocalWorkspaceRequest,
+        LocalWorkspaceResult,
+        WorkspaceLease,
+    )
 
 # 小幫手每 30 秒回報一次；這麼久沒有新消息就說不確定
 QUIET_SECONDS: Final = 75.0
@@ -48,6 +52,7 @@ class Wish:
     ended: tuple[Literal["done", "not_done"], str | None] | None = None
     lost: bool = False  # 等的時候有勾的靈魂被拿掉、刪掉：整份不存
     saving: bool = False
+    lease: WorkspaceLease | None = None  # 小幫手說順便開的租約怎樣了；記下就不再改
     saved: bool | None = None  # 只存一次；沒存成的由人重選，不會之後又自己冒出來
 
     def look(self, now: float) -> tuple[WishState, str | None]:

@@ -91,11 +91,15 @@ class Desk:
         if answer is not None and answer.job is not None:
             self.jobs.append(answer.job)
 
-    async def network(self, *, working: bool | None = None, job: str | None = None) -> None:
+    async def network(
+        self, *, working: bool | None = None, job: str | None = None, lease: str | None = None
+    ) -> None:
         """能不能上網、最後一份有人同意的設定做到哪裡：小幫手先送這一份."""
         record = self.pairing.current()
         assert record is not None
         told = None if working is None else {"job": job or self.jobs[-1].id, "working": working}
+        if told is not None and lease is not None:
+            told["lease"] = lease
         runs = [f for f in self.folders if f["executable"]]
         rows = [{"path": f["path"], "network": f["network"]} for f in runs]
         report = LocalNetworkReport.model_validate({
@@ -236,6 +240,155 @@ async def test_the_picked_souls_count_only_after_it_is_open(desk: Desk) -> None:
     assert (shown.id, shown.name, shown.adding) == (KEY, "ComfyUI", True)
     assert desk.picked() == [MIMI]
     assert PLACE not in shown.model_dump_json()
+
+
+async def test_a_folder_the_helper_made_counts_the_same_way(desk: Desk) -> None:
+    """請小幫手建的（ADR-0398）：做好之後，這次勾的靈魂照樣存."""
+    desk.version = "0.20.0"
+    await desk.report()
+    job = await desk.sent(**RUNS, create=True)
+    assert job.args["create"] is True
+    await desk.answer()
+    assert (desk.state(), desk.picked()) == ("checking", [])
+    await desk.report(entry(executable=True, network=True), working=False)
+    await desk.quiet()
+    assert (desk.state(), desk.picked()) == ("done", [MIMI])
+
+
+# ---- 順便開租約（ADR-0398）：只照小幫手說的 ----
+
+
+LEASED: Final = {**RUNS, "start_lease": True}
+RUNNING: Final = {"executable": True, "network": True}
+
+
+@pytest.fixture
+async def leasing(desk: Desk) -> Desk:
+    desk.version = "0.20.0"
+    await desk.report(entry(OTHER))
+    return desk
+
+
+def _told(desk: Desk) -> tuple[str, str | None]:
+    return desk.shown().state, desk.shown().lease
+
+
+@pytest.mark.parametrize("said", ["started", "paused", "already", "not_started"])
+async def test_the_lease_is_what_the_helper_said(leasing: Desk, said: str) -> None:
+    """等人按、檢查中都說在等；做好的時候說什麼就是什麼，之後不再改."""
+    job = await leasing.sent(**LEASED)
+    assert job.args["start_lease"] is True
+    assert _told(leasing) == ("asking", "waiting")
+    await leasing.answer()
+    await leasing.report(entry(OTHER), working=True)
+    assert _told(leasing) == ("checking", "waiting")
+    await leasing.report(entry(**RUNNING), working=False, lease=said)
+    assert _told(leasing) == ("done", said)
+    await leasing.report(entry(**RUNNING), working=False)
+    await leasing.report(entry(OTHER))
+    other = "started" if said != "started" else "not_started"
+    await leasing.report(entry(**RUNNING), working=False, lease=other)
+    assert _told(leasing) == ("done", said)
+
+
+async def test_a_helper_that_says_nothing_about_the_lease_is_unsure(leasing: Desk) -> None:
+    """不說就是不確定：不能猜成開始了，也不能說沒有."""
+    await leasing.sent(**LEASED)
+    await leasing.answer()
+    await leasing.report(entry(**RUNNING), working=False)
+    assert _told(leasing) == ("done", "unsure")
+
+
+async def test_a_lease_told_while_the_folder_is_unclear_is_kept(leasing: Desk) -> None:
+    """名單還說不準（暫停中）時說過的，等到有結論照樣用；太久沒消息的也照說過的."""
+    await leasing.sent(**LEASED)
+    await leasing.answer()
+    await leasing.report(entry(**RUNNING, usable=False), working=False, lease="started")
+    assert _told(leasing) == ("checking", "waiting")
+    await leasing.report(entry(**RUNNING), working=False)
+    assert _told(leasing) == ("done", "started")
+
+
+async def test_a_lease_told_and_then_silence_is_not_lost(leasing: Desk) -> None:
+    await leasing.sent(**LEASED)
+    await leasing.answer()
+    await leasing.report(entry(**RUNNING, usable=False), working=False, lease="started")
+    await leasing.pass_time(76)
+    assert _told(leasing) == ("unsure", "started")
+
+
+async def test_a_lease_nobody_heard_about_is_unsure(leasing: Desk) -> None:
+    await leasing.sent(**LEASED)
+    await leasing.answer()
+    await leasing.pass_time(76)
+    assert _told(leasing) == ("unsure", "unsure")
+
+
+async def test_what_is_still_being_done_does_not_say_how_the_lease_went(leasing: Desk) -> None:
+    """還在做的、別件的、名單沒跟上的都不算小幫手的結論."""
+    await leasing.sent(**LEASED)
+    await leasing.answer()
+    await leasing.report(entry(OTHER), working=True, lease="started")
+    await leasing.report(entry(OTHER), working=False, job="Z" * 22, lease="started")
+    leasing.folders, leasing.revision = [entry(**RUNNING)], leasing.revision + 1
+    await leasing.network(working=False, lease="already")
+    assert _told(leasing) == ("checking", "waiting")
+    leasing.revision += 1
+    await leasing.report(entry(**RUNNING), working=False)
+    assert _told(leasing) == ("done", "unsure")
+
+
+@pytest.mark.parametrize("code", ["not_opened", "lease_not_with_this", "helper_offline"])
+async def test_nothing_done_started_no_lease(leasing: Desk, code: str) -> None:
+    await leasing.sent(**LEASED)
+    await leasing.answer(code, "refused", message="No.")
+    assert (_told(leasing), leasing.shown().code) == (("not_done", "not_started"), code)
+
+
+async def test_a_folder_that_did_not_open_says_what_the_helper_said(leasing: Desk) -> None:
+    await leasing.sent(**LEASED)
+    await leasing.answer()
+    await leasing.report(entry(OTHER), working=False, lease="not_started")
+    assert _told(leasing) == ("not_done", "not_started")
+
+
+async def test_without_asking_nothing_is_said_about_a_lease(leasing: Desk) -> None:
+    """沒有要求的，小幫手多說了也不提；送出去的也沒有那一格."""
+    job = await leasing.sent(**RUNS)
+    assert "start_lease" not in job.args
+    assert _told(leasing) == ("asking", None)
+    await leasing.answer()
+    await leasing.report(entry(**RUNNING), working=False, lease="started")
+    assert _told(leasing) == ("done", None)
+
+
+async def test_an_older_helper_that_takes_over_never_gets_a_lease_request(leasing: Desk) -> None:
+    """排著的時候換回 0.19.0：它多看到一格就整件拒絕，交出去之前就停下來."""
+    assert (await leasing.send(**LEASED)).state == "asking"
+    before = len(leasing.jobs)
+    leasing.version = "0.19.0"
+    async with asyncio.timeout(PATIENCE_SECONDS):
+        while leasing.state() == "asking":
+            await leasing.poll()
+            await asyncio.sleep(0)
+    assert len(leasing.jobs) == before
+    assert (_told(leasing), leasing.shown().code) == (("not_done", "not_started"), "helper_too_old")
+
+
+async def test_a_folder_that_already_runs_programs_gets_no_lease_request(leasing: Desk) -> None:
+    """表單只在這次才變成可以跑程式時給這一格；畫面舊了的請人重看."""
+    await leasing.report(entry(executable=True))
+    changes = {**LEASED, "python": False, "adding": False, "souls": []}
+    shown = await leasing.send(**changes)
+    assert (shown.state, shown.code, shown.lease) == (
+        "not_done", "workspace_changed", "not_started",
+    )  # fmt: skip
+
+
+async def test_a_plain_folder_may_become_one_with_a_lease(leasing: Desk) -> None:
+    await leasing.report(entry())
+    job = await leasing.sent(**{**LEASED, "python": False, "adding": False, "souls": []})
+    assert job.args["start_lease"] is True
 
 
 async def test_the_report_may_come_before_the_answer(desk: Desk) -> None:
@@ -658,6 +811,7 @@ def test_which_codes_mean_nothing_was_done() -> None:
         # 小幫手沒有跳視窗
         "helper_exposed", "open_paused", "approval_busy", "approval_cooldown", "bad_signature",
         "bad_request", "needs_new_pairing", "exec_remove_only", "python_only_new", "io_error",
+        "lease_not_with_this",
         "internal",
         # 跳了視窗，人沒有同意
         "not_opened", "no_decision",

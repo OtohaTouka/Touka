@@ -425,7 +425,7 @@ tests/
 | `unit/test_ask_user_stop.py` | ADR-0308：提問沒等到回答時這一輪結束、不再呼叫模型；空白送出算沒回答；固定文字的內容與容錯 |
 | `unit/local_helper/test_local_helper_paths_rules.py` | ADR-0312：小幫手的路徑與檔名規則，每條拒絕規則一個案例 |
 | `unit/local_helper/test_local_helper_grants.py` | ADR-0312：哪些資料夾能開放、重疊與掛載根、每次使用重新核對 |
-| `unit/local_helper/test_local_helper_operations.py` | ADR-0312：固定動作、核准清單與快照、執行前重驗、紀錄與復原 |
+| `unit/local_helper/test_local_helper_operations.py` | ADR-0312：固定動作、核准清單與快照、執行前重驗、紀錄與復原；要了才回圖、怎樣算圖、多大（ADR-0399） |
 | `unit/local_helper/test_local_helper_connection.py` | ADR-0312：協議未知欄位拒絕、只連本機、不跟隨轉址 |
 | `unit/local_helper/test_local_helper_tray.py` | ADR-0338：系統匣送出的 Tcl 指令、沒變不重設、出錯不往外丟、提示與通知的字與長度、選單不核准任何事（ADR-0353 3c-1 起四項）、核對按鈕指令名稱的樣子 |
 | `unit/local_helper/test_local_helper_approval_view.py` | ADR-0312：一次一個核准視窗、冷卻、自動拒絕、畫面文字消毒 |
@@ -450,9 +450,10 @@ tests/
 | `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。電腦忙時 Tcl 一時讀不到自己的檔案，等半秒再開一次，還是開不起來才失敗。`windows_released` 包住每個測試，跑完後由開視窗的那條執行緒回收視窗物件，測試失敗也一樣（留給別的執行緒回收，Tcl 會中止整個 pytest） |
 | `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗；關掉的視窗在測試跑完時就回收 |
 | `unit/local_helper/test_local_helper_network.py` | ADR-0383：資料夾能不能上網：名單第 2 版與舊檔、關掉的順序、磁碟滿了與重開後還是關、名單壞掉後重新開放還是關、開出來不比視窗寫的寬 |
-| `unit/local_helper/test_local_helper_workspace.py` | ADR-0384：收到整份設定：章、和名單比要做什麼、什麼時候跳視窗、排隊與停收、同意之後回什麼 |
+| `unit/local_helper/test_local_helper_workspace.py` | ADR-0384：收到整份設定：章、和名單比要做什麼、什麼時候跳視窗、排隊與停收、同意之後回什麼；ADR-0398：請小幫手建資料夾，按同意之前什麼都不寫 |
 | `unit/local_helper/test_local_helper_widen.py` | ADR-0384：放寬與打開上網：名單變了就不做、每一步失敗或當機之後還是關的 |
 | `unit/local_helper/test_local_helper_workspace_text.py` | ADR-0384：同意視窗寫什麼：現在與之後、Touka 說給誰用、租約、不能開放的原因 |
+| `unit/local_helper/test_local_helper_lease_offer.py` | ADR-0398：開放資料夾時順便開租約：什麼時候問、開始前依序看什麼、每一種沒開成怎麼說（不碰 Tk） |
 | `unit/local_helper/test_local_helper_workspace_window.py` | ADR-0384：同意視窗與檢查視窗（真 Tk、只在 Windows）：看到最後才按得了、有東西要看就再問一次、做完才放掉位置 |
 | `unit/local_helper/test_local_helper_exec_grants.py` | ADR-0353 PR 3b：可以跑程式的資料夾在名單裡：檔案格式、只能在小幫手開、收回整筆拿掉並記住、曾經可以跑程式的位置要先走訪、基準就是看過的清單、新建空資料夾、檔案工具只能看不能改（2026-12-26 修訂） |
 | `unit/local_helper/test_local_helper_exec_locations.py` | ADR-0353 PR 3b：可以跑程式的位置規則：使用者與已知資料夾、PATH、工具會自動讀的位置和它們的上層，比實際位置，讀不到就拒絕 |
@@ -470,7 +471,8 @@ tests/
 | `unit/local_helper/test_local_helper_cage_files_windows.py` | ADR-0353 PR 4e：同上，真的 NTFS（只在 Windows、只動暫存資料夾）：和一般讀法看到的一樣、junction 不走進去、別人占著也讀得到 |
 | `unit/local_helper/test_local_helper_cage_watch.py` | ADR-0353 PR 4e：定期檢查：什麼時候看、和看過的比、通知、「看過了」、三次看不完才停用、看的途中名單變了；記不住權限的磁碟；PR 7-0：醒著的時鐘、來來去去的只算一次 |
 | `unit/local_helper/test_local_helper_display.py` | ADR-0312：小幫手視窗跟著螢幕縮放的倍數、字型選擇、宣告縮放失敗不影響服務 |
-| `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同 |
+| `unit/test_limits_told_up_front.py` | 工具說明先講清楚限制（電腦上的兩個工具、子代理、讀網頁、任務清單、記憶），寫的數字和名稱要和程式、小幫手、子代理的角色設定一樣 |
+| `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同；怎樣算圖兩邊一致、說給人聽的上限是真的（ADR-0399） |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
 | `unit/test_local_folder_souls_security.py` | ADR-0376：名單檔：沒挑就不能用、讀不懂與讀不到、換人配對、同名靈魂、上限 |
 | `unit/test_project_place_security.py` | ADR-0378：專案的資料夾在 Touka 裡、電腦上、沒有或無法確認；在電腦上時誰都拿不到專案根、網頁端點說明原因、靈魂聽到的說法 |
@@ -519,10 +521,11 @@ tests/
 | `unit/test_local_bridge_host.py` | 協議第 5 版：打招呼只回應本機的 Host（擋網頁的 DNS 重新綁定） |
 | `unit/test_tool_previews.py` | ADR-0317：核准前的預覽：誰會被預覽、預覽失敗不跳卡、卡片放得下才有確認值、核准之後誰算決定的人 |
 | `unit/test_local_files_mode_approval.py` | ADR-0317：走真的工具執行器：卡片帶清單、三種模式各是誰決定、預覽失敗擋在卡片前、模型寫不進誰決定的、章驗得過 |
+| `lint/test_touka_local_agreed_lease.py` | ADR-0398：順便開的租約一定是人看完、按了同意才開；視窗畫的和要開的是同一份；每一步各有改壞的案例 |
 | `lint/test_touka_local_boundary.py` | ADR-0312：小幫手能用的模組是允許清單，沒有執行程式與開網路入口的管道；ADR-0338：只有 `tray.py` 能叫 `tk systray`／`tk sysnotify` 的窄口、核對函式只准定義一次、禁止改函式名稱與 Tcl 變數、Tk 會轉給 Tcl 的方法、主視窗的原生對話框都有標記且只准直接寫法 |
 | `lint/test_touka_local_win32_allowlist.py` | ADR-0353 PR 3b：小幫手 `winapi.py` 只能叫白名單上的 Win32 函式與 DLL，也不能用名稱取函式 |
 | `integration/test_dev_channel_router.py` | ADR-0335 PR 1b：開發者通道的入口：管理員入口只給人類管理員（代打、靈魂、一般使用者都不行）、CSRF、只有開啟者能產生憑證、換開啟者或作廢後舊憑證 401、開關關著 404、憑證不是身分、回報分頁與狀態只往前、公告的拒收條件（含看不見的字元）、存檔拒收對錯誤碼、查工作在事件迴圈上跑、只有開發者閘讀憑證標頭；PR 2：歷史入口只給人類管理員、不快取、不建檔、開關關著也看得到、壞檔標示與改名後的份數 |
-| `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回 |
+| `integration/test_local_bridge_router.py` | ADR-0312：配對只給人類管理員、權杖不等於身分、工作經端點來回；只有要了圖的那一件可以比較大（ADR-0399） |
 | `integration/test_local_workspace_router_security.py` | ADR-0384：送一整份工作區設定的端點：只有配對的人本人、要當下驗證、每一格都要說、太舊的小幫手收不到、不認得的回報是不確定 |
 | `integration/test_local_workspace_progress_security.py` | ADR-0384：新增、放寬工作區：什麼時候才算做好、結論只定一次、一次一件、勾的靈魂什麼時候才算數、等的時候變了就不存 |
 | `integration/test_local_folder_souls_router.py` | ADR-0376：給與拿掉靈魂的端點：只有配對的人本人、給要本人驗證、拿掉時停程式、刪除靈魂一起拿掉 |
@@ -532,7 +535,7 @@ tests/
 | `ToukaChat/e2e-real/settings-changed.spec.ts` | 實際驗證（ADR-0397）：在設定頁關掉上網、小幫手又打開，下一句靈魂就聽到什麼時候、誰改的，之後留在歷史裡不重說；灰字點得開，重新整理還在；手機寬度不能橫向捲動 |
 | `integration/test_local_run_confirm_security.py` | ADR-0353 PR 6a：確認的端點：小幫手自己的程式核對得過回覆的章、舊的搬移刪除照舊、號碼不齊拒絕 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束；連線日誌不含秘密與帳號名稱 |
-| `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
+| `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型（圖不進文字、看不到時說原因，ADR-0399）、參數合約、內建風險分類只在設定檔成功載入時生效 |
 | `unit/test_dev_channel_store.py` | ADR-0335：開發者通道的存檔：開關關著不建任何東西、上限與拒收、壞檔改名與編號接續、遮罩（含沒貼完整的私鑰；掃不完就整段不給）、公告只給指定的靈魂、開關檔讀檔出錯（給閘的是讀不到）與內容壞掉（當成關）分開 |
 | `unit/test_dev_channel_gate.py` | ADR-0335：誰能用開發者通道，每個條件逐一拿掉；子代理換成派它的靈魂；標頭不算身分 |
 | `unit/test_dev_channel_tool.py` | ADR-0335：工具列不列、硬叫被拒、回報附這段對話的失敗、子代理只能回報、三種模式的核准、公告是資料 |
@@ -899,7 +902,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_browser_check.py` | 瀏覽器在執行器裡開不開得起來的檢查（`tests/docker/browser_check.py`，由 `executor_check.py` 呼叫；真的只在 CI 的 `container` 工作跑）本身：用假的執行器，每一種證據壞掉都算沒過、逾時時印得出走到哪一步與瀏覽器的訊息、只有隔離時才被拒絕的呼叫分開列、哪一項沒過都問環境並和沒有隔離時比、記憶體不夠被核心殺掉的分得出來、太長的線索留頭尾並說省略幾行；`browser_probe.py` 用假的 Playwright 跑完每一步、出錯時在 Playwright 收尾之前就記下原因、整棵行程樹的記憶體與執行緒數算得對、被殺掉時也留著；`executor_run.py` 的兩個時間上限真的交到執行器；網頁與檢查的期望對得上；Linux 上有 gcc 時真的編譯 `refused_calls.c`，追蹤一條被拒絕的指令、跨資料夾搬不動、當掉與逾時 |
 | `test_no_network_check.py` | 「完全沒有網路」的容器檢查（`tests/docker/no_network_check.py`，由 `executor_check.py` 呼叫；真的只在 CI 的 `container` 工作跑）本身：對照沒收到、沒有網路時收到一筆或總計多一個、沒試過、開得不夠久、行程沒有多一個過濾、留下行程，每一種都算沒過而且印得出線索，找原因排在三種結束的檢查後面；名單、網頁與送的程式三邊的項目一致；接收端 `network_receiver.py` 真的開起來（只在本機），收到的逐筆核對 |
 | `test_browser_in_the_image.py` | 映像裡的無畫面瀏覽器：自成一層、剛好一個 Debian 套件、版本印在建置紀錄裡；Playwright 自帶的 Node 在安裝的同一個 `RUN` 換成映像那一份；沒有地方叫 Playwright 下載瀏覽器；Playwright 只在 `ToukaProxy` 的 `browser` 群組、釘死版本、和 `uv.lock` 相同，產品程式沒有匯入它 |
-| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟（含用 0.1.5、0.1.6、0.1.7 的設定資料夾起 proxy）與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`；ADR-0388 起端到端之前先把 cairosvg 裝進專用空間的兩個專案） |
+| `test_isolation_junit_check.py`、`tests/lint/test_isolation_ci_workflow.py` | CI 的 junit checker（failed／error、skip 標籤、不安全分支必須 passed、拒收 PID 1、facts）與 workflow 形狀（types、REQUIRE、sysctl 步驟、兩個 pass、不可跳過、唯讀權限、容器 job 的步驟（含用 0.1.5、0.1.6、0.1.7、0.1.8 的設定資料夾起 proxy）與 MPTCP 覆寫；容器 job 在 PR 改到隔離路徑時自動跑，帶 `isolation` 標籤或手動觸發強制跑；路徑清單含 `protocols/mcp/isolated_stdio.py`，與觸發條件都釘住；ADR-0279 起容器 job 在建好映像後跑 `tests/docker/permission_init_real.py`，路徑清單加 `ToukaHeartbeat/permission_init.py`；ADR-0388 起端到端之前先把 cairosvg 裝進專用空間的兩個專案） |
 | `test_deployment_permissions.py` | GHCR `touka-init`（`ToukaHeartbeat/permission_init.py`）的契約，只用模擬中繼資料：帳號與權限能力、掛載重疊與別名、漂移、上限、描述元預算、只經描述元修改、輸出不含名稱；ADR-0279 的略過規則（符號連結、FIFO、socket、裝置、多連結檔、setid 檔不開啟；延伸屬性只讀不改；根目錄與兩個工作區根照舊失敗；只需改擁有者的 setgid 資料夾照常處理、還要補權限位元的在盤點時就拒絕；工具資料夾只在代理人或伺服器資料夾底下略過、只限資料夾、名單和 `SCAN_SKIP_NAMES` 相同；略過算進項目數、層數與清單位元組上限；無法解碼的檔名照常處理；略過的項目被換掉仍失敗）。真核心那一半在 `tests/docker/permission_init_real.py`（主機上用 docker 跑三種情況，資料只在 `touka-pinit-test-*` volume） |
 | `tests/lint/test_executor_server_imports.py`、`test_isolation_boundary_no_full_env.py` | 執行器伺服器只匯入允許的模組、匯入的專案模組都在 `EXECUTOR_CODE_FILES`、沿路的 `__init__.py` 不匯入東西、不用 `Any`／SimpleNamespace；隔離邊界（含 `protocols/mcp/isolated_stdio.py`）不碰 `child_python_env`／`get_full_env`／`get_clean_env`（含別名、相對匯入、字串取用） |
 | `tests/lint/test_proxy_import_order.py` | 只解析原始碼模擬匯入順序（不匯入專案）：單獨先匯入 `react_core`、`compactor`、`subagent_tools`、`sns_gateway`、`claude_handler`、`main` 都不會碰到初始化到一半的模組；自我測試抓得到兩個檔互相 `from … import`（ADR-0369） |
@@ -1887,7 +1890,7 @@ python scripts/guard_all.py
 | `e2e-real/project-on-computer.spec.ts` ⭐ | ADR-0378 實際驗證：專案的資料夾在使用者電腦上時，靈魂一開始就知道；指令與專案檔案直接說原因、不跳審批卡、不改在別的地方做 |
 | `ToukaChat/e2e-real/context-trim.spec.ts` ⭐ | ADR-0368 實際驗證：沙盒的 `model_context_windows.json` 把上限設小，同一個大檔讀三次，每一步都把上一份換成一句話、這一輪做完，畫面只有一則提示、帶總數 2，重新整理後還是一則 |
 | `ToukaChat/e2e-real/context-compact.spec.ts` ⭐ | ADR-0369 實際驗證：沙盒上限設小，先放一段很長的較早對話，再讀 4 個小檔（清不掉）和一個大檔，清完還太滿時較早的內容換成假摘要員的摘要＋使用者原話，最近 3 步留著，這一輪做完，分隔線重新整理後還在 |
-| `e2e-real/see-images.spec.ts` ⭐ | ADR-0363 PR 3a 實際驗證：靈魂讀專案裡的圖，看得到圖的模型下一次請求裡有那張圖，看不到的只收到一句話；畫面上沒有圖的內容 |
+| `e2e-real/see-images.spec.ts` ⭐ | ADR-0363 PR 3a 實際驗證：靈魂讀專案裡的圖，看得到圖的模型下一次請求裡有那張圖，看不到的只收到一句話；畫面上沒有圖的內容。ADR-0399：使用者電腦上的圖也一樣，看不到圖的模型小幫手不會被要，下一則就不再帶 |
 | `e2e-real/background-commands.spec.ts` ⭐ | ADR-0363 PR 2b 實際驗證：真的在背景跑兩條很久的指令，列在最新訊息下面、看得到最後一行、金鑰被遮、重新整理後還在、一條一條停 |
 | `e2e-real/subagent-cards.spec.ts` ⭐ | ADR-0342 PR B 實際驗證：背景派工時把子代理自己的第一次模型呼叫扣住，卡片寫代號、還在跑、目標、背景執行，最新回覆上方「目前 1 個子代理在跑」點開看得到代號與目標；放行後那一組自己收起，按開後不再寫還在跑，Token Usage 寫「子代理・派它的：靈魂・目標」；工具清單沒有 `mission_tools` 的靈魂派工，做完寫等它做完；子代理用兩個工具（一個失敗、一個成功）時，步驟跑的時候自己打開並跟上，做完與重新整理後都還看得到，主代理的工具組仍只有派工那一步（ADR-0359） |
 | `e2e-real/subagent-full-output.spec.ts` ⭐ | ADR-0359 PR 1 實際驗證：子代理回得很長，派工結果只有結尾和編號，靈魂接著用編號讀到開頭（不跳卡、子代理自己沒有這個工具），畫面展開看得到，重新整理後一樣 |

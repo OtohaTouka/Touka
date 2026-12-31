@@ -2,9 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, createSoul, localFolders } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
-import {
-  FakeHelper, openLocalHelperTab, pairAndConnect, workspaceStamp, type HelperJob,
-} from "./lib/fake_helper";
+import { FakeHelper, newNonce, openLocalHelperTab, pairAndConnect, type HelperJob, workspaceStamp } from "./lib/fake_helper";
 import { newChatWith, openChat, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
 
 // 從 Touka 設定電腦上的工作區（ADR-0384）：畫面上選好、小幫手只跳一個視窗問要不要、同意了才算。
@@ -18,10 +16,20 @@ async function askToAdd(page: Page, name: string, level = /^可以跑程式/): P
   await page.getByRole("dialog").getByRole("radio", { name: level }).check();
 }
 
+/** 新增一個要請小幫手建的（ADR-0398）；0.20.0 起預設就是這一種。 */
+async function askToMake(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "新增工作區" }).click();
+  const form = page.getByRole("dialog");
+  await expect(form.getByRole("radio", { name: /^建一個新的/ })).toBeChecked();
+  await expect(form.getByRole("radio", { name: /^可以跑程式/ })).toHaveCount(0); // 只有這一種，不用選
+  await form.getByLabel("放在哪裡").fill(place(""));
+  await form.getByLabel("新資料夾的名稱").fill(name);
+}
+
 const submit = (page: Page) => page.getByRole("button", { name: "送到小幫手" }).click();
 
 /** 小幫手收到的那一件：核對章和內容；`answer` 是人在視窗按了什麼。 */
-function atTheWindow(helper: FakeHelper, answer: object): Promise<HelperJob> {
+function atTheWindow(helper: FakeHelper, answer: object | Promise<object>): Promise<HelperJob> {
   return new Promise((resolve) => {
     helper.answers.request_workspace = (job) => {
       expect(job.decide_within).toBe(300);
@@ -50,6 +58,9 @@ test("工作區設定的章和 Touka、小幫手的固定測資相同", () => {
   const decision = { nonce: "A".repeat(22), decided_by: "owner_request", digest: "", shown: "", signature: "" };
   expect(workspaceStamp(key, { id: "job-1", args, decision })).toBe(
     "9a77aa3ae36b5ce87c48f498a92d995f1d9e6bb003702f9edfa979f1ef57df3c",
+  );
+  expect(workspaceStamp(key, { id: "job-1", args: { ...args, create: true }, decision })).toBe(
+    "40926ff6a59a0fa83f126c28cd29dfccb3e5536d2390198e2f39d77a3d0f13a0",
   );
 });
 
@@ -104,6 +115,127 @@ test("設定頁新增工作區：同意之後勾的靈魂馬上用得到、沒�
     expect(await told(page, "你看得到哪些資料夾？")).toContain('"畫圖環境"');
     await newChatWith(page, "LeftOutSoul");
     expect(await told(page, "那你看得到哪些資料夾？")).not.toContain('"畫圖環境"');
+  } finally {
+    await helper.stop();
+  }
+});
+
+test("請小幫手建一個新資料夾：舊版沒有這一項；同意後不用等十秒就看到在檢查；專案表單也能建", async ({ page, request }, info) => {
+  const admin = await adminLogin();
+  await createSoul(admin, "NewFolderSoul", ["local_files", "local_terminal"]);
+  const { token, key } = await pairAndConnect(page, request);
+  const helper = new FakeHelper(request, token, key);
+  helper.version = "0.19.0";
+  const dialog = page.getByRole("dialog");
+  try {
+    await helper.open([], {});
+    await page.getByRole("button", { name: "新增工作區" }).click();
+    await expect(dialog.getByLabel("資料夾路徑")).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: /^建一個新的/ })).toHaveCount(0);
+    helper.version = "0.20.0"; // 表單開著時更新：還沒動過的換成新的樣子
+    await expect(dialog.getByRole("radio", { name: /^建一個新的/ })).toBeChecked();
+    await dialog.getByRole("button", { name: "取消" }).click();
+
+    await askToMake(page, "新環境");
+    await dialog.getByRole("checkbox", { name: /^NewFolderSoul/ }).check();
+    await shot(page, info, "make");
+    let agree = () => {};
+    const pressed = new Promise<object>((resolve) => { agree = () => resolve(AGREED); });
+    const asked = atTheWindow(helper, pressed);
+    await submit(page);
+    const job = await asked;
+    expect(job.args).toEqual({
+      path: place("新環境"), writable: true, executable: true, network: false, python: true, souls: ["NewFolderSoul"], create: true,
+    });
+    await expect(page.getByText(/^「新環境」已經送給小幫手/)).toBeVisible();
+    // 先扣著回答，等畫面讀過「還在等」才放行：平常 10 秒才看一次的話，5 秒內看不到
+    agree();
+    await expect(page.getByText(/^「新環境」：小幫手正在檢查和設定/)).toBeVisible({ timeout: 5_000 });
+    await helper.open([folder("新環境")], { workspace: { job: job.id, working: false } });
+    await expect(page.getByText("「新環境」開放好了。")).toBeVisible();
+    await expect(page.getByText("可以用的靈魂：NewFolderSoul")).toBeVisible();
+
+    await page.goto("/");
+    await openSideMenu(page);
+    await page.getByRole("menuitem", { name: "專案管理" }).click();
+    await page.getByRole("button", { name: "新增專案" }).click();
+    await page.getByRole("radio", { name: "我的電腦上" }).check();
+    await page.getByLabel("專案名稱").fill("新環境測試");
+    await askToMake(page, "Fresh");
+    await shot(page, info, "make-from-project");
+    const fromProject = atTheWindow(helper, AGREED);
+    await submit(page);
+    const second = await fromProject;
+    expect(second.args).toMatchObject({ path: place("Fresh"), create: true });
+    await helper.open([folder("新環境"), folder("Fresh")], { workspace: { job: second.id, working: false } });
+    await expect(page.getByRole("checkbox", { name: /^Fresh/ })).toBeChecked();
+    await expect(page.getByText("已經勾進這個專案，按「儲存專案」才算。")).toBeVisible();
+  } finally {
+    await helper.stop();
+  }
+});
+
+test("順便開租約：先勾好、同一個視窗同意；小幫手說開始了才說開始了，沒開始說得出來；已經有的不再問", async ({ page, request }, info) => {
+  await adminLogin();
+  const { token, key } = await pairAndConnect(page, request);
+  const helper = new FakeHelper(request, token, key);
+  helper.version = "0.20.0";
+  const dialog = page.getByRole("dialog");
+  const lease = dialog.getByRole("checkbox", { name: "順便開始租約（7 天）" });
+  try {
+    await helper.open([], {});
+    await askToMake(page, "還沒回報");
+    // 小幫手還沒說過租約怎樣：不能猜
+    await expect(lease).toBeDisabled();
+    await expect(dialog.getByText(/^現在看不出租約怎麼樣/)).toBeVisible();
+    await helper.report();
+    await expect(lease).toBeChecked({ timeout: 15_000 }); // 10 秒讀一次
+    await expect(lease).toBeEnabled();
+    await dialog.getByLabel("新資料夾的名稱").fill("一起開");
+    await shot(page, info, "lease-form");
+    const first = atTheWindow(helper, AGREED);
+    await submit(page);
+    const job = await first;
+    expect(job.args).toMatchObject({ path: place("一起開"), create: true, start_lease: true });
+    await helper.open([], { workspace: { job: job.id, working: true } });
+    await expect(page.getByText(/^要停的話，只能在電腦上按/)).toBeVisible();
+    await shot(page, info, "lease-checking");
+    helper.lease = newNonce();
+    await helper.leaseTold();
+    await helper.report();
+    await helper.open([folder("一起開")], { workspace: { job: job.id, working: false, lease: "started" } });
+    await expect(page.getByText("「一起開」開放好了。")).toBeVisible();
+    await expect(page.getByText("7 天的租約也開始了。")).toBeVisible();
+    // 同一頁的兩句話不能相反：不等平常的 10 秒
+    await expect(page.getByText(/^租約開著，還剩/)).toBeVisible({ timeout: 5_000 });
+    await shot(page, info, "lease-started");
+
+    // 已經有租約：不問，也不帶
+    await askToMake(page, "第二個");
+    await expect(dialog.getByRole("checkbox", { name: "放一份 Python" })).toBeVisible();
+    await expect(lease).toHaveCount(0);
+    const second = atTheWindow(helper, AGREED);
+    await submit(page);
+    const without = await second;
+    expect(without.args).not.toHaveProperty("start_lease");
+    await helper.open([folder("一起開"), folder("第二個")], { workspace: { job: without.id, working: false } });
+    await expect(page.getByText("「第二個」開放好了。")).toBeVisible();
+
+    // 租約收回了，再一起開；這次小幫手說沒有開始
+    helper.lease = null;
+    await helper.report();
+    await expect(page.getByText(/^現在沒有租約/)).toBeVisible({ timeout: 15_000 });
+    await askToMake(page, "第三個");
+    await expect(lease).toBeChecked();
+    const third = atTheWindow(helper, AGREED);
+    await submit(page);
+    const last = await third;
+    expect(last.args).toMatchObject({ start_lease: true });
+    const all = [folder("一起開"), folder("第二個"), folder("第三個")];
+    await helper.open(all, { workspace: { job: last.id, working: false, lease: "not_started" } });
+    await expect(page.getByText("「第三個」開放好了。")).toBeVisible();
+    await expect(page.getByText(/^那時租約沒有一起開始，原因寫在小幫手的視窗/)).toBeVisible();
+    await shot(page, info, "lease-not-started");
   } finally {
     await helper.stop();
   }

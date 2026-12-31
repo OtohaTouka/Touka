@@ -275,6 +275,16 @@ describe('現在顯示哪一件', () => {
         expect(now().own).toMatchObject({ ticket: 't1', state: 'unsure', mine: true });
     });
 
+    it.each([['waiting', 'unsure'], [null, null]] as const)('忘了還在等的那一件：租約 %s 變成 %s（ADR-0398）', async (before, after) => {
+        const mine = { ...MINE, lease: before };
+        answers(mine);
+        const { sent, now, read } = open();
+        await sent();
+        read(page(mine));
+        read(page(OTHER));
+        expect(now().own).toMatchObject({ ticket: 't1', state: 'unsure', lease: after });
+    });
+
     it('再送一件：換成新的', async () => {
         answers(MINE);
         const { sent, now, read } = open();
@@ -310,6 +320,36 @@ describe('收不收、能不能送', () => {
         expect(now().choices).toEqual([{ id: 'Hana', shared: false }]);
         read(page(null, { choices: [] }));
         expect(now().choices).toEqual([]);
+    });
+
+    it('會不會建資料夾：連著就照這一次說的；離線、這次沒讀到就照上次的（ADR-0398）', () => {
+        const { now, read } = open({ kind: 'loading' });
+        expect(now().creates).toBe(false);
+        read(page(null, { creates_folders: true }));
+        expect(now().creates).toBe(true);
+        read(page(null, { sets_workspaces: null, creates_folders: null }));
+        expect(now().creates).toBe(true);
+        read({ kind: 'failed' });
+        expect(now().creates).toBe(true);
+        read(page()); // 連著卻沒有這一格：Touka 換回舊版了
+        expect(now().creates).toBe(false);
+        read(page(null, { creates_folders: true }));
+        read({ kind: 'denied' });
+        expect(now().creates).toBe(false);
+    });
+
+    it('放在哪裡的建議：已開放資料夾的上一層，跑程式的排前面，不重複，不列使用者資料夾，最多 3 個', () => {
+        const at = (...paths: [string, boolean][]) =>
+            page(null, { folders: paths.map(([path, executable], n) => ({ ...LISTED, id: `f${n}`, path, executable })) });
+        const { now, read } = open(at(['D:\\Notes', false], ['E:\\AI\\ComfyUI', true], ['e:\\ai\\Train', true], ['C:\\Users\\Me\\Docs', false]));
+        expect(now().places).toEqual(['E:\\AI', 'D:\\']);
+        read(at(['F:\\a\\1', true], ['F:\\b\\1', true], ['F:\\c\\1', true], ['F:\\d\\1', true]));
+        expect(now().places).toEqual(['F:\\a', 'F:\\b', 'F:\\c']);
+        read(at(['c:/users/Me/x', true], ['D:/AI/one', true]));
+        expect(now().places).toEqual(['D:\\AI']);
+        read({ kind: 'failed' });
+        expect(now().places).toEqual([]);
+        expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('AI');
     });
 
     it.each([

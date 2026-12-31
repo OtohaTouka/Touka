@@ -15,7 +15,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.models.local_bridge import (
     LocalWorkspaceRequest,
     LocalWorkspaceResult,
-    helper_sets_workspaces,
+    helper_takes_workspace,
     shown_safely,
 )
 from src.models.local_folder_souls import (
@@ -56,8 +56,10 @@ if TYPE_CHECKING:
         LocalFolderList,
         LocalFolderSeen,
         LocalJobResult,
+        WorkspaceLease,
     )
     from src.models.local_folder_souls import LocalFolderProject, LocalWorkspaceWish
+    from src.services.local_workspace_wishes import WishState
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +70,7 @@ NOTHING_DONE: Final = frozenset({
     CODE_OFFLINE, CODE_BUSY, CODE_HELPER_TOO_OLD, CODE_TIMED_OUT, CODE_PAIRING_CHANGED,
     CODE_EXPOSED, "open_paused", "approval_busy", "approval_cooldown", "bad_signature",
     "bad_request", CODE_NEEDS_NEW_PAIRING, "exec_remove_only", "python_only_new", "io_error",
-    "internal", "not_opened", CODE_NO_DECISION,
+    "internal", "not_opened", CODE_NO_DECISION, "lease_not_with_this",
 })  # fmt: skip
 _FIELDS: Final = tuple(LocalWorkspaceRequest.model_fields)
 _NO_IDEA: Final = LocalWorkspaceResult(status="error", code=CODE_RESULT_UNKNOWN)
@@ -88,7 +90,8 @@ def _why_not(
     """不能送的原因。比現在窄的不送：小幫手不會照著縮小，人看到的也已經是舊的."""
     if listed.state == "offline":
         return CODE_OFFLINE
-    if not helper_sets_workspaces(get_local_bridge().helper_version):
+    new_fields = bool(body.create or body.start_lease)
+    if not helper_takes_workspace(get_local_bridge().helper_version, new_fields=new_fields):
         return CODE_HELPER_TOO_OLD
     if listed.state != "ok":
         return "list_not_ready"
@@ -98,6 +101,9 @@ def _why_not(
         return None if entry is None else "workspace_listed"
     if entry is None:
         return "workspace_not_listed"
+    if body.start_lease and entry.executable:
+        # 只有這次才變成可以跑程式的會問租約；已經可以的，人看到的是舊的畫面
+        return "workspace_changed"
     narrower = (entry.writable and not body.writable) or (entry.executable and not body.executable)
     # 一般資料夾的上網小幫手不回報；可以跑程式的卻不知道，也請人重看
     if entry.executable:
@@ -167,7 +173,8 @@ async def ask_helper(admin: AgentIdentity, body: LocalWorkspaceWish) -> LocalWor
     if wishes.current is not wish:
         raise ToukaException(ErrorCode.LOCAL_HELPER_PAIRING_CHANGED)
     said = _for_the_window(using, wish.key, body.project, souls if body.adding else before)
-    args = {**asked.model_dump(), "souls": said}
+    # 沒有要建的不帶那一格：0.19.0 多看到一格就整件拒絕
+    args = {**asked.model_dump(exclude_none=True), "souls": said}
     spawn_logged(_wait_for_the_answer(wish, key, args), name="local-workspace-request")
     return _shown(wish)
 
@@ -239,7 +246,19 @@ def _shown(wish: Wish) -> LocalWorkspaceProgress:
         name=wish.name,
         adding=wish.adding,
         souls_saved=wish.saved if state == "done" else None,
+        lease=_lease_of(wish, state, code) if wish.asked.start_lease else None,
     )
+
+
+def _lease_of(
+    wish: Wish, state: WishState, code: str | None
+) -> Literal["waiting", WorkspaceLease, "unsure"]:
+    """順便開的租約怎樣了。只照小幫手說的：沒說就是不確定，不從別處猜."""
+    if state in ("asking", "checking"):
+        return "waiting"
+    if state == "not_done" and code is not None:
+        return "not_started"  # 小幫手根本沒有動手
+    return wish.lease or "unsure"
 
 
 def _settle(wish: Wish) -> None:
@@ -248,6 +267,8 @@ def _settle(wish: Wish) -> None:
     if wishes.current is not wish:
         return
     if wish.ended is None:
+        # 名單還說不準的時候也先記住
+        wish.lease = wish.lease or get_local_bridge().workspace_lease(wish.job)
         wish.ended = _outcome(wish)
         if wish.ended is None:
             return

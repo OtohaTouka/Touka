@@ -13,6 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 PROTOCOL_VERSION: Final = 5
 MAX_JOB_RESULT_BYTES: Final = 1024 * 1024
+# 看圖（ADR-0399）：``read`` 帶前一個才會回圖；回圖時用後一個，值是 base64。那一件可以比較大
+PICTURES_FIELD: Final = "pictures"
+PICTURE_FIELD: Final = "picture"
+MAX_PICTURE_RESULT_BYTES: Final = 6 * 1024 * 1024
 MAX_ERROR_MESSAGE_CHARS: Final = 2000
 MAX_REQUESTER_CHARS: Final = 128
 # 開放請求（ADR-0320）：路徑長度和小幫手的請求上限相同（parity 測試核對）
@@ -58,6 +62,10 @@ _RUNNING_HELPER_VERSION: Final = (0, 17, 0)
 _REPORTING_HELPER_VERSION: Final = (0, 18, 0)
 # 看得懂一整份工作區設定的第一版（ADR-0384）
 _WORKSPACE_HELPER_VERSION: Final = (0, 19, 0)
+# 會照工作區設定建資料夾的第一版（ADR-0398）
+_CREATING_HELPER_VERSION: Final = (0, 20, 0)
+# 讀得到圖片的第一版（ADR-0399）：只用來說為什麼看不到，更舊的會忽略那一格
+_PICTURE_HELPER_VERSION: Final = (0, 20, 0)
 # 檔案工具看得到可以跑程式的資料夾，只能看（ADR-0353 決定 6 的修訂）
 _LOOKING_HELPER_VERSION: Final = (0, 19, 0)
 # 每個資料夾能不能上網各自分開的第一版（ADR-0383）
@@ -114,6 +122,21 @@ def helper_reports_runs(version: str | None) -> bool:
 def helper_sets_workspaces(version: str | None) -> bool:
     """這一版小幫手看不看得懂一整份工作區設定；離線、看不懂的版本都當成不行。"""
     return version is not None and _at_least(version, _WORKSPACE_HELPER_VERSION)
+
+
+def helper_creates_folders(version: str | None) -> bool:
+    """這一版小幫手會不會照工作區設定建資料夾；離線、看不懂的版本都當成不會。"""
+    return version is not None and _at_least(version, _CREATING_HELPER_VERSION)
+
+
+def helper_shows_pictures(version: str) -> bool:
+    """這一版小幫手讀不讀得到圖片。"""
+    return _at_least(version, _PICTURE_HELPER_VERSION)
+
+
+def helper_takes_workspace(version: str | None, *, new_fields: bool) -> bool:
+    """這一份設定這一版收不收得下。要建資料夾、順便開租約的多一格，更舊的看到就整件拒絕。"""
+    return helper_creates_folders(version) if new_fields else helper_sets_workspaces(version)
 
 
 def helper_shows_program_folders(version: str | None) -> bool:
@@ -294,6 +317,16 @@ class LocalJobResult(_Strict):
     message: str | None = Field(default=None, max_length=MAX_ERROR_MESSAGE_CHARS)
     data: dict[str, Any] | None = None
 
+    def is_one_picture(self) -> bool:
+        """剛好是一張圖：做好了，而且只有圖和大小兩格。"""
+        data = self.data or {}
+        return (
+            self.status == "ok"
+            and data.keys() == {PICTURE_FIELD, "size"}
+            and isinstance(data[PICTURE_FIELD], str)
+            and type(data["size"]) is int
+        )
+
 
 class LocalJobAck(_Strict):
     """確認收到。"""
@@ -385,11 +418,17 @@ class LocalNetworkEntry(_Strict):
         return _displayable(value)
 
 
+# 順便開的 7 天租約怎樣了（ADR-0398），小幫手說的
+WorkspaceLease = Literal["started", "paused", "already", "not_started"]
+
+
 class LocalWorkspaceSeen(_Strict):
     """小幫手最後一份有人按了同意的工作區設定：哪一件工作、還在不在做（ADR-0384）。"""
 
     job: _JobId
     working: bool = Field(strict=True)
+    # 要求過租約的，做完時說它怎樣了（ADR-0398）；沒有這一格是沒要求、還在做，或小幫手也不確定
+    lease: WorkspaceLease | None = None
 
 
 class LocalNetworkReport(_Strict):
@@ -556,13 +595,16 @@ class LocalWorkspaceRequest(_Strict):
     executable: bool
     network: bool
     python: bool
+    # 還沒有這個資料夾，請小幫手建（ADR-0398）。沒有要建的不帶這一格，0.19.0 才收得下
+    create: Literal[True] | None = None
+    # 資料夾開放好就開始 7 天租約（ADR-0398）。小幫手把它寫在同一個視窗，人按了同意才算
+    start_lease: Literal[True] | None = None
 
     @model_validator(mode="after")
     def _makes_sense(self) -> LocalWorkspaceRequest:
-        """可以跑程式的一定可以改；上網和放 Python 只對可以跑程式的有意義。小幫手也這樣擋。"""
-        if (self.executable and not self.writable) or (
-            (self.network or self.python) and not self.executable
-        ):
+        """可以跑程式的一定可以改；其他幾格都只有可以跑程式的才行。小幫手也這樣擋。"""
+        extras = self.network or self.python or self.create or self.start_lease
+        if (self.executable and not self.writable) or (extras and not self.executable):
             msg = "these settings do not go together"
             raise ValueError(msg)
         return self

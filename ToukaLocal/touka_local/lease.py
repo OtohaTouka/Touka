@@ -1,7 +1,9 @@
 """租約（ADR-0353 PR 3c-1、3c-2）：只有租約開著時，才讓靈魂在電腦上跑程式.
 
-- 只有人在系統匣按「開始租約」、在確認框按確定才開得了，一次 7 天。跳框前先拿一張 ``StartTicket``
-  記下當時的狀況，按確定時有任何一樣不同、或框開太久，就不開。
+- 只有人在電腦前按過同意才開得了，一次 7 天。有兩條路：系統匣的「開始租約」和它的確認框；或
+  Touka 送來的「開放資料夾」視窗順便問（``lease_offer.py``，ADR-0398）。畫出來之前先拿一張
+  ``StartTicket`` 記下當時的狀況，開始時有任何一樣不同、或等太久，就不開。順便開的絕不換掉
+  開著的租約。
 - 變成無效就是終點：到期、時鐘撥回、配對換了、Touka 帳號變了或不能用，都寫結束紀錄，之後不會復活。
 - 「被看見」、還沒收到掛載位置、暫時不知道帳號現在的狀況：只暫停回報，不結束。
 - 結束先改記憶體（從這一刻起不回報），再寫結束紀錄；寫不進去就改成刪掉正式檔，刪不掉每個 tick 重試。
@@ -52,6 +54,9 @@ CLOCK_TOLERANCE_SECONDS: Final = 120
 ENDING_SOON_SECONDS: Final = 24 * 60 * 60
 # 確認框開著超過這麼久，按確定也不開
 START_TICKET_SECONDS: Final = 120
+# 順便開的：畫出來到按同意，和同意到資料夾開放好（建資料夾、放 Python、檢查），各最多這麼久
+OFFER_READ_SECONDS: Final = 300.0
+OFFER_WORK_SECONDS: Final = 600.0
 MAX_EVENTS: Final = 16
 _MAX_TEXT: Final = 128
 # 讀得懂的時間上限（epoch 秒，約 5138 年）：再大的數字算讀不懂，避免算時間時溢位
@@ -141,7 +146,11 @@ class StartTicket:
     account: str
     lease_id: str | None
     stops: int
+    # 結束過幾次：等的時候開了又結束的，編號看不出來
+    ends: int
     at: float
+    # 在 Touka 送來的視窗按同意的時間；系統匣那條路沒有
+    agreed: float | None = None
 
 
 class LeaseSignal(Protocol):
@@ -270,6 +279,8 @@ class LeaseBook:
         self._last_end: tuple[str, str, str] | None = None
         # 收回過幾次（沒有租約時按的也算）：確認框開著時按過停止，再按確定也不開
         self._stops = 0
+        # 結束過幾個（任何原因）；被新的換掉的不算
+        self._ends = 0
 
     def _remember(self, memory: _Memory) -> None:
         """換掉記憶體裡的那一份。拿著狀態鎖呼叫；可以跑到什麼時候在同一步跟著變，不等寫檔。"""
@@ -348,7 +359,7 @@ class LeaseBook:
         with self._state_lock:
             if self._memory.state == _UNKNOWN:
                 raise Refused(LEASE_UNREADABLE)
-            stops, lease_id = self._stops, self._open_id()
+            stops, ends, lease_id = self._stops, self._ends, self._open_id()
         pairing = self._context.pairing_fingerprint()
         if pairing is None:
             raise Refused(LEASE_UNPAIRED)
@@ -361,14 +372,36 @@ class LeaseBook:
             raise Refused(exc.code) from exc
         if account is None:
             raise Refused(LEASE_ACCOUNT_BLOCKED)
-        return StartTicket(pairing, account, lease_id, stops, self._mono())
+        return StartTicket(pairing, account, lease_id, stops, ends, self._mono())
+
+    def mark_agreed(self, ticket: StartTicket) -> StartTicket:
+        """人在 Touka 送來的視窗按了同意：記下時間。畫出來的時間不動。"""
+        return replace(ticket, agreed=self._mono())
+
+    def still_good(self, ticket: StartTicket) -> bool:
+        """這張票還開得成嗎。只看記憶體裡變了就不會變回來的那幾樣：說過不行就一直不行。
+
+        配對、帳號這些會變來變去的不看；真的開始時 ``start_lease`` 全部再比一次。
+        """
+        with self._state_lock:
+            return not self._changed_since(ticket) and not _is_late(ticket, self._mono())
+
+    def _changed_since(self, ticket: StartTicket) -> bool:
+        """拿票之後有沒有收回過、結束過、開過。拿著狀態鎖呼叫。"""
+        now = (self._stops, self._ends, self._open_id())
+        return now != (ticket.stops, ticket.ends, ticket.lease_id)
 
     def start_lease(self, ticket: StartTicket) -> None:
-        """人按了確定。已經開著就換一個新編號，重新算 7 天。寫檔成功才算開始。"""
+        """人按了確定或同意。寫檔成功才算開始。
+
+        系統匣那條路：已經開著就換一個新編號，重新算 7 天。順便開的不換：換掉會停掉正在跑的程式。
+        """
         fresh = self.prepare()
-        if fresh.at - ticket.at > START_TICKET_SECONDS:
+        if _is_late(ticket, fresh.at):
             raise Refused(_LEASE_LATE)
-        if replace(fresh, at=ticket.at) != ticket:
+        if ticket.agreed is not None and ticket.lease_id is not None:
+            raise Refused(_LEASE_CHANGED)
+        if replace(fresh, at=ticket.at, agreed=ticket.agreed) != ticket:
             raise Refused(_LEASE_CHANGED)
         now = int(self._wall())
         record = LeaseRecord(
@@ -382,7 +415,7 @@ class LeaseBook:
         with self._state_lock:
             previous = self._memory
             # 剛才檢查完到這裡之間，也可能按了停止、或 Touka 結束了租約
-            if (self._stops, self._open_id()) != (ticket.stops, ticket.lease_id):
+            if self._changed_since(ticket):
                 raise Refused(_LEASE_CHANGED)
             self._remember(
                 _Memory(
@@ -483,10 +516,15 @@ class LeaseBook:
 
     def tell(self, pairing: str) -> LeaseTold:
         """給 Touka 看的；別的配對的租約不說。不影響能不能跑，那個照舊看 ``report``。"""
-        look = self._look()
+        self._look()
         self._flush(wait=False)
         with self._state_lock:
             memory, end = self._memory, self._last_end
+            if memory.state == _PENDING and memory.previous is not None:
+                # 新的還沒寫好：照原來那一個說。說成沒有的話，Touka 會多記一次結束（ADR-0397）
+                memory = memory.previous
+            # 說的是這一刻的：上面看過之後，可能剛寫好、剛結束
+            look = self._look_at(memory)
         last = end[:2] if end is not None and end[2] == pairing else None
         if memory.state == _UNKNOWN:
             return LeaseTold("unreadable", last_end=last)
@@ -494,7 +532,7 @@ class LeaseBook:
             return LeaseTold("none", last_end=last)
         if memory.state == _ENDED and memory.unwritten:
             return LeaseTold("unsaved", last_end=last)
-        if look is None or memory.state != _OPEN or memory.lease.id != look.lease.id:
+        if look is None:
             return LeaseTold("none", last_end=last)
         state = "paused" if look.paused else "active"
         return LeaseTold(state, look.lease.id, look.remaining, look.paused, last)
@@ -582,6 +620,14 @@ class LeaseBook:
                 self._events.append(LeaseEvent(EVENT_ENDING_SOON, record.id))
             return _Look(record, remaining, paused)
 
+    def _look_at(self, memory: _Memory) -> _Look | None:
+        """只看，不結束也不通知。拿著狀態鎖呼叫。"""
+        record = memory.lease
+        if memory.state != _OPEN or record is None:
+            return None
+        reason, paused, remaining = self._check(memory, record)
+        return None if reason is not None else _Look(record, remaining, paused)
+
     def _check(
         self, memory: _Memory, record: LeaseRecord
     ) -> tuple[str | None, tuple[str, ...], int]:
@@ -610,6 +656,7 @@ class LeaseBook:
         record = memory.lease
         if memory.state not in (_OPEN, _PENDING) or record is None:
             return False
+        self._ends += 1
         self._remember(
             _Memory(
                 memory.version + 1,
@@ -693,6 +740,14 @@ class LeaseBook:
                 self._write_failed = False
                 return True
         return False
+
+
+def _is_late(ticket: StartTicket, now: float) -> bool:
+    """等太久了嗎。順便開的分兩段算：看視窗，和同意之後做事。"""
+    if ticket.agreed is None:
+        return now - ticket.at > START_TICKET_SECONDS
+    read, worked = ticket.agreed - ticket.at, now - ticket.agreed
+    return read > OFFER_READ_SECONDS or worked > OFFER_WORK_SECONDS
 
 
 def _written(memory: _Memory) -> _Memory:

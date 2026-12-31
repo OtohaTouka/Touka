@@ -33,6 +33,10 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { role } }) }
 vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
   useLocalHelperFolders: (enabled: boolean, again: number) => { asked(enabled); askedAgain(again); return read; },
 }));
+// 電腦上現在沒有租約：表單會問要不要順便開（ADR-0398）
+vi.mock('@/hooks/settings/useLocalLease', () => ({
+  useLocalLease: () => ({ lease: { kind: 'loaded', data: { state: 'none', blocked: [], paused: [] } } }),
+}));
 vi.mock('@/lib/connections', async (original) => ({
   ...(await original<object>()), fetchTouka: (...given: unknown[]) => fetchTouka(...given), getActiveProxyUrl: () => 'http://x',
 }));
@@ -216,6 +220,22 @@ describe('從表單新增工作區（ADR-0384）', () => {
     expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({
       place: { seen: null, to: 'computer', folders: [NEW.key], main: NEW.key },
     }));
+  });
+
+  it('專案的表單也能請小幫手建一個新的；做好了照樣勾一次（ADR-0398）', async () => {
+    await start();
+    await now(listed(base, { sets_workspaces: true, creates_folders: true, workspace: null }));
+    fetchTouka.mockResolvedValueOnce(new Response(JSON.stringify(SENT)));
+    await press(word('add'));
+    fireEvent.change(screen.getByLabelText(word('parent_label')), { target: { value: 'D:\\' } });
+    fireEvent.change(screen.getByLabelText(word('name_label')), { target: { value: 'Train' } });
+    await press(word('submit'));
+    expect(wish()).toMatchObject({ path: 'D:\\Train', create: true, executable: true, project: 'Art', start_lease: true });
+    await now(ready());
+    expect(box('Train')).toBeChecked();
+    fireEvent.click(box('Train'));
+    await now(ready());
+    expect(box('Train')).not.toBeChecked();
   });
 
   it('還沒取名：說是正在新增的專案', async () => {

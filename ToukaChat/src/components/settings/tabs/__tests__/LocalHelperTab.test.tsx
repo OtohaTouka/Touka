@@ -31,8 +31,11 @@ vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
 }));
 // 租約與在跑的程式（ADR-0353 PR 7b）也是；這裡只看什麼時候顯示
 vi.mock('../LocalLeasePanel', () => ({
-    LocalLeasePanel: ({ programFolder }: { programFolder: boolean }) => <p>{`租約 ${programFolder}`}</p>,
+    LocalLeasePanel: ({ programFolder, told }: { programFolder: boolean; told?: string }) => (
+        <><p>{`租約 ${programFolder}`}</p>{told && <p>{`一起問的 ${told}`}</p>}</>
+    ),
 }));
+vi.mock('@/hooks/settings/useLocalLease', () => ({ useLocalLease: () => ({ lease: { kind: 'loading' } }) }));
 const mounted = vi.fn();
 vi.mock('../LocalRunsPanel', () => ({
     LocalRunsPanel: () => {
@@ -47,7 +50,7 @@ vi.mock('../LocalHelperFolders', () => ({
         return <button onClick={onChanged}>名單變了</button>;
     },
 }));
-const work = { available: false as boolean | null, blocked: null, progress: null as unknown, own: null, choices: [], sending: false, send: vi.fn(async () => null) };
+const work = { available: false as boolean | null, blocked: null, progress: null as unknown, own: null, choices: [], sending: false, send: vi.fn(async () => null), creates: false, places: [] as string[] };
 const asked = { with: [] as unknown[], reread: () => {} };
 vi.mock('@/hooks/settings/useLocalWorkspace', () => ({
     useLocalWorkspace: (read: unknown, onSent: () => void) => {
@@ -203,6 +206,13 @@ describe('LocalHelperTab（ADR-0312）', () => {
             expect(screen.getByRole('status').textContent).toMatch(/^「ComfyUI」已經送給小幫手.*離開這一頁沒關係/);
         });
 
+        it('一起問的租約有結果：上面的租約那一塊也知道，才不會說相反的話', () => {
+            work.progress = { ticket: 't', state: 'done', code: null, id: 'k', name: 'ComfyUI', adding: true, souls_saved: true, mine: true, program: true, lease: 'started' };
+            helper.status = { paired: true, online: true, helper_version: '0.20.0', runs_programs: true };
+            render(<LocalHelperTab />);
+            expect(screen.getByText('一起問的 started')).toBeDefined();
+        });
+
         it('表單開著時小幫手換成舊版：表單和填好的還在', () => {
             helper.status = { paired: true, online: true, helper_version: '0.19.0' };
             work.available = true;
@@ -212,6 +222,18 @@ describe('LocalHelperTab（ADR-0312）', () => {
             work.available = false;
             rerender(<LocalHelperTab />);
             expect(screen.getByRole('dialog').querySelector('input')?.value).toBe('x/A');
+        });
+
+        it('原本可以請小幫手建，換回不會建的那一版：變回路徑格（ADR-0398）', () => {
+            helper.status = { paired: true, online: true, helper_version: '0.20.0' };
+            Object.assign(work, { available: true, creates: true });
+            const { rerender } = render(<LocalHelperTab />);
+            fireEvent.click(screen.getByRole('button', { name: '新增工作區' }));
+            expect(screen.getByLabelText('新資料夾的名稱')).toBeDefined();
+            work.creates = false;
+            rerender(<LocalHelperTab />);
+            expect(screen.queryByLabelText('新資料夾的名稱')).toBeNull();
+            expect(screen.getByLabelText('資料夾路徑')).toBeDefined();
         });
 
         it('沒配對：兩個入口都沒有', () => {

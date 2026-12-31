@@ -23,10 +23,17 @@ from touka_local.exec_records import (
     RecordsUnreadable,
 )
 from touka_local.executable_scan import ScanResult, accepted
-from touka_local.grants import SCAN_VALID_SECONDS, Environment, Grant, GrantBook
+from touka_local.grants import (
+    ROOM_FOR_FILES,
+    SCAN_VALID_SECONDS,
+    Environment,
+    Grant,
+    GrantBook,
+)
+from touka_local.paths import MAX_PATH_CHARS
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 USER = "C:\\Users\\Me"
 TOUKA = "D:\\Touka"
@@ -542,6 +549,171 @@ def test_a_new_folder_waits_for_the_mounts(fs, env, tmp_path, clock, locations, 
     with pytest.raises(Refused) as caught:
         fresh.create_exec_folder("D:\\AI", "New")
     assert caught.value.code == "mounts_unknown"
+
+
+# --- 只看能不能建，什麼都不寫（ADR-0398）---
+
+
+def _all_files(folder: Path) -> dict[str, bytes]:
+    return {str(p): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def _refusal(act: Callable[[], object]) -> str:
+    with pytest.raises(Refused) as caught:
+        act()
+    return caught.value.code
+
+
+def test_checking_a_new_place_writes_nothing(fs, book, tmp_path) -> None:
+    fs.add_dir("D:\\AI")
+    before = (dict(fs.nodes), _all_files(tmp_path), book.revision)
+    assert book.check_new_exec_folder("D:/AI/New/") == "D:\\AI\\New"
+    assert (dict(fs.nodes), _all_files(tmp_path), book.revision) == before
+
+
+def _no_parent(fs, _book, _locations, _records) -> None:
+    fs.remove_tree_for_test("D:\\AI")
+
+
+def _linked_parent(fs, _book, _locations, _records) -> None:
+    fs.add_dir("D:\\AI", reparse=True)
+
+
+def _file_parent(fs, _book, _locations, _records) -> None:
+    fs.remove_tree_for_test("D:\\AI")
+    fs.add_file("D:\\AI")
+
+
+def _project_parent(fs, _book, _locations, _records) -> None:
+    fs.add_dir("D:\\AI\\.git")
+
+
+def _parent_open(_fs, book, _locations, _records) -> None:
+    book.add("D:\\AI", writable=False)
+
+
+def _bad_place(_fs, _book, locations, _records) -> None:
+    locations.refused.add("D:\\AI\\New")
+
+
+def _no_mounts(_fs, book, _locations, _records) -> None:
+    book._mounts = None
+
+
+def _full(_fs, _book, _locations, records) -> None:
+    records.reset([f"E:\\old{n}" for n in range(MAX_REVOKED_RECORDS)])
+
+
+@pytest.mark.parametrize(
+    ("spoil", "code"),
+    [
+        (_no_parent, "not_found"),
+        (_linked_parent, "link"),
+        (_file_parent, "not_a_folder"),
+        (_project_parent, "git_project"),
+        (_parent_open, "overlap"),
+        (_bad_place, "exec_location"),
+        (_no_mounts, "mounts_unknown"),
+        (_full, "records_full"),
+    ],
+)
+def test_checking_and_making_give_the_same_reason(
+    fs, book, locations, records, spoil: Callable[..., None], code: str
+) -> None:
+    fs.add_dir("D:\\AI")
+    spoil(fs, book, locations, records)
+    before = dict(fs.nodes)
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\AI\\New")) == code
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", "New")) == code
+    assert dict(fs.nodes) == before
+
+
+@pytest.mark.parametrize("name", ["..", "con", "x:y", "AppData", ".git", "a."])
+def test_a_bad_name_is_known_before_anyone_agrees(fs, book, name: str) -> None:
+    fs.add_dir("D:\\AI")
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{name}")) != "exists"
+    assert fs.children("D:\\AI") == []
+
+
+@pytest.mark.parametrize("taken", ["folder", "file", "link", "broken link"])
+def test_a_taken_name_is_said_before_the_real_place(fs, book, locations, taken: str) -> None:
+    """同名的連結不能說成「位置不對」：真正的位置規則會先跟著它走。"""
+    fs.add_dir("D:\\AI")
+    if taken in ("folder", "link"):
+        fs.add_dir("D:\\AI\\New", reparse=taken == "link")
+    else:
+        fs.add_file("D:\\AI\\New", reparse=taken == "broken link")
+    locations.refused.add("D:\\AI\\New")
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\AI\\New")) == "exists"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", "New")) == "exists"
+
+
+def test_making_looks_again_by_itself(fs, book, locations) -> None:
+    """看過之後、人按同意之前可能變了：建的時候自己再看一次。"""
+    fs.add_dir("D:\\AI")
+    path = book.check_new_exec_folder("D:\\AI\\New")
+    locations.refused.add(path)
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", "New")) == "exec_location"
+    assert fs.children("D:\\AI") == []
+
+
+def test_only_the_last_level_is_made(fs, book) -> None:
+    fs.add_dir("D:\\AI")
+    before = dict(fs.nodes)
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\AI\\a\\b")) == "not_found"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI\\a", "b")) == "not_found"
+    assert dict(fs.nodes) == before
+    assert _refusal(lambda: book.check_new_exec_folder("D:\\")) == "blocked"
+
+
+@pytest.mark.parametrize("name", [".cursor", ".Gemini", ".devcontainer", ".vs"])
+def test_a_folder_tools_read_by_themselves_is_never_opened_for_programs(
+    fs, book, name: str
+) -> None:
+    """編輯器、AI 工具打開上一層就會讀、會跑裡面的設定：不建，已經有的也不開放成可以跑程式。"""
+    fs.add_dir("D:\\AI")
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{name}")) == "tool_folder"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", name)) == "tool_folder"
+    assert fs.children("D:\\AI") == []
+    for path in (f"D:\\AI\\{name}", f"D:\\AI\\{name}\\inside"):
+        fs.add_dir(path)
+        assert _refusal(lambda path=path: book.check_can_add_executable(path)) == "tool_folder"
+
+
+def test_what_was_already_open_keeps_working(fs, book, monkeypatch) -> None:
+    """以前開放的照常用；停用之後才不能再重新開放。一般（不能跑程式）的開放不看這一條。"""
+    inside = "D:\\AI\\.cursor\\tool"
+    fs.add_dir("D:\\AI\\.cursor")
+    with monkeypatch.context() as before:
+        before.setattr(GrantBook, "_check_worth_opening", lambda *_a, **_k: None)
+        opened = _open_exec(fs, book, inside)
+    assert book.snapshot()[1] == [(opened, True)]
+    assert _refusal(lambda: book.check_can_add_executable(inside)) == "tool_folder"
+    fs.add_dir("E:\\.cursor")
+    book.add("E:\\.cursor", writable=True)
+    assert [(g.path, usable) for g, usable in book.snapshot()[1]] == [
+        (inside, True),
+        ("E:\\.cursor", True),
+    ]
+
+
+def test_a_path_too_long_for_anything_inside_is_said_first(fs, book) -> None:
+    """太長的建得出來，但裡面的檔讀不了、程式跑不了：按同意之前就說。"""
+    fs.add_dir("D:\\AI")
+    room = MAX_PATH_CHARS - len("\\.git") - ROOM_FOR_FILES - len("D:\\AI\\")
+    fits, longer = "n" * room, "n" * (room + 1)
+    assert book.check_new_exec_folder(f"D:\\AI\\{fits}") == f"D:\\AI\\{fits}"
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{longer}")) == "path_long"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", longer)) == "path_long"
+    assert fs.children("D:\\AI") == []
+    # 本來就有的只擋連它自己都用不了的
+    fs.add_dir(f"D:\\AI\\{longer}")
+    assert book.check_can_add_executable(f"D:\\AI\\{longer}") == f"D:\\AI\\{longer}"
+    # 請小幫手建、其實已經有了：照一般的新增走，不說太長
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{longer}")) == "exists"
+    useless = "n" * (MAX_PATH_CHARS - len("D:\\AI\\"))
+    fs.add_dir(f"D:\\AI\\{useless}")
+    assert _refusal(lambda: book.check_can_add_executable(f"D:\\AI\\{useless}")) == "path_long"
 
 
 def test_the_main_window_can_read_the_records(fs, book, records, monkeypatch) -> None:

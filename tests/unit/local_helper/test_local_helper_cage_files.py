@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import hashlib
 from contextlib import contextmanager
 from functools import partial
@@ -36,6 +37,7 @@ from touka_local.cage_folder import LOOK, PEEK, READ, new_cage_name, permission_
 from touka_local.cages import Cage
 from touka_local.errors import InUse, Linked, Refused
 from touka_local.operations import Operations
+from touka_local.protocol import PICTURE_FIELD, PICTURES_FIELD
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -720,6 +722,43 @@ def test_why_a_file_could_not_be_read(desk, kind, code) -> None:
         assert caught.value.code in {"not_found", "not_a_file"}
     else:
         assert (caught.value.code, caught.value.detail) == (code, "ComfyUI/main.py")
+
+
+# --- 看圖（ADR-0399）：和讀文字走同一條路 ---
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(64)
+
+
+def _see(desk) -> dict:
+    return desk.ops.read({"path": "ComfyUI/out.png", PICTURES_FIELD: True})
+
+
+def test_a_picture_in_a_program_folder_is_read_from_the_handle(desk, monkeypatch) -> None:
+    desk.fs.add_file(f"{COMFY}\\out.png", PNG)
+    # 用路徑去讀的話，讀到的可能是剛換上去的連結
+    monkeypatch.setattr(desk.fs, "read", lambda *_args: pytest.fail("read by path"))
+    assert base64.b64decode(_see(desk)[PICTURE_FIELD]) == PNG
+
+
+def test_a_picture_with_another_name_is_not_read(desk) -> None:
+    desk.fs.add_file(f"{COMFY}\\out.png", PNG, links=2)
+    with pytest.raises(Refused) as caught:
+        _see(desk)
+    assert caught.value.code == "hard_link"
+
+
+def test_a_picture_is_dropped_when_the_folder_is_taken_away(desk) -> None:
+    desk.fs.add_file(f"{COMFY}\\out.png", PNG)
+
+    def change(how: str, opened: str) -> None:
+        if how == READ and opened == _inside("out.png"):
+            desk.api.after_open = lambda _how, _key: None
+            desk.world.book.remove("ComfyUI")
+
+    desk.api.after_open = change
+    with pytest.raises(Refused) as caught:
+        _see(desk)
+    assert caught.value.code == "not_open"
 
 
 def test_the_folder_taken_by_another_program(desk) -> None:
