@@ -501,16 +501,16 @@ describe('HeartbeatScheduler', () => {
         expect(cards[3]).not.toHaveTextContent(/排的$/);
     });
 
-    it('要確認的集中列在上面：靈魂、時間、模式、整段提示都看得到，一顆按鈕只送出這幾個', () => {
+    it('要確認的集中列在上面：靈魂、時間、模式、在哪裡跑、整段提示都看得到，一顆按鈕只送出這幾個', () => {
         const long = `先看信${'，再看一下'.repeat(40)}，最後說晚安`;
         withSchedules({ made_by: 'you', init_prompt: '不在裡面' },
             { needs_confirm: true, init_prompt: long, security_level: 'full', mode: 'daily', daily_times: ['22:00'], weekdays: [0] },
-            { needs_confirm: true, agent_id: 'Other', init_prompt: null });
+            { needs_confirm: true, agent_id: 'Other', init_prompt: null, session_mode: 'independent', session_id: 'talk-7' });
         const box = screen.getByRole('region', { name: '有 2 個排程要你確認' });
         const rows = within(box).getAllByRole('listitem');
         expect(rows).toHaveLength(2);
-        ['AgentAlpha', '週一', '22:00', 'YOLO', long].forEach(text => expect(rows[0]).toHaveTextContent(text));
-        ['Other', '每 60 分鐘', 'Auto'].forEach(text => expect(rows[1]).toHaveTextContent(text));
+        ['AgentAlpha', '週一', '22:00', 'YOLO', 'Home', long].forEach(text => expect(rows[0]).toHaveTextContent(text));
+        ['Other', '每 60 分鐘', 'Auto', 'Pulse talk-7'].forEach(text => expect(rows[1]).toHaveTextContent(text));
         expect(within(rows[0]).getByText(long)).not.toHaveClass('line-clamp-2');
         expect(box).not.toHaveTextContent('不在裡面');
         fireEvent.click(within(box).getByRole('button', { name: '這 2 個都記到我名下' }));

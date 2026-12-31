@@ -2,7 +2,7 @@
 
 import { useTranslation } from "react-i18next";
 import type { Schedule } from "@/hooks/useHeartbeatSchedules";
-import { heartbeatMode } from "@/lib/heartbeat_mode";
+import { heartbeatMode, wakesAtHome } from "@/lib/heartbeat_mode";
 import { scheduleWhen } from "@/lib/schedule_when";
 
 /** 不認得、或在別處改過的排程不會跑（ADR-0398）：先看每一個的內容，再一次都記到自己名下。 */
@@ -24,6 +24,7 @@ export function ScheduleConfirm({ schedules, disabled, onConfirm }: {
                     <li key={s.id} className="space-y-1 rounded-xl bg-background p-3 text-xs">
                         <p className="flex flex-wrap gap-x-3 break-all font-bold">
                             <span>{s.agent_id}</span><span>{scheduleWhen(t, s)}</span><span>{heartbeatMode(s.security_level)}</span>
+                            <span>{wakesAtHome(s) ? "Home" : `Pulse ${s.session_id}`}</span>
                         </p>
                         <p className="whitespace-pre-wrap break-words text-muted-foreground">{s.init_prompt}</p>
                     </li>
