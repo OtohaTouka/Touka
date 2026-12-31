@@ -11,7 +11,7 @@ from src.adapters.schemas import OpenAIMessage
 from src.middleware.base import ProxyLayer
 from src.models.context import PipelineContext
 from src.services.authorization_gateway import has_another_owner
-from src.services.command_place import PROJECT_SPACE, every_command_asks
+from src.services.command_place import PROJECT_SPACE, command_rule, every_command_asks
 from src.services.isolation.profiles import configured_projects_root
 from src.services.isolation.project_space import OUTSIDE, ProjectScope, structural_scope
 from src.services.mission_status import (
@@ -120,11 +120,10 @@ async def _cannot_use(
         refusal = await root_refusal(project_id, verdict)
         if refusal is not None:
             title = text.lstrip("\n").partition("\n")[0]
-            asks, commands = every_command_asks(ctx), ""
-            if space.dedicated or (asks and ctx.get("heartbeat_run")):
-                commands = " Commands are refused too."
-            elif asks:
-                commands = " Every command waits for a person to approve it."
+            commands = {
+                "refused": " Commands are refused too.",
+                "asks": " Every command waits for a person to approve it.",
+            }.get(command_rule(ctx), "")
             return (
                 f"\n\n{title}\nYou cannot use this project's folder in this turn: "
                 f"{refusal.message} {refusal.suggestion} "
@@ -155,9 +154,11 @@ async def _project_context(
     if (elsewhere := told_to_soul(place, person)) is not None:
         return elsewhere
     text = await get_project_context(project_id)
-    space = await _project_space(project_id)
-    outside = verdict is not None and not verdict.root and not space.dedicated
-    ctx[PROJECT_SPACE] = None if outside else space  # 靈魂拿不到根的一般專案，指令不在裡面跑
+    reached = verdict is None or bool(verdict.root)  # 靈魂拿不到根：指令照個人空間的規則
+    space = await _project_space(project_id) if reached else OUTSIDE
+    if space.dedicated and verdict and verdict.reason not in (None, SCAN_LIMIT):
+        space = ProjectScope("refused", reason=verdict.reason)
+    ctx[PROJECT_SPACE] = space if reached else None
     if not text:
         return text
     refused = await _cannot_use(project_id, text, space, verdict, ctx)

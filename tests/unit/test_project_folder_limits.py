@@ -17,13 +17,14 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.services import project_root_gate
 from src.services import project_rules_context as rules_module
-from src.services.command_place import PROJECT_SPACE, every_command_asks
+from src.services.command_place import PROJECT_SPACE, command_rule, every_command_asks
 from src.services.isolation.project_space import (
     OUTSIDE,
     PROJECT_NOT_TOP_LEVEL,
     ProjectScope,
 )
 from src.services.isolation.status import isolation_monitor
+from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.project_root_gate import ROOT_NOT_FOUND, ProjectRootVerdict
 from src.services.prompt_blocks import YOLO_CHAIN_RULE
 from src.utils.async_db import session_service
@@ -90,21 +91,23 @@ async def test_a_folder_that_cannot_be_used_says_why(project: Any, reason: str, 
     # 沒人在場、或專用空間的根自己不能用：指令也跑不了
     for other in ({"heartbeat_run": True}, {"space": DEDICATED}):
         assert "refuse it. Commands are refused too.\n" in await project(reason=reason, **other)
+        assert command_rule(project.ctx) == "refused"
 
 
 @pytest.mark.parametrize("nobody", [False, True])
+@pytest.mark.parametrize("space", [OUTSIDE, DEDICATED])
 async def test_a_project_outside_the_workspace_leaves_commands_as_they_are(
-    monkeypatch: pytest.MonkeyPatch, project: Any, nobody: bool
+    monkeypatch: pytest.MonkeyPatch, project: Any, nobody: bool, space: ProjectScope
 ) -> None:
-    """管理員登記在工作區外的專案，靈魂拿不到根：指令在自己的空間照平常的規則跑，不是每一條都問."""
+    """靈魂拿不到根（登記在工作區外、後來改了工作區）：指令在自己的空間照平常的規則跑."""
     path = AsyncMock(return_value="D:/elsewhere")
     monkeypatch.setattr(project_root_gate.async_db, "get_project_root_path", path)
     within = AsyncMock(return_value=False)
     monkeypatch.setattr(project_root_gate.resource_manager, "is_within_workspace", within)
-    text = await project(root=None, reason=ROOT_NOT_FOUND, heartbeat_run=nobody)
+    text = await project(root=None, reason=ROOT_NOT_FOUND, heartbeat_run=nobody, space=space)
     assert "its folder is outside what Touka can reach" in text
     assert "The file tools and git will refuse it.\n" in text
-    assert every_command_asks(project.ctx) is False
+    assert command_rule(project.ctx) == "runs"
 
 
 async def test_a_folder_nobody_could_find_does_not_break_the_turn(
@@ -195,6 +198,7 @@ async def test_the_approval_block_does_not_say_the_opposite(
 ) -> None:
     """一般專案裡每一條都要人按：同一輪不能又說簡單的指令會直接跑."""
     monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot("executor"))
+    monkeypatch.setattr(isolation_monitor, "dedicated_executor_issue", lambda: None)
     stored = {"agent_id": "DebugAgent", "auth_level": mode, "active_mcp_servers": []}
     monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
     web = {"resumable_stream": True, "session_id": "s-mode", "ui_authorized": True}
@@ -205,6 +209,11 @@ async def test_the_approval_block_does_not_say_the_opposite(
         # 每一條都要人按時，叫它拆開只會多跳幾張卡
         assert ("put steps that belong together in one command" in text) is not said
         assert "split them" not in text
+    # 一定會被拒絕的（位置不對、專案在使用者電腦上）：不說會直接跑，也不教怎麼寫
+    wrong = {PROJECT_SPACE: ProjectScope("refused", reason=PROJECT_NOT_TOP_LEVEL)}
+    for refused in (wrong, {PROJECT_ELSEWHERE: True}):
+        text = await _layer_system(["execute_command"], _layer_ctx(**web, **refused))
+        assert not any(one in text for one in (*runs, "split them", "steps that belong together"))
     # 沒列出 execute_command 時不說它的規則（電腦上的程式另外核准）
     ctx = _layer_ctx(**web, **{PROJECT_SPACE: OUTSIDE})
     assert "shows an approval card" not in await _layer_system(["read"], ctx)

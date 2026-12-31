@@ -168,7 +168,7 @@ def build_approval_context(
     human_present: bool,
     followup: str,
     attended_relaxation: bool = False,
-    commands_ask: bool = False,
+    commands: str = "runs",
     limits: Sequence[str] = (),
 ) -> str:
     """建構 <approval_context> 區塊：這一輪的模式、有沒有人在場、需要核准的會怎樣（ADR-0316）。
@@ -185,7 +185,7 @@ def build_approval_context(
         followup: 沒人在場時，需要核准的動作該交給誰（``utils.presence.no_human_followup``）。
         attended_relaxation: 這個模式的放寬（Auto：ADR-0371；YOLO 的串接：ADR-0379）開關開著，
             而且是網頁的那一輪；只在有人在場時改說法（實際判斷另外看執行器與降級）。
-        commands_ask: 每一條指令都要人按（``command_place.every_command_asks``）：不勸它拆開。
+        commands: 這一輪的指令怎麼跑（``command_place.command_rule``）；都要人按或都拒絕時不勸拆開。
         limits: 這一輪會停在哪裡、哪些做不了（``services.turn_limits.turn_limits``）。
 
     Returns:
@@ -237,16 +237,16 @@ def build_approval_context(
             "approve (hard limits, dangerous MCP tools, and some actions when no isolated "
             "environment is available); with no human here those are denied."
         )
-    if mode != "Manual" and human_present and commands_ask:
+    if mode != "Manual" and human_present and commands == "asks":
         lines.append(
             "In this conversation every execute_command call shows an approval card: put steps "
             "that belong together in one command."
         )
-    elif mode == "YOLO" and human_present and attended_relaxation:
-        lines.append(YOLO_CHAIN_RULE)
-    elif mode == "YOLO":
+    elif mode == "YOLO" and commands == "runs":
         lines.append(
-            "Shell commands that chain or embed other commands (;, |, &&, ||, backticks, "
+            YOLO_CHAIN_RULE
+            if human_present and attended_relaxation
+            else "Shell commands that chain or embed other commands (;, |, &&, ||, backticks, "
             "$(...), line breaks) are not run automatically; split them into single "
             "commands where you can."
         )

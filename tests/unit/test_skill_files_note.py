@@ -247,9 +247,10 @@ async def _round_in_project(
         ("place_of", place), ("get_project_context", "[P]"), ("get_project_root_path", str(root)),
     ):
         monkeypatch.setattr(context_layer, name, AsyncMock(return_value=value))
-    monkeypatch.setattr(
-        context_layer.resource_manager, "translate_path", AsyncMock(return_value=str(root))
-    )
+    for name in ("translate_path", "get_project_path"):  # 靈魂拿得到根
+        monkeypatch.setattr(
+            context_layer.resource_manager, name, AsyncMock(return_value=str(root))
+        )
     monkeypatch.setattr(context_layer, "configured_projects_root", lambda: anchor)
     ctx = _layer_ctx(resumable_stream=True, project_authorized=True, **fields)
     request = SimpleNamespace(

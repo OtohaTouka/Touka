@@ -20,7 +20,7 @@ from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.autonomy import autonomy_service
-from src.services.command_place import command_place, every_command_asks, files_place
+from src.services.command_place import command_place, command_rule, files_place
 from src.services.isolation.status import isolation_monitor
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -616,8 +616,10 @@ class ToolLayer(ProxyLayer):
             on = autonomy_service.relaxations()
             # landlock（沒有執行器）單一指令直接跑、串接一條都不跑：照舊勸它拆開
             chains = on.yolo_chains and isolation_monitor.snapshot().level != "landlock"
-            relaxed = chains if auth_level == "YOLO" else on.readonly_commands
-            commands_ask = "execute_command" in offered.native and every_command_asks(ctx)
+            rule = command_rule(ctx) if "execute_command" in offered.native else "runs"
+            relaxed = rule == "runs" and (
+                chains if auth_level == "YOLO" else on.readonly_commands
+            )
             self._inject_system_block(
                 request,
                 build_approval_context(
@@ -625,10 +627,8 @@ class ToolLayer(ProxyLayer):
                     human_present=is_human_present(ctx),
                     followup=no_human_followup(ctx),
                     # 放寬只給網頁的那一輪（VS Code 沒有）；無痕一律 Manual，說法本來就不同
-                    attended_relaxation=relaxed
-                    and not commands_ask
-                    and ctx.get("ui_authorized") is True,
-                    commands_ask=commands_ask,
+                    attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
+                    commands=rule,
                     limits=turn_limits(ctx, identity, offered, auth_level),
                 ),
             )

@@ -87,6 +87,10 @@ def test_she_hears_what_changes_when_the_person_leaves(mode: str) -> None:
     opened = "new commands (unless an administrator allowed them) and tools on their" in text
     assert opened is (mode != "Manual")
     assert "new commands and tools on their" in _said(mode, _HERE | {PROJECT_SPACE: OUTSIDE})
+    # 離開許可只開得了專用空間的專案，Manual 開不了（ADR-0374）
+    assert "permit" not in text
+    in_space = _HERE | {PROJECT_SPACE: ProjectScope("ok", name="game")}
+    assert ("A permit they leave can change this." in _said(mode, in_space)) is (mode != "Manual")
 
 
 @pytest.mark.parametrize("ctx", [_PULSE, _HELPER, {}])

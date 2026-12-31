@@ -373,20 +373,19 @@ async def test_each_mode_follows_its_own_switch(
     assert (expected in text) is told
 
 
-@pytest.mark.parametrize(
-    ("level", "told"), [("executor", True), ("landlock", False), ("none", True)]
-)
+@pytest.mark.parametrize("level", ["executor", "landlock", "none"])
 async def test_without_an_executor_the_soul_is_told_to_split_as_before(
-    monkeypatch, level: str, told: bool
+    monkeypatch, level: str
 ) -> None:
     """landlock：單一指令直接跑、串接都不跑，照舊勸它拆開；none 每條都要人按，拆開只會多跳卡."""
     monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot(level))
     stored = {"agent_id": "DebugAgent", "auth_level": "YOLO", "active_mcp_servers": []}
     monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
     text = await _layer_system(["execute_command"], _layer_ctx(**_WEB))
-    assert (YOLO_CHAIN_RULE in text) is told
+    assert (YOLO_CHAIN_RULE in text) is (level == "executor")
     usual = _block("YOLO", True).partition(f"\n</{APPROVAL_CONTEXT}>")[0]  # 後面還接這一輪的限制
-    assert (usual in text) is not told
+    assert (usual in text) is (level == "landlock")
+    assert ("put steps that belong together in one command" in text) is (level == "none")
 
 
 @pytest.mark.parametrize(
