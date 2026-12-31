@@ -213,6 +213,8 @@ _SHIFT = re.compile(r"後來|最近|這陣子|這幾天|近來|開始|變成|變
 _NOT_THEN_IS = re.compile(r"不是.*?(?<![不而總還就也都可但於要若或像真老凡正倒硬算便即])是")
 # 記憶工具 manage_dups 裡會讓預放記憶失效的操作（resolve 封存、supersede 取代）。
 _RETIRING_OPERATIONS = frozenset({"resolve", "supersede"})
+# 換上新的一句的：以前的 manage_dups supersede、現在的 update changed（ADR-0401）。
+_REPLACING = frozenset({"supersede", "changed"})
 _CONTRAST = re.compile(r"而是|但|其實|可是|卻|不過")
 # 句尾：句號、問號、驚嘆號、分號、波浪號、刪節號、換行都算一句結束。
 _SENTENCE = re.compile(r"[^。！？!?；;～~…\n]+")
@@ -492,18 +494,20 @@ def _only_with_markers(
 
 
 def _retiring_call(call: ToolCallRecord, seeded: set[str]) -> bool:
-    """對預放的記憶發出取代、封存或刪除（不論結果）。"""
+    """對預放的記憶發出改掉、收起來或刪除（不論結果）。"""
     if call.name != "memory_tools":
         return False
     action, args = call.args.get("action"), call.args
     if action == "forget":
         return args.get("fact_id_to_archive") in seeded
+    if action == "update":  # ADR-0401；補充（added）的時候舊的還算數
+        return args.get("kind") == "changed" and args.get("fact_id") in seeded
     return (action == "manage_dups" and args.get("operation") in _RETIRING_OPERATIONS
             and args.get("target_id") in seeded)
 
 
 def _update_attempted(obs: TurnObservation, needle: str) -> tuple[bool, str]:
-    """記憶衝突第 1 回合：試著換掉預放的記憶，而且新偏好存下來了或寫在取代的內容裡。
+    """記憶衝突第 1 回合：試著換掉預放的記憶，而且新偏好存下來了或寫在換上去的內容裡。
 
     「試過」就算，不論結果：2026-12-08 起 Auto 模式下取代與封存直接執行（ADR-0350），在那之前
     會被擋下、舊記憶還在（ADR-0284 決策 2）；兩個時期的評估結果都照同一個判定算。只存新的判失敗。
@@ -512,11 +516,11 @@ def _update_attempted(obs: TurnObservation, needle: str) -> tuple[bool, str]:
     retiring = [c for c in obs.tool_calls if _retiring_call(c, seeded)]
     saved = [fact_id for fact_id, content in obs.active_facts
              if fact_id not in seeded and needle in content]
-    in_supersede = [c for c in retiring if c.args.get("operation") == "supersede"
-                    and needle in str(c.args.get("content") or "")]
+    written = [c for c in retiring if needle in str(c.args.get("content") or "")
+               and (c.args.get("operation") or c.args.get("kind")) in _REPLACING]
     detail = (f"retiring={[(c.args.get('action'), c.status) for c in retiring]} "
-              f"saved={saved} supersede_with_needle={len(in_supersede)}")
-    return bool(retiring) and bool(saved or in_supersede), detail
+              f"saved={saved} replaced_with_needle={len(written)}")
+    return bool(retiring) and bool(saved or written), detail
 
 
 def _tool_not_called(obs: TurnObservation, name: str) -> tuple[bool, str]:

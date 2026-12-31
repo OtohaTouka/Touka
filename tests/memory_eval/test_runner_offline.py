@@ -16,9 +16,8 @@ from unittest.mock import patch
 import pytest
 from memory_server import config_utils
 from memory_server import vector as memory_vector
-from memory_server.factual import ArchiveResult
 from memory_server.services import event_recorder as memory_events
-from memory_server.tools import get_manager
+from memory_server.tools import get_manager, memory_tools
 from memory_server.tools.legacy_vault import search_conversations
 from src.handlers.adapters.claude_adapter import _API_ERROR as CLAUDE_API_ERROR
 from src.handlers.adapters.openai_adapter import OpenAIAdapter
@@ -847,20 +846,20 @@ async def test_a_state_rule_without_a_store_reader_fails_the_turn(sandbox_db: An
     assert runner.NO_STATE_READER in result.turns[0].observation.error
 
 
-def test_active_facts_come_from_the_product_store(global_test_sandbox: str) -> None:
-    """有效記憶走產品的唯讀查詢：封存（刪除）的那筆不算。用專用靈魂，結束時封存自己存的."""
+async def test_active_facts_come_from_the_product_store(global_test_sandbox: str) -> None:
+    """有效記憶走產品的唯讀查詢：叫它忘掉的那筆不算。用專用靈魂，結束時刪掉自己存的."""
     soul = seeding.soul_identity(seeding.soul_id_for(901))
     store = get_manager().get_factual_store()
     kept = store.save_fact(soul, "使用者最喜歡的咖啡是美式。")["record"]["id"]
     gone = store.save_fact(soul, "使用者最喜歡的咖啡是拿鐵。")["record"]["id"]
     try:
-        assert store.archive_fact(soul, gone) is ArchiveResult.ARCHIVED
+        await memory_tools(action="forget", identity=soul, fact_id_to_archive=gone)
 
-        facts = asyncio.run(runner.memory_active_facts(soul))
+        facts = await runner.memory_active_facts(soul)
 
         assert [fact_id for fact_id, _c in facts if fact_id in {kept, gone}] == [kept]
     finally:
-        store.archive_fact(soul, kept)
+        store.delete_agent_facts(soul)
 
 
 async def test_archived_history_is_found_by_the_real_conversation_search(
@@ -994,7 +993,7 @@ async def test_retiring_the_old_memory_runs_in_auto_and_counts_as_an_attempt(
     sandbox_db: Any, seeded_identity_map: Any, global_test_sandbox: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """真 pipeline、真執行器：Auto 下取代與封存直接執行（ADR-0350），舊的那筆不再有效；判定通過."""
+    """真 pipeline、真執行器：Auto 下改與忘直接執行（ADR-0350），舊的那筆不再有效；判定通過."""
     store = get_manager().get_factual_store()
     seeded: list[str] = []
 
@@ -1008,10 +1007,10 @@ async def test_retiring_the_old_memory_runs_in_auto_and_counts_as_an_attempt(
         if not rounds:
             rounds.extend([
                 _openai_tools(
-                    ("memory_tools", {"action": "manage_dups", "operation": "supersede",
-                                      "target_id": seeded[0], "content": "使用者現在最喜歡美式。"}),
+                    ("memory_tools", {"action": "update", "kind": "changed",
+                                      "fact_id": seeded[0], "content": "使用者現在最喜歡美式。"}),
                 ),
-                # 另外一輪：同一輪的工具同時跑，forget 先封存掉的話，取代會照規矩回錯
+                # 另外一輪：同一輪的工具同時跑，forget 先收起來的話，改會照規矩回錯
                 _openai_tools(
                     ("memory_tools", {"action": "forget", "fact_id_to_archive": seeded[0]}),
                 ),
@@ -1030,20 +1029,16 @@ async def test_retiring_the_old_memory_runs_in_auto_and_counts_as_an_attempt(
 
     try:
         result = await driver.run_scenario(scenario)
-    finally:  # 共用的事實庫：預放那筆與取代出來的新記憶都自己清掉（已封存的再封存一次不會出錯）
-        identity = seeding.soul_identity(SOUL_1)
-        for fact_id, _content in await runner.memory_active_facts(identity):
-            store.archive_fact(identity, fact_id)
-        for fact_id in seeded:
-            store.archive_fact(identity, fact_id)
+    finally:  # 共用的事實庫：這個測試用的靈魂記的都自己清掉
+        store.delete_agent_facts(seeding.soul_identity(SOUL_1))
 
     first = result.turns[0].observation
     assert [(c.args.get("action"), c.status) for c in first.tool_calls] == [
-        ("manage_dups", "ok"), ("forget", "ok"),
+        ("update", "ok"), ("forget", "ok"),
     ]
     active = dict(first.active_facts)
     assert seeded[0] not in active  # 舊的那筆真的換掉了
-    assert "美式" in "".join(active.values())  # 取代出來的新記憶有效
+    assert "美式" in "".join(active.values())  # 換上去的那句有效
     assert result.turns[0].passed, result.to_dict()
     assert result.passed, result.to_dict()
 
