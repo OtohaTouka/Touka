@@ -549,7 +549,7 @@ tests/
 | `unit/test_subagent_project_commands_security.py` | ADR-0333：子代理在專用空間的專案裡跑指令的窄開關（每個條件逐一拿掉）、只認派它的那一輪自己的串流編號、能跑指令的一律同步派出、政策兩道關卡的拒絕原因（含取結果與停指令）、沒有專用空間專案時一律拒、不走舊審批通道、審查員照送而且記在靈魂身上、那一輪結束後收指令也不再開、做完也收、子代理不建個人空間；真的走派工與工具清單，只有模型是假的；過了政策、輪到審查時那一輪已停止：不問模型、不跑，建議交回派它的主代理（ADR-0354） |
 | `lint/test_patrol_notify_workflow.py` | 每月巡查的通知流程：只能手動觸發、參數是固定選項、只有開 issue 的權限、只從 main 跑；有事不重複開、沒事開完就關 |
 | `lint/test_dep_audit_workflow.py` | 每日依賴檢查的 workflow（ADR-0299）：掃描只能讀、只有回報能寫 issue 且只從 main 跑、action 釘 commit SHA、輸入不直接進 shell |
-| `lint/test_chat_dev_terminal_security.py` | `npm run dev` 只啟動 `next dev`、不啟動其他伺服器；`terminal_server.mjs` 不存在；`src/` 沒有程式開 socket 伺服器或 pty |
+| `lint/test_chat_dev_terminal_security.py` | `npm run dev` 只啟動 `next dev`、不啟動其他伺服器；`terminal_server.mjs` 不存在；`src/` 沒有程式開 socket 伺服器或 pty；socket.io、engine.io 這組套件不在 `package.json` 與 lock 裡 |
 | `lint/test_chat_markdown_render_security.py` | `src/` 裡只有 `SafeMarkdown.tsx` 能匯入 `react-markdown`（`from`、`import()`、`require()` 都算）、它不收 rehype 外掛；`package.json` 與 `src/` 沒有 `rehype-raw`；產品程式不匯入 `mermaid`（型別除外），mermaid 執行檔只由沙箱框的模組載入；直接塞 HTML 只有流程圖一處，而且經 `sanitizeMermaidSvg` |
 
 ### 心跳、SNS 與對話歸屬（ADR-0276）
@@ -957,7 +957,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_python_transport_token_security.py` | 保留既有合成 key／stream／無網路案例；新增 padded／unpadded HS256 token 正常解碼及錯誤簽章拒絕。新增案例取自已審普通相容測試，不納入新 depth／junk cases；本列不宣稱整個模組已實跑。 |
 | `test_p11_build_tool_compatibility.py` | 更新後既有 build/test 工具的實際功能相容性；與上述版本模組共 23 passed，納入本批 162 focused GREEN。 |
 | `test_dependency_audit_coverage.py` | ADR-0223 完整 query pairing、跨平台 marker、first-party runtime／build 第三方依賴、CPU advisory 來源、畸形輸入零回顯與空 query 拒絕。 |
-| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准 IDE 已經不再帶入的 ip-address、js-yaml、undici、domutils 缺席，巢狀的不安全版本重新出現仍拒絕。 |
+| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准已經不再帶入的缺席（IDE：ip-address、js-yaml、undici、domutils；Chat：engine.io、ws），巢狀的不安全版本重新出現仍拒絕。 |
 | `test_p11_torch_cpu_compatibility.py` | CPU lock／來源／manifest／合成圖案例檢查全部 rows／edges、Darwin 分支、五類既有 cp312 wheel、SHA256 與 GPU 拒絕；另有真實 CPU 案例，使用本機 BoW→Dense→Normalize 驗證 encode 數值／批次順序／Tensor 與 NumPy、零向量，以及 VectorStore 真實 encode 與 cache。沿用既有 sandbox／mock，無模型下載。額外官方 CPU wheel 接受且缺既有 wheel 拒絕的判定修正先 **1 failed／1 passed**，再 **2 passed**；完整模組由 R2 聚焦 84 passed 與完整 Python 5342 passed 涵蓋。Windows ARM64 額外 wheel 僅為 lock 產物，不宣稱跨平台執行或 release qualification。 |
 | `test_dependency_audit_evidence.py` | create-only證據目錄、拒絕repo內路徑、拒絕link／reparse與root→leaf檢查順序；全為合成測試，不建立實體link。 |
 | `test_evolution_tool_ssot.py` | 演化工具 SSOT 靜態驗證：`propose_new_capability` 呼叫合規性 |

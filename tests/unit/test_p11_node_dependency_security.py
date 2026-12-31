@@ -15,7 +15,7 @@ SECURITY_FLOORS = {
     "nanoid": "3.3.18",
     "browserslist": "4.28.7",
     "ip-address": "10.7.4",
-    "js-yaml": "4.3.1",
+    "js-yaml": "4.3.3",
     "undici": "7.30.1",
     "hono": "4.13.11",
     "qs": "6.16.1",
@@ -24,7 +24,7 @@ SECURITY_FLOORS = {
     "postcss-selector-parser": "7.1.6",
     "smol-toml": "1.9.0",
     "engine.io": "6.6.12",
-    "ws": "8.23.0",
+    "ws": "8.23.4",
     "cross-spawn": "7.1.1",
     "next": "16.4.6",
     "i18next": "26.3.4",
@@ -46,8 +46,12 @@ IDE_ONLY_PACKAGES = (
     "@azure/msal-node",
     "domutils",
 )
-# No longer brought in; coming back below the floor still fails.
-IDE_RETIRED_PACKAGES = ("ip-address", "js-yaml", "undici", "domutils")
+# No longer brought in; coming back below the floor still fails. (engine.io must not come back
+# at any version: tests/lint/test_chat_dev_terminal_security.py.)
+RETIRED_PACKAGES = {
+    "ToukaChat": ("engine.io", "ws"),
+    "ToukaIDE": ("ip-address", "js-yaml", "undici", "domutils"),
+}
 PROJECT_PACKAGES = {
     "ToukaChat": tuple(name for name in SECURITY_FLOORS if name not in IDE_ONLY_PACKAGES),
     "ToukaIDE": (
@@ -114,7 +118,7 @@ def test_every_locked_occurrence_meets_captured_security_floor(project: str, nam
         lock,
         name,
         SECURITY_FLOORS[name],
-        allow_absent=project == "ToukaIDE" and name in IDE_RETIRED_PACKAGES,
+        allow_absent=name in RETIRED_PACKAGES[project],
     )
 
 
