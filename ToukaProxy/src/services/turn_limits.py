@@ -69,7 +69,7 @@ def turn_limits(
         unless = "" if mode == "Manual" else _unless_allowed(ctx)
         # 許可只開得了專用空間的專案，Manual 開不了（ADR-0374）
         may = mode != "Manual" and getattr(ctx.get(PROJECT_SPACE), "kind", "") == "ok"
-        permit = "A permit they leave can change this. " if may else ""
+        permit = "A permit they leave can change this, if Touka allows them. " if may else ""
         lines.append(_WHEN_THEY_LEAVE.format(capped=capped, unless=unless, permit=permit))
     if (cap := autonomy_service.turn_cap_usd()) is not None:
         shared = " and the turn that dispatched you have" if ctx.get("subagent_run") else " has"

@@ -90,7 +90,7 @@ def test_she_hears_what_changes_when_the_person_leaves(mode: str) -> None:
     # 離開許可只開得了專用空間的專案，Manual 開不了（ADR-0374）
     assert "permit" not in text
     in_space = _HERE | {PROJECT_SPACE: ProjectScope("ok", name="game")}
-    assert ("A permit they leave can change this." in _said(mode, in_space)) is (mode != "Manual")
+    assert ("A permit they leave can change this" in _said(mode, in_space)) is (mode != "Manual")
 
 
 @pytest.mark.parametrize("ctx", [_PULSE, _HELPER, {}])

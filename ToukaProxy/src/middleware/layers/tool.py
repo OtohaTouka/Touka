@@ -739,7 +739,7 @@ class ToolLayer(ProxyLayer):
     ) -> None:
         """把 <execution_environment> 注入 system（ADR-0388）；這台的執行器能用才說。
 
-        心跳在專用空間的專案裡，每一條指令都會被拒絕：不教它用指令裝東西（ADR-0393）。
+        心跳在專案裡，每一條指令都會被拒絕：不教它用指令裝東西（ADR-0393）。
         """
         place = files_place if ctx.get("heartbeat_run") else command_place
         if place(ctx, offered) == "executor":
