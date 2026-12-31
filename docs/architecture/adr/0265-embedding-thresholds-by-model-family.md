@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已接受（維護者 2026-10-15 核准記憶系統第二批計畫；本 ADR 是第 8 段的 PR；下載嵌入模型經維護者同意，只用合成句子）
 - 日期：2026-10-15
+- 被修訂：2027-01-01 [ADR-0401](0401-souls-own-notes-store.md)（門檻的值不變；存記憶時超過門檻的照存、列給靈魂看，不再擋下）
 - 決策者：維護者
 - 影響範圍：ToukaMemory（`vector.py`、`services/lifecycle.py`、`services/manager.py`）；tests（新人工 probe、合成資料、smoke manifest）
 - 相關：ADR-0070（e5 前綴的由來）、ADR-0263（門檻常數搬到 `lifecycle.py`）、ADR-0256（語意結果回查事實庫）、ADR-0253（重複掃描）、ADR-0214（人工 probe 的分類），決策都不變；ADR-0070、ADR-0263 已加反向註記

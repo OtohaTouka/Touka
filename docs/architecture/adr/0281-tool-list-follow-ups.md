@@ -2,6 +2,7 @@
 
 - 狀態：✅ 已實作（T3、T1、T2）；2026-12-16 由 [ADR-0357](0357-sent-message-records.md) 修訂第 3 點：`execute_command` 的配套多 `cite_owner_message`；2026-12-17 由 [ADR-0359](0359-subagent-output-and-steps-visible.md) 修訂第 3 點：兩個派工工具帶上 `read_subagent_output`；2026-12-30 修訂 T3 第 3、5 點：記憶守衛只認靈魂自己的答應，畫面改說「沒有存下新的記憶」
 - 日期：2026-10-24
+- 被修訂：2027-01-01 [ADR-0401](0401-souls-own-notes-store.md)（T3 已知限制「內容相似沒寫入也算存成功」不再發生：很像的照存；一字不差的記憶裡本來就有，仍算成功）
 - 決策者：維護者（2026-10-24 核准 tool-listing 一頁計畫：T3 → T1 → T2 三個 PR）
 - 影響範圍（T3）：ToukaProxy（新 `utils/tool_usage.py`；`services/tool_executor.py`、`services/guard_service.py`、
   `handlers/react_core.py`）；tests（新 `tests/unit/test_tool_usage_tracking.py`；假執行器補記三種集合、

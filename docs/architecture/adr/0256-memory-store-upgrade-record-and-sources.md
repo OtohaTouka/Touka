@@ -5,6 +5,7 @@
 - 決策者：維護者
 - 影響範圍：ToukaMemory（`factual.py`、新 `services/index_state.py`、新 `models/source_ref.py`、`protocols.py`、`services/manager.py`、`services/legacy_store.py`、`services/reembed.py`、`scripts/reembed_memory.py`、`vector.py`、`tools/diag.py`、`tools/contracts.py`、`tools/__init__.py`）；ToukaProxy（`main.py` lifespan、`routers/observability.py`、`routers/proxy.py`、`routers/heartbeat.py`、`models/context.py`、記憶閘道 `tools/builtin/memory.py`、新 `services/memory_source_resolver.py`、`services/embedding_service.py`、`services/agent_reset/primitives.py`、`config/auth_policies.json.example` 與被追蹤的 `config/auth_policies.json`）；ToukaChat（`MemoryNoticeBar`、`VaultDashboard`、兩語翻譯）；Guard #45 基準（`scripts/native_tool_contract_baseline.json`）；NOQA_REGISTRY `S603`
 - 相關：ADR-0070（事實庫＋向量庫）、ADR-0078（失效可觀察性）、ADR-0086（無痕零殘留）、ADR-0116（整合模式單一部署）、ADR-0118（嵌入模型下載、切換與離線重建）、ADR-0214（測試沙盒）、ADR-0228（原生公開合約、可信參數、Guard #45）、ADR-0246（Manual／Auto／YOLO）、ADR-0253（記憶提示管道）。這些 ADR 的決策都不變；ADR-0253 列的已知限制「`query_facts` 把讀取失敗吞成空清單」由本 ADR 修正。
+- 被修訂：2027-01-01 [ADR-0401](0401-souls-own-notes-store.md)（記憶庫 v3 多四欄；一字不差的加上這次的來源，不再只是擋下；無痕時整個記憶工具不能用，不再是「照存、不記來源」）
 - 後續：決策段「逐個靈魂清除或重置記憶時，升級備份與系統快照不會一起清」與附錄「還原後會回來什麼」——重置時可勾選一併清除這個靈魂在升級備份與系統快照裡的記憶，見 [ADR-0270](0270-memory-scrub-with-backups.md)（2026-10-15）；預設不勾時這裡的說法不變，勾選並完成後還原任何一份清單上的快照都拿不回那個靈魂的記憶。
 
 ## 背景
