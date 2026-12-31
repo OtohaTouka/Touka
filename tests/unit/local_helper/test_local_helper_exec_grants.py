@@ -23,7 +23,14 @@ from touka_local.exec_records import (
     RecordsUnreadable,
 )
 from touka_local.executable_scan import ScanResult, accepted
-from touka_local.grants import SCAN_VALID_SECONDS, Environment, Grant, GrantBook
+from touka_local.grants import (
+    ROOM_FOR_FILES,
+    SCAN_VALID_SECONDS,
+    Environment,
+    Grant,
+    GrantBook,
+)
+from touka_local.paths import MAX_PATH_CHARS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -657,6 +664,37 @@ def test_only_the_last_level_is_made(fs, book) -> None:
     assert _refusal(lambda: book.create_exec_folder("D:\\AI\\a", "b")) == "not_found"
     assert dict(fs.nodes) == before
     assert _refusal(lambda: book.check_new_exec_folder("D:\\")) == "blocked"
+
+
+@pytest.mark.parametrize("name", [".cursor", ".Gemini", ".devcontainer", ".vs"])
+def test_a_folder_tools_read_by_themselves_is_never_opened_for_programs(
+    fs, book, name: str
+) -> None:
+    """編輯器、AI 工具打開上一層就會讀、會跑裡面的設定：不建，已經有的也不開放成可以跑程式。"""
+    fs.add_dir("D:\\AI")
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{name}")) == "protected"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", name)) == "protected"
+    assert fs.children("D:\\AI") == []
+    for path in (f"D:\\AI\\{name}", f"D:\\AI\\{name}\\inside"):
+        fs.add_dir(path)
+        assert _refusal(lambda path=path: book.check_can_add_executable(path)) == "protected"
+
+
+def test_a_path_too_long_for_anything_inside_is_said_first(fs, book) -> None:
+    """太長的建得出來，但裡面的檔讀不了、程式跑不了：按同意之前就說。"""
+    fs.add_dir("D:\\AI")
+    room = MAX_PATH_CHARS - len("\\.git") - ROOM_FOR_FILES - len("D:\\AI\\")
+    fits, longer = "n" * room, "n" * (room + 1)
+    assert book.check_new_exec_folder(f"D:\\AI\\{fits}") == f"D:\\AI\\{fits}"
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{longer}")) == "path_long"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", longer)) == "path_long"
+    assert fs.children("D:\\AI") == []
+    # 本來就有的只擋連它自己都用不了的
+    fs.add_dir(f"D:\\AI\\{longer}")
+    assert book.check_can_add_executable(f"D:\\AI\\{longer}") == f"D:\\AI\\{longer}"
+    useless = "n" * (MAX_PATH_CHARS - len("D:\\AI\\"))
+    fs.add_dir(f"D:\\AI\\{useless}")
+    assert _refusal(lambda: book.check_can_add_executable(f"D:\\AI\\{useless}")) == "path_long"
 
 
 def test_the_main_window_can_read_the_records(fs, book, records, monkeypatch) -> None:
