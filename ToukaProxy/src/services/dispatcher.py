@@ -441,7 +441,7 @@ async def _finish_completed_turn(
     if turn.admission.mode == "incognito":
         result: SaveResult = SkippedResult(status="skipped", reason="incognito")
     elif not content.strip() and not steps.did_something():
-        # 沒文字、也沒有工具步驟（ADR-0319）或「系統當時想起」以外的小提示（ADR-0322 PR 2b）才不存
+        # 沒文字、也沒有工具步驟（ADR-0319）或第一個字之前那幾種以外的小提示（ADR-0322 PR 2b）才不存
         result = SkippedResult(status="skipped", reason="no_text")
     else:
         try:

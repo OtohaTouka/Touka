@@ -24,12 +24,15 @@ _PATTERN_CHARS: Final = 1000  # 挑對話只比前面這麼多字：太長的樣
 
 
 def like_patterns(query: str) -> tuple[str, str, str]:
-    """存檔裡可能有這串字的對話才要解開：中文原樣存的、寫成跳脫的、只存了參數的各一個樣式."""
+    """存檔裡可能有這串字的對話才要解開：中文原樣存的、寫成跳脫的、只存了參數的各一個樣式.
+
+    最後一種不可能有時是「-」：存檔不會只有這個字，一比就知道，不用把整段再掃一遍。
+    """
     said = query[:_PATTERN_CHARS]
     raw, escaped = (json.dumps(said, ensure_ascii=one)[1:-1] for one in (False, True))
     kept = [one.translate({92: r"\\", 37: r"\%", 95: r"\_"}) for one in (raw, escaped)]
-    told = f'"{NOTICE_ENVIRONMENT_CHANGED}"' if may_be_kept(query) else kept[0]
-    return f"%{kept[0]}%", f"%{kept[1]}%", f"%{told}%"
+    told = f'%"{NOTICE_ENVIRONMENT_CHANGED}"%' if may_be_kept(query) else "-"
+    return f"%{kept[0]}%", f"%{kept[1]}%", told
 
 
 def _row(row: dict[str, Any], node: MessageNode, session_id: str) -> ConversationRow:

@@ -1186,6 +1186,11 @@ class TestFindingIt:
         assert line in shown
         assert "Games" not in shown
 
+    def test_other_words_do_not_read_every_conversation_once_more(self) -> None:
+        """問的字不可能出現在「系統當時告知」裡：第三個樣式一看就不符，不再把每段存檔掃一遍."""
+        assert ui_conversation_reader.like_patterns("上網")[2] == '%"environment_changed"%'
+        assert ui_conversation_reader.like_patterns("櫻花")[2] == "-"
+
     async def test_words_joined_into_the_text_are_still_his_to_find(
         self, conversation_db: ConversationDB
     ) -> None:
