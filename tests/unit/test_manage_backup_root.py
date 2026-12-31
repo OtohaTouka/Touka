@@ -125,7 +125,13 @@ def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_dat
     mod.RestoreEngine(site).run_restore(str(archive))
 
 
-def test_a_restore_does_not_unpack_over_what_is_already_there(tmp_path, zone_data_root):
+def _no_private_folder(*_args, **_kwargs):
+    raise AssertionError("on Windows, a file keeps the narrow permissions of a tempfile folder")
+
+
+def test_a_restore_does_not_unpack_over_what_is_already_there(
+    tmp_path, zone_data_root, monkeypatch
+):
     """落點底下本來就有叫 data、config 的資料夾（例如資料路徑填錯一層）：不蓋也不刪裡面的."""
     data, settings = zone_data_root, tmp_path / "ToukaProxy" / "config"
     (tmp_path / ".env").write_text(f"SANCTUARY_DATA_PATH={data.as_posix()}\n", encoding="utf-8")
@@ -155,7 +161,12 @@ def test_a_restore_does_not_unpack_over_what_is_already_there(tmp_path, zone_dat
         path.write_text("theirs", encoding="utf-8")
     for path in ours:
         path.write_text("changed since", encoding="utf-8")
+    for root in (data, settings):  # 上次還原被強制結束留下的：這次清掉
+        (root / mod.RESTORE_WORKDIR / "data").mkdir(parents=True)
+        (root / mod.RESTORE_WORKDIR / "data" / "left.db").write_text("copy", encoding="utf-8")
+    monkeypatch.setattr(mod.tempfile, "mkdtemp", _no_private_folder)
     mod.RestoreEngine(site).run_restore(str(archive))
+    assert not [one for root in (data, settings) for one in root.rglob(mod.RESTORE_WORKDIR)]
     assert {path.read_text(encoding="utf-8") for path in ours} == {"backed up"}
     assert {path.read_text(encoding="utf-8") for path in theirs} == {"theirs"}
     everything = {one for root in (data, settings) for one in root.rglob("*") if one.is_file()}

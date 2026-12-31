@@ -112,7 +112,7 @@ BACKUP_NAME_MAX_SUFFIX = 99  # 同一秒撞名時最多試幾個序號
 PARTIAL_SUFFIX = ".partial"  # 寫到一半的暫存檔（不符 *.zip，清單與排程都看不到）
 SNAPSHOT_WORKDIR_PREFIX = ".snapshot-"  # SQLite 複本的工作資料夾（中斷殘留由清除依形狀清掉）
 # 還原時解壓用的資料夾，在落點旁邊、用完就刪。不能借用落點底下的 data、config：那裡可能本來就有東西
-RESTORE_WORKDIR_PREFIX = ".restore-"
+RESTORE_WORKDIR = ".touka-restore"
 # 發布改名遇到暫時占用時的重試；同 memory_scrub.swap 的 RENAME_ATTEMPTS／RENAME_RETRY_DELAY_S
 # （腳本不載入 Proxy，數值由測試核對兩邊一致）
 PUBLISH_RENAME_ATTEMPTS = 3
@@ -665,12 +665,27 @@ def restore_proxy_config_member(
     _unpack_to(zipf, member, Path(config_dir) / arcname)
 
 
+@contextlib.contextmanager
+def _unpacked(zipf: zipfile.ZipFile, member: str, parent: Path) -> Iterator[Path]:
+    """把一個成員解壓到 ``parent`` 底下自己的資料夾；用完刪掉，上次被強制結束留下的也先刪.
+
+    不用 ``tempfile``：它在 Windows 上建的資料夾只給少數人權限，檔案搬出去會帶著走，換了帳號就讀不到。
+    """
+    parent.mkdir(parents=True, exist_ok=True)
+    work = parent / RESTORE_WORKDIR
+    with contextlib.suppress(FileNotFoundError):
+        shutil.rmtree(work)
+    work.mkdir()
+    try:
+        zipf.extract(member, work)
+        yield work / member
+    finally:
+        _retry_while_locked(shutil.rmtree, work)
+
+
 def _unpack_to(zipf: zipfile.ZipFile, member: str, dst: Path) -> None:
     """解壓一個設定檔再搬到落點."""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=RESTORE_WORKDIR_PREFIX, dir=dst.parent) as work:
-        zipf.extract(member, work)
-        src = Path(work) / member
+    with _unpacked(zipf, member, dst.parent) as src:
         if src.exists():
             shutil.move(src, dst)
 
@@ -1478,10 +1493,7 @@ class RestoreEngine:
             raise OAuthRestoreConflictError("MCP_OAUTH_RESTORE_CONFLICT")
 
         step_up_report = StepUpRestoreReport(proxy_config, Path(zip_path).name)
-        with (
-            zipfile.ZipFile(zip_path, "r") as zipf, step_up_report, RestoreMarker() as marker,
-            contextlib.ExitStack() as temps,
-        ):
+        with zipfile.ZipFile(zip_path, "r") as zipf, step_up_report, RestoreMarker() as marker:
             # 0. 寫任何東西之前，先用還原前的 users.json 把所有 users.json 成員算好
             step_up_report.snapshot, prepared = prepare_users_members(
                 zipf, str(proxy_config), treat_unreadable=treat_snapshot_unreadable
@@ -1496,9 +1508,6 @@ class RestoreEngine:
                 print(f"# Updating SANCTUARY_DATA_PATH to: {shown}")
                 env_content = _env_with_data_path(env_content, new_data_path)
             _replace_env(env_path, env_content)
-            work = temps.enter_context(
-                tempfile.TemporaryDirectory(prefix=RESTORE_WORKDIR_PREFIX, dir=target_data_path)
-            )
 
             # 2. Restore Configs
             report = WalkReport()
@@ -1537,18 +1546,17 @@ class RestoreEngine:
                     if zone_of(target / arcname, roots) or contains_zone(target / arcname, roots):
                         report.bad_names.append(member)
                         continue
-                    zipf.extract(member, work)
-                    # Move to flat structure under data/
-                    src = Path(work) / member
                     dst = Path(target_data_path) / arcname
                     # Ensure parent dir exists
-                    Path(Path(dst).parent).mkdir(parents=True, exist_ok=True)
-                    with marker.around(arcname):
-                        if Path(src).exists():
-                            if Path(src).is_dir():
-                                Path(dst).mkdir(exist_ok=True)
-                            else:
-                                shutil.move(src, dst)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    with (
+                        _unpacked(zipf, member, Path(target_data_path)) as src,
+                        marker.around(arcname),
+                    ):
+                        if src.is_dir():
+                            dst.mkdir(exist_ok=True)
+                        elif src.exists():
+                            shutil.move(src, dst)
 
         _print_skipped(report)
         print(f"# Restore completed from: {safe_text(Path(zip_path).as_posix(), path=True)}")

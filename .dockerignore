@@ -66,6 +66,8 @@ ToukaMemory/.env
 ToukaDispatch/.env
 # 首裝精靈一次性密碼檔（防禦性：跑過精靈的開發機上 build 時可能在場）
 ToukaProxy/config/INITIAL_ADMIN_PASSWORD.txt
+# 命令列還原被強制結束時留下的解壓資料夾：裡面是備份裡的設定或資料
+**/.touka-restore
 # 管理員自己放的 hook 程式與腳本（ADR-0292）：本機設定，不打包進映像
 ToukaProxy/config/hooks/
 
