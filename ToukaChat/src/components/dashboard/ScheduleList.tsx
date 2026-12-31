@@ -28,7 +28,8 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
                     return (
                         <div key={s.id} className={cn(
                             "p-5 rounded-3xl border transition-all relative overflow-hidden flex flex-col justify-between h-full",
-                            live ? "bg-background border-primary/20 shadow-md" : "bg-background/50 border-border opacity-60"
+                            live ? "bg-background border-primary/20 shadow-md" : "bg-background/50 border-border",
+                            !live && !s.needs_confirm && !s.stopped_reason && s.made_by !== "other" && "opacity-60" // 有話要他讀的不變淡
                         )}>
                             {live && <div className="absolute top-0 right-0 w-20 h-20 bg-primary/5 blur-3xl rounded-full -mr-10 -mt-10 animate-pulse"></div>}
 
@@ -73,9 +74,10 @@ export function ScheduleList({ schedules, isLoading, isSaving, stale, onEdit, on
                                         </div>
                                     </div>
 
-                                    <div className="p-3 bg-sidebar rounded-2xl border border-border/50 text-xs text-muted-foreground line-clamp-2 italic">
+                                    {/* 別人排的、停用中的：打開就用自己的身分跑，先看得到整段 */}
+                                    <div className={cn("p-3 bg-sidebar rounded-2xl border border-border/50 text-xs text-muted-foreground italic break-words", (s.active || s.made_by !== "other") && "line-clamp-2")}>
                                         <MessageSquare className="w-3 h-3 inline mr-1 opacity-50" />
-                                        {s.init_prompt}
+                                        {s.init_prompt || t("dashboard.heartbeat_scheduler.no_prompt")}
                                     </div>
                                     {notes.map(note => note && <p key={note} className="text-xs text-muted-foreground">{t(`dashboard.heartbeat_scheduler.${note}`)}</p>)}
                                 </div>

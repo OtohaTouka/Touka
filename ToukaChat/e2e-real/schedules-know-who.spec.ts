@@ -39,6 +39,7 @@ async function openSchedules(page: Page): Promise<void> {
 const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 /** 卡片上的那句話；整句一樣才算。 */
 const says = (page: Page, text: string) => page.getByText(text, { exact: true });
+const faded = (page: Page) => page.locator(".rounded-3xl.opacity-60");
 const replies = (page: Page) => page.getByRole("main").getByText(FAKE_TEXT_REPLY, { exact: true });
 const roles = async (token: string, chat: string) => (await savedMessages(token, chat)).map((message) => message.role).sort().reverse();
 const states = (id: string) => scheduleRuns(id).map(({ state, reason }) => [state, reason]);
@@ -113,9 +114,9 @@ test("不認得的不跑，列在「要你確認」；按了確認，下一次�
   await openSchedules(page);
   const asks = page.getByRole("region", { name: "有 1 個排程要你確認" });
   await expect(asks.getByRole("listitem")).toContainText([words]);
-  await expect(says(page, "要你確認，現在不會跑")).toBeVisible();
+  await expect(says(page, "還沒確認，現在不會跑")).toBeVisible();
   await bothWidths(page, info, "asks", asks);
-  await asks.getByRole("button", { name: "這 1 個都記到我名下", exact: true }).click();
+  await asks.getByRole("button", { name: "記到我名下", exact: true }).click();
   await expect(asks).toHaveCount(0);
   await expect(says(page, "你排的")).toBeVisible();
 
@@ -137,7 +138,7 @@ test("另一位主人改了提示，排的人就換成他；只有停用不會�
   const second = await createUser(adminToken, secondEmail, PASSWORD, [soul]);
   await seedChats(first.token, [{ id: chat, title: "兩位主人的排程", agentId: soul, updatedAt: 1 }]);
   await setSchedules(first.token, [plan("sched-shared-job", soul, chat, "第一位主人寫的")]);
-  const [OTHERS, MINE] = ["另一位主人或管理員排的", "你排的"];
+  const [OTHERS, MINE] = ["另一位主人或管理員排的；你改了或打開它，之後就用你的身分跑", "你排的"];
 
   await loginInBrowser(page, secondEmail, PASSWORD);
   await openSchedules(page);
@@ -145,6 +146,8 @@ test("另一位主人改了提示，排的人就換成他；只有停用不會�
   await press(page, "停用排程");
   await expect(page.getByRole("button", { name: "打開排程" })).toBeEnabled();
   await expect(says(page, OTHERS)).toBeVisible();
+  await expect(faded(page)).toHaveCount(0); // 停用了，那句話仍然看得清楚
+  await bothWidths(page, info, "others-off", says(page, OTHERS));
   await press(page, "編輯排程");
   await page.getByLabel(/^初始提示詞/).fill("第二位主人改過的");
   await press(page, "確認修改排程");
@@ -205,6 +208,7 @@ test("排程在等對話空下來時停用它：輪到了也不跑，另一個�
   await openSchedules(schedules);
   const gone = says(schedules, "指定的那段對話刪掉了，所以停了。編輯後選另一段對話就能再開。");
   await expect(gone).toBeVisible();
+  await expect(faded(schedules).filter({ hasText: "指定的那段對話刪掉了" })).toHaveCount(0); // 停下的原因不跟著卡片變淡
   await shot(schedules, info, "conversation-gone", gone);
   expect(await fireSchedule(kept, Date.now() + HOUR_MS)).toMatchObject({ status: "skipped" });
   expect(states(kept.id!).at(-1)).toEqual(["refused", "conversation_gone"]);

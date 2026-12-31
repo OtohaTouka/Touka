@@ -233,7 +233,7 @@ test.describe("手機", () => {
     await openSchedules(page);
     const asks = page.getByRole("region", { name: "有 2 個排程要你確認" });
     await expect(asks.getByRole("listitem")).toHaveText([/改成早安/, new RegExp(`${NOON}.*每天看一下`)]);
-    await expect(page.getByText("要你確認，現在不會跑")).toHaveCount(2);
+    await expect(page.getByText("還沒確認，現在不會跑")).toHaveCount(2);
     await expect(page.getByText("你排的", { exact: true })).toHaveCount(1); // 停用的那個沒有動過
     await lookAt(page, info, "confirm", asks);
 

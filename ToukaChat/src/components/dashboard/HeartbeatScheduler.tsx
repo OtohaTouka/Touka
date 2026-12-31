@@ -82,8 +82,9 @@ export function HeartbeatScheduler() {
                 />
             )}
 
+            {/* 一按就全部記到自己名下：管理員這裡只列他自己的靈魂，別人的留給主人；要接手就編輯再存 */}
             <ScheduleConfirm
-                schedules={schedules}
+                schedules={schedules.filter(s => user?.role !== "admin" || user.owned_agents?.includes(s.agent_id))}
                 disabled={isSaving || isLoading || !!loadError}
                 onConfirm={ids => void confirmSchedules(ids)}
             />
