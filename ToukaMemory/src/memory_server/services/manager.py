@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_AS_LABEL = str.maketrans("[]\r\n", "［］  ")  # 靈魂填的標籤不能長得像系統寫的 [主人說的]
 # 向量庫單例的建立與重置（換嵌入模型）互斥：不會建出兩個、也不會在重置後留下舊模型的那個
 _VECTOR_STORE_LOCK = threading.Lock()
 
@@ -321,19 +322,16 @@ class MemoryManager:
             for f in sorted_facts:
                 if f["id"] not in seen_ids:
                     seen_ids.add(f["id"])
-                    candidates.append(f | {"type": "Exact Memory"})
+                    candidates.append(f)
 
             for v in vectors:
                 f_id = v.get("fact_id")
                 if f_id and f_id not in seen_ids:
                     seen_ids.add(f_id)
-                    candidates.append(v | {"type": "Semantic Memory"})
+                    candidates.append(v)
             found = flagged_last(candidates)[:limit]
-            history: dict[str, str] = {}
-            for res in found if include_history else []:
-                fact_id = res.get("fact_id") if res["type"] == "Semantic Memory" else res.get("id")
-                if fact_id:
-                    history[fact_id] = describe_history(factual, identity, fact_id)
+            asked = found if include_history else []
+            history = {res["id"]: describe_history(factual, identity, res) for res in asked}
             return found, history, semantic_down
 
         merged, histories, semantic_down = await run_memory_job(find)
@@ -345,21 +343,22 @@ class MemoryManager:
         output = ["=== 🧠 檢索到的記憶 ==="]
         for i, res in enumerate(merged, 1):
             d_str = format_taipei(res["created_at"], with_time=False)  # 與 continuity 同時區
+            if again := (res.get("sources") or [])[1:]:  # 一字不差又說過
+                d_str += f"，最近 {format_taipei(again[-1]['captured_at'], with_time=False)}"
             imp = res.get("importance") or "3"
-            t_str = f" [標籤: {', '.join(res.get('tags', []))}]" if res.get("tags") else ""
-            e_str = f" [情感:{','.join(res.get('emotions', []))}]" if res.get("emotions") else ""
+            tags = ", ".join(res.get("tags") or []).translate(_AS_LABEL)
+            moods = ",".join(res.get("emotions") or []).translate(_AS_LABEL)
             told = ORIGIN_LABELS.get(res.get("origin") or "", "")
             sc = f" (信心度: {res['_score']:.2f})" if "_score" in res else ""
-            meta = f"({d_str}) [重要度:{imp}]{t_str}{e_str}" + f" [{told}]" * bool(told)
-            fact_id = res.get("fact_id") if res["type"] == "Semantic Memory" else res.get("id")
-            id_label = f" [ID: {fact_id}]" if fact_id else ""
-            line = f"{i}. {meta}{id_label}\n   「{res['content']}」{sc}"
+            meta = f"({d_str}) [重要度:{imp}]" + f" [標籤: {tags}]" * bool(tags)
+            meta += f" [情感:{moods}]" * bool(moods) + f" [{told}]" * bool(told)
+            line = f"{i}. {meta} [ID: {res['id']}]\n   「{res['content']}」{sc}"
             if res.get("safety_flags"):
                 line += f"\n   {SAFETY_FLAG_NOTE}"
             if include_sources:
                 line += "\n   " + await describe_sources(res, identity, source_resolver)
-            if include_history and fact_id:
-                line += histories[fact_id]
+            if include_history:
+                line += histories[res["id"]]
             output.append(line)
 
         # 來源行與舊版本都在界線裡（整段是歷史資料）；語意半失效的註明在界線外

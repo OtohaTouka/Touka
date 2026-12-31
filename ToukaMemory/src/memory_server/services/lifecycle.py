@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from memory_server.config_utils import get_embedding_model_name
@@ -68,9 +69,9 @@ SIMILAR_MOST = 5
 SIMILAR_CHARS = 40
 _SIMILAR_NEXT = (
     "這次的另外存了。是同一件事改了，就用 manage_dups 的 supersede（target_id 填那一筆，content"
-    " 照抄這次的）接成一條；哪一筆因為這件事變得不對，也用它改。分不清是哪一件就問他。"
+    " 照抄這次的）接成一條；是別件事、因此變得不對，content 就寫那件事現在的樣子。分不清就問他。"
 )
-_CHANGED_NEXT = "哪一筆因為這件事變得不對，也用 supersede 改。"
+_CHANGED_NEXT = "哪一筆因此變得不對，就用 supersede 改成那件事現在的樣子。"
 HISTORY_LABEL = "被取代前的版本"
 _HISTORY_UNAVAILABLE = f"\n   {HISTORY_LABEL}：暫時無法讀取"
 
@@ -123,7 +124,7 @@ def _similar(
     threshold = duplicate_similarity_threshold(get_embedding_model_name())
     close = [hit.get("fact_id") for hit in hits if hit.get("_score", 0) > threshold]
     words = uncommon(content)
-    shared = {fact["id"]: words & every_word(fact["content"]) for fact in facts}
+    shared = {fact["id"]: words & every_word(fact["content"] or "") for fact in facts}
     often = Counter(word for some in shared.values() for word in some)
     weight = {key: sum(1 / often[word] for word in some) for key, some in shared.items() if some}
     by_id = {fact["id"]: fact for fact in facts}
@@ -261,13 +262,13 @@ def supersede_memory(
 
     new_id = result["id"]
     record_memory_event(identity, "memory_superseded", old_fact_id, new_fact_id=new_id)  # 已提交
-    for replaced in (old_fact_id, *([twin["id"]] if twin else [])):
-        archive_in_index(factual, checked.vector, identity, replaced)
+    for one in (gone := [old_fact_id, *([twin["id"]] if twin else [])]):
+        archive_in_index(factual, checked.vector, identity, one)
     note = checked.saved_note(who, content, _CHANGED_NEXT)
     if index_new_fact(factual, checked.vector, identity, result["record"]):
-        return f"✅ 已用新記憶取代 {old_fact_id}（舊的保留並連到新的） (ID: {new_id}).{note}"
+        return f"✅ 已用新記憶取代 {'、'.join(gone)}（舊的保留並連到新的） (ID: {new_id}).{note}"
     logger.error("❌ [Lifecycle] Vector write failed; fact kept for reindex: %s", new_id)
-    return f"已取代 {old_fact_id}，新記憶的語意索引稍後補上 (ID: {new_id}).{note}"
+    return f"已取代 {'、'.join(gone)}，新記憶的語意索引稍後補上 (ID: {new_id}).{note}"
 
 
 def flagged_last(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -275,15 +276,17 @@ def flagged_last(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(results, key=lambda item: bool(item.get("safety_flags")))
 
 
-def describe_history(factual: FactualStore, identity: AgentIdentity, fact_id: str) -> str:
+def describe_history(factual: FactualStore, identity: AgentIdentity, fact: dict[str, Any]) -> str:
     """某筆有效記憶被取代前的版本（附在查詢結果那筆下面）；沒有就回空字串."""
     try:
-        versions = factual.superseded_history(identity, fact_id, MEMORY_HISTORY_MAX_DEPTH + 1)
+        found = factual.superseded_history(identity, fact["id"], 2 * MEMORY_HISTORY_MAX_DEPTH + 2)
     except FactsSchemaNotReadyError:  # 結構不是目前版本或讀不到：照實說，不當成沒有
         return _HISTORY_UNAVAILABLE
     except Exception:
-        logger.warning("[Lifecycle] cannot read the history of %s", fact_id, exc_info=True)
+        logger.warning("[Lifecycle] cannot read the history of %s", fact["id"], exc_info=True)
         return _HISTORY_UNAVAILABLE
+    # 先另外存、再接上的，同一句連著有兩筆：只列一次，才不會把更早的擠掉
+    versions = [old for new, old in pairwise([fact, *found]) if old["content"] != new["content"]]
     if not versions:
         return ""
     lines = [f"\n   {HISTORY_LABEL}（新到舊；有安全標記的排在最後）："]
