@@ -104,7 +104,11 @@ def _about_commands(ctx: PipelineContext) -> str:
 
 
 async def _cannot_use(
-    project_id: str, text: str, space: ProjectScope, verdict: ProjectRootVerdict | None
+    project_id: str,
+    text: str,
+    space: ProjectScope,
+    verdict: ProjectRootVerdict | None,
+    ctx: PipelineContext,
 ) -> str | None:
     """資料夾不能用、或專用空間裡位置不對時換掉的說法；都沒有回 ``None``.
 
@@ -116,9 +120,12 @@ async def _cannot_use(
         refusal = await root_refusal(project_id, verdict)
         if refusal is not None:
             title = text.lstrip("\n").partition("\n")[0]
+            asks = every_command_asks(ctx) and not ctx.get("heartbeat_run")
+            commands = " Every command waits for a person to approve it." if asks else ""
             return (
                 f"\n\n{title}\nYou cannot use this project's folder in this turn: "
-                f"{refusal.message} {refusal.suggestion} The file tools and git will refuse it."
+                f"{refusal.message} {refusal.suggestion} "
+                f"The file tools and git will refuse it.{commands}"
             )
     if space.kind != "refused":
         return None
@@ -148,7 +155,7 @@ async def _project_context(
     space = ctx[PROJECT_SPACE] = await _project_space(project_id)
     if not text:
         return text
-    refused = await _cannot_use(project_id, text, space, verdict)
+    refused = await _cannot_use(project_id, text, space, verdict, ctx)
     return refused or text + _about_commands(ctx) + PICTURES_SHOW_HERE
 
 

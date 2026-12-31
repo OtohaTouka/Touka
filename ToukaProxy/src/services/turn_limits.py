@@ -12,11 +12,13 @@ from src.models.policy import PolicyContext
 from src.models.safety import ToolRiskEntry
 from src.services.auto_reviewer import MAX_CONSECUTIVE_BLOCKS, MAX_TOTAL_BLOCKS
 from src.services.autonomy import autonomy_service
+from src.services.command_place import PROJECT_SPACE, every_command_asks
 from src.services.isolation.status import PROBE_PENDING, isolation_monitor
+from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL, TERMINAL_TOOLS
-from src.utils.presence import is_human_present
+from src.utils.presence import SUBAGENT_PROJECT_COMMANDS, is_human_present
 
 if TYPE_CHECKING:
     from src.models.advertised_tools import AdvertisedTools
@@ -32,8 +34,8 @@ _WHEN_THEY_LEAVE: Final = (
 )
 _ALWAYS_A_PERSON: Final = (
     "In every mode, shell commands that change Touka data, permission settings or Touka source "
-    "code, touch secrets, damage the system, or push or rewrite git history run only if a human "
-    "approves."
+    "code, touch secrets, damage the system, or commit, merge, push, clone or configure "
+    "with git run only if a human approves (git_write, if offered, can commit)."
 )
 _ON_THEIR_COMPUTER: Final = (
     f"{LOCAL_TERMINAL_TOOL} is the exception: what needs a person is approved in the local "
@@ -66,8 +68,9 @@ def turn_limits(
         capped = "YOLO becomes Auto, " if mode == "YOLO" else ""
         lines.append(_WHEN_THEY_LEAVE.format(capped=capped))
     if (cap := autonomy_service.turn_cap_usd()) is not None:
+        shared = " and the turn that dispatched you have" if ctx.get("subagent_run") else " has"
         lines.append(
-            f"Touka ends this turn at once, with no wrap-up, when it has cost about US${cap:g} "
+            f"Touka ends this turn at once, with no wrap-up, when it{shared} cost about US${cap:g} "
             "(sub-agents, the Auto reviewer and compaction included). In long work, save files "
             "and report progress as you go."
         )
@@ -101,9 +104,15 @@ def _refused_lines(ctx: Any, identity: AgentIdentity, offered: AdvertisedTools) 
     if names:
         lines.append(f"Refused in this run, so do not plan on them: {', '.join(names)}.")
     if offered.mcp:
-        lines.append("MCP tools that change things are refused too.")
+        lines.append(
+            "MCP tools are refused too, even ones that only read, unless an administrator classed "
+            "them as low-risk."
+        )
     if _COMMAND_TOOL in offered.native and not subagent:
-        lines.append("Commands are refused too unless an administrator allowed them.")
+        space = ctx.get(PROJECT_SPACE)  # 專用空間和要人按的專案，管理員開放也跑不了
+        barred = every_command_asks(ctx) or (space is not None and space.dedicated)
+        unless = "" if barred else " unless an administrator allowed them"
+        lines.append(f"Commands are refused too{unless}.")
     if not subagent:
         lines.append("Write your report in your reply; it stays in this conversation.")
     return lines
@@ -126,6 +135,8 @@ def _refused_part(name: str, ctx: Any, identity: AgentIdentity) -> str:
                 "tool_action": action,
                 "read_only_run": bool(ctx.get("subagent_read_only")),
                 "subagent_run": ctx.get("subagent_run") is True,
+                "subagent_project_commands": ctx.get(SUBAGENT_PROJECT_COMMANDS) is True,
+                "parent_turn_active": parent_turn_active(ctx),
             },
         )
         return policies.evaluate(context).effect != "ALLOW"

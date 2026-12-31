@@ -16,13 +16,15 @@ from src.models.safety import AuthPoliciesConfig, SafetyRules, ToolRiskConfig, T
 from src.services import turn_limits
 from src.services.auto_reviewer import MAX_CONSECUTIVE_BLOCKS, MAX_TOTAL_BLOCKS
 from src.services.autonomy import autonomy_service
+from src.services.command_place import PROJECT_SPACE
+from src.services.isolation.project_space import OUTSIDE, ProjectScope
 from src.services.isolation.status import PROBE_PENDING, isolation_monitor
 from src.services.permission_service import permission_service
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.services.turn_limits import turn_limits as limits_of
 from src.utils.async_db import session_service
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
-from src.utils.presence import PRESENCE_LAPSE_SECONDS
+from src.utils.presence import PRESENCE_LAPSE_SECONDS, SUBAGENT_PROJECT_COMMANDS
 from src.utils.token_estimator import estimate_tokens
 
 from tests.support.isolation import pinned_snapshot
@@ -132,11 +134,63 @@ def test_a_helper_hears_the_list_but_not_where_reports_go() -> None:
     assert "it stays in this conversation" not in text
 
 
-def test_connected_tools_are_covered_by_one_sentence() -> None:
+@pytest.mark.parametrize(
+    ("narrow", "turn_on", "barred"), [(True, True, False), (True, False, True), (False, True, True)]
+)
+def test_a_helper_that_may_run_commands_may_also_read_their_results(
+    monkeypatch: pytest.MonkeyPatch, narrow: bool, turn_on: bool, barred: bool
+) -> None:
+    """派工說明叫它用這兩個工具；名單說不行的話，它不敢去拿測試結果."""
+    monkeypatch.setattr("src.services.parent_turn.turn_active", lambda *_turn: turn_on)
+    ctx = _HELPER | {SUBAGENT_PROJECT_COMMANDS: narrow}
+    tools = {"get_command_result": "read_only", "stop_command": "safe"}
+    permission_service.policies.tool_risk.tools.update(tools)
+    text = _said("Auto", ctx, "delete", "execute_command", *tools)
+    named = "delete, get_command_result, stop_command." if barred else "delete."
+    assert f"do not plan on them: {named}" in text
+
+
+def test_a_helper_that_only_looks_hears_that_it_cannot_write() -> None:
+    assert "do not plan on them: write." not in _said("Auto", _HELPER, "read", "write")
+    only_looks = _HELPER | {"subagent_read_only": True}
+    assert "do not plan on them: write." in _said("Auto", only_looks, "read", "write")
+
+
+@pytest.mark.parametrize("tool", ["write_file", "list_events"])
+def test_connected_tools_are_refused_even_when_they_only_read(tool: str) -> None:
+    """設定檔沒列名的 MCP 工具一律當 dangerous，程式不看它是不是只讀."""
     assert "MCP tools" not in _said("Auto", _PULSE)
-    assert "MCP tools that change things are refused too" in _said(
-        "Auto", _PULSE, mcp=(("files", "write_file"),)
-    )
+    text = _said("Auto", _PULSE, mcp=(("files", tool),))
+    assert "MCP tools are refused too, even ones that only read, unless an admin" in text
+    effect = permission_service.policies.evaluate(
+        PolicyContext(
+            actor=_ACTOR,
+            resource=f"files__{tool}",
+            action="tool_call",
+            environment={
+                "auth_level": "Auto", "human_present": False, "mcp_server": "files", "tool": tool,
+            },
+        )
+    ).effect
+    assert effect != "ALLOW"
+
+
+@pytest.mark.parametrize(
+    ("space", "level", "barred"),
+    [
+        (ProjectScope("ok", name="game"), "executor", True),
+        (OUTSIDE, "executor", True),
+        (OUTSIDE, "landlock", False),
+        (None, "executor", False),
+    ],
+)
+def test_no_permission_opens_commands_in_a_project_at_night(
+    monkeypatch: pytest.MonkeyPatch, space: ProjectScope | None, level: str, barred: bool
+) -> None:
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot(level))
+    text = _said("Auto", _PULSE | {PROJECT_SPACE: space}, "execute_command")
+    assert ("Commands are refused too.\n" in text + "\n") is barred
+    assert ("unless an administrator allowed them." in text) is not barred
 
 
 def test_unreadable_policies_do_not_break_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,7 +205,8 @@ def test_unreadable_policies_do_not_break_the_turn(monkeypatch: pytest.MonkeyPat
 def test_she_hears_which_commands_always_need_a_person(mode: str) -> None:
     text = _said(mode, _HERE, "execute_command")
     assert "In every mode, shell commands that change Touka data" in text
-    assert "push or rewrite git history" in text
+    for word in ("commit", "merge", "push", "clone", "git_write, if offered, can commit"):
+        assert word in text
     assert "In every mode" not in _said(mode, _HERE, "read")
     assert "In every mode" not in _said("Manual", _HERE, "execute_command")
 
@@ -206,9 +261,11 @@ def test_she_hears_when_the_reviewer_stops_judging() -> None:
 
 @pytest.mark.parametrize("ctx", [_HERE, _PULSE, _HELPER])
 def test_she_hears_the_spending_cap(monkeypatch: pytest.MonkeyPatch, ctx: dict[str, Any]) -> None:
-    assert "when it has cost about US$5 " in _said("Auto", ctx)
+    # 子代理和派它的那一輪共用同一本帳
+    whose = "it and the turn that dispatched you have" if "subagent_run" in ctx else "it has"
+    assert f"when {whose} cost about US$5 " in _said("Auto", ctx)
     monkeypatch.setattr(autonomy_service, "turn_cap_usd", lambda: 2.5)
-    assert "when it has cost about US$2.5 " in _said("Auto", ctx)
+    assert f"when {whose} cost about US$2.5 " in _said("Auto", ctx)
     monkeypatch.setattr(autonomy_service, "turn_cap_usd", lambda: None)
     assert "US$" not in _said("Auto", ctx)
 
@@ -229,7 +286,7 @@ async def test_the_limits_are_part_of_the_approval_block(monkeypatch: pytest.Mon
 def test_the_whole_text_stays_short() -> None:
     """每一段對話都帶（有快取）：加字之前先想值不值得."""
     everything = (*_TOOLS, "execute_command", LOCAL_TERMINAL_TOOL)
-    for mode, most in (("Manual", 215), ("Auto", 345), ("YOLO", 275)):
+    for mode, most in (("Manual", 215), ("Auto", 355), ("YOLO", 285)):
         said = _said(mode, _HERE, *everything)
         assert said.isascii()
         assert estimate_tokens(said, "claude-opus-4-8") <= most, mode

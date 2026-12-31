@@ -26,7 +26,8 @@ def command_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
 def every_command_asks(ctx: Any) -> bool:
     """一般專案（不在專用空間）：有設執行器時，這段對話的每一條指令都要人按（ADR-0332）.
 
-    執行器只掛專用空間，``isolation_monitor.level_for`` 對這種專案一律是 none。
+    執行器只掛專用空間，``isolation_monitor.level_for`` 對這種專案是 none。登記在工作區外的專案
+    例外：指令照個人空間分級，這裡仍回 True，說明只會偏保守。
     """
     space = ctx.get(PROJECT_SPACE)
     if space is None or space.dedicated:
