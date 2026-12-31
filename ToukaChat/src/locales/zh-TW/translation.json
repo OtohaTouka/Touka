@@ -2891,7 +2891,7 @@
       "stopped_conversation_gone": "指定的那段對話刪掉了，所以停了。編輯後選另一段對話就能再開。",
       "stopped_changed_outside": "Touka 讀不到它的內容，所以停了。請刪掉再重新排。",
       "confirm_title": "有 {{count}} 個排程要你確認",
-      "confirm_hint": "Touka 不認得它們，或內容在別的地方改過，所以現在不會跑。看過沒問題再記到你名下，之後就用你的身分跑。",
+      "confirm_hint": "剛還原過備份、Touka 不認得它們，或內容在別的地方改過，所以現在不會跑。看過沒問題再記到你名下，之後就用你的身分跑。",
       "confirm_all": "這 {{count}} 個都記到我名下",
       "confirm_single": "記到我名下",
       "no_prompt": "（沒有寫提示，會用預設的那一句）",
