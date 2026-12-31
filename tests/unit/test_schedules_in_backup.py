@@ -389,6 +389,11 @@ def test_a_backup_from_before_puts_the_old_file_back_whole(site: Site, tmp_path:
 
     assert (site.home / DIRECT).read_bytes() == then
 
+    left = site.heartbeat(DIRECT, "left-behind", age=60).read_bytes()
+    site.heartbeat(DOCKER, "now")  # 改用 Docker 了：舊位置的沒有人讀，不寫
+    site.restore(before)
+    assert (site.home / DIRECT).read_bytes() == left
+
 
 def test_an_old_settings_file_nobody_reads_is_not_put_back(site: Site) -> None:
     """放回去會變成最近改過的，下一次備份就拿錯."""
