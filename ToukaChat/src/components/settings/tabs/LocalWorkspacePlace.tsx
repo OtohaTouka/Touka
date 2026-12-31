@@ -19,10 +19,13 @@ export interface WorkspacePlaceDraft {
     path: string;
 }
 
+/** 去掉引號與結尾的斜線，才接得上名稱。 */
+const parentOf = (raw: string) => cleanFolderPath(raw).replace(/[\\/]+$/, "");
+
 /** 要不要請小幫手建（ADR-0398），與完整路徑；空字串是還不能送。 */
 export function placeOf(draft: WorkspacePlaceDraft, creates: boolean): { create: boolean; path: string } {
     if (!creates || draft.place === "there") return { create: false, path: cleanFolderPath(draft.path) };
-    const parent = cleanFolderPath(draft.parent).replace(/[\\/]+$/, "");
+    const parent = parentOf(draft.parent);
     const name = draft.name.trim();
     return { create: true, path: parent && name && !BAD_NAME.test(name) ? `${parent}\\${name}` : "" };
 }
@@ -41,7 +44,7 @@ export function LocalWorkspacePlace({ draft, creates, places, onChange }: LocalW
     const { t } = useTranslation();
     const id = useId();
     const fresh = placeOf(draft, creates).create;
-    const near = places.filter((place) => place !== draft.parent);
+    const near = places.filter((place) => parentOf(place).toLowerCase() !== parentOf(draft.parent).toLowerCase());
     const wrong = BAD_NAME.test(draft.name.trim());
 
     const there = (

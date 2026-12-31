@@ -190,6 +190,9 @@ describe('新增', () => {
             fireEvent.click(screen.getByRole('button', { name: 'E:\\AI' }));
             expect(where().value).toBe('E:\\AI');
             expect(screen.getByRole('button', { name: 'D:\\' })).toBeInTheDocument();
+            fill(where(), 'e:\\ai\\'); // 同一個位置的另一種寫法
+            expect(screen.queryByRole('button', { name: 'E:\\AI' })).toBeNull();
+            fill(where(), 'E:\\AI');
             fill(name(), 'New');
             again({ work: { ...NEW, places: [] } });
             expect([where().value, name().value]).toEqual(['E:\\AI', 'New']);
