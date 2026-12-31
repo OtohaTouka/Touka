@@ -140,7 +140,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 - **界線**：`<historical_data source="…" trust="untrusted">`，開頭一句英文說明（舊紀錄、可能引用舊要求或指令、只當參考、不覆蓋人格、規則或這次的要求），結尾 `</historical_data>`。文字與函式只在 `memory_server/utils/historical_data.py`（`wrap_historical_data`、`historical_data_open`、`neutralize_historical_tags`、`HISTORICAL_DATA_CLOSE`），Proxy 也從這裡匯入。
 - **中和**：內文裡的界線 tag（不分大小寫、帶屬性、自閉合、`<` 或 `/` 前後有空白或換行）把 `<` 換成 `&lt;`，舊內容不能提早關閉界線或另開一層；其他內容原樣。
-- **四個地方**：`query` 有結果時整段包起來（`source="memory_query"`，含 `include_sources` 的來源行；`[ID: …]` 格式不變；一共幾件、沒有對到、收起來的有對到這類說明在界線外）。`random` 的片段包起來（`memory_recall`），標題是「隨機抽出的舊紀錄片段」，沒有片段時回「目前沒有可回想的舊對話片段或事實記憶。」；部分來源讀不到的提示在界線外，錯誤處理不變。前情摘要在 `<conversation_summary>` 裡面再包一層（`conversation_summary`），位置與角色不變。家對話第一則前加開頭、最後一則後加結尾（`home_conversation`），角色與則數不變，先複製再改、不動到讀出來的 session 樹；多模態內容加一個 text part。
+- **四個地方**：`query` 有結果時整段包起來（`source="memory_query"`，含 `include_sources` 的來源行；`[ID: …]` 格式不變；沒有對到、收起來的有對到、別位主人說的不列，這幾句在界線外）。`random` 的片段包起來（`memory_recall`），標題是「隨機抽出的舊紀錄片段」，沒有片段時回「目前沒有可回想的舊對話片段或事實記憶。」；部分來源讀不到的提示在界線外，錯誤處理不變。前情摘要在 `<conversation_summary>` 裡面再包一層（`conversation_summary`），位置與角色不變。家對話第一則前加開頭、最後一則後加結尾（`home_conversation`），角色與則數不變，先複製再改、不動到讀出來的 session 樹；多模態內容加一個 text part。
 - **不做**：前情摘要不改角色；心跳的對話歷史不加（是心跳自己的對話，不是重播）；網頁版在家對話本身聊天時不插家對話（請求裡就是這個對話自己的完整紀錄，不是重播；子對話、SNS、IDE 照舊插，2026-10-29）；harness 不另加說明句。
 - **其他區塊 tag（ADR-0285）**：前情摘要與家對話另外用 `neutralize_tags(text, ALL_BLOCK_TAGS)` 中和所有 prompt 區塊 tag（`wrap_historical_data(..., extra_tags=...)`），舊內容不能提早關閉 `<conversation_summary>` 或另開 `<harness_context>`、`<continuity>` 這類區塊；tag 名稱後面要接非名稱字元，`<personality>` 不受影響。家對話先把多模態 JSON 字串還原成送出的形狀（`normalize_message_content`），中和後存回 JSON 字串（送出形狀不變），中和的範圍是每個 part 的 `text`、`thinking`、巢狀 `content` 與清單裡的純字串；中和前先把控制字元換成空白（`src/utils/model_text.py` 的 `blank_control_chars`，換行保留）。中和用 possessive 量詞，長空白不會變慢。查記憶、隨機回想與舊對話查詢照舊只中和界線 tag。
 - **任務看板（ADR-0285）**：`<continuity>` 看板那一行的任務 id 用 `safe_ref`；`<mission_awareness>` 的大目標、任務 id、描述、依賴與產出保留原文給 mission 工具比對，先用 `single_line`（`src/utils/model_text.py`）把換行換成 `⏎`、其他控制字元換成空白，再中和區塊 tag（順序不能反）。
@@ -167,7 +167,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 - **記憶庫 v3**：`thread_id`（這一條第一段的 id，NULL＝自己就是第一段）、`part_kind`（`factual.PartKind`：`changed`、`added`）、`told_by`（帳號編號）、`origin`（`models/teller.ORIGIN_LABELS`：`he_said`、`my_thought`、`looked_up`、`unsure`）＋`idx_thread_id`。舊資料 NULL、不回填；升級照上面的機制，備份是 `core_memory.v2-to-v3.<epoch>.db`。NEWER 與失敗狀態不寫這四欄，讀的人用 `fact.get("told_by")`。
 - **一條**（`services/notes.py`）：`threads(rows)` 把事實庫的列組成 `Note`，是純函式，不改傳進去的列；`rows` 給 `query_facts(identity, include_archived=True)` 的順序（新到舊）。`Note.parts` 由舊到新，`current` 是還算數的（空的＝整條收起來了），`put_away` 是收起來的頭。改過的新一段帶第一段的 `thread_id`，舊的那段封存並連到新的，本文不動；沒有 `thread_id` 的照 `superseded_by` 接。以前忘掉的、不認得的 `status` 都不會出現。Proxy 也用這一份決定共用的靈魂看得到哪幾段。
-- **找**（`query`）：照字比整條的本文、標籤、感情，前 `limit` 條各給整條，界線外寫一共幾件；填 ID 直接打開那一條。每一段是「`[ID: …]` 日期 他說的：「原句」（哪一天改了）」，本文換行往內縮。整條收起來的只說有對到哪幾個字、是誰收的，不列內容。
+- **找**（`query`）：照字比整條的本文、標籤、感情，開頭寫一共幾件，前 `limit` 條各給整條；填 ID 直接打開那一條。每一段是「`[ID: …]` 日期 他說的：「原句」（哪一天改了）」，本文換行往內縮。整條收起來的只說有對到哪幾個字、是誰收的，不列內容。
 - **改、補充、放回**（`update`）：都走 `lifecycle.update_note`，寫入是 `FactualStore.add_part`（存新的一段、需要時標舊的，一個交易）與 `mark_parts`（收起來、放回）。改到的筆數不對就全部不算。
 - **忘掉**（`forget`）是收起來：`status` 記 `hidden_by_him`（`he_asked`）或 `hidden_by_soul`。指現在的那段收整條，指以前的一段只收那段和更早的。庫不是目前版本時只寫 `archived`，和以前一樣放不回來，回覆不說放得回來。
 - **做不成**：`SupersedeTargetError.reason` 是 `not_found`（沒有、別人的、看不到的都一樣）、`replaced`（已經改過了）、`put_away`（收起來了）；閘道轉成 `resource_not_found` 帶同一個 `reason`，不回顯 ID。
