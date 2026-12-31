@@ -67,8 +67,9 @@ test("讀電腦上的圖：看得到圖的模型收到圖，看不到的小幫�
   try {
     const photos = { name: "Photos", path: "Z:\\E2E\\Photos", writable: false, usable: true, executable: false };
     await helper.open([photos]);
-    await expect(page.getByText(/^看得懂圖的靈魂，也看得到這些資料夾裡的圖片/)).toBeVisible();
-    await shot(page, info, "settings");
+    const note = page.getByText(/用的模型看得懂圖時，也看得到裡面的圖片/);
+    await expect(note).toBeVisible();
+    await shot(page, info, "settings", note);
     await page.getByRole("button", { name: "選哪些靈魂可以用「Photos」" }).click();
     for (const soul of ["PcSeeingSoul", "PcBlindSoul"]) {
       await page.getByRole("checkbox", { name: soul }).click();
@@ -79,6 +80,13 @@ test("讀電腦上的圖：看得到圖的模型收到圖，看不到的小幫�
     expect(await askToRead(page, seeing, FAKE_TEXT_REPLY, asked)).toContain(`data:image/png;base64,${RED_1X1}`);
     await expect(page.getByText(/out\.png/).first()).toBeVisible();
     await shot(page, info, "pc-seeing");
+    // 圖只在那一則回覆裡：同一段對話再說一句，就不再帶
+    await resetRecorders();
+    const next = "剛才那張圖不用管了";
+    await sendMessage(page, next);
+    await expect.poll(async () => (await modelCalls()).some((call) => call.turnText.includes(next))).toBe(true);
+    expect((await modelCalls()).map((call) => call.allText).join("")).not.toContain(RED_1X1);
+    await expect(page.getByTitle("停止", { exact: true })).toHaveCount(0, { timeout: 30_000 });
 
     const told = await askToRead(page, blind, FAKE_AFTER_TOOL_REPLY, asked);
     expect(told).toContain("If it is a picture: the current model is not known to accept images");

@@ -62,11 +62,11 @@ LOCAL_DATA_NOTICE: Final = (
 _MAYBE_A_PICTURE: Final = frozenset({"not_text", "too_large"})
 _MODEL_IS_BLIND: Final = (
     "If it is a picture: the current model is not known to accept images, or its provider "
-    "refused them, so Touka did not ask for it and it stayed on the user's computer."
+    "refused them, so Touka did not ask the user's computer for it this time."
 )
 _HELPER_IS_OLD: Final = (
     "If it is a picture: seeing it needs local helper 0.20.0 or newer. "
-    "Ask the user to update the helper."
+    "Tell the user; the helper's main window says when an update is available."
 )
 
 # 小幫手忙或冷卻中會立刻拒絕；等這麼久還沒回來，才是在等人按，提示才不會閃一下

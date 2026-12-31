@@ -347,7 +347,7 @@ describe('LocalHelperFolders（ADR-0330）', () => {
     ])('看得到圖片、會送給廠商那一段一直都在：%s（ADR-0399）', (_when, folders) => {
         state.folders = folders;
         render(<Shown status={ONLINE} />);
-        expect(screen.getByText(/看得懂圖的靈魂，也看得到這些資料夾裡的圖片.*照片裡記的拍攝地點也一起送。$/)).toBeDefined();
+        expect(screen.getByText(/用的模型看得懂圖時，也看得到裡面的圖片.*照片裡記的拍攝地點也一起送。$/)).toBeDefined();
     });
 
     it('不是配對的人', () => {

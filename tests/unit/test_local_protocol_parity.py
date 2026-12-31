@@ -378,6 +378,10 @@ def test_the_words_name_the_real_limits() -> None:
     assert picture in described
     assert version in described
     assert version in _HELPER_IS_OLD
+    guide = (HELPER.parent / "README.md").read_text(encoding="utf-8")
+    (view_only,) = [line for line in guide.splitlines() if line.startswith("- **只能看**：")]
+    assert picture in view_only
+    assert version in view_only
     for language in ("zh-TW", "en"):
         words = json.loads(
             (LOCALES / language / "translation.json").read_text(encoding="utf-8")
@@ -386,6 +390,7 @@ def test_the_words_name_the_real_limits() -> None:
         assert picture in shown
         assert version in shown
         assert version in words["projects"]["place"]["folders_help"]
+        assert version in words["projects"]["place"]["way"]["read_only"]
 
 
 def test_only_helpers_that_know_workspaces_get_them() -> None:
