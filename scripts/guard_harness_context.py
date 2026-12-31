@@ -75,6 +75,12 @@ _CLAIM_PAIRS: tuple[tuple[str, Path, str], ...] = (
         _SRC / "middleware" / "layers" / "soul.py",
         "await inject_mainline(",
     ),
+    # ADR-0397：漏了這個標籤，Claude 的快取斷點會打在會變的那一段後面
+    (
+        "environment_changes block",
+        _PROMPT_BLOCKS,
+        "LOCAL_FOLDERS, RECALLED, ENVIRONMENT_CHANGES,",
+    ),
 )
 _CLAIM_BUILDER = {"pause for human approval": _APPROVAL_BUILDER}
 

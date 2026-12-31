@@ -531,6 +531,12 @@ async def _record(db: aiosqlite.Connection, session_id: str, node_id: str) -> An
     return await cursor.fetchone()
 
 
+async def sent_at(db: aiosqlite.Connection, session_id: str, node_id: str) -> int | None:
+    """這一則什麼時候送出的（毫秒，伺服器的時鐘）；沒有紀錄是 ``None``."""
+    record = await _record(db, session_id, node_id)
+    return record["sent_at"] if record is not None else None
+
+
 async def _token_of(db: aiosqlite.Connection, project_id: str | None) -> str | None:
     if not project_id:
         return None

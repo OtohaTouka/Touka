@@ -234,7 +234,7 @@ async def _in_records(
     found: list[Beside] = []
     opened: dict[str, dict[str, ConversationRow]] = {}
     async with get_async_db() as db:
-        talks = SessionService.searchable(db, identity, ("", ""))  # 只核對，不拿內容
+        talks = SessionService.searchable(db, identity, ("", "", ""))  # 只核對，不拿內容
         titles = {talk["id"]: talk["title"] async for talk in talks}
         await db.create_function("wanted", 1, limit)
         await db.create_function(

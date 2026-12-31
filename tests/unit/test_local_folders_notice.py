@@ -12,20 +12,25 @@ from typing import Any
 import pytest
 from src.adapters.openai_to_claude import convert_openai_to_anthropic
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
+from src.middleware.layers import environment_notice as notice_module
 from src.middleware.layers import local_folders as layer_module
+from src.middleware.layers.environment_notice import Known
 from src.middleware.layers.local_folders import MAX_LISTED, LocalFoldersLayer
 from src.middleware.layers.tool import ToolLayer
 from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
+from src.models.environment import EnvironmentChange
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import LocalFolderSeen
 from src.services import local_folder_access as access_module
 from src.services.local_folder_access import LOCAL_BASIS_KEY, Basis, Mine, Source
+from src.services.local_folder_souls import folder_key
 from src.services.prompt_blocks import LOCAL_FOLDERS, REQUEST_TAIL_TAGS
 from src.services.proxy_service import pipeline
 
 SOUL = AgentIdentity.for_role("Hana", "Owner")
 BOTH = AdvertisedTools(native=frozenset({"local_files", "local_terminal"}))
+AT = 1_767_074_700_000  # 2025/12/30 14:05（台北）
 OPEN = f"<{LOCAL_FOLDERS}>"
 ASKED = Basis(own=frozenset(), project=(), main=None, unsure=False)
 ONLINE = "they may reach the internet"
@@ -87,6 +92,45 @@ async def test_it_says_the_name_and_what_can_be_done_but_no_path(
     assert '- "Photos": only read files with local_files\n' in text
     assert f'- "Paused": {run} ({UNSURE}) (paused right now)\n' in text
     assert "secret-place" not in text
+
+
+@pytest.mark.asyncio
+async def test_it_says_since_when_right_after_what_it_is_about(
+    folders: list[LocalFolderSeen], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0397：上網寫在括號裡、暫停寫在後面；不確定能不能上網的那句不加，其他一字不差."""
+    folders[:] = [
+        _folder("Off", executable=True, network=False),
+        _folder("On", executable=True, network=True),
+        _folder("Games", executable=True),
+        _folder("Paused", usable=False),
+        _folder("Notes"),
+    ]
+    usual = _text(await _sent())
+    known = Known([_changed(one.path, kind, value) for one in folders for kind, value in (
+        ("network", "on" if one.network else "off"), ("folder_usable", "no"),
+    )], 1, None)  # fmt: skip
+
+    async def changes_known(*_: Any) -> Known:
+        return known
+
+    monkeypatch.setattr(layer_module, "changes_known", changes_known)
+    monkeypatch.setattr(notice_module, "get_current_epoch_ms", lambda: AT)
+    text = _text(await _sent())
+    run = "run programs with local_terminal"
+    since = " (since 2025/12/30 14:05)"
+    assert f'- "Off": {run} ({OFFLINE}{since})\n' in text
+    assert f'- "On": {run} ({ONLINE}{since})\n' in text
+    assert f'- "Games": {run} ({UNSURE})\n' in text
+    assert f'files with local_files (paused right now){since}\n' in text
+    assert text.replace(since, "") == usual
+
+
+def _changed(path: str, kind: str, value: str) -> EnvironmentChange:
+    return EnvironmentChange(
+        seq=1, kind=kind, subject=folder_key(path), name="n", person="me", value=value,
+        before={"off": "on", "on": "off", "no": "yes"}[value], by="user", since_ms=AT,
+    )  # fmt: skip
 
 
 def _helper_is(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:

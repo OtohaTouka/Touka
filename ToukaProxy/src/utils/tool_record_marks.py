@@ -35,6 +35,7 @@ SPACE_RUN_RE = re.compile(f"[{SPACE_CLASS}]+")
 _GAP = f"[{SPACE_CLASS}]*"
 _MARKER_RE = re.compile("〔" + _GAP + _GAP.join("工具紀錄"))
 _RECALLED_RE = re.compile("〔" + _GAP + _GAP.join("系統當時想起"))  # ``recalled_note``（ADR-0385）
+_TOLD_RE = re.compile("〔" + _GAP + _GAP.join("系統當時告知"))  # ``environment_note``（ADR-0397）
 # 系統組的紀錄段：詳細（開頭到結束標記）或簡短（一行，裡面的〔〕都已換掉）
 _RECORD_SPAN_RE = re.compile(
     re.escape(TOOL_RECORD_HEADER)
@@ -50,7 +51,8 @@ _RECORD_SPAN_RE = re.compile(
 
 def neutralize_record_markers(text: str) -> str:
     """把看起來像紀錄開頭的標記換成相近字；只用在送出的副本，不改存檔."""
-    return _RECALLED_RE.sub("［系統當時想起", _MARKER_RE.sub(_NEUTRAL_MARK, text))
+    text = _RECALLED_RE.sub("［系統當時想起", _MARKER_RE.sub(_NEUTRAL_MARK, text))
+    return _TOLD_RE.sub("［系統當時告知", text)
 
 
 def contains_record_marker(text: str) -> bool:
