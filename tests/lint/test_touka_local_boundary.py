@@ -1629,14 +1629,15 @@ def _agree_problems(source: str) -> list[str]:
     agree = given.get("on_approve")
     if not (isinstance(agree, ast.Lambda) and agree.body is calls[0]):
         return ["not the button"]
-    shown = [ast.unparse(value) for value in windows[0].args[1:]]
+    # 視窗畫的那一份請求與那一個租約（ADR-0398），一起交出去
+    shown = [ast.unparse(value) for value in [*windows[0].args[1:], given["offer"]]]
     handed = [ast.unparse(value) for value in calls[0].args]
     stored = [
         node.id
         for node in ast.walk(body)
         if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
     ]
-    same = shown == handed and len(handed) == 1 and stored.count(handed[0]) == 1
+    same = shown == handed and [stored.count(name) for name in handed] == [1, 1]
     return [] if same and not calls[0].keywords else ["another one"]
 
 
@@ -1652,10 +1653,12 @@ _AGREE = """
 def _sync_approval(self):
     pending = self._gate.current
     if kind == WINDOW_WORKSPACE:
+        offer = self._lease_offers.offer_with_folder(pending.plan)
         self._approval = WorkspaceWindow(
             self._root,
             pending,
-            on_approve=lambda: self._approve_workspace(pending),
+            offer=offer,
+            on_approve=lambda: self._approve_workspace(pending, offer),
             on_reject=lambda: self._service.reject(pending.job_id),
         )
 """
@@ -1665,13 +1668,16 @@ def _sync_approval(self):
     ("old", "new", "problems"),
     [
         ("", "", []),
-        ("    if kind", "    self._approve_workspace(pending)\n    if kind", ["count"]),
-        ("lambda: self._approve_workspace(pending)", "self._approve_workspace", ["count"]),
+        ("    if kind", "    self._approve_workspace(pending, offer)\n    if kind", ["count"]),
+        ("lambda: self._approve_workspace(pending, offer)", "self._approve_workspace", ["count"]),
         ("lambda: self._approve_workspace", "self._approve_workspace", ["not the button"]),
         ("lambda: self._service.reject(pending.job_id)", "self._approve_workspace", ["count"]),
         ("on_approve", "on_shown", ["not the button"]),
-        ("_approve_workspace(pending)", "_approve_workspace(self._gate.current)", ["another one"]),
+        ("workspace(pending, offer)", "workspace(self._gate.current, offer)", ["another one"]),
         ("    if kind", "    pending = self._gate.current\n    if kind", ["another one"]),
+        ("offer=offer", "offer=None", ["another one"]),
+        ("workspace(pending, offer)", "workspace(pending, self._make())", ["another one"]),
+        ("        self._approval =", "        offer = other\n        self._approval =", ["another one"]),
     ],
 )
 def test_the_agree_check_catches_a_way_around(old: str, new: str, problems: list[str]) -> None:
@@ -1884,7 +1890,9 @@ def test_each_step_of_a_cage_has_one_caller(name: str) -> None:
     assert places == _CAGE_STEPS[name]
 
 
-# --- 開租約只有一條路：系統匣 → 確認框 → 開始（ADR-0353 PR 3c-2）---
+# --- 開租約只有兩條路：系統匣 → 確認框 → 開始（ADR-0353 PR 3c-2）；Touka 送來的「開放資料夾」視窗
+# 寫著、人按了「同意」 → 資料夾開放好 → 開始（ADR-0398）。第二條的順序另外由
+# test_touka_local_agreed_lease.py 證明 ---
 
 # 名稱 → 唯一准出現的地方（檔案、類別.函式）；定義本身不算
 _LEASE_STEPS = {
@@ -1896,7 +1904,34 @@ _LEASE_STEPS = {
         ("app.py", "MainWindow._run_tray_steps"),
     },
     "ask_to_start": {("app.py", "MainWindow._run_tray_steps")},
-    "start_lease": {("lease_panel.py", "LeasePanel.ask_to_start")},
+    "start_lease": {
+        ("lease_panel.py", "LeasePanel.ask_to_start"),
+        ("lease_offer.py", "LeaseOffers.start_offered"),
+        # 請求裡那一格的名稱
+        ("protocol.py", "<module>"),
+    },
+    "WORKSPACE_START_LEASE": {
+        ("protocol.py", "<module>"),
+        ("workspace.py", "<module>"),
+        ("workspace.py", "verify_workspace"),
+    },
+    "start_offered": {("workspace_window.py", "WorkspaceScanWindow._opened")},
+    "offer_with_folder": {("app.py", "MainWindow._sync_approval")},
+    "offer_agreed": {("app.py", "MainWindow._approve_workspace")},
+    "mark_agreed": {("lease_offer.py", "LeaseOffers.offer_agreed")},
+    "prepare": {
+        ("lease.py", "LeaseBook.start_lease"),
+        ("lease_panel.py", "LeasePanel.ask_to_start"),
+        ("lease_offer.py", "LeaseOffers.offer_with_folder"),
+        # 剛好同名：檢查資料夾之前先放東西的那個參數
+        ("cages.py", "CageKeeper.scan"),
+    },
+    "LeaseOffers": {
+        ("app.py", "<module>"),
+        ("app.py", "MainWindow.__init__"),
+        ("workspace_window.py", "<module>"),
+        ("workspace_window.py", "WorkspaceScanWindow.__init__"),
+    },
 }
 
 
