@@ -1,7 +1,6 @@
 """排程是誰排的、哪一次跑過了（ADR-0398）.
 
-- ``schedule_orders``：一個排程一列：誰排的、內容的指紋、開著還是停了；什麼時候叫醒以 ToukaHeartbeat
-  為準。
+- ``schedule_orders``：一個排程一列：誰排的、內容的指紋、開著還是停了；時間以 ToukaHeartbeat 為準。
 - ``schedule_runs``：一次一列，主鍵是排程編號加原定時間：插得進去的才跑，送來兩遍也不會跑兩遍。
 - 欄位一次建好，下面沒有寫的（和 ``schedule_people``）之後的功能才用。
 - 不掛觸發器：還原只放行認得的，舊版會還原不了新備份。刪對話的路徑自己呼叫 ``stop_strays``。
@@ -68,10 +67,10 @@ _STOP_STRAYS = (
 )
 _FORGET_SOUL = "DELETE FROM schedule_orders WHERE agent_id IN (?, ?)"
 _FORGET_SOUL_RUNS = "DELETE FROM schedule_runs WHERE agent_id IN (?, ?)"
-_IDS_OF_PERSON = "SELECT schedule_id FROM schedule_orders WHERE person_id = ?"
 _STOP_PERSON = (
     "UPDATE schedule_orders SET state = 'off', stopped_reason = NULL, stopped_at = ?, "
-    "person_id = NULL, content_by = NULL, prompt_mark = '', session_id = NULL WHERE person_id = ?"
+    "person_id = NULL, content_by = NULL, prompt_mark = '', session_id = NULL "
+    "WHERE person_id = ? RETURNING schedule_id"
 )
 _FORGET_RUNS_OF = "DELETE FROM schedule_runs WHERE person_id = ?"
 _FORGET_PERSON = "DELETE FROM schedule_people WHERE user_id = ?"
@@ -175,11 +174,10 @@ async def forget_soul(db: aiosqlite.Connection, spellings: tuple[str, str]) -> N
 
 async def stop_person(db: aiosqlite.Connection, user_id: str) -> list[str]:
     """帳號刪掉了：他排的停下、去掉內容，回編號；Heartbeat 那邊也刪掉之後再 ``drop``."""
-    found = [row[0] for row in await db.execute_fetchall(_IDS_OF_PERSON, (user_id,))]
-    await db.execute(_STOP_PERSON, (get_current_epoch_ms(), user_id))
+    found = await db.execute_fetchall(_STOP_PERSON, (get_current_epoch_ms(), user_id))
     await db.execute(_FORGET_RUNS_OF, (user_id,))
     await db.execute(_FORGET_PERSON, (user_id,))
-    return found
+    return [row[0] for row in found]
 
 
 async def clear_runs(db: aiosqlite.Connection, user_id: str) -> None:
@@ -189,11 +187,9 @@ async def clear_runs(db: aiosqlite.Connection, user_id: str) -> None:
 
 async def of_person(db: aiosqlite.Connection, user_id: str) -> dict[str, list[dict[str, Any]]]:
     """匯出給本人的；不含指紋."""
-    found = {"orders": _ORDERS_OF, "runs": _RUNS_OF}
-    return {
-        name: [dict(row) for row in await db.execute_fetchall(sql, (user_id,))]
-        for name, sql in found.items()
-    }
+    his = await db.execute_fetchall(_ORDERS_OF, (user_id,))
+    runs = await db.execute_fetchall(_RUNS_OF, (user_id,))
+    return {"orders": [dict(row) for row in his], "runs": [dict(row) for row in runs]}
 
 
 async def copied(db: aiosqlite.Connection) -> bool:
@@ -211,9 +207,9 @@ async def arrive(db: aiosqlite.Connection, one: Order, due_at: int, refused: str
 
 
 async def move(
-    db: aiosqlite.Connection, schedule_id: str, due_at: int, to: str, reason: str | None,
+    db: aiosqlite.Connection, run: tuple[str, int], to: str, reason: str | None,
     session_id: str | None,
 ) -> bool:
     """這一次走到哪；搶輸的、已經結束的不動、回 False."""
-    values = (to, reason, session_id, get_current_epoch_ms(), schedule_id, due_at)
-    return (await db.execute(_MOVE, values)).rowcount == 1
+    now = get_current_epoch_ms()
+    return (await db.execute(_MOVE, (to, reason, session_id, now, *run))).rowcount == 1

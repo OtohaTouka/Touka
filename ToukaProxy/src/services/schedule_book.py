@@ -1,8 +1,7 @@
 """排程的哪一次能不能跑、用誰的身分跑（ADR-0398）.
 
-只看主程式自己的表（``schedules_db``）：叫醒請求、瀏覽器與 Heartbeat 設定檔自稱的都不算，它們的內容
-只拿來和表裡的比。不認得的、在別的地方改過的不跑，等人到排程頁確認。沒有計時器：到點、輪到、做完與
-排程頁讀寫時才動。
+只看主程式自己的表（``schedules_db``）：叫醒請求、瀏覽器與 Heartbeat 自稱的都不算，它們的內容只拿來
+比。不認得的、在別的地方改過的不跑，等人到排程頁確認。沒有計時器。
 """
 
 from __future__ import annotations
@@ -34,12 +33,11 @@ PLACEHOLDER: Final = "touka-schedule:"  # 之後的版本不把內容交給 Hear
 
 
 class Booked(NamedTuple):
-    """記下來、可以跑的這一次；``person_id`` 是排的人，更新前就有的是 None."""
+    """記下來、可以跑的這一次；``now`` 是叫醒請求帶的內容."""
 
-    schedule_id: str
-    due_at: int
-    person_id: str | None
-    now: Order  # 叫醒請求帶的內容
+    run: tuple[str, int]  # 排程編號、原定時間
+    person_id: str | None  # 排的人，更新前就有的是 None
+    now: Order
 
 
 def content(
@@ -64,8 +62,8 @@ def content_of(one: HeartbeatSchedule) -> Order:
 
 def why_not(known: Order | None, now: Order) -> str | None:
     """不能跑的原因碼，可以跑是 ``None``；排程頁排的一定有人，更新前就有的一定沒有."""
-    whose = known and (known.origin, bool(known.person_id))
-    if known is None or whose not in {("page", True), ("legacy", False)}:
+    mine = {("page", True), ("legacy", False)}
+    if known is None or (known.origin, bool(known.person_id)) not in mine:
         return "needs_confirm"
     if known.state not in ("on", "saving"):
         return known.stopped_reason or "stopped"
@@ -105,8 +103,6 @@ async def copied() -> bool:
 
 async def copy_once(schedules: list[HeartbeatSchedule]) -> None:
     """第一次更新：Heartbeat 現有的抄成 ``legacy``，照舊跑；之後才出現、不認得的要人確認."""
-    if await copied():
-        return
     async with _writing() as db:
         book = await schedules_db.orders(db)
         for one in [] if await schedules_db.copied(db) else schedules:
@@ -194,7 +190,7 @@ async def admit(now: Order, due_at: int) -> Booked | None:
         if known and known.state == "saving" and reason is None:
             await schedules_db.set_state(db, now.schedule_id, "on")
     if first and known and reason is None:
-        return Booked(now.schedule_id, due_at, known.person_id, now)
+        return Booked((now.schedule_id, due_at), known.person_id, now)
     why = reason if first else "it already came"
     logger.warning("💓 [Heartbeat] Schedule %s did not run: %s.", now.schedule_id, why)
     return None
@@ -203,14 +199,13 @@ async def admit(now: Order, due_at: int) -> Booked | None:
 async def start(booked: Booked, session_id: str) -> bool:
     """要開跑了，排程再看一次：等的時候停掉、改過、換了人就不跑；同一次只有一個搶得到."""
     async with _writing() as db:
-        known = (await schedules_db.orders(db)).get(booked.schedule_id)
+        known = (await schedules_db.orders(db)).get(booked.run[0])
         reason = why_not(known, booked.now)
         if known and reason is None and known.person_id != booked.person_id:
             reason = "changed_outside"
         to = "stopped" if reason else "running"
-        moved = await schedules_db.move(db, *booked[:2], to, reason, session_id)
-    if reason:
-        logger.warning("💓 [Heartbeat] Schedule %s did not start: %s.", booked.schedule_id, reason)
+        moved = await schedules_db.move(db, booked.run, to, reason, session_id)
+    logger.info("💓 [Heartbeat] Schedule %s: %s (%s).", booked.run[0], to, reason)
     return moved and reason is None
 
 
@@ -220,6 +215,6 @@ async def note(
     """記下這一次在等、或怎麼結束；寫不進去只記 log，不蓋掉原本的結果."""
     try:
         async with _writing() as db:
-            await schedules_db.move(db, *booked[:2], to, reason, session_id)
+            await schedules_db.move(db, booked.run, to, reason, session_id)
     except Exception:
         logger.warning("What became of a scheduled run was not recorded.", exc_info=True)

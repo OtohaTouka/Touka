@@ -57,7 +57,7 @@ class Waiting:
     since: int  # 入口當時的代數：之後被重置或刪除就不跑（ADR-0287）
     start: Callable[[Claim], Awaitable[None]]
     dropped: Callable[[HeartbeatSkip | None], None]
-    prompt: str = ""  # 喚醒請求沒有排程編號：提示一樣的當成同一個排程
+    key: str = ""  # 哪一個排程：編號；沒帶編號的（手動、舊 Heartbeat）用提示（ADR-0398）
 
 
 def _outdated(item: Waiting) -> bool:
@@ -86,13 +86,13 @@ class AfterTurn:
             self._drop(one, None)
 
     def defer(self, item: Waiting) -> bool:
-        """排進去；定時與手動的，同一個提示只留最新一筆，太多時這一筆不排、回 ``False``."""
+        """排進去；定時與手動的，同一個排程只留最新一筆，太多時這一筆不排、回 ``False``."""
         self._loop = asyncio.get_running_loop()
         self._drop_outdated(item.session_id)
         line = self._waiting.get(item.session_id, [])
         same = [
             one for one in line
-            if item.kind in _NEWEST_ONLY and (one.kind, one.prompt) == (item.kind, item.prompt)
+            if item.kind in _NEWEST_ONLY and (one.kind, one.key) == (item.kind, item.key)
         ]
         gone = min([*same, item], key=lambda one: one.asked_at) if same else None
         full = sum(one.kind != "graft" for one in line) >= MAX_WAITING  # 接回不開新的一輪，不佔位

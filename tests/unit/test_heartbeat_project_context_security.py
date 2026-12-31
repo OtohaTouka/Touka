@@ -26,6 +26,7 @@ from src.services.command_place import PROJECT_SPACE
 from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
+from src.services.running_commands import RUNS_FOR_KEY
 from src.utils import async_db
 from src.utils.presence import commands_attended
 from src.utils.time_utils import get_current_epoch
@@ -243,6 +244,27 @@ async def test_a_retrigger_looks_at_the_person_who_pressed(
     ctx = _ctx(session_project_requester=pressed_by, **{hb.RERUN_SESSION: "chat"})
     system, _last = await _pulse(monkeypatch, ctx)
     assert ("Name of p1" in system) is shown
+
+
+@pytest.mark.parametrize(
+    ("made_by", "asks_as", "project_id", "shown", "rules"),
+    [
+        (HUMAN.agent_id, HUMAN.agent_id, "p1", True, True),
+        ("co-owner", "co-owner", "p1", False, False),  # 看不到對話主人的專案
+        ("scope-admin", None, "p1", True, False),  # 管理員看得到，不帶別人寫的規則
+        ("scope-admin", None, "theirs", False, False),  # 對話主人自己看不到的，管理員排的也不帶
+    ],
+)
+async def test_a_schedule_looks_at_the_one_who_made_it_and_at_the_conversation_s_owner(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, made_by: str, asks_as: str | None,
+    project_id: str, shown: bool, rules: bool,
+) -> None:
+    """有記是誰排的（ADR-0398）：兩個人都看得到才帶，只會比原本嚴."""
+    await _project("theirs", "other-human", str(folder))
+    await seed(project_id=project_id)
+    ctx = _ctx(session_project_requester=asks_as, **{RUNS_FOR_KEY: made_by})
+    system, _last = await _pulse(monkeypatch, ctx)
+    assert (f"Name of {project_id}" in system, "ROOT-RULES-1" in system) == (shown, rules)
 
 
 async def _pressed(monkeypatch: pytest.MonkeyPatch, person: AgentIdentity) -> PipelineContext:

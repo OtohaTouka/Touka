@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from src.services.after_turn import Claim, WaitingKind
     from src.services.continuity_events import HeartbeatEnd, HeartbeatSkip
+    from src.services.schedule_book import Booked
     from src.services.turn_checkpoints import TurnCheckpoint
 
     # 一段迴圈怎麼結束：deferred 是讓人先，剩下的在等，這次心跳還沒結束
@@ -29,6 +30,7 @@ import httpx
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response  # noqa: TC002
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from memory_server.utils.content_guard import sanitize_memory_content
 from pydantic import BaseModel, Field, field_validator
@@ -43,11 +45,12 @@ from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.models.identity import AgentIdentity  # noqa: TC001
+from src.models.schedule_view import ConfirmSchedules, ScheduleView  # noqa: TC001
 from src.models.session_persistence import SavedResult, SessionChanges
 from src.models.user import User  # noqa: TC001
 from src.routers.auth import get_auth_service, get_current_user
 from src.routers.ui_sessions import _can_access_session
-from src.services import destructive_ops, home_handover, recall_service
+from src.services import destructive_ops, home_handover, recall_service, schedule_book
 from src.services.activity_registry import activity_registry
 from src.services.after_turn import Waiting, after_turn
 from src.services.auth_service import AuthService  # noqa: TC001
@@ -113,7 +116,7 @@ from src.utils.async_db import (
     new_home_after_write,
     session_service,
 )
-from src.utils.auth_mode import AuthMode, authorize_auth_mode  # noqa: TC001
+from src.utils.auth_mode import AuthMode, authorize_auth_mode, mode_for_level  # noqa: TC001
 from src.utils.brain_persistence import get_active_brain
 from src.utils.history_manager import TreeMessageManager
 from src.utils.interrupted_turn import (
@@ -124,6 +127,7 @@ from src.utils.interrupted_turn import (
 from src.utils.progress_events import TURN_LIMIT_ENDS, TURN_SPEND_CAP
 from src.utils.secret_text import sanitize_error_text
 from src.utils.session_scope import channel_session_id
+from src.utils.task_utils import spawn_logged
 from src.utils.text_position import utf16_len
 from src.utils.time_utils import format_epoch_to_taipei, get_current_epoch
 from src.utils.tool_records import RECORD_DETAILED, annotate_history
@@ -212,14 +216,14 @@ def _human_schedule_bridge(user: User) -> HeartbeatScheduleBridge:
     def can_manage(agent_id: str) -> bool:  # noqa: IDENTITY_SSOT
         return resource_manager.is_owner(AgentIdentity(agent_id=agent_id), identity)
 
-    return HeartbeatScheduleBridge(HEARTBEAT_EXTERNAL_URL, HEARTBEAT_TOKEN, can_manage)
+    return HeartbeatScheduleBridge(HEARTBEAT_EXTERNAL_URL, HEARTBEAT_TOKEN, can_manage, user.id)
 
 
-@schedule_router.get("", response_model=list[HeartbeatSchedule])
+@schedule_router.get("", response_model=list[ScheduleView])
 async def list_human_heartbeat_schedules(
     response: Response,
     user: User = Depends(get_current_user),  # noqa: B008
-) -> list[HeartbeatSchedule]:
+) -> list[ScheduleView]:
     """List schedules visible to the freshly authenticated human owner."""
     schedules, revision = await _human_schedule_bridge(user).list()
     response.headers["ETag"] = revision
@@ -236,6 +240,17 @@ async def upsert_human_heartbeat_schedule(
     return await _human_schedule_bridge(user).upsert(schedule, if_match)
 
 
+@schedule_router.post("/confirm")
+async def confirm_human_heartbeat_schedules(
+    which: ConfirmSchedules,
+    if_match: str | None = Header(default=None),  # noqa: B008
+    user: User = Depends(get_current_user),  # noqa: B008
+) -> dict[str, str]:
+    """Put schedules Touka does not recognize under this person's name, all or none."""
+    await _human_schedule_bridge(user).confirm(which.ids, if_match)
+    return {"status": "confirmed"}
+
+
 @schedule_router.delete("/{schedule_id:path}")
 async def delete_human_heartbeat_schedule(
     schedule_id: str,
@@ -250,19 +265,10 @@ async def delete_human_heartbeat_schedule(
 router.include_router(schedule_router)
 
 
-# DA24 + ADR-0246 U2c-5 (decision 8): heartbeat security_level → mode. Only the explicit
-# "full" value may escalate to YOLO; safe → Auto (headless: no terminal, no reviewer call);
-# any unknown/garbage value fails safe to the strictest mode, Manual.
-_SECURITY_LEVEL_TO_AUTH = {"safe": "Auto", "full": "YOLO"}
 # 心跳只跑 ToolLayer（KF-4）；不跑 MonitorLayer：它會清掉中斷旗標、改寫 session 與原意
 _HEARTBEAT_TOOL_LAYER = ToolLayer()
 # ADR-0335：有沒看的開發者公告時附一行（同聊天 pipeline 的最後一層；暫時功能）
 _HEARTBEAT_DEV_CHANNEL_LAYER = DevChannelLayer()
-
-
-def _resolve_auth_level(security_level: str) -> str:
-    """Map a heartbeat security_level to a mode, failing safe to Manual (DA24, U2c-5)."""
-    return _SECURITY_LEVEL_TO_AUTH.get(security_level, "Manual")
 
 
 def _resolve_request_auth_level(req: HeartbeatAwakenRequest) -> str:
@@ -273,8 +279,8 @@ def _resolve_request_auth_level(req: HeartbeatAwakenRequest) -> str:
     """
     if req.auth_level:
         return req.auth_level
-    resolved = _resolve_auth_level(req.security_level)
-    if req.security_level not in _SECURITY_LEVEL_TO_AUTH:
+    resolved = mode_for_level(req.security_level)
+    if resolved == "Manual":
         logger.warning(
             "⚠️ [Heartbeat] Unknown security_level %r — failing safe to Manual.",
             req.security_level,
@@ -287,6 +293,7 @@ WAKE_FIELD_MAX = 32  # /awaken 的 trigger、schedule_mode 最長幾個字（ADR
 PULSE_NUDGE_COUNT = "（第 {pulse}／{total} 個脈衝）"
 RERUN_SESSION = "rerun_session"  # ctx 的鍵：重新觸發的是哪段對話；只有 /retrigger 會寫
 PUT_BACK_NEXT = "put_back_next"  # ctx 的鍵：這個脈衝寫的還沒進對話，剩下的要等它接回（ADR-0393）
+SCHEDULE_RUN = "schedule_run"  # ctx 的鍵：這是哪個排程的哪一次；只有排程到點會寫（ADR-0398）
 
 
 class HeartbeatAwakenRequest(BaseModel):
@@ -316,6 +323,10 @@ class HeartbeatAwakenRequest(BaseModel):
     # 不回 422（兩邊版本不一致時排程不會失敗）。內部的重跑值從這裡進不來。
     trigger: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
     schedule_mode: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
+    # 哪個排程的哪一次（ADR-0398）：到點的才帶，三個一起。誰排的不收，只看主程式自己的表
+    schedule_id: str | None = None
+    due_at: int | None = None  # 原定時間，毫秒
+    when: str | None = None  # 時間設定（``HeartbeatSchedule.when()``）
 
     @field_validator("trigger", "schedule_mode")
     @classmethod
@@ -378,6 +389,7 @@ class _Run:
     done: int = 0
     turns: int = 0
     error: object = None
+    booked: Booked | None = None  # 排程的哪一次，結束時記下來（ADR-0398）
 
 
 def _why_stop(
@@ -485,6 +497,11 @@ def _finish_run(
         # 正在關機）的留著，重開後列在「上次沒做完的事」
         if end != "cancelled" or destructive_ops.disturbed(identity, since):
             autonomy_service.clear_heartbeat_in_flight(identity, run.key)
+        if run.booked and end != "cancelled":
+            ends = {"completed": "done", "interrupted": "stopped", "busy": "refused"}
+            to = ends.get(end, "failed")
+            reason = {"done": None, "stopped": "stopped"}.get(to, end)
+            spawn_logged(schedule_book.note(run.booked, to, reason), "schedule_run_end")
 
 
 def _wait_for_the_rest(
@@ -500,7 +517,8 @@ def _wait_for_the_rest(
 
     async def start(claim: Claim) -> None:
         try:
-            now_as, _since = _check_owner(identity, get_auth_service())  # 角色可能換過
+            person = run.booked and run.booked.person_id
+            now_as, _since = _check_owner(identity, get_auth_service(), person)  # 角色可能換過
             scopes = {soul_scope(identity)}
             if person := ctx.get(RUNS_FOR_KEY):
                 scopes.add(user_scope(person))
@@ -635,7 +653,7 @@ async def _project_for_pulse(
     """這段對話綁的專案：對話主人還能用這個靈魂，他（重新觸發時是按的那個人）又看得到才帶.
 
     專案的 AGENTS.md 只在對話主人就是專案主人、擁有這個靈魂，重新觸發也是他按的時候帶。要核對
-    的人只在這裡用，不寫進這一輪的 ctx：檔案工具照舊。
+    的人只在這裡用，不寫進這一輪的 ctx：檔案工具照舊。有記是誰排的，他也要看得到（ADR-0398）。
     """
     users = get_auth_service().get_all_users()
     owner = next(
@@ -643,20 +661,17 @@ async def _project_for_pulse(
     )
     if owner is None or not resource_manager.is_owner(identity, _human_identity(owner)):
         return ""
-    asked_by = (
-        ctx.session_project_requester
-        if ctx.get(RERUN_SESSION)
-        else project_requester(_human_identity(owner))
-    )
-    project_id = await usable_project(
-        {"session_project_requester": asked_by}, session.get("project_id")
-    )
+    project_id = session.get("project_id")
+    if not ctx.get(RERUN_SESSION):
+        owns = {"session_project_requester": project_requester(_human_identity(owner))}
+        project_id = await usable_project(owns, project_id)
+    project_id = await usable_project(ctx, project_id)
     if project_id is None:
         return ""
     project_owner = await session_service.get_project_owner(project_id)
     ctx["project_rules_allowed"] = (
         identity.agent_id in owner.owned_agents
-        and project_owner == owner.id == ctx.get(RUNS_FOR_KEY, owner.id)  # 只有重新觸發會寫這格
+        and project_owner == owner.id == ctx.get(RUNS_FOR_KEY, owner.id)  # 不知道誰排的不寫這格
     )
     return await project_block(project_id, ctx)
 
@@ -933,7 +948,7 @@ async def _process_heartbeat_loop(
     # 可信活動事件：in-flight 標記寫入後記開始、finally 記結束（被取消時維持 cancelled）
     run = run or _Run(
         heartbeat_run_key(final_session_id, t0), pulse_count, home=is_home_mode, t0=t0,
-        prompt=init_prompt,
+        prompt=init_prompt, booked=ctx.get(SCHEDULE_RUN),
     )
     end: _LoopEnd = "cancelled"
 
@@ -949,7 +964,7 @@ async def _process_heartbeat_loop(
             "[Heartbeat-BG] %s is being reset, scrubbed or deleted; heartbeat not started.",
             agent_id,
         )
-        if run.started:
+        if run.started or run.booked:
             _finish_run(identity, final_session_id, run, not_disturbed_since or 0, "interrupted")
         return
     # 中斷旗標：每個新背景 run 起點清除殘留（只影響本次 run 期間按下的 stop）。登記成功之後才清
@@ -1079,18 +1094,19 @@ def _record_refusal(requested: AgentIdentity, reason: HeartbeatSkip) -> None:
         )
 
 
-@router.post("/awaken", status_code=202)
+@router.post("/awaken", status_code=202, response_model=dict)
 async def awaken_agent(
     req: HeartbeatAwakenRequest,
     request: Request,
     background_tasks: BackgroundTasks,
     auth_service: AuthService = Depends(get_auth_service),  # noqa: B008
     _svc_token: str = Depends(verify_heartbeat_token),  # noqa: B008
-) -> dict:
+) -> dict | JSONResponse:
     """接收喚醒請求，立即回傳 202 並在背景執行多脈衝任務.
 
     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
+    排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0398）。
     """
     client_host = request.client.host if request.client else "unknown"
     logger.info(
@@ -1100,7 +1116,50 @@ async def awaken_agent(
         req.pulse_count,
     )
     logger.info("🛡️ [Heartbeat] Service token validated from %s", client_host)
-    return await _awaken_checked(req, auth_service, request.app.state.context, background_tasks)
+    context = request.app.state.context
+    named = [bool(part) for part in (req.schedule_id, req.due_at, req.when)]
+    if not any(named) and not req.init_prompt.startswith(schedule_book.PLACEHOLDER):
+        return await _awaken_checked(req, auth_service, context, background_tasks)
+    if not all(named):
+        raise ToukaException(ErrorCode.HEARTBEAT_SCHEDULE_INVALID)
+    # 排程到點：先記下這一次、看能不能跑，再照常檢查；記下之後的回應都帶標頭
+    booked, told = await _book(req), _NOT_RUN
+    if booked:
+        told = await _awaken_booked(booked, req, auth_service, context, background_tasks)
+    return JSONResponse(told, 202, {schedule_book.RUN_HEADER: told["status"]})
+
+
+_NOT_RUN = {"status": "skipped", "message": "This schedule does not run now.", "session_id": None}
+
+
+async def _book(req: HeartbeatAwakenRequest) -> Booked | None:
+    """記下排程的這一次；不能跑、已經來過是 ``None``."""
+    if not await schedule_book.copied():
+        try:
+            await HeartbeatScheduleBridge(
+                HEARTBEAT_EXTERNAL_URL, HEARTBEAT_TOKEN, lambda _soul: True
+            ).known()
+        except ToukaException as exc:  # 這一個照叫醒帶的內容記，其他的下次再抄
+            logger.warning("The schedules in Heartbeat were not copied yet (%s).", exc.code.name)
+    now = schedule_book.content(
+        str(req.schedule_id), req.agent_id.agent_id, req.init_prompt,
+        _resolve_request_auth_level(req), req.session_mode, req.session_id, str(req.when),
+    )
+    return await schedule_book.admit(now, req.due_at or 0)
+
+
+async def _awaken_booked(booked: Booked | None, *asked: Any) -> dict:
+    """同 ``_awaken_checked``；是排程的哪一次時，擋下的原因記到那一次."""
+    try:
+        return await _awaken_checked(*asked, booked=booked)
+    except Exception as exc:
+        ours = exc if isinstance(exc, ToukaException) else None
+        if booked:
+            reason = ours and ours.detail.get("reason")
+            await schedule_book.note(booked, "refused", reason or "error")
+        if booked and ours:
+            ours.headers = {schedule_book.RUN_HEADER: "refused"}
+        raise
 
 
 @dataclass(frozen=True)
@@ -1113,15 +1172,20 @@ class _Waited:
     claim: Claim
 
 
-def _check_owner(agent: AgentIdentity, auth_service: AuthService) -> tuple[AgentIdentity, int]:
-    """這個靈魂現在可不可以被叫醒（守衛 B）；回正式身分與現在的代數，不行就丟出原因."""
+def _check_owner(
+    agent: AgentIdentity, auth_service: AuthService, person: str | None = None
+) -> tuple[AgentIdentity, int]:
+    """這個靈魂現在能不能被叫醒（守衛 B，有 ``person`` 查他）；回正式身分與代數，不行就丟出原因."""
     users = auth_service.get_all_users()
 
     agent_id = agent.agent_id
     owner = next((u for u in users if agent_id in u.owned_agents), None)
+    if owner and person:
+        his = [u for u in users if u.id == person]
+        owner = next((u for u in his if resource_manager.is_owner(agent, _human_identity(u))), None)
     if not owner:
         logger.warning(f"🚨 [Heartbeat] Agent {agent_id} is orphaned. Denying pulse.")
-        raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT)
+        raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT, reason="not_yours")
 
     now_sec = int(get_current_epoch())
     owner_refresh_exp = owner.latest_refresh_exp()  # 所有裝置裡最晚的續期卡
@@ -1132,7 +1196,8 @@ def _check_owner(agent: AgentIdentity, auth_service: AuthService) -> tuple[Agent
         logger.warning(f"🚨 [Heartbeat] Owner {owner.id} {why}. Denying pulse for {agent_id}.")
         # 常見的靜默停擺：記下來，下一次心跳看得到（ADR-0318）
         _record_refusal(agent, "owner_login_expired")
-        raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT)
+        reason = "owner_login_expired" if owner.is_active else "account_disabled"
+        raise ToukaException(ErrorCode.HEARTBEAT_ORPHAN_AGENT, reason=reason)
 
     # 1.5 獲取身分並檢查權限 (Identity & Capability SSOT)
     identity = identity_service.get_identity(agent_id)
@@ -1180,7 +1245,7 @@ async def _home_for_waking(identity: AgentIdentity) -> str:
 async def _session_for_waking(
     req: HeartbeatAwakenRequest, identity: AgentIdentity, *, may_create: bool
 ) -> str:
-    """這次在哪段對話跑：家、心跳頻道或指定的；延後的那次不把刪掉的對話建回來（ADR-0393）."""
+    """這次在哪段對話跑：家、心跳頻道或指定的；排程與延後的不把刪掉的對話建回來（ADR-0398）."""
     if _wants_home(req):
         return await _home_for_waking(identity)
     title = f"Pulse: {identity.agent_id}"
@@ -1199,7 +1264,7 @@ async def _session_for_waking(
         )
         await session_service.open_reused_session(req.session_id, changes, identity)
     elif not (await session_service.read_execution_snapshot(req.session_id, identity)).session:
-        raise ToukaException(ErrorCode.SESSION_NOT_FOUND)
+        raise ToukaException(ErrorCode.SESSION_NOT_FOUND, reason="conversation_gone")
     return req.session_id
 
 
@@ -1223,6 +1288,7 @@ def _wait_for_the_turn(
     session_id: str,
     waited: tuple[float, int, int],
     begun: Claim | None,
+    booked: Booked | None,
 ) -> dict:
     """這段對話有一輪在跑：排到它收尾之後，什麼都不寫（ADR-0372、ADR-0393）.
 
@@ -1231,6 +1297,9 @@ def _wait_for_the_turn(
     asked_at, since, mark = waited
 
     def dropped(reason: HeartbeatSkip | None) -> None:
+        if booked:
+            to = "refused" if reason == "busy" else "stopped"
+            spawn_logged(schedule_book.note(booked, to, reason), "schedule_run_dropped")
         if reason is not None:
             record_heartbeat_skipped(identity, reason, session_id=session_id)
 
@@ -1238,7 +1307,7 @@ def _wait_for_the_turn(
         tasks = BackgroundTasks()
         try:
             again = _Waited(asked_at, since, mark, claim)
-            await _awaken_checked(req, auth_service, app_context, tasks, again)
+            await _awaken_booked(booked, req, auth_service, app_context, tasks, again)
         except ToukaException as exc:  # 原因已經照入口的樣子記下
             logger.warning(
                 "💓 [Heartbeat] The delayed run of %s did not start (%s).",
@@ -1248,8 +1317,11 @@ def _wait_for_the_turn(
         await tasks()
 
     item = Waiting(
-        identity, session_id, _waiting_kind(req), asked_at, since, start, dropped, req.init_prompt
+        identity, session_id, _waiting_kind(req), asked_at, since, start, dropped,
+        req.schedule_id or req.init_prompt,
     )
+    if booked:
+        spawn_logged(schedule_book.note(booked, "waiting", None, session_id), "schedule_run_waits")
     stopped = begun is not None and rhythm_service.stop_count(session_id) > begun.stops
     if stopped:
         dropped("stopped")
@@ -1271,16 +1343,20 @@ async def _awaken_checked(
     app_context: dict[str, Any],
     background_tasks: BackgroundTasks,
     waited: _Waited | None = None,
+    booked: Booked | None = None,
 ) -> dict:
     """叫醒的全部檢查、寫初始提示、排背景工作；``waited`` 是忙時延後、現在輪到的那一次."""
+    person = booked and booked.person_id  # 誰排的：登入與專案都查他；沒有就照舊
     turn_mark = running_commands.mark()  # 讀帳號之前：指令從這裡起算（ADR-0363）
     # 2. 驗證人類授權與 Refresh Token (守衛 B)
-    identity, since = _check_owner(req.agent_id, auth_service)
+    identity, since = _check_owner(req.agent_id, auth_service, person)
     agent_id = identity.agent_id
     if waited is not None and (
         since != waited.since or running_commands.lost_since({soul_scope(identity)}, waited.mark)
     ):
         logger.warning("💓 [Heartbeat] %s was reset or got another owner while waiting.", agent_id)
+        if booked:
+            await schedule_book.note(booked, "stopped")
         return {"status": "skipped", "message": "The soul changed.", "session_id": None}
 
     logger.debug("Heartbeat checks passed for %s", req.agent_id)
@@ -1300,10 +1376,16 @@ async def _awaken_checked(
     ctx[TURN_MARK_KEY] = turn_mark
     ctx.t0 = t0
     ctx.agent_id = agent_id
+    ctx[SCHEDULE_RUN] = booked
+    if person:
+        who = next(user for user in auth_service.get_all_users() if user.id == person)
+        ctx[RUNS_FOR_KEY] = person
+        ctx.session_project_requester = project_requester(_human_identity(who))
     logger.info(f"💓 [Heartbeat] Context Security Level mapped to: {auth_level}")
 
     # 4. 尋找或建立會話
-    final_session_id = await _session_for_waking(req, identity, may_create=waited is None)
+    may_create = waited is None and booked is None
+    final_session_id = await _session_for_waking(req, identity, may_create=may_create)
 
     # 4.5 舊家不能開新的一輪（家模式讀到家之後才被換走、頻道、指定對話都一樣）；新家這一輪
     #     就是開始用（ADR-0306）
@@ -1336,12 +1418,14 @@ async def _awaken_checked(
         if home_handover.conversation_busy(identity, final_session_id, incognito=False):
             first = (waited.asked_at, since, waited.mark) if waited else (t0, since, turn_mark)
             return _wait_for_the_turn(
-                req, auth_service, app_context, identity, final_session_id, first, begun
+                req, auth_service, app_context, identity, final_session_id, first, begun, booked
             )
         claim = after_turn.claim(final_session_id)
         ctx[STOP_BASELINE_KEY] = (begun or claim).stops
     saved = False
     try:
+        if booked and not await schedule_book.start(booked, final_session_id):
+            return _NOT_RUN
         saved = await session_service.append_message_to_session(
             final_session_id, "user", _init_content(safe_init_prompt, waited), identity=identity
         )
@@ -1509,7 +1593,7 @@ async def retrigger_heartbeat(
     t0 = get_current_epoch()
     ctx_dict = request.app.state.context.copy()
     ctx = PipelineContext(**ctx_dict)
-    ctx.auth_level = _SECURITY_LEVEL_TO_AUTH["safe"]  # UI 重跑＝safe（Auto），不升級自主權
+    ctx.auth_level = mode_for_level("safe")  # UI 重跑＝safe（Auto），不升級自主權
     ctx.identity = target_identity
     ctx[TURN_MARK_KEY] = turn_mark
     ctx[RUNS_FOR_KEY] = getattr(request.state, "human_principal_id", None)  # 代打時也是真正的人

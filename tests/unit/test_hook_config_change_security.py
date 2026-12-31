@@ -84,7 +84,8 @@ _NOT_SETTINGS: dict[str, set[str]] = {
     "靈魂的資料與排程，不是系統設定": {
         "souls.create_soul", "souls.update_soul", "souls.delete_soul",
         "admin.reset_agent", "heartbeat.upsert_human_heartbeat_schedule",
-        "heartbeat.delete_human_heartbeat_schedule", "heartbeat.awaken_agent",
+        "heartbeat.delete_human_heartbeat_schedule",
+        "heartbeat.confirm_human_heartbeat_schedules", "heartbeat.awaken_agent",
         "heartbeat.retrigger_heartbeat",
     },
     "備份檔案本身與唯讀匯出": {
