@@ -13,8 +13,10 @@ import { addHttpHook, clickChatInList, composer, enableHooks, expectNoSaveNotice
 // 心跳做到一半你說了話：先接你的，做到的留在你那句前面，剩下的之後做完。你那句還在路上、或你按了停止時
 // 心跳剛好做完：你那句照樣有回覆，也存得進去；只貼一張圖、沒有打字的也一樣。
 // 專案對話的心跳看得到專案說明與專案自己的 AGENTS.md（ADR-0393）。
+// 有心跳在等時，回你話的那一輪知道它之後會自己做完；心跳知道這次最多幾個工具輪（ADR-0316）。
 
 const PROMPT = "實際驗證：排到這一輪之後的心跳";
+const WORK_WAITS = "Heartbeat work is waiting in this conversation";
 
 let adminToken = "";
 
@@ -170,6 +172,12 @@ test("心跳做到一半你說了話：先接你的，做到的留在你那句�
 
   await sendMessage(page, "再說一句");
   await expect.poll(async () => line(await savedMessages(token, id)).slice(6).map((message) => message.role)).toEqual(["user", "assistant"]);
+  const calls = (await modelCalls()).filter((call) => !call.reviewer);
+  const heard = (words: string) => calls.find((call) => call.lastText.includes(words))?.lastText ?? "";
+  expect(calls[0].lastText).toMatch(/- Pulse 1 of 1, at most \d+ tool rounds in this pulse/);
+  expect(heard("我先問一句")).toContain(WORK_WAITS);
+  expect(heard("再說一句")).toContain("<continuity>");
+  expect(heard("再說一句")).not.toContain(WORK_WAITS); // 都做完了
   await expectNoSaveNotice(page);
   await reloadAndSettle(page);
   await clickChatInList(page, "做到一半說話");
