@@ -101,7 +101,7 @@ async def test_a_project_outside_the_workspace_leaves_commands_as_they_are(
     monkeypatch: pytest.MonkeyPatch, project: Any, nobody: bool, space: ProjectScope
 ) -> None:
     """靈魂拿不到根（登記在工作區外、後來改了工作區）：指令在自己的空間照平常的規則跑."""
-    path = AsyncMock(return_value="D:/elsewhere")
+    path = AsyncMock(return_value="elsewhere")
     monkeypatch.setattr(project_root_gate.async_db, "get_project_root_path", path)
     within = AsyncMock(return_value=False)
     monkeypatch.setattr(project_root_gate.resource_manager, "is_within_workspace", within)
