@@ -28,6 +28,7 @@ from touka_local.paths import (
     check_segment_syntax,
     is_plain_absolute,
     is_same_or_inside,
+    is_too_long,
     join,
     normalize_folder,
     parts_of,
@@ -35,7 +36,7 @@ from touka_local.paths import (
     same_path,
 )
 from touka_local.revoke import CHANGE_NO_NETWORK, CHANGE_REMOVE, REVOKE_CHANGES
-from touka_local.rules import GIT_FOLDER, is_protected_name
+from touka_local.rules import GIT_FOLDER, is_auto_run_folder, is_protected_name
 from touka_local.run_until import RunCages
 
 if TYPE_CHECKING:
@@ -53,6 +54,8 @@ _ONEDRIVE_PREFIX: Final = "onedrive"
 _DRIVE_FIXED: Final = "fixed"
 # 走訪完到人按確認，最多隔這麼久；超過就要重走（ADR-0353 PR 3b）
 SCAN_VALID_SECONDS: Final = 600.0
+# 新建的資料夾，路徑至少留這麼多字給裡面的檔案
+ROOM_FOR_FILES: Final = 60
 _BASE_FIELDS: Final = frozenset({"name", "path", "writable"})
 _OLD_EXEC_FIELDS: Final = frozenset({*_BASE_FIELDS, "executable"})
 _EXEC_FIELDS: Final = frozenset({*_OLD_EXEC_FIELDS, "network"})
@@ -726,6 +729,7 @@ class GrantBook:
         normalized = normalize_folder(path)
         self._check_records(normalized)
         self._check_folder(normalized, git_inside_ok=True)
+        self._check_worth_opening(normalized)
         self._check_exec_location(normalized)
         others = [g for g in self._grants if not same_path(g.path, normalized)]
         self._check_free(normalized, others)
@@ -889,6 +893,7 @@ class GrantBook:
         self._check_records(made)
         # 磁碟根目錄在這裡就擋掉，下一行一定有上一層
         self._check_place(made)
+        self._check_worth_opening(made, room=ROOM_FOR_FILES)
         self._check_chain(join(*parts_of(made)[:-1]))
         if self._mounts is None:
             raise Refused("mounts_unknown")
@@ -1078,6 +1083,18 @@ class GrantBook:
             raise Refused("blocked")
         if self._drive_type(anchor_of(path)) != _DRIVE_FIXED:
             raise Refused("drive_type")
+
+    @staticmethod
+    def _check_worth_opening(path: str, *, room: int = 0) -> None:
+        """開放成可以跑程式之前才看的：已經開放的不會因為這個突然停用。
+
+        工具會自己讀的資料夾，籠子裡的程式一改，外面的工具就用你的身分照做；太長的開了也沒有用。
+        ``room`` 是要留給裡面的檔案幾個字。
+        """
+        if any(is_auto_run_folder(part) for part in parts_of(path)[1:]):
+            raise Refused("protected")
+        if is_too_long(path + "x" * room):
+            raise Refused("path_long")
 
     def _check_chain(self, path: str, *, git_inside_ok: bool = False) -> None:
         """每一層都不能是連結；上層有 ``.git`` 就拒絕。可以跑程式的資料夾本身可以是 git clone。"""
