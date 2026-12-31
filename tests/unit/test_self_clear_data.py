@@ -19,7 +19,7 @@ from src.services import avatar_service
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.user_service import UserService
-from src.utils import project_folders_db
+from src.utils import environment_changes_db, project_folders_db
 from src.utils.async_db import SessionService, get_async_db, init_db_async
 
 _MSGS = {"messages": {}, "currentId": None}
@@ -194,6 +194,30 @@ def test_clear_my_data_avatar_failure_does_not_block_profile_clear(monkeypatch, 
     updated = AuthService().get_user_by_id(user.id)
     assert updated.display_name == ""  # profile cleared despite avatar delete failure
     assert updated.avatar_url is None
+
+
+def test_clear_my_data_clears_the_rest_when_the_setting_changes_cannot_go(
+    monkeypatch, tmp_path, caplog
+):
+    """設定變動的紀錄清不掉：別的都清好、也留下日誌，但不說清好了；再按一次就會清（ADR-0397）."""
+    monkeypatch.setattr(avatar_service, "avatars_dir", lambda: tmp_path / "avatars")
+    user = AuthService().create_user("clr_changes@touka.io", "correct_pw_123", role="normal")
+    UserService().update_user_profile(user.id, {"display_name": "Name", "bio": "Bio"})
+    app.dependency_overrides[get_current_user] = lambda: user
+    ask = {"current_password": "correct_pw_123"}
+    with TestClient(app, raise_server_exceptions=False) as c:
+        c.portal.call(_remember_a_change, user.id)
+        with monkeypatch.context() as patch:
+            patch.setattr(environment_changes_db, "forget_person", AsyncMock(side_effect=OSError))
+            broken = c.post("/auth/clear-my-data", json=ask)
+        cleared = AuthService().get_user_by_id(user.id)
+        again = c.post("/auth/clear-my-data", json=ask)
+        left = c.portal.call(_whose_changes, user.id)
+    _clear()
+    assert (broken.status_code, again.status_code) == (500, 200)
+    assert (cleared.display_name, cleared.bio) == ("", "")
+    assert caplog.text.count(f"AUDIT: user {user.id} self-cleared") == 2
+    assert left == {"environment_changes": [], "environment_seen": []}
 
 
 def test_list_projects_strips_owner_user_id(monkeypatch):

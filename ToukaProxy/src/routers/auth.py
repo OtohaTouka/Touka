@@ -448,7 +448,6 @@ async def clear_my_data(
 
     # 1) Owned-project settings: delete rows + un-link sessions; keep physical folders.
     cleared_projects = await clear_owned_projects(current_user.id)
-    await get_environment_record().forget_person(current_user.id)
     # 2) Profile fields (incl. avatar_url=None) — the reliable DB clear runs first so a
     #    locked/unremovable avatar FILE cannot leave the profile half-cleared.
     UserService().update_user_profile(
@@ -464,6 +463,8 @@ async def clear_my_data(
         current_user.id,
         cleared_projects,
     )
+    # 4) Setting changes last: if they cannot be deleted, the rest is already cleared (still a 500).
+    await get_environment_record().forget_person(current_user.id)
     return {
         "status": "cleared",
         "cleared": {"profile": True, "avatar": True, "project_settings": cleared_projects,
