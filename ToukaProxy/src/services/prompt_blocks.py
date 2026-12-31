@@ -8,9 +8,13 @@
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from src.sandbox_kernel.spec import DEFAULT_BLOCK_PORTS
 from src.utils.auth_mode import normalize_auth_mode
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # 降級（記憶模組沒載入）時給模型的一句（ADR-0323 前景-9）；四家轉接器共用
 DEGRADED_NOTE_TEMPLATE = (
@@ -159,7 +163,12 @@ def build_validation_protocol() -> str:
 
 
 def build_approval_context(
-    auth_level: str, *, human_present: bool, followup: str, attended_relaxation: bool = False
+    auth_level: str,
+    *,
+    human_present: bool,
+    followup: str,
+    attended_relaxation: bool = False,
+    limits: Sequence[str] = (),
 ) -> str:
     """建構 <approval_context> 區塊：這一輪的模式、有沒有人在場、需要核准的會怎樣（ADR-0316）。
 
@@ -175,6 +184,7 @@ def build_approval_context(
         followup: 沒人在場時，需要核准的動作該交給誰（``utils.presence.no_human_followup``）。
         attended_relaxation: 這個模式的放寬（Auto：ADR-0371；YOLO 的串接：ADR-0379）開關開著，
             而且是網頁的那一輪；只在有人在場時改說法（實際判斷另外看執行器與降級）。
+        limits: 這一輪會停在哪裡、哪些做不了（``services.turn_limits.turn_limits``）。
 
     Returns:
         以 <approval_context> 包覆、前後各帶換行的區塊文字。
@@ -233,6 +243,7 @@ def build_approval_context(
             "$(...), line breaks) are not run automatically; split them into single "
             "commands where you can."
         )
+    lines.extend(limits)
     if not human_present:
         lines.append(f"If a call is denied, do not retry it; {followup}.")
     return "\n" + wrap_block(APPROVAL_CONTEXT, "\n".join(lines)) + "\n"
@@ -252,6 +263,13 @@ def build_execution_environment() -> str:
         "The shared Python is read-only. For packages, make an environment in your folder first: "
         "uv venv, then uv pip install <packages>, then .venv/bin/python. Install npm packages in "
         "the folder, not with -g.",
+        "Programs get no keyboard input: use options that do not ask (-y, --no-edit). "
+        "pytest is not installed: add it to your environment. Touka's own keys are not passed on.",
+        "The user's browser cannot open a web server you start here: put the HTML in your reply, "
+        "or give a file or a picture. Ports "
+        f"{', '.join(map(str, sorted(DEFAULT_BLOCK_PORTS)))}, and a few more on some setups, are "
+        "closed for listening and connecting (looks like permission denied): use another, for "
+        "example 5173.",
         "By default uv and npm here skip versions published in the last 3 days; a project's own "
         "setting wins. The pip that python -m venv makes does not, so prefer uv.",
         "If a repo already has uv.lock, add --frozen to uv sync and uv run: that installs exactly "

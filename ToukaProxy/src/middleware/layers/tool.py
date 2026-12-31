@@ -20,7 +20,7 @@ from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.autonomy import autonomy_service
-from src.services.command_place import command_place, files_place
+from src.services.command_place import command_place, every_command_asks, files_place
 from src.services.isolation.status import isolation_monitor
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -45,6 +45,7 @@ from src.services.prompt_blocks import (
 )
 from src.services.skill_files import TURN_SKILLS_KEY, TurnSkills, files_block
 from src.services.skill_service import RESERVED_SYSTEM_SKILL_IDS
+from src.services.turn_limits import turn_limits
 from src.tools.builtin import builtin_tools_schema
 from src.tools.builtin.offered_schemas import offered_builtin_schemas
 from src.tools.builtin.schemas import (
@@ -616,6 +617,7 @@ class ToolLayer(ProxyLayer):
             # landlock（沒有執行器）單一指令直接跑、串接一條都不跑：照舊勸它拆開
             chains = on.yolo_chains and isolation_monitor.snapshot().level != "landlock"
             relaxed = chains if auth_level == "YOLO" else on.readonly_commands
+            relaxed = relaxed and not every_command_asks(ctx)
             self._inject_system_block(
                 request,
                 build_approval_context(
@@ -624,6 +626,7 @@ class ToolLayer(ProxyLayer):
                     followup=no_human_followup(ctx),
                     # 放寬只給網頁的那一輪（VS Code 沒有）；無痕一律 Manual，說法本來就不同
                     attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
+                    limits=turn_limits(ctx, identity, offered, auth_level),
                 ),
             )
         # 11f. 指令在執行器裡有哪些程式可用（ADR-0388；條件在方法裡）

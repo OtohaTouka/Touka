@@ -385,7 +385,8 @@ async def test_without_an_executor_the_soul_is_told_to_split_as_before(
     monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
     text = await _layer_system(["execute_command"], _layer_ctx(**_WEB))
     assert (YOLO_CHAIN_RULE in text) is told
-    assert (_block("YOLO", True) in text) is not told
+    usual = _block("YOLO", True).partition(f"\n</{APPROVAL_CONTEXT}>")[0]  # 後面還接這一輪的限制
+    assert (usual in text) is not told
 
 
 @pytest.mark.parametrize(

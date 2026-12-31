@@ -384,7 +384,9 @@ async def test_the_chat_goes_on_when_the_folder_cannot_be_checked(
     await _layer(monkeypatch, root, allowed=True)
     monkeypatch.setattr(rules_module, "check_project_root", AsyncMock(side_effect=RuntimeError))
     ctx = PipelineContext(identity=SOUL, project_rules_allowed=True)
-    assert "could not read it" in await rules_module.open_project_rules("p1", ctx)
+    verdict = await rules_module.folder_verdict("p1", ctx)
+    assert verdict is None
+    assert "could not read it" in await rules_module.open_project_rules("p1", ctx, verdict)
     assert ctx[PROJECT_RULES_KEY] is None
 
 

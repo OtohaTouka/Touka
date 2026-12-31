@@ -23,6 +23,17 @@ def command_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
     return "executor" if isolation_monitor.snapshot().level == "executor" else "here"
 
 
+def every_command_asks(ctx: Any) -> bool:
+    """一般專案（不在專用空間）：有設執行器時，這段對話的每一條指令都要人按（ADR-0332）.
+
+    執行器只掛專用空間，``isolation_monitor.level_for`` 對這種專案一律是 none。
+    """
+    space = ctx.get(PROJECT_SPACE)
+    if space is None or space.dedicated:
+        return False
+    return isolation_monitor.snapshot().expected == "executor"
+
+
 def files_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
     """這一輪的指令讀不讀得到 Touka 這邊的檔：``command_place``，再扣掉每一條都會被拒絕的時候.
 

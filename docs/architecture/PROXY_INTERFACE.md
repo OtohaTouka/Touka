@@ -229,12 +229,15 @@
 ## 系統說明保留、模式與核准說明（2026-11-16，ADR-0316）
 
 - 套用靈魂設定不再蓋掉系統自己加的說明：流程入口記下用戶端原本的每一則 system（`ctx["client_system"]`），`apply_soul_to_request(request, identity, client_system=...)` 只對用戶端原本的內容照舊依字母判斷，其餘原樣接在 `<persona>` 後面。靈魂層、群聊、心跳三個呼叫點都傳；沒傳時照舊。專案名稱與路徑進 `<project_context>` 前跳脫系統標籤字元。
-- 新區塊 `<approval_context>`：這一輪有列工具就由 ToolLayer 注入，寫模式、有沒有人在場、需要核准的動作會怎樣（模式照 `normalize_auth_mode`；YOLO 另寫串接指令不會自動跑；開關開著、有人在場的網頁那一輪，Auto 多寫執行器裡簡單的只看不改指令直接跑，ADR-0371，YOLO 改寫哪些串接在執行器裡直接跑、其他怎麼拆，ADR-0379；隔離層級是 `landlock` 時 YOLO 照舊寫不會自動跑）。同一段對話裡不變，歸 `STABLE_SYSTEM_TAGS`（歸會變組會讓 Claude 多切一個快取斷點）。`<validation_protocol>` 不再寫模式，只留自我驗證的規矩；`<harness_context>` 的 "Tools and approval" 指向新區塊，`send_message` 寫成 Discord／Telegram 通知。
-- 新區塊 `<execution_environment>`（ADR-0388，2026-12-29）：`execute_command` 在執行器裡有哪些程式、套件怎麼裝、3 天的預設；寫明在使用者電腦上跑程式的工具沒有這些。內容固定，歸 `STABLE_SYSTEM_TAGS`。ToolLayer 在三個條件都成立時注入：伺服器這一輪列出 `execute_command`（用戶端自帶的同名工具不算）、隔離層級是 `executor`、專案不在使用者的電腦上；子代理、無痕同一套條件，心跳多一個：專案在專用空間時不注入（看 `files_place`，那裡沒人在場不能跑指令，ADR-0393）。
+- 新區塊 `<approval_context>`：這一輪有列工具就由 ToolLayer 注入，寫模式、有沒有人在場、需要核准的動作會怎樣（模式照 `normalize_auth_mode`；YOLO 另寫串接指令不會自動跑；開關開著、有人在場的網頁那一輪，Auto 多寫執行器裡簡單的只看不改指令直接跑，ADR-0371，YOLO 改寫哪些串接在執行器裡直接跑、其他怎麼拆，ADR-0379；隔離層級是 `landlock` 時 YOLO 照舊寫不會自動跑；綁了一般專案、有設執行器時每一條指令都要人按，兩種都不寫）。2026-12-31 起另接這一輪的限制（`services/turn_limits.py`）：沒人在場的 Auto 哪些工具一定被拒、人離開後會怎樣、審查員什麼時候不再審、哪些指令一定要人按、花費上限。同一段對話裡不變，歸 `STABLE_SYSTEM_TAGS`（歸會變組會讓 Claude 多切一個快取斷點）。`<validation_protocol>` 不再寫模式，只留自我驗證的規矩；`<harness_context>` 的 "Tools and approval" 指向新區塊，`send_message` 寫成 Discord／Telegram 通知。
+- 新區塊 `<execution_environment>`（ADR-0388，2026-12-29）：`execute_command` 在執行器裡有哪些程式、套件怎麼裝、3 天的預設；2026-12-31 起多寫不能等人打字、沒有 pytest、使用者的瀏覽器連不到這裡的網頁、哪些埠不能用；寫明在使用者電腦上跑程式的工具沒有這些。內容固定，歸 `STABLE_SYSTEM_TAGS`。ToolLayer 在三個條件都成立時注入：伺服器這一輪列出 `execute_command`（用戶端自帶的同名工具不算）、隔離層級是 `executor`、專案不在使用者的電腦上；子代理、無痕同一套條件，心跳多一個：專案在專用空間時不注入（看 `files_place`，那裡沒人在場不能跑指令，ADR-0393）。
 - 新區塊 `<skill_files>`（ADR-0389，2026-12-29）：這段對話開著、這個靈魂能用的技能，各自的資料夾位置與附檔清單（每個最多 50 個，檔名用允許名單，連結不列不跟）。歸 `STABLE_SYSTEM_TAGS`，由 ToolLayer 放在 `<execution_environment>` 後面。一個附檔都沒有就不出現。說法照這一輪指令讀不讀得到（`files_place`）：執行器、和 Touka 同一台、打不開（只說有幾個檔，不給位置）；專案在專用空間，而執行器用不了、沒掛那個空間、位置不對，或這一輪是心跳（沒有人在場，ADR-0393）時，指令一律直接拒絕，也算打不開。給過位置的資料夾，這一輪讀裡面的檔算只看不改（下面 `relaxations.readonly_commands`，ADR-0394，2026-12-30）；執行器那一段另外教靈魂：Auto、YOLO 而且指令能隔離執行時，要跑腳本就先把附檔複製到專案（沒有綁專案的對話是靈魂自己的空間）的 `skill-copies/<id>/` 一次（那一次由人按），之後從那裡跑。
 - 沒人在場被擋時（需要核准但沒有通道、只有人能核准、Auto 轉人、心跳危險指令沒有 ToukaUI），結構化錯誤的 `suggestion` 改成依情境：子代理寫進回報交給主代理，其他沒人在場寫進回覆或看板，有人在場（YOLO 串接指令）請使用者決定；ADR-0379 的條件都符合、只是寫法不收的，改說怎麼拆（`prompt_blocks.YOLO_CHAIN_RULE`，和 `<approval_context>` 同一段）。`error_class`、`reason` 與拒絕本身不變。這一輪超過 1 小時沒操作時（ADR-0366），需要核准的動作一律回 `reason: presence_lapsed`（`approval_flow.presence_lapsed_error`，不是「使用者拒絕」），終端也不落到舊通道；用在場標準送審、審查員放行、執行前已降級的動作也是（不分工具：終端、`git_write`、派子代理、刪檔、MCP 都算）。
 - 端點、請求／回應 schema 與 OpenAPI 不變；沒有新錯誤碼。
 - PR 2：`dispatch_subagent` 在這一輪沒列 `mission_tools` 時等子代理做完才回，回覆帶 `result`（和 group 的每項同形）與 `dispatch_mode="in-process-sync"`、沒有 `callback_token`；有列或沒有工具清單時照舊回憑證（2026-12-06 起綁專案、可寫的子代理一律等它做完，見上方子代理指令那段，ADR-0341 修訂）。`await_dispatch_result` 的逾時與憑證不明訊息改寫（寫明停止條件）；看板每格多 `[狀態]`，`<mission_awareness>` 卡住或失敗的附原因。
+
+- `<project_context>`（2026-12-31）：檔案工具這一輪用不了這個資料夾時（連結、受保護的位置、工作區外），不再寫「可以讀寫」和路徑，改寫原因與該怎麼辦（和工具拒絕時同一組話，`project_root_gate.root_refusal`；還沒查完不算）；在 `touka-projects` 裡但位置或名字不對時，寫指令和 git 會被拒絕、檔案工具照常。一般專案、有設執行器時多寫指令不從這裡開始、每一條都要人按；心跳改寫沒有人在場、不能跑指令。
+- `local_files` 在人離開後（ADR-0366）被拒絕時，`reason` 從 `local_files_unavailable` 改成 `presence_lapsed`，說明是人離開了，不是小幫手沒開。
 
 ## 請求帶的專案要核對（2026-11-16，ADR-0304 補記）
 

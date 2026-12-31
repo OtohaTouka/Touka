@@ -1,0 +1,239 @@
+"""這一輪做不到什麼、會停在哪裡，先寫進 ``<approval_context>``（第 371 項第二批，ADR-0316 修訂）.
+
+每一句只在對得上這一輪時出現；名單從真的政策算、數字從真的常數帶，和實際判斷一起變。
+全程不連網、不讀真資料。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from src.models.advertised_tools import AdvertisedTools
+from src.models.policy import PolicyContext
+from src.models.safety import AuthPoliciesConfig, SafetyRules, ToolRiskConfig, ToolRiskEntry
+from src.services import turn_limits
+from src.services.auto_reviewer import MAX_CONSECUTIVE_BLOCKS, MAX_TOTAL_BLOCKS
+from src.services.autonomy import autonomy_service
+from src.services.isolation.status import PROBE_PENDING, isolation_monitor
+from src.services.permission_service import permission_service
+from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
+from src.services.turn_limits import turn_limits as limits_of
+from src.utils.async_db import session_service
+from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
+from src.utils.presence import PRESENCE_LAPSE_SECONDS
+from src.utils.token_estimator import estimate_tokens
+
+from tests.support.isolation import pinned_snapshot
+from tests.unit.test_approval_context import _ACTOR, _layer_ctx, _layer_system
+
+_HERE = {"resumable_stream": True}
+_PULSE = {"heartbeat_run": True}
+_HELPER = {"subagent_run": True, "resumable_stream": True}
+_TOOLS = ("read", "write", "delete", "send_message", "memory_tools", "agent_control")
+
+
+@pytest.fixture(autouse=True)
+def _plain_setup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """有隔離環境、花費上限 US$5；每個工具照範例設定的分類."""
+    policies = AuthPoliciesConfig(
+        policies=SafetyRules(),
+        tool_risk=ToolRiskConfig(
+            default="dangerous",
+            tools={
+                "read": "read_only",
+                "write": "safe",
+                "memory_tools": ToolRiskEntry(actions={"query": "read_only", "save": "safe"}),
+                "agent_control": ToolRiskEntry(
+                    actions={"get_status": "read_only", "switch_brain": "safe"}
+                ),
+                "dev_channel": ToolRiskEntry(
+                    actions={"read_announcements": "read_only", "report": "dangerous"}
+                ),
+            },
+        ),
+    )
+    monkeypatch.setattr(permission_service, "policies", policies)
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot("executor"))
+    monkeypatch.setattr(autonomy_service, "turn_cap_usd", lambda: 5.0)
+
+
+def _said(
+    mode: str,
+    ctx: dict[str, Any],
+    *tools: str,
+    mcp: tuple[tuple[str, str], ...] = (),
+) -> str:
+    offered = AdvertisedTools(native=frozenset(tools or _TOOLS), mcp=frozenset(mcp))
+    return "\n".join(limits_of(_layer_ctx(**ctx), _ACTOR, offered, mode))
+
+
+# ── 你離開之後（第 3 項） ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
+def test_she_hears_what_changes_when_the_person_leaves(mode: str) -> None:
+    text = _said(mode, _HERE)
+    assert PRESENCE_LAPSE_SECONDS == 3600 and "nothing here for an hour" in text
+    assert f"at most {HEADLESS_FALLBACK_ROUNDS} more tool rounds" in text
+    assert "what is already running keeps going" in text
+    assert "Do the steps that need them first." in text
+    assert ("YOLO becomes Auto" in text) is (mode == "YOLO")
+
+
+@pytest.mark.parametrize("ctx", [_PULSE, _HELPER, {}])
+def test_runs_without_a_person_do_not_talk_about_leaving(ctx: dict[str, Any]) -> None:
+    assert "for an hour" not in _said("Auto", ctx)
+
+
+# ── 沒人在場的 Auto：哪些一定做不了（第 2 項） ─────────────────────────
+
+
+def test_an_unattended_auto_run_lists_what_is_refused() -> None:
+    text = _said("Auto", _PULSE, *_TOOLS, "dev_channel", "execute_command")
+    listed = next(line for line in text.splitlines() if line.startswith("Refused in this run"))
+    assert (
+        "agent_control (switch_brain), delete, dev_channel (report), send_message." in listed
+    )
+    assert "Commands are refused too unless an administrator allowed them." in text
+    assert "it stays in this conversation" in text
+
+
+def test_the_list_matches_the_real_decision() -> None:
+    """名單上的真的不會跑、沒列的真的會跑：和工具執行時問的是同一份政策."""
+    text = _said("Auto", _PULSE)
+    for name in ("read", "write", "delete", "send_message"):
+        effect = permission_service.policies.evaluate(
+            PolicyContext(
+                actor=_ACTOR,
+                resource=name,
+                action="tool_call",
+                environment={"auth_level": "Auto", "human_present": False},
+            )
+        ).effect
+        assert (name in text) is (effect != "ALLOW"), name
+
+
+def test_nothing_refused_means_no_list() -> None:
+    assert "Refused in this run" not in _said("Auto", _PULSE, "read", "write")
+
+
+@pytest.mark.parametrize(("mode", "ctx"), [("Auto", _HERE), ("YOLO", _PULSE), ("Manual", _PULSE)])
+def test_other_runs_get_no_list(mode: str, ctx: dict[str, Any]) -> None:
+    assert "Refused in this run" not in _said(mode, ctx)
+
+
+def test_a_helper_hears_the_list_but_not_where_reports_go() -> None:
+    """子代理的指令另有規則，報告交給派它的靈魂：那兩句不能說給它聽."""
+    text = _said("Auto", _HELPER, "delete", "execute_command")
+    assert "Refused in this run, so do not plan on them: delete." in text
+    assert "Commands are refused too" not in text
+    assert "it stays in this conversation" not in text
+
+
+def test_connected_tools_are_covered_by_one_sentence() -> None:
+    assert "MCP tools" not in _said("Auto", _PULSE)
+    assert "MCP tools that change things are refused too" in _said(
+        "Auto", _PULSE, mcp=(("files", "write_file"),)
+    )
+
+
+def test_unreadable_policies_do_not_break_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(permission_service, "policies", None)
+    assert "Refused in this run" not in _said("Auto", _PULSE)
+
+
+# ── 指令（第 19、32 項）、電腦上的程式（第 20 項） ─────────────────────
+
+
+@pytest.mark.parametrize("mode", ["Auto", "YOLO"])
+def test_she_hears_which_commands_always_need_a_person(mode: str) -> None:
+    text = _said(mode, _HERE, "execute_command")
+    assert "In every mode, shell commands that change Touka data" in text
+    assert "push or rewrite git history" in text
+    assert "In every mode" not in _said(mode, _HERE, "read")
+    assert "In every mode" not in _said("Manual", _HERE, "execute_command")
+
+
+@pytest.mark.parametrize(
+    ("ctx", "told"),
+    [(_HERE, "needs a human to approve it"), (_PULSE, "is refused in this run")],
+    ids=["present", "nobody"],
+)
+def test_she_hears_when_there_is_no_isolated_environment(
+    monkeypatch: pytest.MonkeyPatch, ctx: dict[str, Any], told: str
+) -> None:
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot("none"))
+    text = _said("YOLO", ctx, "execute_command")
+    assert "No isolated environment was available for commands when this turn started" in text
+    assert f"each execute_command call {told}" in text
+    assert "local_terminal" not in text
+    assert "No isolated environment" not in _said("Manual", ctx, "execute_command")
+    assert "No isolated environment" not in _said("YOLO", ctx, "read")
+
+
+def test_a_check_that_is_not_finished_is_not_a_missing_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pending = pinned_snapshot("none", reason=PROBE_PENDING, expected="executor")
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pending)
+    assert "No isolated environment" not in _said("Auto", _HERE, "execute_command")
+
+
+@pytest.mark.parametrize("mode", ["Manual", "Auto", "YOLO"])
+def test_programs_on_the_computer_are_approved_over_there(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    text = _said(mode, _HERE, LOCAL_TERMINAL_TOOL)
+    assert "approved in the local helper's own window on the user's computer" in text
+    assert "local helper" not in _said(mode, _HERE, "read")
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot("none"))
+    both = _said("Auto", _HERE, LOCAL_TERMINAL_TOOL, "execute_command")
+    assert "local_terminal is not affected." in both
+
+
+# ── 審查員不再審（第 30 項）、花費上限（第 16 項） ─────────────────────
+
+
+def test_she_hears_when_the_reviewer_stops_judging() -> None:
+    text = _said("Auto", _HERE)
+    assert f"does not allow {MAX_CONSECUTIVE_BLOCKS} actions in a row" in text
+    assert f"after {MAX_TOTAL_BLOCKS} in one turn" in text
+    for mode, ctx in (("YOLO", _HERE), ("Manual", _HERE), ("Auto", _PULSE)):
+        assert "in a row" not in _said(mode, ctx)
+
+
+@pytest.mark.parametrize("ctx", [_HERE, _PULSE, _HELPER])
+def test_she_hears_the_spending_cap(monkeypatch: pytest.MonkeyPatch, ctx: dict[str, Any]) -> None:
+    assert "when it has cost about US$5 " in _said("Auto", ctx)
+    monkeypatch.setattr(autonomy_service, "turn_cap_usd", lambda: 2.5)
+    assert "when it has cost about US$2.5 " in _said("Auto", ctx)
+    monkeypatch.setattr(autonomy_service, "turn_cap_usd", lambda: None)
+    assert "US$" not in _said("Auto", ctx)
+
+
+# ── 真的放進請求；不會變、也不太長 ───────────────────────────────────
+
+
+async def test_the_limits_are_part_of_the_approval_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    stored = {"agent_id": "DebugAgent", "auth_level": "Auto", "active_mcp_servers": []}
+    monkeypatch.setattr(session_service, "get_session_by_id", AsyncMock(return_value=stored))
+    ctx = _layer_ctx(resumable_stream=True, session_id="s-limits", ui_authorized=True)
+    text = await _layer_system(["execute_command", "read"], ctx)
+    block = text.split("<approval_context>")[1].split("</approval_context>")[0]
+    assert "Approval mode for this turn: Auto." in block
+    assert "In every mode, shell commands" in block and "about US$5" in block
+
+
+def test_the_whole_text_stays_short() -> None:
+    """每一段對話都帶（有快取）：加字之前先想值不值得."""
+    everything = (*_TOOLS, "execute_command", LOCAL_TERMINAL_TOOL)
+    for mode, most in (("Manual", 215), ("Auto", 345), ("YOLO", 275)):
+        said = _said(mode, _HERE, *everything)
+        assert said.isascii()
+        assert estimate_tokens(said, "claude-opus-4-8") <= most, mode
+
+
+def test_the_module_says_who_reads_it() -> None:
+    assert "approval_context" in (turn_limits.__doc__ or "")

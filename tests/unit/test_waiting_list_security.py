@@ -385,7 +385,7 @@ async def test_files_on_your_computer_after_you_left(monkeypatch, local_files, a
     assert await _noted() == []  # 在場時照做、不記
     lapse(clock)
     result, _events = await run_tool(executor, "local_files", args, extra=ctx)
-    assert _reason(result) == "local_files_unavailable"
+    assert _reason(result) == "presence_lapsed"
     local_files.assert_awaited_once()
     assert await _noted() == [("local_files", shown, "presence_lapsed")]
 

@@ -19,6 +19,7 @@ from src.models.local_bridge import (
     helper_shows_pictures,
 )
 from src.services import tool_errors, waiting_list
+from src.services.approval_flow import presence_lapsed_error
 from src.services.authorization_gateway import has_another_owner
 from src.services.human_voice import human_refused
 from src.services.local_bridge import (
@@ -45,7 +46,7 @@ from src.utils.local_bridge_gate import (
     local_files_availability,
 )
 from src.utils.local_bridge_signing import sign_decision, text_fingerprint
-from src.utils.presence import PRESENCE_LAPSED, TURN_STREAM_ID
+from src.utils.presence import PRESENCE_LAPSED, TURN_STREAM_ID, turn_lapsed
 from src.utils.time_utils import get_current_epoch
 from src.utils.tool_events import tool_stream_event
 
@@ -265,7 +266,9 @@ async def local_files(action: str = "list", **kwargs: Any) -> str:
             code=PRESENCE_LAPSED,
             args={"action": action, "path": kwargs.get("path")},
         )
-        return _NOT_OFFERED
+        # 人離開了要說是離開：不然靈魂以為小幫手壞了，一直試或叫使用者重裝
+        lapsed = turn_lapsed(ctx, get_current_epoch())
+        return presence_lapsed_error("local_files", ctx) if lapsed else _NOT_OFFERED
 
     values = {
         "path": kwargs.get("path"),
