@@ -154,7 +154,8 @@ async def _project_context(
         return elsewhere
     text = await get_project_context(project_id)
     space = await _project_space(project_id)
-    ctx[PROJECT_SPACE] = space if verdict is None or verdict.root else None  # 拿不到根就不在裡面跑
+    outside = verdict is not None and not verdict.root and not space.dedicated
+    ctx[PROJECT_SPACE] = None if outside else space  # 靈魂拿不到根的一般專案，指令不在裡面跑
     if not text:
         return text
     refused = await _cannot_use(project_id, text, space, verdict, ctx)
