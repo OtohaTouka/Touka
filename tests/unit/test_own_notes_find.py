@@ -1076,6 +1076,31 @@ async def test_what_another_owner_said_is_as_if_it_were_not_there(
     assert _items(await _find("婦產科", seen)) == [blur]
 
 
+async def test_another_owners_words_do_not_come_up_at_random_or_in_a_scan(
+    store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    his = [await _save(f"他的秘密第{number}件", SHARED_HIM) for number in range(4)]
+    hers = await _save("她要去看牙醫", HER)
+    history = MagicMock()
+    talk = [{"role": "user", "content": "以前聊過的秘密", "timestamp": 1767200000}]
+    draw = history.return_value.get_store.return_value.get_random_messages
+    draw.side_effect = lambda limit: talk[:limit]
+    monkeypatch.setattr(MemoryManager, "get_legacy_sync_service", history)
+    for _ in range(5):
+        drawn = await _memory("random", teller=HER)
+        assert "她要去看牙醫" in drawn and "秘密" not in drawn  # 舊對話分不出是誰說的
+    assert "以前聊過的秘密" in await _memory("random", teller=Teller("her"))
+
+    vector = MemoryManager._vector_store_singleton
+    vector.query_vectors.return_value = [
+        {"fact_id": one, "content": "他的秘密", "_score": 0.99} for one in (*his, hers)
+    ]
+    monkeypatch.setattr(manager_module, "MAX_DUPLICATE_SCAN_FACTS", 2)
+    scan = await _memory("manage_dups", operation="scan", teller=HER)
+    assert "No significant duplicates" in scan and "newest" not in scan  # 也不說有更多筆
+    assert "Match Group" in await _memory("manage_dups", operation="scan", teller=SHARED_HIM)
+
+
 async def test_put_away_is_not_drawn_at_random(store: fm.FactualStore) -> None:
     kept = await _save("停車位在 B2")
     await _forget(await _save("和小美交往"))

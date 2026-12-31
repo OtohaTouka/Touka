@@ -285,14 +285,14 @@ class MemoryManager:
         notices = (_NOT_ONLY_HIS * who.shared, _NOT_UPGRADED * (not upgraded))
         return "\n".join(filter(None, (said, put_away_hint(found), *notices)))
 
-    def find_duplicates(self, identity: AgentIdentity) -> list[dict[str, Any]]:
-        """掃描最近的事實，列出向量相似度達門檻的重複候選（每對只列一次）.
+    def find_duplicates(self, identity: AgentIdentity, teller: Teller) -> list[dict[str, Any]]:
+        """掃描最近的事實，列出向量相似度達門檻的重複候選（每對只列一次；只有他看得到的）.
 
         取不到向量庫或查詢失敗丟 ``SemanticSearchUnavailableError``：沒掃成不能說成沒有重複。
         """
-        factual_facts = self.get_factual_store().query_facts(identity=identity)
-        active = {fact["id"]: fact for fact in factual_facts}  # 候選回查事實庫用
-        facts = factual_facts[:MAX_DUPLICATE_SCAN_FACTS]
+        seen = list(filter(teller.may_see, self.get_factual_store().query_facts(identity)))
+        active = {fact["id"]: fact for fact in seen}  # 候選回查事實庫用
+        facts = seen[:MAX_DUPLICATE_SCAN_FACTS]
         if not facts:
             return []
         try:
@@ -333,7 +333,7 @@ class MemoryManager:
                 )
         return duplicates
 
-    def scan_range_note(self, identity: AgentIdentity) -> str:
-        """記憶太多、沒有全部找起時說一聲；全部都找過就是空字串."""
-        states = self.get_factual_store().count_embedding_states(identity)  # 只算還有效的
-        return SCAN_RANGE_NOTE if sum(states.values()) > MAX_DUPLICATE_SCAN_FACTS else ""
+    def scan_range_note(self, identity: AgentIdentity, teller: Teller) -> str:
+        """記憶太多、沒有全部找起時說一聲；全部都找過就是空字串（別人的不算進去）."""
+        seen = filter(teller.may_see, self.get_factual_store().query_facts(identity))
+        return SCAN_RANGE_NOTE if len(list(seen)) > MAX_DUPLICATE_SCAN_FACTS else ""

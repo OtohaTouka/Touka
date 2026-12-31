@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from memory_server import get_app_data_dir
 from memory_server.config_utils import get_resource_proxy
 from memory_server.factual import EmbeddingState, PartKind, find_unmigrated_jsonl_agents
+from memory_server.models.teller import Teller
 from memory_server.services.index_state import reindex_facts
 from memory_server.services.lifecycle import forget_note, update_note
 from memory_server.utils.memory_worker import run_memory_job
@@ -23,7 +24,6 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
     from memory_server.models.source_ref import SourceRef
-    from memory_server.models.teller import Teller
     from memory_server.services.manager import MemoryManager
 
 logger = logging.getLogger(__name__)
@@ -193,8 +193,9 @@ async def manage_duplicate_memories(
         )
 
     if action == "scan":
-        dups = await run_memory_job(manager.find_duplicates, identity)
-        note = await run_memory_job(manager.scan_range_note, identity)
+        who = teller or Teller()
+        dups = await run_memory_job(manager.find_duplicates, identity, who)
+        note = await run_memory_job(manager.scan_range_note, identity, who)
         if not dups:
             return f"Scan complete: No significant duplicates found.{note}"
 
