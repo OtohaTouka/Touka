@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from src.models.environment import EnvironmentChange
 
 MOST: Final = 5  # 最多列幾項、一項最多寫幾個名稱
+_OFTEN: Final = 9_999  # 改過幾次、還有幾項：存檔裡寫得比這個大的不算（一次最多往回看 1,000 筆）
 _LAST_MS: Final = 253_402_271_999_000  # 台北 9999 年最後一天
 _VERSION: Final = 1
 # 每一項先找「種類_以前_變成」，再找「種類_變成」，再找種類
@@ -87,7 +88,7 @@ class Item(BaseModel):
     after: Annotated[StrictInt, Field(ge=0, le=_LAST_MS)] | None = None  # 沒有：時間是準的
     names: Annotated[str, Field(min_length=1)] = ""  # 用換行分開
     more_names: StrictInt = Field(default=0, ge=1, le=999)  # 名稱沒有列出來的資料夾
-    times: StrictInt = Field(default=1, ge=2)
+    times: StrictInt = Field(default=1, ge=2, le=_OFTEN)
     first: _Time | None = None
 
     @model_validator(mode="after")
@@ -248,7 +249,7 @@ def _lines(params: Mapping[str, Any], *, named: bool, kinds: bool = False) -> li
         f"{KIND_NAMES[item.kind]}：" * kinds + _sentence(item, params["v"], named=named)
         for item in _read(params)
     ]
-    if said and (more := _whole(params.get("more"), 1)):
+    if said and (more := _whole(params.get("more"), 1)) and more <= _OFTEN:
         said.append(_WORDS[params["v"]]["more_1" if more == 1 else "more"].format(n=more))
     return said
 

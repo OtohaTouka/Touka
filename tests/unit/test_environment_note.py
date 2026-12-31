@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from src.models.environment import NONE, VALUES, ChangedBy, ChangeKind, EnvironmentChange
 from src.utils import environment_note
+from src.utils.environment_changes_db import MOST_READ
 from src.utils.environment_note import (
     environment_note as history_line,
 )
@@ -427,6 +428,7 @@ def _good() -> dict[str, Any]:
         {"names_1": "A\n"}, {"names_1": "x" * 41}, {"names_1": "\n".join("ABCDEF")},
         {"names_1": "\u200b"}, {"more_names_1": 0}, {"more_names_1": 1000}, {"times_1": 1},
         {"times_1": 2}, {"first_1": 5}, {"times_1": 2, "first_1": NOON + 1},
+        {"times_1": 10_000, "first_1": NOON},
         {"after_1": None}, {"names_1": ["A"]},
     ],
 )  # fmt: skip
@@ -457,9 +459,17 @@ def test_params_nobody_can_read_are_no_notice(bad: dict[str, Any]) -> None:
     assert kept_lines(node_with(params)) == []
 
 
-@pytest.mark.parametrize("more", [0, -1, "2", True, 1.5])
+@pytest.mark.parametrize("more", [0, -1, "2", True, 1.5, 10_000, 10**30])
 def test_a_strange_count_of_the_rest_is_ignored(more: Any) -> None:
     assert "more setting" not in history_line(node_with(_good() | {"more": more}), SOUL)
+
+
+def test_the_counts_reach_what_one_look_can_find() -> None:
+    """一次最多往回看這麼多筆，都讀得回來."""
+    most = _good() | {"more": MOST_READ, "times_1": MOST_READ, "first_1": NOON}
+    line = history_line(node_with(most), SOUL)
+    assert f"changed {MOST_READ} times" in line
+    assert f"and {MOST_READ} more settings changed" in line
 
 
 @pytest.mark.parametrize(

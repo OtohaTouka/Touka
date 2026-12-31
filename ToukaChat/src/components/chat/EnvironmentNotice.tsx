@@ -10,6 +10,7 @@ import { showWords } from '@/lib/visible_text';
 
 const VERSION = 1; // 句子表的版本
 const MOST = 5; // 一則最多列幾項
+const OFTEN = 9_999; // 改過幾次、還有幾項最多寫到這麼多
 const LAST_MS = 253_402_271_999_000; // 台北 9999 年最後一天
 const NAMES = /^[^\n]{1,40}(\n[^\n]{1,40}){0,4}$/u; // 一到五個名稱，用換行分開
 // 種類、值與來源和後端 ToukaProxy/src/models/environment.py 一樣（測試讀那個檔比對）；以前的值另外可以是 none
@@ -26,7 +27,7 @@ const VALUES: ReadonlyMap<unknown, RegExp> = new Map([
 ]);
 const SOURCES: readonly unknown[] = ['user', 'touka', 'helper', 'auto', 'soul', 'unknown'];
 
-const whole = (value: unknown, least: number, most = Number.MAX_SAFE_INTEGER): value is number =>
+const whole = (value: unknown, least: number, most: number): value is number =>
   Number.isInteger(value) && (value as number) >= least && (value as number) <= most;
 
 /** 第 n 項；有一格不對就整項不要。 */
@@ -39,7 +40,7 @@ function readChange(params: Record<string, unknown>, n: number) {
   if (after !== undefined && !whole(after, 0, LAST_MS)) return null;
   if (names !== undefined && !(typeof names === 'string' && NAMES.test(names))) return null;
   if (others !== undefined && !whole(others, 1, 999)) return null;
-  const often = whole(times, 2) && whole(first, 1, at) ? { times, first } : null;
+  const often = whole(times, 2, OFTEN) && whole(first, 1, at) ? { times, first } : null;
   if (!often && (times !== undefined || first !== undefined || before === value)) return null;
   return { kind, before, value, by, at, after, names: names?.split('\n') ?? [], others: others ?? 0, often };
 }
@@ -51,7 +52,7 @@ export function readEnvironmentNotice(notice?: TurnNotice): { changes: Change[];
   const params: Record<string, unknown> = notice?.params ?? {};
   if (params.v !== VERSION || !whole(params.count, 1, MOST)) return null;
   const changes = Array.from({ length: params.count }, (_, index) => readChange(params, index + 1)).filter(one => one !== null);
-  return changes.length > 0 ? { changes, more: whole(params.more, 1) ? params.more : 0 } : null;
+  return changes.length > 0 ? { changes, more: whole(params.more, 1, OFTEN) ? params.more : 0 } : null;
 }
 
 const clock = (at: number) =>
