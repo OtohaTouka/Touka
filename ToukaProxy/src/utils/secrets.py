@@ -388,6 +388,26 @@ def find_secrets(text: str) -> list[SecretHit]:
     return _with_lines(text, found)
 
 
+# 筆記不收的（ADR-0401）：比遮罩寬、不分大小寫；放在哪裡可以記。19、20 開頭的 16 位數是日期
+_NOT_FOR_NOTES = re.compile(
+    r"密[碼码](?:\s*[是為为:：=＝]{1,2}[\s「『\"'`“‘（(*]*[a-z][!-~]{3}"  # 接著「是」或冒號的
+    # 近處帶數字的；日期、時間、金額、網址、路徑不算
+    r"|[^，。；\n]{0,8}?(?<![在a-z0-9/\\])(?<!在 )(?!https?:|[a-z]:\\)"
+    r"(?=[!-~]*\d)(?=[!-~]*[a-z]|\d{4})[a-z0-9][!-~]{3})"
+    r"|(?<!\d)(?!19|20)(?:\d{4}[ -]?){3}\d{4}(?!\d)|(?<![a-z0-9])[a-z][1289]\d{8}(?!\d)"
+    r"|(?<![a-z0-9])(?:sk-[a-z0-9_-]{8}|AIza[a-z0-9_-]{10})",
+    re.IGNORECASE,
+)
+
+
+def looks_private(text: str) -> bool:
+    """像密碼、卡號、身分證字號或金鑰；掃不完也當成是."""
+    try:
+        return _NOT_FOR_NOTES.search(text) is not None or bool(find_secrets(text))
+    except SecretScanIncompleteError:
+        return True
+
+
 def has_private_key(text: str) -> bool:
     """這段字裡有沒有私鑰的開頭標記：有的話，後面的都當成私鑰."""
     found: dict[int, tuple[str, int]] = {}

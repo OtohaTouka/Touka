@@ -185,9 +185,9 @@ def test_calibrated_family_matches_the_probe() -> None:
 
 # --- 呼叫端：存記憶的查重、重複掃描、語意查詢 ---------------------------------------
 
-# (模型, 最像的那筆分數, 存記憶時擋不擋, 重複掃描列不列)
+# (模型, 最像的那筆分數, 存記憶時列不列, 重複掃描列不列)
 DUPLICATE_CASES = [
-    (E5, 0.925, False, False),  # 舊門檻 0.92 會擋；e5 校準後不擋
+    (E5, 0.925, False, False),  # 舊門檻 0.92 會列；e5 校準後不列
     (E5, 0.935, True, True),
     (MINILM, 0.925, True, True),  # 沒校準的模型照舊
     (MINILM, 0.915, False, False),
@@ -233,36 +233,34 @@ def vector(monkeypatch: pytest.MonkeyPatch) -> Any:
     return stub
 
 
-@pytest.mark.parametrize(("model", "score", "blocked", "_listed"), DUPLICATE_CASES)
+@pytest.mark.parametrize(("model", "score", "listed", "_scanned"), DUPLICATE_CASES)
 def test_saving_uses_the_threshold_of_the_configured_model(
     monkeypatch: pytest.MonkeyPatch,
     store: FactualStore,
     vector: Any,
     model: str,
     score: float,
-    blocked: bool,
-    _listed: bool,
+    listed: bool,
+    _scanned: bool,
 ) -> None:
     monkeypatch.setenv("EMBEDDING_MODEL", model)
     identity = _identity()
     old = store.save_fact(identity, "the user drinks green tea")["id"]
     vector.query_vectors.return_value = [{"fact_id": old, "_score": score}]
 
-    checked = lifecycle.check_new_memory(MemoryManager(), identity, "the user loves green tea")
+    checked = lifecycle.check_new_memory(MemoryManager(), identity, "coffee without sugar")
 
-    assert (checked.blocked is not None) is blocked
-    if blocked:
-        assert old in checked.blocked
+    assert [fact["id"] for fact in checked.similar] == [old] * listed
 
 
-@pytest.mark.parametrize(("model", "score", "_blocked", "listed"), DUPLICATE_CASES)
+@pytest.mark.parametrize(("model", "score", "_saved", "listed"), DUPLICATE_CASES)
 def test_duplicate_scan_uses_the_threshold_of_the_configured_model(
     monkeypatch: pytest.MonkeyPatch,
     store: FactualStore,
     vector: Any,
     model: str,
     score: float,
-    _blocked: bool,
+    _saved: bool,
     listed: bool,
 ) -> None:
     monkeypatch.setenv("EMBEDDING_MODEL", model)

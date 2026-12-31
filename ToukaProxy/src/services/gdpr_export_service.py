@@ -22,6 +22,7 @@ import re
 import tempfile
 import zipfile
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -108,9 +109,14 @@ def _sanitize_user(user: User) -> dict[str, Any]:
     }
 
 
-async def _fetch_agent_facts(identity: AgentIdentity) -> dict[str, Any] | None:
-    """經記憶閘道唯讀匯出該 agent 全部事實；記憶系統不可用時回 None（優雅降級）。"""
-    raw = await memory_tools(action="export_facts", identity=identity)
+async def _fetch_agent_facts(
+    identity: AgentIdentity, person: str | None = None
+) -> dict[str, Any] | None:
+    """經記憶閘道唯讀匯出該 agent 的事實；記憶系統不可用時回 None（優雅降級）。
+
+    ``person``（帳號編號）：記著是別位主人說的不帶（ADR-0401）。
+    """
+    raw = await memory_tools(action="export_facts", identity=identity, person=person)
     # 閘道錯誤是結構化 JSON（error_class 開頭），也能被 json.loads 解開，必須先擋下
     if not isinstance(raw, str) or raw.startswith("Error") or is_tool_error(raw):
         logger.warning("GDPR export: facts unavailable for %s", identity.agent_id)
@@ -539,7 +545,7 @@ async def create_encrypted_export(
     finally 仍能刪除、明文永不殘留磁碟（複審：取消時孤兒檔）。收集（含全表掃描）與加密同在
     信號量內，併發受限（複審：重活落在 semaphore 外）。
     """
-    fn = facts_fn or _fetch_agent_facts
+    fn = facts_fn or partial(_fetch_agent_facts, person=user.id)
     fd, name = tempfile.mkstemp(prefix="touka_gdpr_", suffix=".zip")
     os.close(fd)  # 先關 fd；ZipFile 以路徑自行開啟，Windows 上失敗時才能 unlink。
     plain = Path(name)
