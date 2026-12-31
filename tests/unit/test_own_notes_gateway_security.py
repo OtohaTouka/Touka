@@ -1,7 +1,7 @@
-"""靈魂存自己的筆記時，記憶閘道先問的事（ADR-0401）.
+"""靈魂用自己的筆記時，記憶閘道先問的事（ADR-0401）.
 
-這一句是哪位主人說的、是不是真的是他說的、該不該記；沒存成一定算失敗。對話資料庫是真的（沙盒），
-記憶那邊大多換成假的，只看閘道傳了什麼、有沒有叫到。例子照維護者平常會說的話。
+替哪一位主人、看得到哪幾段；存的時候再看是不是真的是他說的、該不該記；沒做成一定算失敗。對話
+資料庫是真的（沙盒），記憶那邊大多換成假的，只看閘道傳了什麼、有沒有叫到。例子照維護者平常會說的話。
 """
 
 from __future__ import annotations
@@ -16,11 +16,13 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec
 import pytest
 from memory_server import factual as fm
 from memory_server import tools as memory_side
+from memory_server.models.source_ref import SourceKind
 from memory_server.models.teller import Teller
 from memory_server.services.manager import MemoryManager
 from memory_server.vector import VectorStore
+from src.core.exceptions import ErrorCode, ToukaException
 from src.models.context import PipelineContext
-from src.services import gdpr_export_service, human_voice
+from src.services import gdpr_export_service, human_voice, memory_teller, recall_talks
 from src.services.auth_service import AuthService
 from src.services.guard_service import guard_service
 from src.services.interjection_queue import InMemoryInterjectionQueue
@@ -28,7 +30,7 @@ from src.services.memory_source_resolver import MemorySourceResolver
 from src.services.running_commands import RUNS_FOR_KEY
 from src.services.tool_executor import ToolExecutor
 from src.tools.builtin import memory as gateway
-from src.utils.async_db import session_service
+from src.utils.async_db import get_async_db, session_service
 from src.utils.his_words import HIS_MESSAGES, his_words, said_by_him
 from src.utils.presence import TURN_STREAM_ID
 from src.utils.secrets import looks_private
@@ -36,7 +38,8 @@ from src.utils.tool_outcome import result_counts_as_success
 from src.utils.tool_usage import ToolUsage
 from src.utils.user_intent import TOUCH_ORIGIN
 
-from tests.support.session_scope import HUMAN, A
+from tests.support.recall import sent, source
+from tests.support.session_scope import ADMIN, HUMAN, A
 from tests.support.session_scope import scope_db as scope_db
 
 if TYPE_CHECKING:
@@ -100,6 +103,34 @@ async def _save(content: str, said: str | None, *, sid: str = "chat", **more: An
     )
 
 
+async def _ask(call: dict[str, Any], *, sid: str = "chat", **ctx: Any) -> str:
+    """不存新的字的那幾種：找、忘、放回、隨機、掃描；``ctx`` 蓋過「他在場」."""
+    now = PipelineContext(human_principal_id=HIM)
+    now.update(ctx)
+    return await gateway.memory_tools(
+        **call, identity=A, session_id=sid, request_id="r1", _ctx=now
+    )
+
+
+ASKS = [
+    {"action": "query", "query": "離職"},
+    {"action": "random"},
+    {"action": "forget", "fact_id_to_archive": "fact_old"},
+    {"action": "update", "fact_id": "fact_old", "kind": "bring_back"},
+    {"action": "manage_dups", "operation": "scan"},
+    {"action": "manage_dups", "operation": "resolve", "target_id": "fact_old"},
+]
+CHANGES = [
+    {"action": "update", "fact_id": "fact_old", "kind": "changed"},
+    {"action": "update", "fact_id": "fact_old", "kind": "added"},
+    {"action": "manage_dups", "operation": "supersede", "target_id": "fact_old"},
+]
+
+
+def _name(call: dict[str, Any]) -> str:
+    return "-".join(str(call[key]) for key in ("action", "kind", "operation") if key in call)
+
+
 def _refused(reply: str) -> tuple[str, str | None]:
     body = json.loads(reply)
     return body["error_class"], body.get("reason")
@@ -125,7 +156,8 @@ async def test_what_a_web_page_says_is_not_what_he_said(scope_db: Any, notes: As
 
     sent = _sent(notes)
     assert sent["origin"] == "unsure"
-    assert "分不清是誰說的" in sent["teller"].note and "supersede" in sent["teller"].note
+    assert "分不清是誰說的" in sent["teller"].note
+    assert "update 的 changed" in sent["teller"].note  # 教的是列出來的動作
     assert sent["source_context"].message_id == said
 
 
@@ -166,15 +198,28 @@ async def test_the_other_kinds_are_kept_as_the_soul_wrote_them(
     assert _sent(notes)["teller"].note == ""
 
 
-async def test_a_replacement_is_checked_the_same_way(scope_db: Any, notes: AsyncMock) -> None:
+@pytest.mark.parametrize("change", CHANGES, ids=_name)
+async def test_a_change_is_checked_the_same_way(
+    scope_db: Any, notes: AsyncMock, change: dict[str, Any]
+) -> None:
     said = await _talk(("他", "那個專案可能要延期了"))
     for content, kept in (("新專案可能延期", "he_said"), (WEB, "unsure")):
         notes.reset_mock()
-        await _save(
-            content, said, action="manage_dups", operation="supersede", target_id="fact_old",
-            origin="he_said",
-        )
+        await _save(content, said, **change, origin="he_said")
         assert _sent(notes)["origin"] == kept
+        assert _sent(notes)["source_context"].message_id == said
+
+
+async def test_putting_a_note_back_is_not_a_new_thing_he_said(
+    scope_db: Any, notes: AsyncMock
+) -> None:
+    """放回沒有新的字：不核對，也不多一個來源；明寫 content=None 也一樣."""
+    said = await _talk(("他", "把那件事放回來"))
+    for call in (ASKS[3], {**ASKS[3], "content": None}):
+        notes.reset_mock()
+        await _ask(call, source_message_id=said)
+        assert _sent(notes)["teller"] == Teller(HIM)
+        assert not {"origin", "source_context"} & _sent(notes).keys()
 
 
 @pytest.mark.parametrize(
@@ -360,10 +405,13 @@ async def test_what_looks_like_a_secret_is_not_saved(
     assert text not in reply and text not in caplog.text
 
 
-async def test_a_replacement_cannot_carry_a_secret_either(notes: AsyncMock) -> None:
-    reply = await _save(
-        SECRETS[0], None, action="manage_dups", operation="supersede", target_id="fact_old"
-    )
+@pytest.mark.parametrize("change", CHANGES, ids=_name)
+@pytest.mark.parametrize("place", ["content", "tags", "emotions"])
+async def test_a_change_cannot_carry_a_secret_either(
+    notes: AsyncMock, change: dict[str, Any], place: str
+) -> None:
+    fields = {place: [SECRETS[0]]} if place != "content" else {}
+    reply = await _save("家裡的事" if fields else SECRETS[0], None, **change, **fields)
     assert _refused(reply) == ("validation_error", "looks_like_secret")
     notes.assert_not_awaited()
 
@@ -388,12 +436,11 @@ def test_a_scan_that_cannot_finish_counts_as_private(monkeypatch: pytest.MonkeyP
     "call",
     [
         {"action": "save", "content": "想離職"},
-        {"action": "query", "query": "離職"},
-        {"action": "forget", "fact_id_to_archive": "fact_old"},
-        {"action": "manage_dups", "operation": "supersede", "target_id": "f", "content": "x"},
-        {"action": "random"},
+        *ASKS,
+        *({**change, "content": "x"} for change in CHANGES),
         {"action": "conversations", "query": "離職"},
     ],
+    ids=_name,
 )
 async def test_nothing_in_incognito_reaches_the_memory(
     notes: AsyncMock, call: dict[str, Any]
@@ -518,6 +565,166 @@ async def test_her_own_conversation_is_hers(scope_db: Any, notes: AsyncMock) -> 
     assert _sent(notes)["origin"] == "he_said"
 
 
+@pytest.mark.parametrize("call", ASKS, ids=_name)
+async def test_looking_is_for_whoever_is_here(
+    scope_db: Any, notes: AsyncMock, call: dict[str, Any]
+) -> None:
+    _own(scope_db, her=True)
+    await _talk(("他", "早安"), owner=HER)
+    await _ask(call, human_principal_id=HER)
+    assert _sent(notes)["teller"] == Teller(HER, shared=True)
+
+
+@pytest.mark.parametrize("call", [*ASKS, *CHANGES], ids=_name)
+async def test_waking_up_without_knowing_for_whom_closes_the_notes(
+    scope_db: Any, notes: AsyncMock, call: dict[str, Any]
+) -> None:
+    """說「沒有筆記」是說謊，照給會講出別人的：回錯誤，不是「沒有對到」."""
+    _own(scope_db, her=True)
+    said = await _talk(("他", "【目前系統時間：早上】看看花園"), owner=None)
+    alone = {"human_principal_id": None, "heartbeat_run": True, "source_message_id": said}
+    words = {"content": "番茄該澆水了"} if call in CHANGES else {}
+    reply = await _ask({**call, **words}, **alone)
+    assert _refused(reply) == UNKNOWN
+    assert "unclear which of your owners" in json.loads(reply)["message"]
+    notes.assert_not_awaited()
+
+
+@pytest.mark.parametrize("call", ASKS, ids=_name)
+async def test_the_notes_are_closed_in_someone_elses_conversation(
+    scope_db: Any, notes: AsyncMock, call: dict[str, Any]
+) -> None:
+    """管理員走進他的對話；另一位排的醒來跑在他的家：這兩種連找都不行，並說得出原因."""
+    _own(scope_db, her=True)
+    await _talk(("他", "我想離職"))
+    alone = {"human_principal_id": None, "heartbeat_run": True, RUNS_FOR_KEY: HER}
+    # 沒有觸發的那一則時不讀對話，看管線記下的主人（真的兩條路都會寫這一格或那一則）
+    for ctx in ({"human_principal_id": ADMIN.agent_id}, alone):
+        for where in ({"source_message_id": "n0"}, {"session_owner": HIM}):
+            reply = await _ask(call, **ctx, **where)
+            assert _refused(reply) == ("permission_denied", "someone_elses_conversation")
+            assert "belongs to someone other than" in json.loads(reply)["message"]
+    notes.assert_not_awaited()
+
+
+async def test_an_admin_in_his_own_conversation_is_not_an_owner(
+    scope_db: Any, notes: AsyncMock
+) -> None:
+    await _talk(("他", "早安"), owner=ADMIN.agent_id)
+    await _ask(ASKS[0], human_principal_id=ADMIN.agent_id)
+    assert _sent(notes)["teller"] == Teller(ADMIN.agent_id, shared=True)
+
+
+# --- 更新以前記的：沒寫是誰說的 ------------------------------------------------------
+
+
+async def _sent_by(author: str, sid: str, key: str, text: str) -> None:
+    """網頁送出那一則時留下的紀錄."""
+    async with get_async_db() as db:
+        await db.execute(*sent(sid, key, author, text))
+        await db.commit()
+
+
+def _noted_before(
+    store: fm.FactualStore, content: str, *sources: Any, by: str | None = None
+) -> str:
+    """更新以前記的一筆；``by`` 有給就是更新以後的，寫著是誰說的."""
+    record = store._new_record(content, None, None, None, None, None, None, by)
+    record["sources"] = [one.model_dump(mode="json") for one in sources] or None
+    store._insert_record(A, record)
+    return record["id"]
+
+
+def _rewritten(store: fm.FactualStore, old: str, new: str) -> None:
+    """以前的一步取代留下的樣子：沒有 ``thread_id``."""
+    with store._connection(store.db_path) as conn:
+        conn.execute(
+            "UPDATE facts SET archived = 1, status = 'superseded', superseded_by = ? WHERE id = ?",
+            (new, old),
+        )
+        conn.commit()
+
+
+async def _two_talks() -> None:
+    """他和她各有一段對話，各說了一句."""
+    await _talk(("他", "我想離職"), sid="his")
+    await _sent_by(HIM, "his", "n0", "我想離職")
+    await _talk(("他", "我下個月結婚"), sid="hers", owner=HER)
+    await _sent_by(HER, "hers", "n0", "我下個月結婚")
+
+
+async def _seen_by(notes: AsyncMock, person: str) -> frozenset[str]:
+    notes.reset_mock()
+    await _ask(ASKS[0], sid="now", human_principal_id=person)
+    return _sent(notes)["teller"].unlabelled
+
+
+async def test_an_old_note_is_only_for_the_one_who_told_it(
+    scope_db: Any, notes: AsyncMock, real_memory: fm.FactualStore
+) -> None:
+    """共用的靈魂：以前記的照自動想起同一條規則，看叫它記的那一則是誰送的."""
+    _own(scope_db, her=True)
+    await _two_talks()
+    his, hers = source("his", "n0", "我想離職"), source("hers", "n0", "我下個月結婚")
+    quitting = _noted_before(real_memory, "想離職", his)
+    wedding = _noted_before(real_memory, "下個月結婚", hers)
+    _noted_before(real_memory, "沒有來源的")
+    _noted_before(real_memory, "對話刪掉了", source("gone", "n0", "早安"))
+    woke = source("his", "n1", "早安").model_copy(update={"kind": SourceKind.HEARTBEAT})
+    _noted_before(real_memory, "自己醒來記的", woke)
+    _noted_before(real_memory, "更新以後記的，寫著是誰", his, by=HIM)
+
+    assert await _seen_by(notes, HIM) == {quitting}
+    assert await _seen_by(notes, HER) == {wedding}
+    assert await _seen_by(notes, ADMIN.agent_id) == frozenset()
+
+
+async def test_what_she_said_stays_hers_after_being_rewritten_with_him(
+    scope_db: Any, notes: AsyncMock, real_memory: fm.FactualStore
+) -> None:
+    """一條的每一段都要過：她說的事在他的對話改寫一次，新的那段來源就變成他的."""
+    _own(scope_db, her=True)
+    await _two_talks()
+    his, hers = source("his", "n0", "我想離職"), source("hers", "n0", "我下個月結婚")
+    wedding = _noted_before(real_memory, "她下個月結婚", hers)
+    _rewritten(real_memory, wedding, _noted_before(real_memory, "她延到三月結婚", his))
+    mine = [_noted_before(real_memory, text, his) for text in ("想離職", "已經離職了")]
+    _rewritten(real_memory, *mine)
+
+    assert await _seen_by(notes, HIM) == set(mine)
+    assert await _seen_by(notes, HER) == frozenset()
+
+
+@pytest.mark.parametrize("call", [*ASKS, *CHANGES], ids=_name)
+async def test_a_soul_with_one_owner_never_looks_that_up(
+    scope_db: Any, notes: AsyncMock, monkeypatch: pytest.MonkeyPatch, call: dict[str, Any]
+) -> None:
+    """只有一位主人的不多花時間；共用的每次都看（存、改的時候也要，才認得出自己的舊筆記）."""
+    looked = AsyncMock(return_value=set())
+    monkeypatch.setattr(memory_teller, "may_bring_up", looked)
+    words = {"content": "想離職"} if call in CHANGES else {}
+    await _ask({**call, **words})
+    looked.assert_not_awaited()
+    _own(scope_db, her=True)
+    await _ask({**call, **words})
+    looked.assert_awaited_once()
+
+
+async def test_a_backup_being_restored_closes_a_shared_souls_notes(
+    scope_db: Any, notes: AsyncMock, real_memory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """還原中讀到的對話不能當真：說做不成，不當成沒有."""
+    def restoring() -> None:
+        raise ToukaException(ErrorCode.SYSTEM_RESTORE_IN_PROGRESS)
+
+    _own(scope_db, her=True)
+    monkeypatch.setattr(recall_talks, "refuse_during_restore", restoring)
+    for reply in (await _ask(ASKS[0]), await _save("想離職", None)):
+        assert _refused(reply)[0] == "internal_error"
+        assert not result_counts_as_success("memory_tools", reply)
+    notes.assert_not_awaited()
+
+
 async def test_unreadable_accounts_mean_not_saved(
     notes: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -528,6 +735,7 @@ async def test_unreadable_accounts_mean_not_saved(
 
     monkeypatch.setattr(AuthService, "get_all_users", broken)
     assert _refused(await _save("想離職", None))[0] == "internal_error"
+    assert _refused(await _ask(ASKS[0]))[0] == "internal_error"
     notes.assert_not_awaited()
 
 
@@ -566,6 +774,7 @@ async def _call(monkeypatch: pytest.MonkeyPatch, args: dict[str, Any]) -> str:
     "forged",
     [
         {"teller": {"person": HER}},
+        {"unlabelled": ["fact_old"]},
         {"person": HER},
         {"told_by": HER},
         {"source_context": {"session_id": "s"}},
@@ -577,8 +786,11 @@ async def _call(monkeypatch: pytest.MonkeyPatch, args: dict[str, Any]) -> str:
     "call",
     [
         {"action": "save", "content": "x"},
-        {"action": "manage_dups", "operation": "supersede", "target_id": "f", "content": "x"},
+        *({**change, "content": "x"} for change in CHANGES),
+        ASKS[0],
+        ASKS[2],
     ],
+    ids=_name,
 )
 async def test_the_model_cannot_say_who_told_it(
     notes: AsyncMock,
@@ -596,9 +808,17 @@ async def test_the_gateway_drops_a_forged_teller(scope_db: Any, notes: AsyncMock
     await _save("想離職", said, teller=Teller(HER))
     assert _sent(notes)["teller"] == Teller(HIM)
 
-    notes.reset_mock()
-    await gateway.memory_tools(action="query", identity=A, query="離職", teller=Teller(HER))
-    assert "teller" not in _sent(notes)
+    for call in ASKS:
+        notes.reset_mock()
+        await _ask({**call, "teller": Teller(HER, unlabelled=frozenset({"fact_old"}))})
+        assert _sent(notes)["teller"] == Teller(HIM)
+
+
+@pytest.mark.parametrize("action", ["diagnostics", "reindex"])
+async def test_what_does_not_ask_who_it_is_drops_it_too(notes: AsyncMock, action: str) -> None:
+    """不問替誰的動作沒有系統自己的可以蓋過去：帶進來的一樣拿掉."""
+    await _ask({"action": action, "teller": Teller(HER), "source_context": {"session_id": "s"}})
+    assert set(_sent(notes)) == {"action", "identity"}
 
 
 # --- 沒存成一定說 ------------------------------------------------------------------
@@ -625,8 +845,28 @@ async def test_not_saved_never_counts_as_saved(scope_db: Any, notes: AsyncMock, 
     used.add("memory_tools.save")
     used.executed.add("memory_tools.save")
     assert guard_service.check_memory_hallucination(PROMISE, used)
-    if why == "missing":
-        assert "save this as a new memory" in json.loads(reply)["suggestion"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "says", "next_step"),
+    [
+        ("not_found", "no note with that ID", "copy the ID"),
+        ("replaced", "already changed", "the ID of its current part"),
+        ("put_away", "put away", "kind=bring_back"),
+    ],
+)
+@pytest.mark.parametrize("call", [ASKS[2], *CHANGES], ids=_name)
+async def test_it_is_told_why_a_part_could_not_be_touched(
+    scope_db: Any, notes: AsyncMock, call: dict[str, Any], reason: str, says: str, next_step: str
+) -> None:
+    """說得出為什麼、下一步怎麼做，不把編號念回去；算失敗."""
+    notes.side_effect = fm.SupersedeTargetError(reason)
+    reply = await _ask({**call, **({"content": "x"} if call in CHANGES else {})})
+    body = json.loads(reply)
+    assert (body["error_class"], body["reason"]) == ("resource_not_found", reason)
+    assert says in body["message"] and next_step in body["suggestion"]
+    assert "fact_old" not in reply
+    assert not result_counts_as_success("memory_tools", reply)
 
 
 @pytest.fixture
@@ -676,12 +916,38 @@ async def test_one_owner_never_hears_what_the_other_said(scope_db: Any, real_mem
         reply = await _save(content, **hers)
         assert reply.startswith("Memory successfully saved")
         assert kept["id"] not in reply and "記過" not in reply
-    change = {"action": "manage_dups", "operation": "supersede", "target_id": kept["id"]}
-    assert _refused(await _save("蝦子不過敏了", **hers, **change))[0] == "resource_not_found"
 
     facts = real_memory.query_facts(A, include_archived=True)
     assert [fact for fact in facts if fact["told_by"] == HIM] == [kept]
     assert len(facts) == 3
+
+
+async def test_the_other_owners_notes_look_like_nothing_at_all(
+    scope_db: Any, real_memory: fm.FactualStore
+) -> None:
+    """接真的記憶：乙找、改、補充、忘、放回甲說的，和從來沒有這一筆時一字不差；件數也看不出來."""
+    _own(scope_db, her=True)
+    await _two_talks()
+    hers = {"sid": "hers", "human_principal_id": HER}
+    find = {"action": "query", "query": "蝦子 過敏 離職"}
+    empty = [await _ask(call, **hers) for call in (find, {**find, "query": ""})]
+
+    his = await _save(ALLERGY, await _talk(("他", "我對蝦子過敏")), origin="he_said")
+    old = _noted_before(real_memory, "想離職", source("his", "n0", "我想離職"))
+    before = real_memory.query_facts(A, include_archived=True)
+    assert [await _ask(call, **hers) for call in (find, {**find, "query": ""})] == empty
+    assert "別位主人說的" in empty[0]
+    for call in [*ASKS[2:4], *CHANGES, ASKS[5]]:
+        key = next(name for name in call if name in ("fact_id", "fact_id_to_archive", "target_id"))
+        words = {"content": "蝦子不過敏了"} if call in CHANGES else {}
+        gone = await _ask({**call, **words, key: "fact_nowhere"}, **hers)
+        assert _refused(gone) == ("resource_not_found", "not_found")
+        for one in before:
+            assert await _ask({**call, **words, key: one["id"]}, **hers) == gone
+    assert real_memory.query_facts(A, include_archived=True) == before
+
+    found = await _ask(find, sid="his", human_principal_id=HIM)
+    assert all(words in found for words in (ALLERGY, "想離職", old)) and old not in his
 
 
 # --- 匯出 ------------------------------------------------------------------------
