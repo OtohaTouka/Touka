@@ -119,7 +119,7 @@
 
 本機 Windows、Python 3.12 venv、fnm Node 24.21.0；各單位在自己的工作資料夾，U6 在最後的樹上跑完整檢查。本任務沒有打任何付費 API，也沒有啟動 Touka。
 
-- 固定例外 E1：每次 pytest 都有 `tests/unit/test_local_compose_bindings.py` 的 6 個 failed（測試把 `DOCKER_CONFIG` 指到空目錄，本機 Docker Desktop 找不到 compose 外掛），要在同一個 commit 的 GitHub CI 通過才算。
+- 固定例外 E1：每次 pytest 都有 `tests/unit/test_local_compose_bindings.py` 的 6 個 failed（測試把 `DOCKER_CONFIG` 指到空目錄，本機 Docker Desktop 找不到 compose 外掛），要在同一個 commit 的 GitHub CI 通過才算。2027-01-01 起不再是例外：測試在空的設定裡寫上 Docker 自己的外掛資料夾，本機也會過。
 - U0（K1）：4 個突變都讓 `guard:prune` 變紅（沒被引用的檔、沒用到的 export、只被產生檔引用的 export 兩種：產生檔沒被引用，以及產生檔本身在相依圖裡；後者在只放 `ignore` 時是綠的，所以改用 `project` 排除）；guard_all 43／43；pytest 兩種順序 8631 passed／8 skipped／6 failed（E1）；Vitest 263 檔 1610。
 - U1（A1、A4、L1、SoulStudio）：突變 19 個都紅；guard_all 43／43；pytest 兩種順序 8676 passed／17 skipped／6 failed（17 個 skip 裡 9 個是 bash 不在 PATH，之後的單位補上）；Vitest 1616。
 - U2（B1、B3、B4、C2、C5、C6）：突變 16 個都紅；B1 時沙盒重生的 `openapi.json` 與 `api.ts` 對 a5d4835a 零差異，C6 後只差兩個 `AnthropicThinking` 元件合併與 `$ref` 改名；guard_all 43／43；pytest 兩種順序 8712 passed／8 skipped／6 failed（E1）；Vitest 1617。
