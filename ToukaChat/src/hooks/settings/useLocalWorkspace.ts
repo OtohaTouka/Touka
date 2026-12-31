@@ -92,7 +92,7 @@ interface Sent {
 /** 這一頁送的現在怎樣；還看得到它的時候，`last` 就是那一頁說的。 */
 function whereItIs({ last }: Sent, gone: boolean): LocalWorkspaceProgress {
     // Touka 重開、換了配對或又收了別件，就忘了它；小幫手的視窗可能還開著：不能說沒有做
-    return gone && isUnderWay(last) ? { ...last, state: 'unsure', code: null } : last;
+    return gone && isUnderWay(last) ? { ...last, state: 'unsure', code: null, lease: last.lease && 'unsure' } : last;
 }
 
 /**

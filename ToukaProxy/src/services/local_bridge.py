@@ -71,6 +71,7 @@ if TYPE_CHECKING:
         LocalRevokeRequest,
         LocalRunReport,
         LocalWorkspaceSeen,
+        WorkspaceLease,
     )
     from src.services.local_folder_access import Seen
 
@@ -553,6 +554,13 @@ class LocalBridge:
             return True
         return None if report.told < known.revision else False
 
+    def workspace_lease(self, job_id: str | None) -> WorkspaceLease | None:
+        """做完的這一件，小幫手說順便開的租約怎樣了；還不能算數的、沒說的是 ``None``。"""
+        if self.workspace_seen(job_id) is not False or self._network is None:
+            return None
+        told = self._network.workspace
+        return None if told is None else told.lease
+
     def is_waiting(self, job_id: str) -> bool:
         """這一件還排著，小幫手還沒拿走。"""
         job = self._jobs.get(job_id)
@@ -728,7 +736,8 @@ class LocalBridge:
             if job.id not in self._jobs:
                 continue
             if job.action == ACTION_REQUEST_WORKSPACE and not helper_takes_workspace(
-                self._helper_version, create=bool(job.args.get("create"))
+                self._helper_version,
+                new_fields=bool(job.args.get("create") or job.args.get("start_lease")),
             ):  # 看正在輪詢的這一個：排進來之後可能換回舊的，它收到看不懂的工作會斷線
                 self._fail(job, CODE_HELPER_TOO_OLD)
                 continue

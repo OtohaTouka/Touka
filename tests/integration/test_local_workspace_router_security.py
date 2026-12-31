@@ -191,6 +191,11 @@ def test_only_the_person_who_paired_can_send(client: TestClient) -> None:
         {"create": "yes"},
         {"create": True, "executable": False, "python": False},
         {"create": True, "adding": False},
+        # 順便開租約（ADR-0398）：只跟可以跑程式的一起，而且要說就是 true
+        {"start_lease": False},
+        {"start_lease": 1.5},
+        {"start_lease": "yes"},
+        {"start_lease": True, "executable": False, "python": False},
     ],
     ids=lambda wrong: repr(wrong)[:60],
 )
@@ -235,15 +240,27 @@ def test_the_whole_setting_is_stamped(client: TestClient, caplog: pytest.LogCapt
     assert "相片" not in caplog.text + str(told)
 
 
-@pytest.mark.parametrize("asked", [{}, {"create": None}, {"create": True}], ids=repr)
-def test_create_is_sent_only_when_asked(client: TestClient, asked: dict[str, Any]) -> None:
-    """沒有要建時，和 0.19.0 收到的一模一樣：它多看到一格就整件拒絕."""
+@pytest.mark.parametrize(
+    "asked",
+    [
+        {},
+        {"create": None, "start_lease": None},
+        {"create": True},
+        {"start_lease": True},
+        {"create": True, "start_lease": True},
+    ],
+    ids=repr,
+)
+def test_the_new_fields_are_sent_only_when_asked(
+    client: TestClient, asked: dict[str, Any]
+) -> None:
+    """沒有要建、沒有要開租約時，和 0.19.0 收到的一模一樣：它多看到一格就整件拒絕."""
     code = _pair_code(client)
     _response, job = _send(
         client, code.split(".", 1)[0], body={**SETTINGS, **asked}, version=MAKES
     )
     assert job is not None
-    wanted = asked if asked.get("create") else {}
+    wanted = {name: value for name, value in asked.items() if value}
     said = ["還沒選：同意之後，誰都還不能用"]
     assert job["args"] == {**{name: SETTINGS[name] for name in SENT}, "souls": said, **wanted}
     assert job["decision"]["signature"] == sign_workspace(
@@ -252,8 +269,11 @@ def test_create_is_sent_only_when_asked(client: TestClient, asked: dict[str, Any
     )  # fmt: skip
 
 
-def test_a_helper_that_cannot_make_folders_says_so(client: TestClient) -> None:
-    response, job = _send(client, _pair(client), body={**SETTINGS, "create": True}, version=NEW)
+@pytest.mark.parametrize("field", ["create", "start_lease"])
+def test_a_helper_that_does_not_know_the_new_fields_says_so(
+    client: TestClient, field: str
+) -> None:
+    response, job = _send(client, _pair(client), body={**SETTINGS, field: True}, version=NEW)
     assert job is None
     assert (response.json()["state"], response.json()["code"]) == ("not_done", "helper_too_old")
 

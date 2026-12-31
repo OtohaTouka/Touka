@@ -189,10 +189,10 @@ export class FakeHelper {
   }
 
   /**
-   * 開放名單。`seen` 是 0.19.0 起另外回報的：哪些能上網、最後一份有人按了同意的設定還在不在做；
-   * 和小幫手一樣先送它，兩份同一個次數。
+   * 開放名單。`seen` 是 0.19.0 起另外回報的：哪些能上網、最後一份有人按了同意的設定還在不在做
+   * （0.20.0 起，做完時還有順便開的租約怎樣了）；和小幫手一樣先送它，兩份同一個次數。
    */
-  async open(folders: { path: string; executable?: boolean }[], seen?: { online?: string[]; workspace?: { job: string; working: boolean } }): Promise<void> {
+  async open(folders: { path: string; executable?: boolean }[], seen?: { online?: string[]; workspace?: { job: string; working: boolean; lease?: string } }): Promise<void> {
     if (seen) {
       const networks = folders.filter((one) => one.executable).map(({ path }) => ({ path, network: !!seen.online?.includes(path) }));
       await this.told("network-report", { folders: networks, workspace: seen.workspace ?? null });

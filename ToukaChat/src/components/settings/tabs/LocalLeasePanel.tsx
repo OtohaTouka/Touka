@@ -4,11 +4,10 @@ import { Button } from "@/components/ui/button";
 import { useLocalLease } from "@/hooks/settings/useLocalLease";
 import { LocalHelperSetupSteps } from "./LocalHelperSetupSteps";
 import { durationText } from "./localHelperText";
+import { leaseReasons } from "./local_lease_words";
 
 const TAB = "settings.local_helper_tab.";
 const PREFIX = `${TAB}lease.`;
-// 意思一樣的幾種代碼共用一句：Touka 資料夾權限的、跑太多的
-const SAME_WORDS = /^(lease_folder|run_too)_.+$/;
 const ASKS_PAUSED = "asks_paused";
 
 interface LocalLeasePanelProps {
@@ -31,9 +30,6 @@ export function LocalLeasePanel({ programFolder }: LocalLeasePanelProps) {
     const held = seen?.state === "active" || seen?.state === "paused" ? (seen.lease_id ?? null) : null;
 
 
-    const words = (codes: readonly string[]) => [
-        ...new Set(codes.map((code) => t([`${PREFIX}why.${code.replace(SAME_WORDS, "$1")}`, `${PREFIX}why.other`]))),
-    ];
     const paused = seen?.paused ?? [];
     const blocked = (seen?.blocked ?? []).filter((code) => !paused.includes(code));
 
@@ -53,10 +49,10 @@ export function LocalLeasePanel({ programFolder }: LocalLeasePanelProps) {
             <p className="text-sm text-foreground">
                 {t(`${PREFIX}${seen === null ? lease.kind : over ? "none" : seen.state}`, {
                     left: durationText(t, seen?.remaining_seconds ?? 0, Math.ceil),
-                    reason: words(paused).join(t(`${PREFIX}separator`)),
+                    reason: leaseReasons(t, paused).join(t(`${PREFIX}separator`)),
                 })}
             </p>
-            {words(blocked.filter((code) => code !== ASKS_PAUSED)).map((reason) => (
+            {leaseReasons(t, blocked.filter((code) => code !== ASKS_PAUSED)).map((reason) => (
                 <p key={reason} className="text-sm text-status-warning">{t(`${PREFIX}blocked`, { reason })}</p>
             ))}
             {blocked.includes(ASKS_PAUSED) && <p className="text-sm text-status-warning">{t(`${PREFIX}${ASKS_PAUSED}`)}</p>}

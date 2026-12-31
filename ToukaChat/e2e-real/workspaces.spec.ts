@@ -177,6 +177,70 @@ test("請小幫手建一個新資料夾：舊版沒有這一項；同意後不�
   }
 });
 
+test("順便開租約：先勾好、同一個視窗同意；小幫手說開始了才說開始了，沒開始說得出來；已經有的不再問", async ({ page, request }, info) => {
+  await adminLogin();
+  const { token, key } = await pairAndConnect(page, request);
+  const helper = new FakeHelper(request, token, key);
+  helper.version = "0.20.0";
+  const dialog = page.getByRole("dialog");
+  const lease = dialog.getByRole("checkbox", { name: "順便開始租約（7 天）" });
+  try {
+    await helper.open([], {});
+    await askToMake(page, "還沒回報");
+    // 小幫手還沒說過租約怎樣：不能猜
+    await expect(lease).toBeDisabled();
+    await expect(dialog.getByText(/^現在看不出租約怎麼樣/)).toBeVisible();
+    await helper.report();
+    await expect(lease).toBeChecked({ timeout: 15_000 }); // 10 秒讀一次
+    await expect(lease).toBeEnabled();
+    await dialog.getByLabel("新資料夾的名稱").fill("一起開");
+    await shot(page, info, "lease-form");
+    const first = atTheWindow(helper, AGREED);
+    await submit(page);
+    const job = await first;
+    expect(job.args).toMatchObject({ path: place("一起開"), create: true, start_lease: true });
+    await helper.open([], { workspace: { job: job.id, working: true } });
+    await expect(page.getByText(/^要停的話，只能在電腦上按/)).toBeVisible();
+    await shot(page, info, "lease-checking");
+    helper.lease = "lease-1";
+    await helper.report();
+    await helper.open([folder("一起開")], { workspace: { job: job.id, working: false, lease: "started" } });
+    await expect(page.getByText("「一起開」開放好了。")).toBeVisible();
+    await expect(page.getByText("7 天的租約也開始了。")).toBeVisible();
+    await expect(page.getByText(/^租約開著，還剩/)).toBeVisible({ timeout: 15_000 });
+    await shot(page, info, "lease-started");
+
+    // 已經有租約：不問，也不帶
+    await askToMake(page, "第二個");
+    await expect(dialog.getByRole("checkbox", { name: "放一份 Python" })).toBeVisible();
+    await expect(lease).toHaveCount(0);
+    const second = atTheWindow(helper, AGREED);
+    await submit(page);
+    const without = await second;
+    expect(without.args).not.toHaveProperty("start_lease");
+    await helper.open([folder("一起開"), folder("第二個")], { workspace: { job: without.id, working: false } });
+    await expect(page.getByText("「第二個」開放好了。")).toBeVisible();
+
+    // 租約收回了，再一起開；這次小幫手說沒有開始
+    helper.lease = null;
+    await helper.report();
+    await expect(page.getByText(/^現在沒有租約/)).toBeVisible({ timeout: 15_000 });
+    await askToMake(page, "第三個");
+    await expect(lease).toBeChecked();
+    const third = atTheWindow(helper, AGREED);
+    await submit(page);
+    const last = await third;
+    expect(last.args).toMatchObject({ start_lease: true });
+    const all = [folder("一起開"), folder("第二個"), folder("第三個")];
+    await helper.open(all, { workspace: { job: last.id, working: false, lease: "not_started" } });
+    await expect(page.getByText("「第三個」開放好了。")).toBeVisible();
+    await expect(page.getByText(/^那時租約沒有一起開始，原因寫在小幫手的視窗/)).toBeVisible();
+    await shot(page, info, "lease-not-started");
+  } finally {
+    await helper.stop();
+  }
+});
+
 test("手機上按第一個資料夾的「關掉上網」「拿掉」：問題、等待和結果都看得到，不用自己找", async ({ page, request }, info) => {
   await adminLogin();
   const { token, key } = await pairAndConnect(page, request);

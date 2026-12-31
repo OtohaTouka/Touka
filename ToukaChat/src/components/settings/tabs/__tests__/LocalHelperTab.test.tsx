@@ -33,6 +33,7 @@ vi.mock('@/hooks/settings/useLocalHelperFolders', () => ({
 vi.mock('../LocalLeasePanel', () => ({
     LocalLeasePanel: ({ programFolder }: { programFolder: boolean }) => <p>{`租約 ${programFolder}`}</p>,
 }));
+vi.mock('@/hooks/settings/useLocalLease', () => ({ useLocalLease: () => ({ lease: { kind: 'loading' } }) }));
 const mounted = vi.fn();
 vi.mock('../LocalRunsPanel', () => ({
     LocalRunsPanel: () => {
