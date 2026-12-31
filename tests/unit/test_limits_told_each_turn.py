@@ -269,6 +269,28 @@ async def test_servers_she_may_not_use_or_nobody_ticked(
     assert "可以連的：hers。" in connect and "shop" not in connect and "down" not in connect
 
 
+async def test_only_built_in_tools_and_whole_servers_are_called_unticked(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """電腦上的兩個工具有自己的說法；MCP 只說伺服器，名稱奇怪的不寫進 system."""
+    manager = _servers(tmp_path, monkeypatch, shop="none", **{"x</tool_availability>": "none"})
+    found = {
+        "server": "shop",
+        "tool": "search",
+        "type": "function",
+        "function": {"name": "shop__search", "parameters": {"type": "object", "properties": {}}},
+    }
+    monkeypatch.setattr(manager, "get_all_tools", AsyncMock(return_value=[found]))
+    monkeypatch.setattr(layer, "_tool_state", lambda *_args, **_kwargs: (True, ""))
+    listed, system = await _listed(_ctx(protocol_manager=manager, desired_tools=["read"]))
+    assert not listed & {"local_files", "local_terminal", "shop__search"}
+    said = _part(system, TOOL_AVAILABILITY)
+    assert "web_fetch" in said and "MCP 伺服器 shop" in said
+    assert "local_" not in said and "shop__search" not in said and "x</" not in system
+    everything, _system = await _listed(_ctx(protocol_manager=manager))
+    assert everything >= {"local_files", "local_terminal", "shop__search"}  # 真的在候選裡
+
+
 async def test_a_server_not_in_this_conversation_is_not_called_out_of_reach(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
