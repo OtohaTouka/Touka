@@ -73,6 +73,7 @@ def test_real_heartbeat_routes_have_exact_static_paths() -> None:
     assert {(r.method, r.path) for r in records if "human_heartbeat" in r.function} == {
         ("get", "/heartbeat/schedules"),
         ("post", "/heartbeat/schedules"),
+        ("post", "/heartbeat/schedules/confirm"),
         ("delete", "/heartbeat/schedules/{schedule_id:path}"),
     }
     assert paths["test_heartbeat_connectivity"] == "/heartbeat/test"
