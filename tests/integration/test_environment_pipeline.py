@@ -120,9 +120,6 @@ async def test_asking_it_to_answer_again_tells_it_again(web: Web, pc: Computer) 
     assert told(await web.ask("talk", "真的嗎")) == []
 
 
-# --- 資料夾那一行的「從什麼時候起」 ---
-
-
 async def test_after_an_older_backup_it_still_hears_what_is_new(web: Web, pc: Computer) -> None:
     """還原了舊備份，號碼從頭發：記著的號碼比發出過的還大，從這段對話開始之後算起，不會一直不說."""
     await web.ask("talk", "早")
@@ -135,6 +132,9 @@ async def test_after_an_older_backup_it_still_hears_what_is_new(web: Web, pc: Co
     assert told(await web.ask("talk", "然後呢")) == []
     await internet(pc, on=True)
     assert told(await web.ask("talk", "現在呢")) == [ON_2]
+
+
+# --- 資料夾那一行的「從什麼時候起」 ---
 
 
 async def test_the_folder_line_says_since_when(web: Web, pc: Computer) -> None:
