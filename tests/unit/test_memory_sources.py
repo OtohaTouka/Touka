@@ -321,10 +321,10 @@ async def test_heartbeat_pulse_marks_its_trigger_message(
 
 
 @pytest.mark.parametrize(
-    "flags",
+    ("flags", "saved"),
     [
-        {"incognito": True},
-        {"subagent_run": True, "dispatch_run": True},
+        ({"incognito": True}, False),  # the gateway refuses it (ADR-0401)
+        ({"subagent_run": True, "dispatch_run": True}, True),
     ],
 )
 async def test_incognito_no_source_locator(
@@ -332,6 +332,7 @@ async def test_incognito_no_source_locator(
     store: fm.FactualStore,
     monkeypatch: pytest.MonkeyPatch,
     flags: dict[str, Any],
+    saved: bool,
 ) -> None:
     soul = _soul()
     session_id, node_id = await _seed_session(soul, "a private aside")
@@ -340,7 +341,8 @@ async def test_incognito_no_source_locator(
 
     reply = await _save(soul, session_id, _ctx(node_id, **flags), "something said in private")
 
-    assert _stored_sources(store, _fact_id(reply)) is None
+    assert [fact["sources"] for fact in store.query_facts(soul)] == [None] * saved
+    assert reply.startswith("Memory successfully saved") is saved
     reads.assert_not_awaited()  # zero residue: not even a lookup of where it came from
 
 
@@ -693,9 +695,9 @@ async def test_resolve_checks_session_ownership(
         stranger, _ctx(node_id), session_id=session_id, request_id="r1"
     )
 
-    assert mine is not None and theirs is None
-    assert await resolver.resolve(owner, mine) is SourceStatus.AVAILABLE
-    assert await resolver.resolve(stranger, mine) is SourceStatus.MISSING
+    assert mine.source is not None and theirs == resolver_mod.Captured()
+    assert await resolver.resolve(owner, mine.source) is SourceStatus.AVAILABLE
+    assert await resolver.resolve(stranger, mine.source) is SourceStatus.MISSING
 
 
 async def test_gdpr_export_carries_sources_as_plain_dicts(

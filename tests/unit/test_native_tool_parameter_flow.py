@@ -54,7 +54,7 @@ CASES = [
             "tags": ["tag"],
             "importance": "4",
             "emotions": ["期待"],
-            "origin": "he_said",
+            "origin": "my_thought",  # he_said is checked against his words (ADR-0401)
         },
     ),
     (
