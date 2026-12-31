@@ -54,6 +54,7 @@ ROOT_RULES: dict[str, str | None] = {
     ".env*": None,  # 環境變數檔
     "heartbeat-config.json": None,  # 設定檔，不是程式
     "heartbeat-config/": None,  # 設定目錄，不是程式
+    ".touka-restore/": None,  # 還原備份的解壓資料夾，不是程式
     "venv/": None,  # Python 虛擬環境
     ".venv/": None,  # Python 虛擬環境
     "env/": None,  # Python 虛擬環境

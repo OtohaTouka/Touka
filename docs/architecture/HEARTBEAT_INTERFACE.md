@@ -343,7 +343,7 @@ finally:
 - **子對話**：完全跳過，`is_home_mode=False` 時不呼叫 hook。
 - **失敗隔離**：hook 拋出例外時，`logger.exception` 記錄後略過，不影響 heartbeat 整體結果。
 
-**設定 SSOT**：`ToukaProxy/config/sliding_window.json`（由 `GET/POST /v1/system/sliding_window` 管理）。
+**設定 SSOT**：data 底下的 `config/sliding_window.json`（由 `GET/POST /v1/system/sliding_window` 管理）。
 
 ----
 *Updated to Sliding Window PostHeartbeat Hook v1.4.0 (2026-05-21)*

@@ -28,6 +28,7 @@ from src.services import system_backup
 from src.services.identity_router import get_verified_identity
 from src.services.models import model_manager
 from src.services.providers import registry as provider_registry
+from src.services.sliding_window_config import config_path
 from src.utils import config_utils
 from src.utils.secrets import MASK
 
@@ -40,6 +41,18 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setattr(config_utils, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(svc, "_RELOADERS", {})
     return tmp_path
+
+
+@pytest.fixture
+def sliding_window():
+    """這一區不在設定資料夾，在（沙盒的）data 底下；用完放回原樣."""
+    path = config_path()
+    before = path.read_bytes() if path.exists() else None
+    yield path
+    if before is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_bytes(before)
 
 
 def _seed(**files: dict) -> None:
@@ -224,15 +237,16 @@ def test_apply_dry_run_writes_nothing(cfg):
     assert config_utils.read_config_json("autonomy.json")["quota"]["daily_max"] == 50  # 未變
 
 
-def test_apply_subset_only_listed_sections(cfg):
-    _seed(autonomy={"quota": {"daily_max": 50}}, sliding_window={"enabled": True})
+def test_apply_subset_only_listed_sections(cfg, sliding_window):
+    _seed(autonomy={"quota": {"daily_max": 50}})
+    config_utils.save_config_json(sliding_window, {"enabled": True})
     snap = svc.build_snapshot()
     snap["sections"]["autonomy"]["data"]["quota"]["daily_max"] = 1
     snap["sections"]["sliding_window"]["data"]["enabled"] = False
     _reseal(snap)
     svc.apply_snapshot(snap, mode="merge", sections=["autonomy"])
     assert config_utils.read_config_json("autonomy.json")["quota"]["daily_max"] == 1
-    assert config_utils.read_config_json("sliding_window.json")["enabled"] is True  # 未動
+    assert config_utils.read_config_json(sliding_window)["enabled"] is True
 
 
 # ── 端點安全閘 ────────────────────────────────────────────────────────────────
@@ -357,7 +371,7 @@ def test_reloaders_table_binds_every_declared_reload_key():
     assert all(callable(fn) for fn in svc._RELOADERS.values())
 
 
-def test_apply_runs_hot_reloader_per_applied_section(cfg_live_reload, monkeypatch):
+def test_apply_runs_hot_reloader_per_applied_section(cfg_live_reload, sliding_window, monkeypatch):
     """套用四個熱載入區 → 各自的 reloader 恰被呼叫一次（admin 匯入後即時生效不需重啟）。
 
     變異 _run_reloaders 改 pass、或 SectionSpec reload_key 打錯字 → 對應鍵未被呼叫 → 紅。
@@ -369,8 +383,8 @@ def test_apply_runs_hot_reloader_per_applied_section(cfg_live_reload, monkeypatc
         autonomy={"quota": {"daily_max": 50}},
         permissions={"system_config": {}, "roles": {}},
         models={"models": [{"id": "m1", "enabled": True}]},
-        sliding_window={"enabled": True},
     )
+    config_utils.save_config_json(sliding_window, {"enabled": True})
     snap = svc.build_snapshot()
     svc.apply_snapshot(snap, mode="merge")
     assert sorted(calls) == ["autonomy", "models", "permissions", "sliding_window"]
