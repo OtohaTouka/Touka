@@ -45,6 +45,7 @@ from src.services.mcp_isolation_store import (
 from src.services.models import model_manager
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
+from src.services.sliding_window_config import config_path as sliding_window_path
 from src.services.sliding_window_service import sliding_window_service
 from src.utils import config_utils
 from src.utils.config_document import BadShapeError, mcp_servers, read_for_update
@@ -63,6 +64,7 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 2  # 2：網址、標頭、參數裡也有遮罩；舊版會把它們當真值存進去，要讓它拒收
 EXPORT_KIND = "settings_snapshot"
+_UNUSED_SECTION = "這個檔是 0.1.8 以前匯出的，滑動視窗那一區不是當時真正的設定；這一區沒有匯入"
 _SNAPSHOT_ARCNAME = "touka-settings.json"
 
 # 體積上限（鏡像 GDPR _MAX_* 風格）：設定極小，過大者拒絕＝可疑/損毀。
@@ -83,6 +85,9 @@ class SectionSpec:
     """``config/`` 下的來源檔名。"""
     strategy: str
     """合併策略：``dict``（深合併）／``list``（依 id upsert）／``replace``（整檔取代）。"""
+
+    place: Callable[[], Path] | None = None
+    """不在 ``config/`` 下的檔案在哪裡。以前的匯出檔帶的是 ``config/`` 下沒人用的那一份，不收。"""
 
     # --- list 策略 ---
     wrapper: str | None = None
@@ -361,7 +366,7 @@ SECTIONS: tuple[SectionSpec, ...] = (
     SectionSpec("permissions", "permissions.json", "dict",
                 export_fn=_export_permissions, reload_key="permissions"),
     SectionSpec("auth_policies", "auth_policies.json", "dict"),
-    SectionSpec("sliding_window", "sliding_window.json", "dict",
+    SectionSpec("sliding_window", "sliding_window.json", "dict", place=sliding_window_path,
                 import_clean_fn=_keep_recall_choice, reload_key="sliding_window"),
     SectionSpec("group_whitelist", "group_whitelist.json", "dict"),
     SectionSpec("instruction_templates", "instruction_templates.json", "dict"),
@@ -468,11 +473,11 @@ def build_snapshot(*, exported_by_user_id: str | None = None) -> dict[str, Any]:
     """收集 allowlist 設定 → 組裝 envelope（含 manifest＋sha256 完整性指紋）。"""
     sections: dict[str, Any] = {}
     for spec in SECTIONS:
-        raw = read_config_json(spec.filename)
+        raw = read_config_json(_path(spec))
         if not raw:
             continue
         data = spec.export_fn(raw) if spec.export_fn else raw
-        sections[spec.key] = {"data": data}
+        sections[spec.key] = {"data": data} | ({"in_use": True} if spec.place else {})
 
     now = get_current_epoch()
     manifest = {
@@ -590,6 +595,9 @@ def apply_snapshot(
         if subset is not None and key not in subset:
             continue
         spec = _BY_KEY[key]
+        if spec.place and not snapshot["sections"][key].get("in_use"):
+            warnings.append(_UNUSED_SECTION)
+            continue
         current = _current_section(spec, mode, warnings)
         if current is None:
             continue
@@ -611,7 +619,7 @@ def apply_snapshot(
         if not dry_run:
             if spec.before_write:
                 spec.before_write(current, merged)
-            save_config_json(spec.filename, merged)
+            save_config_json(_path(spec), merged)
             if spec.after_write:
                 spec.after_write(current, merged)
             if spec.after_save:
@@ -638,6 +646,11 @@ def apply_snapshot(
 # ── 內部輔助 ───────────────────────────────────────────────────────────────────
 
 
+def _path(spec: SectionSpec) -> Path:
+    """這一區的檔案."""
+    return spec.place() if spec.place else Path(config_utils.CONFIG_DIR) / spec.filename
+
+
 def _current_section(
     spec: SectionSpec, mode: str, warnings: list[str],
 ) -> dict[str, Any] | None:
@@ -646,7 +659,7 @@ def _current_section(
     合併要有讀得懂的底，讀不出來就不寫，不然本機的設定會被蓋掉。整份取代是壞檔救回來的路，所以
     內容壞了照樣寫（裡面讀得懂的條目照舊拿來補回金鑰）；暫時讀不到時檔案可能好好的，兩種都不寫。
     """
-    path = Path(config_utils.CONFIG_DIR) / spec.filename
+    path = _path(spec)
     try:
         return read_for_update(path, _wrapper_check(spec) if mode == "merge" else None)
     except ToukaException as exc:

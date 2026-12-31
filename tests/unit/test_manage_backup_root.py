@@ -8,6 +8,9 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+from src.services.resource_manager import resource_manager
+from src.services.sliding_window_config import config_path
+
 _SCRIPT = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "scripts" / "manage_backup.py"
 )
@@ -74,6 +77,23 @@ def test_collect_items_includes_legacy(tmp_path, zone_data_root):
 
     assert "data/legacy/Alice/old.json" in arcs
     assert "data/vault/core_memory.db" in arcs
+
+
+def test_the_sliding_window_settings_are_backed_up_and_restored(tmp_path, zone_data_root):
+    """滑動視窗與自動想起的設定在 data 底下：備份要收，還原要寫回同一處."""
+    data = zone_data_root
+    place = config_path().relative_to(resource_manager.get_base_path())
+    (data / place).parent.mkdir(parents=True)
+    (data / place).write_text('{"recall_enabled": false}', encoding="utf-8")
+    env = tmp_path / ".env"
+    env.write_text(f"SANCTUARY_DATA_PATH={data.as_posix()}\n", encoding="utf-8")
+
+    mod = _load_manage_backup()
+    engine = mod.BackupEngine(mod.PathResolver(tmp_path))
+    archive = engine.run_backup(tmp_path / "backups", "t")
+    (data / place).write_text('{"recall_enabled": true}', encoding="utf-8")
+    mod.RestoreEngine(mod.PathResolver(tmp_path)).run_restore(str(archive))
+    assert (data / place).read_text(encoding="utf-8") == '{"recall_enabled": false}'
 
 
 def test_collect_items_includes_root_level_dbs(tmp_path, zone_data_root):

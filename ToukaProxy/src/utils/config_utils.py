@@ -22,8 +22,8 @@ def config_exists(filename: str) -> bool:
     return not really_missing(CONFIG_DIR / filename)
 
 
-def read_config_json(filename: str) -> dict[str, Any] | None:
-    """讀取 JSON 設定檔。"""
+def read_config_json(filename: str | Path) -> dict[str, Any] | None:
+    """讀取 JSON 設定檔；給完整路徑就用那一個。"""
     path = CONFIG_DIR / filename
     if really_missing(path):
         return None
@@ -59,8 +59,8 @@ def config_file_exists(filename: str) -> bool:
     return not really_missing(CONFIG_DIR / filename)
 
 
-def save_config_json(filename: str, data: dict[str, Any]) -> None:
-    """儲存 JSON 設定檔，並自動建立目錄；先寫好暫存檔再換過去，出錯時原檔不變。"""
+def save_config_json(filename: str | Path, data: dict[str, Any]) -> None:
+    """儲存 JSON 設定檔，並自動建立目錄；先寫好暫存檔再換過去，出錯時原檔不變（檔名同上）。"""
     path = CONFIG_DIR / filename
     try:
         resource_manager.write_json(path, data)

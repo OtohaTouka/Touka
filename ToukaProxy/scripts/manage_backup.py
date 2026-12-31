@@ -63,8 +63,10 @@ _AGENT_FOLDERS = {
 # missions（ADR-0325）：任務看板與「舊看板搬過了」的記號（mission_manager.MISSIONS_DIR_NAME）。
 # retired（ADR-0328）：建立同名靈魂時搬走的殘留封存（resource_manager.RETIRED_DIR_NAME）；
 # 人類對話的舊段，不備份就只剩一份。
+# config（ADR-0112 補記）：滑動視窗與自動想起的設定（sliding_window_config.config_path）。
 SANCTUARY_FOLDERS = [
-    "soul", CUSTOM_DIR, "vault", PERSONAL_DIR, "stats", "legacy", "avatars", "missions", "retired"
+    "soul", CUSTOM_DIR, "vault", PERSONAL_DIR, "stats", "legacy", "avatars", "missions", "retired",
+    "config",
 ]
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
 _RESTORABLE_FOLDERS = frozenset(os.path.normcase(folder) for folder in SANCTUARY_FOLDERS)

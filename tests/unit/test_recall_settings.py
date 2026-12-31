@@ -29,7 +29,8 @@ def shipped(monkeypatch):
 
 @pytest.fixture
 def config():
-    path = Path(resource_manager.get_base_path()) / "config" / system._SW_CONFIG_FILE
+    path = sliding_window_config.config_path()
+    assert path == Path(resource_manager.get_base_path()) / "config" / "sliding_window.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     before = path.read_bytes() if path.exists() else None
     yield path
@@ -132,6 +133,34 @@ def test_saving_over_a_broken_file_leaves_it_off(config, client, monkeypatch):
     config.write_text('{"recall_en', encoding="utf-8")
     assert client.post(URL, json={"enabled": False}).status_code == 200
     assert recall_enabled() is False
+
+
+def test_the_export_carries_what_is_really_used(config, client):
+    """匯出的是設定頁存的那一份；匯入寫回同一份，馬上生效."""
+    assert client.post(URL, json={"enabled": True, "recall_enabled": False}).status_code == 200
+    snapshot = settings_snapshot_service.build_snapshot()
+    assert snapshot["sections"]["sliding_window"]["data"]["recall_enabled"] is False
+    assert client.post(URL, json={"enabled": False, "recall_enabled": True}).status_code == 200
+    result = settings_snapshot_service.apply_snapshot(snapshot, sections=["sliding_window"])
+    assert (result["applied"], result["warnings"]) == (["sliding_window"], [])
+    stored = json.loads(config.read_text(encoding="utf-8"))
+    assert (stored["enabled"], recall_enabled()) == (True, False)
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("mode", ["merge", "replace"])
+def test_an_export_from_before_does_not_bring_unused_defaults(config, client, mode, dry_run):
+    """0.1.8 以前匯出的那一區是沒有人用的預設值：不匯入，並說出來."""
+    assert client.post(URL, json={"enabled": True, "recall_enabled": False}).status_code == 200
+    snapshot = settings_snapshot_service.build_snapshot()
+    del snapshot["sections"]["sliding_window"]["in_use"]  # 以前的檔沒有這一欄
+    snapshot["manifest"].pop("sha256")
+    before = config.read_bytes()
+    result = settings_snapshot_service.apply_snapshot(
+        snapshot, mode=mode, sections=["sliding_window"], dry_run=dry_run
+    )
+    assert result["applied"] == [] and config.read_bytes() == before
+    assert "滑動視窗" in "".join(result["warnings"])
 
 
 def test_an_old_export_keeps_his_choice():

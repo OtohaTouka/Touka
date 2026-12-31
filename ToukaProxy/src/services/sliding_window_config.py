@@ -19,6 +19,11 @@ _DEFAULT_CONFIG = SlidingWindowConfig()
 RECALL_BY_DEFAULT = True  # 沒選過時自動想起開不開（ADR-0385）
 
 
+def config_path() -> Path:
+    """設定檔在哪裡：data 底下的 ``config/``，不在設定資料夾（讀、存、匯出匯入都問這裡）."""
+    return Path(resource_manager.get_base_path()) / "config" / _CONFIG_FILE_NAME
+
+
 def load_sliding_window_config() -> SlidingWindowConfig:
     """從 sliding_window.json 載入設定，失效時回退預設值。"""
     return _read() or _DEFAULT_CONFIG
@@ -39,7 +44,7 @@ def recall_enabled() -> bool:
 def _read() -> SlidingWindowConfig | None:
     """沒有設定檔回預設值；檔在但讀不懂回 None."""
     try:
-        path = Path(resource_manager.get_base_path()) / "config" / _CONFIG_FILE_NAME
+        path = config_path()
         if not resource_manager.exists(path):
             return _DEFAULT_CONFIG
         return SlidingWindowConfig.model_validate(resource_manager.read_json(path))
