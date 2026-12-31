@@ -296,6 +296,30 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
   });
 }
 
+/**
+ * 排程到點時排程服務送的那一份（ADR-0398）；`dueAt` 是原定時間（毫秒），同一次再送就給一樣的。
+ * `noted` 是「記下了這一次」的標頭。
+ */
+export async function fireSchedule(one: HeartbeatSchedule, dueAt: number): Promise<{ status: string; noted: string | null }> {
+  const { mode, interval_minutes, daily_times, weekdays, once_datetime } = one;
+  const when = { interval: { interval_minutes, mode }, daily: { daily_times, mode, weekdays }, once: { mode, once_datetime } }[mode];
+  const { text, headers } = await send("POST", "/v1/heartbeat/awaken", null, {
+    token: process.env[ENV_HEARTBEAT_TOKEN] ?? "",
+    agent_id: one.agent_id,
+    pulse_count: one.pulse_count,
+    init_prompt: one.init_prompt,
+    security_level: one.security_level,
+    session_mode: one.session_mode,
+    session_id: one.session_id,
+    trigger: "schedule",
+    schedule_mode: mode,
+    schedule_id: one.id,
+    due_at: dueAt,
+    when: JSON.stringify(when),
+  });
+  return { status: (JSON.parse(text) as { status: string }).status, noted: headers.get("x-touka-schedule-run") };
+}
+
 /** 自主行為設定（生效中的值，ADR-0370）。 */
 export function autonomyConfig(token: string): Promise<AutonomyConfig> {
   return call("GET", "/v1/autonomy", token);
