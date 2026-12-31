@@ -27,6 +27,9 @@ VERIFICATION_TOOLS = frozenset({
 MEMORY_SAVE_SIGNAL = "memory_tools.save"
 # 換成新內容（supersede）也是存了；紀錄裡和只掃描的分不開，都算存了
 MEMORY_REPLACE_SIGNAL = "memory_tools.manage_dups"
+# 改、補充、放回（ADR-0401）
+MEMORY_UPDATE_SIGNAL = "memory_tools.update"
+_SAVED = frozenset({MEMORY_SAVE_SIGNAL, MEMORY_REPLACE_SIGNAL, MEMORY_UPDATE_SIGNAL})
 
 # 記憶查詢訊號：memory_tools(action=query) 的限定名。
 MEMORY_QUERY_SIGNAL = "memory_tools.query"
@@ -118,7 +121,7 @@ class GuardService:
     def check_memory_hallucination(
         self, response_text: str, actually_used_tools: set[str]
     ) -> bool:
-        """檢查是否自己答應要記住，但這一輪 memory_tools(action=save) 沒有成功。
+        """檢查是否自己答應要記住，但這一輪沒有存成（memory_tools 的 save、update、manage_dups）。
 
         C2：舊判定閘在已退役的工具名 ``save_memory``（記憶大一統後僅存為
         ToukaMemory 內部函式、永不出現在 actually_used_tools）＝抑制分支死碼、
@@ -126,13 +129,14 @@ class GuardService:
         save 不算存了。
         """
         done = succeeded_tools(actually_used_tools)
-        if MEMORY_SAVE_SIGNAL in done or MEMORY_REPLACE_SIGNAL in done:
+        if done & _SAVED:
             return False
         # 「存檔了、記錄下來」可能是說檔案：這一輪用過查證清單以外的工具，而且沒有試著存記憶
         wrote = done - VERIFICATION_TOOLS - {"memory_tools"}
         return says_it_will_remember(
             response_text,
-            made_something=bool(wrote) and MEMORY_SAVE_SIGNAL not in actually_used_tools,
+            made_something=bool(wrote)
+            and not actually_used_tools & {MEMORY_SAVE_SIGNAL, MEMORY_UPDATE_SIGNAL},
         )
 
     def check_fact_without_tools(

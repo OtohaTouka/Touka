@@ -11,6 +11,7 @@ from src.services.guard_service import (
     MEMORY_QUERY_SIGNAL,
     MEMORY_REPLACE_SIGNAL,
     MEMORY_SAVE_SIGNAL,
+    MEMORY_UPDATE_SIGNAL,
     VERIFICATION_TOOLS,
 )
 from src.tools.builtin import tool_registry
@@ -23,6 +24,7 @@ RESERVED_FIELDS = set(EXECUTION_CONTEXT_KWARG_NAMES) | {
     "manager",
     "source_context",
     "source_resolver",
+    "teller",
     "safety_flags",
     "superseded_by",
 }
@@ -44,7 +46,9 @@ def test_real_public_schemas_do_not_advertise_runtime_fields() -> None:
 
 
 def test_memory_signal_actions_exist_in_contracts() -> None:
-    signals = {MEMORY_SAVE_SIGNAL, MEMORY_REPLACE_SIGNAL, MEMORY_QUERY_SIGNAL}
+    signals = {
+        MEMORY_SAVE_SIGNAL, MEMORY_REPLACE_SIGNAL, MEMORY_UPDATE_SIGNAL, MEMORY_QUERY_SIGNAL,
+    }
     for qualified in set(VERIFICATION_TOOLS) | signals:
         tool, _, action = qualified.partition(".")
         if not action:

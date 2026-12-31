@@ -284,10 +284,22 @@ def test_saying_a_file_was_saved_is_not_a_memory_promise() -> None:
     assert guard_service.check_memory_hallucination(reply, used) is True
 
 
-def test_replacing_an_older_memory_counts_as_saving() -> None:
+@pytest.mark.parametrize("action", ["manage_dups", "update"])
+def test_replacing_an_older_memory_counts_as_saving(action: str) -> None:
     used = ToolUsage()
-    record_tool_succeeded(used, "memory_tools", {"action": "manage_dups"})
+    record_tool_succeeded(used, "memory_tools", {"action": action})
     assert guard_service.check_memory_hallucination("我記下來了。", used) is False
+
+
+@pytest.mark.parametrize("wrote_a_file", [False, True])
+def test_an_update_that_failed_is_not_covered_up(wrote_a_file: bool) -> None:
+    """改沒成功：說「記住了」照樣提醒；同一輪另外寫了檔案，「存檔了」也不能當成說檔案."""
+    used = ToolUsage()
+    record_tool_usage(used, "memory_tools", {"action": "update"})
+    if wrote_a_file:
+        record_tool_succeeded(used, "write", {"scope": "personal"})
+    assert guard_service.check_memory_hallucination("我記下來了。", used) is True
+    assert guard_service.check_memory_hallucination("好，我已經存檔了。", used) is True
 
 
 @pytest.mark.parametrize("reply", [
