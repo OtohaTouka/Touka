@@ -5,7 +5,7 @@
 - 決策者：維護者（2026-12-26 核准「靈魂不要忘記任何事」的四段計畫；先關著合、專案之間先不分；第二個 PR 起沒選過就是開；2026-12-27 核准第三、第四個 PR 的規格：靈魂自己記下的事照字找，專案之間照決定 1 分，問日期另外一個 PR）
 - 相關：[ADR-0302](0302-chat-trim-waits-for-closing-save.md)（剪掉的主線怎麼挑）、[ADR-0264](0264-conversation-time-and-legacy-archive.md)（舊對話庫、切分）、[ADR-0277](0277-chat-conversation-search.md)（查以前的對話、讀全文的編號）、[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md)（系統加的區塊）、[ADR-0288](0288-memory-io-on-one-worker-thread.md)（重的工作不在主迴圈上；只讀事實庫的不排記憶工作者）、[ADR-0256](0256-memory-store-upgrade-record-and-sources.md)（記憶的來源）、[ADR-0263](0263-memory-lifecycle-and-safety-flags.md)（一步取代）、[ADR-0357](0357-sent-message-records.md)（引用他說過的話）
 - 被修訂：2026-12-29 [ADR-0390](0390-delete-the-souls-copy-too.md)（決定 10 的前提「舊對話庫只新增不刪」：刪對話時可以選連舊對話庫裡的整段一起刪，只整段刪、不會只少幾則；選了的，重建之後從頭算）
-- 被修訂：2027-01-01 [ADR-0401](0401-souls-own-notes-store.md)（切字的字表與規則搬到 `memory_server/utils/words.py`，和靈魂自己的筆記共用，內容一字未改）
+- 被修訂：2027-01-01 [ADR-0401](0401-souls-own-notes-store.md)（切字的字表與規則搬到 `memory_server/utils/words.py`，和靈魂自己的筆記共用，內容一字未改；決定 5-1：同一句有好幾個來源時，有一個能放就夠）
 - 修訂：[ADR-0319](0319-tool-records-carried-into-next-turn.md)（決定 5、9：別段對話的原話多一個出口，不帶工具紀錄、假標記照換；歷史裡的回覆前面多一行「系統當時想起」）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 1：別段對話裡誰說的，由系統照送出紀錄寫在每一行；決定 9：小提示多一種 `recalled`，它帶的那一行是小提示不送給模型的唯一例外）
 - 影響範圍：Proxy 新 `services/recall_service.py`、`services/recall_index.py`、`services/recall_talks.py`、`utils/recall_select.py`；讀送出紀錄、找私鑰、取他說的話用到 `utils/sent_messages_db.py`、`utils/secrets.py`、`utils/user_intent.py`；接線在 `middleware/layers/monitor.py`、`middleware/layers/soul.py`、`routers/ui_sessions.py`、`routers/heartbeat.py`、`routers/system.py`、`services/dispatcher.py`、`services/session_split.py`、`services/sliding_window_config.py`、`services/settings_snapshot_service.py`、`services/guard_service.py`、`main.py`；決定 10 另有 `utils/async_db.py`、`services/earlier_messages.py`、`services/sliding_window_service.py`、`services/home_handover.py`；Memory `services/legacy_store.py`；第二個 PR：新 `utils/recalled_note.py`，`utils/interjection_notes.py`、`utils/tool_record_marks.py`、`utils/tool_step_collector.py`、`utils/turn_notices.py`，前端新 `lib/chat/recalledNote.ts`、`components/chat/RecalledNotice.tsx`，`lib/chat/turnNotices.ts`・`toolRecords.ts`・`buildApiMessage.ts`、`components/chat/TurnNoticeList.tsx`、`hooks/settings/useSlidingWindowSettings.ts`、`components/settings/tabs/SlidingWindowTab.tsx`；第三個 PR：新 `services/recall_notes.py`，`services/recall_talks.py`、`services/recall_index.py`、`services/recall_service.py`、`utils/recalled_note.py`，前端 `lib/chat/recalledNote.ts`、`components/chat/RecalledNotice.tsx`；第四個 PR：新 `utils/recall_when.py`，`utils/recall_select.py` 與第三個 PR 的那幾檔（`recall_notes.py` 除外）
 
@@ -112,10 +112,11 @@
 | 那段對話已經刪掉 | 放 | 不放 |
 | 沒有來源（記來源之前存的、子代理、群聊裡記的） | 放 | 不放 |
 | 社群頻道，或範圍記號無效的對話 | 不放 | 不放 |
-| 好幾個來源 | 每一個都要能放 | 每一個都要能放 |
+| 好幾個來源（一字不差的同一句，說過好幾次） | 有一個能放就夠 | 有一個能放就夠 |
 | 靈魂改寫過的（取代了舊的那一件） | 舊的每一版也都要能放 | 舊的每一版也都要能放 |
 
 - **改寫過的要看每一版**：取代時，新的那一件只存這一次的來源。存一件和舊的很像的事時，系統會叫靈魂改用取代，所以兩位擁有者講到同一件事時，新的來源可能只剩後說的那一位。只看新的那一版，會把前一位說的當成他的。往前最多看 1,000 版，更多的當成分不出來。
+- **同一句說過好幾次**（2027-01-01 修訂，ADR-0401 起會加上每一次的來源）：每個來源記的都是一字不差的同一句，他自己說過一次就夠。原本每一個都要能放：第二次在範圍沒確認的對話裡說，或那段對話後來刪掉，原本想得起來的會變成想不起來。
 - 還有別的擁有者時，分不出是誰的一律不放。漏掉一件，他再說一次就好。
 - **字也要對得上**，和決定 6 同一個道理：只看有沒有紀錄不夠，記的時候那一則的字和他送出時不一樣，就分不出是誰說的。來源本來就存了那一則的指紋，拿來和送出紀錄的比。
 - 「那段對話已經刪掉」和「沒有來源」只在靈魂只有他一位擁有者時放，比決定 5 寬：刪掉對話不等於叫靈魂忘記，靈魂自己查也一直查得到；不放的話，記來源之前存的記憶全部想不起來。不想再被提起，要叫靈魂忘掉那件記憶。
