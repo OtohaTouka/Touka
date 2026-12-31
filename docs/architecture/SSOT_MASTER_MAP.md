@@ -42,7 +42,8 @@
 | 系統區塊的分類：不變、會變、接在訊息尾端（`ALL_BLOCK_TAGS` 每個剛好一組） | `services/prompt_blocks.py` `STABLE_SYSTEM_TAGS`、`VOLATILE_SYSTEM_TAGS`、`REQUEST_TAIL_TAGS` | Claude 快取重排、快照、測試 |
 | 模式、在場與核准的說法 | `prompt_blocks.build_approval_context`（區塊 `APPROVAL_CONTEXT`） | ToolLayer（有列工具就注入） |
 | 這一輪會停在哪裡、哪些做不了的說法（ADR-0316 補註 2026-12-31） | `services/turn_limits.py` `turn_limits`；名單從 `permission_service.policies` 算，數字從各自的常數帶 | `build_approval_context(limits=…)`（ToolLayer） |
-| 綁的專案讓每一條指令都要人按嗎（一般專案、有設執行器；ADR-0332） | `services/command_place.py` `every_command_asks` | 專案說明（ContextLayer）、`<approval_context>`（ToolLayer） |
+| 綁的專案讓每一條指令都要人按嗎（一般專案、有設執行器；ADR-0332） | `services/command_place.py` `every_command_asks` | 專案說明（ContextLayer）、`command_rule` |
+| 這一輪的指令照模式的規則跑、每一條都要人按，還是一定被拒絕（ADR-0316） | `services/command_place.py` `command_rule` | 專案說明、`<approval_context>`（ToolLayer、`turn_limits`） |
 | 靈魂的指令在執行器裡有哪些程式、套件怎麼裝的說法（ADR-0388） | `prompt_blocks.build_execution_environment`（區塊 `EXECUTION_ENVIRONMENT`）；真的裝了什麼看 `ToukaProxy/Dockerfile`，測試核對兩邊 | ToolLayer（`_inject_execution_environment` 的三個條件都成立才注入；心跳看 `files_place`） |
 | 這一輪的 `execute_command` 在哪裡跑：執行器、和 Touka 同一台、打不開（ADR-0389） | `services/command_place.py`：`command_place`；`files_place` 再扣掉專用空間的專案跑不了指令的時候（專案的範圍由 ContextLayer 寫進 ctx 的 `PROJECT_SPACE`） | `<execution_environment>`（有人在場看 `command_place`，心跳看 `files_place`）；`<skill_files>`、`activate_skill` 的回覆（`files_place`） |
 | 開著的技能帶了哪些檔、怎麼打開的說法；這一輪給過哪些技能說明（ADR-0389）；這一輪告訴過靈魂位置的技能資料夾、教它複製一次的指令（ADR-0394） | `services/skill_files.py`（`files_block`、`opened_reply`、`TurnSkills`，區塊 `SKILL_FILES`；`open_skill_folders`、`COPY_ONCE`）；有哪些檔、哪些檔名能列只在 `SkillService.list_skill_files`（`MAX_FILES_SHOWN`、`MAX_FILES_WALKED`） | ToolLayer（每次建新的 `TurnSkills`）、`activate_skill`、`react_core._compact`（換成摘要後重設，`folders` 不清）；`open_skill_folders`：Gate 2（`tool_executor`）、終端；`COPY_ONCE`：`tests/docker/executor_check.py` |
