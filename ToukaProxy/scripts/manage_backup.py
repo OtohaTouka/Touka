@@ -669,7 +669,7 @@ def restore_proxy_config_member(
 def _unpacked(zipf: zipfile.ZipFile, member: str, parent: Path) -> Iterator[Path]:
     """把一個成員解壓到 ``parent`` 底下自己的資料夾；用完刪掉，上次被強制結束留下的也先刪.
 
-    不用 ``tempfile``：它在 Windows 上建的資料夾只給少數人權限，檔案搬出去會帶著走，換了帳號就讀不到。
+    不用 ``tempfile``：它在 Windows 上建的資料夾權限很窄，檔案搬出去會帶著走，換了帳號就讀不到。
     """
     parent.mkdir(parents=True, exist_ok=True)
     work = parent / RESTORE_WORKDIR
