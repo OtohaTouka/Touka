@@ -25,7 +25,8 @@ from src.services import turn_spend
 from src.services.auto_reviewer import BreakerScope
 from src.services.context_room import ContextRoom
 from src.services.live_account import AccountUnknownError
-from src.services.turn_spend import TURN_SPEND, TurnSpend, follow_permit
+from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
+from src.services.turn_spend import TURN_SPEND, TurnSpend, follow_permit, rounds_while_away
 from src.utils import away_permits_db
 from src.utils.away_permit import AWAY_PERMIT, PermitMeter, PermitRules
 from src.utils.presence import (
@@ -435,10 +436,10 @@ async def test_a_permit_that_ends_during_the_model_call_gives_no_more_rounds(run
 
 async def test_a_long_reply_is_continued_under_the_permits_rounds(run: AwayRun) -> None:
     ctx = {"resumable_stream": True, TURN_PRESENCE: fresh(idle=3600)}
-    assert react_core._lapse_cap(ctx) == react_core.HEADLESS_FALLBACK_ROUNDS
+    assert rounds_while_away(ctx) == HEADLESS_FALLBACK_ROUNDS
     ledger = ctx[TURN_SPEND]
     ledger.follow(rules(max_rounds=7), ctx[TURN_PRESENCE])
-    assert react_core._lapse_cap(ctx) == 7
+    assert rounds_while_away(ctx) == 7
 
 
 # --- 這本帳自己 -----------------------------------------------------------------------------------

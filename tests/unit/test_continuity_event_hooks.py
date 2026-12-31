@@ -183,6 +183,7 @@ async def _run_loop(
     rhythm = MagicMock()
     rhythm.is_interrupted.return_value = interrupted
     rhythm.stop_count.return_value = 0
+    rhythm.get_effective_rounds.side_effect = lambda _config, slots, *, headless: slots * headless
     if stop_counts is not None:
         rhythm.stop_count.side_effect = stop_counts
     monkeypatch.setattr(hb, "rhythm_service", rhythm)
@@ -414,12 +415,12 @@ async def test_each_pulse_knows_its_number_and_who_woke_the_run(
     ctx["heartbeat_wake"] = HeartbeatWake(trigger="schedule", schedule_mode="daily")
     await _run_loop(monkeypatch, _soul(), pulse, pulse_count=3, ctx=ctx)
     assert seen == [
-        HeartbeatWake(pulse=i, total=3, trigger="schedule", schedule_mode="daily")
+        HeartbeatWake(pulse=i, total=3, trigger="schedule", schedule_mode="daily", rounds=1)
         for i in (1, 2, 3)
     ]
     seen.clear()
     await _run_loop(monkeypatch, _soul(), pulse, pulse_count=1)  # 入口沒給：沒有說明
-    assert seen == [HeartbeatWake(pulse=1, total=1)]
+    assert seen == [HeartbeatWake(pulse=1, total=1, rounds=1)]
 
 
 def _crash(soul: AgentIdentity, started_at: float, **extra: Any) -> dict[str, Any]:

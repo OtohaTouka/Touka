@@ -30,6 +30,7 @@ from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_files import opened_reply
 from src.services.skill_service import skill_service
+from src.services.turn_spend import rounds_while_away
 from src.tools.builtin.creation import system_tool_refusal
 from src.utils import approval_window, config_document, config_utils, mcp_tool_policy, soul_io
 from src.utils.async_db import session_service
@@ -59,6 +60,18 @@ _INSTALL_UNSHOWABLE_DETAIL = (
     f"character. You cannot fix this from here: tell the user to correct this entry in "
     f"{MARKET_FILENAME}."
 )
+
+
+def _rounds_left(request_id: str | None, ctx: Any) -> str:
+    """這一輪還能用幾個工具輪；不限不是 0，主人離開後照離開的上限，兩個都有取小的."""
+    if not request_id:
+        return "unknown"
+    total = rhythm_service.get_total_rounds(request_id)
+    left = [total - rhythm_service.get_used_rounds(request_id)] if total else []
+    away = None if ctx is None else rounds_while_away(ctx)
+    if away is not None:
+        left.append(away - rhythm_service.lapse_used(request_id))
+    return str(max(min(left), 0)) if left else "no limit"
 
 
 async def agent_control(
@@ -118,15 +131,10 @@ async def agent_control(
 
     if action == "get_status":
         brain = get_active_brain(identity)
-        remaining_rounds = 0
-        if request_id:
-            total_rounds = rhythm_service.get_total_rounds(request_id)
-            used_rounds = rhythm_service.get_used_rounds(request_id)
-            remaining_rounds = max(total_rounds - used_rounds, 0)
         return (
             f"=== Agent Status: {agent_id} ===\n"
             f"- Active Brain: {brain}\n"
-            f"- Remaining Tool Rounds: {remaining_rounds}"
+            f"- Remaining Tool Rounds: {_rounds_left(request_id, kwargs.get('_ctx'))}"
         )
 
     return f"Error: Unknown action '{action}'."

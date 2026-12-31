@@ -15,6 +15,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from src.middleware.layers import tool as tool_layer
 from src.middleware.layers.tool import ToolLayer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
@@ -27,6 +28,13 @@ from src.utils.permission_grants import NameGrant
 
 class _AnthropicStubRequest(SimpleNamespace):
     """type 名含 anthropic → 走 system 屬性注入路徑。"""
+
+
+@pytest.fixture(autouse=True)
+def nothing_else_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """有自己的機器人、主人是管理員：這裡只看政策擋下的."""
+    monkeypatch.setattr(tool_layer.own_bots, "has_bot", lambda _identity: True)
+    monkeypatch.setattr(tool_layer, "system_tool_refusal", lambda _identity: None)
 
 
 def _make_ctx() -> PipelineContext:

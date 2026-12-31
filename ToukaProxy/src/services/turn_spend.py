@@ -18,10 +18,10 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.services.autonomy import autonomy_service
 from src.services.providers import pricing
-from src.services.rhythm_service import rhythm_service
+from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS, rhythm_service
 from src.services.telemetry import usage_cost_usd
 from src.utils.away_permit import PermitUnknownError, permit_rules
-from src.utils.presence import TURN_PRESENCE, clock_lapsed
+from src.utils.presence import TURN_PRESENCE, clock_lapsed, turn_lapsed
 from src.utils.time_utils import get_current_epoch
 
 if TYPE_CHECKING:
@@ -98,6 +98,14 @@ def turn_spend(ctx: Any) -> TurnSpend:
     if not isinstance(found, TurnSpend):
         found = ctx[TURN_SPEND] = TurnSpend(autonomy_service.turn_cap_usd())
     return found
+
+
+def rounds_while_away(ctx: Any) -> int | None:
+    """已降級的一輪從那一刻起最多再跑幾輪；沒降級回 None（ADR-0366）；離開許可照它的輪數."""
+    if not turn_lapsed(ctx, get_current_epoch()):
+        return None
+    permit = turn_spend(ctx).permit()
+    return HEADLESS_FALLBACK_ROUNDS if permit is None else permit.max_rounds
 
 
 async def follow_permit(ctx: Any) -> None:

@@ -260,10 +260,12 @@ NOT_CHECKED: Final = refused(
     "Tell the user. Do not try another way to reach the user's computer.",
 )
 NO_LEASE: Final = refused(
-    "The user has not opened running programs in the local helper (it lasts 7 days at a time).",
+    "There is no lease for running programs right now: not started, ended or paused (it lasts 7 "
+    "days at a time).",
     "no_lease",
-    "Ask the user to right-click the local helper icon in the taskbar corner and choose 開始租約. "
-    "Do not try another way.",
+    "Ask the user to look at the lease row in the local helper's main window. If there is none, "
+    "they right-click the helper icon in the taskbar corner and choose 開始租約; if it is paused, "
+    "the row says why. Do not try another way.",
 )
 OLD_HELPER: Final = refused(
     "The user's local helper is too old to run programs.",

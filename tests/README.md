@@ -472,6 +472,7 @@ tests/
 | `unit/test_limits_told_up_front.py` | 工具說明先講清楚限制（電腦上的兩個工具、子代理、讀網頁、任務清單、記憶），寫的數字和名稱要和程式、小幫手、子代理的角色設定一樣 |
 | `unit/test_turn_limits.py` | `<approval_context>` 裡這一輪的限制：沒人在場的 Auto 哪些工具會被拒（和真的政策對照）、人離開後會怎樣、審查員不再審、花費上限、沒有隔離環境；只在對得上時出現，不超過字數 |
 | `unit/test_project_folder_limits.py` | 專案說明：資料夾不能用時說原因、不說可以讀寫；一般專案的指令不從那裡開始、每一條都要人按；和 `<approval_context>` 不互相矛盾 |
+| `unit/test_limits_told_each_turn.py` | 遇到狀況時才說的限制：沒勾的工具、要管理員的、沒有自己的機器人、小幫手版本不合、可以連的 MCP、人不在時用不到的 MCP、有心跳在等、還剩幾個工具輪 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同；怎樣算圖兩邊一致、說給人聽的上限是真的（ADR-0399） |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
 | `unit/test_local_folder_souls_security.py` | ADR-0376：名單檔：沒挑就不能用、讀不懂與讀不到、換人配對、同名靈魂、上限 |

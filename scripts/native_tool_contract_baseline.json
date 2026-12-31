@@ -4502,6 +4502,15 @@
       }
     },
     "ToukaProxy/src/tools/builtin/system.py": {
+      "_rounds_left": {
+        "parameters": [
+          "request_id",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "agent_control": {
         "parameters": [
           "action",
@@ -4511,6 +4520,10 @@
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
           [
             "kwargs",
             "request_id"
