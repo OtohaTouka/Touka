@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import stat
 from dataclasses import replace
@@ -15,7 +16,8 @@ from touka_local.errors import Refused
 from touka_local.floors import is_vacated
 from touka_local.fsops import durable_write_text, read_durable_text
 from touka_local.grants import Environment, GrantBook
-from touka_local.operations import ApplyLimits, Operations
+from touka_local.operations import MAX_READ_BYTES, ApplyLimits, Operations
+from touka_local.protocol import MAX_PICTURE_BYTES, PICTURE_FIELD, PICTURES_FIELD
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -316,6 +318,113 @@ def test_read_refuses_secret_names(fs, ops: Operations) -> None:
 def test_read_works_in_view_only_folder(fs, ops: Operations) -> None:
     fs.add_file("D:\\View\\a.txt", b"x")
     assert ops.read({"path": "View/a.txt"})["text"] == "x"
+
+
+# --- 看圖（ADR-0399）---
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+JPEG = b"\xff\xd8\xff\xe0" + bytes(64)
+WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + bytes(32)
+
+
+def _see(ops: Operations, path: str) -> dict:
+    return ops.read({"path": path, PICTURES_FIELD: True})
+
+
+@pytest.fixture
+def limits(fs, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """每一次讀檔最多要多少。"""
+    asked: list[int] = []
+    real = fs.read
+
+    def read(path: str, limit: int) -> bytes:
+        asked.append(limit)
+        return real(path, limit)
+
+    monkeypatch.setattr(fs, "read", read)
+    return asked
+
+
+def test_no_picture_unless_touka_asks(fs, ops: Operations, limits) -> None:
+    """舊版 Touka，或模型看不到圖：讀多少、為什麼不行，都和以前一樣。"""
+    fs.add_file("D:\\Open\\small.png", PNG)
+    fs.add_file("D:\\Open\\large.png", PNG + bytes(MAX_READ_BYTES))
+    assert _code(ops.read, {"path": "Open/small.png"}) == "not_text"
+    assert _code(ops.read, {"path": "Open/large.png"}) == "too_large"
+    assert limits == [MAX_READ_BYTES + 1]
+
+
+@pytest.mark.parametrize("asked", ["true", 1, [], None, False])
+def test_only_true_asks_for_pictures(fs, ops: Operations, asked: object) -> None:
+    fs.add_file("D:\\Open\\a.png", PNG)
+    assert _code(ops.read, {"path": "Open/a.png", PICTURES_FIELD: asked}) == "not_text"
+
+
+@pytest.mark.parametrize("data", [PNG, JPEG, WEBP])
+@pytest.mark.parametrize("folder", ["Open", "View"])
+def test_a_picture_comes_back_whole(fs, ops: Operations, folder: str, data: bytes) -> None:
+    """副檔名不算數，看的是內容。"""
+    fs.add_file(f"D:\\{folder}\\a.bin", data)
+    result = _see(ops, f"{folder}/a.bin")
+    assert result == {PICTURE_FIELD: base64.b64encode(data).decode("ascii"), "size": len(data)}
+
+
+def test_a_picture_larger_than_the_text_limit(fs, ops: Operations) -> None:
+    for size in (MAX_READ_BYTES + 1, MAX_PICTURE_BYTES):
+        data = PNG.ljust(size, b"\0")
+        fs.add_file("D:\\Open\\a.png", data)
+        assert base64.b64decode(_see(ops, "Open/a.png")[PICTURE_FIELD]) == data
+
+
+def test_too_large_is_not_read_at_all(fs, ops: Operations, limits) -> None:
+    fs.add_file("D:\\Open\\a.png", PNG.ljust(MAX_PICTURE_BYTES + 1, b"\0"))
+    assert _code(_see, ops, "Open/a.png") == "read_too_large"
+    assert limits == []
+
+
+def test_a_file_that_grows_while_read_is_refused(fs, ops: Operations, monkeypatch) -> None:
+    fs.add_file("D:\\Open\\a.png", PNG)
+    grown = PNG.ljust(MAX_PICTURE_BYTES + 5, b"\0")
+    monkeypatch.setattr(fs, "read", lambda _path, limit: grown[:limit])
+    assert _code(_see, ops, "Open/a.png") == "read_too_large"
+
+
+def test_asking_for_pictures_does_not_allow_longer_text(fs, ops: Operations) -> None:
+    fs.add_file("D:\\Open\\a.txt", b"x" * (MAX_READ_BYTES + 1))
+    assert _code(_see, ops, "Open/a.txt") == "read_too_large"
+
+
+def test_text_is_the_same_when_pictures_are_asked_for(fs, ops: Operations) -> None:
+    for data in (b"", "你好".encode(), b"x" * MAX_READ_BYTES):
+        fs.add_file("D:\\Open\\a.txt", data)
+        assert _see(ops, "Open/a.txt") == ops.read({"path": "Open/a.txt"})
+
+
+@pytest.mark.parametrize("data", [b"GIF89a\0\0", b"BM\0\0\0\0", b"RIFF\0\0\0\0WAVE"])
+def test_other_pictures_are_not_text(fs, ops: Operations, data: bytes) -> None:
+    fs.add_file("D:\\Open\\a.png", data)
+    assert _code(_see, ops, "Open/a.png") == "not_text"
+
+
+def test_a_picture_is_checked_like_any_other_file(fs, ops: Operations, limits) -> None:
+    """像金鑰的檔名、連結、別的資料夾：看圖不走捷徑，也沒有讀。"""
+    fs.add_file("D:\\Open\\.env", PNG)
+    fs.add_file("D:\\Open\\link.png", PNG, reparse=True)
+    fs.add_file("D:\\Open\\repo\\.git\\a.png", PNG)
+    fs.add_file("D:\\Else\\a.png", PNG)
+    assert _code(_see, ops, "Open/.env") == "secret_name"
+    assert _code(_see, ops, "Open/link.png") == "link"
+    assert _code(_see, ops, "Open/repo/.git/a.png") == "protected"
+    assert _code(_see, ops, "Else/a.png") == "not_open"
+    assert _code(_see, ops, "Open") == "bad_target"
+    assert limits == []
+
+
+def test_a_picture_is_read_once(fs, ops: Operations, limits) -> None:
+    """先看開頭、再讀全部的話，中間可能被換掉。"""
+    fs.add_file("D:\\Open\\a.png", PNG)
+    _see(ops, "Open/a.png")
+    assert limits == [MAX_PICTURE_BYTES + 1]
 
 
 # --- 新建 ---

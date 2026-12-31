@@ -121,6 +121,7 @@ from touka_local.view import (
     OPENING_BUSY,
     OPENING_STOPPED_TOO,
     PAIRING_REMINDER,
+    PICTURES_SEEN,
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_LEAVING,
@@ -154,6 +155,7 @@ from touka_local.view import (
     open_outcome_text,
     open_paused_text,
     open_reason_text,
+    opened_text,
     pairing_saved_text,
     programs_text,
     refusal_text,
@@ -920,9 +922,9 @@ class MainWindow:
             return
         self._refresh_grants()
         if self._grants.needs_onedrive_hint(grant):
-            self._say("這是 OneDrive 的資料夾，裡面還沒下載的雲端檔案都不能使用。")
+            self._say(f"這是 OneDrive 的資料夾，裡面還沒下載的雲端檔案都不能使用。{PICTURES_SEEN}")
         else:
-            self._say(f"已開放「{grant.name}」。")
+            self._say(opened_text(grant))
 
     def _selected(self, table: ttk.Treeview) -> str | None:
         selection = table.selection()
@@ -1148,7 +1150,7 @@ class MainWindow:
 
     def _opened(self, grant: Grant) -> None:
         self._refresh_grants()
-        self._say(f"已開放「{grant.name}」。")
+        self._say(opened_text(grant))
 
     def _dismiss_left(self, name: str) -> None:
         """沒整理到的：看過就好，「曾經可以跑程式」的紀錄不動。"""

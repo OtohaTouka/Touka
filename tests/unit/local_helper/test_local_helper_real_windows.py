@@ -114,6 +114,7 @@ from touka_local.view import (
     LEASE_STOPPED_TEXT,
     NEW_FOLDER_WAITS,
     OPENING_BUSY,
+    PICTURES_SEEN,
     QUIT_LABEL,
     STARTER_ASK,
     STARTER_LEAVING,
@@ -2045,6 +2046,23 @@ def test_confirming_shows_where_it_is_until_it_is_open(opening) -> None:
     shown._poll()
     assert window._scan_window is None
     assert str(window._notice["text"]) == "已開放「Comfy」。"
+
+
+@pytest.mark.parametrize("way", ["picked", "onedrive", "looked first"])
+def test_a_folder_opened_in_the_main_window_says_so(main_window, monkeypatch, way: str) -> None:
+    """從主視窗開的一般資料夾：開了之後說圖片也看得到（ADR-0399）。"""
+    window, _switches, _helper = main_window
+    grant = Grant("Notes", "D:\\Notes", writable=False)
+    monkeypatch.setattr(app_module.filedialog, "askdirectory", lambda **_k: grant.path)
+    monkeypatch.setattr(window._grants, "add", lambda _path, *, writable: grant)
+    monkeypatch.setattr(window._grants, "needs_onedrive_hint", lambda _grant: way == "onedrive")
+    if way == "looked first":
+        window._opened(grant)
+    else:
+        window._add(writable=False)
+    said = str(window._notice["text"])
+    assert said.endswith(PICTURES_SEEN)
+    assert said.startswith("這是 OneDrive" if way == "onedrive" else "已開放「Notes」。")
 
 
 def _shown_texts(widget) -> list[str]:

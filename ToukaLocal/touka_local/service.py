@@ -187,6 +187,11 @@ _MODEL_MESSAGES: Final = {
     "not_a_folder": "That path is not a folder.",
     "not_text": "That file is not plain text.",
     "too_large": "That is too large.",
+    "read_too_large": (
+        "That file is too large: at most 512 KB of text, or 4 MB for a PNG, JPEG or WebP picture. "
+        "If it is a picture, ask the user for a smaller copy, or make one with a program "
+        "if that folder can run programs."
+    ),
     "too_many": "That is too many items for one request.",
     "secret_name": "That file looks like a secret, so it is not read.",
     "file_type": "Only .txt, .md and .log files can be created.",

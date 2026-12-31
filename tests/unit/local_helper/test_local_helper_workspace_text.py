@@ -15,6 +15,7 @@ from touka_local.view import (
     LEASE_FOLDER_OFFLINE,
     LEASE_FOLDER_PAUSED,
     LEASE_LIMITS,
+    PICTURES_SEEN,
     TRAY_NOTICE_LIMIT,
     exec_confirm_rules,
     lease_confirm_text,
@@ -97,6 +98,20 @@ def test_a_plain_folder_does_not_say_nothing_gets_out() -> None:
         rules = _text(workspace_rules(plain))
         assert "名稱與內容" in rules
         assert "送出去" in rules
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        replace(ASKED, kind=ADD, writable=False, executable=False, network=False),
+        replace(ASKED, kind=ADD, writable=True, executable=False, network=False),
+        ASKED,
+        replace(ASKED, network=False),
+    ],
+)
+def test_every_folder_says_pictures_leave_with_their_location(asked: WorkspaceRequest) -> None:
+    """三種開放方式都看得到圖（ADR-0399），視窗上是同一句。"""
+    assert _text(workspace_rules(asked)).count(PICTURES_SEEN) == 1
 
 
 def test_turning_a_plain_folder_into_one_that_runs_programs_says_what_stops() -> None:

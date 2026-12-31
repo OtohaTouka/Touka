@@ -17,6 +17,12 @@ if TYPE_CHECKING:
 
 PROTOCOL_VERSION: Final = 5
 MAX_JOB_RESULT_BYTES: Final = 1024 * 1024
+# 看圖（ADR-0399）：Touka 說這個模型看得到圖，才有前一個；回圖時用後一個，值是 base64
+PICTURES_FIELD: Final = "pictures"
+PICTURE_FIELD: Final = "picture"
+MAX_PICTURE_BYTES: Final = 4 * 1024 * 1024
+# 只有回圖的那一件用：4 MiB 編成 base64 是 5,592,408 個字，加上外層還有餘
+MAX_PICTURE_RESULT_BYTES: Final = 6 * 1024 * 1024
 MAX_ERROR_MESSAGE_CHARS: Final = 2000
 MAX_CODE_CHARS: Final = 64
 MAX_REQUESTER_CHARS: Final = 128
@@ -430,7 +436,8 @@ def result_payload(
         "message": None if message is None else message[:MAX_ERROR_MESSAGE_CHARS],
         "data": data,
     }
-    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_JOB_RESULT_BYTES:
+    limit = MAX_PICTURE_RESULT_BYTES if PICTURE_FIELD in (data or {}) else MAX_JOB_RESULT_BYTES
+    if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > limit:
         return {
             "status": "error",
             "code": "result_too_large",
