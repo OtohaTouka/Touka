@@ -230,7 +230,7 @@ jobs:
           docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy
           docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
           docker compose -p touka-iso-old -f docker-compose.ghcr.yml $GHCR_MPTCP down
-      # 同一件事，用 0.1.6 與現在公開的 0.1.7（main 的 commit）各再做一次。容器名稱寫死在 compose 檔裡，所以每次
+      # 同一件事，用 0.1.6、0.1.7 與現在公開的 0.1.8（main 的 commit）各再做一次。容器名稱寫死在 compose 檔裡，所以每次
       # 做完都用 down 移除（不帶 -v），下一個才起得來。
       - name: Settings left by 0.1.6 still start this version
         working-directory: ${{ runner.temp }}/compose
@@ -271,3 +271,22 @@ jobs:
           docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; codes=json.load(open('config/errors.json.example', encoding='utf-8')); assert 'AWAY_PERMIT_NOT_ALLOWED' in codes and 'AUTH_REGISTRATION_CLOSED' not in codes"
           docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
           docker compose -p touka-iso-old-017 -f docker-compose.ghcr.yml $GHCR_MPTCP down
+      - name: Settings left by 0.1.8 still start this version
+        working-directory: ${{ runner.temp }}/compose
+        env:
+          SANCTUARY_DATA_PATH: ${{ runner.temp }}/upgrade-data-018
+        run: |
+          mkdir "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old-018"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin 9a7dc2ff6876828f1e138e48cdf97b7284c6901b
+          git -C "$GITHUB_WORKSPACE" archive --output="$RUNNER_TEMP/old-018.tar" FETCH_HEAD ToukaProxy/config
+          tar -xf "$RUNNER_TEMP/old-018.tar" -C "$RUNNER_TEMP/old-018"
+          find "$RUNNER_TEMP/old-018/ToukaProxy/config" -maxdepth 1 -name '*.json' -delete
+          sudo chown -R 1001:1001 "$SANCTUARY_DATA_PATH" "$RUNNER_TEMP/old-018"
+          docker run --rm -u 0 -v touka-iso-old-018_proxy-config:/seed -v "$RUNNER_TEMP/old-018/ToukaProxy/config:/old:ro" ghcr.io/ci/touka-proxy:ci cp -a /old/. /seed/
+          if ! docker compose -p touka-iso-old-018 -f docker-compose.ghcr.yml $GHCR_MPTCP up --no-deps -d --wait --wait-timeout 180 touka-proxy; then
+            docker compose -p touka-iso-old-018 -f docker-compose.ghcr.yml $GHCR_MPTCP logs --tail 80 touka-proxy
+            exit 1
+          fi
+          docker compose -p touka-iso-old-018 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json; codes=json.load(open('config/errors.json.example', encoding='utf-8')); assert 'AUTH_REGISTRATION_CLOSED' in codes and 'PROJECT_FOLDER_EXISTS' not in codes"
+          docker compose -p touka-iso-old-018 -f docker-compose.ghcr.yml $GHCR_MPTCP exec -T touka-proxy python -c "import json,urllib.request as u; r=json.load(u.urlopen('http://localhost:8000/health')); assert r['status'] == 'healthy', r"
+          docker compose -p touka-iso-old-018 -f docker-compose.ghcr.yml $GHCR_MPTCP down
