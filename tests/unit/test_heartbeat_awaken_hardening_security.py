@@ -3,7 +3,7 @@
 The ownership + `heartbeat_awakening` capability gates already existed, but:
   1. `security_level` mapped ANY non-"safe" value (typo / garbage) to FullYOLO —
      `"SafeAuto" if security_level == "safe" else "FullYOLO"`. Fix: an explicit
-     allowlist (`_resolve_auth_level`) where only "full" grants FullYOLO and anything
+     allowlist (`mode_for_level`) where only "full" grants FullYOLO and anything
      unknown fails safe (ADR-0246 U2c-5: to Manual, the strictest mode).
   2. The caller-controlled `init_prompt` was injected verbatim as a `user` message into
      the agent's privileged LLM context. Fix: pass it through the H3 content guard
@@ -18,10 +18,11 @@ from unittest.mock import AsyncMock
 import pytest
 from src.models.identity import AgentIdentity
 from src.models.user import User
-from src.routers.heartbeat import _resolve_auth_level, identity_service, permission_service
+from src.routers.heartbeat import identity_service, permission_service
 from src.services import destructive_ops
 from src.services.auth_service import AuthService
 from src.services.continuity_service import HeartbeatWake
+from src.utils.auth_mode import mode_for_level
 
 _HEARTBEAT_SERVICE_VALUE = "test_heartbeat_token_for_ci"
 
@@ -34,17 +35,17 @@ class TestSecurityLevelMapping:
     """#1: only the explicit 'full' value may escalate to YOLO (formerly FullYOLO)."""
 
     def test_safe_maps_to_safeauto(self):
-        assert _resolve_auth_level("safe") == "Auto"
+        assert mode_for_level("safe") == "Auto"
 
     def test_full_maps_to_fullyolo(self):
-        assert _resolve_auth_level("full") == "YOLO"
+        assert mode_for_level("full") == "YOLO"
 
     def test_unknown_value_fails_safe_to_manual(self):
         # previously ANY of these escalated straight to FullYOLO; U2c-5: Manual (strictest)
-        assert _resolve_auth_level("garbage") == "Manual"
-        assert _resolve_auth_level("") == "Manual"
-        assert _resolve_auth_level("FULL") == "Manual"  # case-sensitive, not 'full'
-        assert _resolve_auth_level("yolo") == "Manual"
+        assert mode_for_level("garbage") == "Manual"
+        assert mode_for_level("") == "Manual"
+        assert mode_for_level("FULL") == "Manual"  # case-sensitive, not 'full'
+        assert mode_for_level("yolo") == "Manual"
 
 
 def _setup_awaken_gates(monkeypatch, mock_identity):

@@ -63,12 +63,13 @@ const withAgents = (...ids: string[]) =>
 describe('HeartbeatScheduler', () => {
     const save = vi.fn();
     const remove = vi.fn();
+    const confirm = vi.fn();
     beforeEach(() => {
         vi.clearAllMocks();
         save.mockResolvedValue(false);
         vi.mocked(useHeartbeatSchedules).mockReturnValue({
             schedules: [], isLoading: false, isSaving: false, loadError: null, mutationError: null,
-            mutationState: 'idle', loadSchedules: vi.fn(), saveSchedule: save, deleteSchedule: remove,
+            mutationState: 'idle', loadSchedules: vi.fn(), saveSchedule: save, deleteSchedule: remove, confirmSchedules: confirm,
         } as ReturnType<typeof useHeartbeatSchedules>);
         vi.mocked(useAuth).mockReturnValue(authState());
         withAgents('AgentAlpha', 'Other');
@@ -134,7 +135,7 @@ describe('HeartbeatScheduler', () => {
 
     it('模式標籤和後端對應一致：safe→Auto、full→YOLO、看不懂→Manual（ADR-0246）', () => {
         const base = { agent_id: 'AgentAlpha', active: true, mode: 'interval' as const, interval_minutes: 60,
-            pulse_count: 1, session_mode: 'pulse', session_id: 'x' };
+            pulse_count: 1, session_mode: 'pulse', session_id: 'x', needs_confirm: false };
         const current = vi.mocked(useHeartbeatSchedules).getMockImplementation()!();
         vi.mocked(useHeartbeatSchedules).mockReturnValue({ ...current, schedules: [
             { ...base, id: 'a', security_level: 'safe' },
@@ -215,7 +216,8 @@ describe('HeartbeatScheduler', () => {
     /** 清單上放這些排程；沒寫的欄位是一筆普通的每小時一次。 */
     const listed = (...rows: Partial<Schedule>[]) => hook({
         schedules: rows.map((row, n) => ({ id: `job-${n}`, agent_id: 'AgentAlpha', active: true, mode: 'interval',
-            interval_minutes: 60, pulse_count: 1, security_level: 'safe', session_mode: 'home', session_id: 'home', ...row })),
+            interval_minutes: 60, pulse_count: 1, security_level: 'safe', session_mode: 'home', session_id: 'home',
+            needs_confirm: false, ...row })),
     });
     /** 清單上放這些排程，畫出來；`edit(n)` 按第 n 筆的編輯；`relist` 換掉清單（別處改了、刪了）。 */
     function withSchedules(...rows: Partial<Schedule>[]) {
@@ -484,6 +486,85 @@ describe('HeartbeatScheduler', () => {
         expect(screen.queryByText('時間已過')).toBeNull();
         expect(screen.queryByText(/週一/)).toBeNull();
         expect(screen.getAllByText('Monitoring...')).toHaveLength(2);
+    });
+
+    it('卡片寫得出誰排的；要確認的、停了的說得出原因，不說它在等（ADR-0400）', () => {
+        withSchedules({ made_by: 'you' }, { made_by: 'other' }, { made_by: 'unknown' }, { needs_confirm: true },
+            { made_by: 'you', stopped_reason: 'conversation_gone' }, { made_by: 'unknown', stopped_reason: 'changed_outside' });
+        const cards = screen.getAllByText('Agent: AgentAlpha').map(title => title.closest<HTMLElement>('.rounded-3xl')!);
+        const said = [/你排的/, /另一位主人或管理員排的/, /更新前就有，沒有記下是誰排的/, /還沒確認，現在不會跑/,
+            /指定的那段對話刪掉了，所以停了/, /Touka 讀不到它的內容，所以停了/];
+        cards.forEach((card, n) => {
+            expect(card).toHaveTextContent(said[n]);
+            expect(within(card).queryAllByText('Monitoring...')).toHaveLength(n < 3 ? 1 : 0);
+            expect(card).not.toHaveClass('opacity-60'); // 停下的原因變淡就看不清楚
+        });
+        expect(cards[3]).not.toHaveTextContent(/排的$/);
+    });
+
+    it('別人排的、停用中的：寫明打開之後用我的身分跑，整段提示都看得到，也不變淡', () => {
+        withSchedules({ made_by: 'other', active: false, init_prompt: '別人寫的' }, { made_by: 'other', init_prompt: '開著的' },
+            { made_by: 'you', active: false, init_prompt: '我寫的' }, { init_prompt: null });
+        const card = (text: string) => screen.getByText(text).closest('.rounded-3xl')!;
+        expect(card('別人寫的')).toHaveTextContent('你改了或打開它，之後就用你的身分跑');
+        expect(card('別人寫的')).not.toHaveClass('opacity-60');
+        expect(card('我寫的')).toHaveClass('opacity-60');
+        expect(screen.getByText('別人寫的')).not.toHaveClass('line-clamp-2');
+        ['開著的', '我寫的', '（沒有寫提示，會用預設的那一句）'].forEach(text => expect(screen.getByText(text)).toHaveClass('line-clamp-2'));
+    });
+
+    it('要確認的集中列在上面：靈魂、時間、模式、在哪裡跑、幾個脈衝、模型、整段提示都看得到，一顆按鈕只送出這幾個', () => {
+        const long = `先看信${'，再看一下'.repeat(40)}，最後說晚安`;
+        withTalks({ id: 'talk-7', title: '工作的那段' });
+        withSchedules({ made_by: 'you', init_prompt: '不在裡面' },
+            { needs_confirm: true, init_prompt: long, security_level: 'full', mode: 'daily', daily_times: ['22:00'], weekdays: [0] },
+            { needs_confirm: true, agent_id: 'Other', init_prompt: null, session_mode: 'independent', session_id: 'talk-7',
+                pulse_count: 500, model_override: 'pricey-model' },
+            ...['talk-8', 'pulse_channel_default', ''].map(session_id => ({ needs_confirm: true, session_mode: 'independent', session_id })));
+        const box = screen.getByRole('region', { name: '有 5 個排程要你確認' });
+        const rows = within(box).getAllByRole('listitem');
+        expect(rows).toHaveLength(5);
+        ['AgentAlpha', '週一', '22:00', 'YOLO', 'Home', 'Pulses: 1', long].forEach(text => expect(rows[0]).toHaveTextContent(text));
+        ['Other', '每 60 分鐘', 'Auto', '工作的那段', 'Pulses: 500', 'pricey-model', '（沒有寫提示，會用預設的那一句）']
+            .forEach(text => expect(rows[1]).toHaveTextContent(text));
+        ['talk-8', '預設獨立通道', '預設獨立通道'].forEach((text, n) => expect(rows[n + 2]).toHaveTextContent(text));
+        expect(within(rows[0]).getByText(long)).not.toHaveClass('line-clamp-2');
+        expect(box).not.toHaveTextContent('不在裡面');
+        fireEvent.click(within(box).getByRole('button', { name: '這 5 個都記到我名下' }));
+        expect(confirm.mock.calls).toEqual([[['job-1', 'job-2', 'job-3', 'job-4', 'job-5']]]);
+    });
+
+    it('管理員只確認得到自己靈魂的；別人的留著，不會一按就全部記到他名下', () => {
+        vi.mocked(useAuth).mockReturnValue(authState('admin'));
+        const { relist } = withSchedules({ needs_confirm: true }, { needs_confirm: true, agent_id: 'Other' });
+        const box = screen.getByRole('region', { name: '有 1 個排程要你確認' });
+        expect(box).not.toHaveTextContent('Other');
+        fireEvent.click(within(box).getByRole('button', { name: '記到我名下' }));
+        expect(confirm.mock.calls).toEqual([[['job-0']]]);
+        expect(screen.getAllByText('還沒確認，現在不會跑')).toHaveLength(2);
+        relist({ needs_confirm: true, agent_id: 'Other' });
+        expect(screen.queryByRole('region')).toBeNull();
+    });
+
+    it('沒有要確認的就不出現；正在存、清單沒讀到時按不下去', () => {
+        const { relist } = withSchedules({ made_by: 'you' });
+        expect(screen.queryByRole('region')).toBeNull();
+        relist({ needs_confirm: true });
+        const button = () => screen.getByRole('button', { name: '記到我名下' });
+        expect(button()).toBeEnabled();
+        for (const state of [{ isSaving: true }, { loadError: '讀不到' }, { isLoading: true }]) {
+            hook(state);
+            relist({ needs_confirm: true });
+            expect(button()).toBeDisabled();
+            hook({ isSaving: false, loadError: null, isLoading: false });
+        }
+    });
+
+    it('編輯中按了確認：內容沒有變，不說別處改過', () => {
+        const { edit, relist } = withSchedules({ needs_confirm: true, stopped_reason: null });
+        edit();
+        relist({ made_by: 'you', needs_confirm: false, stopped_reason: 'conversation_gone' });
+        ready();
     });
 
     it('指定對話只列這個靈魂的、叫得醒的；換靈魂就改回預設獨立通道', async () => {

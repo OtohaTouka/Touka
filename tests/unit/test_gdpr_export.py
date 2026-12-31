@@ -22,10 +22,12 @@ import pyzipper
 from fastapi.testclient import TestClient
 from src.main import app
 from src.models.environment import EnvironmentChange
+from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.models.identity import AgentIdentity
 from src.models.user import User
 from src.routers.auth import get_current_user
 from src.services import gdpr_export_service as gx
+from src.services import schedule_book
 from src.services.auth_service import AuthService
 from src.utils import environment_changes_db, project_folders_db
 from src.utils.async_db import get_async_db
@@ -666,6 +668,40 @@ async def test_export_includes_when_my_computer_settings_changed(
                 (item,) = json.loads(zf.read("setting_changes.json"))
                 assert (item["name"], item["before"], item["value"]) == ("Games", "run", "read")
                 assert not {"subject", "told", "person", "seq"} & set(item)
+    finally:
+        enc.unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("readable", [True, False])
+async def test_export_includes_what_i_scheduled(
+    zone_data_root, monkeypatch, empty_session_db, readable
+):
+    """他排的排程和跑過哪幾次（ADR-0400）；要靈魂做的事在 Heartbeat，README 寫明不在這裡."""
+    user = User(id="U12", email="u12@touka.io", hashed_password="h", owned_agents=[])
+    monkeypatch.setattr(gx, "find_avatar", lambda _uid: None)
+    mine = HeartbeatSchedule(id="mine", agent_id="Tidy", init_prompt="只在 Heartbeat")
+    await schedule_book.begin(mine, user.id, stop=False)
+    await schedule_book.settle("mine", active=True)
+    assert await schedule_book.admit(schedule_book.content_of(mine), 5)
+    if not readable:
+        async with get_async_db() as db:
+            await db.execute("DROP TABLE schedule_runs")
+            await db.commit()
+    enc = await gx.create_encrypted_export(user, _PHRASE)
+    try:
+        with pyzipper.AESZipFile(str(enc)) as zf:
+            zf.setpassword(_PHRASE.encode())
+            manifest = json.loads(zf.read("manifest.json"))
+            assert "schedules.json" in zf.read("README.txt").decode()
+            assert "schedules" in manifest["included"]
+            assert manifest["counts"]["schedules"] == int(readable)
+            missing = {"reason": "schedules_unavailable"}
+            assert (missing in manifest["skipped"]) is not readable
+            assert ("schedules.json" in zf.namelist()) is readable
+            if readable:
+                found = json.loads(zf.read("schedules.json"))
+                assert [row["schedule_id"] for row in found["orders"]] == ["mine"]
+                assert [row["due_at"] for row in found["runs"]] == [5]
     finally:
         enc.unlink(missing_ok=True)
 

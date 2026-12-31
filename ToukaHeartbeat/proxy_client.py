@@ -11,9 +11,11 @@ import httpx
 if __package__:
     from .config import settings
     from .errors import HeartbeatError
+    from .models import DEFAULT_WAKE_PROMPT
 else:
     from config import settings
     from errors import HeartbeatError
+    from models import DEFAULT_WAKE_PROMPT
 
 if TYPE_CHECKING:
     from .token_provider import TokenProvider
@@ -42,6 +44,9 @@ class ProxyClient:
         session_id: str = "home",
         trigger: str | None = None,
         schedule_mode: str | None = None,
+        schedule_id: str | None = None,
+        due_at: int | None = None,
+        when: str | None = None,
     ) -> int:
         """發送喚醒指令至 Proxy。"""
         try:
@@ -49,7 +54,7 @@ class ProxyClient:
         except HeartbeatError as error:
             logger.warning("Heartbeat outbound unavailable: %s", error.public_detail()["code"])
             return error.status_code
-        final_prompt = init_prompt or "這是妳的「自主心跳時間」，請檢查是否有需要處理的事項？"
+        final_prompt = init_prompt or DEFAULT_WAKE_PROMPT
 
         payload = {
             "token": credential.value,
@@ -63,6 +68,9 @@ class ProxyClient:
             "session_id": session_id,
             "trigger": trigger,
             "schedule_mode": schedule_mode,
+            "schedule_id": schedule_id,
+            "due_at": due_at,
+            "when": when,
         }
 
         try:

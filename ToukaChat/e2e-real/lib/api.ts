@@ -1,6 +1,7 @@
 import path from "node:path";
 import type {
-  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, HeartbeatSchedule, LocalFolderPage, McpServerStatus, SessionActivity, WaitingListResponse,
+  ApprovalStatsResponse, AutonomyConfig, AwayPermitStatus, HeartbeatSchedule, LocalFolderPage, McpServerStatus, ScheduleView, SessionActivity,
+  WaitingListResponse,
 } from "@/lib/types";
 import type { components } from "@/types/api";
 import {
@@ -255,9 +256,9 @@ export async function setSlidingWindow(token: string, config: object): Promise<v
 const SCHEDULES = "/v1/heartbeat/schedules";
 
 /** 排程服務裡現在的清單，和存、刪都要帶的版本號。 */
-export async function readSchedules(token: string): Promise<{ rows: HeartbeatSchedule[]; revision: string }> {
+export async function readSchedules(token: string): Promise<{ rows: ScheduleView[]; revision: string }> {
   const { text, headers } = await send("GET", SCHEDULES, token);
-  return { rows: JSON.parse(text) as HeartbeatSchedule[], revision: headers.get("etag") ?? "" };
+  return { rows: JSON.parse(text) as ScheduleView[], revision: headers.get("etag") ?? "" };
 }
 
 /** 把清單換成這幾筆。排程服務是真的，到點會叫醒靈魂：測試完用空的清掉。 */
@@ -293,6 +294,30 @@ export async function awakenSoulOf(agentId: string, options: { pulseCount?: numb
     init_prompt: options.initPrompt ?? "實際驗證：心跳",
     ...(options.sessionId ? { session_id: options.sessionId } : {}),
   });
+}
+
+/**
+ * 排程到點時排程服務送的那一份（ADR-0400）；`dueAt` 是原定時間（毫秒），同一次再送就給一樣的。
+ * `noted` 是「記下了這一次」的標頭。
+ */
+export async function fireSchedule(one: HeartbeatSchedule, dueAt: number): Promise<{ status: string; noted: string | null }> {
+  const { mode, interval_minutes, daily_times, weekdays, once_datetime } = one;
+  const when = { interval: { interval_minutes, mode }, daily: { daily_times, mode, weekdays }, once: { mode, once_datetime } }[mode];
+  const { text, headers } = await send("POST", "/v1/heartbeat/awaken", null, {
+    token: process.env[ENV_HEARTBEAT_TOKEN] ?? "",
+    agent_id: one.agent_id,
+    pulse_count: one.pulse_count,
+    init_prompt: one.init_prompt,
+    security_level: one.security_level,
+    session_mode: one.session_mode,
+    session_id: one.session_id,
+    trigger: "schedule",
+    schedule_mode: mode,
+    schedule_id: one.id,
+    due_at: dueAt,
+    when: JSON.stringify(when),
+  });
+  return { status: (JSON.parse(text) as { status: string }).status, noted: headers.get("x-touka-schedule-run") };
 }
 
 /** 自主行為設定（生效中的值，ADR-0370）。 */

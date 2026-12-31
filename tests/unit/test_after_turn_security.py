@@ -1,7 +1,7 @@
 """忙時延後的登記簿（ADR-0393）：這一輪收尾之後才輪到，只靠事件，不靠計時器.
 
 - 忙的時候什麼都不開跑；「結束了」的事件來了才看，最早的先跑，跑完再看一次。
-- 定時與手動的，同一個提示只留最新一筆；不同的排程與一次性的各留一筆；一段對話最多 8 筆；
+- 定時與手動的，同一個排程只留最新一筆；不同的排程與一次性的各留一筆；一段對話最多 8 筆；
   定時的等超過 1 小時就不跑。
 - 對話被停止或刪掉、靈魂被重置或刪除：在等的都丟掉。
 - 看忙與佔住是同一步；佔著的期間別人不會也開跑。沒有人拿著的佔位自己消失。
@@ -28,9 +28,11 @@ from src.services import (
     destructive_ops,
     dispatcher,
     proxy_service,
+    schedule_book,
     stream_buffer_service,
 )
 from src.services.after_turn import MAX_WAITING, SCHEDULE_WAIT_SECONDS, AfterTurn, Waiting
+from src.utils import schedules_db
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -52,7 +54,7 @@ class Book:
 
     def put(
         self, name: str, kind: Any = "once", asked_at: float = 0.0, sid: str = SID,
-        prompt: str = "check",
+        key: str = "check",
     ) -> bool:
         async def start(_claim: object) -> None:
             self.ran.append(name)
@@ -68,7 +70,7 @@ class Book:
                 since=destructive_ops.generation(SOUL) or 0,
                 start=start,
                 dropped=lambda reason: self.dropped.append((name, reason)),
-                prompt=prompt,
+                key=key,
             )
         )
 
@@ -149,9 +151,9 @@ async def test_only_the_newest_scheduled_or_manual_one_is_kept(book: Book, kind:
 @pytest.mark.parametrize("kind", ["schedule", "manual"])
 async def test_different_schedules_do_not_push_each_other_out(book: Book, kind: str) -> None:
     """同一段對話有好幾個排程時，每一個都輪得到；同一個的才只留最新一筆."""
-    assert book.put("mail", kind, 1.0, prompt="mail")
-    assert book.put("report", kind, 2.0, prompt="report")
-    assert book.put("mail again", kind, 3.0, prompt="mail")
+    assert book.put("mail", kind, 1.0, key="mail")
+    assert book.put("report", kind, 2.0, key="report")
+    assert book.put("mail again", kind, 3.0, key="mail")
     assert book.dropped == [("mail", "busy")]
     await book.ended()
     assert book.ran == ["report", "mail again"]
@@ -378,9 +380,10 @@ def _name(call: ast.Call) -> str:
 
 
 def test_the_new_file_has_no_timer_and_no_polling() -> None:
-    source = Path(str(after_turn_mod.__file__)).read_text(encoding="utf-8")
-    assert not {_name(call) for call in _calls(after_turn_mod.__file__)} & _TIMERS
-    assert not [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.While)]
+    for module in (after_turn_mod, schedule_book, schedules_db):  # 排程的執行紀錄也是（ADR-0400）
+        source = Path(str(module.__file__)).read_text(encoding="utf-8")
+        assert not {_name(call) for call in _calls(module.__file__)} & _TIMERS
+        assert not [n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.While)]
 
 
 def _callers(module: Any, wanted: Callable[[ast.Call], bool]) -> list[str]:

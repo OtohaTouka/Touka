@@ -62,6 +62,7 @@ _FRESH = _levels(
     "models.update_model_settings", "models.delete_model",
     # 心跳排程
     "heartbeat.upsert_human_heartbeat_schedule", "heartbeat.delete_human_heartbeat_schedule",
+    "heartbeat.confirm_human_heartbeat_schedules",
     # 技能與 MCP（能以 Touka 權限跑程式）
     "skills.update_skill", "skills.delete_skill", "skills.install_skill",
     "skills.install_catalog_skill", "creation.create_skill_endpoint",

@@ -306,6 +306,32 @@ export function carriedSummaries(soulId: string): string[] {
   }
 }
 
+export interface ScheduleRun {
+  due_at: number;
+  state: string;
+  reason: string | null;
+  person_id: string | null;
+}
+
+/** 這個排程每一次走到哪、為什麼、用誰的身分（ADR-0400）：還沒有端點會回，直接唯讀打開沙盒的資料庫看。 */
+export function scheduleRuns(scheduleId: string): ScheduleRun[] {
+  const db = new DatabaseSync(sessionDatabase(), { readOnly: true, timeout: 5_000 });
+  try {
+    return db
+      .prepare("SELECT due_at, state, reason, person_id FROM schedule_runs WHERE schedule_id = ? ORDER BY due_at")
+      .all(scheduleId)
+      .map((row) => ({ ...row }) as unknown as ScheduleRun);
+  } finally {
+    db.close();
+  }
+}
+
+/** 不經排程頁，直接在排程服務的設定檔加一筆（像是手動改檔、別的程式寫的）。 */
+export function writeScheduleByHand(one: object): void {
+  const config = JSON.parse(sandboxText(["heartbeat.json"])) as { schedules: object[] };
+  sandboxText(["heartbeat.json"], JSON.stringify({ ...config, schedules: [...config.schedules, one] }));
+}
+
 export async function resetRecorders(): Promise<void> {
   await getJson(`${FAKE_MODEL_ORIGIN}/_reset`);
   await getJson(`${HOOK_SINK_ORIGIN}/_reset`);
