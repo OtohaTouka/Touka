@@ -247,9 +247,9 @@ class HeartbeatScheduleBridge:
 
         An older Heartbeat ignores the days and would run every day. Stopping is never refused.
         """
-        if saved.active and saved.mode == "daily" and saved.weekdays:
-            if not await self._knows_weekdays():
-                raise ToukaException(ErrorCode.HEARTBEAT_WEEKDAYS_UNSUPPORTED)
+        on_weekdays = saved.active and saved.mode == "daily" and saved.weekdays
+        if on_weekdays and not await self._knows_weekdays():
+            raise ToukaException(ErrorCode.HEARTBEAT_WEEKDAYS_UNSUPPORTED)
 
     async def _knows_weekdays(self) -> bool:
         response = await self._request("GET", "/status")

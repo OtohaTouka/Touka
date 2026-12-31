@@ -10,6 +10,7 @@ import asyncio
 import inspect
 import logging
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pytest
 from src.core.exceptions import ToukaException
@@ -150,6 +151,16 @@ def test_a_database_that_never_copied_the_old_ones_asks_too(page: Page) -> None:
     assert runs("alice-job")
 
 
+def test_bringing_back_notes_the_old_ones_first_by_itself(page: Page) -> None:
+    """不靠呼叫的人先讀過一次：這一步自己就要先記好."""
+    restored_schedules.keep([row("back")])
+
+    asyncio.run(HeartbeatScheduleBridge(ORIGIN, SERVICE_SECRET, lambda _soul: True)._bring_back())
+
+    assert page.open() == {"alice-job": False, "back": True}
+    assert not runs("back")
+
+
 def test_an_older_heartbeat_gets_nothing(page: Page, caplog: pytest.LogCaptureFixture) -> None:
     """它叫醒時不說是哪一個排程，主程式擋不住：整份留著，等它更新."""
     restored(row("back"))
@@ -213,6 +224,21 @@ def test_the_page_opens_when_only_bringing_back_fails(
         assert page.open() == {"alice-job": True}
     assert left() == ["back"]
     assert "HEARTBEAT_OUTCOME_UNKNOWN" in caplog.text
+
+
+def test_the_page_opens_when_the_list_cannot_be_written(
+    page: Page, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """放回去了，清單卻改不了：頁面照開，下次打開也不會再放一次."""
+    restored(row("back"))
+    with monkeypatch.context() as patched, caplog.at_level(logging.WARNING):
+        patched.setattr(restored_schedules, "keep", Mock(side_effect=PermissionError("in use")))
+        assert page.open() == {"alice-job": True, "back": True}
+    assert "PermissionError" in caplog.text
+    assert left() == ["back"]
+
+    assert page.open() == {"alice-job": True, "back": True}
+    assert left() == []
 
 
 @pytest.mark.parametrize(

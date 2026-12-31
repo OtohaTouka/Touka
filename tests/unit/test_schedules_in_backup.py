@@ -165,6 +165,19 @@ def test_a_backup_without_schedules_is_made_and_says_so(
     assert site.mod.NO_SCHEDULES in capsys.readouterr().err
 
 
+def test_a_folder_where_the_old_file_used_to_be_is_not_the_one_in_use(site: Site) -> None:
+    """以前的單檔掛載會把 ``ToukaHeartbeat/config.json`` 建成資料夾，而且比現用的檔新."""
+    now = site.heartbeat(DOCKER, "now", age=60)
+    folder = site.home / DIRECT
+    folder.mkdir()
+    os.utime(folder, (now.stat().st_mtime + 60,) * 2)
+
+    archive = site.back_up()
+
+    assert backed_up(archive) == ["now"]
+    assert OLD_MEMBER not in members(archive)
+
+
 def test_the_service_understands_what_the_script_says(mod: ModuleType) -> None:
     """``create_backup`` 靠這一行知道沒有帶到；兩邊不能各寫各的."""
     assert mod.NO_SCHEDULES == system_backup.NO_SCHEDULES
