@@ -493,7 +493,7 @@
 | Auto 審查員（輸入格式、判決解析、P7 計數） | `services/auto_reviewer.py`；設定 `AutoReviewConfig`（`autonomy.json` 的 `auto_review`）；P7 的格（ADR-0354）：`BreakerCell`、`BreakerScope`、沒人在場那張表 `ReviewBreaker`（唯一一份是模組層級的 `unattended_breakers`；`AutoReviewer` 不持有計數），取格 `breaker_cell_for`，算哪一種 `utils/presence.breaker_kind`、`attended_turn` | ToolExecutor、互審 `policy_command_gate`（`CommandReviewer.human_approved`）、`subagent_tools._mark_subagent_run`、聊天端點 `_apply_chat_request_context` |
 | Manual 下不跳卡的內部記帳（ADR-0354） | `models/safety.py` `MANUAL_NO_CARD_ACTIONS`、`_manual_own_task_list`；參數判斷 `utils/task_list_bookkeeping.own_task_list_bookkeeping`（和 `MissionManager._resolve_target_agent_id` 一致，測試釘住） | `tool_executor._own_task_list`（environment 的 `own_task_list`、`attended_turn`） |
 | 審查員核准的可信欄位 | `tools/execution_context.py` 的 `_approved_by`＝`APPROVED_BY_AUTO_REVIEWER` | ToolExecutor → terminal（只滿足 `REVIEW`） |
-| 心跳 `security_level` → 模式 | `routers/heartbeat._SECURITY_LEVEL_TO_AUTH` | `/awaken`、`/retrigger`；前端 `heartbeat_mode.ts` 只做顯示對照 |
+| 心跳 `security_level` → 模式 | `utils/auth_mode.mode_for_level` | `/awaken`、`/retrigger`、排程表（`schedule_book`）；前端 `heartbeat_mode.ts` 只做顯示對照 |
 | 排程到點時是不是在家對話跑 | `routers/heartbeat._wants_home` | `/awaken`；前端 `heartbeat_mode.ts` 的 `wakesAtHome()` 只做顯示對照 |
 | IDE「由人核准」標記格式 | Proxy `utils/ide_human_approval.py`（產生）＋ `ToukaIDE/src/mcp/humanApproval.ts`（驗證），兩邊共用測試向量 | `call_ide_tool`、IDE MCP server |
 

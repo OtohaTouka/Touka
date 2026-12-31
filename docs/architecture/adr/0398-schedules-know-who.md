@@ -49,7 +49,7 @@
 |---|---|
 | 主程式新、Heartbeat 舊 | 叫醒沒有編號，照以前的方式跑：查第一位主人、不記是哪一次、停用與確認都管不到它。所以三個映像要一起重建 |
 | 主程式舊、Heartbeat 新 | 多的欄位被忽略，照舊跑 |
-| 退回舊版 | 三張表留著無害，之後再升回來接著用；中間新建的要確認 |
+| 退回舊版 | 三張表留著無害，之後再升回來接著用；中間新建的、改過內容的要確認。用舊版還原備份時不會清空紀錄（舊版不認得這三張表），升回來之後照備份裡的；跑之前照樣比內容、查排的那個人 |
 
 舊版寫不進表，也認不出之後的版本留下的排程（提示以 `touka-schedule:` 開頭）。這個版本遇到就不跑、不請人確認，也不准在排程頁填這種提示：它看不到那個排程要做什麼。
 
@@ -70,4 +70,4 @@
 
 ## 測試
 
-`tests/unit/test_schedule_runs_security.py`（到點、輪到、查誰）、`test_schedule_owner_security.py`（存檔、存到一半、確認；兩個服務都是真的）、`test_schedule_cleanup.py`（不在了的時候）、`test_heartbeat_schedule_transactions.py`（原定時間）、`ToukaChat/e2e-real/heartbeat-schedules.spec.ts`。
+`tests/unit/test_schedule_runs_security.py`（到點、輪到、查誰）、`test_schedule_owner_security.py`（存檔、存到一半、確認；兩個服務都是真的）、`test_schedule_cleanup.py`（不在了的時候）、`test_heartbeat_schedule_transactions.py`（原定時間）、`ToukaChat/e2e-real/heartbeat-schedules.spec.ts`、`schedules-know-who.spec.ts`（排程服務真的到點叫醒、同一次再送、確認之後會跑、另一位主人改了換人、等的時候停用）。

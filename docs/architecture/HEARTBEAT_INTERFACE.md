@@ -277,7 +277,7 @@ def verify_heartbeat_token(
 - 驗證 Agent 是否具有 `heartbeat_awakening` capability
 
 ### 3. 安全策略映射 (Security Level) — DA24 加固 ⭐
-Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模式。映射由**允許清單** `_SECURITY_LEVEL_TO_AUTH` ＋ `_resolve_auth_level()` 統籌（**SSOT**，ADR-0246）：
+Heartbeat 呼叫時會根據請求參數與角色定義決定整次 run 的模式。映射由**允許清單** `ToukaProxy/src/utils/auth_mode.py` 的 `mode_for_level()` 統籌（**SSOT**，ADR-0246）：
 *   **`safe` 模式** ⮕ 脈衝期間是 **`Auto`**（無人在場：唯讀與 safe 類照跑，終端與高風險工具直接拒絕、不叫審查員）。
 *   **`full` 模式** ⮕ 脈衝期間是 **`YOLO`**（僅限已指派為 `owner` 角色的 Agent；底線 F1–F4、F7、F8 仍拒絕）。
 *   **未知值（typo/亂碼）⮕ fail-safe 回 `Manual`**（最嚴，並記 warning）。**DA24 修正**：原邏輯 `"SafeAuto" if level=="safe" else "FullYOLO"` 會把**任何非 `"safe"` 值都升級為 FullYOLO**（全自動、無 HITL）；後來僅明確的 `"full"` 才給全自動，看不懂的值先退回 SafeAuto，2c 起退回 Manual。
