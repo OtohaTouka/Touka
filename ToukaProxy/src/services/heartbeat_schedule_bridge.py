@@ -7,7 +7,7 @@ so whatever happens in between, a schedule stops and asks instead of running for
 
 import asyncio
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from typing import Any, Final
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -58,17 +58,8 @@ _SAFE_PHASES = frozenset(
 )
 _SAFE_STATES = frozenset({"OLD", "NEW", "CURRENT", "UNKNOWN", "PAUSED", "STOPPED"})
 # Ours to say, never the browser's: dropped before a schedule is saved.
-_NOT_THE_BROWSERS: Final = frozenset(
-    {
-        "made_by",
-        "needs_confirm",
-        "stopped_reason",
-        "person_id",
-        "origin",
-        "content_by",
-        "commands",
-        "commands_by",
-    }
+_NOT_THE_BROWSERS: Final = {"person_id", "origin", "content_by", "commands", "commands_by"} | (
+    set(ScheduleView.model_fields) - set(HeartbeatSchedule.model_fields)
 )
 _ONE_CHANGE_AT_A_TIME = asyncio.Lock()
 
@@ -77,11 +68,7 @@ class HeartbeatScheduleBridge:
     """Translate human authority to one service request without exposing its key."""
 
     def __init__(
-        self,
-        origin: str | None,
-        token: str,
-        can_manage: Callable[[str], bool],
-        person_id: str = "",
+        self, origin: str | None, token: str, can_manage: Callable[[str], bool], person_id: str = ""
     ) -> None:
         self.token = token.strip()
         self.can_manage = can_manage
@@ -225,7 +212,7 @@ class HeartbeatScheduleBridge:
         schedule: HeartbeatSchedule, existing: HeartbeatSchedule | None
     ) -> tuple[HeartbeatSchedule, dict[str, Any]]:
         """Return the schedule as Heartbeat will have it, and what to send for that."""
-        sent = schedule.model_dump(exclude_unset=True, exclude=set(_NOT_THE_BROWSERS))
+        sent = schedule.model_dump(exclude_unset=True, exclude=_NOT_THE_BROWSERS)
         sent["id"] = schedule.id or uuid.uuid4().hex
         before = existing or HeartbeatSchedule(agent_id=schedule.agent_id)
         try:
@@ -277,30 +264,30 @@ class HeartbeatScheduleBridge:
             await schedule_book.settle(str(saved.id), active=saved.active)
             return result
 
+    async def _visible(
+        self, identifiers: Collection[str], expected: str
+    ) -> Sequence[HeartbeatSchedule]:
+        """Return these schedules if every one is visible and the list is still the same."""
+        schedules, current = await self.known()
+        found = [i for i in schedules if i.id in identifiers and self.can_manage(i.agent_id)]
+        if len(found) != len(set(identifiers)):
+            raise ToukaException(ErrorCode.HEARTBEAT_SCHEDULE_NOT_FOUND)
+        if expected != current:
+            raise ToukaException(ErrorCode.HEARTBEAT_REVISION_CONFLICT)
+        return found
+
     async def confirm(self, identifiers: Collection[str], revision: str | None) -> None:
         """Put schedules this person has looked at under their name, all or none."""
         expected = self._require_revision(revision)
         async with _ONE_CHANGE_AT_A_TIME:
-            schedules, current = await self.known()
-            found = [
-                one for one in schedules if one.id in identifiers and self.can_manage(one.agent_id)
-            ]
-            if len(found) != len(set(identifiers)):
-                raise ToukaException(ErrorCode.HEARTBEAT_SCHEDULE_NOT_FOUND)
-            if expected != current:
-                raise ToukaException(ErrorCode.HEARTBEAT_REVISION_CONFLICT)
-            await schedule_book.confirm(found, self.person_id)
+            found = await self._visible(identifiers, expected)
+            await schedule_book.confirm([*found], self.person_id)
 
     async def delete(self, identifier: str, revision: str | None) -> None:
         """Delete only a currently visible identifier with a matching revision."""
         expected = self._require_revision(revision)
         async with _ONE_CHANGE_AT_A_TIME:
-            schedules, current = await self.known()
-            existing = next((item for item in schedules if item.id == identifier), None)
-            if existing is None or not self.can_manage(existing.agent_id):
-                raise ToukaException(ErrorCode.HEARTBEAT_SCHEDULE_NOT_FOUND)
-            if expected != current:
-                raise ToukaException(ErrorCode.HEARTBEAT_REVISION_CONFLICT)
+            (existing,) = await self._visible([identifier], expected)
             await self._change(existing, expected, stop=True, body=None)
             await schedule_book.forget(identifier)
 
