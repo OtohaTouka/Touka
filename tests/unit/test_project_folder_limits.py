@@ -123,6 +123,7 @@ async def test_a_check_that_did_not_finish_changes_nothing(
     text = await project(**case)
     assert "CRUD permissions" in text and "renders/round-3.png" in text
     assert "You cannot use" not in text
+    assert every_command_asks(project.ctx) is True
 
 
 async def test_a_wrong_place_in_the_project_space_stops_commands_only(project: Any) -> None:
