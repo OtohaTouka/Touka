@@ -63,12 +63,12 @@ def _refused_in_space(ctx: Any) -> bool:
 def files_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
     """這一輪的指令讀不讀得到 Touka 這邊的檔：``command_place``，再扣掉每一條都會被拒絕的時候.
 
-    專用空間的專案只在執行器跑，心跳（沒人在場）不能跑（ADR-0332、0393）；位置不對、執行器用不了或
-    沒掛那個空間也直接拒絕。有設執行器、只是剛重開還沒檢查過的不算用不了：跑指令前會先檢查。
+    專用空間的專案只在執行器跑，心跳（沒人在場）在專案裡不能跑（ADR-0332、0393）；位置不對、執行器
+    用不了或沒掛那個空間也直接拒絕。有設執行器、只是剛重開還沒檢查過的不算用不了：跑指令前會先檢查。
     ``<execution_environment>`` 講的是這台有哪些程式：有人在場時只看 ``command_place``，心跳看這裡。
     """
     place = command_place(ctx, offered)
+    if place == "nowhere" or command_rule(ctx) == "refused":
+        return "nowhere"
     space = ctx.get(PROJECT_SPACE)
-    if place == "nowhere" or not (space and space.dedicated):
-        return place
-    return "nowhere" if _refused_in_space(ctx) else "executor"
+    return "executor" if space and space.dedicated else place

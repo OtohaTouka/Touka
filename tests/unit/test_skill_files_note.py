@@ -306,13 +306,13 @@ async def test_a_heartbeat_in_a_project_of_the_space_is_not_told_to_read(
     text, ctx = await _round_in_project(monkeypatch, monitor, anchor, root, heartbeat_run=True)
     assert ctx[TURN_SKILLS_KEY].place == "nowhere"
     assert "nothing you have this turn can open them" in _block(text) and str(skills) not in text
-    # 也不教它裝套件（ADR-0388）；同一個專案有人在場時、心跳在一般的專案裡照說
+    # 也不教它裝套件（ADR-0388）；同一個專案有人在場時照說。一般的專案心跳也跑不了指令
     assert f"<{EXECUTION_ENVIRONMENT}>" not in text
     text, _ctx = await _round_in_project(monkeypatch, monitor, anchor, root)
     assert f"<{EXECUTION_ENVIRONMENT}>" in text
     (outside := tmp_path / "work").mkdir()
-    text, _ctx = await _round_in_project(monkeypatch, monitor, anchor, outside, heartbeat_run=True)
-    assert f"<{EXECUTION_ENVIRONMENT}>" in text
+    text, ctx = await _round_in_project(monkeypatch, monitor, anchor, outside, heartbeat_run=True)
+    assert f"<{EXECUTION_ENVIRONMENT}>" not in text and ctx[TURN_SKILLS_KEY].place == "nowhere"
 
 
 async def test_right_after_a_restart_a_project_in_the_space_is_still_told_where(

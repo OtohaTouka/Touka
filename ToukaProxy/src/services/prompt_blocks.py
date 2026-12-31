@@ -242,7 +242,7 @@ def build_approval_context(
         )
     if mode != "Manual" and human_present and commands == "asks":
         lines.append(
-            "In this conversation every execute_command call shows an approval card: put steps "
+            "As this turn starts, every execute_command call shows an approval card: put steps "
             "that belong together in one command."
         )
     elif mode == "YOLO" and commands == "runs":

@@ -60,6 +60,7 @@ def project(monkeypatch: pytest.MonkeyPatch) -> Any:
         monkeypatch.setattr(context_layer, "get_project_context", AsyncMock(return_value=USUAL))
         monkeypatch.setattr(context_layer, "_project_space", AsyncMock(return_value=space))
         monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot(level))
+        monkeypatch.setattr(isolation_monitor, "dedicated_executor_issue", lambda: None)
         turn = PipelineContext(identity=SOUL)
         for key, value in ctx.items():
             turn[key] = value
@@ -115,7 +116,9 @@ async def test_a_folder_nobody_could_find_does_not_break_the_turn(
 ) -> None:
     missing = AsyncMock(return_value=None)
     monkeypatch.setattr(project_root_gate.async_db, "get_project_root_path", missing)
-    assert "CRUD permissions" in await project(root=None, reason=ROOT_NOT_FOUND)
+    text = await project(root=None, reason=ROOT_NOT_FOUND, space=DEDICATED)
+    assert "CRUD permissions" in text
+    assert context_layer.COMMANDS_START_HERE not in text  # 指令在自己的空間跑，不從這裡開始
 
 
 @pytest.mark.parametrize("case", [{"reason": SCAN_LIMIT}, {"broken": True}, {}])
@@ -127,6 +130,8 @@ async def test_a_check_that_did_not_finish_changes_nothing(
     assert "CRUD permissions" in text and "renders/round-3.png" in text
     assert "You cannot use" not in text
     assert every_command_asks(project.ctx) is True
+    assert context_layer.COMMANDS_START_HERE in await project(**case, space=DEDICATED)
+    assert command_rule(project.ctx) == "runs"
 
 
 async def test_a_wrong_place_in_the_project_space_stops_commands_only(project: Any) -> None:

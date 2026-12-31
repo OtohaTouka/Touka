@@ -152,11 +152,11 @@ async def _project_context(
     if (elsewhere := told_to_soul(place, person)) is not None:
         return elsewhere
     text = await get_project_context(project_id)
-    reached = verdict is None or bool(verdict.root)  # 靈魂拿不到根：指令照個人空間的規則
-    space = await _project_space(project_id) if reached else OUTSIDE
+    space = await _project_space(project_id)
     if space.dedicated and verdict and verdict.reason not in (None, SCAN_LIMIT):
         space = ProjectScope("refused", reason=verdict.reason)
-    ctx[PROJECT_SPACE] = space if reached else None
+    # 靈魂拿不到根：指令照個人空間的規則
+    ctx[PROJECT_SPACE] = space if verdict is None or verdict.root else None
     if not text:
         return text
     refused = await _cannot_use(project_id, text, space, verdict, ctx)
