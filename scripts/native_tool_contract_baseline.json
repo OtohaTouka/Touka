@@ -107,6 +107,7 @@
         "Import(names=[alias(name='logging')])",
         "ImportFrom(module='typing', names=[alias(name='TYPE_CHECKING'), alias(name='Any')], level=0)",
         "ImportFrom(module='memory_server.config_utils', names=[alias(name='get_resource_proxy')], level=0)",
+        "ImportFrom(module='memory_server.services.lifecycle', names=[alias(name='forget_note'), alias(name='update_note')], level=0)",
         "ImportFrom(module='memory_server.services.personal_catalog', names=[alias(name='run_vault_action')], level=0)",
         "ImportFrom(module='memory_server.tools.core_file_ops', names=[alias(name='IN_PLACE'), alias(name='PathGuardError'), alias(name='core_delete'), alias(name='core_find'), alias(name='core_grep'), alias(name='core_insert'), alias(name='core_list'), alias(name='core_read'), alias(name='core_str_replace'), alias(name='core_undo'), alias(name='core_write'), alias(name='drive_target')], level=0)",
         "ImportFrom(module='memory_server.tools.diag', names=[alias(name='manage_duplicate_memories'), alias(name='memory_diagnostics'), alias(name='reindex_memories')], level=0)",
@@ -185,6 +186,7 @@
       "models": [
         "MemorySaveInput",
         "MemoryQueryInput",
+        "MemoryUpdateInput",
         "MemoryForgetInput",
         "MemoryDuplicatesInput",
         "MemoryRandomInput",
@@ -210,6 +212,7 @@
       "models": [
         "MemorySaveInput",
         "MemoryQueryInput",
+        "MemoryUpdateInput",
         "MemoryForgetInput",
         "MemoryDuplicatesInput",
         "MemoryRandomInput",
@@ -267,6 +270,24 @@
     },
     {
       "source": "ToukaMemory/src/memory_server/tools/__init__.py",
+      "function": "update_memory",
+      "models": [
+        "MemoryUpdateInput"
+      ],
+      "aliases": {},
+      "trusted": [
+        "self",
+        "identity",
+        "manager",
+        "resource_proxy"
+      ],
+      "receivers": [
+        "kwargs"
+      ],
+      "parameters": true
+    },
+    {
+      "source": "ToukaMemory/src/memory_server/tools/__init__.py",
       "function": "forget_memory",
       "models": [
         "MemoryForgetInput"
@@ -309,33 +330,14 @@
       "models": [
         "MemoryQueryInput"
       ],
-      "aliases": {
-        "importance_min": "importance"
-      },
-      "trusted": [
-        "self",
-        "identity",
-        "manager",
-        "resource_proxy",
-        "source_resolver"
-      ],
-      "receivers": [
-        "kwargs"
-      ],
-      "parameters": true
-    },
-    {
-      "source": "ToukaMemory/src/memory_server/services/manager.py",
-      "function": "MemoryManager.resolve_duplicate",
-      "models": [
-        "MemoryForgetInput"
-      ],
       "aliases": {},
       "trusted": [
         "self",
         "identity",
         "manager",
-        "resource_proxy"
+        "resource_proxy",
+        "source_resolver",
+        "teller"
       ],
       "receivers": [
         "kwargs"
@@ -1135,21 +1137,11 @@
         ],
         "dynamic": []
       },
-      "MemoryManager.scan_range_note": {
-        "parameters": [
-          "self",
-          "identity"
-        ],
-        "kwargs": null,
-        "reads": [],
-        "dynamic": []
-      },
       "MemoryManager.normalize_time_range": {
         "parameters": [
           "self",
           "date_start",
-          "date_end",
-          "is_recent"
+          "date_end"
         ],
         "kwargs": null,
         "reads": [],
@@ -1161,53 +1153,22 @@
           "identity",
           "query",
           "limit",
-          "tags",
           "importance",
-          "importance_min",
-          "emotions",
           "date_start",
           "date_end",
-          "is_recent",
           "include_sources",
-          "source_resolver"
+          "source_resolver",
+          "teller"
         ],
         "kwargs": null,
-        "reads": [
-          [
-            "res",
-            "emotions"
-          ],
-          [
-            "res",
-            "fact_id"
-          ],
-          [
-            "res",
-            "id"
-          ],
-          [
-            "res",
-            "importance"
-          ],
-          [
-            "res",
-            "tags"
-          ],
-          [
-            "v",
-            "fact_id"
-          ],
-          [
-            "x",
-            "importance"
-          ]
-        ],
+        "reads": [],
         "dynamic": []
       },
       "MemoryManager.find_duplicates": {
         "parameters": [
           "self",
-          "identity"
+          "identity",
+          "teller"
         ],
         "kwargs": null,
         "reads": [
@@ -1242,11 +1203,11 @@
         ],
         "dynamic": []
       },
-      "MemoryManager.resolve_duplicate": {
+      "MemoryManager.scan_range_note": {
         "parameters": [
           "self",
           "identity",
-          "fact_id_to_archive"
+          "teller"
         ],
         "kwargs": null,
         "reads": [],
@@ -2198,6 +2159,22 @@
       },
       "forget_memory": {
         "parameters": [
+          "identity",
+          "fact_id_to_archive"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
+          [
+            "kwargs",
+            "manager"
+          ]
+        ],
+        "dynamic": [
+          "Name(id='kwargs', ctx=Load())"
+        ]
+      },
+      "update_memory": {
+        "parameters": [
           "identity"
         ],
         "kwargs": "kwargs",
@@ -2770,7 +2747,14 @@
           "identity",
           "manager",
           "action",
-          "target_id"
+          "target_id",
+          "content",
+          "tags",
+          "importance",
+          "emotions",
+          "origin",
+          "source_context",
+          "teller"
         ],
         "kwargs": "kwargs",
         "reads": [
@@ -3432,7 +3416,8 @@
       "random_recall": {
         "parameters": [
           "identity",
-          "manager"
+          "manager",
+          "teller"
         ],
         "kwargs": "kwargs",
         "reads": [],
@@ -4180,19 +4165,21 @@
       }
     },
     "ToukaProxy/src/tools/builtin/memory.py": {
-      "memory_tools": {
+      "_trusted": {
         "parameters": [
-          "action"
+          "action",
+          "fields",
+          "kwargs"
         ],
-        "kwargs": "kwargs",
+        "kwargs": null,
         "reads": [
           [
-            "clean_kwargs",
-            "include_sources"
+            "fields",
+            "content"
           ],
           [
-            "clean_kwargs",
-            "operation"
+            "fields",
+            "include_sources"
           ],
           [
             "kwargs",
@@ -4201,14 +4188,21 @@
           [
             "kwargs",
             "identity"
-          ],
+          ]
+        ],
+        "dynamic": [
+          "Name(id='run', ctx=Load())"
+        ]
+      },
+      "memory_tools": {
+        "parameters": [
+          "action"
+        ],
+        "kwargs": "kwargs",
+        "reads": [
           [
             "kwargs",
-            "request_id"
-          ],
-          [
-            "kwargs",
-            "session_id"
+            "_ctx"
           ]
         ],
         "dynamic": [

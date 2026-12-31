@@ -9,6 +9,7 @@ import pytest
 from memory_server import config_utils as memory_config_utils
 from memory_server import factual as factual_module
 from memory_server.factual import FactualStore
+from memory_server.models.teller import Teller
 from memory_server.vector import VectorStore
 from src.models.identity import AgentIdentity
 from src.tools.builtin import memory as memory_gateway
@@ -132,6 +133,7 @@ async def test_memory_gateway_does_not_forward_execution_metadata(
         "action": "query",
         "query": "needle",
         "identity": identity,
+        "teller": Teller(),  # 閘道自己蓋上的（ADR-0401）
     }
 
 

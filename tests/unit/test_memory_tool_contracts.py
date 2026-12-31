@@ -1,15 +1,28 @@
-"""Public memory arguments and query-to-archive contract, with isolated stores."""
+"""Public memory arguments: what the soul is told, and what is still accepted (ADR-0401)."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
-from unittest.mock import MagicMock, create_autospec
+from unittest.mock import create_autospec
 
 import pytest
 from memory_server import tools as memory_gateway
 from memory_server.services.manager import MemoryManager
+from memory_server.tools import diag
 from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA
 from src.models.identity import AgentIdentity
+from src.tools.contracts import validate_native_arguments
+
+TOLD = ["save", "query", "update", "forget", "random", "conversations"]
+# 沒列給靈魂、但以前學會的照樣叫得動
+UNTOLD: dict[str, dict[str, Any]] = {
+    "manage_dups": {"operation": "scan"},
+    "diagnostics": {},
+    "reindex": {},
+}
+PARAMETERS = MEMORY_TOOLS_SCHEMA["function"]["parameters"]
+TOLD_CHARS = 3_860  # 2027-01-01：以前是 4,500 多
 
 
 @pytest.mark.parametrize(
@@ -18,75 +31,57 @@ from src.models.identity import AgentIdentity
         "emotions",
         "date_start",
         "date_end",
-        "is_recent",
         "fact_id_to_archive",
-        "operation",
-        "target_id",
-        "include_history",
+        "he_asked",
+        "fact_id",
+        "kind",
         "content",
         "origin",
     ],
 )
 def test_memory_public_schema_exposes_supported_field(field: str) -> None:
-    assert field in MEMORY_TOOLS_SCHEMA["function"]["parameters"]["properties"]
+    assert field in PARAMETERS["properties"]
 
 
-def test_memory_public_actions_include_duplicates_but_not_export() -> None:
-    actions = MEMORY_TOOLS_SCHEMA["function"]["parameters"]["properties"]["action"]["enum"]
-    assert "manage_dups" in actions
-    assert "export_facts" not in actions
+def test_the_soul_is_told_only_the_six_actions() -> None:
+    assert PARAMETERS["properties"]["action"]["enum"] == TOLD
+    told = json.dumps(MEMORY_TOOLS_SCHEMA, ensure_ascii=False)
+    assert [name for name in (*UNTOLD, "operation", "target_id", "supersede") if name in told] == []
+
+
+@pytest.mark.parametrize(("action", "more"), UNTOLD.items())
+def test_the_untold_actions_are_still_accepted(action: str, more: dict[str, Any]) -> None:
+    accepted, refused = validate_native_arguments("memory_tools", {"action": action, **more})
+    assert refused is None
+    assert accepted == {"action": action, **more}
+
+
+@pytest.mark.parametrize("gone", ["tags", "emotions", "is_recent", "include_history"])
+def test_a_field_query_no_longer_has_is_refused_not_ignored(gone: str) -> None:
+    from_before = {"tags": ["a"], "emotions": ["a"], "is_recent": True, "include_history": True}
+    asked = {"action": "query", "query": "x", gone: from_before[gone]}
+    accepted, refused = validate_native_arguments("memory_tools", asked)
+    assert accepted == {}
+    assert json.loads(refused or "{}")["error_class"] == "validation_error"
+
+
+def test_what_the_soul_reads_every_round_does_not_grow() -> None:
+    """每一輪都要送：要多寫一句，先拿掉一句."""
+    assert len(json.dumps(MEMORY_TOOLS_SCHEMA, ensure_ascii=False)) <= TOLD_CHARS
 
 
 def test_shared_memory_field_descriptions_retain_action_specific_meanings() -> None:
-    description = MEMORY_TOOLS_SCHEMA["function"]["parameters"]["properties"]["importance"][
-        "description"
-    ]
-    assert "save:" in description and "query:" in description
-    content = MEMORY_TOOLS_SCHEMA["function"]["parameters"]["properties"]["content"]
-    assert "save:" in content["description"] and "manage_dups:" in content["description"]
-    operations = MEMORY_TOOLS_SCHEMA["function"]["parameters"]["properties"]["operation"]
-    assert operations["enum"] == ["scan", "resolve", "supersede"]
+    importance = PARAMETERS["properties"]["importance"]["description"]
+    assert "save:" in importance and "query:" in importance
+    content = PARAMETERS["properties"]["content"]["description"]
+    assert "save:" in content and "update:" in content
 
 
 def test_action_description_retains_required_hints_without_combinators() -> None:
-    description = MEMORY_TOOLS_SCHEMA["function"]["parameters"]["properties"]["action"][
-        "description"
-    ]
+    description = PARAMETERS["properties"]["action"]["description"]
     assert "save" in description and "content" in description
+    assert "update" in description and "fact_id" in description
     assert "forget" in description and "fact_id_to_archive" in description
-
-
-@pytest.mark.asyncio
-async def test_query_exposes_canonical_factual_ids_for_exact_and_semantic_hits() -> None:
-    identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
-    manager = MemoryManager.__new__(MemoryManager)
-    factual = MagicMock()
-    vector = MagicMock()
-    factual.query_facts.return_value = [
-        {"id": "fact-exact", "content": "exact", "created_at": 1700000000}
-    ]
-    # Semantic hits are rechecked against the fact store; this one is still active there.
-    factual.get_active_facts.return_value = {
-        "fact-semantic": {"id": "fact-semantic", "content": "semantic", "created_at": 1700000000}
-    }
-    vector.query_vectors.return_value = [
-        {
-            "id": "vector-point-not-a-fact",
-            "fact_id": "fact-semantic",
-            "content": "semantic",
-            "created_at": 1700000000,
-        }
-    ]
-    manager.get_factual_store = lambda: factual
-    manager.get_vector_store = lambda: vector
-
-    result = await manager.query_memory(identity=identity, query="needle", limit=2)
-
-    assert "ID: fact-exact" in result
-    assert "ID: fact-semantic" in result
-    assert "vector-point-not-a-fact" not in result
-    assert factual.query_facts.call_args.kwargs["identity"] is identity
-    assert vector.query_vectors.call_args.kwargs["identity"] is identity
 
 
 @pytest.mark.asyncio
@@ -95,47 +90,19 @@ async def test_manage_dups_resolve_uses_distinct_public_operation(
 ) -> None:
     identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
     manager = create_autospec(MemoryManager, instance=True)
-    manager.find_duplicates.return_value = []
-    manager.resolve_duplicate.return_value = "archived selected fact"
     monkeypatch.setattr(memory_gateway, "_global_manager", manager)
+    forgot: list[tuple[Any, ...]] = []
+
+    def forget(*args: Any, **_kwargs: Any) -> str:
+        forgot.append(args)
+        return "put away the selected one"
+
+    monkeypatch.setattr(diag, "forget_note", forget)
 
     result = await memory_gateway.memory_tools(
         action="manage_dups", operation="resolve", target_id="selected-fact", identity=identity
     )
 
-    assert result == "archived selected fact"
-    manager.resolve_duplicate.assert_called_once_with(identity, "selected-fact")
+    assert result == "put away the selected one"
+    assert forgot == [(manager, identity, "selected-fact")]
     manager.find_duplicates.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_memory_query_passes_nondefault_filters_to_both_stores() -> None:
-    identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Owner")
-    manager = MemoryManager.__new__(MemoryManager)
-    factual = MagicMock()
-    vector = MagicMock()
-    factual.query_facts.return_value = []
-    vector.query_vectors.return_value = []
-    manager.get_factual_store = lambda: factual
-    manager.get_vector_store = lambda: vector
-    manager.normalize_time_range = lambda start, end, recent: (1700000001, 1700000400)
-    values: dict[str, Any] = {
-        "query": "needle",
-        "limit": 2,
-        "tags": ["tag-a"],
-        "importance": "4",
-        "emotions": ["感謝", "custom-emotion"],
-        "date_start": "2026-09-10",
-        "date_end": "2026-09-11",
-        "is_recent": True,
-    }
-
-    await manager.query_memory(identity=identity, **values)
-
-    for store in (factual.query_facts, vector.query_vectors):
-        actual = store.call_args.kwargs
-        assert actual["identity"] is identity
-        assert actual["tags_any"] == ["tag-a"]
-        assert actual["emotions_any"] == ["感謝", "custom-emotion"]
-        assert actual["importance"] == "4"
-        assert (actual["date_start"], actual["date_end"]) == (1700000001, 1700000400)
