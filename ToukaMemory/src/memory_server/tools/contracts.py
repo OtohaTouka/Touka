@@ -105,7 +105,8 @@ class MemoryDuplicatesInput(PublicToolInput):
     operation: Literal["scan", "resolve", "supersede"] = Field(
         "scan",
         description=(
-            "scan 找重複（只從最近 200 筆找起，更舊的彼此重複找不到）；resolve 封存指定記憶（要 target_id）；supersede 用新內容取代 target_id"
+            "scan 找重複（只從最近 200 筆找起，更舊的彼此重複找不到）；"
+            "resolve 封存指定記憶（要 target_id）；supersede 用新內容取代 target_id"
             " 那筆（要 content；舊的保留、封存並連到新的）；皆依寫入風險審批"
         ),
     )

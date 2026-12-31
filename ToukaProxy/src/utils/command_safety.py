@@ -51,7 +51,8 @@ def shell_note(shell: str) -> str:
     if shell == "bash":
         return (
             "執行 Linux 的 bash 指令（平常從你的個人硬碟開始；"
-            "touka-projects 的專案從專案資料夾開始，看不到個人硬碟；Touka 跑在 Linux，例如 Docker：env 參數不影響、一律 bash；"
+            "touka-projects 的專案從專案資料夾開始，看不到個人硬碟；"
+            "Touka 跑在 Linux，例如 Docker：env 參數不影響、一律 bash；"
             "不要用 PowerShell 語法或 Windows 磁碟路徑）"
         )
     return "在個人硬碟沙盒中執行 PowerShell 或 WSL 指令"
