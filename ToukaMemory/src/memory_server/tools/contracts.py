@@ -24,6 +24,7 @@ _ORIGIN_SAYS = (
     "怎麼知道的：he_said 他自己說的（留著他的說法，系統會核對）；my_thought 你想的；"
     "looked_up 網頁或檔案看到的"
 )
+_AS_BEFORE = "沒給就沿用原來的"
 
 
 def _calendar_date(value: str | None) -> str | None:
@@ -93,6 +94,39 @@ class MemoryQueryInput(PublicToolInput):
     def validate_calendar_date(cls, value: str | None) -> str | None:
         """Calendar validation only; time-range conversion remains manager-owned."""
         return _calendar_date(value)
+
+
+class MemoryUpdateInput(PublicToolInput):
+    """Public input model for MemoryUpdate: one more part of a note, or a note put back."""
+
+    action: Literal["update"]
+    fact_id: str = Field(min_length=1, description="哪一段：query 或 save 給的 ID")
+    kind: Literal["changed", "added", "bring_back"] = Field(
+        description=(
+            "changed 改了，那一段不算了；added 多了新消息，那一段還算；"
+            "bring_back 放回收起來的，只要 fact_id"
+        )
+    )
+    content: str | None = Field(
+        None,
+        min_length=1,
+        description="changed 寫現在的樣子，是說錯了還是後來變了要寫清楚；added 只寫新的",
+    )
+    tags: list[str] | None = Field(None, description=_AS_BEFORE)
+    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description=_AS_BEFORE)
+    emotions: list[str] | None = Field(None, description=_AS_BEFORE)
+    origin: _Origin | None = Field(None, description=_ORIGIN_SAYS)
+
+    @model_validator(mode="after")
+    def require_kind_fields(self) -> MemoryUpdateInput:
+        """The new words come with changed and added; bring_back takes only the ID."""
+        new_part = (self.content, self.tags, self.importance, self.emotions, self.origin)
+        if self.kind == "bring_back":
+            if any(value is not None for value in new_part):
+                raise PydanticCustomError("bring_back_fields", "bring_back takes only fact_id")
+        elif self.content is None:
+            raise PydanticCustomError("update_content", "changed and added require content")
+        return self
 
 
 class MemoryForgetInput(PublicToolInput):
@@ -259,6 +293,7 @@ class MemoryConversationsInput(PublicToolInput):
 MEMORY_ACTION_CONTRACTS = {
     "save": MemorySaveInput,
     "query": MemoryQueryInput,
+    "update": MemoryUpdateInput,
     "forget": MemoryForgetInput,
     "manage_dups": MemoryDuplicatesInput,
     "random": MemoryRandomInput,

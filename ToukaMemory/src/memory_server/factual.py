@@ -192,15 +192,19 @@ class EmbeddingState(StrEnum):
 
 
 class FactStatus(StrEnum):
-    """事實的生命週期（v2 的 status 欄）；NULL＝一般（有效，或只是被 forget 封存）."""
+    """事實的生命週期（v2 的 status 欄）；NULL＝一般（有效，或以前被 forget 封存、放不回來的）."""
 
     SUPERSEDED = "superseded"  # 被新記憶取代：同時 archived=1，superseded_by 指向新的那筆
+    # 收起來、放得回來：同時 archived=1，superseded_by 不動；記是誰要收的
+    HIDDEN_BY_HIM = "hidden_by_him"
+    HIDDEN_BY_SOUL = "hidden_by_soul"
 
 
 class PartKind(StrEnum):
     """這一段怎麼接到那一條上（v3 的 part_kind 欄）；NULL＝第一段."""
 
     CHANGED = "changed"  # 更動：前一段不算了
+    ADDED = "added"  # 補充：前面的照樣算數
 
 
 class ArchiveResult(StrEnum):
@@ -213,10 +217,11 @@ class ArchiveResult(StrEnum):
 
 
 class SupersedeTargetError(Exception):
-    """要被取代的不是這個身分仍有效的記憶；不存在、別人的、已封存、已被取代都是同一個錯."""
+    """這一段接不上去；不存在、別人的、以前忘掉的都是 ``not_found``，不分是哪一種."""
 
-    def __init__(self) -> None:
+    def __init__(self, reason: str = "not_found") -> None:
         super().__init__("The memory to supersede is not an active memory of this identity")
+        self.reason = reason  # not_found；replaced：早就改過了；put_away：整條收起來了
 
 
 class FactsSchemaNotReadyError(Exception):

@@ -19,7 +19,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from memory_server.config_utils import get_embedding_model_name
-from memory_server.factual import FactsSchemaNotReadyError, SupersedeTargetError
+from memory_server.factual import FactsSchemaNotReadyError, PartKind, SupersedeTargetError
 from memory_server.models.source_ref import SourceKind
 from memory_server.models.teller import Teller
 from memory_server.services.event_recorder import record_memory_event
@@ -269,6 +269,20 @@ def supersede_memory(
         return f"✅ 已用新記憶取代 {'、'.join(gone)}（舊的保留並連到新的） (ID: {new_id}).{note}"
     logger.error("❌ [Lifecycle] Vector write failed; fact kept for reindex: %s", new_id)
     return f"已取代 {'、'.join(gone)}，新記憶的語意索引稍後補上 (ID: {new_id}).{note}"
+
+
+def update_note(
+    manager: MemoryManager,
+    identity: AgentIdentity,
+    fact_id: str,
+    kind: str,
+    content: str | None = None,
+    **more: Any,
+) -> str:
+    """改、補充或放回同一件事的一段；補充與放回在下一個 commit，先丟錯，不當成做好了."""
+    if kind != PartKind.CHANGED or content is None:
+        raise NotImplementedError
+    return supersede_memory(manager, identity, fact_id, content, **more)
 
 
 def flagged_last(results: list[dict[str, Any]]) -> list[dict[str, Any]]:

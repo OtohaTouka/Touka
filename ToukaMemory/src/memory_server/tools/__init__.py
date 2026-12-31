@@ -10,6 +10,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from memory_server.config_utils import get_resource_proxy
+from memory_server.services.lifecycle import update_note
 from memory_server.services.personal_catalog import run_vault_action
 from memory_server.tools.core_file_ops import (
     IN_PLACE,
@@ -74,7 +75,14 @@ async def query_memory(identity: AgentIdentity, **kwargs: Any) -> str:
 async def forget_memory(identity: AgentIdentity, **kwargs: Any) -> str:
     """封存記憶實作（在記憶工作者上做，ADR-0288）。"""
     manager = kwargs.pop("manager", get_manager())
+    kwargs.pop("teller", None)  # 先收得下；照他篩在下一個 commit
     return await run_memory_job(manager.resolve_duplicate, identity=identity, **kwargs)
+
+
+async def update_memory(identity: AgentIdentity, **kwargs: Any) -> str:
+    """改、補充或放回同一件事的一段（在記憶工作者上做，ADR-0288）。"""
+    manager = kwargs.pop("manager", get_manager())
+    return await run_memory_job(update_note, manager, identity, **kwargs)
 
 
 async def export_facts(identity: AgentIdentity, person: str | None = None, **kwargs: Any) -> str:
@@ -119,6 +127,7 @@ MEMORY_ACTIONS = {
     "conversations": search_conversations,
     "save": save_memory,
     "query": query_memory,
+    "update": update_memory,
     "forget": forget_memory,
     "export_facts": export_facts,
 }

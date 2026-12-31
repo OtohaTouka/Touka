@@ -267,14 +267,16 @@ class MemoryManager:
         include_sources: bool = False,
         include_history: bool = False,
         source_resolver: ISourceResolver | None = None,
+        teller: Teller | None = None,
     ) -> str:
         """綜合執行向量與事實庫檢索；include_sources 時每筆附一行來源（只講狀態，唯讀）.
 
         include_history 時每筆附上被新記憶取代前的版本（只從這次的有效結果往回）。有安全標記
         的記憶附一行提示、排在沒標記的後面。向量庫取不到時只回事實庫的結果並註明。
-        ``source_resolver`` 是可信參數：只由 Proxy 記憶閘道傳入，模型帶了會被拒絕。
+        ``source_resolver``、``teller`` 是可信參數：只由 Proxy 記憶閘道傳入，模型帶了會被拒絕。
         事實庫、向量庫與舊版本在記憶工作者上讀；來源行要 await，留在主迴圈（ADR-0288）。
         """
+        _ = teller  # 先收得下；照他篩在下一個 commit
         start_ts, end_ts = self.normalize_time_range(date_start, date_end, is_recent)
 
         def find() -> tuple[list[dict[str, Any]], dict[str, str], bool]:
