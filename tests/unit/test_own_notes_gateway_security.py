@@ -486,6 +486,16 @@ async def test_a_schedule_never_takes_the_words_of_the_other_owner_for_its_own(
     assert _sent(notes)["origin"] == "he_said"
 
 
+async def test_with_him_there_his_words_count_even_without_a_stored_conversation(
+    scope_db: Any, notes: AsyncMock
+) -> None:
+    """VS Code、API 沒有存下的對話：共用的靈魂也看他這一輪打的字."""
+    _own(scope_db, her=True)
+    ctx = {"human_principal_id": HIM, "said_just_now": ("我對蝦子過敏",)}
+    await _save(ALLERGY, None, origin="he_said", ctx=ctx)
+    assert _sent(notes)["origin"] == "he_said"
+
+
 async def test_nothing_is_noted_in_someone_elses_conversation(
     scope_db: Any, notes: AsyncMock
 ) -> None:
