@@ -439,7 +439,10 @@ async def _run_pulse(
     # 每個脈衝是一則回覆
     wake = ctx.get("heartbeat_wake")  # 入口給的被誰叫醒；沒給就是沒有說明
     wake = wake if isinstance(wake, HeartbeatWake) else HeartbeatWake()
-    ctx["heartbeat_wake"] = replace(wake, pulse=run.done + 1, total=run.total)
+    rounds = rhythm_service.get_effective_rounds(
+        autonomy_service.config, pulse_slots, headless=True
+    )
+    ctx["heartbeat_wake"] = replace(wake, pulse=run.done + 1, total=run.total, rounds=rounds)
     ctx["model_failed"] = False
     ctx["model_error_type"] = None
     ctx[REVIEW_USAGE_CTX] = NO_REVIEW_USAGE

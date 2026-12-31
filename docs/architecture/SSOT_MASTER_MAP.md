@@ -274,6 +274,10 @@
 | 畫面存工具清單的格式與「勾了沒」（MCP 存 `伺服器/工具`、舊長名算勾了、保留看不到的條目） | `ToukaChat/src/lib/soul_tools.ts`；讀清單 `hooks/useSoulToolCatalog.ts` | `components/studio/SoulToolPicker.tsx`（SoulStudio 建立與編輯） |
 | 組清單用的只讀授權查詢（不推進時鐘、不寫、不解密；懸空指標算損毀） | `protocols/mcp/oauth/runtime.py` `has_usable_grant` → `oauth/store.py` `OAuthSqliteStore.has_usable_grant` | `ProtocolManager._user_scoped_listing_handle` |
 | 設定好但沒連上的共用 MCP（只看狀態、不連線）與說明區塊 | `ProtocolManager.unavailable_shared_servers`；區塊 tag `prompt_blocks.MCP_UNAVAILABLE`（在 `ALL_BLOCK_TAGS`、`VOLATILE_SYSTEM_TAGS`） | ToolLayer 依軸 B 過濾後注入 |
+| 開了「MCP」（動態掛載）時可以連和已經連上哪些伺服器；要個人登入、這一輪沒有工具的伺服器的說明（ADR-0316 補註 2026-12-31） | `middleware/layers/tool.py` `_listable_servers`（讀 `ProtocolRegistry.get_all_servers`）；區塊 tag `prompt_blocks.MCP_REGISTRY`（會變的那一組），個人登入的寫在 `MCP_UNAVAILABLE` | `ToolLayer._inject_server_notes` |
+| 靈魂有沒有自己的機器人在跑（沒有就不列 `send_message`、改成說明） | `services/bot_service.py` `BotService.has_bot`，經 `services/own_bots.py` 接給工具清單（兩邊不能互相載入） | ToolLayer |
+| 已降級的一輪最多再跑幾輪（沒人在場的 50，或離開許可寫的） | `services/turn_spend.py` `rounds_while_away` | ReAct 的工具輪預算、`agent_control` 的 `get_status` |
+| 這段對話有沒有還在跑或還要開跑的心跳（接回做到的內容不算） | 在跑：`services/destructive_ops.py` `conversations_with_heartbeats`；在等：`services/after_turn.py` `AfterTurn.work_waiting` | `<continuity>` 的 `WAITING_WORK` 那一行 |
 
 ## 記憶系統第二批：段 4 可信活動時間軸與時間感（2026-10-15，ADR-0267）
 

@@ -304,15 +304,17 @@ def test_reset_for_test_reflects_disk(svc, tmp_path):
 # --- sync_system_dispatcher ---
 
 def test_sync_dispatcher_writes_skill_md(svc, tmp_path):
-    """mock server_config 有 2 servers → 寫 SKILL.md，body 含 <server id=...>。"""
+    """有 MCP 設定 → 寫 SKILL.md；能連哪些由 ToolLayer 每一輪說，這裡不放名單（ADR-0316）。"""
     cfg = {"mcpServers": {"fetch": {"command": "uvx"}, "grok": {"command": "python"}}}
     with patch.object(resource_manager, "read_json", return_value=cfg):
         svc.sync_system_dispatcher()
     md = resource_manager.read_file_text(
         tmp_path / "skills" / "system-mcp-dispatcher" / "SKILL.md"
     )
-    assert '<server id="fetch">' in md
-    assert '<server id="grok">' in md
+    assert "mcp_registry" in md and "connect_mcp_server" in md
+    assert "fetch" not in md and "grok" not in md
+    # 不能寫成標籤：排序時會從這裡一路抓到真的那一段的結尾
+    assert "<mcp_registry>" not in md
 
 
 def test_sync_dispatcher_none_config_noop(svc, tmp_path):
@@ -323,23 +325,18 @@ def test_sync_dispatcher_none_config_noop(svc, tmp_path):
 
 
 def test_sync_dispatcher_idempotent(svc, tmp_path):
-    """連兩次 idempotent (覆寫不殘留舊內容)。"""
+    """舊版寫的名單會被蓋掉。"""
+    path = tmp_path / "skills" / "system-mcp-dispatcher" / "SKILL.md"
+    resource_manager.write_file_text(path, '<mcp_registry><server id="old"></mcp_registry>')
     cfg1 = {"mcpServers": {"fetch": {"command": "uvx"}}}
-    cfg2 = {"mcpServers": {"grok": {"command": "python"}}}
     with patch.object(resource_manager, "read_json", return_value=cfg1):
         svc.sync_system_dispatcher()
-    with patch.object(resource_manager, "read_json", return_value=cfg2):
-        svc.sync_system_dispatcher()
-    md = resource_manager.read_file_text(
-        tmp_path / "skills" / "system-mcp-dispatcher" / "SKILL.md"
-    )
-    assert '<server id="grok">' in md
-    assert '<server id="fetch">' not in md
+    md = resource_manager.read_file_text(path)
+    assert "<server" not in md and "connect_mcp_server" in md
 
 
 def test_sync_dispatcher_version_is_content_hash(svc, tmp_path):
-    """version 為內容雜湊（非 epoch）：同 registry 重生→位元組相同（消除 git 噪音）；
-    registry 變→version 與內容變。"""
+    """version 為內容雜湊（非 epoch）：重生→位元組相同（消除 git 噪音），設定換了也一樣。"""
     cfg1 = {"mcpServers": {"fetch": {"command": "uvx"}}}
     cfg2 = {"mcpServers": {"grok": {"command": "python"}}}
     path = tmp_path / "skills" / "system-mcp-dispatcher" / "SKILL.md"
@@ -352,8 +349,7 @@ def test_sync_dispatcher_version_is_content_hash(svc, tmp_path):
     with patch.object(resource_manager, "read_json", return_value=cfg2):
         svc.sync_system_dispatcher()
     md3 = resource_manager.read_file_text(path)
-    assert md1 == md2  # 同 registry 重生 → 位元組相同
-    assert md1 != md3  # registry 變 → version 雜湊與內容變
+    assert md1 == md2 == md3
     assert "version:" in md1
 
 

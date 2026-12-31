@@ -65,7 +65,7 @@ async def send_message(
             f"Nothing was sent: you have no {name} bot of your own running. "
             "A soul can only speak through its own bot.",
             suggestion="Do not retry. Tell the user to add a bot for you, or turn yours on, "
-            "in Settings > SNS bots.",
+            "in Settings > SNS bots (needs an administrator account).",
         )
     if result.sent < result.total:
         logger.warning("SNS: %d of %d parts sent to %s", result.sent, result.total, where)

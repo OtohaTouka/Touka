@@ -116,27 +116,25 @@ async def _cannot_use(
     """
     if verdict is None:
         return None
-    if verdict.reason and verdict.reason != SCAN_LIMIT:
-        refusal = await root_refusal(project_id, verdict)
-        if refusal is not None:
-            title = text.lstrip("\n").partition("\n")[0]
-            commands = {
-                "refused": " Commands are refused too.",
-                "asks": " Every command waits for a person to approve it.",
-            }.get(command_rule(ctx), "")
-            return (
-                f"\n\n{title}\nYou cannot use this project's folder in this turn: "
-                f"{refusal.message} {refusal.suggestion} "
-                f"The file tools and git will refuse it.{commands}"
-            )
-    if space.kind != "refused":
-        return None
-    refusal = await root_refusal(project_id, replace(verdict, reason=space.reason))
+    own = verdict.reason if verdict.reason != SCAN_LIMIT else None
+    reason = own or space.reason
+    refusal = await root_refusal(project_id, replace(verdict, reason=reason)) if reason else None
     if refusal is None:
         return None
+    why = f"{refusal.message} {refusal.suggestion}"
+    if not own:
+        return (
+            f"{text}\nCommands and git are refused in this project: {why} The file tools still "
+            f"work.{PICTURES_SHOW_HERE}"
+        )
+    title = text.lstrip("\n").partition("\n")[0]
+    commands = {
+        "refused": " Commands are refused too.",
+        "asks": " Every command waits for a person to approve it.",
+    }.get(command_rule(ctx), "")
     return (
-        f"{text}\nCommands and git are refused in this project: {refusal.message} "
-        f"{refusal.suggestion} The file tools still work.{PICTURES_SHOW_HERE}"
+        f"\n\n{title}\nYou cannot use this project's folder in this turn: {why} "
+        f"The file tools and git will refuse it.{commands}"
     )
 
 

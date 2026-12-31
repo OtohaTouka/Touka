@@ -10,6 +10,4 @@
 
 只改說給她聽的字，什麼能做、什麼要你按都和以前一樣。估算每一輪多出來的 token（這些字有快取）：有人在場的 Auto 約 300 個，有指令環境的再多約 130 個；排程約 170 個。
 
-還沒做的：第三批（各個工具遇到狀況時才需要說的限制）。
-
 參考：[ADR-0316](../../architecture/adr/0316-keep-harness-blocks-and-state-approval-mode.md)、[ADR-0332](../../architecture/adr/0332-dedicated-project-space.md)、[ADR-0388](../../architecture/adr/0388-programs-for-souls-commands.md)

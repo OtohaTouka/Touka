@@ -30,6 +30,7 @@ from src.services.permission_service import permission_service
 from src.services.rhythm_service import rhythm_service
 from src.services.skill_files import opened_reply
 from src.services.skill_service import skill_service
+from src.services.turn_spend import rounds_while_away
 from src.tools.builtin.creation import system_tool_refusal
 from src.utils import approval_window, config_document, config_utils, mcp_tool_policy, soul_io
 from src.utils.async_db import session_service
@@ -59,6 +60,18 @@ _INSTALL_UNSHOWABLE_DETAIL = (
     f"character. You cannot fix this from here: tell the user to correct this entry in "
     f"{MARKET_FILENAME}."
 )
+
+
+def _rounds_left(request_id: str | None, ctx: Any) -> str:
+    """這一輪還能用幾個工具輪；不限不是 0，主人離開後照離開的上限，兩個都有取小的."""
+    if not request_id:
+        return "unknown"
+    total = rhythm_service.get_total_rounds(request_id)
+    left = [total - rhythm_service.get_used_rounds(request_id)] if total else []
+    away = None if ctx is None else rounds_while_away(ctx)
+    if away is not None:
+        left.append(away - rhythm_service.lapse_used(request_id))
+    return str(max(min(left), 0)) if left else "no limit"
 
 
 async def agent_control(
@@ -118,15 +131,10 @@ async def agent_control(
 
     if action == "get_status":
         brain = get_active_brain(identity)
-        remaining_rounds = 0
-        if request_id:
-            total_rounds = rhythm_service.get_total_rounds(request_id)
-            used_rounds = rhythm_service.get_used_rounds(request_id)
-            remaining_rounds = max(total_rounds - used_rounds, 0)
         return (
             f"=== Agent Status: {agent_id} ===\n"
             f"- Active Brain: {brain}\n"
-            f"- Remaining Tool Rounds: {remaining_rounds}"
+            f"- Remaining Tool Rounds: {_rounds_left(request_id, kwargs.get('_ctx'))}"
         )
 
     return f"Error: Unknown action '{action}'."
@@ -360,16 +368,15 @@ async def edit_soul(action: str = "write", **kwargs: Any) -> str:
     return await update_my_soul(action=action, **kwargs)
 
 
-def _executor_may_write_session(session: dict[str, Any], kwargs: dict[str, Any]) -> bool:
+def may_write_session(session: dict[str, Any], identity: AgentIdentity | None) -> bool:
     """掛 MCP／啟用技能前：session 綁的 agent 必須等於執行中的 agent（ADR-0245 修補）。
 
     綁定在 ToukaChat 存的是正式靈魂 id；舊前綴 ``ToukaSoul<id>`` 去前綴後再比。綁定不符
     就拒絕，upsert 也不再以 ``identity=`` 把綁定改成執行中的靈魂（判斷不了就保護）。
     """
-    agent_id = kwargs.get("agent_id")
     bound_raw = session.get("agent_id")
     bound = bound_raw.removeprefix("ToukaSoul") if bound_raw else None
-    return bool(agent_id) and bound == agent_id
+    return bound is not None and identity is not None and bound == identity.agent_id
 
 
 async def connect_mcp_server(
@@ -413,7 +420,7 @@ async def connect_mcp_server(
         session = snapshot.session
         if not session:
             return f"Error: Session '{session_id}' not found."
-        if not _executor_may_write_session(session, kwargs):
+        if not may_write_session(session, identity):
             return tool_errors.build_tool_error(
                 tool_errors.PERMISSION_DENIED,
                 "This session is not bound to you; MCP connection refused.",
@@ -503,7 +510,7 @@ async def _remember_skill(
             return "", tool_errors.build_tool_error(
                 tool_errors.RESOURCE_NOT_FOUND, f"Session '{session_id}' not found."
             )
-        if not _executor_may_write_session(session, kwargs):
+        if not may_write_session(session, identity):
             return "", tool_errors.build_tool_error(
                 tool_errors.PERMISSION_DENIED,
                 "This session is not bound to you; skill activation refused.",

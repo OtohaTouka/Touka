@@ -51,6 +51,7 @@ TOOL_AVAILABILITY = "tool_availability"  # Tier 1：Gate 1 過濾的可讀說明
 VALIDATION_PROTOCOL = "validation_protocol"  # P2a：改動後自我驗證慣例（僅開發流程注入）
 HARNESS_CONTEXT = "harness_context"  # ADR-0139：OS 環境事實宣告（穩定層、與人格零重疊）
 CONTINUITY = "continuity"  # 現在時間／距上一輪多久／任務看板時間（附在最後一則 user 訊息尾端）
+MCP_REGISTRY = "mcp_registry"  # 開了動態掛載時，可以連哪些 MCP（連上就會變）
 MCP_UNAVAILABLE = "mcp_unavailable"  # ADR-0281 T1：設定好但現在沒連上的共用 MCP（每輪會變）
 HOOK_OUTPUT = "hook_output"  # ADR-0292：管理員設定的 hook 給模型的補充說明（資料，不是指令）
 APPROVAL_CONTEXT = "approval_context"  # ADR-0316：這一輪的模式、在場與核准（有列工具就有）
@@ -77,6 +78,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     VALIDATION_PROTOCOL,
     HARNESS_CONTEXT,
     CONTINUITY,
+    MCP_REGISTRY,
     MCP_UNAVAILABLE,
     HOOK_OUTPUT,
     APPROVAL_CONTEXT,
@@ -96,6 +98,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
 VOLATILE_SYSTEM_TAGS: tuple[str, ...] = (
     MISSION_AWARENESS,
     CONVERSATION_SUMMARY,
+    MCP_REGISTRY,
     MCP_UNAVAILABLE,
 )
 

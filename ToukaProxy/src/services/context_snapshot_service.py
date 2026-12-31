@@ -37,6 +37,7 @@ from src.services.prompt_blocks import (
     HOOK_OUTPUT,
     IDE_CONTEXT,
     LOCAL_FOLDERS,
+    MCP_REGISTRY,
     MCP_UNAVAILABLE,
     MISSION_AWARENESS,
     PERSONA,
@@ -130,6 +131,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "Gate-1 政策過濾（被拒工具的可讀說明）",
         "kind": "real",
         "mock": "（有工具被政策過濾時注入；防模型幻覺被過濾的工具）",
+    },
+    MCP_REGISTRY: {
+        "name": "MCP Registry",
+        "layer": "ToolLayer",
+        "source": "ProtocolRegistry.get_all_servers()（開了動態掛載才有）",
+        "kind": "real",
+        "mock": "（開了「MCP」時，可以連和已經連上的伺服器；連上就會變）",
     },
     MCP_UNAVAILABLE: {
         "name": "MCP Unavailable",

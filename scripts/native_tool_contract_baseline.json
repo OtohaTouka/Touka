@@ -4502,6 +4502,15 @@
       }
     },
     "ToukaProxy/src/tools/builtin/system.py": {
+      "_rounds_left": {
+        "parameters": [
+          "request_id",
+          "ctx"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "agent_control": {
         "parameters": [
           "action",
@@ -4511,6 +4520,10 @@
         ],
         "kwargs": "kwargs",
         "reads": [
+          [
+            "kwargs",
+            "_ctx"
+          ],
           [
             "kwargs",
             "request_id"
@@ -4759,17 +4772,13 @@
           "Name(id='entry', ctx=Load())"
         ]
       },
-      "_executor_may_write_session": {
+      "may_write_session": {
         "parameters": [
           "session",
-          "kwargs"
+          "identity"
         ],
         "kwargs": null,
         "reads": [
-          [
-            "kwargs",
-            "agent_id"
-          ],
           [
             "session",
             "agent_id"

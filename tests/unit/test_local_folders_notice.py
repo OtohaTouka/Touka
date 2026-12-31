@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -92,6 +93,34 @@ async def test_it_says_the_name_and_what_can_be_done_but_no_path(
     assert '- "Photos": only read files with local_files\n' in text
     assert f'- "Paused": {run} ({UNSURE}) (paused right now)\n' in text
     assert "secret-place" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("left", "says"),
+    [
+        (0, None),  # 沒有租約：工具那邊會說
+        (layer_module.LEASE_ENDING_SECONDS, None),
+        (layer_module.LEASE_ENDING_SECONDS - 1, "in about 24 hours"),
+        (5400, "in about 2 hours"),
+        (3600, "in about 1 hour."),
+        (3599, "in less than an hour"),
+    ],
+)
+async def test_it_says_when_the_lease_is_about_to_end(
+    folders: list[LocalFolderSeen], monkeypatch: pytest.MonkeyPatch, left: int, says: str | None
+) -> None:
+    """還在跑的到時會被停掉：開跑前就要知道；和小幫手自己提醒的時候一樣."""
+    bridge = SimpleNamespace(lease_seconds_left=lambda: left)
+    monkeypatch.setattr(layer_module, "get_local_bridge", lambda: bridge)
+    text = _text(await _sent())
+    assert ("lease for running programs ends" in text) == (says is not None)
+    assert says is None or says in text
+    only_files = AdvertisedTools(native=frozenset({"local_files"}))
+    assert "lease for" not in _text(await _sent(advertised_tools=only_files))
+    helper = Path(__file__).resolve().parents[2] / "ToukaLocal" / "touka_local" / "lease.py"
+    assert "ENDING_SOON_SECONDS: Final = 24 * 60 * 60" in helper.read_text(encoding="utf-8")
+    assert layer_module.LEASE_ENDING_SECONDS == 24 * 60 * 60
 
 
 @pytest.mark.asyncio

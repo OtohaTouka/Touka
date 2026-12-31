@@ -165,9 +165,13 @@ async def test_heartbeat_says_which_pulse_and_how_many_are_left(
     wake = cs.HeartbeatWake(pulse=2, total=3, trigger="manual")
     middle = await _block("c", heartbeat=True, wake=wake)
     assert cs.HEARTBEAT_LINE in middle
-    assert "- Pulse 2 of 3: replying with text ends this pulse only; 1 more" in middle
+    assert "- Pulse 2 of 3: replying with text ends this pulse only; at most 1 more" in middle
+    assert "do not leave needed work or your report for later" in middle  # 不保證還有下一個
     last = await _block("c", heartbeat=True, wake=cs.HeartbeatWake(pulse=3, total=3))
     assert f"- Pulse 3 of 3: replying with text ends this pulse only; {cs.PULSE_LAST}" in last
+    capped = await _block("c", heartbeat=True, wake=cs.HeartbeatWake(pulse=1, total=1, rounds=7))
+    assert "- Pulse 1 of 1, at most 7 tool rounds in this pulse (after that " in capped
+    assert "): replying with text ends this pulse only; " in capped
     plain = await _block("c", heartbeat=True)  # 沒有脈衝資訊：照舊只有「Run type」那行
     assert "Pulse" not in plain and cs.WOKEN_LABEL not in plain
 

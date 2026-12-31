@@ -1,6 +1,6 @@
 # ADR-0290：兩個調度員技能檔改成啟動時產生、不進版控
 
-- 狀態：✅ 已實作。維護者 2026-10-28 決定不再追蹤兩個調度員檔、改到設定自癒之後才產生、內容沒變就不寫；一頁計畫經 DEV-A 兩輪後由維護者核准。
+- 狀態：✅ 已實作。維護者 2026-10-28 決定不再追蹤兩個調度員檔、改到設定自癒之後才產生、內容沒變就不寫；一頁計畫經 DEV-A 兩輪後由維護者核准。2026-12-31 由 [ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md) 修訂：MCP 調度員檔裡不再放伺服器名單，改由系統每一輪說。
 - 日期：2026-10-28
 - 決策者：維護者
 - 相關：ADR-0066（技能目錄格式）、ADR-0096（啟動健檢與 bootstrap 開關）、ADR-0102（MCP server 名稱遷移）、ADR-0148／0161（技能調度員內容每次請求重算、MCP 動態掛載開關）、禁令 63。決策都不變。
@@ -12,6 +12,8 @@
 - 兩個檔又被 `ToukaProxy/.gitignore` 用 `!` 規則放回版控。
 - 2026-06-14 已把檔裡的 `version` 從時間戳記改成內容雜湊，內容本身不再每次變。但 Docker 的 Proxy 經 bind mount 寫出的新檔，Windows 上的 Git for Windows 2.53 會誤判成改過：HEAD、index、工作檔三者 blob 相同仍顯示 M，`git -c core.fscache=false update-index --refresh` 後才恢復。所以每次重啟 Touka，主資料夾都顯示這兩個檔被改。
 - 加過 MCP 伺服器或裝過技能的本機，兩個檔和版控內容真的不同。MCP 調度員列出本機的伺服器名與啟動指令，可能被誤帶進公開 repo 的 commit。
+
+> 2026-12-31 修訂（[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md) 補註第三批）：`system-mcp-dispatcher` 不再列伺服器，改成叫靈魂看每一輪組的 `<mcp_registry>`；有 MCP 設定時才產生、內容沒變不寫都照舊。
 
 ## 決定
 

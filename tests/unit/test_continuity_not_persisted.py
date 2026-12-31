@@ -365,7 +365,7 @@ async def test_heartbeat_nudge_says_which_pulse_after_the_fixed_prefix(
     )
     assert nudge["content"].startswith(user_intent.PULSE_NUDGE_PREFIX)  # 審查員靠它排除
     sent = captured["request"].messages[-1].content
-    assert "- Pulse 2 of 3: replying with text ends this pulse only; 1 more" in sent
+    assert "- Pulse 2 of 3: replying with text ends this pulse only; at most 1 more" in sent
     assert f"- {continuity_service.WOKEN_LABEL}: a manual trigger" in sent
     assert "Pulse 2 of 3" not in json.dumps(saved_tree, ensure_ascii=False)
 
