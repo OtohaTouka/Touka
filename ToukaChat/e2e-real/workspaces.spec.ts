@@ -205,7 +205,8 @@ test("順便開租約：先勾好、同一個視窗同意；小幫手說開始�
     await helper.open([folder("一起開")], { workspace: { job: job.id, working: false, lease: "started" } });
     await expect(page.getByText("「一起開」開放好了。")).toBeVisible();
     await expect(page.getByText("7 天的租約也開始了。")).toBeVisible();
-    await expect(page.getByText(/^租約開著，還剩/)).toBeVisible({ timeout: 15_000 });
+    // 同一頁的兩句話不能相反：不等平常的 10 秒
+    await expect(page.getByText(/^租約開著，還剩/)).toBeVisible({ timeout: 5_000 });
     await shot(page, info, "lease-started");
 
     // 已經有租約：不問，也不帶

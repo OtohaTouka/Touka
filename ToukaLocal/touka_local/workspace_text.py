@@ -354,6 +354,11 @@ def left_folder_text(path: str) -> str:
     )
 
 
+def gone_again_text(grant: Grant, lease: str) -> str:
+    """開放之後、租約有結果之前，又從名單拿掉了。"""
+    return f"「{display_safe(grant.name)}」又從名單拿掉了，現在不能用。{lease}"
+
+
 def workspace_done_text(grant: Grant, note: str, lease: str = "") -> str:
     """做好了。``note`` 是為什麼沒有放 Python，``lease`` 是順便開的租約怎麼樣了。"""
     able = ["可以改" if grant.writable else "只能看"]

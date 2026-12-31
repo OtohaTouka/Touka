@@ -213,6 +213,7 @@ def _starts(source: str) -> bool:
 def _releases(source: str) -> bool:
     """租約有結果、也記下來了才放掉位置；按過取消、看過的結果照實交出去。"""
     done = _method(source, "WorkspaceScanWindow", "_opened")
+    back = _body(_method(source, "WorkspaceScanWindow", "_taken_back"))
     (tried,) = [node for node in _body(done) if isinstance(node, ast.Try)]
     over = [ast.unparse(call) for call in _calls(done, "_finish")]
     started = _calls(done, "start_offered")
@@ -229,8 +230,16 @@ def _releases(source: str) -> bool:
         == {
             "0": "self._offer",
             "stopped": "self._stopping or self._closed",
-            "problem": "self._lease_problem",
+            "problem": "gone or self._lease_problem",
         }
+        # 剛開放的又被拿掉就不開：問的是名單上現在這一筆
+        and _values(done, "gone") == ["None", "self._taken_back(grant)"]
+        and len(_stores(done, "gone")) == 2
+        and [ast.unparse(node) for node in back]
+        == [
+            "now = self._grants.seen(grant.path).grant",
+            "return None if now is not None and now.executable else 'list_changed'",
+        ]
     )
 
 
@@ -403,7 +412,11 @@ _QUIT = "        self._quit_box = True\n"
          f'        {_ALL}\n        code = said = ""\n'),
         ("releases", "workspace_window.py", "stopped=self._stopping or self._closed",
          "stopped=False"),
-        ("releases", "workspace_window.py", "problem=self._lease_problem", "problem=None"),
+        ("releases", "workspace_window.py", "gone or self._lease_problem", "gone"),
+        ("releases", "workspace_window.py", "gone or self._lease_problem", "self._lease_problem"),
+        ("releases", "workspace_window.py", "gone = self._taken_back(grant)", "gone = None"),
+        ("releases", "workspace_window.py", 'now.executable else "list_changed"',
+         "now.executable else None"),
         ("releases", "workspace_window.py", _TOLD, ""),
         ("releases", "workspace_window.py", _TOLD + _FINALLY,
          _FINALLY + "            " + _TOLD.lstrip()),
