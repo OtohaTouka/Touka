@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { useLocalLease } from "@/hooks/settings/useLocalLease";
+import { useLocalLease, type LeaseTold } from "@/hooks/settings/useLocalLease";
 import { LocalHelperSetupSteps } from "./LocalHelperSetupSteps";
 import { durationText } from "./localHelperText";
 import { leaseReasons } from "./local_lease_words";
@@ -13,15 +13,17 @@ const ASKS_PAUSED = "asks_paused";
 interface LocalLeasePanelProps {
     /** 有沒有可以跑程式、現在也用得到的資料夾。 */
     programFolder: boolean;
+    /** 下方工作區進度說的：一起問的租約怎麼樣了。兩句話不能相反，有租約了就馬上重讀。 */
+    told?: LeaseTold;
 }
 
 /**
  * 租約：靈魂現在能不能在這台電腦上跑程式，一種狀態一句話（ADR-0353 PR 7b）。以小幫手為準；
  * 這裡只能要求結束，要等小幫手說結束了才算。
  */
-export function LocalLeasePanel({ programFolder }: LocalLeasePanelProps) {
+export function LocalLeasePanel({ programFolder, told }: LocalLeasePanelProps) {
     const { t } = useTranslation();
-    const { lease, sending, problem, end } = useLocalLease();
+    const { lease, sending, problem, end } = useLocalLease(true, told);
     // 記住要結束的是哪一個：確認到一半換了租約，不會結束到新的
     const [asked, setAsked] = useState<string | null>(null);
     if (lease.kind === "loading") return null;

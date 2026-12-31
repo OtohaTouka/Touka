@@ -31,6 +31,7 @@ from touka_local.workspace_text import (
     LOOK_AGAIN_NOTICE,
     LOOK_AGAIN_NOTICE_WITH_LEASE,
     confirm_label,
+    gone_again_text,
     left_folder_text,
     look_again_text,
     scan_title,
@@ -226,12 +227,14 @@ class WorkspaceScanWindow(ExecScanWindow):
     def _opened(self, grant: Grant) -> None:
         self._made = ""
         code = said = ""
+        gone = None
         try:
             if self._request.with_lease:
+                gone = self._taken_back(grant)
                 code, said = self._lease_offers.start_offered(
                     self._offer,
                     stopped=self._stopping or self._closed,
-                    problem=self._lease_problem,
+                    problem=gone or self._lease_problem,
                 )
                 self._told_lease(code)
         except Exception:
@@ -243,6 +246,8 @@ class WorkspaceScanWindow(ExecScanWindow):
             self._finish(opened=True)
         self._on_opened(grant)
         text = workspace_done_text(grant, self._note, said)
+        if gone:
+            text = gone_again_text(grant, said)
         self._result_is(text)
         well = (
             not (self._note or self._stopping or self._closed)
@@ -255,6 +260,11 @@ class WorkspaceScanWindow(ExecScanWindow):
         else:
             # 還有事要人接著做。視窗關了的是按過取消、來不及停：人以為沒有開放，只通知
             self._come_forward(text)
+
+    def _taken_back(self, grant: Grant) -> str | None:
+        """開放之後、開租約之前又從名單拿掉了：人剛收回，不能還多一個租約。只看記憶體。"""
+        now = self._grants.seen(grant.path).grant
+        return None if now is not None and now.executable else "list_changed"
 
     def _why(self, code: str, detail: str, changed: int) -> str:
         return workspace_refused_text(self._request, code, detail, changed)
