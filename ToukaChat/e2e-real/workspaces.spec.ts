@@ -201,6 +201,7 @@ test("順便開租約：先勾好、同一個視窗同意；小幫手說開始�
     await expect(page.getByText(/^要停的話，只能在電腦上按/)).toBeVisible();
     await shot(page, info, "lease-checking");
     helper.lease = newNonce();
+    await helper.leaseTold();
     await helper.report();
     await helper.open([folder("一起開")], { workspace: { job: job.id, working: false, lease: "started" } });
     await expect(page.getByText("「一起開」開放好了。")).toBeVisible();

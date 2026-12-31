@@ -989,6 +989,20 @@ def test_a_folder_taken_off_before_the_lease_opens_no_lease(
     assert screen.text.startswith("「ComfyUI」又從名單拿掉了，現在不能用。")
 
 
+def test_internet_turned_off_before_the_lease_is_said_as_it_is_now(
+    screen: Screen, asked: WorkspaceRequest
+) -> None:
+    """人剛從 Touka 關掉上網：租約照開，但不能說成「可以上網」。"""
+    screen.open(asked, offer=screen.room.agreed())
+    screen.work()
+    screen.works.pop(0)()
+    screen.world.book.shrink("ComfyUI", COMFY, CHANGE_NO_NETWORK)
+    assert screen.window is not None
+    screen.window._poll()
+    assert screen.told_lease == [OFFER_STARTED]
+    assert "不能上網" in screen.text and "可以上網" not in screen.text
+
+
 def test_a_look_that_never_happened_opens_no_lease(
     screen: Screen, asked: WorkspaceRequest
 ) -> None:
