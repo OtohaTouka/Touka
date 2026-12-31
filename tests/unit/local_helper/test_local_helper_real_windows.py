@@ -53,6 +53,7 @@ from touka_local.cages import CLOSING, MAKING, READY, SPENT, Cage, OpenStopped
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
 from touka_local.exec_locations import ExecLocations
+from touka_local.exec_records import ExecRecords
 from touka_local.executable_scan import AutoRunItem, scan_folder
 from touka_local.fsops import RealFs
 from touka_local.grants import (
@@ -1946,7 +1947,8 @@ def test_a_new_folder_is_really_made_and_looks_ordinary(tmp_path: Path, monkeypa
     with pytest.raises(Refused) as caught:
         book.create_exec_folder(str(parent / "no"), "New")
     assert (caught.value.code, list(parent.iterdir())) == ("not_found", [])
-    made = Path(book.check_new_exec_folder(str(parent / "New")))
+    made = parent / "New"
+    assert book.check_new_exec_folder(str(made)) == str(made)
     assert not made.exists()
     assert book.create_exec_folder(str(parent), "New") == str(made)
     assert [item.name for item in parent.iterdir()] == ["New"]

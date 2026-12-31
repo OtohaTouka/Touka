@@ -18,7 +18,7 @@ type RevokeOutcome =
 
 const state: { folders: Folders; work: LocalWorkspaces; onChanged: ReturnType<typeof vi.fn<() => void>> } = {
     folders: { kind: 'loading' },
-    work: { available: true, blocked: null, progress: null, own: null, choices: [], sending: false, send: vi.fn(async () => null) },
+    work: { available: true, blocked: null, progress: null, own: null, choices: [], sending: false, send: vi.fn(async () => null), creates: false, places: [] },
     onChanged: vi.fn<() => void>(),
 };
 

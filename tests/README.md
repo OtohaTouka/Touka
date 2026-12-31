@@ -448,7 +448,7 @@ tests/
 | `support/unseen_windows.py` | 小幫手測試開的 Tk 視窗桌面上看不到、測完一定關掉：放在螢幕外、透明、工作列沒有按鈕，沒有回應時 Windows 也不另外畫一個；叫到沒換掉的真對話框，測試就失敗，從按鈕叫的也一樣（`unit/local_helper/conftest.py` 替每個測試套上）。電腦忙時 Tcl 一時讀不到自己的檔案，等半秒再開一次，還是開不起來才失敗。`windows_released` 包住每個測試，跑完後由開視窗的那條執行緒回收視窗物件，測試失敗也一樣（留給別的執行緒回收，Tcl 會中止整個 pytest） |
 | `unit/local_helper/test_local_helper_unseen_windows.py` | 上一列的測試（真 Tk、只在 Windows）：視窗真的開著但不在任何螢幕上、測試失敗或換掉 `destroy` 也會關掉、真對話框不會卡住、從 callback 叫的也會讓測試失敗；關掉的視窗在測試跑完時就回收 |
 | `unit/local_helper/test_local_helper_network.py` | ADR-0383：資料夾能不能上網：名單第 2 版與舊檔、關掉的順序、磁碟滿了與重開後還是關、名單壞掉後重新開放還是關、開出來不比視窗寫的寬 |
-| `unit/local_helper/test_local_helper_workspace.py` | ADR-0384：收到整份設定：章、和名單比要做什麼、什麼時候跳視窗、排隊與停收、同意之後回什麼 |
+| `unit/local_helper/test_local_helper_workspace.py` | ADR-0384：收到整份設定：章、和名單比要做什麼、什麼時候跳視窗、排隊與停收、同意之後回什麼；ADR-0398：請小幫手建資料夾，按同意之前什麼都不寫 |
 | `unit/local_helper/test_local_helper_widen.py` | ADR-0384：放寬與打開上網：名單變了就不做、每一步失敗或當機之後還是關的 |
 | `unit/local_helper/test_local_helper_workspace_text.py` | ADR-0384：同意視窗寫什麼：現在與之後、Touka 說給誰用、租約、不能開放的原因 |
 | `unit/local_helper/test_local_helper_workspace_window.py` | ADR-0384：同意視窗與檢查視窗（真 Tk、只在 Windows）：看到最後才按得了、有東西要看就再問一次、做完才放掉位置 |

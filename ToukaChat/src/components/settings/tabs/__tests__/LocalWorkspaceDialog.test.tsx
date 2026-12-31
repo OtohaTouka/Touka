@@ -19,6 +19,7 @@ const CHOICES: LocalSoulChoice[] = [
 ];
 const WORK: LocalWorkspaces = {
     available: true, blocked: null, progress: null, own: null, choices: CHOICES, sending: false, send,
+    creates: false, places: [],
 };
 const FOLDER: LocalFolderView = {
     id: 'k1', name: 'Games', path: 'x/Games', writable: false, executable: false, network: null, usable: true, souls: ['Hana'],
@@ -123,6 +124,102 @@ describe('新增', () => {
         type('x/A');
         await press();
         expect(sent()?.project).toBe('長'.repeat(200));
+    });
+
+    describe('請小幫手建一個新的（ADR-0398）', () => {
+        const NEW = { creates: true, places: ['D:\\', 'E:\\AI'] };
+        const where = () => screen.getByLabelText<HTMLInputElement>('放在哪裡');
+        const name = () => screen.getByLabelText<HTMLInputElement>('新資料夾的名稱');
+        const fill = (box: HTMLInputElement, value: string) => fireEvent.change(box, { target: { value } });
+
+        it('預設建新的：一定是可以跑程式，說得出為什麼；位置先填好，名稱要自己填', async () => {
+            add({ work: NEW });
+            expect(radios()).toEqual(['建一個新的', '用已經有的']); // 沒有權限的選項
+            expect(radio('建一個新的').checked).toBe(true);
+            expect(screen.getByText(/新資料夾會開放成「可以跑程式」/)).toBeInTheDocument();
+            expect(where().value).toBe('D:\\');
+            expect(submit().disabled).toBe(true);
+            fill(name(), ' ComfyUI ');
+            fireEvent.click(tick('Hana')!);
+            await press();
+            expect(sent()).toEqual({
+                path: 'D:\\ComfyUI', writable: true, executable: true, network: false, python: true, adding: true, souls: ['Hana'], create: true,
+            });
+        });
+
+        it.each([
+            ['D:\\', 'D:\\New'], ['D:', 'D:\\New'], ['D:\\AI\\', 'D:\\AI\\New'], [' "D:\\My Files" ', 'D:\\My Files\\New'], ['D:/AI/', 'D:/AI\\New'],
+        ])('位置「%s」加名稱：送出 %s', async (parent, path) => {
+            add({ work: NEW });
+            fill(where(), parent);
+            fill(name(), 'New');
+            await press();
+            expect(sent()?.path).toBe(path);
+        });
+
+        it.each(['', '  ', 'a\\b', 'a/b', 'a:b', 'a*', 'a?', 'a"', '<a', 'a>', 'a|b', 'a.', '..'])('名稱是「%s」不能送', (bad) => {
+            add({ work: NEW });
+            fill(name(), bad);
+            expect(submit().disabled).toBe(true);
+            // 還沒填的不算寫錯
+            expect(screen.queryByText(/名稱裡不能有/) !== null).toBe(bad.trim() !== '');
+        });
+
+        it('沒有填位置不能送', () => {
+            add({ work: { ...NEW, places: [] } });
+            fill(name(), 'New');
+            expect(where().value).toBe('');
+            expect(submit().disabled).toBe(true);
+        });
+
+        it('改用已經有的：和沒有這個功能時送的一樣', async () => {
+            add({ work: NEW });
+            fill(name(), 'New');
+            fireEvent.click(radio('用已經有的'));
+            expect(screen.queryByLabelText('放在哪裡')).toBeNull();
+            expect(radio('只能看').checked).toBe(true);
+            type('x/A');
+            await press();
+            expect(sent()).toEqual({ ...PLAIN, path: 'x/A', writable: false, executable: false, adding: true });
+            expect(sent()).not.toHaveProperty('create');
+        });
+
+        it('附近的位置：按了就填進去，填好的那一個不列；之後讀不到名單，打好的字還在', () => {
+            const { again } = add({ work: NEW });
+            expect(screen.queryByRole('button', { name: 'D:\\' })).toBeNull();
+            fireEvent.click(screen.getByRole('button', { name: 'E:\\AI' }));
+            expect(where().value).toBe('E:\\AI');
+            expect(screen.getByRole('button', { name: 'D:\\' })).toBeInTheDocument();
+            fill(name(), 'New');
+            again({ work: { ...NEW, places: [] } });
+            expect([where().value, name().value]).toEqual(['E:\\AI', 'New']);
+        });
+
+        it('路徑打到一半小幫手更新：格子和字都還在，清空重打也不會不見', () => {
+            const { again } = add();
+            type('x/A');
+            again({ work: NEW });
+            expect(radio('用已經有的').checked).toBe(true);
+            expect(screen.getByLabelText<HTMLInputElement>('資料夾路徑').value).toBe('x/A');
+            type('');
+            expect(screen.getByLabelText<HTMLInputElement>('資料夾路徑').value).toBe('');
+        });
+
+        it('還沒動過就更新：換成建新的；又換回舊版，就變回路徑格，不能送', () => {
+            const { again } = add();
+            again({ work: NEW });
+            fireEvent.click(screen.getByRole('button', { name: 'D:\\' }));
+            fill(name(), 'New');
+            expect(submit().disabled).toBe(false);
+            again({ work: { creates: false } });
+            expect(radios()).toEqual(['只能看', '可以改', '可以跑程式']);
+            expect(submit().disabled).toBe(true);
+        });
+
+        it('放寬已經開放的：沒有「建一個新的」', () => {
+            open({ folder: FOLDER, work: NEW }, '放寬「Games」的設定');
+            expect(radios()).not.toContain('建一個新的');
+        });
     });
 
     it('太長的名稱照字切，不切壞表情符號（後端照字數）', async () => {

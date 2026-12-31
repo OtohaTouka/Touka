@@ -312,6 +312,36 @@ describe('收不收、能不能送', () => {
         expect(now().choices).toEqual([]);
     });
 
+    it('會不會建資料夾：連著就照這一次說的；離線、這次沒讀到就照上次的（ADR-0398）', () => {
+        const { now, read } = open({ kind: 'loading' });
+        expect(now().creates).toBe(false);
+        read(page(null, { creates_folders: true }));
+        expect(now().creates).toBe(true);
+        read(page(null, { sets_workspaces: null, creates_folders: null }));
+        expect(now().creates).toBe(true);
+        read({ kind: 'failed' });
+        expect(now().creates).toBe(true);
+        read(page()); // 連著卻沒有這一格：Touka 換回舊版了
+        expect(now().creates).toBe(false);
+        read(page(null, { creates_folders: true }));
+        read({ kind: 'denied' });
+        expect(now().creates).toBe(false);
+    });
+
+    it('放在哪裡的建議：已開放資料夾的上一層，跑程式的排前面，不重複，不列使用者資料夾，最多 3 個', () => {
+        const at = (...paths: [string, boolean][]) =>
+            page(null, { folders: paths.map(([path, executable], n) => ({ ...LISTED, id: `f${n}`, path, executable })) });
+        const { now, read } = open(at(['D:\\Notes', false], ['E:\\AI\\ComfyUI', true], ['e:\\ai\\Train', true], ['C:\\Users\\Me\\Docs', false]));
+        expect(now().places).toEqual(['E:\\AI', 'D:\\']);
+        read(at(['F:\\a\\1', true], ['F:\\b\\1', true], ['F:\\c\\1', true], ['F:\\d\\1', true]));
+        expect(now().places).toEqual(['F:\\a', 'F:\\b', 'F:\\c']);
+        read(at(['c:/users/Me/x', true], ['D:/AI/one', true]));
+        expect(now().places).toEqual(['D:\\AI']);
+        read({ kind: 'failed' });
+        expect(now().places).toEqual([]);
+        expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('AI');
+    });
+
     it.each([
         ['asking', 'busy'], ['checking', 'busy'], ['done', null], ['not_done', null], ['unsure', null],
     ] as const)('手上那一件在 %s：擋住的原因是 %s', (state, blocked) => {
