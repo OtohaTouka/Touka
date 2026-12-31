@@ -135,6 +135,7 @@ class LocalWorkspaceProgress(BaseModel):
     """送出去的那一份做到哪裡。``asking``：等人在小幫手按；``unsure`` 不能說成沒有做.
 
     ``souls_saved``：這次勾的靈魂存進名單了沒；沒有勾、還沒存的是 ``None``。不說完整路徑.
+    ``lease``：順便開的 7 天租約怎樣了，只照小幫手說的（ADR-0398）；沒有要求的是 ``None``.
     """
 
     ticket: str
@@ -144,6 +145,7 @@ class LocalWorkspaceProgress(BaseModel):
     name: str
     adding: bool
     souls_saved: bool | None = None
+    lease: Literal["waiting", "started", "paused", "already", "not_started", "unsure"] | None = None
 
 
 class LocalFolderPage(LocalFolderList):
@@ -159,5 +161,5 @@ class LocalFolderPage(LocalFolderList):
     # 這個人送出去的工作區設定；小幫手收不收得下（``None``：沒連上，不知道）
     workspace: LocalWorkspaceProgress | None = None
     sets_workspaces: bool | None = None
-    # 會不會照設定建資料夾（ADR-0398）；``None`` 也是沒連上
+    # 會不會照設定建資料夾、順便開租約（ADR-0398）；``None`` 也是沒連上
     creates_folders: bool | None = None

@@ -54,6 +54,7 @@ test("在專案頁選電腦上的資料夾：對話馬上用得到；改回 Touk
     await page.getByLabel("專案名稱").fill(NAME);
     await page.getByRole("checkbox", { name: /^ComfyUI/ }).check();
     await page.getByRole("checkbox", { name: /^models/ }).check();
+    await expect(page.getByText(/用的模型看得懂圖時，也看得到勾起來的資料夾裡的圖片/)).toBeVisible();
     await expect(page.getByRole("group", { name: "主要的" }).getByRole("radio", { name: "ComfyUI" })).toBeChecked();
     await shot(page, info, "form");
     const opened = page.waitForEvent("popup");

@@ -10,7 +10,12 @@ import re
 from pathlib import Path
 
 import pytest
-from src.models.local_bridge import LocalDecision, LocalJobResult
+from src.models.local_bridge import (
+    MAX_JOB_RESULT_BYTES,
+    MAX_PICTURE_RESULT_BYTES,
+    LocalDecision,
+    LocalJobResult,
+)
 from src.services import local_bridge as module
 from src.services.local_bridge import LocalBridge, host_mount_roots
 
@@ -248,6 +253,18 @@ async def test_confirm_refused_for_a_job_not_handed_out(
 
 
 @pytest.mark.asyncio
+async def test_only_the_read_that_asked_may_send_a_picture_back(bridge: LocalBridge) -> None:
+    """換過配對的也不放寬（ADR-0399）；其他幾種從端點測。"""
+    await _poll(bridge)
+    task = await _start(bridge, "read", pictures=True)
+    job = (await _poll(bridge)).job
+    picture = LocalJobResult(status="ok", data={"picture": "AAAA", "size": 3})
+    assert bridge.result_limit(job.id, GENERATION, picture) == MAX_PICTURE_RESULT_BYTES
+    assert bridge.result_limit(job.id, GENERATION + 1, picture) == MAX_JOB_RESULT_BYTES
+    assert bridge.result_limit(job.id, GENERATION, OK) == MAX_JOB_RESULT_BYTES
+    task.cancel()
+
+
 async def test_deliver_refused_cases(bridge: LocalBridge) -> None:
     await _poll(bridge)
     assert bridge.deliver("unknown", GENERATION, OK) is False

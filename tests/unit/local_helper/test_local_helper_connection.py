@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import socket
@@ -35,7 +36,10 @@ from touka_local.protocol import (
     MAX_ERROR_MESSAGE_CHARS,
     MAX_JOB_RESULT_BYTES,
     MAX_LEASE_SECONDS,
+    MAX_PICTURE_BYTES,
+    MAX_PICTURE_RESULT_BYTES,
     MAX_REQUESTER_CHARS,
+    PICTURE_FIELD,
     POLL_REQUEST_FIELDS,
     PROTOCOL_VERSION,
     SIGNATURE_HEADER,
@@ -236,6 +240,15 @@ def test_result_payload_replaces_oversized_data() -> None:
     assert payload["status"] == "error"
     assert payload["code"] == "result_too_large"
     assert payload["data"] is None
+
+
+def test_result_payload_allows_a_picture_up_to_its_own_limit() -> None:
+    """只有回圖的那一格放寬（ADR-0399）：最大的圖送得出去，再大的照舊不送。"""
+    largest = base64.b64encode(bytes(MAX_PICTURE_BYTES)).decode("ascii")
+    payload = result_payload("ok", data={PICTURE_FIELD: largest, "size": MAX_PICTURE_BYTES})
+    assert payload["data"][PICTURE_FIELD] == largest
+    beyond = result_payload("ok", data={PICTURE_FIELD: "x" * MAX_PICTURE_RESULT_BYTES, "size": 1})
+    assert (beyond["code"], beyond["data"]) == ("result_too_large", None)
 
 
 # --- 連線（協議第 5 版：先打招呼、核對過才送權杖；poll 回覆核對原文的章）---

@@ -13,7 +13,7 @@ import io
 import urllib.error
 import urllib.request
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -32,10 +32,12 @@ from src.services.local_folder_access import by_name
 from src.services.local_folder_recheck import Taken, look_again
 from src.services.local_folder_souls import folder_key
 from src.services.rhythm_service import rhythm_service
+from src.services.tool_images import ToolImages
 from src.tools.builtin import local_helper as files_module
 from src.utils import async_db
 from touka_local import __version__
 from touka_local.connection import ToukaClient
+from touka_local.operations import MAX_READ_BYTES
 from touka_local.protocol import Decision, Job
 from touka_local.runs import Output
 from touka_local.workspace import verify_workspace
@@ -118,6 +120,24 @@ class _Both:
             await asyncio.to_thread(self.helper.press, asked)
         else:
             await asyncio.to_thread(self.helper.service.reject, asked.job.id)
+
+
+class _Looking:
+    """靈魂用檔案工具看小幫手開放的資料夾；``taken_away`` 是看到一半被拿掉."""
+
+    def __init__(self, both: _Both, fs: Any) -> None:
+        self.both, self.fs, self.taken_away = both, fs, False
+        both.helper.service._operations._look = self._look
+
+    @contextlib.contextmanager
+    def _look(self, _cage: Any, _path: str) -> Iterator[Any]:
+        """從把手看的那一層另外測（``test_local_helper_cage_files.py``）."""
+        yield self.fs
+        if self.taken_away:
+            self.both.helper.grants.remove(NAME)
+
+    async def ask(self, action: str, **args: Any) -> str:
+        return await files_module.local_files(action, _ctx=self.both.rig.ctx, **args)
 
 
 @pytest.fixture
@@ -341,28 +361,21 @@ def test_a_path_touka_takes_is_never_called_a_bad_stamp() -> None:
     assert taken > 0x200
 
 
-async def test_a_soul_looks_into_the_program_folder(
-    both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """檔案工具看得到可以跑程式的資料夾，改不了；看到一半被拿掉的不給（ADR-0353 的修訂）."""
+@pytest.fixture
+def looking(both: _Both, fs: Any, monkeypatch: pytest.MonkeyPatch) -> _Looking:
     paired = execution_module.get_local_pairing_store()
     monkeypatch.setattr(files_module, "get_local_bridge", lambda: both.rig.bridge)
     monkeypatch.setattr(files_module, "get_local_pairing_store", lambda: paired)
     monkeypatch.setattr(files_module, "has_another_owner", lambda *_who: False)
+    return _Looking(both, fs)
+
+
+async def test_a_soul_looks_into_the_program_folder(
+    both: _Both, looking: _Looking, fs: Any
+) -> None:
+    """檔案工具看得到可以跑程式的資料夾，改不了；看到一半被拿掉的不給（ADR-0353 的修訂）."""
+    ask = looking.ask
     fs.add_file(ARGS["path"] + r"\notes.txt", "這是裡面的".encode())
-    taken_away = False
-
-    @contextlib.contextmanager
-    def look(_cage: Any, _path: str) -> Iterator[Any]:
-        """從把手看的那一層另外測（``test_local_helper_cage_files.py``）."""
-        yield fs
-        if taken_away:
-            both.helper.grants.remove(NAME)
-
-    both.helper.service._operations._look = look
-
-    async def ask(action: str, **args: Any) -> str:
-        return await files_module.local_files(action, _ctx=both.rig.ctx, **args)
 
     assert f'"{NAME}"' in await ask("list")
     assert f"{NAME}/notes.txt" in await ask("list", path=NAME)
@@ -377,10 +390,42 @@ async def test_a_soul_looks_into_the_program_folder(
     ):
         assert '"reason": "folder_view_only"' in await ask(action, **args)
     assert fs.names == before
-    taken_away = True
+    looking.taken_away = True
     text = await ask("read", path=f"{NAME}/notes.txt")
     assert "這是裡面的" not in text
     assert both.helper.grants.find(NAME, look=True) is None  # 真的是中途拿掉的
+
+
+async def test_a_soul_sees_a_picture_in_the_program_folder(
+    both: _Both, looking: _Looking, fs: Any
+) -> None:
+    """比文字上限大的圖走完整條路，一個位元組不差；看到一半被拿掉的不給（ADR-0399）."""
+    picture = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8192
+    fs.add_file(ARGS["path"] + r"\out.png", picture)
+    seen = ToolImages(visible=True)
+    said = await looking.ask("read", path=f"{NAME}/out.png", _tool_images=seen)
+    assert "'out.png' is an image" in said
+    assert len(said) < 1000
+    assert [base64.b64decode(one.data) for one in seen.items] == [picture]
+    looking.taken_away = True
+    late = ToolImages(visible=True)
+    await looking.ask("read", path=f"{NAME}/out.png", _tool_images=late)
+    assert late.items == []
+    assert both.helper.grants.find(NAME, look=True) is None
+
+
+async def test_a_model_that_cannot_see_gets_no_picture(
+    looking: _Looking, fs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """圖不離開電腦：小幫手連讀都只讀文字的上限；靈魂說得出是模型看不到."""
+    fs.add_file(ARGS["path"] + r"\out.png", b"\x89PNG\r\n\x1a\n" + bytes(64))
+    reads = MagicMock(wraps=fs.read)
+    monkeypatch.setattr(fs, "read", reads)
+    blind = ToolImages(visible=False)
+    said = await looking.ask("read", path=f"{NAME}/out.png", _tool_images=blind)
+    assert [call.args[1] for call in reads.call_args_list] == [MAX_READ_BYTES + 1]
+    assert "That file is not plain text." in said
+    assert "If it is a picture: the current model" in said
 
 
 async def test_stopping_the_turn_reaches_the_program(both: _Both) -> None:

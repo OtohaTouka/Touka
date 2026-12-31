@@ -201,6 +201,7 @@ export function LocalHelperFolders({ status, folders, work, onChanged }: LocalHe
         <div className="space-y-2">
             <p className="text-sm font-bold text-foreground">{t(`${PREFIX}folders_heading`)}</p>
             <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_help`)}</p>
+            <p className="text-xs text-muted-foreground">{t(`${PREFIX}folders_pictures`)}</p>
             {message && <p className="text-sm text-muted-foreground">{t(`${PREFIX}${message}`)}</p>}
             {list?.exposed && <p className="text-sm text-destructive">{t(`${PREFIX}folders_exposed`)}</p>}
             {read?.souls_unreadable && <p className="text-sm text-destructive">{t(`${PREFIX}souls.unreadable`)}</p>}

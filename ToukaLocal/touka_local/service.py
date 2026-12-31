@@ -25,7 +25,7 @@ from touka_local.connection import (
 )
 from touka_local.errors import Refused
 from touka_local.floors import plan_entries, window_reason
-from touka_local.folder_report import FolderReporter
+from touka_local.folder_report import FolderReporter, tell_network
 from touka_local.grants import LIST_UNREADABLE
 from touka_local.lease import (
     LEASE_ACCOUNT_UNREAD,
@@ -59,6 +59,7 @@ from touka_local.protocol import (
     ACCOUNT_BLOCKED,
     ACCOUNT_UNKNOWN,
     DECIDED_BY_HELPER_WINDOW,
+    OFFER_NOT_STARTED,
     PROTOCOL_VERSION,
     RUN_ACTIONS,
     ProtocolError,
@@ -186,6 +187,11 @@ _MODEL_MESSAGES: Final = {
     "not_a_folder": "That path is not a folder.",
     "not_text": "That file is not plain text.",
     "too_large": "That is too large.",
+    "read_too_large": (
+        "That file is too large: at most 512 KB of text, or 4 MB for a PNG, JPEG or WebP picture. "
+        "If it is a picture, ask the user for a smaller copy, or make one with a program "
+        "if that folder can run programs."
+    ),
     "too_many": "That is too many items for one request.",
     "secret_name": "That file looks like a secret, so it is not read.",
     "file_type": "Only .txt, .md and .log files can be created.",
@@ -330,6 +336,7 @@ _MODEL_MESSAGES: Final = {
     "not_openable": "That place cannot be opened. The reason is shown in the helper window.",
     "exec_remove_only": "A folder that runs programs can only be taken off the list.",
     "python_only_new": "Python is only put into a folder when it is first opened.",
+    "lease_not_with_this": "That folder is already open, so no lease was started with it.",
     "recently_vacated": (
         "Something was moved away from or deleted at that place in the last 7 days. "
         "To avoid quietly replacing it, ask the user to create it themselves or pick "
@@ -534,6 +541,8 @@ class HelperService:
         self._opening_for: str | None = None
         # 最後一份人按了同意的工作區設定（工作編號、送來的配對）
         self._workspace = ("", "")
+        # 順便開的租約怎麼樣了（ADR-0398）：沒有要求是 None，還不知道是空字串
+        self._workspace_lease: str | None = None
         # 要人按的清單與指令合在一起算，和開放請求分開；停收只擋跳視窗，照模式的照做
         self._ask_pause = OpenPause()
         # 還沒回的工作是哪個配對送來的
@@ -838,7 +847,7 @@ class HelperService:
                     folders=[(g.path, g.network) for g, _usable in entries if g.executable],
                     workspace=workspace,
                 )
-                self._reporter.network_answered(client.report_network(told))
+                self._reporter.network_answered(tell_network(client.report_network, told))
             payload = folder_report(
                 instance=self._instance,
                 revision=revision,
@@ -859,7 +868,10 @@ class HelperService:
             job_id, sender = self._workspace
             if not job_id or sender != client.pairing_fingerprint():
                 return None
-            return {"job": job_id, "working": self._opening_for == job_id}
+            told: dict[str, Any] = {"job": job_id, "working": self._opening_for == job_id}
+            if self._workspace_lease and not told["working"]:
+                told["lease"] = self._workspace_lease
+            return told
 
     def _report_runs(self, client: Client) -> None:
         """該送的時候把租約與程式的樣子送給 Touka（ADR-0353 PR 7a）。出錯只算這次沒送到。"""
@@ -1458,13 +1470,22 @@ class HelperService:
             request: WorkspaceRequest = self._gate.approve(job_id, digest, _can_be_agreed)
             self._opening_for = job_id
             self._workspace = (job_id, self._senders.get(job_id, ""))
+            self._workspace_lease = "" if request.with_lease else None
         self._deliver_soon(job_id, result_payload("ok", code=ACCEPTED))
         return request
+
+    def lease_came_to(self, code: str) -> None:
+        """順便開的租約怎麼樣了：只記代碼，開不開由主視窗決定。放掉位置之前叫。"""
+        with self._lock:
+            if self._workspace_lease is not None:
+                self._workspace_lease = code
 
     def opening_over(self, *, opened: bool) -> None:
         """照工作區設定做完了，放進去的東西也收好了：放掉位置。沒開成的算一次沒核准。"""
         with self._lock:
             self._opening_for = None
+            if not opened and self._workspace_lease is not None:
+                self._workspace_lease = OFFER_NOT_STARTED
             if opened:
                 self._open_pause.resume()
             else:

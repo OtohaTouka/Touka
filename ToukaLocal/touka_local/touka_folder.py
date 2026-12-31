@@ -422,14 +422,16 @@ class FolderWatch:
         self._next_at = 0.0
 
     def look_now(self) -> str | None:
-        """按「開始租約」的當下在主視窗的執行緒看一次。讀不到一次就不能開。
+        """開租約之前在主視窗的執行緒看一次。讀不到一次就不能開。
+
+        按「開始租約」的當下，和要畫順便開租約的那個視窗之前（ADR-0398）。
 
         背景卡在某個位置時不看：主視窗會跟著卡住。
         """
         return FOLDER_UNCHECKED if self.stuck else self._look_once(on_the_spot=True).code
 
     def look_for_a_job(self) -> str | None:
-        """要跑程式之前，在那件工作自己的執行緒看一次。讀不到，只有這件不跑。"""
+        """在工作自己的執行緒看一次：要跑程式之前、順便開的租約要開始之前。讀不到，只有這件不做。"""
         return FOLDER_UNCHECKED if self.stuck else self._look_once(for_a_job=True).code
 
     def _work(self) -> None:

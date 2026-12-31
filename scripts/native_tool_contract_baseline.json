@@ -4046,6 +4046,27 @@
         "reads": [],
         "dynamic": []
       },
+      "_shown_picture": {
+        "parameters": [
+          "picture",
+          "path",
+          "images"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
+      "_with_picture_reason": {
+        "parameters": [
+          "result",
+          "path",
+          "images",
+          "version"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "await_with_waiting_hint": {
         "parameters": [
           "submission",
@@ -4095,6 +4116,10 @@
           [
             "kwargs",
             "_emit_event"
+          ],
+          [
+            "kwargs",
+            "_tool_images"
           ],
           [
             "kwargs",

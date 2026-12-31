@@ -9,6 +9,12 @@ import '@/lib/i18n';
 import en from '@/locales/en/translation.json';
 import type { LocalWorkspaces, WorkspaceRefusal } from '@/hooks/settings/useLocalWorkspace';
 import type { LocalFolderView, LocalSoulChoice, LocalWorkspaceWish } from '@/lib/types';
+
+const held = vi.hoisted(() => ({ lease: {} as { kind: string; data?: Record<string, unknown> }, reads: [] as boolean[] }));
+vi.mock('@/hooks/settings/useLocalLease', () => ({
+    useLocalLease: (enabled: boolean) => { held.reads.push(enabled); return { lease: held.lease }; },
+}));
+
 import { LocalWorkspaceAdd, LocalWorkspaceDialog } from '../LocalWorkspaceDialog';
 
 const send = vi.fn<(wish: LocalWorkspaceWish) => Promise<WorkspaceRefusal | null>>();
@@ -60,7 +66,15 @@ const submit = () => screen.getByRole<HTMLButtonElement>('button', { name: '送�
 const press = () => act(async () => { fireEvent.click(submit()); });
 const sent = () => send.mock.calls.at(-1)?.[0];
 
-beforeEach(() => { send.mockReset(); send.mockResolvedValue(null); });
+/** 租約現在怎樣；沒有特別說的測試都是「租約開著」，表單裡沒有那一格。 */
+const leaseIs = (state: string, blocked: string[] = []) => { held.lease = { kind: 'loaded', data: { state, blocked, paused: [], lease_id: null } }; };
+
+beforeEach(() => {
+    send.mockReset();
+    send.mockResolvedValue(null);
+    leaseIs('active');
+    held.reads = [];
+});
 
 describe('新增', () => {
     it('預設只能看、誰都沒勾；沒填路徑不能送；前後的空白與引號去掉', async () => {
@@ -235,6 +249,155 @@ describe('新增', () => {
         });
     });
 
+    describe('順便開租約（ADR-0398）', () => {
+        const NEW = { creates: true, places: ['D:\\'] };
+        const LEASE = '順便開始租約';
+        /** 選了用已經有的、可以跑程式，其他都不動。 */
+        const runs = (props: Shown = {}) => {
+            const view = add({ work: NEW, ...props });
+            fireEvent.click(radio('用已經有的'));
+            type('x/A');
+            fireEvent.click(radio('可以跑程式'));
+            return view;
+        };
+
+        it.each(['none', 'ended'])('現在沒有租約（%s）：先勾好，說得出範圍和多久；一起送', async (state) => {
+            leaseIs(state);
+            runs();
+            expect(tick(LEASE)).toBeChecked();
+            expect(tick(LEASE)).toBeEnabled();
+            expect(tick(LEASE)).toHaveAccessibleName('順便開始租約（7 天）');
+            expect(tick(LEASE)).toHaveAccessibleDescription(/7 天內.*每一個|7 天內.*不只這一個/);
+            await press();
+            expect(sent()).toEqual({
+                path: 'x/A', writable: true, executable: true, network: false, python: true, adding: true, souls: [], start_lease: true,
+            });
+        });
+
+        it('建一個新的、從專案表單來的也一樣', async () => {
+            leaseIs('none');
+            add({ work: NEW, project: '生圖' });
+            fireEvent.change(screen.getByLabelText('新資料夾的名稱'), { target: { value: 'New' } });
+            expect(tick(LEASE)).toBeChecked();
+            await press();
+            expect(sent()).toMatchObject({ create: true, start_lease: true, project: '生圖' });
+        });
+
+        it('自己取消的：不帶這一格（小幫手收到 false 會整件拒絕）', async () => {
+            leaseIs('none');
+            runs();
+            fireEvent.click(tick(LEASE)!);
+            expect(tick(LEASE)).not.toBeChecked();
+            await press();
+            expect(sent()).not.toHaveProperty('start_lease');
+        });
+
+        it.each(['active', 'paused'])('已經有租約（%s）：不出現，也不帶', async (state) => {
+            leaseIs(state);
+            runs();
+            expect(tick(LEASE)).toBeNull();
+            await press();
+            expect(sent()).not.toHaveProperty('start_lease');
+        });
+
+        it('不能看租約的人：不出現，照樣能送', () => {
+            held.lease = { kind: 'denied' };
+            runs();
+            expect(tick(LEASE)).toBeNull();
+            expect(submit().disabled).toBe(false);
+        });
+
+        it('只給看、可以改的不出現；選過又改回來的也不帶', async () => {
+            leaseIs('none');
+            runs();
+            expect(tick(LEASE)).toBeChecked();
+            fireEvent.click(radio('可以改'));
+            expect(tick(LEASE)).toBeNull();
+            await press();
+            expect(sent()).not.toHaveProperty('start_lease');
+        });
+
+        it('舊的小幫手：不出現、不讀租約、不帶', async () => {
+            leaseIs('none');
+            add();
+            type('x/A');
+            fireEvent.click(radio('可以跑程式'));
+            expect(tick(LEASE)).toBeNull();
+            expect(held.reads).not.toContain(true);
+            await press();
+            expect(sent()).not.toHaveProperty('start_lease');
+        });
+
+        it('還沒讀到：灰掉、說正在看，先不能送；讀到就好了', async () => {
+            held.lease = { kind: 'loading' };
+            const { again } = runs();
+            expect(tick(LEASE)).toBeDisabled();
+            expect(tick(LEASE)).not.toBeChecked();
+            expect(tick(LEASE)).toHaveAccessibleDescription(/正在看有沒有租約/);
+            expect(submit().disabled).toBe(true);
+            // 灰掉的格子鍵盤按不到：為什麼還不能送，另外念出來
+            expect(screen.getByRole('status')).toHaveTextContent('正在看有沒有租約');
+            leaseIs('none');
+            again({ work: NEW });
+            expect(screen.getByRole('status')).toBeEmptyDOMElement();
+            expect(tick(LEASE)).toBeChecked();
+            expect(submit().disabled).toBe(false);
+        });
+
+        it('還沒讀到，但不用問租約的照樣能送', () => {
+            held.lease = { kind: 'loading' };
+            runs();
+            fireEvent.click(radio('可以改'));
+            expect(submit().disabled).toBe(false);
+        });
+
+        it.each([
+            ['讀取失敗', () => { held.lease = { kind: 'failed' }; }],
+            ...['ending', 'unreadable', 'unsaved', 'unknown', 'something_new'].map((state) => [state, () => leaseIs(state)] as const),
+        ] as const)('看不出來（%s）：灰掉、說之後怎麼開，資料夾照樣送得出去', async (_, set) => {
+            set();
+            runs();
+            expect(tick(LEASE)).toBeDisabled();
+            expect(tick(LEASE)).not.toBeChecked();
+            expect(tick(LEASE)).toHaveAccessibleDescription(/現在看不出租約怎麼樣.*資料夾照樣可以送.*「開始租約」/);
+            await press();
+            expect(sent()).not.toHaveProperty('start_lease');
+        });
+
+        it.each([
+            [['run_not_stopped'], /現在不能一起開租約：有上次的程式還沒停乾淨/],
+            [['lease_folder_open'], /現在不能一起開租約：Touka 資料夾的權限有問題/],
+            [['helper_closing'], /現在不能一起開租約：小幫手正在結束/],
+            [['lease_exposed', 'run_too_many'], /現在不能一起開租約：小幫手處在「被看見」的狀態，為了安全先停止。/],
+            [['lease_folder_open', 'lease_folder_unknown', 'run_not_stopped'], /權限有問題，或還沒檢查完，看小幫手主視窗的說明；有上次的程式/],
+        ])('現在開不了（%j）：灰掉、說為什麼，資料夾照樣送得出去', async (blocked, why) => {
+            leaseIs('none', blocked);
+            runs();
+            expect(tick(LEASE)).toBeDisabled();
+            expect(tick(LEASE)).not.toBeChecked();
+            expect(tick(LEASE)).toHaveAccessibleDescription(why);
+            await press();
+            expect(sent()).not.toHaveProperty('start_lease');
+        });
+
+        it.each(['run_too_often', 'run_too_many', 'run_crowded', 'asks_paused'])('擋的只是開新的程式（%s）：租約照樣可以開', (code) => {
+            leaseIs('none', [code]);
+            runs();
+            expect(tick(LEASE)).toBeChecked();
+            expect(tick(LEASE)).toBeEnabled();
+        });
+
+        it('開著表單的時候有了租約：那一格不見，也不帶', async () => {
+            leaseIs('none');
+            const { again } = runs();
+            leaseIs('active');
+            again({ work: NEW });
+            expect(tick(LEASE)).toBeNull();
+            await press();
+            expect(sent()).not.toHaveProperty('start_lease');
+        });
+    });
+
     it('太長的名稱照字切，不切壞表情符號（後端照字數）', async () => {
         add({ project: `${'長'.repeat(199)}😀尾` });
         type('x/A');
@@ -301,6 +464,27 @@ describe('放寬', () => {
         fireEvent.click(tick('放一份 Python')!);
         await press();
         expect(sent()).toEqual({ ...PLAIN, path: 'x/Games', writable: true, executable: true });
+    });
+
+    it('改成可以跑程式的也問租約；本來就可以的不問，也不去讀（ADR-0398）', async () => {
+        leaseIs('none');
+        open({ folder: { ...FOLDER, writable: true }, work: { creates: true } }, '放寬「Games」的設定');
+        fireEvent.click(radio('可以跑程式'));
+        expect(tick('順便開始租約')).toBeChecked();
+        await press();
+        expect(sent()).toMatchObject({ executable: true, adding: false, start_lease: true });
+        held.reads = [];
+        fireEvent.click(screen.getByRole('button', { name: '放寬' }));
+        expect(held.reads).toContain(true);
+    });
+
+    it('本來就可以跑程式的：不問租約', () => {
+        leaseIs('none');
+        open({ folder: { ...FOLDER, writable: true, executable: true, network: false }, work: { creates: true } }, '放寬「Games」的設定');
+        expect(tick('順便開始租約')).toBeNull();
+        expect(held.reads).not.toContain(true);
+        fireEvent.click(tick('可以上網')!);
+        expect(submit().disabled).toBe(false);
     });
 
     it('打開上網：不問權限，也不放 Python；說正在跑的會停', async () => {

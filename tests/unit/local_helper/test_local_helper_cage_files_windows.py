@@ -23,6 +23,7 @@ from touka_local.cages import Cage
 from touka_local.errors import InUse, Linked, Refused
 from touka_local.executable_scan import scan_folder
 from touka_local.fsops import RealFs
+from touka_local.protocol import MAX_PICTURE_BYTES
 from touka_local.winapi import current_user_sid
 
 if TYPE_CHECKING:
@@ -280,6 +281,20 @@ def test_links_on_the_way_and_at_the_end(place, outside) -> None:
         for look in (lambda: view.read(str(link / "a.txt"), 100), lambda: view.children(str(link))):
             with pytest.raises(Linked):
                 look()
+    link.rmdir()
+
+
+def test_a_picture_larger_than_the_text_limit_is_read_in_one_go(place, outside) -> None:
+    """看圖一次要到 4 MB（ADR-0399），以前最多 512 KB：一字不差，連結照樣不跟。"""
+    picture = b"\x89PNG\r\n\x1a\n" + os.urandom(MAX_PICTURE_BYTES - 8)
+    place.put("shots/out.png", picture)
+    (outside / "out.png").write_bytes(picture)
+    link = place.root / "link"
+    _winapi.CreateJunction(str(outside), str(link))
+    with _looking(place) as view:
+        assert view.read(f"{place.root}\\shots\\out.png", MAX_PICTURE_BYTES + 1) == picture
+        with pytest.raises(Linked):
+            view.read(str(link / "out.png"), MAX_PICTURE_BYTES + 1)
     link.rmdir()
 
 

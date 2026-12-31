@@ -20,6 +20,7 @@ export const REASONS: Record<string, string> = {
     no_change: "workspace.reason.no_change",
     exec_remove_only: "workspace.reason.exec_remove_only",
     python_only_new: "workspace.reason.python_only_new",
+    lease_not_with_this: "workspace.reason.lease_not_with_this",
     bad_request: "workspace.reason.helper_fault",
     internal: "workspace.reason.helper_fault",
     helper_offline: "open_result.helper_offline",
@@ -36,6 +37,7 @@ export const REASONS: Record<string, string> = {
     io_error: "revoke_result.io_error",
 };
 const AGREED = "workspace.reason.agreed";
+const ALREADY_OPEN = "lease_not_with_this";
 
 const REFUSED: Partial<Record<ErrorCode, string>> = {
     LOCAL_HELPER_NOT_PAIRED_HUMAN: `${TAB}open_result.not_paired_human`,
@@ -63,17 +65,27 @@ export function refusalText(t: TFunction, refusal: WorkspaceRefusal): string {
     return notSent(known ? t(known) : errorMsg(code));
 }
 
-/** 送出去的那一件做到哪裡；沒有要說的是空的。不是這一頁送的，做好了就不說。 */
+// 別的分頁送的，這幾種也要人管
+const LEASE_NEEDS_YOU: readonly unknown[] = ["not_started", "paused", "unsure"];
+
+/** 送出去的那一件做到哪裡；沒有要說的是空的。不是這一頁送的，都做好了就不說。 */
 export function workspaceLines(t: TFunction, shown: ShownWorkspace): string[] {
-    const { state, code, name, mine, program } = shown;
+    const { state, code, name, mine, program, lease } = shown;
     const way = shown.adding ? "added" : "widened";
     const say = (key: string, why?: string) => t(`${PREFIX}${key}`, { name, why });
-    if (state === "asking" || state === "checking") return [say(state)];
+    if (state === "asking") return [say(state)];
+    if (state === "checking") return [say(state), ...(lease ? [say("lease_waiting")] : [])];
     if (state === "done") {
         const unsaved = shown.souls_saved === false;
-        if (!mine && !unsaved) return [];
-        return [say(`done_${way}`), ...(unsaved ? [say("souls_not_saved")] : []), ...(mine && program ? [say("done_program")] : [])];
+        const leased = lease && (mine || LEASE_NEEDS_YOU.includes(lease)) ? [say(`lease_${lease}`)] : [];
+        if (!mine && !unsaved && !leased.length) return [];
+        const programs = mine && program ? [...(lease ? [] : [say("done_program")]), say("done_python")] : [];
+        return [say(`done_${way}`), ...(unsaved ? [say("souls_not_saved")] : []), ...leased, ...programs];
     }
+    // 本來就開著：不是「沒有開放」，也自己說了沒有開租約
+    if (state === "not_done" && code === ALREADY_OPEN) return [say(`reason.${ALREADY_OPEN}`)];
     const why = state === "not_done" ? reason(t, code) : null;
-    return [why ? say(`not_${way}`, why) : say(`unsure_${way}`)];
+    const neither = lease === "not_started" && state === "not_done";
+    const leased = lease ? [say(neither ? "lease_neither" : `lease_${lease}`)] : [];
+    return [why ? say(`not_${way}`, why) : say(`unsure_${way}`), ...leased];
 }
