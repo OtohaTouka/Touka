@@ -66,7 +66,9 @@ _GLOBAL_TOOL_FIELDS = ("global_denied_tools",)
 _RISK_CLASSES = ("read_only", "safe", "dangerous")
 # 會讓記憶失效的動作最鬆到 safe（Auto 免審、Manual 仍要人按）；
 # read_only 會連 Manual 都免審（ADR-0350）
-_NEVER_READ_ONLY = frozenset({("memory_tools", "forget"), ("memory_tools", "manage_dups")})
+_NEVER_READ_ONLY = frozenset(
+    ("memory_tools", verb) for verb in ("forget", "manage_dups", "update")
+)
 # P2：角色 deny self-only，全域 deny 走明示地板；兩者的裸 `"*"` 都是安全的 deny-all。
 _MCP_REF_FIELDS = {"allowed_mcp_servers": True, "denied_mcp_tools": True}
 _GLOBAL_MCP_REF_FIELDS = {"global_denied_mcp_tools": True}

@@ -33,9 +33,11 @@ from src.services.after_turn import after_turn
 from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
 from src.services.running_commands import RUNS_FOR_KEY, running_commands, soul_scope
 from src.services.stream_buffer_service import stream_buffer_service
+from src.tools.builtin import memory
 from src.utils import async_db, schedules_db
 from src.utils.session_scope import channel_session_id
 from src.utils.time_utils import get_current_epoch_ms
+from starlette.responses import StreamingResponse
 
 from tests.support.session_scope import HUMAN, A, B, raw_row, seed
 from tests.support.session_scope import scope_db as scope_db
@@ -459,6 +461,35 @@ async def test_a_soul_without_an_owner_does_not_run_for_an_administrator(
     scope_db.users[0].owned_agents = [A.agent_id]
     told = await fire(plan(), DUE + 1)
     assert told.status == "accepted" and told.ctx[RUNS_FOR_KEY] == "boss"
+
+
+@pytest.mark.parametrize("by", [ME, FRIEND])
+async def test_what_it_notes_while_awake_is_kept_for_the_one_who_scheduled_it(
+    scope_db: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    """靈魂有兩位主人，排程在心跳頻道叫醒它：存的筆記記成排的那個人（ADR-0401）."""
+    another_owner(scope_db)
+    backend = AsyncMock(return_value="Memory successfully saved (ID: fact_new).")
+    monkeypatch.setattr(memory, "external_memory_tools", backend)
+
+    async def note_something(**sent: Any) -> StreamingResponse:
+        ctx = sent["context"]
+        await memory.memory_tools(
+            action="save", content="番茄該澆水了", identity=ctx.identity,
+            session_id=ctx.session_id, request_id="r", _ctx=ctx,
+        )
+        return StreamingResponse(text_body(), media_type="text/event-stream")
+
+    monkeypatch.setattr(hb, "dispatch_request", note_something)
+    one = await scheduled(plan(session_id="pulse_channel_default"), by=by)
+
+    told = await fire(one)
+
+    assert told.status == "accepted" and told.session_id.startswith("touka.hb.v1.")
+    assert await runs() == [("done", None)]
+    backend.assert_awaited_once()
+    assert backend.await_args.kwargs["teller"].person == by
+    assert backend.await_args.kwargs["source_context"].session_id == told.session_id
 
 
 async def test_the_rest_of_a_run_looks_at_the_same_person(

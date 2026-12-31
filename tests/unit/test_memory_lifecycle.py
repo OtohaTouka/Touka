@@ -708,14 +708,13 @@ async def test_gateway_records_the_trusted_source_for_supersede_only(
     )
     identity = _identity()
 
-    for operation in ("supersede", "resolve", "scan"):
+    for fields in (
+        {"operation": "supersede", "target_id": "fact-a", "content": "x"},
+        {"operation": "resolve", "target_id": "fact-a"},
+        {"operation": "scan"},
+    ):
         await proxy_memory_gateway.memory_tools(
-            action="manage_dups",
-            operation=operation,
-            target_id="fact-a",
-            content="x",
-            identity=identity,
-            source_context=FORGED_SOURCE,
+            action="manage_dups", identity=identity, source_context=FORGED_SOURCE, **fields
         )
 
     supersede, resolve, scan = seen

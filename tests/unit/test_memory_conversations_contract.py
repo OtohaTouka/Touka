@@ -184,7 +184,8 @@ def test_existing_memory_actions_keep_their_advertised_schema() -> None:
         assert {k: v for k, v in new.items() if k != "description"} == {
             k: v for k, v in old.items() if k != "description"
         }, key
-        assert new["description"].startswith(old["description"]), key
+        for said in old["description"].split("; "):  # 「哪幾個動作: 說明」；同一句會併在一起寫
+            assert said.split(": ", 1)[-1] in new["description"], key
     assert after["properties"]["limit"]["default"] == 5
     assert before["oneOf"] == after["oneOf"][: len(before["oneOf"])]
 

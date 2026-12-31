@@ -66,6 +66,7 @@
           "diagnostics": "read_only",
           "conversations": "read_only",
           "save": "safe",
+          "update": "safe",
           "reindex": "safe",
           "forget": "safe",
           "manage_dups": "safe"

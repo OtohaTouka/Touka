@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from memory_server.services.lifecycle import MAX_DUPLICATE_SCAN_FACTS
 from memory_server.tools import memory_tools_schema
 from memory_server.utils.content_guard import MAX_CONTENT_LENGTH
 from src.models.identity import AgentIdentity
@@ -211,9 +210,7 @@ def test_the_same_words_are_sent_once_for_several_actions() -> None:
 
 def test_memory_says_how_long_a_memory_may_be() -> None:
     limit = f"最多 {MAX_CONTENT_LENGTH:,} 字"
-    assert _field(MEMORY, "content").count(limit) == 2  # 存新的和取代
-    scan = f"只從最近 {MAX_DUPLICATE_SCAN_FACTS} 筆找起"
-    assert scan in _field(MEMORY, "operation")
+    assert _field(MEMORY, "content").count(limit) == 1  # 改的時候一樣，不寫兩次
 
 
 def test_memory_does_not_promise_every_conversation() -> None:
