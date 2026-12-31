@@ -21,6 +21,8 @@ from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams
 from src.models.identity import AgentIdentity
 
+from tests.support.notes import put_away
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -507,7 +509,7 @@ def test_agent_ids_with_facts_includes_archived(store: fm.FactualStore) -> None:
     alice, bob = _identity("Alice"), _identity("Bob")
     store.save_fact(alice, "hello")
     saved = store.save_fact(bob, "bye")
-    store.archive_fact(bob, saved["id"])
+    put_away(store, bob, saved["id"])
 
     assert store.agent_ids_with_facts() == {"Alice", "Bob"}
 

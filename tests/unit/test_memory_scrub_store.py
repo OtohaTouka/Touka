@@ -32,6 +32,7 @@ from tests.helpers.memory_scrub import (
     residue_db,
     rows,
 )
+from tests.support.notes import change_note, put_away
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -564,7 +565,7 @@ def test_store_ids_and_fact_ids(tmp_path: Path) -> None:
     store = fm.FactualStore(base_dir=tmp_path / "vault")
     store.save_fact(IDENT, "one")
     store.save_fact(AgentIdentity(agent_id=OTHER), "two")
-    store.archive_fact(IDENT, store.agent_fact_ids(IDENT)[0])
+    put_away(store, IDENT, store.agent_fact_ids(IDENT)[0])
     assert store.list_agent_ids() == {TARGET, OTHER}
     assert len(store.agent_fact_ids(IDENT)) == 1
     assert store.upgrade_backup_dir == store.db_path.parent / fm.FACTS_BACKUP_DIR_NAME
@@ -654,9 +655,8 @@ def test_f14_live_store_after_supersede_is_compacted(tmp_path: Path) -> None:
     other = AgentIdentity(agent_id=OTHER)
     for identity, mark in ((IDENT, "LIVETARGET"), (other, "LIVEOTHER")):
         old = store.save_fact(identity, f"{mark} old " + "x" * 4500, told_by="owner")["id"]
-        store.supersede_fact(
-            identity, old, f"{mark} new", safety_flags=["instruction_like"], told_by="owner"
-        )
+        flags = ["instruction_like"]
+        change_note(store, identity, old, f"{mark} new", safety_flags=flags, told_by="owner")
     assert pragma(store.db_path, "user_version") == 3
     before, order = other_rows(store.db_path), rows(store.db_path, ORDER_KEPT)
     store.delete_agent_facts(IDENT)

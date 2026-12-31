@@ -29,6 +29,8 @@ from src.services.agent_service import agent_service
 from src.services.resource_manager import resource_manager
 from src.utils import custom_io, soul_io
 
+from tests.support.notes import change_note
+
 _SEQ = itertools.count()
 ADMIN = AgentIdentity.for_role(agent_id="zz-admin-g", role="admin", is_human=True)
 
@@ -348,7 +350,7 @@ async def test_g09c_superseded_versions_are_reset_and_the_other_chain_is_kept() 
     for agent_id in (target, other):
         identity = AgentIdentity(agent_id=agent_id)
         (old,) = _seed(agent_id, [f"{agent_id} old"])
-        new = store.supersede_fact(identity, old, f"{agent_id} new", safety_flags=["x"])["id"]
+        new = change_note(store, identity, old, f"{agent_id} new", safety_flags=["x"])
         _seed_points(agent_id, [new])
         chains[agent_id] = (old, new)
     other_before = store.query_facts(AgentIdentity(agent_id=other), include_archived=True)

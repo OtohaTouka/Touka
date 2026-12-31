@@ -203,9 +203,16 @@ def _save(_store: Any, vector: Any, gate: _Gate) -> dict[str, Any]:
 
 
 @_case("query", "query")
-def _query(_store: Any, vector: Any, gate: _Gate) -> dict[str, Any]:
-    vector.query_vectors.side_effect = _through(gate, "query", [])
+def _query(store: Any, _vector: Any, gate: _Gate) -> dict[str, Any]:
+    store.query_facts = _gated(gate, "query", store.query_facts)
     return {"query": "green tea"}
+
+
+@_case("update", "update")
+def _update(store: Any, vector: Any, gate: _Gate) -> dict[str, Any]:
+    note = store.save_fact(SOUL, "I live in Taipei")["id"]
+    vector.query_vectors.side_effect = _through(gate, "update", [])
+    return {"fact_id": note, "kind": "added", "content": "on the third floor"}
 
 
 @_case("scan", "manage_dups")
@@ -277,7 +284,7 @@ async def test_memory_actions_run_off_the_event_loop(
 async def test_two_memory_actions_run_one_at_a_time_on_the_same_thread(
     store: Any, vector: Any, gate: _Gate
 ) -> None:
-    vector.query_vectors.side_effect = _through(gate, "query", [])
+    store.query_facts = _gated(gate, "query", store.query_facts)
     gate.arm()
     await asyncio.wait_for(
         asyncio.gather(_memory("query", query="first"), _memory("query", query="second")),

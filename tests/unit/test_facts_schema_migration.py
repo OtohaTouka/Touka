@@ -38,6 +38,8 @@ from src.services import embedding_service
 from src.services.agent_reset import primitives
 from src.tools.builtin import memory as proxy_memory_gateway
 
+from tests.support.notes import change_note
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -1340,16 +1342,12 @@ async def test_t39_every_read_path_works_while_the_upgrade_is_failed(
     everyone = store.query_all_facts()
     exported = json.loads(await memory_tools_module.export_facts(IDENTITY, manager=manager))
     recalled = await random_recall(IDENTITY, manager=manager)
-    filtered = store.query_facts(
-        IDENTITY, date_start=OLD_EPOCH - 1, date_end=OLD_EPOCH + 1, emotions_any=None
-    )
-    none_tagged = store.query_facts(IDENTITY, tags_any=["absent"], importance="5")
+    active = store.query_facts(IDENTITY)
 
     assert len(everyone) == 3
     assert exported["count"] == 2
     assert "the first fact" in recalled or "the second fact" in recalled
-    assert {fact["id"] for fact in filtered} == {"fact_a", "fact_b"}
-    assert none_tagged == []
+    assert {fact["id"] for fact in active} == {"fact_a", "fact_b"}
 
 
 def _is_write_true(keyword: ast.keyword) -> bool:
@@ -1571,13 +1569,11 @@ async def test_t45_new_read_paths_work_while_the_upgrade_is_failed(
     monkeypatch.setattr(memory_tools_module, "_global_manager", manager)
 
     unflagged = store.query_facts(IDENTITY, exclude_flagged=True)
-    found = await proxy_memory_gateway.memory_tools(
-        action="query", identity=IDENTITY, query="", include_history=True
-    )
+    found = await proxy_memory_gateway.memory_tools(action="query", identity=IDENTITY, query="")
     report = await proxy_memory_gateway.memory_tools(action="diagnostics", identity=IDENTITY)
 
     assert {fact["id"] for fact in unflagged} == {"fact_a", "fact_b"}
-    assert "the first fact" in found and "暫時無法讀取" in found
+    assert "the first fact" in found and "記憶庫還沒升級" in found
     assert re.search(r"\[Safety\][^\n]*unavailable", report), report
     with pytest.raises(fm.FactsSchemaNotReadyError):
         store.superseded_history(IDENTITY, "fact_a", 3)
@@ -1677,7 +1673,7 @@ def test_t47_v3_upgrade_that_breaks_halfway_leaves_the_v2_store_as_it_was(
 def test_t48_the_018_program_sql_still_works_on_a_v3_store(vault: Path) -> None:
     db = _make_v0_db(vault / "core_memory.db")
     store = fm.FactualStore(base_dir=vault)
-    changed = store.supersede_fact(IDENTITY, "fact_a", "changed", origin="he_said")["id"]
+    changed = change_note(store, IDENTITY, "fact_a", "changed", origin="he_said")
 
     listed = _query(db, V2_PROGRAM_QUERY, (AGENT,))
     _write(db, V2_PROGRAM_INSERT,

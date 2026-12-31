@@ -51,16 +51,18 @@ VAULT_TOOLS_SCHEMA = {
     },
 }
 
+# 列給靈魂的動作；沒列的 manage_dups、diagnostics、reindex 照樣收得下
+_TOLD = ("save", "query", "update", "forget", "random", "conversations")
 MEMORY_TOOLS_SCHEMA = {
     "type": "function",
     "function": {
         "name": "memory_tools",
         "description": (
-            "記憶管家：存儲與檢索您的長期記憶、事實與偏好；以前對話的原文、附件，"
-            "和您用過的工具與結果，用 conversations 查和讀"
-            "（有些對話不在裡面，找不到不代表沒說過）。"
+            "你的筆記。順口提到、以後用得上的也用 save 記；要改或補充用 update，原來的字都留著；"
+            "query 找，改過的整條一起回來。以前對話的原文、附件，和你用過的工具與結果，用"
+            " conversations 查和讀（有些對話不在裡面，找不到不代表沒說過）。"
         ),
-        "parameters": action_parameters(MEMORY_ACTION_CONTRACTS),
+        "parameters": action_parameters({name: MEMORY_ACTION_CONTRACTS[name] for name in _TOLD}),
     },
 }
 

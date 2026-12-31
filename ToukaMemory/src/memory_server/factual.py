@@ -146,9 +146,8 @@ _ALL_FACTS_SELECT_V0 = (
     "SELECT id, agent_id, content, tags, importance, created_at, updated_at, archived"
 )
 _ALL_FACTS_SELECT_V1 = _ALL_FACTS_SELECT_V0 + ", sources"
-_ACTIVE_FACTS_BY_ID = (  # 語意結果回查：id 清單以 JSON 帶入（只綁一個參數，禁令 24）
-    " FROM facts WHERE agent_id = ? AND archived = 0 AND id IN (SELECT value FROM json_each(?))"
-)
+# 這個身分的這幾筆：id 清單以 JSON 帶入（只綁一個參數，禁令 24）
+_THESE_FACTS = " agent_id = ? AND id IN (SELECT value FROM json_each(?))"
 
 
 class FactsSchemaStatus(StrEnum):
@@ -205,15 +204,6 @@ class PartKind(StrEnum):
 
     CHANGED = "changed"  # 更動：前一段不算了
     ADDED = "added"  # 補充：前面的照樣算數
-
-
-class ArchiveResult(StrEnum):
-    """封存（forget／resolve）這次做了什麼；只有前兩種有改動，要記事件、同步索引."""
-
-    ARCHIVED = "archived"  # 原本有效，這次封存
-    DETACHED = "detached"  # 原本就是封存的舊版本，這次從歷史拿掉
-    ALREADY_ARCHIVED = "already_archived"  # 原本就封存、也不在歷史裡：沒有改動
-    NOT_FOUND = "not_found"  # 這個身分沒有這筆
 
 
 class SupersedeTargetError(Exception):
@@ -831,7 +821,7 @@ class FactualStore:
         origin: str | None = None,
         told_by: str | None = None,
     ) -> dict[str, Any]:
-        """新事實的一列（save 與 supersede 共用）；沒有來源、沒有標記都存 NULL."""
+        """新事實的一列（存、改、補充共用）；沒有來源、沒有標記都存 NULL."""
         timestamp = int(get_current_epoch())
         return {
             "id": f"fact_{uuid.uuid4().hex[:12]}",
@@ -893,7 +883,7 @@ class FactualStore:
         else:
             return {"status": "success", "id": record["id"], "record": record}
 
-    def supersede_fact(
+    def add_part(
         self,
         identity: AgentIdentity,
         old_fact_id: str,
@@ -901,18 +891,19 @@ class FactualStore:
         tags: list[str] | None = None,
         importance: str | None = None,
         emotions: list[str] | None = None,
+        *,
+        kind: PartKind,
+        thread: str,
         source: SourceRef | None = None,
         safety_flags: list[str] | None = None,
         origin: str | None = None,
         told_by: str | None = None,
         twin: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """一步取代：同一個交易存新的一列、把舊的封存並連到新的；舊的不是有效記憶就整筆回滾.
+        """同一件事（``thread``）再存一段；``changed`` 時把舊的標成被取代，它的字一個都不動.
 
-        新的一列和舊的算同一條（``thread_id``＝第一段的 id）。``twin``：這句已經另外存了一筆，
-        把那筆的來源接過來，和舊的一起標成被取代。舊的在交易裡再驗一次（同身分、仍有效、不是
-        別人說的），有一筆不符就丟 ``SupersedeTargetError``、全部回滾。只在目前版做：較新版
-        不寫取代連結。
+        ``twin``：這句已經另外存的那一筆，來源接過來，也標成被取代。只在目前版做；同一個交易，
+        要標的有一筆不是有效的就全部不算。誰看得到由呼叫端先看過。
         """
         if not content or not content.strip():
             return {"status": "error", "message": FACT_EMPTY_MESSAGE}
@@ -920,46 +911,69 @@ class FactualStore:
         self._require_current()
         record = self._new_record(
             content, tags, importance, emotions, source, safety_flags, origin, told_by
-        )
-        record["part_kind"] = PartKind.CHANGED.value
-        replaced = [old_fact_id]
+        ) | {"part_kind": kind.value, "thread_id": thread}
+        replaced = [old_fact_id] if kind is PartKind.CHANGED else []
         if twin is not None:
             record["sources"] = twin["sources"] or record["sources"]
             replaced.append(twin["id"])
+        self._change_exactly(
+            identity,
+            replaced,
+            "UPDATE facts SET archived = 1, status = ?, superseded_by = ?, updated_at = ?"
+            " WHERE archived = 0 AND",
+            (FactStatus.SUPERSEDED.value, record["id"], record["updated_at"]),
+            record,
+        )
+        return {"status": "success", "id": record["id"], "record": record}
+
+    def mark_parts(
+        self,
+        identity: AgentIdentity,
+        fact_ids: list[str],
+        *,
+        archived: bool,
+        status: FactStatus | None,
+    ) -> bool:
+        """收起來或放回幾段，字與連結都不動；有一段不在就全部不算.
+
+        記憶庫不是目前版本時只能收、記不下是誰收的（之後放不回來），回 False。
+        """
+        sql, values = "UPDATE facts SET archived = ?, updated_at = ? WHERE", (archived,)
+        keeps = not archived or self.current_schema_status() is FactsSchemaStatus.CURRENT
+        if keeps:
+            self._require_schema(write=True)
+            self._require_current()
+            sql = "UPDATE facts SET archived = ?, status = ?, updated_at = ? WHERE"
+            values = (archived, status)
+        self._change_exactly(identity, fact_ids, sql, (*values, int(get_current_epoch())))
+        return keeps
+
+    def _change_exactly(
+        self,
+        identity: AgentIdentity,
+        fact_ids: list[str],
+        sql: str,
+        values: tuple[Any, ...],
+        new: dict[str, Any] | None = None,
+    ) -> None:
+        """同一個交易：先存 ``new``，再改 ``fact_ids`` 每一筆；少改到一筆就全部不算."""
+        given = (*values, identity.agent_id, json.dumps(fact_ids))
         try:
             with self._connection(self.db_path) as conn:
-                first = conn.execute(
-                    "SELECT COALESCE(thread_id, id) FROM facts WHERE id = ? AND agent_id = ?",
-                    (old_fact_id, identity.agent_id),
-                ).fetchone()
-                record["thread_id"] = first and first[0]  # 沒有這筆：下面的 UPDATE 會擋
-                self._insert_row(conn, identity, record)
-                cursor = conn.execute(
-                    "UPDATE facts SET archived = 1, status = ?, superseded_by = ?, updated_at = ?"
-                    " WHERE agent_id = ? AND archived = 0 AND (told_by IS NULL OR told_by = ?)"
-                    " AND id IN (SELECT value FROM json_each(?))",
-                    (
-                        FactStatus.SUPERSEDED.value,
-                        record["id"],
-                        record["updated_at"],
-                        identity.agent_id,
-                        told_by,
-                        json.dumps(replaced),
-                    ),
-                )
-                linked = cursor.rowcount == len(replaced)
-                if linked:
+                if new is not None:
+                    self._insert_row(conn, identity, new)
+                done = conn.execute(sql + _THESE_FACTS, given).rowcount == len(fact_ids)
+                if done:
                     conn.commit()
                 else:  # 舊的已不是有效記憶：新列一併回滾，不留半套
                     conn.rollback()
         except (FactIdConflictError, FactsSchemaNotReadyError):
             raise
         except Exception as exc:
-            logger.exception(f"❌ [Factual] SQLite supersede failed for {identity.agent_id}")
+            logger.exception("❌ [Factual] SQLite write failed for %s", identity.agent_id)
             raise FactWriteError from exc
-        if not linked:
+        if not done:
             raise SupersedeTargetError
-        return {"status": "success", "id": record["id"], "record": record}
 
     def confirm_fact(
         self,
@@ -1019,76 +1033,21 @@ class FactualStore:
             return int(row[0]) if row else 0
 
     def query_facts(
-        self, 
-        identity: AgentIdentity, 
-        query: str = "", 
+        self,
+        identity: AgentIdentity,
         include_archived: bool = False,
-        tags_any: list[str] | None = None,
-        importance: str | None = None,
-        emotions_any: list[str] | None = None,
-        date_start: int | None = None,
-        date_end: int | None = None,
         exclude_flagged: bool = False,
     ) -> list[dict[str, Any]]:
-        """快速查詢事實資料庫.
+        """這個身分的事實，新到舊（同一秒的照存進去的先後）；要找哪些由呼叫端挑.
 
-        支援全文模糊匹配 (LIKE) 與標籤、重要度、時間等多維度過濾。
-
-        Args:
-            identity (AgentIdentity): 代理人身分對象。
-            query (str): 內容關鍵字。
-            include_archived (bool): 是否包含已封存記憶。
-            tags_any (list[str] | None): 標籤過濾。
-            importance (str | None): 重要度過濾。
-            emotions_any (list[str] | None): 情感過濾。
-            date_start (int | None): 時間範圍開始。
-            date_end (int | None): 時間範圍結束。
-            exclude_flagged (bool): 排除有安全標記的（隨機回想用；只有目前版有這一欄）。
-
-        Returns:
-            list[dict[str, Any]]: 事實物件清單。
+        ``exclude_flagged``：不要有安全標記的（自動想起、隨機回想用；只有目前版有這一欄）。
         """
-        sql = (
-            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3) + " FROM facts WHERE agent_id = ?"
-        )
-        agent_id = identity.agent_id
-        params: list[Any] = [agent_id]
-
+        sql = self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3) + " FROM facts WHERE agent_id = ?"
         if not include_archived:
             sql += " AND archived = 0"
-
         if exclude_flagged and self._rechecked_status() is FactsSchemaStatus.CURRENT:
             sql += " AND safety_flags IS NULL"  # 不是 NULL 就算有標記（壞掉的也算）
-
-        if query:
-            sql += " AND (content LIKE ? OR tags LIKE ?)"
-            params.extend([f"%{query}%", f"%{query}%"])
-
-        if importance:
-            if importance.isdigit():
-                sql += " AND CAST(importance AS INTEGER) >= ?"
-                params.append(int(importance))
-            else:
-                sql += " AND importance = ?"
-                params.append(importance)
-
-        if date_start:
-            sql += " AND created_at >= ?"
-            params.append(date_start)
-        
-        if date_end:
-            sql += " AND created_at <= ?"
-            params.append(date_end)
-
-        # 標籤與情感過濾 (JSON 陣列模擬匹配)
-        for field, values in [("tags", tags_any), ("emotions", emotions_any)]:
-            if values:
-                clauses = [f"{field} LIKE ?" for _ in values]
-                sql += f" AND ({' OR '.join(clauses)})"
-                params.extend([f'%"{v}"%' for v in values])
-
-        sql += " ORDER BY created_at DESC"
-        return self._fetch_facts(sql, params)
+        return self._fetch_facts(sql + " ORDER BY created_at DESC, rowid DESC", [identity.agent_id])
 
     def _fetch_facts(self, sql: str, params: list[Any]) -> list[dict[str, Any]]:
         """讀事實列；讀檔出錯一律往外丟、不回空清單（讀不到時先轉狀態，畫面才會出提示）."""
@@ -1110,16 +1069,6 @@ class FactualStore:
             logger.info("[Factual] memory store is readable again")
             self._read_failed = False
         return rows
-
-    def get_active_facts(
-        self, identity: AgentIdentity, fact_ids: list[str]
-    ) -> dict[str, dict[str, Any]]:
-        """語意結果回查：只回這個身分、未封存的事實（id → 事實）；id 清單以 JSON 帶入固定 SQL."""
-        rows = self._fetch_facts(
-            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3) + _ACTIVE_FACTS_BY_ID,
-            [identity.agent_id, json.dumps(fact_ids)],
-        )
-        return {row["id"]: row for row in rows}
 
     def count_embedding_states(self, identity: AgentIdentity) -> dict[str, int]:
         """未封存事實在語意索引裡的各狀態筆數；還停在 v0 時全部算未核對（沒有狀態欄）."""
@@ -1241,54 +1190,6 @@ class FactualStore:
         sql += " ORDER BY created_at DESC LIMIT ?"
         params.append(limit)
         return self._fetch_facts(sql, params)
-
-    def archive_fact(self, identity: AgentIdentity, fact_id: str) -> ArchiveResult:
-        """邏輯封存事實記憶；同一個交易分三步，照實回這次做了什麼（見 ``ArchiveResult``）.
-
-        先封存仍有效的；再（只在目前版）把已被取代的舊版本從歷史拿掉；兩步都沒改到才查
-        這筆在不在。資料庫失敗丟 ``FactWriteError``（原文只進日誌），不說成查無。
-        """
-        now = int(get_current_epoch())
-        # 只在目前版把被 forget 的舊版本從歷史拿掉；失敗狀態照常封存（只動 v0 欄）
-        detach = self.current_schema_status() is FactsSchemaStatus.CURRENT
-        try:
-            with self._connection(self.db_path) as conn:
-                archived = conn.execute(
-                    "UPDATE facts SET archived = 1, updated_at = ?"
-                    " WHERE id = ? AND agent_id = ? AND archived = 0",
-                    (now, fact_id, identity.agent_id),
-                ).rowcount
-                detached = detach and self._detach_from_history(conn, identity, fact_id, now)
-                exists = bool(archived or detached) or conn.execute(
-                    "SELECT 1 FROM facts WHERE id = ? AND agent_id = ?",
-                    (fact_id, identity.agent_id),
-                ).fetchone() is not None
-                conn.commit()
-        except FactsSchemaNotReadyError:
-            raise
-        except Exception as exc:
-            logger.exception(f"❌ [Factual] Failed to archive fact {fact_id}")
-            raise FactWriteError from exc
-        if archived:
-            return ArchiveResult.ARCHIVED
-        if detached:
-            return ArchiveResult.DETACHED
-        return ArchiveResult.ALREADY_ARCHIVED if exists else ArchiveResult.NOT_FOUND
-
-    def _detach_from_history(
-        self, conn: sqlite3.Connection, identity: AgentIdentity, fact_id: str, now: int
-    ) -> bool:
-        """被 forget 的舊版本從歷史拿掉：清掉它的 superseded_by，它與更早的版本都不再查得到.
-
-        回這次有沒有拿掉（本來就不在歷史裡是 False）。
-        """
-        self._require_schema(write=True)
-        cursor = conn.execute(
-            "UPDATE facts SET superseded_by = NULL, updated_at = ?"
-            " WHERE id = ? AND agent_id = ? AND superseded_by IS NOT NULL",
-            (now, fact_id, identity.agent_id),
-        )
-        return cursor.rowcount > 0
 
     # --- 清除連備份與撞名判定（只有重置與建立時的檢查會用；不是工具） ---
 
