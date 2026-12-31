@@ -23,7 +23,11 @@ from memory_server.services.index_state import (
     index_new_fact,
     live_semantic_hits,
 )
-from memory_server.utils.content_guard import memory_safety_flags, sanitize_memory_content
+from memory_server.utils.content_guard import (
+    cut_note,
+    memory_safety_flags,
+    sanitize_memory_content,
+)
 from memory_server.utils.legacy_time import format_taipei
 from memory_server.vector import SemanticSearchUnavailableError, embedding_family
 
@@ -44,6 +48,12 @@ DEFAULT_DUPLICATE_SIMILARITY_THRESHOLD = 0.92
 DUPLICATE_SIMILARITY_THRESHOLDS: dict[str | None, float] = {"e5": 0.93}
 # 語意查重與重複掃描：每筆事實取回的相似候選數。
 DUPLICATE_CANDIDATES_PER_FACT = 5
+# 重複記憶掃描：每次最多從最近的這麼多筆找起（每筆一次向量查詢，和全部有效記憶比）。
+MAX_DUPLICATE_SCAN_FACTS = 200
+SCAN_RANGE_NOTE = (
+    f"(Checked from the newest {MAX_DUPLICATE_SCAN_FACTS} memories only: pairs where both are"
+    " older are not listed.)"
+)
 # 查被取代前的版本：每筆有效記憶最多往回列幾版。
 MEMORY_HISTORY_MAX_DEPTH = 5
 
@@ -194,6 +204,7 @@ def supersede_memory(
     record_memory_event(identity, "memory_superseded", old_fact_id, new_fact_id=new_id)  # 已提交
     archive_in_index(factual, checked.vector, identity, old_fact_id)
     note = (SAVED_FLAGGED_NOTE if checked.safety_flags else "") + checked.dedup_note
+    note += cut_note(content)
     if index_new_fact(factual, checked.vector, identity, result["record"]):
         return f"✅ 已用新記憶取代 {old_fact_id}（舊的保留並連到新的） (ID: {new_id}).{note}"
     logger.error("❌ [Lifecycle] Vector write failed; fact kept for reindex: %s", new_id)

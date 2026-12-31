@@ -121,7 +121,8 @@ class MissionTargetInput(PublicToolInput):
     target_agent_id: str | None = Field(
         None,
         description=(
-            "看板擁有者；跨身分操作仍需 Supervisor 權限。DispatchAgent＝外部 AI 派工，目前沒有接通"
+            "看板擁有者；省略就是你自己，別的靈魂的清單打不開。"
+            "DispatchAgent＝外部 AI 派工，目前沒有接通"
         ),
     )
 
@@ -149,7 +150,12 @@ class MissionUpdateInput(MissionTargetInput):
     action: Literal["update_status"]
     task_id: str = Field(description="目標任務 ID")
     status: Literal["TODO", "DOING", "DONE", "FAILED", "BLOCKED"] = Field(
-        description="新狀態；BLOCKED 必須同時提供 blocker_detail，原 FSM 仍強制"
+        description=(
+            "新狀態：TODO → DOING → DONE，不能從 TODO 直接 DONE；前置步驟都 DONE 才能開始。"
+            "DONE 之後不能再改也不能補東西，artifact_refs、test_log 最晚和 DONE 同一次給；"
+            "設了 review_required 的要先 request_review 通過才能 DONE，這兩項在送審前就給，"
+            "審過後再帶會讓審查失效。BLOCKED 必須同時提供 blocker_detail"
+        )
     )
     artifact_refs: list[str] | None = Field(None, description="產出物路徑清單（單一產出亦用此欄）")
     test_log: str | None = Field(None, description="測試執行輸出")
@@ -213,7 +219,12 @@ class MissionEditInput(MissionTargetInput):
     """Public input model for MissionEdit（ADR-0343 PR 2）：只限還沒開始的步驟."""
 
     action: Literal["edit_task"]
-    task_id: str = Field(description="要改寫的子任務 ID（只限 TODO）")
+    task_id: str = Field(
+        description=(
+            "要改寫的子任務 ID（只限從沒開始過的；"
+            "設了 verification_cmd 或 review_required 的不能改）"
+        )
+    )
     description: str | None = Field(
         None, max_length=MAX_TASK_DESCRIPTION_CHARS, description="新的子任務內容"
     )
@@ -234,7 +245,12 @@ class MissionRemoveInput(MissionTargetInput):
     """Public input model for MissionRemove（ADR-0343 PR 2）：只限還沒開始的步驟."""
 
     action: Literal["remove_task"]
-    task_id: str = Field(description="要拿掉的子任務 ID（只限 TODO、沒有別的步驟依賴它）")
+    task_id: str = Field(
+        description=(
+            "要拿掉的子任務 ID（只限從沒開始過、沒有別的步驟依賴它的；"
+            "設了 verification_cmd 或 review_required 的不能拿掉）"
+        )
+    )
 
 
 class LegacyArtifactInput(PublicToolInput):
@@ -465,7 +481,7 @@ class LocalProposeInput(PublicToolInput):
     items: list[LocalProposeItem] = Field(
         min_length=1,
         max_length=MAX_LOCAL_PROPOSE_ITEMS,
-        description="完整的搬移、改名、刪除清單；會等使用者在小幫手視窗按核准才會動",
+        description="完整的搬移、改名、刪除清單；照 Touka 的模式核准後才會動",
     )
     reason: str = Field(
         min_length=1, max_length=MAX_LOCAL_REASON_CHARS, description="一句話說明為什麼要這樣做"

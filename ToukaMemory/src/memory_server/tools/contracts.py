@@ -13,6 +13,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from memory_server.utils.content_guard import MAX_CONTENT_LENGTH
+
 # 查對話一頁最多幾則（每則只取開頭一段，見 legacy_vault）
 CONVERSATION_PAGE_MAX = 20
 CONVERSATION_AROUND_MAX = 10
@@ -40,7 +42,11 @@ class MemorySaveInput(PublicToolInput):
     """Public input model for MemorySave."""
 
     action: Literal["save"]
-    content: str = Field(description="save 必填：記憶內容；沿用內容清理及長度上限")
+    content: str = Field(
+        description=(
+            f"save 必填：記憶內容；最多 {MAX_CONTENT_LENGTH:,} 字，超過的會切掉，長的分幾筆存"
+        )
+    )
     tags: list[str] | None = Field(None, description="一般標籤，與 emotions 感情標籤不同")
     importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description="重要度 (1-5)")
     emotions: list[str] | None = Field(
@@ -99,7 +105,7 @@ class MemoryDuplicatesInput(PublicToolInput):
     operation: Literal["scan", "resolve", "supersede"] = Field(
         "scan",
         description=(
-            "scan 找重複；resolve 封存指定記憶（要 target_id）；supersede 用新內容取代 target_id"
+            "scan 找重複（只從最近 200 筆找起，更舊的彼此重複找不到）；resolve 封存指定記憶（要 target_id）；supersede 用新內容取代 target_id"
             " 那筆（要 content；舊的保留、封存並連到新的）；皆依寫入風險審批"
         ),
     )
@@ -111,7 +117,10 @@ class MemoryDuplicatesInput(PublicToolInput):
     content: str | None = Field(
         None,
         min_length=1,
-        description="operation=supersede 必填：新的記憶內容；和 save 同樣清理、查重與長度上限",
+        description=(
+            "operation=supersede 必填：新的記憶內容；和 save 同樣清理、查重，"
+            f"一樣最多 {MAX_CONTENT_LENGTH:,} 字"
+        ),
     )
     tags: list[str] | None = Field(
         None, description="operation=supersede：新版本的標籤；沒給沿用舊的，[] 清空"
@@ -299,15 +308,15 @@ def action_parameters(models: dict[str, type[PublicToolInput]]) -> dict[str, Any
     """Keep public fields outside action combinators for provider projection."""
     properties: dict[str, Any] = {}
     branches = []
-    descriptions: dict[str, list[str]] = {}
+    descriptions: dict[str, dict[str, list[str]]] = {}  # 欄位 → 說明 → 哪幾個動作
     action_hints = []
     for action, model in models.items():
         parameters = public_parameters(model)
         for key, value in parameters["properties"].items():
             if key != "action":
                 properties.setdefault(key, value)
-                if value.get("description"):
-                    descriptions.setdefault(key, []).append(f"{action}: {value['description']}")
+                if said := value.get("description"):
+                    descriptions.setdefault(key, {}).setdefault(said, []).append(action)
         required = [key for key in parameters.get("required", []) if key != "action"]
         action_hints.append(f"{action}: required {', '.join(required) or 'none'}")
         branches.append(
@@ -316,8 +325,10 @@ def action_parameters(models: dict[str, type[PublicToolInput]]) -> dict[str, Any
                 "required": [key for key in parameters.get("required", []) if key != "action"],
             }
         )
-    for key, parts in descriptions.items():
-        properties[key]["description"] = "; ".join(parts)
+    for key, parts in descriptions.items():  # 同一句只寫一次：每一輪都要付這些字
+        properties[key]["description"] = "; ".join(
+            f"{'/'.join(actions)}: {said}" for said, actions in parts.items()
+        )
     properties = {
         "action": {
             "type": "string",

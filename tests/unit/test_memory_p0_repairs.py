@@ -264,6 +264,7 @@ async def test_manage_dups_scan_is_capped(
     result = await memory_gateway.memory_tools(action="manage_dups", identity=identity)
 
     assert "No significant duplicates" in result
+    assert f"newest {cap} memories" in result  # 沒掃到的不能說成沒有重複
     assert vector_stub.query_vectors.call_count == 2
 
 

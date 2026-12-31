@@ -36,6 +36,7 @@ from src.tools.project_tools import FIND_OPTIONS, GREP_OPTIONS, given, project_t
 from src.tools.vault_tools import incognito_scope_error, subagent_scope_error, vault_tools
 from src.utils.auth_mode import INCOGNITO_HIDDEN_VAULTS, incognito_hides_vault
 from src.utils.presence import SUBAGENT_UNWRITABLE_VAULTS, subagent_cannot_write
+from src.utils.tool_result_cap import MAX_TOOL_RESULT_CHARS
 
 logger = logging.getLogger(__name__)
 
@@ -380,6 +381,8 @@ FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
         "read",
         "讀取檔案內容；PNG、JPEG、WebP 圖片會直接給你看，PDF 給文字，"
         "Jupyter notebook 一格一格列（要改它時給 view_range 讀原文）。"
+        f"文字檔一次最多給你 {MAX_TOOL_RESULT_CHARS:,} 字，再長會略去中間，用 view_range 分段讀；"
+        "PDF、notebook 用 pages 接著看。"
         "網路資訊請用 research；語意記憶請用 memory_tools。",
         {
             "path": {"type": "string", "description": "相對於該範圍根目錄的路徑"},
@@ -399,7 +402,7 @@ FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
     ),
     _verb_schema(
         "list",
-        "以樹狀列出目錄內容。",
+        "以樹狀列出目錄內容；不列 .git、node_modules、__pycache__ 這類。",
         {
             "path": {"type": "string", "description": "起點目錄（省略＝根目錄）"},
             "depth": {"type": "integer", "description": "樹深度（預設 2）"},
@@ -409,7 +412,7 @@ FILE_VERB_SCHEMAS: list[dict[str, Any]] = [
     ),
     _verb_schema(
         "find",
-        "按檔名模式搜尋檔案，列出路徑與大小。",
+        "按檔名模式搜尋檔案，列出路徑與大小。不找 .git、node_modules、__pycache__ 裡面。",
         {
             "pattern": {"type": "string", "description": "檔名匹配模式（如 *.py、src/**/*.ts）"},
             "path": {"type": "string", "description": "只找這個資料夾（省略＝整個範圍）"},

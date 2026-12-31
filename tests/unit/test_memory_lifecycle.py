@@ -370,6 +370,7 @@ async def test_supersede_runs_the_same_checks_as_save(
             reply = await _memory("save", identity, content=content)
         else:
             reply = await _supersede(identity, target, content)
+        assert ("另存一筆" in reply) == (case == "truncated")  # 切掉了要說
         outcome = _outcome(store, identity, reply, before)
         if outcome[0] == "blocked":
             assert outcome[1] == other, reply

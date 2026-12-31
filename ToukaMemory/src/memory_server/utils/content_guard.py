@@ -23,6 +23,17 @@ logger = logging.getLogger(__name__)
 # Longer content is truncated rather than rejected to avoid data loss.
 MAX_CONTENT_LENGTH: int = 8000
 
+
+def cut_note(content: str) -> str:
+    """存成功的回覆尾端：內容太長、只存了前面時說一聲；沒有切就是空字串。"""
+    if len(content) <= MAX_CONTENT_LENGTH:
+        return ""
+    return (
+        f"\n（內容超過 {MAX_CONTENT_LENGTH:,} 字，只存了前 {MAX_CONTENT_LENGTH:,} 字；"
+        "後面的要留，請另存一筆。）"
+    )
+
+
 # Regex patterns that indicate prompt-injection or jailbreak attempts.
 # Each pattern is compiled once at module load (performance SSOT).
 _INJECTION_PATTERNS: list[re.Pattern[str]] = [
