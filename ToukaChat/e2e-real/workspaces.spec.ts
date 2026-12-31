@@ -2,9 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { adminLogin, createSoul, localFolders } from "./lib/api";
 import { FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
-import {
-  FakeHelper, openLocalHelperTab, pairAndConnect, workspaceStamp, type HelperJob,
-} from "./lib/fake_helper";
+import { FakeHelper, newNonce, openLocalHelperTab, pairAndConnect, type HelperJob, workspaceStamp } from "./lib/fake_helper";
 import { newChatWith, openChat, openSideMenu, selectSoul, sendMessage, shot } from "./lib/ui";
 
 // 從 Touka 設定電腦上的工作區（ADR-0384）：畫面上選好、小幫手只跳一個視窗問要不要、同意了才算。
@@ -202,7 +200,7 @@ test("順便開租約：先勾好、同一個視窗同意；小幫手說開始�
     await helper.open([], { workspace: { job: job.id, working: true } });
     await expect(page.getByText(/^要停的話，只能在電腦上按/)).toBeVisible();
     await shot(page, info, "lease-checking");
-    helper.lease = "lease-1";
+    helper.lease = newNonce();
     await helper.report();
     await helper.open([folder("一起開")], { workspace: { job: job.id, working: false, lease: "started" } });
     await expect(page.getByText("「一起開」開放好了。")).toBeVisible();

@@ -833,6 +833,23 @@ def test_cancelling_a_job_stops_it(fs) -> None:
     assert _code(job) == "cancelled"
 
 
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_waiting_for_a_job_ends_when_it_does(fs, cancelled: bool) -> None:
+    """做完或停下來就不再等；還沒動的，等滿就走。"""
+    later = Later()
+    job = ScanJob(lambda **kw: _scan(fs, **kw), spawn=later)
+    job.start()
+    before = time.monotonic()
+    job.wait(0.05)
+    assert time.monotonic() - before >= 0.04
+    if cancelled:
+        job.cancel()
+    later.run()
+    before = time.monotonic()
+    job.wait(5)
+    assert time.monotonic() - before < 2
+
+
 def test_a_refusal_keeps_the_relative_path(fs) -> None:
     fs.add_dir(f"{ROOT}\\link", reparse=True)
     later = Later()
