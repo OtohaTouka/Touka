@@ -66,8 +66,8 @@ _AGENT_FOLDERS = {
 SANCTUARY_FOLDERS = [
     "soul", CUSTOM_DIR, "vault", PERSONAL_DIR, "stats", "legacy", "avatars", "missions", "retired",
 ]
-# 滑動視窗與自動想起的設定（ADR-0112 補記；sliding_window_config.config_path）。只收這一個檔：設定資料夾
-# 可以指到同一處，那裡的帳號檔要走 config/proxy 那條路（還原時會清過），不能在這裡原樣再寫一次。
+# 滑動視窗與自動想起的設定（ADR-0112 補記；sliding_window_config.config_path）。只收這一個檔：
+# 設定資料夾可以指到同一處，那裡的帳號檔要走 config/proxy 那條路（還原時會清過），不能原樣再寫一次。
 WINDOW_SETTINGS = "config/sliding_window.json"
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
 _RESTORABLE_FOLDERS = frozenset(os.path.normcase(folder) for folder in SANCTUARY_FOLDERS)
