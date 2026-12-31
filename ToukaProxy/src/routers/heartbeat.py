@@ -774,7 +774,7 @@ async def _execute_single_pulse(
     # 插話放回那一則 AI 回覆（ADR-0249）；存下的工具步驟寫成詳細紀錄、假標記換掉（ADR-0319）
     messages = [
         OpenAIMessage(role=m["role"], content=m["content"])
-        for m in annotate_history(linear, level=RECORD_DETAILED)
+        for m in annotate_history(linear, level=RECORD_DETAILED, named_for=identity.agent_id)
         if m.get("role") != "system"
     ]
     # 記憶來源：觸發這次脈衝的 user 節點（已保存；存記憶時讀它算指紋）

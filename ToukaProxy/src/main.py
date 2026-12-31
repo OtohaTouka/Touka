@@ -143,6 +143,7 @@ from .services.creation.model_judge import ModelJudge, resolve_judge_model
 from .services.dispatch_supervisor import DispatchSupervisor
 from .services.environment_record import get_environment_record
 from .services.home_handover import conversation_busy
+from .services.hooks.lifecycle import on_config_change
 from .services.hooks.notifications import IsolationLevelNotifier
 from .services.identity_router import get_verified_identity
 from .services.identity_service import identity_service
@@ -600,6 +601,7 @@ async def _lifespan_runtime(
     await merge_interrupted_turns()
     spawn_logged(clean_turn_records(), name="turn-record-cleanup")  # ADR-0382；不擋啟動
     get_environment_record().look_soon()  # ADR-0397；同時清掉太舊的
+    on_config_change(get_environment_record().look_soon)
     # ADR-0343：任務清單要查對話，所以排在資料庫準備好之後（綁家一次、清孤兒每次；錯誤只記 log）
     await prepare_conversation_boards()
     resource_manager.bind_ui_conversation_reader(session_service)
@@ -676,6 +678,7 @@ async def _cleanup_proxy_runtime(app: FastAPI, resources: _LifespanResources) ->
     cleanup_stack.push_async_callback(cancel_all_background_tasks)
     cleanup_stack.callback(protocol_manager.begin_shutdown)
     cleanup_stack.callback(after_turn.bind, None)  # 關機後在等的不再開跑
+    cleanup_stack.callback(on_config_change, None)
     cleanup_stack.callback(stop_recording)  # 最先執行：關機後不再排新的事件寫入
     await cleanup_stack.aclose()
 

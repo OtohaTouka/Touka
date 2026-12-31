@@ -162,6 +162,14 @@ describe('splitNotices (chat-readability A2)', () => {
     expect([kinds(recalled), warnings, toolNotes]).toEqual([['recalled'], [], []]);
   });
 
+  it('keeps what it told the soul had changed out of the warnings, in its own list (ADR-0397)', () => {
+    const params = { v: 1, soul: 'Touka', upto_own: 7, count: 1, kind_1: 'network', before_1: 'on', value_1: 'off', by_1: 'user', at_1: 5 };
+    const parsed = parseTurnNoticeEvent(notice('environment_changed', params));
+    expect(parsed).toEqual({ kind: 'environment_changed', params });
+    const { environment, recalled, warnings, toolNotes } = splitNotices([parsed!], new Set());
+    expect([kinds(environment), recalled, warnings, toolNotes]).toEqual([['environment_changed'], [], [], []]);
+  });
+
   it('hides a per-tool notice only when a step with the same call id is shown', () => {
     const notices: TurnNotice[] = [
       { kind: 'tool_finished', params: { tool: 'read', time: '10:00', call_id: 'c1' } },

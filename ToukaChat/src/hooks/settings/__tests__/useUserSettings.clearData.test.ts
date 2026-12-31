@@ -50,6 +50,14 @@ describe('useUserSettings.clearMyData (ADR-0107)', () => {
     expect(fetchTouka).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['zh-TW', '你電腦的設定什麼時候改過的紀錄'], ['en', "the record of when your computer's settings changed"],
+  ])('設定頁與確認框都說會清掉設定什麼時候改過的紀錄（ADR-0397）：%s', (lng, words) => {
+    for (const key of ['clear_data_hint', 'clear_data_confirm_body']) {
+      expect(i18n.t(`settings.general_tab.${key}`, { lng })).toContain(words);
+    }
+  });
+
   it('returns false on backend failure', async () => {
     (fetchTouka as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       ok: false,
