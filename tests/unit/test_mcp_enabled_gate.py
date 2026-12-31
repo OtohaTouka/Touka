@@ -3,20 +3,19 @@
 `server_config.json` 的 ``enabled: false`` 必須在 **runtime registry 咽喉**被執法：
 停用者不載入 registry → ``initialize_all`` 不 spawn 子進程、``ensure_connected``
 （``connect_mcp_server`` 工具與技能接線的共同入口）fail-closed、``resolve_tool``
-解析不到＝派發斷路。dispatcher ``<mcp_registry>`` 清單排除停用者為既有生產行為
-（skill_service ``cfg.get("enabled", True)``），先前無測，一併釘住。
+解析不到＝派發斷路。告訴靈魂可以連哪些的 ``<mcp_registry>`` 也不列停用者。
 """
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
-from src.config import get_config_dir
+from src.middleware.layers.tool import _listable_servers
+from src.models.identity import AgentIdentity
 from src.protocols import manager as manager_mod
 from src.protocols.manager import ProtocolManager
 from src.protocols.registry import ProtocolRegistry
-from src.services.resource_manager import resource_manager
-from src.services.skill_service import skill_service
 
 
 def _write_config(tmp_path, servers: dict) -> str:
@@ -101,15 +100,9 @@ async def test_ensure_connected_disabled_fail_closed(tmp_path, monkeypatch):
     assert connected == []
 
 
-def test_dispatcher_registry_listing_excludes_disabled():
-    """dispatcher `<mcp_registry>` 清單排除停用者（既有生產行為，首次釘測）。"""
-    resource_manager.write_json(
-        get_config_dir() / "server_config.json", {"mcpServers": _servers()}
-    )
-    skill_service.sync_system_dispatcher()
-    md = (
-        get_config_dir() / "skills" / "system-mcp-dispatcher" / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    assert "alpha-on" in md
-    assert "gamma-on" in md
-    assert "beta-off" not in md
+def test_dispatcher_registry_listing_excludes_disabled(tmp_path):
+    """`<mcp_registry>` 的名單排除停用者（ADR-0316 起由 ToolLayer 每一輪說）。"""
+    registry = ProtocolRegistry(_write_config(tmp_path, _servers()))
+    soul = AgentIdentity.for_role("GateSoul", "Owner")
+    listed = _listable_servers(SimpleNamespace(registry=registry), soul)
+    assert set(listed) == {"alpha-on", "gamma-on"}

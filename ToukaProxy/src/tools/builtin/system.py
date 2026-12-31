@@ -368,13 +368,12 @@ async def edit_soul(action: str = "write", **kwargs: Any) -> str:
     return await update_my_soul(action=action, **kwargs)
 
 
-def _executor_may_write_session(session: dict[str, Any], kwargs: dict[str, Any]) -> bool:
+def may_write_session(session: dict[str, Any], agent_id: str | None) -> bool:
     """掛 MCP／啟用技能前：session 綁的 agent 必須等於執行中的 agent（ADR-0245 修補）。
 
     綁定在 ToukaChat 存的是正式靈魂 id；舊前綴 ``ToukaSoul<id>`` 去前綴後再比。綁定不符
     就拒絕，upsert 也不再以 ``identity=`` 把綁定改成執行中的靈魂（判斷不了就保護）。
     """
-    agent_id = kwargs.get("agent_id")
     bound_raw = session.get("agent_id")
     bound = bound_raw.removeprefix("ToukaSoul") if bound_raw else None
     return bool(agent_id) and bound == agent_id
@@ -421,7 +420,7 @@ async def connect_mcp_server(
         session = snapshot.session
         if not session:
             return f"Error: Session '{session_id}' not found."
-        if not _executor_may_write_session(session, kwargs):
+        if not may_write_session(session, kwargs.get("agent_id")):
             return tool_errors.build_tool_error(
                 tool_errors.PERMISSION_DENIED,
                 "This session is not bound to you; MCP connection refused.",
@@ -511,7 +510,7 @@ async def _remember_skill(
             return "", tool_errors.build_tool_error(
                 tool_errors.RESOURCE_NOT_FOUND, f"Session '{session_id}' not found."
             )
-        if not _executor_may_write_session(session, kwargs):
+        if not may_write_session(session, kwargs.get("agent_id")):
             return "", tool_errors.build_tool_error(
                 tool_errors.PERMISSION_DENIED,
                 "This session is not bound to you; skill activation refused.",

@@ -242,8 +242,8 @@ def build_approval_context(
         )
     if mode != "Manual" and human_present and commands_ask:
         lines.append(
-            "In this conversation every shell command shows an approval card: put steps that "
-            "belong together in one command."
+            "In this conversation every execute_command call shows an approval card: put steps "
+            "that belong together in one command."
         )
     elif mode == "YOLO" and human_present and attended_relaxation:
         lines.append(YOLO_CHAIN_RULE)

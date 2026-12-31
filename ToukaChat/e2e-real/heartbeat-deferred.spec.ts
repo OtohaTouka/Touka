@@ -16,7 +16,7 @@ import { addHttpHook, clickChatInList, composer, enableHooks, expectNoSaveNotice
 // 有心跳在等時，回你話的那一輪知道它之後會自己做完；心跳知道這次最多幾個工具輪（ADR-0316）。
 
 const PROMPT = "實際驗證：排到這一輪之後的心跳";
-const WORK_WAITS = "Heartbeat work is waiting in this conversation";
+const WORK_WAITS = "Heartbeat work may be waiting in this conversation";
 
 let adminToken = "";
 

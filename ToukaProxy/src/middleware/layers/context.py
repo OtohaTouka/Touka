@@ -92,10 +92,10 @@ def _may_hear_names(ctx: PipelineContext) -> str | None:
     return None if has_another_owner(soul, person) else person
 
 
-def _about_commands(ctx: PipelineContext) -> str:
+def _about_commands(ctx: PipelineContext, space: ProjectScope) -> str:
     """這個專案的指令從哪裡開始、做不做得到；沒有要特別說的回空字串."""
     asks = every_command_asks(ctx)
-    dedicated = ctx[PROJECT_SPACE].kind == "ok"
+    dedicated = space.kind == "ok"
     if ctx.get("heartbeat_run"):
         return NOBODY_PRESENT_HERE if dedicated or asks else ""
     if dedicated:
@@ -104,7 +104,11 @@ def _about_commands(ctx: PipelineContext) -> str:
 
 
 async def _cannot_use(
-    project_id: str, text: str, ctx: PipelineContext, verdict: ProjectRootVerdict | None
+    project_id: str,
+    text: str,
+    space: ProjectScope,
+    verdict: ProjectRootVerdict | None,
+    ctx: PipelineContext,
 ) -> str | None:
     """資料夾不能用、或專用空間裡位置不對時換掉的說法；都沒有回 ``None``.
 
@@ -113,7 +117,7 @@ async def _cannot_use(
     if verdict is None:
         return None
     own = verdict.reason if verdict.reason != SCAN_LIMIT else None
-    reason = own or ctx[PROJECT_SPACE].reason
+    reason = own or space.reason
     refusal = await root_refusal(project_id, replace(verdict, reason=reason)) if reason else None
     if refusal is None:
         return None
@@ -124,8 +128,11 @@ async def _cannot_use(
             f"work.{PICTURES_SHOW_HERE}"
         )
     title = text.lstrip("\n").partition("\n")[0]
-    asks = every_command_asks(ctx) and not ctx.get("heartbeat_run")
-    commands = " Every command waits for a person to approve it." if asks else ""
+    asks, commands = every_command_asks(ctx), ""
+    if space.dedicated or (asks and ctx.get("heartbeat_run")):
+        commands = " Commands are refused too."
+    elif asks:
+        commands = " Every command waits for a person to approve it."
     return (
         f"\n\n{title}\nYou cannot use this project's folder in this turn: {why} "
         f"The file tools and git will refuse it.{commands}"
@@ -146,11 +153,12 @@ async def _project_context(
     if (elsewhere := told_to_soul(place, person)) is not None:
         return elsewhere
     text = await get_project_context(project_id)
-    ctx[PROJECT_SPACE] = await _project_space(project_id)
+    space = await _project_space(project_id)
+    ctx[PROJECT_SPACE] = space if verdict is None or verdict.root else None  # 拿不到根就不在裡面跑
     if not text:
         return text
-    refused = await _cannot_use(project_id, text, ctx, verdict)
-    return refused or text + _about_commands(ctx) + PICTURES_SHOW_HERE
+    refused = await _cannot_use(project_id, text, space, verdict, ctx)
+    return refused or text + _about_commands(ctx, space) + PICTURES_SHOW_HERE
 
 
 async def project_block(project_id: str, ctx: PipelineContext) -> str:

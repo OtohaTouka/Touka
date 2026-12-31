@@ -16,6 +16,7 @@ from src.services.command_place import PROJECT_SPACE, every_command_asks
 from src.services.isolation.status import PROBE_PENDING, isolation_monitor
 from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
+from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL, TERMINAL_TOOLS
 from src.utils.presence import SUBAGENT_PROJECT_COMMANDS, is_human_present
@@ -28,14 +29,14 @@ _COMMAND_TOOL: Final = "execute_command"
 _WHEN_THEY_LEAVE: Final = (
     "If they do nothing here for an hour, or press the stepping-away button, this turn goes on "
     "as if nobody were present: {capped}approval cards are withdrawn, whatever needs approval or "
-    "review is refused, new commands and tools on their computer included (what is already "
-    f"running keeps going), and at most {HEADLESS_FALLBACK_ROUNDS} more tool rounds run. A permit "
-    "they leave can change this. Do the steps that need them first."
+    "review is refused, new commands{unless} and tools on their computer included (what is "
+    f"already running keeps going), and at most {HEADLESS_FALLBACK_ROUNDS} more tool rounds run. "
+    "A permit they leave can change this. Do the steps that need them first."
 )
 _ALWAYS_A_PERSON: Final = (
     "In every mode, shell commands that change Touka data, permission settings or Touka source "
     "code, touch secrets, damage the system, or commit, merge, push, clone or configure "
-    "with git run only if a human approves (git_write, if offered, can commit)."
+    "with git run only if a human approves."
 )
 _ON_THEIR_COMPUTER: Final = (
     f"{LOCAL_TERMINAL_TOOL} is the exception: what needs a person is approved in the local "
@@ -59,14 +60,15 @@ def turn_limits(
         lines += _refused_lines(ctx, identity, offered)
     if _COMMAND_TOOL in offered.native and mode != "Manual":
         lines.append(_ALWAYS_A_PERSON)
-        lines += _unisolated_lines(offered, present=present)
+        lines += _unisolated_lines(ctx, offered, present=present)
     if LOCAL_TERMINAL_TOOL in offered.native:
         lines.append(_ON_THEIR_COMPUTER)
     if mode == "Auto" and present:
         lines.append(_REVIEWER_STOPS)
     if present:
         capped = "YOLO becomes Auto, " if mode == "YOLO" else ""
-        lines.append(_WHEN_THEY_LEAVE.format(capped=capped))
+        unless = "" if mode == "Manual" else _unless_allowed(ctx)
+        lines.append(_WHEN_THEY_LEAVE.format(capped=capped, unless=unless))
     if (cap := autonomy_service.turn_cap_usd()) is not None:
         shared = " and the turn that dispatched you have" if ctx.get("subagent_run") else " has"
         lines.append(
@@ -77,10 +79,24 @@ def turn_limits(
     return lines
 
 
-def _unisolated_lines(offered: AdvertisedTools, *, present: bool) -> list[str]:
-    """沒有隔離環境時每一條指令都要人按；還沒檢查完的不算，跑指令前會先檢查."""
+def _unisolated() -> bool:
+    """沒有隔離環境；還沒檢查完的不算，跑指令前會先檢查."""
     snapshot = isolation_monitor.snapshot()
-    if snapshot.level != "none" or snapshot.reason == PROBE_PENDING:
+    return snapshot.level == "none" and snapshot.reason != PROBE_PENDING
+
+
+def _unless_allowed(ctx: Any) -> str:
+    """沒人在場時的指令，管理員可以開放；開放了也跑不了的（專案不行、沒有隔離環境）是空字串."""
+    space = ctx.get(PROJECT_SPACE)
+    barred = every_command_asks(ctx) or ctx.get(PROJECT_ELSEWHERE) or _unisolated()
+    if barred or (space is not None and space.dedicated):
+        return ""
+    return " (unless an administrator allowed them)"
+
+
+def _unisolated_lines(ctx: Any, offered: AdvertisedTools, *, present: bool) -> list[str]:
+    """沒有隔離環境時每一條指令都要人按；專案不在這邊的一律拒絕，專案說明講過了."""
+    if ctx.get(PROJECT_ELSEWHERE) or not _unisolated():
         return []
     result = "needs a human to approve it" if present else "is refused in this run"
     text = (
@@ -109,10 +125,7 @@ def _refused_lines(ctx: Any, identity: AgentIdentity, offered: AdvertisedTools) 
             "them as low-risk."
         )
     if _COMMAND_TOOL in offered.native and not subagent:
-        space = ctx.get(PROJECT_SPACE)  # 專用空間和要人按的專案，管理員開放也跑不了
-        barred = every_command_asks(ctx) or (space is not None and space.dedicated)
-        unless = "" if barred else " unless an administrator allowed them"
-        lines.append(f"Commands are refused too{unless}.")
+        lines.append(f"Commands are refused too{_unless_allowed(ctx)}.")
     if not subagent:
         lines.append("Write your report in your reply; it stays in this conversation.")
     return lines

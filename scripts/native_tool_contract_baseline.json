@@ -4643,6 +4643,10 @@
           ],
           [
             "kwargs",
+            "agent_id"
+          ],
+          [
+            "kwargs",
             "identity"
           ],
           [
@@ -4689,6 +4693,10 @@
         ],
         "kwargs": null,
         "reads": [
+          [
+            "kwargs",
+            "agent_id"
+          ],
           [
             "kwargs",
             "identity"
@@ -4772,17 +4780,13 @@
           "Name(id='entry', ctx=Load())"
         ]
       },
-      "_executor_may_write_session": {
+      "may_write_session": {
         "parameters": [
           "session",
-          "kwargs"
+          "agent_id"
         ],
         "kwargs": null,
         "reads": [
-          [
-            "kwargs",
-            "agent_id"
-          ],
           [
             "session",
             "agent_id"

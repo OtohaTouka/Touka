@@ -15,6 +15,7 @@ import {
   terminalHistory,
 } from "./lib/api";
 import {
+  FAKE_TEXT_REPLY,
   MARKET_COMMAND_ON_WINDOW,
   MARKET_FILENAME,
   MARKET_HIDDEN_CODES,
@@ -28,7 +29,7 @@ import {
   skillInstallRequest,
   subagentRequest,
 } from "./lib/constants";
-import { removeSandboxConfig, resetRecorders, writeSandboxConfig } from "./lib/control";
+import { modelCalls, removeSandboxConfig, resetRecorders, writeSandboxConfig } from "./lib/control";
 import { afterToolReply, approveButton, lastToolResultForModel } from "./lib/hook_checks";
 import {
   clickChatInList,
@@ -45,7 +46,7 @@ import {
 // 二、技能安裝視窗（模型申請安裝技能市場裡的技能）：名稱、參數裡的看不見的字變記號，參數裡的空白也畫出來。
 //     絕不按核准（會寫設定並啟動 npx）；收尾用 API 拒絕，「下次再說」只關視窗、後端會一直等。
 // 三、市場項目的參數夾著換頁字元：視窗畫不出來，不跳視窗、不安裝，模型收到「畫不出來」的拒絕。
-// 四、靈魂的主人裡有一般帳號（ADR-0377 決定 14）：不跳視窗、不安裝，那一步寫沒有執行，模型收到要找管理員。
+// 四、靈魂的主人裡有一般帳號（ADR-0377 決定 14）：不列這個工具，一開始就聽到要找管理員（ADR-0316）；不跳視窗、不安裝。
 // 演化部署是同一個視窗元件，但要真的建環境和試跑才叫得出來；那個視窗和「要安裝的 Python 套件」那一段
 // 在 evolution-deploy-window.spec.ts 測，那裡沒有隱藏字元：部署視窗的隱藏字元只有單元測試。
 
@@ -158,19 +159,20 @@ test.describe("技能安裝視窗", () => {
     await expect.poll(async () => (await sessionActivity(token)).streams).toEqual([]);
   });
 
-  test("靈魂的主人裡有一般帳號：不跳視窗、不安裝，模型收到要找管理員", async ({ page }, info) => {
+  test("靈魂的主人裡有一般帳號：不列安裝技能的工具，一開始就聽到要找管理員", async ({ page }, info) => {
     const { email, token } = await skillAccount("skill-general", "SkillGeneralSoul", "normal");
     await seedChats(token, [{ id: "skill-general", title: "一般帳號裝技能", agentId: "SkillGeneralSoul", updatedAt: 1 }]);
     await loginInBrowser(page, email, PASSWORD);
     try {
       await clickChatInList(page, "一般帳號裝技能");
       await sendMessage(page, skillInstallRequest(MARKET_SKILL_SHOWN));
-      await expect(afterToolReply(page)).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole("main").getByText(FAKE_TEXT_REPLY, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(approveButton(page)).toHaveCount(0);
-      expect(await lastToolResultForModel()).toContain("admins_only");
-      await page.getByText(/沒有執行：/).first().click();
-      await expect(page.getByText(/tell the user to ask an admin/).first()).toBeVisible();
+      const call = (await modelCalls()).findLast((one) => !one.reviewer && one.lastText.includes(MARKET_SKILL_SHOWN))!;
+      expect(call.tools).toContain("read");
+      expect(call.tools).not.toContain("request_skill_install");
+      expect(call.systemText).toMatch(/request_skill_install（原因：[^\n]*請使用者找管理員在設定裡加/);
       await shot(page, info, "skill-general");
     } finally {
       await Promise.allSettled([stopChat(token, "skill-general")]);

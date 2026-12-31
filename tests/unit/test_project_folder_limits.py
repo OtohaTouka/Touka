@@ -15,6 +15,7 @@ import pytest
 from src.middleware.layers import context as context_layer
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
+from src.services import project_root_gate
 from src.services import project_rules_context as rules_module
 from src.services.command_place import PROJECT_SPACE, every_command_asks
 from src.services.isolation.project_space import (
@@ -23,7 +24,7 @@ from src.services.isolation.project_space import (
     ProjectScope,
 )
 from src.services.isolation.status import isolation_monitor
-from src.services.project_root_gate import ProjectRootVerdict
+from src.services.project_root_gate import ROOT_NOT_FOUND, ProjectRootVerdict
 from src.services.prompt_blocks import YOLO_CHAIN_RULE
 from src.utils.async_db import session_service
 from src.utils.touka_dirs import LINKED_ROOT, PROTECTED_LOCATION, SCAN_LIMIT
@@ -49,9 +50,10 @@ def project(monkeypatch: pytest.MonkeyPatch) -> Any:
         space: ProjectScope = OUTSIDE,
         level: str = "executor",
         broken: bool = False,
+        root: str | None = "/ws/game",
         **ctx: Any,
     ) -> str:
-        verdict = ProjectRootVerdict("/ws/game", agent=True, reason=reason)
+        verdict = ProjectRootVerdict(root, agent=True, reason=reason)
         look = AsyncMock(side_effect=RuntimeError) if broken else AsyncMock(return_value=verdict)
         monkeypatch.setattr(rules_module, "check_project_root", look)
         monkeypatch.setattr(context_layer, "get_project_context", AsyncMock(return_value=USUAL))
@@ -60,7 +62,7 @@ def project(monkeypatch: pytest.MonkeyPatch) -> Any:
         turn = PipelineContext(identity=SOUL)
         for key, value in ctx.items():
             turn[key] = value
-        told.looks = look
+        told.looks, told.ctx = look, turn
         return await context_layer.project_block("p1", turn)
 
     return told
@@ -84,8 +86,33 @@ async def test_a_folder_that_cannot_be_used_says_why(project: Any, reason: str, 
     assert "Commands do not start here" not in text
     # 指令還是跑得了，只是每一條都要人按
     assert "will refuse it. Every command waits for a person to approve it.\n" in text
-    for other in ({"level": "landlock"}, {"heartbeat_run": True}, {"space": DEDICATED}):
-        assert "Every command waits" not in await project(reason=reason, **other)
+    assert "refuse it.\n" in await project(reason=reason, level="landlock")
+    # 沒人在場、或專用空間的根自己不能用：指令也跑不了
+    for other in ({"heartbeat_run": True}, {"space": DEDICATED}):
+        assert "refuse it. Commands are refused too.\n" in await project(reason=reason, **other)
+
+
+@pytest.mark.parametrize("nobody", [False, True])
+async def test_a_project_outside_the_workspace_leaves_commands_as_they_are(
+    monkeypatch: pytest.MonkeyPatch, project: Any, nobody: bool
+) -> None:
+    """管理員登記在工作區外的專案，靈魂拿不到根：指令在自己的空間照平常的規則跑，不是每一條都問."""
+    path = AsyncMock(return_value="D:/elsewhere")
+    monkeypatch.setattr(project_root_gate.async_db, "get_project_root_path", path)
+    within = AsyncMock(return_value=False)
+    monkeypatch.setattr(project_root_gate.resource_manager, "is_within_workspace", within)
+    text = await project(root=None, reason=ROOT_NOT_FOUND, heartbeat_run=nobody)
+    assert "its folder is outside what Touka can reach" in text
+    assert "The file tools and git will refuse it.\n" in text
+    assert every_command_asks(project.ctx) is False
+
+
+async def test_a_folder_nobody_could_find_does_not_break_the_turn(
+    monkeypatch: pytest.MonkeyPatch, project: Any
+) -> None:
+    missing = AsyncMock(return_value=None)
+    monkeypatch.setattr(project_root_gate.async_db, "get_project_root_path", missing)
+    assert "CRUD permissions" in await project(root=None, reason=ROOT_NOT_FOUND)
 
 
 @pytest.mark.parametrize("case", [{"reason": SCAN_LIMIT}, {"broken": True}, {}])
@@ -96,6 +123,7 @@ async def test_a_check_that_did_not_finish_changes_nothing(
     text = await project(**case)
     assert "CRUD permissions" in text and "renders/round-3.png" in text
     assert "You cannot use" not in text
+    assert every_command_asks(project.ctx) is True
 
 
 async def test_a_wrong_place_in_the_project_space_stops_commands_only(project: Any) -> None:
@@ -177,6 +205,9 @@ async def test_the_approval_block_does_not_say_the_opposite(
         # 每一條都要人按時，叫它拆開只會多跳幾張卡
         assert ("put steps that belong together in one command" in text) is not said
         assert "split them" not in text
+    # 沒列出 execute_command 時不說它的規則（電腦上的程式另外核准）
+    ctx = _layer_ctx(**web, **{PROJECT_SPACE: OUTSIDE})
+    assert "shows an approval card" not in await _layer_system(["read"], ctx)
 
 
 async def test_with_nobody_there_no_card_is_promised(monkeypatch: pytest.MonkeyPatch) -> None:

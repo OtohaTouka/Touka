@@ -276,7 +276,7 @@
 | 開了「MCP」（動態掛載）時可以連和已經連上哪些伺服器；要個人登入的伺服器在人不在場時的說明（ADR-0316 補註 2026-12-31） | `middleware/layers/tool.py` `_listable_servers`（讀 `ProtocolRegistry.get_all_servers`）；區塊 tag `prompt_blocks.MCP_REGISTRY`（會變的那一組），個人登入的寫在 `MCP_UNAVAILABLE` | `ToolLayer._inject_server_notes` |
 | 靈魂有沒有自己的機器人在跑（沒有就不列 `send_message`、改成說明） | `services/bot_service.py` `BotService.has_bot`，經 `services/own_bots.py` 接給工具清單（兩邊不能互相載入） | ToolLayer |
 | 已降級的一輪最多再跑幾輪（沒人在場的 50，或離開許可寫的） | `services/turn_spend.py` `rounds_while_away` | ReAct 的工具輪預算、`agent_control` 的 `get_status` |
-| 這段對話有沒有還要開跑的心跳（接回做到的內容不算） | `services/after_turn.py` `AfterTurn.work_waiting` | `<continuity>` 的 `WAITING_WORK` 那一行 |
+| 這段對話有沒有還在跑或還要開跑的心跳（接回做到的內容不算） | 在跑：`services/destructive_ops.py` `conversations_with_heartbeats`；在等：`services/after_turn.py` `AfterTurn.work_waiting` | `<continuity>` 的 `WAITING_WORK` 那一行 |
 
 ## 記憶系統第二批：段 4 可信活動時間軸與時間感（2026-10-15，ADR-0267）
 

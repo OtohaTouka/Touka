@@ -472,7 +472,7 @@ tests/
 | `unit/test_limits_told_up_front.py` | 工具說明先講清楚限制（電腦上的兩個工具、子代理、讀網頁、任務清單、記憶），寫的數字和名稱要和程式、小幫手、子代理的角色設定一樣 |
 | `unit/test_turn_limits.py` | `<approval_context>` 裡這一輪的限制：沒人在場的 Auto 哪些工具會被拒（和真的政策對照）、人離開後會怎樣、審查員不再審、花費上限、沒有隔離環境；只在對得上時出現，不超過字數 |
 | `unit/test_project_folder_limits.py` | 專案說明：資料夾不能用時說原因、不說可以讀寫；一般專案的指令不從那裡開始、每一條都要人按；和 `<approval_context>` 不互相矛盾 |
-| `unit/test_limits_told_each_turn.py` | 遇到狀況時才說的限制：沒勾的工具、要管理員的、沒有自己的機器人、小幫手版本不合、可以連的 MCP、人不在時用不到的 MCP、有心跳在等、還剩幾個工具輪 |
+| `unit/test_limits_told_each_turn.py` | 遇到狀況時才說的限制：沒勾的工具、要管理員的、沒有自己的機器人、小幫手版本不合、可以連的 MCP（無痕和別的靈魂的對話不請人連）、沒勾的 MCP、人不在時用不到的 MCP、有心跳在等、還剩幾個工具輪 |
 | `unit/test_local_protocol_parity.py` | ADR-0312：小幫手和 Touka 兩份協議相同；怎樣算圖兩邊一致、說給人聽的上限是真的（ADR-0399） |
 | `unit/test_local_bridge_folders.py` | ADR-0330：Touka 收下的開放名單：離線、等待、過期、新舊與重開、換配對清掉；版本不符說是哪一邊舊 |
 | `unit/test_local_folder_souls_security.py` | ADR-0376：名單檔：沒挑就不能用、讀不懂與讀不到、換人配對、同名靈魂、上限 |
@@ -1325,7 +1325,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | 檔案 | 說明 |
 |------|------|
 | `test_skill_parser.py` ⭐ | `skill_parser` 純函式：`split_frontmatter`/`parse_frontmatter`(yaml)/`serialize_skill_md`/`map_to_contract`/`read_touka_field`（metadata 優先、top-level fallback）/`build_frontmatter` |
-| `test_skill_service_dir.py` ⭐ | `SkillService` 目錄式載入：掃描 `config/skills/<id>/SKILL.md`、9-key 契約、`_derive_mcp_servers` 由 `.mcp.json` keys 推導（含 exists 檢查）；`sync_system_dispatcher()` 的 registry 沒變不重寫、讀 MCP 設定拋錯只記錄（ADR-0290） |
+| `test_skill_service_dir.py` ⭐ | `SkillService` 目錄式載入：掃描 `config/skills/<id>/SKILL.md`、9-key 契約、`_derive_mcp_servers` 由 `.mcp.json` keys 推導（含 exists 檢查）；`sync_system_dispatcher()` 不放伺服器名單（ADR-0316）、內容沒變不重寫、讀 MCP 設定拋錯只記錄（ADR-0290） |
 | `test_skill_progressive.py` ⭐ | Progressive Disclosure 三層：metadata 常駐 / body 觸發 / `get_skill_resource`/`list_skill_files` 按需（目錄逃逸防護） |
 | `test_skill_dispatcher.py` ⭐ | `sync_skill_dispatcher()` 動態生成 `system-skill-dispatcher`（列非系統 skill 的 name+description），update/delete 後 re-sync；內容沒變不重寫（只差 CRLF 也算沒變）、舊檔讀不到（不是 UTF-8、權限錯誤）照寫；`ToukaProxy/src` 沒有模組在載入時直接呼叫兩個 sync，建立服務與重新載入技能也不寫調度員檔（ADR-0290） |
 | `test_activate_skill.py` ⭐ | `activate_skill` 工具（仿 `connect_mcp_server`）：RBAC `can_use_skill` 檢查、寫 `session.active_skills`、當輪回說明（ADR-0389） |
@@ -1897,7 +1897,7 @@ python scripts/guard_all.py
 | `e2e-real/session-attention.spec.ts` ⭐ | ADR-0300 實際驗證：核准與提問與外掛工具亮等您處理、同時提問排隊、重新整理、有新內容的小點、減少動態、無痕、可見範圍、手機、有新內容提示與存檔失敗。 |
 | `e2e-real/approval-card-fields.spec.ts` ⭐ | ADR-0345 實際驗證：假模型叫 write 時多塞數字鍵「0」～「5」與塞滿換行的 `_ctx`，審批卡照 write 的定義列 `scope`、`path`、`content`，其他收成最後一列「(other fields)」（沒有「0」那一列、沒有換行）；重新整理後照樣；按拒絕卡片收掉 |
 | `e2e-real/approval-stats.spec.ts` ⭐ | ADR-0355 實際驗證：Auto 同一輪連派 4 次子代理、假審查員每次轉人；前 3 張卡第一句是「審查員看過但沒有放行」、按拒絕，第 4 張是熔斷卡、第一句是「這次審查員沒有看過這個動作」並說核准會恢復；統計端點的熔斷次數加 1、卡數與問了模型的審查至少各加 4 與 3（統計檔各規格共用，只比差值）；統計頁看得到「連續被擋暫停」與不算在內的審批面 |
-| `e2e-real/approval-windows-hidden-chars.spec.ts` ⭐ | ADR-0347 實際驗證：Auto 審查員轉人（假審查員回 escalate）的理由夾著零寬空格與右到左覆寫，卡上是記號、整頁沒有原本的字，重新整理後照樣；技能安裝視窗（沙盒放 `skill_market.json`、靈魂多給 `request_skill_install`）的名稱與參數畫成記號、參數裡的空白也畫出來，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗，模型收到 `approval_card_unshowable`；靈魂的主人裡有一般帳號時不跳視窗、不安裝，模型收到 `admins_only`（ADR-0377 決定 14） |
+| `e2e-real/approval-windows-hidden-chars.spec.ts` ⭐ | ADR-0347 實際驗證：Auto 審查員轉人（假審查員回 escalate）的理由夾著零寬空格與右到左覆寫，卡上是記號、整頁沒有原本的字，重新整理後照樣；技能安裝視窗（沙盒放 `skill_market.json`、靈魂多給 `request_skill_install`）的名稱與參數畫成記號、參數裡的空白也畫出來，用 API 拒絕收掉、絕不按核准；參數夾著換頁字元時不跳視窗，模型收到 `approval_card_unshowable`；靈魂的主人裡有一般帳號時不列這個工具，系統提示寫明要找管理員，不跳視窗、不安裝（ADR-0377 決定 14、ADR-0316） |
 | `e2e-real/evolution-deploy-window.spec.ts` ⭐ | ADR-0275 修訂實際驗證：靈魂自己寫的工具真的建環境、試跑後跳出部署視窗；沒有套件時寫「沒有要安裝的套件。」，拒絕後不登記；列出 `pip` 時看得到那一項與整份源碼，按核准後有提示、重建（提案檔只剩識別碼與名稱）、登記進 MCP 清單，最後刪掉。後端設了 `PIP_NO_INDEX`，整段不連網 |
 | `e2e-real/approval-card-hidden-chars.spec.ts` ⭐ | ADR-0346 實際驗證：假模型叫 write、路徑夾著不換行空格、零寬空格、右到左覆寫，按任何按鈕之前卡上是三個 `⟨U+XXXX⟩` 記號、整頁文字裡沒有原本的字，重新整理後照樣，按拒絕收掉；路徑夾著換頁字元時不跳卡、沒寫檔，模型收到 `approval_card_unshowable`，展開步驟看得到說明 |
 | `src/lib/__tests__/trim_graft.test.ts`、`src/lib/providers/__tests__/SessionListProvider.trimGraft.test.tsx` ⭐ | ADR-0302：讀後端驗過的共用範例判斷「是不是剪裁造成的」（多寫一則、內容或標題改過、沒剪任何一則都不算；多出來的分支要是這一頁本來就有的，內容與上一則沒變、走得到留下的主幹，互相指的也停得下來）；接上去時留下的分支還在、可以停在上面或接著說，被剪的節點與分支、舊摘要不寫回，逾時那條換成本機富版，接在被剪掉的主幹或分支上、改過被剪的那則都照舊提示；Provider 的一般保存、回覆收尾、「僅重試保存」都接一次、不跳提示，不是剪裁照舊提示、只送一次 |

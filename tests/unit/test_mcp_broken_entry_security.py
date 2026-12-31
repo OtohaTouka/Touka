@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -14,6 +15,7 @@ import pytest
 import src.main as main_module
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from src.middleware.layers.tool import _listable_servers
 from src.models.identity import AgentIdentity
 from src.protocols.registry import ProtocolRegistry
 from src.routers import mcp
@@ -119,18 +121,13 @@ def test_a_broken_source_of_a_delegated_server_still_stops_everything(path: Path
     assert registry.servers == {}
 
 
-def test_the_tool_guide_lists_the_others(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_list_for_souls_names_the_others(path: Path) -> None:
     write(path, broken=HIDDEN, good=GOOD)
-    seen: list[str] = []
-    monkeypatch.undo()
-    monkeypatch.setattr("src.services.skill_service.get_config_dir", lambda: path.parent)
-    monkeypatch.setattr(
-        "src.services.skill_service._xml_server_entry", lambda name, _cmd: seen.append(name) or name
-    )
+    registry = ProtocolRegistry(str(path))
+    registry.load_config()
+    soul = AgentIdentity.for_role("BrokenEntrySoul", "Owner")
 
-    skill_service.sync_system_dispatcher()
-
-    assert seen == ["good"]
+    assert set(_listable_servers(SimpleNamespace(registry=registry), soul)) == {"good"}
 
 
 def test_a_file_that_is_not_json_still_loads_nothing(path: Path) -> None:

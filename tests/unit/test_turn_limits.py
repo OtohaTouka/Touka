@@ -20,6 +20,7 @@ from src.services.command_place import PROJECT_SPACE
 from src.services.isolation.project_space import OUTSIDE, ProjectScope
 from src.services.isolation.status import PROBE_PENDING, isolation_monitor
 from src.services.permission_service import permission_service
+from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.rhythm_service import HEADLESS_FALLBACK_ROUNDS
 from src.services.turn_limits import turn_limits as limits_of
 from src.utils.async_db import session_service
@@ -82,6 +83,10 @@ def test_she_hears_what_changes_when_the_person_leaves(mode: str) -> None:
     assert "what is already running keeps going" in text
     assert "Do the steps that need them first." in text
     assert ("YOLO becomes Auto" in text) is (mode == "YOLO")
+    # 管理員開放了沒人在場的指令時，離開後的新指令照樣送審；Manual 沒有審查員，專案不行的也沒用
+    opened = "new commands (unless an administrator allowed them) and tools on their" in text
+    assert opened is (mode != "Manual")
+    assert "new commands and tools on their" in _said(mode, _HERE | {PROJECT_SPACE: OUTSIDE})
 
 
 @pytest.mark.parametrize("ctx", [_PULSE, _HELPER, {}])
@@ -98,7 +103,7 @@ def test_an_unattended_auto_run_lists_what_is_refused() -> None:
     assert (
         "agent_control (switch_brain), delete, dev_channel (report), send_message." in listed
     )
-    assert "Commands are refused too unless an administrator allowed them." in text
+    assert "Commands are refused too (unless an administrator allowed them)." in text
     assert "it stays in this conversation" in text
 
 
@@ -176,21 +181,23 @@ def test_connected_tools_are_refused_even_when_they_only_read(tool: str) -> None
 
 
 @pytest.mark.parametrize(
-    ("space", "level", "barred"),
+    ("project", "level", "barred"),
     [
-        (ProjectScope("ok", name="game"), "executor", True),
-        (OUTSIDE, "executor", True),
-        (OUTSIDE, "landlock", False),
-        (None, "executor", False),
+        ({PROJECT_SPACE: ProjectScope("ok", name="game")}, "executor", True),
+        ({PROJECT_SPACE: OUTSIDE}, "executor", True),
+        ({PROJECT_SPACE: OUTSIDE}, "landlock", False),
+        ({PROJECT_SPACE: None}, "executor", False),
+        ({PROJECT_ELSEWHERE: True}, "executor", True),
+        ({}, "none", True),
     ],
 )
-def test_no_permission_opens_commands_in_a_project_at_night(
-    monkeypatch: pytest.MonkeyPatch, space: ProjectScope | None, level: str, barred: bool
+def test_no_permission_opens_commands_that_cannot_run_at_night(
+    monkeypatch: pytest.MonkeyPatch, project: dict[str, Any], level: str, barred: bool
 ) -> None:
     monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot(level))
-    text = _said("Auto", _PULSE | {PROJECT_SPACE: space}, "execute_command")
+    text = _said("Auto", _PULSE | project, "execute_command")
     assert ("Commands are refused too.\n" in text + "\n") is barred
-    assert ("unless an administrator allowed them." in text) is not barred
+    assert ("(unless an administrator allowed them)." in text) is not barred
 
 
 def test_unreadable_policies_do_not_break_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,8 +212,10 @@ def test_unreadable_policies_do_not_break_the_turn(monkeypatch: pytest.MonkeyPat
 def test_she_hears_which_commands_always_need_a_person(mode: str) -> None:
     text = _said(mode, _HERE, "execute_command")
     assert "In every mode, shell commands that change Touka data" in text
-    for word in ("commit", "merge", "push", "clone", "git_write, if offered, can commit"):
+    for word in ("commit", "merge", "push", "clone"):
         assert word in text
+    # git_write 只在專用空間、有人在場時能提交：不在每一輪都說它可以
+    assert "git_write" not in text
     assert "In every mode" not in _said(mode, _HERE, "read")
     assert "In every mode" not in _said("Manual", _HERE, "execute_command")
 
@@ -226,6 +235,9 @@ def test_she_hears_when_there_is_no_isolated_environment(
     assert "local_terminal" not in text
     assert "No isolated environment" not in _said("Manual", ctx, "execute_command")
     assert "No isolated environment" not in _said("YOLO", ctx, "read")
+    # 專案在使用者電腦上：在這邊跑的指令一律拒絕，不跳卡
+    away = ctx | {PROJECT_ELSEWHERE: True}
+    assert "No isolated environment" not in _said("YOLO", away, "execute_command")
 
 
 def test_a_check_that_is_not_finished_is_not_a_missing_environment(

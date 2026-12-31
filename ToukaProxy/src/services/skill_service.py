@@ -93,28 +93,15 @@ class SkillFiles(NamedTuple):
         return bool(self.names or self.more or not self.complete)
 
 
-def _xml_server_entry(server_id: str, command: str) -> str:
-    """Render one ``<server>`` registry entry with XML-escaped fields (#12 fix).
-
-    Skill/MCP metadata is attacker-influenced (a crafted skill could embed
-    ``</description>...`` to break out of the element and inject directives into the
-    resident dispatcher system prompt). ``quoteattr``/``escape`` neutralise the
-    structural breakout. Note metadata is reachable not only via out-of-band admin
-    edits but via agent tool-calls (create/install skill) and remote catalog/market
-    sources, so this only closes the *structural* XML breakout — residual plain-text
-    prompt-injection in skill descriptions remains and must be weighed at install time.
-    """
-    return (
-        f"  <server id={quoteattr(server_id)}>\n    <type>MCP Server</type>\n    "
-        f"<description>已被配置於系統中的外部工具集 "
-        f"({escape(str(command))})</description>\n  </server>"
-    )
-
-
 def _xml_skill_entry(skill_id: str, display: str, description: str) -> str:
     """Render one ``<skill>`` registry entry with XML-escaped fields (#12 fix).
 
-    See :func:`_xml_server_entry` for the threat model.
+    Skill metadata is attacker-influenced (a crafted skill could embed ``</description>...``
+    to break out of the element and inject directives into the resident dispatcher system
+    prompt). ``quoteattr``/``escape`` neutralise the structural breakout. Metadata is reachable
+    not only via out-of-band admin edits but via agent tool-calls (create/install skill) and
+    remote catalog/market sources, so this only closes the *structural* XML breakout — residual
+    plain-text prompt-injection in descriptions remains and must be weighed at install time.
     """
     return (
         f"  <skill id={quoteattr(skill_id)}>\n    <name>{escape(str(display))}</name>\n    "
@@ -630,41 +617,26 @@ class SkillService:
     # --- 系統調度員同步 (SSOT Sync) ---
 
     def sync_system_dispatcher(self) -> None:
-        """根據 MCP 設定動態產出調度員技能，寫入 SKILL.md (SSOT Sync)。"""
+        """有 MCP 設定時寫出調度員技能；能連哪些由 ToolLayer 的 mcp_registry 區塊說（ADR-0316）。"""
         try:
             config_path = get_config_dir() / "server_config.json"
-            data = resource_manager.read_json(config_path)
-            if not data:
+            if not resource_manager.read_json(config_path):
                 logger.warning(
                     "MCP config not found at %s, skipping dispatcher sync.", config_path
                 )
                 return
 
-            mcp_servers = data.get("mcpServers", {})
-
-            mcp_items = []
-            for name, cfg in mcp_servers.items():
-                if not isinstance(cfg, dict) or not cfg.get("enabled", True):
-                    continue
-                cmd = cfg.get("command", "unknown")
-                mcp_items.append(_xml_server_entry(name, cmd))
-
-            mcp_list_xml = "\n".join(mcp_items) if mcp_items else "  (目前無可用伺服器)"
-
-            system_prompt = f"""你擁有「動態過渡式」調用外部工具的能力。
+            system_prompt = """你擁有「動態過渡式」調用外部工具的能力。
 為了節省 Context 資源，系統並未載入所有工具。
     `system-mcp-dispatcher` 是一個特殊的系統技能，負責管理 MCP 伺服器的發現與動態掛載。
 
     1. **發現能力**：如果您在清單中找不到工具，請調用 `search_skill_market` 搜尋。
-    2. **發現掛載**：
-    <mcp_registry>
-    {mcp_list_xml}
-    </mcp_registry>
+    2. **發現掛載**：這段對話能連哪些，看系統提示後段的 mcp_registry 區塊。
 
     3. **執行掛載**：若確認需要某個伺服器，請調用 `connect_mcp_server(server_id="...")`。
     4. **生效機制**：掛載操作將在您的「下一輪對話」生效，請通知使用者並等待。
 
-請勿嘗試猜測路徑，僅基於上述註冊表進行連線。"""
+請勿嘗試猜測名稱，只連那個區塊列出的。"""
 
             frontmatter = skill_parser.build_frontmatter(
                 name=MCP_DISPATCHER_ID,

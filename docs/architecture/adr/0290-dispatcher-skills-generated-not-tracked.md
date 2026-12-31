@@ -13,6 +13,8 @@
 - 2026-06-14 已把檔裡的 `version` 從時間戳記改成內容雜湊，內容本身不再每次變。但 Docker 的 Proxy 經 bind mount 寫出的新檔，Windows 上的 Git for Windows 2.53 會誤判成改過：HEAD、index、工作檔三者 blob 相同仍顯示 M，`git -c core.fscache=false update-index --refresh` 後才恢復。所以每次重啟 Touka，主資料夾都顯示這兩個檔被改。
 - 加過 MCP 伺服器或裝過技能的本機，兩個檔和版控內容真的不同。MCP 調度員列出本機的伺服器名與啟動指令，可能被誤帶進公開 repo 的 commit。
 
+> 2026-12-31 修訂（[ADR-0316](0316-keep-harness-blocks-and-state-approval-mode.md) 補註第三批）：`system-mcp-dispatcher` 不再列伺服器，改成叫靈魂看每一輪組的 `<mcp_registry>`；有 MCP 設定時才產生、內容沒變不寫都照舊。
+
 ## 決定
 
 1. **不進版控**：`ToukaProxy/.gitignore` 拿掉兩條 `!config/skills/system-*-dispatcher/`，兩個檔從版控刪除（`git rm`）。另外兩個自帶技能（`deep-research-coordinator`、`document-generator`）照舊追蹤。

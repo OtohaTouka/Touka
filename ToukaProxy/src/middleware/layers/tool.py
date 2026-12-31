@@ -56,6 +56,7 @@ from src.tools.builtin.schemas import (
     ACTIVATE_SKILL_SCHEMA,
     CONNECT_MCP_SERVER_SCHEMA,
 )
+from src.tools.builtin.system import may_write_session
 from src.tools.file_verbs import file_verb_schema
 from src.utils.auth_mode import (
     enforce_incognito_manual,
@@ -114,7 +115,7 @@ UNAVAILABLE_TOOLS_HEADING: Final = (
 )
 UNTICKED_TOOLS_HEADING: Final = (
     "以下工具存在，但使用者沒有替這個靈魂勾選，這一輪用不到——請勿呼叫、也不要聲稱已執行；"
-    "需要時請使用者到「靈魂核心 → 編輯靈魂 → 能力」勾選："
+    "需要時請使用者到「靈魂核心 → 編輯靈魂 → 能力」勾選（要管理員帳號，不是的話請他找管理員）："
 )
 ADMINS_ONLY_REASON: Final = (
     "技能和 MCP 是全系統共用的，只有主人全是管理員的靈魂能在對話裡建立或安裝，你不符合；"
@@ -122,7 +123,8 @@ ADMINS_ONLY_REASON: Final = (
 )
 NO_BOT_REASON: Final = (
     "你沒有自己的 Discord 或 Telegram 機器人在執行，發不出去；"
-    "需要時請使用者到設定的「SNS 機器人」幫你加一個，或把你的打開"
+    "需要時請使用者（要管理員帳號，不是的話請他找管理員）到設定的「SNS 機器人」"
+    "幫你加一個，或把你的打開"
 )
 _MCP_NOT_CONNECTED: Final = (
     "以下 MCP 伺服器已設定但目前沒連上，這一輪叫不到它們的工具：{names}。"
@@ -130,11 +132,16 @@ _MCP_NOT_CONNECTED: Final = (
 )
 _MCP_PERSONAL: Final = (
     "以下 MCP 伺服器用的是使用者個人的登入，只有他在場、和靈魂的一般對話才能用（超過一小時沒操作"
-    "也算不在場），這一輪用不到：{names}。需要它們的部分寫在回覆裡，等他在的時候再做。"
+    "也算不在場），這一輪用不到：{names}。需要它們的部分寫在回覆裡，等他在的時候再做；他在場時還是"
+    "沒有它們的工具，就是還沒登入。"
 )
 _MCP_CONNECTABLE: Final = (
     "這段對話開了「MCP」：要先用 connect_mcp_server 連上伺服器，它的工具通常下一輪才會出現。"
     "可以連的：{names}。"
+)
+_MCP_NO_DOOR: Final = (
+    "這段對話開了「MCP」，但在這裡連不上新的伺服器（無痕對話，或這段對話屬於別的靈魂），不要試。"
+    "需要 MCP 工具時，請使用者關掉輸入列的「MCP」，或和你開一段一般對話。"
 )
 LOCAL_HELPER_OFFLINE_REASON: Final = "使用者電腦上的本機小幫手沒開；需要時請使用者打開小幫手"
 _VERSION_REASONS: Final = {
@@ -215,13 +222,18 @@ async def _folder_basis(
     return await basis_ready(asker_of(ctx, pairing.human_id))
 
 
-def _local_tool_state(
-    tool_name: str, ctx: Any, request_model: str | None, *, incognito: bool, ticked: bool
+def _tool_state(
+    tool_name: str, ctx: Any, request_model: str | None, identity: AgentIdentity,
+    *, incognito: bool, ticked: bool,
 ) -> tuple[bool, str]:
-    """動到使用者電腦的工具這一輪列不列；不列但要告訴本人時帶原因（ADR-0312、ADR-0353）。
+    """這個工具這一輪列不列；用不到但要告訴本人時帶原因（ADR-0312、ADR-0316、ADR-0353）。
 
     ``ticked``：這個靈魂有勾（或沒有自己的清單）；沒勾的開了小幫手也用不到，不要叫人去開。
     """
+    if tool_name == "send_message" and ticked and not own_bots.has_bot(identity):
+        return False, NO_BOT_REASON
+    if tool_name not in LOCAL_TOOLS:
+        return True, ""
     if incognito:
         return False, ""
     basis = ctx.get(LOCAL_BASIS_KEY)
@@ -242,23 +254,6 @@ def _local_tool_state(
     if state == AVAILABILITY_OFFLINE:  # 開著但版本不合，叫人打開也沒用
         reason = _VERSION_REASONS.get(get_local_bridge().version_problem or "", reason)
     return state == AVAILABILITY_OFFERED, reason if ticked else ""
-
-
-def _offer_state(
-    tool_name: str,
-    ctx: Any,
-    identity: AgentIdentity,
-    request_model: str | None,
-    *,
-    incognito: bool,
-    ticked: bool,
-) -> tuple[bool, str]:
-    """這一輪列不列；不列但要說時帶原因。除了電腦上的工具，還有沒有自己的機器人時的發訊息."""
-    if tool_name in LOCAL_TOOLS:
-        return _local_tool_state(tool_name, ctx, request_model, incognito=incognito, ticked=ticked)
-    if tool_name == "send_message" and ticked and not own_bots.has_bot(identity):
-        return False, NO_BOT_REASON
-    return True, ""
 
 
 def _without_admin_tools(
@@ -328,15 +323,18 @@ def _unavailable_shared_servers(protocol_manager: Any) -> list[str]:
         return []
 
 
-def _listable_servers(protocol_manager: Any) -> dict[str, bool]:
-    """設定好、打開的伺服器→是不是要個人登入；另外兩種登入方式的對話裡用不到，不列."""
+def _listable_servers(protocol_manager: Any, identity: AgentIdentity) -> dict[str, bool]:
+    """這個靈魂的權限用得到、打開的伺服器→是不是要個人登入；其他登入方式的對話裡用不到，不列."""
     registry = getattr(protocol_manager, "registry", None)
     if not callable(getattr(type(registry), "get_all_servers", None)):
         return {}
     return {
         name: config.auth_mode == "oauth_user"
         for name, config in sorted(registry.get_all_servers().items())
-        if config.enabled and (config.auth_mode == "oauth_user" or not config.is_principal_scoped)
+        # 設了 vault_jail_arg 的，每個工具目前一定被拒絕（``mcp_vault_jail``）：不請人連
+        if config.enabled and not config.vault_jail_arg
+        and (config.auth_mode == "oauth_user" or not config.is_principal_scoped)
+        and permission_service.is_mcp_server_allowed(name, identity)
     }
 
 
@@ -384,6 +382,7 @@ class ToolLayer(ProxyLayer):
         # 1. 獲取 Session 的模式與已掛載的 MCP (SSOT)；舊值讀取時對照（ADR-0246）
         auth_level = "Manual"
         active_session_mcps = []
+        session = None
         if session_id:
             from src.utils.async_db import session_service
             session = await session_service.get_session_by_id(session_id)
@@ -452,13 +451,9 @@ class ToolLayer(ProxyLayer):
              if tool_name == "ask_user" and not is_human_present(ctx):
                  continue
              # ADR-0312：電腦上的只列給配對本人和靈魂的前景對話；暫時用不到時告訴本人原因
-             offered, not_now = _offer_state(
-                 tool_name,
-                 ctx,
-                 identity,
-                 getattr(request, "model", None),
-                 incognito=incognito,
-                 ticked=not desired_tools or selection.selects(tool_name),
+             offered, not_now = _tool_state(
+                 tool_name, ctx, getattr(request, "model", None), identity,
+                 incognito=incognito, ticked=not desired_tools or selection.selects(tool_name),
              )
              if not offered and not not_now:
                  continue
@@ -617,6 +612,7 @@ class ToolLayer(ProxyLayer):
             ctx["user_scoped_tool_names"] = frozenset(user_scoped_names)
 
         # 11. 最終過濾
+        servers = _listable_servers(ctx.get("protocol_manager"), identity)
         if desired_tools:
             essential_tools = list(_ESSENTIAL_TOOLS)
             if is_custom:
@@ -647,6 +643,11 @@ class ToolLayer(ProxyLayer):
                 )
                 native = _schema_names(s for s in combined_schemas if not s.get("server"))
                 unticked = sorted(native - _schema_names(final_schemas) - LOCAL_TOOLS)
+                unticked += [
+                    f"MCP 伺服器 {name}"
+                    for name in servers
+                    if not selection.mentions_server(name) and _SAFE_SERVER_NAME.fullmatch(name)
+                ]
             combined_schemas = final_schemas
 
         # 這一輪實際列給模型的伺服器端工具（去重後；被客戶端同名 schema 蓋掉的不算）。
@@ -671,11 +672,13 @@ class ToolLayer(ProxyLayer):
         self._inject_server_notes(
             request,
             ctx,
+            servers,
             lambda server: permission_service.is_mcp_server_allowed(server, identity)
             and (not desired_tools or selection.mentions_server(server)),
             {*active_session_mcps, *skill_required_mcp} if is_dispatcher_active else None,
             personal=listing_context is not None,
             can_connect="connect_mcp_server" in offered.native,
+            saved=not incognito and (not session or may_write_session(session, identity.agent_id)),
         )
 
         # 11c. P2a 驗證慣例：廣告集含 mutating dev verb（開發流程）時注入自我驗證段
@@ -703,8 +706,10 @@ class ToolLayer(ProxyLayer):
             on = autonomy_service.relaxations()
             # landlock（沒有執行器）單一指令直接跑、串接一條都不跑：照舊勸它拆開
             chains = on.yolo_chains and isolation_monitor.snapshot().level != "landlock"
-            relaxed = chains if auth_level == "YOLO" else on.readonly_commands
-            commands_ask = every_command_asks(ctx)
+            commands_ask = "execute_command" in offered.native and every_command_asks(ctx)
+            relaxed = not commands_ask and (
+                chains if auth_level == "YOLO" else on.readonly_commands
+            )
             self._inject_system_block(
                 request,
                 build_approval_context(
@@ -712,9 +717,7 @@ class ToolLayer(ProxyLayer):
                     human_present=is_human_present(ctx),
                     followup=no_human_followup(ctx),
                     # 放寬只給網頁的那一輪（VS Code 沒有）；無痕一律 Manual，說法本來就不同
-                    attended_relaxation=relaxed
-                    and not commands_ask
-                    and ctx.get("ui_authorized") is True,
+                    attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
                     commands_ask=commands_ask,
                     limits=turn_limits(ctx, identity, offered, auth_level),
                 ),
@@ -788,27 +791,28 @@ class ToolLayer(ProxyLayer):
         self,
         request: Any,
         ctx: Any,
+        servers: dict[str, bool],
         usable: Callable[[str], bool],
         mounted: set[str] | None,
         *,
         personal: bool,
         can_connect: bool,
+        saved: bool,
     ) -> None:
         """這一輪叫不到的和可以連的 MCP，寫進每輪會變動的 system 區塊（不列成工具，ADR-0281 T1）.
 
         ``mounted``：開了動態掛載時這段對話連上的，沒開是 None；``personal``：這一輪能不能用要
-        個人登入的。
+        個人登入的；``saved``：這段對話記得住連了誰，記不住的連了一定失敗。
         """
-        manager = ctx.get("protocol_manager")
-        offline = [server for server in _unavailable_shared_servers(manager) if usable(server)]
-        known = {name: own for name, own in _listable_servers(manager).items() if usable(name)}
+        offline = [s for s in _unavailable_shared_servers(ctx.get("protocol_manager")) if usable(s)]
+        known = {name: own for name, own in servers.items() if usable(name)}
         away = [name for name, own in known.items() if own and not personal]
         told = ctx.get("is_toukasoul") and not ctx.get("subagent_run") and not ctx.get("sns_source")
         said = ((_MCP_NOT_CONNECTED, offline), (_MCP_PERSONAL, away if told else []))
         lines = [
             text.format(names=_server_names(here))
-            for text, servers in said
-            if (here := [name for name in servers if mounted is None or name in mounted])
+            for text, names in said
+            if (here := [name for name in names if mounted is None or name in mounted])
         ]
         if lines:
             block = wrap_block(MCP_UNAVAILABLE, "\n".join(lines))
@@ -817,9 +821,14 @@ class ToolLayer(ProxyLayer):
             return
         up = [name for name in known if name not in offline and name not in away]
         text = _MCP_CONNECTABLE.format(names=_server_names([n for n in up if n not in mounted]))
-        if already := [name for name in up if name in mounted]:
-            text += f"已經連上的：{_server_names(already)}。"
-        self._inject_system_block(request, f"\n{wrap_block(MCP_REGISTRY, text)}\n")
+        for label, names in (
+            ("這段對話連過的", [name for name in up if name in mounted]),
+            ("設定好但現在沒連上、連不了的", [name for name in offline if name not in mounted]),
+            ("要使用者先到設定的「MCP 列表」連接帳號，才會有工具的", [n for n in up if known[n]]),
+        ):
+            text += f"{label}：{_server_names(names)}。" if names else ""
+        block = wrap_block(MCP_REGISTRY, text if saved else _MCP_NO_DOOR)
+        self._inject_system_block(request, f"\n{block}\n")
 
     def _inject_validation_protocol(self, request: Any) -> None:
         """把 <validation_protocol> 慣例段注入 system（P2a）。"""
