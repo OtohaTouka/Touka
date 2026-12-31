@@ -2,7 +2,6 @@
 
 import logging
 import re
-from collections.abc import Callable
 from typing import Any, Final
 
 from memory_server.services.mission_manager import MissionManager
@@ -21,7 +20,7 @@ from src.models.policy import PolicyContext
 from src.services.agent_service import agent_service
 from src.services.authorization_gateway import has_another_owner
 from src.services.autonomy import autonomy_service
-from src.services.command_place import command_place, every_command_asks, files_place
+from src.services.command_place import command_place, command_rule, files_place
 from src.services.isolation.status import isolation_monitor
 from src.services.local_bridge import get_local_bridge
 from src.services.local_bridge_pairing import get_local_pairing_store
@@ -131,16 +130,15 @@ _MCP_NOT_CONNECTED: Final = (
     "不要呼叫、也不要聲稱用過它們。"
 )
 _MCP_PERSONAL: Final = (
-    "以下 MCP 伺服器用的是使用者個人的登入，只有他在場、和靈魂的一般對話才能用（超過一小時沒操作"
-    "也算不在場），這一輪用不到：{names}。需要它們的部分寫在回覆裡，等他在的時候再做；他在場時還是"
-    "沒有它們的工具，就是還沒登入。"
+    "以下 MCP 伺服器要使用者個人登入才有工具，目前還不能從設定頁登入給你用；登入了也只有他在場、和"
+    "靈魂的一般對話才能用（超過一小時沒操作也算不在場）。這一輪叫不到它們的工具：{names}。"
 )
 _MCP_CONNECTABLE: Final = (
     "這段對話開了「MCP」：要先用 connect_mcp_server 連上伺服器，它的工具通常下一輪才會出現。"
     "可以連的：{names}。"
 )
 _MCP_NO_DOOR: Final = (
-    "這段對話開了「MCP」，但在這裡連不上新的伺服器（無痕對話，或這段對話屬於別的靈魂），不要試。"
+    "這段對話開了「MCP」，但在這裡連不上新的伺服器（無痕對話、還沒存檔，或屬於別的靈魂），不要試。"
     "需要 MCP 工具時，請使用者關掉輸入列的「MCP」，或和你開一段一般對話。"
 )
 LOCAL_HELPER_OFFLINE_REASON: Final = "使用者電腦上的本機小幫手沒開；需要時請使用者打開小幫手"
@@ -323,13 +321,17 @@ def _unavailable_shared_servers(protocol_manager: Any) -> list[str]:
         return []
 
 
-def _listable_servers(protocol_manager: Any, identity: AgentIdentity) -> dict[str, bool]:
-    """這個靈魂的權限用得到、打開的伺服器→是不是要個人登入；其他登入方式的對話裡用不到，不列."""
+def _listable_servers(protocol_manager: Any, identity: AgentIdentity) -> dict[str, str]:
+    """這個靈魂的權限用得到、打開的伺服器→``up``、``offline`` 或 ``personal``（要個人登入）.
+
+    其他登入方式的對話裡用不到，不列。
+    """
     registry = getattr(protocol_manager, "registry", None)
     if not callable(getattr(type(registry), "get_all_servers", None)):
         return {}
+    offline = _unavailable_shared_servers(protocol_manager)
     return {
-        name: config.auth_mode == "oauth_user"
+        name: "personal" if config.is_principal_scoped else "offline" if name in offline else "up"
         for name, config in sorted(registry.get_all_servers().items())
         # 設了 vault_jail_arg 的，每個工具目前一定被拒絕（``mcp_vault_jail``）：不請人連
         if config.enabled and not config.vault_jail_arg
@@ -645,8 +647,10 @@ class ToolLayer(ProxyLayer):
                 unticked = sorted(native - _schema_names(final_schemas) - LOCAL_TOOLS)
                 unticked += [
                     f"MCP 伺服器 {name}"
-                    for name in servers
-                    if not selection.mentions_server(name) and _SAFE_SERVER_NAME.fullmatch(name)
+                    + ("（現在沒連上，連上後那一頁才看得到）" if state == "offline" else "")
+                    for name, state in servers.items()
+                    if state != "personal"  # 那一頁不列
+                    and not selection.mentions_server(name) and _SAFE_SERVER_NAME.fullmatch(name)
                 ]
             combined_schemas = final_schemas
 
@@ -672,13 +676,11 @@ class ToolLayer(ProxyLayer):
         self._inject_server_notes(
             request,
             ctx,
-            servers,
-            lambda server: permission_service.is_mcp_server_allowed(server, identity)
-            and (not desired_tools or selection.mentions_server(server)),
+            {name: state for name, state in servers.items()
+             if not desired_tools or selection.mentions_server(name)},
             {*active_session_mcps, *skill_required_mcp} if is_dispatcher_active else None,
-            personal=listing_context is not None,
-            can_connect="connect_mcp_server" in offered.native,
-            saved=not incognito and (not session or may_write_session(session, identity.agent_id)),
+            offered,
+            saved=not incognito and bool(session) and may_write_session(session, identity.agent_id),
         )
 
         # 11c. P2a 驗證慣例：廣告集含 mutating dev verb（開發流程）時注入自我驗證段
@@ -706,8 +708,8 @@ class ToolLayer(ProxyLayer):
             on = autonomy_service.relaxations()
             # landlock（沒有執行器）單一指令直接跑、串接一條都不跑：照舊勸它拆開
             chains = on.yolo_chains and isolation_monitor.snapshot().level != "landlock"
-            commands_ask = "execute_command" in offered.native and every_command_asks(ctx)
-            relaxed = not commands_ask and (
+            rule = command_rule(ctx) if "execute_command" in offered.native else "runs"
+            relaxed = rule == "runs" and (
                 chains if auth_level == "YOLO" else on.readonly_commands
             )
             self._inject_system_block(
@@ -718,7 +720,7 @@ class ToolLayer(ProxyLayer):
                     followup=no_human_followup(ctx),
                     # 放寬只給網頁的那一輪（VS Code 沒有）；無痕一律 Manual，說法本來就不同
                     attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
-                    commands_ask=commands_ask,
+                    commands=rule,
                     limits=turn_limits(ctx, identity, offered, auth_level),
                 ),
             )
@@ -791,43 +793,37 @@ class ToolLayer(ProxyLayer):
         self,
         request: Any,
         ctx: Any,
-        servers: dict[str, bool],
-        usable: Callable[[str], bool],
+        known: dict[str, str],
         mounted: set[str] | None,
+        offered: AdvertisedTools,
         *,
-        personal: bool,
-        can_connect: bool,
         saved: bool,
     ) -> None:
         """這一輪叫不到的和可以連的 MCP，寫進每輪會變動的 system 區塊（不列成工具，ADR-0281 T1）.
 
-        ``mounted``：開了動態掛載時這段對話連上的，沒開是 None；``personal``：這一輪能不能用要
-        個人登入的；``saved``：這段對話記得住連了誰，記不住的連了一定失敗。
+        ``known``：靈魂的工具清單沒排除的；``mounted``：開了動態掛載時這段對話連上的，沒開是 None；
+        ``saved``：這段對話記得住連了誰，記不住的連了一定失敗。
         """
-        offline = [s for s in _unavailable_shared_servers(ctx.get("protocol_manager")) if usable(s)]
-        known = {name: own for name, own in servers.items() if usable(name)}
-        away = [name for name, own in known.items() if own and not personal]
+        up = [name for name in known if known[name] != "offline"]
+        offline = [name for name in known if known[name] == "offline"]
+        here = [name for name in offline if mounted is None or name in mounted]
+        having = {server for server, _tool in offered.mcp}
         told = ctx.get("is_toukasoul") and not ctx.get("subagent_run") and not ctx.get("sns_source")
-        said = ((_MCP_NOT_CONNECTED, offline), (_MCP_PERSONAL, away if told else []))
-        lines = [
-            text.format(names=_server_names(here))
-            for text, names in said
-            if (here := [name for name in names if mounted is None or name in mounted])
-        ]
+        own = [name for name in up if told and known[name] == "personal" and name not in having]
+        said = ((_MCP_NOT_CONNECTED, here), (_MCP_PERSONAL, own))
+        lines = [text.format(names=_server_names(names)) for text, names in said if names]
         if lines:
             block = wrap_block(MCP_UNAVAILABLE, "\n".join(lines))
             self._inject_system_block(request, f"\n{block}\n")
-        if mounted is None or not can_connect:
+        if mounted is None or "connect_mcp_server" not in offered.native:
             return
-        up = [name for name in known if name not in offline and name not in away]
         text = _MCP_CONNECTABLE.format(names=_server_names([n for n in up if n not in mounted]))
         for label, names in (
             ("這段對話連過的", [name for name in up if name in mounted]),
             ("設定好但現在沒連上、連不了的", [name for name in offline if name not in mounted]),
-            ("要使用者先到設定的「MCP 列表」連接帳號，才會有工具的", [n for n in up if known[n]]),
         ):
             text += f"{label}：{_server_names(names)}。" if names else ""
-        block = wrap_block(MCP_REGISTRY, text if saved else _MCP_NO_DOOR)
+        block = wrap_block(MCP_REGISTRY, text if saved or not known else _MCP_NO_DOOR)
         self._inject_system_block(request, f"\n{block}\n")
 
     def _inject_validation_protocol(self, request: Any) -> None:

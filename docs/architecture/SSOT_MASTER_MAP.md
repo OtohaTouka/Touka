@@ -42,7 +42,8 @@
 | 系統區塊的分類：不變、會變、接在訊息尾端（`ALL_BLOCK_TAGS` 每個剛好一組） | `services/prompt_blocks.py` `STABLE_SYSTEM_TAGS`、`VOLATILE_SYSTEM_TAGS`、`REQUEST_TAIL_TAGS` | Claude 快取重排、快照、測試 |
 | 模式、在場與核准的說法 | `prompt_blocks.build_approval_context`（區塊 `APPROVAL_CONTEXT`） | ToolLayer（有列工具就注入） |
 | 這一輪會停在哪裡、哪些做不了的說法（ADR-0316 補註 2026-12-31） | `services/turn_limits.py` `turn_limits`；名單從 `permission_service.policies` 算，數字從各自的常數帶 | `build_approval_context(limits=…)`（ToolLayer） |
-| 綁的專案讓每一條指令都要人按嗎（一般專案、有設執行器；ADR-0332） | `services/command_place.py` `every_command_asks` | 專案說明（ContextLayer）、`<approval_context>`（ToolLayer） |
+| 綁的專案讓每一條指令都要人按嗎（一般專案、有設執行器；ADR-0332） | `services/command_place.py` `every_command_asks` | 專案說明（ContextLayer）、`command_rule` |
+| 這一輪的指令照模式的規則跑、每一條都要人按，還是一定被拒絕（ADR-0316） | `services/command_place.py` `command_rule` | 專案說明、`<approval_context>`（ToolLayer、`turn_limits`） |
 | 靈魂的指令在執行器裡有哪些程式、套件怎麼裝的說法（ADR-0388） | `prompt_blocks.build_execution_environment`（區塊 `EXECUTION_ENVIRONMENT`）；真的裝了什麼看 `ToukaProxy/Dockerfile`，測試核對兩邊 | ToolLayer（`_inject_execution_environment` 的三個條件都成立才注入；心跳看 `files_place`） |
 | 這一輪的 `execute_command` 在哪裡跑：執行器、和 Touka 同一台、打不開（ADR-0389） | `services/command_place.py`：`command_place`；`files_place` 再扣掉專用空間的專案跑不了指令的時候（專案的範圍由 ContextLayer 寫進 ctx 的 `PROJECT_SPACE`） | `<execution_environment>`（有人在場看 `command_place`，心跳看 `files_place`）；`<skill_files>`、`activate_skill` 的回覆（`files_place`） |
 | 開著的技能帶了哪些檔、怎麼打開的說法；這一輪給過哪些技能說明（ADR-0389）；這一輪告訴過靈魂位置的技能資料夾、教它複製一次的指令（ADR-0394） | `services/skill_files.py`（`files_block`、`opened_reply`、`TurnSkills`，區塊 `SKILL_FILES`；`open_skill_folders`、`COPY_ONCE`）；有哪些檔、哪些檔名能列只在 `SkillService.list_skill_files`（`MAX_FILES_SHOWN`、`MAX_FILES_WALKED`） | ToolLayer（每次建新的 `TurnSkills`）、`activate_skill`、`react_core._compact`（換成摘要後重設，`folders` 不清）；`open_skill_folders`：Gate 2（`tool_executor`）、終端；`COPY_ONCE`：`tests/docker/executor_check.py` |
@@ -273,7 +274,7 @@
 | 畫面存工具清單的格式與「勾了沒」（MCP 存 `伺服器/工具`、舊長名算勾了、保留看不到的條目） | `ToukaChat/src/lib/soul_tools.ts`；讀清單 `hooks/useSoulToolCatalog.ts` | `components/studio/SoulToolPicker.tsx`（SoulStudio 建立與編輯） |
 | 組清單用的只讀授權查詢（不推進時鐘、不寫、不解密；懸空指標算損毀） | `protocols/mcp/oauth/runtime.py` `has_usable_grant` → `oauth/store.py` `OAuthSqliteStore.has_usable_grant` | `ProtocolManager._user_scoped_listing_handle` |
 | 設定好但沒連上的共用 MCP（只看狀態、不連線）與說明區塊 | `ProtocolManager.unavailable_shared_servers`；區塊 tag `prompt_blocks.MCP_UNAVAILABLE`（在 `ALL_BLOCK_TAGS`、`VOLATILE_SYSTEM_TAGS`） | ToolLayer 依軸 B 過濾後注入 |
-| 開了「MCP」（動態掛載）時可以連和已經連上哪些伺服器；要個人登入的伺服器在人不在場時的說明（ADR-0316 補註 2026-12-31） | `middleware/layers/tool.py` `_listable_servers`（讀 `ProtocolRegistry.get_all_servers`）；區塊 tag `prompt_blocks.MCP_REGISTRY`（會變的那一組），個人登入的寫在 `MCP_UNAVAILABLE` | `ToolLayer._inject_server_notes` |
+| 開了「MCP」（動態掛載）時可以連和已經連上哪些伺服器；要個人登入、這一輪沒有工具的伺服器的說明（ADR-0316 補註 2026-12-31） | `middleware/layers/tool.py` `_listable_servers`（讀 `ProtocolRegistry.get_all_servers`）；區塊 tag `prompt_blocks.MCP_REGISTRY`（會變的那一組），個人登入的寫在 `MCP_UNAVAILABLE` | `ToolLayer._inject_server_notes` |
 | 靈魂有沒有自己的機器人在跑（沒有就不列 `send_message`、改成說明） | `services/bot_service.py` `BotService.has_bot`，經 `services/own_bots.py` 接給工具清單（兩邊不能互相載入） | ToolLayer |
 | 已降級的一輪最多再跑幾輪（沒人在場的 50，或離開許可寫的） | `services/turn_spend.py` `rounds_while_away` | ReAct 的工具輪預算、`agent_control` 的 `get_status` |
 | 這段對話有沒有還在跑或還要開跑的心跳（接回做到的內容不算） | 在跑：`services/destructive_ops.py` `conversations_with_heartbeats`；在等：`services/after_turn.py` `AfterTurn.work_waiting` | `<continuity>` 的 `WAITING_WORK` 那一行 |

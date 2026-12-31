@@ -12,8 +12,7 @@ from src.models.policy import PolicyContext
 from src.models.safety import ToolRiskEntry
 from src.services.auto_reviewer import MAX_CONSECUTIVE_BLOCKS, MAX_TOTAL_BLOCKS
 from src.services.autonomy import autonomy_service
-from src.services.command_place import PROJECT_SPACE, every_command_asks
-from src.services.isolation.status import PROBE_PENDING, isolation_monitor
+from src.services.command_place import PROJECT_SPACE, command_rule, unisolated
 from src.services.parent_turn import parent_turn_active
 from src.services.permission_service import permission_service
 from src.services.project_place import PROJECT_ELSEWHERE
@@ -31,7 +30,7 @@ _WHEN_THEY_LEAVE: Final = (
     "as if nobody were present: {capped}approval cards are withdrawn, whatever needs approval or "
     "review is refused, new commands{unless} and tools on their computer included (what is "
     f"already running keeps going), and at most {HEADLESS_FALLBACK_ROUNDS} more tool rounds run. "
-    "A permit they leave can change this. Do the steps that need them first."
+    "{permit}Do the steps that need them first."
 )
 _ALWAYS_A_PERSON: Final = (
     "In every mode, shell commands that change Touka data, permission settings or Touka source "
@@ -68,7 +67,10 @@ def turn_limits(
     if present:
         capped = "YOLO becomes Auto, " if mode == "YOLO" else ""
         unless = "" if mode == "Manual" else _unless_allowed(ctx)
-        lines.append(_WHEN_THEY_LEAVE.format(capped=capped, unless=unless))
+        # 許可只開得了專用空間的專案，Manual 開不了（ADR-0374）
+        may = mode != "Manual" and getattr(ctx.get(PROJECT_SPACE), "kind", "") == "ok"
+        permit = "A permit they leave can change this. " if may else ""
+        lines.append(_WHEN_THEY_LEAVE.format(capped=capped, unless=unless, permit=permit))
     if (cap := autonomy_service.turn_cap_usd()) is not None:
         shared = " and the turn that dispatched you have" if ctx.get("subagent_run") else " has"
         lines.append(
@@ -79,24 +81,17 @@ def turn_limits(
     return lines
 
 
-def _unisolated() -> bool:
-    """沒有隔離環境；還沒檢查完的不算，跑指令前會先檢查."""
-    snapshot = isolation_monitor.snapshot()
-    return snapshot.level == "none" and snapshot.reason != PROBE_PENDING
-
-
 def _unless_allowed(ctx: Any) -> str:
     """沒人在場時的指令，管理員可以開放；開放了也跑不了的（專案不行、沒有隔離環境）是空字串."""
     space = ctx.get(PROJECT_SPACE)
-    barred = every_command_asks(ctx) or ctx.get(PROJECT_ELSEWHERE) or _unisolated()
-    if barred or (space is not None and space.dedicated):
+    if command_rule(ctx) != "runs" or (space is not None and space.dedicated):
         return ""
     return " (unless an administrator allowed them)"
 
 
 def _unisolated_lines(ctx: Any, offered: AdvertisedTools, *, present: bool) -> list[str]:
     """沒有隔離環境時每一條指令都要人按；專案不在這邊的一律拒絕，專案說明講過了."""
-    if ctx.get(PROJECT_ELSEWHERE) or not _unisolated():
+    if ctx.get(PROJECT_ELSEWHERE) or not unisolated():
         return []
     result = "needs a human to approve it" if present else "is refused in this run"
     text = (

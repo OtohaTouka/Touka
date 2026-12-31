@@ -480,10 +480,11 @@ async def test_unconnected_shared_servers_are_named_in_a_volatile_note(tmp_path,
     system = _system_text(request)
     assert f"<{MCP_UNAVAILABLE}>" in system
     note = system.split(f"<{MCP_UNAVAILABLE}>", 1)[1].split(f"</{MCP_UNAVAILABLE}>", 1)[0]
-    assert "offline" in note
+    offline, personal = note.strip().splitlines()
+    assert "offline" in offline
     assert "connected" not in note
     assert "forbidden" not in note
-    assert "private" not in note
+    assert "private" not in offline and "private" in personal  # 沒登入的另外說（ADR-0316）
     assert MCP_UNAVAILABLE in VOLATILE_SYSTEM_TAGS
 
 

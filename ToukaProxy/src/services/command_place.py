@@ -7,6 +7,7 @@ from typing import Any, Final, Literal
 from src.services.isolation.status import PROBE_PENDING, isolation_monitor
 from src.services.project_place import PROJECT_ELSEWHERE
 
+type CommandRule = Literal["runs", "asks", "refused"]
 type CommandPlace = Literal["executor", "here", "nowhere"]
 PROJECT_SPACE: Final = "project_space"  # ContextLayer 寫進 ctx：專案在不在專用空間（ProjectScope）
 
@@ -35,6 +36,30 @@ def every_command_asks(ctx: Any) -> bool:
     return isolation_monitor.snapshot().expected == "executor"
 
 
+def unisolated() -> bool:
+    """沒有隔離環境；還沒檢查完的不算，跑指令前會先檢查."""
+    snapshot = isolation_monitor.snapshot()
+    return snapshot.level == "none" and snapshot.reason != PROBE_PENDING
+
+
+def command_rule(ctx: Any) -> CommandRule:
+    """這一輪的指令照模式的規則跑、每一條都要人按，還是每一條都被拒絕（ADR-0332、0377）."""
+    if ctx.get(PROJECT_ELSEWHERE) or _refused_in_space(ctx):
+        return "refused"
+    if not (unisolated() or every_command_asks(ctx)):
+        return "runs"
+    return "refused" if ctx.get("heartbeat_run") else "asks"
+
+
+def _refused_in_space(ctx: Any) -> bool:
+    space = ctx.get(PROJECT_SPACE)
+    if space is None or not space.dedicated:
+        return False
+    issue = ctx.get("heartbeat_run") or space.reason or isolation_monitor.dedicated_executor_issue()
+    pending = issue == PROBE_PENDING and isolation_monitor.snapshot().expected == "executor"
+    return bool(issue) and not pending
+
+
 def files_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
     """這一輪的指令讀不讀得到 Touka 這邊的檔：``command_place``，再扣掉每一條都會被拒絕的時候.
 
@@ -46,7 +71,4 @@ def files_place(ctx: Any, offered: frozenset[str]) -> CommandPlace:
     space = ctx.get(PROJECT_SPACE)
     if place == "nowhere" or not (space and space.dedicated):
         return place
-    issue = ctx.get("heartbeat_run") or space.reason or isolation_monitor.dedicated_executor_issue()
-    if issue == PROBE_PENDING and isolation_monitor.snapshot().expected == "executor":
-        issue = None
-    return "nowhere" if issue else "executor"
+    return "nowhere" if _refused_in_space(ctx) else "executor"
