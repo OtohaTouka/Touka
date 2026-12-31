@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page, type Request } from "@playwright/test";
 import { deflateSync, crc32 } from "node:zlib";
 import type { MessageNode, TreeHistory } from "@/lib/tree_history";
 
@@ -107,16 +107,25 @@ export async function topSpot(page: Page): Promise<Spot> {
 /**
  * 一路滾到最頂端，回傳看過的每一則（索引 → 記號，由舊到新）。索引不會因為上面多載入而變，
  * 所以連著就是沒有跳號，同一個記號出現在兩個索引就是重複。
+ * 滑得比頁面快時，更早的那一頁還在路上：等它接上再看一次，才算到頂。
  */
 export async function walkUp(page: Page): Promise<{ index: number; mark: string }[]> {
   const seen = new Map<number, string>();
+  const asking = new Set<Request>();
+  const started = (request: Request) => { if (request.url().includes("/earlier-messages")) asking.add(request); };
+  const ended = (request: Request) => { asking.delete(request); };
+  page.on("request", started).on("requestfinished", ended).on("requestfailed", ended);
   await wheelUntil(page, async () => {
     const items = await page.locator("[data-item-index]").evaluateAll((rows) => rows.map((item): [number, string] => [
       Number(item.getAttribute("data-item-index")), item.textContent?.match(/〔[^〕]+〕/)?.[0] ?? "",
     ]));
     for (const [index, mark] of items) seen.set(index, mark);
+    if ((await scrollTop(page)) > 0) return false;
+    await expect.poll(() => asking.size).toBe(0);
+    await page.waitForTimeout(QUIET_MS);
     return (await scrollTop(page)) <= 0;
   });
+  page.off("request", started).off("requestfinished", ended).off("requestfailed", ended);
   return [...seen].sort(([a], [b]) => a - b).map(([index, mark]) => ({ index, mark }));
 }
 
