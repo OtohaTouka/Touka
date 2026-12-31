@@ -543,7 +543,7 @@ tests/
 | `unit/test_subagent_project_commands_security.py` | ADR-0333：子代理在專用空間的專案裡跑指令的窄開關（每個條件逐一拿掉）、只認派它的那一輪自己的串流編號、能跑指令的一律同步派出、政策兩道關卡的拒絕原因（含取結果與停指令）、沒有專用空間專案時一律拒、不走舊審批通道、審查員照送而且記在靈魂身上、那一輪結束後收指令也不再開、做完也收、子代理不建個人空間；真的走派工與工具清單，只有模型是假的；過了政策、輪到審查時那一輪已停止：不問模型、不跑，建議交回派它的主代理（ADR-0354） |
 | `lint/test_patrol_notify_workflow.py` | 每月巡查的通知流程：只能手動觸發、參數是固定選項、只有開 issue 的權限、只從 main 跑；有事不重複開、沒事開完就關 |
 | `lint/test_dep_audit_workflow.py` | 每日依賴檢查的 workflow（ADR-0299）：掃描只能讀、只有回報能寫 issue 且只從 main 跑、action 釘 commit SHA、輸入不直接進 shell |
-| `lint/test_chat_dev_terminal_security.py` | `npm run dev` 只啟動 `next dev`、不啟動其他伺服器；`terminal_server.mjs` 不存在；`src/` 沒有程式開 socket 伺服器或 pty |
+| `lint/test_chat_dev_terminal_security.py` | `npm run dev` 只啟動 `next dev`、不啟動其他伺服器；`terminal_server.mjs` 不存在；`src/` 沒有程式開 socket 伺服器或 pty；socket.io、engine.io 這組套件不在 `package.json` 與 lock 裡 |
 | `lint/test_chat_markdown_render_security.py` | `src/` 裡只有 `SafeMarkdown.tsx` 能匯入 `react-markdown`（`from`、`import()`、`require()` 都算）、它不收 rehype 外掛；`package.json` 與 `src/` 沒有 `rehype-raw`；產品程式不匯入 `mermaid`（型別除外），mermaid 執行檔只由沙箱框的模組載入；直接塞 HTML 只有流程圖一處，而且經 `sanitizeMermaidSvg` |
 
 ### 心跳、SNS 與對話歸屬（ADR-0276）

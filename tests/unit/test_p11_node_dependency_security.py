@@ -46,7 +46,8 @@ IDE_ONLY_PACKAGES = (
     "@azure/msal-node",
     "domutils",
 )
-# No longer brought in; coming back below the floor still fails.
+# No longer brought in; coming back below the floor still fails. (engine.io must not come back
+# at any version: tests/lint/test_chat_dev_terminal_security.py.)
 RETIRED_PACKAGES = {
     "ToukaChat": ("engine.io", "ws"),
     "ToukaIDE": ("ip-address", "js-yaml", "undici", "domutils"),
