@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 from memory_server import tools as memory_gateway
-from memory_server.factual import ArchiveResult, FactualStore
+from memory_server.factual import FactualStore
 from memory_server.services.manager import MemoryManager
 from memory_server.vector import VectorStore
 from qdrant_client.models import Distance, PointStruct, VectorParams
@@ -33,6 +33,8 @@ from src.services.rhythm_service import rhythm_service
 from src.utils.async_db import get_async_db, init_db_async
 from src.utils.continuity_events_db import EventRow, count_agent_events, insert_event
 from src.utils.soul_prelude_db import PreludeSegment, count_agent_segments, insert_segment
+
+from tests.support.notes import put_away
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
@@ -116,7 +118,7 @@ def _seed(kind: str, name: str, factual: FactualStore, vector: VectorStore) -> N
     if kind in {"fact", "archived_fact"}:
         saved = factual.save_fact(identity, f"{name} likes tea")
         if kind == "archived_fact":
-            assert factual.archive_fact(identity, saved["id"]) is ArchiveResult.ARCHIVED
+            put_away(factual, identity, saved["id"])
     elif kind == "vectors":
         _collection(vector, name, points=2)
     elif kind == "empty_collection":

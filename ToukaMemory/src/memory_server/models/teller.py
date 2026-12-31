@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-# 怎麼知道的；前三種由靈魂填，unsure 只由系統填（填了「主人說的」卻對不上他的話）
+# 怎麼知道的；前三種由靈魂填，unsure 只由系統填（填了「他說的」卻對不上他的話）
 ORIGIN_LABELS = {
-    "he_said": "主人說的",
+    None: "沒記是誰說的",
+    "he_said": "他說的",
     "my_thought": "你想的",
     "looked_up": "你查到的",
     "unsure": "分不清是誰說的",

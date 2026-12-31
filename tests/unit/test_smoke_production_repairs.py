@@ -9,8 +9,6 @@ import pytest
 from memory_server import config_utils as memory_config_utils
 from memory_server import factual as factual_module
 from memory_server.factual import FactualStore
-from memory_server.tools import forget_memory
-from memory_server.tools.diag import manage_duplicate_memories
 from memory_server.vector import VectorStore
 from src.models.identity import AgentIdentity
 from src.tools.builtin import memory as memory_gateway
@@ -21,19 +19,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 class _ExistingDockerMarker:
     def exists(self) -> bool:
         return True
-
-
-class _SyncResolveManager:
-    def __init__(self) -> None:
-        self.calls: list[tuple[AgentIdentity, str]] = []
-
-    def resolve_duplicate(
-        self,
-        identity: AgentIdentity,
-        fact_id_to_archive: str,
-    ) -> str:
-        self.calls.append((identity, fact_id_to_archive))
-        return f"Archived {fact_id_to_archive}"
 
 
 def _docker_path(value: str) -> Path | _ExistingDockerMarker:
@@ -150,37 +135,6 @@ async def test_memory_gateway_does_not_forward_execution_metadata(
     }
 
 
-@pytest.mark.asyncio
-async def test_forget_memory_uses_synchronous_manager_contract() -> None:
-    identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Debugger")
-    manager = _SyncResolveManager()
-
-    result = await forget_memory(
-        identity=identity,
-        manager=manager,
-        fact_id_to_archive="fact-1",
-    )
-
-    assert result == "Archived fact-1"
-    assert manager.calls == [(identity, "fact-1")]
-
-
-@pytest.mark.asyncio
-async def test_duplicate_diagnostics_uses_synchronous_manager_contract() -> None:
-    identity = AgentIdentity.for_role(agent_id="DebugAgent", role="Debugger")
-    manager = _SyncResolveManager()
-
-    result = await manage_duplicate_memories(
-        identity=identity,
-        manager=manager,
-        action="resolve",
-        target_id="fact-2",
-    )
-
-    assert result == "Archived fact-2"
-    assert manager.calls == [(identity, "fact-2")]
-
-
 def test_factual_store_closes_every_sqlite_connection(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -201,7 +155,7 @@ def test_factual_store_closes_every_sqlite_connection(
     try:
         store._init_db()
         store.save_fact(identity, "lifecycle probe")
-        store.query_facts(identity, query="lifecycle")
+        store.query_facts(identity)
 
         assert connections
         assert all(_connection_is_closed(connection) for connection in connections)

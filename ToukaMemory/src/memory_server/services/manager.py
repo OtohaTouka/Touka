@@ -12,37 +12,26 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from memory_server import get_app_data_dir
-from memory_server.config_utils import (
-    get_current_epoch,
-    get_embedding_model_name,
-    get_resource_proxy,
-)
-from memory_server.factual import ArchiveResult, FactualStore
+from memory_server.config_utils import get_embedding_model_name, get_resource_proxy
+from memory_server.factual import FactsSchemaStatus, FactualStore
 from memory_server.models.source_ref import describe_sources
-from memory_server.models.teller import ORIGIN_LABELS, Teller
+from memory_server.models.teller import Teller
 from memory_server.services.event_recorder import record_memory_event
 from memory_server.services.index_check import check_after_model_load
-from memory_server.services.index_state import (
-    archive_in_index,
-    index_new_fact,
-    live_semantic_hits,
-)
+from memory_server.services.index_state import index_new_fact
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.lifecycle import (
     DUPLICATE_CANDIDATES_PER_FACT,
     MAX_DUPLICATE_SCAN_FACTS,
-    SAFETY_FLAG_NOTE,
     SCAN_RANGE_NOTE,
-    SEMANTIC_DOWN_NOTE,
     check_new_memory,
     confirmed,
-    describe_history,
     duplicate_similarity_threshold,
-    flagged_last,
     said_again,
 )
+from memory_server.services.notes import best_first, put_away_hint, read_notes, show
 from memory_server.utils.historical_data import wrap_historical_data
-from memory_server.utils.legacy_time import format_taipei, taipei_day_start
+from memory_server.utils.legacy_time import taipei_day_start
 from memory_server.utils.memory_worker import run_memory_job
 from memory_server.utils.zone_paths import is_zone_segment
 from memory_server.vector import SemanticSearchUnavailableError, VectorStore
@@ -52,11 +41,14 @@ if TYPE_CHECKING:
 
     from memory_server.models.source_ref import SourceRef
     from memory_server.protocols import IResourceProxy, ISourceResolver
+    from memory_server.services.notes import Note
     from memory_server.utils.zone_paths import ZonePath
 
 logger = logging.getLogger(__name__)
 
-_AS_LABEL = str.maketrans("[]\r\n", "［］  ")  # 靈魂填的標籤不能長得像系統寫的 [主人說的]
+_NOTHING_FOUND = "沒有對到。換個說法，或用 conversations 找他的原話；找不到不代表沒說過。"
+_NOT_ONLY_HIS = "別位主人說的、分不出是誰說的，不列在這裡；被問到就說不方便代講。"
+_NOT_UPGRADED = "記憶庫還沒升級，看不到改過的經過。"
 # 向量庫單例的建立與重置（換嵌入模型）互斥：不會建出兩個、也不會在重置後留下舊模型的那個
 _VECTOR_STORE_LOCK = threading.Lock()
 
@@ -187,7 +179,7 @@ class MemoryManager:
 
         H3 fix: content is sanitized before persistence to prevent prompt-injection
         attacks that could poison the knowledge base for future retrievals.
-        寫入檢查（消毒、安全標記、找一字不差的與很像的）和 supersede 共用
+        寫入檢查（消毒、安全標記、找一字不差的與很像的）和 update 共用
         ``lifecycle.check_new_memory``。
         ``source_context``、``teller`` 是可信參數：只由 Proxy 記憶閘道組成，模型帶了會被拒絕。
         查重到寫入整段是記憶工作者上的一個工作，中間不會插進別的記憶操作（ADR-0288）。
@@ -195,8 +187,8 @@ class MemoryManager:
         who = teller or Teller()
 
         def save() -> str:
-            checked = check_new_memory(self, identity, content, teller=who)
             factual = self.get_factual_store()
+            checked = check_new_memory(self, identity, content, read_notes(factual, identity, who))
             if checked.same is not None:
                 new = confirmed(checked.same, source_context, origin, who)
                 return said_again(factual, identity, checked.same, new, content)
@@ -228,14 +220,11 @@ class MemoryManager:
         return await run_memory_job(save)
 
     def normalize_time_range(
-        self, date_start: str | None = None, date_end: str | None = None, is_recent: bool = False
+        self, date_start: str | None = None, date_end: str | None = None
     ) -> tuple[int | None, int | None]:
-        """內部方法：日期字串當成台北的一整天，換成 Unix 秒範圍（事實庫與向量庫用秒）."""
+        """內部方法：日期字串當成台北的一整天，換成 Unix 秒範圍（事實庫用秒）."""
         start_ts = None
         end_ts = None
-
-        if is_recent:
-            start_ts = int(get_current_epoch()) - (7 * 24 * 3600)
 
         for date_str, is_start in [(date_start, True), (date_end, False)]:
             if not date_str:
@@ -243,8 +232,7 @@ class MemoryManager:
             try:
                 ts = taipei_day_start(date_str)
                 if is_start:
-                    if start_ts is None or ts > start_ts:
-                        start_ts = ts
+                    start_ts = ts
                 else:
                     end_ts = ts + (24 * 3600 - 1)
             except ValueError:
@@ -257,115 +245,45 @@ class MemoryManager:
         identity: AgentIdentity,
         query: str = "",
         limit: int = 5,
-        tags: list[str] | None = None,
         importance: str | None = None,
-        importance_min: str | None = None,
-        emotions: list[str] | None = None,
         date_start: str | None = None,
         date_end: str | None = None,
-        is_recent: bool = False,
         include_sources: bool = False,
-        include_history: bool = False,
         source_resolver: ISourceResolver | None = None,
         teller: Teller | None = None,
     ) -> str:
-        """綜合執行向量與事實庫檢索；include_sources 時每筆附一行來源（只講狀態，唯讀）.
+        """照字找他看得到的筆記，同一件事的新舊一起回來；include_sources 時每段附一行來源.
 
-        include_history 時每筆附上被新記憶取代前的版本（只從這次的有效結果往回）。有安全標記
-        的記憶附一行提示、排在沒標記的後面。向量庫取不到時只回事實庫的結果並註明。
         ``source_resolver``、``teller`` 是可信參數：只由 Proxy 記憶閘道傳入，模型帶了會被拒絕。
-        事實庫、向量庫與舊版本在記憶工作者上讀；來源行要 await，留在主迴圈（ADR-0288）。
+        事實庫在記憶工作者上讀；來源行要 await，留在主迴圈（ADR-0288）。
         """
-        _ = teller  # 先收得下；照他篩在下一個 commit
-        start_ts, end_ts = self.normalize_time_range(date_start, date_end, is_recent)
+        who = teller or Teller()
+        least = int(importance or 0)
+        days = self.normalize_time_range(date_start, date_end)
 
-        def find() -> tuple[list[dict[str, Any]], dict[str, str], bool]:
+        def find() -> tuple[list[tuple[Note, list[str]]], bool]:
             factual = self.get_factual_store()
-            q_lower = query.lower().strip()
-            auto_recent = not q_lower or any(k in q_lower for k in ["recent", "最新", "最近"])
+            notes = read_notes(factual, identity, who)
+            found = best_first([note for note in notes if note.fits(least, *days)], query)
+            return found, factual.current_schema_status() is FactsSchemaStatus.CURRENT
 
-            facts = factual.query_facts(
-                identity=identity,
-                query="" if auto_recent else query,
-                tags_any=tags,
-                importance=importance or importance_min,
-                emotions_any=emotions,
-                date_start=start_ts,
-                date_end=end_ts,
-            )
-
-            vectors = []
-            semantic_down = False
-            if query and not auto_recent:
-                try:
-                    hits = self.get_vector_store().query_vectors(
-                        identity=identity,
-                        query=query,
-                        limit=limit,
-                        tags_any=tags,
-                        importance=importance or importance_min,
-                        emotions_any=emotions,
-                        date_start=start_ts,
-                        date_end=end_ts,
-                    )
-                except Exception:  # 向量庫取不到：只回事實庫（同樣只有有效的）並註明
-                    logger.exception("Vector store unavailable; answering from the fact store only")
-                    hits, semantic_down = [], True
-                vectors = live_semantic_hits(factual, identity, hits)  # 封存或不存在的不回傳
-
-            seen_ids = set()
-            candidates = []
-
-            # 排序：將標記為 recent 或 5 的提前；有安全標記的排到最後才補位
-            prio_keys = ["recent", "5"]
-            sorted_facts = sorted(
-                facts, key=lambda x: x.get("importance") in prio_keys, reverse=True
-            )
-            for f in sorted_facts:
-                if f["id"] not in seen_ids:
-                    seen_ids.add(f["id"])
-                    candidates.append(f)
-
-            for v in vectors:
-                f_id = v.get("fact_id")
-                if f_id and f_id not in seen_ids:
-                    seen_ids.add(f_id)
-                    candidates.append(v)
-            found = flagged_last(candidates)[:limit]
-            asked = found if include_history else []
-            history = {res["id"]: describe_history(factual, identity, res) for res in asked}
-            return found, history, semantic_down
-
-        merged, histories, semantic_down = await run_memory_job(find)
-        down_note = f"\n{SEMANTIC_DOWN_NOTE}" if semantic_down else ""
-
-        if not merged:
-            return "No relevant memories found." + down_note
-
-        output = ["=== 🧠 檢索到的記憶 ==="]
-        for i, res in enumerate(merged, 1):
-            d_str = format_taipei(res["created_at"], with_time=False)  # 與 continuity 同時區
-            if again := (res.get("sources") or [])[1:]:  # 一字不差又說過
-                last = format_taipei(again[-1]["captured_at"], with_time=False)
-                d_str += f"，最近 {last}" * (last > d_str)
-            imp = res.get("importance") or "3"
-            tags = ", ".join(res.get("tags") or []).translate(_AS_LABEL)
-            moods = ",".join(res.get("emotions") or []).translate(_AS_LABEL)
-            told = ORIGIN_LABELS.get(res.get("origin") or "", "")
-            sc = f" (信心度: {res['_score']:.2f})" if "_score" in res else ""
-            meta = f"({d_str}) [重要度:{imp}]" + f" [標籤: {tags}]" * bool(tags)
-            meta += f" [情感:{moods}]" * bool(moods) + f" [{told}]" * bool(told)
-            line = f"{i}. {meta} [ID: {res['id']}]\n   「{res['content']}」{sc}"
-            if res.get("safety_flags"):
-                line += f"\n   {SAFETY_FLAG_NOTE}"
-            if include_sources:
-                line += "\n   " + await describe_sources(res, identity, source_resolver)
-            if include_history:
-                line += histories[res["id"]]
-            output.append(line)
-
-        # 來源行與舊版本都在界線裡（整段是歷史資料）；語意半失效的註明在界線外
-        return wrap_historical_data("memory_query", "\n".join(output)) + down_note
+        found, upgraded = await run_memory_job(find)
+        here = [note for note, _ in found if note.current]
+        blocks = []
+        for number, note in enumerate(here[:limit], 1):
+            ways = {
+                part["id"]: await describe_sources(part, identity, source_resolver)
+                for part in (note.told if include_sources else ())
+            }
+            blocks.append(f"{number}. {show(note, ways)}")
+        said = _NOTHING_FOUND
+        if here:
+            blocks.insert(0, f"一共 {len(here)} 件（日期是台北時間）：")
+            if len(here) > limit:
+                blocks.append(f"還有 {len(here) - limit} 件沒列：詞更準一點，或把 limit 加大。")
+            said = wrap_historical_data("memory_query", "\n".join(blocks))
+        notices = (_NOT_ONLY_HIS * who.shared, _NOT_UPGRADED * (not upgraded))
+        return "\n".join(filter(None, (said, put_away_hint(found), *notices)))
 
     def find_duplicates(self, identity: AgentIdentity) -> list[dict[str, Any]]:
         """掃描最近的事實，列出向量相似度達門檻的重複候選（每對只列一次）.
@@ -419,30 +337,3 @@ class MemoryManager:
         """記憶太多、沒有全部找起時說一聲；全部都找過就是空字串."""
         states = self.get_factual_store().count_embedding_states(identity)  # 只算還有效的
         return SCAN_RANGE_NOTE if sum(states.values()) > MAX_DUPLICATE_SCAN_FACTS else ""
-
-    def resolve_duplicate(self, identity: AgentIdentity, fact_id_to_archive: str) -> str:
-        """解決重複記憶：封存其中一項（已被取代的舊版本會一併從歷史拿掉）.
-
-        資料庫寫入失敗丟 ``FactWriteError``（閘道回結構化錯誤），不說成查無。本來就封存、
-        也不在歷史裡的回資訊性的成功：沒有改動，不記事件、不動索引。
-        """
-        factual = self.get_factual_store()
-        result = factual.archive_fact(identity, fact_id_to_archive)
-        if result is ArchiveResult.NOT_FOUND:
-            return f"❌ Fact ID '{fact_id_to_archive}' not found."
-        if result is ArchiveResult.ALREADY_ARCHIVED:
-            return f"Memory {fact_id_to_archive} was already archived; nothing changed."
-        record_memory_event(identity, "memory_archived", fact_id_to_archive)  # 封存已提交
-
-        try:
-            vector = self.get_vector_store()
-        except Exception:  # 事實庫已封存為準；語意結果一律回查事實庫，舊向量不會再出現
-            logger.exception("Vector store unavailable; %s waits for reindex", fact_id_to_archive)
-            vector = None
-        archive_in_index(factual, vector, identity, fact_id_to_archive)  # 沒封存到就等 reindex
-        if result is ArchiveResult.DETACHED:
-            return (
-                f"✅ Memory {fact_id_to_archive} was an archived older version; it has been"
-                " removed from the version history."
-            )
-        return f"✅ Memory {fact_id_to_archive} has been archived."

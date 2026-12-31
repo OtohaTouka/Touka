@@ -50,7 +50,7 @@ def reembed_agent(
     collection、依目前模型維度建新 collection、批次 upsert，保留原 payload
     （fact_id/content/tags/importance/emotions/created_at/archived）。
     """
-    facts = factual.query_facts(identity, query="", include_archived=True)
+    facts = factual.query_facts(identity, include_archived=True)
     name = vector_store.get_collection_name(identity)
     dim = vector_store.model.get_sentence_embedding_dimension()
 

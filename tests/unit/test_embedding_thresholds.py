@@ -25,8 +25,10 @@ from unittest.mock import MagicMock, create_autospec
 import pytest
 from memory_server import vector as vector_module
 from memory_server.factual import FactualStore
+from memory_server.models.teller import Teller
 from memory_server.services import lifecycle
 from memory_server.services.manager import MemoryManager
+from memory_server.services.notes import read_notes
 from memory_server.vector import VectorStore, _format_for_embedding
 from src.models.identity import AgentIdentity
 
@@ -248,7 +250,8 @@ def test_saving_uses_the_threshold_of_the_configured_model(
     old = store.save_fact(identity, "the user drinks green tea")["id"]
     vector.query_vectors.return_value = [{"fact_id": old, "_score": score}]
 
-    checked = lifecycle.check_new_memory(MemoryManager(), identity, "coffee without sugar")
+    notes = read_notes(store, identity, Teller())
+    checked = lifecycle.check_new_memory(MemoryManager(), identity, "coffee without sugar", notes)
 
     assert [fact["id"] for fact in checked.similar] == [old] * listed
 
@@ -274,7 +277,7 @@ def test_duplicate_scan_uses_the_threshold_of_the_configured_model(
 
     vector.query_vectors.side_effect = similar
 
-    duplicates = MemoryManager().find_duplicates(identity)
+    duplicates = MemoryManager().find_duplicates(identity, Teller())
 
     assert len(duplicates) == (1 if listed else 0)
 

@@ -482,20 +482,19 @@ async def test_source_locator_roundtrip(
 
     plain = await _query(soul)
     found = await _query(soul, include_sources=True)
-    vector.query_vectors.return_value = [{"fact_id": fact_id, "_score": 0.91}]
-    semantic = await _query(soul, query="family", include_sources=True)
+    asked = await _query(soul, query="sister", include_sources=True)
     await session_service.upsert_session(
         session_id, "T", _tree(node_id, "my sister moved to Taipei"), identity=soul
     )
     edited = await _query(soul, include_sources=True)
 
     assert "來源" not in plain
-    for reply in (found, semantic, edited):
+    for reply in (found, asked, edited):
         assert "user's sister: Tainan" in reply
         assert session_id in reply and node_id in reply
         assert "my sister" not in reply  # status only, never the original text
     assert STILL_THERE in found and "對話" in found
-    assert STILL_THERE in semantic and "信心度" in semantic  # came back through the index
+    assert STILL_THERE in asked and f"[ID: {fact_id}]" in asked
     assert CHANGED in edited and STILL_THERE not in edited
 
 
@@ -719,25 +718,17 @@ def test_reads_follow_the_schema_version(
     store: fm.FactualStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     soul = _soul()
-    fact_id = store.save_fact(soul, "current schema fact")["id"]
+    store.save_fact(soul, "current schema fact")
     _make_v0_vault(tmp_path / "old_vault", soul.agent_id, ["old schema fact"])
     full_disk = SimpleNamespace(total=10**12, used=10**12, free=0)
     monkeypatch.setattr(fm.shutil, "disk_usage", lambda _path: full_disk)
     stuck = fm.FactualStore(base_dir=tmp_path / "old_vault")
 
-    current = [
-        *store.query_facts(soul),
-        *store.query_all_facts(),
-        *store.get_active_facts(soul, [fact_id]).values(),
-    ]
-    old = [
-        *stuck.query_facts(soul),
-        *stuck.query_all_facts(),
-        *stuck.get_active_facts(soul, ["fact_old0"]).values(),
-    ]
+    current = [*store.query_facts(soul), *store.query_all_facts()]
+    old = [*stuck.query_facts(soul), *stuck.query_all_facts()]
 
-    assert len(current) == 3 and all(fact["sources"] is None for fact in current)
-    assert len(old) == 3 and all("sources" not in fact for fact in old)
+    assert len(current) == 2 and all(fact["sources"] is None for fact in current)
+    assert len(old) == 2 and all("sources" not in fact for fact in old)
 
 
 def test_store_newer_than_the_program_neither_reads_nor_writes_sources(tmp_path: Path) -> None:

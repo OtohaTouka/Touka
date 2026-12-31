@@ -177,7 +177,7 @@ async def test_memory_content_cannot_close_boundary(
 
 
 async def test_empty_query_not_wrapped(manager: MemoryManager) -> None:
-    assert await manager.query_memory(_identity()) == "No relevant memories found."
+    assert (await manager.query_memory(_identity())).startswith("沒有對到")
 
 
 # --- random recall -----------------------------------------------------------

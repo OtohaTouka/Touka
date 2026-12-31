@@ -18,6 +18,7 @@ from src.utils import recall_select
 from src.utils.session_scope import channel_session_id
 
 from tests.support.conversation_search import conversation_db as conversation_db
+from tests.support.notes import change_note, put_away
 from tests.support.recall import (
     ALLERGY,
     DAY,
@@ -123,11 +124,11 @@ async def test_flagged_archived_and_other_souls_are_left_out(conversation_db):
     store = conversation_db.manager.get_factual_store()
     remember(conversation_db, NOTED, source("his"), flags=["injection"])
     gone = remember(conversation_db, NOTED + "！", source("his"))
-    store.archive_fact(A, gone)
+    put_away(store, A, gone)
     remember(conversation_db, NOTED, source("his"), who=B)
     assert await say(DINNER) == ""
     old = remember(conversation_db, "他不能吃蝦子", source("his"))
-    store.supersede_fact(A, old, "他現在可以吃一點蝦子，不能吃螃蟹", source=source("his"))
+    change_note(store, A, old, "他現在可以吃一點蝦子，不能吃螃蟹", source=source("his"))
     block = await say(DINNER)
     assert "現在可以吃一點蝦子" in block
     assert "他不能吃蝦子" not in block
@@ -236,7 +237,7 @@ async def test_a_rewritten_note_keeps_every_earlier_source(conversation_db, scop
                      *([source(whose)] if whose else []))
     store = conversation_db.manager.get_factual_store()
     for text in ("阿芸去看婦產科，不能吃蝦子和螃蟹", "阿芸懷孕了，不能吃蝦子、螃蟹和生魚片"):
-        first = store.supersede_fact(A, first, text, source=source("his"))["id"]
+        first = change_note(store, A, first, text, source=source("his"))
     assert ("懷孕" in await say(DINNER)) == (whose is None)  # 只有他一位擁有者：不知道是誰的照放
     scope_db.users[1].owned_agents = [A.agent_id]
     assert await say(DINNER) == ""
@@ -249,7 +250,7 @@ async def test_a_note_rewritten_too_many_times_is_not_his(conversation_db, scope
     await _his_talk(conversation_db)
     first = remember(conversation_db, "他不能吃蝦子", source("his"))
     store = conversation_db.manager.get_factual_store()
-    store.supersede_fact(A, first, NOTED, source=source("his"))
+    change_note(store, A, first, NOTED, source=source("his"))
     assert NOTED in await say(DINNER)
     monkeypatch.setattr(recall_notes, "VERSIONS", 1)
     assert await say(DINNER) == ""

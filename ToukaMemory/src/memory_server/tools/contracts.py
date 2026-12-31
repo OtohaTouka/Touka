@@ -66,28 +66,18 @@ class MemoryQueryInput(PublicToolInput):
     """Public input model for MemoryQuery."""
 
     action: Literal["query"]
-    query: str = Field("", description="檢索字詞；最近／recent 字樣只切檢索策略，不自動限制七日")
-    limit: int = Field(5, ge=1, description="回傳筆數上限")
-    tags: list[str] | None = Field(None, description="一般標籤篩選")
-    importance: Literal["1", "2", "3", "4", "5"] | None = Field(
-        None, description="最低重要度 (1-5)"
-    )
-    emotions: list[str] | None = Field(None, description="自由感情標籤篩選，與 tags 分開")
-    date_start: str | None = Field(
-        None, description="YYYY-MM-DD 起日；與 is_recent 同給時採較晚起點"
-    )
-    date_end: str | None = Field(None, description="YYYY-MM-DD 迄日，包含該日最後一秒")
-    is_recent: bool = Field(False, description="限制最近 7 日；可與 date_start/date_end 交集使用")
-    include_sources: bool = Field(
-        False, description="每筆附一行來源（哪段對話或哪次心跳、原文還在不在）；只讀，不回原文"
-    )
-    include_history: bool = Field(
-        False,
+    query: str = Field(
+        "",
         description=(
-            "每筆附上被新記憶取代前的舊版本（只限被 supersede 取代的；"
-            "用 forget 封存的不會出現）；只讀"
+            "先想那件事會怎麼寫，用空白隔開幾個詞：人名、東西、別的說法；也可以填 ID。"
+            "空的＝最近記的"
         ),
     )
+    limit: int = Field(5, ge=1, description="最多給幾件")
+    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description="最低重要度")
+    date_start: str | None = Field(None, description="YYYY-MM-DD 起日（台北整天，含當日）")
+    date_end: str | None = Field(None, description="YYYY-MM-DD 迄日（台北整天，含當日）")
+    include_sources: bool = Field(False, description="每段附來源：哪段對話、原文還在不在")
 
     @field_validator("date_start", "date_end")
     @classmethod
@@ -121,11 +111,10 @@ class MemoryUpdateInput(PublicToolInput):
     def require_kind_fields(self) -> MemoryUpdateInput:
         """The new words come with changed and added; bring_back takes only the ID."""
         new_part = (self.content, self.tags, self.importance, self.emotions, self.origin)
-        if self.kind == "bring_back":
-            if any(value is not None for value in new_part):
-                raise PydanticCustomError("bring_back_fields", "bring_back takes only fact_id")
-        elif self.content is None:
+        if self.kind != "bring_back" and self.content is None:
             raise PydanticCustomError("update_content", "changed and added require content")
+        if self.kind == "bring_back" and any(value is not None for value in new_part):
+            raise PydanticCustomError("bring_back_fields", "bring_back takes only fact_id")
         return self
 
 
@@ -135,8 +124,9 @@ class MemoryForgetInput(PublicToolInput):
     action: Literal["forget"]
     fact_id_to_archive: str = Field(
         min_length=1,
-        description="forget 必填：query/save 結果中的 factual ID，不是顯示序號或 vector point ID",
+        description="收起來不再提，放得回來。現在那一段的 ID 收整條，改掉的舊段只收那一段",
     )
+    he_asked: bool = Field(False, description="是他叫你忘的")
 
 
 class MemoryDuplicatesInput(PublicToolInput):
