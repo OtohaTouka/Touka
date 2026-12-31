@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 KEEP_MS: Final = 180 * 24 * 60 * 60 * 1000
 MAX_CHANGES: Final = 5_000  # 每個人各自算：一直斷線又連上時不會愈來愈大，也擠不掉別人的
+MOST_READ: Final = 1_000  # 說給靈魂時一次最多往回看這麼多筆
 
 _CREATE_SEEN = (
     "CREATE TABLE IF NOT EXISTS environment_seen (kind TEXT NOT NULL, "
@@ -80,6 +82,11 @@ _FORGET_PERSON_SEEN = "DELETE FROM environment_seen WHERE scope = ?"
 _OF_PERSON = (
     "SELECT kind, name, soul, session, before, value, by, since_ms, after_ms "
     "FROM environment_changes WHERE person = ? ORDER BY seq"
+)
+_RECENT = (
+    "SELECT seq, kind, subject, name, person, soul, session, told, before, value, by, since_ms, "
+    "after_ms, (SELECT seq FROM sqlite_sequence WHERE name = 'environment_changes') AS latest "
+    "FROM environment_changes WHERE person = ? ORDER BY seq DESC LIMIT ?"
 )
 
 _ITEMS: Final = TypeAdapter(dict[str, tuple[str, str]])
@@ -164,6 +171,18 @@ async def forget_person(db: aiosqlite.Connection, person: str) -> None:
     """帳號刪掉了：他的變動，和他的電腦上次的樣子."""
     await db.execute(_FORGET_PERSON, (person,))
     await db.execute(_FORGET_PERSON_SEEN, (person,))
+
+
+async def recent(db: aiosqlite.Connection, person: str) -> tuple[list[EnvironmentChange], int]:
+    """這個人的，由舊到新，和發出過的最大號碼（刪掉的也算）；看不懂的那一列跳過."""
+    found, latest = list[EnvironmentChange](), 0
+    for row in await db.execute_fetchall(_RECENT, (person, MOST_READ)):
+        fields = dict(row)
+        latest = fields.pop("latest")
+        with contextlib.suppress(ValueError):
+            fields["told"] = json.loads(fields["told"]) if fields["told"] else None
+            found.append(EnvironmentChange.model_validate(fields))
+    return found[::-1], latest
 
 
 async def of_person(db: aiosqlite.Connection, person: str) -> list[dict[str, Any]]:

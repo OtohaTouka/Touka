@@ -14,6 +14,7 @@ from src.adapters.openai_to_claude import convert_openai_to_anthropic
 from src.adapters.schemas import OpenAIChatRequest, OpenAIMessage
 from src.middleware.layers import dev_channel as layer_module
 from src.middleware.layers.dev_channel import DevChannelLayer
+from src.middleware.layers.environment_notice import EnvironmentChangesLayer
 from src.models.advertised_tools import AdvertisedTools
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
@@ -115,8 +116,9 @@ async def test_a_broken_store_never_breaks_the_turn(monkeypatch: pytest.MonkeyPa
     assert _last_text(request) == "hi"
 
 
-def test_it_is_the_last_pipeline_layer() -> None:
-    assert isinstance(pipeline.layers[-1], DevChannelLayer)
+def test_only_the_changed_settings_come_after_it() -> None:
+    """最後一層是「設定改過了」（ADR-0397）：固定說明寫的是「最尾端」."""
+    assert [type(one) for one in pipeline.layers[-2:]] == [DevChannelLayer, EnvironmentChangesLayer]
 
 
 def test_it_is_a_request_tail_block() -> None:

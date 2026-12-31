@@ -10,8 +10,10 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import ConfigDict
 from src.models.environment import ChangedBy, ChangeKind
 from src.models.identity import AgentIdentity
+from src.models.local_bridge import LocalLeaseReport
 from src.services import environment_record as record_module
 from src.services.local_folder_souls import folder_key
 from src.utils import environment_changes_db, project_folders_db
@@ -440,6 +442,20 @@ async def test_a_lease_paused_and_running_again(pc: Computer) -> None:
         ("lease", "on", "paused", "unknown"),
         ("lease", "paused", "on", "unknown"),
     ]
+
+
+async def test_a_newer_helper_that_says_more_about_the_lease(pc: Computer) -> None:
+    """輪詢帶的租約多了欄位：記在手上的那一份只拿編號與秒數，輪詢照常."""
+
+    class More(LocalLeaseReport):
+        model_config = ConfigDict(extra="allow")
+
+    await pc.lease("none")
+    told = More(id=LEASE, remaining_seconds=60, started_by="somebody")
+    await pc.bridge.poll(pc.store.generation(), NEW, hold=0, lease=told)
+    await pc.look()
+    assert pc.bridge.lease_for_run() == LEASE
+    assert await said() == [("lease", "none", "on", "helper")]
 
 
 async def test_a_lease_that_ran_out_asleep_has_its_own_time(pc: Computer) -> None:

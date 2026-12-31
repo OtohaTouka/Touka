@@ -1,7 +1,8 @@
 """一則訊息的文字以外還跟著什麼：附件、插話、用過的工具（ADR-0277 修訂）；純函式.
 
 來源有兩個：存在那一則自己身上的（對話或舊對話庫的附註），和完整紀錄（ADR-0382）。工具的步驟以完整
-紀錄為準，那裡沒有的才用那一則自己存的：可能是縮短過的，也還沒遮金鑰，拿出來之前先遮。
+紀錄為準，那裡沒有的才用那一則自己存的：可能是縮短過的，也還沒遮金鑰，拿出來之前先遮。告訴過它哪些
+設定改過（ADR-0397）只存了參數，字在這裡組。
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.models.conversation_search import Beside, Section
 
+from src.utils.environment_note import kept_lines
 from src.utils.interjection_notes import with_interjection_notes
 from src.utils.interrupted_turn import NOT_RUN_FIELD, RESULT_UNKNOWN_FIELD, STEPS_DROPPED_FIELD
 from src.utils.secrets import redact_secrets_from_content
@@ -39,6 +41,7 @@ IMAGE_NOT_HERE: Final = (
     "看不到的話請他再傳一次，或加 around=1 看當時的回覆怎麼描述它。）"
 )
 VERIFYING: Final = "互審時跑的驗證指令"  # 不是它自己叫的
+TOLD: Final = "系統當時告知"  # 哪些設定改過，不帶資料夾的名稱
 _KINDS: Final = {"step": TOOL, "report": "子代理交回的全文", "thinking": "想法", "file": "附上的檔"}
 _ENDED: Final = {"error": "失敗", "unfinished": "沒做完，已經印出來的"}
 _ANSWERED: Final = {
@@ -190,10 +193,11 @@ def sections(
     thought = [recorded(one, own) for one in records if one["kind"] == "thinking"]
     if not thought and isinstance(text := node.get("thinking"), str) and text:
         thought = [Section(_KINDS["thinking"], "", mask_text(text))]
-    missing = _missing(node, records, own)
+    missing, told = _missing(node, records, own), "\n".join(kept_lines(node))
     return [
         *(masked(one) for one, _ in _attached(node, content)),
         *(recorded(one, own) for one in files),
+        *([Section(TOLD, "", told)] if told else []),
         *([Section("少了的步驟", "", missing)] if missing else []),
         *(recorded(one, own) for one in records if one["kind"] in {"step", "report"}),
         *(_kept(mask_step(step)) for step in left),
@@ -214,7 +218,12 @@ def _found(
             if still_there(said, needle):
                 yield Beside(row, masked(one), row.timestamp_ms)
                 break
-    for step in _listed(node, "steps") if True in tools else ():
+    if True not in tools:
+        return
+    if needle in ascii_lower(told := "\n".join(kept_lines(node))):
+        yield Beside(row, Section(TOLD, "", told), row.timestamp_ms, tool=True)
+        return
+    for step in _listed(node, "steps"):
         if step.get("tool") == "memory_tools" or needle not in own_words(step):
             continue  # 查對話的工具自己的結果是以前的查詢結果，不是原文
         if needle in own_words(safe := mask_step(step)):

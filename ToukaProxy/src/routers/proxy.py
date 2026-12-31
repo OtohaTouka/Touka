@@ -234,6 +234,7 @@ async def _fill_stored_history(
         request.messages[0].content,
         tool_records=not is_group_model(request.model),
         session_id=request.session_id,
+        soul=canonical_agent_id(AgentIdentity(agent_id=request.model)),
     )
     if not isinstance(request, AnthropicRequest):
         request.messages = [OpenAIMessage(**one) for one in history]

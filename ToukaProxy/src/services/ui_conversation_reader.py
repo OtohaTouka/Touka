@@ -16,17 +16,23 @@ from memory_server.utils.legacy_time import to_epoch_ms
 
 from src.models.history import MessageNode, TreeHistory
 from src.utils.conversation_sections import ascii_lower, look_through
+from src.utils.environment_note import may_be_kept
+from src.utils.turn_notices import NOTICE_ENVIRONMENT_CHANGED
 
 UNCHOSEN: Final = "（沒走的版本）"  # 剪裁搬進舊對話庫時標題也加這個
 _PATTERN_CHARS: Final = 1000  # 挑對話只比前面這麼多字：太長的樣式 SQLite 會拒絕
 
 
-def like_patterns(query: str) -> tuple[str, str]:
-    """存檔裡一定有這串字的對話才要解開：中文原樣存的和寫成跳脫的各一個樣式."""
+def like_patterns(query: str) -> tuple[str, str, str]:
+    """存檔裡可能有這串字的對話才要解開：中文原樣存的、寫成跳脫的、只存了參數的各一個樣式.
+
+    最後一種不可能有時是「-」：存檔不會只有這個字，一比就知道，不用把整段再掃一遍。
+    """
     said = query[:_PATTERN_CHARS]
     raw, escaped = (json.dumps(said, ensure_ascii=one)[1:-1] for one in (False, True))
     kept = [one.translate({92: r"\\", 37: r"\%", 95: r"\_"}) for one in (raw, escaped)]
-    return f"%{kept[0]}%", f"%{kept[1]}%"
+    told = f'%"{NOTICE_ENVIRONMENT_CHANGED}"%' if may_be_kept(query) else "-"
+    return f"%{kept[0]}%", f"%{kept[1]}%", told
 
 
 def _row(row: dict[str, Any], node: MessageNode, session_id: str) -> ConversationRow:

@@ -533,15 +533,19 @@ def test_nothing_that_decides_reads_these_tables() -> None:
             if pattern.search(text):
                 found[what].add(name)
     assert found["tables"] == {
+        "middleware/layers/environment_notice.py",  # 說給靈魂聽，附在訊息尾端
         "services/environment_record.py",
         "services/gdpr_export_service.py",
+        "services/prompt_blocks.py",  # 只有標籤的字
         "utils/async_db.py",
         "utils/continuity_events_db.py",
         "utils/environment_changes_db.py",
     }
     assert found["service"] == {
         "main.py",
+        "middleware/layers/environment_notice.py",
         "routers/admin.py",
+        "routers/auth.py",
         "routers/local_bridge.py",
         "routers/system.py",
         "services/agent_leftovers.py",

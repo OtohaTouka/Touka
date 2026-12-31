@@ -672,12 +672,29 @@ def test_a_folder_tools_read_by_themselves_is_never_opened_for_programs(
 ) -> None:
     """編輯器、AI 工具打開上一層就會讀、會跑裡面的設定：不建，已經有的也不開放成可以跑程式。"""
     fs.add_dir("D:\\AI")
-    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{name}")) == "protected"
-    assert _refusal(lambda: book.create_exec_folder("D:\\AI", name)) == "protected"
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{name}")) == "tool_folder"
+    assert _refusal(lambda: book.create_exec_folder("D:\\AI", name)) == "tool_folder"
     assert fs.children("D:\\AI") == []
     for path in (f"D:\\AI\\{name}", f"D:\\AI\\{name}\\inside"):
         fs.add_dir(path)
-        assert _refusal(lambda path=path: book.check_can_add_executable(path)) == "protected"
+        assert _refusal(lambda path=path: book.check_can_add_executable(path)) == "tool_folder"
+
+
+def test_what_was_already_open_keeps_working(fs, book, monkeypatch) -> None:
+    """以前開放的照常用；停用之後才不能再重新開放。一般（不能跑程式）的開放不看這一條。"""
+    inside = "D:\\AI\\.cursor\\tool"
+    fs.add_dir("D:\\AI\\.cursor")
+    with monkeypatch.context() as before:
+        before.setattr(GrantBook, "_check_worth_opening", lambda *_a, **_k: None)
+        opened = _open_exec(fs, book, inside)
+    assert book.snapshot()[1] == [(opened, True)]
+    assert _refusal(lambda: book.check_can_add_executable(inside)) == "tool_folder"
+    fs.add_dir("E:\\.cursor")
+    book.add("E:\\.cursor", writable=True)
+    assert [(g.path, usable) for g, usable in book.snapshot()[1]] == [
+        (inside, True),
+        ("E:\\.cursor", True),
+    ]
 
 
 def test_a_path_too_long_for_anything_inside_is_said_first(fs, book) -> None:
@@ -692,6 +709,8 @@ def test_a_path_too_long_for_anything_inside_is_said_first(fs, book) -> None:
     # 本來就有的只擋連它自己都用不了的
     fs.add_dir(f"D:\\AI\\{longer}")
     assert book.check_can_add_executable(f"D:\\AI\\{longer}") == f"D:\\AI\\{longer}"
+    # 請小幫手建、其實已經有了：照一般的新增走，不說太長
+    assert _refusal(lambda: book.check_new_exec_folder(f"D:\\AI\\{longer}")) == "exists"
     useless = "n" * (MAX_PATH_CHARS - len("D:\\AI\\"))
     fs.add_dir(f"D:\\AI\\{useless}")
     assert _refusal(lambda: book.check_can_add_executable(f"D:\\AI\\{useless}")) == "path_long"

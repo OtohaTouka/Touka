@@ -4,6 +4,7 @@ from typing import Any
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.middleware.base import ProxyLayer
+from src.middleware.layers.environment_notice import LINE_KEY, line_of
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.services.agent_detector import detect_target_agent
@@ -131,6 +132,7 @@ class SoulLayer(ProxyLayer):
         passport = agent_service.identify_agent(bound) if bound else None
         if not passport or passport["agent_id"] != soul.agent_id:
             return False
+        ctx[LINE_KEY] = line_of(session, soul.agent_id)  # 整份對話剛讀進來，不放進 ctx
         caller = ctx.get("identity")
         return caller is None or can_drive_soul(caller, soul)
 

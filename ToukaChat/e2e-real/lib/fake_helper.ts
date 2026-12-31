@@ -165,6 +165,8 @@ export class FakeHelper {
   private readonly instance = newNonce();
   private revision = 0;
   private gone = false;
+  /** 掛著的那一次輪詢帶著哪個租約。 */
+  private carried: string | null = null;
   private readonly failures: unknown[] = [];
   private readonly loop: Promise<void>;
 
@@ -201,6 +203,11 @@ export class FakeHelper {
     await this.told("folder-report", { exposed: false, folders, omitted: 0 });
   }
 
+  /** 等 Touka 從輪詢聽到現在的租約。真的小幫手是上一次輪詢回來才開租約，下一次馬上帶著。 */
+  async leaseTold(): Promise<void> {
+    await expect.poll(() => this.carried === this.lease, { timeout: 15_000 }).toBe(true);
+  }
+
   /** 設定頁請它縮小一個資料夾，做好了怎麼回。 */
   shrunk(what: object): object {
     return { status: "ok", data: { ...what, instance: this.instance, revision: this.revision + 1 } };
@@ -224,6 +231,7 @@ export class FakeHelper {
   private async serve(): Promise<void> {
     while (!this.gone) {
       const lease = this.lease && { id: this.lease, remaining_seconds: LEASE_SECONDS };
+      this.carried = this.lease;
       const response = await pollAsHelper(this.request, this.token, this.key, { version: this.version, lease: lease || null });
       expect(response.status()).toBe(200);
       const { job, end_lease: end } = await response.json();
