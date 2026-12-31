@@ -817,13 +817,14 @@ class ToolLayer(ProxyLayer):
             self._inject_system_block(request, f"\n{block}\n")
         if mounted is None or "connect_mcp_server" not in offered.native:
             return
-        text = _MCP_CONNECTABLE.format(names=_server_names([n for n in up if n not in mounted]))
+        can = [name for name in up if name not in mounted and name not in own]
+        text = _MCP_CONNECTABLE.format(names=_server_names(can))
         for label, names in (
             ("這段對話連過的", [name for name in up if name in mounted]),
             ("設定好但現在沒連上、連不了的", [name for name in offline if name not in mounted]),
         ):
             text += f"{label}：{_server_names(names)}。" if names else ""
-        block = wrap_block(MCP_REGISTRY, text if saved or not known else _MCP_NO_DOOR)
+        block = wrap_block(MCP_REGISTRY, text if saved or not can else _MCP_NO_DOOR)
         self._inject_system_block(request, f"\n{block}\n")
 
     def _inject_validation_protocol(self, request: Any) -> None:

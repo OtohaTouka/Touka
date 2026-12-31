@@ -228,9 +228,10 @@ async def test_what_can_be_connected_is_listed(
     listed, system = await _listed(ctx)
     said = _part(system, MCP_REGISTRY)
     assert "connect_mcp_server" in listed
-    assert "可以連的：mine、shop（另有 1 台名稱無法顯示）。" in said
+    assert "可以連的：shop（另有 1 台名稱無法顯示）。" in said
     assert "現在沒連上、連不了的：down。" in said
-    assert "叫不到它們的工具：mine。" in _part(system, MCP_UNAVAILABLE)  # 連得上，只是沒有工具
+    # 連得上，但不會有工具：不列在可以連的，免得請人白按一次
+    assert "叫不到它們的工具：mine。" in _part(system, MCP_UNAVAILABLE)
     assert "closed" not in said and "docs" not in said and "obey" not in system
     assert "連過的" not in said
     assert MCP_REGISTRY in ALL_BLOCK_TAGS and MCP_REGISTRY in VOLATILE_SYSTEM_TAGS
@@ -247,23 +248,29 @@ async def test_what_is_already_connected_is_not_offered_again(
 
 
 @pytest.mark.parametrize(
-    "how",
-    [{"incognito": True}, {"session_id": "talk"}, {}],
+    ("owner", "how"),
+    [
+        (SOUL.agent_id, {"incognito": True, "session_id": "talk"}),
+        ("AnotherSoul", {"session_id": "talk"}),
+        (SOUL.agent_id, {}),
+    ],
     ids=["incognito", "another soul's talk", "not saved"],
 )
 async def test_nobody_is_asked_to_connect_where_it_cannot_work(
-    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, how: dict[str, Any]
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, owner: str, how: dict[str, Any]
 ) -> None:
     """記不住連了誰的對話，連了一定失敗，還要人先按一次核准."""
     manager = _servers(tmp_path, monkeypatch, shop="none")
-    _talk(monkeypatch, owner="AnotherSoul")
+    _talk(monkeypatch, owner=owner)
     ctx = _ctx(protocol_manager=manager, mcp_dispatcher=True, **how)
     said = _part((await _listed(ctx))[1], MCP_REGISTRY)
     assert "連不上新的伺服器" in said and "關掉輸入列的「MCP」" in said
     assert "connect_mcp_server" not in said and "shop" not in said
-    # 一台都沒有時，叫人關掉「MCP」也沒有用
-    ctx = _ctx(protocol_manager=_servers(tmp_path, monkeypatch), mcp_dispatcher=True, **how)
-    assert "可以連的：沒有。" in _part((await _listed(ctx))[1], MCP_REGISTRY)
+    # 一台可以連的都沒有時，叫人關掉「MCP」也沒有用
+    for none in ({}, {"mine": "oauth_user", "down": "none"}):
+        manager = _servers(tmp_path, monkeypatch, **none)
+        ctx = _ctx(protocol_manager=manager, mcp_dispatcher=True, **how)
+        assert "可以連的：沒有。" in _part((await _listed(ctx))[1], MCP_REGISTRY)
 
 
 async def test_servers_she_may_not_use_or_nobody_ticked(
