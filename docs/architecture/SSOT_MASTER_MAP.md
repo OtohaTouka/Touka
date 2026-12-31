@@ -243,7 +243,7 @@
 | collection 名稱、點 ID、Qdrant 本機版面常數、不分大小寫的比較 | `ToukaMemory/src/memory_server/utils/collection_names.py`（`collection_name_for`、`fact_point_id`、`names_fold_equal`、`QDRANT_*`） | `VectorStore`、`memory_collection_guard`、快照清除、線上 collection 磁碟核對 |
 | collection 撞名判定（已知 ID 四個來源、改名只排除名稱來源） | `ToukaProxy/src/services/memory_collection_guard.py`（`known_memory_ids`、`colliding_ids`、`assert_id_free`、`point_ids_of`） | 一般重置、刪除前檢查、清除預檢、建立靈魂與自訂模型 |
 | agents_registry 的鍵（讀不到就拒絕） | `services/agent_service.py` `registered_ids`；`utils/config_utils.config_file_exists` | 撞名判定 |
-| 快照腳本的暫存名稱 | `ToukaProxy/scripts/manage_backup.py` `PARTIAL_SUFFIX`、`SNAPSHOT_WORKDIR_PREFIX`；Proxy 端同值 `memory_scrub/leftovers.P1_*`（S20 核對） | 中斷暫存清理 |
+| 快照腳本的暫存名稱 | `ToukaProxy/scripts/manage_backup.py` `PARTIAL_SUFFIX`、`SNAPSHOT_WORKDIR_PREFIX`、還原解壓用的 `RESTORE_WORKDIR_PREFIX`；Proxy 端同值 `memory_scrub/leftovers.P1_*`（S20 核對） | 中斷暫存清理 |
 | 新錯誤碼 | `errors.json.example` 1410～1417（`MEMORY_SCRUB_*`、`SYSTEM_RESTORE_IN_PROGRESS`、`AGENT_RESET_IN_PROGRESS`、`AGENT_ID_*`）→ `sync_errors.py` | 重置、還原、建立端點；ToukaChat |
 | 只有重置端點加長的反向代理逾時 | `nginx/nginx.conf.example` 重置端點的 location（30 分鐘） | 部署 |
 

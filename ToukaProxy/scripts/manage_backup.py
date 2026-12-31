@@ -111,6 +111,8 @@ QDRANT_SNAPSHOT_ATTEMPTS = 5  # 複製期間 meta.json 被改（新增／刪除 
 BACKUP_NAME_MAX_SUFFIX = 99  # 同一秒撞名時最多試幾個序號
 PARTIAL_SUFFIX = ".partial"  # 寫到一半的暫存檔（不符 *.zip，清單與排程都看不到）
 SNAPSHOT_WORKDIR_PREFIX = ".snapshot-"  # SQLite 複本的工作資料夾（中斷殘留由清除依形狀清掉）
+# 還原時解壓用的資料夾，在落點旁邊、用完就刪。不能借用落點底下的 data、config：那裡可能本來就有東西
+RESTORE_WORKDIR_PREFIX = ".restore-"
 # 發布改名遇到暫時占用時的重試；同 memory_scrub.swap 的 RENAME_ATTEMPTS／RENAME_RETRY_DELAY_S
 # （腳本不載入 Proxy，數值由測試核對兩邊一致）
 PUBLISH_RENAME_ATTEMPTS = 3
@@ -660,12 +662,17 @@ def restore_proxy_config_member(
     if arcname.rstrip(". ").casefold() == USERS_FILENAME:
         _write_atomically(Path(config_dir) / arcname, prepared[member])
         return
-    zipf.extract(member, config_dir)
-    # Move to correct location if needed (Zip preserves structure)
-    src = Path(config_dir) / member
-    dst = Path(config_dir) / arcname
-    if Path(src).exists():
-        shutil.move(src, dst)
+    _unpack_to(zipf, member, Path(config_dir) / arcname)
+
+
+def _unpack_to(zipf: zipfile.ZipFile, member: str, dst: Path) -> None:
+    """解壓一個設定檔再搬到落點."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=RESTORE_WORKDIR_PREFIX, dir=dst.parent) as work:
+        zipf.extract(member, work)
+        src = Path(work) / member
+        if src.exists():
+            shutil.move(src, dst)
 
 
 def aliases_users_file(arcname: str, config_dir: str) -> bool:
@@ -1471,7 +1478,10 @@ class RestoreEngine:
             raise OAuthRestoreConflictError("MCP_OAUTH_RESTORE_CONFLICT")
 
         step_up_report = StepUpRestoreReport(proxy_config, Path(zip_path).name)
-        with zipfile.ZipFile(zip_path, "r") as zipf, step_up_report, RestoreMarker() as marker:
+        with (
+            zipfile.ZipFile(zip_path, "r") as zipf, step_up_report, RestoreMarker() as marker,
+            contextlib.ExitStack() as temps,
+        ):
             # 0. 寫任何東西之前，先用還原前的 users.json 把所有 users.json 成員算好
             step_up_report.snapshot, prepared = prepare_users_members(
                 zipf, str(proxy_config), treat_unreadable=treat_snapshot_unreadable
@@ -1486,6 +1496,9 @@ class RestoreEngine:
                 print(f"# Updating SANCTUARY_DATA_PATH to: {shown}")
                 env_content = _env_with_data_path(env_content, new_data_path)
             _replace_env(env_path, env_content)
+            work = temps.enter_context(
+                tempfile.TemporaryDirectory(prefix=RESTORE_WORKDIR_PREFIX, dir=target_data_path)
+            )
 
             # 2. Restore Configs
             report = WalkReport()
@@ -1502,9 +1515,7 @@ class RestoreEngine:
                     restore_proxy_config_member(zipf, member, arcname, config_dir, prepared)
                     step_up_report.users_written |= member in prepared
                 elif member == "config/heartbeat/config.json":
-                    dst = Path(self.resolver.get_heartbeat_config_path())
-                    dst.parent.mkdir(parents=True, exist_ok=True)
-                    _write_atomically(dst, zipf.read(member))
+                    _unpack_to(zipf, member, Path(self.resolver.get_heartbeat_config_path()))
                 elif member.startswith("data/"):
                     target = Path(target_data_path).absolute()
                     if _restore_agent_member(zipf, member, target, report):
@@ -1526,30 +1537,18 @@ class RestoreEngine:
                     if zone_of(target / arcname, roots) or contains_zone(target / arcname, roots):
                         report.bad_names.append(member)
                         continue
-                    # Extract to the TARGET data path
-                    Path(target_data_path).mkdir(parents=True, exist_ok=True)
-                    zipf.extract(member, target_data_path)
+                    zipf.extract(member, work)
                     # Move to flat structure under data/
-                    src = Path(target_data_path) / member
+                    src = Path(work) / member
                     dst = Path(target_data_path) / arcname
                     # Ensure parent dir exists
                     Path(Path(dst).parent).mkdir(parents=True, exist_ok=True)
                     with marker.around(arcname):
                         if Path(src).exists():
                             if Path(src).is_dir():
-                                if Path(dst).exists():
-                                    shutil.rmtree(dst)
-                                shutil.move(src, dst)
+                                Path(dst).mkdir(exist_ok=True)
                             else:
                                 shutil.move(src, dst)
-
-            # Cleanup empty extracted structure
-            config_tmp = Path(self.resolver.get_proxy_config_dir()) / "config"
-            if Path(config_tmp).exists():
-                shutil.rmtree(config_tmp)
-            data_tmp = Path(target_data_path) / "data"
-            if Path(data_tmp).exists():
-                shutil.rmtree(data_tmp)
 
         _print_skipped(report)
         print(f"# Restore completed from: {safe_text(Path(zip_path).as_posix(), path=True)}")

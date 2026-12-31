@@ -6,6 +6,7 @@ scripts 目錄往上找，必須回傳含該 key 的 ROOT，而非第一個遇�
 from __future__ import annotations
 
 import importlib.util
+import zipfile
 from pathlib import Path
 
 from src.services.resource_manager import resource_manager
@@ -119,6 +120,46 @@ def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_dat
     mod.RestoreEngine(site).run_restore(str(archive))
     assert [one.read_text(encoding="utf-8") for one in (old, now)] == ["backed up", "schedules"]
     assert {one for one in old.parent.rglob("*") if one.is_file()} == {old, now}
+    old.unlink()
+    old.mkdir()  # 以前的單檔掛載會建出來：還原不能停在一半
+    mod.RestoreEngine(site).run_restore(str(archive))
+
+
+def test_a_restore_does_not_unpack_over_what_is_already_there(tmp_path, zone_data_root):
+    """落點底下本來就有叫 data、config 的資料夾（例如資料路徑填錯一層）：不蓋也不刪裡面的."""
+    data, settings = zone_data_root, tmp_path / "ToukaProxy" / "config"
+    (tmp_path / ".env").write_text(f"SANCTUARY_DATA_PATH={data.as_posix()}\n", encoding="utf-8")
+    ours = {
+        data / "vault" / "a.txt": "backed up",
+        data / "stats" / "b.txt": "backed up",
+        settings / "autonomy.json": "backed up",
+    }
+    for path, text in ours.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    mod = _load_manage_backup()
+    site = mod.PathResolver(tmp_path)
+    archive = mod.BackupEngine(site).run_backup(tmp_path / "backups", "t")
+    with zipfile.ZipFile(archive, "a") as zipf:  # 重新打包過的會多這種；排在檔案後面也不能清掉它
+        zipf.writestr("data/stats/", "")
+
+    theirs = [
+        data / "data" / "vault" / "a.txt",
+        data / "data" / "other.txt",
+        settings / "config" / "proxy" / "autonomy.json",
+        settings / "config" / "other.json",
+        data / "stats" / "since.txt",
+    ]
+    for path in theirs:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("theirs", encoding="utf-8")
+    for path in ours:
+        path.write_text("changed since", encoding="utf-8")
+    mod.RestoreEngine(site).run_restore(str(archive))
+    assert {path.read_text(encoding="utf-8") for path in ours} == {"backed up"}
+    assert {path.read_text(encoding="utf-8") for path in theirs} == {"theirs"}
+    everything = {one for root in (data, settings) for one in root.rglob("*") if one.is_file()}
+    assert everything - {data / mod.RESTORE_PENDING_FILENAME} == {*ours, *theirs}
 
 
 def test_collect_items_includes_root_level_dbs(tmp_path, zone_data_root):
