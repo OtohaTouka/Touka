@@ -221,18 +221,24 @@ def _a_broken_link(at: Path, elsewhere: Path) -> None:
     elsewhere.rmdir()
 
 
+def _kept_as(at: Path) -> tuple[int, ...]:
+    """東西本身有沒有被動過；不比 ``st_atime``：Linux 上光是讀連結就會更新它."""
+    info = at.lstat()
+    return info.st_mode, info.st_ino, info.st_nlink, info.st_size, info.st_mtime_ns
+
+
 @pytest.mark.parametrize("asked", ["taken", "TAKEN"])
 @pytest.mark.parametrize("put", [_a_folder, _a_file, _a_link, _a_broken_link])
 async def test_what_is_already_there_is_never_touched(space, tmp_path, monkeypatch, put, asked):
     there, elsewhere = space.anchor / "Taken", tmp_path / "elsewhere"
     put(there, elsewhere)
-    before = there.lstat()
+    before = _kept_as(there)
     assert await _refused(asked) == (EXISTS, None)
     assert space.fresh.await_count == 0  # 不用先拿手機驗證才知道
     # 檢查完才出現的（別人同時 docker exec mkdir）：建的那一刻也不蓋掉
     monkeypatch.setattr(resource_manager, "list_child_names", lambda *_a, **_k: [])
     assert await _refused("Taken") == (EXISTS, None)
-    assert space.left() == ["Taken"] and there.lstat() == before
+    assert space.left() == ["Taken"] and _kept_as(there) == before
     if put is not _a_broken_link:
         kept = there if there.is_file() else there / "keep.txt"
         assert kept.read_text(encoding="utf-8") == "mine"
