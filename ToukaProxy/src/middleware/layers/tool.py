@@ -704,7 +704,7 @@ class ToolLayer(ProxyLayer):
             # landlock（沒有執行器）單一指令直接跑、串接一條都不跑：照舊勸它拆開
             chains = on.yolo_chains and isolation_monitor.snapshot().level != "landlock"
             relaxed = chains if auth_level == "YOLO" else on.readonly_commands
-            relaxed = relaxed and not every_command_asks(ctx)
+            commands_ask = every_command_asks(ctx)
             self._inject_system_block(
                 request,
                 build_approval_context(
@@ -712,7 +712,10 @@ class ToolLayer(ProxyLayer):
                     human_present=is_human_present(ctx),
                     followup=no_human_followup(ctx),
                     # 放寬只給網頁的那一輪（VS Code 沒有）；無痕一律 Manual，說法本來就不同
-                    attended_relaxation=relaxed and ctx.get("ui_authorized") is True,
+                    attended_relaxation=relaxed
+                    and not commands_ask
+                    and ctx.get("ui_authorized") is True,
+                    commands_ask=commands_ask,
                     limits=turn_limits(ctx, identity, offered, auth_level),
                 ),
             )

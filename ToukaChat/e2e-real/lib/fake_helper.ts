@@ -203,7 +203,10 @@ export class FakeHelper {
     await this.told("folder-report", { exposed: false, folders, omitted: 0 });
   }
 
-  /** 等 Touka 從輪詢聽到現在的租約。真的小幫手是上一次輪詢回來才開租約，下一次馬上帶著。 */
+  /**
+   * 等 Touka 從輪詢聽到現在的租約，結果才不會看時間碰運氣。真的小幫手多半反過來：先回報「租約開始了」，
+   * 下一次輪詢才帶著它；畫面在那之間會再讀一次，由 `useLocalRuns.test.ts` 測。
+   */
   async leaseTold(): Promise<void> {
     await expect.poll(() => this.carried === this.lease, { timeout: 15_000 }).toBe(true);
   }

@@ -82,6 +82,10 @@ async def test_a_folder_that_cannot_be_used_says_why(project: Any, reason: str, 
     for wrong in ("CRUD permissions", "Working Directory", "/ws/game", "renders/round-3.png"):
         assert wrong not in text, wrong
     assert "Commands do not start here" not in text
+    # 指令還是跑得了，只是每一條都要人按
+    assert "will refuse it. Every command waits for a person to approve it.\n" in text
+    for other in ({"level": "landlock"}, {"heartbeat_run": True}, {"space": DEDICATED}):
+        assert "Every command waits" not in await project(reason=reason, **other)
 
 
 @pytest.mark.parametrize("case", [{"reason": SCAN_LIMIT}, {"broken": True}, {}])
@@ -170,3 +174,12 @@ async def test_the_approval_block_does_not_say_the_opposite(
     for space, said in ((OUTSIDE, False), (DEDICATED, True)):
         text = await _layer_system(["execute_command"], _layer_ctx(**web, **{PROJECT_SPACE: space}))
         assert any(one in text for one in runs) is said
+        # 每一條都要人按時，叫它拆開只會多跳幾張卡
+        assert ("put steps that belong together in one command" in text) is not said
+        assert "split them" not in text
+
+
+async def test_with_nobody_there_no_card_is_promised(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(isolation_monitor, "snapshot", lambda: pinned_snapshot("executor"))
+    ctx = _layer_ctx(heartbeat_run=True, auth_level="YOLO", **{PROJECT_SPACE: OUTSIDE})
+    assert "shows an approval card" not in await _layer_system(["execute_command"], ctx)
