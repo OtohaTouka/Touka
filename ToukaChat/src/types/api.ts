@@ -4196,8 +4196,9 @@ export interface paths {
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
          *     conversation content is preserved), every soul avatar source the caller
          *     set (ADR-0351), and the record of when the caller's computer settings
-         *     changed (ADR-0397; what a soul was already told stays in the conversation).
-         *     Account (email/password/role/owned_agents),
+         *     changed (ADR-0397; what a soul was already told stays in the conversation),
+         *     and when the caller's schedules ran (ADR-0400; the last hour and the schedules
+         *     themselves stay). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -4449,8 +4450,9 @@ export interface paths {
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
          *     conversation content is preserved), every soul avatar source the caller
          *     set (ADR-0351), and the record of when the caller's computer settings
-         *     changed (ADR-0397; what a soul was already told stays in the conversation).
-         *     Account (email/password/role/owned_agents),
+         *     changed (ADR-0397; what a soul was already told stays in the conversation),
+         *     and when the caller's schedules ran (ADR-0400; the last hour and the schedules
+         *     themselves stay). Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -4759,6 +4761,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/heartbeat/schedules/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Human Heartbeat Schedules
+         * @description Put schedules Touka does not recognize under this person's name, all or none.
+         */
+        post: operations["confirm_human_heartbeat_schedules_v1_heartbeat_schedules_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/heartbeat/schedules/{schedule_id}": {
         parameters: {
             query?: never;
@@ -4794,6 +4816,7 @@ export interface paths {
          *
          *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
          *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
+         *     排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0400）。
          */
         post: operations["awaken_agent_v1_heartbeat_awaken_post"];
         delete?: never;
@@ -4871,6 +4894,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/heartbeat/schedules/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Human Heartbeat Schedules
+         * @description Put schedules Touka does not recognize under this person's name, all or none.
+         */
+        post: operations["confirm_human_heartbeat_schedules_heartbeat_schedules_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/heartbeat/schedules/{schedule_id}": {
         parameters: {
             query?: never;
@@ -4906,6 +4949,7 @@ export interface paths {
          *
          *     對話有一輪在跑時回 ``deferred``，那一輪收尾之後才跑（ADR-0393）。Service token 由
          *     ``verify_heartbeat_token`` 驗；其餘檢查都在 ``_awaken_checked``，延後的開跑時整套重做。
+         *     排程到點的帶著哪個排程的哪一次，同一次只跑一遍、不認得的不跑（ADR-0400）。
          */
         post: operations["awaken_agent_heartbeat_awaken_post"];
         delete?: never;
@@ -11241,6 +11285,14 @@ export interface components {
             args?: string[];
         };
         /**
+         * ConfirmSchedules
+         * @description 看過之後要記到自己名下的那幾個.
+         */
+        ConfirmSchedules: {
+            /** Ids */
+            ids: string[];
+        };
+        /**
          * ConnectionItem
          * @description 單一外部 API 連線設定模型。
          */
@@ -12017,6 +12069,12 @@ export interface components {
             trigger?: string | null;
             /** Schedule Mode */
             schedule_mode?: string | null;
+            /** Schedule Id */
+            schedule_id?: string | null;
+            /** Due At */
+            due_at?: number | null;
+            /** When */
+            when?: string | null;
         };
         /**
          * HeartbeatRetriggerRequest
@@ -15605,6 +15663,75 @@ export interface components {
              * @default false
              */
             eval_scoring: boolean;
+        };
+        /**
+         * ScheduleView
+         * @description 一個排程；別人排的只說是別人，不給名字與編號.
+         */
+        ScheduleView: {
+            /** Id */
+            id?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /**
+             * Mode
+             * @default interval
+             * @enum {string}
+             */
+            mode: "interval" | "daily" | "once";
+            /**
+             * Interval Minutes
+             * @default 60
+             */
+            interval_minutes: number | null;
+            /** Daily Times */
+            daily_times?: string[] | null;
+            /** Weekdays */
+            weekdays?: number[];
+            /** Once Datetime */
+            once_datetime?: number | null;
+            /**
+             * Pulse Count
+             * @default 1
+             */
+            pulse_count: number;
+            /** Pulse Slots */
+            pulse_slots?: number | null;
+            /** Init Prompt */
+            init_prompt?: string | null;
+            /** Model Override */
+            model_override?: string | null;
+            /**
+             * Security Level
+             * @default safe
+             */
+            security_level: string;
+            /**
+             * Session Mode
+             * @default home
+             */
+            session_mode: string;
+            /**
+             * Session Id
+             * @default home
+             */
+            session_id: string;
+            /** Made By */
+            made_by?: ("you" | "other" | "unknown") | null;
+            /**
+             * Needs Confirm
+             * @default false
+             */
+            needs_confirm: boolean;
+            /** Stopped Reason */
+            stopped_reason?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * ScorecardRunRequest
@@ -24942,7 +25069,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HeartbeatSchedule"][];
+                    "application/json": components["schemas"]["ScheduleView"][];
                 };
             };
         };
@@ -24969,6 +25096,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeartbeatSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_human_heartbeat_schedules_v1_heartbeat_schedules_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmSchedules"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -25124,7 +25288,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HeartbeatSchedule"][];
+                    "application/json": components["schemas"]["ScheduleView"][];
                 };
             };
         };
@@ -25151,6 +25315,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeartbeatSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_human_heartbeat_schedules_heartbeat_schedules_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmSchedules"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

@@ -518,7 +518,7 @@ MCP 只有在設定頁讀的資源與提示經過這兩個檢查。靈魂叫 MCP
 | 聊天請求帶的對話編號，有幾種帶法沒有核對是誰的；共同擁有一個靈魂的人接著聊對方的對話時，用得到對話綁的專案（檔案、git、指令），包括這一輪中途才綁上的，以及重新觸發心跳 | 🟠 High（多人部署） | 兩個聊天入口最先核對對話編號，讀不到是誰的就拒絕（`routers/proxy._authorize_request_session`）；專案每次使用都核對開口的人是不是專案主人（`isolation/policy.usable_project`），不能用就拒絕並說原因，不改在靈魂的個人空間執行；要跑的指令在核准與審查之前擋一次、執行前再擋一次。`tests/unit/test_chat_session_access_security.py`、`tests/integration/test_heartbeat_retrigger.py`、`ToukaChat/e2e-real/shared-conversation-project.spec.ts` |
 | 靈魂可以取名成系統自己用的代理人（`DebugAgent`、`DispatchAgent`），得到它們的角色 | 🟡 Medium（多人部署） | 新的靈魂與自訂模型不能用這兩個名稱，不分大小寫（`soul_io.check_new_agent_name`）；已有的同名資料夾不當成靈魂、不刪檔案（`soul_service.is_toukasoul`）。`tests/unit/test_soul_name_path_security.py`、`tests/unit/test_soul_only_agent_roles.py` |
 
-殘餘：心跳排程不核對專案主人；其他限制見 [ADR-0377](docs/architecture/adr/0377-soul-is-not-an-administrator.md)。
+殘餘：更新前就有、還沒記到誰名下的排程不核對專案主人（2026-12-31 起，有記是誰排的會核對，[ADR-0400](docs/architecture/adr/0400-schedules-know-who.md)）；其他限制見 [ADR-0377](docs/architecture/adr/0377-soul-is-not-an-administrator.md)。
 
 ### 只重開容器時金鑰被換掉；不用登入的狀態頁（2026-12-24，ADR-0151 修訂）
 

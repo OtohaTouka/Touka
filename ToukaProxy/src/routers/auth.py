@@ -54,6 +54,8 @@ from src.services.password_work import (  # noqa: TC001
 from src.services.registration import refuse_if_registration_closed
 from src.services.resource_manager import resource_manager
 from src.services.user_service import UserService
+from src.utils import schedules_db
+from src.utils.async_db import guarded_db
 from src.utils.client_source import client_source
 from src.utils.csrf_guard import verify_origin
 from src.utils.rate_limiter import RateLimiter, take
@@ -435,8 +437,9 @@ async def clear_my_data(
     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
     conversation content is preserved), every soul avatar source the caller
     set (ADR-0351), and the record of when the caller's computer settings
-    changed (ADR-0397; what a soul was already told stays in the conversation).
-    Account (email/password/role/owned_agents),
+    changed (ADR-0397; what a soul was already told stays in the conversation),
+    and when the caller's schedules ran (ADR-0400; the last hour and the schedules
+    themselves stay). Account (email/password/role/owned_agents),
     agent conversations/memory, and audit trails are NOT touched.
 
     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -463,16 +466,20 @@ async def clear_my_data(
         current_user.id,
         cleared_projects,
     )
-    # 4) Setting changes last: if they cannot be deleted, the rest is already cleared (still a 500).
+    # 4) These two last: if they cannot be deleted, the rest is already cleared (still a 500).
+    async with guarded_db() as db:
+        await schedules_db.clear_runs(db, current_user.id)
+        await db.commit()
     await get_environment_record().forget_person(current_user.id)
     return {
         "status": "cleared",
         "cleared": {"profile": True, "avatar": True, "project_settings": cleared_projects,
-                    "setting_changes": True},
+                    "setting_changes": True, "schedule_runs": True},
         "retained": {
             "account": True,
             "agent_data": True,
             "project_folders": True,
+            "schedules": True,
             "audit": True,
         },
     }

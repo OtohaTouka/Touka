@@ -3,7 +3,8 @@
 - 說明：對話主人看得到那個專案、也還能用這個靈魂才帶；重新觸發時專案看按的那個人；對話沒有主人、
   主人不在或停權、讀不到都不帶，心跳照跑。佔位的編號不是專案。
 - 規則：對話主人就是專案主人、而且擁有這個靈魂才帶；重新觸發要他本人按的；每個脈衝重讀。
-- 要核對的人不寫進 ctx（檔案工具照舊）；沒人在場那句換掉，指令照舊不算有人在場。
+- 要核對的人不寫進 ctx（檔案工具照舊）；有記是誰排的排程才寫，那些工具也照他核對（ADR-0400）。
+- 沒人在場那句換掉，指令照舊不算有人在場。
 全部離線：SQLite 與專案資料夾只在測試沙盒，模型是假的。
 """
 
@@ -23,9 +24,11 @@ from src.services import continuity_service
 from src.services import project_rules_context as rules_module
 from src.services.after_turn import after_turn
 from src.services.command_place import PROJECT_SPACE
+from src.services.isolation.policy import PROJECT_NOT_YOURS, project_refusal
 from src.services.project_place import PROJECT_ELSEWHERE
 from src.services.project_root_gate import ProjectRootVerdict
 from src.services.project_rules_context import PROJECT_RULES_KEY, ProjectRules
+from src.services.running_commands import RUNS_FOR_KEY
 from src.utils import async_db
 from src.utils.presence import commands_attended
 from src.utils.time_utils import get_current_epoch
@@ -243,6 +246,40 @@ async def test_a_retrigger_looks_at_the_person_who_pressed(
     ctx = _ctx(session_project_requester=pressed_by, **{hb.RERUN_SESSION: "chat"})
     system, _last = await _pulse(monkeypatch, ctx)
     assert ("Name of p1" in system) is shown
+
+
+@pytest.mark.parametrize(
+    ("made_by", "asks_as", "project_id", "shown", "rules"),
+    [
+        (HUMAN.agent_id, HUMAN.agent_id, "p1", True, True),
+        ("co-owner", "co-owner", "p1", False, False),  # 看不到對話主人的專案
+        ("scope-admin", None, "p1", True, False),  # 管理員看得到，不帶別人寫的規則
+        ("scope-admin", None, "theirs", False, False),  # 對話主人自己看不到的，管理員排的也不帶
+    ],
+)
+async def test_a_schedule_looks_at_the_one_who_made_it_and_at_the_conversation_s_owner(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, made_by: str, asks_as: str | None,
+    project_id: str, shown: bool, rules: bool,
+) -> None:
+    """有記是誰排的（ADR-0400）：兩個人都看得到才帶，只會比原本嚴."""
+    await _project("theirs", "other-human", str(folder))
+    await seed(project_id=project_id)
+    ctx = _ctx(session_project_requester=asks_as, **{RUNS_FOR_KEY: made_by})
+    system, _last = await _pulse(monkeypatch, ctx)
+    assert (f"Name of {project_id}" in system, "ROOT-RULES-1" in system) == (shown, rules)
+
+
+@pytest.mark.parametrize(
+    ("asks_as", "refused"),
+    [(HUMAN.agent_id, None), ("co-owner", PROJECT_NOT_YOURS), (None, None)],
+    ids=["the project's owner", "another owner of the soul", "from before the update"],
+)
+async def test_the_file_tools_ask_the_one_who_made_the_schedule_too(
+    folder: Path, asks_as: str | None, refused: str | None
+) -> None:
+    """排的人不是專案主人：檔案、git、指令這一輪也不能用；更新前就有的照舊不核對."""
+    await seed(project_id="p1")
+    assert await project_refusal(_ctx(session_project_requester=asks_as), "chat") == refused
 
 
 async def _pressed(monkeypatch: pytest.MonkeyPatch, person: AgentIdentity) -> PipelineContext:

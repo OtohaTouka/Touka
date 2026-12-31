@@ -7,6 +7,10 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# Proxy recognizes a schedule by a fingerprint of its words. Changing this sentence makes every
+# schedule without words of its own wait for its owner to confirm it again.
+DEFAULT_WAKE_PROMPT = "這是妳的「自主心跳時間」，請檢查是否有需要處理的事項？"
+
 
 def schedules_revision(schedules: list[dict[str, Any]]) -> str:
     """Fingerprint only canonical schedule content, never service credentials."""
@@ -63,6 +67,19 @@ class HeartbeatSchedule(BaseModel):
         if self.mode == "once" and (self.once_datetime is None or self.once_datetime <= 0):
             raise ValueError("active once schedule requires epoch milliseconds")  # noqa: TRY003, RAISE_STRING_BAN
         return self
+
+    def wake_prompt(self) -> str:
+        """Return the words a soul is woken with."""
+        return self.init_prompt or DEFAULT_WAKE_PROMPT
+
+    def when(self) -> str:
+        """Return the time setting as one canonical text, only the fields this mode uses."""
+        fields = {
+            "interval": {"interval_minutes": self.interval_minutes},
+            "daily": {"daily_times": self.daily_times, "weekdays": self.weekdays},
+            "once": {"once_datetime": self.once_datetime},
+        }[self.mode]
+        return json.dumps({"mode": self.mode, **fields}, sort_keys=True, separators=(",", ":"))
 
 
 class HeartbeatConfig(BaseModel):

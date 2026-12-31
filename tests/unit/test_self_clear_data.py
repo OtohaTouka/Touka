@@ -19,7 +19,7 @@ from src.services import avatar_service
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.user_service import UserService
-from src.utils import environment_changes_db, project_folders_db
+from src.utils import environment_changes_db, project_folders_db, schedules_db
 from src.utils.async_db import SessionService, get_async_db, init_db_async
 
 _MSGS = {"messages": {}, "currentId": None}
@@ -145,6 +145,8 @@ def test_clear_my_data_happy_path(monkeypatch, tmp_path):
     user = AuthService().create_user("clr_happy@touka.io", "correct_pw_123", role="normal")
     UserService().update_user_profile(user.id, {"display_name": "Name", "bio": "Bio"})
     app.dependency_overrides[get_current_user] = lambda: user
+    clear_runs = AsyncMock(wraps=schedules_db.clear_runs)
+    monkeypatch.setattr(schedules_db, "clear_runs", clear_runs)
     with TestClient(app) as c:  # lifespan initializes the async DB
         c.portal.call(_remember_a_change, user.id, "somebody else")
         resp = c.post("/auth/clear-my-data", json={"current_password": "correct_pw_123"})
@@ -155,6 +157,9 @@ def test_clear_my_data_happy_path(monkeypatch, tmp_path):
     assert body["status"] == "cleared"
     assert body["cleared"]["profile"] is True
     assert body["cleared"]["setting_changes"] is True
+    assert body["cleared"]["schedule_runs"] is True  # 排程本身留著（ADR-0400）
+    assert body["retained"]["schedules"] is True
+    assert clear_runs.await_args.args[1] == user.id
     assert left == {"environment_changes": ["somebody else"], "environment_seen": ["somebody else"]}
     # profile fields cleared in the user store
     updated = AuthService().get_user_by_id(user.id)

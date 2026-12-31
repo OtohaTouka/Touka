@@ -16,6 +16,7 @@ from src.models.identity import AgentIdentity
 from src.models.user import RegistrationSetting, User, UserCreate, UserOut
 from src.routers.auth import get_auth_service, get_current_user
 from src.routers.system import restore_in_progress
+from src.services.agent_leftovers import remove_schedules_of_person
 from src.services.agent_reset.last_result import last_reset
 from src.services.agent_reset.orchestrator import reset_agent_data, scrub_rejected
 from src.services.auth_service import AuthService
@@ -167,6 +168,10 @@ async def delete_user(
         await get_environment_record().forget_person(user_id)  # ADR-0397
     except Exception:
         logger.exception("Failed to clear setting changes for deleted user %s", user_id)
+    try:
+        await remove_schedules_of_person(user_id)
+    except Exception:
+        logger.exception("Failed to remove the schedules of deleted user %s", user_id)
     return {"message": "User deleted successfully"}
 
 

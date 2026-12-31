@@ -37,6 +37,7 @@ from src.services.project_workspaces import names_of
 from src.services.resource_manager import resource_manager
 from src.services.tool_errors import is_tool_error
 from src.tools.builtin.memory import memory_tools
+from src.utils import schedules_db
 from src.utils.async_db import SessionPersistenceError, guarded_db, session_service
 from src.utils.avatar_sources_db import list_person_sources
 from src.utils.continuity_events_db import list_agent_events
@@ -210,6 +211,16 @@ async def _fetch_setting_changes(user_id: str) -> list[dict[str, Any]] | None:
         return None
 
 
+async def _fetch_schedules(user_id: str) -> dict[str, list[dict[str, Any]]] | None:
+    """他排的排程和它們跑過哪幾次（ADR-0400）；讀不到（含還原還沒收尾）回 None."""
+    try:
+        async with guarded_db() as db:
+            return await schedules_db.of_person(db, user_id)
+    except Exception:
+        logger.warning("GDPR export: schedules unavailable for %s", user_id)
+        return None
+
+
 _DRIVE_LABEL = "files"
 
 
@@ -317,6 +328,7 @@ def _readme(user: User, taipei_time: str) -> str:
         "  - avatar_sources.json  你給靈魂選的形象來源專案（含不是你擁有的靈魂）\n"
         "  - review_grants.json  審查員從你說過的話記下的授權\n"
         "  - setting_changes.json  你電腦的設定什麼時候變了（資料夾名稱、時間）\n"
+        "  - schedules.json      你排的排程、什麼時候跑過（要靈魂做的事寫在排程頁，不在這裡）\n"
         "  - agents/<id>/facts.json   該 agent 的事實記憶\n"
         "  - agents/<id>/activity_timeline.json  該 agent 的活動時間軸（只有時間與識別碼）\n"
         "  - agents/<id>/soul_prelude.json  該 agent 的前情（對話的摘要與來源註記）\n"
@@ -332,7 +344,10 @@ def _readme(user: User, taipei_time: str) -> str:
 
 
 def _add_json(
-    text_entries: dict[str, str], state: dict[str, Any], name: str, rows: list[Any] | None
+    text_entries: dict[str, str],
+    state: dict[str, Any],
+    name: str,
+    rows: list[Any] | dict[str, list[dict[str, Any]]] | None,
 ) -> None:
     """放進 ``<name>.json``；讀不到（None）就不放，記下原因：空的檔看起來會像 Touka 沒有存。"""
     if rows is None:
@@ -399,6 +414,10 @@ async def _collect(
     # 4d) 設定變動（ADR-0397）：他自己的電腦
     setting_changes = await _fetch_setting_changes(user.id)
     _add_json(text_entries, state, "setting_changes", setting_changes)
+
+    # 4e) 他排的排程（ADR-0400）
+    schedules = await _fetch_schedules(user.id)
+    _add_json(text_entries, state, "schedules", schedules)
 
     # 5) 每個自有 agent：事實記憶 + 個人硬碟檔案
     facts_count = events_count = prelude_count = home_count = 0
@@ -472,6 +491,7 @@ async def _collect(
             "avatar_sources": len(avatar_sources or []),
             "review_grants": len(review_grants or []),
             "setting_changes": len(setting_changes or []),
+            "schedules": len(schedules["orders"]) if schedules else 0,
         },
         "included": [
             "profile",
@@ -481,6 +501,7 @@ async def _collect(
             "avatar_sources",
             "review_grants",
             "setting_changes",
+            "schedules",
             "agent_facts",
             "agent_activity_timeline",
             "agent_soul_prelude",

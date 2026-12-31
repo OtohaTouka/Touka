@@ -50,6 +50,7 @@ from . import (
     home_transitions,
     project_folders_db,
     review_grants_db,
+    schedules_db,
     sent_messages_db,
     turn_checkpoints_db,
     turn_records_db,
@@ -1363,6 +1364,7 @@ class SessionService:
                     await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
                     await turn_records_db.forget_session(db, session_id)
                     await environment_changes_db.forget_strays(db)
+                    await schedules_db.stop_strays(db)
                     await home_transitions.forget_session(db, session_id)  # ADR-0306
                     if after_delete is not None:
                         await after_delete(db)
@@ -1898,6 +1900,7 @@ class SessionService:
                 await db.execute("DELETE FROM user_sessions WHERE id = ?", (session_id,))
                 await turn_records_db.forget_session(db, session_id)
                 await environment_changes_db.forget_strays(db)
+                await schedules_db.stop_strays(db)
                 await db.commit()
         except Exception:
             logger.exception("Error deleting session %s", session_id)
@@ -1961,6 +1964,9 @@ class SessionService:
                 if await _has_table(db, "environment_changes"):  # 只說給它聽的設定變動
                     await environment_changes_db.forget_strays(db)
                     await environment_changes_db.forget_soul(db, (target, alias), gone=True)
+                if await _has_table(db, "schedule_orders"):  # 同名的新靈魂不接手舊排程（ADR-0400）
+                    await schedules_db.stop_strays(db)
+                    await schedules_db.forget_soul(db, (target, alias))
                 if await _has_table(db, "avatar_sources"):  # 靈魂刪掉了，形象來源不留
                     await db.execute(_FORGET_AGENT_AVATAR_SQL, (target, alias))
                 for table in ("soul_prelude_segments", "soul_home_transitions", "away_permits"):
@@ -2000,6 +2006,7 @@ class SessionService:
                     await away_permits_db.forget_all(db)  # 備份帶回來的離開許可一律不算
                     await turn_records_db.create_table(db)  # 內容跟著回來；形狀不對的不用
                     await environment_changes_db.create_table(db)  # 一樣
+                    await schedules_db.forget_all(db)  # 備份說的「誰排的」不算，每個都要人確認
                     await db.commit()
             resource_manager.remove_file(get_restore_pending_path())
         except Exception as exc:
@@ -2028,6 +2035,7 @@ class SessionService:
                 _session_agent_candidates(identity),
             )
             await environment_changes_db.forget_strays(db)
+            await schedules_db.stop_strays(db)
             await db.commit()
             return cur.rowcount or 0
 
@@ -2537,6 +2545,7 @@ async def init_db_async() -> None:
         await away_permits_db.create_table(db)  # 離開許可（ADR-0374）
         await turn_records_db.create_table(db)  # 完整紀錄（ADR-0382）
         await environment_changes_db.create_table(db)  # 設定什麼時候變了（ADR-0397）
+        await schedules_db.create_table(db)  # 排程是誰排的、跑過哪幾次（ADR-0400）
 
         await db.commit()
         await waiting_items_db.drop_expired(db)

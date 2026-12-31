@@ -32,6 +32,12 @@ def normalize_auth_mode(value: object) -> AuthMode:
     return AUTH_MODE_READ_MAP.get(value, "Manual")
 
 
+def mode_for_level(security_level: str) -> AuthMode:
+    """排程的 ``security_level`` → 模式：只有明寫 full 是 YOLO，不認得的一律 Manual（DA24）."""
+    known: dict[str, AuthMode] = {"safe": "Auto", "full": "YOLO"}
+    return known.get(security_level, "Manual")
+
+
 _MODE_RANK: Final[dict[AuthMode, int]] = {"Manual": 0, "Auto": 1, "YOLO": 2}
 
 

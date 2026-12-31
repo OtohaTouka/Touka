@@ -210,6 +210,7 @@ def _key_for(method: str, path: str) -> str:
         # ADR-0367：按「繼續」會開始一輪，和送聊天同級
         ("POST", "/ui/sessions/{session_id}/continue", StepUpLevel.ACTION),
         ("POST", "/heartbeat/schedules", StepUpLevel.FRESH),
+        ("POST", "/heartbeat/schedules/confirm", StepUpLevel.FRESH),
         ("GET", "/ui/sessions", StepUpLevel.VIEW),
         ("GET", "/v1/stats/approvals", StepUpLevel.VIEW),  # ADR-0355：只讀統計，預設等級
     ],

@@ -39,9 +39,11 @@ function Choice({ label, value, options, unlisted, onChange }: {
     );
 }
 
-/** 打開之後，清單上的那筆改過了。開關不算：存的時候本來就看清單上的。 */
+/** 不是排程的內容：開關存的時候看清單上的，其他三個是 Touka 自己記的。 */
+const NOT_CONTENT = ["active", "made_by", "needs_confirm", "stopped_reason"];
+/** 打開之後，清單上的那筆內容改過了。 */
 const changedSince = (opened: Schedule, now: Schedule) => Object.keys({ ...opened, ...now })
-    .some(key => key !== "active" && JSON.stringify(opened[key] ?? null) !== JSON.stringify(now[key] ?? null));
+    .some(key => !NOT_CONTENT.includes(key) && JSON.stringify(opened[key] ?? null) !== JSON.stringify(now[key] ?? null));
 
 /** 新增或編輯一筆排程。每一格從打開時的那筆（或預設值）開始，換一筆時由外面給新的 `key` 重新掛載。 */
 export function ScheduleForm({ schedule, current, agents, disabled, onSave }: {
