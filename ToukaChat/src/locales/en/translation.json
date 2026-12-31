@@ -1666,7 +1666,7 @@
         "path_help": "Copy its path from the File Explorer address bar. If the folder doesn't exist yet, create it on your computer first.",
         "place_label": "Which folder",
         "place_new": "Create a new one",
-        "place_new_help": "The helper creates it, empty, after you agree on the computer. If one with that name is already there, nothing is created and its window says so.",
+        "place_new_help": "The helper creates it, empty, after you agree on the computer. If one with that name is already there, nothing is created: that folder is opened instead, and its window says so.",
         "place_there": "Use one you already have",
         "parent_label": "Where to put it",
         "parent_help": "A place that already exists on the computer, such as D:\\. It can't be inside your user folder (Desktop, Documents and Downloads count).",

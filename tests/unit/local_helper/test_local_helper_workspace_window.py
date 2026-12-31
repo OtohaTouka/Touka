@@ -554,6 +554,32 @@ def test_an_opened_one_is_not_called_left(
     assert (_where_it_is_left(screen.said + screen.noticed), main.boxes) == ([], [])
 
 
+def test_an_opened_one_that_was_taken_off_the_list_is_not_called_left(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """結果視窗還開著時，人在主視窗拿掉了它：那是開放過的，不是沒開成。"""
+    screen.open(new)
+    screen.work()
+    screen.work()
+    screen.world.book.remove("ComfyUI")
+    main = Main(screen, monkeypatch)
+    main.next_round()
+    main.leave()
+    assert (_where_it_is_left(screen.said + screen.noticed), main.boxes) == ([], [])
+
+
+def test_nothing_is_said_while_it_is_still_being_opened(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    screen.open(new)
+    screen.work()
+    main = Main(screen, monkeypatch)
+    main.next_round()
+    assert _where_it_is_left(screen.said + screen.noticed) == []
+    screen.work()
+    assert screen.over == [True]
+
+
 def test_the_same_name_again_goes_on(screen: Screen, new: WorkspaceRequest) -> None:
     """上次走到開放那一步才取消的：再送是「已經有了」，照舊要多按一次。"""
     window = screen.open(new)
@@ -594,10 +620,12 @@ def test_what_is_left_is_written_on_the_window(
         assert reason in screen.text
     main = Main(screen, monkeypatch)
     main.next_round()
+    written = screen.text
+    assert f"留在 {COMFY}" in written
+    # 視窗上說過了：結束時不再跳框
     main.leave()
-    assert f"留在 {COMFY}" in screen.text
     assert (len(_where_it_is_left(screen.noticed)), screen.over) == (1, [False])
-    assert screen.said[-1] == screen.text
+    assert screen.said[-1] == written
     assert main.boxes == []
 
 
@@ -679,16 +707,75 @@ def test_quitting_says_what_is_left(
     main.me._root.destroy.assert_called_once_with()
 
 
+def test_quitting_waits_for_the_last_step(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """背景剛過最後一次看取消、正在寫名單：等它寫完再問，不能說沒有開放、下次卻是開著的。"""
+    screen.open(new)
+    screen.work()
+    work = screen.works.pop(0)
+    finish = screen.world.book.finish_executable
+    going, asked = threading.Event(), threading.Event()
+
+    def slowly(*args: Any, **settings: Any) -> Any:
+        going.set()
+        asked.wait(1)
+        return finish(*args, **settings)
+
+    monkeypatch.setattr(screen.world.book, "finish_executable", slowly)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    assert going.wait(5)
+    main = Main(screen, monkeypatch)
+    main.leave()
+    thread.join(5)
+    assert len(screen.world.book.grants()) == 1
+    assert main.boxes == []
+
+
+def test_the_box_is_not_used_up_or_covered(
+    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python 也拿不乾淨時先跳它的框；框開著時主視窗照樣每一輪跑，不能先把「留在哪裡」說掉。"""
+    window = screen.open(new)
+    screen.work()
+    main = Main(screen, monkeypatch)
+    main.me._left_behind.append(f"{COMFY}\\touka-python")
+    main.me._left_behind.append(f"{COMFY}\\touka-python")
+    main.me._left_text = lambda place: f"Python 在 {place}"
+    show = app.messagebox.showwarning.side_effect
+
+    def while_open(*args: Any, **settings: Any) -> None:
+        # 蓋得住框的檢查視窗已經收掉
+        assert window._closed
+        _finish_all(screen)
+        main.next_round()
+        show(*args, **settings)
+
+    app.messagebox.showwarning.side_effect = while_open
+    main.leave()
+    assert main.boxes[0] == f"Python 在 {COMFY}\\touka-python"
+    assert len(main.boxes) == 2
+    assert f"留在 {COMFY}" in main.boxes[1]
+
+
+@pytest.mark.parametrize("when", ["asking", "setting"])
 @pytest.mark.parametrize("given_up", [False, True])
 def test_waiting_to_quit_says_it_only_at_the_end(
-    screen: Screen, new: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, given_up: bool
+    screen: Screen,
+    new: WorkspaceRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    given_up: bool,
+    when: str,
 ) -> None:
     """要等靈魂的程式停：等的時候寫在主視窗會跟著不見，留到最後的警告框；不結束了就照平常說。"""
-    screen.open(replace(new, once=True))
+    screen.open(replace(new, once=when == "asking"))
     screen.work()
     main = Main(screen, monkeypatch)
     main.quit()
     assert main.me._closing
+    main.next_round()
+    _finish_all(screen)
     main.next_round()
     assert _where_it_is_left(screen.said + screen.noticed) == []
     if given_up:

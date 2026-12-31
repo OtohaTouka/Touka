@@ -204,8 +204,8 @@ def workspace_refused_text(
     undone = "沒有開放"
     if request.stays:
         undone = "沒有改成可以跑程式" if request.turns else "沒有改"
-    if request.there and code == "unreadable" and not changed:
-        # 視窗說過已經有了、不會新建：現在不見了
+    if request.there and code == "unreadable" and not changed and not detail:
+        # 視窗說過已經有了、不會新建：現在不見了。說得出是哪一個檔的，是它裡面有讀不到的
         return f"{undone}：{_THERE_GONE}。\n{SEND_AGAIN}"
     return f"{open_stopped_text(code, detail, changed, undone)}\n{SEND_AGAIN}"
 

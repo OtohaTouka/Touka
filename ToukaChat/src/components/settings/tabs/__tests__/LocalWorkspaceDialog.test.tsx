@@ -157,6 +157,16 @@ describe('新增', () => {
             expect(sent()?.path).toBe(path);
         });
 
+        it('按了旁邊的位置：填進去，游標留在那一格（按鈕不見了）', () => {
+            add({ work: NEW });
+            const near = screen.getByRole('button', { name: 'E:\\AI' });
+            near.focus();
+            fireEvent.click(near);
+            expect(where().value).toBe('E:\\AI');
+            expect(screen.queryByRole('button', { name: 'E:\\AI' })).toBeNull();
+            expect(document.activeElement).toBe(where());
+        });
+
         it.each(['', '  ', 'a\\b', 'a/b', 'a:b', 'a*', 'a?', 'a"', '<a', 'a>', 'a|b', 'a.', '..'])('名稱是「%s」不能送', (bad) => {
             add({ work: NEW });
             fill(name(), bad);
