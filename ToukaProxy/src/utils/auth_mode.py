@@ -32,6 +32,16 @@ def normalize_auth_mode(value: object) -> AuthMode:
     return AUTH_MODE_READ_MAP.get(value, "Manual")
 
 
+# 排程的 security_level → 模式：只有明寫 "full" 才是 YOLO；safe 是 Auto（沒人在場：終端不跑、
+# 不送審）；不認得的一律最嚴的 Manual（DA24、ADR-0246 U2c-5）
+_SECURITY_LEVEL_TO_AUTH: Final[dict[str, AuthMode]] = {"safe": "Auto", "full": "YOLO"}
+
+
+def mode_for_level(security_level: str) -> AuthMode:
+    """排程那一欄 → 三種模式之一."""
+    return _SECURITY_LEVEL_TO_AUTH.get(security_level, "Manual")
+
+
 _MODE_RANK: Final[dict[AuthMode, int]] = {"Manual": 0, "Auto": 1, "YOLO": 2}
 
 
