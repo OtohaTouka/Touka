@@ -91,8 +91,20 @@ const keyField = (page: Page) => page.getByPlaceholder("sk-...");
 const keyNeeded = (page: Page) =>
   page.getByRole("note").filter({ hasText: "網址換了，原本的金鑰不會跟過去" });
 
+/** 等這一頁下一次把連線清單讀完。 */
+const listRead = (page: Page) => page.waitForResponse((response) =>
+  response.request().method() === "GET" && new URL(response.url()).pathname === "/v1/ui/connections",
+).then((response) => response.finished());
+
 async function editConnection(page: Page, name: string, ...labels: string[]): Promise<Locator> {
-  await openSettings(page, ...labels, "連接端點");
+  // 清單讀兩次：打開設定讀一次，打開「連接端點」再讀一次，第二次還沒回來就按得到編輯。兩次都讀完才往下，
+  // 不然測試接著在別處改的內容會被第二次讀到，這一頁就不是舊的了。
+  const first = listRead(page);
+  await openSettings(page, ...labels);
+  await first;
+  const second = listRead(page);
+  await page.getByText("連接端點", { exact: true }).first().click();
+  await second;
   await page.getByRole("button", { name: `編輯連線 ${name}` }).click();
   await expect(page.getByText(`編輯中：${name}`)).toBeVisible();
   return field(page, "端點 URL");

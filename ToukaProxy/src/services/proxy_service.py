@@ -9,6 +9,7 @@ from typing import Any
 
 from src.core.exceptions import ErrorCode, ToukaException
 from src.middleware.layers.dev_channel import DevChannelLayer
+from src.middleware.layers.environment_notice import EnvironmentChangesLayer
 from src.middleware.layers.hooks import HookLayer
 from src.middleware.layers.local_folders import LocalFoldersLayer
 from src.middleware.layers.monitor import turn_session_id
@@ -51,6 +52,7 @@ pipeline = ProxyPipeline([
     ToolLayer(),
     LocalFoldersLayer(),  # ADR-0376：這個靈魂能用電腦上的哪些資料夾
     DevChannelLayer(),  # ADR-0335：有沒看的開發者公告時附一行提醒（暫時功能）
+    EnvironmentChangesLayer(),  # ADR-0397：設定改過了；放最後，固定說明寫的是「最尾端」
 ])
 
 # Note: get_project_context lives in src/utils/async_db.py; home messages come from the mainline

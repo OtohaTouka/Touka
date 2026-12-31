@@ -57,7 +57,6 @@ const config: KnipConfig = {
     "@radix-ui/*",
     // 暫時保留的相容依賴
     "react-diff-view",
-    "socket.io-client",
     "xterm-addon-fit",
     "@astral-sh/ruff-wasm-web",
   ],

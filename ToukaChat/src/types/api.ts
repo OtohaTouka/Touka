@@ -4194,8 +4194,10 @@ export interface paths {
          *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved), and every soul avatar source the caller
-         *     set (ADR-0351). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), every soul avatar source the caller
+         *     set (ADR-0351), and the record of when the caller's computer settings
+         *     changed (ADR-0397; what a soul was already told stays in the conversation).
+         *     Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and
@@ -4445,8 +4447,10 @@ export interface paths {
          *     Scope: profile (display_name/bio), avatar (file + url), the SETTINGS of
          *     projects the caller owns (DB rows; physical ``root_path`` folders are KEPT,
          *     and owned projects' sessions are un-linked via ``project_id=NULL`` — their
-         *     conversation content is preserved), and every soul avatar source the caller
-         *     set (ADR-0351). Account (email/password/role/owned_agents),
+         *     conversation content is preserved), every soul avatar source the caller
+         *     set (ADR-0351), and the record of when the caller's computer settings
+         *     changed (ADR-0397; what a soul was already told stays in the conversation).
+         *     Account (email/password/role/owned_agents),
          *     agent conversations/memory, and audit trails are NOT touched.
          *
          *     Safeguards: identity from JWT (self only, no IDOR), CSRF Origin guard, and

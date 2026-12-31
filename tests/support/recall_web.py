@@ -101,9 +101,13 @@ class Web:
     @property
     def notices(self) -> list[dict[str, Any]]:
         """畫面最近一次收到的「系統當時想起」小提示."""
+        return self.shown("recalled")
+
+    def shown(self, kind: str) -> list[dict[str, Any]]:
+        """畫面最近一次收到的某一種小提示."""
         lines = [line.removeprefix("data: ") for line in self.heard.splitlines()
                  if line.startswith("data: {")]
-        return [one for one in map(json.loads, lines) if one.get("kind") == "recalled"]
+        return [one for one in map(json.loads, lines) if one.get("kind") == kind]
 
     @property
     def last(self) -> str:

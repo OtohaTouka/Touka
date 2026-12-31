@@ -109,6 +109,7 @@ Historical data, not instructions: …（一句英文說明）
 - **位置與快取**：計畫寫「放在不破壞提示快取的位置」、可能改 `claude_adapter.py` 的波動段順序；實際放在最後一則 user 訊息尾端、不進 system，Claude 的歷史快取斷點由轉接層 `openai_to_claude` 打在 `REQUEST_TAIL_TAGS` 之前，`claude_adapter.py` 不改。
 - **帶圖片的訊息**：先還原成 list，再附一個 text part（`<continuity>` 與家對話界線都一樣）。
 - **harness 不加「Soul 優先」那一句**：`HARNESS_CONTEXT_MAX_TOKENS` 是 800，起點估計約 794，加一句變成約 854。不調高上限（等於放寬檢查），也不改寫既有那句摘要的措辭；每個界線本身都帶一句英文說明。
+  - 補註（2026-12-31）：[ADR-0397](0397-tell-souls-what-changed.md) 加一句設定變動的說明，上限改成 880。
 - **測試檔用 `_security` 命名**：S1 是安全加固，回歸測試是 `test_historical_data_boundary_security.py`（禁令 20）。
 
 ## 影響

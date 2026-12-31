@@ -826,7 +826,7 @@ class SessionService:
     async def searchable(
         db: aiosqlite.Connection,
         identity: AgentIdentity,
-        patterns: tuple[str, str] = ("%", "%"),
+        patterns: tuple[str, str, str] = ("%", "%", "%"),
         only: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """這個靈魂現在查得到的對話；誰看得到只在這裡判斷（ADR-0277）.
@@ -851,7 +851,7 @@ class SessionService:
         cursor = await db.execute(
             "SELECT id, agent_id, is_home, home_for_agent, session_scope_version, title, "
             "owner_user_id, CASE WHEN ifnull(messages, '') LIKE ? ESCAPE '\\' "
-            "OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
+            "OR ifnull(messages, '') LIKE ? ESCAPE '\\' OR ifnull(messages, '') LIKE ? ESCAPE '\\' "
             "THEN ifnull(messages, '') END AS messages FROM user_sessions "
             "WHERE agent_id IN (?, ?) AND session_scope_version IN (1, 2) "
             "AND (? IS NULL OR id = ?)",

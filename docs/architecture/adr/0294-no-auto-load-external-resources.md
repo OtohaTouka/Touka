@@ -18,7 +18,7 @@
 
 ## 決定
 
-1. **拿掉開發終端伺服器**：`dev` 只跑 `sync-api`、`gen:artifact-runtime` 與 `next dev`；刪 `terminal_server.mjs`。只有它用到的套件（`node-pty`、`socket.io`、`socket.io-client`、`xterm-addon-fit`、`concurrently`）留到下一批依賴升級一起刪：開發用 `Dockerfile` 的 `npm rebuild node-pty`（供應鏈測試還釘著）與 knip 的兩個 `ignoreDependencies` 也到那時才拿掉。
+1. **拿掉開發終端伺服器**：`dev` 只跑 `sync-api`、`gen:artifact-runtime` 與 `next dev`；刪 `terminal_server.mjs`。只有它用到的套件（`node-pty`、`socket.io`、`socket.io-client`、`xterm-addon-fit`、`concurrently`）留到下一批依賴升級一起刪：開發用 `Dockerfile` 的 `npm rebuild node-pty`（供應鏈測試還釘著）與 knip 的兩個 `ignoreDependencies` 也到那時才拿掉。（2026-12-31：`socket.io` 與 `socket.io-client` 已刪，因為它們帶進來的 `ws` 又有四則 high 公告；`node-pty`、`xterm-addon-fit`、`concurrently` 照舊留到下一批。）
 2. **Markdown 圖片的判斷只有一份**：`markdownImagePolicy.decideMarkdownImage(src, pageOrigin, backendBase)`，純函式。
    - 一律先 `new URL(src, pageOrigin)` 解析再比 `origin`，不比字串開頭（`//evil`、`/\evil`、夾 tab 或換行的網址解析後都是外部來源）。
    - 載入：和前端頁面同來源、和目前連線的後端同來源、後端是本機（`localhost`／`127.0.0.1`／`[::1]`）時同協定同埠號的另一種本機寫法、`data:image/*`、和頁面同來源的 `blob:`。
@@ -81,7 +81,7 @@
 
 ## 驗證
 
-- `tests/lint/test_chat_dev_terminal_security.py`：`dev` 只啟動 `next dev`、`terminal_server.mjs` 不存在、`src/` 沒有程式開 socket 伺服器或 pty。
+- `tests/lint/test_chat_dev_terminal_security.py`：`dev` 只啟動 `next dev`、`terminal_server.mjs` 不存在、`src/` 沒有程式開 socket 伺服器或 pty、socket.io 與 engine.io 這組套件不在 `package.json` 與 lock 裡。
 - `tests/lint/test_chat_markdown_render_security.py`：`src/` 裡只有 `SafeMarkdown.tsx` 匯入 `react-markdown`（`from`、`import()`、`require()` 都算），它不收 rehype 外掛，`package.json` 與 `src/` 沒有 `rehype-raw`；產品程式不匯入 `mermaid`（型別除外），`mermaidRuntime` 只由 `mermaidSandbox.ts` 匯入，`ArtifactView` 經 `renderMermaidInSandbox` 畫圖；直接塞 HTML 只有流程圖一處、而且經 `sanitizeMermaidSvg`。
 - ToukaChat Vitest：
   - `src/lib/__tests__/markdownImagePolicy.security.test.ts`（外部、`//evil`、`/\evil`、tab／換行、大寫協定、帳密、`javascript:`、`data:text/html`、不同埠的本機、別處的 `blob:` 不載入；相對路徑、`data:image/png`、同來源、後端、本機另一種寫法載入）。
