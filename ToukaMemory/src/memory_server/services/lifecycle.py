@@ -23,11 +23,7 @@ from memory_server.services.index_state import (
     index_new_fact,
     live_semantic_hits,
 )
-from memory_server.utils.content_guard import (
-    cut_note,
-    memory_safety_flags,
-    sanitize_memory_content,
-)
+from memory_server.utils.content_guard import cut_note, memory_safety_flags, sanitize_memory_content
 from memory_server.utils.legacy_time import format_taipei
 from memory_server.vector import SemanticSearchUnavailableError, embedding_family
 
@@ -137,8 +133,7 @@ def check_new_memory(
             sanitized,
             flags,
             None,
-            f"⚠️ [重複內容] 記憶庫中已存在相同事實 (ID: {exact['id']})。"
-            f"{cut_note(content, saved=False)}",
+            f"⚠️ [重複內容] 記憶庫中已存在相同事實 (ID: {exact['id']})。{cut_note(content)}",
         )
 
     try:
@@ -163,7 +158,7 @@ def check_new_memory(
     if similar and similar[0]["_score"] > threshold:
         logger.warning("⚠️ [Manager] Blocking duplicate (Score: %.2f)", similar[0]["_score"])
         blocked = _similar_reply(similar[0]["fact_id"], replacing)
-        blocked += cut_note(content, saved=False)
+        blocked += cut_note(content)
     return CheckedContent(sanitized, flags, vector, blocked)
 
 
