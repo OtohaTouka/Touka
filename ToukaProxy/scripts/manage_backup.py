@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import string
 import subprocess
 import sys
@@ -31,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from dotenv import dotenv_values
 from memory_server.factual import FactualStore
 from memory_server.utils.no_follow import (
     LinkRefusedError,
@@ -69,6 +71,13 @@ SANCTUARY_FOLDERS = [
 # 滑動視窗與自動想起的設定（ADR-0112 補記；sliding_window_config.config_path）。只收這一個檔：
 # 設定資料夾可以指到同一處，那裡的帳號檔要走 config/proxy 那條路（還原時會清過），不能原樣再寫一次。
 WINDOW_SETTINGS = "config/sliding_window.json"
+# 心跳的排程（ADR-0150 補記）：備份只收清單，不收這一台的 token 與位址；還原先放在資料根，
+# 打開排程頁時 Proxy 才放回心跳服務（restored_schedules.place）。
+HEARTBEAT_SCHEDULES = "config/heartbeat/schedules.json"
+WAITING_SCHEDULES = "config/restored_schedules.json"
+HEARTBEAT_DIR_KEY = "HEARTBEAT_CONFIG_DIR"
+NO_SCHEDULES = "WARNING: heartbeat schedules are not in this backup"
+NOT_RESTORED = "WARNING: heartbeat schedules not restored; an earlier restore's may still wait"
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
 _RESTORABLE_FOLDERS = frozenset(os.path.normcase(folder) for folder in SANCTUARY_FOLDERS)
 # data 根底下備份會寫的檔案（第 4 步的 glob）
@@ -542,6 +551,17 @@ def _really_missing(path: Path) -> bool:
     return not path.exists()
 
 
+def _steady[T](look: Callable[[Path], T], path: Path) -> T | None:
+    """看一眼檔案；別人正在換就停一下再看，真的不在（連資料夾都沒有就不等）或讀不到回 None."""
+    for seconds in (*LOOK_AGAIN_SECONDS, None):
+        with contextlib.suppress(OSError):
+            return look(path)
+        if seconds is None or not path.parent.is_dir():
+            break
+        time.sleep(seconds)
+    return None
+
+
 def _is_listed_file(path: Path) -> bool:
     """剛列出來的是不是要收的檔案（不收換檔前的暫存檔）."""
     if SWAP_TEMP.fullmatch(path.name):
@@ -801,8 +821,34 @@ class PathResolver:
         return Path(self.project_root) / "ToukaProxy" / "config"
 
     def get_heartbeat_config_path(self) -> str:
-        """回傳 ToukaHeartbeat/config.json 路徑。"""
+        """回傳 ToukaHeartbeat/config.json 路徑（不用 Docker 時心跳用的）。"""
         return Path(self.project_root) / "ToukaHeartbeat" / "config.json"
+
+    def _heartbeat_dir_in_env(self) -> str:
+        """``.env`` 指定的心跳設定資料夾；沒寫、讀不到回空字串."""
+        content = _steady(Path.read_bytes, Path(self.get_env_path())) or b""
+        text = io.StringIO(content.decode("utf-8-sig", errors="replace"))
+        return dotenv_values(stream=text, interpolate=False).get(HEARTBEAT_DIR_KEY) or ""
+
+    def get_heartbeat_config_in_use(self) -> Path | None:
+        """心跳現在用的設定檔；找不到回 None.
+
+        ``.env`` 指定了資料夾就只看那裡。沒指定時幾個位置可能都有檔（``touka-init`` 是複製、
+        有人改成不用 Docker），取最近改過的：別的是搬家前留下的。
+        """
+        home = Path(self.get_env_path()).parent
+        if named := self._heartbeat_dir_in_env():
+            places = [home / named / "config.json"]
+        else:
+            places = [
+                home / "ToukaHeartbeat" / "config" / "config.json",
+                home / "heartbeat-config" / "config.json",
+                self.get_heartbeat_config_path(),
+                home / "ToukaHeartbeat" / "config.json",
+            ]
+        seen = {one: found for one in places if (found := _steady(Path.stat, one))}
+        files = [one for one, found in seen.items() if stat.S_ISREG(found.st_mode)]
+        return max(files, key=lambda one: seen[one].st_mtime_ns, default=None)
 
 
 class DockerController:
@@ -860,9 +906,11 @@ class BackupEngine:
                 if file.name.endswith(".json") and not file.name.endswith(".example"):
                     items.append((file, f"config/proxy/{file.name}"))
 
-        # 3. Heartbeat Config
+        # 3. Heartbeat Config：現在用的就是它、也讀得懂才收（排程另外收，見 _write_schedules）。
+        # 過時的收了，換一台還原時 touka-init 會把它當成現用的
         hb_config = self.resolver.get_heartbeat_config_path()
-        if not _really_missing(Path(hb_config)):
+        in_use = self.resolver.get_heartbeat_config_in_use() == hb_config
+        if in_use and _schedules_in(hb_config) is not None:
             items.append((hb_config, "config/heartbeat/config.json"))
 
         # 4. Root-level DBs（ADR-0104）：ui_sessions.db / feedback.db 等坐落於 data 根目錄，
@@ -909,7 +957,13 @@ class BackupEngine:
             ):
                 with zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zipf:
                     _write_items(zipf, items, Path(work))
-                    report = _write_agent_folders(zipf, self.resolver.get_sanctuary_path())
+                    data_root = Path(self.resolver.get_sanctuary_path())
+                    _write_schedules(
+                        zipf,
+                        _schedules_in(self.resolver.get_heartbeat_config_in_use()),
+                        _schedules_in(data_root / WAITING_SCHEDULES) or [],
+                    )
+                    report = _write_agent_folders(zipf, str(data_root))
                 raw.flush()
                 os.fsync(raw.fileno())
             output = _publish_new(tmp, backup_dir, stem)
@@ -950,6 +1004,42 @@ def _write_items(zipf: zipfile.ZipFile, items: list[tuple], work: Path) -> None:
         zipf.writestr(str(QDRANT_ARC / QDRANT_META), meta)
         for collection, copy in copies.items():
             zipf.write(copy, str(QDRANT_ARC / "collection" / collection / QDRANT_STORAGE))
+
+
+def _schedules_in(path: Path | None) -> list[dict] | None:
+    """這個檔裡的排程；沒有檔、讀不到、看不懂回 None."""
+    content = _steady(Path.read_bytes, path) if path else None
+    try:
+        rows = json.loads(content or b"").get("schedules", [])
+        return [row for row in rows if isinstance(row, dict)]
+    except (AttributeError, RecursionError, TypeError, ValueError):
+        return None
+
+
+def _write_schedules(zipf: zipfile.ZipFile, now: list[dict] | None, waiting: list[dict]) -> None:
+    """只收清單；上次還原後還沒放回去的一起收，編號相同以心跳現有的為準。沒收到就說."""
+    if now is None:
+        print(NO_SCHEDULES, file=sys.stderr)
+    known = [row.get("id") for row in now or []]  # 改壞的檔裡可能不是字串，不能用集合
+    rows = [*(now or []), *(row for row in waiting if row.get("id") not in known)]
+    if now is not None or rows:
+        zipf.writestr(HEARTBEAT_SCHEDULES, json.dumps({"schedules": rows}))
+
+
+def _leave_schedules_waiting(zipf: zipfile.ZipFile, place: Path) -> None:
+    """還原的排程先放在資料根；這份備份沒有的話，上一次還原留下的也不算了.
+
+    這時別的都換好了：做不到就說出來，不讓整個還原算失敗。
+    """
+    try:
+        if HEARTBEAT_SCHEDULES in zipf.namelist():
+            place.parent.mkdir(parents=True, exist_ok=True)
+            _write_atomically(place, zipf.read(HEARTBEAT_SCHEDULES))
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                _retry_while_locked(place.unlink)
+    except Exception as exc:
+        print(f"{NOT_RESTORED} ({type(exc).__name__})", file=sys.stderr)
 
 
 def _write_agent_folders(zipf: zipfile.ZipFile, data_path: str) -> WalkReport:
@@ -1524,7 +1614,13 @@ class RestoreEngine:
                     restore_proxy_config_member(zipf, member, arcname, config_dir, prepared)
                     step_up_report.users_written |= member in prepared
                 elif member == "config/heartbeat/config.json":
-                    _unpack_to(zipf, member, Path(self.resolver.get_heartbeat_config_path()))
+                    # 心跳用的是別處的檔就不寫：沒有人讀，下一次備份卻會以為它才是現用的。
+                    # 用的就是它也不蓋掉，排程另外放回去；更早的備份只有這一份，才照舊寫回去
+                    place = self.resolver.get_heartbeat_config_path()
+                    in_use = self.resolver.get_heartbeat_config_in_use()
+                    older = HEARTBEAT_SCHEDULES not in zipf.namelist()
+                    if in_use is None or (older and in_use == place):
+                        _unpack_to(zipf, member, place)
                 elif member.startswith("data/"):
                     target = Path(target_data_path).absolute()
                     if _restore_agent_member(zipf, member, target, report):
@@ -1557,6 +1653,7 @@ class RestoreEngine:
                             dst.mkdir(exist_ok=True)
                         elif src.exists():
                             shutil.move(src, dst)
+            _leave_schedules_waiting(zipf, Path(target_data_path) / WAITING_SCHEDULES)
 
         _print_skipped(report)
         print(f"# Restore completed from: {safe_text(Path(zip_path).as_posix(), path=True)}")

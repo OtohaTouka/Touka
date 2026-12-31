@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 from src.config import HEARTBEAT_EXTERNAL_URL, HEARTBEAT_TOKEN
 from src.core.exceptions import ErrorCode, ToukaException
-from src.services import mission_boards
+from src.services import mission_boards, restored_schedules
 from src.services.bot_service import BotsDisabled, bot_service
 from src.services.environment_record import get_environment_record
 from src.services.heartbeat_schedule_bridge import ONE_CHANGE_AT_A_TIME, HeartbeatScheduleBridge
@@ -60,14 +60,21 @@ def _system_bridge() -> HeartbeatScheduleBridge | None:
 
 
 async def _remove_schedules(identity: AgentIdentity) -> int:
-    """刪這個名字兩種寫法的排程，回刪了幾筆；位址沒設定回 0 並記警告；其他錯誤往外丟."""
-    bridge = _system_bridge()
-    if bridge is None:
-        logger.warning(
-            "There is no Heartbeat address, so schedules of %s were not checked", identity.agent_id
-        )
-        return 0
-    return await bridge.delete_for_agent(legacy_spellings(identity.agent_id))
+    """刪這個名字兩種寫法的排程，回刪了幾筆；位址沒設定回 0 並記警告；其他錯誤往外丟.
+
+    還原帶回來、還沒放回心跳的也拿掉（ADR-0150 補記）；正在放的先等它放完。
+    """
+    spellings = legacy_spellings(identity.agent_id)
+    async with ONE_CHANGE_AT_A_TIME:
+        restored_schedules.forget_soul(spellings)
+        bridge = _system_bridge()
+        if bridge is None:
+            logger.warning(
+                "There is no Heartbeat address, so schedules of %s were not checked",
+                identity.agent_id,
+            )
+            return 0
+        return await bridge.delete_for_agent(spellings)
 
 
 async def remove_schedules_of_person(user_id: str) -> None:

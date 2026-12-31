@@ -63,6 +63,9 @@ def layout(tmp_path: Path) -> dict[str, Path]:
     env.write_text("NORMAL_SETTING=kept\n", encoding="utf-8")
     config = tmp_path / "config"
     config.mkdir()
+    heartbeat = env.parent / "heartbeat-config" / "config.json"
+    heartbeat.parent.mkdir()
+    heartbeat.write_text('{"schedules": []}', encoding="utf-8")  # 沒有的話，每次備份都會警告
     return {
         "app": tmp_path / "app",
         "data": data,
@@ -945,6 +948,7 @@ def test_the_member_list_is_the_same_as_before_and_everything_restores(mb, layou
         assert sorted(archive.namelist()) == sorted(
             [
                 ".env",
+                "config/heartbeat/schedules.json",
                 "config/proxy/identity_map.json",
                 "data/legacy/Alice/old.json",
                 "data/soul/Alice/soul.md",

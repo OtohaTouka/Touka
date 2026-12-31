@@ -220,6 +220,10 @@ export function EnvSettings() {
             const res = await fetchTouka(proxyUrl, "/v1/system/backup/run", { method: "POST" });
             if (res.ok) {
                 setMessage(t("dashboard.env_settings.backup_success"));
+                const { schedules_included } = await res.json();
+                if (schedules_included === false) {
+                    toast.warning(t("dashboard.env_settings.backup_no_schedules"), { duration: Infinity, closeButton: true });
+                }
                 await fetchBackups();
                 setTimeout(() => setMessage(""), 5000);
             } else {

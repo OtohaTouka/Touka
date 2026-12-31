@@ -15,6 +15,5 @@
 > - **前端依賴**：用上面的 Node 先在 `ToukaIDE` 跑一次 `npm run install:controlled`（companion 測試要用它的 esbuild，沒裝會 ERROR）；要跑 guard_all 時 `ToukaChat` 也要跑過一次，再跑 `npm run gen:artifact-runtime`（沒有產生檔時 Guard #27 型別檢查會失敗）。
 > - **Git for Windows**：9 個安裝腳本測試用 Git for Windows 自帶的 `bin\bash.exe`（從 PATH 上 `git` 的位置推算，不用 WSL 的 `bash`）；沒裝時這 9 個以「Bash is unavailable on this host」跳過。
 > - **核對結尾摘要**：pytest 結尾會列出失敗、錯誤與每個跳過的原因（`pytest.ini` 的 `-rfEs`）。
->   - 已知的本機失敗：Docker Desktop 下 `test_local_compose_bindings` 有 6 個 failed（找不到 compose 外掛），以同一個 commit 的 GitHub CI 為準（ADR-0250 E1）。
 >   - 條件都對時只剩 21 個環境跳過：這台機器不能建 symlink 的 3、只在 POSIX 跑的 14（行程群組 1、檔案連結 12、大小寫有別的檔案系統 1；ADR-0293）、Windows 資料夾沒有可寫位元的 1、只在 Linux 跑的隔離測試模組 1（`tests/integration/test_isolation_linux.py`，整個模組算一個跳過；在 Docker 跑的方法見 `tests/README.md`）、要另外同意才跑的 Docker 部署與 ToukaIDE Marketplace 打包比對各 1。
 >   - 比這多就查原因，不能當成通過；新增或移除這類環境失敗或跳過時同步改這裡。

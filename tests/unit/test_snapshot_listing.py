@@ -152,7 +152,9 @@ class _Done:
     stderr = ""
 
 
-def _fake_backup(backups: Path, monkeypatch: pytest.MonkeyPatch, new_names: list[str]) -> None:
+def _fake_backup(
+    backups: Path, monkeypatch: pytest.MonkeyPatch, new_names: list[str], stderr: str = ""
+) -> None:
     script = backups.parent / "manage_backup.py"
     script.write_text("# stub", encoding="utf-8")
     monkeypatch.setattr(system_backup, "backup_script", lambda: script)
@@ -161,7 +163,9 @@ def _fake_backup(backups: Path, monkeypatch: pytest.MonkeyPatch, new_names: list
     def run(*_args: object, **_kwargs: object) -> _Done:
         for name in new_names:
             _zip(backups / name)
-        return _Done()
+        done = _Done()
+        done.stderr = stderr
+        return done
 
     monkeypatch.setattr(system_backup, "run_sync", run)
 
@@ -176,8 +180,20 @@ def test_l03_create_backup_returns_only_the_new_file_name(
         "status": "success",
         "message": "Backup created successfully",
         "filename": "Touka_Backup_new.zip",
+        "schedules_included": True,
     }
     assert "output" not in result
+
+
+def test_l03_a_backup_without_the_schedules_says_so(
+    backups: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """讀不到心跳的設定檔：備份照樣算成功，回傳與紀錄都要看得出來（ADR-0150 補記）."""
+    _fake_backup(backups, monkeypatch, ["a.zip"], stderr=f"{system_backup.NO_SCHEDULES}\n")
+    with caplog.at_level(logging.WARNING):
+        result = system_backup.create_backup()
+    assert (result["status"], result["schedules_included"]) == ("success", False)
+    assert "heartbeat schedules are not in this backup" in caplog.text
 
 
 @pytest.mark.parametrize("new_names", [[], ["a.zip", "b.zip"]])

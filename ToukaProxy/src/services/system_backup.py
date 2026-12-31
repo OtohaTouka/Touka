@@ -35,6 +35,8 @@ _backup_jobs: set[asyncio.Task[Any]] = set()
 # ADR-0109：自動排程備份的檔名前綴，與人工觸發的 ``Touka_Backup`` 區分。保留策略只修剪
 # 此前綴的檔（人工備份永不被自動刪、且不計入保留份數）。SSOT —— 排程器修剪亦引用此常數。
 AUTO_BACKUP_PREFIX = "Touka_AutoBackup"
+# 腳本讀不到心跳的設定檔時說的那一行（``manage_backup.NO_SCHEDULES``，測試核對兩邊一致）。
+NO_SCHEDULES = "WARNING: heartbeat schedules are not in this backup"
 
 
 def _forget_backup_job(task: asyncio.Task[Any]) -> None:
@@ -158,11 +160,12 @@ def is_listed_snapshot(name: str, directory: Path | None = None) -> Path | None:
     return candidate if _is_regular_file(candidate) else None
 
 
-def create_backup(*, auto: bool = False) -> dict[str, str | None]:
+def create_backup(*, auto: bool = False) -> dict[str, str | bool | None]:
     """執行即時全系統備份（`manage_backup.py backup --no-docker` ＋ Proxy 的路徑參數）。
 
-    成功回傳 ``{"status","message","filename"}``：filename 是這次新增的快照檔名（在備份鎖內比對
-    前後清單；不是剛好多一份就填 None 並記警告），不回傳腳本輸出（有絕對路徑）；
+    成功回傳 ``{"status","message","filename","schedules_included"}``：filename 是這次新增的快照檔名
+    （在備份鎖內比對前後清單；不是剛好多一份就填 None 並記警告），``schedules_included`` 是
+    有沒有帶到心跳的排程（ADR-0150 補記），不回傳腳本輸出（有絕對路徑）；
     任何失敗 raise ``SYSTEM_BACKUP_FAILED``，讓呼叫端（破壞性操作）可在無備份時安全中止。
     資料根不存在時腳本直接失敗，不會產出不含資料的快照。
     以 ``sys.executable`` 確保用當前執行中的直譯器（與伺服器同一個 venv）。
@@ -189,7 +192,8 @@ def create_backup(*, auto: bool = False) -> dict[str, str | None]:
     except Exception:
         logger.exception("Unexpected error during backup")
         raise ToukaException(ErrorCode.SYSTEM_BACKUP_FAILED) from None
-    for line in done.stderr.splitlines():
+    said = done.stderr.splitlines()
+    for line in said:
         if line.startswith("WARNING:"):  # 備份做好了，但有東西要讓人知道（例如某個對話庫壞了）
             logger.warning("Backup script: %s", redact_secrets_from_content(line)[0])
     added = sorted(after - before)
@@ -202,4 +206,5 @@ def create_backup(*, auto: bool = False) -> dict[str, str | None]:
         "status": "success",
         "message": "Backup created successfully",
         "filename": added[0] if len(added) == 1 else None,
+        "schedules_included": NO_SCHEDULES not in said,
     }
