@@ -19,6 +19,8 @@ RUN_REPORT_BUSY_SECONDS: Final = 15.0
 OLD_TOUKA_SECONDS: Final = 600.0
 _OK: Final = 200
 NOT_FOUND: Final = 404
+# 上一版的 Touka 不認得的欄位
+UNPROCESSABLE: Final = 422
 
 
 def run_news(

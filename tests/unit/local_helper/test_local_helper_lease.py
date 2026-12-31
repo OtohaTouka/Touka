@@ -29,6 +29,8 @@ from touka_local.lease import (
     LEASE_TOUKA_OLD,
     LEASE_UNPAIRED,
     LEASE_UNREADABLE,
+    OFFER_READ_SECONDS,
+    OFFER_WORK_SECONDS,
     REASON_ACCOUNT,
     REASON_CLOCK,
     REASON_EXPIRED,
@@ -280,6 +282,142 @@ def test_a_change_right_after_the_last_check_ends_the_new_lease(
     book.start_lease(ticket)
     assert book.report() is None
     assert book.status() is None
+
+
+# --- 在 Touka 送來的視窗上順便開的（ADR-0398）---
+
+
+def _opened_and_ended(book: LeaseBook, clock: Clock, context: Context, how: str) -> None:
+    """等的時候有人從系統匣開了一個，後來又結束了。收回過就是不要，不能自己又冒出一個。"""
+    _start(book)
+    if how == "touka":
+        reported = book.report()
+        assert reported is not None
+        assert book.end_if(reported[0], REASON_TOUKA)
+    elif how == "expired":
+        clock.wall += MAX_LEASE_SECONDS + 1
+    else:
+        kept = getattr(context, how)
+        setattr(context, how, "b" * 64)
+        assert book.status() is None
+        setattr(context, how, kept)
+    assert book.status() is None
+
+
+@pytest.mark.parametrize("how", ["touka", "expired", "mark", "pairing"])
+@pytest.mark.parametrize("agreed", [True, False])
+def test_any_ending_while_it_waits_wins(tmp_path, clock, context, how, agreed) -> None:
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    ticket = book.mark_agreed(ticket) if agreed else ticket
+    _opened_and_ended(book, clock, context, how)
+    assert _refused_to_start(book, ticket) == "lease_changed"
+    assert book.status() is None
+
+
+def test_an_ending_between_the_last_check_and_the_start_wins(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    """最後一次檢查之後才開了又結束：在同一段鎖裡再比一次。"""
+    book = _book(tmp_path, clock, context)
+    ticket = book.mark_agreed(book.prepare())
+    real = book.prepare
+
+    def opened_and_ended_right_after():
+        fresh = real()
+        monkeypatch.setattr(book, "prepare", real)
+        _opened_and_ended(book, clock, context, "touka")
+        return fresh
+
+    monkeypatch.setattr(book, "prepare", opened_and_ended_right_after)
+    assert _refused_to_start(book, ticket) == "lease_changed"
+    assert book.status() is None
+
+
+def test_an_agreed_ticket_lasts_ten_minutes(tmp_path, clock, context) -> None:
+    """同意之後要建資料夾、放 Python、檢查，等得比系統匣的框久；太久了就不算。"""
+    book = _book(tmp_path, clock, context)
+    late = book.mark_agreed(book.prepare())
+    clock.tick(OFFER_WORK_SECONDS + 1)
+    assert not book.still_good(late)
+    assert _refused_to_start(book, late) == "lease_late"
+    ticket = book.mark_agreed(book.prepare())
+    clock.tick(OFFER_WORK_SECONDS)
+    assert book.still_good(ticket)
+    book.start_lease(ticket)
+    assert book.report() is not None
+
+
+def test_an_offer_left_unread_is_late(tmp_path, clock, context) -> None:
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    clock.tick(OFFER_READ_SECONDS + 1)
+    late = book.mark_agreed(ticket)
+    assert not book.still_good(late)
+    assert _refused_to_start(book, late) == "lease_late"
+
+
+def test_agreeing_keeps_the_time_it_was_drawn(tmp_path, clock, context) -> None:
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    clock.tick(OFFER_READ_SECONDS)
+    agreed = book.mark_agreed(ticket)
+    assert (agreed.at, agreed.agreed) == (ticket.at, ticket.at + OFFER_READ_SECONDS)
+    clock.tick(OFFER_WORK_SECONDS)
+    book.start_lease(agreed)
+    assert book.report() is not None
+
+
+def test_a_ticket_nobody_agreed_to_keeps_two_minutes(tmp_path, clock, context) -> None:
+    """沒有經過同意的票（系統匣那條）照舊兩分鐘，不能拿較長的時間。"""
+    book = _book(tmp_path, clock, context)
+    ticket = book.prepare()
+    clock.tick(START_TICKET_SECONDS + 1)
+    assert not book.still_good(ticket)
+    assert _refused_to_start(book, ticket) == "lease_late"
+
+
+def test_an_agreed_ticket_never_replaces_a_lease(tmp_path, clock, context) -> None:
+    """換掉會停掉所有正在跑的程式：順便開的絕不換。"""
+    book = _started(tmp_path, clock, context)
+    before = book.report()
+    ticket = book.mark_agreed(book.prepare())
+    assert _refused_to_start(book, ticket) == "lease_changed"
+    assert book.report() == before
+
+
+def test_replacing_from_the_tray_still_works(tmp_path, clock, context) -> None:
+    book = _started(tmp_path, clock, context)
+    before = book.report()
+    book.start_lease(book.prepare())
+    after = book.report()
+    assert before is not None
+    assert after is not None
+    assert after[0] != before[0]
+
+
+@pytest.mark.parametrize("how", ["late", "open", "ended", "stopped"])
+def test_a_ticket_that_went_bad_stays_bad(tmp_path, clock, context, how) -> None:
+    """說過「不會開」就不會再變回「會」，而且真的開不了：視窗上的字靠它。"""
+    book = _book(tmp_path, clock, context)
+    ticket = book.mark_agreed(book.prepare())
+    assert book.still_good(ticket)
+    if how == "late":
+        clock.tick(OFFER_WORK_SECONDS + 1)
+    elif how == "stopped":
+        book.end_now(REASON_STOPPED)
+    else:
+        _start(book)
+        assert not book.still_good(ticket)
+        if how == "ended":
+            reported = book.report()
+            assert reported is not None
+            book.end_if(reported[0], REASON_TOUKA)
+    for _ in range(2):
+        assert not book.still_good(ticket)
+        clock.tick(1)
+        book.tick()
+    assert _refused_to_start(book, ticket) in ("lease_late", "lease_changed")
 
 
 def test_a_ticket_starts_only_one_lease(tmp_path, clock, context) -> None:
@@ -1326,6 +1464,41 @@ def test_a_lease_file_that_cannot_be_read_is_told_as_such(
     _started(tmp_path, clock, context)
     _unreadable(monkeypatch)
     assert _book(tmp_path, clock, context).tell("pair-1") == LeaseTold("unreadable")
+
+
+def test_replacing_a_lease_is_never_told_as_none(tmp_path, clock, context, monkeypatch) -> None:
+    """換新租約、檔案還沒寫好的那一瞬間：說成沒有的話，Touka 會多記一次結束再開始（ADR-0397）。"""
+    book = _started(tmp_path, clock, context)
+    before = book.tell("pair-1")
+    heard = []
+    real = lease_module.durable_write_text
+
+    def written(file: Path, text: str) -> None:
+        heard.append(book.tell("pair-1"))
+        real(file, text)
+
+    monkeypatch.setattr(lease_module, "durable_write_text", written)
+    _start(book)
+    assert heard == [before]
+    after = book.tell("pair-1")
+    assert after.state == "active"
+    assert after.id != before.id
+
+
+def test_a_first_lease_is_not_told_before_it_is_written(
+    tmp_path, clock, context, monkeypatch
+) -> None:
+    book = _book(tmp_path, clock, context)
+    heard = []
+    real = lease_module.durable_write_text
+
+    def written(file: Path, text: str) -> None:
+        heard.append(book.tell("pair-1"))
+        real(file, text)
+
+    monkeypatch.setattr(lease_module, "durable_write_text", written)
+    _start(book)
+    assert heard == [LeaseTold("none")]
 
 
 def test_another_pairing_hears_nothing_about_the_lease(tmp_path, clock, context) -> None:

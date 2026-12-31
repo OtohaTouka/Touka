@@ -15,11 +15,20 @@ from unittest.mock import MagicMock
 
 import pytest
 from test_local_helper_cage import COMFY, World
+from test_local_helper_lease_offer import Room
 from touka_local.approval import PendingApproval
 from touka_local.display import DisplayScale
 from touka_local.errors import Refused
+from touka_local.lease import LEASE_NO_CONTACT, OFFER_READ_SECONDS, OFFER_WORK_SECONDS
 from touka_local.open_request import STATE_NOT_OPENABLE, STATE_OPENABLE
+from touka_local.protocol import (
+    OFFER_ALREADY,
+    OFFER_NOT_STARTED,
+    OFFER_PAUSED,
+    OFFER_STARTED,
+)
 from touka_local.revoke import CHANGE_NO_NETWORK, CHANGE_REMOVE
+from touka_local.touka_folder import FOLDER_OPEN, FOLDER_UNCHECKED
 from touka_local.view import EXEC_NO_STOP, STARTER_FAILED, refusal_text
 from touka_local.workspace import ADD, EXECUTABLE, WIDEN, WorkspaceRequest
 
@@ -31,11 +40,13 @@ if sys.platform == "win32":
     from touka_local.scan_window import FolderOpener
     from touka_local.service import CLOSE_WAIT
     from touka_local.view import LEASE_STOPPED_TEXT, OPENING_STOPPED_TOO
-    from touka_local.workspace_text import TOO_LATE
+    from touka_local.workspace_text import LEASE_LAPSED, LEASE_UNSURE, too_late_text
     from touka_local.workspace_window import WorkspaceScanWindow, WorkspaceWindow
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+
+    from touka_local.lease_offer import LeaseOffer
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="只測真 Windows")
 
@@ -75,14 +86,39 @@ class Screen:
         self.closed: list[bool] = []
         self.window: WorkspaceScanWindow | None = None
         self.no_threads = False
+        # 背景的工作一交出去就做完
+        self.at_once = False
+        # 順便開的租約（ADR-0398）：真的租約檔，假的時鐘
+        self.room = Room(world.folder)
+        self.told_lease: list[str] = []
+        self.lease_problem: str | None = None
+        self.looked_for_lease = 0
+        # 放掉位置的那一刻，租約怎麼樣了
+        self.when_over: list[tuple[bool, list[str]]] = []
 
     def _spawn(self, work: Callable[[], None]) -> None:
         if self.no_threads:
             raise RuntimeError
-        self.works.append(work)
+        if self.at_once:
+            work()
+        else:
+            self.works.append(work)
+
+    def _over(self, opened: bool) -> None:
+        self.over.append(opened)
+        self.when_over.append((self.room.book.report() is not None, list(self.told_lease)))
+
+    def _look_for_lease(self) -> str | None:
+        self.looked_for_lease += 1
+        return self.lease_problem
 
     def open(
-        self, request: WorkspaceRequest, *, note: str = "", starter: Any = None
+        self,
+        request: WorkspaceRequest,
+        *,
+        note: str = "",
+        starter: Any = None,
+        offer: LeaseOffer | None = None,
     ) -> WorkspaceScanWindow:
         options = {"pathext": (), "special_acl": lambda _path: False}
         self.window = WorkspaceScanWindow(
@@ -91,9 +127,13 @@ class Screen:
             grants=self.world.book,
             opener=FolderOpener(self.world.keeper, request.folder, options, starter),
             note=note,
+            offer=offer,
+            lease_offers=self.room.offers,
+            told_lease=self.told_lease.append,
+            look_for_lease=self._look_for_lease,
             notify=self.noticed.append,
             on_opened=lambda grant: self.opened.append(grant.name),
-            on_over=self.over.append,
+            on_over=self._over,
             on_close=lambda: self.closed.append(True),
             say=self.said.append,
             spawn=self._spawn,
@@ -197,12 +237,13 @@ def test_not_pressing_again_opens_nothing(
     screen.world.fs.add_file(f"{COMFY}\\.env", b"x")
     if how == "late":
         monkeypatch.setattr(workspace_window, "WORKSPACE_DECISION_SECONDS", 0.6)
-    window = screen.open(_request(screen.world, EXECUTABLE))
+    request = _request(screen.world, EXECUTABLE)
+    window = screen.open(request)
     screen.work()
     if how == "late":
         screen.wait(1.4)
-        assert (screen.text, screen.can_press) == (TOO_LATE, False)
-        assert screen.noticed[-1] == TOO_LATE
+        assert (screen.text, screen.can_press) == (too_late_text(request), False)
+        assert screen.noticed[-1] == screen.text
     else:
         window.close()
     assert (screen.over, screen.world.book.grants(), screen.works) == ([False], [], [])
@@ -585,7 +626,7 @@ def test_what_is_left_is_written_on_the_window(
     screen.work()
     if how == "late":
         screen.wait(1.4)
-        assert TOO_LATE in screen.text
+        assert too_late_text(new) in screen.text
     else:
         if how == "cancelled":
             window.close()
@@ -699,11 +740,228 @@ def test_waiting_to_quit_says_it_only_at_the_end(
     assert len(main.boxes) == (not given_up)
 
 
+# --- 順便開始租約（ADR-0398）---
+
+
+@pytest.fixture
+def asked(screen: Screen) -> WorkspaceRequest:
+    return _request(screen.world, EXECUTABLE, with_lease=True)
+
+
+def _title(screen: Screen) -> str:
+    assert screen.window is not None
+    return str(screen.window._window.title())
+
+
+def _button(screen: Screen) -> str:
+    assert screen.window is not None
+    return str(screen.window._confirm["text"])
+
+
+def _mentions_lease(screen: Screen) -> tuple[bool, bool, bool]:
+    """標題、按鈕、說明各有沒有寫會開始租約。"""
+    return tuple("開始 7 天" in text for text in (_title(screen), _button(screen), screen.text))
+
+
+def test_the_lease_starts_before_the_place_is_let_go(
+    screen: Screen, asked: WorkspaceRequest
+) -> None:
+    """放掉位置之後 Touka 就會聽到「做完了」：那時租約要已經有結果。"""
+    screen.open(asked, offer=screen.room.agreed())
+    screen.work()
+    assert (screen.told_lease, screen.looked_for_lease) == ([], 0)
+    screen.work()
+    assert screen.when_over == [(True, [OFFER_STARTED])]
+    assert (screen.opened, screen.over) == (["ComfyUI"], [True])
+    assert screen.text.endswith("可以上網。7 天的租約也開始了。")
+
+
+def test_nobody_asked_for_a_lease_starts_none(screen: Screen) -> None:
+    screen.open(_request(screen.world, EXECUTABLE))
+    screen.work()
+    screen.work()
+    assert screen.when_over == [(False, [])]
+    assert "租約" not in screen.text
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_cancelling_after_the_last_point_opens_no_lease(
+    screen: Screen, asked: WorkspaceRequest, closed: bool
+) -> None:
+    """背景剛好做完、視窗還沒來看結果時按了取消（或整個關掉）：資料夾開了，租約不能開。"""
+    window = screen.open(asked, offer=screen.room.agreed())
+    screen.work()
+    screen.works.pop(0)()
+    window.close()
+    if closed:
+        window.close()
+    window._poll()
+    assert screen.when_over == [(False, [OFFER_NOT_STARTED])]
+    assert screen.opened == ["ComfyUI"]
+    assert "因為按了取消、全部停止或結束，租約沒有開始" in screen.said[-1]
+    assert (screen.noticed == [screen.said[-1]]) == closed
+
+
+def test_quitting_while_the_folder_finishes_opens_no_lease(
+    screen: Screen, asked: WorkspaceRequest
+) -> None:
+    screen.open(asked, offer=screen.room.agreed())
+    screen.work()
+    screen.room.quitting = True
+    screen.work()
+    assert screen.when_over == [(False, [OFFER_NOT_STARTED])]
+    assert screen.opened == ["ComfyUI"]
+
+
+@pytest.mark.parametrize("offered", [True, False])
+def test_the_second_press_mentions_the_lease_only_with_an_offer(
+    screen: Screen, asked: WorkspaceRequest, offered: bool
+) -> None:
+    screen.world.fs.add_file(f"{COMFY}\\.env", b"x")
+    window = screen.open(asked, offer=screen.room.agreed() if offered else None)
+    screen.work()
+    assert _mentions_lease(screen) == (offered,) * 3
+    assert ("開始 7 天" in screen.noticed[-1]) == offered
+    screen.wait()
+    window._confirm.invoke()
+    screen.work()
+    assert screen.told_lease == [OFFER_STARTED if offered else OFFER_NOT_STARTED]
+    # 有結果了：標題不能還說「並開始」
+    assert _mentions_lease(screen)[0] is False
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "kept"),
+    [(360, 0, True), (360, OFFER_WORK_SECONDS - 359, False), (660, 0, False), (0, -1, False)],
+)
+def test_the_second_window_stops_promising_a_lease(
+    screen: Screen, asked: WorkspaceRequest, before: float, after: float, kept: bool
+) -> None:
+    """檢查或等太久，或等的時候從圖示開了一個（``after`` 是 -1）：字馬上改掉，不會再改回來。"""
+    screen.world.fs.add_file(f"{COMFY}\\.env", b"x")
+    window = screen.open(asked, offer=screen.room.agreed())
+    screen.room.clock.tick(before)
+    screen.work()
+    assert _mentions_lease(screen) == (before < OFFER_WORK_SECONDS,) * 3
+    if after < 0:
+        screen.room.open_from_tray()
+    else:
+        screen.room.clock.tick(after)
+    window._count_down()
+    assert _mentions_lease(screen) == (kept,) * 3
+    assert (LEASE_LAPSED in screen.text) != kept
+    screen.wait()
+    window._confirm.invoke()
+    screen.work()
+    code = OFFER_STARTED if kept else OFFER_ALREADY if after < 0 else OFFER_NOT_STARTED
+    assert screen.told_lease == [code]
+
+
+def test_pressing_again_does_not_give_more_time(screen: Screen, asked: WorkspaceRequest) -> None:
+    """時間從第一次按同意算起。"""
+    screen.world.fs.add_file(f"{COMFY}\\.env", b"x")
+    window = screen.open(asked, offer=screen.room.agreed())
+    screen.work()
+    screen.room.clock.tick(OFFER_READ_SECONDS)
+    screen.wait()
+    window._confirm.invoke()
+    screen.room.clock.tick(OFFER_WORK_SECONDS - OFFER_READ_SECONDS + 1)
+    screen.work()
+    assert screen.told_lease == [OFFER_NOT_STARTED]
+    assert "隔太久了" in screen.text
+
+
+def test_the_look_before_the_lease_is_not_on_the_window(
+    screen: Screen, asked: WorkspaceRequest
+) -> None:
+    """看權限要讀磁碟：在背景看，看到問題就不開。"""
+    screen.open(asked, offer=screen.room.agreed())
+    screen.work()
+    screen.lease_problem = FOLDER_OPEN
+    screen.works.pop(0)()
+    assert (screen.looked_for_lease, screen.told_lease) == (1, [])
+    assert screen.window is not None
+    screen.window._poll()
+    assert (screen.looked_for_lease, screen.told_lease) == (1, [OFFER_NOT_STARTED])
+    assert refusal_text(FOLDER_OPEN) in screen.text
+
+
+def test_a_look_that_never_happened_opens_no_lease(
+    screen: Screen, asked: WorkspaceRequest
+) -> None:
+    window = screen.open(asked, offer=screen.room.agreed())
+    window._apply = lambda scan, **progress: window._folder_opener.make(
+        scan, online=True, asked=asked.seen, **progress
+    )
+    screen.work()
+    screen.work()
+    assert (screen.opened, screen.told_lease) == (["ComfyUI"], [OFFER_NOT_STARTED])
+    assert refusal_text(FOLDER_UNCHECKED) in screen.text
+
+
+def test_trouble_with_the_lease_does_not_undo_the_folder(
+    screen: Screen, asked: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """資料夾已經開好了，不能說成沒有開放；租約不知道就說不知道，也不告訴 Touka。"""
+    offer = screen.room.agreed()
+    monkeypatch.setattr(screen.room.book, "start_lease", MagicMock(side_effect=OSError))
+    screen.open(asked, offer=offer)
+    screen.work()
+    screen.work()
+    assert (screen.opened, screen.over, screen.told_lease) == (["ComfyUI"], [True], [])
+    assert screen.text.startswith("已開放「ComfyUI」")
+    assert screen.text.endswith(LEASE_UNSURE)
+
+
+@pytest.mark.parametrize("how", ["started", "no lease", "note", "paused", "not started", "stopped"])
+def test_a_result_closes_itself_only_when_everything_went_well(
+    screen: Screen, asked: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """都照同意的做完了：通知一次、視窗自己關。有要人知道的，留著。"""
+    request = replace(asked, with_lease=how != "no lease")
+    offer = screen.room.agreed() if request.with_lease else None
+    if how == "paused":
+        real = screen.room.book.start_lease
+
+        def paused_after(ticket: Any) -> None:
+            real(ticket)
+            screen.room.context.problem = LEASE_NO_CONTACT
+
+        monkeypatch.setattr(screen.room.book, "start_lease", paused_after)
+    window = screen.open(request, offer=offer, note="沒有放 Python。" if how == "note" else "")
+    screen.work()
+    screen.lease_problem = FOLDER_OPEN if how == "not started" else None
+    if how == "stopped":
+        screen.works.pop(0)()
+        window.close()
+        window._poll()
+    else:
+        screen.work()
+    well = how in ("started", "no lease")
+    screen.wait(0.05)
+    assert (screen.closed, window._closed) == ([True] * well, well)
+    assert screen.noticed == [screen.said[-1]] * well
+    assert screen.over == [True]
+    if how == "paused":
+        assert screen.told_lease == [OFFER_PAUSED]
+
+
+def test_one_that_is_done_while_the_window_is_made(screen: Screen) -> None:
+    """不用檢查的那兩種，背景可能在視窗還沒畫完時就做好了：不能先把視窗關掉。"""
+    screen.at_once = True
+    window = screen.open(_request(screen.world, ADD, NOTES, writable=False))
+    assert (screen.over, screen.opened, window._closed) == ([True], ["Notes"], False)
+    screen.wait(0.05)
+    assert (screen.closed, screen.noticed) == ([True], ["已開放「Notes」：只能看。"])
+
+
 # --- 問人 ---
 
 
 class Asking:
-    def __init__(self, root: Any, request: WorkspaceRequest) -> None:
+    def __init__(
+        self, root: Any, request: WorkspaceRequest, offer: LeaseOffer | None = None
+    ) -> None:
         self.pressed: list[str] = []
         self.window = WorkspaceWindow(
             root,
@@ -711,6 +969,8 @@ class Asking:
             lease=None,
             lease_unknown=False,
             following=True,
+            offer=offer,
+            lease_note="",
             on_approve=lambda: self.pressed.append("approve"),
             on_reject=lambda: self.pressed.append("reject"),
             display=DisplayScale(),
@@ -718,12 +978,20 @@ class Asking:
         self.window.pointer = lambda: (-1, -1)
 
 
+@pytest.mark.parametrize("offered", [False, True])
 def test_it_can_only_be_agreed_to_after_reading_to_the_end(
-    screen: Screen, monkeypatch: pytest.MonkeyPatch
+    screen: Screen, asked: WorkspaceRequest, monkeypatch: pytest.MonkeyPatch, offered: bool
 ) -> None:
+    """順便開租約的多一格，寫的就是那一份，也要看到最後（ADR-0398）。"""
     monkeypatch.setattr(run_window, "APPROVE_DELAY_SECONDS", 0.05)
-    asking = Asking(screen.root, _request(screen.world, EXECUTABLE))
+    offer = screen.room.ask()[0] if offered else None
+    asking = Asking(screen.root, asked, offer)
     window = asking.window
+    assert len(window.boxes) == 2 + offered
+    assert ("7 天租約" in str(window.window.title())) == offered
+    if offer is not None:
+        shown = window.boxes[-1].text.get("1.0", "end-1c")
+        assert shown == "".join(piece.shown for piece in offer.words)
     window.window.geometry("860x420")
 
     def look(seconds: float) -> None:
@@ -737,8 +1005,11 @@ def test_it_can_only_be_agreed_to_after_reading_to_the_end(
     assert str(window.approve["text"]) == "同意"
     assert "「同意」" in str(window.hint["text"])
     assert str(window.approve["state"]) == "disabled"
-    for box in window.boxes:
+    for box in window.boxes[:-1]:
         box.text.see("end")
+    look(0.3)
+    assert str(window.approve["state"]) == "disabled"
+    window.boxes[-1].text.see("end")
     for _ in range(20):  # 電腦忙的時候畫得慢
         look(0.3)
         if str(window.approve["state"]) == "normal":
