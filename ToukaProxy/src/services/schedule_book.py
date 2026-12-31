@@ -18,6 +18,7 @@ from src.utils.async_db import guarded_db
 from src.utils.auth_mode import mode_for_level
 from src.utils.schedules_db import Order
 from src.utils.session_scope import channel_session_id
+from src.utils.time_utils import get_current_epoch_ms
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -75,9 +76,11 @@ def why_not(known: Order | None, now: Order) -> str | None:
 
 
 def _asks(one: HeartbeatSchedule, known: Order | None, now: Order) -> bool:
-    """要不要請人確認：開著卻不會跑，而且看得到它的內容."""
+    """要不要請人確認：還會到點、開著卻不會跑，而且看得到它的內容."""
     fine = (None, "conversation_gone")
-    return one.active and bool(now.prompt_mark) and why_not(known, now) not in fine
+    passed = one.mode == "once" and (one.once_datetime or 0) <= get_current_epoch_ms()
+    asked = one.active and not passed and bool(now.prompt_mark)
+    return asked and why_not(known, now) not in fine
 
 
 @asynccontextmanager
@@ -104,8 +107,10 @@ async def copied() -> bool:
 async def copy_once(schedules: list[HeartbeatSchedule]) -> None:
     """第一次更新：Heartbeat 現有的抄成 ``legacy``，照舊跑；之後才出現、不認得的要人確認."""
     async with _writing() as db:
+        if await schedules_db.copied(db):
+            return
         book = await schedules_db.orders(db)
-        for one in [] if await schedules_db.copied(db) else schedules:
+        for one in schedules:
             now = content_of(one)
             if now.prompt_mark and now.schedule_id not in book:
                 state = "on" if one.active else "off"
@@ -141,7 +146,7 @@ async def begin(one: HeartbeatSchedule, person_id: str, *, stop: bool) -> Order 
         if stop:
             await schedules_db.set_state(db, now.schedule_id, "off")
         else:
-            await _save(db, now, person_id, "saving")
+            await _save(db, now, person_id, "saving" if one.active else "off")
     return before
 
 
@@ -152,17 +157,12 @@ async def settle(schedule_id: str, *, active: bool) -> None:
 
 
 async def put_back(schedule_id: str, before: Order | None) -> None:
-    """Heartbeat 確定沒存：回到原本那一列."""
+    """Heartbeat 確定沒存：回到原本那一列；原本沒有、或 Heartbeat 那邊刪掉了是 ``None``，拿掉."""
     async with _writing() as db:
         if before is None:
             await schedules_db.drop(db, [schedule_id])
         else:
             await schedules_db.save(db, before)
-
-
-async def forget(schedule_id: str) -> None:
-    """Heartbeat 那邊刪掉了."""
-    await put_back(schedule_id, None)
 
 
 async def confirm(schedules: list[HeartbeatSchedule], person_id: str) -> None:
@@ -192,7 +192,7 @@ async def admit(now: Order, due_at: int) -> Booked | None:
     if first and known and reason is None:
         return Booked((now.schedule_id, due_at), known.person_id, now)
     why = reason if first else "it already came"
-    logger.warning("💓 [Heartbeat] Schedule %s did not run: %s.", now.schedule_id, why)
+    logger.warning("💓 [Heartbeat] Schedule %r did not run: %s.", now.schedule_id, why)
     return None
 
 
@@ -205,7 +205,7 @@ async def start(booked: Booked, session_id: str) -> bool:
             reason = "changed_outside"
         to = "stopped" if reason else "running"
         moved = await schedules_db.move(db, booked.run, to, reason, session_id)
-    logger.info("💓 [Heartbeat] Schedule %s: %s (%s).", booked.run[0], to, reason)
+    logger.info("💓 [Heartbeat] Schedule %r: %s (%s).", booked.run[0], to, reason)
     return moved and reason is None
 
 

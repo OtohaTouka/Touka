@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.routers import heartbeat as router
@@ -21,6 +22,7 @@ from src.services import schedule_book
 from src.utils import schedules_db
 from src.utils.async_db import get_async_db
 from src.utils.step_up_routes import ROUTE_LEVELS, StepUpLevel
+from src.utils.time_utils import get_current_epoch_ms
 
 from tests.support.schedule_bridge import (
     ORIGIN,
@@ -218,13 +220,31 @@ def test_a_crash_while_saving_never_runs_it_for_the_wrong_person(
     assert page.runs_as() == whose
 
 
-@pytest.mark.parametrize("what", ["stop", "delete"])
+@pytest.mark.parametrize("what", ["stop", "stop and more pulses", "delete"])
 def test_a_crash_while_stopping_or_deleting_leaves_it_stopped(page: Page, what: str) -> None:
+    """同一次存檔又改別的、又關掉也一樣：他按的是關掉."""
     page.save()
     page.controls["before_mutation"] = _crash
     with pytest.raises(RuntimeError):
-        page.save(active=False) if what == "stop" else page.ask("DELETE", "/ours", "alice")
+        if what == "delete":
+            page.ask("DELETE", "/ours", "bob")
+        else:
+            page.save("bob", active=False, pulse_count=3 if "more" in what else 1)
     page.controls.clear()
+    assert page.runs_as() == "no"
+    assert page.seen() == (None, True)
+
+
+def test_a_crash_while_turning_it_on_does_not_vouch_for_it_later(page: Page) -> None:
+    """按打開、還沒送到就當掉：Heartbeat 那邊還是停的，之後在別處打開要再問人."""
+    page.save()
+    page.save(active=False)
+    page.controls["before_mutation"] = _crash
+    with pytest.raises(RuntimeError):
+        page.save(active=True)
+    page.controls.clear()
+    assert page.seen() == ("you", False)
+    page.edit_file("ours", active=True)
     assert page.runs_as() == "no"
     assert page.seen() == (None, True)
 
@@ -257,6 +277,29 @@ def test_when_heartbeat_says_it_did_not_save_the_old_one_goes_on(page: Page, wha
     assert refused.status_code == 409
     assert asyncio.run(_book())["ours"] == before
     assert page.runs_as() == "alice"
+
+
+@pytest.mark.parametrize(
+    ("said", "whose"),
+    [
+        ({"committed": False}, "alice"),
+        ({"committed": True, "persisted": "OLD"}, "alice"),
+        ({"committed": None, "persisted": "UNKNOWN"}, "no"),
+        ({}, "no"),
+    ],
+)
+def test_only_a_certain_answer_brings_the_old_one_back(
+    page: Page, said: dict[str, Any], whose: str
+) -> None:
+    """存了又退回原本的也算確定沒存；說不清楚的不猜."""
+    page.save()
+
+    def failed() -> None:
+        raise ToukaException(ErrorCode.HEARTBEAT_OUTCOME_UNKNOWN, **said)
+
+    page.controls["before_mutation"] = failed
+    assert page.save("bob", init_prompt="寫信").status_code >= 400
+    assert page.runs_as() == whose
 
 
 def test_a_new_one_heartbeat_refuses_leaves_nothing_behind(page: Page) -> None:
@@ -364,6 +407,19 @@ def test_one_nobody_can_read_is_not_offered_for_confirmation(strange: Page) -> N
     """之後的版本留下的：看不到要它做什麼，不能請人確認."""
     strange.edit_file("strange", init_prompt=f"{schedule_book.PLACEHOLDER}strange")
     assert strange.seen("alice", "strange")[1] is False
+    assert strange.confirm("alice", "strange").status_code == 409
+
+
+def test_one_that_will_not_come_again_is_not_asked_about(strange: Page) -> None:
+    """時間過了的單次不用確認；還沒到的照問。沒確認過的都不跑."""
+    now = get_current_epoch_ms()
+    strange.edit_file("strange", mode="once", once_datetime=now - 1000)
+    strange.edit_file("ours", mode="once", once_datetime=now + 3_600_000)
+    assert [strange.seen("alice", one) for one in ("strange", "ours")] == [
+        (None, False),
+        (None, True),
+    ]
+    assert [strange.runs_as(one) for one in ("strange", "ours")] == ["no", "no"]
     assert strange.confirm("alice", "strange").status_code == 409
 
 

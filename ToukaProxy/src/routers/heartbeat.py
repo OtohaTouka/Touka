@@ -289,6 +289,7 @@ def _resolve_request_auth_level(req: HeartbeatAwakenRequest) -> str:
 
 
 WAKE_FIELD_MAX = 32  # /awaken 的 trigger、schedule_mode 最長幾個字（ADR-0322 PR 3）
+DUE_AT_MAX = 9_999_999_999_999  # /awaken 的 due_at 最晚到幾毫秒（2286 年）；再大資料庫放不下
 # 補充句在固定開頭之後寫第幾個脈衝（ADR-0322 PR 3 心跳-2）
 PULSE_NUDGE_COUNT = "（第 {pulse}／{total} 個脈衝）"
 RERUN_SESSION = "rerun_session"  # ctx 的鍵：重新觸發的是哪段對話；只有 /retrigger 會寫
@@ -325,7 +326,7 @@ class HeartbeatAwakenRequest(BaseModel):
     trigger: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
     schedule_mode: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
     schedule_id: str | None = None  # 排程到點才帶，三個一起（ADR-0398）；誰排的不收
-    due_at: int | None = None  # 原定時間，毫秒
+    due_at: int | None = Field(default=None, ge=1, le=DUE_AT_MAX)  # 原定時間，毫秒
     when: str | None = None  # 時間設定（``HeartbeatSchedule.when()``）
 
     @field_validator("trigger", "schedule_mode")
@@ -652,8 +653,8 @@ async def _project_for_pulse(
 ) -> str:
     """這段對話綁的專案：對話主人還能用這個靈魂，他（重新觸發時是按的那個人）又看得到才帶.
 
-    專案的 AGENTS.md 只在對話主人就是專案主人、擁有這個靈魂，重新觸發也是他按的時候帶。要核對
-    的人只在這裡用，不寫進這一輪的 ctx：檔案工具照舊。有記是誰排的，他也要看得到（ADR-0398）。
+    專案的 AGENTS.md 只在對話主人就是專案主人、擁有這個靈魂，重新觸發也是他按的時候帶。有記是誰
+    排的，他也要看得到，檔案、git、指令也照他核對（ADR-0398）；更新前就有的，那些工具不核對。
     """
     users = get_auth_service().get_all_users()
     owner = next(

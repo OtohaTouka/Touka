@@ -61,7 +61,7 @@ _SAFE_STATES = frozenset({"OLD", "NEW", "CURRENT", "UNKNOWN", "PAUSED", "STOPPED
 _NOT_THE_BROWSERS: Final = {"person_id", "origin", "content_by", "commands", "commands_by"} | (
     set(ScheduleView.model_fields) - set(HeartbeatSchedule.model_fields)
 )
-_ONE_CHANGE_AT_A_TIME = asyncio.Lock()
+ONE_CHANGE_AT_A_TIME = asyncio.Lock()
 
 
 class HeartbeatScheduleBridge:
@@ -111,14 +111,7 @@ class HeartbeatScheduleBridge:
                     response = await client.request(
                         method, self.origin + path, headers=headers, json=body
                     )
-        except (TimeoutError, httpx.TimeoutException):
-            code = (
-                ErrorCode.HEARTBEAT_UPSTREAM_FAILED
-                if method == "GET"
-                else ErrorCode.HEARTBEAT_OUTCOME_UNKNOWN
-            )
-            raise ToukaException(code) from None
-        except httpx.HTTPError:
+        except (TimeoutError, httpx.HTTPError):
             code = (
                 ErrorCode.HEARTBEAT_UPSTREAM_FAILED
                 if method == "GET"
@@ -243,7 +236,7 @@ class HeartbeatScheduleBridge:
         Whoever saves becomes the one it runs for, unless all they did was turn it off.
         """
         expected = self._require_revision(revision)
-        async with _ONE_CHANGE_AT_A_TIME:
+        async with ONE_CHANGE_AT_A_TIME:
             schedules, current = await self.known()
             existing = next((item for item in schedules if item.id == schedule.id), None)
             if existing is not None and not self.can_manage(existing.agent_id):
@@ -279,17 +272,17 @@ class HeartbeatScheduleBridge:
     async def confirm(self, identifiers: Collection[str], revision: str | None) -> None:
         """Put schedules this person has looked at under their name, all or none."""
         expected = self._require_revision(revision)
-        async with _ONE_CHANGE_AT_A_TIME:
+        async with ONE_CHANGE_AT_A_TIME:
             found = await self._visible(identifiers, expected)
             await schedule_book.confirm([*found], self.person_id)
 
     async def delete(self, identifier: str, revision: str | None) -> None:
         """Delete only a currently visible identifier with a matching revision."""
         expected = self._require_revision(revision)
-        async with _ONE_CHANGE_AT_A_TIME:
+        async with ONE_CHANGE_AT_A_TIME:
             (existing,) = await self._visible([identifier], expected)
             await self._change(existing, expected, stop=True, body=None)
-            await schedule_book.forget(identifier)
+            await schedule_book.put_back(identifier, None)
 
     async def delete_for_agent(self, spellings: tuple[str, ...]) -> int:
         """Delete every schedule whose agent is one of ``spellings``; return how many."""

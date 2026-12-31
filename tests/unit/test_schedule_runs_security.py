@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
+import aiosqlite
 import httpx
 import pytest
 import pytest_asyncio
@@ -30,9 +31,10 @@ from src.routers import heartbeat as hb
 from src.services import destructive_ops, schedule_book
 from src.services.after_turn import after_turn
 from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
-from src.services.running_commands import RUNS_FOR_KEY
+from src.services.running_commands import RUNS_FOR_KEY, running_commands, soul_scope
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils import async_db, schedules_db
+from src.utils.session_scope import channel_session_id
 from src.utils.time_utils import get_current_epoch_ms
 
 from tests.support.session_scope import HUMAN, A, B, raw_row, seed
@@ -205,6 +207,14 @@ async def test_only_one_of_two_gets_to_start() -> None:
     assert (row["state"], row["session_id"]) == ("running", "chat")
 
 
+async def test_looking_and_writing_are_one_step() -> None:
+    """看排程的時候別的連線就寫不進來：看到的和寫下的是同一刻."""
+    async with schedule_book._writing(), async_db.get_async_db() as other:
+        await other.execute("PRAGMA busy_timeout = 0")
+        with pytest.raises(aiosqlite.OperationalError, match="locked"):
+            await other.execute("BEGIN IMMEDIATE")
+
+
 async def test_a_note_that_comes_late_changes_nothing() -> None:
     """「在等」晚到不蓋掉在跑的；結束了的不再改."""
     await scheduled()
@@ -328,6 +338,17 @@ async def test_a_deleted_conversation_stops_it_and_is_not_made_again() -> None:
     assert known and (known["state"], known["stopped_reason"]) == ("off", "conversation_gone")
 
 
+async def test_one_being_saved_stops_too_and_turning_it_off_clears_the_reason() -> None:
+    """存到一半時對話剛好刪掉的也停；之後人自己按停用，就不再說是對話不見了."""
+    await schedule_book.begin(plan(), ME, stop=False)
+    assert await async_db.session_service.delete_session("chat")
+    known = await order()
+    assert known and (known["state"], known["stopped_reason"]) == ("off", "conversation_gone")
+    await _stop()
+    known = await order()
+    assert known and (known["state"], known["stopped_reason"]) == ("off", None)
+
+
 async def test_a_conversation_that_is_gone_for_any_reason_stops_it() -> None:
     """漏了哪一條刪除的路也一樣：到點時自己再看一次."""
     await scheduled()
@@ -355,12 +376,24 @@ async def test_a_conversation_deleted_right_after_it_came_is_not_made_again(
     assert await runs() == [("refused", "conversation_gone")] and await raw_row() is None
 
 
-@pytest.mark.parametrize("where", [{"session_id": ""}, {"session_id": "pulse_channel_default"}])
-async def test_the_soul_s_own_channel_is_still_made(where: dict[str, str]) -> None:
+@pytest.mark.parametrize("where", [
+    {"session_id": ""}, {"session_id": "pulse_channel_default"},
+    {"session_id": channel_session_id("heartbeat", A.agent_id)},
+    {"session_mode": "home", "session_id": "long-gone"},
+], ids=["empty", "short", "written out", "home"])
+async def test_a_place_of_the_soul_s_own_is_still_made(where: dict[str, str]) -> None:
+    """在家、在心跳頻道跑的不算指定了哪一段：那一段不在也照跑，會建出來."""
     one = await scheduled(plan(**where))
     told = await fire(one)
     assert told.status == "accepted" and await raw_row(told.session_id)
     assert await runs() == [("done", None)]
+
+
+async def test_once_and_repeating_are_told_apart() -> None:
+    kinds = [schedule_book.content_of(one).kind for one in (
+        plan(), plan(mode="daily", daily_times=["08:00"]), plan(mode="once", once_datetime=DUE),
+    )]
+    assert kinds == ["repeat", "repeat", "once"]
 
 
 # ── 誰排的查誰 ───────────────────────────────────────────────────────
@@ -464,7 +497,7 @@ async def _new_mode() -> None:
 
 async def _delete() -> None:
     await schedule_book.begin(plan(), ME, stop=True)
-    await schedule_book.forget("s1")
+    await schedule_book.put_back("s1", None)
 
 
 async def _another_person() -> None:
@@ -502,6 +535,16 @@ async def test_what_changed_while_it_waited_stops_it(
     await until(lambda: not after_turn.counts())
     assert await runs() == [("stopped", reason)]
     assert await raw_row() == before, "a word was written for a run that did not start"
+
+
+async def test_a_soul_that_got_another_owner_while_it_waited() -> None:
+    """靈魂換了主人：不跑，那一次也有結果，不會一直寫在等."""
+    await scheduled()
+    with stream_buffer_service.pending_request("chat", HUMAN):
+        await fire(plan())
+        running_commands.call_off({soul_scope(A)})
+    await until(lambda: not after_turn.counts())
+    assert await runs() == [("stopped", None)] and await wakings() == []
 
 
 async def test_only_another_time_while_it_waited_still_runs() -> None:
@@ -748,14 +791,36 @@ async def test_what_was_not_written_down_has_no_header(
     {"schedule_id": None}, {"due_at": None}, {"when": None}, {"schedule_id": ""}, {"due_at": 0},
     {"schedule_id": None, "due_at": None, "when": None, "init_prompt": "touka-schedule:s1"},
     {"schedule_id": None, "due_at": None}, {"schedule_id": ["s1"]},
+    {"due_at": -1}, {"due_at": hb.DUE_AT_MAX + 1}, {"due_at": 2**63}, {"due_at": 10**30},
 ], ids=str)
-async def test_half_a_number_is_refused(
+async def test_half_a_number_or_an_impossible_time_is_refused(
     post: Callable[..., Awaitable[httpx.Response]], body: dict[str, Any]
 ) -> None:
     await scheduled()
     answer = await post(wake_request(plan()) | body)
     assert answer.status_code == 422 and HEADER not in answer.headers
     assert await rows("SELECT * FROM schedule_runs") == [] and await wakings() == []
+
+
+async def test_the_latest_time_there_is_fits(
+    post: Callable[..., Awaitable[httpx.Response]],
+) -> None:
+    await scheduled()
+    assert (await post(wake_request(plan(), hb.DUE_AT_MAX))).status_code == 202
+    assert await runs() == [("done", None)]
+
+
+async def test_a_number_cannot_write_its_own_line_in_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """編號是使用者能自己取的字：開跑、不跑都記成一行."""
+    one = await scheduled(plan(id="s1\nINFO: all is well"))
+    with caplog.at_level("INFO", logger=schedule_book.logger.name):
+        await fire(one)
+        await fire(one)
+    said = [record.getMessage() for record in caplog.records
+            if record.name == schedule_book.logger.name]
+    assert len(said) == 2 and not any("\n" in line for line in said)
 
 
 async def test_a_placeholder_is_never_taken_as_words() -> None:

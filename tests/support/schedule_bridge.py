@@ -13,7 +13,7 @@ from src.core.security import AuthSecretManager
 from src.main import app
 from src.models.user import User
 from src.routers import heartbeat as router
-from src.services import auth_service
+from src.services import agent_leftovers, auth_service, heartbeat_schedule_bridge
 from src.utils import async_db
 from src.utils.time_utils import get_current_epoch
 
@@ -56,6 +56,9 @@ def bridge_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(AuthSecretManager, "get_secret", staticmethod(lambda: SIGNING_KEY))
     monkeypatch.setattr(router, "HEARTBEAT_EXTERNAL_URL", ORIGIN)
     monkeypatch.setattr(router, "HEARTBEAT_TOKEN", SERVICE_SECRET)
+    lock = asyncio.Lock()  # 有人等過的鎖綁著那個測試的事件迴圈：一個測試一把
+    for module in (heartbeat_schedule_bridge, agent_leftovers):
+        monkeypatch.setattr(module, "ONE_CHANGE_AT_A_TIME", lock)
     storage = StorageService(tmp_path / "heartbeat.json", env_token=SERVICE_SECRET)
     storage.save_config(
         {

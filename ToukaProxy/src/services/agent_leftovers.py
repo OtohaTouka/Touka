@@ -35,7 +35,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.services import mission_boards
 from src.services.bot_service import BotsDisabled, bot_service
 from src.services.environment_record import get_environment_record
-from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
+from src.services.heartbeat_schedule_bridge import ONE_CHANGE_AT_A_TIME, HeartbeatScheduleBridge
 from src.services.local_folder_souls import get_local_folder_souls
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
@@ -72,18 +72,19 @@ async def _remove_schedules(identity: AgentIdentity) -> int:
 
 async def remove_schedules_of_person(user_id: str) -> None:
     """刪帳號之後刪他排的（ADR-0398）；先停再刪，Heartbeat 刪不到的留著停用那一列，也不會跑."""
-    async with guarded_db() as db:
-        await db.execute("BEGIN IMMEDIATE")
-        identifiers = await schedules_db.stop_person(db, user_id)
-        await db.commit()
-    bridge = _system_bridge()
-    if bridge is None or not identifiers:
-        return
-    async with asyncio.timeout(SCHEDULE_CLEANUP_SECONDS):
-        await bridge.delete_ids(set(identifiers))
-    async with guarded_db() as db:
-        await schedules_db.drop(db, identifiers)
-        await db.commit()
+    async with ONE_CHANGE_AT_A_TIME:  # 別人存到一半的先做完；刪到一半時，別人也不能接手同一個
+        async with guarded_db() as db:
+            await db.execute("BEGIN IMMEDIATE")
+            identifiers = await schedules_db.stop_person(db, user_id)
+            await db.commit()
+        bridge = _system_bridge()
+        if bridge is None or not identifiers:
+            return
+        async with asyncio.timeout(SCHEDULE_CLEANUP_SECONDS):
+            await bridge.delete_ids(set(identifiers))
+        async with guarded_db() as db:
+            await schedules_db.drop(db, identifiers)
+            await db.commit()
 
 
 def _remove_stats(identity: AgentIdentity) -> bool:

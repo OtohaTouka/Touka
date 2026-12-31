@@ -9,9 +9,11 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.core.exceptions import ToukaException
 from src.models.heartbeat_schedule import HeartbeatSchedule
 from src.models.identity import AgentIdentity
 from src.services import agent_leftovers, schedule_book
+from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
 from src.utils import async_db, schedules_db, sent_messages_db
 from src.utils.agent_spellings import legacy_spellings
 from src.utils.async_db import get_async_db, session_service
@@ -219,7 +221,9 @@ def _delete_alice(client: Any) -> None:
 
 def test_deleting_an_account_deletes_what_it_scheduled_and_nothing_else(leaving) -> None:
     client, storage, _controls = leaving
+    asyncio.run(change("INSERT INTO schedule_people (user_id) VALUES ('alice'), ('bob')"))
     _delete_alice(client)
+    assert [row["user_id"] for row in asyncio.run(rows("schedule_people"))] == ["bob"]
     assert [row["id"] for row in storage.load_config()["schedules"]] == ["of-bob"]
     assert asyncio.run(orders()) == {"of-bob": ("on", None)}
     assert asyncio.run(rows("schedule_runs")) == []
@@ -252,6 +256,76 @@ def test_a_schedule_heartbeat_would_not_delete_does_not_run(
         "of-alice": True,
         "of-bob": False,
     }
+
+
+async def _bob_takes_it_over(revision: str) -> HeartbeatSchedule | Exception:
+    """Bob 在排程頁把 Alice 排的那個改成自己的."""
+    bridge = HeartbeatScheduleBridge(ORIGIN, SERVICE_SECRET, lambda _soul: True, "bob")
+    try:
+        return await bridge.upsert(one("of-alice", soul="Shared"), revision)
+    except ToukaException as exc:
+        return exc
+
+
+async def _the_list() -> str:
+    return (await HeartbeatScheduleBridge(ORIGIN, SERVICE_SECRET, lambda _s: True).known())[1]
+
+
+def test_a_save_that_fails_does_not_bring_a_deleted_person_back(
+    leaving, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bob 正在改 Alice 排的，這時刪掉 Alice，而 Heartbeat 說沒存：不把她那一列寫回去."""
+    _client, storage, controls = leaving
+    begin, started = schedule_book.begin, asyncio.Event()
+
+    async def slow_begin(*asked: Any, **how: Any) -> Any:
+        before = await begin(*asked, **how)
+        started.set()
+        await asyncio.sleep(0.3)
+        return before
+
+    def refused() -> None:  # 剛好有人在別處改了清單
+        controls.clear()
+        rows_now = [{**row, "interval_minutes": 7} for row in storage.load_config()["schedules"]]
+        storage.save_config({**storage.load_config(), "schedules": rows_now})
+
+    async def both() -> Any:
+        saving = asyncio.create_task(_bob_takes_it_over(await _the_list()))
+        await started.wait()
+        await agent_leftovers.remove_schedules_of_person("alice")
+        return await saving
+
+    monkeypatch.setattr(schedule_book, "begin", slow_begin)
+    controls["before_mutation"] = refused
+    assert isinstance(asyncio.run(both()), ToukaException)
+    assert asyncio.run(orders()) == {"of-bob": ("on", None)}
+    assert [row["id"] for row in storage.load_config()["schedules"]] == ["of-bob"]
+
+
+def test_nobody_takes_one_over_while_it_is_being_deleted(
+    leaving, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """刪到一半時 Bob 來存同一個：他要重來，不會說存好了、東西卻被刪掉."""
+    _client, storage, _controls = leaving
+    delete, started = HeartbeatScheduleBridge.delete_ids, asyncio.Event()
+
+    async def slow_delete(self: HeartbeatScheduleBridge, identifiers: set[str]) -> int:
+        started.set()
+        await asyncio.sleep(0.3)
+        return await delete(self, identifiers)
+
+    async def both() -> Any:
+        revision = await _the_list()
+        leaving_now = asyncio.create_task(agent_leftovers.remove_schedules_of_person("alice"))
+        await started.wait()
+        answer = await _bob_takes_it_over(revision)
+        await leaving_now
+        return answer
+
+    monkeypatch.setattr(HeartbeatScheduleBridge, "delete_ids", slow_delete)
+    assert isinstance(asyncio.run(both()), ToukaException)
+    assert asyncio.run(orders()) == {"of-bob": ("on", None)}
+    assert [row["id"] for row in storage.load_config()["schedules"]] == ["of-bob"]
 
 
 # ── 匯出、清空 ─────────────────────────────────────────────────

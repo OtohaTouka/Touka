@@ -28972,7 +28972,9 @@
           "due_at": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 9999999999999.0,
+                "minimum": 1.0
               },
               {
                 "type": "null"
