@@ -126,8 +126,8 @@ class MemoryDuplicatesInput(PublicToolInput):
         None,
         min_length=1,
         description=(
-            "operation=supersede 必填：新的記憶內容；和 save 同樣清理、查重，"
-            f"一樣最多 {MAX_CONTENT_LENGTH:,} 字"
+            "operation=supersede 必填：新的記憶內容；和 save 一樣，很像的會列給你看，"
+            f"最多 {MAX_CONTENT_LENGTH:,} 字"
         ),
     )
     tags: list[str] | None = Field(

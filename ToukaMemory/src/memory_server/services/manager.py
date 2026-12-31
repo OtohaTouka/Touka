@@ -19,6 +19,7 @@ from memory_server.config_utils import (
 )
 from memory_server.factual import ArchiveResult, FactualStore
 from memory_server.models.source_ref import describe_sources
+from memory_server.models.teller import ORIGIN_LABELS, Teller
 from memory_server.services.event_recorder import record_memory_event
 from memory_server.services.index_check import check_after_model_load
 from memory_server.services.index_state import (
@@ -31,15 +32,15 @@ from memory_server.services.lifecycle import (
     DUPLICATE_CANDIDATES_PER_FACT,
     MAX_DUPLICATE_SCAN_FACTS,
     SAFETY_FLAG_NOTE,
-    SAVED_FLAGGED_NOTE,
     SCAN_RANGE_NOTE,
     SEMANTIC_DOWN_NOTE,
     check_new_memory,
+    confirmed,
     describe_history,
     duplicate_similarity_threshold,
     flagged_last,
+    said_again,
 )
-from memory_server.utils.content_guard import cut_note
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import format_taipei, taipei_day_start
 from memory_server.utils.memory_worker import run_memory_job
@@ -50,7 +51,6 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
     from memory_server.models.source_ref import SourceRef
-    from memory_server.models.teller import Teller
     from memory_server.protocols import IResourceProxy, ISourceResolver
     from memory_server.utils.zone_paths import ZonePath
 
@@ -182,23 +182,24 @@ class MemoryManager:
         source_context: SourceRef | None = None,
         teller: Teller | None = None,
     ) -> str:
-        """永久存儲一條記憶內容, 具備防重複檢查.
+        """永久存儲一條記憶內容；一字不差的不多存一筆，很像的照存並列出來.
 
         H3 fix: content is sanitized before persistence to prevent prompt-injection
         attacks that could poison the knowledge base for future retrievals.
-        寫入檢查（消毒、安全標記、完全相同與語意查重）和 supersede 共用
+        寫入檢查（消毒、安全標記、找一字不差的與很像的）和 supersede 共用
         ``lifecycle.check_new_memory``。
         ``source_context``、``teller`` 是可信參數：只由 Proxy 記憶閘道組成，模型帶了會被拒絕。
         查重到寫入整段是記憶工作者上的一個工作，中間不會插進別的記憶操作（ADR-0288）。
         """
-        _ = origin, teller  # 先收下；還沒有欄位可以存
+        who = teller or Teller()
 
         def save() -> str:
-            checked = check_new_memory(self, identity, content)
-            if checked.blocked:
-                return checked.blocked
-
+            checked = check_new_memory(self, identity, content, teller=who)
             factual = self.get_factual_store()
+            if checked.same is not None:
+                new = confirmed(checked.same, source_context, origin, who)
+                return said_again(factual, identity, checked.same, new, content)
+
             fact_res = factual.save_fact(
                 identity,
                 checked.content,
@@ -207,14 +208,15 @@ class MemoryManager:
                 emotions,
                 source=source_context,
                 safety_flags=checked.safety_flags,
+                origin=origin,
+                told_by=who.person,
             )
             if fact_res.get("status") == "error":
                 return f"❌ 存儲失敗：{fact_res.get('message')}"
 
             fact_id = fact_res["id"]
             record_memory_event(identity, "memory_saved", fact_id)  # 事實已提交（可信活動事件）
-            note = (SAVED_FLAGGED_NOTE if checked.safety_flags else "") + checked.dedup_note
-            note += cut_note(content)
+            note = checked.saved_note(who, content)
             if index_new_fact(factual, checked.vector, identity, fact_res["record"]):
                 return f"Memory successfully saved (ID: {fact_id}).{note}"
 
@@ -346,8 +348,9 @@ class MemoryManager:
             imp = res.get("importance") or "3"
             t_str = f" [標籤: {', '.join(res.get('tags', []))}]" if res.get("tags") else ""
             e_str = f" [情感:{','.join(res.get('emotions', []))}]" if res.get("emotions") else ""
+            told = ORIGIN_LABELS.get(res.get("origin") or "", "")
             sc = f" (信心度: {res['_score']:.2f})" if "_score" in res else ""
-            meta = f"({d_str}) [重要度:{imp}]{t_str}{e_str}"
+            meta = f"({d_str}) [重要度:{imp}]{t_str}{e_str}" + f" [{told}]" * bool(told)
             fact_id = res.get("fact_id") if res["type"] == "Semantic Memory" else res.get("id")
             id_label = f" [ID: {fact_id}]" if fact_id else ""
             line = f"{i}. {meta}{id_label}\n   「{res['content']}」{sc}"

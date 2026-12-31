@@ -727,13 +727,13 @@ async def test_saved_memory_is_recorded_after_commit(
     assert "green tea" not in repr(events)
 
 
-async def test_blocked_or_failed_saves_record_nothing(
+async def test_repeated_or_failed_saves_record_nothing(
     store: fm.FactualStore, vector: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     soul = _soul()
     await _memory("save", soul, content="only once")
     duplicate = await _memory("save", soul, content="only once")
-    assert "重複內容" in duplicate
+    assert "已經記過了" in duplicate
     monkeypatch.setattr(store, "save_fact", Mock(return_value={"status": "error", "message": "x"}))
     failed = await _memory("save", soul, content="never stored")
     assert "存儲失敗" in failed

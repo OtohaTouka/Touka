@@ -1106,18 +1106,6 @@ class FactualStore:
             self._read_failed = False
         return rows
 
-    def find_active_fact_by_content(
-        self, identity: AgentIdentity, content: str
-    ) -> dict[str, Any] | None:
-        """查重備援：同一身分、未封存、內容完全相同的事實（向量庫不能用時也查得到）."""
-        rows = self._fetch_facts(
-            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3)
-            + " FROM facts WHERE agent_id = ? AND archived = 0 AND content = ?"
-            " ORDER BY created_at DESC LIMIT 1",
-            [identity.agent_id, content],
-        )
-        return rows[0] if rows else None
-
     def get_active_facts(
         self, identity: AgentIdentity, fact_ids: list[str]
     ) -> dict[str, dict[str, Any]]:

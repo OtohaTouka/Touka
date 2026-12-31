@@ -2,8 +2,8 @@
 
 ``manage_dups(operation="supersede")`` saves the new memory and archives the old one in one
 transaction (old ``superseded_by`` -> new). The new content goes through the same checks as
-``save``; only the semantic duplicate check skips the memory being replaced. The memory being
-replaced must be an active memory of the same identity. ``query(include_history=true)`` walks
+``save``: the same words again are not stored twice, close ones are stored and listed. The memory
+being replaced must be an active memory of the same identity. ``query(include_history=true)`` walks
 back from this query's active results only, so forgotten memories never come back.
 
 Every store is a tmp sandbox: a tmp FactualStore, and either an autospec vector stub or a
@@ -343,9 +343,9 @@ def _outcome(
     store: fm.FactualStore, identity: AgentIdentity, reply: str, before: set[str]
 ) -> tuple[Any, ...]:
     added = [row for row in _rows(store, identity) if row["id"] not in before]
-    if "重複" in reply:
+    if "記過" in reply:
         assert added == []
-        return ("blocked", _fact_id(reply))
+        return ("already", _fact_id(reply))
     if "❌" in reply:
         assert added == []
         return ("failed",)
@@ -360,8 +360,12 @@ async def test_supersede_runs_the_same_checks_as_save(
     outcomes = []
     for path in ("save", "supersede"):
         identity = _identity(f"Check{path}")
-        other = store.save_fact(identity, "lunch is at one")["id"]
         target = store.save_fact(identity, "an unrelated memory to replace")["id"]
+        other = target
+        if path == "save" or case != "exact_duplicate":  # 取代時一字不差：和被取代的那筆比
+            other = store.save_fact(identity, "lunch is at one")["id"]
+        else:
+            _write(store.db_path, "UPDATE facts SET content = 'lunch is at one'")
         vector.query_vectors.return_value = (
             [{"fact_id": other, "_score": 0.97}] if case == "semantic_duplicate" else []
         )
@@ -372,10 +376,11 @@ async def test_supersede_runs_the_same_checks_as_save(
         else:
             reply = await _supersede(identity, target, content)
         assert ("另存一筆" in reply) == (case == "truncated")  # 切掉了要說
+        assert (f"[ID: {other}]" in reply) == (case == "semantic_duplicate")
         outcome = _outcome(store, identity, reply, before)
-        if outcome[0] == "blocked":
+        if outcome[0] == "already":
             assert outcome[1] == other, reply
-            outcome = ("blocked",)
+            outcome = ("already",)
         outcomes.append(outcome)
 
     assert outcomes[0] == outcomes[1]
@@ -384,8 +389,8 @@ async def test_supersede_runs_the_same_checks_as_save(
         "truncated": "saved",
         "just_fits": "saved",
         "injection": "saved",
-        "exact_duplicate": "blocked",
-        "semantic_duplicate": "blocked",
+        "exact_duplicate": "already",
+        "semantic_duplicate": "saved",
         "blank": "failed",
     }[case]
     assert outcomes[0][0] == expected_kind
@@ -408,14 +413,14 @@ async def test_a_long_duplicate_says_the_rest_was_not_kept(
         await _memory("save", identity, content=longer),
         await _supersede(identity, old, longer),
     ):
-        assert "重複內容" in reply and "後面的沒有存到" in reply
+        assert "已經記過了" in reply and "後面的沒有存到" in reply
     vector.query_vectors.return_value = [{"fact_id": old, "_score": 0.97}]
     reply = await _memory("save", identity, content="b" * 8001)
-    assert "重複內容" in reply and "後面的沒有存到" in reply
+    assert f"[ID: {old}]" in reply and "後面的沒有存到" in reply
     assert "後面的沒有存到" not in await _memory("save", identity, content="short")
 
 
-async def test_semantic_check_skips_only_the_memory_being_replaced(
+async def test_the_memory_being_replaced_is_not_listed_as_a_close_one(
     store: fm.FactualStore, vector: Any
 ) -> None:
     identity = _identity()
@@ -425,21 +430,21 @@ async def test_semantic_check_skips_only_the_memory_being_replaced(
     replaced = await _supersede(identity, old, "I prefer aisle seats")
     new = _fact_id(replaced)
     assert _row(store, old)["superseded_by"] == new
+    assert "[ID: " not in replaced
 
     other = store.save_fact(identity, "aisle seats are my favourite")["id"]
     vector.query_vectors.return_value = [
         {"fact_id": new, "_score": 0.99},
         {"fact_id": other, "_score": 0.97},
     ]
-    blocked = await _supersede(identity, new, "I really prefer aisle seats")
+    reply = await _supersede(identity, new, "I really prefer aisle seats")
 
-    assert "重複" in blocked
-    assert _fact_id(blocked) == other
-    assert _row(store, new)["archived"] == 0
-    assert len(_rows(store, identity)) == 3
+    assert re.findall(r"\[ID: (\w+)\]", reply) == [other]
+    assert _row(store, new)["superseded_by"] == _fact_id(reply)
+    assert _row(store, other)["archived"] == 0
 
 
-async def test_identical_content_to_the_replaced_memory_is_an_exact_duplicate(
+async def test_identical_content_to_the_replaced_memory_changes_nothing(
     store: fm.FactualStore, vector: Any
 ) -> None:
     identity = _identity()
@@ -447,7 +452,7 @@ async def test_identical_content_to_the_replaced_memory_is_an_exact_duplicate(
 
     reply = await _supersede(identity, old, " the same words ")
 
-    assert "重複" in reply
+    assert "已經記過了" in reply
     assert _fact_id(reply) == old
     assert _row(store, old)["archived"] == 0
     assert len(_rows(store, identity)) == 1
@@ -1055,7 +1060,7 @@ async def test_duplicate_scan_skips_replaced_memories(
     assert new not in report
 
 
-async def test_semantic_block_suggests_supersede_and_keeps_the_id_first(
+async def test_close_memories_suggest_supersede_after_the_new_id(
     store: fm.FactualStore, vector: Any
 ) -> None:
     identity = _identity()
@@ -1064,13 +1069,13 @@ async def test_semantic_block_suggests_supersede_and_keeps_the_id_first(
 
     reply = await _memory("save", identity, content="I enjoy window seats")
 
-    assert "重複" in reply
-    assert _fact_id(reply) == live
-    assert 'operation="supersede"' in reply
-    assert f'target_id="{live}"' in reply
+    assert _row(store, _fact_id(reply))["content"] == "I enjoy window seats"
+    assert reply.index("supersede") > reply.index(f"[ID: {live}]") > 0
 
 
-async def test_exact_duplicate_has_no_supersede_hint(store: fm.FactualStore, vector: Any) -> None:
+async def test_the_same_words_again_have_no_supersede_hint(
+    store: fm.FactualStore, vector: Any
+) -> None:
     identity = _identity()
     live = store.save_fact(identity, "dinner at seven")["id"]
 

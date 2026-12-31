@@ -726,18 +726,16 @@ def test_reads_follow_the_schema_version(
     current = [
         *store.query_facts(soul),
         *store.query_all_facts(),
-        store.find_active_fact_by_content(soul, "current schema fact"),
         *store.get_active_facts(soul, [fact_id]).values(),
     ]
     old = [
         *stuck.query_facts(soul),
         *stuck.query_all_facts(),
-        stuck.find_active_fact_by_content(soul, "old schema fact"),
         *stuck.get_active_facts(soul, ["fact_old0"]).values(),
     ]
 
-    assert len(current) == 4 and all(fact["sources"] is None for fact in current)
-    assert len(old) == 4 and all("sources" not in fact for fact in old)
+    assert len(current) == 3 and all(fact["sources"] is None for fact in current)
+    assert len(old) == 3 and all("sources" not in fact for fact in old)
 
 
 def test_store_newer_than_the_program_neither_reads_nor_writes_sources(tmp_path: Path) -> None:
