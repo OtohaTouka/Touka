@@ -680,7 +680,7 @@ class ToolLayer(ProxyLayer):
              if not desired_tools or selection.mentions_server(name)},
             {*active_session_mcps, *skill_required_mcp} if is_dispatcher_active else None,
             offered,
-            saved=not incognito and bool(session) and may_write_session(session, identity.agent_id),
+            saved=not incognito and bool(session) and may_write_session(session, identity),
         )
 
         # 11c. P2a 驗證慣例：廣告集含 mutating dev verb（開發流程）時注入自我驗證段
