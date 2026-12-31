@@ -1,12 +1,12 @@
 # ADR-0397：設定的變動和時間告訴靈魂
 
-- 狀態：🚧 實作中（四個 PR）
+- 狀態：🚧 實作中（四個 PR，第一、二個做完）
 - 日期：2026-12-30
 - 決策者：維護者（2026-12-30 核准整份設計與「不記的」清單）
-- 修訂：[ADR-0330](0330-local-helper-folders-in-settings.md) 決定 2、[ADR-0353](0353-local-helper-runs-programs.md) PR 7a 決定 1 與 2、ADR-0257 取捨（`<harness_context>` 上限）、ADR-0386（有一種小提示只由後端組進歷史）；後兩份隨第二個 PR 補註
+- 修訂：[ADR-0330](0330-local-helper-folders-in-settings.md) 決定 2、[ADR-0353](0353-local-helper-runs-programs.md) PR 7a 決定 1 與 2、[ADR-0257](0257-memory-continuity-and-historical-data-boundary.md) 取捨（`<harness_context>` 上限）、[ADR-0386](0386-chat-sends-only-the-new-message.md)（有一種小提示只由後端組進歷史）
 - 修訂：[ADR-0110](0110-gdpr-self-service-data-export.md)（匯出多一份 `setting_changes.json`）
 - 相關：ADR-0376、ADR-0378、ADR-0383、ADR-0385、ADR-0292
-- 影響範圍：第一個 PR（記，使用者的電腦這邊）：Proxy 新 `models/environment.py`・新 `utils/environment_changes_db.py`・新 `services/environment_record.py`；`services/local_bridge.py`・`services/local_folder_settings.py`・`services/agent_leftovers.py`・`services/agent_reset/primitives.py`・`services/gdpr_export_service.py`・`routers/local_bridge.py`・`routers/admin.py`・`routers/system.py`・`utils/async_db.py`・`utils/continuity_events_db.py`・`models/local_bridge.py`（說明文字）・`main.py`
+- 影響範圍：第一個 PR（記，使用者的電腦這邊）：Proxy 新 `models/environment.py`・新 `utils/environment_changes_db.py`・新 `services/environment_record.py`；`services/local_bridge.py`・`services/local_folder_settings.py`・`services/agent_leftovers.py`・`services/agent_reset/primitives.py`・`services/gdpr_export_service.py`・`routers/local_bridge.py`・`routers/admin.py`・`routers/system.py`・`utils/async_db.py`・`utils/continuity_events_db.py`・`models/local_bridge.py`（說明文字）・`main.py`。第二個 PR（說）：Proxy 新 `utils/environment_note.py`・新 `middleware/layers/environment_notice.py`；`middleware/layers/`（`soul`・`tool`・`local_folders`）・`services/`（`prompt_blocks`・`proxy_service`・`dispatcher`・`context_snapshot_service`・`ui_conversation_reader`・`conversation_beside`・`local_bridge`・`hooks/lifecycle`）・`routers/`（`proxy`・`heartbeat`・`auth`）・`utils/`（`interjection_notes`・`tool_records`・`tool_record_marks`・`tool_step_collector`・`turn_notices`・`web_history`・`conversation_sections`・`local_bridge_gate`・`environment_changes_db`・`sent_messages_db`・`async_db`）・`main.py`；ToukaMemory `services/legacy_store.py`；ToukaChat `components/chat/EnvironmentNotice.tsx`・`TurnNoticeList.tsx`・`lib/chat/turnNotices.ts`・`toolRecords.ts`・兩個語言檔；`scripts/guard_harness_context.py`
 
 ## 背景
 
@@ -53,8 +53,8 @@
 
 | PR | 內容 | 狀態 |
 |---|---|---|
-| 1 | 記：使用者的電腦（資料夾、上網、給了哪些靈魂、租約、小幫手、配對） | 這一份；做完畫面與對話都沒有變化 |
-| 2 | 說：`<environment_changes>`、小提示、固定的一句說明 | 還沒做 |
+| 1 | 記：使用者的電腦（資料夾、上網、給了哪些靈魂、租約、小幫手、配對） | 做完；畫面與對話都沒有變化 |
+| 2 | 說：`<environment_changes>`、小提示、固定的一句說明 | 做完；只說第一個 PR 記的那幾種 |
 | 3 | 對話、靈魂、連線的設定與 Touka 更新 | 還沒做 |
 | 4 | 其餘「某某改過」 | 還沒做 |
 
@@ -76,15 +76,31 @@
 - 名單不完整這件事只放記憶體：Touka 重開之後第一次收到完整的名單，當時沒列出來的會說成剛開放。資料夾超過 64 個、或名稱有不收的字元時才會有沒列出來的。
 - 刪靈魂時，資料夾的名單檔剛好存不進去：之後會多一筆「給了它」。用同一個名字重建時清掉，不然留 180 天。
 - Touka 停著的時候電腦的時鐘往回調過，看不出隔了多久：前後兩個時間寫成一樣，不是空的。
-- 個人設定的「清空我的資料」不清這些紀錄。
 
-### 第二個 PR 要注意的
+## 第二個 PR 定下的細節
 
-- 產生配對碼的當下就記成配對了，小幫手可能還沒輸入：句子要等它真的連上才說，或只說產生了新的配對。
-- 說到靈魂的名字時，略過已經不存在的。
-- 「不再開放」沒有要告訴的人時，只靠專案用到那個資料夾的對話聽不到，要靠別的補。
-- `after_ms` 和 `since_ms` 一樣是「不知道隔了多久」，不是準的時間。
+1. **哪些對話會說**（`hears_changes`）：這個帳號自己的（或沒有記主人的）、和靈魂一對一、有存檔的對話，而且靈魂有勾用得到這台電腦的工具。無痕、群聊、社群頻道、子代理、預覽、自訂模型、心跳、別人打開這段對話，都不附、不存，也沒有固定說明那一句。有勾工具、但一個資料夾都沒給它的，有固定說明、沒有變動那一段：固定說明如果跟著「給了沒有」變，每給一次都要從頭重算快取。
+2. **哪幾筆說給它聽**：給它或收回的、記的當下它在名單裡的、這段對話的專案用到那個資料夾的；租約要它現在有可以跑程式的資料夾；靈魂多了主人之後，除了「多了主人」那一筆，其他都不說。沒有要告訴的人的「不再開放」，以前聽過這個資料夾的照樣說。不要求現在還連著、還給它用：收回的也要說。
+3. **心跳先不說**：第一個 PR 記的全部是這個人電腦上的事，心跳時沒有人在場，本來就用不到那台電腦。那一輪不附、不存、不算說過，但它看到的歷史和他說話時一字不差。接心跳留給第三個 PR。
+4. **說到哪裡**不另外記，看現在這條線上的回覆存著的小提示，只認對這個靈魂說的；沒有寫出字、也沒有做事的回覆不算，下一輪再說一次。所以重新產生、編輯、切分支、換靈魂都對。這條線上還沒說過、或記著的號碼比發出過的還大（還原了舊備份），從使用者的第一則開始之後算起；正在說的就是第一則時，不管瀏覽器的時鐘怎麼寫，都不說以前的變動。
+5. **查一次、最多等 1 秒**：先比一次現在的樣子再查，`<local_folders>` 和尾端那一段用同一份。查不到、等太久、表壞了，就不附、不存，也不說「沒有變動」，照常回覆，下一輪再說。看不懂的一筆只少那一筆。
+6. **怎麼合**：同一個資料夾的同一種變動合成一項，寫最後變成什麼、共改了幾次、從什麼時候起；寫出來一樣的幾個資料夾合成一項，名稱最多列 5 個。資料夾不再開放時，它的上網、暫停、給誰用就不另外說。沒有人按就斷開又恢復的（連線、暫停、租約暫停）不說，除非上一則回覆裡有失敗的步驟，而且是那一輪開始之後才變的。最多 5 項，其餘只說還有幾項，也算說過。
+7. **句子**：小提示只存參數（種類、從什麼變成什麼、誰、時間、名稱）和句子的版本；尾端那一段、歷史裡那一行、查舊對話看到的，都由同一份參數組，放很久、換電腦、清掉紀錄之後也一字不差。時間寫到分鐘；不準的寫「某時到某時之間」或「不晚於某時」。產生配對碼的當下就算新的配對，所以句子寫「使用者在小幫手輸入之後才會連上」。租約的暫停與恢復沒有人按，寫「自動」。從不寫任何靈魂的名字。
+8. **名稱是資料**：放進 JSON 的引號，拿掉看不見的字，換掉尖括號與〔〕。歷史裡只有網頁的一對一對話與心跳、而且那則是說給這一輪回答的靈魂的，才帶名稱；家的內容帶進別的對話、換家、整理、查舊對話、換了靈魂之後，都寫「使用者的某個資料夾」。使用者自己打、或靈魂照抄「系統當時告知」開頭的字會被換掉。
+9. **查舊對話**：讀那一則時多一段「系統當時告知」，前面加中文的種類（上網、資料夾、租約…），算靈魂那一邊的話。存檔裡只有參數，資料庫裡找不到句子的字，所以問的字有可能出現在這些句子裡時，才把存著這種小提示的對話也打開來比；問別的字和以前一樣快。
+10. **`<local_folders>` 那一行**：最新一筆的時間是準的、7 天內、和現在的樣子一樣，才在能不能上網或暫停後面加 `(since 2026/12/30 14:05)`；其他時候一字不變。
+11. **存好設定就看一眼**：`notify_config_change` 通知 hook 之後叫 `look_soon`，由 `main.py` 啟動時接上、關閉時拿掉，兩邊不互相匯入；叫不動只記日誌，存設定照樣成功。`restore` 那一次不叫：那時還原還沒開始，還原完自己會重讀。
+12. **清空我的資料**：這個人的變動和上次的樣子一起刪掉，回應多 `setting_changes`；之後第一次看到的樣子不算變動。已經告訴過靈魂的那幾行留在那段對話裡，和對話一起刪。
+13. **固定說明**在 `<harness_context>` 的「Tools and approval」最後一行，上限 800 → 880。
+
+### 已知限制
+
+- 只靠專案用到那個資料夾、而且最近 1,000 筆沒有一筆是它聽得到的：「不再開放」不會說。它仍看得到 `<local_folders>` 少了那個資料夾。
+- 更新後還沒重新整理的舊分頁，如果自己送整段歷史，那一輪的歷史裡沒有「系統當時告知」那一行；重新整理就好。
+- 同一則回覆裡，灰字顯示當時的資料夾名稱；改過名稱、刪掉資料夾之後不會跟著變。
+- 第一則訊息沒有送出紀錄（很舊的對話）時，從哪裡算起看瀏覽器寫的時間，電腦時鐘不準時可能多說或少說一次。
 
 ### 第三個 PR 要注意的
 
+- 接心跳時，`hears_changes` 現在要人在場才成立，不能直接放寬：這個人電腦上的事在心跳時不說，要把「說給靈魂的」和「說給這個人的」分開記說到哪裡。
 - 現在 `environment_seen` 的範圍都是人：讀的時候帳號不在就整個刪掉。加入靈魂或全站的範圍之前，先改 `environment_changes_db.start` 的這個判斷，不然每次重讀都會把那些樣子刪掉，範圍是空的時候連不限人的變動也一起刪。

@@ -479,9 +479,12 @@ tests/
 | `unit/test_local_folder_recheck_security.py` | ADR-0378：專案少了電腦資料夾、對話搬走時馬上收回與停掉；查不到的不停、背景再看；誰能把對話搬進去；小幫手收回時專案一起拿掉；每個會改變「誰能用」的寫入都有登記 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
-| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料、每個可以跑程式的都寫能不能上網（ADR-0383 決定 11） |
+| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料、每個可以跑程式的都寫能不能上網（ADR-0383 決定 11）、從什麼時候起（ADR-0397） |
 | `unit/test_environment_changes_db.py` | ADR-0397：設定變動的兩張表：只收固定的值與完整的指紋、號碼不重用、太舊與太多的刪掉、缺欄位時換新的、刪對話與忘掉靈魂或帳號、有這兩張表的備份舊版也能還原 |
 | `unit/test_environment_record.py` | ADR-0397：什麼算變了：第一次看到、重開、名單不完整、沒連上、租約的五種狀態、換配對；誰改的、什麼時候、要告訴誰；兩個同時比只有一筆；寫不進去下次補 |
+| `unit/test_environment_note.py` | ADR-0397：設定改過怎麼寫給靈魂看：每一版的每一句逐字釘住、時間與誰改的、怎麼合成幾項、名稱裡有引號或假標記、壞掉的參數、查舊對話看到的 |
+| `unit/test_environment_notice.py` | ADR-0397：對這個靈魂說到哪裡（切分支、換靈魂、沒寫出字的回覆、壞掉的存檔）、`(since …)` 什麼時候寫、讀不懂的一筆、VS Code 那條路、存好設定就看一眼 |
+| `unit/test_environment_changes_security.py` | ADR-0397：不該聽的都不附、也沒有固定說明那一句（無痕、群聊、社群、子代理、預覽、自訂模型、別人的對話）；別人的電腦、別的靈魂、多了主人；名稱與假標記是資料；表裡寫開著不會打開任何東西 |
 | `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
@@ -522,6 +525,9 @@ tests/
 | `integration/test_local_workspace_progress_security.py` | ADR-0384：新增、放寬工作區：什麼時候才算做好、結論只定一次、一次一件、勾的靈魂什麼時候才算數、等的時候變了就不存 |
 | `integration/test_local_folder_souls_router.py` | ADR-0376：給與拿掉靈魂的端點：只有配對的人本人、給要本人驗證、拿掉時停程式、刪除靈魂一起拿掉 |
 | `integration/test_environment_record_endpoints.py` | ADR-0397：從端點走完整條路：在 Touka 縮小、給與收回、結束租約、換配對，和小幫手的回報；記不下來時照常成功；重置、刪靈魂、刪帳號、還原之後；哪些檔案碰得到這兩張表 |
+| `integration/test_environment_pipeline.py` | ADR-0397：從聊天端點走完整條路，比模型真的收到的：沒有變動時一字不差、說過的留在歷史裡而且前面都不動、快取斷點、資料庫壞掉或太慢照常回覆、重新產生、心跳、家的內容帶進別的對話 |
+| `ToukaChat/src/components/chat/__tests__/EnvironmentNotice.test.tsx` | ADR-0397 的灰字：收合、點開一項一行、每一種變動的中英文、時間的三種寫法、壞掉的參數只少那一項、名稱當純文字、種類與值和後端一樣 |
+| `ToukaChat/e2e-real/settings-changed.spec.ts` | 實際驗證（ADR-0397）：在設定頁關掉上網、小幫手又打開，下一句靈魂就聽到什麼時候、誰改的，之後留在歷史裡不重說；灰字點得開，重新整理還在；手機寬度不能橫向捲動 |
 | `integration/test_local_run_confirm_security.py` | ADR-0353 PR 6a：確認的端點：小幫手自己的程式核對得過回覆的章、舊的搬移刪除照舊、號碼不齊拒絕 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束；連線日誌不含秘密與帳號名稱 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
