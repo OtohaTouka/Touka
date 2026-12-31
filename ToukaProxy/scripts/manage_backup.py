@@ -64,8 +64,11 @@ _AGENT_FOLDERS = {
 # retired（ADR-0328）：建立同名靈魂時搬走的殘留封存（resource_manager.RETIRED_DIR_NAME）；
 # 人類對話的舊段，不備份就只剩一份。
 SANCTUARY_FOLDERS = [
-    "soul", CUSTOM_DIR, "vault", PERSONAL_DIR, "stats", "legacy", "avatars", "missions", "retired"
+    "soul", CUSTOM_DIR, "vault", PERSONAL_DIR, "stats", "legacy", "avatars", "missions", "retired",
 ]
+# 滑動視窗與自動想起的設定（ADR-0112 補記；sliding_window_config.config_path）。只收這一個檔：
+# 設定資料夾可以指到同一處，那裡的帳號檔要走 config/proxy 那條路（還原時會清過），不能原樣再寫一次。
+WINDOW_SETTINGS = "config/sliding_window.json"
 # 還原時 data 成員的第一段只收這些（和 _AGENT_FOLDERS 同一個鍵：normcase 後完全相等）
 _RESTORABLE_FOLDERS = frozenset(os.path.normcase(folder) for folder in SANCTUARY_FOLDERS)
 # data 根底下備份會寫的檔案（第 4 步的 glob）
@@ -108,6 +111,8 @@ QDRANT_SNAPSHOT_ATTEMPTS = 5  # 複製期間 meta.json 被改（新增／刪除 
 BACKUP_NAME_MAX_SUFFIX = 99  # 同一秒撞名時最多試幾個序號
 PARTIAL_SUFFIX = ".partial"  # 寫到一半的暫存檔（不符 *.zip，清單與排程都看不到）
 SNAPSHOT_WORKDIR_PREFIX = ".snapshot-"  # SQLite 複本的工作資料夾（中斷殘留由清除依形狀清掉）
+# 還原時解壓用的資料夾，在落點旁邊、用完就刪。不能借用落點底下的 data、config：那裡可能本來就有東西
+RESTORE_WORKDIR = ".touka-restore"
 # 發布改名遇到暫時占用時的重試；同 memory_scrub.swap 的 RENAME_ATTEMPTS／RENAME_RETRY_DELAY_S
 # （腳本不載入 Proxy，數值由測試核對兩邊一致）
 PUBLISH_RENAME_ATTEMPTS = 3
@@ -657,12 +662,32 @@ def restore_proxy_config_member(
     if arcname.rstrip(". ").casefold() == USERS_FILENAME:
         _write_atomically(Path(config_dir) / arcname, prepared[member])
         return
-    zipf.extract(member, config_dir)
-    # Move to correct location if needed (Zip preserves structure)
-    src = Path(config_dir) / member
-    dst = Path(config_dir) / arcname
-    if Path(src).exists():
-        shutil.move(src, dst)
+    _unpack_to(zipf, member, Path(config_dir) / arcname)
+
+
+@contextlib.contextmanager
+def _unpacked(zipf: zipfile.ZipFile, member: str, parent: Path) -> Iterator[Path]:
+    """把一個成員解壓到 ``parent`` 底下自己的資料夾；用完刪掉，上次被強制結束留下的也先刪.
+
+    不用 ``tempfile``：它在 Windows 上建的資料夾權限很窄，檔案搬出去會帶著走，換了帳號就讀不到。
+    """
+    parent.mkdir(parents=True, exist_ok=True)
+    work = parent / RESTORE_WORKDIR
+    with contextlib.suppress(FileNotFoundError):
+        _retry_while_locked(shutil.rmtree, work)
+    work.mkdir()
+    try:
+        zipf.extract(member, work)
+        yield work / member
+    finally:
+        _retry_while_locked(shutil.rmtree, work)
+
+
+def _unpack_to(zipf: zipfile.ZipFile, member: str, dst: Path) -> None:
+    """解壓一個設定檔再搬到落點."""
+    with _unpacked(zipf, member, dst.parent) as src:
+        if src.exists():
+            shutil.move(src, dst)
 
 
 def aliases_users_file(arcname: str, config_dir: str) -> bool:
@@ -848,6 +873,10 @@ class BackupEngine:
             for db_file in sorted(Path(data_path).glob("*.db")):
                 if _is_listed_file(db_file):
                     items.append((db_file, Path("data") / db_file.name))
+
+            window_settings = Path(data_path) / WINDOW_SETTINGS
+            if _is_listed_file(window_settings):
+                items.append((window_settings, Path("data") / WINDOW_SETTINGS))
 
             # 5. Sanctuary Data
             for folder in SANCTUARY_FOLDERS:
@@ -1495,12 +1524,7 @@ class RestoreEngine:
                     restore_proxy_config_member(zipf, member, arcname, config_dir, prepared)
                     step_up_report.users_written |= member in prepared
                 elif member == "config/heartbeat/config.json":
-                    hb_parent = Path(self.resolver.get_heartbeat_config_path()).parent
-                    zipf.extract(member, hb_parent)
-                    src = hb_parent / member
-                    dst = self.resolver.get_heartbeat_config_path()
-                    if Path(src).exists():
-                        shutil.move(src, dst)
+                    _unpack_to(zipf, member, Path(self.resolver.get_heartbeat_config_path()))
                 elif member.startswith("data/"):
                     target = Path(target_data_path).absolute()
                     if _restore_agent_member(zipf, member, target, report):
@@ -1522,33 +1546,17 @@ class RestoreEngine:
                     if zone_of(target / arcname, roots) or contains_zone(target / arcname, roots):
                         report.bad_names.append(member)
                         continue
-                    # Extract to the TARGET data path
-                    Path(target_data_path).mkdir(parents=True, exist_ok=True)
-                    zipf.extract(member, target_data_path)
-                    # Move to flat structure under data/
-                    src = Path(target_data_path) / member
                     dst = Path(target_data_path) / arcname
                     # Ensure parent dir exists
-                    Path(Path(dst).parent).mkdir(parents=True, exist_ok=True)
-                    with marker.around(arcname):
-                        if Path(src).exists():
-                            if Path(src).is_dir():
-                                if Path(dst).exists():
-                                    shutil.rmtree(dst)
-                                shutil.move(src, dst)
-                            else:
-                                shutil.move(src, dst)
-
-            # Cleanup empty extracted structure
-            config_tmp = Path(self.resolver.get_proxy_config_dir()) / "config"
-            if Path(config_tmp).exists():
-                shutil.rmtree(config_tmp)
-            data_tmp = Path(target_data_path) / "data"
-            if Path(data_tmp).exists():
-                shutil.rmtree(data_tmp)
-            hb_tmp = Path(self.resolver.get_heartbeat_config_path()).parent / "config"
-            if Path(hb_tmp).exists():
-                shutil.rmtree(hb_tmp)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    with (
+                        _unpacked(zipf, member, Path(target_data_path)) as src,
+                        marker.around(arcname),
+                    ):
+                        if src.is_dir():
+                            dst.mkdir(exist_ok=True)
+                        elif src.exists():
+                            shutil.move(src, dst)
 
         _print_skipped(report)
         print(f"# Restore completed from: {safe_text(Path(zip_path).as_posix(), path=True)}")
@@ -1561,10 +1569,12 @@ def _plain_relative(name: str) -> bool:
 
 
 def _restorable(arcname: str) -> bool:
-    """備份會寫的 data 成員：第一段在 ``SANCTUARY_FOLDERS``，或 data 根的 ``*.db``.
+    """備份會寫的 data 成員：第一段在 ``SANCTUARY_FOLDERS``、data 根的 ``*.db`` 或滑動視窗設定.
 
     比對鍵和代理人資料夾的分流相同（``os.path.normcase`` 後完全相等，不去尾、不 ``casefold``）。
     """
+    if arcname == WINDOW_SETTINGS:
+        return True
     head, sep, _rest = arcname.partition("/")
     if sep:
         return os.path.normcase(head) in _RESTORABLE_FOLDERS

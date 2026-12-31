@@ -6,7 +6,11 @@ scripts 目錄往上找，必須回傳含該 key 的 ROOT，而非第一個遇�
 from __future__ import annotations
 
 import importlib.util
+import zipfile
 from pathlib import Path
+
+from src.services.resource_manager import resource_manager
+from src.services.sliding_window_config import config_path
 
 _SCRIPT = (
     Path(__file__).resolve().parents[2] / "ToukaProxy" / "scripts" / "manage_backup.py"
@@ -74,6 +78,99 @@ def test_collect_items_includes_legacy(tmp_path, zone_data_root):
 
     assert "data/legacy/Alice/old.json" in arcs
     assert "data/vault/core_memory.db" in arcs
+
+
+def test_the_sliding_window_settings_are_backed_up_and_restored(tmp_path, zone_data_root):
+    """滑動視窗與自動想起的設定在 data 底下：備份要收，還原要寫回同一處."""
+    data = zone_data_root
+    place = config_path().relative_to(resource_manager.get_base_path())
+    (data / place).parent.mkdir(parents=True)
+    (data / place).write_text('{"recall_enabled": false}', encoding="utf-8")
+    # 設定資料夾可以指到同一處：那裡的帳號檔有自己的路（還原時會清過），不能原樣再收一份
+    (data / place).with_name("users.json").write_text("{}", encoding="utf-8")
+    env = tmp_path / ".env"
+    env.write_text(f"SANCTUARY_DATA_PATH={data.as_posix()}\n", encoding="utf-8")
+
+    mod = _load_manage_backup()
+    engine = mod.BackupEngine(mod.PathResolver(tmp_path))
+    arcs = {Path(arc).as_posix() for _src, arc in engine.collect_items()}
+    assert {arc for arc in arcs if arc.startswith("data/")} == {f"data/{place.as_posix()}"}
+    assert [mod._restorable(f"config/{n}") for n in (place.name, "users.json")] == [True, False]
+    archive = engine.run_backup(tmp_path / "backups", "t")
+    (data / place).write_text('{"recall_enabled": true}', encoding="utf-8")
+    mod.RestoreEngine(mod.PathResolver(tmp_path)).run_restore(str(archive))
+    assert (data / place).read_text(encoding="utf-8") == '{"recall_enabled": false}'
+
+
+def test_a_restore_leaves_the_heartbeat_settings_folder_alone(tmp_path, zone_data_root):
+    """心跳現在的設定在 ``ToukaHeartbeat/config/``（ADR-0150），備份只收舊位置的檔：不能刪掉它."""
+    (tmp_path / ".env").write_text(
+        f"SANCTUARY_DATA_PATH={zone_data_root.as_posix()}\n", encoding="utf-8"
+    )
+    old = tmp_path / "ToukaHeartbeat" / "config.json"
+    now = tmp_path / "ToukaHeartbeat" / "config" / "config.json"
+    now.parent.mkdir(parents=True)
+    old.write_text("backed up", encoding="utf-8")
+    now.write_text("schedules", encoding="utf-8")
+
+    mod = _load_manage_backup()
+    site = mod.PathResolver(tmp_path)
+    archive = mod.BackupEngine(site).run_backup(tmp_path / "backups", "t")
+    old.write_text("changed since", encoding="utf-8")
+    mod.RestoreEngine(site).run_restore(str(archive))
+    assert [one.read_text(encoding="utf-8") for one in (old, now)] == ["backed up", "schedules"]
+    assert {one for one in old.parent.rglob("*") if one.is_file()} == {old, now}
+    old.unlink()
+    old.mkdir()  # 以前的單檔掛載會建出來：還原不能停在一半
+    mod.RestoreEngine(site).run_restore(str(archive))
+
+
+def _no_private_folder(*_args, **_kwargs):
+    raise AssertionError("on Windows, a file keeps the narrow permissions of a tempfile folder")
+
+
+def test_a_restore_does_not_unpack_over_what_is_already_there(
+    tmp_path, zone_data_root, monkeypatch
+):
+    """落點底下本來就有叫 data、config 的資料夾（例如資料路徑填錯一層）：不蓋也不刪裡面的."""
+    data, settings = zone_data_root, tmp_path / "ToukaProxy" / "config"
+    (tmp_path / ".env").write_text(f"SANCTUARY_DATA_PATH={data.as_posix()}\n", encoding="utf-8")
+    ours = {
+        data / "vault" / "a.txt": "backed up",
+        data / "stats" / "b.txt": "backed up",
+        settings / "autonomy.json": "backed up",
+    }
+    for path, text in ours.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    mod = _load_manage_backup()
+    site = mod.PathResolver(tmp_path)
+    archive = mod.BackupEngine(site).run_backup(tmp_path / "backups", "t")
+    with zipfile.ZipFile(archive, "a") as zipf:  # 重新打包過的會多這種；排在檔案後面也不能清掉它
+        zipf.writestr("data/stats/", "")
+
+    theirs = [
+        data / "data" / "vault" / "a.txt",
+        data / "data" / "other.txt",
+        settings / "config" / "proxy" / "autonomy.json",
+        settings / "config" / "other.json",
+        data / "stats" / "since.txt",
+    ]
+    for path in theirs:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("theirs", encoding="utf-8")
+    for path in ours:
+        path.write_text("changed since", encoding="utf-8")
+    for root in (data, settings):  # 上次還原被強制結束留下的：這次清掉
+        (root / mod.RESTORE_WORKDIR / "data").mkdir(parents=True)
+        (root / mod.RESTORE_WORKDIR / "data" / "left.db").write_text("copy", encoding="utf-8")
+    monkeypatch.setattr(mod.tempfile, "mkdtemp", _no_private_folder)
+    mod.RestoreEngine(site).run_restore(str(archive))
+    assert not [one for root in (data, settings) for one in root.rglob(mod.RESTORE_WORKDIR)]
+    assert {path.read_text(encoding="utf-8") for path in ours} == {"backed up"}
+    assert {path.read_text(encoding="utf-8") for path in theirs} == {"theirs"}
+    everything = {one for root in (data, settings) for one in root.rglob("*") if one.is_file()}
+    assert everything - {data / mod.RESTORE_PENDING_FILENAME} == {*ours, *theirs}
 
 
 def test_collect_items_includes_root_level_dbs(tmp_path, zone_data_root):

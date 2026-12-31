@@ -54,7 +54,7 @@ from src.services.settings_snapshot_service import (
     build_snapshot,
     package_encrypted_snapshot,
 )
-from src.services.sliding_window_config import recall_choice, recall_enabled
+from src.services.sliding_window_config import config_path, recall_choice, recall_enabled
 from src.services.sliding_window_service import sliding_window_service
 from src.services.step_up_service import (
     check_global_change,
@@ -71,7 +71,6 @@ from src.utils.time_utils import format_epoch_to_taipei
 router = APIRouter(prefix="/system", tags=["system"])
 logger = logging.getLogger(__name__)
 
-_SW_CONFIG_FILE = "sliding_window.json"
 # ADR-0112：序列化設定匯入（備份→套用全程），防併發 TOCTOU 競態互相覆寫設定。
 _settings_import_lock = asyncio.Lock()
 _OAUTH_RUNTIME_FILENAMES = (
@@ -580,9 +579,8 @@ async def update_sliding_window_config(
     try:
         if payload.recall_enabled is None:  # 舊分頁不認得這一欄：留著他選過的（ADR-0385）
             payload = payload.model_copy(update={"recall_enabled": recall_choice()})
-        base = resource_manager.get_base_path()
-        config_path = Path(base) / "config" / _SW_CONFIG_FILE
-        resource_manager.write_json(config_path, payload.model_dump(exclude_none=True), indent=2)
+        stored = payload.model_dump(exclude_none=True)
+        resource_manager.write_json(config_path(), stored, indent=2)
         logger.info("SlidingWindow config updated by admin.")
         notify_config_change("sliding_window")
         return {"status": "success", "config": await _sliding_window_view(payload)}
