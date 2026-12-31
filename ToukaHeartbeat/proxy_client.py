@@ -44,6 +44,9 @@ class ProxyClient:
         session_id: str = "home",
         trigger: str | None = None,
         schedule_mode: str | None = None,
+        schedule_id: str | None = None,
+        due_at: int | None = None,
+        when: str | None = None,
     ) -> int:
         """發送喚醒指令至 Proxy。"""
         try:
@@ -65,6 +68,9 @@ class ProxyClient:
             "session_id": session_id,
             "trigger": trigger,
             "schedule_mode": schedule_mode,
+            "schedule_id": schedule_id,
+            "due_at": due_at,
+            "when": when,
         }
 
         try:

@@ -5,7 +5,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,7 @@ else:
     from storage_service import StorageService
 
 logger = logging.getLogger("ToukaHeartbeat.Schedules")
+_MISFIRE_GRACE_SECONDS = 3600
 
 
 class SchedulerPort(Protocol):
@@ -90,12 +91,28 @@ class ScheduleService:
         self.engine_state = "UNKNOWN"
         self.startup_job_ids: set[str] = set()
 
-    async def dispatch(self, **kwargs: Any) -> Any:
+    async def dispatch(self, trigger: Any, /, **kwargs: Any) -> Any:
         """Block newly admitted jobs after degradation; await outside the lock."""
         with self.storage.transaction_lock:
             if self.degraded:
                 return 503
-        return await self.callback(**kwargs)
+        return await self.callback(due_at=self._due_at(trigger), **kwargs)
+
+    def _due_at(self, trigger: Any) -> int:
+        """Return the latest moment this trigger was meant to fire, in epoch milliseconds.
+
+        APScheduler does not tell a job which moment it runs for. Working it out from the
+        trigger gives the same answer however late the job starts, within its grace time.
+        """
+        now = datetime.fromtimestamp(self.current_epoch(), self.timezone)
+        due = now
+        moment = trigger.get_next_fire_time(
+            None, now - timedelta(seconds=_MISFIRE_GRACE_SECONDS + 60)
+        )
+        while moment is not None and moment <= now:
+            due = moment
+            moment = trigger.get_next_fire_time(moment, now)
+        return round(due.timestamp() * 1000)
 
     def _require_ready(self) -> None:
         if self.degraded:
@@ -177,6 +194,8 @@ class ScheduleService:
             # 被誰叫醒（ADR-0322 PR 3）：Proxy 寫進心跳的 <continuity>
             "trigger": "schedule",
             "schedule_mode": "weekly" if weekdays else schedule.mode,
+            "schedule_id": identifier,
+            "when": schedule.when(),
         }
         if schedule.mode == "interval":
             trigger = IntervalTrigger(minutes=schedule.interval_minutes, timezone=self.timezone)
@@ -228,9 +247,10 @@ class ScheduleService:
             self.scheduler.add_job(
                 self.dispatch,
                 job.trigger,
+                args=(job.trigger,),
                 kwargs=job.kwargs,
                 id=job.job_id,
-                misfire_grace_time=3600,
+                misfire_grace_time=_MISFIRE_GRACE_SECONDS,
                 coalesce=True,
                 max_instances=3,
             )

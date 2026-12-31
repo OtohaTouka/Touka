@@ -153,10 +153,31 @@ async def test_env_token_wins_for_management_trigger_and_real_outbound(tmp_path,
     assert good.status_code == result.status_code == 200
     assert bad.status_code == 401
     # 手動觸發多帶被誰叫醒（ADR-0322 PR 3）；Proxy 的 /awaken 認得這兩個欄位
-    assert requests == [{**payload, "trigger": "manual", "schedule_mode": None}]
+    # 手動觸發不是哪個排程的哪一次，三個欄位都是空的（ADR-0398）
+    unnamed = {"schedule_id": None, "due_at": None, "when": None}
+    assert requests == [{**payload, "trigger": "manual", "schedule_mode": None, **unnamed}]
     assert storage.config_file.read_bytes() == before
     with pytest.raises(ToukaException):
         _verify_at_proxy("synthetic-local-A")
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_wake_carries_its_schedule(tmp_path, monkeypatch):
+    """哪個排程、原定時間、時間設定，三個一起原樣送出去（ADR-0398）。"""
+    _install_storage(tmp_path, monkeypatch, "synthetic-shared-B", "synthetic-local-A")
+    original_client = httpx.AsyncClient
+    requests = []
+    transport = httpx.MockTransport(
+        lambda request: requests.append(json.loads(request.content)) or httpx.Response(202)
+    )
+    monkeypatch.setattr(
+        proxy_client.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_client(transport=transport, **kwargs),
+    )
+    named = {"schedule_id": "one", "due_at": 1_798_675_200_000, "when": '{"mode":"once"}'}
+    assert await awaken.proxy_client.trigger_heartbeat("DebugAgent", 1, None, **named) == 202
+    assert {name: requests[0][name] for name in named} == named
 
 
 @pytest.mark.asyncio

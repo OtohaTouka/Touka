@@ -137,7 +137,7 @@ async def test_failed_persistence_compensation_keeps_unknown_and_blocks_job_disp
     assert error_reason(response) == "schedule_recovery_required"
     assert response.json()["detail"]["persisted"] == "UNKNOWN"
     assert storage.config_file.read_bytes() != old
-    assert await old_job.func(**old_job.kwargs) == 503
+    assert await old_job.func(*old_job.args, **old_job.kwargs) == 503
     assert outbound.await_count == 0
 
 
@@ -259,7 +259,9 @@ def test_running_job_restoration_keeps_trigger_next_run_time_and_options(
     engine.start(paused=True)
     try:
         previous = engine.get_jobs()[0]
+        assert previous.args == (previous.trigger,)
         snapshot = (
+            previous.args,
             previous.trigger,
             previous.next_run_time,
             previous.kwargs,
@@ -285,6 +287,7 @@ def test_running_job_restoration_keeps_trigger_next_run_time_and_options(
         assert error_reason(response) == "schedule_apply_failed"
         restored = engine.get_jobs()[0]
         assert (
+            restored.args,
             restored.trigger,
             restored.next_run_time,
             restored.kwargs,
@@ -380,7 +383,7 @@ async def test_failed_physical_pause_still_blocks_new_dispatch_from_real_job(
         response = client.get("/v1/schedules", headers=headers())
         assert response.status_code == 503
         assert client.get("/status").json()["engine"] == "UNKNOWN"
-        result = await job.func(**job.kwargs)
+        result = await job.func(*job.args, **job.kwargs)
         calls = outbound.await_count
         outbound.reset_mock()
         assert result == 503
@@ -417,7 +420,7 @@ async def test_mutation_read_failure_degrades_existing_engine(
     assert response.status_code == 503
     assert client.get("/status").json()["status"] == "degraded"
     assert client.get("/status").json()["persisted"] == "UNKNOWN"
-    assert await job.func(**job.kwargs) == 503
+    assert await job.func(*job.args, **job.kwargs) == 503
     assert outbound.await_count == 0
     if failure == "parse":
         assert storage.config_file.read_bytes() == original
@@ -580,6 +583,59 @@ def test_a_config_from_before_this_version_still_loads_unchanged(frozen_app) -> 
             "2200",
         }
     assert storage.config_file.read_bytes() == before
+
+
+# --------------------------------------------------------------------------- #
+# 到點時說得出是哪個排程、原定幾點（ADR-0398）
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"interval_minutes": 90},
+        {"mode": "daily", "daily_times": ["08:30", "21:00"]},
+        {"mode": "daily", "daily_times": ["23:30"], "weekdays": [2]},
+        {"mode": "once", "once_datetime": 1_998_691_200_123},
+    ],
+    ids=["interval", "daily", "weekly", "once"],
+)
+async def test_a_due_job_says_which_schedule_and_which_moment_it_was_meant_for(
+    transaction_app, monkeypatch: pytest.MonkeyPatch, fields
+) -> None:
+    """晚一點才跑到、或同一次再送，說的都是同一個原定時間：Proxy 才認得出是同一次。"""
+    client, _storage, engine, outbound = transaction_app
+    saved = create(client, **{"interval_minutes": 60, **fields})
+    job = engine.get_jobs()[0]
+    due = job.trigger.get_next_fire_time(None, datetime.now(awaken.TAIPEI_TZ) + timedelta(days=9))
+    clock: list[float] = []
+    monkeypatch.setattr(awaken.get_schedule_service(), "current_epoch", lambda: clock[-1])
+    for late in (0, 0.2, 90, 3600):
+        clock.append(due.timestamp() + late)
+        assert await job.func(*job.args, **job.kwargs) == 200
+    sent = [call.kwargs for call in outbound.await_args_list]
+    outbound.reset_mock()
+    assert {row["due_at"] for row in sent} == {round(due.timestamp() * 1000)}
+    assert {row["schedule_id"] for row in sent} == {"one"}
+    assert {row["when"] for row in sent} == {HeartbeatSchedule.model_validate(saved).when()}
+
+
+@pytest.mark.asyncio
+async def test_after_a_long_block_a_short_interval_reports_its_latest_moment(
+    transaction_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _storage, engine, outbound = transaction_app
+    create(client, interval_minutes=10)
+    job = engine.get_jobs()[0]
+    first = job.trigger.start_date
+    monkeypatch.setattr(
+        awaken.get_schedule_service(), "current_epoch", lambda: first.timestamp() + 25 * 60
+    )
+    await job.func(*job.args, **job.kwargs)
+    due_at = outbound.await_args.kwargs["due_at"]
+    outbound.reset_mock()
+    assert due_at == round((first + timedelta(minutes=20)).timestamp() * 1000)
 
 
 # --------------------------------------------------------------------------- #
