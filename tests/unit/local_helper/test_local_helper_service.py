@@ -1616,3 +1616,10 @@ def test_a_failed_list_is_reported_as_failed_even_if_the_result_is_lost(
     monkeypatch.setattr(service._operations, "apply", boom)
     _approve(service, gate, clock)
     assert service.notice == "apply_failed"
+
+
+def test_a_picture_too_large_does_not_ask_the_soul_to_shrink_it() -> None:
+    """只能看的資料夾裡靈魂存不了檔：先說請使用者做，能跑程式的才自己來（ADR-0399）。"""
+    said = service_module._MODEL_MESSAGES["read_too_large"]
+    assert said.index("ask the user for a smaller copy") < said.index("or make one with a program")
+    assert "if that folder can run programs" in said

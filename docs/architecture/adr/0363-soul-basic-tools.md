@@ -12,6 +12,7 @@
 - 2026-12-22 由 [ADR-0368](0368-in-turn-tool-result-clearing.md) 修訂：PR 3a 的圖：廠商說內容太長時圖全部換成 `OLD_IMAGE_NOTE` 再送一次，不算拒絕，之後的工具照樣收圖
 - 2026-12-22 由 [ADR-0369](0369-in-turn-compaction.md) 修訂：PR 3a 的圖：跟著較早的內容被換成摘要的圖從 `SentImages` 拿掉（`forget_first`），不再換、不再怪到圖頭上；思考區塊綁定歷史的 Claude 型號（規則表 `binds_thinking`）換掉圖時，那一步之後的思考區塊一起拿掉（決定 11）。
 - 2026-12-29 由 [ADR-0277](0277-chat-conversation-search.md) 修訂：PR 3a 的圖多一個來源，以前對話裡的照片（單張最多 7 MB）；請求裡的張數和歷史帶的一起算，合計最多 20 張、至少留一張的位置（決定 31、36）。
+- 2026-12-31 由 [ADR-0399](0399-souls-see-pictures-on-the-pc.md) 修訂：PR 3a 的圖再多一個來源，使用者電腦上開放資料夾裡的圖（`local_files` 的 `read`，單張最多 4 MB）；張數與換掉的做法不變。
 - 影響範圍（PR 2a）：ToukaProxy 新 `services/running_commands.py`、`utils/command_limits.py`・`command_output_buffer.py`・`user_access.py`、`services/command_ownership.py`；`tools/terminal.py`・`mission_tools.py`・`git_write_tool.py`、`sandbox_kernel/launcher.py`・`landlock.py`、`services/git_write.py`、`services/isolation/`（`executor_session.py`・`executor_server.py`・`executor_client.py`・`runners.py`・`home_wipe.py`・`project_binding.py`）、`services/auth_service.py`・`identity_router.py`・`process_registry.py`、`routers/ui_sessions.py`・`proxy.py`・`system.py`・`heartbeat.py`、`services/sns_gateway.py`
 - 影響範圍（PR 7）：ToukaProxy 新 `routers/effort.py`、`services/effort.py`、`models/effort.py`；`adapters/schemas.py`・`openai_to_claude.py`（`effort`）、`services/dispatchers/route_family.py`。ToukaChat `lib/effort.ts`、`components/chat/EffortSelector.tsx`。
 - 影響範圍（PR 6）：ToukaProxy 新 `routers/project_files.py`、`services/project_text.py`；`utils/sent_messages_db.py`（提到檔的訊息）、`services/web_access.py`（檔名裡的網址不算）、`routers/ui_sessions.py`（檔案樹）；刪 `routers/editor.py`（`GET /editor/files`）。ToukaChat `lib/mentions.ts`、`hooks/useProjectFilePaths.ts`、`components/ui/MentionInput.tsx`、`hooks/useChatStream.ts`、`lib/stream_tree.ts`。
@@ -192,7 +193,7 @@
 - **管理員開別人的專案也帶**（PR 4）：方便，但專案主人就能藉檔案指揮管理員的靈魂。
 
 - **用 `pymupdf`（PR 3b）**：比較快，也能把頁面變成圖，但授權是 AGPL，和 Touka 的授權合不來。`pypdf` 是 BSD、純 Python、沒有其他依賴。
-- **讀圖時另外擋硬連結和金鑰檔名**（PR 3a 計畫原本的寫法）：同一個檔用文字讀得到，只擋圖沒有意義；能不能讀由讀檔引擎統一決定，內容也一定要是圖。
+- **讀圖時另外擋硬連結和金鑰檔名**（PR 3a 計畫原本的寫法）：同一個檔用文字讀得到，只擋圖沒有意義；能不能讀由讀檔引擎統一決定，內容也一定要是圖。（使用者電腦上的圖照擋，因為那裡讀文字本來就擋；ADR-0399）
 - **依工具編號存放圖片**（計畫原本的寫法）：每次呼叫給一個收圖盒就夠，不用編號、上限和清除。
 - **收圖時檢查像素、完不完整**：各家規定不同又會變；被拒絕時拿掉圖重送，一次涵蓋全部。
 
