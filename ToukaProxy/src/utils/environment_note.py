@@ -149,12 +149,14 @@ def _wording(of: list[EnvironmentChange]) -> tuple[str, ...]:
 def _together(alike: list[list[EnvironmentChange]]) -> Item:
     first, last = alike[0][0], alike[0][-1]
     names = [of[-1].name for of in alike if of[-1].name][:MOST]
-    # 租約的暫停與恢復沒有人按（設計第 18 節 a）
-    auto = last.kind is _K.LEASE and last.value != NONE and last.by is ChangedBy.UNKNOWN
-    often = len(alike[0]) > 1
+    by, often = last.by, len(alike[0]) > 1
+    if last.kind is _K.LEASE and last.value != NONE and by is ChangedBy.UNKNOWN:
+        # 暫停與恢復沒有人按（設計第 18 節 a）；從沒有變成有，一定是人在小幫手的視窗按的
+        started = last.value == "on" and any(row.before == NONE for row in alike[0])
+        by = ChangedBy.HELPER if started else ChangedBy.AUTO
     fields = {
         "kind": last.kind, "before": first.before, "value": last.value,
-        "by": ChangedBy.AUTO if auto else last.by, "at": last.since_ms, "after": last.after_ms,
+        "by": by, "at": last.since_ms, "after": last.after_ms,
         "names": "\n".join(names), "more_names": (len(alike) > 1) * (len(alike) - len(names)),
         "times": often * len(alike[0]), "first": often * min(first.since_ms, last.since_ms),
     }  # fmt: skip
