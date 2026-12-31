@@ -112,6 +112,20 @@ FACTS_SCHEMA_STEPS: tuple[_SchemaStep, ...] = (
         ),
         statements=("CREATE INDEX IF NOT EXISTS idx_superseded_by ON facts(superseded_by)",),
     ),
+    # v3：靈魂自己的筆記——改過的事串成一條，每一段記是誰說的、怎麼知道的；舊資料四欄都是 NULL
+    _SchemaStep(
+        version=3,
+        set_version_sql="PRAGMA user_version = 3",
+        add_columns=(
+            # 那一條第一段的 id；NULL＝自己就是第一段
+            ("thread_id", "ALTER TABLE facts ADD COLUMN thread_id TEXT DEFAULT NULL"),
+            ("part_kind", "ALTER TABLE facts ADD COLUMN part_kind TEXT DEFAULT NULL"),
+            # 帳號編號，只由系統填；NULL＝沒記
+            ("told_by", "ALTER TABLE facts ADD COLUMN told_by TEXT DEFAULT NULL"),
+            ("origin", "ALTER TABLE facts ADD COLUMN origin TEXT DEFAULT NULL"),  # ORIGIN_LABELS
+        ),
+        statements=("CREATE INDEX IF NOT EXISTS idx_thread_id ON facts(thread_id)",),
+    ),
 )
 
 # v0 建表與索引：逐句 execute。不用另一種一次跑多句的 API：它會先提交進行中的交易、放掉鎖。
@@ -123,10 +137,11 @@ _BASELINE_SQL: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_created ON facts(created_at)",
 )
 
-# 讀事實的欄位：v1 多一欄 sources、v2 再多三欄；目前版讀全部，其他狀態只讀 v0 欄
+# 讀事實的欄位：v1 多一欄 sources、v2 再多三欄、v3 四欄；目前版讀全部，其他狀態只讀 v0 欄
 _FACT_SELECT_V0 = "SELECT id, content, tags, importance, emotions, created_at, updated_at, archived"
 _FACT_SELECT_V1 = _FACT_SELECT_V0 + ", sources"
 _FACT_SELECT_V2 = _FACT_SELECT_V1 + ", status, superseded_by, safety_flags"
+_FACT_SELECT_V3 = _FACT_SELECT_V2 + ", thread_id, part_kind, told_by, origin"
 _ALL_FACTS_SELECT_V0 = (
     "SELECT id, agent_id, content, tags, importance, created_at, updated_at, archived"
 )
@@ -180,6 +195,12 @@ class FactStatus(StrEnum):
     """事實的生命週期（v2 的 status 欄）；NULL＝一般（有效，或只是被 forget 封存）."""
 
     SUPERSEDED = "superseded"  # 被新記憶取代：同時 archived=1，superseded_by 指向新的那筆
+
+
+class PartKind(StrEnum):
+    """這一段怎麼接到那一條上（v3 的 part_kind 欄）；NULL＝第一段."""
+
+    CHANGED = "changed"  # 更動：前一段不算了
 
 
 class ArchiveResult(StrEnum):
@@ -278,7 +299,7 @@ def _row_to_fact(row: sqlite3.Row) -> dict[str, Any]:
     item["archived"] = bool(item["archived"])
     if "sources" in item:  # 只有 v1 的查詢帶這一欄；舊版結構時不加鍵（顯示「暫時無法讀取」）
         item["sources"] = load_sources(item["sources"], item.get("id"))
-    if "safety_flags" in item:  # 只有目前版（v2）的查詢帶這一欄
+    if "safety_flags" in item:  # 只有目前版的查詢帶這一欄
         item["safety_flags"] = _load_safety_flags(item)
     return item
 
@@ -569,7 +590,7 @@ class FactualStore:
     def _read_select(self, v0_sql: str, current_sql: str) -> str:
         """讀取的欄位前綴：只看結構版本選（讀不到旗標交給讀取本身）；檔頭讀不到時擋，同查詢閘.
 
-        只有目前版保證有 v1／v2 欄；較新版（降版執行）與失敗狀態都用 v0 欄位。
+        只有目前版保證有 v1～v3 欄；較新版（降版執行）與失敗狀態都用 v0 欄位。
         """
         status = self._rechecked_status()
         if status is FactsSchemaStatus.UNREADABLE:
@@ -577,7 +598,7 @@ class FactualStore:
         return current_sql if status is FactsSchemaStatus.CURRENT else v0_sql
 
     def _require_current(self) -> None:
-        """只在目前版做的讀寫（v2 欄位）：較新版與失敗狀態都擋，不做欄位假設."""
+        """只在目前版做的讀寫（v2、v3 欄位）：較新版與失敗狀態都擋，不做欄位假設."""
         status = self._rechecked_status()
         if status is not FactsSchemaStatus.CURRENT:
             raise FactsSchemaNotReadyError(status)
@@ -747,7 +768,7 @@ class FactualStore:
     def _insert_row(
         self, conn: sqlite3.Connection, identity: AgentIdentity, record: dict[str, Any]
     ) -> None:
-        """在呼叫端的交易裡 INSERT 一列、不提交（寫 v1／v2 欄位，先過寫入閘）."""
+        """在呼叫端的交易裡 INSERT 一列、不提交（寫 v1～v3 欄位，先過寫入閘）."""
         self._require_schema(write=True)
         values = (
             record.get("id"),
@@ -766,19 +787,24 @@ class FactualStore:
             if self._rechecked_status() is FactsSchemaStatus.CURRENT:
                 conn.execute(
                     "INSERT INTO facts (id, agent_id, content, tags, importance, emotions,"
-                    " created_at, updated_at, archived, sources, safety_flags)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " created_at, updated_at, archived, sources, safety_flags,"
+                    " thread_id, part_kind, told_by, origin)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         *values,
                         json.dumps(sources, ensure_ascii=False) if sources is not None else None,
                         json.dumps(flags, ensure_ascii=False) if flags else None,
+                        record.get("thread_id"),
+                        record.get("part_kind"),
+                        record.get("told_by"),
+                        record.get("origin"),
                     ),
                 )
                 return
-            if sources is not None or flags:
-                # 比程式新的結構：不做欄位假設，來源與安全標記都不記（同降版期間）
+            if sources is not None or flags or record.get("told_by") or record.get("origin"):
+                # 比程式新的結構：不做欄位假設，來源、安全標記、誰說的都不記（同降版期間）
                 logger.warning(
-                    "[Factual] store is newer; source and safety flags of %s not kept",
+                    "[Factual] store is newer; source, safety flags and who said %s not kept",
                     record.get("id"),
                 )
             conn.execute(
@@ -797,6 +823,8 @@ class FactualStore:
         emotions: list[str] | None,
         source: SourceRef | None,
         safety_flags: list[str] | None,
+        origin: str | None = None,
+        told_by: str | None = None,
     ) -> dict[str, Any]:
         """新事實的一列（save 與 supersede 共用）；沒有來源、沒有標記都存 NULL."""
         timestamp = int(get_current_epoch())
@@ -811,6 +839,8 @@ class FactualStore:
             "archived": False,
             "sources": [source.model_dump(mode="json")] if source is not None else None,
             "safety_flags": list(safety_flags) if safety_flags else None,
+            "origin": origin,
+            "told_by": told_by,
         }
 
     def save_fact(
@@ -822,6 +852,8 @@ class FactualStore:
         emotions: list[str] | None = None,
         source: SourceRef | None = None,
         safety_flags: list[str] | None = None,
+        origin: str | None = None,
+        told_by: str | None = None,
     ) -> dict[str, Any]:
         """存儲一條事實記憶，具備基礎校驗邏輯.
 
@@ -833,6 +865,8 @@ class FactualStore:
             emotions (list[str] | None): 情感標記。
             source (SourceRef | None): 系統記下的來源（只有位置與指紋）；沒有就存 NULL。
             safety_flags (list[str] | None): 系統算的安全標記；沒有就存 NULL。
+            origin (str | None): 怎麼知道的（``ORIGIN_LABELS``）；沒說就存 NULL。
+            told_by (str | None): 哪一位主人說的（帳號編號）；只由系統帶入。
 
         Returns:
             dict[str, Any]: 包含狀態與新生成紀錄的結果。
@@ -841,7 +875,9 @@ class FactualStore:
             return {"status": "error", "message": FACT_EMPTY_MESSAGE}
         self._require_schema(write=True)
 
-        record = self._new_record(content, tags, importance, emotions, source, safety_flags)
+        record = self._new_record(
+            content, tags, importance, emotions, source, safety_flags, origin, told_by
+        )
         try:
             self._insert_record(identity, record)
         except (FactIdConflictError, FactsSchemaNotReadyError):
@@ -862,32 +898,51 @@ class FactualStore:
         emotions: list[str] | None = None,
         source: SourceRef | None = None,
         safety_flags: list[str] | None = None,
+        origin: str | None = None,
+        told_by: str | None = None,
+        twin: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """一步取代：同一個交易存新的一列、把舊的封存並連到新的；舊的不是有效記憶就整筆回滾.
 
-        舊的那筆在交易裡用 ``archived = 0`` 再驗一次（同身分、仍有效），0 列就丟
-        ``SupersedeTargetError``、新列一併回滾。只在目前版做：較新版不寫取代連結。
+        新的一列和舊的算同一條（``thread_id``＝第一段的 id）。``twin``：這句已經另外存了一筆，
+        把那筆的來源接過來，和舊的一起標成被取代。舊的在交易裡再驗一次（同身分、仍有效、不是
+        別人說的），有一筆不符就丟 ``SupersedeTargetError``、全部回滾。只在目前版做：較新版
+        不寫取代連結。
         """
         if not content or not content.strip():
             return {"status": "error", "message": FACT_EMPTY_MESSAGE}
         self._require_schema(write=True)
         self._require_current()
-        record = self._new_record(content, tags, importance, emotions, source, safety_flags)
+        record = self._new_record(
+            content, tags, importance, emotions, source, safety_flags, origin, told_by
+        )
+        record["part_kind"] = PartKind.CHANGED.value
+        replaced = [old_fact_id]
+        if twin is not None:
+            record["sources"] = twin["sources"] or record["sources"]
+            replaced.append(twin["id"])
         try:
             with self._connection(self.db_path) as conn:
+                first = conn.execute(
+                    "SELECT COALESCE(thread_id, id) FROM facts WHERE id = ? AND agent_id = ?",
+                    (old_fact_id, identity.agent_id),
+                ).fetchone()
+                record["thread_id"] = first and first[0]  # 沒有這筆：下面的 UPDATE 會擋
                 self._insert_row(conn, identity, record)
                 cursor = conn.execute(
                     "UPDATE facts SET archived = 1, status = ?, superseded_by = ?, updated_at = ?"
-                    " WHERE id = ? AND agent_id = ? AND archived = 0",
+                    " WHERE agent_id = ? AND archived = 0 AND (told_by IS NULL OR told_by = ?)"
+                    " AND id IN (SELECT value FROM json_each(?))",
                     (
                         FactStatus.SUPERSEDED.value,
                         record["id"],
                         record["updated_at"],
-                        old_fact_id,
                         identity.agent_id,
+                        told_by,
+                        json.dumps(replaced),
                     ),
                 )
-                linked = cursor.rowcount == 1
+                linked = cursor.rowcount == len(replaced)
                 if linked:
                     conn.commit()
                 else:  # 舊的已不是有效記憶：新列一併回滾，不留半套
@@ -900,6 +955,33 @@ class FactualStore:
         if not linked:
             raise SupersedeTargetError
         return {"status": "success", "id": record["id"], "record": record}
+
+    def confirm_fact(
+        self,
+        identity: AgentIdentity,
+        fact_id: str,
+        *,
+        sources: list[dict[str, Any]] | None,
+        origin: str | None,
+        told_by: str | None,
+    ) -> None:
+        """同一句又來一次：只補這三欄（None＝那一欄不動），本文與其他欄一字不動."""
+        self._require_schema(write=True)
+        self._require_current()
+        with self._connection(self.db_path) as conn:
+            conn.execute(
+                "UPDATE facts SET sources = COALESCE(?, sources), origin = COALESCE(?, origin),"
+                " told_by = COALESCE(?, told_by), updated_at = ?"
+                " WHERE id = ? AND agent_id = ? AND archived = 0",
+                (
+                    json.dumps(sources, ensure_ascii=False) if sources else None,
+                    origin,
+                    told_by,
+                    int(get_current_epoch()),
+                    fact_id,
+                    identity.agent_id,
+                ),
+            )
 
     def delete_agent_facts(self, identity: AgentIdentity) -> int:
         """刪除某 agent 的**全部**事實記憶（破壞性重置 Batch 6）。回刪除筆數。"""
@@ -962,7 +1044,7 @@ class FactualStore:
             list[dict[str, Any]]: 事實物件清單。
         """
         sql = (
-            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V2) + " FROM facts WHERE agent_id = ?"
+            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3) + " FROM facts WHERE agent_id = ?"
         )
         agent_id = identity.agent_id
         params: list[Any] = [agent_id]
@@ -1029,7 +1111,7 @@ class FactualStore:
     ) -> dict[str, Any] | None:
         """查重備援：同一身分、未封存、內容完全相同的事實（向量庫不能用時也查得到）."""
         rows = self._fetch_facts(
-            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V2)
+            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3)
             + " FROM facts WHERE agent_id = ? AND archived = 0 AND content = ?"
             " ORDER BY created_at DESC LIMIT 1",
             [identity.agent_id, content],
@@ -1041,7 +1123,7 @@ class FactualStore:
     ) -> dict[str, dict[str, Any]]:
         """語意結果回查：只回這個身分、未封存的事實（id → 事實）；id 清單以 JSON 帶入固定 SQL."""
         rows = self._fetch_facts(
-            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V2) + _ACTIVE_FACTS_BY_ID,
+            self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3) + _ACTIVE_FACTS_BY_ID,
             [identity.agent_id, json.dumps(fact_ids)],
         )
         return {row["id"]: row for row in rows}
@@ -1071,7 +1153,7 @@ class FactualStore:
         單純 forget 的列沒有 superseded_by，永遠走不到；深度由 ``max_versions`` 限制。
         """
         self._require_current()
-        return self._fetch_facts(  # 整句固定字面量；讀的欄位同 _FACT_SELECT_V2（測試核對）
+        return self._fetch_facts(  # 整句固定字面量；讀的欄位同 _FACT_SELECT_V3（測試核對）
             "WITH RECURSIVE chain(id, depth) AS ("
             "SELECT id, 1 FROM facts"
             " WHERE agent_id = ? AND superseded_by = ? AND archived = 1 AND status = ?"
@@ -1079,9 +1161,10 @@ class FactualStore:
             " JOIN chain ON f.superseded_by = chain.id"
             " WHERE f.agent_id = ? AND f.archived = 1 AND f.status = ? AND chain.depth < ?)"
             " SELECT id, content, tags, importance, emotions, created_at, updated_at, archived,"
-            " sources, status, superseded_by, safety_flags"
+            " sources, status, superseded_by, safety_flags, thread_id, part_kind, told_by, origin"
             " FROM facts WHERE agent_id = ? AND id IN (SELECT id FROM chain)"
-            " ORDER BY (SELECT MIN(depth) FROM chain WHERE chain.id = facts.id), id LIMIT ?",
+            " ORDER BY (SELECT MIN(depth) FROM chain WHERE chain.id = facts.id), rowid DESC"
+            " LIMIT ?",
             [
                 identity.agent_id,
                 fact_id,

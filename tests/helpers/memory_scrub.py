@@ -46,7 +46,7 @@ _INSERT = (
     "INSERT INTO facts (id, agent_id, content, tags, created_at, updated_at)"
     " VALUES (?, ?, ?, '[]', 1, 1)"
 )
-_SCHEMA_VERSIONS = {"v1": 1, "v2": 2}
+_SCHEMA_VERSIONS = {"v1": 1, "v2": 2, "v3": 3}
 _INSERT_V2 = (
     "INSERT INTO facts (id, agent_id, content, tags, created_at, updated_at, archived,"
     " sources, status, superseded_by, safety_flags) VALUES (?, ?, ?, '[]', 1, 2, ?, ?, ?, ?, ?)"
@@ -68,12 +68,21 @@ def lifecycle_rows(agent_id: str, tag: str) -> list[tuple]:
     ]
 
 
-def make_v2_lifecycle_db(path: Path) -> Path:
-    """v2 事實庫：目標與另一個 ID 各有一條取代鏈、一筆有安全標記、一筆 forget 的."""
-    make_db(path, schema="v2")
+def make_v2_lifecycle_db(path: Path, *, schema: str = "v2") -> Path:
+    """v2 事實庫：目標與另一個 ID 各有一條取代鏈、一筆有安全標記、一筆 forget 的.
+
+    ``schema="v3"``：同樣的列，再寫上接成一條、誰說的、怎麼知道的。
+    """
+    make_db(path, schema=schema)
     conn = sqlite.connect(path)
     try:
         conn.executemany(_INSERT_V2, lifecycle_rows(TARGET, "t") + lifecycle_rows(OTHER, "o"))
+        if schema == "v3":
+            conn.execute("UPDATE facts SET told_by = 'owner-' || agent_id, origin = 'he_said'")
+            conn.execute(
+                "UPDATE facts SET part_kind = 'changed', thread_id = replace(id, '_new', '_old')"
+                " WHERE id LIKE '%_new'"
+            )
         conn.commit()
     finally:
         conn.close()
@@ -94,7 +103,7 @@ def make_db(
 ) -> Path:
     """建一個事實庫檔.
 
-    ``schema`` 是 ancient／v0／v1／v2／nocase；rows 是 (id, agent_id, content)。
+    ``schema`` 是 ancient／v0／v1／v2／v3／nocase；rows 是 (id, agent_id, content)。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite.connect(path)

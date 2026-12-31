@@ -622,17 +622,25 @@ def test_names_fold_equal(first: str, second: str, same: bool) -> None:
     assert cn.names_fold_equal(first, second) is same
 
 
-# --- F14 記憶庫 v2（取代鏈、安全標記）---------------------------------------------
+# --- F14 記憶庫 v2、v3（取代鏈、安全標記、接成一條、誰說的）--------------------------------
+
+ORDER_KEPT = "SELECT id FROM facts WHERE agent_id = 'zz-scrub-b' ORDER BY rowid"  # 段落的先後
 
 
-def test_f14_v2_lifecycle_rows_are_removed_and_others_kept_row_by_row(tmp_path: Path) -> None:
-    db = make_v2_lifecycle_db(tmp_path / "src" / "core_memory.db")
-    before = other_rows(db)
+@pytest.mark.parametrize("version", [2, 3])
+def test_f14_lifecycle_rows_are_removed_and_others_kept_row_by_row(
+    tmp_path: Path, version: int
+) -> None:
+    db = make_v2_lifecycle_db(tmp_path / "src" / "core_memory.db", schema=f"v{version}")
+    before, order = other_rows(db), rows(db, ORDER_KEPT)
     out = _out(tmp_path)
     assert fm.scrub_store_image(db.read_bytes(), IDENT, out) == 3
-    assert pragma(out, "user_version") == 2
+    assert pragma(out, "user_version") == version
     assert rows(out, "SELECT COUNT(*) FROM facts WHERE agent_id = 'zz-scrub-a'") == [(0,)]
     assert other_rows(out) == before  # 另一個 ID 的取代鏈、安全標記、forget 的列逐列不變
+    assert rows(out, ORDER_KEPT) == order
+    assert not file_has(out, "owner-zz-scrub-a")  # 帳號編號也清掉
+    assert file_has(out, "owner-zz-scrub-b") == (version == 3)
     assert ("idx_superseded_by",) in rows(
         out, "SELECT name FROM sqlite_master WHERE type = 'index'"
     )
@@ -641,17 +649,20 @@ def test_f14_v2_lifecycle_rows_are_removed_and_others_kept_row_by_row(tmp_path: 
         assert file_has(out, f"O {marker}")
 
 
-def test_f14_live_v2_store_after_supersede_is_compacted(tmp_path: Path) -> None:
+def test_f14_live_store_after_supersede_is_compacted(tmp_path: Path) -> None:
     store = fm.FactualStore(base_dir=tmp_path / "vault")
     other = AgentIdentity(agent_id=OTHER)
     for identity, mark in ((IDENT, "LIVETARGET"), (other, "LIVEOTHER")):
-        old = store.save_fact(identity, f"{mark} old " + "x" * 4500)["id"]
-        store.supersede_fact(identity, old, f"{mark} new", safety_flags=["instruction_like"])
-    assert pragma(store.db_path, "user_version") == 2
-    before = other_rows(store.db_path)
+        old = store.save_fact(identity, f"{mark} old " + "x" * 4500, told_by="owner")["id"]
+        store.supersede_fact(
+            identity, old, f"{mark} new", safety_flags=["instruction_like"], told_by="owner"
+        )
+    assert pragma(store.db_path, "user_version") == 3
+    before, order = other_rows(store.db_path), rows(store.db_path, ORDER_KEPT)
     store.delete_agent_facts(IDENT)
     assert store.compact_after_reset(IDENT) is True
     assert other_rows(store.db_path) == before
+    assert rows(store.db_path, ORDER_KEPT) == order
     assert not file_has(store.db_path, "LIVETARGET")
     assert file_has(store.db_path, "LIVEOTHER")
 

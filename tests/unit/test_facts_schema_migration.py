@@ -1371,6 +1371,10 @@ def test_t40_writes_to_new_columns_go_through_the_write_gate() -> None:
         "status",
         "superseded_by",
         "safety_flags",
+        "thread_id",
+        "part_kind",
+        "told_by",
+        "origin",
     }
 
     def writes_new(texts: list[str]) -> bool:
@@ -1407,7 +1411,7 @@ def test_t40_writes_to_new_columns_go_through_the_write_gate() -> None:
         assert gated or not writes_new(texts), f"{func.name} writes new columns without the gate"
 
 
-# --- T17b, T41-T46: v2 (lifecycle and safety flags) -----------------------------------
+# --- T17b, T41-T45: v2 (lifecycle and safety flags) -----------------------------------
 
 V2_COLUMNS = ("status", "superseded_by", "safety_flags")
 # SQL literals of the v1 program (ce0f8b9a), kept to prove a downgrade still works on v2.
@@ -1433,17 +1437,21 @@ V1_PROGRAM_STATE = (
 )
 
 
-def _make_v1_store(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Build a store with the v1 steps only (what the previous program left behind)."""
+def _make_older_store(vault: Path, monkeypatch: pytest.MonkeyPatch, version: int) -> Path:
+    """Build a store with the steps up to ``version`` only (what an older program left behind)."""
     steps = fm.FACTS_SCHEMA_STEPS
     _make_v0_db(vault / "core_memory.db")
-    monkeypatch.setattr(fm, "FACTS_SCHEMA_STEPS", steps[:1])
+    monkeypatch.setattr(fm, "FACTS_SCHEMA_STEPS", steps[:version])
     fm.FactualStore(base_dir=vault)
     monkeypatch.setattr(fm, "FACTS_SCHEMA_STEPS", steps)
     shutil.rmtree(_backup_dir(vault))
     db = vault / "core_memory.db"
-    assert _version(db) == 1
+    assert _version(db) == version
     return db
+
+
+def _make_v1_store(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return _make_older_store(vault, monkeypatch, 1)
 
 
 def test_t17b_v2_is_frozen() -> None:
@@ -1461,7 +1469,7 @@ def test_t17b_v2_is_frozen() -> None:
     )
 
 
-def test_t41_v1_store_is_backed_up_then_upgraded_to_v2(
+def test_t41_v1_store_is_backed_up_then_upgraded(
     vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = _make_v1_store(vault, monkeypatch)
@@ -1473,9 +1481,9 @@ def test_t41_v1_store_is_backed_up_then_upgraded_to_v2(
 
     assert store.current_schema_status() is _status("CURRENT")
     (backup,) = _backups(vault)
-    assert re.fullmatch(r"core_memory\.v1-to-v2\.\d+\.db", backup)
+    assert re.fullmatch(r"core_memory\.v1-to-v3\.\d+\.db", backup)
     assert _version(_backup_dir(vault) / backup) == 1
-    assert _version(db) == 2
+    assert _version(db) == 3
     assert set(V2_COLUMNS) <= _columns(db)
     assert _query(db, "SELECT id, content, sources, embedding_state FROM facts ORDER BY id") == (
         before
@@ -1505,10 +1513,10 @@ def test_t42_failed_v2_upgrade_leaves_the_v1_store_readable(
         store.save_fact(IDENTITY, "cannot be written while the upgrade is failed")
 
 
-def test_t43_v1_program_sql_still_works_on_a_v2_store(vault: Path) -> None:
+def test_t43_v1_program_sql_still_works_on_a_newer_store(vault: Path) -> None:
     db = _make_v0_db(vault / "core_memory.db")
     store = fm.FactualStore(base_dir=vault)
-    assert _version(db) == 2
+    assert _version(db) == 3
     replaced = store.save_fact(IDENTITY, "an old version")["id"]
     _write(
         db,
@@ -1531,7 +1539,7 @@ def test_t43_v1_program_sql_still_works_on_a_v2_store(vault: Path) -> None:
     assert (v1_row["status"], v1_row["superseded_by"], v1_row["safety_flags"]) == (None, None, [])
 
 
-def test_t44_v1_program_treats_a_v2_store_as_newer(
+def test_t44_v1_program_treats_the_store_as_newer(
     vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = _make_v0_db(vault / "core_memory.db")
@@ -1545,7 +1553,7 @@ def test_t44_v1_program_treats_a_v2_store_as_newer(
     assert _digest(db) == digest
     assert {fact["id"] for fact in v1_view.query_facts(IDENTITY)} == {"fact_a", "fact_b"}
     assert v1_view.save_fact(IDENTITY, "saved while downgraded")["status"] == "success"
-    assert _version(db) == 2
+    assert _version(db) == 3
 
 
 @pytest.mark.parametrize("state", ["NO_SPACE", "LOCKED", "FAILED_OTHER"])
@@ -1573,3 +1581,110 @@ async def test_t45_new_read_paths_work_while_the_upgrade_is_failed(
     assert re.search(r"\[Safety\][^\n]*unavailable", report), report
     with pytest.raises(fm.FactsSchemaNotReadyError):
         store.superseded_history(IDENTITY, "fact_a", 3)
+
+
+# --- T17c, T46-T48: v3 (a soul's own notes: threads and who said it) -------------------
+
+V3_COLUMNS = ("thread_id", "part_kind", "told_by", "origin")
+# SQL literals of the 0.1.8 program (schema v2) on a store newer than itself.
+V2_PROGRAM_INSERT = (
+    "INSERT INTO facts (id, agent_id, content, tags, importance, emotions,"
+    " created_at, updated_at, archived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+V2_PROGRAM_QUERY = (
+    "SELECT id, content, tags, importance, emotions, created_at, updated_at, archived"
+    " FROM facts WHERE agent_id = ? AND archived = 0 ORDER BY created_at DESC"
+)
+V2_PROGRAM_ARCHIVE = (
+    "UPDATE facts SET archived = 1, updated_at = ? WHERE id = ? AND agent_id = ? AND archived = 0"
+)
+
+
+def test_t17c_v3_is_frozen() -> None:
+    step = fm.FACTS_SCHEMA_STEPS[2]
+
+    assert step.version == 3
+    assert step.set_version_sql == "PRAGMA user_version = 3"
+    assert step.add_columns == tuple(
+        (name, f"ALTER TABLE facts ADD COLUMN {name} TEXT DEFAULT NULL") for name in V3_COLUMNS
+    )
+    assert step.statements == ("CREATE INDEX IF NOT EXISTS idx_thread_id ON facts(thread_id)",)
+
+
+def _make_v2_store(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A v2 store with a replaced memory, a flagged one and one with a source."""
+    db = _make_older_store(vault, monkeypatch, 2)
+    _write(
+        db,
+        "UPDATE facts SET archived = 1, status = 'superseded', superseded_by = 'fact_b'"
+        " WHERE id = 'fact_a'",
+    )
+    _write(db, "UPDATE facts SET safety_flags = '[\"x\"]', sources = '[]' WHERE id = 'fact_b'")
+    return db
+
+
+def test_t46_v2_store_is_backed_up_then_upgraded_once(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _make_v2_store(vault, monkeypatch)
+    digest, before = _digest(db), _query(db, "SELECT * FROM facts ORDER BY rowid")
+
+    store = fm.FactualStore(base_dir=vault)
+
+    assert store.current_schema_status() is _status("CURRENT")
+    (backup,) = _backups(vault)
+    assert re.fullmatch(r"core_memory\.v2-to-v3\.\d+\.db", backup)
+    kept = _backup_dir(vault) / backup
+    assert (_version(kept), _version(db)) == (2, 3)
+    assert _query(kept, "SELECT * FROM facts ORDER BY rowid") == before
+    # Every old value is still there, in order; only four empty columns were added.
+    assert _query(db, "SELECT * FROM facts ORDER BY rowid") == [
+        (*row, None, None, None, None) for row in before
+    ]
+    assert "idx_thread_id" in {row[1] for row in _query(db, "PRAGMA index_list(facts)")}
+    assert [fact["id"] for fact in store.superseded_history(IDENTITY, "fact_b", 3)] == ["fact_a"]
+    upgraded = _digest(db)
+    assert upgraded != digest
+    fm.FactualStore(base_dir=vault)
+    assert (_digest(db), _backups(vault)) == (upgraded, [backup])  # not upgraded again
+
+
+@pytest.mark.parametrize("broken", ["ALTER TABLE facts ADD COLUMN origin", "PRAGMA user_version ="])
+def test_t47_v3_upgrade_that_breaks_halfway_leaves_the_v2_store_as_it_was(
+    vault: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    db = _make_v2_store(vault, monkeypatch)
+    digest = _digest(db)
+
+    class Breaks(sqlite.Connection):
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql.startswith(broken):
+                raise sqlite.OperationalError(DISK_FULL)
+            return super().execute(sql, *args)
+
+    with monkeypatch.context() as patched:
+        _patch_connect(patched, writer_factory=Breaks)
+        store = fm.FactualStore(base_dir=vault)
+        assert store.current_schema_status() is _status("NO_SPACE")
+
+    assert (_digest(db), _version(db)) == (digest, 2)
+    assert [fact["id"] for fact in store.query_facts(IDENTITY)] == ["fact_b"]
+    with pytest.raises(fm.FactsSchemaNotReadyError):
+        store.confirm_fact(IDENTITY, "fact_b", sources=None, origin="he_said", told_by="him")
+    assert fm.FactualStore(base_dir=vault).current_schema_status() is _status("CURRENT")
+
+
+def test_t48_the_018_program_sql_still_works_on_a_v3_store(vault: Path) -> None:
+    db = _make_v0_db(vault / "core_memory.db")
+    store = fm.FactualStore(base_dir=vault)
+    changed = store.supersede_fact(IDENTITY, "fact_a", "changed", origin="he_said")["id"]
+
+    listed = _query(db, V2_PROGRAM_QUERY, (AGENT,))
+    _write(db, V2_PROGRAM_INSERT,
+           ("fact_018", AGENT, "saved by 0.1.8", "[]", None, None, OLD_EPOCH, OLD_EPOCH, 0))
+    _write(db, V2_PROGRAM_ARCHIVE, (OLD_EPOCH, changed, AGENT))
+
+    assert {row[0] for row in listed} == {changed, "fact_b"}  # the first version stays hidden
+    facts = {fact["id"]: fact for fact in store.query_facts(IDENTITY)}
+    assert set(facts) == {"fact_018", "fact_b"}  # forgetting the newest hides the whole thread
+    assert [facts["fact_018"][name] for name in V3_COLUMNS] == [None] * 4
