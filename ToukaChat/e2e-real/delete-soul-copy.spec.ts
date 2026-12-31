@@ -343,13 +343,11 @@ test("切分搬走的：說大約幾則，伺服器查不出來就不給一起�
   let release!: () => void;
   const late = new Promise<void>((done) => { release = done; });
   let read = 0;
-  let answered = 0;
   await page.route(/\/v1\/ui\/sessions$/, async (route) => {
-    const response = await route.fetch();
+    const list = await (await route.fetch()).json() as object[];
     read += 1;
     await late;
-    await route.fulfill({ response });
-    answered += 1;
+    await route.fulfill({ json: [...list, { ...list[0], id: "drop-late", title: "晚到的清單" }] }); // 看得到這一列，就是這份清單換上了
   });
   await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage")));
   await expect.poll(() => read).toBeGreaterThan(0);
@@ -357,10 +355,9 @@ test("切分搬走的：說大約幾則，伺服器查不出來就不給一起�
   await expectGone(page, "搬家的照片");
   expect(archivedMessages(soul)).toEqual({});
   release();
-  await expect.poll(() => answered).toBe(read);
-  await page.waitForLoadState("networkidle");
-  await page.unroute(/\/v1\/ui\/sessions$/);
+  await expect(row(page, /晚到的清單/)).toBeVisible();
   await expectGone(page, "搬家的照片");
+  await page.unroute(/\/v1\/ui\/sessions$/);
   await page.keyboard.press("Escape"); // 收起抽屜
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expectClickable(page);
