@@ -343,11 +343,6 @@ class VectorStore:
         limit: int = 5,
         score_threshold: float | None = None,
         include_archived: bool = False,
-        tags_any: list[str] | None = None,
-        importance: str | None = None,
-        emotions_any: list[str] | None = None,
-        date_start: int | None = None,
-        date_end: int | None = None,
     ) -> list[dict[str, Any]]:
         """在向量空間中執行語義檢索.
 
@@ -357,11 +352,6 @@ class VectorStore:
             limit (int): 最大回傳數量。
             score_threshold (float | None): 相似度下限；沒給時依這個向量庫的模型查表。
             include_archived (bool): 是否包含已封存的記憶。
-            tags_any (list[str] | None): 標籤過濾。
-            importance (str | None): 重要度過濾。
-            emotions_any (list[str] | None): 情感過濾。
-            date_start (int | None): 時間範圍起始。
-            date_end (int | None): 時間範圍結束。
 
         Returns:
             list[dict[str, Any]]: 檢索結果列表；這個身分還沒有向量庫時是空的。
@@ -382,29 +372,6 @@ class VectorStore:
             if not include_archived:
                 must_conditions.append(
                     rest.FieldCondition(key="archived", match=rest.MatchValue(value=False))
-                )
-            
-            if importance:
-                must_conditions.append(
-                    rest.FieldCondition(key="importance", match=rest.MatchValue(value=importance))
-                )
-            
-            if tags_any:
-                must_conditions.append(
-                    rest.FieldCondition(key="tags", match=rest.MatchAny(any=tags_any))
-                )
-            
-            if emotions_any:
-                must_conditions.append(
-                    rest.FieldCondition(key="emotions", match=rest.MatchAny(any=emotions_any))
-                )
-            
-            if date_start or date_end:
-                must_conditions.append(
-                    rest.FieldCondition(
-                        key="created_at", 
-                        range=rest.Range(gte=date_start, lte=date_end)
-                    )
                 )
 
             filter_params = rest.Filter(must=must_conditions) if must_conditions else None
