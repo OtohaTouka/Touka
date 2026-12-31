@@ -26,7 +26,11 @@ async function askToMake(page: Page, name: string): Promise<void> {
   await form.getByLabel("新資料夾的名稱").fill(name);
 }
 
-const submit = (page: Page) => page.getByRole("button", { name: "送到小幫手" }).click();
+async function submit(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "送到小幫手" }).click();
+  // 沒有送出時表單會留著、寫著原因：停在這裡看得到，不要等一件不會來的工作等到逾時
+  await expect(page.getByRole("button", { name: "送到小幫手" })).toHaveCount(0);
+}
 
 /** 小幫手收到的那一件：核對章和內容；`answer` 是人在視窗按了什麼。 */
 function atTheWindow(helper: FakeHelper, answer: object | Promise<object>): Promise<HelperJob> {
