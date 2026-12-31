@@ -271,10 +271,19 @@ def test_a_deleted_one_is_forgotten(page: Page) -> None:
     assert "ours" not in asyncio.run(_book())
 
 
-def test_two_people_saving_at_once_do_not_mix(page: Page) -> None:
+def test_two_people_saving_at_once_do_not_mix(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
     """一次做一個：後到的看到清單變了，要他重來；排的人是存進去的那一個."""
     page.save()
     now = revision(page.client)
+    begin = schedule_book.begin
+
+    async def slow_begin(one: HeartbeatSchedule, person_id: str, *, stop: bool) -> Any:
+        before = await begin(one, person_id, stop=stop)
+        if person_id == "alice":  # 第一個寫了一半：第二個這時候不能插進來
+            await asyncio.sleep(0.3)
+        return before
+
+    monkeypatch.setattr(schedule_book, "begin", slow_begin)
 
     async def both() -> list[Any]:
         def save(who: str) -> Any:
