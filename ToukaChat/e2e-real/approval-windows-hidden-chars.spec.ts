@@ -172,7 +172,7 @@ test.describe("技能安裝視窗", () => {
       const call = (await modelCalls()).findLast((one) => !one.reviewer && one.lastText.includes(MARKET_SKILL_SHOWN))!;
       expect(call.tools).toContain("read");
       expect(call.tools).not.toContain("request_skill_install");
-      expect(call.systemText).toMatch(/request_skill_install（原因：[^\n]*請使用者找管理員在設定裡加/);
+      expect(call.systemText).toMatch(/request_skill_install[^\n（]*（原因：[^\n]*請使用者找管理員在設定裡加/);
       await shot(page, info, "skill-general");
     } finally {
       await Promise.allSettled([stopChat(token, "skill-general")]);
