@@ -6,7 +6,7 @@
 
 - `memory_tools` 的 `forget`、`manage_dups`（scan／resolve／supersede），和改自己筆記的 `update`（ADR-0401）是 safe：Auto、YOLO 直接執行（含沒人在場的心跳），Manual 仍每次要人按；看不懂的動作照舊 dangerous。
 - 封存不刪資料（`memory_archived` 事件、匯出看得到；改掉的舊版本保留並連到新的）。2027-01-01 起叫它忘掉的可以用 `update` 的 `bring_back` 放回；以前封存的放不回來，救回靠自動備份整個還原。沒有解除封存的畫面。
-- Guard #32 只擋這三個動作被設成 read_only。使用者自己的設定檔沒列 `update` 時跟著他的 `save`、最鬆到 safe（`models/safety.with_builtin_tool_risk`）。
+- Guard #32 只擋這三個動作被設成 read_only。使用者自己的設定檔沒列 `update` 時照他的 `save` 與 `manage_dups` 裡較嚴的、最鬆到 safe（`models/safety.with_builtin_tool_risk`）。
 
 ## 封存在建立同名靈魂時搬走（2026-11-21，ADR-0328）
 
@@ -124,7 +124,7 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 - **存記憶**：事實先寫進事實庫再寫向量。向量寫不進去（含建 collection 失敗、取不到向量庫）時事實照樣留著，`embedding_state` 標 `failed`，回「已存，語意索引稍後補上 (ID: …)」；寫進去才標 `ready`，並記 `embedding_model`（只當參考）與秒單位的 `embedding_updated_at`。狀態值的正本是 `factual.EmbeddingState`；沒指定的新列與升級前的舊事實都是 `unverified`。
 - **存之前先比**：讀一次事實庫裡同一身分、未封存、這位主人看得到的事實。一字不差的不多存一筆；很像的照存、列出來（見「靈魂自己的筆記」，ADR-0401）。向量庫壞了，一字不差的與照字比的照樣比得到。
 - **語意結果一律回查事實庫**：存記憶與 `manage_dups` 的 scan 用開頭那次讀到的未封存事實當回查集合；只留這個身分、未封存、事實庫裡還在的事實，內容以事實庫為準。`query` 不問語意索引（ADR-0401）。`forget` 與 `manage_dups` 的 resolve（同一條 `lifecycle.forget_note`）時向量庫失敗以事實庫的封存為準；向量沒封存到（取不到、丟錯或回 False）就把那筆標 `failed`，下一次 `reindex` 補上（ADR-0263）。
-- **手動補索引 `memory_tools(action="reindex")`**：沒有參數，只補呼叫者自己、未封存、`unverified` 或 `failed` 的事實，舊的先，一次最多 `MAX_REINDEX_FACTS` 筆。先問向量庫 point 在不在（`VectorStore.indexed_fact_ids`，不算向量），有的直接標 `ready`；沒有的才重算，沿用原本的 `created_at`；逐筆隔離錯誤，寫不進去的標 `failed`。回報各項筆數與剩下待補的筆數。另外處理呼叫者自己、已封存、狀態是 NULL／`unverified`／`failed` 的事實：向量庫沒有那筆就直接標 `ready`，有就把 payload 設成已封存，成功標 `ready`、失敗留 `failed`，回報多一句（ADR-0263）。要過寫入閘；不自動觸發。風險在 `auth_policies.json.example` 與被追蹤的 `ToukaProxy/config/auth_policies.json` 都是 `safe`；設定檔沒列時依「動詞未知一律 dangerous」（Manual 要人核准、Auto 交審查員），有測試釘住。
+- **手動補索引 `memory_tools(action="reindex")`**：沒有參數，只補呼叫者自己、未封存、`unverified` 或 `failed` 的事實，舊的先，一次最多 `MAX_REINDEX_FACTS` 筆。先問向量庫有沒有沒標封存的 point（`VectorStore.indexed_fact_ids`，不算向量），有的直接標 `ready`；沒有的（含放回來、point 還標著封存的）才重算，沿用原本的 `created_at`；逐筆隔離錯誤，寫不進去的標 `failed`。回報各項筆數與剩下待補的筆數。另外處理呼叫者自己、已封存、狀態是 NULL／`unverified`／`failed` 的事實：向量庫沒有那筆就直接標 `ready`，有就把 payload 設成已封存，成功標 `ready`、失敗留 `failed`，回報多一句（ADR-0263）。要過寫入閘；不自動觸發。風險在 `auth_policies.json.example` 與被追蹤的 `ToukaProxy/config/auth_policies.json` 都是 `safe`；設定檔沒列時依「動詞未知一律 dangerous」（Manual 要人核准、Auto 交審查員），有測試釘住。
 - **診斷**：`diagnostics` 只列事實庫記的未封存事實各狀態筆數，不抽查向量庫；還停在 v0（升級失敗）時全部算 `unverified`。有待補時提示用 `reindex`。
 - **不做**：不加欄位或索引、不用 `embedding_model` 判斷待補、不標「換模型過期」。`embedding_model` 也不拿來判斷記憶用哪個模型（`reindex` 對向量已在的事實會記目前設定的模型）；那個判斷看語意索引的記號與向量長度（ADR-0315）。離線 `reembed_memory.py` 重建後不寫回 `embedding_state`，下一次 `reindex` 先問向量庫就會標回 `ready`。
 
@@ -167,9 +167,9 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 
 - **記憶庫 v3**：`thread_id`（這一條第一段的 id，NULL＝自己就是第一段）、`part_kind`（`factual.PartKind`：`changed`、`added`）、`told_by`（帳號編號）、`origin`（`models/teller.ORIGIN_LABELS`：`he_said`、`my_thought`、`looked_up`、`unsure`）＋`idx_thread_id`。舊資料 NULL、不回填；升級照上面的機制，備份是 `core_memory.v2-to-v3.<epoch>.db`。NEWER 與失敗狀態不寫這四欄，讀的人用 `fact.get("told_by")`。
 - **一條**（`services/notes.py`）：`threads(rows)` 把事實庫的列組成 `Note`，是純函式，不改傳進去的列；`rows` 給 `query_facts(identity, include_archived=True)` 的順序（新到舊）。`Note.parts` 由舊到新，`current` 是還算數的（空的＝整條收起來了），`put_away` 是收起來的頭。改過的新一段帶第一段的 `thread_id`，舊的那段封存並連到新的，本文不動；沒有 `thread_id` 的照 `superseded_by` 接。以前忘掉的、不認得的 `status` 都不會出現。Proxy 也用這一份決定共用的靈魂看得到哪幾段。
-- **找**（`query`）：照字比整條的本文、標籤、感情，開頭寫一共幾件，前 `limit` 條各給整條；填 ID 直接打開那一條。每一段是「`[ID: …]` 日期 他說的：「原句」（哪一天改了）」，本文換行往內縮。整條收起來的只說有對到哪幾個字、是誰收的，不列內容。
-- **改、補充、放回**（`update`）：都走 `lifecycle.update_note`，寫入是 `FactualStore.add_part`（存新的一段、需要時標舊的，一個交易）與 `mark_parts`（收起來、放回）。改到的筆數不對就全部不算。
-- **忘掉**（`forget`）是收起來：`status` 記 `hidden_by_him`（`he_asked`）或 `hidden_by_soul`。指現在的那段收整條，指以前的一段只收那段和更早的。庫不是目前版本時只寫 `archived`，和以前一樣放不回來，回覆不說放得回來。
+- **找**（`query`）：照字比整條的本文、標籤、感情，開頭寫一共幾件，前 `limit` 條各給整條；填 ID 直接打開那一條。每一段是「`[ID: …]` 日期 他說的：「原句」（哪一天改了）」，本文換行往內縮，本文裡寫的 `[ID` 印成全形。整條收起來的只說有對到哪幾個字、是誰收的，不列內容；只對到這種時，回覆不提 `conversations`。
+- **改、補充、放回**（`update`）：都走 `lifecycle.update_note`，寫入是 `FactualStore.add_part`（存新的一段、需要時標舊的，一個交易）與 `mark_parts`（收起來、放回）。改到的筆數不對就全部不算。先另外存、再接上的那一筆，以前的 ID 由 `notes.locate` 換成接上的那一段。
+- **忘掉**（`forget`）是收起來：`status` 記 `hidden_by_him`（`he_asked`；他不在場時閘道一律當成沒有）或 `hidden_by_soul`。指現在的那段收整條，指以前的一段只收那段和更早的。庫不是目前版本時只寫 `archived`，和以前一樣放不回來，回覆不說放得回來。
 - **做不成**：`SupersedeTargetError.reason` 是 `not_found`（沒有、別人的、看不到的都一樣）、`replaced`（已經改過了）、`put_away`（收起來了）；閘道轉成 `resource_not_found` 帶同一個 `reason`，不回顯 ID。
 - **一字不差的**（`lifecycle.said_again`）：不多存一筆。來源是對話而且不是同一則才加上去；`origin` 這次核對過是 `he_said` 或原本空的才改；`told_by` 原本空的才填。回覆「這句以前記過（日期）……」或「這句已經記過了（日期）……」，都算成功。
 - **很像的**（`SIMILAR_MOST` 5 筆、每筆 `SIMILAR_CHARS` 40 字）：語意分數超過門檻的在前，再來是本文有不常見的詞一樣的，共同的詞越少筆有越前面；一個詞超過 5 筆都有的不算。切字在 `utils/words.py`（`uncommon`、`every_word`、`grams`），自動想起也用這一份。
