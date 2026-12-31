@@ -13,6 +13,7 @@ from src.routers import system
 from src.services import recall_index, settings_snapshot_service, sliding_window_config
 from src.services.resource_manager import resource_manager
 from src.services.sliding_window_config import recall_enabled
+from src.utils import config_utils
 
 from tests.support.session_scope import scope_db as scope_db
 
@@ -28,7 +29,9 @@ def shipped(monkeypatch):
 
 
 @pytest.fixture
-def config():
+def config(tmp_path, monkeypatch):
+    # 沙盒的設定資料夾和 data/config 是同一個，實際安裝不是：分開才看得出讀寫了哪一份
+    monkeypatch.setattr(config_utils, "CONFIG_DIR", tmp_path)
     path = sliding_window_config.config_path()
     assert path == Path(resource_manager.get_base_path()) / "config" / "sliding_window.json"
     path.parent.mkdir(parents=True, exist_ok=True)
