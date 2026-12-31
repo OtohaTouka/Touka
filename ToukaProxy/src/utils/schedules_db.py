@@ -44,7 +44,6 @@ _CREATE_PEOPLE = (
     "CREATE TABLE IF NOT EXISTS schedule_people (user_id TEXT PRIMARY KEY NOT NULL, "
     "paused_at INTEGER, resumed_at INTEGER, last_spoke_at INTEGER)"
 )
-# 欄位順序同 ``Order``
 _ORDERS = (
     "SELECT schedule_id, agent_id, person_id, origin, from_page, content_by, kind, when_json, "
     "prompt_mark, session_id, mode, state, stopped_reason, stopped_at FROM schedule_orders"

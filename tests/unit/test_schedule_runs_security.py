@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 import pytest_asyncio
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks
 from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
@@ -28,6 +29,7 @@ from src.models.user import User
 from src.routers import heartbeat as hb
 from src.services import destructive_ops, schedule_book
 from src.services.after_turn import after_turn
+from src.services.heartbeat_schedule_bridge import HeartbeatScheduleBridge
 from src.services.running_commands import RUNS_FOR_KEY
 from src.services.stream_buffer_service import stream_buffer_service
 from src.utils import async_db, schedules_db
@@ -39,18 +41,26 @@ from tests.unit.test_heartbeat_deferred import Person, nothing_happens, until, w
 from tests.unit.test_heartbeat_deferred import quiet_run as quiet_run
 from tests.unit.test_heartbeat_session_scope_security import heartbeat_gates as heartbeat_gates
 from tests.unit.test_heartbeat_session_scope_security import pulse_dependencies, request, text_body
+from ToukaHeartbeat import awaken
+from ToukaHeartbeat.proxy_client import ProxyClient
+from ToukaHeartbeat.storage_service import StorageService
+from ToukaHeartbeat.token_provider import StorageTokenProvider
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
+    from pathlib import Path
 
     from src.models.context import PipelineContext
+
+    from ToukaHeartbeat.schedule_service import ScheduleService
 
 pytestmark = [
     pytest.mark.asyncio,
     pytest.mark.usefixtures("scope_db", "heartbeat_gates", "quiet_run", "book"),
 ]
 ME, FRIEND = HUMAN.agent_id, "friend"
-DUE = 1_767_139_200_000
+DUE = 1_767_139_200_000  # 台北 8 點
+SERVICE_KEY = "synthetic-service-token"
 HEADER = schedule_book.RUN_HEADER
 
 
@@ -97,7 +107,7 @@ async def from_before(one: HeartbeatSchedule | None = None) -> HeartbeatSchedule
 def wake_request(one: HeartbeatSchedule, due_at: int = DUE, **claims: Any) -> dict[str, Any]:
     """Heartbeat 到點送的那一份."""
     return {
-        "token": "synthetic-service-token", "agent_id": one.agent_id, "pulse_count": 1,
+        "token": SERVICE_KEY, "agent_id": one.agent_id, "pulse_count": 1,
         "init_prompt": one.wake_prompt(), "security_level": one.security_level,
         "session_mode": one.session_mode, "session_id": one.session_id, "trigger": "schedule",
         "schedule_mode": one.mode, "schedule_id": one.id, "due_at": due_at, "when": one.when(),
@@ -689,8 +699,7 @@ async def test_a_record_that_cannot_be_written_does_not_hide_the_real_error(
 
 @pytest.fixture
 def post(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Awaitable[httpx.Response]]:
-    key = "synthetic-service-token"
-    monkeypatch.setattr(hb, "HEARTBEAT_TOKEN", key)
+    monkeypatch.setattr(hb, "HEARTBEAT_TOKEN", SERVICE_KEY)
     monkeypatch.setattr(app.state, "context", {}, raising=False)
 
     async def send(body: dict[str, Any]) -> httpx.Response:
@@ -831,6 +840,75 @@ async def test_putting_back_keeps_everything_as_it_was() -> None:
     assert await schedule_book.begin(plan(id="s2"), ME, stop=False) is None
     await schedule_book.put_back("s2", None)
     assert await order("s2") is None
+
+
+# ── 兩邊都是真的服務 ─────────────────────────────────────────────────
+
+
+@pytest.fixture
+def heartbeat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduleService:
+    """真的 ToukaHeartbeat（排程檔在 ``tmp_path``，時間停在 8 點過 5 秒），兩邊互相打得到."""
+    storage = StorageService(tmp_path / "heartbeat.json", env_token=SERVICE_KEY)
+    every_day = {"mode": "daily", "daily_times": ["08:00"]}
+    kept = [plan(id=name, **every_day).model_dump() for name in ("s1", "s2")]
+    storage.save_config({"heartbeat_token": SERVICE_KEY, "schedules": kept})
+    provider = StorageTokenProvider(storage)
+    sender = ProxyClient(provider, "http://proxy.invalid/v1/heartbeat/awaken")
+    monkeypatch.setattr(awaken, "storage", storage)
+    monkeypatch.setattr(awaken, "token_provider", provider)
+    monkeypatch.setattr(awaken, "proxy_client", sender)
+    monkeypatch.setattr(awaken, "scheduler", AsyncIOScheduler(timezone=awaken.TAIPEI_TZ))
+    monkeypatch.setattr(hb, "HEARTBEAT_TOKEN", SERVICE_KEY)
+    monkeypatch.setattr(hb, "HEARTBEAT_EXTERNAL_URL", "http://heartbeat.invalid:8082")
+    monkeypatch.setattr(app.state, "context", {}, raising=False)
+    real = httpx.AsyncClient
+
+    class Both(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, sent: httpx.Request) -> httpx.Response:
+            service = app if sent.url.host == "proxy.invalid" else awaken.app
+            return await httpx.ASGITransport(app=service).handle_async_request(sent)
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(**kw, transport=Both()))
+    service = awaken.get_schedule_service()
+    service.current_epoch = lambda: DUE / 1000 + 5
+    service.initialize()
+    return service
+
+
+async def due(service: ScheduleService, name: str) -> Any:
+    (job,) = [job for job in service.scheduler.get_jobs() if job.kwargs["schedule_id"] == name]
+    return await asyncio.wait_for(job.func(*job.args, **job.kwargs), 20)
+
+
+async def test_the_first_wake_asks_heartbeat_back_without_waiting_for_each_other(
+    heartbeat: ScheduleService,
+) -> None:
+    """更新後第一次到點：主程式在被叫醒的途中回頭讀 Heartbeat 的清單，兩邊不會互相等."""
+    await _not_copied_yet()
+    assert await due(heartbeat, "s1") == 202 and await schedule_book.copied()
+    assert await runs() == [("done", None)] and len(await wakings()) == 1
+    assert await due(heartbeat, "s1") == 202  # 同一次又送來
+    assert await runs() == [("done", None)] and len(await wakings()) == 1
+    (row,) = await rows("SELECT * FROM schedule_runs")
+    assert (row["due_at"], row["origin"]) == (DUE, "legacy")
+    assert (await order("s2"))["origin"] == "legacy"  # type: ignore[index]
+
+
+async def test_one_put_into_heartbeat_by_hand_runs_after_somebody_confirms(
+    heartbeat: ScheduleService,
+) -> None:
+    """不經排程頁多出來的：不跑，列在要確認；確認之後用那個人的身分跑."""
+    assert await due(heartbeat, "s1") == 202 and await wakings() == []
+    page = HeartbeatScheduleBridge(
+        "http://heartbeat.invalid:8082", SERVICE_KEY, lambda _soul: True, ME
+    )
+    views, revision = await page.list()
+    assert [one.needs_confirm for one in views] == [True, True]
+    await page.confirm(["s2"], revision)
+    assert await due(heartbeat, "s2") == 202 and len(await wakings()) == 1
+    (first, second) = await rows("SELECT * FROM schedule_runs ORDER BY schedule_id")
+    assert (first["state"], first["reason"]) == ("refused", "needs_confirm")
+    assert (second["person_id"], second["origin"]) == (ME, "page")
 
 
 def _asked_for(ctx: PipelineContext) -> tuple[Any, Any]:

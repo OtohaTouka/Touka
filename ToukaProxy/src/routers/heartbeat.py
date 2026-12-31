@@ -294,6 +294,7 @@ PULSE_NUDGE_COUNT = "（第 {pulse}／{total} 個脈衝）"
 RERUN_SESSION = "rerun_session"  # ctx 的鍵：重新觸發的是哪段對話；只有 /retrigger 會寫
 PUT_BACK_NEXT = "put_back_next"  # ctx 的鍵：這個脈衝寫的還沒進對話，剩下的要等它接回（ADR-0393）
 SCHEDULE_RUN = "schedule_run"  # ctx 的鍵：這是哪個排程的哪一次；只有排程到點會寫（ADR-0398）
+_NOT_RUN = {"status": "skipped", "message": "This schedule does not run now.", "session_id": None}
 
 
 class HeartbeatAwakenRequest(BaseModel):
@@ -323,8 +324,7 @@ class HeartbeatAwakenRequest(BaseModel):
     # 不回 422（兩邊版本不一致時排程不會失敗）。內部的重跑值從這裡進不來。
     trigger: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
     schedule_mode: str | None = Field(default=None, max_length=WAKE_FIELD_MAX)
-    # 哪個排程的哪一次（ADR-0398）：到點的才帶，三個一起。誰排的不收，只看主程式自己的表
-    schedule_id: str | None = None
+    schedule_id: str | None = None  # 排程到點才帶，三個一起（ADR-0398）；誰排的不收
     due_at: int | None = None  # 原定時間，毫秒
     when: str | None = None  # 時間設定（``HeartbeatSchedule.when()``）
 
@@ -1122,14 +1122,10 @@ async def awaken_agent(
         return await _awaken_checked(req, auth_service, context, background_tasks)
     if not all(named):
         raise ToukaException(ErrorCode.HEARTBEAT_SCHEDULE_INVALID)
-    # 排程到點：先記下這一次、看能不能跑，再照常檢查；記下之後的回應都帶標頭
-    booked, told = await _book(req), _NOT_RUN
+    booked, told = await _book(req), _NOT_RUN  # 先記下這一次，再照常檢查
     if booked:
         told = await _awaken_booked(booked, req, auth_service, context, background_tasks)
     return JSONResponse(told, 202, {schedule_book.RUN_HEADER: told["status"]})
-
-
-_NOT_RUN = {"status": "skipped", "message": "This schedule does not run now.", "session_id": None}
 
 
 async def _book(req: HeartbeatAwakenRequest) -> Booked | None:
