@@ -617,7 +617,7 @@ class ToolLayer(ProxyLayer):
             # landlock（沒有執行器）單一指令直接跑、串接一條都不跑：照舊勸它拆開
             chains = on.yolo_chains and isolation_monitor.snapshot().level != "landlock"
             relaxed = chains if auth_level == "YOLO" else on.readonly_commands
-            commands_ask = every_command_asks(ctx)
+            commands_ask = "execute_command" in offered.native and every_command_asks(ctx)
             self._inject_system_block(
                 request,
                 build_approval_context(
