@@ -489,7 +489,8 @@ class LocalBridge:
                 self._lease_seen = None
         else:
             self._lease = (lease.id, self._clock() + lease.remaining_seconds)
-            told = lease.model_dump() | {"state": "active", "paused": [], "last_end": None}
+            told = {"id": lease.id, "remaining_seconds": lease.remaining_seconds}
+            told |= {"state": "active", "paused": [], "last_end": None}
             self._lease_seen = LocalLeaseSeen.model_validate(told)
             self._lease_ends_ms = get_current_epoch_ms() + lease.remaining_seconds * 1000
         reported = lease or refused

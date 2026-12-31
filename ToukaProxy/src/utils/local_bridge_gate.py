@@ -16,11 +16,13 @@ from typing import TYPE_CHECKING, Any, Final
 
 from src.models.identity import AgentIdentity
 from src.models.local_bridge import helper_runs_commands
+from src.utils.isolation_policy import LOCAL_TERMINAL_TOOL
 from src.utils.mcp_request_identity import GROUP_MEMBER_FLAG, is_group_model
 from src.utils.presence import is_human_present, turn_lapsed
+from src.utils.soul_tool_selection import ToolSelection
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 AVAILABILITY_OFFERED: Final = "offered"
 AVAILABILITY_OFFLINE: Final = "offline"
@@ -38,6 +40,7 @@ AVAILABILITY_SEE_HELPER: Final = "see_helper"  # 暫停中，或小幫手沒列�
 LOCAL_TURN_KEY: Final = "local_turn"
 # 這段對話是誰的（``LocalTalk``）：兩個聊天端點查對話時寫，不管請求從哪裡來。上面那兩種也要清掉
 LOCAL_TALK_KEY: Final = "local_talk"
+LOCAL_TOOLS: Final = frozenset({"local_files", LOCAL_TERMINAL_TOOL})
 # 不知道時隔這麼久再問一次，最多三次
 ASK_AGAIN_SECONDS: Final = (0.2, 0.4, 0.8)
 
@@ -110,6 +113,11 @@ async def ask_again[Answer](ask: Callable[[], Answer], done: Callable[[Answer], 
 async def settled(may_use: Callable[[], MayUse]) -> MayUse:
     """資料庫忙一下不算：稍等再問."""
     return await ask_again(may_use, lambda answer: answer is not MayUse.UNKNOWN)
+
+
+def wants_local_tools(desired: Iterable[object] | None) -> bool:
+    """這個靈魂有勾動到使用者電腦的工具；沒有自己的清單就是都有."""
+    return not desired or any(map(ToolSelection.parse(desired).selects, LOCAL_TOOLS))
 
 
 def local_files_allowed(ctx: Any, *, request_model: str | None = None) -> bool:

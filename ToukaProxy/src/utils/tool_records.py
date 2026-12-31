@@ -368,11 +368,13 @@ def annotate_history(
     *,
     level: RecordLevel = RECORD_DETAILED,
     tool_records: bool = True,
+    named_for: str = "",
 ) -> list[dict[str, Any]]:
     """組送出的歷史，不改傳入的節點.
 
     每則換掉假標記；助理那則依視窗加紀錄（``level`` 是最多到哪一種），再加插話標註與
-    停止／出錯記號。``tool_records=False``（群聊自己的歷史）不加紀錄，其他照做.
+    停止／出錯記號。``tool_records=False``（群聊自己的歷史）不加紀錄，其他照做；``named_for`` 見
+    ``annotate_node``.
     """
     out = []
     windows = record_levels(messages) if tool_records else [None] * len(messages)
@@ -383,5 +385,5 @@ def annotate_history(
             stopped=node.get(INTERRUPTED_FIELD) is True or node.get("generationStopped") is True,
             dropped=node.get(STEPS_DROPPED_FIELD),
         ) if window else ""
-        out.append(annotate_node(_neutralized(node), tool_record=record))
+        out.append(annotate_node(_neutralized(node), tool_record=record, named_for=named_for))
     return out

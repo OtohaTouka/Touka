@@ -480,9 +480,12 @@ tests/
 | `unit/test_local_folder_recheck_security.py` | ADR-0378：專案少了電腦資料夾、對話搬走時馬上收回與停掉；查不到的不停、背景再看；誰能把對話搬進去；小幫手收回時專案一起拿掉；每個會改變「誰能用」的寫入都有登記 |
 | `unit/test_local_folder_access_security.py` | ADR-0376：靈魂現在能用哪些資料夾：對新鮮的回報、暫停、別的擁有者、中間被拿掉 |
 | `unit/test_local_bridge_guard_security.py` | ADR-0376：交給小幫手之前再查一次、收回等人按的、停掉被拿掉的靈魂跑的程式 |
-| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料、每個可以跑程式的都寫能不能上網（ADR-0383 決定 11） |
+| `unit/test_local_folders_notice.py` | ADR-0376：請求尾端的 `<local_folders>`：只列它能用的（照列工具時問到的那一份）、不放路徑、名稱當資料、每個可以跑程式的都寫能不能上網（ADR-0383 決定 11）、從什麼時候起（ADR-0397） |
 | `unit/test_environment_changes_db.py` | ADR-0397：設定變動的兩張表：只收固定的值與完整的指紋、號碼不重用、太舊與太多的刪掉、缺欄位時換新的、刪對話與忘掉靈魂或帳號、有這兩張表的備份舊版也能還原 |
 | `unit/test_environment_record.py` | ADR-0397：什麼算變了：第一次看到、重開、名單不完整、沒連上、租約的五種狀態、換配對；誰改的、什麼時候、要告訴誰；兩個同時比只有一筆；寫不進去下次補 |
+| `unit/test_environment_note.py` | ADR-0397：設定改過怎麼寫給靈魂看：每一版的每一句逐字釘住、時間與誰改的、怎麼合成幾項、名稱裡有引號或假標記、壞掉的參數、查舊對話看到的 |
+| `unit/test_environment_notice.py` | ADR-0397：對這個靈魂說到哪裡（切分支、換靈魂、沒寫出字的回覆、壞掉的存檔）、`(since …)` 什麼時候寫、讀不懂的一筆、VS Code 那條路、存好設定就看一眼 |
+| `unit/test_environment_changes_security.py` | ADR-0397：不該聽的都不附、也沒有固定說明那一句（無痕、群聊、社群、子代理、預覽、自訂模型、別人的對話）；別人的電腦、別的靈魂、多了主人、沒有記主人的對話綁的專案；名稱與假標記是資料、換家之後的內文與摘要沒有名稱；表裡寫開著不會打開任何東西 |
 | `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
@@ -524,6 +527,9 @@ tests/
 | `integration/test_local_workspace_progress_security.py` | ADR-0384：新增、放寬工作區：什麼時候才算做好、結論只定一次、一次一件、勾的靈魂什麼時候才算數、等的時候變了就不存 |
 | `integration/test_local_folder_souls_router.py` | ADR-0376：給與拿掉靈魂的端點：只有配對的人本人、給要本人驗證、拿掉時停程式、刪除靈魂一起拿掉 |
 | `integration/test_environment_record_endpoints.py` | ADR-0397：從端點走完整條路：在 Touka 縮小、給與收回、結束租約、換配對，和小幫手的回報；記不下來時照常成功；重置、刪靈魂、刪帳號、還原之後；哪些檔案碰得到這兩張表 |
+| `integration/test_environment_pipeline.py` | ADR-0397：從聊天端點走完整條路，比模型真的收到的：沒有變動時一字不差、說過的留在歷史裡而且前面都不動、快取斷點、資料庫壞掉或太慢照常回覆、重新產生、心跳、家的內容帶進別的對話 |
+| `ToukaChat/src/components/chat/__tests__/EnvironmentNotice.test.tsx` | ADR-0397 的灰字：收合、點開一項一行、每一種變動的中英文、時間的三種寫法、壞掉的參數只少那一項、名稱當純文字、種類與值和後端一樣 |
+| `ToukaChat/e2e-real/settings-changed.spec.ts` | 實際驗證（ADR-0397）：在設定頁關掉上網、小幫手又打開，下一句靈魂就聽到什麼時候、誰改的，之後留在歷史裡不重說；灰字點得開，重新整理還在；手機寬度不能橫向捲動 |
 | `integration/test_local_run_confirm_security.py` | ADR-0353 PR 6a：確認的端點：小幫手自己的程式核對得過回覆的章、舊的搬移刪除照舊、號碼不齊拒絕 |
 | `integration/test_local_bridge_channel_security.py` | 協議第 5 版：先打招呼確認是 Touka、poll 回覆原文蓋章、配對換了或沒鑰匙、租約只能看與要求結束；連線日誌不含秘密與帳號名稱 |
 | `unit/test_local_files_tool.py` | ADR-0312：誰拿得到本機檔案工具、結果怎麼交給模型、參數合約、內建風險分類只在設定檔成功載入時生效 |
@@ -545,7 +551,7 @@ tests/
 | `unit/test_subagent_project_commands_security.py` | ADR-0333：子代理在專用空間的專案裡跑指令的窄開關（每個條件逐一拿掉）、只認派它的那一輪自己的串流編號、能跑指令的一律同步派出、政策兩道關卡的拒絕原因（含取結果與停指令）、沒有專用空間專案時一律拒、不走舊審批通道、審查員照送而且記在靈魂身上、那一輪結束後收指令也不再開、做完也收、子代理不建個人空間；真的走派工與工具清單，只有模型是假的；過了政策、輪到審查時那一輪已停止：不問模型、不跑，建議交回派它的主代理（ADR-0354） |
 | `lint/test_patrol_notify_workflow.py` | 每月巡查的通知流程：只能手動觸發、參數是固定選項、只有開 issue 的權限、只從 main 跑；有事不重複開、沒事開完就關 |
 | `lint/test_dep_audit_workflow.py` | 每日依賴檢查的 workflow（ADR-0299）：掃描只能讀、只有回報能寫 issue 且只從 main 跑、action 釘 commit SHA、輸入不直接進 shell |
-| `lint/test_chat_dev_terminal_security.py` | `npm run dev` 只啟動 `next dev`、不啟動其他伺服器；`terminal_server.mjs` 不存在；`src/` 沒有程式開 socket 伺服器或 pty |
+| `lint/test_chat_dev_terminal_security.py` | `npm run dev` 只啟動 `next dev`、不啟動其他伺服器；`terminal_server.mjs` 不存在；`src/` 沒有程式開 socket 伺服器或 pty；socket.io、engine.io 這組套件不在 `package.json` 與 lock 裡 |
 | `lint/test_chat_markdown_render_security.py` | `src/` 裡只有 `SafeMarkdown.tsx` 能匯入 `react-markdown`（`from`、`import()`、`require()` 都算）、它不收 rehype 外掛；`package.json` 與 `src/` 沒有 `rehype-raw`；產品程式不匯入 `mermaid`（型別除外），mermaid 執行檔只由沙箱框的模組載入；直接塞 HTML 只有流程圖一處，而且經 `sanitizeMermaidSvg` |
 
 ### 心跳、SNS 與對話歸屬（ADR-0276）
@@ -953,7 +959,7 @@ Linux 真核心案例都在既有整合模組，Windows 仍是整個模組跳過
 | `test_python_transport_token_security.py` | 保留既有合成 key／stream／無網路案例；新增 padded／unpadded HS256 token 正常解碼及錯誤簽章拒絕。新增案例取自已審普通相容測試，不納入新 depth／junk cases；本列不宣稱整個模組已實跑。 |
 | `test_p11_build_tool_compatibility.py` | 更新後既有 build/test 工具的實際功能相容性；與上述版本模組共 23 passed，納入本批 162 focused GREEN。 |
 | `test_dependency_audit_coverage.py` | ADR-0223 完整 query pairing、跨平台 marker、first-party runtime／build 第三方依賴、CPU advisory 來源、畸形輸入零回顯與空 query 拒絕。 |
-| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准 IDE 已經不再帶入的 ip-address、js-yaml、undici、domutils 缺席，巢狀的不安全版本重新出現仍拒絕。 |
+| `test_p11_node_dependency_security.py` | **M4**：Chat 與 IDE lock 裡每個出現位置都要達到安全下限，換了大版本（0.x 是換了次版本）就算沒審過；Chat、IDE 不在同一條版本線的套件按專案分開釘（@hono/node-server：Chat 2.1.6、IDE 1.19.18），brace-expansion 按大版本分。只准已經不再帶入的缺席（IDE：ip-address、js-yaml、undici、domutils；Chat：engine.io、ws），巢狀的不安全版本重新出現仍拒絕。 |
 | `test_p11_torch_cpu_compatibility.py` | CPU lock／來源／manifest／合成圖案例檢查全部 rows／edges、Darwin 分支、五類既有 cp312 wheel、SHA256 與 GPU 拒絕；另有真實 CPU 案例，使用本機 BoW→Dense→Normalize 驗證 encode 數值／批次順序／Tensor 與 NumPy、零向量，以及 VectorStore 真實 encode 與 cache。沿用既有 sandbox／mock，無模型下載。額外官方 CPU wheel 接受且缺既有 wheel 拒絕的判定修正先 **1 failed／1 passed**，再 **2 passed**；完整模組由 R2 聚焦 84 passed 與完整 Python 5342 passed 涵蓋。Windows ARM64 額外 wheel 僅為 lock 產物，不宣稱跨平台執行或 release qualification。 |
 | `test_dependency_audit_evidence.py` | create-only證據目錄、拒絕repo內路徑、拒絕link／reparse與root→leaf檢查順序；全為合成測試，不建立實體link。 |
 | `test_evolution_tool_ssot.py` | 演化工具 SSOT 靜態驗證：`propose_new_capability` 呼叫合規性 |

@@ -29,11 +29,14 @@ async function openAs(browser: Browser, email: string, chat: string): Promise<Pa
   return page;
 }
 
-/** 送一則叫靈魂讀專案的檔，等回答；回傳模型收到的每一次請求（第二次帶著工具結果）。 */
+/** 送一則叫靈魂讀專案的檔，等這一輪收完；回傳模型收到的每一次請求（第二次帶著工具結果）。 */
 async function readInChat(page: Page, file: string): Promise<ModelCall[]> {
   await resetRecorders();
   await sendMessage(page, projectReadRequest(file));
   await expect(page.locator("[data-index]").last()).toContainText(FAKE_AFTER_TOOL_REPLY);
+  // 回答出現時這一輪還沒收完：「我先離開」那一列接著不見，上面的訊息往下移一列。剛好在按下和放開之間移，
+  // 那一下就不算點到，而 Playwright 只核對按下的位置，照樣說點好了
+  await expect(page.getByRole("button", { name: "傳送" })).toBeVisible();
   const calls = (await modelCalls()).filter((call) => !call.reviewer);
   expect(calls.map((call) => call.lastRole)).toEqual(["user", "tool"]);
   return calls;
