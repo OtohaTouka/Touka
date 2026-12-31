@@ -10,6 +10,7 @@ import random
 from typing import TYPE_CHECKING, Any
 
 from memory_server.models.teller import Teller
+from memory_server.services.notes import NOT_AN_ID
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import format_taipei
 from memory_server.utils.memory_worker import run_memory_job
@@ -91,7 +92,8 @@ async def random_recall(
         output.append("📌 **[深層事實回憶]**")
         for i, f in enumerate(fact_results, 1):
             date_str = format_taipei(f["created_at"], with_time=False, unknown="未知時間")
-            output.append(f"{i}. ({date_str}) {f['content']}")
+            text = "\n   ".join(f["content"].replace(*NOT_AN_ID).splitlines())
+            output.append(f"{i}. ({date_str}) {text}")
 
     fragments = wrap_historical_data("memory_recall", "\n".join(output))
     output = [f"🧠 隨機抽出的舊紀錄片段：\n{fragments}"]

@@ -332,6 +332,7 @@ def forget_note(
     """
     factual = manager.get_factual_store()
     note, part = locate(read_notes(factual, identity, teller or Teller()), fact_id)
+    fact_id = part["id"]  # 先另外存、再接上的：回覆要寫放得回來的那個
     whole = not note.current or not part["archived"]
     parts = (note.current or note.put_away) if whole else [part]
     status = FactStatus.HIDDEN_BY_HIM if he_asked else FactStatus.HIDDEN_BY_SOUL
