@@ -18,7 +18,7 @@
 
 ## 決定
 
-1. **拿掉開發終端伺服器**：`dev` 只跑 `sync-api`、`gen:artifact-runtime` 與 `next dev`；刪 `terminal_server.mjs`。只有它用到的套件（`node-pty`、`socket.io`、`socket.io-client`、`xterm-addon-fit`、`concurrently`）留到下一批依賴升級一起刪：開發用 `Dockerfile` 的 `npm rebuild node-pty`（供應鏈測試還釘著）與 knip 的兩個 `ignoreDependencies` 也到那時才拿掉。
+1. **拿掉開發終端伺服器**：`dev` 只跑 `sync-api`、`gen:artifact-runtime` 與 `next dev`；刪 `terminal_server.mjs`。只有它用到的套件（`node-pty`、`socket.io`、`socket.io-client`、`xterm-addon-fit`、`concurrently`）留到下一批依賴升級一起刪：開發用 `Dockerfile` 的 `npm rebuild node-pty`（供應鏈測試還釘著）與 knip 的兩個 `ignoreDependencies` 也到那時才拿掉。（2026-12-31：`socket.io` 與 `socket.io-client` 已刪，因為它們帶進來的 `ws` 又有四則 high 公告；`node-pty`、`xterm-addon-fit`、`concurrently` 照舊留到下一批。）
 2. **Markdown 圖片的判斷只有一份**：`markdownImagePolicy.decideMarkdownImage(src, pageOrigin, backendBase)`，純函式。
    - 一律先 `new URL(src, pageOrigin)` 解析再比 `origin`，不比字串開頭（`//evil`、`/\evil`、夾 tab 或換行的網址解析後都是外部來源）。
    - 載入：和前端頁面同來源、和目前連線的後端同來源、後端是本機（`localhost`／`127.0.0.1`／`[::1]`）時同協定同埠號的另一種本機寫法、`data:image/*`、和頁面同來源的 `blob:`。

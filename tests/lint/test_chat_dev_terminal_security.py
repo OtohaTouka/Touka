@@ -40,6 +40,15 @@ def test_no_script_starts_the_terminal_server():
         assert "concurrently" not in command, name
 
 
+def test_the_packages_it_used_to_listen_are_gone():
+    """它監聽連線用的套件沒有別人用；留著只會一直跟著安全公告升級，還會裝進正式映像。"""
+    package = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
+    lock = json.loads((CHAT_ROOT / "package-lock.json").read_text(encoding="utf-8"))
+    names = {*package["dependencies"], *package["devDependencies"], *package["overrides"]}
+    names |= {path.rsplit("node_modules/", 1)[-1] for path in lock["packages"]}
+    assert not {name for name in names if name.startswith(("socket.io", "engine.io"))}
+
+
 def test_terminal_server_file_is_gone():
     assert not (CHAT_ROOT / "src" / "lib" / "terminal_server.mjs").exists()
 
