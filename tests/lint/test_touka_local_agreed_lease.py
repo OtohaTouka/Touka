@@ -361,7 +361,8 @@ _QUIT = "        self._quit_box = True\n"
          "        self._waited = False\n        on_approve()\n"),
         ("waits to be read", "run_window.py", "if not all(seen):", "if not any(seen):"),
         ("waits to be read", "run_window.py", "        seen = [box.look() for box in self.boxes]\n",
-         '        seen = [box.look() for box in self.boxes]\n        self.approve.configure(state="normal")\n'),
+         '        seen = [box.look() for box in self.boxes]\n'
+         '        self.approve.configure(state="normal")\n'),
         ("waits to be read", "run_window.py", "for box in self.boxes]\n",
          "for box in self.boxes[:1]]\n"),
         # 還沒收下就記時間、沒收下照樣往下
@@ -405,7 +406,8 @@ _QUIT = "        self._quit_box = True\n"
          "look_now=lambda: None,\n            quitting"),
         ("wired", "app.py", _QUIT, ""),
         ("wired", "app.py", "            if not confirmed:\n                return\n",
-         "            if not confirmed:\n                self._quit_box = False\n                return\n"),
+         "            if not confirmed:\n                self._quit_box = False\n"
+         "                return\n"),
         ("wired", "app.py", '            return "internal"\n', "            return None\n"),
     ],
 )  # fmt: skip
@@ -417,7 +419,7 @@ def test_the_agreement_check_notices(name: str, file: str, old: str, new: str) -
 
 
 def test_the_ticket_and_the_offer_have_one_maker() -> None:
-    """票只有 ``prepare`` 做得出來，租約那一格只有 ``offer_with_folder`` 做得出來，也不准改名匯入。"""
+    """票只有 ``prepare``、租約那一格只有 ``offer_with_folder`` 做得出來，也不准改名匯入。"""
     makers = {"StartTicket": [], "LeaseOffer": []}
     for path in sorted(HELPER.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
