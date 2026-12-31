@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any, Final
+from unittest.mock import AsyncMock
 
 import pytest
 from src.adapters.content_normalize import request_text
@@ -16,7 +17,7 @@ from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
 from src.models.sns import SNSIncomingEvent
 from src.routers import heartbeat
-from src.services import recall_service
+from src.services import dialogue_summarizer, home_handover, recall_service
 from src.services.context_snapshot_service import get_context_snapshot
 from src.services.dispatchers import group
 from src.services.local_folder_access import LOCAL_BASIS_KEY
@@ -24,9 +25,9 @@ from src.services.sns_gateway import SNSGatewayService
 from src.services.stream_buffer_service import stream_buffer_service
 from src.tools import subagent_tools
 from src.utils.async_db import get_async_db, session_service
-from src.utils.local_bridge_gate import LOCAL_TALK_KEY
+from src.utils.local_bridge_gate import LOCAL_TALK_KEY, Whose
 
-from tests.support.conversation_search import search
+from tests.support.conversation_search import search, success
 from tests.support.environment import changes
 from tests.support.environment_web import (
     FIXED,
@@ -45,11 +46,13 @@ from tests.support.environment_web import scope_db as scope_db
 from tests.support.environment_web import web as web
 from tests.support.local_turn import LEASE
 from tests.support.recall_web import MODEL
+from tests.support.review import answered
 from tests.support.session_scope import ADMIN, HUMAN, A, B, ui_save
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from tests.support.conversation_search import ConversationDB
     from tests.support.environment import Computer
     from tests.support.recall_web import Web
 
@@ -226,6 +229,29 @@ async def test_a_folder_used_only_through_the_project_of_this_conversation(
     web: Web, pc: Computer
 ) -> None:
     """沒有給這個靈魂，但這段對話的專案在用它：說；同一個靈魂別的對話不說."""
+    await _only_through_the_project()
+    assert told(await web.ask("talk", HI)) == []
+    await _use_the_project()
+    await web.save("talk", await web.tree("talk"))
+    assert len(told(await web.ask("talk", HI, project_id="p"))) == 1
+
+
+async def test_the_project_of_a_conversation_without_an_owner_does_not_count(
+    web: Web, pc: Computer
+) -> None:
+    """沒有記主人的對話，別人可能也打得開：不照它的專案說；記回是他的就說."""
+    await _only_through_the_project()
+    await _use_the_project(owner=None)
+    assert told(await web.ask("talk", HI, project_id="p")) == []
+    assert web.contexts[-1][LOCAL_TALK_KEY].whose is Whose.NOBODY
+    assert web.contexts[-1][LINE_KEY].project == "p"
+    assert FIXED in system_of(web.sent[-1])  # 這種對話會說，只是這一項不說
+    await _use_the_project()
+    assert len(told(await web.ask("talk", HI, project_id="p"))) == 1
+
+
+async def _only_through_the_project() -> None:
+    """那一筆只有專案 ``p`` 聽得到，沒有給哪個靈魂."""
     async with get_async_db() as db:
         await db.execute(
             "UPDATE environment_changes SET told = ?",
@@ -235,12 +261,14 @@ async def test_a_folder_used_only_through_the_project_of_this_conversation(
             "INSERT INTO projects (id, name, root_path, updatedAt, owner_user_id) "
             "VALUES ('p', '專案', 'x', 1, ?)", (HUMAN.agent_id,))
         await db.commit()
-    assert told(await web.ask("talk", HI)) == []
+
+
+async def _use_the_project(*, owner: str | None = HUMAN.agent_id) -> None:
     async with get_async_db() as db:
-        await db.execute("UPDATE user_sessions SET project_id = 'p' WHERE id = 'talk'")
+        await db.execute(
+            "UPDATE user_sessions SET project_id = 'p', owner_user_id = ? WHERE id = 'talk'",
+            (owner,))
         await db.commit()
-    await web.save("talk", await web.tree("talk"))
-    assert len(told(await web.ask("talk", HI, project_id="p"))) == 1
 
 
 async def test_taking_it_back_is_told_too(web: Web, pc: Computer) -> None:
@@ -353,6 +381,32 @@ async def test_names_stay_in_the_conversation_it_was_told_in(web: Web, pc: Compu
     mine = json.dumps(web.sent[-1], ensure_ascii=False)
     assert "internet turned off in one of the user's folders" in mine
     assert "Games" not in mine
+
+
+async def test_names_do_not_move_on_with_an_old_home(
+    web: Web, pc: Computer, conversation_db: ConversationDB, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真的換一次家：進舊對話庫的內文、交給摘要員的都有那一行，沒有名稱；也搜不到名稱."""
+    assert '"Games"' in told(await web.ask("talk", HI))[0]
+    await web.save("talk", await web.tree("talk"))  # 頁面收尾的那次存檔：沒有等到，換家會先讓一讓
+    summarize = AsyncMock(return_value=answered("約好了"))
+    monkeypatch.setattr(dialogue_summarizer, "complete_once", summarize)
+    for one in ("_retired_failures", "_idle_checked"):  # 記在模組裡的，別的測試可能留下
+        monkeypatch.setattr(home_handover, one, {})
+    assert await session_service.set_home("talk", A, is_home=True)
+    await session_service.check_old_home("talk", mark_started=True, requester=None)
+    assert await session_service.set_home("talk", A, is_home=False)
+    await home_handover.maintain(A)
+
+    store = conversation_db.manager.get_legacy_sync_service().get_store(A)
+    kept = [row["content"] for row in store.read_texts(r[0] for r in store.session_links("talk"))]
+    (asked,) = [json.dumps(call.args[1:], default=str, ensure_ascii=False)
+                for call in summarize.await_args_list]
+    for text in ("\n".join(kept), asked):
+        assert text.count(KEPT) == 1
+        assert "internet turned off in one of the user's folders" in text
+        assert "Games" not in text
+    success(await search(query="Games"), 0)
 
 
 # --- 只給靈魂知道，不是許可 ---

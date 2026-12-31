@@ -484,7 +484,7 @@ tests/
 | `unit/test_environment_record.py` | ADR-0397：什麼算變了：第一次看到、重開、名單不完整、沒連上、租約的五種狀態、換配對；誰改的、什麼時候、要告訴誰；兩個同時比只有一筆；寫不進去下次補 |
 | `unit/test_environment_note.py` | ADR-0397：設定改過怎麼寫給靈魂看：每一版的每一句逐字釘住、時間與誰改的、怎麼合成幾項、名稱裡有引號或假標記、壞掉的參數、查舊對話看到的 |
 | `unit/test_environment_notice.py` | ADR-0397：對這個靈魂說到哪裡（切分支、換靈魂、沒寫出字的回覆、壞掉的存檔）、`(since …)` 什麼時候寫、讀不懂的一筆、VS Code 那條路、存好設定就看一眼 |
-| `unit/test_environment_changes_security.py` | ADR-0397：不該聽的都不附、也沒有固定說明那一句（無痕、群聊、社群、子代理、預覽、自訂模型、別人的對話）；別人的電腦、別的靈魂、多了主人；名稱與假標記是資料；表裡寫開著不會打開任何東西 |
+| `unit/test_environment_changes_security.py` | ADR-0397：不該聽的都不附、也沒有固定說明那一句（無痕、群聊、社群、子代理、預覽、自訂模型、別人的對話）；別人的電腦、別的靈魂、多了主人、沒有記主人的對話綁的專案；名稱與假標記是資料、換家之後的內文與摘要沒有名稱；表裡寫開著不會打開任何東西 |
 | `unit/test_local_bridge_runs.py` | ADR-0353 PR 7a：Touka 收下的租約與程式：離線、等待、過期、新舊、換配對清掉；指令先遮再收 |
 | `unit/local_helper/test_local_helper_signing.py` | ADR-0317：小幫手驗章、配對碼拆出鑰匙，和 Touka 用同一組固定測資 |
 | `unit/local_helper/test_local_helper_floors.py` | ADR-0317：小幫手的底線，每條一個剛好在線上、一個剛好超過；一小時總量與 7 天比對 |
