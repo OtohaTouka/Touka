@@ -34,7 +34,7 @@ test("他說過的記成主人說的；改了主意之後只看到新的，舊�
   expect(found).toContain("[主人說的]");
 
   const [, changed] = await say(page, info, "changed", "E2E_SEQ_NOTE_CHANGE:go 我晨跑改到學校操場了，一次三公里");
-  expect(changed).toContain("已用新記憶取代");
+  expect(changed).toMatch(/取代 fact_\w+.*\(ID: fact_\w+\)/); // 沙盒沒有嵌入模型，語意索引「稍後補上」
   expect(changed).not.toContain("分不清是誰說的");
 
   const [now, whole] = await say(page, info, "history", "E2E_SEQ_NOTE_FIND:go 我後來改去哪裡晨跑");

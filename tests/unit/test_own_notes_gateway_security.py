@@ -583,6 +583,27 @@ async def test_who_said_it_reaches_the_memory(scope_db: Any, real_memory: Any) -
     assert "分不清是誰說的" in reply
 
 
+async def test_one_owner_never_hears_what_the_other_said(scope_db: Any, real_memory: Any) -> None:
+    """閘道和記憶接起來：乙說到同一件事、一字不差的一句，都聽不到甲說過；也改不到甲的."""
+    _own(scope_db, her=True)
+    his = await _save(ALLERGY, await _talk(("他", "我對蝦子過敏")), origin="he_said")
+    [kept] = real_memory.query_facts(A)
+    assert kept["id"] in his
+
+    said = await _talk(("他", "他對蝦子過敏，今天又忘了問店員"), owner=HER, sid="hers")
+    hers = {"said": said, "sid": "hers", "origin": "he_said", "ctx": {"human_principal_id": HER}}
+    for content in ("蝦子過敏忘了問店員", ALLERGY):
+        reply = await _save(content, **hers)
+        assert reply.startswith("Memory successfully saved")
+        assert kept["id"] not in reply and "記過" not in reply
+    change = {"action": "manage_dups", "operation": "supersede", "target_id": kept["id"]}
+    assert _refused(await _save("蝦子不過敏了", **hers, **change))[0] == "resource_not_found"
+
+    facts = real_memory.query_facts(A, include_archived=True)
+    assert [fact for fact in facts if fact["told_by"] == HIM] == [kept]
+    assert len(facts) == 3
+
+
 # --- 匯出 ------------------------------------------------------------------------
 
 
