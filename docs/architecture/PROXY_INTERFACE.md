@@ -733,6 +733,7 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - **說到哪裡**：不另外記，看現在這條線上的回覆存著的小提示（`line_of`，由 `SoulLayer` 讀對話時順便算）。
 - **時限**：一輪查一次，最多等 1 秒（`WAIT_SECONDS`）。逾時或出錯就不附，log 一行 `Setting changes could not be read (<例外種類>)`，不含內容；照常回覆，下一輪再說。沒有錯誤碼。
 - **存好設定就看一眼**：`services/hooks/lifecycle.py` 的 `notify_config_change` 通知 hook 之後，叫 `on_config_change` 接上的那一個（`main.py` 接 `environment_record.look_soon`）；`restore` 不叫。
+- **清空我的資料**：`POST /v1/auth/clear-my-data` 最後一步刪掉這個人的變動與上次的樣子，回應多 `cleared.setting_changes`；刪不掉時回 500，專案設定、個人資料、頭像已經清好，再按一次就會清。說給靈魂聽過的留在對話裡。
 
 ## Claude 工具定義：根層組合子（ADR-0266）
 
