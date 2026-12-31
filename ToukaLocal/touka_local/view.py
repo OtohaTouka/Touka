@@ -174,6 +174,11 @@ _REFUSALS: Final = {
     ),
     "not_real_place": "這個路徑不是資料夾實際所在的位置（例如 subst 的磁碟代號），請改選實際位置",
     "exists": "已經有同名的檔案或資料夾",
+    "path_long": "路徑太長，裡面的檔案會用不了。請換短一點的位置或名稱",
+    "tool_folder": (
+        "路徑裡有 .cursor、.devcontainer 這類名稱，編輯器或 AI 工具會自己照裡面的設定做事，"
+        "不能讓程式在裡面跑。請換位置或名稱"
+    ),
     "python_copy": (
         "Python 放不進去：磁碟滿了、讀不到，或裡面有上次沒放完的 touka-python 暫存資料夾"
         "（刪掉它再試）"

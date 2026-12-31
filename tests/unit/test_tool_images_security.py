@@ -82,7 +82,7 @@ def test_what_is_not_kept(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_one_call_brings_at_most_eight():
-    """多的說清楚；再多收，較早的也會馬上被換掉."""
+    """多的說清楚：一次叫用佔滿，同一步的其他工具就沒有位置."""
     box = ToolImages(visible=True)
     shown = [box.take_encoded(SHOT.data) for _ in range(tool_images.MAX_CALL_IMAGES + 1)]
     assert len(box.items) == tool_images.MAX_CALL_IMAGES
@@ -392,6 +392,17 @@ def test_photos_already_in_the_conversation_leave_less_room():
         assert len(gone) == room + 1 - min(room, tool_images.KEEP_IMAGES), carried
 
 
+@pytest.mark.parametrize("carried", [18, 19, 20, 30])
+def test_a_step_without_images_never_takes_the_last_one_away(carried: int):
+    """歷史帶滿時只有一張的位置：接下來叫不帶圖的工具，那張不能被拿掉，不然會一直重讀."""
+    window = SentImages(visible=True, carried=carried)
+    images, gone = _sent(1)
+    window.add(images)
+    for _step in range(3):
+        window.add([])
+    assert gone == []
+
+
 def test_a_refused_photo_of_an_earlier_message_is_asked_for_again_not_saved():
     """以前的照片不是檔案，不能叫它存一份小的再讀."""
     assert "for an earlier photo, ask for a smaller one" in tool_images.REFUSED_IMAGE_NOTE
@@ -425,6 +436,40 @@ def test_too_large_images_drop_until_both_limits_hold():
     assert gone == []
     window.add(images[4:])
     assert gone == [0, 1, 2]
+
+
+def test_images_of_the_same_step_are_only_dropped_when_they_do_not_fit():
+    """同一步讀了好幾張大的：模型一次都還沒看過，放得下就都留，不先降到 6 MB."""
+    megabyte = 1024 * 1024
+    window = SentImages(visible=True)
+    images, gone = _sent(4, int(3.4 * megabyte))
+    window.add(images)
+    assert gone == [0]  # 四張 13.6 MB，留得下三張
+    # 之後再放一張：前面那三張都是看過的，照舊一次降到 6 MB 以下
+    later, dropped = _sent(1, 3 * megabyte)
+    window.add(later)
+    assert (gone, dropped) == ([0, 1, 2, 3], [])
+
+
+def test_earlier_images_go_before_the_ones_of_this_step():
+    megabyte = 1024 * 1024
+    window = SentImages(visible=True)
+    seen, gone = _sent(3, 2 * megabyte)
+    window.add(seen)
+    fresh, dropped = _sent(3, int(3.5 * megabyte))
+    window.add(fresh)
+    assert (gone, dropped) == ([0, 1, 2], [])
+    many, lost = _sent(tool_images.MAX_SENT_IMAGES)
+    window.add(many)
+    assert (dropped, lost) == ([0, 1, 2], [])
+
+
+def test_a_removed_image_says_what_to_do_instead():
+    """叫它一起重讀只會把別張擠掉."""
+    note = tool_images.OLD_IMAGE_NOTE
+    assert "one at a time" in note and "note what you see" in note
+    assert "too long overall" in note  # 內容太長時也用這一句：那時圖可能只有一張小的
+    assert "earlier" not in note  # 這一步剛讀的也可能放不下
 
 
 def test_the_newest_image_always_stays():

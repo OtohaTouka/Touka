@@ -9,7 +9,8 @@ vi.mock('@/lib/error_handler', () => ({ logSSOTError: vi.fn() }));
 
 import { fetchTouka } from '@/lib/connections';
 import { LOCAL_HELPER_REFRESH_MS } from '../useLocalHelper';
-import { useLocalLease } from '../useLocalLease';
+import { LOCAL_BRIDGE_HURRY_MS } from '../useLocalBridgeRead';
+import { useLocalLease, type LeaseTold } from '../useLocalLease';
 import { useLocalRuns } from '../useLocalRuns';
 import type { LocalRunView } from '@/lib/types';
 
@@ -51,6 +52,30 @@ describe('useLocalLease', () => {
         expect(result.current.problem).toBe(problem);
         expect(result.current.sending).toBe(false);
         await waitFor(() => expect(calls(LEASE).length).toBe(2)); // 不等 10 秒，馬上重讀
+    });
+
+    it('資料夾那邊說租約也開始了：馬上重讀，2 秒後再一次，不讓同一頁說兩句相反的話；沒開始的不重讀', async () => {
+        vi.useFakeTimers();
+        answer({ [LEASE]: { body: { state: 'none' } } });
+        const { result, rerender } = renderHook(({ told }) => useLocalLease(true, told), {
+            initialProps: { told: undefined as LeaseTold },
+        });
+        const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+        await pass(0);
+        for (const told of ['waiting', 'not_started', 'already', null] as const) {
+            rerender({ told });
+            await pass(0);
+        }
+        expect(calls(LEASE)).toHaveLength(1);
+        rerender({ told: 'started' });
+        await pass(0);
+        expect(calls(LEASE)).toHaveLength(2); // 小幫手下一次輪詢才帶新租約：這次可能還看不到
+        answer({ [LEASE]: { body: active } });
+        await pass(LOCAL_BRIDGE_HURRY_MS);
+        expect(calls(LEASE)).toHaveLength(3);
+        expect(result.current.lease).toEqual({ kind: 'loaded', data: active });
+        await pass(LOCAL_HELPER_REFRESH_MS - 1);
+        expect(calls(LEASE)).toHaveLength(3);
     });
 
     it.each([

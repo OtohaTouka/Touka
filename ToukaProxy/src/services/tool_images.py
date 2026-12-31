@@ -27,11 +27,15 @@ MAX_REQUEST_IMAGES = 20  # 連歷史帶的一起算：Anthropic 超過就變嚴�
 # 超過就一次降到這裡，不是多一張丟一張：每改一次前面的訊息，快取就失效一次
 KEEP_IMAGES = 8
 KEEP_BYTES = 6 * 1024 * 1024
-MAX_CALL_IMAGES = KEEP_IMAGES  # 一次工具呼叫：再多，較早的也會馬上被換掉
+MAX_CALL_IMAGES = KEEP_IMAGES  # 一次工具呼叫：留位置給同一步的其他工具
 # 廠商拒絕時，哪些錯誤可能是圖的問題（404：有的中繼站說「沒有看得到圖的模型」）
 _IMAGE_REFUSALS = frozenset({"invalid_request", "model_not_found"})
 _MAX_REFUSALS = 2  # 第一次可能只是那張圖壞掉；再被拒絕，這則回覆就不再給圖
-OLD_IMAGE_NOTE = "[An earlier image was removed to save space. Read it again if you need it.]"
+OLD_IMAGE_NOTE = (
+    "[This image was removed to make room: the images in this reply were too many or too large "
+    "together, or the reply became too long overall. Read it again only if you still need it. Look "
+    "at large images one at a time, and note what you see before the next one.]"
+)
 REFUSED_IMAGE_NOTE = (
     "[The image was removed: the model provider refused the request with images. "
     "If you need a file, save a smaller PNG copy and read that; for an earlier photo, ask for a "
@@ -146,13 +150,22 @@ class SentImages:
         return len(self._sent) > count or sum(image.size for image in self._sent) > size
 
     def add(self, sent: Iterable[SentImage]) -> None:
-        """記下新放進去的；超過上限就把較早的換成一句話，最新的一張一定留著."""
+        """記下新放進去的；超過上限就把較早的換成一句話，最新的一張一定留著.
+
+        這一步剛放的模型還沒看過：放得下就留，不跟著較早的一起降到 ``KEEP_*``。
+        """
         fresh = list(sent)
         self._added += len(fresh)
         self._sent += fresh
-        if self._over(self._most, MAX_SENT_BYTES):
-            while len(self._sent) > 1 and self._over(min(KEEP_IMAGES, self._most), KEEP_BYTES):
-                self._sent.pop(0).replace(OLD_IMAGE_NOTE)
+        if not self._over(self._most, MAX_SENT_BYTES):
+            return
+        # 這一步沒有圖也要留一張：歷史帶滿時，唯一的那張不能只看得到一次
+        while len(self._sent) > max(len(fresh), 1) and self._over(
+            min(KEEP_IMAGES, self._most), KEEP_BYTES
+        ):
+            self._sent.pop(0).replace(OLD_IMAGE_NOTE)
+        while len(self._sent) > 1 and self._over(self._most, MAX_SENT_BYTES):
+            self._sent.pop(0).replace(OLD_IMAGE_NOTE)
 
     def to_blame(self, error_type: str) -> bool:
         """廠商拒絕這一輪，會不會是圖的問題：圖壞掉、像素太大、模型其實看不到."""

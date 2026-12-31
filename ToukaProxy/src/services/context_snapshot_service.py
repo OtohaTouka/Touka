@@ -31,6 +31,7 @@ from src.services.prompt_blocks import (
     CONTINUITY,
     CONVERSATION_SUMMARY,
     DEV_CHANNEL_NOTICE,
+    ENVIRONMENT_CHANGES,
     EXECUTION_ENVIRONMENT,
     HARNESS_CONTEXT,
     HOOK_OUTPUT,
@@ -213,6 +214,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "小幫手回報的開放資料夾，對上使用者挑的靈魂（ADR-0376；名稱是資料，不放路徑）",
         "kind": "per_request",
         "mock": "（這一輪有列本機工具、而且有給這個靈魂的資料夾時才注入）",
+    },
+    ENVIRONMENT_CHANGES: {
+        "name": "Environment Changes",
+        "layer": "EnvironmentChangesLayer（附在最後一則 user 訊息最尾端，非 system）",
+        "source": "上次回覆之後改過、跟它有關的設定（ADR-0397；名稱是資料，不放路徑）",
+        "kind": "per_request",
+        "mock": "（有還沒告訴它的變動時才注入；預覽不查）",
     },
 }
 

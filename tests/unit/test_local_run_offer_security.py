@@ -223,7 +223,7 @@ def test_copied_contexts_drop_the_start() -> None:
 
 
 def test_every_tool_on_the_users_computer_goes_through_the_gate() -> None:
-    assert {"local_files", TOOL} == layer_module._LOCAL_TOOLS
+    assert {"local_files", TOOL} == layer_module.LOCAL_TOOLS
 
 
 # --- 資料庫剛好忙的時候 ---

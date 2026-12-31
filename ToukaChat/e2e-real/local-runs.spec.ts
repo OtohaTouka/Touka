@@ -280,7 +280,7 @@ test("從對話跑：畫面與側欄說在等小幫手，重新整理還在；�
     const next = async () => (await modelCalls()).find(({ turnText }) => turnText.includes("現在連得出去嗎"));
     await expect.poll(next).toBeTruthy();
     const told = (await next())!.allText;
-    expect(told).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they cannot reach the internet: it is off for this folder\)/);
+    expect(told).toMatch(/<local_folders>[^]*"Games": run programs with local_terminal \(they cannot reach the internet: it is off for this folder(?: \(since [\d/: ]+\))?\)/); // 剛改的會多寫從什麼時候起（ADR-0397）
     expect(told).toContain(`→ 成功：Run ${run} (internet on) ended with exit code 0.`);
   });
 });

@@ -44,6 +44,7 @@ HEARTBEAT_STOP_EVENT: Final[str] = "HeartbeatStop"
 SUBAGENT_TYPE: Final[str] = "subagent"
 AUTO_COMPACT: Final[str] = "auto"  # 手動切分不發，也不寫摘要（ADR-0292 差別表）
 MAX_COMPACT_SUMMARY_CHARS: Final[int] = 10_000
+_config_listener: Callable[[], object] | None = None
 
 # ConfigChange 的比對規則看這些名稱
 ConfigSection = Literal[
@@ -224,9 +225,21 @@ async def run_elicitation_hooks(
     return decision.blocked or (decision.ran and request_stopped(ctx))
 
 
+def on_config_change(listener: Callable[[], object] | None) -> None:
+    """設定存好之後叫誰看一眼（ADR-0397）；只有一個位子，``None`` 是拿掉。啟動時接，這裡不認得它."""
+    global _config_listener
+    _config_listener = listener
+
+
 def notify_config_change(section: ConfigSection) -> None:
     """設定存好了（路由確認成功之後才呼叫）；不放值。關閉 hooks 那次已經沒有 hook，不會觸發。"""
     _notify(CONFIG_CHANGE_EVENT, {}, lambda: {"source": section}, match=(section,))
+    if _config_listener is None or section == "restore":  # 還原在接受時就通知，那時還沒有改
+        return
+    try:
+        _config_listener()
+    except Exception:
+        logger.exception("The listener of setting changes failed; the setting is saved")
 
 
 def notify_heartbeat_start(

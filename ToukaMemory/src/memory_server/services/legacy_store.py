@@ -107,7 +107,8 @@ _SEARCH_METADATA = """
         json_remove(m.metadata, '$.attachment.url')
     FROM messages m LEFT JOIN sessions s ON s.id = m.session_id
     WHERE wanted(m.timestamp)
-      AND (m.metadata LIKE ? ESCAPE '\\' OR m.metadata LIKE ? ESCAPE '\\')
+      AND (m.metadata LIKE ? ESCAPE '\\' OR m.metadata LIKE ? ESCAPE '\\'
+        OR m.metadata LIKE ? ESCAPE '\\')
       AND json_valid(m.metadata)
     ORDER BY m.timestamp DESC
 """
@@ -513,8 +514,8 @@ class LegacyStore:
         """附註裡可能有那串字的每一則和它的附註，由新到舊；呼叫的人再比一次.
 
         ``wanted``：每一列比內容之前先拿它存著的時間問一次，日期與時限都在那裡判斷；一則照片就有
-        好幾 MB，讀太久的話剪裁會存不進來。``patterns`` 是兩個 ``LIKE`` 樣式（中文原樣的、寫成跳脫
-        的）。只讀；沒有資料庫就沒有；讀取失敗往上拋。
+        好幾 MB，讀太久的話剪裁會存不進來。``patterns`` 是三個 ``LIKE`` 樣式（中文原樣的、寫成跳脫
+        的、另外也要看的）。只讀；沒有資料庫就沒有；讀取失敗往上拋。
         """
         if not self._db_exists():
             return

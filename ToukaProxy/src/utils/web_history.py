@@ -90,18 +90,19 @@ def _file_part(attachment: Any) -> str:
 
 
 def web_history(
-    path: Sequence[dict[str, Any]], said: str, *, tool_records: bool, session_id: str
+    path: Sequence[dict[str, Any]], said: str, *, tool_records: bool, session_id: str,
+    soul: str = "",
 ) -> list[dict[str, str]]:
     """``path`` 是存下的主線，最後一則是他這一則；``said`` 是這一則要送的字（含 ``@檔案`` 的內容）.
 
-    群聊自己的歷史不帶工具紀錄（ADR-0319 決定 6）。
+    群聊自己的歷史不帶工具紀錄（ADR-0319 決定 6）。``soul``：這一輪回答的，見 ``annotate_node``。
     """
     nodes = [*path[:-1], {**path[-1], "content": said}]
     urls = [_image_url(node) for node in nodes]
     waiting = first_sent_image([len(url) for url in urls if url is not None])
     history = []
     for node, url, kept in zip(
-        annotate_history(nodes, tool_records=tool_records), urls, path, strict=True
+        annotate_history(nodes, tool_records=tool_records, named_for=soul), urls, path, strict=True
     ):
         content = node.get("content") or ""
         if url is None:

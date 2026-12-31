@@ -31,6 +31,7 @@ from touka_local.workspace_text import (
     LOOK_AGAIN_NOTICE,
     LOOK_AGAIN_NOTICE_WITH_LEASE,
     confirm_label,
+    gone_again_text,
     left_folder_text,
     look_again_text,
     scan_title,
@@ -228,10 +229,11 @@ class WorkspaceScanWindow(ExecScanWindow):
         code = said = ""
         try:
             if self._request.with_lease:
+                gone = self._on_list(grant) is None
                 code, said = self._lease_offers.start_offered(
                     self._offer,
                     stopped=self._stopping or self._closed,
-                    problem=self._lease_problem,
+                    problem="list_changed" if gone else self._lease_problem,
                 )
                 self._told_lease(code)
         except Exception:
@@ -242,7 +244,13 @@ class WorkspaceScanWindow(ExecScanWindow):
             # 租約有結果了才放掉位置：不然 Touka 會先聽到「做完了」
             self._finish(opened=True)
         self._on_opened(grant)
-        text = workspace_done_text(grant, self._note, said)
+        # 開放之後人可能又改了：照名單上現在的說
+        now = self._on_list(grant)
+        text = (
+            gone_again_text(grant, said)
+            if now is None
+            else workspace_done_text(now, self._note, said)
+        )
         self._result_is(text)
         well = (
             not (self._note or self._stopping or self._closed)
@@ -255,6 +263,11 @@ class WorkspaceScanWindow(ExecScanWindow):
         else:
             # 還有事要人接著做。視窗關了的是按過取消、來不及停：人以為沒有開放，只通知
             self._come_forward(text)
+
+    def _on_list(self, grant: Grant) -> Grant | None:
+        """剛開放的這一筆現在的樣子；人又拿掉了就是 None，那時不能還多一個租約。只看記憶體。"""
+        now = self._grants.seen(grant.path).grant
+        return now if now is not None and now.executable == grant.executable else None
 
     def _why(self, code: str, detail: str, changed: int) -> str:
         return workspace_refused_text(self._request, code, detail, changed)

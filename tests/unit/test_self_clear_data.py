@@ -19,7 +19,7 @@ from src.services import avatar_service
 from src.services.auth_service import AuthService
 from src.services.identity_router import get_verified_identity
 from src.services.user_service import UserService
-from src.utils import project_folders_db
+from src.utils import environment_changes_db, project_folders_db
 from src.utils.async_db import SessionService, get_async_db, init_db_async
 
 _MSGS = {"messages": {}, "currentId": None}
@@ -114,18 +114,48 @@ def test_clear_my_data_wrong_password():
     assert resp.json()["detail"]["code"] == "AUTH_REAUTH_FAILED"
 
 
+async def _remember_a_change(*people: str) -> None:
+    async with get_async_db() as db:
+        for person in people:
+            await db.execute(
+                "INSERT INTO environment_changes (kind, person, before, value, by, since_ms) "
+                "VALUES ('lease', ?, 'none', 'on', 'user', 1)", (person,))
+            await db.execute(
+                "INSERT INTO environment_seen (kind, scope, items, at_ms) "
+                "VALUES ('lease', ?, '{}', 1)", (person,))
+        await db.commit()
+
+
+async def _whose_changes(*people: str) -> dict[str, list[str]]:
+    async with get_async_db() as db:
+        changed = await db.execute_fetchall("SELECT person FROM environment_changes")
+        seen = await db.execute_fetchall("SELECT scope FROM environment_seen")
+        for person in people:  # 測試共用同一個資料庫檔
+            await db.execute("DELETE FROM environment_changes WHERE person = ?", (person,))
+            await db.execute("DELETE FROM environment_seen WHERE scope = ?", (person,))
+        await db.commit()
+    return {
+        "environment_changes": [row[0] for row in changed if row[0] in people],
+        "environment_seen": [row[0] for row in seen if row[0] in people],
+    }
+
+
 def test_clear_my_data_happy_path(monkeypatch, tmp_path):
     monkeypatch.setattr(avatar_service, "avatars_dir", lambda: tmp_path / "avatars")
     user = AuthService().create_user("clr_happy@touka.io", "correct_pw_123", role="normal")
     UserService().update_user_profile(user.id, {"display_name": "Name", "bio": "Bio"})
     app.dependency_overrides[get_current_user] = lambda: user
     with TestClient(app) as c:  # lifespan initializes the async DB
+        c.portal.call(_remember_a_change, user.id, "somebody else")
         resp = c.post("/auth/clear-my-data", json={"current_password": "correct_pw_123"})
+        left = c.portal.call(_whose_changes, user.id, "somebody else")
     _clear()
     assert resp.status_code == 200, f"got {resp.status_code}: {resp.text[:200]}"
     body = resp.json()
     assert body["status"] == "cleared"
     assert body["cleared"]["profile"] is True
+    assert body["cleared"]["setting_changes"] is True
+    assert left == {"environment_changes": ["somebody else"], "environment_seen": ["somebody else"]}
     # profile fields cleared in the user store
     updated = AuthService().get_user_by_id(user.id)
     assert updated.display_name == ""
@@ -164,6 +194,30 @@ def test_clear_my_data_avatar_failure_does_not_block_profile_clear(monkeypatch, 
     updated = AuthService().get_user_by_id(user.id)
     assert updated.display_name == ""  # profile cleared despite avatar delete failure
     assert updated.avatar_url is None
+
+
+def test_clear_my_data_clears_the_rest_when_the_setting_changes_cannot_go(
+    monkeypatch, tmp_path, caplog
+):
+    """設定變動的紀錄清不掉：別的都清好、也留下日誌，但不說清好了；再按一次就會清（ADR-0397）."""
+    monkeypatch.setattr(avatar_service, "avatars_dir", lambda: tmp_path / "avatars")
+    user = AuthService().create_user("clr_changes@touka.io", "correct_pw_123", role="normal")
+    UserService().update_user_profile(user.id, {"display_name": "Name", "bio": "Bio"})
+    app.dependency_overrides[get_current_user] = lambda: user
+    ask = {"current_password": "correct_pw_123"}
+    with TestClient(app, raise_server_exceptions=False) as c:
+        c.portal.call(_remember_a_change, user.id)
+        with monkeypatch.context() as patch:
+            patch.setattr(environment_changes_db, "forget_person", AsyncMock(side_effect=OSError))
+            broken = c.post("/auth/clear-my-data", json=ask)
+        cleared = AuthService().get_user_by_id(user.id)
+        again = c.post("/auth/clear-my-data", json=ask)
+        left = c.portal.call(_whose_changes, user.id)
+    _clear()
+    assert (broken.status_code, again.status_code) == (500, 200)
+    assert (cleared.display_name, cleared.bio) == ("", "")
+    assert caplog.text.count(f"AUDIT: user {user.id} self-cleared") == 2
+    assert left == {"environment_changes": [], "environment_seen": []}
 
 
 def test_list_projects_strips_owner_user_id(monkeypatch):

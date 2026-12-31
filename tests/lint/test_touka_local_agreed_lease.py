@@ -213,6 +213,7 @@ def _starts(source: str) -> bool:
 def _releases(source: str) -> bool:
     """租約有結果、也記下來了才放掉位置；按過取消、看過的結果照實交出去。"""
     done = _method(source, "WorkspaceScanWindow", "_opened")
+    look = _body(_method(source, "WorkspaceScanWindow", "_on_list"))
     (tried,) = [node for node in _body(done) if isinstance(node, ast.Try)]
     over = [ast.unparse(call) for call in _calls(done, "_finish")]
     started = _calls(done, "start_offered")
@@ -229,8 +230,16 @@ def _releases(source: str) -> bool:
         == {
             "0": "self._offer",
             "stopped": "self._stopping or self._closed",
-            "problem": "self._lease_problem",
+            "problem": "'list_changed' if gone else self._lease_problem",
         }
+        # 剛開放的又被拿掉就不開：問的是名單上現在這一筆
+        and _values(done, "gone") == ["self._on_list(grant) is None"]
+        and len(_stores(done, "gone")) == 1
+        and [ast.unparse(node) for node in look]
+        == [
+            "now = self._grants.seen(grant.path).grant",
+            "return now if now is not None and now.executable == grant.executable else None",
+        ]
     )
 
 
@@ -403,7 +412,13 @@ _QUIT = "        self._quit_box = True\n"
          f'        {_ALL}\n        code = said = ""\n'),
         ("releases", "workspace_window.py", "stopped=self._stopping or self._closed",
          "stopped=False"),
-        ("releases", "workspace_window.py", "problem=self._lease_problem", "problem=None"),
+        ("releases", "workspace_window.py", '"list_changed" if gone else self._lease_problem',
+         '"list_changed" if gone else None'),
+        ("releases", "workspace_window.py", '"list_changed" if gone else self._lease_problem',
+         "self._lease_problem"),
+        ("releases", "workspace_window.py", "gone = self._on_list(grant) is None", "gone = False"),
+        ("releases", "workspace_window.py", "now.executable == grant.executable else None",
+         "now.executable == grant.executable else grant"),
         ("releases", "workspace_window.py", _TOLD, ""),
         ("releases", "workspace_window.py", _TOLD + _FINALLY,
          _FINALLY + "            " + _TOLD.lstrip()),
