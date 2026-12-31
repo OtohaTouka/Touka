@@ -2287,7 +2287,7 @@
         "lease_resumed": "租約恢復",
         "lease_none": "租約結束",
         "lease_paused": "租約暫停，原因看小幫手視窗",
-        "helper_off": "小幫手沒連上",
+        "helper_off": "小幫手斷線了",
         "helper_on": "小幫手又連上了",
         "helper_version": "小幫手現在是 {{value}} 版",
         "pairing_none": "電腦和 Touka 解除配對",
@@ -2297,7 +2297,7 @@
         "by_helper": "在小幫手視窗按的",
         "by_auto": "自動",
         "by_soul": "靈魂自己改的",
-        "by_unknown": "不知道是誰、為什麼"
+        "by_unknown": "不知道是誰改的"
       },
       "review_grant_quote": "依據的原話：「{{quote}}」",
       "review_grant_cut": "（後面還有）",

@@ -82,40 +82,46 @@ describe('EnvironmentNotice', () => {
   });
 
   it.each([
-    ['network', 'on', 'off', '「A」的上網關掉了'],
-    ['network', 'off', 'on', '「A」的上網打開了'],
-    ['folder', 'none', 'read', '開放了「A」'],
-    ['folder', 'none', 'write', '開放了「A」'],
-    ['folder', 'none', 'run', '開放了「A」'],
-    ['folder', 'run', 'none', '不再開放「A」'],
-    ['folder', 'run', 'read', '「A」改成只能看'],
-    ['folder', 'read', 'write', '「A」改成可以改檔案'],
-    ['folder', 'read', 'run', '「A」改成可以跑程式'],
-    ['folder_usable', 'yes', 'no', '「A」暫停了，原因看小幫手視窗'],
-    ['folder_usable', 'no', 'yes', '「A」又可以用了'],
-    ['given', 'none', 'yes', '「A」給這個靈魂用'],
-    ['given', 'yes', 'none', '「A」不再給這個靈魂用'],
-    ['shared', 'none', 'yes', '這個靈魂多了別的主人，不能用這台電腦'],
-    ['lease', 'none', 'on', '可以跑程式的時間（租約）開始'],
-    ['lease', 'paused', 'on', '租約恢復'],
-    ['lease', 'on', 'none', '租約結束'],
-    ['lease', 'paused', 'none', '租約結束'],
-    ['lease', 'on', 'paused', '租約暫停，原因看小幫手視窗'],
-    ['helper', 'on', 'off', '小幫手沒連上'],
-    ['helper', 'off', 'on', '小幫手又連上了'],
-    ['helper_version', '0.19.0', '0.20.0', '小幫手現在是 0.20.0 版'],
-    ['pairing', 'on', 'none', '電腦和 Touka 解除配對'],
-    ['pairing', 'none', 'on', '產生了新的配對碼，小幫手輸入後才會連上'],
-  ])('says %s from %s to %s', (kind, before, value, what) => {
+    ['network', 'on', 'off', '「A」的上網關掉了', 'Internet turned off in “A”'],
+    ['network', 'off', 'on', '「A」的上網打開了', 'Internet turned on in “A”'],
+    ['folder', 'none', 'read', '開放了「A」', 'Shared “A”'],
+    ['folder', 'none', 'write', '開放了「A」', 'Shared “A”'],
+    ['folder', 'none', 'run', '開放了「A」', 'Shared “A”'],
+    ['folder', 'run', 'none', '不再開放「A」', 'No longer shares “A”'],
+    ['folder', 'run', 'read', '「A」改成只能看', '“A” set to read-only'],
+    ['folder', 'read', 'write', '「A」改成可以改檔案', '“A” set to allow changing files'],
+    ['folder', 'read', 'run', '「A」改成可以跑程式', '“A” set to allow running programs'],
+    ['folder_usable', 'yes', 'no', '「A」暫停了，原因看小幫手視窗', '“A” paused; the local helper window says why'],
+    ['folder_usable', 'no', 'yes', '「A」又可以用了', '“A” usable again'],
+    ['given', 'none', 'yes', '「A」給這個靈魂用', '“A” given to this soul'],
+    ['given', 'yes', 'none', '「A」不再給這個靈魂用', '“A” taken back from this soul'],
+    ['shared', 'none', 'yes', '這個靈魂多了別的主人，不能用這台電腦', 'This soul now has another owner and cannot use this computer'],
+    ['lease', 'none', 'on', '可以跑程式的時間（租約）開始', 'The lease for running programs started'],
+    ['lease', 'paused', 'on', '租約恢復', 'The lease for running programs resumed'],
+    ['lease', 'on', 'none', '租約結束', 'The lease for running programs ended'],
+    ['lease', 'paused', 'none', '租約結束', 'The lease for running programs ended'],
+    ['lease', 'on', 'paused', '租約暫停，原因看小幫手視窗', 'The lease was paused; the local helper window says why'],
+    ['helper', 'on', 'off', '小幫手斷線了', 'The local helper lost its connection'],
+    ['helper', 'off', 'on', '小幫手又連上了', 'The local helper connected again'],
+    ['helper_version', '0.19.0', '0.20.0', '小幫手現在是 0.20.0 版', 'The local helper is now version 0.20.0'],
+    ['pairing', 'on', 'none', '電腦和 Touka 解除配對', 'The computer was unpaired from Touka'],
+    ['pairing', 'none', 'on', '產生了新的配對碼，小幫手輸入後才會連上', 'A new pairing code was made; the local helper connects once it is entered'],
+  ])('says %s from %s to %s', async (kind, before, value, what, inEnglish) => {
     const names = ['network', 'folder', 'folder_usable', 'given'].includes(kind) ? 'A' : undefined;
-    expect(lines(told({ kind, before, value, names }))).toEqual([`${WHEN} ${what}（在 Touka 按的）`]);
+    const params = told({ kind, before, value, names });
+    expect(lines(params)).toEqual([`${WHEN} ${what}（在 Touka 按的）`]);
+    await i18n.changeLanguage('en');
+    expect(lines(params)).toEqual([`${WHEN} ${inEnglish} (in Touka)`]);
   });
 
   it.each([
-    ['user', '在 Touka 按的'], ['touka', '在 Touka 的設定改的'], ['helper', '在小幫手視窗按的'],
-    ['auto', '自動'], ['soul', '靈魂自己改的'], ['unknown', '不知道是誰、為什麼'],
-  ])('says who changed it: %s', (by, who) => {
+    ['user', '在 Touka 按的', 'in Touka'], ['touka', '在 Touka 的設定改的', "in Touka's settings"],
+    ['helper', '在小幫手視窗按的', 'in the local helper'], ['auto', '自動', 'automatic'],
+    ['soul', '靈魂自己改的', 'by the soul'], ['unknown', '不知道是誰改的', 'unknown who changed it'],
+  ])('says who changed it: %s', async (by, who, inEnglish) => {
     expect(lines(told({ by }))).toEqual([`${WHEN} 「ProjectTester」的上網關掉了（${who}）`]);
+    await i18n.changeLanguage('en');
+    expect(lines(told({ by }))).toEqual([`${WHEN} Internet turned off in “ProjectTester” (${inEnglish})`]);
   });
 
   it('says how sure it is about the time, in the 12 or 24 hour clock he chose', () => {
@@ -169,7 +175,7 @@ describe('EnvironmentNotice', () => {
     ['names that are not text', { names: 7 }], ['an empty name', { names: '' }], ['an empty name in between', { names: 'A\n\nB' }],
     ['six names', { names: 'A\nB\nC\nD\nE\nF' }], ['a name that is too long', { names: '長'.repeat(41) }],
     ['no more folders', { more_names: 0 }], ['too many more folders', { more_names: 1000 }],
-    ['changed once', { times: 1, first: AT }], ['how often but not since when', { times: 2 }],
+    ['changed once', { times: 1, first: AT }], ['changed too often', { times: 10_000, first: AT }], ['how often but not since when', { times: 2 }],
     ['since when but not how often', { first: AT }], ['a first time after the last', { times: 2, first: AT + 1 }],
   ])('leaves out only the change it cannot read: %s', (_name, broken) => {
     const params = told(broken, { kind: 'pairing', before: 'on', value: 'none', names: undefined });
@@ -184,6 +190,9 @@ describe('EnvironmentNotice', () => {
     const name = '長'.repeat(39) + '𠮷'; // 40 個字，UTF-16 有 41 個單位
     const line = lines(told({ names: Array(5).fill(name).join('\n'), more_names: 999 }))[0];
     expect(line).toContain(`「${name}」和另外 999 個資料夾的上網關掉了`);
+    const often = lines({ ...told({ times: 9_999, first: AT }), more: 9_999 });
+    expect(often[0]).toContain('起改過 9999 次');
+    expect(often[1]).toBe('還有 9999 項改過，沒有列出來');
   });
 
   it.each<[string, unknown]>([
@@ -196,7 +205,7 @@ describe('EnvironmentNotice', () => {
     expect(show(params).container).toBeEmptyDOMElement();
   });
 
-  it.each([0, -1, '3', 1.5])('leaves out how many more when it cannot read it: %s', (more) => {
+  it.each([0, -1, '3', 1.5, 10_000])('leaves out how many more when it cannot read it: %s', (more) => {
     const params = { ...told({}), more };
     show(params);
     expect(button()).toHaveTextContent('有 1 項設定改過');
@@ -235,9 +244,13 @@ describe('EnvironmentNotice', () => {
     expect(button()).toHaveTextContent(/^Told the soul: 3 settings changed$/);
     cleanup();
     expect(lines(params)).toEqual([
-      `Between 2026/12/29 下午11:10 and ${WHEN} Internet turned off in “A”, “B” and 2 more (unknown who or why)`,
+      `Between 2026/12/29 下午11:10 and ${WHEN} Internet turned off in “A”, “B” and 2 more (unknown who changed it)`,
       `${WHEN} The lease for running programs started (automatic; changed 3 times since 2026/12/29 下午11:10)`,
       '1 more, not listed',
+    ]);
+    expect(lines(told({ names: undefined, after: AT }, { names: undefined, more_names: 4 }))).toEqual([
+      `${WHEN} or earlier Internet turned off in a folder (in Touka)`,
+      `${WHEN} Internet turned off in 4 folders (in Touka)`,
     ]);
   });
 });

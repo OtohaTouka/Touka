@@ -2311,7 +2311,7 @@
         "by_helper": "in the local helper",
         "by_auto": "automatic",
         "by_soul": "by the soul",
-        "by_unknown": "unknown who or why"
+        "by_unknown": "unknown who changed it"
       },
       "review_grant_quote": "Based on your words: \"{{quote}}\"",
       "review_grant_cut": "(continues)",

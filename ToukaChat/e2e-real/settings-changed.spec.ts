@@ -174,7 +174,7 @@ test("存檔裡有五項還有兩項沒列出來：每一項都寫得出來，�
   const rows = notice(page).getByRole("listitem");
   await expect(rows).toHaveCount(6);
   await expect(rows.nth(0)).toContainText("和另外 12 個資料夾的上網打開了（在小幫手視窗按的）");
-  await expect(rows.nth(1)).toContainText(`之間 「${long}」改成只能看（不知道是誰、為什麼）`);
+  await expect(rows.nth(1)).toContainText(`之間 「${long}」改成只能看（不知道是誰改的）`);
   await expect(rows.nth(2)).toContainText("「<b>遊戲</b> {{by}}」給這個靈魂用（在 Touka 按的）");
   await expect(rows.nth(3)).toContainText("可以跑程式的時間（租約）開始（在小幫手視窗按的；從 ");
   await expect(rows.nth(4)).toContainText("或更早 小幫手現在是 0.20.0 版（自動）");
