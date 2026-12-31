@@ -111,7 +111,7 @@ from src.utils.command_limits import (
     MAX_RUNNING_IN_BACKGROUND,
     time_limit,
 )
-from src.utils.command_output_buffer import CommandOutput, LiveOutput
+from src.utils.command_output_buffer import MAX_SAVED_OUTPUT_BYTES, CommandOutput, LiveOutput
 from src.utils.command_preview import READ_CHARS, last_line
 from src.utils.command_safety import (
     RUNNABLE_STRATEGIES,
@@ -1722,7 +1722,9 @@ EXECUTE_COMMAND_SCHEMA = {
                     "default": False,
                     "description": (
                         "設 true：Touka 把這次收到的完整輸出存進你個人空間的 outputs/commands/"
-                        "（位置由 Touka 決定、最多保留最新 50 個），結果最前面附檔案位置、大小與 "
+                        "（位置由 Touka 決定、最多保留最新 50 個；超過 "
+                        f"{MAX_SAVED_OUTPUT_BYTES // 1024**2} MB 只留開頭和結尾），"
+                        "結果最前面附檔案位置、大小與 "
                         "sha256；被停止的也存下已收到的部分。跑測試、需要留證據時一定要設"
                     ),
                 },
@@ -1740,7 +1742,8 @@ GET_COMMAND_RESULT_SCHEMA = {
             "取回 execute_command 的非同步／背景結果：尚待核准＝approval_pending、執行中"
             "＝running（回 partial_output 部分輸出＋signals 諮詢訊號 stalled/runaway_output"
             "＋elapsed/idle 秒數——據此判斷是否 stop_command，系統不會自動 kill）、完成＝"
-            "完整輸出、被拒＝permission_denied。預設立即回覆；wait_seconds 可有界等待"
+            "完整輸出（太長時略去中間）、被拒＝permission_denied。"
+            "預設立即回覆；wait_seconds 可有界等待"
             "（上限 600，子代理 60），指令一結束、這一輪被停止或有人插話就回。背景指令結束時"
             " Touka 也會在你下一個工具結果後面或下一輪告訴你（無痕、SNS 觸發的不會，要自己查）。"
         ),

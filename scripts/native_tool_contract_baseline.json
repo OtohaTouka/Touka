@@ -1131,6 +1131,15 @@
         ],
         "dynamic": []
       },
+      "MemoryManager.scan_range_note": {
+        "parameters": [
+          "self",
+          "identity"
+        ],
+        "kwargs": null,
+        "reads": [],
+        "dynamic": []
+      },
       "MemoryManager.normalize_time_range": {
         "parameters": [
           "self",

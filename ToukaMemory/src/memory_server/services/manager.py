@@ -29,14 +29,17 @@ from memory_server.services.index_state import (
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.lifecycle import (
     DUPLICATE_CANDIDATES_PER_FACT,
+    MAX_DUPLICATE_SCAN_FACTS,
     SAFETY_FLAG_NOTE,
     SAVED_FLAGGED_NOTE,
+    SCAN_RANGE_NOTE,
     SEMANTIC_DOWN_NOTE,
     check_new_memory,
     describe_history,
     duplicate_similarity_threshold,
     flagged_last,
 )
+from memory_server.utils.content_guard import cut_note
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import format_taipei, taipei_day_start
 from memory_server.utils.memory_worker import run_memory_job
@@ -52,9 +55,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 重複記憶掃描：每次最多比對最近的這麼多筆事實（每筆一次向量查詢）。
-# 相似度門檻與候選數（DUPLICATE_*）和存記憶的查重共用，定義在 services/lifecycle.py。
-MAX_DUPLICATE_SCAN_FACTS = 200
 # 向量庫單例的建立與重置（換嵌入模型）互斥：不會建出兩個、也不會在重置後留下舊模型的那個
 _VECTOR_STORE_LOCK = threading.Lock()
 
@@ -210,6 +210,7 @@ class MemoryManager:
             fact_id = fact_res["id"]
             record_memory_event(identity, "memory_saved", fact_id)  # 事實已提交（可信活動事件）
             note = (SAVED_FLAGGED_NOTE if checked.safety_flags else "") + checked.dedup_note
+            note += cut_note(content)
             if index_new_fact(factual, checked.vector, identity, fact_res["record"]):
                 return f"Memory successfully saved (ID: {fact_id}).{note}"
 
@@ -404,6 +405,11 @@ class MemoryManager:
                     }
                 )
         return duplicates
+
+    def scan_range_note(self, identity: AgentIdentity) -> str:
+        """記憶太多、沒有全部找起時說一聲；全部都找過就是空字串."""
+        states = self.get_factual_store().count_embedding_states(identity)  # 只算還有效的
+        return SCAN_RANGE_NOTE if sum(states.values()) > MAX_DUPLICATE_SCAN_FACTS else ""
 
     def resolve_duplicate(self, identity: AgentIdentity, fact_id_to_archive: str) -> str:
         """解決重複記憶：封存其中一項（已被取代的舊版本會一併從歷史拿掉）.
