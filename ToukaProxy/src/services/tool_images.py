@@ -27,14 +27,14 @@ MAX_REQUEST_IMAGES = 20  # 連歷史帶的一起算：Anthropic 超過就變嚴�
 # 超過就一次降到這裡，不是多一張丟一張：每改一次前面的訊息，快取就失效一次
 KEEP_IMAGES = 8
 KEEP_BYTES = 6 * 1024 * 1024
-MAX_CALL_IMAGES = KEEP_IMAGES  # 一次工具呼叫：再多，較早的也會馬上被換掉
+MAX_CALL_IMAGES = KEEP_IMAGES  # 一次工具呼叫：留位置給同一步的其他工具
 # 廠商拒絕時，哪些錯誤可能是圖的問題（404：有的中繼站說「沒有看得到圖的模型」）
 _IMAGE_REFUSALS = frozenset({"invalid_request", "model_not_found"})
 _MAX_REFUSALS = 2  # 第一次可能只是那張圖壞掉；再被拒絕，這則回覆就不再給圖
 OLD_IMAGE_NOTE = (
-    "[This image was removed: the images in this reply were too many or too large together. Read "
-    "it again only if you still need it. Look at large images one at a time, and note what you see "
-    "before the next one.]"
+    "[This image was removed to make room: the images in this reply were too many or too large "
+    "together, or the reply became too long overall. Read it again only if you still need it. Look "
+    "at large images one at a time, and note what you see before the next one.]"
 )
 REFUSED_IMAGE_NOTE = (
     "[The image was removed: the model provider refused the request with images. "
@@ -159,7 +159,8 @@ class SentImages:
         self._sent += fresh
         if not self._over(self._most, MAX_SENT_BYTES):
             return
-        while len(self._sent) > len(fresh) and self._over(
+        # 這一步沒有圖也要留一張：歷史帶滿時，唯一的那張不能只看得到一次
+        while len(self._sent) > max(len(fresh), 1) and self._over(
             min(KEEP_IMAGES, self._most), KEEP_BYTES
         ):
             self._sent.pop(0).replace(OLD_IMAGE_NOTE)
