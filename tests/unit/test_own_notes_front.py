@@ -141,7 +141,7 @@ def _counted(view: InView) -> int:
     """整行＋標題＋詞＋件數."""
     lines = [
         line
-        for heading in ("稱呼與相處（他說的", "稱呼與相處（他沒有", "一直是這樣", "最近的")
+        for heading in ("稱呼與相處（他說的", "稱呼與相處（對不到", "一直是這樣", "最近的")
         for line in _under(view, heading)
         if line.startswith("- ")
     ]
@@ -286,7 +286,7 @@ def test_when_there_are_too_many_ways_to_talk_the_newest_ones_stay() -> None:
     assert said[-1].startswith("- 第0句")  # 互相矛盾照後面的：最新的一定要在，而且在最後
     numbers = [int(re.findall(r"第(\d+)句", line)[0]) for line in said]
     assert numbers == [*reversed(range(len(said)))]
-    assert not _under(view, "稱呼與相處（他沒有")  # 沒有親口說的排在後面，不擠掉他說的
+    assert not _under(view, "稱呼與相處（對不到")  # 對不到原話的排在後面，不擠掉他說的
     assert _counted(view) == 201
 
 
@@ -306,12 +306,24 @@ def test_more_sentences_do_not_hide_the_allergy(lasting: str | None) -> None:
     assert f"- 蝦子過敏：…；{said[2]}；{'話' * 95}\n" in _view(Note((*parts, more))).rest
 
 
+@pytest.mark.parametrize("title", ["蝦子會腫", None])
+def test_a_later_title_does_not_take_the_place_of_the_allergy(title: str | None) -> None:
+    """少掉過敏那句時要帶它的標題，後來那幾句的不能代替；以前記的沒有標題，從「過敏」附近取."""
+    allergy = part(_ago(9), SHRIMP * 2, title=title, lasting="always")
+    later = [part(_ago(8 - n), "話" * 46, title=f"換餐廳{n}") for n in range(3)]
+    shown = title or f"{SHRIMP}他…"
+    two = _view(Note((allergy, *later[:2]))).rest
+    assert f"- {shown}：…；{'話' * 46}；{'話' * 46}\n" in two
+    three = _view(Note((allergy, *later))).rest  # 少掉兩句就列兩個標題
+    assert f"- {shown}、換餐廳0：…；{'話' * 46}；{'話' * 46}\n" in three
+
+
 def test_every_part_of_a_small_note_is_there_or_it_says_it_is_cut() -> None:
     texts = ["他週三要去面試。", "改到下午。", "要帶作品集。"]
     parts = [part(_ago(5 - n), text, title=f"標題{n}") for n, text in enumerate(texts)]
     assert f"- {'；'.join(texts)}（1/19 記）\n" in _view(Note(tuple(parts))).rest
     more = part(_ago(1), "話" * 64, part_kind="added")
-    assert f"- 標題2：…；{'話' * 64}（1/21 記）\n" in _view(Note((*parts, more))).rest
+    assert f"- 標題0、標題1…：…；{'話' * 64}（1/21 記）\n" in _view(Note((*parts, more))).rest
 
 
 def test_without_a_title_the_allergy_itself_is_the_title() -> None:
@@ -496,7 +508,7 @@ def test_only_his_own_words_are_outside_the_boundary(words: str, origin: str | N
         assert words not in view.manner
         assert words in view.rest
         assert view.manner.endswith("（還沒有）\n")
-        assert len(_under(view, "稱呼與相處（他沒有")) == 1
+        assert len(_under(view, "稱呼與相處（對不到")) == 1
 
     his = _view(Note((him, part(_ago(8), "句子短一點。", lasting="manner", part_kind="added"))))
     assert his.manner.endswith("\n- 叫他阿哲。；句子短一點。\n")  # 標題是靈魂取的，不放出去

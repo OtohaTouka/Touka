@@ -59,7 +59,7 @@ _HEAD: Final = """# USER.md：關於這位主人
 _AWAY: Final = "另外收起來 {} 件，他沒問就別提。"
 _LEFT_OUT: Final = "另外有 {} 件沒列（像有指令，或讀不出來），要用先 query。"
 _NONE: Final = "（還沒有）\n"
-_SEEN_HEAD: Final = "## 稱呼與相處（他沒有親口說的）\n"
+_SEEN_HEAD: Final = "## 稱呼與相處（對不到他的原話，先當參考）\n"
 _ALWAYS_HEAD: Final = "## 一直是這樣\n"
 _OVER: Final = "（還有 {} 件放不下，列在最下面的標題裡）\n"
 _NOW_HEAD: Final = "\n# MEMORY.md：你的筆記\n## 最近的、還沒結束的\n"
@@ -108,15 +108,17 @@ class _One:
         self.score = self.weight * 0.5 ** (quiet / HALF_LIFE_DAYS)
 
         texts = [_flat(part["content"] or "") or "（空白）" for part in parts]
-        named = next(filter(None, (_label(part.get("title")) for part in reversed(parts))), "")
+        names = [_label(part.get("title")) for part in parts]
         # 沒有標題就用開頭，或「過敏」這類詞的附近：只看得到標題時也要看得出來
         at = max(0, surely.start() - BEFORE) if surely else 0
-        start = "…" * bool(at) + surely.string[at:] if surely else texts[0]
-        title = _cut(named or _label(start), TITLE)
+        names[0] = names[0] or _label("…" * bool(at) + surely.string[at:] if surely else texts[0])
+        names = [_cut(name, TITLE) for name in names]
+        title = next(filter(None, reversed(names)), "")
         self.kind = _cut(next(filter(None, map(_label, newest["tags"])), NO_KIND), KIND)
         small, when = self.rank == _SMALL, _short_day(self.at, now_ms)
-        ahead = "" if self.rank == _HIS else f"{title}："  # 標題是靈魂取的，不放到界線外面
-        text = _joined(texts, LINE if small else TOP_LINE, ahead)
+        if self.rank == _HIS:  # 標題是靈魂取的，不放到界線外面
+            names = []
+        text = _joined(texts, names, LINE if small else TOP_LINE)
 
         others = "、".join(ORIGIN_LABELS[one] for one in ORIGIN_LABELS if one in said - {"he_said"})
         changed = [part["created_at"] for part in parts if part.get("part_kind") == "changed"]
@@ -133,14 +135,22 @@ class _One:
         self.word = title[:WORD] + "？" * bool(others)
 
 
-def _joined(texts: list[str], most: int, title: str) -> str:
-    """每一段照先後接起來；太長就帶標題、少掉最舊的幾段並寫「…」：互相矛盾照後面的，最新那句要在."""
-    if len(whole := "；".join(texts)) <= most:
-        return whole
-    ahead = title + "…；" * (len(texts) > 1)
-    while len(texts) > 1 and len(ahead + "；".join(texts)) > most:
-        texts = texts[1:]
-    return _cut(ahead + "；".join(texts), most)
+def _joined(texts: list[str], names: list[str], most: int) -> str:
+    """每一段照先後接起來；太長就少掉最舊的幾段，只留它們的標題並寫「…」.
+
+    互相矛盾照後面的，所以最新那句要在；後來的標題看不出少掉了什麼，不能代替。
+    """
+    if len(tail := "；".join(texts)) <= most:
+        return tail
+    ahead = "".join(names[:1])
+    for gone in range(1, len(texts)):
+        ahead = "、".join(dict.fromkeys(filter(None, names[:gone])))
+        tail = "；".join(["…", *texts[gone:]])
+        if len(ahead) + len(tail) < most:
+            break
+    if len(texts) > 1:
+        ahead = _cut(ahead, max(WORD, most - len(tail) - 2))
+    return _cut(f"{ahead}：" * bool(ahead) + tail, most)
 
 
 def _flat(text: Any) -> str:

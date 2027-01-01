@@ -7,7 +7,7 @@
 ## 現況
 
 - **靈魂記下的事放在它眼前（2027-01-01，ADR-0402；開關預設關）**：做完，還沒更新 Docker。總覽與更新前的事見 [記憶交班](memory.md)，契約見 [PROXY_INTERFACE](../architecture/PROXY_INTERFACE.md)「眼前的筆記」。
-  - 新的地方要把前情給模型看：經 `inject_mainline` 傳 `notes_ctx`、`notes_owner` 才有筆記；外人看得到的地方先確定 `put_in_view` 分得出來（現在認 `mode="group"`、`sns_source`、沒有登入的人）。
+  - 新的地方要把前情給模型看：經 `inject_mainline` 傳 `notes_ctx`、`notes_owner` 才有筆記；外人看得到的地方先確定 `put_in_view` 分得出來（現在認 `mode="group"`、`sns_source`、社群頻道自己的那段對話、沒有登入的人）。
   - 會讓一件事不再給他看的新寫入（刪掉、收起來），做完要叫 `drop_copies`，不然讀不到記憶庫時會拿出舊的那一份。
   - 滑動視窗設定裡再加「沒選過照預設」的欄：加進 `sliding_window_config` 的 `_CHOICES` 與 `in_use`，設定頁、存檔、匯入就一起顧到。
 - **靈魂先知道限制（2026-12-31，第 371 項第一到第三批；隨這個 PR 進 `dev`）**：做完，還沒更新 Docker；不用搬資料。還沒有用真的模型看過它會不會照著先做需要人的事。這一輪的限制加在 `services/turn_limits.py`：名單從政策算、數字從常數帶，不要手寫；工具清單旁邊的說明在 `ToolLayer`，心跳的在 `continuity_service.py`。
