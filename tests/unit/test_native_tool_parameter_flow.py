@@ -54,6 +54,8 @@ CASES = [
         {
             "action": "save",
             "content": "specific remembered fact",
+            "title": "remembered",
+            "lasting": "always",
             "tags": ["tag"],
             "importance": "4",
             "emotions": ["期待"],
@@ -240,6 +242,8 @@ CASES = [
             "fact_id": "fact-selected",
             "kind": "added",
             "content": "one more thing about it",
+            "title": "one more",
+            "lasting": "open",
             "tags": ["tag"],
             "importance": "4",
             "emotions": ["期待"],
@@ -360,6 +364,8 @@ async def _memory_observation(
                 "action": "update",
                 "fact_id": got.arguments["fact_id"],
                 "kind": got.arguments["kind"],
+                "title": got.arguments["title"],
+                "lasting": got.arguments["lasting"],
                 **given,
             }
         assert got.arguments["kind"] == "changed"  # supersede 就是改了

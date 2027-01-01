@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
 
@@ -10,6 +11,13 @@ import pytest
 from memory_server import tools as memory_gateway
 from memory_server.services.manager import MemoryManager
 from memory_server.tools import diag
+from memory_server.tools.contracts import (
+    MEMORY_ACTION_CONTRACTS,
+    MemorySaveInput,
+    MemoryUpdateInput,
+    action_parameters,
+    public_parameters,
+)
 from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA
 from src.models.identity import AgentIdentity
 from src.tools.contracts import validate_native_arguments
@@ -23,6 +31,11 @@ UNTOLD: dict[str, dict[str, Any]] = {
 }
 PARAMETERS = MEMORY_TOOLS_SCHEMA["function"]["parameters"]
 TOLD_CHARS = 3_860  # 2027-01-01：以前是 4,500 多
+# 31f05f6dd 送給模型的那一份，逐字存下來的；「放在眼前」的開關關著時一個字都不能差
+TOLD_BEFORE = (
+    Path(__file__).resolve().parents[1] / "fixtures" / "memory_tools_told_notes_off.json"
+)
+IN_VIEW_ONLY = {"title", "lasting"}
 
 
 @pytest.mark.parametrize(
@@ -68,6 +81,88 @@ def test_a_field_query_no_longer_has_is_refused_not_ignored(gone: str) -> None:
 def test_what_the_soul_reads_every_round_does_not_grow() -> None:
     """每一輪都要送：要多寫一句，先拿掉一句."""
     assert len(json.dumps(MEMORY_TOOLS_SCHEMA, ensure_ascii=False)) <= TOLD_CHARS
+
+
+def test_with_the_switch_off_the_soul_is_told_word_for_word_what_it_was_before() -> None:
+    told = json.dumps(MEMORY_TOOLS_SCHEMA, ensure_ascii=False, indent=1)
+    assert told + "\n" == TOLD_BEFORE.read_text(encoding="utf-8")
+    everything = json.dumps(action_parameters(MEMORY_ACTION_CONTRACTS), ensure_ascii=False)
+    assert "lasting" not in everything and "tidy" not in everything
+
+
+def test_with_the_switch_on_only_three_fields_and_who_said_it_read_differently() -> None:
+    models = {name: MEMORY_ACTION_CONTRACTS[name] for name in TOLD}
+    off, on = (action_parameters(models, in_view=flag) for flag in (False, True))
+    assert on["properties"].keys() - off["properties"].keys() == IN_VIEW_ONLY
+    now, before = on["properties"]["kind"], off["properties"]["kind"]
+    assert now["enum"] == [*before["enum"], "tidy"]
+    assert now["description"].startswith(before["description"] + "；tidy ")
+    said, asked = (one["properties"]["origin"]["description"] for one in (off, on))
+    assert asked == said.replace("save/update: ", "save/update: 一定要寫：")
+    for name in off["properties"].keys() - {"kind", "origin"}:
+        assert on["properties"][name] == off["properties"][name], name
+    assert {key: value for key, value in on.items() if key != "properties"} == {
+        key: value for key, value in off.items() if key != "properties"
+    }
+
+
+def test_a_field_called_title_is_not_dropped_from_the_description() -> None:
+    """pydantic 自動加的標題是字串，要拿掉；名叫 title 的欄位是一整段說明，要留著."""
+    fields = public_parameters(MemorySaveInput)["properties"]
+    assert fields["title"]["type"] == "string" and "15 字內" in fields["title"]["description"]
+    assert "title" not in fields["title"] and "title" not in fields["content"]
+    assert fields["lasting"]["enum"] == ["manner", "always", "open", "passes"]
+
+
+NOTE_ID = {"action": "update", "fact_id": "fact_1"}
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"action": "save", "content": "芒果會腫", "title": "芒果會腫", "lasting": "always"},
+        {"action": "save", "content": "芒果會腫"},  # 沒寫標題也照存
+        {**NOTE_ID, "kind": "changed", "content": "是蝦子", "title": "蝦子", "lasting": "always"},
+        {**NOTE_ID, "kind": "added", "content": "有問過店家"},
+        {**NOTE_ID, "kind": "tidy", "title": "蝦子過敏"},
+        {**NOTE_ID, "kind": "tidy", "lasting": "passes"},
+        {**NOTE_ID, "kind": "tidy", "tags": []},
+        {**NOTE_ID, "kind": "tidy", "importance": "5"},
+        {**NOTE_ID, "kind": "bring_back"},
+    ],
+)
+def test_what_the_labels_take(sent: dict[str, Any]) -> None:
+    """收不收和開關無關：關著時只是不寫給靈魂看."""
+    assert validate_native_arguments("memory_tools", sent) == (sent, None)
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"action": "save", "content": "芒果會腫", "lasting": "forever"},
+        {"action": "save", "title": "芒果會腫"},
+        {**NOTE_ID, "kind": "changed", "title": "蝦子過敏"},  # 沒有新的字
+        {**NOTE_ID, "kind": "tidy"},  # 什麼都沒帶
+        {**NOTE_ID, "kind": "tidy", "title": "蝦子", "content": "他對蝦子過敏"},
+        {**NOTE_ID, "kind": "tidy", "title": "蝦子", "emotions": ["怕"]},
+        {**NOTE_ID, "kind": "tidy", "title": "蝦子", "origin": "he_said"},
+        {**NOTE_ID, "kind": "bring_back", "title": "蝦子過敏"},
+        {**NOTE_ID, "kind": "bring_back", "lasting": "always"},
+        {"action": "query", "title": "蝦子過敏"},
+    ],
+)
+def test_what_the_labels_refuse(sent: dict[str, Any]) -> None:
+    accepted, refused = validate_native_arguments("memory_tools", sent)
+    assert accepted == {}
+    assert json.loads(refused or "{}")["error_class"] == "validation_error"
+
+
+def test_every_field_of_an_update_has_a_rule_for_each_kind() -> None:
+    """多一欄卻沒有想到 tidy、bring_back 收不收，這裡會紅."""
+    assert MemoryUpdateInput.model_fields.keys() == {
+        "action", "fact_id", "kind", "content", "title", "lasting", "tags", "importance",
+        "emotions", "origin",
+    }  # fmt: skip
 
 
 def test_shared_memory_field_descriptions_retain_action_specific_meanings() -> None:

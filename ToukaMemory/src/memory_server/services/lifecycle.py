@@ -220,13 +220,16 @@ def update_note(
     importance: str | None = None,
     emotions: list[str] | None = None,
     origin: str | None = None,
+    title: str | None = None,
+    lasting: str | None = None,
     source_context: SourceRef | None = None,
     teller: Teller | None = None,
 ) -> str:
     """同一件事再接一段（``changed``：``fact_id`` 那段不算了；``added``：還算），或整條放回.
 
-    沒給 tags／importance／emotions 就沿用那段（``tags=[]`` 才清空）；``origin`` 沒給就是沒記。這句
-    已經另外存了一筆時，那一筆也接進來。改過的、收起來的不猜要接哪裡，丟 ``SupersedeTargetError``。
+    沒給 tags／importance／emotions 就沿用那段（``tags=[]`` 才清空）；``origin``、``title``、
+    ``lasting`` 沒給就是沒記。這句已經另外存了一筆時，那一筆也接進來。改過的、收起來的不猜要接
+    哪裡，丟 ``SupersedeTargetError``。
     """
     who = teller or Teller()
     factual = manager.get_factual_store()
@@ -266,6 +269,8 @@ def update_note(
         safety_flags=checked.safety_flags,
         origin=origin,
         told_by=who.person,
+        title=title,
+        lasting=lasting,
         twin=twin,
     )
     if result["status"] == "error":

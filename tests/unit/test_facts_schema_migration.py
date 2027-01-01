@@ -1373,6 +1373,8 @@ def test_t40_writes_to_new_columns_go_through_the_write_gate() -> None:
         "part_kind",
         "told_by",
         "origin",
+        "title",
+        "lasting",
     }
 
     def writes_new(texts: list[str]) -> bool:
@@ -1479,9 +1481,9 @@ def test_t41_v1_store_is_backed_up_then_upgraded(
 
     assert store.current_schema_status() is _status("CURRENT")
     (backup,) = _backups(vault)
-    assert re.fullmatch(r"core_memory\.v1-to-v3\.\d+\.db", backup)
+    assert re.fullmatch(r"core_memory\.v1-to-v4\.\d+\.db", backup)
     assert _version(_backup_dir(vault) / backup) == 1
-    assert _version(db) == 3
+    assert _version(db) == 4
     assert set(V2_COLUMNS) <= _columns(db)
     assert _query(db, "SELECT id, content, sources, embedding_state FROM facts ORDER BY id") == (
         before
@@ -1514,7 +1516,7 @@ def test_t42_failed_v2_upgrade_leaves_the_v1_store_readable(
 def test_t43_v1_program_sql_still_works_on_a_newer_store(vault: Path) -> None:
     db = _make_v0_db(vault / "core_memory.db")
     store = fm.FactualStore(base_dir=vault)
-    assert _version(db) == 3
+    assert _version(db) == 4
     replaced = store.save_fact(IDENTITY, "an old version")["id"]
     _write(
         db,
@@ -1551,7 +1553,7 @@ def test_t44_v1_program_treats_the_store_as_newer(
     assert _digest(db) == digest
     assert {fact["id"] for fact in v1_view.query_facts(IDENTITY)} == {"fact_a", "fact_b"}
     assert v1_view.save_fact(IDENTITY, "saved while downgraded")["status"] == "success"
-    assert _version(db) == 3
+    assert _version(db) == 4
 
 
 @pytest.mark.parametrize("state", ["NO_SPACE", "LOCKED", "FAILED_OTHER"])
@@ -1629,13 +1631,13 @@ def test_t46_v2_store_is_backed_up_then_upgraded_once(
 
     assert store.current_schema_status() is _status("CURRENT")
     (backup,) = _backups(vault)
-    assert re.fullmatch(r"core_memory\.v2-to-v3\.\d+\.db", backup)
+    assert re.fullmatch(r"core_memory\.v2-to-v4\.\d+\.db", backup)
     kept = _backup_dir(vault) / backup
-    assert (_version(kept), _version(db)) == (2, 3)
+    assert (_version(kept), _version(db)) == (2, 4)
     assert _query(kept, "SELECT * FROM facts ORDER BY rowid") == before
-    # Every old value is still there, in order; only four empty columns were added.
+    # Every old value is still there, in order; only six empty columns were added.
     assert _query(db, "SELECT * FROM facts ORDER BY rowid") == [
-        (*row, None, None, None, None) for row in before
+        (*row, *[None] * 6) for row in before
     ]
     assert "idx_thread_id" in {row[1] for row in _query(db, "PRAGMA index_list(facts)")}
     assert [fact["id"] for fact in store.superseded_history(IDENTITY, "fact_b", 3)] == ["fact_a"]
@@ -1670,7 +1672,7 @@ def test_t47_v3_upgrade_that_breaks_halfway_leaves_the_v2_store_as_it_was(
     assert fm.FactualStore(base_dir=vault).current_schema_status() is _status("CURRENT")
 
 
-def test_t48_the_018_program_sql_still_works_on_a_v3_store(vault: Path) -> None:
+def test_t48_the_018_program_sql_still_works_on_a_newer_store(vault: Path) -> None:
     db = _make_v0_db(vault / "core_memory.db")
     store = fm.FactualStore(base_dir=vault)
     changed = change_note(store, IDENTITY, "fact_a", "changed", origin="he_said")
@@ -1683,4 +1685,113 @@ def test_t48_the_018_program_sql_still_works_on_a_v3_store(vault: Path) -> None:
     assert {row[0] for row in listed} == {changed, "fact_b"}  # the first version stays hidden
     facts = {fact["id"]: fact for fact in store.query_facts(IDENTITY)}
     assert set(facts) == {"fact_018", "fact_b"}  # forgetting the newest hides the whole thread
-    assert [facts["fact_018"][name] for name in V3_COLUMNS] == [None] * 4
+    assert [facts["fact_018"][name] for name in (*V3_COLUMNS, *V4_COLUMNS)] == [None] * 6
+
+
+# --- T17d, T49-T51: v4 (the short title in front of the soul, and whether it will pass) ---
+
+V4_COLUMNS = ("title", "lasting")
+
+
+def test_t17d_v4_is_frozen() -> None:
+    step = fm.FACTS_SCHEMA_STEPS[3]
+
+    assert step.version == 4
+    assert step.set_version_sql == "PRAGMA user_version = 4"
+    assert step.add_columns == tuple(
+        (name, f"ALTER TABLE facts ADD COLUMN {name} TEXT DEFAULT NULL") for name in V4_COLUMNS
+    )
+    assert step.statements == ()
+
+
+def _make_v3_store(vault: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A v3 store: one note changed once, with who said it, and one put away."""
+    db = _make_older_store(vault, monkeypatch, 3)
+    _write(
+        db,
+        "UPDATE facts SET archived = 1, status = 'superseded', superseded_by = 'fact_b',"
+        " origin = 'he_said', told_by = 'him' WHERE id = 'fact_a'",
+    )
+    _write(
+        db,
+        "UPDATE facts SET part_kind = 'changed', thread_id = 'fact_a', origin = 'my_thought',"
+        " told_by = 'him' WHERE id = 'fact_b'",
+    )
+    _write(
+        db,
+        "INSERT INTO facts (id, agent_id, content, tags, created_at, updated_at, archived, status)"
+        " VALUES ('fact_away', ?, 'put away', '[]', ?, ?, 1, 'hidden_by_him')",
+        (AGENT, OLD_EPOCH, OLD_EPOCH),
+    )
+    return db
+
+
+def test_t49_v3_store_is_backed_up_then_gets_two_empty_columns(
+    vault: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _make_v3_store(vault, monkeypatch)
+    columns, before = _columns(db), _query(db, "SELECT * FROM facts ORDER BY rowid")
+    indexes = _query(db, "SELECT name, sql FROM sqlite_master ORDER BY name")
+
+    store = fm.FactualStore(base_dir=vault)
+
+    assert store.current_schema_status() is _status("CURRENT")
+    (backup,) = _backups(vault)
+    assert re.fullmatch(r"core_memory\.v3-to-v4\.\d+\.db", backup)
+    kept = _backup_dir(vault) / backup
+    assert (_version(kept), _version(db)) == (3, 4)
+    assert _query(kept, "SELECT * FROM facts ORDER BY rowid") == before
+    assert _columns(db) - columns == set(V4_COLUMNS)
+    assert _query(db, "SELECT * FROM facts ORDER BY rowid") == [
+        (*row, None, None) for row in before
+    ]
+    now = _query(db, "SELECT name, sql FROM sqlite_master ORDER BY name")
+    assert [name for name, _ in now] == [name for name, _ in indexes]
+    facts = {fact["id"]: fact for fact in store.query_facts(IDENTITY, include_archived=True)}
+    assert set(facts) == {"fact_a", "fact_b", "fact_away"}
+    assert {(fact["title"], fact["lasting"]) for fact in facts.values()} == {(None, None)}
+    upgraded = _digest(db)
+    fm.FactualStore(base_dir=vault)
+    assert (_digest(db), _backups(vault)) == (upgraded, [backup])  # not upgraded again
+
+
+@pytest.mark.parametrize(
+    "broken", ["ALTER TABLE facts ADD COLUMN lasting", "PRAGMA user_version ="]
+)
+def test_t50_v4_upgrade_that_breaks_halfway_leaves_the_v3_store_as_it_was(
+    vault: Path, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    db = _make_v3_store(vault, monkeypatch)
+    digest = _digest(db)
+
+    class Breaks(sqlite.Connection):
+        def execute(self, sql: str, *args: Any) -> Any:
+            if sql.startswith(broken):
+                raise sqlite.OperationalError(DISK_FULL)
+            return super().execute(sql, *args)
+
+    with monkeypatch.context() as patched:
+        _patch_connect(patched, writer_factory=Breaks)
+        store = fm.FactualStore(base_dir=vault)
+        assert store.current_schema_status() is _status("NO_SPACE")
+
+    assert (_digest(db), _version(db)) == (digest, 3)
+    assert [fact["id"] for fact in store.query_facts(IDENTITY)] == ["fact_b"]
+    with pytest.raises(fm.FactsSchemaNotReadyError):
+        store.save_fact(IDENTITY, "cannot be written yet", title="t", lasting="always")
+    assert _digest(db) == digest
+    assert fm.FactualStore(base_dir=vault).current_schema_status() is _status("CURRENT")
+
+
+def test_t51_the_replaced_versions_read_the_same_columns_as_the_rest(vault: Path) -> None:
+    _make_v0_db(vault / "core_memory.db")
+    store = fm.FactualStore(base_dir=vault)
+    old = store.save_fact(IDENTITY, "said before", title="before", lasting="open")["id"]
+    new = change_note(store, IDENTITY, old, "said now", title="now", lasting="always")
+
+    [version] = store.superseded_history(IDENTITY, new, 3)
+    facts = {fact["id"]: fact for fact in store.query_facts(IDENTITY, include_archived=True)}
+
+    assert version == facts[old]
+    assert (version["title"], version["lasting"]) == ("before", "open")
+    assert (facts[new]["title"], facts[new]["lasting"]) == ("now", "always")

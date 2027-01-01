@@ -1,0 +1,224 @@
+{
+ "type": "function",
+ "function": {
+  "name": "memory_tools",
+  "description": "你的筆記。順口提到、以後用得上的也用 save 記；要改或補充用 update，原來的字都留著；query 找，改過的整條一起回來。以前對話的原文、附件，和你用過的工具與結果，用 conversations 查和讀（有些對話不在裡面，找不到不代表沒說過）。",
+  "parameters": {
+   "type": "object",
+   "properties": {
+    "action": {
+     "type": "string",
+     "enum": [
+      "save",
+      "query",
+      "update",
+      "forget",
+      "random",
+      "conversations"
+     ],
+     "description": "動作與必要參數：save: required content; query: required none; update: required fact_id, kind; forget: required fact_id_to_archive; random: required none; conversations: required none"
+    },
+    "content": {
+     "description": "save: 一件事，寫清楚是誰的事；留著他的說法（「可能要延期」不要寫成「會延期」）。最多 8,000 字，超過的會切掉; update: changed 寫現在的樣子，是說錯了還是後來變了要寫清楚；added 只寫新的",
+     "type": "string"
+    },
+    "tags": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array",
+     "description": "save: 分類，加上這件事的其他說法和別名：找的時候照字比對，沒寫到就對不到; update: 沒給就沿用原來的"
+    },
+    "importance": {
+     "enum": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+     ],
+     "type": "string",
+     "description": "save: 5 最重要; query: 最低重要度; update: 沒給就沿用原來的"
+    },
+    "emotions": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array",
+     "description": "save: 感情標籤; update: 沒給就沿用原來的"
+    },
+    "origin": {
+     "enum": [
+      "he_said",
+      "my_thought",
+      "looked_up"
+     ],
+     "type": "string",
+     "description": "save/update: 怎麼知道的：he_said 他自己說的（留著他的說法，系統會核對）；my_thought 你想的；looked_up 網頁或檔案看到的"
+    },
+    "query": {
+     "default": "",
+     "description": "query: 先想那件事會怎麼寫，用空白隔開幾個詞：人名、東西、別的說法；也可以填 ID。空的＝最近記的; conversations: 找以前對話裡的字，整句比對；附件、插話與工具結果也會找，另外列出。給一個少見的詞最準；空字串＝不篩",
+     "type": "string"
+    },
+    "limit": {
+     "default": 5,
+     "description": "query: 最多給幾件",
+     "minimum": 1,
+     "type": "integer"
+    },
+    "date_start": {
+     "type": "string",
+     "description": "query/conversations: YYYY-MM-DD 起日（台北整天，含當日）"
+    },
+    "date_end": {
+     "type": "string",
+     "description": "query/conversations: YYYY-MM-DD 迄日（台北整天，含當日）"
+    },
+    "include_sources": {
+     "default": false,
+     "description": "query: 每段附來源：哪段對話、原文還在不在",
+     "type": "boolean"
+    },
+    "fact_id": {
+     "description": "update: 哪一段：query 或 save 給的 ID",
+     "minLength": 1,
+     "type": "string"
+    },
+    "kind": {
+     "description": "update: changed 改了，那一段不算了；added 多了新消息，那一段還算；bring_back 放回收起來的，只要 fact_id",
+     "enum": [
+      "changed",
+      "added",
+      "bring_back"
+     ],
+     "type": "string"
+    },
+    "fact_id_to_archive": {
+     "description": "forget: 收起來不再提，放得回來。現在那一段的 ID 收整條，改掉的舊段只收那一段",
+     "minLength": 1,
+     "type": "string"
+    },
+    "he_asked": {
+     "default": false,
+     "description": "forget: 是他叫你忘的",
+     "type": "boolean"
+    },
+    "role": {
+     "enum": [
+      "user",
+      "assistant"
+     ],
+     "type": "string",
+     "description": "conversations: 只看使用者（user）或助理（assistant）說的"
+    },
+    "page_size": {
+     "default": 10,
+     "description": "conversations: 每頁則數（1–20，預設 10）",
+     "maximum": 20,
+     "minimum": 1,
+     "type": "integer"
+    },
+    "offset": {
+     "default": 0,
+     "description": "conversations: 略過前幾則，用來翻頁",
+     "minimum": 0,
+     "type": "integer"
+    },
+    "source": {
+     "enum": [
+      "legacy",
+      "ui",
+      "all"
+     ],
+     "type": "string",
+     "description": "conversations: 資料來源：legacy＝舊對話庫；ui＝聊天介面的對話；all＝兩者。省略＝目前查得到的全部來源（結果開頭會寫實際查了哪些）"
+    },
+    "message_ref": {
+     "minLength": 1,
+     "type": "string",
+     "description": "conversations: 讀一則的全文，連同附件、插話和那一則用過的工具與結果：照抄查到的 message_ref；只能再給 part、around、photo 與 source，不能加其他篩選"
+    },
+    "part": {
+     "default": 1,
+     "description": "conversations: 配 message_ref：太長的分段讀，這是第幾段",
+     "minimum": 1,
+     "type": "integer"
+    },
+    "around": {
+     "default": 0,
+     "description": "conversations: 配 message_ref：改列那一則和前後各幾則的開頭，看前後文用",
+     "maximum": 10,
+     "minimum": 0,
+     "type": "integer"
+    },
+    "photo": {
+     "default": false,
+     "description": "conversations: 配 message_ref：把那一則的照片拿出來給您看，這次回覆裡看得到；使用者在場才行",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "action"
+   ],
+   "oneOf": [
+    {
+     "properties": {
+      "action": {
+       "const": "save"
+      }
+     },
+     "required": [
+      "content"
+     ]
+    },
+    {
+     "properties": {
+      "action": {
+       "const": "query"
+      }
+     },
+     "required": []
+    },
+    {
+     "properties": {
+      "action": {
+       "const": "update"
+      }
+     },
+     "required": [
+      "fact_id",
+      "kind"
+     ]
+    },
+    {
+     "properties": {
+      "action": {
+       "const": "forget"
+      }
+     },
+     "required": [
+      "fact_id_to_archive"
+     ]
+    },
+    {
+     "properties": {
+      "action": {
+       "const": "random"
+      }
+     },
+     "required": []
+    },
+    {
+     "properties": {
+      "action": {
+       "const": "conversations"
+      }
+     },
+     "required": []
+    }
+   ],
+   "additionalProperties": false
+  }
+ }
+}

@@ -126,6 +126,15 @@ FACTS_SCHEMA_STEPS: tuple[_SchemaStep, ...] = (
         ),
         statements=("CREATE INDEX IF NOT EXISTS idx_thread_id ON facts(thread_id)",),
     ),
+    # v4：放在靈魂眼前要的——短標題、會不會過去（``contracts.LASTING``）；舊資料兩欄都是 NULL
+    _SchemaStep(
+        version=4,
+        set_version_sql="PRAGMA user_version = 4",
+        add_columns=(
+            ("title", "ALTER TABLE facts ADD COLUMN title TEXT DEFAULT NULL"),
+            ("lasting", "ALTER TABLE facts ADD COLUMN lasting TEXT DEFAULT NULL"),
+        ),
+    ),
 )
 
 # v0 建表與索引：逐句 execute。不用另一種一次跑多句的 API：它會先提交進行中的交易、放掉鎖。
@@ -137,11 +146,12 @@ _BASELINE_SQL: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_created ON facts(created_at)",
 )
 
-# 讀事實的欄位：v1 多一欄 sources、v2 再多三欄、v3 四欄；目前版讀全部，其他狀態只讀 v0 欄
+# 讀事實的欄位：v1 多一欄 sources、v2 再多三欄、v3 四欄、v4 兩欄；目前版讀全部，其他狀態只讀 v0 欄
 _FACT_SELECT_V0 = "SELECT id, content, tags, importance, emotions, created_at, updated_at, archived"
 _FACT_SELECT_V1 = _FACT_SELECT_V0 + ", sources"
 _FACT_SELECT_V2 = _FACT_SELECT_V1 + ", status, superseded_by, safety_flags"
 _FACT_SELECT_V3 = _FACT_SELECT_V2 + ", thread_id, part_kind, told_by, origin"
+_FACT_SELECT_V4 = _FACT_SELECT_V3 + ", title, lasting"
 _ALL_FACTS_SELECT_V0 = (
     "SELECT id, agent_id, content, tags, importance, created_at, updated_at, archived"
 )
@@ -585,7 +595,7 @@ class FactualStore:
     def _read_select(self, v0_sql: str, current_sql: str) -> str:
         """讀取的欄位前綴：只看結構版本選（讀不到旗標交給讀取本身）；檔頭讀不到時擋，同查詢閘.
 
-        只有目前版保證有 v1～v3 欄；較新版（降版執行）與失敗狀態都用 v0 欄位。
+        只有目前版保證有 v1～v4 欄；較新版（降版執行）與失敗狀態都用 v0 欄位。
         """
         status = self._rechecked_status()
         if status is FactsSchemaStatus.UNREADABLE:
@@ -593,7 +603,7 @@ class FactualStore:
         return current_sql if status is FactsSchemaStatus.CURRENT else v0_sql
 
     def _require_current(self) -> None:
-        """只在目前版做的讀寫（v2、v3 欄位）：較新版與失敗狀態都擋，不做欄位假設."""
+        """只在目前版做的讀寫（v2～v4 欄位）：較新版與失敗狀態都擋，不做欄位假設."""
         status = self._rechecked_status()
         if status is not FactsSchemaStatus.CURRENT:
             raise FactsSchemaNotReadyError(status)
@@ -763,7 +773,7 @@ class FactualStore:
     def _insert_row(
         self, conn: sqlite3.Connection, identity: AgentIdentity, record: dict[str, Any]
     ) -> None:
-        """在呼叫端的交易裡 INSERT 一列、不提交（寫 v1～v3 欄位，先過寫入閘）."""
+        """在呼叫端的交易裡 INSERT 一列、不提交（寫 v1～v4 欄位，先過寫入閘）."""
         self._require_schema(write=True)
         values = (
             record.get("id"),
@@ -783,8 +793,8 @@ class FactualStore:
                 conn.execute(
                     "INSERT INTO facts (id, agent_id, content, tags, importance, emotions,"
                     " created_at, updated_at, archived, sources, safety_flags,"
-                    " thread_id, part_kind, told_by, origin)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " thread_id, part_kind, told_by, origin, title, lasting)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         *values,
                         json.dumps(sources, ensure_ascii=False) if sources is not None else None,
@@ -793,13 +803,17 @@ class FactualStore:
                         record.get("part_kind"),
                         record.get("told_by"),
                         record.get("origin"),
+                        record.get("title"),
+                        record.get("lasting"),
                     ),
                 )
                 return
-            if sources is not None or flags or record.get("told_by") or record.get("origin"):
-                # 比程式新的結構：不做欄位假設，來源、安全標記、誰說的都不記（同降版期間）
+            said = map(record.get, ("told_by", "origin", "title", "lasting"))
+            if sources is not None or flags or any(said):
+                # 比程式新的結構：不做欄位假設，來源、安全標記、誰說的、標題都不記（同降版期間）
                 logger.warning(
-                    "[Factual] store is newer; source, safety flags and who said %s not kept",
+                    "[Factual] store is newer; source, safety flags, who said and title of %s"
+                    " not kept",
                     record.get("id"),
                 )
             conn.execute(
@@ -820,6 +834,8 @@ class FactualStore:
         safety_flags: list[str] | None,
         origin: str | None = None,
         told_by: str | None = None,
+        title: str | None = None,
+        lasting: str | None = None,
     ) -> dict[str, Any]:
         """新事實的一列（存、改、補充共用）；沒有來源、沒有標記都存 NULL."""
         timestamp = int(get_current_epoch())
@@ -836,6 +852,8 @@ class FactualStore:
             "safety_flags": list(safety_flags) if safety_flags else None,
             "origin": origin,
             "told_by": told_by,
+            "title": title,
+            "lasting": lasting,
         }
 
     def save_fact(
@@ -849,6 +867,8 @@ class FactualStore:
         safety_flags: list[str] | None = None,
         origin: str | None = None,
         told_by: str | None = None,
+        title: str | None = None,
+        lasting: str | None = None,
     ) -> dict[str, Any]:
         """存儲一條事實記憶，具備基礎校驗邏輯.
 
@@ -862,6 +882,8 @@ class FactualStore:
             safety_flags (list[str] | None): 系統算的安全標記；沒有就存 NULL。
             origin (str | None): 怎麼知道的（``ORIGIN_LABELS``）；沒說就存 NULL。
             told_by (str | None): 哪一位主人說的（帳號編號）；只由系統帶入。
+            title (str | None): 眼前用的短標題；沒給就存 NULL。
+            lasting (str | None): 會不會過去（``contracts.LASTING``）；沒給就存 NULL。
 
         Returns:
             dict[str, Any]: 包含狀態與新生成紀錄的結果。
@@ -871,8 +893,9 @@ class FactualStore:
         self._require_schema(write=True)
 
         record = self._new_record(
-            content, tags, importance, emotions, source, safety_flags, origin, told_by
-        )
+            content, tags, importance, emotions, source, safety_flags, origin, told_by,
+            title, lasting,
+        )  # fmt: skip
         try:
             self._insert_record(identity, record)
         except (FactIdConflictError, FactsSchemaNotReadyError):
@@ -898,6 +921,8 @@ class FactualStore:
         safety_flags: list[str] | None = None,
         origin: str | None = None,
         told_by: str | None = None,
+        title: str | None = None,
+        lasting: str | None = None,
         twin: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """同一件事（``thread``）再存一段；``changed`` 時把舊的標成被取代，它的字一個都不動.
@@ -910,8 +935,9 @@ class FactualStore:
         self._require_schema(write=True)
         self._require_current()
         record = self._new_record(
-            content, tags, importance, emotions, source, safety_flags, origin, told_by
-        ) | {"part_kind": kind.value, "thread_id": thread}
+            content, tags, importance, emotions, source, safety_flags, origin, told_by,
+            title, lasting,
+        ) | {"part_kind": kind.value, "thread_id": thread}  # fmt: skip
         replaced = [old_fact_id] if kind is PartKind.CHANGED else []
         if twin is not None:
             record["sources"] = twin["sources"] or record["sources"]
@@ -1042,7 +1068,7 @@ class FactualStore:
 
         ``exclude_flagged``：不要有安全標記的（自動想起、隨機回想用；只有目前版有這一欄）。
         """
-        sql = self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V3) + " FROM facts WHERE agent_id = ?"
+        sql = self._read_select(_FACT_SELECT_V0, _FACT_SELECT_V4) + " FROM facts WHERE agent_id = ?"
         if not include_archived:
             sql += " AND archived = 0"
         if exclude_flagged and self._rechecked_status() is FactsSchemaStatus.CURRENT:
@@ -1095,7 +1121,7 @@ class FactualStore:
         單純 forget 的列沒有 superseded_by，永遠走不到；深度由 ``max_versions`` 限制。
         """
         self._require_current()
-        return self._fetch_facts(  # 整句固定字面量；讀的欄位同 _FACT_SELECT_V3（測試核對）
+        return self._fetch_facts(  # 整句固定字面量；讀的欄位同 _FACT_SELECT_V4（測試核對）
             "WITH RECURSIVE chain(id, depth) AS ("
             "SELECT id, 1 FROM facts"
             " WHERE agent_id = ? AND superseded_by = ? AND archived = 1 AND status = ?"
@@ -1103,7 +1129,8 @@ class FactualStore:
             " JOIN chain ON f.superseded_by = chain.id"
             " WHERE f.agent_id = ? AND f.archived = 1 AND f.status = ? AND chain.depth < ?)"
             " SELECT id, content, tags, importance, emotions, created_at, updated_at, archived,"
-            " sources, status, superseded_by, safety_flags, thread_id, part_kind, told_by, origin"
+            " sources, status, superseded_by, safety_flags, thread_id, part_kind, told_by, origin,"
+            " title, lasting"
             " FROM facts WHERE agent_id = ? AND id IN (SELECT id FROM chain)"
             " ORDER BY (SELECT MIN(depth) FROM chain WHERE chain.id = facts.id), rowid DESC"
             " LIMIT ?",

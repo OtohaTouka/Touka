@@ -173,6 +173,8 @@ class MemoryManager:
         importance: str | None = None,
         emotions: list[str] | None = None,
         origin: str | None = None,
+        title: str | None = None,
+        lasting: str | None = None,
         source_context: SourceRef | None = None,
         teller: Teller | None = None,
     ) -> str:
@@ -204,6 +206,8 @@ class MemoryManager:
                 safety_flags=checked.safety_flags,
                 origin=origin,
                 told_by=who.person,
+                title=title,
+                lasting=lasting,
             )
             if fact_res.get("status") == "error":
                 return f"❌ 存儲失敗：{fact_res.get('message')}"
