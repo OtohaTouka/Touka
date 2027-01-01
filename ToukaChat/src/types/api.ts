@@ -16275,6 +16275,16 @@ export interface components {
              * @description 自動想起以前的對話；沒選過是 null，照這一版的預設
              */
             recall_enabled?: boolean | null;
+            /**
+             * Notes In View Enabled
+             * @description 把靈魂記下的事放在它眼前；沒選過是 null，照這一版的預設
+             */
+            notes_in_view_enabled?: boolean | null;
+            /**
+             * Notes In View Chars
+             * @description 兩份合計最多幾個字；沒選過照這一版的預設
+             */
+            notes_in_view_chars?: number | null;
         };
         /**
          * SoulConfig

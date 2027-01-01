@@ -203,9 +203,12 @@ def test_an_export_from_before_does_not_bring_unused_defaults(config, client, mo
 
 
 @pytest.mark.parametrize(
-    "now", ['{"recall_enabled": false}', "not json", "[]", '{"recall_enabled": "maybe"}']
+    ("now", "both"), [('{"recall_enabled": false}', {}), *(
+        (one, {"notes_in_view_enabled": False})  # 讀不懂時，眼前的筆記也當成關（ADR-0402）
+        for one in ("not json", "[]", '{"recall_enabled": "maybe"}')
+    )]
 )
-def test_an_old_export_keeps_his_choice(config, now):
+def test_an_old_export_keeps_his_choice(config, now, both):
     """檔裡沒有這一欄時留著他選的；現在的檔讀不懂時當成關，不把他關掉的又打開."""
     snapshot = settings_snapshot_service.build_snapshot()
 
@@ -217,9 +220,9 @@ def test_an_old_export_keeps_his_choice(config, now):
         assert result["applied"] == ["sliding_window"]
         return json.loads(config.read_text(encoding="utf-8"))
 
-    assert replaced_with({"enabled": True}) == {"enabled": True, "recall_enabled": False}
-    assert replaced_with({"recall_enabled": None}) == {"recall_enabled": False}
-    assert replaced_with({"recall_enabled": True}) == {"recall_enabled": True}
+    assert replaced_with({"enabled": True}) == {"enabled": True, "recall_enabled": False} | both
+    assert replaced_with({"recall_enabled": None}) == {"recall_enabled": False} | both
+    assert replaced_with({"recall_enabled": True}) == {"recall_enabled": True} | both
 
 
 def test_an_old_export_does_not_choose_for_him(config):

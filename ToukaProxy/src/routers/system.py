@@ -54,7 +54,7 @@ from src.services.settings_snapshot_service import (
     build_snapshot,
     package_encrypted_snapshot,
 )
-from src.services.sliding_window_config import config_path, recall_choice, recall_enabled
+from src.services.sliding_window_config import choices, config_path, in_use
 from src.services.sliding_window_service import sliding_window_service
 from src.services.step_up_service import (
     check_global_change,
@@ -557,8 +557,8 @@ async def import_settings(
 
 
 async def _sliding_window_view(config: SlidingWindowConfig) -> dict[str, Any]:
-    """給設定頁的：設定，加上自動想起現在真正的狀態（沒選過照預設）與這台能不能用（ADR-0385）."""
-    now = {"recall_enabled": recall_enabled(), "recall_unavailable": not await usable()}
+    """給設定頁的：設定，加上沒選過的那幾欄現在真正的樣子，與這台能不能自動想起（ADR-0385）."""
+    now = in_use() | {"recall_unavailable": not await usable()}
     return config.model_dump(exclude_none=True) | now
 
 
@@ -577,8 +577,8 @@ async def update_sliding_window_config(
 ) -> dict[str, Any]:
     """更新滑動視窗設定（僅限 admin）。"""
     try:
-        if payload.recall_enabled is None:  # 舊分頁不認得這一欄：留著他選過的（ADR-0385）
-            payload = payload.model_copy(update={"recall_enabled": recall_choice()})
+        kept = {k: v for k, v in choices().items() if getattr(payload, k) is None}
+        payload = payload.model_copy(update=kept)  # 舊分頁不認得的欄：留著他選過的（ADR-0385）
         stored = payload.model_dump(exclude_none=True)
         resource_manager.write_json(config_path(), stored, indent=2)
         logger.info("SlidingWindow config updated by admin.")

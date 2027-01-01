@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any, Final
 
 from src.models.sliding_window import SlidingWindowConfig
 from src.services.resource_manager import resource_manager
@@ -17,6 +18,9 @@ logger = logging.getLogger(__name__)
 _CONFIG_FILE_NAME = "sliding_window.json"
 _DEFAULT_CONFIG = SlidingWindowConfig()
 RECALL_BY_DEFAULT = True  # 沒選過時自動想起開不開（ADR-0385）
+NOTES_IN_VIEW_BY_DEFAULT = False  # 沒選過時把記下的事放在眼前嗎（ADR-0402）
+NOTES_IN_VIEW_CHARS: Final = 4_500
+_CHOICES: Final = ("recall_enabled", "notes_in_view_enabled", "notes_in_view_chars")
 
 
 def config_path() -> Path:
@@ -32,16 +36,32 @@ def load_sliding_window_config() -> SlidingWindowConfig:
     return _read() or _DEFAULT_CONFIG
 
 
-def recall_choice() -> bool | None:
-    """自動想起他選了開還是關；沒選過回 None，檔在但讀不懂當成關（不把他關掉的又打開）."""
+def choices() -> dict[str, Any]:
+    """沒選過就照預設的那幾欄裡，他選過的；檔在但讀不懂時都當成關（不把他關掉的又打開）."""
     config = _read()
-    return config.recall_enabled if config else False
+    if config is None:
+        return {"recall_enabled": False, "notes_in_view_enabled": False}
+    return config.model_dump(include={*_CHOICES}, exclude_none=True)
+
+
+def in_use() -> dict[str, Any]:
+    """那幾欄現在真正在用的值；沒選過照預設."""
+    return {
+        "recall_enabled": RECALL_BY_DEFAULT,
+        "notes_in_view_enabled": NOTES_IN_VIEW_BY_DEFAULT,
+        "notes_in_view_chars": NOTES_IN_VIEW_CHARS,
+    } | choices()
 
 
 def recall_enabled() -> bool:
-    """自動想起現在開著嗎；沒選過照預設."""
-    chosen = recall_choice()
-    return RECALL_BY_DEFAULT if chosen is None else chosen
+    """自動想起現在開著嗎."""
+    return in_use()["recall_enabled"]
+
+
+def notes_in_view() -> int:
+    """靈魂記下的事放在它眼前，兩份合計最多幾個字；關著回 0."""
+    now = in_use()
+    return now["notes_in_view_chars"] if now["notes_in_view_enabled"] else 0
 
 
 def _read() -> SlidingWindowConfig | None:
@@ -52,5 +72,5 @@ def _read() -> SlidingWindowConfig | None:
             return _DEFAULT_CONFIG
         return SlidingWindowConfig.model_validate(resource_manager.read_json(path))
     except Exception:
-        logger.warning("sliding_window.json is unreadable; using defaults, recall stays off")
+        logger.warning("sliding_window.json is unreadable; using defaults, recall and notes off")
         return None

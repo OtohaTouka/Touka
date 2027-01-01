@@ -50,8 +50,8 @@ from src.services.mcp_isolation_store import (
 from src.services.models import model_manager
 from src.services.permission_service import permission_service
 from src.services.resource_manager import resource_manager
+from src.services.sliding_window_config import choices
 from src.services.sliding_window_config import config_path as sliding_window_path
-from src.services.sliding_window_config import recall_choice
 from src.services.sliding_window_service import sliding_window_service
 from src.utils import config_utils
 from src.utils.config_document import BadShapeError, mcp_servers, read_for_update
@@ -292,14 +292,12 @@ _HIDDEN = "的網址或參數在匯出檔裡被遮掉了，這一筆沒有匯入
 _NOT_RESTORED = "的這些環境變數在檔案裡被遮掉，沒有還原，維持本機現在的值："
 
 
-def _keep_recall_choice(incoming: dict[str, Any], _current: dict[str, Any]) -> dict[str, Any]:
-    """舊的匯出檔沒有「自動想起」這一欄：留著現在選的，整區覆蓋時也不把他關掉的又打開.
+def _keep_choices(incoming: dict[str, Any], _current: dict[str, Any]) -> dict[str, Any]:
+    """舊的匯出檔沒有的那幾欄（自動想起、眼前的筆記）：留著現在選的，整區覆蓋時也不把關掉的又打開.
 
-    和設定頁存檔一樣問 ``recall_choice``：現在的檔讀不懂時當成關。
+    和設定頁存檔一樣問 ``choices``：現在的檔讀不懂時當成關。
     """
-    choice = recall_choice()
-    chosen = {} if choice is None else {"recall_enabled": choice}
-    return chosen | {k: v for k, v in incoming.items() if v is not None}
+    return choices() | {k: v for k, v in incoming.items() if v is not None}
 
 
 def _by_name(items: Any) -> dict[Any, Any]:
@@ -379,7 +377,7 @@ SECTIONS: tuple[SectionSpec, ...] = (
                 export_fn=_export_permissions, reload_key="permissions"),
     SectionSpec("auth_policies", "auth_policies.json", "dict"),
     SectionSpec("sliding_window", "sliding_window.json", "dict", place=sliding_window_path,
-                model=SlidingWindowConfig, import_clean_fn=_keep_recall_choice,
+                model=SlidingWindowConfig, import_clean_fn=_keep_choices,
                 reload_key="sliding_window"),
     SectionSpec("group_whitelist", "group_whitelist.json", "dict"),
     SectionSpec("instruction_templates", "instruction_templates.json", "dict"),
