@@ -4119,5 +4119,48 @@
       "summary_more": "這一回合改了 {{count}} 個以上的檔",
       "head_moved": "HEAD 換了，但沒有新的 commit（例如 reset、切換分支）"
     }
+  },
+  "own_notes": {
+    "menu": "它記得的事",
+    "title": "{{name}} 記得的事",
+    "only_you": "這一頁只列你看得到的；靈魂有別的主人時，各看各的。這台 Touka 的管理員另外看得到還算數的筆記。",
+    "in_view": "現在放在它眼前的",
+    "in_view_for_it": "這是寫給它看的：「你」是它，「他」是你。新開的對話看到的就是這些；開著的可能還拿著舊的，最慢一天換，你在這裡收或放回後下一句就換。",
+    "in_view_off": "現在沒有放在它眼前，要用時它得自己去查。管理員可以在「設定 → 滑動視窗」打開。",
+    "in_view_empty": "還沒有東西可以放。",
+    "all": "全部的事（{{count}} 件）",
+    "none": "它還沒有記下任何事。",
+    "he_said": "你說的",
+    "my_thought": "它想的",
+    "looked_up": "它查到的",
+    "unsure": "分不清是誰說的",
+    "not_recorded": "沒記是誰說的",
+    "origin_note": "誰說的是照你打過的字比對的，可能認錯。",
+    "replaced": "後來改了",
+    "put_away_list": "收起來的（{{count}} 件）",
+    "put_away_one": "收起來的一件（{{date}} 記的）",
+    "by_him": "記成你不要再提的",
+    "by_soul": "只是收著",
+    "show_words": "看內容",
+    "put_away": "收起來",
+    "bring_back": "放回",
+    "put_away_means": "收起來：它不再拿這件來提或來用，可以放回。以前對話裡的原話還在，可能還會被想起。",
+    "from_reply": "這一則回覆動到的",
+    "not_listed": "沒列在這裡的，可能已經刪掉或現在看不到。",
+    "show_all": "看它記得的全部",
+    "not_all": "分不出是誰說的、比較早以前忘掉的，這裡沒有列，但還存著。",
+    "working": "正在做，剛開機時可能要等一下…",
+    "load_failed": "現在讀不到。這不代表它沒有記。",
+    "act_failed": "沒有做成，什麼都沒有改。",
+    "changed_meanwhile": "這一件剛剛變了，已經重新讀過。",
+    "line": {
+      "saved": "記下 {{count}} 件",
+      "changed": "更動 {{count}} 件",
+      "away": "收起 {{count}} 件",
+      "away_always": "收起 {{count}} 件一直有效的事",
+      "known": "早就記得 {{count}} 件",
+      "join": "、",
+      "open": "看是哪幾件"
+    }
   }
 }

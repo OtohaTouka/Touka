@@ -27,12 +27,15 @@ from src.utils.turn_notices import (
     NOTICE_APPROVAL_BLOCKED,
     NOTICE_AUTO_CONTINUED,
     NOTICE_CONTEXT_TRIMMED,
+    NOTICE_GRANT_CREATED,
     NOTICE_HOOK_DENIED,
     NOTICE_KINDS,
+    NOTICE_OWN_NOTES,
     NOTICE_TOOL_BLOCKED,
     NOTICE_TOOL_EXCEPTION,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
+    OWN_NOTES_TEXTS,
     PER_TOOL_NOTICE_KINDS,
     REPLACED_NOTICE_KINDS,
     TURN_NOTICE_EVENT,
@@ -119,6 +122,27 @@ def test_a_full_list_still_takes_notices_about_the_whole_turn(kind: str) -> None
         assert full == before
     else:
         assert full == [kept, blocked] + [timing] * (MAX_NOTICES_PER_NODE - 3) + [late]
+
+
+def test_many_notes_never_hide_what_matters_more() -> None:
+    """一則裡動了很多件筆記：灰字只會少算，不擋住後來的警告與「收起一直有效的」（ADR-0403）."""
+
+    def own(done: str, number: int) -> dict[str, Any]:
+        return {"kind": NOTICE_OWN_NOTES, "params": {"done": done, "id": f"fact_{number}"}}
+
+    timing = {"kind": NOTICE_TOOL_FINISHED, "params": {"tool": "memory_tools"}}
+    early, late = own("away_always", 1), own("away_always", 2)
+    grant = {"kind": NOTICE_GRANT_CREATED, "params": {"grant_id": "g1"}}
+    notices = [timing, early]
+    for number in range(100, 100 + MAX_NOTICES_PER_NODE):
+        add_notice(notices, own("saved", number))
+    add_notice(notices, grant)
+    add_notice(notices, late)
+    add_notice(notices, timing)
+    assert len(notices) == MAX_NOTICES_PER_NODE
+    assert notices[0] == early and notices[-2:] == [grant, late]
+    newest = range(103, 100 + MAX_NOTICES_PER_NODE)  # 先擠計時，再擠最舊的灰字
+    assert notices[1:-2] == [own("saved", number) for number in newest]
 
 
 def test_a_later_trimmed_notice_replaces_the_earlier_one() -> None:
@@ -254,4 +278,13 @@ def test_every_notice_kind_has_a_screen_text_in_both_languages() -> None:
         texts = catalog["chat"]["turn_notice"]
         # i18next 複數鍵（``kind_one``／``kind_other``）也算有（英文的 context_trimmed）
         shown = set(texts) | {key.removesuffix("_other") for key in texts if key.endswith("_other")}
+        # 靈魂自己的筆記（ADR-0403）一行寫好幾種，字放在 ``own_notes.line``；VS Code 用後端這幾句
+        lines = {
+            key.removesuffix("_other"): text.replace("{{count}}", "1")
+            for key, text in catalog["own_notes"]["line"].items()
+        }
+        assert set(OWN_NOTES_TEXTS) <= set(lines), language
+        if language == "zh-TW":
+            assert {done: lines[done] for done in OWN_NOTES_TEXTS} == OWN_NOTES_TEXTS
+        shown.add(NOTICE_OWN_NOTES)
         assert set(NOTICE_KINDS) <= shown, language

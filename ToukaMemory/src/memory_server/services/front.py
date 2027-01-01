@@ -81,18 +81,24 @@ class InView:
     parts: dict[str, tuple[bool, str | None]]
 
 
+def how_long(parts: list[dict[str, Any]]) -> tuple[str | None, re.Match[str] | None]:
+    """這一條的 ``lasting``，和他說的字裡「過敏」這類詞在哪（猜的、查到的不算）.
+
+    以前記的沒有這一欄，有那種詞就當成一直有效（``always``）。
+    """
+    keep = next((part["lasting"] for part in reversed(parts) if part.get("lasting")), None)
+    his = [part["content"] or "" for part in parts if part.get("origin") in (None, "he_said")]
+    surely = next(filter(None, map(_SURELY_ALWAYS.search, his)), None)
+    return keep or ("always" if surely else None), surely
+
+
 class _One:
     """一條在眼前的三種樣子：``line`` 整行、``clue`` 標題、``word`` 一個詞."""
 
     def __init__(self, note: Note, now_ms: int) -> None:
         self.note, parts, newest = note, note.current, note.current[-1]
         said = {one if (one := part.get("origin")) in ORIGIN_LABELS else None for part in parts}
-        keep = next((part["lasting"] for part in reversed(parts) if part.get("lasting")), None)
-        # 以前記的沒有這一欄，看他說的字裡有沒有這幾個詞；猜的、查到的不算
-        his = [part["content"] or "" for part in parts if part.get("origin") in (None, "he_said")]
-        surely = next(filter(None, map(_SURELY_ALWAYS.search, his)), None)
-        if keep is None and surely:
-            keep = "always"
+        keep, surely = how_long(parts)
         manner = _HIS if said == {"he_said"} else _SEEN  # 有一段不是他說的，就不放到界線外面
         self.rank = {"manner": manner, "always": _ALWAYS}.get(keep, _SMALL)
 
@@ -283,10 +289,8 @@ def _titles(ones: list[_One], room: int) -> str:
     return "".join(lines)
 
 
-def read_in_view(
-    factual: FactualStore, identity: AgentIdentity, teller: Teller, *, now_ms: int, room: int
-) -> InView | None:
-    """讀出來再組；他看得到的一件都沒有（連收起來的也沒有）回 None.
+def read_all(factual: FactualStore, identity: AgentIdentity, teller: Teller) -> list[Note]:
+    """``read_notes``，但空的就是真的沒有.
 
     不是目前版本、讀不到、或是備份旁邊的全新空庫，丟 ``FactsSchemaNotReadyError``。
     """
@@ -296,4 +300,12 @@ def read_in_view(
         status = FactsSchemaStatus.UNREADABLE  # 以前記的還在備份裡，不是從來沒記過
     if status is not FactsSchemaStatus.CURRENT:
         raise FactsSchemaNotReadyError(status)
+    return notes
+
+
+def read_in_view(
+    factual: FactualStore, identity: AgentIdentity, teller: Teller, *, now_ms: int, room: int
+) -> InView | None:
+    """讀出來再組；他看得到的一件都沒有（連收起來的也沒有）回 None，讀不到往外丟."""
+    notes = read_all(factual, identity, teller)
     return compose(notes, shared=teller.shared, now_ms=now_ms, room=room) if notes else None

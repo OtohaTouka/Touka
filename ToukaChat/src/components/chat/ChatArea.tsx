@@ -54,6 +54,7 @@ import { useProjects } from '@/lib/providers/ProjectProvider';
 import { useModels } from '@/lib/providers/ModelProvider';
 import { useStreamRegistry } from '@/lib/providers/StreamRegistryProvider';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
+import { OwnNotesScope } from './OwnNotesLine';
 import { RunningSubagentsScope } from './RunningSubagentsContext';
 import { getSystemEpoch } from '@/lib/time_utils';
 import { bridgeApplyArtifact } from '@/lib/bridge';
@@ -349,6 +350,7 @@ export function ChatArea({
       <SessionUpdatedNotice key={`updated-${activeSessionId}`} sessionId={activeSessionId} />
       <IncognitoHookNotice key={activeSessionId} sessionId={activeSessionId} recheckKey={isSending} />
       {keepsPast && (currentProject || isModelOffline) && <div className="flex flex-col gap-4 py-4">{banners}</div>}
+      <OwnNotesScope>
       {/* 訊息捲動區：導覽列以它為定位基準，不會壓到下方輸入區 */}
       <div ref={messageAreaRef} onWheel={markScrolled} onTouchMove={markScrolled} onPointerDown={markScrolled} onKeyDown={handleKeyDown} className="relative flex-1 min-h-0">
       <RunningSubagentsScope sessionId={activeSessionId || ''}>
@@ -427,6 +429,7 @@ export function ChatArea({
         />
       )}
       </div>
+      </OwnNotesScope>
 
       {/* 回到最底按鈕 */}
       {showScrollBottom && (

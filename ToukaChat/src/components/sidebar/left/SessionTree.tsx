@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Folder } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ import { buildSessionTree, canSetHome, formerAgentName, previewChildren, session
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
 import { useHomeConfirm } from '@/hooks/useHomeConfirm';
 import { HomeConfirmDialog } from '@/components/chat/HomeConfirmDialog';
+import { SoulNotesDialog } from '@/components/modals/SoulNotesDialog';
 import type { Session } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { SessionItem, type SessionTreeRowProps } from './SessionItem';
@@ -107,6 +108,7 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
   const { agents, agentsStatus } = useAgents();
   const { activeSessionId, handleSetProject } = useChat();
   const home = useHomeConfirm();
+  const [notesOf, setNotesOf] = useState<string | null>(null);
   const { statusOf, activityTimeOf } = useSessionActivity();
   const { projects } = useProjects();
   const sessionActions = useSessionActions();
@@ -249,6 +251,7 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
       onSplitExport={session => void splitSession(session.id)}
       onSetHome={home.askSetHome}
       onUnsetHome={home.askUnsetHome}
+      onShowNotes={setNotesOf}
       onSetProject={(id, projectId) => void setProject(id, projectId)}
       {...extra}
     />
@@ -319,6 +322,7 @@ function SessionTreeBody({ userId, activeMode, onSwitch }: SessionTreeProps & { 
       <HomeConfirmDialog request={home.request} onCancel={home.cancel} onConfirm={home.confirm} returnFocus={focusRow} />
       <SoulCopyDialog request={sessionActions.soulCopy} onAnswer={soulToo => void sessionActions.answerSoulCopy(soulToo)}
         onCancel={sessionActions.cancelSoulCopy} returnFocus={focusRow} />
+      {notesOf && <SoulNotesDialog soul={notesOf} onClose={() => setNotesOf(null)} returnFocus={focusRow} />}
     </div>
   );
 }

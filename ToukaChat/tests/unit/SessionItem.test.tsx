@@ -63,6 +63,7 @@ describe('SessionItem Component (TDD-Red)', () => {
     onSplitExport: vi.fn(),
     onSetHome: vi.fn(),
     onUnsetHome: vi.fn(),
+    onShowNotes: vi.fn(),
     onSetProject: vi.fn(),
     onClearDeleteConfirm: vi.fn()
   };

@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.factual import SupersedeTargetError
 from memory_server.models.conversation_search import ConversationSearchError
+from memory_server.services.event_recorder import notes_done
 from memory_server.vector import SemanticSearchUnavailableError
 from src.services.continuity_events import events_scope
 from src.services.conversation_beside import beside_for
@@ -27,6 +28,10 @@ from src.services.tool_errors import (
     build_tool_error,
 )
 from src.tools.execution_context import EXECUTION_CONTEXT_KWARG_NAMES
+from src.utils.turn_notices import own_notes_notice
+
+if TYPE_CHECKING:
+    from memory_server.services.event_recorder import Done
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +98,18 @@ async def _trusted(
     return trusted
 
 
+async def _show(done: list[Done], kwargs: dict[str, Any]) -> None:
+    """真的寫成的，一件送一則灰字（ADR-0403）；沒有畫面在收、送不出去都不影響記憶工具."""
+    emit, soul = kwargs.get("_emit_event"), kwargs.get("identity")
+    if emit is None or soul is None:
+        return
+    try:
+        for one in done:
+            await emit(own_notes_notice(soul.agent_id, one))
+    except Exception:
+        logger.warning("What was noted could not be shown.", exc_info=True)
+
+
 async def memory_tools(action: str, **kwargs: Any) -> str:
     """記憶管家轉發入口.
 
@@ -129,8 +146,11 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
             return trusted
         clean_kwargs.update(trusted)
         # 無痕、子代理、派工的記憶事件不記（記憶工具本身的行為不變）
-        with events_scope(kwargs.get("_ctx")):
-            return await external_memory_tools(action=action, **clean_kwargs)
+        with events_scope(kwargs.get("_ctx")), notes_done() as done:
+            try:
+                return await external_memory_tools(action=action, **clean_kwargs)
+            finally:  # 存成了、後面才出錯的也要說
+                await _show(done, kwargs)
     except SupersedeTargetError as exc:
         says, next_step = _WHY_NOT[exc.reason]
         return build_tool_error(

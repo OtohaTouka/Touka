@@ -4,6 +4,7 @@
 - 日期：2027-01-01
 - 決策者：維護者（2026-12-31 第 401 項「都照建議，動手」）
 - 修訂：[ADR-0401](0401-souls-own-notes-store.md)（記憶庫多一版、`update` 多一種 `tidy`、沒給的標籤沿用最新那段、標題和沒有本文的動作也查密碼、共用的靈魂查舊筆記不再排記憶工作者的隊）、[ADR-0385](0385-recall-past-talks.md)（想起來的和眼前的並存；設定檔讀不懂時兩個開關都當關）、[ADR-0305](0305-soul-prelude-mainline.md)（主線在前情後面多一段）、[ADR-0257](0257-memory-continuity-and-historical-data-boundary.md)（他親口說的稱呼與相處放在歷史資料的界線外面，照著做）
+- 被修訂：2027-01-01 [ADR-0403](0403-see-and-undo-what-souls-noted.md)（每一位主人都看得到靈魂眼前現在寫了什麼；他在記憶頁收起來、放回，開著的對話下一句就換）
 - 相關：ADR-0086（無痕）、ADR-0127～0129（提示快取）、ADR-0267（心跳那一句）、ADR-0322（群聊、社群）、ADR-0397（設定的變動告訴靈魂），決策都不變
 - 影響範圍：ToukaMemory 新 `services/front.py`、`factual.py`、`services/lifecycle.py`、`services/manager.py`、`services/notes.py`、`tools/`；ToukaProxy 新 `services/notes_in_view.py`、`services/mainline_service.py`、`services/memory_teller.py`、`services/continuity_service.py`、`services/prompt_blocks.py`、`services/context_snapshot_service.py`、`services/proxy_service.py`、`services/sliding_window_config.py`、`services/settings_snapshot_service.py`、`handlers/react_core.py`、`middleware/layers/soul.py`、`middleware/layers/tool.py`、`routers/heartbeat.py`、`routers/system.py`、`services/dispatchers/group.py`、`models/sliding_window.py`、`tools/builtin/memory.py`；ToukaChat 新 `slidingWindow/NotesInViewSettings.tsx`、`SlidingWindowTab.tsx`、`useSlidingWindowSettings.ts`、`ContextMeter.tsx`
 

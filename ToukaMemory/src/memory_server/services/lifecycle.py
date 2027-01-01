@@ -19,7 +19,8 @@ from memory_server.config_utils import get_embedding_model_name
 from memory_server.factual import FactStatus, PartKind, SupersedeTargetError
 from memory_server.models.source_ref import SourceKind
 from memory_server.models.teller import Teller
-from memory_server.services.event_recorder import record_memory_event
+from memory_server.services.event_recorder import note_done, record_memory_event
+from memory_server.services.front import how_long
 from memory_server.services.index_state import archive_in_index, index_new_fact
 from memory_server.services.notes import NOT_AN_ID, is_hidden, locate, read_notes, show
 from memory_server.utils.content_guard import cut_note, memory_safety_flags, sanitize_memory_content
@@ -203,6 +204,7 @@ def said_again(
     """一字不差的那一筆已經在了：補上 ``new``（``confirmed`` 算好的），不多存一筆."""
     if any(new.values()):
         factual.confirm_fact(identity, fact["id"], **new)
+    note_done("known", fact["id"])
     date = format_taipei(fact["created_at"], with_time=False)
     said = f"這句已經記過了（{date}），沒有另外記一筆"
     if new["sources"]:
@@ -240,6 +242,7 @@ def update_note(
     if kind == "bring_back":
         if not _bring_back(manager, identity, note, part):
             return f"這一條沒有收起來，沒有改動 (ID: {fact_id})。"
+        note_done("changed", fact_id)
         return _whole_note(factual, identity, who, fact_id, "放回來了")
     if is_hidden(part) or not note.current:
         raise SupersedeTargetError("put_away")
@@ -284,6 +287,7 @@ def update_note(
         return f"❌ 存儲失敗：{result['message']}"
 
     new_id = result["id"]  # 已提交
+    note_done("changed", new_id)
     if kind == PartKind.CHANGED:
         record_memory_event(identity, "memory_superseded", fact_id, new_fact_id=new_id)
         archive_in_index(factual, checked.vector, identity, fact_id)
@@ -352,7 +356,9 @@ def forget_note(
         return f"這一條早就收起來了，沒有改動 (ID: {fact_id})。"
     ids = [one["id"] for one in parts]
     returns = factual.mark_parts(identity, ids, archived=True, status=status)
-    record_memory_event(identity, "memory_archived", fact_id)  # 已提交
+    standing = whole and how_long(parts)[0] == "always"
+    note_done("away_always" if standing else "away", fact_id)  # 已提交
+    record_memory_event(identity, "memory_archived", fact_id)
     vector = _vector_or_none(manager)
     for one in parts:
         if not one["archived"]:

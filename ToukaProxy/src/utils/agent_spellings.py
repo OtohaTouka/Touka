@@ -7,6 +7,8 @@ DebugAgent 沒有前綴寫法，就回兩次自己。
 只比對逐字：只差大小寫的是另一個代理人（ADR-0303、ADR-0325）。
 """
 
+from collections.abc import Iterable
+
 LEGACY_SOUL_PREFIX = "ToukaSoul"
 _NO_PREFIX_IDS = frozenset({"DebugAgent"})
 
@@ -21,3 +23,8 @@ def legacy_spellings(agent_id: str) -> tuple[str, str]:
 def is_same_agent(one: str, other: str) -> bool:
     """兩個編號是不是同一個代理人；任一邊可以是帶前綴的舊寫法."""
     return not set(legacy_spellings(one)).isdisjoint(legacy_spellings(other))
+
+
+def owns(owned_agents: Iterable[str], agent_id: str) -> bool:
+    """名冊上（``owned_agents``）有沒有這個代理人；名冊可能還是舊寫法."""
+    return any(is_same_agent(one, agent_id) for one in owned_agents)

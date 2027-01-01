@@ -103,7 +103,7 @@ describe('刪除確認等待與失敗狀態', () => {
         onClearDeleteConfirm={actions.clearDeleteConfirm}
         onSwitch={vi.fn()} onStartEdit={vi.fn()} onSaveTitle={vi.fn()}
         onEditTitleChange={vi.fn()} onExport={vi.fn()} onSplitExport={vi.fn()}
-        onSetHome={vi.fn()} onUnsetHome={vi.fn()} onSetProject={vi.fn()}
+        onSetHome={vi.fn()} onUnsetHome={vi.fn()} onShowNotes={vi.fn()} onSetProject={vi.fn()}
       />;
     }
     render(<Item />);

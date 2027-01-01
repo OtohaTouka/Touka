@@ -7531,6 +7531,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ui/soul-notes/{soul}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Soul Notes
+         * @description 他看得到的全部、現在放在靈魂眼前的字；讀不到是錯誤，不是空的一頁.
+         */
+        get: operations["read_soul_notes_v1_ui_soul_notes__soul__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ui/soul-notes/{soul}/{fact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Soul Note
+         * @description 收起來或放回那一件，回新的整頁；別人的和不存在的是同一個 404.
+         */
+        post: operations["change_soul_note_v1_ui_soul_notes__soul___fact_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/soul-notes/{soul}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Soul Notes
+         * @description 他看得到的全部、現在放在靈魂眼前的字；讀不到是錯誤，不是空的一頁.
+         */
+        get: operations["read_soul_notes_ui_soul_notes__soul__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ui/soul-notes/{soul}/{fact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Soul Note
+         * @description 收起來或放回那一件，回新的整頁；別人的和不存在的是同一個 404.
+         */
+        post: operations["change_soul_note_ui_soul_notes__soul___fact_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
         parameters: {
             query?: never;
@@ -14808,6 +14888,27 @@ export interface components {
          */
         NotCreated: "switched_off" | "no_space" | "space_not_writable" | "space_full" | "make_failed";
         /**
+         * NotePart
+         * @description 一件事的一句.
+         */
+        NotePart: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /** Origin */
+            origin: ("he_said" | "my_thought" | "looked_up" | "unsure") | null;
+            /** At */
+            at: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "counts" | "replaced" | "away_by_him" | "away_by_soul";
+            /** Joined */
+            joined: ("changed" | "added") | null;
+        };
+        /**
          * OAuthKeyRotationPhase
          * @description Crash-resumable OAuth key rotation phases.
          * @enum {string}
@@ -16385,6 +16486,45 @@ export interface components {
         SoulDeleteRequest: {
             /** Admin Password */
             admin_password: string;
+        };
+        /**
+         * SoulNote
+         * @description 一件事.
+         */
+        SoulNote: {
+            /** Id */
+            id: string;
+            /** Ids */
+            ids: string[];
+            /** Title */
+            title: string;
+            /** Away */
+            away: boolean;
+            /** Parts */
+            parts: components["schemas"]["NotePart"][];
+        };
+        /**
+         * SoulNoteAction
+         * @description 他按的.
+         */
+        SoulNoteAction: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "put_away" | "bring_back";
+        };
+        /**
+         * SoulNotes
+         * @description 一整頁；讀不到一律是錯誤，不會是空的一頁.
+         */
+        SoulNotes: {
+            /** In View On */
+            in_view_on: boolean;
+            /** In View Text */
+            in_view_text: string;
+            /** Notes */
+            notes: components["schemas"]["SoulNote"][];
         };
         /**
          * SoulUpdateRequest
@@ -29763,6 +29903,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpenTalksResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_soul_notes_v1_ui_soul_notes__soul__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                soul: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulNotes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_soul_note_v1_ui_soul_notes__soul___fact_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fact_id: string;
+                soul: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SoulNoteAction"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulNotes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_soul_notes_ui_soul_notes__soul__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                soul: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulNotes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_soul_note_ui_soul_notes__soul___fact_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fact_id: string;
+                soul: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SoulNoteAction"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulNotes"];
                 };
             };
             /** @description Validation Error */

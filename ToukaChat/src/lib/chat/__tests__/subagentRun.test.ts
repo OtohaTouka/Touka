@@ -39,6 +39,11 @@ describe('parseSubagentRun', () => {
     expect(view?.otherNotes.map((n) => n.kind)).toEqual(['rounds_exhausted']);
   });
 
+  it('子代理自己記下的（ADR-0403）：沒有灰字，也不變成一行看不懂的字', () => {
+    const view = parseSubagentRun(body({ notices: [{ kind: 'own_notes', params: { soul: 'Sumi', done: 'saved', id: 'a' } }] }));
+    expect(view?.otherNotes).toEqual([]);
+  });
+
   it.each([null, [], 'x', {}, body({ state: 'other' }), body({ steps: 'x' }), body({ notices: null })])(
     '看不懂的整份回 null：%j', (value) => { expect(parseSubagentRun(value)).toBeNull(); },
   );

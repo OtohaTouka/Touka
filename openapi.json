@@ -18712,6 +18712,236 @@
         ]
       }
     },
+    "/v1/ui/soul-notes/{soul}": {
+      "get": {
+        "tags": [
+          "Soul notes"
+        ],
+        "summary": "Read Soul Notes",
+        "description": "他看得到的全部、現在放在靈魂眼前的字；讀不到是錯誤，不是空的一頁.",
+        "operationId": "read_soul_notes_v1_ui_soul_notes__soul__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "soul",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Soul"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulNotes"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ui/soul-notes/{soul}/{fact_id}": {
+      "post": {
+        "tags": [
+          "Soul notes"
+        ],
+        "summary": "Change Soul Note",
+        "description": "收起來或放回那一件，回新的整頁；別人的和不存在的是同一個 404.",
+        "operationId": "change_soul_note_v1_ui_soul_notes__soul___fact_id__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Fact Id"
+            }
+          },
+          {
+            "name": "soul",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Soul"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SoulNoteAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulNotes"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/soul-notes/{soul}": {
+      "get": {
+        "tags": [
+          "Soul notes"
+        ],
+        "summary": "Read Soul Notes",
+        "description": "他看得到的全部、現在放在靈魂眼前的字；讀不到是錯誤，不是空的一頁.",
+        "operationId": "read_soul_notes_ui_soul_notes__soul__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "soul",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Soul"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulNotes"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ui/soul-notes/{soul}/{fact_id}": {
+      "post": {
+        "tags": [
+          "Soul notes"
+        ],
+        "summary": "Change Soul Note",
+        "description": "收起來或放回那一件，回新的整頁；別人的和不存在的是同一個 404.",
+        "operationId": "change_soul_note_ui_soul_notes__soul___fact_id__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Fact Id"
+            }
+          },
+          {
+            "name": "soul",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Soul"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SoulNoteAction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoulNotes"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ui/sessions/{session_id}/photos/{message_ref}": {
       "get": {
         "tags": [
@@ -35622,6 +35852,82 @@
         "title": "NotCreated",
         "description": "不能建新資料夾的原因；前三個一打開表單就知道，後兩個要真的建了才知道."
       },
+      "NotePart": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "he_said",
+                  "my_thought",
+                  "looked_up",
+                  "unsure"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "counts",
+              "replaced",
+              "away_by_him",
+              "away_by_soul"
+            ],
+            "title": "State"
+          },
+          "joined": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "changed",
+                  "added"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Joined"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "origin",
+          "at",
+          "state",
+          "joined"
+        ],
+        "title": "NotePart",
+        "description": "一件事的一句."
+      },
       "OAuthKeyRotationPhase": {
         "type": "string",
         "enum": [
@@ -39015,6 +39321,91 @@
         ],
         "title": "SoulDeleteRequest",
         "description": "刪除靈魂的請求模型：admin 步升密碼（D2）。"
+      },
+      "SoulNote": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "away": {
+            "type": "boolean",
+            "title": "Away"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/NotePart"
+            },
+            "type": "array",
+            "title": "Parts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "ids",
+          "title",
+          "away",
+          "parts"
+        ],
+        "title": "SoulNote",
+        "description": "一件事."
+      },
+      "SoulNoteAction": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "put_away",
+              "bring_back"
+            ],
+            "title": "Action"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "SoulNoteAction",
+        "description": "他按的."
+      },
+      "SoulNotes": {
+        "properties": {
+          "in_view_on": {
+            "type": "boolean",
+            "title": "In View On"
+          },
+          "in_view_text": {
+            "type": "string",
+            "title": "In View Text"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/SoulNote"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "in_view_on",
+          "in_view_text",
+          "notes"
+        ],
+        "title": "SoulNotes",
+        "description": "一整頁；讀不到一律是錯誤，不會是空的一頁."
       },
       "SoulUpdateRequest": {
         "properties": {

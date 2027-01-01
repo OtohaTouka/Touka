@@ -18,6 +18,7 @@ from src.services.human_voice import said_this_turn
 from src.services.recall_talks import Viewer, may_bring_up
 from src.services.running_commands import RUNS_FOR_KEY
 from src.services.tool_errors import PERMISSION_DENIED, VALIDATION_ERROR, build_tool_error
+from src.utils.agent_spellings import owns
 from src.utils.his_words import his_words, said_by_him
 from src.utils.own_words import own_words
 from src.utils.presence import TURN_STREAM_ID
@@ -121,7 +122,7 @@ async def _who_told(identity: AgentIdentity, ctx: Any, captured: Captured) -> Te
 async def _which_owner(identity: AgentIdentity, ctx: Any, talk: str | None) -> Teller | str:
     """這一次是哪一位主人；``talk`` 是對話的主人。分不出來就先不能用（記了、講了，都可能給錯人）."""
     users = await asyncio.to_thread(AuthService().get_all_users)  # 讀不到就往外丟：等於沒存
-    owners = {one.id: one.is_active for one in users if identity.agent_id in one.owned_agents}
+    owners = {one.id: one.is_active for one in users if owns(one.owned_agents, identity.agent_id)}
     here = ctx.get("human_principal_id") or ctx.get(RUNS_FOR_KEY)
     if here and talk and here != talk:
         return build_tool_error(
