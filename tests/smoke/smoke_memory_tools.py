@@ -56,6 +56,28 @@ class _DeterministicSentenceTransformer:
         return _EmbeddingVector(float((seed + offset * 17) % 97 + 1) for offset in range(8))
 
 
+def _new_id(reply: object) -> str:
+    """The first ID in a reply is the part that was just saved."""
+    found = re.search(r"\(ID: (fact_\w+)\)", str(reply))
+    if found is None:
+        print(f"[!] No note ID in the reply: {reply}")
+        sys.exit(1)
+    return found.group(1)
+
+
+def _expect(
+    step: str, reply: object, *, has: tuple[str, ...] = (), lacks: tuple[str, ...] = ()
+) -> None:
+    """Stop with the whole reply when words are missing, or are there and should not be."""
+    wrong = [word for word in has if word not in str(reply)] + [
+        word for word in lacks if word in str(reply)
+    ]
+    if wrong:
+        print(f"[!] {step}: {wrong} in {reply}")
+        sys.exit(1)
+    print(f"[OK] {step}")
+
+
 @patch(
     "memory_server.vector.SentenceTransformer",
     new=_DeterministicSentenceTransformer,
@@ -106,40 +128,26 @@ async def run_memory_smoke_test():
         print("[!] memory_tools not found in registry.")
         sys.exit(1)
 
-    # 儲存事實
-    fact = "Touka system was optimized on 2026-05-03."
-    save_result = await memory_tool(action="save", content=fact, identity=identity)
-    print(f"[OK] Memory Save Result: {save_result}")
-    fact_id_match = re.search(r"ID:\s*([^)]+)", str(save_result))
-    if fact_id_match is None:
-        print("[!] Memory save did not return a fact ID.")
-        sys.exit(1)
-    fact_id = fact_id_match.group(1)
+    async def find() -> str:
+        return await memory_tool(action="query", query="optimized date", identity=identity)
 
-    # 檢索事實
-    query_result = await memory_tool(action="query", query="optimized date", identity=identity)
-    print(f"[OK] Memory Query Result: {query_result}")
-    if "2026-05-03" not in str(query_result):
-        print("[!] Fact not retrieved correctly.")
-        sys.exit(1)
+    # 記一件事、改、忘掉、放回（ADR-0401）
+    before = "Touka system was optimized on 2026-05-03."
+    after = "Touka system was optimized again on 2026-06-18."
+    old_id = _new_id(await memory_tool(action="save", content=before, identity=identity))
+    _expect("Saved note is found", await find(), has=(before, old_id))
 
-    forget_result = await memory_tool(
-        action="forget",
-        fact_id_to_archive=fact_id,
-        identity=identity,
+    changed = await memory_tool(
+        action="update", kind="changed", fact_id=old_id, content=after, identity=identity
     )
-    print(f"[OK] Memory Forget Result: {forget_result}")
-    if "has been archived" not in str(forget_result).lower():
-        print("[!] Saved fact was not archived by forget.")
-        sys.exit(1)
-    after_forget = await memory_tool(
-        action="query",
-        query="optimized date",
-        identity=identity,
-    )
-    if "2026-05-03" in str(after_forget):
-        print("[!] Forgotten fact remained queryable.")
-        sys.exit(1)
+    new_id = _new_id(changed)
+    _expect("Both wordings come back together", await find(), has=(before, after))
+
+    await memory_tool(action="forget", fact_id_to_archive=new_id, identity=identity)
+    _expect("Put-away note keeps its words to itself", await find(), lacks=(before, after))
+
+    await memory_tool(action="update", kind="bring_back", fact_id=new_id, identity=identity)
+    _expect("Note is back word for word", await find(), has=(before, after))
 
     print("\n" + "=" * 50)
     print("[SUCCESS] All Memory Integration Tests Passed!")

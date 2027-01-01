@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import guard_native_tool_contracts as guard
 import pytest
 from memory_server.tools import memory_tool_registry, memory_tools_schema
+from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA
 from src.adapters.openai_to_claude import convert_openai_to_anthropic
 from src.adapters.openai_to_gemini import convert_openai_to_gemini
 from src.adapters.schemas import OpenAIChatRequest
@@ -79,7 +80,15 @@ async def _execute_public_call(
         {"action": "manage_dups", "operation": "supersede", "target_id": "a"},
         {"action": "manage_dups", "operation": "supersede", "content": "private-value"},
         {"action": "manage_dups", "operation": "scan", "content": "private-value"},
-        {"action": "query", "include_history": "private-value"},
+        {"action": "query", "include_history": True, "query": "private-value"},
+        {"action": "update", "fact_id": "a", "content": "private-value"},
+        {"action": "update", "fact_id": "a", "kind": "changed"},
+        {"action": "update", "fact_id": "a", "kind": "added", "tags": ["private-value"]},
+        {"action": "update", "kind": "changed", "content": "private-value"},
+        {"action": "update", "fact_id": "a", "kind": "private-kind", "content": "x"},
+        {"action": "update", "fact_id": "a", "kind": "bring_back", "content": "private-value"},
+        {"action": "update", "fact_id": "a", "kind": "changed", "content": "x", "origin": "unsure"},
+        {"action": "forget", "fact_id_to_archive": "a", "he_asked": "private-value"},
         {"action": ["private-action"]},
         {"action": {"private-action": "private-value"}},
     ],
@@ -251,12 +260,15 @@ async def test_complete_native_payload_excludes_legacy_memory_vault() -> None:
         for group in convert_openai_to_gemini(provider_request)["tools"]
         for tool in group["functionDeclarations"]
     }
+    # 記憶工具收得下的比列出來的多（ADR-0401）：送出去的是列出來的那一份
+    listed = {"memory_tools": MEMORY_TOOLS_SCHEMA["function"]["parameters"]}
     for name, parameters in selected.items():
         for projected in (parameters, anthropic[name], gemini[name]):
-            assert guard.schema_errors(native_parameters(name), projected) == [], name
+            expected = listed.get(name) or native_parameters(name)
+            assert guard.schema_errors(expected, projected) == [], name
     dropped = copy.deepcopy(gemini["memory_tools"])
     dropped["properties"].pop("emotions")
-    assert guard.schema_errors(native_parameters("memory_tools"), dropped)
+    assert guard.schema_errors(listed["memory_tools"], dropped)
 
 
 def test_actual_runtime_registries_and_duplicate_winners_match_source_classification() -> None:
@@ -320,7 +332,7 @@ async def test_invalid_legacy_mission_values_are_safely_rejected(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("level", ["Manual", "Auto", "YOLO"])
-@pytest.mark.parametrize("action", ["forget", "manage_dups"])
+@pytest.mark.parametrize("action", ["forget", "manage_dups", "update"])
 async def test_native_write_risk_and_denials_preserve_existing_gates(
     monkeypatch: pytest.MonkeyPatch, level: str, action: str
 ) -> None:
@@ -333,7 +345,7 @@ async def test_native_write_risk_and_denials_preserve_existing_gates(
         action="tool_call",
         environment={"auth_level": level, "tool_action": action},
     )
-    # ADR-0350：封存與整理重複是 safe，Auto 直接執行；Manual 仍要人按
+    # ADR-0350、ADR-0401：收起來、整理重複、改自己的筆記是 safe，Auto 直接執行；Manual 仍要人按
     assert (
         policy.evaluate(context).effect
         == {"Manual": "CONFIRM", "Auto": "ALLOW", "YOLO": "ALLOW"}[level]

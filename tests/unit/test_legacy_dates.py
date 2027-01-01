@@ -24,6 +24,7 @@ from memory_server.factual import FactualStore
 from memory_server.services import legacy_store as legacy_store_module
 from memory_server.services import legacy_sync as legacy_sync_module
 from memory_server.services import manager as manager_module
+from memory_server.services import notes as notes_module
 from memory_server.services.legacy_store import LegacyStore
 from memory_server.services.legacy_sync import LegacySyncService
 from memory_server.services.manager import MemoryManager
@@ -166,7 +167,8 @@ async def test_model_query_uses_whole_taipei_day_and_labels_zone(
     assert "fact-last" in result
     assert "fact-before" not in result
     assert "fact-after" not in result
-    assert result.count("(2026-05-13 Asia/Taipei)") == 2
+    assert "日期是台北時間" in result
+    assert result.count("] 2026-05-13 ") == 2
 
 
 @pytest.mark.parametrize(
@@ -185,18 +187,6 @@ def test_normalize_time_range_reads_taipei_days(
 ) -> None:
     manager = MemoryManager.__new__(MemoryManager)
     assert manager.normalize_time_range(date_start, date_end) == expected
-
-
-def test_normalize_time_range_recent_keeps_later_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    manager = MemoryManager.__new__(MemoryManager)
-    now_s = DAY_START_S + 10 * DAY_S
-    monkeypatch.setattr(manager_module, "get_current_epoch", lambda: float(now_s))
-
-    assert manager.normalize_time_range(None, None, True) == (now_s - 7 * DAY_S, None)
-    assert manager.normalize_time_range("2026-05-22", None, True) == (
-        DAY_START_S + 9 * DAY_S,
-        None,
-    )
 
 
 # --- legacy database search (store layer and memory_tools conversations) ---------------
@@ -326,7 +316,7 @@ def test_legacy_upsert_stores_milliseconds(tmp_path: Path) -> None:
 # --- every presentation site renders through the shared Taipei helper -------------------
 
 
-@pytest.mark.parametrize("module", [recall, manager_module, legacy_vault])
+@pytest.mark.parametrize("module", [recall, manager_module, notes_module, legacy_vault])
 def test_presentation_sites_do_not_use_the_host_time_zone(module: Any) -> None:
     """A naive ``fromtimestamp`` or ``strptime(...).timestamp()`` follows the host zone."""
     tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))

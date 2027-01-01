@@ -120,7 +120,7 @@ function assistantReply(call: ModelCall): AssistantMessage {
       const args = step.args
         .replace(OUTPUT_ID_SLOT, call.lastText.match(/output_id(?:": |=)"([\w-]+)"/)?.[1] ?? "")
         .replace(MESSAGE_REF_SLOT, call.lastText.match(/message_ref="?([0-9a-f]{16})/)?.[1] ?? "")
-        .replace(NOTE_ID_SLOT, call.lastText.match(/ID: (fact_\w+)/)?.[1] ?? "")
+        .replace(NOTE_ID_SLOT, [...call.lastText.matchAll(/ID: (fact_\w+)/g)].at(-1)?.[1] ?? "")
         .replace(SKILL_FOLDER_SLOT, () => skillFolderIn(call.lastText));
       return toolCallReply(step.tool, args, `call_${done + 1}`);
     }

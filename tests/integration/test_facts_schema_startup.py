@@ -312,7 +312,7 @@ def test_s5_unreadable_store_query_is_a_structured_error(
 
     result = _call_gateway("query", query="")
 
-    assert "No relevant memories found." not in result
+    assert "沒有對到" not in result
     payload = json.loads(result)
     assert next(iter(payload)) == "error_class"
     assert payload["error_class"] == "internal_error"
@@ -324,6 +324,7 @@ def test_s6_store_broken_after_startup_is_shown_and_never_reads_as_empty(
     with TestClient(app) as client:
         store = app.state.context["memory_factual_store"]
         store.save_fact(IDENTITY, "saved before the file broke")
+        found = _call_gateway("query", query="")
         healthy = client.get("/v1/memory").json()
         (startup_vault / "core_memory.db").write_bytes(GARBAGE)
 
@@ -331,8 +332,9 @@ def test_s6_store_broken_after_startup_is_shown_and_never_reads_as_empty(
         broken = client.get("/v1/memory").json()
         listing = client.get("/v1/memory/list")
 
+    assert "saved before the file broke" in found
     assert _schema_notices(healthy) == []
-    assert "No relevant memories found." not in result
+    assert "沒有對到" not in result
     assert next(iter(json.loads(result))) == "error_class"
     assert store.current_schema_status() is fm.FactsSchemaStatus.UNREADABLE
     assert _schema_notices(broken) == [{"code": "memory_store_unreadable", "level": "warning"}]

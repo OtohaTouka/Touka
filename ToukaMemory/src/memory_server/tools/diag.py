@@ -13,9 +13,10 @@ from typing import TYPE_CHECKING, Any
 
 from memory_server import get_app_data_dir
 from memory_server.config_utils import get_resource_proxy
-from memory_server.factual import EmbeddingState, find_unmigrated_jsonl_agents
+from memory_server.factual import EmbeddingState, PartKind, find_unmigrated_jsonl_agents
+from memory_server.models.teller import Teller
 from memory_server.services.index_state import reindex_facts
-from memory_server.services.lifecycle import supersede_memory
+from memory_server.services.lifecycle import forget_note, update_note
 from memory_server.utils.memory_worker import run_memory_job
 from memory_server.utils.no_follow import LinkRefusedError, WalkReport
 
@@ -23,7 +24,6 @@ if TYPE_CHECKING:
     from src.models.identity import AgentIdentity
 
     from memory_server.models.source_ref import SourceRef
-    from memory_server.models.teller import Teller
     from memory_server.services.manager import MemoryManager
 
 logger = logging.getLogger(__name__)
@@ -168,7 +168,7 @@ async def manage_duplicate_memories(
     teller: Teller | None = None,
     **kwargs: Any,
 ) -> str:
-    """管理高度相似的冗餘記憶；supersede 用新內容一步取代 target_id 那筆（舊的保留並連到新的）。
+    """找重複的；supersede 等於 update 的 changed，resolve 等於 forget（舊的呼叫照樣收）。
 
     ``source_context``、``teller`` 是可信參數：只由 Proxy 記憶閘道依執行資訊組成，模型帶了會被拒絕。
     """
@@ -178,10 +178,11 @@ async def manage_duplicate_memories(
         if not target_id or not content:
             return "Error: supersede needs 'target_id' and 'content'."
         return await run_memory_job(
-            supersede_memory,
+            update_note,
             manager,
             identity,
             target_id,
+            PartKind.CHANGED,
             content,
             tags=tags,
             importance=importance,
@@ -192,8 +193,9 @@ async def manage_duplicate_memories(
         )
 
     if action == "scan":
-        dups = await run_memory_job(manager.find_duplicates, identity)
-        note = await run_memory_job(manager.scan_range_note, identity)
+        who = teller or Teller()
+        dups = await run_memory_job(manager.find_duplicates, identity, who)
+        note = await run_memory_job(manager.scan_range_note, identity, who)
         if not dups:
             return f"Scan complete: No significant duplicates found.{note}"
 
@@ -222,6 +224,6 @@ async def manage_duplicate_memories(
     if action == "resolve":
         if not target_id:
             return "Error: You must provide a 'target_id'."
-        return await run_memory_job(manager.resolve_duplicate, identity, target_id)
+        return await run_memory_job(forget_note, manager, identity, target_id, teller=teller)
 
     return f"Error: Unknown action '{action}'."

@@ -1,4 +1,4 @@
-"""靈魂存自己的筆記之前：該不該記、是哪一位主人、是不是他說的（ADR-0401）.
+"""靈魂用自己的筆記之前：替哪一位主人、看得到哪幾段；存的時候再看該不該記、是不是他說的（ADR-0401）.
 
 只由記憶閘道叫。結果是可信參數，模型帶的同名參數已經先剝掉。
 """
@@ -10,9 +10,13 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Final
 
 from memory_server.models.teller import Teller
+from memory_server.services.notes import threads
+from memory_server.tools import get_manager
+from memory_server.utils.memory_worker import run_memory_job
 
 from src.services.auth_service import AuthService
 from src.services.human_voice import said_this_turn
+from src.services.recall_talks import Viewer, may_bring_up
 from src.services.running_commands import RUNS_FOR_KEY
 from src.services.tool_errors import PERMISSION_DENIED, VALIDATION_ERROR, build_tool_error
 from src.utils.his_words import his_words, said_by_him
@@ -29,7 +33,7 @@ if TYPE_CHECKING:
 
 _NOT_HIS: Final = (
     "他最近打的字裡對不到這句，所以記成「分不清是誰說的」；"
-    "真的是他說的，就用 manage_dups 的 supersede 換成他的說法。"
+    "真的是他說的，就用 update 的 changed 換成他的說法。"
 )
 
 
@@ -74,8 +78,16 @@ async def before_save(
     return trusted
 
 
+async def who_asks(
+    resolver: MemorySourceResolver, identity: AgentIdentity, ctx: Any, **run: str | None
+) -> Teller | str:
+    """不存新的字的時候（找、忘、放回）：替誰、看得到哪幾段；字串＝現在不能用，直接回給靈魂."""
+    captured = await resolver.capture(identity, ctx, **run)
+    return await _who_told(identity, ctx or {}, captured)
+
+
 async def _who_told(identity: AgentIdentity, ctx: Any, captured: Captured) -> Teller | str:
-    """這一次是哪一位主人；分不出來的先不記（記了，之後給誰看都可能不對）."""
+    """這一次是哪一位主人；分不出來就先不能用（記了、講了，都可能給錯人）."""
     users = await asyncio.to_thread(AuthService().get_all_users)  # 讀不到就往外丟：等於沒存
     owners = {one.id: one.is_active for one in users if identity.agent_id in one.owned_agents}
     here = ctx.get("human_principal_id") or ctx.get(RUNS_FOR_KEY)
@@ -83,8 +95,9 @@ async def _who_told(identity: AgentIdentity, ctx: Any, captured: Captured) -> Te
     if here and talk and here != talk:
         return build_tool_error(
             PERMISSION_DENIED,
-            "Not saved: this conversation belongs to someone else.",
-            suggestion="Say that you cannot take notes here.",
+            "Your notes are closed here: this conversation belongs to someone other than "
+            "the person you are here for.",
+            suggestion="Say that you cannot look up or take notes here.",
             reason="someone_elses_conversation",
         )
     person = here or talk or (next(iter(owners)) if len(owners) == 1 else None)
@@ -92,12 +105,27 @@ async def _who_told(identity: AgentIdentity, ctx: Any, captured: Captured) -> Te
         if owners:
             return build_tool_error(
                 PERMISSION_DENIED,
-                "Not saved: it is unclear which of your owners this run is for.",
-                suggestion="Tell them next time you talk, or save it then.",
+                "Your notes are closed here: it is unclear which of your owners this run is for.",
+                suggestion="Tell them next time you talk, or do it then.",
                 reason="unknown_person",
             )
         person = None  # 沒有主人的（診斷、測試）照存
-    return Teller(person, shared=bool(owners.keys() - {person}))
+    if not owners.keys() - {person}:
+        return Teller(person)
+    return Teller(person, shared=True, unlabelled=await _his_unlabelled(identity, person))
+
+
+async def _his_unlabelled(identity: AgentIdentity, person: str | None) -> frozenset[str]:
+    """更新以前記的沒寫是誰說的：照自動想起的規則看來源，一條的每一段都要過才算他的."""
+    store = get_manager().get_factual_store()
+    rows = await run_memory_job(store.query_facts, identity, include_archived=True)
+    old = {
+        note.parts[0]["id"]: [part for part in note.parts if not part.get("told_by")]
+        for note in threads(rows)
+    }
+    told = {key: [part.get("sources") for part in parts] for key, parts in old.items() if parts}
+    his = await may_bring_up(Viewer(identity, person or "", shared=True), told)
+    return frozenset(part["id"] for key in his for part in old[key])
 
 
 def _his(ctx: Any, captured: Captured, session_id: str | None) -> list[str]:

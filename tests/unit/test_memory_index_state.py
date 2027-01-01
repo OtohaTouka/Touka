@@ -31,6 +31,8 @@ from src.models.policy import PolicyContext
 from src.models.safety import AuthPoliciesConfig
 from src.tools.builtin import memory as proxy_memory_gateway
 
+from tests.support.notes import change_note, put_away
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
@@ -41,8 +43,7 @@ POLICY_EXAMPLE = PROJECT_ROOT / "ToukaProxy" / "config" / "auth_policies.json.ex
 POLICY_TRACKED = PROJECT_ROOT / "ToukaProxy" / "config" / "auth_policies.json"
 SMOKE_FACT_ID = re.compile(r"ID:\s*([^)]+)")  # same parser as tests/smoke/smoke_memory_tools.py
 INDEX_LATER = "語意索引稍後補上"
-SEMANTIC_DOWN = "語意搜尋暫時無法使用"  # the query note (lifecycle.SEMANTIC_DOWN_NOTE)
-DEDUP_SKIPPED = "語意查重暫時無法使用"  # the save / supersede note
+DEDUP_SKIPPED = "語意查重暫時無法使用"  # the save / update note
 OLD_CREATE = (
     "CREATE TABLE facts (id TEXT PRIMARY KEY, agent_id TEXT, content TEXT, tags TEXT,"
     " importance TEXT DEFAULT NULL, emotions TEXT DEFAULT NULL, created_at INTEGER,"
@@ -300,37 +301,33 @@ async def test_archive_sqlite_wins(
     archived = await _memory("forget", identity, fact_id_to_archive=fact_id)
     found = await _memory("query", identity, query="the old address")
 
-    assert "archived" in archived
+    assert "收起來了" in archived
     assert _row(store, fact_id)["archived"] == 1
     assert _point(vector, identity, fact_id)["archived"] is False  # the index is stale
     assert "the old address" not in found
 
 
 @pytest.mark.asyncio
-async def test_semantic_results_rechecked_against_sqlite(
+async def test_finding_never_asks_the_vector_store(
     store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     identity, other = _identity(), _identity("Other")
     live = store.save_fact(identity, "live fact text")["id"]
     archived = store.save_fact(identity, "archived fact text")["id"]
-    store.archive_fact(identity, archived)
+    put_away(store, identity, archived)
     foreign = store.save_fact(other, "foreign fact text")["id"]
     stub = _vector_stub(monkeypatch)
     stub.query_vectors.return_value = [
-        {"fact_id": live, "content": "stale payload text", "created_at": 1, "_score": 0.9},
-        {"fact_id": archived, "content": "archived fact text", "created_at": 1, "_score": 0.8},
-        {"fact_id": "fact_missing", "content": "missing fact text", "created_at": 1, "_score": 0.7},
-        {"fact_id": foreign, "content": "foreign fact text", "created_at": 1, "_score": 0.6},
+        {"fact_id": live, "content": "stale payload text", "created_at": 1, "_score": 0.9}
     ]
 
-    found = await _memory("query", identity, query="zzz unmatched words", limit=10)
+    found = await _memory("query", identity, query="fact text", limit=10)
+    unmatched = await _memory("query", identity, query="zzz unmatched words", limit=10)
 
-    assert f"[ID: {live}]" in found
-    assert "live fact text" in found
-    for leaked in ("stale payload", "archived fact", "missing fact", "foreign fact"):
-        assert leaked not in found
-    for leaked_id in (archived, "fact_missing", foreign):
-        assert leaked_id not in found
+    assert f"[ID: {live}]" in found and "「live fact text」" in found
+    assert "archived fact" not in found and foreign not in found
+    assert live not in unmatched
+    stub.query_vectors.assert_not_called()
 
 
 # --- duplicate checks --------------------------------------------------------
@@ -342,7 +339,7 @@ async def test_save_dedupe_ignores_archived_or_missing_semantic_hits(
 ) -> None:
     identity = _identity()
     archived = store.save_fact(identity, "an old preference")["id"]
-    store.archive_fact(identity, archived)
+    put_away(store, identity, archived)
     stub = _vector_stub(monkeypatch)
     stub.query_vectors.return_value = [
         {"fact_id": archived, "content": "an old preference", "_score": 0.99},
@@ -387,7 +384,7 @@ async def test_exact_duplicate_is_caught_by_sqlite_without_the_vector_store(
     assert f"(ID: {first})" in again
     assert len(store.query_facts(identity, include_archived=True)) == 1
 
-    store.archive_fact(identity, first)
+    put_away(store, identity, first)
     after_archive = _fact_id(await _memory("save", identity, content="lunch is at one"))
     someone_else = await _memory("save", other, content="lunch is at one")
 
@@ -402,7 +399,7 @@ async def test_duplicate_scan_skips_archived_candidates(
     identity = _identity()
     store.save_fact(identity, "I like green tea")
     archived = store.save_fact(identity, "I really like green tea")["id"]
-    store.archive_fact(identity, archived)
+    put_away(store, identity, archived)
     stub = _vector_stub(monkeypatch)
 
     def similar(**kwargs: Any) -> list[dict[str, Any]]:
@@ -459,16 +456,18 @@ def test_query_vectors_without_a_collection_is_still_empty(vector: VectorStore) 
 
 
 @pytest.mark.asyncio
-async def test_query_says_so_when_the_semantic_search_fails(
+async def test_query_answers_the_same_when_the_semantic_search_fails(
     store: fm.FactualStore, vector: VectorStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     identity = _identity()
     await _memory("save", identity, content="the spare key is under the mat")
+    before = await _memory("query", identity, query="where is the spare key")
     _break_semantic_search(monkeypatch, vector)
 
     found = await _memory("query", identity, query="where is the spare key")
 
-    assert SEMANTIC_DOWN in found
+    assert "under the mat" in found
+    assert found == before
 
 
 @pytest.mark.asyncio
@@ -500,7 +499,7 @@ async def test_supersede_says_the_semantic_check_was_skipped(
         "manage_dups", identity, operation="supersede", target_id=old, content="I moved to Tainan"
     )
 
-    assert "已用新記憶取代" in reply
+    assert reply.startswith("接好了")
     assert DEDUP_SKIPPED in reply
 
 
@@ -549,57 +548,21 @@ def _clock(monkeypatch: pytest.MonkeyPatch, epoch: int) -> None:
     monkeypatch.setattr(fm, "get_current_epoch", lambda: epoch)
 
 
-def test_archive_fact_reports_what_happened(
-    store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    identity, other = _identity(), _identity("Other")
-    live = store.save_fact(identity, "a live memory")["id"]
-
-    assert store.archive_fact(other, live) is fm.ArchiveResult.NOT_FOUND
-    _clock(monkeypatch, 3_000_000_000)
-    assert store.archive_fact(identity, live) is fm.ArchiveResult.ARCHIVED
-    _clock(monkeypatch, 3_000_000_100)
-    assert store.archive_fact(identity, live) is fm.ArchiveResult.ALREADY_ARCHIVED
-    assert store.archive_fact(identity, "fact_missing") is fm.ArchiveResult.NOT_FOUND
-    assert _row(store, live)["archived"] == 1
-    assert _row(store, live)["updated_at"] == 3_000_000_000  # nothing changed the second time
-
-
-def test_archive_fact_takes_a_superseded_version_out_of_the_history(
-    store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    identity = _identity()
-    old = store.save_fact(identity, "I live in Taipei")["id"]
-    store.supersede_fact(identity, old, "I moved to Tainan")
-    _clock(monkeypatch, 3_000_000_000)
-
-    assert store.archive_fact(identity, old) is fm.ArchiveResult.DETACHED
-    assert _row(store, old)["superseded_by"] is None
-    assert _row(store, old)["updated_at"] == 3_000_000_000
-    _clock(monkeypatch, 3_000_000_100)
-    assert store.archive_fact(identity, old) is fm.ArchiveResult.ALREADY_ARCHIVED
-    assert _row(store, old)["updated_at"] == 3_000_000_000
-
-
 @pytest.mark.asyncio
-async def test_another_identity_cannot_take_my_old_version_out_of_the_history(
+async def test_another_identity_cannot_put_my_old_version_away(
     store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub = _vector_stub(monkeypatch)
     owner, other = _identity(), _identity("Other")
     old = store.save_fact(owner, "I live in Taipei")["id"]
-    new = store.supersede_fact(owner, old, "I moved to Tainan")["id"]
+    change_note(store, owner, old, "I moved to Tainan")
     before = _row(store, old)
     _clock(monkeypatch, 3_000_000_000)
 
-    assert store.archive_fact(other, old) is fm.ArchiveResult.NOT_FOUND
-    reply = await proxy_memory_gateway.memory_tools(
-        action="forget", identity=other, fact_id_to_archive=old
-    )
+    with pytest.raises(fm.SupersedeTargetError):
+        await _memory("forget", other, fact_id_to_archive=old)
 
-    assert "not found" in reply
-    assert _row(store, old)["superseded_by"] == new
-    assert _row(store, old)["updated_at"] == before["updated_at"]
+    assert _row(store, old) == before
     stub.archive_vector_by_fact_id.assert_not_called()
 
 
@@ -640,8 +603,8 @@ async def test_forgetting_twice_is_a_success_that_changes_nothing(
     first = await _memory("forget", identity, fact_id_to_archive=fact_id)
     second = await _memory("forget", identity, fact_id_to_archive=fact_id)
 
-    assert first == f"✅ Memory {fact_id} has been archived."
-    assert "already archived" in second
+    assert first.startswith("收起來了") and f"(ID: {fact_id})" in first
+    assert second == f"這一條早就收起來了，沒有改動 (ID: {fact_id})。"
     assert "❌" not in second  # the executor counts a reply with these as a failure
     assert "Error:" not in second
     assert stub.archive_vector_by_fact_id.call_count == 1
@@ -719,6 +682,28 @@ async def test_reindex_only_touches_the_callers_facts(
     assert _state(store, theirs) == "failed"
     assert _point(vector, identity, theirs) is None
     assert _point(vector, other, theirs) is None
+
+
+@pytest.mark.asyncio
+async def test_a_note_brought_back_while_the_index_was_down_is_filled_in_later(
+    store: fm.FactualStore, vector: VectorStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its old vector is still there, marked archived: that does not count as indexed."""
+    identity = _identity()
+    note = _fact_id(await _memory("save", identity, content="parking spot B2"))
+    await _memory("forget", identity, fact_id_to_archive=note)
+    with monkeypatch.context() as down:
+        down.setattr(vector, "save_vector", MagicMock(return_value=False))
+        await _memory("update", identity, fact_id=note, kind="bring_back")
+    assert _state(store, note) == "failed"
+    assert vector.query_vectors(identity, "parking spot B2", score_threshold=0.0) == []
+
+    reply = await _memory("reindex", identity)
+
+    assert "0 already indexed" in reply and "1 re-embedded" in reply
+    assert _state(store, note) == "ready"
+    hits = vector.query_vectors(identity, "parking spot B2", score_threshold=0.0)
+    assert [hit["fact_id"] for hit in hits] == [note]
 
 
 @pytest.mark.asyncio
@@ -824,7 +809,7 @@ async def test_diagnostics_shows_index_state_counts(
         _write(store.db_path, "UPDATE facts SET embedding_state = ? WHERE id = ?", (state, fact_id))
     archived = store.save_fact(identity, "archived and failed")["id"]
     _write(store.db_path, "UPDATE facts SET embedding_state = 'failed' WHERE id = ?", (archived,))
-    store.archive_fact(identity, archived)
+    put_away(store, identity, archived)
     stub = _vector_stub(monkeypatch)
 
     result = await _memory("diagnostics", identity)
@@ -969,7 +954,7 @@ async def test_archive_without_a_vector_store_is_marked(
 
     reply = await _memory("forget", identity, fact_id_to_archive=fact_id)
 
-    assert "archived" in reply
+    assert "收起來了" in reply
     assert _state(store, fact_id) == "failed"
 
 
@@ -981,7 +966,7 @@ async def test_reindex_marks_archived_facts_without_a_vector_ready_without_writi
     stub.indexed_fact_ids.return_value = set()
     identity = _identity()
     fact_id = store.save_fact(identity, "never reached the index")["id"]
-    store.archive_fact(identity, fact_id)
+    put_away(store, identity, fact_id)
     _write(store.db_path, "UPDATE facts SET embedding_state = 'failed' WHERE id = ?", (fact_id,))
 
     await _memory("reindex", identity)
@@ -997,7 +982,7 @@ async def test_reindex_keeps_an_archived_fact_failed_when_the_sync_fails(
     stub = _vector_stub(monkeypatch)
     identity = _identity()
     fact_id = store.save_fact(identity, "the index refuses the archive")["id"]
-    store.archive_fact(identity, fact_id)
+    put_away(store, identity, fact_id)
     _write(store.db_path, "UPDATE facts SET embedding_state = 'failed' WHERE id = ?", (fact_id,))
     stub.indexed_fact_ids.return_value = {fact_id}
     stub.archive_vector_by_fact_id.return_value = False
@@ -1016,7 +1001,7 @@ async def test_reindex_archive_sync_only_touches_the_callers_facts(
     stub.indexed_fact_ids.return_value = set()
     identity, other = _identity(), _identity("Other")
     theirs = store.save_fact(other, "their archived fact")["id"]
-    store.archive_fact(other, theirs)
+    put_away(store, other, theirs)
     _write(store.db_path, "UPDATE facts SET embedding_state = 'failed' WHERE id = ?", (theirs,))
 
     await _memory("reindex", identity)

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Final
 
 from memory_server.factual import SupersedeTargetError
 from memory_server.models.conversation_search import ConversationSearchError
@@ -16,7 +16,7 @@ from src.services.continuity_events import events_scope
 from src.services.conversation_beside import beside_for
 from src.services.conversation_photos import PhotoNotShownError
 from src.services.memory_source_resolver import MemorySourceResolver
-from src.services.memory_teller import before_save
+from src.services.memory_teller import before_save, who_asks
 from src.services.tool_errors import (
     INTERNAL_ERROR,
     PERMISSION_DENIED,
@@ -33,6 +33,23 @@ logger = logging.getLogger(__name__)
 _SOURCE_RESOLVER = MemorySourceResolver()
 # 可信參數：只由閘道依執行器注入的 kwargs 組成；外面帶進來的同名參數一律剝掉
 _TRUSTED_SOURCE_KWARGS = frozenset({"source_context", "source_resolver", "beside", "teller"})
+# 會看到或動到筆記的動作：先問替哪一位主人（ADR-0401）；對話、統計、重建索引不看這個
+_NOTE_ACTIONS = frozenset({"save", "query", "update", "forget", "random", "manage_dups"})
+# 那一段動不了的原因 → 怎麼說、下一步；不把編號念回去，看不到的和沒有的同一句
+_WHY_NOT: Final = {
+    "not_found": (
+        "You have no note with that ID.", "Query again and copy the ID from the result.",
+    ),
+    "replaced": (
+        "Nothing saved: that part was already changed.",
+        "Query that ID to see the whole note, then use the ID of its current part.",
+    ),
+    "put_away": (
+        "Nothing saved: that note was put away.",
+        "If he wants it back, use update with kind=bring_back. If this is something new, "
+        "save it as a new note.",
+    ),
+}
 
 # --- [依賴管理：SSOT Import] ---
 try:
@@ -47,6 +64,30 @@ except ImportError:
 # 註：記憶動作不需要 resource_proxy（向量/事實庫經 get_resource_proxy() 單例自取）；
 # 只有 vault 動作需要，且 vault 走另一條 dispatcher 路徑。
 _NON_MEMORY_KWARGS = EXECUTION_CONTEXT_KWARG_NAMES | {"resource_proxy"} | _TRUSTED_SOURCE_KWARGS
+
+
+async def _trusted(
+    action: str, fields: dict[str, Any], kwargs: dict[str, Any]
+) -> dict[str, Any] | str:
+    """閘道自己蓋上的參數，只由執行器注入的執行資訊組成；字串＝不往下做，直接回給靈魂."""
+    if action == "conversations":
+        beside = beside_for(kwargs)
+        return beside if isinstance(beside, str) else {"beside": beside}
+    if action not in _NOTE_ACTIONS:
+        return {}
+    where = (kwargs.get("identity"), kwargs.get("_ctx"))
+    run = {name: kwargs.get(name) for name in ("session_id", "request_id")}
+    if fields.get("content") is not None:  # 有新的字要存（save、改、補充、一步取代）
+        return await before_save(_SOURCE_RESOLVER, fields, *where, **run)
+    teller = await who_asks(_SOURCE_RESOLVER, *where, **run)
+    if isinstance(teller, str):
+        return teller
+    trusted: dict[str, Any] = {"teller": teller}
+    if fields.get("include_sources"):
+        trusted["source_resolver"] = _SOURCE_RESOLVER
+    if fields.get("he_asked"):  # 他不在場，就不是他這時候叫的
+        trusted["he_asked"] = bool((kwargs.get("_ctx") or {}).get("human_principal_id"))
+    return trusted
 
 
 async def memory_tools(action: str, **kwargs: Any) -> str:
@@ -80,39 +121,17 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
     try:
         # 過濾掉執行器中繼 kwargs（與 resource_proxy），只轉發 identity ＋ 領域參數。
         clean_kwargs = {k: v for k, v in kwargs.items() if k not in _NON_MEMORY_KWARGS}
-        # 來源、哪一位主人、是不是他說的，只由可信執行資訊組成（session_id／request_id／_ctx 由
-        # 執行器注入）；一步取代（manage_dups 的 supersede）存的新記憶也一樣
-        supersede = action == "manage_dups" and clean_kwargs.get("operation") == "supersede"
-        if action == "save" or supersede:
-            trusted = await before_save(
-                _SOURCE_RESOLVER,
-                clean_kwargs,
-                kwargs.get("identity"),
-                kwargs.get("_ctx"),
-                session_id=kwargs.get("session_id"),
-                request_id=kwargs.get("request_id"),
-            )
-            if isinstance(trusted, str):
-                return trusted
-            clean_kwargs.update(trusted)
-        elif action == "query" and clean_kwargs.get("include_sources"):
-            clean_kwargs["source_resolver"] = _SOURCE_RESOLVER
-        elif action == "conversations":
-            clean_kwargs["beside"] = beside = beside_for(kwargs)
-            if isinstance(beside, str):
-                return beside
+        trusted = await _trusted(action, clean_kwargs, kwargs)
+        if isinstance(trusted, str):
+            return trusted
+        clean_kwargs.update(trusted)
         # 無痕、子代理、派工的記憶事件不記（記憶工具本身的行為不變）
         with events_scope(kwargs.get("_ctx")):
             return await external_memory_tools(action=action, **clean_kwargs)
-    except SupersedeTargetError:  # 查無（含別人的、已封存、已被取代）：同一句，不回顯 id
+    except SupersedeTargetError as exc:
+        says, next_step = _WHY_NOT[exc.reason]
         return build_tool_error(
-            RESOURCE_NOT_FOUND,
-            "The memory to supersede is not one of your active memories.",
-            suggestion=(
-                "Query again and use the ID of the current version; forgotten or already "
-                "superseded memories cannot be superseded. Otherwise save this as a new memory."
-            ),
-            action=action,
+            RESOURCE_NOT_FOUND, says, suggestion=next_step, reason=exc.reason, action=action
         )
     except PhotoNotShownError as exc:
         return build_tool_error(VALIDATION_ERROR, str(exc), reason="photo_not_shown", action=action)

@@ -24,6 +24,7 @@ _ORIGIN_SAYS = (
     "怎麼知道的：he_said 他自己說的（留著他的說法，系統會核對）；my_thought 你想的；"
     "looked_up 網頁或檔案看到的"
 )
+_AS_BEFORE = "沒給就沿用原來的"
 
 
 def _calendar_date(value: str | None) -> str | None:
@@ -50,14 +51,15 @@ class MemorySaveInput(PublicToolInput):
     action: Literal["save"]
     content: str = Field(
         description=(
-            f"save 必填：記憶內容；最多 {MAX_CONTENT_LENGTH:,} 字，超過的會切掉，長的分幾筆存"
+            "一件事，寫清楚是誰的事；留著他的說法（「可能要延期」不要寫成「會延期」）。"
+            f"最多 {MAX_CONTENT_LENGTH:,} 字，超過的會切掉"
         )
     )
-    tags: list[str] | None = Field(None, description="一般標籤，與 emotions 感情標籤不同")
-    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description="重要度 (1-5)")
-    emotions: list[str] | None = Field(
-        None, description="自由感情標籤，例如感謝、期待；不限制固定詞彙"
+    tags: list[str] | None = Field(
+        None, description="分類，加上這件事的其他說法和別名：找的時候照字比對，沒寫到就對不到"
     )
+    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description="5 最重要")
+    emotions: list[str] | None = Field(None, description="感情標籤")
     origin: _Origin | None = Field(None, description=_ORIGIN_SAYS)
 
 
@@ -65,28 +67,18 @@ class MemoryQueryInput(PublicToolInput):
     """Public input model for MemoryQuery."""
 
     action: Literal["query"]
-    query: str = Field("", description="檢索字詞；最近／recent 字樣只切檢索策略，不自動限制七日")
-    limit: int = Field(5, ge=1, description="回傳筆數上限")
-    tags: list[str] | None = Field(None, description="一般標籤篩選")
-    importance: Literal["1", "2", "3", "4", "5"] | None = Field(
-        None, description="最低重要度 (1-5)"
-    )
-    emotions: list[str] | None = Field(None, description="自由感情標籤篩選，與 tags 分開")
-    date_start: str | None = Field(
-        None, description="YYYY-MM-DD 起日；與 is_recent 同給時採較晚起點"
-    )
-    date_end: str | None = Field(None, description="YYYY-MM-DD 迄日，包含該日最後一秒")
-    is_recent: bool = Field(False, description="限制最近 7 日；可與 date_start/date_end 交集使用")
-    include_sources: bool = Field(
-        False, description="每筆附一行來源（哪段對話或哪次心跳、原文還在不在）；只讀，不回原文"
-    )
-    include_history: bool = Field(
-        False,
+    query: str = Field(
+        "",
         description=(
-            "每筆附上被新記憶取代前的舊版本（只限被 supersede 取代的；"
-            "用 forget 封存的不會出現）；只讀"
+            "先想那件事會怎麼寫，用空白隔開幾個詞：人名、東西、別的說法；也可以填 ID。"
+            "空的＝最近記的"
         ),
     )
+    limit: int = Field(5, ge=1, description="最多給幾件")
+    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description="最低重要度")
+    date_start: str | None = Field(None, description="YYYY-MM-DD 起日（台北整天，含當日）")
+    date_end: str | None = Field(None, description="YYYY-MM-DD 迄日（台北整天，含當日）")
+    include_sources: bool = Field(False, description="每段附來源：哪段對話、原文還在不在")
 
     @field_validator("date_start", "date_end")
     @classmethod
@@ -95,14 +87,47 @@ class MemoryQueryInput(PublicToolInput):
         return _calendar_date(value)
 
 
+class MemoryUpdateInput(PublicToolInput):
+    """Public input model for MemoryUpdate: one more part of a note, or a note put back."""
+
+    action: Literal["update"]
+    fact_id: str = Field(min_length=1, description="哪一段：query 或 save 給的 ID")
+    kind: Literal["changed", "added", "bring_back"] = Field(
+        description=(
+            "changed 改了，那一段不算了；added 多了新消息，那一段還算；"
+            "bring_back 放回收起來的，只要 fact_id"
+        )
+    )
+    content: str | None = Field(
+        None,
+        min_length=1,
+        description="changed 寫現在的樣子，是說錯了還是後來變了要寫清楚；added 只寫新的",
+    )
+    tags: list[str] | None = Field(None, description=_AS_BEFORE)
+    importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description=_AS_BEFORE)
+    emotions: list[str] | None = Field(None, description=_AS_BEFORE)
+    origin: _Origin | None = Field(None, description=_ORIGIN_SAYS)
+
+    @model_validator(mode="after")
+    def require_kind_fields(self) -> MemoryUpdateInput:
+        """The new words come with changed and added; bring_back takes only the ID."""
+        new_part = (self.content, self.tags, self.importance, self.emotions, self.origin)
+        if self.kind != "bring_back" and self.content is None:
+            raise PydanticCustomError("update_content", "changed and added require content")
+        if self.kind == "bring_back" and any(value is not None for value in new_part):
+            raise PydanticCustomError("bring_back_fields", "bring_back takes only fact_id")
+        return self
+
+
 class MemoryForgetInput(PublicToolInput):
     """Public input model for MemoryForget."""
 
     action: Literal["forget"]
     fact_id_to_archive: str = Field(
         min_length=1,
-        description="forget 必填：query/save 結果中的 factual ID，不是顯示序號或 vector point ID",
+        description="收起來不再提，放得回來。現在那一段的 ID 收整條，改掉的舊段只收那一段",
     )
+    he_asked: bool = Field(False, description="是他叫你忘的")
 
 
 class MemoryDuplicatesInput(PublicToolInput):
@@ -259,6 +284,7 @@ class MemoryConversationsInput(PublicToolInput):
 MEMORY_ACTION_CONTRACTS = {
     "save": MemorySaveInput,
     "query": MemoryQueryInput,
+    "update": MemoryUpdateInput,
     "forget": MemoryForgetInput,
     "manage_dups": MemoryDuplicatesInput,
     "random": MemoryRandomInput,

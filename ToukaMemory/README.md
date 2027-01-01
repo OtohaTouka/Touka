@@ -77,9 +77,13 @@ proxy.read_file_text(path)
 ## 🧩 主要原生工具 (Toolset v5.1)
 
 ### 1. 記憶管家 (`memory_tools`)
-- **`action="save"`**: 語義化儲存，支援 `importance` 與 `emotions`。
-- **`action="query"`**: 檢索對話與事實。
+- **`action="save"`**: 記一件新的事，寫清楚是誰說的；支援 `tags`、`importance`、`emotions`。
+- **`action="query"`**: 照字找自己的筆記，同一件事新的舊的一起回來。
+- **`action="update"`**: 改掉、補充一條，或把收起來的放回。
+- **`action="forget"`**: 收起來，不刪。
 - **`action="random"`**: 隨機回想舊記憶。
+- **`action="conversations"`**: 查和讀以前對話的原文、附件與工具結果。
+- 細節見 `docs/architecture/MEMORY_INTERFACE.md`「靈魂自己的筆記」（ADR-0401）。
 
 ### 1-A-0. 模組邊界合規（diag.py 修復）⭐（2026-05-18）
 - `memory_server/tools/diag.py` 已修復禁令 6 違規：移除直接 import `src.services.resource_manager` 和 `src.utils.time_utils`，改用 `get_resource_proxy()` 和 `get_current_epoch()`（均來自 `memory_server.config_utils`）。

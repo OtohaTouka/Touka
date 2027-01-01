@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -14,6 +16,7 @@ from mcp import types
 from memory_server import tools as memory_gateway
 from memory_server.factual import FactualStore
 from memory_server.models.mission import Task
+from memory_server.services.lifecycle import forget_note, update_note
 from memory_server.services.manager import MemoryManager
 from memory_server.services.mission_manager import MissionManager
 from memory_server.tools import diag
@@ -63,17 +66,16 @@ CASES = [
             "action": "query",
             "query": "specific",
             "limit": 2,
-            "tags": ["tag"],
             "importance": "4",
-            "emotions": ["期待"],
             "date_start": "2026-09-10",
             "date_end": "2026-09-11",
-            "is_recent": True,
             "include_sources": True,
-            "include_history": True,
         },
     ),
-    ("memory_tools", {"action": "forget", "fact_id_to_archive": "fact-selected"}),
+    (
+        "memory_tools",
+        {"action": "forget", "fact_id_to_archive": "fact-selected", "he_asked": True},
+    ),
     (
         "memory_tools",
         {
@@ -231,6 +233,19 @@ CASES = [
             "source": "legacy",
         },
     ),
+    (
+        "memory_tools",
+        {
+            "action": "update",
+            "fact_id": "fact-selected",
+            "kind": "added",
+            "content": "one more thing about it",
+            "tags": ["tag"],
+            "importance": "4",
+            "emotions": ["期待"],
+            "origin": "looked_up",
+        },
+    ),
 ]
 # The other ways to call an action: these exclude the case above, together they cover all fields.
 OTHER_MODES = {
@@ -283,6 +298,7 @@ async def _execute(
         {
             "identity": AgentIdentity.for_role(agent_id="DebugAgent", role="Owner"),
             "session_id": "trusted-session",
+            "human_principal_id": "trusted-human",  # 他在場：forget 的 he_asked 才算數
             "auth_level": "SafeAuto",
             "model": "mock-producer",
         },
@@ -296,15 +312,17 @@ async def _memory_observation(
     manager = create_autospec(MemoryManager, instance=True)
     manager.save_memory = AsyncMock(return_value="saved")
     manager.query_memory = AsyncMock(return_value="queried")
-    manager.resolve_duplicate.return_value = "archived"
     monkeypatch.setattr(memory_gateway, "_global_manager", manager)
     action = args["action"]
     leaf = AsyncMock(return_value="ok")
     if action in {"random", "diagnostics", "reindex", "conversations"}:
         monkeypatch.setitem(memory_gateway.MEMORY_ACTIONS, action, leaf)
-    supersede = MagicMock(return_value="superseded")
-    if action == "manage_dups":
-        monkeypatch.setattr(diag, "supersede_memory", supersede)
+    update = create_autospec(update_note, return_value="noted")
+    forget = create_autospec(forget_note, return_value="put away")
+    monkeypatch.setattr(memory_gateway, "update_note", update)
+    monkeypatch.setattr(memory_gateway, "forget_note", forget)
+    monkeypatch.setattr(diag, "update_note", update)
+    monkeypatch.setattr(diag, "forget_note", forget)
     # 這裡沒有真人在網頁上；照片「在場才能看」由 test_old_photos.py 管
     monkeypatch.setattr(conversation_beside, "refused_look", lambda _ctx: None)
     result = await _execute(monkeypatch, "memory_tools", memory.memory_tools, args)
@@ -316,26 +334,40 @@ async def _memory_observation(
         assert actual.pop("identity").agent_id == "DebugAgent"
         return {"action": action, **actual}
     if action == "forget":
-        manager.resolve_duplicate.assert_called_once()
+        update.assert_not_called()
+        forget.assert_called_once()
+        got = inspect.signature(forget_note).bind(*forget.call_args.args, **forget.call_args.kwargs)
+        assert got.arguments["manager"] is manager
+        assert got.arguments["identity"].agent_id == "DebugAgent"
         return {
             "action": "forget",
-            "fact_id_to_archive": manager.resolve_duplicate.call_args.kwargs["fact_id_to_archive"],
+            "fact_id_to_archive": got.arguments["fact_id"],
+            "he_asked": got.arguments["he_asked"],
         }
-    if action == "manage_dups":
-        manager.resolve_duplicate.assert_not_called()
+    if action in {"update", "manage_dups"}:
+        forget.assert_not_called()
         manager.find_duplicates.assert_not_called()
-        supersede.assert_called_once()
-        called_manager, who, old_fact_id, content = supersede.call_args.args
-        assert called_manager is manager and who.agent_id == "DebugAgent"
+        update.assert_called_once()
+        got = inspect.signature(update_note).bind(*update.call_args.args, **update.call_args.kwargs)
+        assert got.arguments["manager"] is manager
+        assert got.arguments["identity"].agent_id == "DebugAgent"
+        given = {
+            key: got.arguments[key]
+            for key in ("content", "tags", "importance", "emotions", "origin")
+        }
+        if action == "update":
+            return {
+                "action": "update",
+                "fact_id": got.arguments["fact_id"],
+                "kind": got.arguments["kind"],
+                **given,
+            }
+        assert got.arguments["kind"] == "changed"  # supersede 就是改了
         return {
             "action": "manage_dups",
             "operation": "supersede",
-            "target_id": old_fact_id,
-            "content": content,
-            **{
-                key: supersede.call_args.kwargs[key]
-                for key in ("tags", "importance", "emotions", "origin")
-            },
+            "target_id": got.arguments["fact_id"],
+            **given,
         }
     leaf.assert_awaited_once()
     assert leaf.await_args.kwargs["identity"].agent_id == "DebugAgent"
@@ -578,20 +610,21 @@ async def test_manage_dups_resolve_still_reaches_the_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manager = create_autospec(MemoryManager, instance=True)
-    manager.resolve_duplicate.return_value = "archived"
     monkeypatch.setattr(memory_gateway, "_global_manager", manager)
+    forget = create_autospec(forget_note, return_value="put away")
+    monkeypatch.setattr(diag, "forget_note", forget)
     args = {"action": "manage_dups", "operation": "resolve", "target_id": "fact-selected"}
 
     result = await _execute(monkeypatch, "memory_tools", memory.memory_tools, args)
 
-    assert "archived" in result
-    manager.resolve_duplicate.assert_called_once()
-    assert manager.resolve_duplicate.call_args.args[1] == "fact-selected"
+    assert "put away" in result
+    forget.assert_called_once()
+    assert forget.call_args.args[2] == "fact-selected"
 
 
 def test_real_flow_observation_assertion_rejects_dropped_emotions() -> None:
-    expected = _field_values({"action": "query", "emotions": ["期待"]})
-    dropped_by_backend = _field_values({"action": "query"})
+    expected = _field_values({"action": "save", "emotions": ["期待"]})
+    dropped_by_backend = _field_values({"action": "save"})
     assert guard.observation_errors(expected, dropped_by_backend)
 
 
@@ -641,7 +674,6 @@ async def test_query_fact_id_can_archive_only_its_own_identity(
     unrelated = factual.save_fact(other, "unique fact")["id"]
     manager = MemoryManager.__new__(MemoryManager)
     vector = MagicMock()
-    vector.query_vectors.return_value = []
     monkeypatch.setattr(manager, "get_factual_store", lambda: factual)
     monkeypatch.setattr(manager, "get_vector_store", lambda: vector)
     monkeypatch.setattr(memory_gateway, "get_manager", lambda: manager)
@@ -655,15 +687,16 @@ async def test_query_fact_id_can_archive_only_its_own_identity(
         memory.memory_tools,
         {"action": "forget", "fact_id_to_archive": selected},
     )
-    assert "archived" in archived
-    await _execute(
+    assert "收起來了" in archived
+    refused = await _execute(
         monkeypatch,
         "memory_tools",
         memory.memory_tools,
         {"action": "forget", "fact_id_to_archive": unrelated},
     )
-    assert factual.query_facts(own, query="unique") == []
-    assert [item["id"] for item in factual.query_facts(other, query="unique")] == [unrelated]
+    assert json.loads(refused)["error_class"] == "resource_not_found"
+    assert factual.query_facts(own) == []
+    assert [item["id"] for item in factual.query_facts(other)] == [unrelated]
     vector.archive_vector_by_fact_id.assert_called_once_with(own, selected)
 
 
@@ -751,4 +784,3 @@ async def test_manage_duplicates_scan_reaches_read_backend(monkeypatch: pytest.M
     )
     manager.find_duplicates.assert_called_once()
     assert manager.find_duplicates.call_args.args[0].agent_id == "DebugAgent"
-    manager.resolve_duplicate.assert_not_called()

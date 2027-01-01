@@ -9,6 +9,8 @@ import logging
 import random
 from typing import TYPE_CHECKING, Any
 
+from memory_server.models.teller import Teller
+from memory_server.services.notes import NOT_AN_ID
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import format_taipei
 from memory_server.utils.memory_worker import run_memory_job
@@ -29,10 +31,15 @@ class MemoryRecallUnavailableError(Exception):
 
 
 async def random_recall(
-    identity: AgentIdentity, manager: MemoryManager, **kwargs: Any
+    identity: AgentIdentity, manager: MemoryManager, teller: Teller | None = None, **kwargs: Any
 ) -> str:
-    """隨機回想：從舊對話紀錄 (Legacy) 與事實庫各抽幾則；兩個來源各自記錄錯誤。"""
+    """隨機回想：從舊對話紀錄 (Legacy) 與事實庫各抽幾則；兩個來源各自記錄錯誤。
+
+    只抽這位主人看得到的（``teller``，可信參數）；舊對話分不出是誰說的，共用的靈魂不抽。
+    """
     _ = kwargs
+    who = teller or Teller()
+    old_talk = 0 if who.shared else RECALL_SAMPLE_SIZE
     # 1. 抽取 Legacy 對話紀錄（沒有舊對話庫時為空；讀取失敗另外記下）
     legacy_messages: list[dict[str, Any]] = []
     legacy_failed = False
@@ -40,7 +47,7 @@ async def random_recall(
         legacy_messages = await run_memory_job(
             lambda: manager.get_legacy_sync_service()
             .get_store(identity)
-            .get_random_messages(limit=RECALL_SAMPLE_SIZE)
+            .get_random_messages(limit=old_talk)
         )
     except Exception:
         legacy_failed = True
@@ -54,7 +61,8 @@ async def random_recall(
         all_facts = await run_memory_job(
             lambda: manager.get_factual_store().query_facts(identity=identity, exclude_flagged=True)
         )
-        fact_results = random.sample(all_facts, min(RECALL_SAMPLE_SIZE, len(all_facts)))
+        seen = list(filter(who.may_see, all_facts))
+        fact_results = random.sample(seen, min(RECALL_SAMPLE_SIZE, len(seen)))
     except Exception:
         facts_failed = True
         logger.exception("Error reading factual store for %s", identity.agent_id)
@@ -84,7 +92,8 @@ async def random_recall(
         output.append("📌 **[深層事實回憶]**")
         for i, f in enumerate(fact_results, 1):
             date_str = format_taipei(f["created_at"], with_time=False, unknown="未知時間")
-            output.append(f"{i}. ({date_str}) {f['content']}")
+            text = "\n   ".join(f["content"].replace(*NOT_AN_ID).splitlines())
+            output.append(f"{i}. ({date_str}) {text}")
 
     fragments = wrap_historical_data("memory_recall", "\n".join(output))
     output = [f"🧠 隨機抽出的舊紀錄片段：\n{fragments}"]

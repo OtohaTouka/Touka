@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock, create_autospec, patch
 import pytest
 from memory_server import factual as fm
 from memory_server import tools as memory_gateway
+from memory_server.services.lifecycle import forget_note
 from memory_server.services.manager import MemoryManager
 from memory_server.services.mission_manager import MissionManager, MissionPersistenceError
 from memory_server.vector import VectorStore
@@ -46,6 +47,8 @@ from src.utils.continuity_events_db import agent_epoch_key, list_agent_events
 from src.utils.history_manager import TreeMessageManager
 from src.utils.interrupted_turn import continuable
 from src.utils.time_utils import get_current_epoch
+
+from tests.support.notes import change_note
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -743,8 +746,9 @@ async def test_repeated_or_failed_saves_record_nothing(
 async def test_forget_records_only_a_real_archive(store: fm.FactualStore, vector: Any) -> None:
     soul = _soul()
     fact_id = store.save_fact(soul, "to be forgotten")["id"]
-    assert "archived" in await _memory("forget", soul, fact_id_to_archive=fact_id)
-    assert "not found" in await _memory("forget", soul, fact_id_to_archive="fact_missing")
+    assert "收起來了" in await _memory("forget", soul, fact_id_to_archive=fact_id)
+    missing = await _memory("forget", soul, fact_id_to_archive="fact_missing")
+    assert json.loads(missing)["error_class"] == "resource_not_found"
     events = await _events(soul)
     assert [(e["kind"], e["subject"]) for e in events] == [("memory_archived", fact_id)]
 
@@ -753,20 +757,20 @@ async def test_forget_records_only_what_changed(store: fm.FactualStore, vector: 
     soul = _soul()
     plain = store.save_fact(soul, "forgotten once")["id"]
     old = store.save_fact(soul, "an old version")["id"]
-    store.supersede_fact(soul, old, "the new version")
+    change_note(store, soul, old, "the new version")
 
     await _memory("forget", soul, fact_id_to_archive=plain)
     again = await _memory("forget", soul, fact_id_to_archive=plain)
-    detached = await _memory("forget", soul, fact_id_to_archive=old)
+    only_old = await _memory("forget", soul, fact_id_to_archive=old)
 
-    assert "already archived" in again
-    assert "version history" in detached
+    assert "早就收起來了" in again
+    assert "只收這一段" in only_old
     events = await _events(soul)
     assert [(e["kind"], e["subject"]) for e in events] == [
         ("memory_archived", plain),
         ("memory_archived", old),
     ]
-    assert vector.archive_vector_by_fact_id.call_count == 2
+    assert vector.archive_vector_by_fact_id.call_count == 1  # 改掉的那段本來就不在索引裡
 
 
 async def test_supersede_records_one_event_with_the_new_id(
@@ -781,7 +785,7 @@ async def test_supersede_records_one_event_with_the_new_id(
     missing = await _memory(
         "manage_dups", soul, operation="supersede", target_id="fact_missing", content="x y z"
     )
-    assert "not one of your active memories" in missing
+    assert json.loads(missing)["error_class"] == "resource_not_found"
     events = await _events(soul)
     assert [(e["kind"], e["subject"], e["metadata"]) for e in events] == [
         ("memory_superseded", old, {"new_fact_id": new})
@@ -793,8 +797,8 @@ async def test_resolve_in_a_worker_thread_is_recorded(
 ) -> None:
     soul = _soul()
     fact_id = store.save_fact(soul, "archived from a thread")["id"]
-    reply = await asyncio.to_thread(manager.resolve_duplicate, soul, fact_id)
-    assert "archived" in reply
+    reply = await asyncio.to_thread(forget_note, manager, soul, fact_id)
+    assert "收起來了" in reply
     assert await _kinds(soul) == ["memory_archived"]
 
 
@@ -814,6 +818,4 @@ async def test_memory_replies_are_unchanged_when_the_recorder_breaks(
     saved = await _memory("save", soul, content="still saved")
     assert saved.startswith("Memory successfully saved (ID: ")
     fact_id = _fact(saved)
-    assert await _memory("forget", soul, fact_id_to_archive=fact_id) == (
-        f"✅ Memory {fact_id} has been archived."
-    )
+    assert (await _memory("forget", soul, fact_id_to_archive=fact_id)).startswith("收起來了")

@@ -1,10 +1,10 @@
 """Memory lifecycle: one step replaces a memory, and the old version stays linked to the new one.
 
-``manage_dups(operation="supersede")`` saves the new memory and archives the old one in one
-transaction (old ``superseded_by`` -> new). The new content goes through the same checks as
-``save``: the same words again are not stored twice, close ones are stored and listed. The memory
-being replaced must be an active memory of the same identity. ``query(include_history=true)`` walks
-back from this query's active results only, so forgotten memories never come back.
+``manage_dups(operation="supersede")`` is ``update`` with ``kind="changed"``: it saves the new
+memory and archives the old one in one transaction (old ``superseded_by`` -> new). The new content
+goes through the same checks as ``save``: the same words again are not stored twice, close ones are
+stored and listed. The memory being replaced must be an active memory of the same identity.
+``query`` gives every version of a memory together; forgotten memories never come back.
 
 Every store is a tmp sandbox: a tmp FactualStore, and either an autospec vector stub or a
 tmp local Qdrant with a deterministic stand-in encoder. No embedding model is loaded, nothing
@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib
 import json
 import re
 import uuid
@@ -50,9 +49,8 @@ sqlite = fm.sqlite3
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 POLICY_EXAMPLE = PROJECT_ROOT / "ToukaProxy" / "config" / "auth_policies.json.example"
 SMOKE_FACT_ID = re.compile(r"ID:\s*([^)]+)")  # same parser as tests/smoke/smoke_memory_tools.py
-INDEX_LATER = "語意索引稍後補上"
-HISTORY_HEADER = "被取代前的版本"
-HISTORY_UNREADABLE = "暫時無法讀取"
+REPLACED = "改了，看下面"
+NOT_UPGRADED = "記憶庫還沒升級"
 FLAG_NOTE = "疑似指令"
 FROZEN_EPOCH = 1_760_000_000
 FORGED_SOURCE = {
@@ -91,11 +89,6 @@ class _SyntheticVectorFailure(Exception):
 
 class _SyntheticStoreFailure(sqlite.OperationalError):
     """A fact store failure raised by the doubles below (never carries real details)."""
-
-
-def _history_depth() -> int:
-    """Read at call time, so each test fails on its own before the module exists."""
-    return importlib.import_module("memory_server.services.lifecycle").MEMORY_HISTORY_MAX_DEPTH
 
 
 def _identity(prefix: str = "LifeProbe") -> AgentIdentity:
@@ -321,7 +314,6 @@ async def test_new_vector_failure_still_supersedes(store: fm.FactualStore, vecto
     reply = await _supersede(identity, old, "the new phone number")
 
     new = _fact_id(reply)
-    assert INDEX_LATER in reply
     assert _row(store, old)["superseded_by"] == new
     assert _row(store, new)["embedding_state"] == "failed"
 
@@ -430,7 +422,7 @@ async def test_the_memory_being_replaced_is_not_listed_as_a_close_one(
     replaced = await _supersede(identity, old, "I prefer aisle seats")
     new = _fact_id(replaced)
     assert _row(store, old)["superseded_by"] == new
-    assert "[ID: " not in replaced
+    assert "很像" not in replaced
 
     other = store.save_fact(identity, "aisle seats are my favourite")["id"]
     vector.query_vectors.return_value = [
@@ -439,7 +431,7 @@ async def test_the_memory_being_replaced_is_not_listed_as_a_close_one(
     ]
     reply = await _supersede(identity, new, "I really prefer aisle seats")
 
-    assert re.findall(r"\[ID: (\w+)\]", reply) == [other]
+    assert re.findall(r"^- .*\[ID: (\w+)\]", reply, re.MULTILINE) == [other]
     assert _row(store, new)["superseded_by"] == _fact_id(reply)
     assert _row(store, other)["archived"] == 0
 
@@ -471,7 +463,7 @@ async def _unavailable_target(
         return store.save_fact(other, "someone else's memory")["id"], other
     fact_id = store.save_fact(identity, f"a {kind} memory")["id"]
     if kind == "forgotten":
-        store.archive_fact(identity, fact_id)
+        _write(store.db_path, "UPDATE facts SET archived = 1 WHERE id = ?", (fact_id,))
     else:
         await _supersede(identity, fact_id, "the version that replaced it")
     return fact_id, None
@@ -501,7 +493,7 @@ async def test_target_errors_do_not_reveal_whether_the_memory_exists(
 ) -> None:
     identity = _identity()
     replies = set()
-    for kind in ("missing", "foreign", "forgotten", "superseded"):
+    for kind in ("missing", "foreign", "forgotten"):
         target, _ = await _unavailable_target(store, identity, kind)
         replies.add(await _supersede(identity, target, f"new wording for {kind}"))
 
@@ -513,14 +505,14 @@ async def test_target_is_rechecked_inside_the_transaction(
 ) -> None:
     identity = _identity()
     old = store.save_fact(identity, "checked first, archived before the write")["id"]
-    original = store.get_active_facts
+    original = store.query_facts
 
-    def archived_meanwhile(who: AgentIdentity, fact_ids: list[str]) -> dict[str, Any]:
-        found = original(who, fact_ids)
+    def archived_meanwhile(who: AgentIdentity, **more: Any) -> list[dict[str, Any]]:
+        found = original(who, **more)
         _write(store.db_path, "UPDATE facts SET archived = 1 WHERE id = ?", (old,))
         return found
 
-    monkeypatch.setattr(store, "get_active_facts", archived_meanwhile)
+    monkeypatch.setattr(store, "query_facts", archived_meanwhile)
 
     reply = await _supersede(identity, old, "a racing replacement")
 
@@ -716,14 +708,13 @@ async def test_gateway_records_the_trusted_source_for_supersede_only(
     )
     identity = _identity()
 
-    for operation in ("supersede", "resolve", "scan"):
+    for fields in (
+        {"operation": "supersede", "target_id": "fact-a", "content": "x"},
+        {"operation": "resolve", "target_id": "fact-a"},
+        {"operation": "scan"},
+    ):
         await proxy_memory_gateway.memory_tools(
-            action="manage_dups",
-            operation=operation,
-            target_id="fact-a",
-            content="x",
-            identity=identity,
-            source_context=FORGED_SOURCE,
+            action="manage_dups", identity=identity, source_context=FORGED_SOURCE, **fields
         )
 
     supersede, resolve, scan = seen
@@ -840,7 +831,7 @@ async def test_old_vector_is_archived_and_a_failure_is_left_for_reindex(
     assert "archived" in reply.lower()
 
 
-# --- include_history: back from active results only ----------------------------------
+# --- every version comes back together ------------------------------------------------
 
 
 async def _chain(identity: AgentIdentity, contents: list[str]) -> list[str]:
@@ -856,16 +847,10 @@ async def test_history_shows_versions_replaced_by_an_active_memory(
     identity = _identity()
     old, new = await _chain(identity, ["I work at the bakery", "I work at the library"])
 
-    plain = await _memory("query", identity, query="")
-    with_history = await _memory("query", identity, query="", include_history=True)
+    found = await _memory("query", identity, query="")
 
-    assert "I work at the library" in plain
-    assert "I work at the bakery" not in plain
-    assert HISTORY_HEADER not in plain
-    assert "I work at the library" in with_history
-    assert HISTORY_HEADER in with_history
-    assert f"[ID: {old}]" in with_history
-    assert with_history.index("library") < with_history.index("bakery")
+    assert found.index("bakery") < found.index(REPLACED) < found.index("library")
+    assert found.index(f"[ID: {old}]") < found.index(f"[ID: {new}]")
 
 
 async def test_forgotten_memories_never_come_back(store: fm.FactualStore, vector: Any) -> None:
@@ -874,56 +859,26 @@ async def test_forgotten_memories_never_come_back(store: fm.FactualStore, vector
     forgotten = _fact_id(await _memory("save", identity, content="a forgotten detail"))
     await _memory("forget", identity, fact_id_to_archive=forgotten)
 
-    found = await _memory("query", identity, query="", include_history=True, limit=10)
+    found = await _memory("query", identity, query="", limit=10)
 
     assert "the old plan" in found
     assert "a forgotten detail" not in found
 
 
-async def test_forgetting_the_active_version_hides_its_whole_history(
+async def test_flagged_old_version_is_noted_in_its_place(
     store: fm.FactualStore, vector: Any
 ) -> None:
     identity = _identity()
-    _, newest = await _chain(identity, ["draft one", "draft two"])
-    await _memory("forget", identity, fact_id_to_archive=newest)
-    _fact_id(await _memory("save", identity, content="something unrelated"))
-
-    found = await _memory("query", identity, query="", include_history=True, limit=10)
-
-    assert "something unrelated" in found
-    assert "draft one" not in found
-    assert "draft two" not in found
-
-
-async def test_flagged_old_version_is_noted_and_listed_last(
-    store: fm.FactualStore, vector: Any
-) -> None:
-    identity = _identity()
-    oldest, flagged, _ = await _chain(
+    _, flagged, _ = await _chain(
         identity, ["the plain oldest version", INJECTION, "the current version"]
     )
     assert json.loads(_row(store, flagged)["safety_flags"]) == ["prompt_injection_pattern"]
 
-    found = await _memory("query", identity, query="", include_history=True)
+    found = await _memory("query", identity, query="")
 
-    history = found[found.index(HISTORY_HEADER) :]
-    assert history.index("the plain oldest version") < history.index(INJECTION)
-    assert FLAG_NOTE in history[history.index(INJECTION) :]
-    assert oldest in history
-
-
-async def test_history_depth_is_capped(store: fm.FactualStore, vector: Any) -> None:
-    identity = _identity()
-    depth = _history_depth()
-    contents = [f"version number {index}" for index in range(depth + 2)]
-    await _chain(identity, contents)
-
-    found = await _memory("query", identity, query="", include_history=True)
-
-    shown = [content for content in contents if f"「{content}」" in found]
-    assert len(shown) == depth + 1  # the current one plus the cap
-    assert contents[0] not in found
-    assert "更早" in found
+    order = ["the plain oldest version", INJECTION, FLAG_NOTE, "the current version"]
+    assert sorted(order, key=found.index) == order
+    assert found.count(FLAG_NOTE) == 1
 
 
 async def test_history_never_crosses_identities_or_skips_the_status(
@@ -964,7 +919,7 @@ async def test_history_never_crosses_identities_or_skips_the_status(
             superseded_by=f"fact_foreign_{level}",
         )
 
-    found = await _memory("query", identity, query="", include_history=True)
+    found = await _memory("query", identity, query="")
 
     assert "my current memory" in found
     assert "my older memory" in found
@@ -973,7 +928,7 @@ async def test_history_never_crosses_identities_or_skips_the_status(
     assert "behind the foreign" not in found
 
 
-async def test_history_is_reported_unreadable_when_the_store_is_not_current(
+async def test_a_store_that_is_not_current_says_it_cannot_show_the_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manager: MemoryManager, vector: Any
 ) -> None:
     identity = _identity()
@@ -983,48 +938,10 @@ async def test_history_is_reported_unreadable_when_the_store_is_not_current(
     stuck = fm.FactualStore(base_dir=tmp_path / "old_vault")
     monkeypatch.setattr(MemoryManager, "_factual_store_singleton", stuck)
 
-    found = await _memory("query", identity, query="", include_history=True)
+    found = await _memory("query", identity, query="")
 
     assert "an old memory" in found
-    assert HISTORY_UNREADABLE in found
-
-
-async def test_history_read_error_does_not_fail_the_query(
-    store: fm.FactualStore, vector: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    identity = _identity()
-    await _chain(identity, ["before", "after"])
-
-    def broken(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
-        raise _SyntheticStoreFailure
-
-    monkeypatch.setattr(store, "superseded_history", broken)
-
-    found = await _memory("query", identity, query="", include_history=True)
-
-    assert "after" in found
-    assert HISTORY_UNREADABLE in found
-
-
-# --- forgetting an old version removes it (and older ones) from the history ----------
-
-
-async def test_forgetting_an_old_version_removes_it_from_the_history(
-    store: fm.FactualStore, vector: Any
-) -> None:
-    identity = _identity()
-    oldest, middle, newest = await _chain(identity, ["oldest text", "middle text", "newest text"])
-
-    reply = await _memory("forget", identity, fact_id_to_archive=middle)
-    found = await _memory("query", identity, query="", include_history=True)
-
-    assert "archived" in reply
-    assert _row(store, middle)["superseded_by"] is None
-    assert _row(store, oldest)["superseded_by"] == middle
-    assert "newest text" in found
-    assert "middle text" not in found
-    assert "oldest text" not in found
-    assert newest in found
+    assert NOT_UPGRADED in found
 
 
 async def test_forget_still_works_while_the_upgrade_failed(
@@ -1039,7 +956,7 @@ async def test_forget_still_works_while_the_upgrade_failed(
 
     reply = await _memory("forget", identity, fact_id_to_archive="fact_old0")
 
-    assert "archived" in reply
+    assert "收起來了" in reply
     assert stuck.query_facts(identity) == []
 
 
@@ -1062,7 +979,7 @@ async def test_duplicate_scan_skips_replaced_memories(
     assert new not in report
 
 
-async def test_close_memories_suggest_supersede_after_the_new_id(
+async def test_close_memories_suggest_update_after_the_new_id(
     store: fm.FactualStore, vector: Any
 ) -> None:
     identity = _identity()
@@ -1072,10 +989,10 @@ async def test_close_memories_suggest_supersede_after_the_new_id(
     reply = await _memory("save", identity, content="I enjoy window seats")
 
     assert _row(store, _fact_id(reply))["content"] == "I enjoy window seats"
-    assert reply.index("supersede") > reply.index(f"[ID: {live}]") > 0
+    assert reply.index("update") > reply.index(f"[ID: {live}]") > 0
 
 
-async def test_the_same_words_again_have_no_supersede_hint(
+async def test_the_same_words_again_have_no_update_hint(
     store: fm.FactualStore, vector: Any
 ) -> None:
     identity = _identity()
@@ -1084,7 +1001,7 @@ async def test_the_same_words_again_have_no_supersede_hint(
     reply = await _memory("save", identity, content="dinner at seven")
 
     assert _fact_id(reply) == live
-    assert "supersede" not in reply
+    assert "update" not in reply
 
 
 # --- the handler wiring: diag forwards explicit arguments only ------------------------
@@ -1097,12 +1014,12 @@ async def test_manage_dups_forwards_supersede_arguments_by_name(
     seen: dict[str, Any] = {}
 
     def fake(
-        manager: Any, who: AgentIdentity, old_fact_id: str, content: str, **kwargs: Any
+        manager: Any, who: AgentIdentity, fact_id: str, kind: str, content: str, **kwargs: Any
     ) -> str:
-        seen.update(manager=manager, who=who, old=old_fact_id, content=content, **kwargs)
+        seen.update(manager=manager, who=who, old=fact_id, kind=kind, content=content, **kwargs)
         return "replaced"
 
-    monkeypatch.setattr(diag, "supersede_memory", fake)
+    monkeypatch.setattr(diag, "update_note", fake)
     marker = object()
 
     reply = await diag.manage_duplicate_memories(
@@ -1124,6 +1041,7 @@ async def test_manage_dups_forwards_supersede_arguments_by_name(
         "manager": marker,
         "who": identity,
         "old": "fact-a",
+        "kind": "changed",
         "content": "new",
         "tags": ["t"],
         "importance": "2",
@@ -1141,7 +1059,7 @@ async def test_history_rows_read_the_same_fields_as_other_reads(
     old, new = await _chain(identity, ["the first wording", "the second wording"])
 
     [version] = store.superseded_history(identity, new, 3)
-    active = store.get_active_facts(identity, [new])[new]
+    [active] = store.query_facts(identity)
 
     assert version["id"] == old
     assert set(version) == set(active)
@@ -1156,7 +1074,8 @@ def test_the_write_itself_never_touches_another_identity(
     before = _rows(store, other)
 
     with pytest.raises(fm.SupersedeTargetError):
-        store.supersede_fact(identity, theirs, "my replacement")
+        changed = fm.PartKind.CHANGED
+        store.add_part(identity, theirs, "my replacement", kind=changed, thread=theirs)
 
     assert _rows(store, other) == before
     assert _rows(store, identity) == []

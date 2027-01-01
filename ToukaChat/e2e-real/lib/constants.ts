@@ -85,7 +85,8 @@ export const OLD_MESSAGE = [
 ].join("\n");
 // 工具參數裡的這個字，假模型換成上一個工具結果裡的 message_ref
 export const MESSAGE_REF_SLOT = "E2E_MESSAGE_REF";
-// 靈魂自己的筆記（ADR-0401）：他先說一句，後來改了主意。這個字換成上一個工具結果裡第一筆筆記的編號
+// 靈魂自己的筆記（ADR-0401）：他先說一句，後來改了主意。這個字換成上一個工具結果裡
+// 最後一個筆記編號：一件事的每一段由舊到新，最後那段是現在的樣子
 export const NOTE_ID_SLOT = "E2E_NOTE_ID";
 export const NOTE_BEFORE = "晨跑都在河濱公園，一次五公里";
 export const NOTE_AFTER = "晨跑改到學校操場，一次三公里";
@@ -338,13 +339,19 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   E2E_SEQ_FIND_LATE: [{ query: LATE_WORDS }].map(askConversations),
   // 查到他傳過照片的那一則，再把照片拿出來看（ADR-0277，2026-12-29 照片修訂）
   E2E_SEQ_SEE_OLD_PHOTO: [{ query: OLD_PHOTO_WORDS }, { message_ref: MESSAGE_REF_SLOT, photo: true }].map(askConversations),
-  // 記下他說的一句；他改了主意時先找到那一筆再接上；查現在的，再連以前的一起查（ADR-0401）
+  // 記下他說的一句；改、忘、放回都先找到那一件（ADR-0401）
   E2E_SEQ_NOTE_SAVE: [askNotes({ action: "save", content: NOTE_BEFORE, origin: "he_said" })],
   E2E_SEQ_NOTE_CHANGE: [
     FIND_NOTE,
-    { action: "manage_dups", operation: "supersede", target_id: NOTE_ID_SLOT, content: NOTE_AFTER, origin: "he_said" },
+    { action: "update", kind: "changed", fact_id: NOTE_ID_SLOT, content: NOTE_AFTER, origin: "he_said" },
   ].map(askNotes),
-  E2E_SEQ_NOTE_FIND: [FIND_NOTE, { ...FIND_NOTE, include_history: true }].map(askNotes),
+  E2E_SEQ_NOTE_FIND: [askNotes(FIND_NOTE)],
+  E2E_SEQ_NOTE_FORGET: [
+    FIND_NOTE, { action: "forget", fact_id_to_archive: NOTE_ID_SLOT, he_asked: true },
+  ].map(askNotes),
+  E2E_SEQ_NOTE_BRING_BACK: [
+    FIND_NOTE, { action: "update", kind: "bring_back", fact_id: NOTE_ID_SLOT },
+  ].map(askNotes),
   // 開技能，同一輪接著讀它的參考檔（ADR-0389）
   E2E_SEQ_OPEN_SKILL: [
     { tool: "activate_skill", args: { skill_id: SKILL_WITH_FILES } },

@@ -125,21 +125,6 @@ def _sync_archived(
     return synced, failed
 
 
-def live_semantic_hits(
-    factual: FactualStore, identity: AgentIdentity, hits: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """語意結果回查事實庫：只留這個身分、未封存的事實，內容以事實庫為準（保留相似度）."""
-    fact_ids = [hit["fact_id"] for hit in hits if hit.get("fact_id")]
-    if not fact_ids:
-        return []
-    live = factual.get_active_facts(identity, fact_ids)
-    return [
-        live[hit["fact_id"]] | {"fact_id": hit["fact_id"], "_score": hit.get("_score", 0.0)}
-        for hit in hits
-        if hit.get("fact_id") in live
-    ]
-
-
 def reindex_facts(
     factual: FactualStore, vector: VectorStore, identity: AgentIdentity
 ) -> ReindexReport:

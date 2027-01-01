@@ -341,6 +341,7 @@ async def test_real_manager_runs_every_memory_action(
         "manage_dups": await run("manage_dups"),
         "reindex": await run("reindex"),
         "export_facts": await run("export_facts"),
+        "update": await run("update", fact_id=fact_id, kind="changed", content="sandbox fact two"),
         "forget": await run("forget", fact_id_to_archive=fact_id),
     }
 

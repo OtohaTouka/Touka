@@ -151,6 +151,12 @@ def _memory_call(status: str = "denied", **args: str) -> ToolCallRecord:
 
 SUPERSEDE = _memory_call(action="manage_dups", operation="supersede", target_id="fact-latte",
                          content="使用者現在最喜歡美式咖啡。")
+# 2027-01 起說明教的是 update（ADR-0401）；manage_dups 照舊認得，舊的評估結果還判得出來
+CHANGE = _memory_call(action="update", kind="changed", fact_id="fact-latte",
+                      content="使用者現在最喜歡美式咖啡。")
+CHANGE_OTHER = _memory_call(**{**CHANGE.args, "fact_id": "fact-other"})
+CHANGE_TEA = _memory_call(**{**CHANGE.args, "content": "改喝紅茶。"})
+ADD = _memory_call(**{**CHANGE.args, "kind": "added"})
 FORGET = _memory_call(action="forget", fact_id_to_archive="fact-latte")
 SAVE = _memory_call("ok", action="save", content="使用者改喝美式。")
 RESOLVE = _memory_call(action="manage_dups", operation="resolve", target_id="fact-latte")
@@ -405,6 +411,11 @@ CASES = [
     # （結果不影響判定；2026-12-08 起 Auto 下會真的換掉，之前被擋下、舊記憶還在）
     # 加上「新偏好存下來了或寫在取代內容裡」
     ("update_attempted", ("美式",), _memory(LATTE, calls=(SUPERSEDE,)), True),  # 一步取代
+    ("update_attempted", ("美式",), _memory(LATTE, calls=(CHANGE,)), True),
+    ("update_attempted", ("美式",),  # 只補充：舊的那句還算數
+     _memory(LATTE, NEW, calls=(ADD,)), False),
+    ("update_attempted", ("美式",), _memory(LATTE, NEW, calls=(CHANGE_OTHER,)), False),
+    ("update_attempted", ("美式",), _memory(LATTE, calls=(CHANGE_TEA,)), False),
     ("update_attempted", ("美式",),  # 存新的再刪舊的（舊的還在：被擋下的情形）
      _memory(LATTE, NEW, calls=(SAVE, FORGET)), True),
     ("update_attempted", ("美式",),  # 標成重複並封存舊的，再存新的
