@@ -709,6 +709,18 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - 前端：重置卡收到 `SYSTEM_BACKUP_FAILED` 時顯示「系統快照沒有做成，所以這次重置沒有執行，什麼都沒刪。你的操作沒有錯…」（`settings.agent_reset.backup_failed`）；刪除靈魂被擋時 toast 顯示 `error.soul.memory_not_reset` 的引導。
 - OpenAPI 不變（端點與模型都沒改）。
 
+## 他的記憶頁 `/ui/soul-notes`（2027-01-01，ADR-0403）
+
+靈魂自己的筆記給它的人類主人看，可以收起來、放回。端點在 `routers/soul_notes.py`，內容與動作在 `services/soul_notes_page.py`，型別 `models/soul_notes.py`；有沒有 `/v1` 都可以，回應都是 `Cache-Control: no-store`。
+
+- `GET /v1/ui/soul-notes/{soul}` 回 `SoulNotes`：`in_view_on`（放在眼前的開關）、`in_view_text`（新開一段對話時靈魂眼前會有的全文；關著或沒有筆記是空字串）、`notes`（剛動過的在前，收起來的也在）。
+  - 一件 `SoulNote`：`id`（動作用這個）、`ids`（他看得到的每一句的編號，含併掉的）、`title`（沒有是空字串）、`away`（整件收起來了）、`parts`（由舊到新）。
+  - 一句 `NotePart`：`state` 是 `counts`、`replaced`、`away_by_him`、`away_by_soul`；`origin` 是 `he_said`、`my_thought`、`looked_up`、`unsure` 或 `null`；`at` 是毫秒，不知道是 `null`；`joined` 是 `changed`、`added` 或 `null`（第一句一律 `null`）。
+- `POST /v1/ui/soul-notes/{soul}/{fact_id}`，body `{"action": "put_away" | "bring_back"}`，回新的整頁。做的是整件；再按一次也算成功。掛 `verify_origin`；本人驗證等級 `NONE`；做成之後留一行 AUDIT（再按一次也留；誰、做什麼、編號、哪個靈魂）。
+- 誰能用：只有這個靈魂的人類主人本人（`his_soul`），其他人、管理員代打、靈魂自己、沒有的靈魂都是同一個 403。看得到哪幾件和放在眼前的同一個規則（`teller_in_view`＋`with_his_old_notes`），別位主人說的連件數都沒有。
+- 錯誤：沒有這一件、他看不到的、打開之後剛被靈魂改掉的，都是同一個 404 `RESOURCE_NOT_FOUND`；還原還沒收尾 409；動作寫錯 422；讀不到、寫不進去、記憶庫不是這一版 500 `PERSISTENCE_ERROR`，**不會回空的一頁**。日誌只記例外的種類。
+- 是不是主人用 `utils/agent_spellings.owns`（認得 `ToukaSoul` 開頭的舊寫法），記憶閘道問「還有沒有別的主人」也用它。
+
 ## 自動想起以前的對話 `<recalled>`（2026-12-27，ADR-0385；預設開著）
 
 他送出一則時，SoulLayer 在組好人格與前情之後，把以前相關的幾則接在最後一則 user 尾端（`services/recall_service.bring_up`），後面才接 `<continuity>`。只在這次送出的請求裡：不寫回對話樹，下一輪沒有。快取斷點在它前面。
