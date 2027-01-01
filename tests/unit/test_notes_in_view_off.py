@@ -17,6 +17,7 @@ from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA_IN_VIEW, MEMORY_TOOL
 from src.main import app
 from src.routers import heartbeat
 from src.services import continuity_lines, continuity_service, notes_in_view, recall_service
+from src.services.skill_service import skill_service
 
 from tests.support import notes_in_view as ways
 from tests.support.conversation_search import conversation_db as conversation_db
@@ -58,6 +59,7 @@ async def asked(web: Web, no_notes: FactualStore, monkeypatch: pytest.MonkeyPatc
     for content in (ALLERGY, "叫我阿哲，句子短一點"):
         no_notes.save_fact(A, content, origin="he_said", told_by=HUMAN.agent_id)
     monkeypatch.setattr(recall_service, "recall_enabled", lambda: False)
+    monkeypatch.setattr(skill_service, "list_skills", lambda: [])  # 別的測試可能留下技能
     monkeypatch.setitem(app.state.context, "memory_tools_schema", MEMORY_TOOLS_SCHEMA_LIST)
     for module in (continuity_service, continuity_lines, heartbeat):
         monkeypatch.setattr(module, "get_current_epoch", lambda: NOW)

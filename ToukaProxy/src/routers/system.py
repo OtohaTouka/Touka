@@ -577,9 +577,8 @@ async def update_sliding_window_config(
 ) -> dict[str, Any]:
     """更新滑動視窗設定（僅限 admin）。"""
     try:
-        kept = {k: v for k, v in choices().items() if getattr(payload, k) is None}
-        payload = payload.model_copy(update=kept)  # 舊分頁不認得的欄：留著他選過的（ADR-0385）
-        stored = payload.model_dump(exclude_none=True)
+        # 舊分頁不認得的欄不會送來：留著他選過的（ADR-0385）
+        stored = choices() | payload.model_dump(exclude_none=True)
         resource_manager.write_json(config_path(), stored, indent=2)
         logger.info("SlidingWindow config updated by admin.")
         notify_config_change("sliding_window")
