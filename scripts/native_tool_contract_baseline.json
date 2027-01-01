@@ -4161,6 +4161,24 @@
       }
     },
     "ToukaProxy/src/tools/builtin/memory.py": {
+      "_show": {
+        "parameters": [
+          "done",
+          "kwargs"
+        ],
+        "kwargs": null,
+        "reads": [
+          [
+            "kwargs",
+            "_emit_event"
+          ],
+          [
+            "kwargs",
+            "identity"
+          ]
+        ],
+        "dynamic": []
+      },
       "_trusted": {
         "parameters": [
           "action",
