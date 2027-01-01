@@ -974,6 +974,22 @@ class FactualStore:
         self._change_exactly(identity, fact_ids, sql, (*values, int(get_current_epoch())))
         return keeps
 
+    def relabel(
+        self, identity: AgentIdentity, fact_id: str, *,
+        title: str | None, lasting: str | None, tags: list[str] | None, importance: str | None,
+    ) -> None:  # fmt: skip
+        """只改還算數的這一段的標籤（None＝那一欄不動），字與連結都不動."""
+        self._require_schema(write=True)
+        self._require_current()
+        told = None if tags is None else json.dumps(tags, ensure_ascii=False)
+        sql = (
+            "UPDATE facts SET title = COALESCE(?, title), lasting = COALESCE(?, lasting),"
+            " tags = COALESCE(?, tags), importance = COALESCE(?, importance), updated_at = ?"
+            " WHERE archived = 0 AND"
+        )
+        values = (title, lasting, told, importance, int(get_current_epoch()))
+        self._change_exactly(identity, [fact_id], sql, values)
+
     def _change_exactly(
         self,
         identity: AgentIdentity,

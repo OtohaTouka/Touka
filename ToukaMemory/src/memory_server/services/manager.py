@@ -336,7 +336,7 @@ class MemoryManager:
                         "emotions1": fact.get("emotions"),
                         "id2": similar_id,
                         "content2": similar.get("content", ""),
-                        "importance2": similar.get("importance"),
+                        "importance2": active[similar_id].get("importance"),
                         "emotions2": similar.get("emotions"),
                         "score": round(score, 3),
                     }

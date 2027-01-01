@@ -70,10 +70,13 @@ class Note:
 
     @property
     def words(self) -> str:
-        """拿來比的字：看得到的每一段的本文、標籤、感情；整條收起來的，比它自己的每一段."""
+        """拿來比的字：看得到的每一段的本文、標題、標籤、感情；整條收起來的，比它自己的每一段."""
         seen = [part for part in self.parts if not (self.current and is_hidden(part))]
-        each = ([part["content"] or "", *part["tags"], *(part["emotions"] or ())] for part in seen)
-        return "\n".join(text for texts in each for text in texts).lower()
+        each = (
+            [part["content"], part.get("title"), *part["tags"], *(part["emotions"] or ())]
+            for part in seen
+        )
+        return "\n".join(text for texts in each for text in texts if text).lower()
 
     def fits(self, importance: int, start: int | None, end: int | None) -> bool:
         """最新那段夠重要，而且有一段是那幾天記的."""

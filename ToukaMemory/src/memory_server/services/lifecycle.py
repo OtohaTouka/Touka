@@ -4,7 +4,7 @@
   樣式記 log）、安全標記、找一字不差的那一筆、找很像的幾筆。很像的不擋：照存，列給靈魂看。
   只看得到這位主人可以知道的（``Teller.may_see``）。
 - ``said_again``：一字不差的不多存一筆，加上這次的來源；本文不動。
-- ``update_note``：同一件事再接一段，或把收起來的放回；舊的一字不動，做完把整條給靈魂看。
+- ``update_note``：同一件事再接一段、只改標籤，或把收起來的放回；舊的一字不動，做完把整條給靈魂看。
 - ``forget_note``：收起來，字都留著，放得回來。來源與誰說的只由系統帶入。
 """
 
@@ -68,6 +68,7 @@ _SIMILAR_NEXT = (
     "分不清就問他。"
 )
 _CHANGED_NEXT = "哪一筆因此不對了，就用 update 的 changed 改成現在的樣子。"
+_CARRIED = ("tags", "importance", "emotions", "lasting")  # 改和補充時沒給就沿用的
 
 
 def duplicate_similarity_threshold(model_name: str) -> float:
@@ -227,9 +228,9 @@ def update_note(
 ) -> str:
     """同一件事再接一段（``changed``：``fact_id`` 那段不算了；``added``：還算），或整條放回.
 
-    沒給 tags／importance／emotions 就沿用那段（``tags=[]`` 才清空）；``origin``、``title``、
-    ``lasting`` 沒給就是沒記。這句已經另外存了一筆時，那一筆也接進來。改過的、收起來的不猜要接
-    哪裡，丟 ``SupersedeTargetError``。
+    沒給的標籤（``_CARRIED``）沿用這一條最新那段的（``tags=[]`` 才清空）；``origin``、``title`` 沒給
+    就是沒記。這句已經另外存了一筆時，那一筆也接進來，用它的標籤。``tidy`` 只改最新那段的標籤。
+    改過的、收起來的不猜要接哪裡，丟 ``SupersedeTargetError``。
     """
     who = teller or Teller()
     factual = manager.get_factual_store()
@@ -242,27 +243,33 @@ def update_note(
         return _whole_note(factual, identity, who, fact_id, "放回來了")
     if is_hidden(part) or not note.current:
         raise SupersedeTargetError("put_away")
+    newest = note.current[-1]
+    if kind == "tidy":
+        new = {"title": title, "lasting": lasting, "tags": tags, "importance": importance}
+        factual.relabel(identity, newest["id"], **new)
+        return _whole_note(factual, identity, who, newest["id"], "標籤這些改好了")
     if kind == PartKind.CHANGED and part["archived"]:
         raise SupersedeTargetError("replaced")
 
     checked = check_new_memory(manager, identity, content or "", notes, within=note)
     twin = checked.same
+    labels = {name: newest.get(name) for name in _CARRIED}
     if twin is not None:
         new = confirmed(twin, source_context, origin, who)
         if twin["id"] == fact_id or (kind == PartKind.ADDED and twin in note.parts):
             return said_again(factual, identity, twin, new, content or "")
         twin = twin | {name: value for name, value in new.items() if value}
-        part |= {name: twin[name] for name in ("tags", "importance", "emotions") if twin[name]}
-        origin = twin.get("origin")
+        labels |= {name: twin[name] for name in _CARRIED if twin.get(name)}
+        origin, title = twin.get("origin"), title or twin.get("title")
 
     head = note.current[0]
     result = factual.add_part(
         identity,
         fact_id,
         checked.content,
-        part["tags"] if tags is None else tags,
-        part["importance"] if importance is None else importance,
-        part["emotions"] if emotions is None else emotions,
+        labels["tags"] if tags is None else tags,
+        labels["importance"] if importance is None else importance,
+        labels["emotions"] if emotions is None else emotions,
         kind=PartKind(kind),
         thread=head.get("thread_id") or head["id"],
         source=source_context,
@@ -270,7 +277,7 @@ def update_note(
         origin=origin,
         told_by=who.person,
         title=title,
-        lasting=lasting,
+        lasting=lasting or labels["lasting"],
         twin=twin,
     )
     if result["status"] == "error":
