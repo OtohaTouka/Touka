@@ -1,24 +1,25 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { PASSWORD } from "./lib/activity";
 import { adminLogin, createSoul, createUser, disableHooks, login } from "./lib/api";
-import { API_ORIGIN, FAKE_AFTER_TOOL_REPLY, NOTE_AFTER, NOTE_BEFORE } from "./lib/constants";
-import { modelCalls, resetRecorders } from "./lib/control";
+import { API_ORIGIN, FAKE_AFTER_TOOL_REPLY, LONG_REPLY_REQUEST, LONG_REPLY_TAIL, NOTE_AFTER, NOTE_BEFORE } from "./lib/constants";
+import { holdModelCall, modelCalls, modelHolding, releaseModel, resetRecorders } from "./lib/control";
 import { backToDesktop, loginInBrowser, newChatWith, reloadAndSettle, sendMessage, shot, switchToAuto } from "./lib/ui";
 
 // ADR-0403：靈魂記下、改了、收起他的事，回覆下面有一行灰字，點開看得到是哪幾件、收得回來；
 // 「⋯」的「它記得的事」是整頁，可以放回。別人的靈魂一律 403。
 const SOUL = "NotesPageSoul";
+const BUSY_SOUL = "NotesBusySoul";
 const HIS = "notes-page@touka.io";
 const OTHER = "notes-page-other@touka.io";
 const OTHER_ADMIN = "notes-page-admin@touka.io";
 
 const line = (page: Page) => page.getByTestId("own-notes-line");
-const dialog = (page: Page) => page.getByRole("dialog", { name: `${SOUL} 記得的事` });
+const dialog = (page: Page, soul = SOUL) => page.getByRole("dialog", { name: `${soul} 記得的事` });
 const PUT_AWAY = /^收起來的一件（.+ 記的）$/;
 
 /** 在新的對話裡說一句，等靈魂用完工具；回傳最後一個工具結果。 */
-async function say(page: Page, words: string): Promise<string> {
-  await newChatWith(page, SOUL);
+async function say(page: Page, words: string, soul = SOUL): Promise<string> {
+  await newChatWith(page, soul);
   await switchToAuto(page); // 記東西在 Manual 要人按
   await sendMessage(page, words);
   await expect(page.getByText(FAKE_AFTER_TOOL_REPLY, { exact: true })).toBeVisible();
@@ -122,4 +123,29 @@ test("記下的看得到、收得起來、放得回來；別人的靈魂看不�
   expect(await ask(OTHER, "NoSuchSoul")).toEqual(denied);
   expect(await ask(OTHER_ADMIN, SOUL)).toEqual(denied);
   expect((await ask(HIS, SOUL)).status).toBe(200);
+});
+
+test("等下一則回覆時點開灰字：新的回覆把那一行推出畫面，視窗還在、還按得到", async ({ page }, info) => {
+  const admin = await adminLogin();
+  await disableHooks(admin);
+  await createSoul(admin, BUSY_SOUL, ["memory_tools"]);
+  await resetRecorders();
+  await loginInBrowser(page);
+  await say(page, "E2E_SEQ_NOTE_SAVE:go 我現在晨跑都在河濱公園，一次五公里", BUSY_SOUL);
+
+  await holdModelCall(1);
+  await sendMessage(page, `${LONG_REPLY_REQUEST} 說說河濱公園`);
+  await modelHolding();
+  await line(page).click();
+  const open = dialog(page, BUSY_SOUL);
+  await expect(open.getByRole("button", { name: "收起來" })).toBeVisible();
+  await releaseModel();
+  await expect(page.getByText(LONG_REPLY_TAIL)).toBeInViewport();
+  await expect(line(page)).toHaveCount(0); // 清單只留畫面上的幾則
+  await open.getByRole("button", { name: "收起來" }).click();
+  await expect(open.getByRole("heading", { name: PUT_AWAY })).toBeFocused();
+  await shot(page, info, "still-open");
+  await page.keyboard.press("Escape");
+  await expect(open).toHaveCount(0);
+  await expect(page.locator("main [data-virtuoso-scroller]")).toBeFocused(); // 那一行不在了，交給訊息清單
 });

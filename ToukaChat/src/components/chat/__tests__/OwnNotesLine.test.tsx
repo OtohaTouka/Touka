@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { fetchTouka } from '@/lib/connections';
 import i18n from '@/lib/i18n';
 import type { TurnNotice } from '@/lib/chat/turnNotices';
+import { OwnNotesScope } from '../OwnNotesLine';
 import { TurnNoticeList } from '../TurnNoticeList';
 
 vi.mock('@/lib/connections', () => ({ getActiveProxyUrl: () => 'http://proxy.test', fetchTouka: vi.fn() }));
@@ -14,7 +15,11 @@ vi.mock('@/lib/providers/AgentProvider', () => ({ useAgents: () => ({ agents: []
 const did = (done: unknown, id: unknown, soul: unknown = 'Sumi') =>
   ({ kind: 'own_notes', params: { soul, done, id } }) as TurnNotice;
 const line = () => screen.queryByTestId('own-notes-line');
-const written = (...notices: TurnNotice[]) => { render(<TurnNoticeList notices={notices} />); return line()?.textContent; };
+/** 和聊天畫面一樣：視窗畫在訊息清單外面；`null`＝那一則捲出畫面，清單把它拿掉了。 */
+const shown = (notices: TurnNotice[] | null) => (
+  <OwnNotesScope><div data-virtuoso-scroller tabIndex={0}>{notices && <TurnNoticeList notices={notices} />}</div></OwnNotesScope>
+);
+const written = (...notices: TurnNotice[]) => { render(shown(notices)); return line()?.textContent; };
 const OPEN = '看是哪幾件';
 
 describe('OwnNotesLine', () => {
@@ -62,5 +67,17 @@ describe('OwnNotesLine', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     await waitFor(() => expect(line()).toHaveFocus());
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('點開之後那一則捲出畫面：視窗還在、不重讀；關掉時焦點交給訊息清單', async () => {
+    const { rerender } = render(shown([did('saved', 'a')]));
+    fireEvent.click(line()!);
+    await screen.findByRole('heading', { name: '晨跑' });
+    rerender(shown(null));
+    expect(line()).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '晨跑' })).toBeInTheDocument();
+    expect(fetchTouka).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(document.querySelector('[data-virtuoso-scroller]')).toHaveFocus());
   });
 });

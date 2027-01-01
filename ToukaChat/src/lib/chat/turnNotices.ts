@@ -82,7 +82,8 @@ const REPLACED_NOTICE_KINDS = [
 ] as const;
 
 /**
- * 有上限；滿了時，不是單一工具的種類還進得去，擠掉最舊的單一工具小提示、先擠計時（同後端 `add_notice`）。
+ * 有上限；滿了時，不是單一工具的種類還進得去，擠掉最舊的單一工具小提示、先擠計時；沒有的話擠最舊的灰字，
+ * 「收起一直有效的」除外（同後端 `add_notice`）。
  * REPLACED_NOTICE_KINDS 的種類蓋掉同種類的前一則，不另加一則。
  */
 export function addNotice(notices: TurnNotice[], notice: TurnNotice): TurnNotice[] {
@@ -93,7 +94,8 @@ export function addNotice(notices: TurnNotice[], notice: TurnNotice): TurnNotice
   if (notices.length < MAX_NOTICES_PER_NODE) return [...notices, notice];
   const perTool = (kind: string) => (PER_TOOL_NOTICE_KINDS as readonly string[]).includes(kind);
   const timing = notices.findIndex((kept) => kept.kind === 'tool_finished');
-  const spare = timing >= 0 ? timing : notices.findIndex((kept) => perTool(kept.kind));
+  const tool = timing >= 0 ? timing : notices.findIndex((kept) => perTool(kept.kind));
+  const spare = tool >= 0 ? tool : notices.findIndex(({ kind, params }) => kind === 'own_notes' && params.done !== 'away_always');
   if (perTool(notice.kind) || spare < 0) return notices;
   return [...notices.slice(0, spare), ...notices.slice(spare + 1), notice];
 }

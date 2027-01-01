@@ -86,6 +86,7 @@ async def _his_view(soul: AgentIdentity, person: AgentIdentity) -> Teller:
     return await with_his_old_notes(soul, who)
 
 
+@_store_errors()  # 他關掉頁面之後才失敗的，記憶工作者會把例外整個寫進日誌
 def _change(soul: AgentIdentity, who: Teller, fact_id: str, action: str) -> None:
     """在記憶工作者上做：看過再改，中間插不進別的.
 

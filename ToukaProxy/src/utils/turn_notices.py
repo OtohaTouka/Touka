@@ -221,10 +221,10 @@ def review_grant_notice(change: GrantChange) -> dict[str, Any] | None:
 
 
 def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
-    """收進一個節點的小提示，有上限；滿了只有整回合的種類還進得去，擠掉最舊的單一工具小提示（先擠計時）.
+    """收進一個節點的小提示，有上限；滿了只有整回合的種類還進得去，先擠計時、再擠單一工具的、再擠灰字.
 
-    用過 50 次工具後，截斷、降級、整理、授權清單的變動這些仍看得到。``REPLACED_NOTICE_KINDS`` 的
-    種類蓋掉同種類的前一則，不另加一則。
+    用過 50 次工具、記了 50 件之後，截斷、降級、整理、授權清單的變動這些仍看得到；「收起一直有效的」
+    也是，而且不被擠掉。``REPLACED_NOTICE_KINDS`` 的種類蓋掉同種類的前一則，不另加一則。
     """
     if notice["kind"] in REPLACED_NOTICE_KINDS:
         for index, kept in enumerate(notices):
@@ -233,7 +233,10 @@ def add_notice(notices: list[dict[str, Any]], notice: dict[str, Any]) -> None:
                 return
     if len(notices) >= MAX_NOTICES_PER_NODE:
         kinds = [kept["kind"] for kept in notices]
-        spare = [i for i, kind in enumerate(kinds) if kind in PER_TOOL_NOTICE_KINDS]
+        spare = [i for i, kind in enumerate(kinds) if kind in PER_TOOL_NOTICE_KINDS] or [
+            i for i, kept in enumerate(notices)
+            if kept["kind"] == NOTICE_OWN_NOTES and kept["params"].get("done") != "away_always"
+        ]
         if notice["kind"] in PER_TOOL_NOTICE_KINDS or not spare:
             return
         timing = kinds.index(NOTICE_TOOL_FINISHED) if NOTICE_TOOL_FINISHED in kinds else spare[0]

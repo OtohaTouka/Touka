@@ -200,6 +200,9 @@ def _key_for(method: str, path: str) -> str:
         # ADR-0357：刪授權是往嚴的方向，不必驗證；看照預設
         ("DELETE", "/ui/projects/{project_id}/review-grants/{grant_id}", StepUpLevel.NONE),
         ("GET", "/ui/projects/{project_id}/review-grants", StepUpLevel.VIEW),
+        # ADR-0403：收起來、放回之後回的是整頁筆記，和看那一頁同一級
+        ("GET", "/ui/soul-notes/{soul}", StepUpLevel.VIEW),
+        ("POST", "/ui/soul-notes/{soul}/{fact_id}", StepUpLevel.VIEW),
         ("GET", "/auth/me", StepUpLevel.NONE),
         ("GET", "/v1/system/restore/status", StepUpLevel.NONE),
         ("GET", "/models", StepUpLevel.PUBLIC),

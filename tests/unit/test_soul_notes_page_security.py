@@ -5,17 +5,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import threading
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
+import jwt
 import pytest
 from memory_server.factual import PartKind
 from src.core.exceptions import ErrorCode, ToukaException
+from src.core.security import AuthSecretManager
 from src.models.identity import AgentIdentity
+from src.models.step_up import TotpCredential
+from src.models.user import RefreshSession
 from src.services import soul_notes_page
 from src.utils import async_db
 from src.utils.agent_spellings import owns
+from src.utils.step_up_policy import seal_secret
+from src.utils.time_utils import get_current_epoch
 
 from tests.support.notes import change_note
 from tests.support.notes_in_view import note
@@ -270,6 +278,31 @@ async def test_another_site_cannot_press_it_for_him(
     assert rows(store) == before
 
 
+async def test_pressing_asks_for_the_same_check_as_reading(
+    client: Client, scope_db: Any, store: FactualStore, his: str
+) -> None:
+    """做完回的是整頁：打開了本人驗證的帳號，還沒驗證時看不到，也按不了."""
+    now, secret, before = int(get_current_epoch()), AuthSecretManager.get_secret(), rows(store)
+    sealed = seal_secret(secret, HIM, "S" * 32)
+    scope_db.users[0].step_up.totp = TotpCredential(secret_sealed=sealed, created_at=now)
+    claims = {"sub": HIM, "sid": "here", "type": "access", "iat": now, "exp": now + 600}
+    scope_db.users[0].refresh_sessions = [
+        RefreshSession(sid="here", jti="j", exp=now + 600, created_at=now, last_used_at=now)
+    ]
+    card = jwt.encode(claims, secret, algorithm="HS256")
+    async with client(HUMAN) as web:
+        web.headers["Authorization"] = f"Bearer {card}"
+        answers = [
+            await web.get(f"{PAGE}/{A.agent_id}"),
+            *[await web.post(f"{PAGE}/{A.agent_id}/{his}", json=do) for do in (BACK, AWAY)],
+        ]
+    for one in answers:
+        assert one.status_code == 403
+        assert one.json()["detail"]["code"] == "AUTH_STEP_UP_REQUIRED"
+        assert RUN not in one.text
+    assert rows(store) == before
+
+
 async def test_only_what_the_page_offers(client: Client, his: str) -> None:
     async with client(HUMAN) as web:
         for body in ({"action": "delete"}, {}):
@@ -326,4 +359,30 @@ async def test_a_mistake_inside_does_not_say_what_was_noted(
                 await web.post(f"{PAGE}/{A.agent_id}/{his}", json=AWAY),
             ]
     assert [one.json() for one in answers] == [said(ErrorCode.PERSISTENCE_ERROR)] * 2
+    assert RUN not in caplog.text
+
+
+async def test_a_mistake_after_he_closed_the_page_does_not_say_it_either(
+    his: str, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """頁面關掉之後才失敗的，由記憶工作者記日誌：也只有哪一種，沒有筆記的字."""
+    started, closed = threading.Event(), threading.Event()
+
+    def broken(*_args: Any, **_more: Any) -> None:
+        started.set()
+        closed.wait(30)
+        raise ValueError(RUN)
+
+    monkeypatch.setattr(soul_notes_page, "forget_note", broken)
+    with caplog.at_level(logging.DEBUG):
+        pressing = asyncio.create_task(soul_notes_page.act(A, HUMAN, his, "put_away"))
+        try:
+            assert await asyncio.to_thread(started.wait, 30)
+        finally:
+            pressing.cancel()
+            closed.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pressing
+    assert "[MemoryWorker]" in caplog.text
+    assert "ValueError" in caplog.text
     assert RUN not in caplog.text

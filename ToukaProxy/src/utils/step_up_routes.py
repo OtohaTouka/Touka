@@ -135,8 +135,10 @@ _NONE = _levels(
     "mcp_oauth.disconnect_mcp_oauth",
     "mcp_oauth_workload.revoke_workload_credential", "mcp_oauth_workload.delete_owner_delegation",
     "auth.get_me", "system.get_restore_status", "review_grants.delete_review_grant",
-    "soul_notes.change_soul_note",  # 收起來、放回都能再按回去（ADR-0403）
 )
+
+# ── 做完回的是整頁內容：和看那一頁一樣新（ADR-0403）──
+_VIEW = _levels(StepUpLevel.VIEW, "soul_notes.change_soul_note")
 
 # ── 不收人類的登入卡 ──
 _PUBLIC = _levels(
@@ -168,7 +170,7 @@ _SELF = _levels(
     "step_up.step_up_webauthn_remove", "step_up.step_up_turn_off",
 )
 
-ROUTE_LEVELS: dict[str, StepUpLevel] = {**_FRESH, **_ACTION, **_NONE, **_PUBLIC, **_SELF}
+ROUTE_LEVELS: dict[str, StepUpLevel] = {**_FRESH, **_ACTION, **_VIEW, **_NONE, **_PUBLIC, **_SELF}
 
 # 表裡列 ACTION、端點裡依內容再升級成當下驗證的五個（ADR-0352 PR 2a D7）
 UPGRADES_IN_ENDPOINT = frozenset(

@@ -88,6 +88,20 @@ describe('a full list of notices', () => {
     expect(kinds?.slice(-2)).toEqual(['review_grant_created', 'review_grant_revoked']);
   });
 
+  it('many notes never hide what matters more: a later warning and a standing note put away still get in (ADR-0403)', () => {
+    const start: TreeHistory = {
+      messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },
+      currentId: 'reply',
+    };
+    const own = (done: string, id: number) => notice('own_notes', { done, id: `fact_${id}` });
+    const timing = notice('tool_finished', { tool: 'memory_tools' });
+    const events = [timing, own('away_always', 1), ...Array.from({ length: MAX_NOTICES_PER_NODE }, (_, i) => own('saved', 100 + i)),
+      notice('review_grant_created', { grant_id: 'g1' }), own('away_always', 2), timing];
+    const kept = events.reduce((tree, event) => applyEventToTree(tree, 'reply', event), start).messages.reply.notices ?? [];
+    expect(kept.map(({ kind, params }) => params.id ?? kind)).toEqual(
+      ['fact_1', ...Array.from({ length: MAX_NOTICES_PER_NODE - 3 }, (_, i) => `fact_${103 + i}`), 'review_grant_created', 'fact_2']);
+  });
+
   it.each(['output_truncated', 'context_compacted', 'presence_lapsed'])('still takes %s, which is about the whole turn (ADR-0372)', kind => {
     const start: TreeHistory = {
       messages: { reply: { id: 'reply', role: 'assistant', content: '', parentId: null, childrenIds: [] } },

@@ -188,16 +188,18 @@ async def test_what_the_soul_put_away_becomes_his_when_he_presses(
 
 
 async def test_one_old_line_put_away_stays_in_its_note(client: Client, store: FactualStore) -> None:
-    """靈魂單獨收過的舊句子在它那一件裡；放回的只有那一句."""
-    old = note(store, RUN)
+    """靈魂單獨收過的舊句子在它那一件裡，更早的跟著不列；放回只放那一句，更早的又出現."""
+    first = note(store, "他以前都在學校操場跑步")
+    old = change_note(store, A, first, RUN, told_by=HIM)
     new = change_note(store, A, old, MOVED, told_by=HIM)
     put_away(store, A, old)
     async with client(HUMAN) as web:
         [one] = (await page_of(web)).notes
-        assert (one.id, one.away) == (new, False)
+        assert (one.ids, one.away) == ([old, new], False)
         assert [part.state for part in one.parts] == ["away_by_soul", "counts"]
         [one] = (await press(web, old, BACK)).notes
-    assert [part.state for part in one.parts] == ["replaced", "counts"]
+    assert one.ids == [first, old, new]
+    assert [part.state for part in one.parts] == ["replaced", "replaced", "counts"]
 
 
 async def test_a_note_changed_after_he_opened_the_page_is_not_half_put_away(
