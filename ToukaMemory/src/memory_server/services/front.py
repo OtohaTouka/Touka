@@ -289,10 +289,8 @@ def _titles(ones: list[_One], room: int) -> str:
     return "".join(lines)
 
 
-def read_in_view(
-    factual: FactualStore, identity: AgentIdentity, teller: Teller, *, now_ms: int, room: int
-) -> InView | None:
-    """讀出來再組；他看得到的一件都沒有（連收起來的也沒有）回 None.
+def read_all(factual: FactualStore, identity: AgentIdentity, teller: Teller) -> list[Note]:
+    """``read_notes``，但空的就是真的沒有.
 
     不是目前版本、讀不到、或是備份旁邊的全新空庫，丟 ``FactsSchemaNotReadyError``。
     """
@@ -302,4 +300,12 @@ def read_in_view(
         status = FactsSchemaStatus.UNREADABLE  # 以前記的還在備份裡，不是從來沒記過
     if status is not FactsSchemaStatus.CURRENT:
         raise FactsSchemaNotReadyError(status)
+    return notes
+
+
+def read_in_view(
+    factual: FactualStore, identity: AgentIdentity, teller: Teller, *, now_ms: int, room: int
+) -> InView | None:
+    """讀出來再組；他看得到的一件都沒有（連收起來的也沒有）回 None，讀不到往外丟."""
+    notes = read_all(factual, identity, teller)
     return compose(notes, shared=teller.shared, now_ms=now_ms, room=room) if notes else None
