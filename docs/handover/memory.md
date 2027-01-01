@@ -6,7 +6,7 @@
 
 ## 現況
 
-- **靈魂記了什麼，他看得到、收得回（2027-01-01，ADR-0403 第一個 PR；還沒部署）**：回覆下面一行灰字只寫件數，點開看是哪幾件；對話的「⋯ → 它記得的事」是整頁，可以收起來、放回。契約見 [PROXY_INTERFACE](../architecture/PROXY_INTERFACE.md)「靈魂記了什麼」與 [CHAT_INTERFACE](../architecture/CHAT_INTERFACE.md)。
+- **靈魂記了什麼，他看得到、收得回（2027-01-01，ADR-0403 第一個 PR；還沒部署）**：回覆下面一行灰字只寫件數，點開看是哪幾件；對話的「⋯ → 它記得的事」是整頁，可以收起來、放回。契約見 [PROXY_INTERFACE](../architecture/PROXY_INTERFACE.md)「他的記憶頁」「靈魂記了什麼」與 [CHAT_INTERFACE](../architecture/CHAT_INTERFACE.md)。
   - **和下一個 PR（忘掉真的有效、刪得掉）同一次更新 Docker**：只有這一個時，收起來的還可能從舊對話被想起來，頁面上寫著。下一個 PR 要換掉 `own_notes.put_away_means` 那一句。
   - 更新之後先看：說一件事，回覆下面有沒有「記下 1 件」；收起來之後，開著的對話下一句還提不提。
 - **靈魂記下的事放在它眼前（2027-01-01，ADR-0402；開關預設關，還沒部署）**：記的時候多寫標題和會不會過去；系統整理成兩份短檔，放在前情後面。組在 `services/front.py`，什麼時候換、誰看得到在 Proxy 的 `services/notes_in_view.py`。契約見 [MEMORY_INTERFACE](../architecture/MEMORY_INTERFACE.md)「靈魂自己的筆記」與 [PROXY_INTERFACE](../architecture/PROXY_INTERFACE.md)「眼前的筆記」。

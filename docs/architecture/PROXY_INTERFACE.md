@@ -726,13 +726,9 @@ command、所有參數及 path-like env 值均解析路徑，不依啟動器名�
 - **歷史裡的那一行**：小提示的 `note` 是後端組好的「〔系統當時想起…〕」（`utils/recalled_note.py`；只有翻了哪幾天、日期與編號、「你記下的」哪一天、提過幾次），`annotate_node` 核對是後端寫得出來的樣子，才接在工具紀錄前面；`without_notes` 會拿掉；別的文字裡的假標記由 `neutralize_record_markers` 換掉。
 - 設定端點 `GET /v1/system/sliding_window` 多回兩個值：`recall_enabled` 一律是現在真正的狀態（沒選過照預設，設定檔壞掉是 `false`）；`recall_unavailable` 是「這台現在建不了索引」，讀的當下試建一個空的，不記著上一次（`recall_index.usable`）。`POST` 回的 `config` 一樣帶這兩個。存檔時沒帶 `recall_enabled` 或帶 `null`，都留著原本選的，帶了就照帶的存；設定檔壞掉時存成 `false`。`recall_unavailable` 帶了也不收。
 
-## 靈魂記了什麼：灰字與他的記憶頁（2027-01-01，ADR-0403）
+## 靈魂記了什麼：回覆下面的灰字（2027-01-01，ADR-0403）
 
-- **小提示 `own_notes`**：`memory_tools` 用 `memory_server.services.event_recorder.notes_done()` 收這一次真的寫成的，一件送一則 `turn_notice`（`utils/turn_notices.own_notes_notice`；參數見 [CHAT_INTERFACE](CHAT_INTERFACE.md)）。存成了、後面才失敗的也送。沒有畫面在收就不送；做不出來、送不出去只記日誌，工具結果不變。不送給模型，不在 `REPLACED_NOTICE_KINDS`。
-- `GET /v1/ui/soul-notes/{soul}` 回 `SoulNotes`：`in_view_on`（開關）、`in_view_text`（新開的對話會看到的那一份；關著或沒有就是空的）、`notes`（新到舊，收起來的也在裡面）。每一件有 `id`（按鈕用的）、`ids`（每一句的編號，灰字用它對）、`title`、`away`、`parts`（舊到新：`text`、`origin`、`at` 毫秒、`state`、`joined`）。
-- `POST /v1/ui/soul-notes/{soul}/{fact_id}`，body `{"action": "put_away" | "bring_back"}`，回新的整頁；做完丟掉這個靈魂眼前的那幾份，開著的對話下一句就換。
-- **誰能用**：登入的人類，而且是這個靈魂的主人（`soul_notes_page.his_soul`；名冊的舊寫法也認得）。其他人、不是主人的管理員、管理員代打、靈魂自己、沒有的靈魂，都是同一個 403 `AUTH_PERMISSION_DENIED`。看得到哪幾件和放在眼前的是同一個規則（`memory_teller`）。
-- **錯誤**：沒有這一件、他看不到、剛被改掉，同一個 404 `RESOURCE_NOT_FOUND`；讀不到、寫不進去 500 `PERSISTENCE_ERROR`，不回空的一頁；還原還沒收尾 409。POST 驗 Origin。回應都是 `Cache-Control: no-store`，日誌不寫內容。本人驗證等級：讀是預設的、收起來與放回不必（都按得回去）。
+- **小提示 `own_notes`**（端點見「他的記憶頁 `/ui/soul-notes`」）：`memory_tools` 用 `memory_server.services.event_recorder.notes_done()` 收這一次真的寫成的，一件送一則 `turn_notice`（`utils/turn_notices.own_notes_notice`；參數見 [CHAT_INTERFACE](CHAT_INTERFACE.md)）。存成了、後面才失敗的也送。沒有畫面在收就不送；做不出來、送不出去只記日誌，工具結果不變。不送給模型，不在 `REPLACED_NOTICE_KINDS`。
 
 ## 設定改過了告訴靈魂 `<environment_changes>`（2026-12-31，ADR-0397 第二個 PR）
 
