@@ -339,6 +339,16 @@ def test_when_many_titles_are_left_out_the_allergy_is_named_first() -> None:
     assert "- 他對蝦子過敏，會腫。他對蝦子過…、很長" in _view(Note(tuple(parts))).rest
 
 
+def test_older_habits_never_push_the_allergy_out_of_the_titles() -> None:
+    """「戒掉」「再也不」也先排，但排在過敏後面：標題只留得下兩個左右."""
+    texts = ["他戒掉咖啡很久了，提到時不要鼓勵他喝。" * 3, "他再也不去那家健身房了，原因別問。" * 3,
+             "他對盤尼西林過敏，看醫生要先說。" * 3, "話" * 110]
+    parts = [part(_ago(9 - n), text, lasting="always", part_kind="added" if n else None)
+             for n, text in enumerate(texts)]
+    shown = _view(Note(tuple(parts))).rest
+    assert shown.index("盤尼西林過敏") < shown.index("戒掉咖啡")
+
+
 def test_a_part_that_is_only_a_full_stop_still_has_a_title() -> None:
     assert _view(one(_ago(900), "。", lasting="passes")).rest.endswith("- 沒有標籤的：。")
 

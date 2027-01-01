@@ -135,7 +135,7 @@ class _One:
 
 
 def _joined(texts: list[str], names: list[str], most: int) -> str:
-    """每一段照先後接起來；太長就少掉最舊的幾段，只留它們的標題並寫「…」.
+    """每一段照先後接起來；太長就少掉最舊的幾段，只留它們的標題（過敏的先列）並寫「…」.
 
     互相矛盾照後面的：最新那段只有自己太長才切，帶著標題時可以比 ``most`` 多幾個字。
     """
@@ -145,12 +145,16 @@ def _joined(texts: list[str], names: list[str], most: int) -> str:
         return _cut("".join(f"{name}：" for name in names) + line, most)
     texts = [*texts[:-1], _cut(texts[-1], most)]
     for gone in range(1, len(texts)):
-        left_out = sorted(names[:gone], key=lambda name: not _SURELY_ALWAYS.search(name))
+        left_out = sorted(names[:gone], key=_last_to_drop)
         ahead = _cut("、".join(dict.fromkeys(left_out)), 2 * TITLE)
         line = f"{ahead}：" * bool(ahead) + "；".join(["…", *texts[gone:]])
         if len(line) <= most:
             break
     return line
+
+
+def _last_to_drop(title: str) -> tuple[bool, bool]:
+    return "過敏" not in title, not _SURELY_ALWAYS.search(title)
 
 
 def _start(text: str) -> str:
