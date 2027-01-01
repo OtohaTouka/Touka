@@ -229,6 +229,7 @@ async def dispatch_group_stream(
             target_identity,
             mode="incognito" if context.get("incognito") else "group",
             sns=bool(context.get("sns_source")),
+            notes_ctx=context,
         )
         neutralize_system_markers(current_request)  # 前情裡也假造不了群聊成員發言
 

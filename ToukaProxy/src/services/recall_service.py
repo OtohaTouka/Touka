@@ -129,7 +129,7 @@ async def bring_up(
         logger.warning("Recall skipped after %.0f ms: %s", spent, type(exc).__name__)
 
 
-async def _until[T](end: float, work: Coroutine[Any, Any, T]) -> T:
+async def until[T](end: float, work: Coroutine[Any, Any, T]) -> T:
     """等到 ``end`` 就不等了：查到一半的 SQL 要跑完才取消得掉，資料庫鎖住時不能讓他陪著等.
 
     出錯照樣丟給呼叫的地方，由它記一行；不讓 ``spawn_logged`` 看到，它會連例外的內容一起記。
@@ -177,14 +177,14 @@ async def _find(
     兩段，不搶位子：先照平常的找完、排好；他說了日子，再用剩下的時間找那一天，接在後面。
     """
     end = get_monotonic_ms() + RECALL_SECONDS * 1000
-    viewer = await _until(end, viewer_of(soul, person))
+    viewer = await until(end, viewer_of(soul, person))
     index = _index_for(soul, person) if viewer.owns(owner) else None
     when = asked_about(said[0], get_current_epoch_ms())
     ask = recall_select.plan(*said)
     if index is None or not (ask or when):
         return None, None
     project = getattr(request, "project_id", None)
-    near = await _until(end, sessions_in(project)) if project else ()
+    near = await until(end, sessions_in(project)) if project else ()
     now, here = str(ctx.get("source_message_id") or ""), ctx.get("session_id")
     view = request_text(request)
     turn = _Turn(index, viewer, view, said[0], now, here, project, near, end, set())
@@ -212,7 +212,7 @@ async def _usual(
     """平常會想起的：（要接的字, 那幾則, 靈魂記下的, 提過幾次）；他說了日子也一個字都不變."""
     shown = _in_view(turn, ask)
     items, nothing, word = await _look(turn, ask, shown)
-    rows = await _until(turn.end, asyncio.to_thread(_rows, items, turn, whole=ask.asking))
+    rows = await until(turn.end, asyncio.to_thread(_rows, items, turn, whole=ask.asking))
     notes, often = await asyncio.gather(  # 同時做：一個來不及，另一個照放
         _or_none(turn.end, notes_about(turn.viewer, ask, shown), "the soul's own notes"),
         _or_none(turn.end, _often(turn.index, turn.viewer, word, turn.now), "the mention count"),
@@ -249,7 +249,7 @@ def _in_view(turn: _Turn, ask: recall_select.Ask) -> Callable[[str], bool]:
 async def _or_none[T](end: float, work: Coroutine[Any, Any, T], what: str) -> T | None:
     """做不完、做不成只少這一塊，已經核對好的照放."""
     try:
-        return await _until(end, work)
+        return await until(end, work)
     except Exception as exc:
         logger.warning("Recall left out %s: %s", what, type(exc).__name__)
         return None
@@ -261,8 +261,8 @@ async def _look(
 ) -> tuple[list[_Item], bool, str | None]:
     """照字找並核對：（要放的，照要放的先後, 真的一則都沒對到, 常提到的詞）."""
     looking = turn.index.look(ask, shown, turn.now, turn.near, during)
-    found, nothing = await _until(turn.end, looking)
-    items, _ = await _until(turn.end, _checked(turn, found.hits))
+    found, nothing = await until(turn.end, looking)
+    items, _ = await until(turn.end, _checked(turn, found.hits))
     if ask.asking:
         items.sort(key=lambda item: item.line.at)
     items.sort(key=lambda item: _away(item.talk, turn.project))

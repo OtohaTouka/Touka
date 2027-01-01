@@ -84,6 +84,8 @@ class SoulLayer(ProxyLayer):
                 preview=bool(ctx.get("preview")),
                 own_summary=bool(ctx["session_bound"]),
                 sns=bool(ctx.get("sns_source")),
+                notes_ctx=ctx,
+                notes_owner=ctx["session_owner"],
             )
             # 自動想起（ADR-0385）：只在網頁上、會存檔的一對一對話，只有這條路看得到「想起了」
             if ctx["session_bound"] and self._may_recall(request, ctx):

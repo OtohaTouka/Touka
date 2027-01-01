@@ -16,7 +16,8 @@ from src.services.continuity_events import events_scope
 from src.services.conversation_beside import beside_for
 from src.services.conversation_photos import PhotoNotShownError
 from src.services.memory_source_resolver import MemorySourceResolver
-from src.services.memory_teller import before_save, who_asks
+from src.services.memory_teller import before_save, refuse_secret, who_asks
+from src.services.notes_in_view import drop_copies
 from src.services.tool_errors import (
     INTERNAL_ERROR,
     PERMISSION_DENIED,
@@ -79,6 +80,8 @@ async def _trusted(
     run = {name: kwargs.get(name) for name in ("session_id", "request_id")}
     if fields.get("content") is not None:  # 有新的字要存（save、改、補充、一步取代）
         return await before_save(_SOURCE_RESOLVER, fields, *where, **run)
+    if refused := refuse_secret(fields):  # 只改標題、標籤
+        return refused
     teller = await who_asks(_SOURCE_RESOLVER, *where, **run)
     if isinstance(teller, str):
         return teller
@@ -167,3 +170,6 @@ async def memory_tools(action: str, **kwargs: Any) -> str:
             suggestion="Do not treat this as having no memories; tell the user it failed.",
             action=action,
         )
+    finally:  # 沒做成的也丟：只是下一輪多重算一次
+        if action in {"forget", "manage_dups"} and (soul := kwargs.get("identity")):
+            drop_copies(soul)

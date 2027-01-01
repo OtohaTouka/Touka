@@ -40,6 +40,7 @@ from src.services.prompt_blocks import (
     MCP_REGISTRY,
     MCP_UNAVAILABLE,
     MISSION_AWARENESS,
+    OWN_NOTES,
     PERSONA,
     PROJECT_CONTEXT,
     PROJECT_RULES,
@@ -89,6 +90,13 @@ BLOCK_META: dict[str, dict[str, str]] = {
         "source": "soul_prelude_segments (DB, ADR-0305)",
         "kind": "real",
         "mock": "（靈魂累積的前情：剪裁、退任、回報的摘要或來源註記；每段標原文在哪）",
+    },
+    OWN_NOTES: {
+        "name": "Own Notes",
+        "layer": "SoulLayer／群聊／心跳（mainline_service）",
+        "source": "notes_in_view (facts DB, ADR-0402)；快照裡不放，用量也沒算進去",
+        "kind": "per_request",
+        "mock": "（靈魂記下的事整理成的兩份短檔：USER.md、MEMORY.md）",
     },
     PROJECT_CONTEXT: {
         "name": "Project Context",
