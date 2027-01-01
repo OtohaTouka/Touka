@@ -95,7 +95,9 @@ test("記下的看得到、收得起來、放得回來；別人的靈魂看不�
   await say(page, "E2E_SEQ_NOTE_CHANGE:go 我晨跑改到學校操場了，一次三公里");
   await expect(line(page)).toHaveText(/^更動 1 件/);
   await page.setViewportSize({ width: 375, height: 812 });
-  if (await page.getByRole("dialog").count()) await page.keyboard.press("Escape"); // 對話清單的抽屜
+  await expect(page.getByRole("dialog")).toBeVisible(); // 對話清單的抽屜
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await line(page).click();
   await expect(dialog(page).getByText(NOTE_AFTER, { exact: true }).last()).toBeVisible();
   await expect(dialog(page).getByText(NOTE_BEFORE, { exact: true })).toBeVisible();

@@ -28,7 +28,7 @@ export function SoulNoteCard({ note, notes: { busy, pressed, act }, peek }: Soul
   // 做完那一格會換樣子、換地方：焦點跟著它走，不掉到頁面最前面
   useEffect(() => { if (justDone) heading.current?.focus(); }, [justDone]);
 
-  const title = note.title || note.parts.find(part => !isAway(part))?.text || '';
+  const title = note.title || note.parts.find(part => part.state === 'counts')?.text || '';
   const press = (part: SoulNotePart | SoulNote, action: 'put_away' | 'bring_back') => (
     // 用 aria-disabled：焦點留在按下的那個，沒做成可以直接再按
     <Button variant="outline" aria-disabled={!!busy} aria-describedby={id} onClick={() => void act(part.id, action)} className="h-10 aria-disabled:cursor-default aria-disabled:opacity-50">

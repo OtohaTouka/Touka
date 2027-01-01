@@ -54,10 +54,15 @@ describe('SoulNotesDialog：整頁', () => {
     const moved = cardOf('晨跑的地方');
     expect(within(moved).getByText('晨跑都在學校操場').parentElement).toHaveTextContent('2027/1/1 · 你說的 · 後來改了');
     expect(within(moved).getByText('晨跑都在河濱公園').parentElement).toHaveTextContent(/2027\/1\/1 · 你說的(?! · 後來改了)/);
-    // 沒有標題的，拿第一句的開頭
+    // 沒有標題的，拿還算數的第一句
     expect(within(cardOf('他每天喝三杯咖啡')).getByText(/它想的/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /^收起來的（/ })).not.toBeInTheDocument();
     expect(screen.queryByText('它還沒有記下任何事。')).not.toBeInTheDocument();
+  });
+
+  it('沒有標題、後來改過的：標題拿現在算數的那一句，不是舊的', async () => {
+    await open([page({ ...MOVED, title: '' })]);
+    expect(screen.getByRole('heading', { level: 4 })).toHaveTextContent('晨跑都在河濱公園');
   });
 
   it('沒記是誰說的、分不清的、讀不出日期的，照實寫', async () => {
