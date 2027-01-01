@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import logging.handlers
@@ -197,10 +198,15 @@ async def test_the_tool_list_follows_the_switch_not_this_turn(
     assert none == []  # 記憶壞掉、本來就沒列的，不會因此多出來
 
 
-async def test_it_is_told_how_much_room_there_is(now: _Now) -> None:
+async def test_it_is_told_how_much_room_there_is(
+    now: _Now, monkeypatch: pytest.MonkeyPatch
+) -> None:
     await _turn()
     (asked,) = now.asked
     assert asked["room"] == sliding_window_config.NOTES_IN_VIEW_CHARS == 4_500
+    monkeypatch.setattr(sliding_window_config, "NOTES_IN_VIEW_CHARS", 6_000)
+    await _turn()
+    assert now.asked[-1]["room"] == 6_000
     assert asked["teller"] == Teller(HIM)
     assert abs(asked["now_ms"] - get_current_epoch_ms()) < MINUTE
 
@@ -396,6 +402,19 @@ async def test_nothing_noted_before_is_not_the_same_as_unreadable(now: _Now) -> 
     assert notes_in_view.OPENING_FAILED in await _turn()
     now.fails = None
     assert await _turn() == ""
+
+
+async def test_asking_who_he_is_cannot_hold_the_answer_either(
+    now: _Now, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """那一秒從問是誰就開始算，不是問完才算."""
+    async def stuck(*_: Any) -> None:
+        await asyncio.sleep(20)
+
+    monkeypatch.setattr(notes_in_view, "teller_in_view", stuck)
+    monkeypatch.setattr(notes_in_view, "WAIT_MS", 50)
+    async with asyncio.timeout(10):
+        assert notes_in_view.OPENING_FAILED in await _turn()
 
 
 async def test_a_locked_store_costs_him_one_second_at_most(
