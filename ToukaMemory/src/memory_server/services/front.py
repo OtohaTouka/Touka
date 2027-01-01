@@ -108,16 +108,15 @@ class _One:
         self.score = self.weight * 0.5 ** (quiet / HALF_LIFE_DAYS)
 
         texts = [_flat(part["content"] or "") or "（空白）" for part in parts]
-        names = [_label(part.get("title")) for part in parts]
-        # 沒有標題就用開頭，或「過敏」這類詞的附近：只看得到標題時也要看得出來
-        at = max(0, surely.start() - BEFORE) if surely else 0
-        names[0] = names[0] or _label("…" * bool(at) + surely.string[at:] if surely else texts[0])
-        names = [_cut(name, TITLE) for name in names]
-        title = next(filter(None, reversed(names)), "")
+        named = next(filter(None, (_label(part.get("title")) for part in reversed(parts))), "")
+        title = _cut(named or _start(_flat(surely.string) if surely else texts[0]), TITLE)
         self.kind = _cut(next(filter(None, map(_label, newest["tags"])), NO_KIND), KIND)
         small, when = self.rank == _SMALL, _short_day(self.at, now_ms)
-        if self.rank == _HIS:  # 標題是靈魂取的，不放到界線外面
-            names = []
+        # 每一段自己的標題；是靈魂取的，不放到界線外面
+        names = [] if self.rank == _HIS else [
+            _cut(_label(part.get("title")) or _start(text), TITLE)
+            for part, text in zip(parts, texts, strict=True)
+        ]
         text = _joined(texts, names, LINE if small else TOP_LINE)
 
         others = "、".join(ORIGIN_LABELS[one] for one in ORIGIN_LABELS if one in said - {"he_said"})
@@ -138,19 +137,26 @@ class _One:
 def _joined(texts: list[str], names: list[str], most: int) -> str:
     """每一段照先後接起來；太長就少掉最舊的幾段，只留它們的標題並寫「…」.
 
-    互相矛盾照後面的，所以最新那句要在；後來的標題看不出少掉了什麼，不能代替。
+    互相矛盾照後面的：最新那段只有自己太長才切，帶著標題時可以比 ``most`` 多幾個字。
     """
-    if len(tail := "；".join(texts)) <= most:
-        return tail
-    ahead = "".join(names[:1])
+    if len(line := "；".join(texts)) <= most:
+        return line
+    if len(texts) == 1:
+        return _cut("".join(f"{name}：" for name in names) + line, most)
+    texts = [*texts[:-1], _cut(texts[-1], most)]
     for gone in range(1, len(texts)):
-        ahead = "、".join(dict.fromkeys(filter(None, names[:gone])))
-        tail = "；".join(["…", *texts[gone:]])
-        if len(ahead) + len(tail) < most:
+        ahead = _cut("、".join(dict.fromkeys(names[:gone])), 2 * TITLE)
+        line = f"{ahead}：" * bool(ahead) + "；".join(["…", *texts[gone:]])
+        if len(line) <= most:
             break
-    if len(texts) > 1:
-        ahead = _cut(ahead, max(WORD, most - len(tail) - 2))
-    return _cut(f"{ahead}：" * bool(ahead) + tail, most)
+    return line
+
+
+def _start(text: str) -> str:
+    """沒有標題時用開頭，或「過敏」這類詞的附近：只看得到標題時也要看得出來."""
+    surely = _SURELY_ALWAYS.search(text)
+    at = max(0, surely.start() - BEFORE) if surely else 0
+    return _label("…" * bool(at) + text[at:]).removesuffix("。")
 
 
 def _flat(text: Any) -> str:

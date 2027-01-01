@@ -303,7 +303,8 @@ def test_more_sentences_do_not_hide_the_allergy(lasting: str | None) -> None:
 
     parts[0]["title"] = "蝦子過敏"
     more = part(_ago(10), "話" * 95, part_kind="added")
-    assert f"- 蝦子過敏：…；{said[2]}；{'話' * 95}\n" in _view(Note((*parts, more))).rest
+    left_out = "蝦子過敏、對芒果也過敏、問過那家餐廳，他們會另外煮"
+    assert f"- {left_out}：…；{'話' * 95}\n" in _view(Note((*parts, more))).rest
 
 
 @pytest.mark.parametrize("title", ["蝦子會腫", None])
@@ -318,12 +319,37 @@ def test_a_later_title_does_not_take_the_place_of_the_allergy(title: str | None)
     assert f"- {shown}、換餐廳0：…；{'話' * 46}；{'話' * 46}\n" in three
 
 
+def test_an_allergy_said_later_and_left_out_still_shows() -> None:
+    """過敏不是第一句、也沒有標題：少掉時照樣看得出來；沒少掉的那句不拿來當標題."""
+    texts = ["晚餐吃麵，" * 6, "蝦子過敏，會腫。" * 4, "話" * 40, "字" * 50]
+    parts = [part(_ago(9 - n), text, lasting="always") for n, text in enumerate(texts)]
+    parts[0]["title"] = "晚餐"
+    shown = _view(Note(tuple(parts))).rest
+    assert f"- 晚餐、蝦子過敏，會腫。蝦子過敏，會腫…：…；{'話' * 40}；{'字' * 50}\n" in shown
+    parts[0]["title"], parts[2]["content"] = None, "話" * 60
+    texts[2] = "話" * 60
+    shown = _view(Note(tuple(parts[:3]))).rest
+    assert f"- 晚餐吃麵，晚餐吃麵，晚餐吃麵，…：…；{texts[1]}；{texts[2]}\n" in shown
+
+
+def test_the_newest_part_is_whole_and_short_parts_are_not_all_dropped() -> None:
+    """最新那句只有自己太長才切；短短的很多句，少掉的標題不能比省下的還長."""
+    old = part(_ago(9), "舊" * 20, title="蝦子會腫")
+    newest = part(_ago(1), "新" * 74, part_kind="added")
+    assert f"- 蝦子會腫：…；{'新' * 74}（" in _view(Note((old, newest))).rest
+    long = "很長很長很長的第"
+    days = [part(_ago(20 - n), f"第{n:02d}天好", title=f"{long}{n:02d}個") for n in range(15)]
+    [line] = [one for one in _view(Note(tuple(days))).rest.splitlines() if "第14天好" in one]
+    assert line.count("天好") > 4
+
+
 def test_every_part_of_a_small_note_is_there_or_it_says_it_is_cut() -> None:
     texts = ["他週三要去面試。", "改到下午。", "要帶作品集。"]
     parts = [part(_ago(5 - n), text, title=f"標題{n}") for n, text in enumerate(texts)]
     assert f"- {'；'.join(texts)}（1/19 記）\n" in _view(Note(tuple(parts))).rest
     more = part(_ago(1), "話" * 64, part_kind="added")
-    assert f"- 標題0、標題1…：…；{'話' * 64}（1/21 記）\n" in _view(Note((*parts, more))).rest
+    shown = _view(Note((*parts, more))).rest
+    assert f"- 標題0、標題1、標題2：…；{'話' * 64}（1/21 記）\n" in shown
 
 
 def test_without_a_title_the_allergy_itself_is_the_title() -> None:
