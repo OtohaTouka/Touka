@@ -18,7 +18,7 @@ from memory_server.tools.contracts import (
     action_parameters,
     public_parameters,
 )
-from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA
+from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA, MEMORY_TOOLS_SCHEMA_IN_VIEW
 from src.models.identity import AgentIdentity
 from src.tools.contracts import validate_native_arguments
 
@@ -31,6 +31,7 @@ UNTOLD: dict[str, dict[str, Any]] = {
 }
 PARAMETERS = MEMORY_TOOLS_SCHEMA["function"]["parameters"]
 TOLD_CHARS = 3_860  # 2027-01-01：以前是 4,500 多
+IN_VIEW_CHARS = 4_300  # 「放在眼前」開著時
 # 31f05f6dd 送給模型的那一份，逐字存下來的；「放在眼前」的開關關著時一個字都不能差
 TOLD_BEFORE = (
     Path(__file__).resolve().parents[1] / "fixtures" / "memory_tools_told_notes_off.json"
@@ -81,6 +82,7 @@ def test_a_field_query_no_longer_has_is_refused_not_ignored(gone: str) -> None:
 def test_what_the_soul_reads_every_round_does_not_grow() -> None:
     """每一輪都要送：要多寫一句，先拿掉一句."""
     assert len(json.dumps(MEMORY_TOOLS_SCHEMA, ensure_ascii=False)) <= TOLD_CHARS
+    assert len(json.dumps(MEMORY_TOOLS_SCHEMA_IN_VIEW, ensure_ascii=False)) <= IN_VIEW_CHARS
 
 
 def test_with_the_switch_off_the_soul_is_told_word_for_word_what_it_was_before() -> None:
@@ -91,12 +93,15 @@ def test_with_the_switch_off_the_soul_is_told_word_for_word_what_it_was_before()
 
 
 def test_with_the_switch_on_only_three_fields_and_who_said_it_read_differently() -> None:
-    models = {name: MEMORY_ACTION_CONTRACTS[name] for name in TOLD}
-    off, on = (action_parameters(models, in_view=flag) for flag in (False, True))
+    plain, in_view = MEMORY_TOOLS_SCHEMA["function"], MEMORY_TOOLS_SCHEMA_IN_VIEW["function"]
+    assert plain | {"parameters": {}} == in_view | {"parameters": {}}
+    off, on = plain["parameters"], in_view["parameters"]
     assert on["properties"].keys() - off["properties"].keys() == IN_VIEW_ONLY
     now, before = on["properties"]["kind"], off["properties"]["kind"]
     assert now["enum"] == [*before["enum"], "tidy"]
-    assert now["description"].startswith(before["description"] + "；tidy ")
+    assert now["description"].removeprefix(before["description"]) == (
+        "；tidy 只改標題、lasting、標籤、重要性，字不動"
+    )
     said, asked = (one["properties"]["origin"]["description"] for one in (off, on))
     assert asked == said.replace("save/update: ", "save/update: 一定要寫：")
     for name in off["properties"].keys() - {"kind", "origin"}:

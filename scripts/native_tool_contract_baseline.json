@@ -1196,10 +1196,6 @@
           [
             "similar",
             "fact_id"
-          ],
-          [
-            "similar",
-            "importance"
           ]
         ],
         "dynamic": []
