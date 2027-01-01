@@ -5,7 +5,7 @@ import re
 from typing import Any, Final
 
 from memory_server.services.mission_manager import MissionManager
-from memory_server.tools import MEMORY_TOOLS_SCHEMA_IN_VIEW
+from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA_IN_VIEW
 from src.adapters import tool_schema
 from src.middleware.base import ProxyLayer
 from src.middleware.layers.context import (

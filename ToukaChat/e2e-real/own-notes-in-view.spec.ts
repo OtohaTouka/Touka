@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { adminLogin, createSoul, disableHooks, latestSessionId, savedSnapshot, setSlidingWindow } from "./lib/api";
 import { ALLERGY, FAKE_AFTER_TOOL_REPLY, FAKE_TEXT_REPLY } from "./lib/constants";
 import { modelCalls, resetRecorders } from "./lib/control";
@@ -46,6 +46,13 @@ async function openSlidingWindowTab(page: Page, ...groups: string[]): Promise<vo
   await page.getByText("滑動視窗", { exact: true }).first().click();
 }
 
+/** 換深淺色（像別的分頁改了主題），等 ``box`` 的字換好顏色：它是慢慢換過去的。 */
+async function wear(page: Page, theme: string, box: Locator): Promise<void> {
+  await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
+  await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
+  await expect(box).toHaveCSS("color", await page.evaluate(() => getComputedStyle(document.body).color));
+}
+
 /** 在設定頁打開、存好；重新整理之後還開著，字數是預設的。 */
 async function turnOn(page: Page, info: TestInfo): Promise<void> {
   await openSlidingWindowTab(page, "對話");
@@ -65,7 +72,10 @@ async function turnOn(page: Page, info: TestInfo): Promise<void> {
   await expect(notes).toBeChecked();
   await expect(chars).toBeEnabled();
   await expect(chars).toHaveValue("4500");
-  await shot(page, info, "setting", notes);
+  for (const theme of ["light", "dark"]) {
+    await wear(page, theme, chars);
+    await shot(page, info, `setting-${theme}`, notes);
+  }
   await openChat(page);
 }
 
@@ -121,10 +131,7 @@ test.describe("手機", () => {
     await chars.blur();
     await expect(chars).toHaveValue("10000"); // 拉回範圍內
     for (const theme of ["dark", "light"]) {
-      await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
-      await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
-      const ink = await page.evaluate(() => getComputedStyle(document.body).color);
-      await expect(chars).toHaveCSS("color", ink); // 數字的顏色是慢慢換過去的
+      await wear(page, theme, chars);
       await shot(page, info, theme, chars);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);

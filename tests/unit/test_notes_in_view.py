@@ -1,7 +1,7 @@
 """兩份短檔放在靈魂眼前：放哪裡、什麼時候才換一份、讀不到怎麼辦（ADR-0402）.
 
-組好的兩份是編的；資料庫、對話、管線是真的（沙盒），模型是假的。誰看得到在
-``test_notes_in_view_security.py``。
+換不換的情形用編好的兩份（``now``）；其他走真的：事實庫、排版、對話、管線都是真的（沙盒），只有模型
+是假的。誰看得到在 ``test_notes_in_view_security.py``。
 """
 
 from __future__ import annotations
@@ -321,8 +321,13 @@ async def test_nothing_noted_puts_nothing_and_the_first_note_here_waits(now: _No
     assert await _turn(session="another") == ""
 
 
-async def test_each_person_conversation_and_soul_has_its_own(now: _Now, scope_db: Any) -> None:
+async def test_each_person_conversation_and_soul_has_its_own(
+    now: _Now, scope_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scope_db.users[1].owned_agents = [A.agent_id, B.agent_id]
+    # 別的測試重置過、忘掉過其中一個靈魂：數字湊成一樣，才看得出鍵裡有沒有靈魂
+    monkeypatch.setattr(destructive_ops, "generation", lambda _identity: 0)
+    notes_in_view._forgotten.clear()
     first = await _turn()
     now.view = in_view(SHRIMP, RAMEN, Line("p3", "買了傘"))
     for other in ({"person": "other-human"}, {"session": "there"}, {"soul": B}):

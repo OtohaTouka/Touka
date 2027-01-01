@@ -93,12 +93,10 @@ async def put_in_view(
     if not room:
         return
     nobody = mode == "chat" and not ctx.get("human_principal_id")
-    if mode == "group" or ctx.get("sns_source") or nobody:
-        append_system_block(request, wrap_block(OWN_NOTES, CLOSED))
-        return
+    closed = mode == "group" or ctx.get("sns_source") or nobody  # 這幾種不問是誰
     began, kept = get_monotonic_ms(), None
     try:
-        who = await until(began + WAIT_MS, teller_in_view(identity, ctx, owner))
+        who = None if closed else await until(began + WAIT_MS, teller_in_view(identity, ctx, owner))
         if who is None:
             append_system_block(request, wrap_block(OWN_NOTES, CLOSED))
             return

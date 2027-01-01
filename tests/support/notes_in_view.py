@@ -8,9 +8,7 @@ import re
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
 import pytest
-from memory_server.services import front
 from memory_server.services.front import InView
-from memory_server.services.notes import is_hidden
 from src.main import app
 from src.models.context import PipelineContext
 from src.models.sns import SNSIncomingEvent
@@ -28,7 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from memory_server.factual import FactualStore
-    from memory_server.services.notes import Note
 
     from tests.support.recall_web import Web
 
@@ -63,29 +60,10 @@ def in_view(*lines: Line, manner: str = "") -> InView:
     )
 
 
-def _listing(notes: list[Note], *, shared: bool, now_ms: int, room: int) -> InView:
-    """真的排版還沒接上時用的：一件一行，收起來的只寫件數."""
-    del shared, now_ms, room
-    lines, away = [], 0
-    for note in notes:
-        if not note.current:
-            away += 1
-            continue
-        *_, new = note.current
-        lines.append(Line(
-            new["id"], new["content"], (new["sources"] or [{}])[-1].get("session_id"),
-            any(one["lasting"] in ("manner", "always") for one in note.current),
-            tuple(one["id"] for one in note.parts if one["archived"] and not is_hidden(one)),
-            tuple(one["id"] for one in note.current[:-1]),
-        ))
-    return in_view(*lines, manner=f"另外收起來 {away} 件\n" if away else "")
-
-
 @pytest.fixture
 def notes_on(monkeypatch: pytest.MonkeyPatch) -> None:
     """打開，從一份都沒有留開始."""
     monkeypatch.setattr(sliding_window_config, "NOTES_IN_VIEW_BY_DEFAULT", True)
-    monkeypatch.setattr(front, "compose", _listing)
     notes_in_view._copies.clear()
 
 

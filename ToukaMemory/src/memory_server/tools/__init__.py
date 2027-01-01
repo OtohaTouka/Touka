@@ -35,9 +35,6 @@ from memory_server.tools.legacy_vault import search_conversations
 from memory_server.tools.recall import random_recall
 
 # 匯入底層實作
-from memory_server.tools.schemas import (
-    MEMORY_TOOLS_SCHEMA_IN_VIEW as MEMORY_TOOLS_SCHEMA_IN_VIEW,
-)
 from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA_LIST
 from memory_server.utils.memory_worker import run_memory_job
 
