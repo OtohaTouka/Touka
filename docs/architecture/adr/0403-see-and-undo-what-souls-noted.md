@@ -1,10 +1,11 @@
 # ADR-0403：靈魂記了什麼，他看得到、收得回
 
-- 狀態：🚧 實作中（兩個 PR：先「看得到、收得回」，再「忘掉真的有效、刪得掉」。這一份先寫記憶庫回報做了什麼、誰打得開；畫面和其他的跟著程式補）
+- 狀態：🚧 實作中（兩個 PR：第一個「看得到、收得回」寫在下面；第二個「忘掉真的有效、刪得掉」還沒做）
 - 日期：2027-01-01
 - 決策者：維護者（2027-01-01 第 404 項「都照建議」）
-- 相關：[ADR-0401](0401-souls-own-notes-store.md)（靈魂自己的筆記）、[ADR-0402](0402-souls-notes-in-view.md)（放在它眼前）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（活動事件）、ADR-0288（記憶工作者）、ADR-0304（還原中不讀）、ADR-0326（靈魂編號的舊寫法）、ADR-0352（本人驗證）
-- 影響範圍：ToukaMemory `services/event_recorder.py`、`services/lifecycle.py`、`services/manager.py`、`services/front.py`；ToukaProxy 新 `models/soul_notes.py`、新 `services/soul_notes_page.py`、新 `routers/soul_notes.py`、`utils/agent_spellings.py`、`services/memory_teller.py`、`utils/step_up_routes.py`
+- 修訂：[ADR-0401](0401-souls-own-notes-store.md)（記下、改了、收起，他看得到，也可以自己收、自己放回）、[ADR-0402](0402-souls-notes-in-view.md)（不是管理員的主人也看得到靈魂眼前寫了什麼）、[ADR-0322](0322-who-said-it-and-which-conversation.md)（決定 9：小提示多一種 `own_notes`）
+- 相關：[ADR-0385](0385-recall-past-talks.md)（收起來的還可能從舊對話被想起來，這一步還沒擋）、[ADR-0267](0267-trusted-activity-timeline-and-continuity-v1.md)（活動事件）、ADR-0288（記憶工作者）、ADR-0304（還原中不讀）、ADR-0326（靈魂編號的舊寫法）、ADR-0352（本人驗證）
+- 影響範圍：ToukaMemory `services/event_recorder.py`、`services/lifecycle.py`、`services/manager.py`、`services/front.py`；ToukaProxy 新 `models/soul_notes.py`、新 `services/soul_notes_page.py`、新 `routers/soul_notes.py`、`utils/agent_spellings.py`、`services/memory_teller.py`、`utils/step_up_routes.py`、`utils/turn_notices.py`、`tools/builtin/memory.py`；ToukaChat 新 `components/chat/OwnNotesLine.tsx`、新 `components/modals/SoulNotesDialog.tsx`・`SoulNoteCard.tsx`、新 `hooks/useSoulNotes.ts`、`components/chat/TurnNoticeList.tsx`、`lib/chat/turnNotices.ts`、`components/sidebar/left/SessionItem.tsx`・`SessionTree.tsx`
 
 ## 背景
 
@@ -26,7 +27,47 @@
 7. **收起來、放回不必再驗證本人**（`NONE`）：都按得回去。動作留一行日誌，只寫誰、哪個靈魂、哪個編號、做什麼。
 8. **還原還沒收尾時，讀寫都回 409**：讀到的可能是備份裡的、也可能是空的，不能說成「沒有記」。
 
+### 回覆下面那一行灰字
+
+9. **做成一件，送一則小提示 `own_notes`**：參數只有哪個靈魂、做了什麼、哪一段的編號，存在那則回覆裡，重新整理、換裝置都還在。網頁把同一則回覆的合成一行，照固定的順序寫「記下 2 件、更動 1 件、收起 1 件」，同一種裡同一個編號算一次；VS Code 一件印一行。後端不合：一次心跳的幾個脈衝用的是同一份資料，記「到目前為止幾件」會把前一則的算進來。
+10. **只寫件數。** 標題和內容寫進舊對話的話，忘掉以後還會從那裡說出來。點開才去查是哪幾件。
+11. **不送給模型。** 沒有動到筆記的回覆，事件、存下的那一則、送給模型的字都和以前一樣。
+12. **做不出來、送不出去，記憶工具照樣成功**，只記一行日誌，裡面沒有內容。
+13. **每一則各算各的**：心跳的每一則有自己的一行；子代理、派工記下的不算進主對話那一則，在記憶頁看得到。
+
+### 他的記憶頁
+
+14. **一個視窗，兩個入口。** 這個靈魂每一段對話的「⋯」選單有「它記得的事」，看得到全部；從灰字打開只列那一則動到的，收起來的不給看內容，最下面可以換成看全部。
+15. **由上到下**：現在放在它眼前的全文（預設收著；那份字是寫給靈魂看的，先說「你」是靈魂）、全部的事（每一句是哪天、誰說的、後來改了沒有）、收起來的。
+16. **讀不到、沒有權限、沒有記，是三種畫面。** 讀不到的時候寫「這不代表它沒有記」，可以再試一次。
+17. **收起來的先不印內容**，按了「看內容」才印。只收掉舊的那一句時，它留在原本那一件裡，也不拿來當標題。
+18. **做完換成伺服器回的整頁，焦點跟著那一件走。** 一次做一件。沒收到回應、或做完才出錯的，不知道有沒有做成：重讀一次，已經是他要的樣子就不說沒做成。那一件剛被改過或不在了，重讀整頁並說清單變了。
+19. **收起來、放回之後，開著的對話下一句，眼前那一份就跟著變**，和跟靈魂說是一樣的。
+20. **每一個字都走翻譯目錄 `own_notes`**；VS Code 印的那幾句由後端寫，和中文目錄比對。
+
+## 沒有選的做法
+
+- **灰字寫標題，直接放一顆「放回」**：少按一下，但標題會留在舊對話裡。
+- **看靈魂的回覆裡有沒有說「記住了」**：它會說錯，這一頁就是為了不靠它說的。
+- **記憶頁放在設定裡**：要先離開對話；管理員原有的清單也在那裡，會以為是同一份。
+
+## 後果與限制
+
+- **收起來的只是筆記。** 原話還在以前的對話裡，靈魂還可能想起來，頁面照實寫；擋住它是下一個 PR。
+- **灰字上面那一排工具，展開還看得到存的那句話**（參數與結果），收起來之後也在。要拿掉得刪那段對話。
+- 一則回覆最多存 50 則小提示，記超過那麼多件時，灰字會少算。
+- 同一件事在同一則裡改了兩次，是兩個編號，灰字寫「更動 2 件」，點開是一格。
+- 按停止、逾時的那一刻剛好存成的，沒有灰字；記憶頁看得到。
+- 改訊息重送：舊分支那一行留著，那時記下的不會自動收。刪掉對話：那一行跟著不見，筆記還在。
+- 更新時還開著的舊頁面不認得這一種，那時的回覆之後也沒有灰字；筆記照樣在記憶頁。VS Code 那一行點不開。
+- 記憶頁開著的時候，靈魂在別處改了，不會自己更新；按下去會重讀。
+- 沒有篩選框，記了很多件要自己捲。
+- 「誰說的」是照他打過的字比對的（ADR-0401），可能認錯。分不出是誰說的、ADR-0401 以前忘掉的，這一頁不列，只在最下面寫明還存著。
+
 ## 測試
 
 - 真的寫成了哪幾件：`tests/unit/test_own_notes_done.py`。
+- 灰字：`tests/unit/test_own_notes_line.py`（一件一則、沒有內容、心跳與子代理、送不出去）；前後端的種類與字：`test_turn_notices.py`；前端 `OwnNotesLine.test.tsx`、`turnNotices.test.ts`。沒有動到筆記的逐字不變：`test_notes_in_view_off.py`。
+- 記憶頁的畫面：前端 `SoulNotesDialog.test.tsx`、`useSoulNotes.test.ts`、`SessionItem.closeFocus.test.tsx`、`SessionTree.test.tsx`。
+- 整條：`ToukaChat/e2e-real/own-notes-page.spec.ts`（說一句 → 灰字 → 點開收起來 → 從「⋯」放回 → 新的對話找得到；手機寬度；別人 403），`own-notes.spec.ts` 每一步多看灰字。
 - 誰打得開、改得了：`tests/unit/test_soul_notes_page_security.py`；兩位主人、名冊的舊寫法：`test_own_notes_gateway_security.py`。
