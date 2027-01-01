@@ -4,7 +4,6 @@
 還原還沒收尾時讀寫都回 409：讀到的可能是備份裡的、也可能是空的，不能說成沒有記。
 """
 
-import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -15,8 +14,6 @@ from src.services import soul_notes_page
 from src.services.authorization_gateway import require_authenticated
 from src.utils.async_db import refuse_during_restore
 from src.utils.csrf_guard import verify_origin
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/ui/soul-notes", tags=["Soul notes"])
 _require_authenticated = require_authenticated
@@ -47,9 +44,4 @@ async def change_soul_note(
     verify_origin(request)
     refuse_during_restore()
     response.headers["Cache-Control"] = "no-store"
-    page = await soul_notes_page.act(soul, person, fact_id, body.action)
-    logger.warning(
-        "AUDIT: %s used %s on note %r of %s",
-        person.agent_id, body.action, fact_id, soul.agent_id,
-    )
-    return page
+    return await soul_notes_page.act(soul, person, fact_id, body.action)
