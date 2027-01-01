@@ -52,6 +52,7 @@ const props = {
   onSplitExport: vi.fn(),
   onSetHome: vi.fn(),
   onUnsetHome: vi.fn(),
+  onShowNotes: vi.fn(),
   onSetProject: vi.fn(),
 };
 
@@ -85,6 +86,23 @@ describe('SessionItem：選單關掉後的焦點', () => {
     expect(onUnsetHome).not.toHaveBeenCalled();
     closeMenu();
     expect(onUnsetHome).toHaveBeenCalledWith('s1');
+  });
+
+  it('它記得的事（ADR-0403）：等選單完全關掉才開，說是哪個靈魂；家對話也有', () => {
+    const onShowNotes = vi.fn();
+    const mine = { ...session, agent_id: 'Sumi' };
+    const { rerender } = render(<SessionItem {...props} session={mine} canSetHome onShowNotes={onShowNotes} />);
+    fireEvent.click(screen.getByText('它記得的事'));
+    expect(onShowNotes).not.toHaveBeenCalled();
+    closeMenu();
+    expect(onShowNotes.mock.calls).toEqual([['Sumi']]);
+    rerender(<SessionItem {...props} session={{ ...mine, is_home: true }} canSetHome onShowNotes={onShowNotes} />);
+    expect(screen.getByText('它記得的事')).toBeInTheDocument();
+  });
+
+  it('不是靈魂的對話、無痕、社群頻道：沒有「它記得的事」', () => {
+    render(<SessionItem {...props} />);
+    expect(screen.queryByText('它記得的事')).not.toBeInTheDocument();
   });
 
   it('確認視窗只開一次，下次關選單不會再開', () => {

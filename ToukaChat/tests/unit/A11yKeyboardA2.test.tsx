@@ -38,6 +38,7 @@ function renderItem(overrides: Partial<React.ComponentProps<typeof SessionItem>>
     onSplitExport: vi.fn(),
     onSetHome: vi.fn(),
     onUnsetHome: vi.fn(),
+    onShowNotes: vi.fn(),
     onSetProject: vi.fn(),
     ...overrides,
   };

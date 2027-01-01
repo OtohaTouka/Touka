@@ -4,6 +4,7 @@ import React from 'react';
 import { toast } from 'sonner';
 import i18n from '@/lib/i18n';
 import { GROUP_CHAT_ID } from '@/lib/chat/messageNavigation';
+import { fetchTouka } from '@/lib/connections';
 import { formatToTaipeiDate } from '@/lib/time_utils';
 import { SessionTree } from '@/components/sidebar/left/SessionTree';
 import type { AgentInfo, AgentsStatus } from '@/lib/providers/AgentProvider';
@@ -28,6 +29,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/connections', async (original) => ({ ...(await original<typeof import('@/lib/connections')>()), fetchTouka: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: state.userId ? { id: state.userId } : null }) }));
 vi.mock('@/lib/providers/SessionListProvider', () => ({ useSessionList: () => ({ sessions: state.sessions, splitSession: state.splitSession }) }));
 vi.mock('@/lib/providers/AgentProvider', () => ({ useAgents: () => ({ agents: state.agents, agentsStatus: state.agentsStatus }) }));
@@ -772,6 +774,23 @@ describe('SessionTree — 專案畫面', () => {
   beforeEach(() => {
     state.projects = [{ id: 'p1', name: 'Alpha', root_path: '/a', description: '', updatedAt: 1 }];
     state.sessions = [session('in', 'Alice', 2, { project_id: 'p1' }), session('out', 'Alice', 1)];
+  });
+
+  it('「⋯」的「它記得的事」打開那個靈魂的頁；關掉後焦點回到那一列，打字不切換對話（ADR-0403）', async () => {
+    const page = { in_view_on: false, in_view_text: '', notes: [] };
+    vi.mocked(fetchTouka).mockResolvedValue(new Response(JSON.stringify(page), { status: 200 }));
+    state.sessions = [session('talk', 'Bob', 2, { agent_id: 'Bob' })];
+    renderTree();
+    row('talk').focus();
+    fireEvent.keyDown(within(row('talk')).getByRole('button', { name: /^會話選項/ }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '它記得的事' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Bob 記得的事' });
+    expect(vi.mocked(fetchTouka).mock.calls.map(call => call[1])).toEqual(['/v1/ui/soul-notes/Bob']);
+    fireEvent.keyDown(within(dialog).getByRole('button', { name: '關閉' }), { key: 'Enter' });
+    expect(onSwitch).not.toHaveBeenCalled();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(row('talk')).toHaveFocus();
   });
 
   it('維持依專案分組，同樣只算一站，不寫瀏覽器', () => {

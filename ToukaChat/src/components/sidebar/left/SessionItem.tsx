@@ -3,7 +3,7 @@
 import React from 'react';
 import { useTranslation } from "react-i18next";
 import {
-    MoreVertical, Download, Pencil, Trash2, Home, Ban, Scissors, Folder, UserRound
+    MoreVertical, Download, NotebookPen, Pencil, Trash2, Home, Ban, Scissors, Folder, UserRound
 } from "lucide-react";
 import { useAvatarSource } from '@/hooks/useAvatarSource';
 import { cannotUseComputer } from '@/lib/chat/messageNavigation';
@@ -66,6 +66,8 @@ interface SessionItemProps {
   onSplitExport: (session: Session, e?: React.MouseEvent) => void;
   onSetHome: (id: string) => void;
   onUnsetHome: (id: string) => void;
+  /** 打開這個靈魂記得的事（ADR-0403）；和「設為家」一樣，認得出是靈魂的對話才有。 */
+  onShowNotes: (soul: string) => void;
   onSetProject: (sessionId: string, projectId: string | null) => void;
 }
 
@@ -123,6 +125,7 @@ export function SessionItem({
   onSplitExport,
   onSetHome,
   onUnsetHome,
+  onShowNotes,
   onSetProject
 }: SessionItemProps) {
   const { t } = useTranslation();
@@ -366,6 +369,15 @@ export function SessionItem({
                   </DropdownMenuSubContent>
                 </DropdownMenuPortal>
               </DropdownMenuSub>
+            )}
+            {canSetHome && (
+              <DropdownMenuItem
+                onClick={() => { afterMenuClosed.current = () => onShowNotes(session.agent_id!); }}
+                className="flex items-center gap-2 px-2 py-2 text-sm font-medium rounded-lg cursor-pointer hover:bg-accent transition-colors"
+              >
+                <NotebookPen className="w-4 h-4 text-muted-foreground" />
+                {t('own_notes.menu')}
+              </DropdownMenuItem>
             )}
             {session.is_home && (
               <DropdownMenuItem
