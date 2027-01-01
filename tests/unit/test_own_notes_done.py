@@ -8,51 +8,27 @@ from __future__ import annotations
 import asyncio
 import re
 from typing import TYPE_CHECKING, Any
-from unittest.mock import create_autospec
 
 import pytest
 from memory_server import factual as fm
 from memory_server import tools as memory_side
 from memory_server.models.teller import Teller
 from memory_server.services.event_recorder import note_done, notes_done
-from memory_server.services.manager import MemoryManager
-from memory_server.vector import VectorStore
 from src.models.context import PipelineContext
 from src.tools.builtin import memory as gateway
 
 from tests.support.notes import put_away
 from tests.support.session_scope import HUMAN, A
 from tests.support.session_scope import scope_db as scope_db
+from tests.support.soul_notes import MOVED, RUN
+from tests.support.soul_notes import store as store
+from tests.support.soul_notes import vector as vector
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from memory_server.services.event_recorder import Done
 
 HIM = Teller(HUMAN.agent_id)
-RUN = "他現在晨跑都在河濱公園"
-MOVED = "他現在晨跑改到大安森林公園"
 ALLERGY = "他對蝦子過敏"
-
-
-@pytest.fixture
-def vector() -> Any:
-    """什麼都找不到、都寫得進去的向量庫."""
-    fake = create_autospec(VectorStore, instance=True)
-    fake.query_vectors.return_value = []
-    fake.save_vector.return_value = True
-    fake.archive_vector_by_fact_id.return_value = True
-    return fake
-
-
-@pytest.fixture
-def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, vector: Any) -> fm.FactualStore:
-    """暫存的事實庫."""
-    factual = fm.FactualStore(base_dir=tmp_path / "vault")
-    monkeypatch.setattr(MemoryManager, "_factual_store_singleton", factual)
-    monkeypatch.setattr(MemoryManager, "_vector_store_singleton", vector)
-    monkeypatch.setattr(memory_side, "_global_manager", MemoryManager())
-    return factual
 
 
 async def _did(action: str, **more: Any) -> list[Done]:

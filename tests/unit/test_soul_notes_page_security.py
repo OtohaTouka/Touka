@@ -1,40 +1,58 @@
-"""他的記憶頁（ADR-0403）：只有這個靈魂的人類主人打得開、改得了；別的都是同一個拒絕.
+"""他的記憶頁（ADR-0403）：只有這個靈魂的人類主人打得開、改得了；每位主人只看得到自己說的.
 
-端點、身分閘、還原的檢查都是真的（沙盒）；名冊與靈魂清單是編的。
+端點、身分閘、事實庫、還原的檢查都是真的（沙盒）；名冊與靈魂清單是編的。
 """
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from unittest.mock import AsyncMock
 
-import httpx
 import pytest
+from memory_server.factual import PartKind
 from src.core.exceptions import ErrorCode, ToukaException
-from src.main import app
 from src.models.identity import AgentIdentity
-from src.models.soul_notes import SoulNotes
-from src.services.identity_router import get_verified_identity
+from src.services import soul_notes_page
 from src.utils import async_db
 from src.utils.agent_spellings import owns
 
+from tests.support.notes import change_note
+from tests.support.notes_in_view import note
+from tests.support.recall import sent
 from tests.support.session_scope import ADMIN, DEBUG, HUMAN, A, C
 from tests.support.session_scope import scope_db as scope_db
+from tests.support.soul_notes import (
+    AWAY,
+    BACK,
+    HER,
+    HERS,
+    HIM,
+    MOVED,
+    PAGE,
+    RUN,
+    page_of,
+    press,
+)
+from tests.support.soul_notes import client as client
+from tests.support.soul_notes import store as store
+from tests.support.soul_notes import vector as vector
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-pytestmark = pytest.mark.usefixtures("scope_db")
+    import httpx
+    from memory_server.factual import FactualStore
 
-PAGE = "/v1/ui/soul-notes"
-AWAY, BACK = {"action": "put_away"}, {"action": "bring_back"}
+    Client = Callable[..., httpx.AsyncClient]
+
 OLD_SPELLING = f"ToukaSoul{A.agent_id}"
 
 
 def person(*souls: str, role: str = "normal") -> AgentIdentity:
     """一個人類帳號，名冊上寫著這幾個靈魂."""
-    return AgentIdentity.for_role("scope-human", role, is_human=True, owned_agents=[*souls])
+    return AgentIdentity.for_role(HIM, role, is_human=True, owned_agents=[*souls])
 
 
 def said(code: ErrorCode) -> dict[str, object]:
@@ -42,20 +60,27 @@ def said(code: ErrorCode) -> dict[str, object]:
     return {"detail": ToukaException(code).detail}
 
 
-@pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch) -> Callable[..., httpx.AsyncClient]:
-    def as_(who: AgentIdentity | None) -> httpx.AsyncClient:
-        monkeypatch.setitem(app.dependency_overrides, get_verified_identity, lambda: who)
-        return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
-
-    return as_
+@pytest.fixture(autouse=True)
+def his(scope_db: Any, store: FactualStore) -> str:
+    """靈魂記著他說的一件；回編號."""
+    return note(store, RUN, title="晨跑")
 
 
-async def first_note(web: httpx.AsyncClient, soul: str = A.agent_id) -> str:
-    seen = await web.get(f"{PAGE}/{soul}")
-    assert seen.status_code == 200, seen.text
-    return SoulNotes.model_validate(seen.json()).notes[0].id
+@pytest.fixture(params=[A.agent_id, OLD_SPELLING], ids=["正式的寫法", "舊寫法"])
+def hers(scope_db: Any, store: FactualStore, request: pytest.FixtureRequest) -> str:
+    """她也是這個靈魂的主人，說過一件事；回編號.
 
+    名冊上有一位還是舊寫法時，不能當成沒有別的主人。
+    """
+    scope_db.users[1].owned_agents = [request.param]
+    return note(store, HERS, by=HER.agent_id, title="婚禮", lasting="always")
+
+
+def rows(store: FactualStore) -> list[dict[str, Any]]:
+    return store.query_facts(A, include_archived=True)
+
+
+# --- 誰打得開 ---
 
 PROXIED = ADMIN.model_copy(
     update={"agent_id": A.agent_id, "is_human": False, "owned_agents": [A.agent_id]}
@@ -78,45 +103,46 @@ PROXIED = ADMIN.model_copy(
     ],
 )
 async def test_everyone_else_gets_the_same_refusal(
-    client: Callable[..., httpx.AsyncClient], who: AgentIdentity | None, soul: str
+    client: Client, store: FactualStore, his: str, who: AgentIdentity | None, soul: str
 ) -> None:
-    async with client(HUMAN) as web:
-        note = await first_note(web)
+    before = rows(store)
     async with client(who) as web:
         answers = [
             await web.get(f"{PAGE}/{soul}"),
-            await web.post(f"{PAGE}/{soul}/{note}", json=AWAY),
+            await web.post(f"{PAGE}/{soul}/{his}", json=AWAY),
             await web.post(f"{PAGE}/{soul}/fact_none", json=AWAY),  # 有沒有這一件也看不出來
-            await web.post(f"{PAGE}/{soul}/{note}", json={"action": "?"}),
+            await web.post(f"{PAGE}/{soul}/{his}", json={"action": "?"}),
         ]
     assert {one.status_code for one in answers} == {403}
     assert [one.json() for one in answers] == [said(ErrorCode.AUTH_PERMISSION_DENIED)] * 4
+    assert rows(store) == before
 
 
 @pytest.mark.parametrize("prefix", ["", "/v1"])
 async def test_his_owner_opens_it_and_nothing_is_cached(
-    client: Callable[..., httpx.AsyncClient], prefix: str
+    client: Client, his: str, prefix: str
 ) -> None:
     page = f"{prefix}/ui/soul-notes/{A.agent_id}"
     async with client(HUMAN) as web:
-        seen = await web.get(page)
-        note = SoulNotes.model_validate(seen.json()).notes[0].id
-        answers = [seen, *[await web.post(f"{page}/{note}", json=do) for do in (AWAY, BACK)]]
+        answers = [
+            await web.get(page),
+            *[await web.post(f"{page}/{his}", json=do) for do in (AWAY, BACK)],
+        ]
     for one in answers:
         assert one.status_code == 200, one.text
         assert one.headers["Cache-Control"] == "no-store"
-        assert SoulNotes.model_validate(one.json()).notes  # 做完回的也是整頁
+        assert [each["id"] for each in one.json()["notes"]] == [his]  # 做完回的也是整頁
 
 
 @pytest.mark.parametrize("written", [A.agent_id, OLD_SPELLING])
 @pytest.mark.parametrize("asked", [A.agent_id, OLD_SPELLING])
 async def test_the_old_spelling_is_the_same_soul(
-    client: Callable[..., httpx.AsyncClient], written: str, asked: str
+    client: Client, his: str, written: str, asked: str
 ) -> None:
     """名冊、舊的對話列都可能還是 ``ToukaSoul`` 開頭的寫法；管理員自己是主人時也一樣打得開."""
     for role in ("normal", "admin"):
         async with client(person(written, role=role)) as web:
-            assert await first_note(web, asked)
+            assert [one.id for one in (await page_of(web, asked)).notes] == [his]
 
 
 def test_who_owns_what_is_compared_letter_by_letter() -> None:
@@ -126,59 +152,178 @@ def test_who_owns_what_is_compared_letter_by_letter() -> None:
     assert not owns([], A.agent_id)
 
 
-async def test_a_note_he_cannot_see_is_simply_not_there(
-    client: Callable[..., httpx.AsyncClient],
+# --- 兩位主人 ---
+
+
+async def test_two_owners_each_see_only_their_own(client: Client, his: str, hers: str) -> None:
+    """件數、標題、內容、眼前那一段，都看不出另一位說過什麼."""
+    for who, own, theirs in ((HUMAN, his, (HERS, "婚禮", hers)), (HER, hers, (RUN, "晨跑", his))):
+        async with client(who) as web:
+            answer = await web.get(f"{PAGE}/{A.agent_id}")
+            page = await page_of(web)
+        assert [one.id for one in page.notes] == [own]
+        assert not [word for word in theirs if word in answer.text]
+
+
+async def test_what_the_other_one_noted_cannot_be_told_from_nothing(
+    client: Client, store: FactualStore, hers: str
 ) -> None:
+    """她的編號、換掉的那一句、不存在的：回的一字不差，什麼都沒動."""
+    newer = change_note(store, A, hers, "她延到年底結婚", told_by=HER.agent_id)
+    before = rows(store)
     async with client(HUMAN) as web:
-        answer = await web.post(f"{PAGE}/{A.agent_id}/fact_none", json=AWAY)
-    assert answer.status_code == 404
-    assert answer.json() == said(ErrorCode.RESOURCE_NOT_FOUND)
+        answers = [
+            await web.post(f"{PAGE}/{A.agent_id}/{one}", json=do)
+            for one in (hers, newer, "fact_none")
+            for do in (AWAY, BACK)
+        ]
+    assert {one.status_code for one in answers} == {404}
+    assert [one.json() for one in answers] == [said(ErrorCode.RESOURCE_NOT_FOUND)] * 6
+    assert len({tuple(sorted(one.headers.items())) for one in answers}) == 1
+    assert rows(store) == before
+
+
+async def test_a_note_they_told_together_shows_each_only_their_half(
+    client: Client, store: FactualStore, his: str, hers: str
+) -> None:
+    """同一件事一人說了一半：看不到前面那一句，也不能寫「補充」，那等於說前面還有."""
+    half = store.add_part(
+        A, hers, "他也會去婚禮", kind=PartKind.ADDED, thread=hers, told_by=HIM, origin="he_said"
+    )["id"]
+    async with client(HUMAN) as web:
+        answer = await web.get(f"{PAGE}/{A.agent_id}")
+        [mine, _] = (await page_of(web)).notes
+        assert (mine.id, mine.ids) == (half, [half])
+        assert [(one.id, one.joined) for one in mine.parts] == [(half, None)]
+        assert HERS not in answer.text
+        await press(web, half, AWAY)
+    async with client(HER) as web:  # 他收的是他那一半
+        [kept] = (await page_of(web)).notes
+    assert (kept.ids, kept.away) == ([hers], False)
+
+
+@pytest.mark.parametrize("spelling", [A.agent_id, OLD_SPELLING], ids=["正式的寫法", "舊寫法"])
+async def test_notes_nobody_is_named_for_are_his_only_while_he_is_the_only_owner(
+    client: Client, scope_db: Any, store: FactualStore, spelling: str
+) -> None:
+    """更新以前記的沒寫是誰說的：多了一位主人、又看不出是誰的，兩位都不列."""
+    old = note(store, "他想換工作", by=None)
+    async with client(HUMAN) as web:
+        assert old in [one.id for one in (await page_of(web)).notes]
+        scope_db.users[1].owned_agents = [spelling]
+        assert old not in [one.id for one in (await page_of(web)).notes]
+    async with client(HER) as web:
+        assert (await page_of(web)).notes == []
+
+
+async def test_an_old_note_goes_to_the_one_who_said_it(
+    client: Client, hers: str, his: str, store: FactualStore
+) -> None:
+    """沒寫是誰說的，可是記它的那一則看得出是他送的：他看得到、收得起來，她看不到."""
+    text = "他想換工作"
+    tree = {"id": "u1", "role": "user", "content": text, "parentId": None}
+    await async_db.session_service.upsert_session(
+        "talk", "T", {"messages": {"u1": tree}, "currentId": "u1"},
+        identity=A, owner_user_id=HIM, updatedAt=1000,
+    )
+    async with async_db.get_async_db() as db:
+        await db.execute(*sent("talk", "u1", HIM, text))
+        await db.commit()
+    old = note(store, text, by=None, talk="talk")
+    async with client(HUMAN) as web:
+        assert {one.id for one in (await page_of(web)).notes} == {his, old}
+        put = {one.id: one.away for one in (await press(web, old, AWAY)).notes}
+    assert put == {his: False, old: True}
+    async with client(HER) as web:
+        assert [one.id for one in (await page_of(web)).notes] == [hers]
+
+
+async def test_when_it_is_unclear_whose_they_are_nothing_is_shown(
+    client: Client, store: FactualStore, his: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """和放在靈魂眼前的是同一個規則：那邊分不出來，這裡也不給."""
+    monkeypatch.setattr(soul_notes_page, "teller_in_view", AsyncMock(return_value=None))
+    before = rows(store)
+    async with client(HUMAN) as web:
+        answers = [
+            await web.get(f"{PAGE}/{A.agent_id}"),
+            await web.post(f"{PAGE}/{A.agent_id}/{his}", json=AWAY),
+        ]
+    assert [one.json() for one in answers] == [said(ErrorCode.AUTH_PERMISSION_DENIED)] * 2
+    assert rows(store) == before
+
+
+# --- 別的守門 ---
 
 
 async def test_another_site_cannot_press_it_for_him(
-    client: Callable[..., httpx.AsyncClient], caplog: pytest.LogCaptureFixture
+    client: Client, store: FactualStore, his: str, caplog: pytest.LogCaptureFixture
 ) -> None:
+    before = rows(store)
     async with client(HUMAN) as web:
-        target = f"{PAGE}/{A.agent_id}/{await first_note(web)}"
         with caplog.at_level(logging.WARNING):
-            blocked = await web.post(target, json=AWAY, headers={"Origin": "https://evil.example"})
+            blocked = await web.post(
+                f"{PAGE}/{A.agent_id}/{his}", json=AWAY, headers={"Origin": "https://evil.example"}
+            )
     assert blocked.status_code == 403
     assert "AUDIT" not in caplog.text
+    assert rows(store) == before
 
 
-async def test_only_what_the_page_offers(client: Callable[..., httpx.AsyncClient]) -> None:
+async def test_only_what_the_page_offers(client: Client, his: str) -> None:
     async with client(HUMAN) as web:
-        target = f"{PAGE}/{A.agent_id}/{await first_note(web)}"
         for body in ({"action": "delete"}, {}):
-            assert (await web.post(target, json=body)).status_code == 422
+            assert (await web.post(f"{PAGE}/{A.agent_id}/{his}", json=body)).status_code == 422
 
 
 async def test_nothing_is_read_or_changed_during_a_restore(
-    client: Callable[..., httpx.AsyncClient], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    client: Client, store: FactualStore, his: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """還原到一半讀到的可能是備份裡的、也可能是空的：不能說成沒有記."""
+    before = rows(store)
+    mark = tmp_path / "restoring"
+    mark.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: mark)
     async with client(HUMAN) as web:
-        target = f"{PAGE}/{A.agent_id}/{await first_note(web)}"
-        mark = tmp_path / "restoring"
-        mark.write_text("x", encoding="utf-8")
-        monkeypatch.setattr(async_db, "get_restore_pending_path", lambda: mark)
-        answers = [await web.get(f"{PAGE}/{A.agent_id}"), await web.post(target, json=AWAY)]
-    assert [one.status_code for one in answers] == [409, 409]
+        answers = [
+            await web.get(f"{PAGE}/{A.agent_id}"),
+            *[await web.post(f"{PAGE}/{A.agent_id}/{his}", json=do) for do in (AWAY, BACK)],
+        ]
+    assert [one.status_code for one in answers] == [409] * 3
+    assert rows(store) == before
 
 
 async def test_the_log_says_who_did_what_but_not_what_it_says(
-    client: Callable[..., httpx.AsyncClient], caplog: pytest.LogCaptureFixture
+    client: Client, store: FactualStore, his: str, caplog: pytest.LogCaptureFixture
 ) -> None:
+    newer = change_note(store, A, his, MOVED, told_by=HIM, title="晨跑的地方")
     async with client(HUMAN) as web:
         with caplog.at_level(logging.DEBUG):
-            page = SoulNotes.model_validate((await web.get(f"{PAGE}/{A.agent_id}")).json())
-            note = page.notes[0]
-            await web.post(f"{PAGE}/{A.agent_id}/{note.id}", json=AWAY)
+            await page_of(web)
+            await press(web, newer, AWAY)
             await web.post(f"{PAGE}/{A.agent_id}/x%0Aforged", json=AWAY)
     [line] = [one.getMessage() for one in caplog.records if "AUDIT" in one.getMessage()]
-    for word in (HUMAN.agent_id, A.agent_id, note.id, "put_away"):
+    for word in (HIM, A.agent_id, newer, "put_away"):
         assert word in line
-    written = [text for one in page.notes for text in (one.title, *(p.text for p in one.parts))]
-    assert written
-    assert not [text for text in written if text and text in caplog.text]
+    assert not [text for text in (RUN, MOVED, "晨跑") if text in caplog.text]
     assert not [one for one in caplog.records if "\nforged" in one.getMessage()]
+
+
+async def test_a_mistake_inside_does_not_say_what_was_noted(
+    client: Client, store: FactualStore, his: str, caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """例外的訊息裡可能有筆記的字：不進日誌，也不進回應."""
+
+    def broken(*_args: Any, **_more: Any) -> None:
+        raise ValueError(RUN)
+
+    monkeypatch.setattr(store, "query_facts", broken)
+    async with client(HUMAN) as web:
+        with caplog.at_level(logging.DEBUG):
+            answers = [
+                await web.get(f"{PAGE}/{A.agent_id}"),
+                await web.post(f"{PAGE}/{A.agent_id}/{his}", json=AWAY),
+            ]
+    assert [one.json() for one in answers] == [said(ErrorCode.PERSISTENCE_ERROR)] * 2
+    assert RUN not in caplog.text
