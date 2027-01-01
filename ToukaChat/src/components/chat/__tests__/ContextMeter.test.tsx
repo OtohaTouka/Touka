@@ -53,10 +53,12 @@ describe('ContextMeter — ADR-0092 Phase B 真實 token%', () => {
     expect(screen.getByText('對話')).toBeInTheDocument();
   });
 
-  it('前情區塊顯示中文標籤，不顯示原始鍵名（ADR-0305）', () => {
-    render(<ContextMeter messages={withUsage(50, { soul_prelude: 3000, conversation: 50000 })} />);
+  it('前情、眼前的筆記顯示中文標籤，不顯示原始鍵名（ADR-0305、ADR-0402）', () => {
+    render(<ContextMeter messages={withUsage(50, { soul_prelude: 3000, own_notes: 5900, conversation: 50000 })} />);
     fireEvent.click(screen.getByTestId('context-meter'));
     expect(screen.getByText('前情')).toBeInTheDocument();
+    expect(screen.getByText('眼前的筆記')).toBeInTheDocument();
+    expect(screen.queryByText('own_notes')).not.toBeInTheDocument();
     expect(screen.queryByText('soul_prelude')).not.toBeInTheDocument();
   });
 

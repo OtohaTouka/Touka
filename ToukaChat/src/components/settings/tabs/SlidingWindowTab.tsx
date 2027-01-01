@@ -5,11 +5,12 @@ import { History, Save, Loader2, AlertTriangle } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useSlidingWindowSettings } from "@/hooks/settings/useSlidingWindowSettings";
 import { useDirtyGuard } from "@/components/settings/SettingsDirtyContext";
+import { NotesInViewSettings } from "./slidingWindow/NotesInViewSettings";
 import { SummarySettings } from "./slidingWindow/SummarySettings";
 
 export function SlidingWindowTab() {
     const { t } = useTranslation();
-    const { config, recall, loading, saving, saveConfig } = useSlidingWindowSettings();
+    const { config, recall, notes, loading, saving, saveConfig } = useSlidingWindowSettings();
     const [draft, setDraft] = useState(config);
     const [dirty, setDirty] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -108,6 +109,8 @@ export function SlidingWindowTab() {
                         aria-label={t("settings.sliding_window_tab.recall_label")}
                     />
                 </div>
+
+                <NotesInViewSettings inUse={notes} draft={draft} onChange={handleChange} />
 
                 {/* 數值設定 */}
                 <div className={`space-y-4 ${!draft.enabled ? "opacity-50 pointer-events-none" : ""}`}>

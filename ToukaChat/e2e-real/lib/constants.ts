@@ -90,6 +90,7 @@ export const MESSAGE_REF_SLOT = "E2E_MESSAGE_REF";
 export const NOTE_ID_SLOT = "E2E_NOTE_ID";
 export const NOTE_BEFORE = "晨跑都在河濱公園，一次五公里";
 export const NOTE_AFTER = "晨跑改到學校操場，一次三公里";
+export const ALLERGY = "我對蝦子過敏，吃了嘴唇會腫"; // 一直放在靈魂眼前的那一件（ADR-0402）
 export const FAKE_TEXT_REPLY = "假模型的回覆：收到。";
 export const FAKE_AFTER_TOOL_REPLY = "假模型的回覆：工具結果收到。";
 /** 以前那段對話裡他說的話（那一則夾著一個小檔）。 */
@@ -351,6 +352,13 @@ const TOOL_SEQUENCES: Record<string, { tool: string; args: object }[]> = {
   ].map(askNotes),
   E2E_SEQ_NOTE_BRING_BACK: [
     FIND_NOTE, { action: "update", kind: "bring_back", fact_id: NOTE_ID_SLOT },
+  ].map(askNotes),
+  // 寫了標題、說是一直這樣的一件；忘掉它（ADR-0402）
+  E2E_SEQ_ALLERGY_SAVE: [
+    askNotes({ action: "save", content: ALLERGY, origin: "he_said", title: "蝦子會腫", lasting: "always" }),
+  ],
+  E2E_SEQ_ALLERGY_FORGET: [
+    { action: "query", query: "蝦子過敏" }, { action: "forget", fact_id_to_archive: NOTE_ID_SLOT, he_asked: true },
   ].map(askNotes),
   // 開技能，同一輪接著讀它的參考檔（ADR-0389）
   E2E_SEQ_OPEN_SKILL: [

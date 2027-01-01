@@ -550,6 +550,10 @@
       "recall_label": "Bring back earlier conversations automatically",
       "recall_hint": "When you talk to a soul, Touka first looks through your earlier conversations with it, and what the soul noted itself, and shows it a few related ones. The search runs on this computer and is free; what it finds is sent to the soul's current model provider, which adds a small cost. This switch applies to everyone on this Touka.",
       "recall_unavailable": "Not working right now; the log says why. Touka tries again the next time someone sends a message.",
+      "notes_label": "Keep what the soul noted in front of it",
+      "notes_hint": "While you talk, the soul always sees two short lists made from what it noted: about you, and its own notes. Every message sends a little more text to the soul's current model provider, and costs a bit more when you come back after a while. It only includes notes you are allowed to see; group chats, social platforms and incognito never get it. This switch applies to everyone on this Touka.",
+      "notes_chars_label": "Most characters for both lists together",
+      "notes_chars_hint": "2,000 to 10,000; 4,500 is usually enough. What does not fit shrinks to a title, then to one word, then to a count; the soul can still look it up.",
       "trigger_pct_label": "Trigger Percentage",
       "trigger_pct_hint": "Trimming triggers when context window usage reaches this percentage.",
       "floor_pct_label": "Floor Percentage",
@@ -2413,6 +2417,7 @@
         "ide_context": "Editor",
         "conversation_summary": "Summary",
         "soul_prelude": "Earlier context",
+        "own_notes": "Notes in view",
         "conversation": "Conversation",
         "system_other": "Other"
       },

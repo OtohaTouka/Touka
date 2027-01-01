@@ -30,6 +30,7 @@ const CATEGORY_LABEL_KEYS: Record<string, string> = {
   ide_context: 'chat.context_meter.categories.ide_context',
   conversation_summary: 'chat.context_meter.categories.conversation_summary',
   soul_prelude: 'chat.context_meter.categories.soul_prelude',
+  own_notes: 'chat.context_meter.categories.own_notes',
   conversation: 'chat.context_meter.categories.conversation',
   system_other: 'chat.context_meter.categories.system_other',
 };
