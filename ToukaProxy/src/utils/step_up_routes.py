@@ -135,6 +135,7 @@ _NONE = _levels(
     "mcp_oauth.disconnect_mcp_oauth",
     "mcp_oauth_workload.revoke_workload_credential", "mcp_oauth_workload.delete_owner_delegation",
     "auth.get_me", "system.get_restore_status", "review_grants.delete_review_grant",
+    "soul_notes.change_soul_note",  # 收起來、放回都能再按回去（ADR-0403）
 )
 
 # ── 不收人類的登入卡 ──

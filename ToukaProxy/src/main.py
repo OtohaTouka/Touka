@@ -112,6 +112,7 @@ from .routers.proxy import router as proxy_router
 from .routers.review_grants import router as review_grants_router
 from .routers.setup import router as setup_router
 from .routers.skills import router as skills_router  # Add this
+from .routers.soul_notes import router as soul_notes_router
 from .routers.souls import router as souls_router
 from .routers.stats import router as stats_router
 from .routers.step_up import router as step_up_router
@@ -828,6 +829,7 @@ CORE_ROUTERS = [
     ui_split_router,  # ADR-0264：手動切分
     waiting_list_router,  # ADR-0374：「等你回來」清單（看與清掉）
     closed_talks_router,  # ADR-0277：讓舊對話想得起來（看與打開）
+    soul_notes_router,  # ADR-0403：靈魂記了他什麼（看、收起來、放回）
     earlier_messages_router,  # ADR-0302 修訂：往上滑看剪掉的訊息（只讀）
     away_permit_router,  # ADR-0374：離開許可（看、開、結束）
     setup_router,

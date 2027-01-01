@@ -81,18 +81,24 @@ class InView:
     parts: dict[str, tuple[bool, str | None]]
 
 
+def how_long(parts: list[dict[str, Any]]) -> tuple[str | None, re.Match[str] | None]:
+    """這一條的 ``lasting``，和他說的字裡「過敏」這類詞在哪（猜的、查到的不算）.
+
+    以前記的沒有這一欄，有那種詞就當成一直有效（``always``）。
+    """
+    keep = next((part["lasting"] for part in reversed(parts) if part.get("lasting")), None)
+    his = [part["content"] or "" for part in parts if part.get("origin") in (None, "he_said")]
+    surely = next(filter(None, map(_SURELY_ALWAYS.search, his)), None)
+    return keep or ("always" if surely else None), surely
+
+
 class _One:
     """一條在眼前的三種樣子：``line`` 整行、``clue`` 標題、``word`` 一個詞."""
 
     def __init__(self, note: Note, now_ms: int) -> None:
         self.note, parts, newest = note, note.current, note.current[-1]
         said = {one if (one := part.get("origin")) in ORIGIN_LABELS else None for part in parts}
-        keep = next((part["lasting"] for part in reversed(parts) if part.get("lasting")), None)
-        # 以前記的沒有這一欄，看他說的字裡有沒有這幾個詞；猜的、查到的不算
-        his = [part["content"] or "" for part in parts if part.get("origin") in (None, "he_said")]
-        surely = next(filter(None, map(_SURELY_ALWAYS.search, his)), None)
-        if keep is None and surely:
-            keep = "always"
+        keep, surely = how_long(parts)
         manner = _HIS if said == {"he_said"} else _SEEN  # 有一段不是他說的，就不放到界線外面
         self.rank = {"manner": manner, "always": _ALWAYS}.get(keep, _SMALL)
 

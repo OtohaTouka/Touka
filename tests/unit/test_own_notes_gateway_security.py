@@ -500,6 +500,17 @@ async def test_waking_up_alone_saves_only_when_it_knows_for_whom(
         notes.assert_not_awaited()
 
 
+@pytest.mark.parametrize("which", [0, 1])
+async def test_an_owner_written_the_old_way_still_counts(
+    scope_db: Any, notes: AsyncMock, which: int
+) -> None:
+    """名冊上有一位寫的是 ``ToukaSoul`` 開頭：不能當成沒有別的主人，把兩個人說的都給出去."""
+    _own(scope_db, her=True)
+    scope_db.users[which].owned_agents = [f"ToukaSoul{A.agent_id}"]
+    await _save("他喜歡番茄", await _talk(("他", "我喜歡番茄")))
+    assert _sent(notes)["teller"] == Teller(HIM, shared=True)
+
+
 async def test_the_one_who_ran_it_again_is_who_it_is_for(scope_db: Any, notes: AsyncMock) -> None:
     """重新觸發：按的人就是這段對話的主人才算；別人按的分不出前面哪句是誰說的，不存."""
     _own(scope_db, her=True)

@@ -61,6 +61,7 @@ _NOT_SETTINGS: dict[str, set[str]] = {
         "ui_interjections.add_interjection", "ui_continue.continue_interrupted_turn",
         "ui_interjections.retract_interjection", "feedback.submit_feedback",
         "closed_talks.open_closed_talks",  # 打開自己以前的對話，改的是那幾段（ADR-0277）
+        "soul_notes.change_soul_note",  # 收起來、放回靈魂記他的一件事（ADR-0403）
         "stats.trigger_legacy_sync",
         "waiting_list.clear_waiting_items",  # 清掉看過的「等你回來」（ADR-0374）
     },

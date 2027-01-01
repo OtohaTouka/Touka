@@ -16,7 +16,7 @@ from memory_server.config_utils import get_embedding_model_name, get_resource_pr
 from memory_server.factual import FactsSchemaStatus, FactualStore
 from memory_server.models.source_ref import describe_sources
 from memory_server.models.teller import Teller
-from memory_server.services.event_recorder import record_memory_event
+from memory_server.services.event_recorder import note_done, record_memory_event
 from memory_server.services.index_check import check_after_model_load
 from memory_server.services.index_state import index_new_fact
 from memory_server.services.legacy_sync import LegacySyncService
@@ -218,6 +218,7 @@ class MemoryManager:
                 return f"❌ 存儲失敗：{fact_res.get('message')}"
 
             fact_id = fact_res["id"]
+            note_done("saved", fact_id)
             record_memory_event(identity, "memory_saved", fact_id)  # 事實已提交（可信活動事件）
             note = checked.saved_note(who, content)
             if index_new_fact(factual, checked.vector, identity, fact_res["record"]):
