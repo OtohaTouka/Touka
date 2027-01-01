@@ -36,7 +36,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
     { id: "skills", tabId: "skills", label: "settings.search.entries.skills", keywords: "skill 技能 catalog 目錄 persona 角色 prompt" },
     // 對話
     { id: "group_whitelist", tabId: "group", label: "settings.search.entries.group_whitelist", keywords: "group chat 群聊 whitelist 白名單 alias 別名 mention @ 多代理人" },
-    { id: "sliding_window", tabId: "sliding_window", label: "settings.search.entries.sliding_window", keywords: "sliding window context 上下文 視窗 記憶 摘要 summary 保留輪數 trim 自動想起 以前的對話 recall" },
+    { id: "sliding_window", tabId: "sliding_window", label: "settings.search.entries.sliding_window", keywords: "sliding window context 上下文 視窗 記憶 摘要 summary 保留輪數 trim 自動想起 以前的對話 recall 記下的事 筆記 notes" },
     { id: "sns_bots", tabId: "sns_bots", label: "settings.search.entries.sns_bots", keywords: "bot discord telegram 機器人 sns 平台 platform" },
     // 系統管理
     { id: "rbac", tabId: "security", label: "settings.search.entries.rbac", keywords: "permission rbac 權限 role 角色 安全 security matrix 矩陣" },

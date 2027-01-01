@@ -19,8 +19,6 @@ let token = "";
 
 test.beforeAll(async () => {
   token = await adminLogin();
-  await disableHooks(token);
-  await createSoul(token, SOUL, ["memory_tools"]);
 });
 
 test.afterAll(async () => {
@@ -40,16 +38,17 @@ async function say(page: Page, words: string, reply: string): Promise<ModelCall[
   return (await modelCalls()).filter((call) => call.turnText.includes(words));
 }
 
-async function openSlidingWindowTab(page: Page): Promise<void> {
+/** ``groups``：電腦寬度要先打開「對話」那一組；手機上分頁排成一列，沒有分組。 */
+async function openSlidingWindowTab(page: Page, ...groups: string[]): Promise<void> {
   await openSideMenu(page);
   await page.getByRole("menuitem", { name: "設定", exact: true }).click();
-  await page.getByRole("button", { name: "對話", exact: true }).click();
+  for (const name of groups) await page.getByRole("button", { name, exact: true }).click();
   await page.getByText("滑動視窗", { exact: true }).first().click();
 }
 
 /** 在設定頁打開、存好；重新整理之後還開著，字數是預設的。 */
 async function turnOn(page: Page, info: TestInfo): Promise<void> {
-  await openSlidingWindowTab(page);
+  await openSlidingWindowTab(page, "對話");
   const notes = page.getByRole("switch", { name: "把靈魂記下的事放在它眼前" });
   const chars = page.getByRole("spinbutton", { name: "兩份合計最多幾個字" });
   await expect(notes).toBeChecked({ checked: false });
@@ -62,20 +61,18 @@ async function turnOn(page: Page, info: TestInfo): Promise<void> {
   expect(sent).toHaveProperty("notes_in_view_enabled", true);
   expect(sent).not.toHaveProperty("notes_in_view_chars"); // 沒動過的不送，不算他選的
   await openChat(page);
-  await openSlidingWindowTab(page);
+  await openSlidingWindowTab(page, "對話");
   await expect(notes).toBeChecked();
   await expect(chars).toBeEnabled();
   await expect(chars).toHaveValue("4500");
   await shot(page, info, "setting", notes);
-  await page.setViewportSize({ width: 375, height: 812 });
-  await shot(page, info, "setting-phone", notes);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-  await page.setViewportSize({ width: 1280, height: 720 });
   await openChat(page);
 }
 
 test("打開之後：說過一次過敏，新的對話問晚餐就在眼前；忘掉之後，別段對話的下一句就沒有了", async ({ page }, info) => {
   test.setTimeout(240_000);
+  await disableHooks(token);
+  await createSoul(token, SOUL, ["memory_tools"]);
   await loginInBrowser(page);
   await newChatWith(page, SOUL);
   const [off] = await say(page, DINNER, FAKE_TEXT_REPLY);
@@ -110,4 +107,26 @@ test("打開之後：說過一次過敏，新的對話問晚餐就在眼前；�
   expect(inView(after)).toContain("另外收起來 1 件");
   expect(inView(after)).not.toContain("蝦子");
   await shot(page, info, "forgotten");
+});
+
+test.describe("手機", () => {
+  test.use({ viewport: { width: 375, height: 812 } });
+
+  test("手機：說明看得完、數字框按得到、不橫向捲動", async ({ page }, info) => {
+    await setSlidingWindow(token, { notes_in_view_enabled: true });
+    await loginInBrowser(page);
+    await openSlidingWindowTab(page);
+    const chars = page.getByRole("spinbutton", { name: "兩份合計最多幾個字" });
+    await chars.fill("12000");
+    await chars.blur();
+    await expect(chars).toHaveValue("10000"); // 拉回範圍內
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((newValue) => window.dispatchEvent(new StorageEvent("storage", { key: "touka_theme_mode", newValue })), theme);
+      await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
+      const ink = await page.evaluate(() => getComputedStyle(document.body).color);
+      await expect(chars).toHaveCSS("color", ink); // 數字的顏色是慢慢換過去的
+      await shot(page, info, theme, chars);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
 });
