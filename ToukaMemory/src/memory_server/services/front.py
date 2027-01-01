@@ -145,16 +145,12 @@ def _joined(texts: list[str], names: list[str], most: int) -> str:
         return _cut("".join(f"{name}：" for name in names) + line, most)
     texts = [*texts[:-1], _cut(texts[-1], most)]
     for gone in range(1, len(texts)):
-        left_out = sorted(names[:gone], key=_last_to_drop)
-        ahead = _cut("、".join(dict.fromkeys(left_out)), 2 * TITLE)
+        left = sorted(names[:gone], key=lambda t: ("過敏" not in t, not _SURELY_ALWAYS.search(t)))
+        ahead = _cut("、".join(dict.fromkeys(left)), 2 * TITLE)
         line = f"{ahead}：" * bool(ahead) + "；".join(["…", *texts[gone:]])
         if len(line) <= most:
             break
     return line
-
-
-def _last_to_drop(title: str) -> tuple[bool, bool]:
-    return "過敏" not in title, not _SURELY_ALWAYS.search(title)
 
 
 def _start(text: str) -> str:
