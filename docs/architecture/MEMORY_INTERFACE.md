@@ -166,9 +166,12 @@ Mission初始化tasks[].review_required/review_risk/test_log/artifact_refs沿Tas
 ## 靈魂自己的筆記（ADR-0401）
 
 - **記憶庫 v3**：`thread_id`（這一條第一段的 id，NULL＝自己就是第一段）、`part_kind`（`factual.PartKind`：`changed`、`added`）、`told_by`（帳號編號）、`origin`（`models/teller.ORIGIN_LABELS`：`he_said`、`my_thought`、`looked_up`、`unsure`）＋`idx_thread_id`。舊資料 NULL、不回填；升級照上面的機制，備份是 `core_memory.v2-to-v3.<epoch>.db`。NEWER 與失敗狀態不寫這四欄，讀的人用 `fact.get("told_by")`。
+- **記憶庫 v4**（ADR-0402）：`title`（眼前用的短標題）、`lasting`（`tools/contracts.LASTING`：`manner`、`always`、`open`、`passes`）。舊資料 NULL、不回填；一次升到最新版，備份名字寫從哪一版來（例如 `core_memory.v2-to-v4.<epoch>.db`）。庫不是目前版本時不寫這兩欄。
 - **一條**（`services/notes.py`）：`threads(rows)` 把事實庫的列組成 `Note`，是純函式，不改傳進去的列；`rows` 給 `query_facts(identity, include_archived=True)` 的順序（新到舊）。`Note.parts` 由舊到新，`current` 是還算數的（空的＝整條收起來了），`put_away` 是收起來的頭。改過的新一段帶第一段的 `thread_id`，舊的那段封存並連到新的，本文不動；沒有 `thread_id` 的照 `superseded_by` 接。以前忘掉的、不認得的 `status` 都不會出現。Proxy 也用這一份決定共用的靈魂看得到哪幾段。
 - **找**（`query`）：照字比整條的本文、標籤、感情，開頭寫一共幾件，前 `limit` 條各給整條；填 ID 直接打開那一條。每一段是「`[ID: …]` 日期 他說的：「原句」（哪一天改了）」，本文換行往內縮，本文裡寫的 `[ID` 印成全形。整條收起來的只說有對到哪幾個字、是誰收的，不列內容；只對到這種時，回覆不提 `conversations`。
 - **改、補充、放回**（`update`）：都走 `lifecycle.update_note`，寫入是 `FactualStore.add_part`（存新的一段、需要時標舊的，一個交易）與 `mark_parts`（收起來、放回）。改到的筆數不對就全部不算。先另外存、再接上的那一筆，以前的 ID 由 `notes.locate` 換成接上的那一段。
+- **只改標籤**（`update` 的 `tidy`，ADR-0402）：改最新那一段的標題、`lasting`、標籤、重要性，本文不動、不多一段；帶了 `content`、`emotions`、`origin`，或什麼都沒帶，都擋下。`changed`、`added` 沒給的 `lasting`、標籤、重要性、感情沿用那一條最新那段的。
+- **放在靈魂眼前的兩份檔**（`services/front.py`，ADR-0402）：`compose(notes, shared, now_ms, room)` 是純函式，同樣的筆記、同一天組出來一字不差；`read_in_view(factual, identity, teller, now_ms, room)` 讀出來、過 `may_see` 再組，一件都沒有回 `None`，庫不是目前版本、讀不到、或是備份旁邊的空庫丟 `FactsSchemaNotReadyError`，不當成沒記過。回的 `InView`：`manner`（主人親口說的稱呼與相處）、`rest`（其他）、`shown`（印著的每一段）、`top`（上面兩段的最新那段）、`parts`（看得到的每一段 → 還算數嗎、那一條最新那段在哪段對話說的）。什麼時候換、放在哪由 Proxy 決定。
 - **忘掉**（`forget`）是收起來：`status` 記 `hidden_by_him`（`he_asked`；他不在場時閘道一律當成沒有）或 `hidden_by_soul`。指現在的那段收整條，指以前的一段只收那段和更早的。庫不是目前版本時只寫 `archived`，和以前一樣放不回來，回覆不說放得回來。
 - **做不成**：`SupersedeTargetError.reason` 是 `not_found`（沒有、別人的、看不到的都一樣）、`replaced`（已經改過了）、`put_away`（收起來了）；閘道轉成 `resource_not_found` 帶同一個 `reason`，不回顯 ID。
 - **一字不差的**（`lifecycle.said_again`）：不多存一筆。來源是對話而且不是同一則才加上去；`origin` 這次核對過是 `he_said` 或原本空的才改；`told_by` 原本空的才填。回覆「這句以前記過（日期）……」或「這句已經記過了（日期）……」，都算成功。

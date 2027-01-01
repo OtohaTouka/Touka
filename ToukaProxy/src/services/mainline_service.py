@@ -13,6 +13,9 @@
 | 心跳（在家或子對話） | 帶 | 不帶（在家時自己的歷史就是家；子對話時全文太貴） |
 | 無痕 | 不帶 | 不帶 |
 
+前情後面是靈魂眼前的筆記（``notes_in_view``，ADR-0402，預設關）：在場的人或對話主人看得到的；
+群聊、SNS 只放一句「這裡看不到」，無痕與預覽不放。
+
 SNS 來的請求（獨立頻道、家模式、群聊；外人觸發）前情不帶子對話回報，其他照舊（ADR-0307）。
 SNS 獨立頻道另外在這一輪前面帶這個頻道最近的對話（``sns_channel_history``，ADR-0319 PR 4）。
 
@@ -38,6 +41,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from src.core.exceptions import ToukaException
 from src.models.identity import AgentIdentity  # noqa: TC001
+from src.services.notes_in_view import put_in_view
 from src.services.sliding_window_config import load_sliding_window_config
 from src.services.sns_channel_history import inject_channel_history
 from src.services.soul_prelude_service import prelude_view, render_prelude, summaries_shown_for
@@ -131,6 +135,8 @@ async def inject_mainline(
     preview: bool = False,
     own_summary: bool = False,
     sns: bool = False,
+    notes_ctx: Any = None,
+    notes_owner: str | None = None,
 ) -> None:
     """依上表把前情（system 尾端）、家原文（對話開頭）與這段對話自己的舊摘要放進請求.
 
@@ -143,12 +149,19 @@ async def inject_mainline(
         preview: 上下文預覽：不搬舊摘要，不寫任何資料。
         own_summary: 插這段對話自己升級前的舊摘要（呼叫端已確認對話綁在這個靈魂）。
         sns: SNS 來的請求（外人觸發）：前情不帶子對話回報（ADR-0307）。
+        notes_ctx: 這一輪的 ctx；給了才放靈魂眼前的筆記（ADR-0402）。
+        notes_owner: 這段對話的主人。
     """
     if mode == "incognito":
         return
     heartbeat = mode == "heartbeat"
     home = await _home_session(identity, heartbeat=heartbeat)
     shown = await _inject_prelude(request, identity, home, preview=preview, sns=sns)
+    if notes_ctx is not None and not preview:
+        await put_in_view(
+            request, identity, notes_ctx, mode=mode, owner=notes_owner, session_id=session_id,
+            beside=tuple(one.id for one in shown), keep=heartbeat or sends_own_history,
+        )
     home_id = home["id"] if home else None
     # 還沒交接完的舊家原文：心跳只在家裡帶（子對話時全文太貴，同家原文）
     in_home = home_id is not None and session_id == home_id

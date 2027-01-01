@@ -5,6 +5,7 @@ import re
 from typing import Any, Final
 
 from memory_server.services.mission_manager import MissionManager
+from memory_server.tools.schemas import MEMORY_TOOLS_SCHEMA_IN_VIEW
 from src.adapters import tool_schema
 from src.middleware.base import ProxyLayer
 from src.middleware.layers.context import (
@@ -47,6 +48,7 @@ from src.services.prompt_blocks import (
 )
 from src.services.skill_files import TURN_SKILLS_KEY, TurnSkills, files_block
 from src.services.skill_service import RESERVED_SYSTEM_SKILL_IDS
+from src.services.sliding_window_config import notes_in_view
 from src.services.turn_limits import turn_limits
 from src.tools.builtin import builtin_tools_schema
 from src.tools.builtin.creation import OWNERS_UNREAD, SYSTEM_TOOLS, system_tool_refusal
@@ -356,6 +358,12 @@ _MUTATING_DEV_TOOLS = frozenset({
     "edit_soul",
 })
 
+def _memory_tools(ctx: Any) -> list[dict[str, Any]]:
+    """記憶工具；眼前有筆記的開關開著時換一份說明，不看這一輪放成沒有（ADR-0402）."""
+    schemas = ctx.get("memory_tools_schema", [])
+    return [MEMORY_TOOLS_SCHEMA_IN_VIEW] if schemas and notes_in_view() else schemas
+
+
 class ToolLayer(ProxyLayer):
     """負責動態裝配模型可使用的工具 (Builtin, Memory, MCP) (SOLID - SRP)。
 
@@ -508,9 +516,7 @@ class ToolLayer(ProxyLayer):
 
         # 7. 處理記憶工具 (Memory)
         # ADR-0086：無痕模式完全失憶——不注入記憶工具，AI 無從讀寫記憶。
-        memory_tools_schema = (
-            [] if incognito or is_group_round else ctx.get("memory_tools_schema", [])
-        )
+        memory_tools_schema = [] if incognito or is_group_round else _memory_tools(ctx)
         active_memory_schemas = []
         for s in memory_tools_schema:
             t_name = s["function"]["name"]

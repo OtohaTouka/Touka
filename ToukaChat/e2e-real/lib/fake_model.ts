@@ -51,6 +51,8 @@ export interface ModelCall {
   tools: string[];
   /** 這次帶的所有工具說明（看建清單那一輪看不看得到提醒；ADR-0343 §26）。 */
   toolText: string;
+  /** 這次帶的工具有哪些欄位、怎麼說明（JSON；靈魂眼前有筆記時，記憶工具多兩欄，ADR-0402）。 */
+  toolFields: string;
   /** 最後一則 user 的文字：工具結果回來時也看得到這一輪是什麼要求。 */
   turnText: string;
   /** 最後一則 user 之後回來了幾個工具結果。 */
@@ -74,7 +76,7 @@ interface ChatRequest {
   model?: string;
   stream?: boolean;
   messages?: ChatMessage[];
-  tools?: { function?: { name?: string; description?: string } }[];
+  tools?: { function?: { name?: string; description?: string; parameters?: object } }[];
 }
 
 type AssistantMessage =
@@ -286,6 +288,7 @@ export function createFakeModel(options: { onRestartBackend?: (kill: boolean) =>
         systemText: messages.filter((message) => message.role === "system").map((message) => contentText(message.content)).join("\n"),
         tools: (body.tools ?? []).flatMap((tool) => tool.function?.name ?? []),
         toolText: (body.tools ?? []).map((tool) => tool.function?.description ?? "").join("\n"),
+        toolFields: JSON.stringify((body.tools ?? []).map((tool) => tool.function?.parameters ?? {})),
         turnText,
         toolResults: messages.slice(lastUser + 1).filter((message) => message.role === "tool").length,
         reviewer: !body.tools?.length && messages.some(

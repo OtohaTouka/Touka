@@ -623,12 +623,12 @@ def test_names_fold_equal(first: str, second: str, same: bool) -> None:
     assert cn.names_fold_equal(first, second) is same
 
 
-# --- F14 記憶庫 v2、v3（取代鏈、安全標記、接成一條、誰說的）--------------------------------
+# --- F14 記憶庫 v2～v4（取代鏈、安全標記、接成一條、誰說的、短標題）--------------------------
 
 ORDER_KEPT = "SELECT id FROM facts WHERE agent_id = 'zz-scrub-b' ORDER BY rowid"  # 段落的先後
 
 
-@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("version", [2, 3, 4])
 def test_f14_lifecycle_rows_are_removed_and_others_kept_row_by_row(
     tmp_path: Path, version: int
 ) -> None:
@@ -641,7 +641,9 @@ def test_f14_lifecycle_rows_are_removed_and_others_kept_row_by_row(
     assert other_rows(out) == before  # 另一個 ID 的取代鏈、安全標記、forget 的列逐列不變
     assert rows(out, ORDER_KEPT) == order
     assert not file_has(out, "owner-zz-scrub-a")  # 帳號編號也清掉
-    assert file_has(out, "owner-zz-scrub-b") == (version == 3)
+    assert file_has(out, "owner-zz-scrub-b") == (version >= 3)
+    assert not file_has(out, "title-zz-scrub-a")  # 短標題也清掉
+    assert file_has(out, "title-zz-scrub-b") == (version == 4)
     assert ("idx_superseded_by",) in rows(
         out, "SELECT name FROM sqlite_master WHERE type = 'index'"
     )
@@ -654,10 +656,11 @@ def test_f14_live_store_after_supersede_is_compacted(tmp_path: Path) -> None:
     store = fm.FactualStore(base_dir=tmp_path / "vault")
     other = AgentIdentity(agent_id=OTHER)
     for identity, mark in ((IDENT, "LIVETARGET"), (other, "LIVEOTHER")):
-        old = store.save_fact(identity, f"{mark} old " + "x" * 4500, told_by="owner")["id"]
+        said = {"told_by": "owner", "title": f"{mark} title"}
+        old = store.save_fact(identity, f"{mark} old " + "x" * 4500, **said)["id"]
         flags = ["instruction_like"]
-        change_note(store, identity, old, f"{mark} new", safety_flags=flags, told_by="owner")
-    assert pragma(store.db_path, "user_version") == 3
+        change_note(store, identity, old, f"{mark} new", safety_flags=flags, **said)
+    assert pragma(store.db_path, "user_version") == 4
     before, order = other_rows(store.db_path), rows(store.db_path, ORDER_KEPT)
     store.delete_agent_facts(IDENT)
     assert store.compact_after_reset(IDENT) is True

@@ -25,6 +25,9 @@ _ORIGIN_SAYS = (
     "looked_up 網頁或檔案看到的"
 )
 _AS_BEFORE = "沒給就沿用原來的"
+# 會不會過去：manner、always 進 USER.md，其他進 MEMORY.md；沒填當成 passes
+LASTING = Literal["manner", "always", "open", "passes"]
+_TIDY_SAYS = "；tidy 只改標題、lasting、標籤、重要性，字不動"
 
 
 def _calendar_date(value: str | None) -> str | None:
@@ -54,6 +57,19 @@ class MemorySaveInput(PublicToolInput):
             "一件事，寫清楚是誰的事；留著他的說法（「可能要延期」不要寫成「會延期」）。"
             f"最多 {MAX_CONTENT_LENGTH:,} 字，超過的會切掉"
         )
+    )
+    title: str | None = Field(
+        None,
+        description=(
+            "眼前用的短標題，15 字內，寫出要緊的那一點（「芒果會腫」，不是「上次的水果」）"
+        ),
+    )
+    lasting: LASTING | None = Field(
+        None,
+        description=(
+            "會不會過去：manner 怎麼叫彼此、怎麼說話；always 一直是這樣（過敏、不要做的、家人）；"
+            "open 還沒到或還沒結束，也含你答應的；沒給就是 passes，慢慢只剩標題"
+        ),
     )
     tags: list[str] | None = Field(
         None, description="分類，加上這件事的其他說法和別名：找的時候照字比對，沒寫到就對不到"
@@ -88,14 +104,14 @@ class MemoryQueryInput(PublicToolInput):
 
 
 class MemoryUpdateInput(PublicToolInput):
-    """Public input model for MemoryUpdate: one more part of a note, or a note put back."""
+    """Public input model for MemoryUpdate: one more part, new labels, or a note put back."""
 
     action: Literal["update"]
     fact_id: str = Field(min_length=1, description="哪一段：query 或 save 給的 ID")
-    kind: Literal["changed", "added", "bring_back"] = Field(
+    kind: Literal["changed", "added", "bring_back", "tidy"] = Field(
         description=(
             "changed 改了，那一段不算了；added 多了新消息，那一段還算；"
-            "bring_back 放回收起來的，只要 fact_id"
+            "bring_back 放回收起來的，只要 fact_id" + _TIDY_SAYS
         )
     )
     content: str | None = Field(
@@ -103,6 +119,8 @@ class MemoryUpdateInput(PublicToolInput):
         min_length=1,
         description="changed 寫現在的樣子，是說錯了還是後來變了要寫清楚；added 只寫新的",
     )
+    title: str | None = Field(None, description="changed 要重寫；tidy 要換才給；其他不必給")
+    lasting: LASTING | None = Field(None, description="做完了改成 passes；沒給就沿用")
     tags: list[str] | None = Field(None, description=_AS_BEFORE)
     importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description=_AS_BEFORE)
     emotions: list[str] | None = Field(None, description=_AS_BEFORE)
@@ -110,12 +128,17 @@ class MemoryUpdateInput(PublicToolInput):
 
     @model_validator(mode="after")
     def require_kind_fields(self) -> MemoryUpdateInput:
-        """The new words come with changed and added; bring_back takes only the ID."""
-        new_part = (self.content, self.tags, self.importance, self.emotions, self.origin)
-        if self.kind != "bring_back" and self.content is None:
+        """New words with changed and added, only labels with tidy, only the ID to bring back."""
+        labels = (self.title, self.lasting, self.tags, self.importance) != (None,) * 4
+        others = (self.content, self.emotions, self.origin) != (None,) * 3
+        if self.kind in ("changed", "added") and self.content is None:
             raise PydanticCustomError("update_content", "changed and added require content")
-        if self.kind == "bring_back" and any(value is not None for value in new_part):
+        if self.kind == "bring_back" and (labels or others):
             raise PydanticCustomError("bring_back_fields", "bring_back takes only fact_id")
+        if self.kind == "tidy" and (others or not labels):
+            raise PydanticCustomError(  # 哪一種錯會告訴靈魂：寫出收哪幾欄，至少要一欄
+                "tidy_takes_only_title_lasting_tags_importance", "tidy takes only labels"
+            )
         return self
 
 
@@ -319,7 +342,8 @@ def flatten_local_schema(schema: dict[str, Any]) -> dict[str, Any]:
                 )
             current = {**visit(definitions[ref[len(prefix) :]], (*stack, ref)), **current}
         current.pop("$defs", None)
-        current.pop("title", None)
+        if isinstance(current.get("title"), str):  # pydantic 加的；名叫 title 的欄位要留著
+            del current["title"]
         choices = current.get("anyOf")
         if isinstance(choices, list):
             non_null = [item for item in choices if item.get("type") != "null"]
@@ -340,7 +364,23 @@ def public_parameters(model: type[PublicToolInput]) -> dict[str, Any]:
     return flatten_local_schema(model.model_json_schema())
 
 
-def action_parameters(models: dict[str, type[PublicToolInput]]) -> dict[str, Any]:
+def _tell_by_switch(fields: dict[str, Any], *, in_view: bool) -> None:
+    """「放在眼前」關著時，筆記的說明和沒有標題、會不會過去、tidy 時一字不差；照樣收得下."""
+    kind = fields.get("kind")
+    if in_view:
+        fields["origin"]["description"] = (
+            "changed、added 一定要寫；其他不能帶" if kind else "一定要寫：" + _ORIGIN_SAYS
+        )
+        return
+    del fields["title"], fields["lasting"]
+    if kind:
+        kind["enum"] = [one for one in kind["enum"] if one != "tidy"]
+        kind["description"] = kind["description"].removesuffix(_TIDY_SAYS)
+
+
+def action_parameters(
+    models: dict[str, type[PublicToolInput]], *, in_view: bool = False
+) -> dict[str, Any]:
     """Keep public fields outside action combinators for provider projection."""
     properties: dict[str, Any] = {}
     branches = []
@@ -348,6 +388,8 @@ def action_parameters(models: dict[str, type[PublicToolInput]]) -> dict[str, Any
     action_hints = []
     for action, model in models.items():
         parameters = public_parameters(model)
+        if "lasting" in parameters["properties"]:
+            _tell_by_switch(parameters["properties"], in_view=in_view)
         for key, value in parameters["properties"].items():
             if key != "action":
                 properties.setdefault(key, value)

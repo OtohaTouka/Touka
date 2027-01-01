@@ -805,7 +805,10 @@ async def _execute_single_pulse(
     # 心跳的請求由伺服器自己組，沒有用戶端送來的 system（ADR-0316）
     soul_service.apply_soul_to_request(chat_req, identity, client_system=())
     if soul_service.is_toukasoul(identity):  # 主線的前情（ADR-0305）；心跳不帶家原文
-        await inject_mainline(chat_req, identity, mode="heartbeat", session_id=final_session_id)
+        await inject_mainline(
+            chat_req, identity, mode="heartbeat", session_id=final_session_id,
+            notes_ctx=ctx, notes_owner=session_data.get("owner_user_id"),
+        )
     chat_req.model = model_name
     _soul_text, soul_config = soul_service.get_soul_data(identity)
     if soul_config and "enabled_tools" in soul_config:  # 與 SoulLayer 同：靈魂設定收斂工具

@@ -29,7 +29,13 @@ from memory_server.services.lifecycle import (
     duplicate_similarity_threshold,
     said_again,
 )
-from memory_server.services.notes import best_first, put_away_hint, read_notes, show
+from memory_server.services.notes import (
+    NOT_ONLY_HIS,
+    best_first,
+    put_away_hint,
+    read_notes,
+    show,
+)
 from memory_server.utils.historical_data import wrap_historical_data
 from memory_server.utils.legacy_time import taipei_day_start
 from memory_server.utils.memory_worker import run_memory_job
@@ -48,7 +54,6 @@ logger = logging.getLogger(__name__)
 
 _NOTHING_FOUND = "沒有對到。換個說法，或用 conversations 找他的原話；找不到不代表沒說過。"
 _ONLY_PUT_AWAY = "沒有對到別的；要找的是另一件事，就換個說法再找。"  # 不叫它去翻原話
-_NOT_ONLY_HIS = "別位主人說的、分不出是誰說的，不列在這裡；被問到就說不方便代講。"
 _NOT_UPGRADED = "記憶庫還沒升級，看不到改過的經過。"
 # 向量庫單例的建立與重置（換嵌入模型）互斥：不會建出兩個、也不會在重置後留下舊模型的那個
 _VECTOR_STORE_LOCK = threading.Lock()
@@ -173,6 +178,8 @@ class MemoryManager:
         importance: str | None = None,
         emotions: list[str] | None = None,
         origin: str | None = None,
+        title: str | None = None,
+        lasting: str | None = None,
         source_context: SourceRef | None = None,
         teller: Teller | None = None,
     ) -> str:
@@ -204,6 +211,8 @@ class MemoryManager:
                 safety_flags=checked.safety_flags,
                 origin=origin,
                 told_by=who.person,
+                title=title,
+                lasting=lasting,
             )
             if fact_res.get("status") == "error":
                 return f"❌ 存儲失敗：{fact_res.get('message')}"
@@ -283,7 +292,7 @@ class MemoryManager:
             if len(here) > limit:
                 blocks.append(f"還有 {len(here) - limit} 件沒列：詞更準一點，或把 limit 加大。")
             said = wrap_historical_data("memory_query", "\n".join(blocks))
-        notices = (_NOT_ONLY_HIS * who.shared, _NOT_UPGRADED * (not upgraded))
+        notices = (NOT_ONLY_HIS * who.shared, _NOT_UPGRADED * (not upgraded))
         return "\n".join(filter(None, (said, put_away_hint(found), *notices)))
 
     def find_duplicates(self, identity: AgentIdentity, teller: Teller) -> list[dict[str, Any]]:
@@ -327,7 +336,7 @@ class MemoryManager:
                         "emotions1": fact.get("emotions"),
                         "id2": similar_id,
                         "content2": similar.get("content", ""),
-                        "importance2": similar.get("importance"),
+                        "importance2": active[similar_id].get("importance"),
                         "emotions2": similar.get("emotions"),
                         "score": round(score, 3),
                     }

@@ -757,6 +757,7 @@ async def build_continuity_block(
     sns: bool = False,
     wake: HeartbeatWake | None = None,
     project: bool = False,
+    notes: bool = False,
     current_message_id: Any = None,
     now_s: float | None = None,
     mission_ctx: Any,
@@ -767,7 +768,8 @@ async def build_continuity_block(
     紀錄（家對話和人類共用 session id）。``now_s`` 由呼叫端傳入時用同一個時間（心跳的時間前綴）。
     SNS 觸發的請求（外人）不加其他對話的動態與最近結束的子代理（ADR-0319），也不帶任務看板與
     最近完成的任務（ADR-0276 2026-11-24 修訂）。``mission_ctx`` 是這次請求的 ctx，讀任務清單時
-    才拿來決定哪段對話（ADR-0343）；必填，傳 ``None`` 讀的是不屬於任何對話的那張。
+    才拿來決定哪段對話（ADR-0343）；必填，傳 ``None`` 讀的是不屬於任何對話的那張。``notes``：
+    這次心跳眼前真的有靈魂的筆記（ADR-0402）。
     """
     now_s = get_current_epoch() if now_s is None else now_s
     lines = [HEADER, current_time_line(now_s)]
@@ -795,7 +797,8 @@ async def build_continuity_block(
         if heartbeat:
             lines.append(HEARTBEAT_LINE)
             lines.extend(_wake_lines(wake or HeartbeatWake(), now_s))
-            lines.append(f"- {HEARTBEAT_SCOPE_SOUL_PROJECT if project else HEARTBEAT_SCOPE_SOUL}")
+            scope = HEARTBEAT_SCOPE_SOUL_PROJECT if project else HEARTBEAT_SCOPE_SOUL
+            lines.append(f"- {scope.replace('prelude', 'prelude, your notes') if notes else scope}")
         else:
             lines.append(await _previous_turn_line(soul, session_id, now_s, timeline))
             lines.extend(await _interrupted_lines(session_id, sns=sns))
@@ -875,6 +878,7 @@ async def inject_continuity(
         sns=bool(ctx.get("sns_source")),
         wake=wake if isinstance(wake, HeartbeatWake) else None,
         project=bool(ctx.get(HEARTBEAT_PROJECT)),
+        notes=bool(ctx.get("notes_in_view")),
         current_message_id=ctx.get("source_message_id"),
         now_s=now_s,
         # 用哪段對話和 ToolLayer 同一處決定、同一次請求只查一次（ADR-0343）

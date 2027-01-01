@@ -84,6 +84,13 @@ class SlidingWindowConfig(BasePolicyModel):
     recall_enabled: bool | None = Field(
         default=None, description="自動想起以前的對話；沒選過是 null，照這一版的預設"
     )
+    # ── 眼前的筆記（ADR-0402）──
+    notes_in_view_enabled: bool | None = Field(
+        default=None, description="把靈魂記下的事放在它眼前；沒選過是 null，照這一版的預設"
+    )
+    notes_in_view_chars: int | None = Field(
+        default=None, ge=2_000, le=10_000, description="兩份合計最多幾個字；沒選過照這一版的預設"
+    )
 
     @field_validator("keep_rounds")
     @classmethod

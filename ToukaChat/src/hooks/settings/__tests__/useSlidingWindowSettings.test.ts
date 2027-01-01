@@ -17,7 +17,10 @@ const server = { config: {} as Record<string, unknown>, sent: [] as Record<strin
 
 beforeEach(() => {
   Object.assign(server, {
-    config: { enabled: true, keep_rounds: 30, recall_enabled: true, recall_unavailable: true },
+    config: {
+      enabled: true, keep_rounds: 30, recall_enabled: true, recall_unavailable: true,
+      notes_in_view_enabled: false, notes_in_view_chars: 4500,
+    },
     sent: [], down: false,
   });
   vi.mocked(fetchTouka).mockImplementation(async (_origin, _path, init) => {
@@ -61,7 +64,22 @@ describe('useSlidingWindowSettings', () => {
     server.down = true;
     const result = await opened();
     expect(result.current.recall).toEqual({ unavailable: false });
+    expect(result.current.notes).toEqual({});
     await act(() => result.current.saveConfig(result.current.config));
     expect(server.sent[0]).not.toHaveProperty('recall_enabled');
+    expect(server.sent[0]).not.toHaveProperty('notes_in_view_enabled');
+    expect(server.sent[0]).not.toHaveProperty('notes_in_view_chars');
+  });
+
+  it('keeps the notes switch and its number apart too, and sends each only when touched', async () => {
+    const result = await opened();
+    expect(result.current.notes).toEqual({ enabled: false, chars: 4500 });
+    await act(() => result.current.saveConfig(result.current.config));
+    expect(server.sent[0]).not.toHaveProperty('notes_in_view_enabled');
+    expect(server.sent[0]).not.toHaveProperty('notes_in_view_chars');
+    await act(() => result.current.saveConfig({ ...result.current.config, notes_in_view_enabled: true }));
+    expect(server.sent[1]).toHaveProperty('notes_in_view_enabled', true);
+    expect(server.sent[1]).not.toHaveProperty('notes_in_view_chars');
+    expect(result.current.notes).toEqual({ enabled: true, chars: 4500 });
   });
 });

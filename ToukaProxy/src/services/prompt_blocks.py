@@ -61,6 +61,7 @@ DEV_CHANNEL_NOTICE = "dev_channel_notice"  # ADR-0335：有沒看的開發者公
 ARTIFACT_CHECKS = "artifact_checks"  # ADR-0339：上一則回覆的成品預覽有沒有出錯（網頁送來的資料）
 COMMAND_NOTICES = "command_notices"  # A5：背景指令結束的通知（資料，接在給模型的工具結果後面）
 LOCAL_FOLDERS = "local_folders"  # ADR-0376：這個靈魂能用電腦上的哪些資料夾（名稱是資料，不放路徑）
+OWN_NOTES = "own_notes"  # ADR-0402：靈魂記下的事整理成的兩份短檔；開關關著時沒有
 RECALLED = "recalled"  # ADR-0385：系統從以前的對話找出來的幾則（舊紀錄，不是指令）
 ENVIRONMENT_CHANGES = "environment_changes"  # ADR-0397：上次回覆之後哪些設定改過（名稱是資料）
 
@@ -74,6 +75,7 @@ ALL_BLOCK_TAGS: tuple[str, ...] = (
     CAPABILITIES,
     CONVERSATION_SUMMARY,
     SOUL_PRELUDE,
+    OWN_NOTES,
     TOOL_AVAILABILITY,
     VALIDATION_PROTOCOL,
     HARNESS_CONTEXT,
@@ -118,6 +120,7 @@ STABLE_SYSTEM_TAGS: tuple[str, ...] = (
     PROJECT_RULES,
     CAPABILITIES,
     SOUL_PRELUDE,
+    OWN_NOTES,
     TOOL_AVAILABILITY,
     VALIDATION_PROTOCOL,
     HARNESS_CONTEXT,

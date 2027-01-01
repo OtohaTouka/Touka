@@ -9,9 +9,10 @@ import { toast } from 'sonner';
 // 可變 mock：每個案例先 setConfig 再 render，故與隨機測試次序無關。
 const mockState: {
     config: Record<string, unknown>; recall: { enabled?: boolean; unavailable: boolean };
+    notes: { enabled?: boolean; chars?: number };
     loading: boolean; saving: boolean; saveConfig: ReturnType<typeof vi.fn>;
 } = {
-    config: {}, recall: { enabled: true, unavailable: false }, loading: false, saving: false, saveConfig: vi.fn(),
+    config: {}, recall: { enabled: true, unavailable: false }, notes: { enabled: false, chars: 4500 }, loading: false, saving: false, saveConfig: vi.fn(),
 };
 vi.mock('@/hooks/settings/useSlidingWindowSettings', () => ({
     useSlidingWindowSettings: () => mockState,
@@ -195,6 +196,71 @@ describe('SlidingWindowTab 自動想起（ADR-0385）', () => {
         expect(screen.getByText('現在不能用，原因在紀錄檔。下次有人說話時會再試。')).toBeInTheDocument();
         expect(recallSwitch()).toBeEnabled();
         expect(recallSwitch()).not.toBeChecked();
+    });
+});
+
+describe('SlidingWindowTab 眼前的筆記（ADR-0402）', () => {
+    const notesSwitch = () => screen.getByRole('switch', { name: '把靈魂記下的事放在它眼前' });
+    const chars = () => screen.getByRole('spinbutton', { name: '兩份合計最多幾個字' }) as HTMLInputElement;
+    const save = () => fireEvent.click(screen.getByRole('button', { name: /儲存設定/ }));
+    const sent = async () => {
+        await waitFor(() => expect(mockState.saveConfig).toHaveBeenCalledTimes(1));
+        return mockState.saveConfig.mock.calls[0][0];
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mockState.saving = false;
+        mockState.notes = { enabled: false, chars: 4500 };
+        mockState.saveConfig = vi.fn().mockResolvedValue(true);
+    });
+
+    it('滑動視窗沒開時也按得到；打開後才能改數字；只送動過的', async () => {
+        setConfig({ enabled: false });
+        render(<SlidingWindowTab />);
+        expect(notesSwitch()).not.toBeChecked();
+        expect(notesSwitch().closest('.pointer-events-none')).toBeNull();
+        expect(chars()).toBeDisabled();
+        expect(chars().value).toBe('4500');
+        fireEvent.click(notesSwitch());
+        expect(chars()).toBeEnabled();
+        save();
+        expect(await sent()).toHaveProperty('notes_in_view_enabled', true);
+        expect(mockState.saveConfig.mock.calls[0][0]).not.toHaveProperty('notes_in_view_chars');
+    });
+
+    it.each([['1999', 2000], ['10001', 10000], ['', 4500], ['3000', 3000], ['2500.6', 2501]])(
+        '數字打成「%s」，離開框之後是 %i', async (typed, kept) => {
+            setConfig({});
+            mockState.notes = { enabled: true, chars: 4500 };
+            render(<SlidingWindowTab />);
+            fireEvent.change(chars(), { target: { value: typed } });
+            expect(chars().value).toBe(typed);
+            fireEvent.blur(chars());
+            expect(chars().value).toBe(String(kept));
+            save();
+            expect(await sent()).toHaveProperty('notes_in_view_chars', kept);
+        },
+    );
+
+    it('只改別的、或只是點過那一格：都不送', async () => {
+        setConfig({});
+        mockState.notes = { enabled: true, chars: 3000 };
+        render(<SlidingWindowTab />);
+        fireEvent.blur(chars());
+        expect(screen.getByRole('button', { name: /儲存設定/ })).toBeDisabled();
+        fireEvent.click(screen.getByRole('switch', { name: /啟用滑動視窗/ }));
+        save();
+        expect(await sent()).not.toHaveProperty('notes_in_view_enabled');
+        expect(mockState.saveConfig.mock.calls[0][0]).not.toHaveProperty('notes_in_view_chars');
+    });
+
+    it('讀不到設定時不知道是開還是關：兩個都停用', () => {
+        setConfig({});
+        mockState.notes = {};
+        render(<SlidingWindowTab />);
+        expect(notesSwitch()).toBeDisabled();
+        expect(chars()).toBeDisabled();
     });
 });
 

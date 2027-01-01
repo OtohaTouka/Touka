@@ -36,7 +36,7 @@ SOUL = AgentIdentity.for_role(agent_id="NotesProbe", role="Owner")
 HIM = Teller("him")
 HER = Teller("her", shared=True)  # 另一位主人：這個靈魂是和他共用的
 PLAN = "2027年2月會開一個新專案，先幫我記下來。"
-NEW_COLUMNS = ("thread_id", "part_kind", "told_by", "origin")
+NEW_COLUMNS = ("thread_id", "part_kind", "told_by", "origin", "title", "lasting")
 
 
 @pytest.fixture
@@ -663,14 +663,16 @@ async def test_what_the_gateway_checked_is_said_after_saving(store: fm.FactualSt
 # --- 換回舊版程式（0.1.8）打開升級過的記憶庫 --------------------------------------------
 
 
-@pytest.fixture
-def old_program(store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """用只認得 v2 的程式打開同一個檔；離開後換回來."""
+@pytest.fixture(params=[2, 3], ids=["0.1.8", "v3"])
+def old_program(
+    store: fm.FactualStore, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Any:
+    """用只認得 v2（0.1.8）或 v3 的程式打開同一個檔；離開後換回來."""
 
     @contextlib.contextmanager
     def opened() -> Iterator[fm.FactualStore]:
         with monkeypatch.context() as older:
-            older.setattr(fm, "FACTS_SCHEMA_STEPS", fm.FACTS_SCHEMA_STEPS[:2])
+            older.setattr(fm, "FACTS_SCHEMA_STEPS", fm.FACTS_SCHEMA_STEPS[: request.param])
             old = fm.FactualStore(base_dir=store.base_dir)
             assert old.current_schema_status() is fm.FactsSchemaStatus.NEWER
             older.setattr(MemoryManager, "_factual_store_singleton", old)
@@ -718,7 +720,7 @@ async def test_what_the_old_program_saves_and_forgets_is_right_after_switching_b
     assert back.current_schema_status() is fm.FactsSchemaStatus.CURRENT
     facts = {fact["id"]: fact for fact in back.query_facts(SOUL)}
     assert set(facts) == {other, saved}  # 忘掉最新的那段，整條都不再出現
-    assert [facts[saved][name] for name in NEW_COLUMNS] == [None] * 4
+    assert [facts[saved][name] for name in NEW_COLUMNS] == [None] * len(NEW_COLUMNS)
     assert (facts[other]["origin"], facts[other]["told_by"]) == ("he_said", "him")
     moved = await _change(saved, "舊版存的那件，換新版改了")
     assert _rows(back)[-1]["thread_id"] == saved != moved

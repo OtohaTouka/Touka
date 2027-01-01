@@ -55,6 +55,7 @@ from src.services.interjection_queue import (
 )
 from src.services.models.context_window_registry import get_context_window
 from src.services.models.model_rules import rules_for
+from src.services.notes_in_view import model_was_called
 from src.services.parent_turn import CUT_FOR_PERSON, YIELDS_TO_PERSON, should_stop
 from src.services.permission_service import permission_service
 from src.services.project_rules_context import forget_shown_rules
@@ -1307,6 +1308,7 @@ async def run_react_loop(  # noqa: PLR0915
             # 每輪 parse 後就入帳（ADR-0244）：下方成本閘看得到本次 run 正在花的錢。
             # 同步寫檔＝讀改寫之間不讓出事件迴圈，同行程的並行 run 不互蓋。
             round_usage, round_input, round_output = adapter.extract_usage(state, raw)
+            model_was_called(context, provider)
             if round_usage:
                 accumulate_token_usage(identity, provider, round_usage, model=usage_model)
                 run_usage.add(round_usage, round_input)
