@@ -46,7 +46,8 @@ _NOT_HIS: Final = (
 
 def refuse_secret(fields: Mapping[str, Any]) -> str | None:
     """要寫進去的字（本文、標題、標籤、心情）像密碼、金鑰、卡號就不存；沒有就回 None."""
-    written = [fields.get("content"), fields.get("title")]
+    # 標題和本文接起來看：「網站密碼」和那串值拆開，分開看都不像
+    written = ["：".join(filter(None, (fields.get("title"), fields.get("content"))))]
     written += [*(fields.get("tags") or ()), *(fields.get("emotions") or ())]
     return _SECRET if any(looks_private(one) for one in written if one) else None
 
@@ -90,13 +91,16 @@ async def who_asks(
     return await _who_told(identity, ctx or {}, captured)
 
 
-async def teller_in_view(identity: AgentIdentity, ctx: Any, owner: str | None) -> Teller | None:
+async def teller_in_view(
+    identity: AgentIdentity, ctx: Any, session_id: str | None, owner: str | None
+) -> Teller | None:
     """放在靈魂眼前的是哪一位的（還沒補上以前的舊筆記）；分不出來、不是他的對話回 None（ADR-0402）.
 
-    共用的靈魂在一段沒有主人的對話裡也不放：別位主人打得開同一段。
+    共用的靈魂在一段沒有主人的對話裡也不放：別位主人打得開同一段。哪一段由呼叫端給，自己醒來的
+    第一個脈衝，``ctx`` 裡還沒有。
     """
     who = await _which_owner(identity, ctx, owner)
-    if isinstance(who, str) or (who.shared and ctx.get("session_id") and not owner):
+    if isinstance(who, str) or (who.shared and session_id and not owner):
         return None
     return who
 

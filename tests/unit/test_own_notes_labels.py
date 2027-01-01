@@ -234,6 +234,21 @@ async def test_a_note_is_found_by_its_title(store: fm.FactualStore) -> None:
     assert fact_id not in await _memory("query", query="龍蝦")
 
 
+async def test_what_the_list_says_about_finding_a_whole_kind_is_true(
+    store: fm.FactualStore,
+) -> None:
+    """「看一類：query 分類名，看全部：query 留空」：沒有標籤的那一類，要留空才列得出來."""
+    for n in range(9):
+        await _saved(content=f"第{n}件事", tags=["工作"] if n % 2 else [], importance="1")
+    view = read_in_view(store, SOUL, HIM, now_ms=4_000_000_000_000, room=4_500)
+    assert view is not None
+    assert "- 工作：" in view.rest and "- 沒有標籤的：" in view.rest
+    work = await _memory("query", query="工作", limit=50)
+    assert [f"第{n}件事" in work for n in range(9)] == [bool(n % 2) for n in range(9)]
+    whole = await _memory("query", query="", limit=50)
+    assert all(f"第{n}件事" in whole for n in range(9))
+
+
 # --- 從存到放在眼前 ----------------------------------------------------------------------
 
 NIGHT = taipei_day_start("2027-01-21") + 23 * 3_600  # 台北晚上 11 點，還沒到格林威治的隔天
@@ -276,6 +291,19 @@ async def test_what_he_said_last_night_is_in_front_this_morning(
 
     await _memory("update", fact_id=shrimp, kind="bring_back")
     assert read_in_view(store, SOUL, HIM, **MORNING) == view  # 放回來，一個字都沒少
+
+
+async def test_an_allergy_told_in_three_goes_is_still_all_in_front(
+    store: fm.FactualStore,
+) -> None:
+    """說一次、補一次、再補一句無關的：每一句都要看得到，中間那句也是."""
+    said = ["我對蝦子過敏，吃了嘴唇會腫", "我對芒果也過敏", "我問過那家餐廳，他們會另外煮"]
+    first = await _saved(content=said[0], title="蝦子會腫", lasting="always", origin="he_said")
+    for words in said[1:]:
+        await _memory("update", fact_id=first, kind="added", content=words, origin="he_said")
+    view = read_in_view(store, SOUL, HIM, now_ms=MORNING["now_ms"], room=4_500)
+    assert view is not None
+    assert f"## 一直是這樣\n- {'；'.join(said)}\n" in view.rest
 
 
 async def test_the_two_labels_are_in_the_export(store: fm.FactualStore) -> None:

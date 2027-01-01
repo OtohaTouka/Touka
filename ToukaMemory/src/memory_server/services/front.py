@@ -28,26 +28,29 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 最多幾個字：標題、一個詞、一行、界線外面的一行、分類名
-TITLE, WORD, LINE, MANNER_LINE, KIND = 15, 4, 75, 120, 12
+# 最多幾個字：標題、一個詞、一行、最上面三段的一行、分類名、標題從「過敏」這類詞的前面幾個字取起
+TITLE, WORD, LINE, TOP_LINE, KIND, BEFORE = 15, 4, 75, 120, 12, 6
 # 重要性過幾天剩一半；還沒結束的幾天沒消息才開始淡；幾分以上才整行；這幾天的先排；沒打分當幾分
 HALF_LIFE_DAYS, OPEN_DAYS, FULL_LINE, WEEK, UNRATED = 90, 60, 2.0, 7, 3
 TOP_SHARE, NOW_SHARE = 0.45, 0.15  # 最上面三段最多、最近的最少，各占幾成
-MOST_KINDS, CHARS_PER_KIND, NO_KIND, OTHER = 20, 225, "還沒分類", "其他"
+MOST_KINDS, CHARS_PER_KIND, NO_KIND, OTHER = 20, 225, "沒有標籤的", "其他分類的"
 KIND_MARKS = 16  # 一類除了分類名，最多還要幾個字：「- 」「：」「（還有 99999 件）」換行
 _HIS, _SEEN, _ALWAYS, _SMALL = range(4)  # 放哪一段：他說的相處、其他相處、一直是這樣、其他
 _DAY, _TAIPEI = 86_400_000, 8 * 3_600_000
 _SURELY_ALWAYS = re.compile("過敏|戒[掉了]|再也不|以後都?不要")
-# 看不見的字：控制字元、零寬、改變方向的、藏字用的、單獨半個代理字元；接 emoji 用的兩個和空白留著
+# 看不見的字：控制字元、零寬、空白的填充字、改變方向的、藏字用的、單獨半個代理字元；接 emoji 與
+# 別國文字要用的（U+200C、U+200D、U+FE0F）和空白留著
 _UNSEEN = re.compile(
-    "[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\xad\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff"
-    "\U000e0000-\U000e007f\ud800-\udfff]"
+    "[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f\xad\u034f\u061c\u115f\u1160\u180e\u200b\u200e\u200f"
+    "\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0e\ufeff\uffa0"
+    "\U000e0000-\U000e01ef\ud800-\udfff]"
 )
 
 _HEAD: Final = """# USER.md：關於這位主人
 {today} 整理的：你記下的 {all} 件都在這兩份裡（整行、標題或一個詞），再放不下的寫還有幾件。{more}
 這裡沒有的，不等於他沒說過：先 query，找不到就說沒找到，或問他。他在這段對話裡說的，比這裡新。
-括號裡的「你想的」這類，和標題後面的「？」，是說這不是他親口說的。「…」是沒寫完：要拿來用，先查整件。
+標題是你取的，不是他的原話。括號裡的「你想的」這類，和標題後面的「？」，是說內容不是他親口說的。\
+「…」是沒寫完：要拿來用，先查整件。
 和前情、摘要寫的不一樣時，以這裡為準。
 
 ## 稱呼與相處（他說的，照這樣叫他、照這樣說話；互相矛盾照後面的。\
@@ -61,8 +64,8 @@ _ALWAYS_HEAD: Final = "## 一直是這樣\n"
 _OVER: Final = "（還有 {} 件放不下，列在最下面的標題裡）\n"
 _NOW_HEAD: Final = "\n# MEMORY.md：你的筆記\n## 最近的、還沒結束的\n"
 _TITLES_HEAD: Final = (
-    "\n## 只列標題（看整件：拿標題去 query；看一類：query 分類名，limit 填大一點。"
-    "新筆記的第一個標籤盡量用這些分類）\n"
+    "\n## 只列標題（看整件：拿標題去 query；看一類：query 分類名，看全部：query 留空，"
+    "limit 都填大一點。新筆記的第一個標籤盡量用這些分類）\n"
 )
 
 
@@ -85,10 +88,10 @@ class _One:
         self.note, parts, newest = note, note.current, note.current[-1]
         said = {one if (one := part.get("origin")) in ORIGIN_LABELS else None for part in parts}
         keep = next((part["lasting"] for part in reversed(parts) if part.get("lasting")), None)
-        if keep is None and any(  # 以前記的沒有這一欄；猜的、查到的不算
-            _SURELY_ALWAYS.search(part["content"] or "")
-            for part in parts if part.get("origin") in (None, "he_said")
-        ):  # fmt: skip
+        # 以前記的沒有這一欄，看他說的字裡有沒有這幾個詞；猜的、查到的不算
+        his = [part["content"] or "" for part in parts if part.get("origin") in (None, "he_said")]
+        surely = next(filter(None, map(_SURELY_ALWAYS.search, his)), None)
+        if keep is None and surely:
             keep = "always"
         manner = _HIS if said == {"he_said"} else _SEEN  # 有一段不是他說的，就不放到界線外面
         self.rank = {"manner": manner, "always": _ALWAYS}.get(keep, _SMALL)
@@ -106,36 +109,38 @@ class _One:
 
         texts = [_flat(part["content"] or "") or "（空白）" for part in parts]
         named = next(filter(None, (_label(part.get("title")) for part in reversed(parts))), "")
-        title = _cut(named or _label(texts[0]), TITLE)
+        # 沒有標題就用開頭，或「過敏」這類詞的附近：只看得到標題時也要看得出來
+        at = max(0, surely.start() - BEFORE) if surely else 0
+        start = "…" * bool(at) + surely.string[at:] if surely else texts[0]
+        title = _cut(named or _label(start), TITLE)
         self.kind = _cut(next(filter(None, map(_label, newest["tags"])), NO_KIND), KIND)
-        if self.rank == _HIS:  # 標題是靈魂取的，不放到界線外面
-            text = _his_words(texts)
-        elif len(parts) == 1 and len(texts[0]) <= LINE:
-            text = texts[0]
-        else:  # 有好幾段一定帶標題：後來補一句，不會讓前面那件事看不見
-            text = _cut(f"{title}：{texts[-1]}", LINE)
+        small, when = self.rank == _SMALL, _short_day(self.at, now_ms)
+        ahead = "" if self.rank == _HIS else f"{title}："  # 標題是靈魂取的，不放到界線外面
+        text = _joined(texts, LINE if small else TOP_LINE, ahead)
 
         others = "、".join(ORIGIN_LABELS[one] for one in ORIGIN_LABELS if one in said - {"he_said"})
-        changed = any(part.get("part_kind") == "changed" for part in parts)
-        small, when = self.rank == _SMALL, _short_day(self.at, now_ms)
+        changed = [part["created_at"] for part in parts if part.get("part_kind") == "changed"]
         notes = (
-            f"{when} 改過".strip() if changed else f"{when} 記" * (small and bool(when)),
+            f"{_short_day(changed[-1], now_ms)} 改過".strip() if changed
+            else f"{when} 記" * (small and bool(when)),
             "還沒結束" * (keep == "open"),
             "有的是" * ("he_said" in said and bool(others)) + others,
             "沒打分" * (small and not rated),
         )
         tail = "，".join(filter(None, notes))
         self.line = f"- {text}" + f"（{tail}）" * bool(tail) + "\n"
-        self.clue = title + "？" * bool(others) + "（改過）" * changed
+        self.clue = title + "？" * bool(others) + "（改過）" * bool(changed)
         self.word = title[:WORD] + "？" * bool(others)
 
 
-def _his_words(texts: list[str]) -> str:
-    """他說的每一段接起來；太長就少掉最舊的幾段：互相矛盾照後面的，最新那句要在."""
-    kept = [*texts]
-    while len(kept) > 1 and len("；".join(kept)) > MANNER_LINE:
-        kept.pop(0)
-    return "…；" * (kept != texts) + _cut("；".join(kept), MANNER_LINE)
+def _joined(texts: list[str], most: int, title: str) -> str:
+    """每一段照先後接起來；太長就帶標題、少掉最舊的幾段並寫「…」：互相矛盾照後面的，最新那句要在."""
+    if len(whole := "；".join(texts)) <= most:
+        return whole
+    ahead = title + "…；" * (len(texts) > 1)
+    while len(texts) > 1 and len(ahead + "；".join(texts)) > most:
+        texts = texts[1:]
+    return _cut(ahead + "；".join(texts), most)
 
 
 def _flat(text: Any) -> str:

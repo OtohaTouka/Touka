@@ -103,7 +103,9 @@ def test_with_the_switch_on_only_three_fields_and_who_said_it_read_differently()
         "；tidy 只改標題、lasting、標籤、重要性，字不動"
     )
     said, asked = (one["properties"]["origin"]["description"] for one in (off, on))
-    assert asked == said.replace("save/update: ", "save/update: 一定要寫：")
+    assert asked == said.replace("save/update: ", "save: 一定要寫：") + (
+        "; update: changed、added 一定要寫；其他不能帶"  # tidy、bring_back 帶了會退回
+    )
     for name in off["properties"].keys() - {"kind", "origin"}:
         assert on["properties"][name] == off["properties"][name], name
     assert {key: value for key, value in on.items() if key != "properties"} == {
@@ -160,6 +162,12 @@ def test_what_the_labels_refuse(sent: dict[str, Any]) -> None:
     accepted, refused = validate_native_arguments("memory_tools", sent)
     assert accepted == {}
     assert json.loads(refused or "{}")["error_class"] == "validation_error"
+
+
+def test_a_tidy_with_too_much_is_told_what_it_takes() -> None:
+    sent = {**NOTE_ID, "kind": "tidy", "lasting": "always", "origin": "he_said"}
+    _, refused = validate_native_arguments("memory_tools", sent)
+    assert "tidy_takes_only_title_lasting_tags_importance" in (refused or "")
 
 
 def test_every_field_of_an_update_has_a_rule_for_each_kind() -> None:

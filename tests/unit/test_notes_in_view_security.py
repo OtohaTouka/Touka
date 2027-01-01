@@ -15,6 +15,7 @@ from src.core.exceptions import ErrorCode, ToukaException
 from src.main import app
 from src.models.context import PipelineContext
 from src.models.identity import AgentIdentity
+from src.routers import heartbeat
 from src.services import memory_teller, notes_in_view, recall_talks, sliding_window_config
 from src.services.auth_service import AuthService
 from src.services.context_snapshot_service import get_context_snapshot
@@ -22,6 +23,7 @@ from src.services.running_commands import RUNS_FOR_KEY
 from src.tools import subagent_tools
 from src.tools.builtin import memory as gateway
 from src.utils.async_db import session_service
+from src.utils.session_scope import is_sns_channel
 
 from tests.support import notes_in_view as ways
 from tests.support.conversation_search import conversation_db as conversation_db
@@ -48,6 +50,9 @@ HER: Final = AgentIdentity.for_role(
     "other-human", "normal", is_human=True, owned_agents=[A.agent_id]
 )
 HERS: Final = "她下個月要結婚，先別告訴別人"
+DINNER_TREE: Final = {"currentId": "n1", "rootId": "n1", "messages": {"n1": {
+    "id": "n1", "role": "user", "content": DINNER, "parentId": None, "childrenIds": [],
+}}}
 
 
 @pytest.fixture
@@ -193,19 +198,42 @@ async def test_each_of_these_alone_is_enough(
 async def test_a_shared_soul_waking_where_nobody_owns_it_stays_closed(
     web: Web, told: FactualStore, both_own: None
 ) -> None:
-    await web.open("talk")
-    await session_service.upsert_session("nobody", "t", EMPTY, identity=A, updatedAt=1)
+    """兩位都打得開同一段：真的叫醒，第一個脈衝的 ctx 還沒有對話編號；誰排的、誰按的都一樣."""
+    await session_service.upsert_session("nobody", "t", DINNER_TREE, identity=A, updatedAt=1)
     session = await session_service.get_session_by_id("nobody")
     assert session and session["owner_user_id"] is None
+    for person in (HIM, HER.agent_id, None):
+        ctx = PipelineContext(**app.state.context)
+        ctx[RUNS_FOR_KEY] = person
+        assert ctx.get("session_id") is None
+        for _ in range(2):
+            await heartbeat._execute_single_pulse("nobody", A, MODEL, ctx, 1, 0.0, "")
+            assert notes_of(web.sent[-1]) == notes_in_view.CLOSED
+            assert not [one for one in (ALLERGY, HERS) if one in everything(web.sent[-1])]
+    request = SimpleNamespace(system="", messages=[])  # 他自己在那一段裡說話也一樣
+    await notes_in_view.put_in_view(
+        request, A, PipelineContext(human_principal_id=HIM), mode="chat", owner=None,
+        session_id="nobody", beside=(), keep=True,
+    )
+    assert notes_in_view.CLOSED in request.system
+
+
+async def test_a_social_channels_own_talk_stays_closed_whoever_speaks_in_it(
+    web: Web, told: FactualStore
+) -> None:
+    """靈魂在那段對話裡寫的字，外人下一則就會帶給模型：自己醒來、他從網頁說話都不放."""
+    await ways.social_channel(web)
+    channel = web.contexts[-1]["session_id"]
+    assert is_sns_channel(channel)
     ctx = PipelineContext(**app.state.context)
-    for person in (None, HIM):  # 醒來；或他在一段沒有寫是誰的對話裡說話，她也打得開
-        ctx["human_principal_id"], ctx["session_id"] = person, "nobody"
-        request = SimpleNamespace(system="", messages=[])
-        await notes_in_view.put_in_view(
-            request, A, ctx, mode="chat" if person else "heartbeat", owner=None,
-            session_id="nobody", beside=(), keep=True,
-        )
-        assert notes_in_view.CLOSED in request.system
+    await heartbeat._execute_single_pulse(channel, A, MODEL, ctx, 1, 0.0, "")
+    assert notes_of(web.sent[-1]) == notes_in_view.CLOSED
+    request = SimpleNamespace(system="", messages=[])
+    await notes_in_view.put_in_view(
+        request, A, PipelineContext(human_principal_id=HIM), mode="chat", owner=HIM,
+        session_id=channel, beside=(), keep=True,
+    )
+    assert notes_in_view.CLOSED in request.system
 
 
 async def test_incognito_and_a_preview_have_nothing(web: Web, told: FactualStore) -> None:
@@ -319,6 +347,8 @@ async def test_looking_up_old_ones_does_not_wait_for_the_memory_queue(
     {"action": "save", "content": "他的網站", "title": "sk-ant-api03-" + "a1B2" * 12},
     {"action": "update", "fact_id": "f", "kind": "added", "content": "又一件",
      "title": "密碼是 hunter2Xy9"},
+    # 拆成標題和本文兩邊，分開看都不像
+    {"action": "save", "content": "hunter2Xy9", "title": "網站密碼"},
     {"action": "update", "fact_id": "f", "kind": "tidy", "title": "sk-ant-api03-" + "a1B2" * 12},
     {"action": "update", "fact_id": "f", "kind": "tidy", "tags": ["好的", "密碼是 hunter2Xy9"]},
 ], ids=lambda one: f"{one['action']}-{one.get('kind', '')}-{'tags' if 'tags' in one else 'title'}")

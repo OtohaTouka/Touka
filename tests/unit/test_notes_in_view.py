@@ -261,6 +261,17 @@ async def test_a_cold_cache_is_a_free_chance_to_change(
     assert (await _turn(provider=provider) == first) is stays
 
 
+async def test_even_when_always_warm_it_is_made_again_once_a_day(now: _Now) -> None:
+    """排程很密、快取一直熱著：別段對話的小事也不會永遠進不來."""
+    first = await _turn(provider="OpenAI")
+    now.view = in_view(SHRIMP, RAMEN, Line("p3", "買了傘"))
+    for _ in range(24 * 60 // 25):
+        now.ms += 25 * MINUTE
+        assert await _turn(provider="OpenAI") == first
+    now.ms += 25 * MINUTE
+    assert "買了傘" in await _turn(provider="OpenAI")
+
+
 async def test_long_work_keeps_it_warm(
     web: Web, now: _Now, monkeypatch: pytest.MonkeyPatch
 ) -> None:

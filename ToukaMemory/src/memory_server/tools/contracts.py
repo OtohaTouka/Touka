@@ -119,7 +119,7 @@ class MemoryUpdateInput(PublicToolInput):
         min_length=1,
         description="changed 寫現在的樣子，是說錯了還是後來變了要寫清楚；added 只寫新的",
     )
-    title: str | None = Field(None, description="changed 要重寫；其他不必給")
+    title: str | None = Field(None, description="changed 要重寫；tidy 要換才給；其他不必給")
     lasting: LASTING | None = Field(None, description="做完了改成 passes；沒給就沿用")
     tags: list[str] | None = Field(None, description=_AS_BEFORE)
     importance: Literal["1", "2", "3", "4", "5"] | None = Field(None, description=_AS_BEFORE)
@@ -136,7 +136,9 @@ class MemoryUpdateInput(PublicToolInput):
         if self.kind == "bring_back" and (labels or others):
             raise PydanticCustomError("bring_back_fields", "bring_back takes only fact_id")
         if self.kind == "tidy" and (others or not labels):
-            raise PydanticCustomError("tidy_fields", "tidy takes only labels, at least one")
+            raise PydanticCustomError(  # 哪一種錯會告訴靈魂：寫出收哪幾欄，至少要一欄
+                "tidy_takes_only_title_lasting_tags_importance", "tidy takes only labels"
+            )
         return self
 
 
@@ -364,11 +366,14 @@ def public_parameters(model: type[PublicToolInput]) -> dict[str, Any]:
 
 def _tell_by_switch(fields: dict[str, Any], *, in_view: bool) -> None:
     """「放在眼前」關著時，筆記的說明和沒有標題、會不會過去、tidy 時一字不差；照樣收得下."""
+    kind = fields.get("kind")
     if in_view:
-        fields["origin"]["description"] = "一定要寫：" + _ORIGIN_SAYS
+        fields["origin"]["description"] = (
+            "changed、added 一定要寫；其他不能帶" if kind else "一定要寫：" + _ORIGIN_SAYS
+        )
         return
     del fields["title"], fields["lasting"]
-    if kind := fields.get("kind"):
+    if kind:
         kind["enum"] = [one for one in kind["enum"] if one != "tidy"]
         kind["description"] = kind["description"].removesuffix(_TIDY_SAYS)
 

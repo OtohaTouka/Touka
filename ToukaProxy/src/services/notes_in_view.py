@@ -30,6 +30,7 @@ from src.services.recall_service import until
 from src.services.sliding_window_config import notes_in_view
 from src.services.soul_service import append_system_block
 from src.utils.model_text import blank_control_chars
+from src.utils.session_scope import is_sns_channel
 from src.utils.time_utils import get_current_epoch_ms, get_monotonic_ms
 
 if TYPE_CHECKING:
@@ -47,6 +48,7 @@ WAIT_MS: Final = 1_000  # 從問是誰到組好，最多讓他等這麼久
 MOST_COPIES: Final = 20
 CLAUDE_KEEPS_MS: Final = 300_000  # 廠商的快取留多久
 OTHERS_KEEP_MS: Final = 1_800_000
+ONE_DAY_MS: Final = 86_400_000  # 一直熱著也換一次：別段對話的小事不會永遠進不來
 _NOTHING: Final = InView("", "", frozenset(), frozenset(), {})
 _GONE: Final = object()
 _LOGGED: Final = re.compile(rf'<{OWN_NOTES}>((?:[^"\\]|\\.)*?)</{OWN_NOTES}>')  # 不跨過一段字串
@@ -59,7 +61,8 @@ class _Copy:
     view: InView
     block: str  # 送出去的整段，一字不動；一件都沒有時是空的
     beside: object  # 那時的前情是哪幾段
-    warm_until: int = 0  # 叫完模型才往後推
+    good_until: float
+    warm_until: float = 0  # 叫完模型才往後推
 
     def still_good(self, new: InView, beside: object, session_id: str | None) -> bool:
         """印著的都還對、也沒有少了別段對話的要緊事；這段對話裡說的還在眼前，不為它重算."""
@@ -69,7 +72,7 @@ class _Copy:
             return counts or talk == session_id
 
         return (
-            get_monotonic_ms() < self.warm_until
+            get_monotonic_ms() < min(self.warm_until, self.good_until)
             and beside == self.beside
             and all(map(fine, self.view.shown))
             and all(new.parts[one][1] == session_id for one in new.top - self.view.shown)
@@ -92,11 +95,12 @@ async def put_in_view(
     room = 0 if ctx.get("subagent_run") else notes_in_view()
     if not room:
         return
-    nobody = mode == "chat" and not ctx.get("human_principal_id")
-    closed = mode == "group" or ctx.get("sns_source") or nobody  # 這幾種不問是誰
+    nobody = mode == "chat" and not ctx.get("human_principal_id")  # 下面這幾種不問是誰
+    closed = mode == "group" or ctx.get("sns_source") or nobody or is_sns_channel(session_id or "")
     began, kept = get_monotonic_ms(), None
     try:
-        who = None if closed else await until(began + WAIT_MS, teller_in_view(identity, ctx, owner))
+        who = None if closed else await until(
+            began + WAIT_MS, teller_in_view(identity, ctx, session_id, owner))
         if who is None:
             append_system_block(request, wrap_block(OWN_NOTES, CLOSED))
             return
@@ -105,7 +109,7 @@ async def put_in_view(
         kept = _copies.get(key) if keep else None
         new = await until(began + WAIT_MS, _read(identity, who, room)) or _NOTHING
         if not (kept and kept.still_good(new, beside, session_id)):
-            kept = _Copy(new, _block(new), beside)
+            kept = _Copy(new, _block(new), beside, began + ONE_DAY_MS)
         if keep and run is not None:
             _copies[key] = kept
             _copies.move_to_end(key)
@@ -151,7 +155,7 @@ def drop_copies(identity: AgentIdentity) -> None:
     """忘掉一件成功之後：這個靈魂留著的都不能再拿出來，正在組的那幾輪等一下存進去的也是."""
     soul = identity.agent_id.casefold()
     _forgotten[soul] += 1
-    for key in [one for one in _copies if one[0] == soul]:
+    for key in [one for one in _copies if one[0] == soul]:  # 忘掉的字也不留在記憶體裡
         del _copies[key]
 
 

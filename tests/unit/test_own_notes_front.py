@@ -294,14 +294,35 @@ SHRIMP = "他對蝦子過敏，吃了嘴唇會腫。"
 
 
 @pytest.mark.parametrize("lasting", ["always", None])
-def test_one_more_sentence_does_not_hide_the_allergy(lasting: str | None) -> None:
-    first = part(_ago(400), SHRIMP, tags=["吃的"], lasting=lasting)
-    later = part(_ago(10), "上次外食有問過店家。", tags=["吃的"], part_kind="added")
-    always = _under(_view(Note((first, later))), "一直是這樣")
-    [line] = [line for line in always if line[:2] == "- "]
-    assert line == f"- {SHRIMP}：上次外食有問過店家。"
-    named = Note((first | {"title": "蝦子過敏"}, later))
-    assert "- 蝦子過敏：上次外食有問過店家。\n" in _view(named).rest
+def test_more_sentences_do_not_hide_the_allergy(lasting: str | None) -> None:
+    """再補兩句，每一段都還看得到；太長就少掉最舊的，帶標題，也寫出沒寫完."""
+    said = [SHRIMP, "對芒果也過敏。", "問過那家餐廳，他們會另外煮。"]
+    parts = [part(_ago(400 - n), text, lasting=lasting) for n, text in enumerate(said)]
+    always = _under(_view(Note(tuple(parts))), "一直是這樣")
+    assert [line for line in always if line[:2] == "- "] == [f"- {'；'.join(said)}"]
+
+    parts[0]["title"] = "蝦子過敏"
+    more = part(_ago(10), "話" * 95, part_kind="added")
+    assert f"- 蝦子過敏：…；{said[2]}；{'話' * 95}\n" in _view(Note((*parts, more))).rest
+
+
+def test_every_part_of_a_small_note_is_there_or_it_says_it_is_cut() -> None:
+    texts = ["他週三要去面試。", "改到下午。", "要帶作品集。"]
+    parts = [part(_ago(5 - n), text, title=f"標題{n}") for n, text in enumerate(texts)]
+    assert f"- {'；'.join(texts)}（1/19 記）\n" in _view(Note(tuple(parts))).rest
+    more = part(_ago(1), "話" * 64, part_kind="added")
+    assert f"- 標題2：…；{'話' * 64}（1/21 記）\n" in _view(Note((*parts, more))).rest
+
+
+def test_without_a_title_the_allergy_itself_is_the_title() -> None:
+    """以前記的沒有標題：只印得出開頭時，要看得出是過敏."""
+    words = "他今天中午和同事去公司附近吃海鮮，說自己對蝦子過敏"
+    long = _view(one(_ago(400), "那天的事，" * 30 + words))
+    [line] = [line for line in _under(long, "一直是這樣") if line[:2] == "- "]
+    assert line.startswith("- …說自己對蝦子過敏：那天的事，")
+    assert line.endswith("…")
+    small = _view(one(_ago(900), words, tags=["吃的"], lasting="passes"))
+    assert _clues(small)["吃的"] == (["…說自己對蝦子過敏"], 0)
 
 
 @pytest.mark.parametrize(
@@ -335,6 +356,15 @@ def test_what_was_changed_shows_only_the_new_words_and_says_so() -> None:
     view = _view(Note((old, new)))
     assert "- 說錯了，是蝦子。（2026/3/2 改過）\n" in view.rest
     assert "花生" not in view.manner + view.rest
+
+
+def test_changed_says_the_day_it_was_changed_not_the_last_time_it_came_up() -> None:
+    again = [{"session_id": "a", "captured_at": _ago(days)} for days in (9, 2)]
+    new = part(_ago(9), "專案延到三月。", part_kind="changed", lasting="open", sources=again)
+    assert "- 專案延到三月。（1/13 改過，還沒結束）\n" in _view(Note((new,))).rest
+    more = part(_ago(4), "窗口是小王。", part_kind="added", lasting="open")
+    assert "- 專案延到三月。；窗口是小王。（1/13 改過，還沒結束）\n" in _view(
+        Note((new, more))).rest
 
 
 @pytest.mark.parametrize(
@@ -433,7 +463,7 @@ def test_what_he_did_not_say_is_marked_down_to_the_last_word(origin: str | None,
 
     mixed = Note((part(_ago(3), "他說很累。", title="很累"),
                   part(_ago(0), "可能是壓力大。", part_kind="added", origin=origin)))  # fmt: skip
-    assert f"- 很累：可能是壓力大。（1/22 記，有的是{says}）\n" in _view(mixed).rest
+    assert f"- 他說很累。；可能是壓力大。（1/22 記，有的是{says}）\n" in _view(mixed).rest
 
     old = one(_ago(900), "可能是壓力大。", origin=origin, title="可能壓力太大", tags=["健康"])
     assert _clues(_view(old))["健康"] == (["可能壓力太大？"], 0)
@@ -560,10 +590,12 @@ def test_a_note_is_one_line_and_cannot_pretend_to_be_something_else() -> None:
 
 def test_characters_nobody_can_see_are_left_out() -> None:
     unseen = "\x00\x07\x1b\x7f\x9f\u00ad\u200b\u202e\u2066\ufeff\U000e0041\ud800"
+    unseen += "\u034f\u061c\u115f\u1160\u180e\u3164\uffa0\ufe00\U000e0100\U000e01ef"
     view = _view(one(_ago(0), f"{unseen} 他養{unseen}了貓。", lasting="manner"))
     assert view.manner.endswith("\n- 他養了貓。\n")
     view.manner.encode()  # 單獨半個代理字元會讓整則送不出去
-    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"  # 一家人是用看不見的字接起來的
+    # 一家人是用看不見的字接起來的；心要接一個才是紅的
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467\u2764\ufe0f"
     assert family in _view(one(_ago(0), family)).rest
     for nothing in ("\x00", "", None):  # 看不到字也要看得出有這一件
         blank = part(_ago(0), "x", title="\u200b") | {"content": nothing}
@@ -595,19 +627,19 @@ def test_a_long_note_is_cut_with_its_title_in_front() -> None:
 def test_notes_without_a_tag_and_too_many_tags_have_a_place() -> None:
     old = _ago(900)
     view = _view(one(old, "沒標籤的事"), one(old, "空標籤的事", tags=["  ", "貓"]))
-    assert _clues(view) == {"貓": (["空標籤的事"], 0), "還沒分類": (["沒標籤的事"], 0)}
+    assert _clues(view) == {"貓": (["空標籤的事"], 0), "沒有標籤的": (["沒標籤的事"], 0)}
     many = [one(old, f"事{n}", tags=[f"類{n}"]) for n in range(30)]
     kinds = _clues(_view(*many, one(old, "事x", tags=["類0"])))
     assert len(kinds) == 21
     assert kinds["類0"][0] == ["事0", "事x"]
-    assert len(kinds["其他"][0]) == 10
-    assert [*kinds][-1] == "其他"
+    assert len(kinds["其他分類的"][0]) == 10
+    assert [*kinds][-1] == "其他分類的"
 
 
 def test_a_cleared_tag_does_not_come_back_from_an_older_part() -> None:
     parts = (part(_ago(900), "他養了貓。", tags=["舊分類"]),
              part(_ago(899), "叫小花。", part_kind="added"))
-    assert [*_clues(_view(Note(parts)))] == ["還沒分類"]
+    assert [*_clues(_view(Note(parts)))] == ["沒有標籤的"]
 
 
 # --- 換不換要看的 -----------------------------------------------------------------------
@@ -696,7 +728,8 @@ def test_strange_notes_never_break_it_or_get_lost(seed: int) -> None:
     flagged = {n for n, note in here.items() if any(one["safety_flags"] for one in note.current)}
     assert len(whole) <= room
     assert _counted(view) == len(here) - len(flagged)
-    shown = {int(n) for n in re.findall(r"(\d+)@", whole)}
+    # 沒有標題時從「過敏」這類詞的附近取，可能切在號碼中間（前面是「…」）：那種不看
+    shown = {int(n) for n in re.findall(r"(?<![…\d])(\d+)@", whole)}
     assert shown <= here.keys() - flagged
     outside = {int(n) for n in re.findall(r"(\d+)@", view.manner)}
     assert all({one["origin"] for one in notes[n].current} == {"he_said"} for n in outside)
