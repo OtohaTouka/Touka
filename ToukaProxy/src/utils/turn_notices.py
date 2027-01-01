@@ -22,6 +22,8 @@ from src.utils.review_codes import GRANT_CREATED, GRANT_REVOKED
 from src.utils.secret_text import sanitize_error_text
 
 if TYPE_CHECKING:
+    from memory_server.services.event_recorder import Done, DoneKind
+
     from src.services.review_grants import GrantChange
 
 TURN_NOTICE_EVENT = "turn_notice"
@@ -73,6 +75,15 @@ RECORD_NOT_KEPT_TEXT = "⚠️ 這一輪的完整工具紀錄可能沒有存齊�
 NOTICE_RECALLED = "recalled"  # 這一輪想起了以前的對話（ADR-0385）
 NOTICE_PERSON_FIRST = "person_first"  # 心跳做到一半有人說了話，先接他的（ADR-0393）；畫成分隔線
 NOTICE_ENVIRONMENT_CHANGED = "environment_changed"  # 這一輪告訴它哪些設定改過（ADR-0397）
+# 靈魂真的記下、改了、收起一件自己的筆記（ADR-0403）：一件一則，只有做了什麼和編號；網頁合成一行
+NOTICE_OWN_NOTES = "own_notes"
+OWN_NOTES_TEXTS: dict[DoneKind, str] = {
+    "saved": "記下 1 件",
+    "changed": "更動 1 件",
+    "away": "收起 1 件",
+    "away_always": "收起 1 件一直有效的事",
+    "known": "早就記得 1 件",
+}
 NOTICE_KINDS = (
     NOTICE_TOOL_FINISHED,
     NOTICE_TOOL_FAILED,
@@ -105,6 +116,7 @@ NOTICE_KINDS = (
     NOTICE_RECALLED,
     NOTICE_PERSON_FIRST,
     NOTICE_ENVIRONMENT_CHANGED,
+    NOTICE_OWN_NOTES,
 )
 # 只講單一工具的小提示（帶 ``call_id``）：畫面上那個工具已經有一列時不重複列出；其他種類是整回合的
 # 警告，醒目顯示。和前端 ``turnNotices.ts`` 同名常數一字不差（測試比對）。
@@ -178,6 +190,13 @@ def tool_exception_notice(tool: str, detail: str, call_id: str = "") -> dict[str
     ids = {"call_id": call_id} if call_id else {}
     return turn_notice_event(
         NOTICE_TOOL_EXCEPTION, f"❌ 執行發生例外：{safe}", tool=tool, detail=safe, **ids
+    )
+
+
+def own_notes_notice(soul: str, done: Done) -> dict[str, Any]:
+    """靈魂真的寫成一件的提示；內容打開時才查，忘掉以後這裡不會再說出來."""
+    return turn_notice_event(
+        NOTICE_OWN_NOTES, OWN_NOTES_TEXTS[done.kind], soul=soul, done=done.kind, id=done.fact_id
     )
 
 

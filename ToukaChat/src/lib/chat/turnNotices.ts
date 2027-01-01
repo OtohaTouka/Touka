@@ -44,7 +44,8 @@ const TURN_NOTICE_KINDS = [
   'record_not_kept',
   'recalled',
   'person_first',
-  'environment_changed'
+  'environment_changed',
+  'own_notes'
 ] as const;
 
 /** 審查員改了授權清單（ADR-0357）：不是警告，另外顯示，也能展開。 */
@@ -143,13 +144,14 @@ function isKind(value: unknown): value is TurnNoticeKind {
 }
 
 /**
- * 分成七份，各自照原本的順序：
+ * 分成八份，各自照原本的順序：
  * - byStep：單一工具的灰字，同一個工具編號已經有工具列的，交給那一列顯示（不在下面重複列）；
  * - toolNotes：其餘單一工具的灰字（對不上的、舊資料沒有編號的）；
  * - grants：審查員記下或取消的授權；
  * - dividers：較早的內容已整理（分隔線）；
  * - recalled：這一輪想起了以前的話（ADR-0385），灰字；
  * - environment：這一輪告訴了靈魂哪些設定改過（ADR-0397），灰字；
+ * - ownNotes：靈魂記下、改了、收起自己的筆記（ADR-0403），合成一行灰字；
  * - warnings：整回合的警告。
  */
 export function splitNotices(
@@ -157,13 +159,14 @@ export function splitNotices(
   stepIds: ReadonlySet<string>,
 ): {
   toolNotes: TurnNotice[]; grants: TurnNotice[]; dividers: TurnNotice[]; recalled: TurnNotice[]; environment: TurnNotice[];
-  warnings: TurnNotice[]; byStep: Map<string, TurnNotice[]>;
+  ownNotes: TurnNotice[]; warnings: TurnNotice[]; byStep: Map<string, TurnNotice[]>;
 } {
   const toolNotes: TurnNotice[] = [];
   const grants: TurnNotice[] = [];
   const dividers: TurnNotice[] = [];
   const recalled: TurnNotice[] = [];
   const environment: TurnNotice[] = [];
+  const ownNotes: TurnNotice[] = [];
   const warnings: TurnNotice[] = [];
   const byStep = new Map<string, TurnNotice[]>();
   for (const notice of notices) {
@@ -183,6 +186,10 @@ export function splitNotices(
       environment.push(notice);
       continue;
     }
+    if (notice.kind === 'own_notes') {
+      ownNotes.push(notice);
+      continue;
+    }
     if (!(PER_TOOL_NOTICE_KINDS as readonly string[]).includes(notice.kind)) {
       warnings.push(notice);
       continue;
@@ -194,7 +201,7 @@ export function splitNotices(
     }
     toolNotes.push(notice);
   }
-  return { toolNotes, grants, dividers, recalled, environment, warnings, byStep };
+  return { toolNotes, grants, dividers, recalled, environment, ownNotes, warnings, byStep };
 }
 
 /** 串流事件 → 存進節點的小提示；種類不認得或參數不是物件就不存。 */

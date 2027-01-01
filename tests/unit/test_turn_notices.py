@@ -29,10 +29,12 @@ from src.utils.turn_notices import (
     NOTICE_CONTEXT_TRIMMED,
     NOTICE_HOOK_DENIED,
     NOTICE_KINDS,
+    NOTICE_OWN_NOTES,
     NOTICE_TOOL_BLOCKED,
     NOTICE_TOOL_EXCEPTION,
     NOTICE_TOOL_FAILED,
     NOTICE_TOOL_FINISHED,
+    OWN_NOTES_TEXTS,
     PER_TOOL_NOTICE_KINDS,
     REPLACED_NOTICE_KINDS,
     TURN_NOTICE_EVENT,
@@ -254,4 +256,13 @@ def test_every_notice_kind_has_a_screen_text_in_both_languages() -> None:
         texts = catalog["chat"]["turn_notice"]
         # i18next 複數鍵（``kind_one``／``kind_other``）也算有（英文的 context_trimmed）
         shown = set(texts) | {key.removesuffix("_other") for key in texts if key.endswith("_other")}
+        # 靈魂自己的筆記（ADR-0403）一行寫好幾種，字放在 ``own_notes.line``；VS Code 用後端這幾句
+        lines = {
+            key.removesuffix("_other"): text.replace("{{count}}", "1")
+            for key, text in catalog["own_notes"]["line"].items()
+        }
+        assert set(OWN_NOTES_TEXTS) <= set(lines), language
+        if language == "zh-TW":
+            assert {done: lines[done] for done in OWN_NOTES_TEXTS} == OWN_NOTES_TEXTS
+        shown.add(NOTICE_OWN_NOTES)
         assert set(NOTICE_KINDS) <= shown, language
