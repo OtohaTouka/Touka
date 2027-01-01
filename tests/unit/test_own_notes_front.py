@@ -325,11 +325,22 @@ def test_an_allergy_said_later_and_left_out_still_shows() -> None:
     parts = [part(_ago(9 - n), text, lasting="always") for n, text in enumerate(texts)]
     parts[0]["title"] = "晚餐"
     shown = _view(Note(tuple(parts))).rest
-    assert f"- 晚餐、蝦子過敏，會腫。蝦子過敏，會腫…：…；{'話' * 40}；{'字' * 50}\n" in shown
+    assert f"- 蝦子過敏，會腫。蝦子過敏，會腫…、晚餐：…；{'話' * 40}；{'字' * 50}\n" in shown
     parts[0]["title"], parts[2]["content"] = None, "話" * 60
     texts[2] = "話" * 60
     shown = _view(Note(tuple(parts[:3]))).rest
     assert f"- 晚餐吃麵，晚餐吃麵，晚餐吃麵，…：…；{texts[1]}；{texts[2]}\n" in shown
+
+
+def test_when_many_titles_are_left_out_the_allergy_is_named_first() -> None:
+    texts = ["一" * 50, "二" * 50, "他對蝦子過敏，會腫。" * 5, "話" * 110]
+    parts = [part(_ago(9 - n), text, lasting="always") for n, text in enumerate(texts)]
+    parts[0]["title"], parts[1]["title"] = "很長" * 7, "更長" * 7
+    assert "- 他對蝦子過敏，會腫。他對蝦子過…、很長" in _view(Note(tuple(parts))).rest
+
+
+def test_a_part_that_is_only_a_full_stop_still_has_a_title() -> None:
+    assert _view(one(_ago(900), "。", lasting="passes")).rest.endswith("- 沒有標籤的：。")
 
 
 def test_the_newest_part_is_whole_and_short_parts_are_not_all_dropped() -> None:

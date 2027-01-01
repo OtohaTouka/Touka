@@ -145,7 +145,8 @@ def _joined(texts: list[str], names: list[str], most: int) -> str:
         return _cut("".join(f"{name}：" for name in names) + line, most)
     texts = [*texts[:-1], _cut(texts[-1], most)]
     for gone in range(1, len(texts)):
-        ahead = _cut("、".join(dict.fromkeys(names[:gone])), 2 * TITLE)
+        left_out = sorted(names[:gone], key=lambda name: not _SURELY_ALWAYS.search(name))
+        ahead = _cut("、".join(dict.fromkeys(left_out)), 2 * TITLE)
         line = f"{ahead}：" * bool(ahead) + "；".join(["…", *texts[gone:]])
         if len(line) <= most:
             break
@@ -156,7 +157,8 @@ def _start(text: str) -> str:
     """沒有標題時用開頭，或「過敏」這類詞的附近：只看得到標題時也要看得出來."""
     surely = _SURELY_ALWAYS.search(text)
     at = max(0, surely.start() - BEFORE) if surely else 0
-    return _label("…" * bool(at) + text[at:]).removesuffix("。")
+    start = _label("…" * bool(at) + text[at:])
+    return start.removesuffix("。") or start
 
 
 def _flat(text: Any) -> str:
